@@ -12,7 +12,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
 {
     public sealed class IssueDatabase
     {
-        internal const int CurrentSchemaVersion = 8;
+        internal const int CurrentSchemaVersion = 9;
         private readonly string _connectionString;
 
         public string DatabasePath { get; }
@@ -46,7 +46,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
             using (var connection = OpenConnection())
             using (var transaction = connection.BeginTransaction())
             {
-                InsertIssue(connection, transaction, issue);
+                var issueNumber = InsertIssue(connection, transaction, issue);
                 InsertHistory(
                     connection,
                     transaction,
@@ -56,6 +56,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
                     issue.CreatedAtUtc,
                     CreateCreationChanges(issue));
                 transaction.Commit();
+                issue.AssignIssueNumber(issueNumber);
             }
         }
 
@@ -99,7 +100,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
                     }
                 }
 
-                InsertIssue(connection, transaction, issue);
+                var issueNumber = InsertIssue(connection, transaction, issue);
                 InsertHistory(
                     connection,
                     transaction,
@@ -110,6 +111,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
                     CreateCreationChanges(issue));
 
                 transaction.Commit();
+                issue.AssignIssueNumber(issueNumber);
                 return true;
             }
         }
@@ -139,6 +141,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
 
             var addedCount = 0;
             var importedSources = new HashSet<string>(StringComparer.Ordinal);
+            var insertedIssueNumbers = new List<KeyValuePair<Issue, long>>();
             using (var connection = OpenConnection())
             using (var transaction = connection.BeginTransaction())
             {
@@ -175,7 +178,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
                         }
                     }
 
-                    InsertIssue(connection, transaction, issue);
+                    var issueNumber = InsertIssue(connection, transaction, issue);
                     InsertHistory(
                         connection,
                         transaction,
@@ -184,10 +187,17 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
                         GetActorName(),
                         issue.CreatedAtUtc,
                         CreateCreationChanges(issue));
+                    insertedIssueNumbers.Add(
+                        new KeyValuePair<Issue, long>(issue, issueNumber));
                     addedCount++;
                 }
 
                 transaction.Commit();
+            }
+
+            foreach (var insertedIssue in insertedIssueNumbers)
+            {
+                insertedIssue.Key.AssignIssueNumber(insertedIssue.Value);
             }
 
             return addedCount;
@@ -666,9 +676,10 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
             {
                 command.CommandText =
                     @"SELECT Id, Title, Description, Status, Priority, Assignee, CreatedAtUtc, UpdatedAtUtc,
-                             SourceType, SourceReference, ViewpointReference, DueDate, Level, Location
+                             SourceType, SourceReference, ViewpointReference, DueDate, Level, Location,
+                             IssueNumber
                       FROM Issues
-                      ORDER BY CreatedAtUtc DESC;";
+                      ORDER BY IssueNumber DESC;";
 
                 using (var reader = command.ExecuteReader())
                 {
@@ -959,6 +970,18 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
                 version = 8;
             }
 
+            if (version == 8)
+            {
+                using (var connection = OpenConnection())
+                using (var transaction = connection.BeginTransaction())
+                {
+                    MigrateVersion8To9(connection, transaction);
+                    transaction.Commit();
+                }
+
+                version = 9;
+            }
+
             if (version != CurrentSchemaVersion)
             {
                 throw new InvalidDataException(
@@ -966,6 +989,38 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
                         CultureInfo.InvariantCulture,
                         "Unsupported issue database schema version: {0}.",
                         version));
+            }
+        }
+
+        internal static void MigrateVersion8To9(
+            SQLiteConnection connection,
+            SQLiteTransaction transaction)
+        {
+            using (var command = connection.CreateCommand())
+            {
+                command.Transaction = transaction;
+                command.CommandText =
+                    @"ALTER TABLE Issues
+                      ADD COLUMN IssueNumber INTEGER NOT NULL DEFAULT 0;
+                      UPDATE Issues
+                      SET IssueNumber =
+                          (SELECT COUNT(*)
+                           FROM Issues AS earlier
+                           WHERE earlier.CreatedAtUtc < Issues.CreatedAtUtc
+                              OR (earlier.CreatedAtUtc = Issues.CreatedAtUtc
+                                  AND earlier.rowid <= Issues.rowid));
+                      CREATE UNIQUE INDEX UX_Issues_IssueNumber
+                      ON Issues (IssueNumber);
+                      CREATE TABLE IssueNumberSequence
+                      (
+                          Id INTEGER NOT NULL PRIMARY KEY CHECK (Id = 1),
+                          NextNumber INTEGER NOT NULL CHECK (NextNumber > 0)
+                      );
+                      INSERT INTO IssueNumberSequence (Id, NextNumber)
+                      SELECT 1, COALESCE(MAX(IssueNumber), 0) + 1
+                      FROM Issues;
+                      UPDATE SchemaInfo SET Version = 9 WHERE Id = 1;";
+                command.ExecuteNonQuery();
             }
         }
 
@@ -992,23 +1047,66 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
             }
         }
 
-        private static void InsertIssue(
+        private static long InsertIssue(
             SQLiteConnection connection,
             SQLiteTransaction transaction,
             Issue issue)
         {
+            if (issue.IssueNumber != 0)
+            {
+                throw new InvalidOperationException(
+                    "An issue number is assigned only when a new issue is saved.");
+            }
+
+            var issueNumber = AllocateIssueNumber(connection, transaction);
             using (var command = connection.CreateCommand())
             {
                 command.Transaction = transaction;
                 command.CommandText =
                     @"INSERT INTO Issues
                       (Id, Title, Description, Status, Priority, Assignee, CreatedAtUtc, UpdatedAtUtc,
-                       SourceType, SourceReference, ViewpointReference, DueDate, Level, Location)
+                       SourceType, SourceReference, ViewpointReference, DueDate, Level, Location, IssueNumber)
                       VALUES
                       (@Id, @Title, @Description, @Status, @Priority, @Assignee, @CreatedAtUtc, @UpdatedAtUtc,
-                       @SourceType, @SourceReference, @ViewpointReference, @DueDate, @Level, @Location);";
+                       @SourceType, @SourceReference, @ViewpointReference, @DueDate, @Level, @Location,
+                       @IssueNumber);";
                 AddIssueParameters(command, issue, true);
+                command.Parameters.AddWithValue("@IssueNumber", issueNumber);
                 command.ExecuteNonQuery();
+            }
+
+            return issueNumber;
+        }
+
+        private static long AllocateIssueNumber(
+            SQLiteConnection connection,
+            SQLiteTransaction transaction)
+        {
+            using (var command = connection.CreateCommand())
+            {
+                command.Transaction = transaction;
+                command.CommandText =
+                    @"UPDATE IssueNumberSequence
+                      SET NextNumber = NextNumber + 1
+                      WHERE Id = 1;";
+                if (command.ExecuteNonQuery() != 1)
+                {
+                    throw new InvalidDataException(
+                        "The issue number sequence is missing or invalid.");
+                }
+
+                command.CommandText =
+                    "SELECT NextNumber - 1 FROM IssueNumberSequence WHERE Id = 1;";
+                var issueNumber = Convert.ToInt64(
+                    command.ExecuteScalar(),
+                    CultureInfo.InvariantCulture);
+                if (issueNumber <= 0)
+                {
+                    throw new InvalidDataException(
+                        "The issue number sequence contains an invalid value.");
+                }
+
+                return issueNumber;
             }
         }
 
@@ -1022,7 +1120,8 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
                 command.Transaction = transaction;
                 command.CommandText =
                     @"SELECT Id, Title, Description, Status, Priority, Assignee, CreatedAtUtc, UpdatedAtUtc,
-                             SourceType, SourceReference, ViewpointReference, DueDate, Level, Location
+                             SourceType, SourceReference, ViewpointReference, DueDate, Level, Location,
+                             IssueNumber
                       FROM Issues
                       WHERE Id = @Id;";
                 command.Parameters.AddWithValue("@Id", issueId.ToString("D"));
@@ -1077,7 +1176,8 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
                 reader.IsDBNull(10) ? string.Empty : reader.GetString(10),
                 reader.IsDBNull(11) ? (DateTime?)null : ParseDueDate(reader.GetString(11)),
                 reader.GetString(12),
-                reader.GetString(13));
+                reader.GetString(13),
+                reader.GetInt64(14));
         }
 
         private static void InsertHistory(

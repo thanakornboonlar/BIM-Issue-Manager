@@ -1,4 +1,5 @@
 using System;
+using System.Globalization;
 
 namespace BIMIssueManager.AddIn.Domain
 {
@@ -43,6 +44,16 @@ namespace BIMIssueManager.AddIn.Domain
     public sealed class Issue
     {
         public Guid Id { get; }
+        public long IssueNumber { get; private set; }
+        public string DisplayId
+        {
+            get
+            {
+                return IssueNumber <= 0
+                    ? string.Empty
+                    : "ISSUE-" + IssueNumber.ToString("D3", CultureInfo.InvariantCulture);
+            }
+        }
         public string Title { get; private set; }
         public string Description { get; private set; }
         public IssueStatus Status { get; private set; }
@@ -94,7 +105,8 @@ namespace BIMIssueManager.AddIn.Domain
             string viewpointReference = null,
             DateTime? dueDate = null,
             string level = null,
-            string location = null)
+            string location = null,
+            long issueNumber = 0)
         {
             if (id == Guid.Empty)
             {
@@ -112,6 +124,7 @@ namespace BIMIssueManager.AddIn.Domain
             }
 
             Id = id;
+            SetIssueNumber(issueNumber);
             CreatedAtUtc = createdAtUtc;
             UpdatedAtUtc = updatedAtUtc;
             SetValues(title, description, status, priority, assignee);
@@ -119,6 +132,32 @@ namespace BIMIssueManager.AddIn.Domain
             SetViewpointReference(viewpointReference);
             DueDate = NormalizeDueDate(dueDate);
             SetLocationAndLevel(level, location);
+        }
+
+        internal void AssignIssueNumber(long issueNumber)
+        {
+            if (issueNumber <= 0)
+            {
+                throw new ArgumentOutOfRangeException(nameof(issueNumber));
+            }
+
+            if (IssueNumber != 0 && IssueNumber != issueNumber)
+            {
+                throw new InvalidOperationException(
+                    "The issue already has a different issue number.");
+            }
+
+            IssueNumber = issueNumber;
+        }
+
+        private void SetIssueNumber(long issueNumber)
+        {
+            if (issueNumber < 0)
+            {
+                throw new ArgumentOutOfRangeException(nameof(issueNumber));
+            }
+
+            IssueNumber = issueNumber;
         }
 
         public void Update(

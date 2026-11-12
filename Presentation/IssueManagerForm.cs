@@ -495,6 +495,15 @@ namespace BIMIssueManager.AddIn.Presentation
                 RowTemplate = { Height = 64 }
             };
 
+            grid.Columns.Add(new DataGridViewTextBoxColumn
+            {
+                Name = "Issue ID",
+                HeaderText = "ISSUE ID",
+                DataPropertyName = nameof(Issue.DisplayId),
+                ReadOnly = true,
+                AutoSizeMode = DataGridViewAutoSizeColumnMode.AllCells,
+                SortMode = DataGridViewColumnSortMode.NotSortable
+            });
             grid.Columns.Add(new DataGridViewImageColumn
             {
                 Name = "Thumbnail",
@@ -786,7 +795,8 @@ namespace BIMIssueManager.AddIn.Presentation
                 issue.ViewpointReference,
                 dueDate,
                 levelValue,
-                locationValue);
+                locationValue,
+                issue.IssueNumber);
 
             BeginInvoke(new Action(() => SaveIssueGridChanges(updatedIssue)));
         }

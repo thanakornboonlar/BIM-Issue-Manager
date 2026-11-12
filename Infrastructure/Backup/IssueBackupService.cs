@@ -367,15 +367,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.Backup
                     {
                         using (var transaction = connection.BeginTransaction())
                         {
-                            command.Transaction = transaction;
-                            command.CommandText =
-                                @"ALTER TABLE Issues ADD COLUMN Level TEXT NOT NULL DEFAULT '';
-                                  ALTER TABLE Issues ADD COLUMN Location TEXT NOT NULL DEFAULT '';
-                                  UPDATE SchemaInfo SET Version = @Version WHERE Id = 1;";
-                            command.Parameters.AddWithValue(
-                                "@Version",
-                                DatabaseSchemaVersion);
-                            command.ExecuteNonQuery();
+                            IssueDatabase.MigrateVersion8To9(connection, transaction);
                             transaction.Commit();
                         }
                     }
@@ -390,8 +382,12 @@ namespace BIMIssueManager.AddIn.Infrastructure.Backup
                         {
                             "Id", "Title", "Description", "Status", "Priority", "Assignee",
                             "CreatedAtUtc", "UpdatedAtUtc", "SourceType", "SourceReference",
-                            "ViewpointReference", "DueDate", "Level", "Location"
+                            "ViewpointReference", "DueDate", "Level", "Location", "IssueNumber"
                         }
+                    },
+                    {
+                        "IssueNumberSequence",
+                        new[] { "Id", "NextNumber" }
                     },
                     {
                         "IssueHistory",

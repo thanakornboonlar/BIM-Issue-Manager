@@ -234,7 +234,8 @@ namespace BIMIssueManager.AddIn.Presentation
                         _viewpointReference,
                         dueDate,
                         level,
-                        location);
+                        location,
+                        _originalIssue.IssueNumber);
 
                 DialogResult = DialogResult.OK;
                 Close();
