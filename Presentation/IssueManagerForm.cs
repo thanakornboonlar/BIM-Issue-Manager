@@ -25,6 +25,7 @@ namespace BIMIssueManager.AddIn.Presentation
         private readonly BindingSource _bindingSource;
         private readonly DataGridView _issuesGrid;
         private readonly Button _editButton;
+        private readonly Button _deleteButton;
         private readonly Button _historyButton;
         private readonly Button _importExcelButton;
         private readonly Button _exportExcelButton;
@@ -56,6 +57,8 @@ namespace BIMIssueManager.AddIn.Presentation
         private readonly BcfService _bcfService;
         private readonly IssueImageService _imageService;
         private IList<Issue> _allIssues = new List<Issue>();
+        private readonly Dictionary<Guid, Image> _issueThumbnails =
+            new Dictionary<Guid, Image>();
 
         public IssueManagerForm(
             IssueDatabase database,
@@ -75,9 +78,22 @@ namespace BIMIssueManager.AddIn.Presentation
             _backupService = new IssueBackupService(database, modelKey);
             _bindingSource = new BindingSource();
             _issuesGrid = CreateIssuesGrid();
+            ConfigureIssueContextMenu();
+            _issuesGrid.CellFormatting += FormatThumbnailCell;
+            _issuesGrid.DataBindingComplete += IssuesGrid_DataBindingComplete;
+            _issuesGrid.CurrentCellDirtyStateChanged +=
+                IssuesGrid_CurrentCellDirtyStateChanged;
+            _issuesGrid.CellEndEdit += IssuesGrid_CellEndEdit;
+            FormClosed += (sender, args) => ClearIssueThumbnails();
             _editButton = new Button
             {
                 Text = "Edit",
+                AutoSize = true,
+                Enabled = false
+            };
+            _deleteButton = new Button
+            {
+                Text = "Delete",
                 AutoSize = true,
                 Enabled = false
             };
@@ -202,6 +218,7 @@ namespace BIMIssueManager.AddIn.Presentation
             };
             newButton.Click += NewButton_Click;
             _editButton.Click += EditButton_Click;
+            _deleteButton.Click += DeleteButton_Click;
             _historyButton.Click += HistoryButton_Click;
             _importExcelButton.Click += ImportExcelButton_Click;
             _exportExcelButton.Click += ExportExcelButton_Click;
@@ -214,6 +231,7 @@ namespace BIMIssueManager.AddIn.Presentation
             refreshButton.Click += (sender, args) => ReloadIssues();
             toolbar.Controls.Add(newButton);
             toolbar.Controls.Add(_editButton);
+            toolbar.Controls.Add(_deleteButton);
             toolbar.Controls.Add(_historyButton);
             toolbar.Controls.Add(_importExcelButton);
             toolbar.Controls.Add(_exportExcelButton);
@@ -297,6 +315,47 @@ namespace BIMIssueManager.AddIn.Presentation
 
             _issuesGrid.SelectionChanged += (sender, args) => ShowSelectedIssue();
             _bindingSource.CurrentChanged += (sender, args) => ShowSelectedIssue();
+        }
+
+        private void ConfigureIssueContextMenu()
+        {
+            var contextMenu = new ContextMenuStrip();
+            var editItem = contextMenu.Items.Add("Edit");
+            var deleteItem = contextMenu.Items.Add("Delete");
+            editItem.Click += EditButton_Click;
+            deleteItem.Click += DeleteButton_Click;
+            contextMenu.Opening += (sender, args) =>
+            {
+                if (_bindingSource.Current as Issue == null)
+                {
+                    args.Cancel = true;
+                }
+            };
+
+            _issuesGrid.ContextMenuStrip = contextMenu;
+            _issuesGrid.MouseDown += IssuesGrid_MouseDown;
+        }
+
+        private void IssuesGrid_MouseDown(object sender, MouseEventArgs e)
+        {
+            if (e.Button != MouseButtons.Right)
+            {
+                return;
+            }
+
+            var hit = _issuesGrid.HitTest(e.X, e.Y);
+            if (hit.RowIndex < 0)
+            {
+                _issuesGrid.ClearSelection();
+                _issuesGrid.CurrentCell = null;
+                return;
+            }
+
+            _issuesGrid.ClearSelection();
+            var row = _issuesGrid.Rows[hit.RowIndex];
+            row.Selected = true;
+            _issuesGrid.CurrentCell = row.Cells[
+                hit.ColumnIndex >= 0 ? hit.ColumnIndex : 0];
         }
 
         private static ComboBox CreateFilterCombo(int width)
@@ -430,35 +489,179 @@ namespace BIMIssueManager.AddIn.Presentation
                 AutoGenerateColumns = false,
                 Dock = DockStyle.Fill,
                 MultiSelect = false,
-                ReadOnly = true,
+                ReadOnly = false,
                 RowHeadersVisible = false,
-                SelectionMode = DataGridViewSelectionMode.FullRowSelect
+                SelectionMode = DataGridViewSelectionMode.FullRowSelect,
+                RowTemplate = { Height = 64 }
             };
 
+            grid.Columns.Add(new DataGridViewImageColumn
+            {
+                Name = "Thumbnail",
+                HeaderText = "Image",
+                ValueType = typeof(Image),
+                AutoSizeMode = DataGridViewAutoSizeColumnMode.None,
+                Width = 82,
+                ReadOnly = true,
+                ImageLayout = DataGridViewImageCellLayout.Zoom,
+                SortMode = DataGridViewColumnSortMode.NotSortable
+            });
             grid.Columns.Add(CreateColumn("Title", "Title", DataGridViewAutoSizeColumnMode.Fill));
-            grid.Columns.Add(CreateColumn("Status", "Status", DataGridViewAutoSizeColumnMode.AllCells));
-            grid.CellFormatting += FormatStatusCell;
-            grid.Columns.Add(CreateColumn("Priority", "Priority", DataGridViewAutoSizeColumnMode.AllCells));
-            grid.Columns.Add(CreateColumn("Assignee", "Assignee", DataGridViewAutoSizeColumnMode.AllCells));
-            grid.Columns.Add(CreateColumn("Due date", "DueDate", DataGridViewAutoSizeColumnMode.AllCells));
+            grid.Columns.Add(CreateEditableTextColumn(
+                "Level",
+                DataGridViewAutoSizeColumnMode.AllCells));
+            grid.Columns.Add(CreateEditableTextColumn(
+                "Location",
+                DataGridViewAutoSizeColumnMode.AllCells));
+            grid.Columns.Add(new DataGridViewComboBoxColumn
+            {
+                Name = "Status",
+                HeaderText = "Status",
+                ValueType = typeof(IssueStatus),
+                DataSource = Enum.GetValues(typeof(IssueStatus))
+                    .Cast<IssueStatus>()
+                    .Select(status => new KeyValuePair<IssueStatus, string>(
+                        status,
+                        IssueStatusDisplay.GetDisplayName(status)))
+                    .ToList(),
+                ValueMember = "Key",
+                DisplayMember = "Value",
+                DisplayStyle = DataGridViewComboBoxDisplayStyle.ComboBox,
+                FlatStyle = FlatStyle.Flat,
+                AutoSizeMode = DataGridViewAutoSizeColumnMode.AllCells
+            });
+            grid.Columns.Add(new DataGridViewComboBoxColumn
+            {
+                Name = "Priority",
+                HeaderText = "Priority",
+                ValueType = typeof(IssuePriority),
+                DataSource = Enum.GetValues(typeof(IssuePriority))
+                    .Cast<IssuePriority>()
+                    .Select(priority => new KeyValuePair<IssuePriority, string>(
+                        priority,
+                        priority.ToString()))
+                    .ToList(),
+                ValueMember = "Key",
+                DisplayMember = "Value",
+                DisplayStyle = DataGridViewComboBoxDisplayStyle.ComboBox,
+                FlatStyle = FlatStyle.Flat,
+                AutoSizeMode = DataGridViewAutoSizeColumnMode.AllCells
+            });
+            grid.Columns.Add(new DataGridViewComboBoxColumn
+            {
+                Name = "Assignee",
+                HeaderText = "Assignee",
+                ValueType = typeof(string),
+                DataSource = new List<KeyValuePair<string, string>>
+                {
+                    new KeyValuePair<string, string>(string.Empty, "Unassigned")
+                },
+                ValueMember = "Key",
+                DisplayMember = "Value",
+                DisplayStyle = DataGridViewComboBoxDisplayStyle.ComboBox,
+                FlatStyle = FlatStyle.Flat,
+                AutoSizeMode = DataGridViewAutoSizeColumnMode.AllCells
+            });
+            grid.Columns.Add(new DataGridViewDateTimePickerColumn
+            {
+                Name = "Due date",
+                HeaderText = "Due date",
+                ValueType = typeof(DateTime),
+                DefaultCellStyle =
+                {
+                    Format = "d",
+                    NullValue = "(none)"
+                },
+                AutoSizeMode = DataGridViewAutoSizeColumnMode.AllCells
+            });
             grid.Columns.Add(CreateColumn("Source", "SourceType", DataGridViewAutoSizeColumnMode.AllCells));
             grid.DataSource = null;
             return grid;
         }
 
-        private static void FormatStatusCell(
+        private void FormatThumbnailCell(
             object sender,
             DataGridViewCellFormattingEventArgs args)
         {
             if (args.RowIndex < 0
-                || args.ColumnIndex != 1
-                || !(args.Value is IssueStatus))
+                || args.ColumnIndex < 0
+                || _issuesGrid.Columns[args.ColumnIndex].Name != "Thumbnail")
             {
                 return;
             }
 
-            args.Value = IssueStatusDisplay.GetDisplayName((IssueStatus)args.Value);
+            var issue = _issuesGrid.Rows[args.RowIndex].DataBoundItem as Issue;
+            Image thumbnail;
+            if (issue == null
+                || !_issueThumbnails.TryGetValue(issue.Id, out thumbnail))
+            {
+                return;
+            }
+
+            args.Value = thumbnail;
             args.FormattingApplied = true;
+        }
+
+        private void LoadIssueThumbnails(IEnumerable<Issue> issues)
+        {
+            ClearIssueThumbnails();
+            foreach (var issue in issues)
+            {
+                try
+                {
+                    var image = _imageService.GetIssueImages(issue.Id).FirstOrDefault();
+                    if (image == null)
+                    {
+                        continue;
+                    }
+
+                    var imagePath = _imageService.GetImagePath(image);
+                    if (!File.Exists(imagePath))
+                    {
+                        continue;
+                    }
+
+                    using (var source = Image.FromFile(imagePath))
+                    {
+                        const int width = 72;
+                        const int height = 54;
+                        var thumbnail = new Bitmap(width, height);
+                        using (var graphics = System.Drawing.Graphics.FromImage(thumbnail))
+                        {
+                            graphics.Clear(System.Drawing.Color.WhiteSmoke);
+                            graphics.InterpolationMode =
+                                System.Drawing.Drawing2D.InterpolationMode.HighQualityBicubic;
+                            var scale = Math.Min(
+                                (double)width / source.Width,
+                                (double)height / source.Height);
+                            var drawWidth = Math.Max(1, (int)(source.Width * scale));
+                            var drawHeight = Math.Max(1, (int)(source.Height * scale));
+                            var destination = new Rectangle(
+                                (width - drawWidth) / 2,
+                                (height - drawHeight) / 2,
+                                drawWidth,
+                                drawHeight);
+                            graphics.DrawImage(source, destination);
+                        }
+
+                        _issueThumbnails[issue.Id] = thumbnail;
+                    }
+                }
+                catch (Exception exception) when (IsImageOperationError(exception))
+                {
+                    // Keep the issue visible even when one snapshot is unavailable or invalid.
+                }
+            }
+        }
+
+        private void ClearIssueThumbnails()
+        {
+            foreach (var thumbnail in _issueThumbnails.Values)
+            {
+                thumbnail.Dispose();
+            }
+
+            _issueThumbnails.Clear();
         }
 
         private static DataGridViewTextBoxColumn CreateColumn(
@@ -470,16 +673,153 @@ namespace BIMIssueManager.AddIn.Presentation
             {
                 HeaderText = header,
                 DataPropertyName = property,
+                ReadOnly = true,
                 AutoSizeMode = sizing,
                 SortMode = DataGridViewColumnSortMode.Automatic
             };
+        }
+
+        private static DataGridViewTextBoxColumn CreateEditableTextColumn(
+            string name,
+            DataGridViewAutoSizeColumnMode sizing)
+        {
+            return new DataGridViewTextBoxColumn
+            {
+                Name = name,
+                HeaderText = name,
+                AutoSizeMode = sizing,
+                SortMode = DataGridViewColumnSortMode.Automatic
+            };
+        }
+
+        private void IssuesGrid_DataBindingComplete(
+            object sender,
+            DataGridViewBindingCompleteEventArgs e)
+        {
+            foreach (DataGridViewRow row in _issuesGrid.Rows)
+            {
+                var issue = row.DataBoundItem as Issue;
+                if (issue == null)
+                {
+                    continue;
+                }
+
+                row.Cells["Status"].Value = issue.Status;
+                row.Cells["Priority"].Value = issue.Priority;
+                row.Cells["Level"].Value = issue.Level;
+                row.Cells["Location"].Value = issue.Location;
+                row.Cells["Assignee"].Value = issue.Assignee;
+                row.Cells["Due date"].Value = issue.DueDate.HasValue
+                    ? (object)issue.DueDate.Value.Date
+                    : null;
+            }
+        }
+
+        private void IssuesGrid_CurrentCellDirtyStateChanged(object sender, EventArgs e)
+        {
+            if (_issuesGrid.IsCurrentCellDirty
+                && (_issuesGrid.CurrentCell is DataGridViewComboBoxCell
+                    || _issuesGrid.CurrentCell is DataGridViewDateTimePickerCell))
+            {
+                _issuesGrid.CommitEdit(DataGridViewDataErrorContexts.Commit);
+            }
+        }
+
+        private void IssuesGrid_CellEndEdit(object sender, DataGridViewCellEventArgs e)
+        {
+            if (e.RowIndex < 0
+                || e.ColumnIndex < 0
+                || (_issuesGrid.Columns[e.ColumnIndex].Name != "Status"
+                    && _issuesGrid.Columns[e.ColumnIndex].Name != "Priority"
+                    && _issuesGrid.Columns[e.ColumnIndex].Name != "Assignee"
+                    && _issuesGrid.Columns[e.ColumnIndex].Name != "Due date"
+                    && _issuesGrid.Columns[e.ColumnIndex].Name != "Level"
+                    && _issuesGrid.Columns[e.ColumnIndex].Name != "Location"))
+            {
+                return;
+            }
+
+            var row = _issuesGrid.Rows[e.RowIndex];
+            var issue = row.DataBoundItem as Issue;
+            var statusValue = row.Cells["Status"].Value;
+            var priorityValue = row.Cells["Priority"].Value;
+            var assigneeValue = row.Cells["Assignee"].Value as string ?? string.Empty;
+            var dueDateValue = row.Cells["Due date"].Value;
+            var levelValue = row.Cells["Level"].Value as string ?? string.Empty;
+            var locationValue = row.Cells["Location"].Value as string ?? string.Empty;
+            if (issue == null
+                || !(statusValue is IssueStatus)
+                || !(priorityValue is IssuePriority)
+                || (dueDateValue != null
+                    && dueDateValue != DBNull.Value
+                    && !(dueDateValue is DateTime)))
+            {
+                return;
+            }
+
+            var status = (IssueStatus)statusValue;
+            var priority = (IssuePriority)priorityValue;
+            var dueDate = dueDateValue is DateTime
+                ? (DateTime?)((DateTime)dueDateValue).Date
+                : null;
+            if (issue.Status == status
+                && issue.Priority == priority
+                && string.Equals(issue.Assignee, assigneeValue, StringComparison.Ordinal)
+                && issue.DueDate == dueDate
+                && string.Equals(issue.Level, levelValue, StringComparison.Ordinal)
+                && string.Equals(issue.Location, locationValue, StringComparison.Ordinal))
+            {
+                return;
+            }
+
+            var updatedIssue = new Issue(
+                issue.Id,
+                issue.Title,
+                issue.Description,
+                status,
+                priority,
+                assigneeValue,
+                issue.CreatedAtUtc,
+                DateTime.UtcNow,
+                issue.SourceType,
+                issue.SourceReference,
+                issue.ViewpointReference,
+                dueDate,
+                levelValue,
+                locationValue);
+
+            BeginInvoke(new Action(() => SaveIssueGridChanges(updatedIssue)));
+        }
+
+        private void SaveIssueGridChanges(Issue updatedIssue)
+        {
+            if (IsDisposed || Disposing)
+            {
+                return;
+            }
+
+            RunStorageAction(() =>
+            {
+                try
+                {
+                    _database.Update(updatedIssue);
+                }
+                finally
+                {
+                    ReloadIssues();
+                }
+            });
         }
 
         private void ReloadIssues()
         {
             RunStorageAction(() =>
             {
-                _allIssues = _database.GetAll();
+                var issues = _database.GetAll();
+                _issuesGrid.DataSource = null;
+                _bindingSource.DataSource = null;
+                _allIssues = issues;
+                LoadIssueThumbnails(_allIssues);
                 RefreshAssigneeFilter();
                 ApplyFilters();
             });
@@ -495,6 +835,20 @@ namespace BIMIssueManager.AddIn.Presentation
             var selectedAssignee = _assigneeFilter.SelectedIndex > 0
                 ? _assigneeFilter.SelectedItem as string
                 : null;
+            var assignees = _allIssues
+                .Select(issue => issue.Assignee)
+                .Where(assignee => !string.IsNullOrWhiteSpace(assignee))
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .OrderBy(assignee => assignee, StringComparer.OrdinalIgnoreCase)
+                .ToList();
+            var assigneeOptions = new List<KeyValuePair<string, string>>
+            {
+                new KeyValuePair<string, string>(string.Empty, "Unassigned")
+            };
+            assigneeOptions.AddRange(assignees.Select(assignee =>
+                new KeyValuePair<string, string>(assignee, assignee)));
+            ((DataGridViewComboBoxColumn)_issuesGrid.Columns["Assignee"]).DataSource =
+                assigneeOptions;
 
             _assigneeFilter.BeginUpdate();
             try
@@ -502,11 +856,7 @@ namespace BIMIssueManager.AddIn.Presentation
                 _assigneeFilter.Items.Clear();
                 _assigneeFilter.Items.Add("All assignees");
 
-                foreach (var assignee in _allIssues
-                    .Select(issue => issue.Assignee)
-                    .Where(assignee => !string.IsNullOrWhiteSpace(assignee))
-                    .Distinct(StringComparer.OrdinalIgnoreCase)
-                    .OrderBy(assignee => assignee, StringComparer.OrdinalIgnoreCase))
+                foreach (var assignee in assignees)
                 {
                     _assigneeFilter.Items.Add(assignee);
                 }
@@ -728,6 +1078,7 @@ namespace BIMIssueManager.AddIn.Presentation
         {
             var issue = _bindingSource.Current as Issue;
             _editButton.Enabled = issue != null;
+            _deleteButton.Enabled = issue != null;
             _historyButton.Enabled = issue != null;
             _saveViewpointButton.Enabled = issue != null;
             _issueImagesButton.Enabled = issue != null;
@@ -1185,6 +1536,39 @@ namespace BIMIssueManager.AddIn.Presentation
             {
                 dialog.ShowDialog(this);
             }
+        }
+
+        private void DeleteButton_Click(object sender, EventArgs e)
+        {
+            var issue = _bindingSource.Current as Issue;
+            if (issue == null)
+            {
+                return;
+            }
+
+            var confirmation = MessageBox.Show(
+                this,
+                "Delete issue \"" + issue.Title + "\"? Its history and attached images will also be deleted. "
+                    + "Any saved viewpoint in the Navisworks model will remain.",
+                "Delete issue",
+                MessageBoxButtons.YesNo,
+                MessageBoxIcon.Warning);
+            if (confirmation != DialogResult.Yes)
+            {
+                return;
+            }
+
+            RunStorageAction(() =>
+            {
+                try
+                {
+                    _imageService.DeleteIssue(issue.Id);
+                }
+                finally
+                {
+                    ReloadIssues();
+                }
+            });
         }
 
         private void ExportExcelButton_Click(object sender, EventArgs e)

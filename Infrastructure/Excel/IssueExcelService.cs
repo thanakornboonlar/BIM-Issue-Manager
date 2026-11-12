@@ -17,6 +17,8 @@ namespace BIMIssueManager.AddIn.Infrastructure.Excel
         public string Priority { get; }
         public string Assignee { get; }
         public string DueDate { get; }
+        public string Level { get; }
+        public string Location { get; }
         public string SourceType { get; }
         public string Result { get; }
         public string Details { get; }
@@ -30,6 +32,8 @@ namespace BIMIssueManager.AddIn.Infrastructure.Excel
             string priority,
             string assignee,
             string dueDate,
+            string level,
+            string location,
             string sourceType,
             string result,
             string details,
@@ -42,6 +46,8 @@ namespace BIMIssueManager.AddIn.Infrastructure.Excel
             Priority = priority;
             Assignee = assignee;
             DueDate = dueDate;
+            Level = level;
+            Location = location;
             SourceType = sourceType;
             Result = result;
             Details = details;
@@ -69,7 +75,9 @@ namespace BIMIssueManager.AddIn.Infrastructure.Excel
             "Assignee",
             "SourceType",
             "SourceReference",
-            "DueDate"
+            "DueDate",
+            "Level",
+            "Location"
         };
 
         public void Export(IEnumerable<Issue> issues, string filePath)
@@ -193,7 +201,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.Excel
             }
 
             var headerValues = ReadRowValues(headerRow, sharedStrings);
-            for (var column = 0; column < Headers.Length - 1; column++)
+            for (var column = 0; column < 7; column++)
             {
                 string actualHeader;
                 headerValues.TryGetValue(column + 1, out actualHeader);
@@ -212,16 +220,27 @@ namespace BIMIssueManager.AddIn.Infrastructure.Excel
                 }
             }
 
-            string dueDateHeader;
-            if (headerValues.TryGetValue(Headers.Length, out dueDateHeader)
-                && !string.IsNullOrWhiteSpace(dueDateHeader)
-                && !string.Equals(
-                    dueDateHeader.Trim(),
-                    Headers[Headers.Length - 1],
-                    StringComparison.OrdinalIgnoreCase))
+            var missingOptionalHeader = false;
+            for (var column = 7; column < Headers.Length; column++)
             {
-                throw new InvalidDataException(
-                    "The optional eighth column must be 'DueDate'.");
+                string actualHeader;
+                headerValues.TryGetValue(column + 1, out actualHeader);
+                actualHeader = (actualHeader ?? string.Empty).Trim();
+                if (actualHeader.Length == 0)
+                {
+                    missingOptionalHeader = true;
+                    continue;
+                }
+
+                if (missingOptionalHeader
+                    || !string.Equals(
+                        actualHeader,
+                        Headers[column],
+                        StringComparison.OrdinalIgnoreCase))
+                {
+                    throw new InvalidDataException(
+                        "Optional columns must be DueDate, Level, and Location in that order.");
+                }
             }
         }
 
@@ -676,11 +695,15 @@ namespace BIMIssueManager.AddIn.Infrastructure.Excel
             IList<Issue> issues)
         {
             var lastRow = issues.Count + 1;
+            var lastColumnReference = GetCellReference(Headers.Length, 1);
+            var lastColumn = lastColumnReference.Substring(
+                0,
+                lastColumnReference.Length - 1);
             writer.WriteStartElement("worksheet", SpreadsheetNamespace);
             writer.WriteStartElement("dimension");
             writer.WriteAttributeString(
                 "ref",
-                "A1:H" + lastRow.ToString(CultureInfo.InvariantCulture));
+                "A1:" + lastColumn + lastRow.ToString(CultureInfo.InvariantCulture));
             writer.WriteEndElement();
             writer.WriteStartElement("sheetViews");
             writer.WriteStartElement("sheetView");
@@ -721,7 +744,9 @@ namespace BIMIssueManager.AddIn.Infrastructure.Excel
                             ? issue.DueDate.Value.ToString(
                                 "yyyy-MM-dd",
                                 CultureInfo.InvariantCulture)
-                            : string.Empty
+                            : string.Empty,
+                        issue.Level,
+                        issue.Location
                     });
             }
 
@@ -729,7 +754,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.Excel
             writer.WriteStartElement("autoFilter");
             writer.WriteAttributeString(
                 "ref",
-                "A1:H" + lastRow.ToString(CultureInfo.InvariantCulture));
+                "A1:" + lastColumn + lastRow.ToString(CultureInfo.InvariantCulture));
             writer.WriteEndElement();
             writer.WriteEndElement();
         }
@@ -789,6 +814,8 @@ namespace BIMIssueManager.AddIn.Infrastructure.Excel
             var sourceTypeText = values[5];
             var sourceReference = values[6];
             var dueDateText = values[7];
+            var level = values[8];
+            var location = values[9];
             var errors = new List<string>();
             var status = IssueStatus.Open;
             var priority = IssuePriority.Normal;
@@ -857,6 +884,8 @@ namespace BIMIssueManager.AddIn.Infrastructure.Excel
                     priorityText,
                     assignee,
                     dueDateText,
+                    level,
+                    location,
                     sourceType.ToString(),
                     "Invalid",
                     string.Join(" ", errors),
@@ -876,7 +905,9 @@ namespace BIMIssueManager.AddIn.Infrastructure.Excel
                     sourceType,
                     sourceReference,
                     null,
-                    dueDate);
+                    dueDate,
+                    level,
+                    location);
             }
             catch (ArgumentException exception)
             {
@@ -887,6 +918,8 @@ namespace BIMIssueManager.AddIn.Infrastructure.Excel
                     priorityText,
                     assignee,
                     dueDateText,
+                    level,
+                    location,
                     sourceType.ToString(),
                     "Invalid",
                     exception.Message,
@@ -906,6 +939,8 @@ namespace BIMIssueManager.AddIn.Infrastructure.Excel
                     dueDate.HasValue
                         ? dueDate.Value.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)
                         : string.Empty,
+                    level,
+                    location,
                     sourceType.ToString(),
                     "Duplicate source - skipped",
                     "An issue with this source already exists in the database or import file.",
@@ -922,6 +957,8 @@ namespace BIMIssueManager.AddIn.Infrastructure.Excel
                 dueDate.HasValue
                     ? dueDate.Value.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)
                     : string.Empty,
+                level,
+                location,
                 sourceType.ToString(),
                 "Ready to import",
                 string.Empty,

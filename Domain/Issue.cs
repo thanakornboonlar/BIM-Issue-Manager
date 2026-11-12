@@ -49,6 +49,8 @@ namespace BIMIssueManager.AddIn.Domain
         public IssuePriority Priority { get; private set; }
         public string Assignee { get; private set; }
         public DateTime? DueDate { get; private set; }
+        public string Level { get; private set; }
+        public string Location { get; private set; }
         public DateTime CreatedAtUtc { get; }
         public DateTime UpdatedAtUtc { get; private set; }
         public IssueSourceType SourceType { get; private set; }
@@ -64,7 +66,9 @@ namespace BIMIssueManager.AddIn.Domain
             IssueSourceType sourceType = IssueSourceType.Manual,
             string sourceReference = null,
             string viewpointReference = null,
-            DateTime? dueDate = null)
+            DateTime? dueDate = null,
+            string level = null,
+            string location = null)
         {
             Id = Guid.NewGuid();
             CreatedAtUtc = DateTime.UtcNow;
@@ -73,6 +77,7 @@ namespace BIMIssueManager.AddIn.Domain
             SetSource(sourceType, sourceReference);
             SetViewpointReference(viewpointReference);
             DueDate = NormalizeDueDate(dueDate);
+            SetLocationAndLevel(level, location);
         }
 
         internal Issue(
@@ -87,7 +92,9 @@ namespace BIMIssueManager.AddIn.Domain
             IssueSourceType sourceType = IssueSourceType.Manual,
             string sourceReference = null,
             string viewpointReference = null,
-            DateTime? dueDate = null)
+            DateTime? dueDate = null,
+            string level = null,
+            string location = null)
         {
             if (id == Guid.Empty)
             {
@@ -111,6 +118,7 @@ namespace BIMIssueManager.AddIn.Domain
             SetSource(sourceType, sourceReference);
             SetViewpointReference(viewpointReference);
             DueDate = NormalizeDueDate(dueDate);
+            SetLocationAndLevel(level, location);
         }
 
         public void Update(
@@ -119,10 +127,13 @@ namespace BIMIssueManager.AddIn.Domain
             IssueStatus status,
             IssuePriority priority,
             string assignee,
-            DateTime? dueDate = null)
+            DateTime? dueDate = null,
+            string level = null,
+            string location = null)
         {
             SetValues(title, description, status, priority, assignee);
             DueDate = NormalizeDueDate(dueDate);
+            SetLocationAndLevel(level ?? Level, location ?? Location);
             UpdatedAtUtc = DateTime.UtcNow;
         }
 
@@ -194,6 +205,16 @@ namespace BIMIssueManager.AddIn.Domain
             ViewpointReference = string.IsNullOrWhiteSpace(viewpointReference)
                 ? string.Empty
                 : viewpointReference.Trim();
+        }
+
+        private void SetLocationAndLevel(string level, string location)
+        {
+            Level = string.IsNullOrWhiteSpace(level)
+                ? string.Empty
+                : level.Trim();
+            Location = string.IsNullOrWhiteSpace(location)
+                ? string.Empty
+                : location.Trim();
         }
     }
 }

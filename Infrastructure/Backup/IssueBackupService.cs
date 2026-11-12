@@ -190,7 +190,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.Backup
                     0);
             }
 
-            ValidateDatabase(destinationPath);
+            ValidateDatabase(destinationPath, DatabaseSchemaVersion);
         }
 
         private void ExtractAndValidateBackup(
@@ -253,7 +253,8 @@ namespace BIMIssueManager.AddIn.Infrastructure.Backup
                         "The selected file is not a valid BIM Issue Manager backup.");
                 }
 
-                ValidateManifest(manifestEntry, attachmentEntries.Count);
+                var manifestSchemaVersion =
+                    ValidateManifest(manifestEntry, attachmentEntries.Count);
                 CopyEntry(databaseEntry, databasePath);
                 foreach (var entry in attachmentEntries)
                 {
@@ -264,13 +265,14 @@ namespace BIMIssueManager.AddIn.Infrastructure.Backup
                     Directory.CreateDirectory(Path.GetDirectoryName(destination));
                     CopyEntry(entry, destination);
                 }
+
+                ValidateDatabase(databasePath, manifestSchemaVersion);
             }
 
-            ValidateDatabase(databasePath);
             ValidateAttachmentReferences(databasePath, attachmentDirectory);
         }
 
-        private void ValidateManifest(
+        private int ValidateManifest(
             ZipArchiveEntry entry,
             int attachmentCount)
         {
@@ -311,7 +313,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.Backup
                     NumberStyles.None,
                     CultureInfo.InvariantCulture,
                     out databaseVersion)
-                || databaseVersion != DatabaseSchemaVersion
+                || !IsSupportedDatabaseSchemaVersion(databaseVersion)
                 || !string.Equals(
                     ChildValue(root, "ModelKeyHash"),
                     _modelKeyHash,
@@ -326,9 +328,13 @@ namespace BIMIssueManager.AddIn.Infrastructure.Backup
                 throw new InvalidDataException(
                     "The backup is invalid, from another model, or uses an unsupported version.");
             }
+
+            return databaseVersion;
         }
 
-        private void ValidateDatabase(string filePath)
+        private void ValidateDatabase(
+            string filePath,
+            int expectedSchemaVersion)
         {
             using (var connection = new SQLiteConnection(CreateConnectionString(filePath)))
             {
@@ -350,10 +356,28 @@ namespace BIMIssueManager.AddIn.Infrastructure.Backup
                     var version = Convert.ToInt32(
                         command.ExecuteScalar(),
                         CultureInfo.InvariantCulture);
-                    if (version != DatabaseSchemaVersion)
+                    if (version != expectedSchemaVersion
+                        || !IsSupportedDatabaseSchemaVersion(version))
                     {
                         throw new InvalidDataException(
-                            "The backup database schema version is not supported.");
+                            "The backup database schema version does not match its manifest or is not supported.");
+                    }
+
+                    if (version == DatabaseSchemaVersion - 1)
+                    {
+                        using (var transaction = connection.BeginTransaction())
+                        {
+                            command.Transaction = transaction;
+                            command.CommandText =
+                                @"ALTER TABLE Issues ADD COLUMN Level TEXT NOT NULL DEFAULT '';
+                                  ALTER TABLE Issues ADD COLUMN Location TEXT NOT NULL DEFAULT '';
+                                  UPDATE SchemaInfo SET Version = @Version WHERE Id = 1;";
+                            command.Parameters.AddWithValue(
+                                "@Version",
+                                DatabaseSchemaVersion);
+                            command.ExecuteNonQuery();
+                            transaction.Commit();
+                        }
                     }
                 }
 
@@ -366,7 +390,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.Backup
                         {
                             "Id", "Title", "Description", "Status", "Priority", "Assignee",
                             "CreatedAtUtc", "UpdatedAtUtc", "SourceType", "SourceReference",
-                            "ViewpointReference", "DueDate"
+                            "ViewpointReference", "DueDate", "Level", "Location"
                         }
                     },
                     {
@@ -405,6 +429,12 @@ namespace BIMIssueManager.AddIn.Infrastructure.Backup
                     }
                 }
             }
+        }
+
+        private static bool IsSupportedDatabaseSchemaVersion(int version)
+        {
+            return version == DatabaseSchemaVersion
+                || version == DatabaseSchemaVersion - 1;
         }
 
         private static void ValidateAttachmentReferences(

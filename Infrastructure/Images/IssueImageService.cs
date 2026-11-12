@@ -123,6 +123,35 @@ namespace BIMIssueManager.AddIn.Infrastructure.Images
             }
         }
 
+        public void DeleteIssue(Guid issueId)
+        {
+            var images = _database.DeleteIssue(issueId);
+            var failures = new List<string>();
+            foreach (var image in images)
+            {
+                var imagePath = GetImagePath(image);
+                try
+                {
+                    File.Delete(imagePath);
+                }
+                catch (IOException exception)
+                {
+                    failures.Add(imagePath + ": " + exception.Message);
+                }
+                catch (UnauthorizedAccessException exception)
+                {
+                    failures.Add(imagePath + ": " + exception.Message);
+                }
+            }
+
+            if (failures.Count > 0)
+            {
+                throw new IOException(
+                    "The issue was deleted, but some attached image files could not be deleted: "
+                        + string.Join(Environment.NewLine, failures));
+            }
+        }
+
         private string GetImagePath(Guid issueId, Guid imageId)
         {
             return GetImagePath(

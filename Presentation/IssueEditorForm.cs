@@ -18,6 +18,8 @@ namespace BIMIssueManager.AddIn.Presentation
         private readonly ComboBox _priorityComboBox;
         private readonly TextBox _assigneeTextBox;
         private readonly DateTimePicker _dueDatePicker;
+        private readonly TextBox _levelTextBox;
+        private readonly TextBox _locationTextBox;
 
         public Issue ResultIssue { get; private set; }
 
@@ -69,6 +71,8 @@ namespace BIMIssueManager.AddIn.Presentation
                 DataSource = Enum.GetValues(typeof(IssuePriority))
             };
             _assigneeTextBox = new TextBox();
+            _levelTextBox = new TextBox();
+            _locationTextBox = new TextBox();
             _dueDatePicker = new DateTimePicker
             {
                 Format = DateTimePickerFormat.Short,
@@ -86,7 +90,7 @@ namespace BIMIssueManager.AddIn.Presentation
             MinimizeBox = false;
             MaximizeBox = false;
             ShowInTaskbar = false;
-            ClientSize = new Size(560, 430);
+            ClientSize = new Size(560, 500);
 
             BuildLayout();
             LoadIssue(issue);
@@ -98,13 +102,15 @@ namespace BIMIssueManager.AddIn.Presentation
             {
                 Dock = DockStyle.Fill,
                 ColumnCount = 2,
-                RowCount = 7,
+                RowCount = 9,
                 Padding = new Padding(12)
             };
             layout.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 115));
             layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
             layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 38));
             layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+            layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 38));
+            layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 38));
             layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 38));
             layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 38));
             layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 38));
@@ -117,6 +123,8 @@ namespace BIMIssueManager.AddIn.Presentation
             AddField(layout, "Priority", _priorityComboBox, 3);
             AddField(layout, "Assignee", _assigneeTextBox, 4);
             AddField(layout, "Due date", _dueDatePicker, 5);
+            AddField(layout, "Level", _levelTextBox, 6);
+            AddField(layout, "Location", _locationTextBox, 7);
 
             var buttons = new FlowLayoutPanel
             {
@@ -137,7 +145,7 @@ namespace BIMIssueManager.AddIn.Presentation
             saveButton.Click += SaveButton_Click;
             buttons.Controls.Add(cancelButton);
             buttons.Controls.Add(saveButton);
-            layout.Controls.Add(buttons, 1, 6);
+            layout.Controls.Add(buttons, 1, 8);
 
             Controls.Add(layout);
             AcceptButton = saveButton;
@@ -175,6 +183,8 @@ namespace BIMIssueManager.AddIn.Presentation
             _statusComboBox.SelectedItem = issue.Status;
             _priorityComboBox.SelectedItem = issue.Priority;
             _assigneeTextBox.Text = issue.Assignee;
+            _levelTextBox.Text = issue.Level;
+            _locationTextBox.Text = issue.Location;
             if (issue.DueDate.HasValue)
             {
                 _dueDatePicker.Value = issue.DueDate.Value;
@@ -192,6 +202,8 @@ namespace BIMIssueManager.AddIn.Presentation
             DateTime? dueDate = _dueDatePicker.Checked
                 ? (DateTime?)_dueDatePicker.Value.Date
                 : null;
+            var level = _levelTextBox.Text;
+            var location = _locationTextBox.Text;
 
             try
             {
@@ -205,7 +217,9 @@ namespace BIMIssueManager.AddIn.Presentation
                         _sourceType,
                         _sourceReference,
                         _viewpointReference,
-                        dueDate)
+                        dueDate,
+                        level,
+                        location)
                     : new Issue(
                         _originalIssue.Id,
                         title,
@@ -218,7 +232,9 @@ namespace BIMIssueManager.AddIn.Presentation
                         _sourceType,
                         _sourceReference,
                         _viewpointReference,
-                        dueDate);
+                        dueDate,
+                        level,
+                        location);
 
                 DialogResult = DialogResult.OK;
                 Close();

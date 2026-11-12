@@ -12,7 +12,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
 {
     public sealed class IssueDatabase
     {
-        internal const int CurrentSchemaVersion = 7;
+        internal const int CurrentSchemaVersion = 8;
         private readonly string _connectionString;
 
         public string DatabasePath { get; }
@@ -250,8 +250,10 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
                               UpdatedAtUtc = @UpdatedAtUtc,
                               SourceType = @SourceType,
                               SourceReference = @SourceReference,
-                                  ViewpointReference = @ViewpointReference,
-                                  DueDate = @DueDate
+                              ViewpointReference = @ViewpointReference,
+                              DueDate = @DueDate,
+                              Level = @Level,
+                              Location = @Location
                           WHERE Id = @Id;";
                     AddIssueParameters(command, issue, false);
 
@@ -276,6 +278,93 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
 
                 transaction.Commit();
             }
+        }
+
+        public IList<IssueImage> DeleteIssue(Guid issueId)
+        {
+            if (issueId == Guid.Empty)
+            {
+                throw new ArgumentException("Issue ID is required.", nameof(issueId));
+            }
+
+            var images = new List<IssueImage>();
+            using (var connection = OpenConnection())
+            using (var transaction = connection.BeginTransaction())
+            {
+                using (var command = connection.CreateCommand())
+                {
+                    command.Transaction = transaction;
+                    command.CommandText = "SELECT 1 FROM Issues WHERE Id = @IssueId;";
+                    command.Parameters.AddWithValue("@IssueId", issueId.ToString("D"));
+                    if (command.ExecuteScalar() == null)
+                    {
+                        throw new InvalidOperationException(
+                            "The issue could not be deleted because it no longer exists.");
+                    }
+                }
+
+                using (var command = connection.CreateCommand())
+                {
+                    command.Transaction = transaction;
+                    command.CommandText =
+                        @"SELECT Id, RelativePath, CreatedAtUtc
+                          FROM IssueImages
+                          WHERE IssueId = @IssueId;";
+                    command.Parameters.AddWithValue("@IssueId", issueId.ToString("D"));
+
+                    using (var reader = command.ExecuteReader())
+                    {
+                        while (reader.Read())
+                        {
+                            var imageId = Guid.Parse(reader.GetString(0));
+                            var relativePath = reader.GetString(1);
+                            if (!string.Equals(
+                                relativePath,
+                                GetRelativeImagePath(issueId, imageId),
+                                StringComparison.Ordinal))
+                            {
+                                throw new InvalidDataException(
+                                    "The database contains an invalid issue image path.");
+                            }
+
+                            images.Add(new IssueImage(
+                                imageId,
+                                issueId,
+                                relativePath,
+                                ParseUtc(reader.GetString(2))));
+                        }
+                    }
+                }
+
+                using (var command = connection.CreateCommand())
+                {
+                    command.Transaction = transaction;
+                    command.CommandText =
+                        @"DELETE FROM IssueHistoryChanges
+                          WHERE HistoryId IN
+                              (SELECT Id FROM IssueHistory WHERE IssueId = @IssueId);
+                          DELETE FROM IssueHistory WHERE IssueId = @IssueId;
+                          DELETE FROM IssueImages WHERE IssueId = @IssueId;";
+                    command.Parameters.AddWithValue("@IssueId", issueId.ToString("D"));
+                    command.ExecuteNonQuery();
+                }
+
+                using (var command = connection.CreateCommand())
+                {
+                    command.Transaction = transaction;
+                    command.CommandText = "DELETE FROM Issues WHERE Id = @IssueId;";
+                    command.Parameters.AddWithValue("@IssueId", issueId.ToString("D"));
+                    if (command.ExecuteNonQuery() != 1)
+                    {
+                        throw new InvalidOperationException(
+                            "The issue could not be deleted because it no longer exists.");
+                    }
+                }
+
+                transaction.Commit();
+            }
+
+            return images;
         }
 
         public void UpdateViewpointReference(Guid issueId, string viewpointReference)
@@ -577,7 +666,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
             {
                 command.CommandText =
                     @"SELECT Id, Title, Description, Status, Priority, Assignee, CreatedAtUtc, UpdatedAtUtc,
-                             SourceType, SourceReference, ViewpointReference, DueDate
+                             SourceType, SourceReference, ViewpointReference, DueDate, Level, Location
                       FROM Issues
                       ORDER BY CreatedAtUtc DESC;";
 
@@ -852,6 +941,24 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
                 version = 7;
             }
 
+            if (version == 7)
+            {
+                using (var connection = OpenConnection())
+                using (var transaction = connection.BeginTransaction())
+                using (var command = connection.CreateCommand())
+                {
+                    command.Transaction = transaction;
+                    command.CommandText =
+                        @"ALTER TABLE Issues ADD COLUMN Level TEXT NOT NULL DEFAULT '';
+                          ALTER TABLE Issues ADD COLUMN Location TEXT NOT NULL DEFAULT '';
+                          UPDATE SchemaInfo SET Version = 8 WHERE Id = 1;";
+                    command.ExecuteNonQuery();
+                    transaction.Commit();
+                }
+
+                version = 8;
+            }
+
             if (version != CurrentSchemaVersion)
             {
                 throw new InvalidDataException(
@@ -896,10 +1003,10 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
                 command.CommandText =
                     @"INSERT INTO Issues
                       (Id, Title, Description, Status, Priority, Assignee, CreatedAtUtc, UpdatedAtUtc,
-                       SourceType, SourceReference, ViewpointReference, DueDate)
+                       SourceType, SourceReference, ViewpointReference, DueDate, Level, Location)
                       VALUES
                       (@Id, @Title, @Description, @Status, @Priority, @Assignee, @CreatedAtUtc, @UpdatedAtUtc,
-                       @SourceType, @SourceReference, @ViewpointReference, @DueDate);";
+                       @SourceType, @SourceReference, @ViewpointReference, @DueDate, @Level, @Location);";
                 AddIssueParameters(command, issue, true);
                 command.ExecuteNonQuery();
             }
@@ -915,7 +1022,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
                 command.Transaction = transaction;
                 command.CommandText =
                     @"SELECT Id, Title, Description, Status, Priority, Assignee, CreatedAtUtc, UpdatedAtUtc,
-                             SourceType, SourceReference, ViewpointReference, DueDate
+                             SourceType, SourceReference, ViewpointReference, DueDate, Level, Location
                       FROM Issues
                       WHERE Id = @Id;";
                 command.Parameters.AddWithValue("@Id", issueId.ToString("D"));
@@ -968,7 +1075,9 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
                 ParseEnum<IssueSourceType>(reader.GetString(8)),
                 reader.IsDBNull(9) ? string.Empty : reader.GetString(9),
                 reader.IsDBNull(10) ? string.Empty : reader.GetString(10),
-                reader.IsDBNull(11) ? (DateTime?)null : ParseDueDate(reader.GetString(11)));
+                reader.IsDBNull(11) ? (DateTime?)null : ParseDueDate(reader.GetString(11)),
+                reader.GetString(12),
+                reader.GetString(13));
         }
 
         private static void InsertHistory(
@@ -1038,7 +1147,9 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
                     null,
                     issue.DueDate.HasValue
                         ? FormatDueDate(issue.DueDate.Value)
-                        : null)
+                        : null),
+                new IssueHistoryChange("Level", null, issue.Level),
+                new IssueHistoryChange("Location", null, issue.Location)
             };
         }
 
@@ -1092,6 +1203,8 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
                 updatedIssue.DueDate.HasValue
                     ? FormatDueDate(updatedIssue.DueDate.Value)
                     : null);
+            AddChangeIfDifferent(changes, "Level", previousIssue.Level, updatedIssue.Level);
+            AddChangeIfDifferent(changes, "Location", previousIssue.Location, updatedIssue.Location);
             return changes;
         }
 
@@ -1186,6 +1299,8 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
                 issue.DueDate.HasValue
                     ? (object)FormatDueDate(issue.DueDate.Value)
                     : DBNull.Value);
+            command.Parameters.AddWithValue("@Level", issue.Level);
+            command.Parameters.AddWithValue("@Location", issue.Location);
 
             if (includeCreatedAt)
             {

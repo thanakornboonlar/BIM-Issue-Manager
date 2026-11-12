@@ -88,6 +88,7 @@ namespace BIMIssueManager.AddIn.Presentation
             {
                 Dock = DockStyle.Fill,
                 Orientation = Orientation.Vertical,
+                Size = new Size(850, 520),
                 SplitterDistance = 230,
                 Panel1MinSize = 160,
                 Panel2MinSize = 280

@@ -92,6 +92,8 @@ namespace BIMIssueManager.AddIn.Presentation
             grid.Columns.Add(CreateColumn("Priority", "Priority", 80));
             grid.Columns.Add(CreateColumn("Assignee", "Assignee", 110));
             grid.Columns.Add(CreateColumn("Due date", "DueDate", 95));
+            grid.Columns.Add(CreateColumn("Level", "Level", 95));
+            grid.Columns.Add(CreateColumn("Location", "Location", 110));
             grid.Columns.Add(CreateColumn("Source", "SourceType", 80));
             grid.Columns.Add(CreateColumn("Result", "Result", 150));
             grid.Columns.Add(CreateColumn("Details", "Details", 280));
