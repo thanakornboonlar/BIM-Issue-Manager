@@ -40,9 +40,9 @@ namespace BIMIssueManager.AddIn.Presentation
         private readonly Button _issueImagesButton;
         private readonly ToolStripStatusLabel _countLabel;
         private readonly TextBox _searchTextBox;
-        private readonly ComboBox _statusFilter;
-        private readonly ComboBox _priorityFilter;
-        private readonly ComboBox _assigneeFilter;
+        private readonly Button _statusFilter;
+        private readonly Button _priorityFilter;
+        private readonly Button _assigneeFilter;
         private readonly Label _titleValue;
         private readonly Label _statusValue;
         private readonly Label _priorityValue;
@@ -57,6 +57,13 @@ namespace BIMIssueManager.AddIn.Presentation
         private readonly BcfService _bcfService;
         private readonly IssueImageService _imageService;
         private IList<Issue> _allIssues = new List<Issue>();
+        private readonly HashSet<IssueStatus> _selectedStatuses =
+            new HashSet<IssueStatus>();
+        private readonly HashSet<IssuePriority> _selectedPriorities =
+            new HashSet<IssuePriority>();
+        private readonly HashSet<string> _selectedAssignees =
+            new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        private IList<string> _availableAssignees = new List<string>();
         private readonly Dictionary<Guid, Image> _issueThumbnails =
             new Dictionary<Guid, Image>();
         private string _sortColumnName = "Issue ID";
@@ -167,9 +174,9 @@ namespace BIMIssueManager.AddIn.Presentation
             };
             _countLabel = new ToolStripStatusLabel("0 issues");
             _searchTextBox = new TextBox { Width = 170 };
-            _statusFilter = CreateFilterCombo(120);
-            _priorityFilter = CreateFilterCombo(115);
-            _assigneeFilter = CreateFilterCombo(150);
+            _statusFilter = CreateFilterButton(120, "All statuses");
+            _priorityFilter = CreateFilterButton(115, "All priorities");
+            _assigneeFilter = CreateFilterButton(150, "All assignees");
             _titleValue = CreateValueLabel();
             _statusValue = CreateValueLabel();
             _priorityValue = CreateValueLabel();
@@ -247,34 +254,10 @@ namespace BIMIssueManager.AddIn.Presentation
             toolbar.Controls.Add(_restoreButton);
             toolbar.Controls.Add(refreshButton);
 
-            _statusFilter.Items.Add("All statuses");
-            _statusFilter.Format += (sender, args) =>
-            {
-                if (args.ListItem is IssueStatus status)
-                {
-                    args.Value = IssueStatusDisplay.GetDisplayName(status);
-                }
-            };
-            foreach (IssueStatus status in Enum.GetValues(typeof(IssueStatus)))
-            {
-                _statusFilter.Items.Add(status);
-            }
-
-            _priorityFilter.Items.Add("All priorities");
-            foreach (IssuePriority priority in Enum.GetValues(typeof(IssuePriority)))
-            {
-                _priorityFilter.Items.Add(priority);
-            }
-
-            _assigneeFilter.Items.Add("All assignees");
-            _statusFilter.SelectedIndex = 0;
-            _priorityFilter.SelectedIndex = 0;
-            _assigneeFilter.SelectedIndex = 0;
-
             _searchTextBox.TextChanged += (sender, args) => ApplyFilters();
-            _statusFilter.SelectedIndexChanged += (sender, args) => ApplyFilters();
-            _priorityFilter.SelectedIndexChanged += (sender, args) => ApplyFilters();
-            _assigneeFilter.SelectedIndexChanged += (sender, args) => ApplyFilters();
+            _statusFilter.Click += StatusFilter_Click;
+            _priorityFilter.Click += PriorityFilter_Click;
+            _assigneeFilter.Click += AssigneeFilter_Click;
 
             var filterToolbar = new FlowLayoutPanel
             {
@@ -362,14 +345,227 @@ namespace BIMIssueManager.AddIn.Presentation
                 hit.ColumnIndex >= 0 ? hit.ColumnIndex : 0];
         }
 
-        private static ComboBox CreateFilterCombo(int width)
+        private static Button CreateFilterButton(int width, string text)
         {
-            return new ComboBox
+            return new Button
             {
-                DropDownStyle = ComboBoxStyle.DropDownList,
-                FormattingEnabled = true,
-                Width = width
+                Text = text,
+                Width = width,
+                Height = 24,
+                TextAlign = System.Drawing.ContentAlignment.MiddleLeft,
+                AutoEllipsis = true
             };
+        }
+
+        private void StatusFilter_Click(object sender, EventArgs e)
+        {
+            var options = Enum.GetValues(typeof(IssueStatus))
+                .Cast<IssueStatus>()
+                .Select(status => new FilterOption<IssueStatus>(
+                    status,
+                    IssueStatusDisplay.GetDisplayName(status)))
+                .ToList();
+            var selected = ShowMultiSelectDialog(
+                this,
+                "Filter by status",
+                options,
+                _selectedStatuses);
+            if (selected == null)
+            {
+                return;
+            }
+
+            _selectedStatuses.Clear();
+            foreach (var status in selected)
+            {
+                _selectedStatuses.Add(status);
+            }
+
+            UpdateFilterButtonText(
+                _statusFilter,
+                "All statuses",
+                _selectedStatuses.Count,
+                options.Count);
+            ApplyFilters();
+        }
+
+        private void PriorityFilter_Click(object sender, EventArgs e)
+        {
+            var options = Enum.GetValues(typeof(IssuePriority))
+                .Cast<IssuePriority>()
+                .Select(priority => new FilterOption<IssuePriority>(
+                    priority,
+                    priority.ToString()))
+                .ToList();
+            var selected = ShowMultiSelectDialog(
+                this,
+                "Filter by priority",
+                options,
+                _selectedPriorities);
+            if (selected == null)
+            {
+                return;
+            }
+
+            _selectedPriorities.Clear();
+            foreach (var priority in selected)
+            {
+                _selectedPriorities.Add(priority);
+            }
+
+            UpdateFilterButtonText(
+                _priorityFilter,
+                "All priorities",
+                _selectedPriorities.Count,
+                options.Count);
+            ApplyFilters();
+        }
+
+        private void AssigneeFilter_Click(object sender, EventArgs e)
+        {
+            var options = GetAssigneeFilterOptions();
+            var selected = ShowMultiSelectDialog(
+                this,
+                "Filter by assignee",
+                options,
+                _selectedAssignees);
+            if (selected == null)
+            {
+                return;
+            }
+
+            _selectedAssignees.Clear();
+            foreach (var assignee in selected)
+            {
+                _selectedAssignees.Add(assignee);
+            }
+
+            UpdateFilterButtonText(
+                _assigneeFilter,
+                "All assignees",
+                _selectedAssignees.Count,
+                options.Count);
+            ApplyFilters();
+        }
+
+        private static IList<T> ShowMultiSelectDialog<T>(
+            IWin32Window owner,
+            string title,
+            IList<FilterOption<T>> options,
+            ISet<T> selectedValues)
+        {
+            using (var dialog = new Form
+            {
+                Text = title,
+                StartPosition = FormStartPosition.CenterParent,
+                FormBorderStyle = FormBorderStyle.FixedDialog,
+                MinimizeBox = false,
+                MaximizeBox = false,
+                ShowInTaskbar = false,
+                ClientSize = new System.Drawing.Size(340, 300)
+            })
+            {
+                var checkedList = new CheckedListBox
+                {
+                    CheckOnClick = true,
+                    DisplayMember = "DisplayName",
+                    Dock = DockStyle.Fill,
+                    IntegralHeight = false
+                };
+                foreach (var option in options)
+                {
+                    var index = checkedList.Items.Add(option);
+                    checkedList.SetItemChecked(
+                        index,
+                        selectedValues.Contains(option.Value));
+                }
+
+                var buttons = new FlowLayoutPanel
+                {
+                    Dock = DockStyle.Bottom,
+                    Height = 42,
+                    FlowDirection = FlowDirection.RightToLeft,
+                    Padding = new Padding(4),
+                    WrapContents = false
+                };
+                var applyButton = new Button
+                {
+                    Text = "Apply",
+                    DialogResult = DialogResult.OK,
+                    AutoSize = true
+                };
+                var cancelButton = new Button
+                {
+                    Text = "Cancel",
+                    DialogResult = DialogResult.Cancel,
+                    AutoSize = true
+                };
+                var clearButton = new Button
+                {
+                    Text = "Clear",
+                    AutoSize = true
+                };
+                var selectAllButton = new Button
+                {
+                    Text = "Select all",
+                    AutoSize = true
+                };
+                clearButton.Click += (sender, args) =>
+                {
+                    for (var index = 0; index < checkedList.Items.Count; index++)
+                    {
+                        checkedList.SetItemChecked(index, false);
+                    }
+                };
+                selectAllButton.Click += (sender, args) =>
+                {
+                    for (var index = 0; index < checkedList.Items.Count; index++)
+                    {
+                        checkedList.SetItemChecked(index, true);
+                    }
+                };
+
+                buttons.Controls.Add(applyButton);
+                buttons.Controls.Add(cancelButton);
+                buttons.Controls.Add(clearButton);
+                buttons.Controls.Add(selectAllButton);
+                dialog.Controls.Add(checkedList);
+                dialog.Controls.Add(buttons);
+                dialog.AcceptButton = applyButton;
+                dialog.CancelButton = cancelButton;
+
+                if (dialog.ShowDialog(owner) != DialogResult.OK)
+                {
+                    return null;
+                }
+
+                return checkedList.CheckedItems
+                    .Cast<FilterOption<T>>()
+                    .Select(option => option.Value)
+                    .ToList();
+            }
+        }
+
+        private IList<FilterOption<string>> GetAssigneeFilterOptions()
+        {
+            var options = new List<FilterOption<string>>
+            {
+                new FilterOption<string>(string.Empty, "Unassigned")
+            };
+            options.AddRange(_availableAssignees.Select(assignee =>
+                new FilterOption<string>(assignee, assignee)));
+            return options;
+        }
+
+        private static void UpdateFilterButtonText(
+            Button button,
+            string allText,
+            int selectedCount,
+            int optionCount)
+        {
+            button.Text = selectedCount == 0 || selectedCount == optionCount
+                ? allText
+                : selectedCount.ToString(CultureInfo.CurrentCulture) + " selected";
         }
 
         private static void AddFilterField(
@@ -851,15 +1047,19 @@ namespace BIMIssueManager.AddIn.Presentation
 
         private void RefreshAssigneeFilter()
         {
-            var selectedAssignee = _assigneeFilter.SelectedIndex > 0
-                ? _assigneeFilter.SelectedItem as string
-                : null;
             var assignees = _allIssues
                 .Select(issue => issue.Assignee)
                 .Where(assignee => !string.IsNullOrWhiteSpace(assignee))
                 .Distinct(StringComparer.OrdinalIgnoreCase)
                 .OrderBy(assignee => assignee, StringComparer.OrdinalIgnoreCase)
                 .ToList();
+            _availableAssignees = assignees;
+            var availableAssignees = new HashSet<string>(
+                assignees,
+                StringComparer.OrdinalIgnoreCase);
+            _selectedAssignees.RemoveWhere(assignee =>
+                assignee.Length > 0 && !availableAssignees.Contains(assignee));
+
             var assigneeOptions = new List<KeyValuePair<string, string>>
             {
                 new KeyValuePair<string, string>(string.Empty, "Unassigned")
@@ -868,29 +1068,11 @@ namespace BIMIssueManager.AddIn.Presentation
                 new KeyValuePair<string, string>(assignee, assignee)));
             ((DataGridViewComboBoxColumn)_issuesGrid.Columns["Assignee"]).DataSource =
                 assigneeOptions;
-
-            _assigneeFilter.BeginUpdate();
-            try
-            {
-                _assigneeFilter.Items.Clear();
-                _assigneeFilter.Items.Add("All assignees");
-
-                foreach (var assignee in assignees)
-                {
-                    _assigneeFilter.Items.Add(assignee);
-                }
-
-                var selectedIndex = selectedAssignee == null
-                    ? 0
-                    : _assigneeFilter.Items.IndexOf(selectedAssignee);
-                _assigneeFilter.SelectedIndex = selectedIndex < 0
-                    ? 0
-                    : selectedIndex;
-            }
-            finally
-            {
-                _assigneeFilter.EndUpdate();
-            }
+            UpdateFilterButtonText(
+                _assigneeFilter,
+                "All assignees",
+                _selectedAssignees.Count,
+                GetAssigneeFilterOptions().Count);
         }
 
         private void DashboardButton_Click(object sender, EventArgs e)
@@ -1159,26 +1341,22 @@ namespace BIMIssueManager.AddIn.Presentation
                     || ContainsText(issue.Assignee, searchText));
             }
 
-            if (_statusFilter.SelectedIndex > 0)
+            if (_selectedStatuses.Count > 0)
             {
-                var status = (IssueStatus)_statusFilter.SelectedItem;
-                filteredIssues = filteredIssues.Where(issue => issue.Status == status);
-            }
-
-            if (_priorityFilter.SelectedIndex > 0)
-            {
-                var priority = (IssuePriority)_priorityFilter.SelectedItem;
-                filteredIssues = filteredIssues.Where(issue => issue.Priority == priority);
-            }
-
-            if (_assigneeFilter.SelectedIndex > 0)
-            {
-                var assignee = (string)_assigneeFilter.SelectedItem;
                 filteredIssues = filteredIssues.Where(issue =>
-                    string.Equals(
-                        issue.Assignee,
-                        assignee,
-                        StringComparison.OrdinalIgnoreCase));
+                    _selectedStatuses.Contains(issue.Status));
+            }
+
+            if (_selectedPriorities.Count > 0)
+            {
+                filteredIssues = filteredIssues.Where(issue =>
+                    _selectedPriorities.Contains(issue.Priority));
+            }
+
+            if (_selectedAssignees.Count > 0)
+            {
+                filteredIssues = filteredIssues.Where(issue =>
+                    _selectedAssignees.Contains(issue.Assignee));
             }
 
             var results = SortIssues(filteredIssues).ToList();
@@ -1203,9 +1381,17 @@ namespace BIMIssueManager.AddIn.Presentation
         private void ClearFiltersButton_Click(object sender, EventArgs e)
         {
             _searchTextBox.Clear();
-            _statusFilter.SelectedIndex = 0;
-            _priorityFilter.SelectedIndex = 0;
-            _assigneeFilter.SelectedIndex = 0;
+            _selectedStatuses.Clear();
+            _selectedPriorities.Clear();
+            _selectedAssignees.Clear();
+            UpdateFilterButtonText(_statusFilter, "All statuses", 0, 0);
+            UpdateFilterButtonText(_priorityFilter, "All priorities", 0, 0);
+            UpdateFilterButtonText(
+                _assigneeFilter,
+                "All assignees",
+                0,
+                GetAssigneeFilterOptions().Count);
+            ApplyFilters();
         }
 
         private void ShowSelectedIssue()
@@ -2246,6 +2432,18 @@ namespace BIMIssueManager.AddIn.Presentation
             catch (InvalidOperationException exception)
             {
                 ShowStorageError(exception);
+            }
+        }
+
+        private sealed class FilterOption<T>
+        {
+            public T Value { get; }
+            public string DisplayName { get; }
+
+            public FilterOption(T value, string displayName)
+            {
+                Value = value;
+                DisplayName = displayName;
             }
         }
 
