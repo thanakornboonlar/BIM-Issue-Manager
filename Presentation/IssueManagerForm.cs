@@ -59,6 +59,8 @@ namespace BIMIssueManager.AddIn.Presentation
         private IList<Issue> _allIssues = new List<Issue>();
         private readonly Dictionary<Guid, Image> _issueThumbnails =
             new Dictionary<Guid, Image>();
+        private string _sortColumnName = "Issue ID";
+        private bool _sortDescending = true;
 
         public IssueManagerForm(
             IssueDatabase database,
@@ -78,6 +80,8 @@ namespace BIMIssueManager.AddIn.Presentation
             _backupService = new IssueBackupService(database, modelKey);
             _bindingSource = new BindingSource();
             _issuesGrid = CreateIssuesGrid();
+            _issuesGrid.ColumnHeaderMouseClick += IssuesGrid_ColumnHeaderMouseClick;
+            UpdateSortGlyph();
             ConfigureIssueContextMenu();
             _issuesGrid.CellFormatting += FormatThumbnailCell;
             _issuesGrid.DataBindingComplete += IssuesGrid_DataBindingComplete;
@@ -502,7 +506,7 @@ namespace BIMIssueManager.AddIn.Presentation
                 DataPropertyName = nameof(Issue.DisplayId),
                 ReadOnly = true,
                 AutoSizeMode = DataGridViewAutoSizeColumnMode.AllCells,
-                SortMode = DataGridViewColumnSortMode.NotSortable
+                SortMode = DataGridViewColumnSortMode.Programmatic
             });
             grid.Columns.Add(new DataGridViewImageColumn
             {
@@ -537,7 +541,8 @@ namespace BIMIssueManager.AddIn.Presentation
                 DisplayMember = "Value",
                 DisplayStyle = DataGridViewComboBoxDisplayStyle.ComboBox,
                 FlatStyle = FlatStyle.Flat,
-                AutoSizeMode = DataGridViewAutoSizeColumnMode.AllCells
+                AutoSizeMode = DataGridViewAutoSizeColumnMode.AllCells,
+                SortMode = DataGridViewColumnSortMode.Programmatic
             });
             grid.Columns.Add(new DataGridViewComboBoxColumn
             {
@@ -554,7 +559,8 @@ namespace BIMIssueManager.AddIn.Presentation
                 DisplayMember = "Value",
                 DisplayStyle = DataGridViewComboBoxDisplayStyle.ComboBox,
                 FlatStyle = FlatStyle.Flat,
-                AutoSizeMode = DataGridViewAutoSizeColumnMode.AllCells
+                AutoSizeMode = DataGridViewAutoSizeColumnMode.AllCells,
+                SortMode = DataGridViewColumnSortMode.Programmatic
             });
             grid.Columns.Add(new DataGridViewComboBoxColumn
             {
@@ -569,7 +575,8 @@ namespace BIMIssueManager.AddIn.Presentation
                 DisplayMember = "Value",
                 DisplayStyle = DataGridViewComboBoxDisplayStyle.ComboBox,
                 FlatStyle = FlatStyle.Flat,
-                AutoSizeMode = DataGridViewAutoSizeColumnMode.AllCells
+                AutoSizeMode = DataGridViewAutoSizeColumnMode.AllCells,
+                SortMode = DataGridViewColumnSortMode.Programmatic
             });
             grid.Columns.Add(new DataGridViewDateTimePickerColumn
             {
@@ -581,7 +588,8 @@ namespace BIMIssueManager.AddIn.Presentation
                     Format = "d",
                     NullValue = "(none)"
                 },
-                AutoSizeMode = DataGridViewAutoSizeColumnMode.AllCells
+                AutoSizeMode = DataGridViewAutoSizeColumnMode.AllCells,
+                SortMode = DataGridViewColumnSortMode.Programmatic
             });
             grid.Columns.Add(CreateColumn("Source", "SourceType", DataGridViewAutoSizeColumnMode.AllCells));
             grid.DataSource = null;
@@ -680,11 +688,12 @@ namespace BIMIssueManager.AddIn.Presentation
         {
             return new DataGridViewTextBoxColumn
             {
+                Name = header,
                 HeaderText = header,
                 DataPropertyName = property,
                 ReadOnly = true,
                 AutoSizeMode = sizing,
-                SortMode = DataGridViewColumnSortMode.Automatic
+                SortMode = DataGridViewColumnSortMode.Programmatic
             };
         }
 
@@ -697,7 +706,7 @@ namespace BIMIssueManager.AddIn.Presentation
                 Name = name,
                 HeaderText = name,
                 AutoSizeMode = sizing,
-                SortMode = DataGridViewColumnSortMode.Automatic
+                SortMode = DataGridViewColumnSortMode.Programmatic
             };
         }
 
@@ -1022,6 +1031,121 @@ namespace BIMIssueManager.AddIn.Presentation
             }
         }
 
+        private void IssuesGrid_ColumnHeaderMouseClick(
+            object sender,
+            DataGridViewCellMouseEventArgs e)
+        {
+            if (e.ColumnIndex < 0)
+            {
+                return;
+            }
+
+            var columnName = _issuesGrid.Columns[e.ColumnIndex].Name;
+            if (columnName == "Thumbnail")
+            {
+                return;
+            }
+
+            if (string.Equals(
+                    _sortColumnName,
+                    columnName,
+                    StringComparison.Ordinal))
+            {
+                _sortDescending = !_sortDescending;
+            }
+            else
+            {
+                _sortColumnName = columnName;
+                _sortDescending = false;
+            }
+
+            UpdateSortGlyph();
+            ApplyFilters();
+        }
+
+        private void UpdateSortGlyph()
+        {
+            foreach (DataGridViewColumn column in _issuesGrid.Columns)
+            {
+                if (column.SortMode != DataGridViewColumnSortMode.Programmatic)
+                {
+                    continue;
+                }
+
+                column.HeaderCell.SortGlyphDirection =
+                    string.Equals(
+                        column.Name,
+                        _sortColumnName,
+                        StringComparison.Ordinal)
+                        ? (_sortDescending
+                            ? SortOrder.Descending
+                            : SortOrder.Ascending)
+                        : SortOrder.None;
+            }
+        }
+
+        private IEnumerable<Issue> SortIssues(IEnumerable<Issue> issues)
+        {
+            switch (_sortColumnName)
+            {
+                case "Issue ID":
+                    return OrderIssues(issues, issue => issue.IssueNumber);
+                case "Title":
+                    return OrderIssues(
+                        issues,
+                        issue => issue.Title,
+                        StringComparer.CurrentCultureIgnoreCase);
+                case "Level":
+                    return OrderIssues(
+                        issues,
+                        issue => issue.Level,
+                        StringComparer.CurrentCultureIgnoreCase);
+                case "Location":
+                    return OrderIssues(
+                        issues,
+                        issue => issue.Location,
+                        StringComparer.CurrentCultureIgnoreCase);
+                case "Status":
+                    return OrderIssues(
+                        issues,
+                        issue => IssueStatusDisplay.GetDisplayName(issue.Status),
+                        StringComparer.CurrentCultureIgnoreCase);
+                case "Priority":
+                    return OrderIssues(
+                        issues,
+                        issue => issue.Priority.ToString(),
+                        StringComparer.CurrentCultureIgnoreCase);
+                case "Assignee":
+                    return OrderIssues(
+                        issues,
+                        issue => issue.Assignee,
+                        StringComparer.CurrentCultureIgnoreCase);
+                case "Due date":
+                    return _sortDescending
+                        ? issues.OrderBy(issue => !issue.DueDate.HasValue)
+                            .ThenByDescending(issue => issue.DueDate)
+                        : issues.OrderBy(issue => !issue.DueDate.HasValue)
+                            .ThenBy(issue => issue.DueDate);
+                case "Source":
+                    return OrderIssues(
+                        issues,
+                        issue => issue.SourceType.ToString(),
+                        StringComparer.CurrentCultureIgnoreCase);
+                default:
+                    return issues;
+            }
+        }
+
+        private IEnumerable<Issue> OrderIssues<TKey>(
+            IEnumerable<Issue> issues,
+            Func<Issue, TKey> keySelector,
+            IComparer<TKey> comparer = null)
+        {
+            return _sortDescending
+                ? issues.OrderByDescending(keySelector, comparer)
+                : issues.OrderBy(keySelector, comparer);
+        }
+
         private void ApplyFilters()
         {
             var searchText = _searchTextBox.Text.Trim();
@@ -1057,7 +1181,7 @@ namespace BIMIssueManager.AddIn.Presentation
                         StringComparison.OrdinalIgnoreCase));
             }
 
-            var results = filteredIssues.ToList();
+            var results = SortIssues(filteredIssues).ToList();
             _bindingSource.DataSource = results;
             _issuesGrid.DataSource = _bindingSource;
             _countLabel.Text = results.Count == _allIssues.Count
