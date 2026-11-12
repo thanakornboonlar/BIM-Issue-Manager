@@ -1,0 +1,1245 @@
+using System;
+using System.Collections.Generic;
+using System.Data.SQLite;
+using System.Globalization;
+using System.IO;
+using System.Linq;
+using System.Security.Cryptography;
+using System.Text;
+using BIMIssueManager.AddIn.Domain;
+
+namespace BIMIssueManager.AddIn.Infrastructure.SQLite
+{
+    public sealed class IssueDatabase
+    {
+        internal const int CurrentSchemaVersion = 7;
+        private readonly string _connectionString;
+
+        public string DatabasePath { get; }
+        public string ImageStorageDirectory { get; }
+
+        public IssueDatabase(string modelKey)
+        {
+            DatabasePath = GetDatabasePath(modelKey);
+            Directory.CreateDirectory(Path.GetDirectoryName(DatabasePath));
+            ImageStorageDirectory = Path.Combine(
+                Path.GetDirectoryName(DatabasePath),
+                "attachments");
+
+            var connectionStringBuilder = new SQLiteConnectionStringBuilder
+            {
+                DataSource = DatabasePath,
+                Version = 3
+            };
+            _connectionString = connectionStringBuilder.ToString();
+
+            Initialize();
+        }
+
+        public void Add(Issue issue)
+        {
+            if (issue == null)
+            {
+                throw new ArgumentNullException(nameof(issue));
+            }
+
+            using (var connection = OpenConnection())
+            using (var transaction = connection.BeginTransaction())
+            {
+                InsertIssue(connection, transaction, issue);
+                InsertHistory(
+                    connection,
+                    transaction,
+                    issue.Id,
+                    IssueHistoryAction.Created,
+                    GetActorName(),
+                    issue.CreatedAtUtc,
+                    CreateCreationChanges(issue));
+                transaction.Commit();
+            }
+        }
+
+        public bool AddFromSource(Issue issue)
+        {
+            if (issue == null)
+            {
+                throw new ArgumentNullException(nameof(issue));
+            }
+
+            if (string.IsNullOrWhiteSpace(issue.SourceReference))
+            {
+                throw new ArgumentException(
+                    "A source reference is required for imported issues.",
+                    nameof(issue));
+            }
+
+            using (var connection = OpenConnection())
+            using (var transaction = connection.BeginTransaction())
+            {
+                using (var command = connection.CreateCommand())
+                {
+                    command.Transaction = transaction;
+                    command.CommandText =
+                        @"SELECT 1
+                          FROM Issues
+                          WHERE SourceType = @SourceType
+                            AND SourceReference = @SourceReference
+                          LIMIT 1;";
+                    command.Parameters.AddWithValue(
+                        "@SourceType",
+                        issue.SourceType.ToString());
+                    command.Parameters.AddWithValue(
+                        "@SourceReference",
+                        issue.SourceReference);
+
+                    if (command.ExecuteScalar() != null)
+                    {
+                        transaction.Commit();
+                        return false;
+                    }
+                }
+
+                InsertIssue(connection, transaction, issue);
+                InsertHistory(
+                    connection,
+                    transaction,
+                    issue.Id,
+                    IssueHistoryAction.Created,
+                    GetActorName(),
+                    issue.CreatedAtUtc,
+                    CreateCreationChanges(issue));
+
+                transaction.Commit();
+                return true;
+            }
+        }
+
+        public int AddImportedIssues(
+            IEnumerable<Issue> importedIssues,
+            out int skippedDuplicates)
+        {
+            if (importedIssues == null)
+            {
+                throw new ArgumentNullException(nameof(importedIssues));
+            }
+
+            var issues = importedIssues.ToList();
+            if (issues.Any(issue => issue == null))
+            {
+                throw new ArgumentException(
+                    "The imported issue collection contains an empty entry.",
+                    nameof(importedIssues));
+            }
+
+            skippedDuplicates = 0;
+            if (issues.Count == 0)
+            {
+                return 0;
+            }
+
+            var addedCount = 0;
+            var importedSources = new HashSet<string>(StringComparer.Ordinal);
+            using (var connection = OpenConnection())
+            using (var transaction = connection.BeginTransaction())
+            {
+                foreach (var issue in issues)
+                {
+                    if (issue.SourceType == IssueSourceType.Manual)
+                    {
+                        if (!string.IsNullOrWhiteSpace(issue.SourceReference))
+                        {
+                            throw new ArgumentException(
+                                "Manual issues cannot have a source reference.",
+                                nameof(importedIssues));
+                        }
+                    }
+                    else if (string.IsNullOrWhiteSpace(issue.SourceReference))
+                    {
+                        throw new ArgumentException(
+                            "An imported source reference is required.",
+                            nameof(importedIssues));
+                    }
+
+                    if (issue.SourceType != IssueSourceType.Manual)
+                    {
+                        var sourceKey = issue.SourceType + "\0" + issue.SourceReference;
+                        if (!importedSources.Add(sourceKey)
+                            || ContainsSourceReference(
+                                connection,
+                                transaction,
+                                issue.SourceType,
+                                issue.SourceReference))
+                        {
+                            skippedDuplicates++;
+                            continue;
+                        }
+                    }
+
+                    InsertIssue(connection, transaction, issue);
+                    InsertHistory(
+                        connection,
+                        transaction,
+                        issue.Id,
+                        IssueHistoryAction.Created,
+                        GetActorName(),
+                        issue.CreatedAtUtc,
+                        CreateCreationChanges(issue));
+                    addedCount++;
+                }
+
+                transaction.Commit();
+            }
+
+            return addedCount;
+        }
+
+        public bool ContainsSourceReference(
+            IssueSourceType sourceType,
+            string sourceReference)
+        {
+            if (!Enum.IsDefined(typeof(IssueSourceType), sourceType))
+            {
+                throw new ArgumentOutOfRangeException(nameof(sourceType));
+            }
+
+            if (string.IsNullOrWhiteSpace(sourceReference))
+            {
+                throw new ArgumentException(
+                    "A source reference is required.",
+                    nameof(sourceReference));
+            }
+
+            using (var connection = OpenConnection())
+            using (var command = connection.CreateCommand())
+            {
+                command.CommandText =
+                    @"SELECT 1
+                      FROM Issues
+                      WHERE SourceType = @SourceType
+                        AND SourceReference = @SourceReference
+                      LIMIT 1;";
+                command.Parameters.AddWithValue("@SourceType", sourceType.ToString());
+                command.Parameters.AddWithValue("@SourceReference", sourceReference);
+                return command.ExecuteScalar() != null;
+            }
+        }
+
+        public void Update(Issue issue)
+        {
+            if (issue == null)
+            {
+                throw new ArgumentNullException(nameof(issue));
+            }
+
+            using (var connection = OpenConnection())
+            using (var transaction = connection.BeginTransaction())
+            {
+                var previousIssue = GetIssue(connection, transaction, issue.Id);
+                var changes = CreateUpdateChanges(previousIssue, issue);
+
+                using (var command = connection.CreateCommand())
+                {
+                    command.Transaction = transaction;
+                    command.CommandText =
+                        @"UPDATE Issues
+                          SET Title = @Title,
+                              Description = @Description,
+                              Status = @Status,
+                              Priority = @Priority,
+                              Assignee = @Assignee,
+                              UpdatedAtUtc = @UpdatedAtUtc,
+                              SourceType = @SourceType,
+                              SourceReference = @SourceReference,
+                                  ViewpointReference = @ViewpointReference,
+                                  DueDate = @DueDate
+                          WHERE Id = @Id;";
+                    AddIssueParameters(command, issue, false);
+
+                    if (command.ExecuteNonQuery() != 1)
+                    {
+                        throw new InvalidOperationException(
+                            "The issue could not be updated because it does not exist.");
+                    }
+                }
+
+                if (changes.Count > 0)
+                {
+                    InsertHistory(
+                        connection,
+                        transaction,
+                        issue.Id,
+                        IssueHistoryAction.Updated,
+                        GetActorName(),
+                        issue.UpdatedAtUtc,
+                        changes);
+                }
+
+                transaction.Commit();
+            }
+        }
+
+        public void UpdateViewpointReference(Guid issueId, string viewpointReference)
+        {
+            if (issueId == Guid.Empty)
+            {
+                throw new ArgumentException("Issue ID is required.", nameof(issueId));
+            }
+
+            Guid viewpointId;
+            if (!Guid.TryParse(viewpointReference, out viewpointId))
+            {
+                throw new ArgumentException(
+                    "A valid Navisworks viewpoint reference is required.",
+                    nameof(viewpointReference));
+            }
+
+            using (var connection = OpenConnection())
+            using (var transaction = connection.BeginTransaction())
+            {
+                string previousReference;
+                using (var command = connection.CreateCommand())
+                {
+                    command.Transaction = transaction;
+                    command.CommandText =
+                        "SELECT ViewpointReference FROM Issues WHERE Id = @Id;";
+                    command.Parameters.AddWithValue("@Id", issueId.ToString("D"));
+                    var value = command.ExecuteScalar();
+                    if (value == null)
+                    {
+                        throw new InvalidOperationException(
+                            "The viewpoint could not be saved because the issue no longer exists.");
+                    }
+
+                    previousReference = value == DBNull.Value
+                        ? null
+                        : Convert.ToString(value, CultureInfo.InvariantCulture);
+                }
+
+                var newReference = viewpointId.ToString("D");
+                var occurredAtUtc = DateTime.UtcNow;
+                using (var command = connection.CreateCommand())
+                {
+                    command.Transaction = transaction;
+                    command.CommandText =
+                        @"UPDATE Issues
+                          SET ViewpointReference = @ViewpointReference,
+                              UpdatedAtUtc = @UpdatedAtUtc
+                          WHERE Id = @Id;";
+                    command.Parameters.AddWithValue("@Id", issueId.ToString("D"));
+                    command.Parameters.AddWithValue("@ViewpointReference", newReference);
+                    command.Parameters.AddWithValue(
+                        "@UpdatedAtUtc",
+                        FormatUtc(occurredAtUtc));
+
+                    if (command.ExecuteNonQuery() != 1)
+                    {
+                        throw new InvalidOperationException(
+                            "The viewpoint could not be saved because the issue no longer exists.");
+                    }
+                }
+
+                if (!string.Equals(
+                    previousReference,
+                    newReference,
+                    StringComparison.Ordinal))
+                {
+                    InsertHistory(
+                        connection,
+                        transaction,
+                        issueId,
+                        IssueHistoryAction.ViewpointSaved,
+                        GetActorName(),
+                        occurredAtUtc,
+                        new List<IssueHistoryChange>
+                        {
+                            new IssueHistoryChange(
+                                "ViewpointReference",
+                                previousReference,
+                                newReference)
+                        });
+                }
+
+                transaction.Commit();
+            }
+        }
+
+        public IssueImage AddIssueImage(Guid issueId, Guid imageId)
+        {
+            if (issueId == Guid.Empty)
+            {
+                throw new ArgumentException("Issue ID is required.", nameof(issueId));
+            }
+
+            if (imageId == Guid.Empty)
+            {
+                throw new ArgumentException("Image ID is required.", nameof(imageId));
+            }
+
+            var relativePath = GetRelativeImagePath(issueId, imageId);
+            var createdAtUtc = DateTime.UtcNow;
+            using (var connection = OpenConnection())
+            using (var transaction = connection.BeginTransaction())
+            {
+                using (var command = connection.CreateCommand())
+                {
+                    command.Transaction = transaction;
+                    command.CommandText =
+                        @"INSERT INTO IssueImages (Id, IssueId, RelativePath, CreatedAtUtc)
+                          SELECT @Id, @IssueId, @RelativePath, @CreatedAtUtc
+                          WHERE EXISTS (SELECT 1 FROM Issues WHERE Id = @IssueId);";
+                    command.Parameters.AddWithValue("@Id", imageId.ToString("D"));
+                    command.Parameters.AddWithValue("@IssueId", issueId.ToString("D"));
+                    command.Parameters.AddWithValue("@RelativePath", relativePath);
+                    command.Parameters.AddWithValue(
+                        "@CreatedAtUtc",
+                        FormatUtc(createdAtUtc));
+
+                    if (command.ExecuteNonQuery() != 1)
+                    {
+                        throw new InvalidOperationException(
+                            "The snapshot could not be attached because the issue no longer exists.");
+                    }
+                }
+
+                UpdateIssueImageTimestamp(connection, transaction, issueId, createdAtUtc);
+                InsertHistory(
+                    connection,
+                    transaction,
+                    issueId,
+                    IssueHistoryAction.Updated,
+                    GetActorName(),
+                    createdAtUtc,
+                    new List<IssueHistoryChange>
+                    {
+                        new IssueHistoryChange("Images", null, imageId.ToString("D"))
+                    });
+                transaction.Commit();
+            }
+
+            return new IssueImage(imageId, issueId, relativePath, createdAtUtc);
+        }
+
+        public IList<IssueImage> GetIssueImages(Guid issueId)
+        {
+            if (issueId == Guid.Empty)
+            {
+                throw new ArgumentException("Issue ID is required.", nameof(issueId));
+            }
+
+            var images = new List<IssueImage>();
+            using (var connection = OpenConnection())
+            using (var command = connection.CreateCommand())
+            {
+                command.CommandText =
+                    @"SELECT Id, IssueId, RelativePath, CreatedAtUtc
+                      FROM IssueImages
+                      WHERE IssueId = @IssueId
+                      ORDER BY CreatedAtUtc DESC, rowid DESC;";
+                command.Parameters.AddWithValue("@IssueId", issueId.ToString("D"));
+
+                using (var reader = command.ExecuteReader())
+                {
+                    while (reader.Read())
+                    {
+                        var imageId = Guid.Parse(reader.GetString(0));
+                        var storedIssueId = Guid.Parse(reader.GetString(1));
+                        var relativePath = reader.GetString(2);
+                        if (!string.Equals(
+                            relativePath,
+                            GetRelativeImagePath(storedIssueId, imageId),
+                            StringComparison.Ordinal))
+                        {
+                            throw new InvalidDataException(
+                                "The database contains an invalid issue image path.");
+                        }
+
+                        images.Add(new IssueImage(
+                            imageId,
+                            storedIssueId,
+                            relativePath,
+                            ParseUtc(reader.GetString(3))));
+                    }
+                }
+            }
+
+            return images;
+        }
+
+        public IssueImage RemoveIssueImage(Guid issueId, Guid imageId)
+        {
+            if (issueId == Guid.Empty)
+            {
+                throw new ArgumentException("Issue ID is required.", nameof(issueId));
+            }
+
+            if (imageId == Guid.Empty)
+            {
+                throw new ArgumentException("Image ID is required.", nameof(imageId));
+            }
+
+            using (var connection = OpenConnection())
+            using (var transaction = connection.BeginTransaction())
+            {
+                IssueImage image;
+                using (var command = connection.CreateCommand())
+                {
+                    command.Transaction = transaction;
+                    command.CommandText =
+                        @"SELECT RelativePath, CreatedAtUtc
+                          FROM IssueImages
+                          WHERE IssueId = @IssueId AND Id = @Id;";
+                    command.Parameters.AddWithValue("@IssueId", issueId.ToString("D"));
+                    command.Parameters.AddWithValue("@Id", imageId.ToString("D"));
+
+                    using (var reader = command.ExecuteReader())
+                    {
+                        if (!reader.Read())
+                        {
+                            throw new InvalidOperationException(
+                                "The snapshot could not be removed because it no longer exists.");
+                        }
+
+                        var relativePath = reader.GetString(0);
+                        if (!string.Equals(
+                            relativePath,
+                            GetRelativeImagePath(issueId, imageId),
+                            StringComparison.Ordinal))
+                        {
+                            throw new InvalidDataException(
+                                "The database contains an invalid issue image path.");
+                        }
+
+                        image = new IssueImage(
+                            imageId,
+                            issueId,
+                            relativePath,
+                            ParseUtc(reader.GetString(1)));
+                    }
+                }
+
+                using (var command = connection.CreateCommand())
+                {
+                    command.Transaction = transaction;
+                    command.CommandText =
+                        "DELETE FROM IssueImages WHERE IssueId = @IssueId AND Id = @Id;";
+                    command.Parameters.AddWithValue("@IssueId", issueId.ToString("D"));
+                    command.Parameters.AddWithValue("@Id", imageId.ToString("D"));
+                    if (command.ExecuteNonQuery() != 1)
+                    {
+                        throw new InvalidOperationException(
+                            "The snapshot could not be removed because it no longer exists.");
+                    }
+                }
+
+                var occurredAtUtc = DateTime.UtcNow;
+                UpdateIssueImageTimestamp(connection, transaction, issueId, occurredAtUtc);
+                InsertHistory(
+                    connection,
+                    transaction,
+                    issueId,
+                    IssueHistoryAction.Updated,
+                    GetActorName(),
+                    occurredAtUtc,
+                    new List<IssueHistoryChange>
+                    {
+                        new IssueHistoryChange("Images", imageId.ToString("D"), null)
+                    });
+                transaction.Commit();
+                return image;
+            }
+        }
+
+        public static string GetRelativeImagePath(Guid issueId, Guid imageId)
+        {
+            if (issueId == Guid.Empty)
+            {
+                throw new ArgumentException("Issue ID is required.", nameof(issueId));
+            }
+
+            if (imageId == Guid.Empty)
+            {
+                throw new ArgumentException("Image ID is required.", nameof(imageId));
+            }
+
+            return "images/"
+                + issueId.ToString("D")
+                + "/"
+                + imageId.ToString("D")
+                + ".png";
+        }
+
+        public IList<Issue> GetAll()
+        {
+            var issues = new List<Issue>();
+
+            using (var connection = OpenConnection())
+            using (var command = connection.CreateCommand())
+            {
+                command.CommandText =
+                    @"SELECT Id, Title, Description, Status, Priority, Assignee, CreatedAtUtc, UpdatedAtUtc,
+                             SourceType, SourceReference, ViewpointReference, DueDate
+                      FROM Issues
+                      ORDER BY CreatedAtUtc DESC;";
+
+                using (var reader = command.ExecuteReader())
+                {
+                    while (reader.Read())
+                    {
+                        issues.Add(ReadIssue(reader));
+                    }
+                }
+            }
+
+            return issues;
+        }
+
+        public IList<IssueHistoryEntry> GetHistory(Guid issueId)
+        {
+            if (issueId == Guid.Empty)
+            {
+                throw new ArgumentException("Issue ID is required.", nameof(issueId));
+            }
+
+            var history = new List<IssueHistoryEntry>();
+            using (var connection = OpenConnection())
+            using (var command = connection.CreateCommand())
+            {
+                command.CommandText =
+                    @"SELECT h.Id, h.IssueId, h.Action, h.Actor, h.OccurredAtUtc,
+                             c.FieldName, c.PreviousValue, c.NewValue
+                      FROM IssueHistory h
+                      LEFT JOIN IssueHistoryChanges c ON c.HistoryId = h.Id
+                      WHERE h.IssueId = @IssueId
+                      ORDER BY h.OccurredAtUtc DESC, h.rowid DESC, c.FieldName;";
+                command.Parameters.AddWithValue("@IssueId", issueId.ToString("D"));
+
+                using (var reader = command.ExecuteReader())
+                {
+                    IssueHistoryEntry currentEntry = null;
+                    string currentEntryId = null;
+                    while (reader.Read())
+                    {
+                        var entryId = reader.GetString(0);
+                        if (!string.Equals(
+                            currentEntryId,
+                            entryId,
+                            StringComparison.Ordinal))
+                        {
+                            currentEntry = new IssueHistoryEntry(
+                                Guid.Parse(entryId),
+                                Guid.Parse(reader.GetString(1)),
+                                ParseEnum<IssueHistoryAction>(reader.GetString(2)),
+                                reader.GetString(3),
+                                ParseUtc(reader.GetString(4)));
+                            history.Add(currentEntry);
+                            currentEntryId = entryId;
+                        }
+
+                        if (!reader.IsDBNull(5))
+                        {
+                            currentEntry.AddChange(new IssueHistoryChange(
+                                reader.GetString(5),
+                                reader.IsDBNull(6) ? null : reader.GetString(6),
+                                reader.IsDBNull(7) ? null : reader.GetString(7)));
+                        }
+                    }
+                }
+            }
+
+            return history;
+        }
+
+        private void Initialize()
+        {
+            using (var connection = OpenConnection())
+            using (var command = connection.CreateCommand())
+            {
+                command.CommandText =
+                    @"CREATE TABLE IF NOT EXISTS SchemaInfo
+                      (
+                          Id INTEGER NOT NULL PRIMARY KEY CHECK (Id = 1),
+                          Version INTEGER NOT NULL
+                      );
+                      INSERT OR IGNORE INTO SchemaInfo (Id, Version) VALUES (1, 1);
+                      CREATE TABLE IF NOT EXISTS Issues
+                      (
+                          Id TEXT NOT NULL PRIMARY KEY,
+                          Title TEXT NOT NULL CHECK (length(trim(Title)) > 0),
+                          Description TEXT NOT NULL,
+                          Status TEXT NOT NULL CHECK (Status IN ('Open', 'InProgress', 'Resolved', 'Closed')),
+                          Priority TEXT NOT NULL CHECK (Priority IN ('Low', 'Normal', 'High', 'Critical')),
+                          Assignee TEXT NOT NULL,
+                          CreatedAtUtc TEXT NOT NULL,
+                          UpdatedAtUtc TEXT NOT NULL
+                      );";
+                command.ExecuteNonQuery();
+            }
+
+            int version;
+            using (var connection = OpenConnection())
+            using (var command = connection.CreateCommand())
+            {
+                command.CommandText = "SELECT Version FROM SchemaInfo WHERE Id = 1;";
+                version = Convert.ToInt32(
+                    command.ExecuteScalar(),
+                    CultureInfo.InvariantCulture);
+            }
+
+            if (version == 1)
+            {
+                using (var connection = OpenConnection())
+                using (var transaction = connection.BeginTransaction())
+                using (var command = connection.CreateCommand())
+                {
+                    command.Transaction = transaction;
+                    command.CommandText =
+                        @"ALTER TABLE Issues
+                          ADD COLUMN SourceType TEXT NOT NULL DEFAULT 'Manual'
+                              CHECK (SourceType IN ('Manual', 'Clash'));
+                          ALTER TABLE Issues
+                          ADD COLUMN SourceReference TEXT NULL;
+                          CREATE UNIQUE INDEX UX_Issues_Source
+                          ON Issues (SourceType, SourceReference);
+                          UPDATE SchemaInfo SET Version = 2 WHERE Id = 1;";
+                    command.ExecuteNonQuery();
+                    transaction.Commit();
+                }
+
+                version = 2;
+            }
+
+            if (version == 2)
+            {
+                using (var connection = OpenConnection())
+                using (var transaction = connection.BeginTransaction())
+                using (var command = connection.CreateCommand())
+                {
+                    command.Transaction = transaction;
+                    command.CommandText =
+                        @"ALTER TABLE Issues
+                          ADD COLUMN ViewpointReference TEXT NULL;
+                          CREATE UNIQUE INDEX UX_Issues_ViewpointReference
+                          ON Issues (ViewpointReference)
+                          WHERE ViewpointReference IS NOT NULL;
+                          UPDATE SchemaInfo SET Version = 3 WHERE Id = 1;";
+                    command.ExecuteNonQuery();
+                    transaction.Commit();
+                }
+
+                version = 3;
+            }
+
+            if (version == 3)
+            {
+                using (var connection = OpenConnection())
+                using (var transaction = connection.BeginTransaction())
+                using (var command = connection.CreateCommand())
+                {
+                    command.Transaction = transaction;
+                    command.CommandText =
+                        @"CREATE TABLE IssueHistory
+                          (
+                              Id TEXT NOT NULL PRIMARY KEY,
+                              IssueId TEXT NOT NULL,
+                              Action TEXT NOT NULL
+                                  CHECK (Action IN ('Created', 'Updated', 'ViewpointSaved')),
+                              Actor TEXT NOT NULL CHECK (length(trim(Actor)) > 0),
+                              OccurredAtUtc TEXT NOT NULL
+                          );
+                          CREATE TABLE IssueHistoryChanges
+                          (
+                              HistoryId TEXT NOT NULL,
+                              FieldName TEXT NOT NULL,
+                              PreviousValue TEXT NULL,
+                              NewValue TEXT NULL,
+                              PRIMARY KEY (HistoryId, FieldName)
+                          );
+                          CREATE INDEX IX_IssueHistory_IssueId_OccurredAtUtc
+                          ON IssueHistory (IssueId, OccurredAtUtc);
+                          UPDATE SchemaInfo SET Version = 4 WHERE Id = 1;";
+                    command.ExecuteNonQuery();
+                    transaction.Commit();
+                }
+
+                version = 4;
+            }
+
+            if (version == 4)
+            {
+                using (var connection = OpenConnection())
+                using (var transaction = connection.BeginTransaction())
+                using (var command = connection.CreateCommand())
+                {
+                    command.Transaction = transaction;
+                    command.CommandText =
+                        @"CREATE TABLE IssueImages
+                          (
+                              Id TEXT NOT NULL PRIMARY KEY,
+                              IssueId TEXT NOT NULL,
+                              RelativePath TEXT NOT NULL UNIQUE,
+                              CreatedAtUtc TEXT NOT NULL
+                          );
+                          CREATE INDEX IX_IssueImages_IssueId_CreatedAtUtc
+                          ON IssueImages (IssueId, CreatedAtUtc);
+                          UPDATE SchemaInfo SET Version = 5 WHERE Id = 1;";
+                    command.ExecuteNonQuery();
+                    transaction.Commit();
+                }
+
+                version = 5;
+            }
+
+            if (version == 5)
+            {
+                using (var connection = OpenConnection())
+                using (var transaction = connection.BeginTransaction())
+                using (var command = connection.CreateCommand())
+                {
+                    command.Transaction = transaction;
+                    command.CommandText =
+                        @"DROP INDEX UX_Issues_Source;
+                          DROP INDEX UX_Issues_ViewpointReference;
+                          CREATE TABLE Issues_v6
+                          (
+                              Id TEXT NOT NULL PRIMARY KEY,
+                              Title TEXT NOT NULL CHECK (length(trim(Title)) > 0),
+                              Description TEXT NOT NULL,
+                              Status TEXT NOT NULL CHECK (Status IN ('Open', 'InProgress', 'Resolved', 'Closed')),
+                              Priority TEXT NOT NULL CHECK (Priority IN ('Low', 'Normal', 'High', 'Critical')),
+                              Assignee TEXT NOT NULL,
+                              CreatedAtUtc TEXT NOT NULL,
+                              UpdatedAtUtc TEXT NOT NULL,
+                              SourceType TEXT NOT NULL DEFAULT 'Manual'
+                                  CHECK (SourceType IN ('Manual', 'Clash', 'Bcf')),
+                              SourceReference TEXT NULL,
+                              ViewpointReference TEXT NULL
+                          );
+                          INSERT INTO Issues_v6
+                          (Id, Title, Description, Status, Priority, Assignee, CreatedAtUtc, UpdatedAtUtc,
+                           SourceType, SourceReference, ViewpointReference)
+                          SELECT Id, Title, Description, Status, Priority, Assignee, CreatedAtUtc, UpdatedAtUtc,
+                                 SourceType, SourceReference, ViewpointReference
+                          FROM Issues;
+                          DROP TABLE Issues;
+                          ALTER TABLE Issues_v6 RENAME TO Issues;
+                          CREATE UNIQUE INDEX UX_Issues_Source
+                          ON Issues (SourceType, SourceReference);
+                          CREATE UNIQUE INDEX UX_Issues_ViewpointReference
+                          ON Issues (ViewpointReference)
+                          WHERE ViewpointReference IS NOT NULL;
+                          UPDATE SchemaInfo SET Version = 6 WHERE Id = 1;";
+                    command.ExecuteNonQuery();
+                    transaction.Commit();
+                }
+
+                version = 6;
+            }
+
+            if (version == 6)
+            {
+                using (var connection = OpenConnection())
+                using (var transaction = connection.BeginTransaction())
+                using (var command = connection.CreateCommand())
+                {
+                    command.Transaction = transaction;
+                    command.CommandText =
+                        @"ALTER TABLE Issues ADD COLUMN DueDate TEXT NULL;
+                          UPDATE SchemaInfo SET Version = 7 WHERE Id = 1;";
+                    command.ExecuteNonQuery();
+                    transaction.Commit();
+                }
+
+                version = 7;
+            }
+
+            if (version != CurrentSchemaVersion)
+            {
+                throw new InvalidDataException(
+                    string.Format(
+                        CultureInfo.InvariantCulture,
+                        "Unsupported issue database schema version: {0}.",
+                        version));
+            }
+        }
+
+        private static void UpdateIssueImageTimestamp(
+            SQLiteConnection connection,
+            SQLiteTransaction transaction,
+            Guid issueId,
+            DateTime occurredAtUtc)
+        {
+            using (var command = connection.CreateCommand())
+            {
+                command.Transaction = transaction;
+                command.CommandText =
+                    "UPDATE Issues SET UpdatedAtUtc = @UpdatedAtUtc WHERE Id = @IssueId;";
+                command.Parameters.AddWithValue(
+                    "@UpdatedAtUtc",
+                    FormatUtc(occurredAtUtc));
+                command.Parameters.AddWithValue("@IssueId", issueId.ToString("D"));
+                if (command.ExecuteNonQuery() != 1)
+                {
+                    throw new InvalidOperationException(
+                        "The issue could not be updated because it no longer exists.");
+                }
+            }
+        }
+
+        private static void InsertIssue(
+            SQLiteConnection connection,
+            SQLiteTransaction transaction,
+            Issue issue)
+        {
+            using (var command = connection.CreateCommand())
+            {
+                command.Transaction = transaction;
+                command.CommandText =
+                    @"INSERT INTO Issues
+                      (Id, Title, Description, Status, Priority, Assignee, CreatedAtUtc, UpdatedAtUtc,
+                       SourceType, SourceReference, ViewpointReference, DueDate)
+                      VALUES
+                      (@Id, @Title, @Description, @Status, @Priority, @Assignee, @CreatedAtUtc, @UpdatedAtUtc,
+                       @SourceType, @SourceReference, @ViewpointReference, @DueDate);";
+                AddIssueParameters(command, issue, true);
+                command.ExecuteNonQuery();
+            }
+        }
+
+        private static Issue GetIssue(
+            SQLiteConnection connection,
+            SQLiteTransaction transaction,
+            Guid issueId)
+        {
+            using (var command = connection.CreateCommand())
+            {
+                command.Transaction = transaction;
+                command.CommandText =
+                    @"SELECT Id, Title, Description, Status, Priority, Assignee, CreatedAtUtc, UpdatedAtUtc,
+                             SourceType, SourceReference, ViewpointReference, DueDate
+                      FROM Issues
+                      WHERE Id = @Id;";
+                command.Parameters.AddWithValue("@Id", issueId.ToString("D"));
+
+                using (var reader = command.ExecuteReader())
+                {
+                    if (!reader.Read())
+                    {
+                        throw new InvalidOperationException(
+                            "The issue could not be updated because it does not exist.");
+                    }
+
+                    return ReadIssue(reader);
+                }
+            }
+        }
+
+        private static bool ContainsSourceReference(
+            SQLiteConnection connection,
+            SQLiteTransaction transaction,
+            IssueSourceType sourceType,
+            string sourceReference)
+        {
+            using (var command = connection.CreateCommand())
+            {
+                command.Transaction = transaction;
+                command.CommandText =
+                    @"SELECT 1
+                      FROM Issues
+                      WHERE SourceType = @SourceType
+                        AND SourceReference = @SourceReference
+                      LIMIT 1;";
+                command.Parameters.AddWithValue("@SourceType", sourceType.ToString());
+                command.Parameters.AddWithValue("@SourceReference", sourceReference);
+                return command.ExecuteScalar() != null;
+            }
+        }
+
+        private static Issue ReadIssue(SQLiteDataReader reader)
+        {
+            return new Issue(
+                Guid.Parse(reader.GetString(0)),
+                reader.GetString(1),
+                reader.GetString(2),
+                ParseEnum<IssueStatus>(reader.GetString(3)),
+                ParseEnum<IssuePriority>(reader.GetString(4)),
+                reader.GetString(5),
+                ParseUtc(reader.GetString(6)),
+                ParseUtc(reader.GetString(7)),
+                ParseEnum<IssueSourceType>(reader.GetString(8)),
+                reader.IsDBNull(9) ? string.Empty : reader.GetString(9),
+                reader.IsDBNull(10) ? string.Empty : reader.GetString(10),
+                reader.IsDBNull(11) ? (DateTime?)null : ParseDueDate(reader.GetString(11)));
+        }
+
+        private static void InsertHistory(
+            SQLiteConnection connection,
+            SQLiteTransaction transaction,
+            Guid issueId,
+            IssueHistoryAction action,
+            string actor,
+            DateTime occurredAtUtc,
+            IList<IssueHistoryChange> changes)
+        {
+            var historyId = Guid.NewGuid();
+            using (var command = connection.CreateCommand())
+            {
+                command.Transaction = transaction;
+                command.CommandText =
+                    @"INSERT INTO IssueHistory (Id, IssueId, Action, Actor, OccurredAtUtc)
+                      VALUES (@Id, @IssueId, @Action, @Actor, @OccurredAtUtc);";
+                command.Parameters.AddWithValue("@Id", historyId.ToString("D"));
+                command.Parameters.AddWithValue("@IssueId", issueId.ToString("D"));
+                command.Parameters.AddWithValue("@Action", action.ToString());
+                command.Parameters.AddWithValue("@Actor", actor);
+                command.Parameters.AddWithValue("@OccurredAtUtc", FormatUtc(occurredAtUtc));
+                command.ExecuteNonQuery();
+            }
+
+            foreach (var change in changes)
+            {
+                using (var command = connection.CreateCommand())
+                {
+                    command.Transaction = transaction;
+                    command.CommandText =
+                        @"INSERT INTO IssueHistoryChanges
+                          (HistoryId, FieldName, PreviousValue, NewValue)
+                          VALUES (@HistoryId, @FieldName, @PreviousValue, @NewValue);";
+                    command.Parameters.AddWithValue("@HistoryId", historyId.ToString("D"));
+                    command.Parameters.AddWithValue("@FieldName", change.FieldName);
+                    command.Parameters.AddWithValue(
+                        "@PreviousValue",
+                        change.PreviousValue == null
+                            ? (object)DBNull.Value
+                            : change.PreviousValue);
+                    command.Parameters.AddWithValue(
+                        "@NewValue",
+                        change.NewValue == null
+                            ? (object)DBNull.Value
+                            : change.NewValue);
+                    command.ExecuteNonQuery();
+                }
+            }
+        }
+
+        private static IList<IssueHistoryChange> CreateCreationChanges(Issue issue)
+        {
+            return new List<IssueHistoryChange>
+            {
+                new IssueHistoryChange("Title", null, issue.Title),
+                new IssueHistoryChange("Description", null, issue.Description),
+                new IssueHistoryChange("Status", null, issue.Status.ToString()),
+                new IssueHistoryChange("Priority", null, issue.Priority.ToString()),
+                new IssueHistoryChange("Assignee", null, issue.Assignee),
+                new IssueHistoryChange("SourceType", null, issue.SourceType.ToString()),
+                new IssueHistoryChange("SourceReference", null, issue.SourceReference),
+                new IssueHistoryChange("ViewpointReference", null, issue.ViewpointReference),
+                new IssueHistoryChange(
+                    "DueDate",
+                    null,
+                    issue.DueDate.HasValue
+                        ? FormatDueDate(issue.DueDate.Value)
+                        : null)
+            };
+        }
+
+        private static IList<IssueHistoryChange> CreateUpdateChanges(
+            Issue previousIssue,
+            Issue updatedIssue)
+        {
+            var changes = new List<IssueHistoryChange>();
+            AddChangeIfDifferent(changes, "Title", previousIssue.Title, updatedIssue.Title);
+            AddChangeIfDifferent(
+                changes,
+                "Description",
+                previousIssue.Description,
+                updatedIssue.Description);
+            AddChangeIfDifferent(
+                changes,
+                "Status",
+                previousIssue.Status.ToString(),
+                updatedIssue.Status.ToString());
+            AddChangeIfDifferent(
+                changes,
+                "Priority",
+                previousIssue.Priority.ToString(),
+                updatedIssue.Priority.ToString());
+            AddChangeIfDifferent(
+                changes,
+                "Assignee",
+                previousIssue.Assignee,
+                updatedIssue.Assignee);
+            AddChangeIfDifferent(
+                changes,
+                "SourceType",
+                previousIssue.SourceType.ToString(),
+                updatedIssue.SourceType.ToString());
+            AddChangeIfDifferent(
+                changes,
+                "SourceReference",
+                previousIssue.SourceReference,
+                updatedIssue.SourceReference);
+            AddChangeIfDifferent(
+                changes,
+                "ViewpointReference",
+                previousIssue.ViewpointReference,
+                updatedIssue.ViewpointReference);
+            AddChangeIfDifferent(
+                changes,
+                "DueDate",
+                previousIssue.DueDate.HasValue
+                    ? FormatDueDate(previousIssue.DueDate.Value)
+                    : null,
+                updatedIssue.DueDate.HasValue
+                    ? FormatDueDate(updatedIssue.DueDate.Value)
+                    : null);
+            return changes;
+        }
+
+        private static void AddChangeIfDifferent(
+            IList<IssueHistoryChange> changes,
+            string fieldName,
+            string previousValue,
+            string newValue)
+        {
+            if (!string.Equals(previousValue, newValue, StringComparison.Ordinal))
+            {
+                changes.Add(new IssueHistoryChange(
+                    fieldName,
+                    previousValue,
+                    newValue));
+            }
+        }
+
+        private static string GetActorName()
+        {
+            var actor = Environment.UserName;
+            if (string.IsNullOrWhiteSpace(actor))
+            {
+                throw new InvalidOperationException(
+                    "The current Windows user name could not be determined.");
+            }
+
+            return actor;
+        }
+
+        private SQLiteConnection OpenConnection()
+        {
+            var connection = new SQLiteConnection(_connectionString);
+            connection.Open();
+            return connection;
+        }
+
+        private static string GetDatabasePath(string modelKey)
+        {
+            var modelFolder = GetModelKeyHash(modelKey);
+            var localAppData = Environment.GetFolderPath(
+                Environment.SpecialFolder.LocalApplicationData);
+            if (string.IsNullOrWhiteSpace(localAppData))
+            {
+                throw new InvalidOperationException("The local application data folder is unavailable.");
+            }
+
+            return Path.Combine(localAppData, "BIMIssueManager", modelFolder, "issues.db");
+        }
+
+        internal static string GetModelKeyHash(string modelKey)
+        {
+            if (string.IsNullOrWhiteSpace(modelKey))
+            {
+                throw new ArgumentException("Model key is required.", nameof(modelKey));
+            }
+
+            using (var sha256 = SHA256.Create())
+            {
+                var keyBytes = Encoding.UTF8.GetBytes(modelKey.Trim().ToUpperInvariant());
+                var hash = sha256.ComputeHash(keyBytes);
+                return BitConverter.ToString(hash)
+                    .Replace("-", string.Empty)
+                    .ToLowerInvariant();
+            }
+        }
+
+        private static void AddIssueParameters(
+            SQLiteCommand command,
+            Issue issue,
+            bool includeCreatedAt)
+        {
+            command.Parameters.AddWithValue("@Id", issue.Id.ToString("D"));
+            command.Parameters.AddWithValue("@Title", issue.Title);
+            command.Parameters.AddWithValue("@Description", issue.Description);
+            command.Parameters.AddWithValue("@Status", issue.Status.ToString());
+            command.Parameters.AddWithValue("@Priority", issue.Priority.ToString());
+            command.Parameters.AddWithValue("@Assignee", issue.Assignee);
+            command.Parameters.AddWithValue("@SourceType", issue.SourceType.ToString());
+            command.Parameters.AddWithValue(
+                "@SourceReference",
+                string.IsNullOrWhiteSpace(issue.SourceReference)
+                    ? (object)DBNull.Value
+                    : issue.SourceReference);
+            command.Parameters.AddWithValue(
+                "@ViewpointReference",
+                string.IsNullOrWhiteSpace(issue.ViewpointReference)
+                    ? (object)DBNull.Value
+                    : issue.ViewpointReference);
+            command.Parameters.AddWithValue(
+                "@DueDate",
+                issue.DueDate.HasValue
+                    ? (object)FormatDueDate(issue.DueDate.Value)
+                    : DBNull.Value);
+
+            if (includeCreatedAt)
+            {
+                command.Parameters.AddWithValue("@CreatedAtUtc", FormatUtc(issue.CreatedAtUtc));
+            }
+
+            command.Parameters.AddWithValue("@UpdatedAtUtc", FormatUtc(issue.UpdatedAtUtc));
+        }
+
+        private static TEnum ParseEnum<TEnum>(string value)
+            where TEnum : struct
+        {
+            TEnum result;
+            if (!Enum.TryParse(value, false, out result)
+                || !Enum.IsDefined(typeof(TEnum), result))
+            {
+                throw new InvalidDataException("The database contains an unsupported issue value.");
+            }
+
+            return result;
+        }
+
+        private static string FormatUtc(DateTime value)
+        {
+            return value.ToString("o", CultureInfo.InvariantCulture);
+        }
+
+        private static string FormatDueDate(DateTime value)
+        {
+            return value.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+        }
+
+        private static DateTime ParseDueDate(string value)
+        {
+            return DateTime.ParseExact(
+                value,
+                "yyyy-MM-dd",
+                CultureInfo.InvariantCulture,
+                DateTimeStyles.None);
+        }
+
+        private static DateTime ParseUtc(string value)
+        {
+            var result = DateTime.Parse(
+                value,
+                CultureInfo.InvariantCulture,
+                DateTimeStyles.RoundtripKind);
+
+            if (result.Kind != DateTimeKind.Utc)
+            {
+                throw new InvalidDataException("The database contains a non-UTC timestamp.");
+            }
+
+            return result;
+        }
+    }
+}

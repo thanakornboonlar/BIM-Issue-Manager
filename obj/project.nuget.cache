@@ -1,0 +1,11 @@
+{
+  "version": 2,
+  "dgSpecHash": "E9nkwS9XaaA=",
+  "success": true,
+  "projectFilePath": "D:\\BIMIssueMangement\\BIMIssueManager.AddIn.csproj",
+  "expectedPackageFiles": [
+    "C:\\Users\\bol12\\.nuget\\packages\\stub.system.data.sqlite.core.netframework\\1.0.119\\stub.system.data.sqlite.core.netframework.1.0.119.nupkg.sha512",
+    "C:\\Users\\bol12\\.nuget\\packages\\system.data.sqlite.core\\1.0.119\\system.data.sqlite.core.1.0.119.nupkg.sha512"
+  ],
+  "logs": []
+}

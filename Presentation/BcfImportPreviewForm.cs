@@ -1,0 +1,133 @@
+using System;
+using System.Collections.Generic;
+using System.Drawing;
+using System.Linq;
+using System.Windows.Forms;
+using BIMIssueManager.AddIn.Domain;
+using BIMIssueManager.AddIn.Infrastructure.Bcf;
+
+namespace BIMIssueManager.AddIn.Presentation
+{
+    internal sealed class BcfImportPreviewForm : Form
+    {
+        private readonly IList<BcfImportRow> _rows;
+        private readonly Button _importButton;
+
+        public IList<BcfImportRow> ImportableTopics { get; private set; }
+
+        public BcfImportPreviewForm(IList<BcfImportRow> rows)
+        {
+            _rows = rows ?? throw new ArgumentNullException(nameof(rows));
+            _importButton = new Button
+            {
+                Text = "Import valid topics",
+                AutoSize = true,
+                Enabled = rows.Any(row => row.IsImportable)
+            };
+
+            Text = "BCF 2.1 Import Preview";
+            StartPosition = FormStartPosition.CenterParent;
+            Width = 1080;
+            Height = 580;
+            MinimumSize = new Size(800, 420);
+            BuildLayout();
+        }
+
+        private void BuildLayout()
+        {
+            var grid = new DataGridView
+            {
+                AllowUserToAddRows = false,
+                AllowUserToDeleteRows = false,
+                AutoGenerateColumns = false,
+                Dock = DockStyle.Fill,
+                MultiSelect = false,
+                ReadOnly = true,
+                RowHeadersVisible = false,
+                SelectionMode = DataGridViewSelectionMode.FullRowSelect,
+                DataSource = _rows.ToList()
+            };
+            grid.Columns.Add(CreateColumn("Topic", "RowNumber", 60));
+            grid.Columns.Add(CreateColumn("BCF GUID", "TopicGuid", 245));
+            grid.Columns.Add(CreateColumn("Title", "Title", 200));
+            grid.Columns.Add(CreateColumn("Status", "Status", 85));
+            grid.Columns.Add(CreateColumn("Priority", "Priority", 85));
+            grid.Columns.Add(CreateColumn("Assignee", "Assignee", 120));
+            grid.Columns.Add(CreateColumn("Result", "Result", 140));
+            grid.Columns.Add(CreateColumn("Details", "Details", 280));
+
+            var summary = new Label
+            {
+                Dock = DockStyle.Top,
+                Height = 36,
+                Padding = new Padding(8, 0, 0, 0),
+                Text = BuildSummary(_rows),
+                TextAlign = ContentAlignment.MiddleLeft
+            };
+            var bottomPanel = new FlowLayoutPanel
+            {
+                Dock = DockStyle.Bottom,
+                Height = 48,
+                FlowDirection = FlowDirection.RightToLeft,
+                Padding = new Padding(6),
+                WrapContents = false
+            };
+            var cancelButton = new Button
+            {
+                Text = "Cancel",
+                AutoSize = true,
+                DialogResult = DialogResult.Cancel
+            };
+            _importButton.Click += ImportButton_Click;
+            bottomPanel.Controls.Add(cancelButton);
+            bottomPanel.Controls.Add(_importButton);
+
+            Controls.Add(grid);
+            Controls.Add(bottomPanel);
+            Controls.Add(summary);
+            CancelButton = cancelButton;
+        }
+
+        private static DataGridViewTextBoxColumn CreateColumn(
+            string header,
+            string property,
+            int width)
+        {
+            return new DataGridViewTextBoxColumn
+            {
+                HeaderText = header,
+                DataPropertyName = property,
+                Width = width,
+                SortMode = DataGridViewColumnSortMode.Automatic
+            };
+        }
+
+        private static string BuildSummary(IList<BcfImportRow> rows)
+        {
+            var readyCount = rows.Count(row => row.IsImportable);
+            var duplicateCount = rows.Count(row => string.Equals(
+                row.Result,
+                "Duplicate - skipped",
+                StringComparison.Ordinal));
+            var invalidCount = rows.Count(row => string.Equals(
+                row.Result,
+                "Invalid - skipped",
+                StringComparison.Ordinal));
+            return string.Format(
+                "Topics: {0}    Ready: {1}    Duplicate (will skip): {2}    Invalid (will skip): {3}",
+                rows.Count,
+                readyCount,
+                duplicateCount,
+                invalidCount);
+        }
+
+        private void ImportButton_Click(object sender, EventArgs e)
+        {
+            ImportableTopics = _rows
+                .Where(row => row.IsImportable)
+                .ToList();
+            DialogResult = DialogResult.OK;
+            Close();
+        }
+    }
+}
