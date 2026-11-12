@@ -1,9 +1,11 @@
 using System;
 using System.Collections.Generic;
+using System.Drawing;
 using System.Globalization;
 using System.IO;
 using System.IO.Compression;
 using System.Linq;
+using System.Runtime.InteropServices;
 using System.Xml;
 using BIMIssueManager.AddIn.Domain;
 
@@ -60,6 +62,10 @@ namespace BIMIssueManager.AddIn.Infrastructure.Excel
     {
         private const string SpreadsheetNamespace =
             "http://schemas.openxmlformats.org/spreadsheetml/2006/main";
+        private const string SpreadsheetDrawingNamespace =
+            "http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing";
+        private const string DrawingNamespace =
+            "http://schemas.openxmlformats.org/drawingml/2006/main";
         private const string OfficeRelationshipNamespace =
             "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
         private const string PackageRelationshipNamespace =
@@ -80,11 +86,40 @@ namespace BIMIssueManager.AddIn.Infrastructure.Excel
             "Location"
         };
 
+        private static readonly string[] ExportHeaders =
+        {
+            "ISSUE ID",
+            "Image",
+            "Title",
+            "Level",
+            "Location",
+            "Status",
+            "Priority",
+            "Assignee",
+            "Due date",
+            "Source",
+            "Description",
+            "SourceReference"
+        };
+
         public void Export(IEnumerable<Issue> issues, string filePath)
+        {
+            Export(issues, new Dictionary<Guid, byte[]>(), filePath);
+        }
+
+        public void Export(
+            IEnumerable<Issue> issues,
+            IDictionary<Guid, byte[]> imagesByIssueId,
+            string filePath)
         {
             if (issues == null)
             {
                 throw new ArgumentNullException(nameof(issues));
+            }
+
+            if (imagesByIssueId == null)
+            {
+                throw new ArgumentNullException(nameof(imagesByIssueId));
             }
 
             if (string.IsNullOrWhiteSpace(filePath))
@@ -93,6 +128,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.Excel
             }
 
             var issueList = issues.ToList();
+            var images = CreateExportImages(issueList, imagesByIssueId);
             using (var file = new FileStream(
                 filePath,
                 FileMode.Create,
@@ -100,14 +136,40 @@ namespace BIMIssueManager.AddIn.Infrastructure.Excel
                 FileShare.None))
             using (var archive = new ZipArchive(file, ZipArchiveMode.Create, false))
             {
-                WritePackageXml(archive, "[Content_Types].xml", WriteContentTypes);
+                WritePackageXml(
+                    archive,
+                    "[Content_Types].xml",
+                    writer => WriteContentTypes(writer, images.Count > 0));
                 WritePackageXml(archive, "_rels/.rels", WriteRootRelationships);
                 WritePackageXml(archive, "xl/workbook.xml", WriteWorkbook);
                 WritePackageXml(archive, "xl/_rels/workbook.xml.rels", WriteWorkbookRelationships);
                 WritePackageXml(
                     archive,
                     "xl/worksheets/sheet1.xml",
-                    writer => WriteWorksheet(writer, issueList));
+                    writer => WriteWorksheet(writer, issueList, images.Count > 0));
+                if (images.Count > 0)
+                {
+                    WritePackageXml(
+                        archive,
+                        "xl/worksheets/_rels/sheet1.xml.rels",
+                        WriteWorksheetRelationships);
+                    WritePackageXml(
+                        archive,
+                        "xl/drawings/drawing1.xml",
+                        writer => WriteDrawing(writer, images));
+                    WritePackageXml(
+                        archive,
+                        "xl/drawings/_rels/drawing1.xml.rels",
+                        writer => WriteDrawingRelationships(writer, images));
+                    for (var index = 0; index < images.Count; index++)
+                    {
+                        WritePackageBytes(
+                            archive,
+                            "xl/media/image" + (index + 1).ToString(CultureInfo.InvariantCulture)
+                                + ".png",
+                            images[index].Data);
+                    }
+                }
             }
         }
 
@@ -161,10 +223,13 @@ namespace BIMIssueManager.AddIn.Infrastructure.Excel
                         archive,
                         relationshipsDocument);
 
-                    ValidateHeaders(worksheetDocument, sharedStrings);
+                    var headerColumns = ValidateHeaders(
+                        worksheetDocument,
+                        sharedStrings);
                     ReadWorksheetRows(
                         worksheetDocument,
                         sharedStrings,
+                        headerColumns,
                         knownSources,
                         rows);
                 }
@@ -179,7 +244,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.Excel
             return rows;
         }
 
-        private static void ValidateHeaders(
+        private static IDictionary<string, int> ValidateHeaders(
             XmlDocument worksheet,
             IList<string> sharedStrings)
         {
@@ -201,52 +266,77 @@ namespace BIMIssueManager.AddIn.Infrastructure.Excel
             }
 
             var headerValues = ReadRowValues(headerRow, sharedStrings);
+            var recognizedHeaders = new HashSet<string>(
+                Headers.Concat(new[]
+                {
+                    "ISSUE ID",
+                    "Image",
+                    "Due date",
+                    "Source"
+                }),
+                StringComparer.OrdinalIgnoreCase);
+            var headerColumns = new Dictionary<string, int>(
+                StringComparer.OrdinalIgnoreCase);
+            foreach (var header in headerValues)
+            {
+                var actualHeader = (header.Value ?? string.Empty).Trim();
+                if (actualHeader.Length == 0)
+                {
+                    continue;
+                }
+
+                if (!recognizedHeaders.Contains(actualHeader))
+                {
+                    throw new InvalidDataException(
+                        "The Issues worksheet contains an unsupported column: "
+                            + actualHeader);
+                }
+
+                var canonicalHeader = GetCanonicalHeader(actualHeader);
+                if (headerColumns.ContainsKey(canonicalHeader))
+                {
+                    throw new InvalidDataException(
+                        "The Issues worksheet contains a duplicate column: "
+                            + actualHeader);
+                }
+
+                headerColumns.Add(canonicalHeader, header.Key);
+            }
+
             for (var column = 0; column < 7; column++)
             {
-                string actualHeader;
-                headerValues.TryGetValue(column + 1, out actualHeader);
-                actualHeader = (actualHeader ?? string.Empty).Trim();
-                if (!string.Equals(
-                    actualHeader,
-                    Headers[column],
-                    StringComparison.OrdinalIgnoreCase))
+                if (!headerColumns.ContainsKey(Headers[column]))
                 {
                     throw new InvalidDataException(
                         string.Format(
                             CultureInfo.CurrentCulture,
-                            "The Issues worksheet must use the standard BIM Issue Manager template. Column {0} must be '{1}'.",
-                            column + 1,
+                            "The Issues worksheet must include the '{0}' column.",
                             Headers[column]));
                 }
             }
 
-            var missingOptionalHeader = false;
-            for (var column = 7; column < Headers.Length; column++)
-            {
-                string actualHeader;
-                headerValues.TryGetValue(column + 1, out actualHeader);
-                actualHeader = (actualHeader ?? string.Empty).Trim();
-                if (actualHeader.Length == 0)
-                {
-                    missingOptionalHeader = true;
-                    continue;
-                }
+            return headerColumns;
+        }
 
-                if (missingOptionalHeader
-                    || !string.Equals(
-                        actualHeader,
-                        Headers[column],
-                        StringComparison.OrdinalIgnoreCase))
-                {
-                    throw new InvalidDataException(
-                        "Optional columns must be DueDate, Level, and Location in that order.");
-                }
+        private static string GetCanonicalHeader(string header)
+        {
+            if (string.Equals(header, "Due date", StringComparison.OrdinalIgnoreCase))
+            {
+                return "DueDate";
             }
+
+            if (string.Equals(header, "Source", StringComparison.OrdinalIgnoreCase))
+            {
+                return "SourceType";
+            }
+
+            return header;
         }
 
         private static void ReadWorksheetRows(
             XmlDocument worksheet,
             IList<string> sharedStrings,
+            IDictionary<string, int> headerColumns,
             ISet<string> knownSources,
             IList<IssueExcelImportRow> rows)
         {
@@ -263,8 +353,12 @@ namespace BIMIssueManager.AddIn.Infrastructure.Excel
                 var values = new string[Headers.Length];
                 for (var column = 0; column < values.Length; column++)
                 {
+                    int columnNumber;
                     string value;
-                    values[column] = rowValues.TryGetValue(column + 1, out value)
+                    values[column] = headerColumns.TryGetValue(
+                            Headers[column],
+                            out columnNumber)
+                        && rowValues.TryGetValue(columnNumber, out value)
                         ? (value ?? string.Empty).Trim()
                         : string.Empty;
                 }
@@ -616,7 +710,95 @@ namespace BIMIssueManager.AddIn.Infrastructure.Excel
             }
         }
 
-        private static void WriteContentTypes(XmlWriter writer)
+        private static void WritePackageBytes(
+            ZipArchive archive,
+            string path,
+            byte[] data)
+        {
+            var entry = archive.CreateEntry(path, CompressionLevel.Optimal);
+            using (var stream = entry.Open())
+            {
+                stream.Write(data, 0, data.Length);
+            }
+        }
+
+        private static IList<ExcelExportImage> CreateExportImages(
+            IList<Issue> issues,
+            IDictionary<Guid, byte[]> imagesByIssueId)
+        {
+            const double maxWidthPixels = 128;
+            const double maxHeightPixels = 64;
+            const double emusPerPixel = 9525;
+            var images = new List<ExcelExportImage>();
+            for (var index = 0; index < issues.Count; index++)
+            {
+                var issue = issues[index];
+                if (issue == null)
+                {
+                    throw new ArgumentException(
+                        "The issue collection contains an empty entry.",
+                        nameof(issues));
+                }
+
+                byte[] data;
+                if (!imagesByIssueId.TryGetValue(issue.Id, out data))
+                {
+                    continue;
+                }
+
+                if (data == null || data.Length == 0)
+                {
+                    throw new InvalidDataException(
+                        "The Excel thumbnail for " + issue.DisplayId + " is empty.");
+                }
+
+                try
+                {
+                    using (var stream = new MemoryStream(data, false))
+                    using (var image = Image.FromStream(stream, true, true))
+                    {
+                        if (image.Width <= 0 || image.Height <= 0)
+                        {
+                            throw new InvalidDataException(
+                                "The Excel thumbnail for "
+                                    + issue.DisplayId
+                                    + " has invalid dimensions.");
+                        }
+
+                        var scale = Math.Min(
+                            1.0,
+                            Math.Min(
+                                maxWidthPixels / image.Width,
+                                maxHeightPixels / image.Height));
+                        images.Add(new ExcelExportImage(
+                            index + 2,
+                            issue.DisplayId,
+                            data,
+                            Math.Max(
+                                1,
+                                (long)Math.Round(image.Width * scale * emusPerPixel)),
+                            Math.Max(
+                                1,
+                                (long)Math.Round(image.Height * scale * emusPerPixel))));
+                    }
+                }
+                catch (Exception exception) when (
+                    exception is ArgumentException
+                    || exception is ExternalException
+                    || exception is OutOfMemoryException)
+                {
+                    throw new InvalidDataException(
+                        "The Excel thumbnail for " + issue.DisplayId + " is invalid.",
+                        exception);
+                }
+            }
+
+            return images;
+        }
+
+        private static void WriteContentTypes(
+            XmlWriter writer,
+            bool includeImages)
         {
             writer.WriteStartElement(
                 "Types",
@@ -643,6 +825,20 @@ namespace BIMIssueManager.AddIn.Infrastructure.Excel
                 "ContentType",
                 "application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml");
             writer.WriteEndElement();
+            if (includeImages)
+            {
+                writer.WriteStartElement("Default");
+                writer.WriteAttributeString("Extension", "png");
+                writer.WriteAttributeString("ContentType", "image/png");
+                writer.WriteEndElement();
+                writer.WriteStartElement("Override");
+                writer.WriteAttributeString("PartName", "/xl/drawings/drawing1.xml");
+                writer.WriteAttributeString(
+                    "ContentType",
+                    "application/vnd.openxmlformats-officedocument.drawing+xml");
+                writer.WriteEndElement();
+            }
+
             writer.WriteEndElement();
         }
 
@@ -690,16 +886,163 @@ namespace BIMIssueManager.AddIn.Infrastructure.Excel
             writer.WriteEndElement();
         }
 
+        private static void WriteWorksheetRelationships(XmlWriter writer)
+        {
+            writer.WriteStartElement("Relationships", PackageRelationshipNamespace);
+            writer.WriteStartElement("Relationship");
+            writer.WriteAttributeString("Id", "rId1");
+            writer.WriteAttributeString(
+                "Type",
+                "http://schemas.openxmlformats.org/officeDocument/2006/relationships/drawing");
+            writer.WriteAttributeString("Target", "../drawings/drawing1.xml");
+            writer.WriteEndElement();
+            writer.WriteEndElement();
+        }
+
+        private static void WriteDrawing(
+            XmlWriter writer,
+            IList<ExcelExportImage> images)
+        {
+            writer.WriteStartElement(
+                "xdr",
+                "wsDr",
+                SpreadsheetDrawingNamespace);
+            writer.WriteAttributeString("xmlns", "a", null, DrawingNamespace);
+            writer.WriteAttributeString("xmlns", "r", null, OfficeRelationshipNamespace);
+            for (var index = 0; index < images.Count; index++)
+            {
+                var image = images[index];
+                writer.WriteStartElement("xdr", "oneCellAnchor", SpreadsheetDrawingNamespace);
+                writer.WriteStartElement("xdr", "from", SpreadsheetDrawingNamespace);
+                WriteDrawingMarker(writer, "col", 1);
+                WriteDrawingMarker(writer, "colOff", 38100);
+                WriteDrawingMarker(writer, "row", image.RowNumber - 1);
+                WriteDrawingMarker(writer, "rowOff", 38100);
+                writer.WriteEndElement();
+                writer.WriteStartElement("xdr", "ext", SpreadsheetDrawingNamespace);
+                writer.WriteAttributeString(
+                    "cx",
+                    image.WidthEmu.ToString(CultureInfo.InvariantCulture));
+                writer.WriteAttributeString(
+                    "cy",
+                    image.HeightEmu.ToString(CultureInfo.InvariantCulture));
+                writer.WriteEndElement();
+
+                writer.WriteStartElement("xdr", "pic", SpreadsheetDrawingNamespace);
+                writer.WriteStartElement("xdr", "nvPicPr", SpreadsheetDrawingNamespace);
+                writer.WriteStartElement("xdr", "cNvPr", SpreadsheetDrawingNamespace);
+                writer.WriteAttributeString(
+                    "id",
+                    (index + 1).ToString(CultureInfo.InvariantCulture));
+                writer.WriteAttributeString(
+                    "name",
+                    "Issue image " + (index + 1).ToString(CultureInfo.InvariantCulture));
+                writer.WriteAttributeString("descr", image.IssueDisplayId);
+                writer.WriteEndElement();
+                writer.WriteStartElement("xdr", "cNvPicPr", SpreadsheetDrawingNamespace);
+                writer.WriteStartElement("a", "picLocks", DrawingNamespace);
+                writer.WriteAttributeString("noChangeAspect", "1");
+                writer.WriteEndElement();
+                writer.WriteEndElement();
+                writer.WriteEndElement();
+
+                writer.WriteStartElement("xdr", "blipFill", SpreadsheetDrawingNamespace);
+                writer.WriteStartElement("a", "blip", DrawingNamespace);
+                writer.WriteAttributeString(
+                    "r",
+                    "embed",
+                    OfficeRelationshipNamespace,
+                    "rId" + (index + 1).ToString(CultureInfo.InvariantCulture));
+                writer.WriteEndElement();
+                writer.WriteStartElement("a", "stretch", DrawingNamespace);
+                writer.WriteStartElement("a", "fillRect", DrawingNamespace);
+                writer.WriteEndElement();
+                writer.WriteEndElement();
+                writer.WriteEndElement();
+
+                writer.WriteStartElement("xdr", "spPr", SpreadsheetDrawingNamespace);
+                writer.WriteStartElement("a", "xfrm", DrawingNamespace);
+                writer.WriteStartElement("a", "off", DrawingNamespace);
+                writer.WriteAttributeString("x", "0");
+                writer.WriteAttributeString("y", "0");
+                writer.WriteEndElement();
+                writer.WriteStartElement("a", "ext", DrawingNamespace);
+                writer.WriteAttributeString(
+                    "cx",
+                    image.WidthEmu.ToString(CultureInfo.InvariantCulture));
+                writer.WriteAttributeString(
+                    "cy",
+                    image.HeightEmu.ToString(CultureInfo.InvariantCulture));
+                writer.WriteEndElement();
+                writer.WriteEndElement();
+                writer.WriteStartElement("a", "prstGeom", DrawingNamespace);
+                writer.WriteAttributeString("prst", "rect");
+                writer.WriteStartElement("a", "avLst", DrawingNamespace);
+                writer.WriteEndElement();
+                writer.WriteEndElement();
+                writer.WriteEndElement();
+                writer.WriteEndElement();
+                writer.WriteStartElement("xdr", "clientData", SpreadsheetDrawingNamespace);
+                writer.WriteEndElement();
+                writer.WriteEndElement();
+            }
+
+            writer.WriteEndElement();
+        }
+
+        private static void WriteDrawingMarker(
+            XmlWriter writer,
+            string name,
+            int value)
+        {
+            writer.WriteElementString(
+                "xdr",
+                name,
+                SpreadsheetDrawingNamespace,
+                value.ToString(CultureInfo.InvariantCulture));
+        }
+
+        private static void WriteDrawingRelationships(
+            XmlWriter writer,
+            IList<ExcelExportImage> images)
+        {
+            writer.WriteStartElement("Relationships", PackageRelationshipNamespace);
+            for (var index = 0; index < images.Count; index++)
+            {
+                writer.WriteStartElement("Relationship");
+                writer.WriteAttributeString(
+                    "Id",
+                    "rId" + (index + 1).ToString(CultureInfo.InvariantCulture));
+                writer.WriteAttributeString(
+                    "Type",
+                    "http://schemas.openxmlformats.org/officeDocument/2006/relationships/image");
+                writer.WriteAttributeString(
+                    "Target",
+                    "../media/image"
+                        + (index + 1).ToString(CultureInfo.InvariantCulture)
+                        + ".png");
+                writer.WriteEndElement();
+            }
+
+            writer.WriteEndElement();
+        }
+
         private static void WriteWorksheet(
             XmlWriter writer,
-            IList<Issue> issues)
+            IList<Issue> issues,
+            bool includeDrawing)
         {
             var lastRow = issues.Count + 1;
-            var lastColumnReference = GetCellReference(Headers.Length, 1);
+            var lastColumnReference = GetCellReference(ExportHeaders.Length, 1);
             var lastColumn = lastColumnReference.Substring(
                 0,
                 lastColumnReference.Length - 1);
             writer.WriteStartElement("worksheet", SpreadsheetNamespace);
+            if (includeDrawing)
+            {
+                writer.WriteAttributeString("xmlns", "r", null, OfficeRelationshipNamespace);
+            }
+
             writer.WriteStartElement("dimension");
             writer.WriteAttributeString(
                 "ref",
@@ -716,8 +1059,19 @@ namespace BIMIssueManager.AddIn.Infrastructure.Excel
             writer.WriteEndElement();
             writer.WriteEndElement();
             writer.WriteEndElement();
+            writer.WriteStartElement("cols");
+            WriteColumnWidth(writer, 1, 1, 14);
+            WriteColumnWidth(writer, 2, 2, 20);
+            WriteColumnWidth(writer, 3, 3, 32);
+            WriteColumnWidth(writer, 4, 4, 20);
+            WriteColumnWidth(writer, 5, 5, 20);
+            WriteColumnWidth(writer, 6, 8, 16);
+            WriteColumnWidth(writer, 9, 10, 18);
+            WriteColumnWidth(writer, 11, 11, 40);
+            WriteColumnWidth(writer, 12, 12, 36);
+            writer.WriteEndElement();
             writer.WriteStartElement("sheetData");
-            WriteRow(writer, 1, Headers);
+            WriteRow(writer, 1, ExportHeaders);
             for (var index = 0; index < issues.Count; index++)
             {
                 var issue = issues[index];
@@ -733,21 +1087,24 @@ namespace BIMIssueManager.AddIn.Infrastructure.Excel
                     index + 2,
                     new[]
                     {
+                        issue.DisplayId,
+                        string.Empty,
                         issue.Title,
-                        issue.Description,
+                        issue.Level,
+                        issue.Location,
                         IssueStatusDisplay.GetDisplayName(issue.Status),
                         issue.Priority.ToString(),
                         issue.Assignee,
-                        issue.SourceType.ToString(),
-                        issue.SourceReference,
                         issue.DueDate.HasValue
                             ? issue.DueDate.Value.ToString(
                                 "yyyy-MM-dd",
                                 CultureInfo.InvariantCulture)
                             : string.Empty,
-                        issue.Level,
-                        issue.Location
-                    });
+                        issue.SourceType.ToString(),
+                        issue.Description,
+                        issue.SourceReference
+                    },
+                    60);
             }
 
             writer.WriteEndElement();
@@ -756,18 +1113,58 @@ namespace BIMIssueManager.AddIn.Infrastructure.Excel
                 "ref",
                 "A1:" + lastColumn + lastRow.ToString(CultureInfo.InvariantCulture));
             writer.WriteEndElement();
+            if (includeDrawing)
+            {
+                writer.WriteStartElement("drawing", SpreadsheetNamespace);
+                writer.WriteAttributeString(
+                    "r",
+                    "id",
+                    OfficeRelationshipNamespace,
+                    "rId1");
+                writer.WriteEndElement();
+            }
+
+            writer.WriteEndElement();
+        }
+
+        private static void WriteColumnWidth(
+            XmlWriter writer,
+            int firstColumn,
+            int lastColumn,
+            int width)
+        {
+            writer.WriteStartElement("col");
+            writer.WriteAttributeString(
+                "min",
+                firstColumn.ToString(CultureInfo.InvariantCulture));
+            writer.WriteAttributeString(
+                "max",
+                lastColumn.ToString(CultureInfo.InvariantCulture));
+            writer.WriteAttributeString(
+                "width",
+                width.ToString(CultureInfo.InvariantCulture));
+            writer.WriteAttributeString("customWidth", "1");
             writer.WriteEndElement();
         }
 
         private static void WriteRow(
             XmlWriter writer,
             int rowNumber,
-            IList<string> values)
+            IList<string> values,
+            double? height = null)
         {
             writer.WriteStartElement("row");
             writer.WriteAttributeString(
                 "r",
                 rowNumber.ToString(CultureInfo.InvariantCulture));
+            if (height.HasValue)
+            {
+                writer.WriteAttributeString(
+                    "ht",
+                    height.Value.ToString(CultureInfo.InvariantCulture));
+                writer.WriteAttributeString("customHeight", "1");
+            }
+
             for (var column = 0; column < values.Count; column++)
             {
                 writer.WriteStartElement("c");
@@ -1023,6 +1420,29 @@ namespace BIMIssueManager.AddIn.Infrastructure.Excel
             string sourceReference)
         {
             return sourceType + "\0" + sourceReference;
+        }
+
+        private sealed class ExcelExportImage
+        {
+            public int RowNumber { get; }
+            public string IssueDisplayId { get; }
+            public byte[] Data { get; }
+            public long WidthEmu { get; }
+            public long HeightEmu { get; }
+
+            public ExcelExportImage(
+                int rowNumber,
+                string issueDisplayId,
+                byte[] data,
+                long widthEmu,
+                long heightEmu)
+            {
+                RowNumber = rowNumber;
+                IssueDisplayId = issueDisplayId;
+                Data = data;
+                WidthEmu = widthEmu;
+                HeightEmu = heightEmu;
+            }
         }
     }
 }

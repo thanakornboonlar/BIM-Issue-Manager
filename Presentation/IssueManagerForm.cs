@@ -1940,9 +1940,32 @@ namespace BIMIssueManager.AddIn.Presentation
 
                 try
                 {
-                    _excelService.Export(
-                        _bindingSource.List.Cast<Issue>().ToList(),
-                        dialog.FileName);
+                    var issues = _bindingSource.List.Cast<Issue>().ToList();
+                    var imagesByIssueId = new Dictionary<Guid, byte[]>();
+                    foreach (var issue in issues)
+                    {
+                        var latestImage = _imageService
+                            .GetIssueImages(issue.Id)
+                            .FirstOrDefault();
+                        if (latestImage == null)
+                        {
+                            continue;
+                        }
+
+                        var imagePath = _imageService.GetImagePath(latestImage);
+                        if (!File.Exists(imagePath))
+                        {
+                            throw new FileNotFoundException(
+                                "The latest image for "
+                                    + issue.DisplayId
+                                    + " could not be found.",
+                                imagePath);
+                        }
+
+                        imagesByIssueId.Add(issue.Id, File.ReadAllBytes(imagePath));
+                    }
+
+                    _excelService.Export(issues, imagesByIssueId, dialog.FileName);
                     MessageBox.Show(
                         this,
                         string.Format(
@@ -1962,6 +1985,10 @@ namespace BIMIssueManager.AddIn.Presentation
                     ShowExcelError(exception);
                 }
                 catch (UnauthorizedAccessException exception)
+                {
+                    ShowExcelError(exception);
+                }
+                catch (DbException exception)
                 {
                     ShowExcelError(exception);
                 }
