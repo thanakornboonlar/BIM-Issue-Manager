@@ -121,7 +121,10 @@ namespace BIMIssueManager.AddIn
                     level: level,
                     location: location);
 
-                using (var dialog = new IssueEditorForm(draft, true))
+                using (var dialog = new IssueEditorForm(
+                    draft,
+                    true,
+                    document.FileName))
                 {
                     if (dialog.ShowDialog() != DialogResult.OK)
                     {
@@ -148,9 +151,34 @@ namespace BIMIssueManager.AddIn
                             return false;
                         }
 
+                        var imageService = new IssueImageService(database);
+                        var imageFailures = new List<string>();
+                        for (var index = 0; index < dialog.CapturedSnapshots.Count; index++)
+                        {
+                            try
+                            {
+                                imageService.AddSnapshot(
+                                    issue.Id,
+                                    dialog.CapturedSnapshots[index]);
+                            }
+                            catch (Exception exception) when (IsImageOperationError(exception))
+                            {
+                                imageFailures.Add(
+                                    "Captured view "
+                                        + (index + 1)
+                                        + ": "
+                                        + exception.Message);
+                            }
+                        }
+
+                        if (imageFailures.Count > 0)
+                        {
+                            ShowSelectedImageSaveError(imageFailures);
+                        }
+
                         try
                         {
-                            new IssueImageService(database).AddSnapshot(issue.Id, snapshot);
+                            imageService.AddSnapshot(issue.Id, snapshot);
                         }
                         catch (Exception exception) when (IsImageOperationError(exception))
                         {
@@ -588,6 +616,17 @@ namespace BIMIssueManager.AddIn
                 "BIM Issue Manager",
                 MessageBoxButtons.OK,
                 MessageBoxIcon.Error);
+        }
+
+        private static void ShowSelectedImageSaveError(IList<string> failures)
+        {
+            MessageBox.Show(
+                "The clash issue was created, but some captured views could not be attached:"
+                    + Environment.NewLine
+                    + string.Join(Environment.NewLine, failures),
+                "Image attachment warning",
+                MessageBoxButtons.OK,
+                MessageBoxIcon.Warning);
         }
 
         private static void ShowDatabaseError(Exception exception)

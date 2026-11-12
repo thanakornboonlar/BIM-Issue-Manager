@@ -1793,7 +1793,7 @@ namespace BIMIssueManager.AddIn.Presentation
 
         private void NewButton_Click(object sender, EventArgs e)
         {
-            using (var dialog = new IssueEditorForm())
+            using (var dialog = new IssueEditorForm(null, true, _modelKey))
             {
                 if (dialog.ShowDialog(this) != DialogResult.OK)
                 {
@@ -1802,7 +1802,9 @@ namespace BIMIssueManager.AddIn.Presentation
 
                 RunStorageAction(() =>
                 {
-                    _database.Add(dialog.ResultIssue);
+                    var issue = dialog.ResultIssue;
+                    _database.Add(issue);
+                    AttachEditorImages(issue.Id, dialog.CapturedSnapshots);
                     ReloadIssues();
                 });
             }
@@ -1816,7 +1818,7 @@ namespace BIMIssueManager.AddIn.Presentation
                 return;
             }
 
-            using (var dialog = new IssueEditorForm(issue))
+            using (var dialog = new IssueEditorForm(issue, false, _modelKey))
             {
                 if (dialog.ShowDialog(this) != DialogResult.OK)
                 {
@@ -1826,8 +1828,40 @@ namespace BIMIssueManager.AddIn.Presentation
                 RunStorageAction(() =>
                 {
                     _database.Update(dialog.ResultIssue);
+                    AttachEditorImages(
+                        dialog.ResultIssue.Id,
+                        dialog.CapturedSnapshots);
                     ReloadIssues();
                 });
+            }
+        }
+
+        private void AttachEditorImages(Guid issueId, IList<Bitmap> snapshots)
+        {
+            var failures = new List<string>();
+            for (var index = 0; index < snapshots.Count; index++)
+            {
+                try
+                {
+                    _imageService.AddSnapshot(issueId, snapshots[index]);
+                }
+                catch (Exception exception) when (IsImageOperationError(exception))
+                {
+                    failures.Add(
+                        "Captured view " + (index + 1) + ": " + exception.Message);
+                }
+            }
+
+            if (failures.Count > 0)
+            {
+                MessageBox.Show(
+                    this,
+                    "The issue was saved, but some captured views could not be attached:"
+                        + Environment.NewLine
+                        + string.Join(Environment.NewLine, failures),
+                    "Image attachment warning",
+                    MessageBoxButtons.OK,
+                    MessageBoxIcon.Warning);
             }
         }
 
