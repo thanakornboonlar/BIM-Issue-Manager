@@ -61,7 +61,11 @@ namespace BIMIssueManager.AddIn.Presentation
                 GetAssigneeCounts()));
             tabs.TabPages.Add(CreateCountPage(
                 "Overdue",
-                new[] { new DashboardCountRow("Past due and unresolved", overdueCount) }));
+                new[]
+                {
+                    new DashboardCountRow("Overdue", overdueCount),
+                    new DashboardCountRow("Not overdue", _issues.Count - overdueCount)
+                }));
 
             Controls.Add(tabs);
             Controls.Add(summary);
@@ -108,7 +112,20 @@ namespace BIMIssueManager.AddIn.Presentation
             string title,
             IEnumerable<DashboardCountRow> rows)
         {
+            var countRows = rows.ToList();
             var page = new TabPage(title);
+            var splitContainer = new SplitContainer
+            {
+                Dock = DockStyle.Fill,
+                Orientation = Orientation.Vertical,
+                Size = new Size(640, 380),
+                Panel1MinSize = 150,
+                Panel2MinSize = 180,
+                SplitterDistance = 240
+            };
+            var pieChart = new DashboardPieChart(countRows);
+            splitContainer.Panel1.Controls.Add(pieChart);
+
             var grid = new DataGridView
             {
                 AllowUserToAddRows = false,
@@ -119,6 +136,14 @@ namespace BIMIssueManager.AddIn.Presentation
                 RowHeadersVisible = false,
                 SelectionMode = DataGridViewSelectionMode.FullRowSelect
             };
+            grid.Columns.Add(new DataGridViewTextBoxColumn
+            {
+                Name = "SliceColor",
+                HeaderText = string.Empty,
+                Width = 32,
+                ReadOnly = true,
+                SortMode = DataGridViewColumnSortMode.NotSortable
+            });
             grid.Columns.Add(new DataGridViewTextBoxColumn
             {
                 HeaderText = title,
@@ -133,8 +158,42 @@ namespace BIMIssueManager.AddIn.Presentation
                 Width = 100,
                 SortMode = DataGridViewColumnSortMode.Automatic
             });
-            grid.DataSource = rows.ToList();
-            page.Controls.Add(grid);
+            grid.CellPainting += (sender, args) =>
+            {
+                if (args.RowIndex < 0
+                    || args.ColumnIndex < 0
+                    || grid.Columns[args.ColumnIndex].Name != "SliceColor")
+                {
+                    return;
+                }
+
+                args.PaintBackground(args.ClipBounds, true);
+                var row = grid.Rows[args.RowIndex].DataBoundItem as DashboardCountRow;
+                if (row == null)
+                {
+                    return;
+                }
+
+                var color = pieChart.GetSliceColor(row);
+                var markerSize = Math.Min(14, Math.Min(args.CellBounds.Width, args.CellBounds.Height) - 6);
+                if (markerSize > 0)
+                {
+                    var marker = new Rectangle(
+                        args.CellBounds.Left + (args.CellBounds.Width - markerSize) / 2,
+                        args.CellBounds.Top + (args.CellBounds.Height - markerSize) / 2,
+                        markerSize,
+                        markerSize);
+                    using (var brush = new SolidBrush(color))
+                    {
+                        args.Graphics.FillEllipse(brush, marker);
+                    }
+                }
+
+                args.Handled = true;
+            };
+            grid.DataSource = countRows;
+            splitContainer.Panel2.Controls.Add(grid);
+            page.Controls.Add(splitContainer);
             return page;
         }
     }
@@ -148,6 +207,101 @@ namespace BIMIssueManager.AddIn.Presentation
         {
             Category = category;
             Count = count;
+        }
+    }
+
+    internal sealed class DashboardPieChart : Control
+    {
+        private static readonly Color[] SliceColors =
+        {
+            Color.FromArgb(52, 120, 198),
+            Color.FromArgb(237, 125, 49),
+            Color.FromArgb(112, 173, 71),
+            Color.FromArgb(165, 105, 189),
+            Color.FromArgb(237, 194, 66),
+            Color.FromArgb(76, 174, 178),
+            Color.FromArgb(214, 90, 90),
+            Color.FromArgb(120, 130, 140)
+        };
+
+        private readonly IList<DashboardCountRow> _rows;
+
+        public DashboardPieChart(IEnumerable<DashboardCountRow> rows)
+        {
+            _rows = rows.ToList();
+            BackColor = SystemColors.Window;
+            Dock = DockStyle.Fill;
+            DoubleBuffered = true;
+            ResizeRedraw = true;
+        }
+
+        public static Color GetSliceColor(int index)
+        {
+            return SliceColors[index % SliceColors.Length];
+        }
+
+        public Color GetSliceColor(DashboardCountRow row)
+        {
+            return GetSliceColor(_rows.IndexOf(row));
+        }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            base.OnPaint(e);
+            var total = _rows.Sum(row => row.Count);
+            if (total <= 0)
+            {
+                TextRenderer.DrawText(
+                    e.Graphics,
+                    "No issues to chart",
+                    Font,
+                    ClientRectangle,
+                    SystemColors.GrayText,
+                    TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
+                return;
+            }
+
+            var diameter = Math.Min(ClientSize.Width, ClientSize.Height) - 32;
+            if (diameter <= 0)
+            {
+                return;
+            }
+
+            var pieBounds = new Rectangle(
+                (ClientSize.Width - diameter) / 2,
+                (ClientSize.Height - diameter) / 2,
+                diameter,
+                diameter);
+            e.Graphics.SmoothingMode =
+                System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+
+            var startAngle = -90f;
+            var remainingAngle = 360f;
+            var positiveRows = _rows.Where(row => row.Count > 0).ToList();
+            for (var index = 0; index < positiveRows.Count; index++)
+            {
+                var row = positiveRows[index];
+                var sweepAngle = index == positiveRows.Count - 1
+                    ? remainingAngle
+                    : 360f * row.Count / total;
+                using (var brush = new SolidBrush(GetSliceColor(_rows.IndexOf(row))))
+                {
+                    e.Graphics.FillPie(brush, pieBounds, startAngle, sweepAngle);
+                }
+
+                using (var pen = new Pen(BackColor, 2))
+                {
+                    e.Graphics.DrawPie(pen, pieBounds, startAngle, sweepAngle);
+                }
+
+                startAngle += sweepAngle;
+                remainingAngle -= sweepAngle;
+            }
+
+            using (var pen = new Pen(SystemColors.Window, 2))
+            {
+                e.Graphics.DrawEllipse(pen, pieBounds);
+            }
         }
     }
 }

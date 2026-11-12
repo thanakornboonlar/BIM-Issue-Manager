@@ -199,8 +199,8 @@ namespace BIMIssueManager.AddIn.Presentation
             Text = "BIM Issue Manager - " + modelName;
             StartPosition = FormStartPosition.CenterScreen;
             Width = 1120;
-            Height = 680;
-            MinimumSize = new System.Drawing.Size(850, 500);
+            Height = 760;
+            MinimumSize = new System.Drawing.Size(850, 600);
 
             BuildLayout();
             ReloadIssues();
@@ -282,11 +282,11 @@ namespace BIMIssueManager.AddIn.Presentation
             var splitContainer = new SplitContainer
             {
                 Dock = DockStyle.Fill,
-                Orientation = Orientation.Vertical,
-                Size = new System.Drawing.Size(1080, 580),
-                SplitterDistance = 650,
-                Panel1MinSize = 360,
-                Panel2MinSize = 280
+                Orientation = Orientation.Horizontal,
+                Size = new System.Drawing.Size(1080, 620),
+                Panel1MinSize = 160,
+                Panel2MinSize = 220,
+                SplitterDistance = 360
             };
             splitContainer.Panel1.Controls.Add(_issuesGrid);
             splitContainer.Panel2.Controls.Add(CreateDetailsPanel());
@@ -601,33 +601,33 @@ namespace BIMIssueManager.AddIn.Presentation
             var details = new TableLayoutPanel
             {
                 Dock = DockStyle.Fill,
-                ColumnCount = 2,
-                RowCount = 11,
-                Padding = new Padding(12)
+                ColumnCount = 8,
+                RowCount = 5,
+                Padding = new Padding(8)
             };
-            details.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 95));
-            details.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-            details.RowStyles.Add(new RowStyle(SizeType.Absolute, 46));
-            details.RowStyles.Add(new RowStyle(SizeType.Absolute, 34));
-            details.RowStyles.Add(new RowStyle(SizeType.Absolute, 34));
-            details.RowStyles.Add(new RowStyle(SizeType.Absolute, 34));
-            details.RowStyles.Add(new RowStyle(SizeType.Absolute, 34));
-            details.RowStyles.Add(new RowStyle(SizeType.Absolute, 34));
-            details.RowStyles.Add(new RowStyle(SizeType.Absolute, 34));
-            details.RowStyles.Add(new RowStyle(SizeType.Absolute, 34));
+            details.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 72));
+            details.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 25));
+            details.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 72));
+            details.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 25));
+            details.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 72));
+            details.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 25));
+            details.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 72));
+            details.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 25));
+            details.RowStyles.Add(new RowStyle(SizeType.Absolute, 36));
+            details.RowStyles.Add(new RowStyle(SizeType.Absolute, 32));
+            details.RowStyles.Add(new RowStyle(SizeType.Absolute, 32));
             details.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-            details.RowStyles.Add(new RowStyle(SizeType.Absolute, 42));
-            details.RowStyles.Add(new RowStyle(SizeType.Absolute, 42));
+            details.RowStyles.Add(new RowStyle(SizeType.Absolute, 40));
 
-            AddDetail(details, "Title", _titleValue, 0);
-            AddDetail(details, "Status", _statusValue, 1);
-            AddDetail(details, "Priority", _priorityValue, 2);
-            AddDetail(details, "Assignee", _assigneeValue, 3);
-            AddDetail(details, "Created", _createdValue, 4);
-            AddDetail(details, "Updated", _updatedValue, 5);
-            AddDetail(details, "Source", _sourceValue, 6);
-            AddDetail(details, "Due date", _dueDateValue, 7);
-            AddDetail(details, "Description", _descriptionValue, 8);
+            AddDetail(details, "Title", _titleValue, 0, 1, 7);
+            AddDetail(details, "Status", _statusValue, 1, 1);
+            AddDetail(details, "Priority", _priorityValue, 1, 3);
+            AddDetail(details, "Assignee", _assigneeValue, 1, 5);
+            AddDetail(details, "Due date", _dueDateValue, 1, 7);
+            AddDetail(details, "Created", _createdValue, 2, 1);
+            AddDetail(details, "Updated", _updatedValue, 2, 3);
+            AddDetail(details, "Source", _sourceValue, 2, 5);
+            AddDetail(details, "Description", _descriptionValue, 3, 1, 7);
             var viewpointActions = new FlowLayoutPanel
             {
                 Dock = DockStyle.Fill,
@@ -636,20 +636,8 @@ namespace BIMIssueManager.AddIn.Presentation
             };
             viewpointActions.Controls.Add(_saveViewpointButton);
             viewpointActions.Controls.Add(_goToViewpointButton);
-            details.Controls.Add(new Label
-            {
-                Text = "Viewpoint",
-                Dock = DockStyle.Fill,
-                TextAlign = System.Drawing.ContentAlignment.MiddleLeft
-            }, 0, 9);
-            details.Controls.Add(viewpointActions, 1, 9);
-            details.Controls.Add(new Label
-            {
-                Text = "Images",
-                Dock = DockStyle.Fill,
-                TextAlign = System.Drawing.ContentAlignment.MiddleLeft
-            }, 0, 10);
-            details.Controls.Add(_issueImagesButton, 1, 10);
+            AddDetail(details, "Viewpoint", viewpointActions, 4, 1, 3);
+            AddDetail(details, "Images", _issueImagesButton, 4, 5, 3);
             return details;
         }
 
@@ -657,7 +645,9 @@ namespace BIMIssueManager.AddIn.Presentation
             TableLayoutPanel layout,
             string labelText,
             Control value,
-            int row)
+            int row,
+            int valueColumn,
+            int valueColumnSpan = 1)
         {
             var label = new Label
             {
@@ -666,8 +656,12 @@ namespace BIMIssueManager.AddIn.Presentation
                 TextAlign = System.Drawing.ContentAlignment.MiddleLeft
             };
             value.Dock = DockStyle.Fill;
-            layout.Controls.Add(label, 0, row);
-            layout.Controls.Add(value, 1, row);
+            layout.Controls.Add(label, valueColumn - 1, row);
+            layout.Controls.Add(value, valueColumn, row);
+            if (valueColumnSpan > 1)
+            {
+                layout.SetColumnSpan(value, valueColumnSpan);
+            }
         }
 
         private static Label CreateValueLabel()
