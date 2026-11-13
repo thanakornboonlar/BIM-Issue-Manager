@@ -16,6 +16,8 @@ namespace BIMIssueManager.AddIn.Presentation
         private readonly NumericUpDown _strokeWidth;
         private readonly Button _undoButton;
         private readonly Button _redoButton;
+        private readonly List<RadioButton> _toolButtons =
+            new List<RadioButton>();
         private Color _penColor = Color.Red;
 
         public Bitmap ResultImage { get; private set; }
@@ -59,7 +61,8 @@ namespace BIMIssueManager.AddIn.Presentation
             StartPosition = FormStartPosition.CenterParent;
             Width = 1060;
             Height = 760;
-            MinimumSize = new Size(760, 560);
+            MinimumSize = new Size(780, 560);
+            UiTheme.ApplyForm(this);
 
             BuildLayout();
             _penToolButton.Checked = true;
@@ -80,17 +83,19 @@ namespace BIMIssueManager.AddIn.Presentation
         {
             var layout = new TableLayoutPanel
             {
+                BackColor = UiTheme.Canvas,
                 ColumnCount = 1,
                 Dock = DockStyle.Fill,
-                Padding = new Padding(8),
+                Padding = new Padding(10, 8, 10, 8),
                 RowCount = 3
             };
             layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 40));
             layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-            layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 44));
+            layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 52));
 
             var tools = new FlowLayoutPanel
             {
+                BackColor = UiTheme.Surface,
                 Dock = DockStyle.Fill,
                 FlowDirection = FlowDirection.LeftToRight,
                 WrapContents = true
@@ -105,10 +110,14 @@ namespace BIMIssueManager.AddIn.Presentation
 
             var actions = new FlowLayoutPanel
             {
+                BackColor = UiTheme.Surface,
                 Dock = DockStyle.Fill,
                 FlowDirection = FlowDirection.LeftToRight,
-                WrapContents = false
+                WrapContents = true
             };
+            UiTheme.StyleActionButton(_colorButton);
+            UiTheme.StyleActionButton(_undoButton);
+            UiTheme.StyleActionButton(_redoButton);
             actions.Controls.Add(_colorButton);
             actions.Controls.Add(new Label
             {
@@ -122,19 +131,19 @@ namespace BIMIssueManager.AddIn.Presentation
 
             var clearButton = new Button
             {
-                AutoSize = true,
                 Text = "Clear annotations"
             };
+            UiTheme.StyleActionButton(clearButton);
             var saveButton = new Button
             {
-                AutoSize = true,
                 Text = "Save"
             };
+            UiTheme.StylePrimaryButton(saveButton);
             var cancelButton = new Button
             {
-                AutoSize = true,
                 Text = "Cancel"
             };
+            UiTheme.StyleActionButton(cancelButton);
             clearButton.Click += ClearButton_Click;
             saveButton.Click += SaveButton_Click;
             cancelButton.Click += (sender, args) =>
@@ -158,12 +167,17 @@ namespace BIMIssueManager.AddIn.Presentation
             {
                 Appearance = Appearance.Button,
                 AutoSize = true,
-                Padding = new Padding(8, 2, 8, 2),
+                BackColor = UiTheme.Surface,
+                FlatStyle = FlatStyle.Flat,
+                Font = UiTheme.SmallFont,
+                ForeColor = UiTheme.Ink,
+                Padding = new Padding(10, 3, 10, 3),
                 Text = text,
                 TextAlign = ContentAlignment.MiddleCenter,
                 Tag = tool
             };
             button.CheckedChanged += ToolButton_CheckedChanged;
+            _toolButtons.Add(button);
             return button;
         }
 
@@ -176,6 +190,16 @@ namespace BIMIssueManager.AddIn.Presentation
             }
 
             _canvas.ActiveTool = (DrawingTool)button.Tag;
+            foreach (var toolButton in _toolButtons)
+            {
+                toolButton.BackColor = toolButton.Checked
+                    ? UiTheme.BrandSoft
+                    : UiTheme.Surface;
+                toolButton.ForeColor = toolButton.Checked
+                    ? UiTheme.BrandDark
+                    : UiTheme.Ink;
+            }
+
             _canvas.Focus();
         }
 

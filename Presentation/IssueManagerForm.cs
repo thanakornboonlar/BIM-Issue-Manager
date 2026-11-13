@@ -18,10 +18,11 @@ using BIMIssueManager.AddIn.Infrastructure.SQLite;
 
 namespace BIMIssueManager.AddIn.Presentation
 {
-    public sealed class IssueManagerForm : Form
+    public sealed partial class IssueManagerForm : Form
     {
         private readonly IssueDatabase _database;
         private readonly string _modelKey;
+        private readonly string _modelDisplayName;
         private readonly BindingSource _bindingSource;
         private readonly DataGridView _issuesGrid;
         private readonly Button _editButton;
@@ -53,6 +54,10 @@ namespace BIMIssueManager.AddIn.Presentation
         private readonly Label _updatedValue;
         private readonly Label _sourceValue;
         private readonly Label _dueDateValue;
+        private readonly Label _levelValue;
+        private readonly Label _locationValue;
+        private readonly PillLabel _statusPill;
+        private readonly PillLabel _priorityPill;
         private readonly TextBox _descriptionValue;
         private readonly IssueExcelService _excelService;
         private readonly IssueBackupService _backupService;
@@ -88,6 +93,9 @@ namespace BIMIssueManager.AddIn.Presentation
             }
 
             _modelKey = modelKey;
+            _modelDisplayName = string.IsNullOrWhiteSpace(modelName)
+                ? modelKey
+                : modelName;
             _backupService = new IssueBackupService(database, modelKey);
             _bindingSource = new BindingSource();
             _issuesGrid = CreateIssuesGrid();
@@ -96,6 +104,7 @@ namespace BIMIssueManager.AddIn.Presentation
             UpdateSortGlyph();
             ConfigureIssueContextMenu();
             _issuesGrid.CellFormatting += FormatThumbnailCell;
+            _issuesGrid.CellPainting += IssuesGrid_CellPainting;
             _issuesGrid.DataBindingComplete += IssuesGrid_DataBindingComplete;
             _issuesGrid.CurrentCellDirtyStateChanged +=
                 IssuesGrid_CurrentCellDirtyStateChanged;
@@ -185,9 +194,9 @@ namespace BIMIssueManager.AddIn.Presentation
             _searchTextBox = new TextBox { Width = 170 };
             _gridSizeSelector = CreateViewSizeSelector();
             _rowSizeSelector = CreateViewSizeSelector();
-            _statusFilter = CreateFilterButton(120, "All statuses");
-            _priorityFilter = CreateFilterButton(115, "All priorities");
-            _assigneeFilter = CreateFilterButton(150, "All assignees");
+            _statusFilter = CreateFilterButton(120, "Status");
+            _priorityFilter = CreateFilterButton(115, "Priority");
+            _assigneeFilter = CreateFilterButton(150, "Assignee");
             _titleValue = CreateValueLabel();
             _statusValue = CreateValueLabel();
             _priorityValue = CreateValueLabel();
@@ -196,6 +205,10 @@ namespace BIMIssueManager.AddIn.Presentation
             _updatedValue = CreateValueLabel();
             _sourceValue = CreateValueLabel();
             _dueDateValue = CreateValueLabel();
+            _levelValue = CreateValueLabel();
+            _locationValue = CreateValueLabel();
+            _statusPill = new PillLabel();
+            _priorityPill = new PillLabel();
             _saveViewpointButton.Click += SaveViewpointButton_Click;
             _goToViewpointButton.Click += GoToViewpointButton_Click;
             _issueImagesButton.Click += IssueImagesButton_Click;
@@ -209,36 +222,19 @@ namespace BIMIssueManager.AddIn.Presentation
 
             Text = "BIM Issue Manager - " + modelName;
             StartPosition = FormStartPosition.CenterScreen;
-            Width = 1120;
-            Height = 760;
-            MinimumSize = new System.Drawing.Size(850, 600);
+            Width = 1180;
+            Height = 780;
+            MinimumSize = new System.Drawing.Size(960, 640);
+            UiTheme.ApplyForm(this);
+            StyleButtons();
+            WireButtonEvents();
 
             BuildLayout();
             ReloadIssues();
         }
 
-        private void BuildLayout()
+        private void WireButtonEvents()
         {
-            var toolbar = new FlowLayoutPanel
-            {
-                Dock = DockStyle.Top,
-                Height = 60,
-                Padding = new Padding(6),
-                FlowDirection = FlowDirection.LeftToRight,
-                WrapContents = false,
-                AutoScroll = true
-            };
-            var newButton = new Button
-            {
-                Text = "New Issue",
-                AutoSize = true
-            };
-            var refreshButton = new Button
-            {
-                Text = "Refresh",
-                AutoSize = true
-            };
-            newButton.Click += NewButton_Click;
             _editButton.Click += EditButton_Click;
             _deleteButton.Click += DeleteButton_Click;
             _historyButton.Click += HistoryButton_Click;
@@ -250,102 +246,34 @@ namespace BIMIssueManager.AddIn.Presentation
             _dashboardButton.Click += DashboardButton_Click;
             _backupButton.Click += BackupButton_Click;
             _restoreButton.Click += RestoreButton_Click;
-            refreshButton.Click += (sender, args) => ReloadIssues();
-            toolbar.Controls.Add(newButton);
-            toolbar.Controls.Add(_editButton);
-            toolbar.Controls.Add(_deleteButton);
-            toolbar.Controls.Add(_historyButton);
-            toolbar.Controls.Add(_importExcelButton);
-            toolbar.Controls.Add(_exportExcelButton);
-            toolbar.Controls.Add(_exportExcelTemplateButton);
-            toolbar.Controls.Add(_importBcfButton);
-            toolbar.Controls.Add(_exportBcfButton);
-            toolbar.Controls.Add(_dashboardButton);
-            toolbar.Controls.Add(_backupButton);
-            toolbar.Controls.Add(_restoreButton);
-            toolbar.Controls.Add(refreshButton);
+        }
 
-            _searchTextBox.TextChanged += (sender, args) => ApplyFilters();
-            _statusFilter.Click += StatusFilter_Click;
-            _priorityFilter.Click += PriorityFilter_Click;
-            _assigneeFilter.Click += AssigneeFilter_Click;
-
-            var viewToolbar = new FlowLayoutPanel
-            {
-                Dock = DockStyle.Fill,
-                Padding = new Padding(6, 3, 6, 0),
-                FlowDirection = FlowDirection.LeftToRight,
-                WrapContents = false
-            };
-            AddFilterField(viewToolbar, "Grid size", _gridSizeSelector, 66);
-            AddFilterField(viewToolbar, "Row height", _rowSizeSelector, 72);
-
-            var filterToolbar = new FlowLayoutPanel
-            {
-                Dock = DockStyle.Fill,
-                Height = 76,
-                Padding = new Padding(6),
-                FlowDirection = FlowDirection.LeftToRight
-            };
-            AddFilterField(filterToolbar, "Search", _searchTextBox, 48);
-            AddFilterField(filterToolbar, "Status", _statusFilter, 48);
-            AddFilterField(filterToolbar, "Priority", _priorityFilter, 55);
-            AddFilterField(filterToolbar, "Assignee", _assigneeFilter, 62);
-
-            var clearFiltersButton = new Button
-            {
-                Text = "Clear filters",
-                AutoSize = true
-            };
-            clearFiltersButton.Click += ClearFiltersButton_Click;
-            filterToolbar.Controls.Add(clearFiltersButton);
-            var viewAndFilterToolbar = new TableLayoutPanel
-            {
-                Dock = DockStyle.Top,
-                Height = 118,
-                ColumnCount = 1,
-                RowCount = 2,
-                Margin = Padding.Empty,
-                Padding = Padding.Empty
-            };
-            viewAndFilterToolbar.ColumnStyles.Add(
-                new ColumnStyle(SizeType.Percent, 100));
-            viewAndFilterToolbar.RowStyles.Add(
-                new RowStyle(SizeType.Absolute, 42));
-            viewAndFilterToolbar.RowStyles.Add(
-                new RowStyle(SizeType.Percent, 100));
-            viewAndFilterToolbar.Controls.Add(viewToolbar, 0, 0);
-            viewAndFilterToolbar.Controls.Add(filterToolbar, 0, 1);
-            _gridSizeSelector.SelectedIndexChanged +=
-                (sender, args) => ApplyGridSize();
-            _rowSizeSelector.SelectedIndexChanged +=
-                (sender, args) => ApplyRowSize();
-            ApplyGridSize();
-            ApplyRowSize();
-
-            var splitContainer = new SplitContainer
-            {
-                Dock = DockStyle.Fill,
-                Orientation = Orientation.Horizontal,
-                Size = new System.Drawing.Size(1080, 620),
-                Panel1MinSize = 160,
-                Panel2MinSize = 220,
-                SplitterDistance = 360
-            };
-            splitContainer.Panel1.Controls.Add(_issuesGrid);
-            splitContainer.Panel2.Controls.Add(CreateDetailsPanel());
-
-            var statusStrip = new StatusStrip();
-            statusStrip.Items.Add(_countLabel);
-
-            Controls.Add(splitContainer);
-            Controls.Add(viewAndFilterToolbar);
-            Controls.Add(toolbar);
-            Controls.Add(statusStrip);
-            MainMenuStrip = null;
-
-            _issuesGrid.SelectionChanged += (sender, args) => ShowSelectedIssue();
-            _bindingSource.CurrentChanged += (sender, args) => ShowSelectedIssue();
+        private void StyleButtons()
+        {
+            UiTheme.StyleActionButton(_editButton);
+            UiTheme.StyleActionButton(_deleteButton);
+            UiTheme.StyleActionButton(_historyButton);
+            UiTheme.StyleActionButton(_importExcelButton);
+            UiTheme.StyleActionButton(_exportExcelButton);
+            UiTheme.StyleActionButton(_exportExcelTemplateButton);
+            UiTheme.StyleActionButton(_importBcfButton);
+            UiTheme.StyleActionButton(_exportBcfButton);
+            UiTheme.StyleActionButton(_dashboardButton);
+            UiTheme.StyleActionButton(_backupButton);
+            UiTheme.StyleActionButton(_restoreButton);
+            UiTheme.StyleActionButton(_saveViewpointButton);
+            UiTheme.StyleActionButton(_goToViewpointButton);
+            UiTheme.StyleActionButton(_issueImagesButton);
+            UiTheme.StyleFilterButton(_statusFilter, false);
+            UiTheme.StyleFilterButton(_priorityFilter, false);
+            UiTheme.StyleFilterButton(_assigneeFilter, false);
+            _statusFilter.Text = "Status · All";
+            _priorityFilter.Text = "Priority · All";
+            _assigneeFilter.Text = "Assignee · All";
+            _exportExcelTemplateButton.Text = "Template";
+            _backupButton.Text = "Backup";
+            _restoreButton.Text = "Restore";
+            _issueImagesButton.Text = "Images...";
         }
 
         private void ConfigureIssueContextMenu()
@@ -391,14 +319,13 @@ namespace BIMIssueManager.AddIn.Presentation
 
         private static Button CreateFilterButton(int width, string text)
         {
-            return new Button
+            var button = new Button
             {
                 Text = text,
-                Width = width,
-                Height = 24,
-                TextAlign = System.Drawing.ContentAlignment.MiddleLeft,
                 AutoEllipsis = true
             };
+            UiTheme.StyleFilterButton(button, false);
+            return button;
         }
 
         private void StatusFilter_Click(object sender, EventArgs e)
@@ -427,7 +354,7 @@ namespace BIMIssueManager.AddIn.Presentation
 
             UpdateFilterButtonText(
                 _statusFilter,
-                "All statuses",
+                "Status",
                 _selectedStatuses.Count,
                 options.Count);
             ApplyFilters();
@@ -459,7 +386,7 @@ namespace BIMIssueManager.AddIn.Presentation
 
             UpdateFilterButtonText(
                 _priorityFilter,
-                "All priorities",
+                "Priority",
                 _selectedPriorities.Count,
                 options.Count);
             ApplyFilters();
@@ -486,7 +413,7 @@ namespace BIMIssueManager.AddIn.Presentation
 
             UpdateFilterButtonText(
                 _assigneeFilter,
-                "All assignees",
+                "Assignee",
                 _selectedAssignees.Count,
                 options.Count);
             ApplyFilters();
@@ -603,110 +530,17 @@ namespace BIMIssueManager.AddIn.Presentation
 
         private static void UpdateFilterButtonText(
             Button button,
-            string allText,
+            string caption,
             int selectedCount,
             int optionCount)
         {
-            button.Text = selectedCount == 0 || selectedCount == optionCount
-                ? allText
-                : selectedCount.ToString(CultureInfo.CurrentCulture) + " selected";
+            var isAll = selectedCount == 0 || selectedCount == optionCount;
+            button.Text = isAll
+                ? caption + " · All"
+                : caption + " · " + selectedCount.ToString(CultureInfo.CurrentCulture);
+            UiTheme.StyleFilterButton(button, !isAll);
         }
 
-        private static void AddFilterField(
-            FlowLayoutPanel toolbar,
-            string labelText,
-            Control control,
-            int labelWidth)
-        {
-            var field = new FlowLayoutPanel
-            {
-                AutoSize = true,
-                AutoSizeMode = AutoSizeMode.GrowAndShrink,
-                FlowDirection = FlowDirection.LeftToRight,
-                Height = 30,
-                WrapContents = false
-            };
-            var label = new Label
-            {
-                Text = labelText,
-                Width = labelWidth,
-                Height = 24,
-                Margin = new Padding(0, 3, 3, 3),
-                TextAlign = System.Drawing.ContentAlignment.MiddleLeft
-            };
-            control.Margin = new Padding(0, 3, 0, 3);
-            field.Controls.Add(label);
-            field.Controls.Add(control);
-            toolbar.Controls.Add(field);
-        }
-
-        private Control CreateDetailsPanel()
-        {
-            var details = new TableLayoutPanel
-            {
-                Dock = DockStyle.Fill,
-                ColumnCount = 8,
-                RowCount = 5,
-                Padding = new Padding(8)
-            };
-            details.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 72));
-            details.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 25));
-            details.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 72));
-            details.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 25));
-            details.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 72));
-            details.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 25));
-            details.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 72));
-            details.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 25));
-            details.RowStyles.Add(new RowStyle(SizeType.Absolute, 36));
-            details.RowStyles.Add(new RowStyle(SizeType.Absolute, 32));
-            details.RowStyles.Add(new RowStyle(SizeType.Absolute, 32));
-            details.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-            details.RowStyles.Add(new RowStyle(SizeType.Absolute, 40));
-
-            AddDetail(details, "Title", _titleValue, 0, 1, 7);
-            AddDetail(details, "Status", _statusValue, 1, 1);
-            AddDetail(details, "Priority", _priorityValue, 1, 3);
-            AddDetail(details, "Assignee", _assigneeValue, 1, 5);
-            AddDetail(details, "Due date", _dueDateValue, 1, 7);
-            AddDetail(details, "Created", _createdValue, 2, 1);
-            AddDetail(details, "Updated", _updatedValue, 2, 3);
-            AddDetail(details, "Source", _sourceValue, 2, 5);
-            AddDetail(details, "Description", _descriptionValue, 3, 1, 7);
-            var viewpointActions = new FlowLayoutPanel
-            {
-                Dock = DockStyle.Fill,
-                FlowDirection = FlowDirection.LeftToRight,
-                WrapContents = false
-            };
-            viewpointActions.Controls.Add(_saveViewpointButton);
-            viewpointActions.Controls.Add(_goToViewpointButton);
-            AddDetail(details, "Viewpoint", viewpointActions, 4, 1, 3);
-            AddDetail(details, "Images", _issueImagesButton, 4, 5, 3);
-            return details;
-        }
-
-        private static void AddDetail(
-            TableLayoutPanel layout,
-            string labelText,
-            Control value,
-            int row,
-            int valueColumn,
-            int valueColumnSpan = 1)
-        {
-            var label = new Label
-            {
-                Text = labelText,
-                Dock = DockStyle.Fill,
-                TextAlign = System.Drawing.ContentAlignment.MiddleLeft
-            };
-            value.Dock = DockStyle.Fill;
-            layout.Controls.Add(label, valueColumn - 1, row);
-            layout.Controls.Add(value, valueColumn, row);
-            if (valueColumnSpan > 1)
-            {
-                layout.SetColumnSpan(value, valueColumnSpan);
-            }
-        }
 
         private static Label CreateValueLabel()
         {
@@ -737,12 +571,47 @@ namespace BIMIssueManager.AddIn.Presentation
                 AllowUserToAddRows = false,
                 AllowUserToDeleteRows = false,
                 AutoGenerateColumns = false,
+                BackColor = UiTheme.Surface,
+                BackgroundColor = UiTheme.Surface,
+                BorderStyle = BorderStyle.None,
+                CellBorderStyle = DataGridViewCellBorderStyle.SingleHorizontal,
+                ColumnHeadersBorderStyle = DataGridViewHeaderBorderStyle.None,
+                ColumnHeadersHeight = 36,
+                ColumnHeadersHeightSizeMode =
+                    DataGridViewColumnHeadersHeightSizeMode.DisableResizing,
+                ColumnHeadersDefaultCellStyle = new DataGridViewCellStyle
+                {
+                    Alignment = DataGridViewContentAlignment.MiddleLeft,
+                    BackColor = UiTheme.SurfaceAlt,
+                    Font = UiTheme.SmallBoldFont,
+                    ForeColor = UiTheme.Ink3,
+                    Padding = new Padding(6, 0, 0, 0),
+                    SelectionBackColor = UiTheme.SurfaceAlt,
+                    SelectionForeColor = UiTheme.Ink3
+                },
+                DefaultCellStyle = new DataGridViewCellStyle
+                {
+                    BackColor = UiTheme.Surface,
+                    Font = UiTheme.BodyFont,
+                    ForeColor = UiTheme.Ink,
+                    Padding = new Padding(6, 0, 0, 0),
+                    SelectionBackColor = UiTheme.BrandSoft,
+                    SelectionForeColor = UiTheme.Ink
+                },
+                AlternatingRowsDefaultCellStyle = new DataGridViewCellStyle
+                {
+                    BackColor = UiTheme.RowAlternate,
+                    SelectionBackColor = UiTheme.BrandSoft,
+                    SelectionForeColor = UiTheme.Ink
+                },
                 Dock = DockStyle.Fill,
+                EnableHeadersVisualStyles = false,
+                GridColor = UiTheme.Line,
                 MultiSelect = false,
                 ReadOnly = false,
                 RowHeadersVisible = false,
                 SelectionMode = DataGridViewSelectionMode.FullRowSelect,
-                RowTemplate = { Height = 64 }
+                RowTemplate = { Height = 60 }
             };
 
             grid.Columns.Add(new DataGridViewTextBoxColumn
@@ -859,30 +728,30 @@ namespace BIMIssueManager.AddIn.Presentation
             _issuesGrid.ColumnHeadersDefaultCellStyle.Font = headerFont;
             _issuesGrid.Columns["Issue ID"].AutoSizeMode =
                 DataGridViewAutoSizeColumnMode.None;
-            _issuesGrid.Columns["Issue ID"].Width = ScaleColumnWidth(96, scale);
-            _issuesGrid.Columns["Thumbnail"].Width = ScaleColumnWidth(82, scale);
-            _issuesGrid.Columns["Title"].MinimumWidth = ScaleColumnWidth(170, scale);
+            _issuesGrid.Columns["Issue ID"].Width = ScaleColumnWidth(92, scale);
+            _issuesGrid.Columns["Thumbnail"].Width = ScaleColumnWidth(76, scale);
+            _issuesGrid.Columns["Title"].MinimumWidth = ScaleColumnWidth(190, scale);
             _issuesGrid.Columns["Level"].AutoSizeMode =
                 DataGridViewAutoSizeColumnMode.None;
-            _issuesGrid.Columns["Level"].Width = ScaleColumnWidth(130, scale);
+            _issuesGrid.Columns["Level"].Width = ScaleColumnWidth(90, scale);
             _issuesGrid.Columns["Location"].AutoSizeMode =
                 DataGridViewAutoSizeColumnMode.None;
-            _issuesGrid.Columns["Location"].Width = ScaleColumnWidth(130, scale);
+            _issuesGrid.Columns["Location"].Width = ScaleColumnWidth(110, scale);
             _issuesGrid.Columns["Status"].AutoSizeMode =
                 DataGridViewAutoSizeColumnMode.None;
-            _issuesGrid.Columns["Status"].Width = ScaleColumnWidth(115, scale);
+            _issuesGrid.Columns["Status"].Width = ScaleColumnWidth(132, scale);
             _issuesGrid.Columns["Priority"].AutoSizeMode =
                 DataGridViewAutoSizeColumnMode.None;
-            _issuesGrid.Columns["Priority"].Width = ScaleColumnWidth(90, scale);
+            _issuesGrid.Columns["Priority"].Width = ScaleColumnWidth(100, scale);
             _issuesGrid.Columns["Assignee"].AutoSizeMode =
                 DataGridViewAutoSizeColumnMode.None;
-            _issuesGrid.Columns["Assignee"].Width = ScaleColumnWidth(130, scale);
+            _issuesGrid.Columns["Assignee"].Width = ScaleColumnWidth(150, scale);
             _issuesGrid.Columns["Due date"].AutoSizeMode =
                 DataGridViewAutoSizeColumnMode.None;
-            _issuesGrid.Columns["Due date"].Width = ScaleColumnWidth(105, scale);
+            _issuesGrid.Columns["Due date"].Width = ScaleColumnWidth(110, scale);
             _issuesGrid.Columns["Source"].AutoSizeMode =
                 DataGridViewAutoSizeColumnMode.None;
-            _issuesGrid.Columns["Source"].Width = ScaleColumnWidth(95, scale);
+            _issuesGrid.Columns["Source"].Width = ScaleColumnWidth(90, scale);
 
             LoadIssueThumbnails(_bindingSource.List.Cast<Issue>());
             _issuesGrid.Invalidate();
@@ -904,7 +773,7 @@ namespace BIMIssueManager.AddIn.Presentation
 
         private void ApplyRowSize()
         {
-            var rowHeights = new[] { 48, 64, 84 };
+            var rowHeights = new[] { 48, 60, 76 };
             var rowHeight = rowHeights[Math.Max(0, _rowSizeSelector.SelectedIndex)];
             _issuesGrid.RowTemplate.Height = rowHeight;
             foreach (DataGridViewRow row in _issuesGrid.Rows)
@@ -1234,7 +1103,7 @@ namespace BIMIssueManager.AddIn.Presentation
                 assigneeOptions;
             UpdateFilterButtonText(
                 _assigneeFilter,
-                "All assignees",
+                "Assignee",
                 _selectedAssignees.Count,
                 GetAssigneeFilterOptions().Count);
         }
@@ -1548,11 +1417,11 @@ namespace BIMIssueManager.AddIn.Presentation
             _selectedStatuses.Clear();
             _selectedPriorities.Clear();
             _selectedAssignees.Clear();
-            UpdateFilterButtonText(_statusFilter, "All statuses", 0, 0);
-            UpdateFilterButtonText(_priorityFilter, "All priorities", 0, 0);
+            UpdateFilterButtonText(_statusFilter, "Status", 0, 0);
+            UpdateFilterButtonText(_priorityFilter, "Priority", 0, 0);
             UpdateFilterButtonText(
                 _assigneeFilter,
-                "All assignees",
+                "Assignee",
                 0,
                 GetAssigneeFilterOptions().Count);
             ApplyFilters();
@@ -1579,14 +1448,34 @@ namespace BIMIssueManager.AddIn.Presentation
                 _updatedValue.Text = string.Empty;
                 _sourceValue.Text = string.Empty;
                 _dueDateValue.Text = string.Empty;
+                _levelValue.Text = string.Empty;
+                _locationValue.Text = string.Empty;
                 _descriptionValue.Text = string.Empty;
+                _statusPill.SetPill(string.Empty, UiTheme.Ink2, UiTheme.NeutralSoft);
+                _priorityPill.SetPill(string.Empty, UiTheme.Ink2, UiTheme.NeutralSoft);
                 return;
             }
 
             _titleValue.Text = issue.Title;
             _statusValue.Text = IssueStatusDisplay.GetDisplayName(issue.Status);
             _priorityValue.Text = issue.Priority.ToString();
-            _assigneeValue.Text = issue.Assignee;
+            _statusPill.SetPill(
+                _statusValue.Text,
+                UiTheme.GetStatusForeColor(issue.Status),
+                UiTheme.GetStatusBackColor(issue.Status));
+            _priorityPill.SetPill(
+                _priorityValue.Text,
+                UiTheme.GetPriorityForeColor(issue.Priority),
+                UiTheme.GetPriorityBackColor(issue.Priority));
+            _assigneeValue.Text = string.IsNullOrWhiteSpace(issue.Assignee)
+                ? "Unassigned"
+                : issue.Assignee;
+            _levelValue.Text = string.IsNullOrWhiteSpace(issue.Level)
+                ? "Not set"
+                : issue.Level;
+            _locationValue.Text = string.IsNullOrWhiteSpace(issue.Location)
+                ? "Not set"
+                : issue.Location;
             _createdValue.Text = issue.CreatedAtUtc.ToLocalTime().ToString(
                 "g",
                 CultureInfo.CurrentCulture);
@@ -1596,6 +1485,12 @@ namespace BIMIssueManager.AddIn.Presentation
             _dueDateValue.Text = issue.DueDate.HasValue
                 ? issue.DueDate.Value.ToString("d", CultureInfo.CurrentCulture)
                 : "Not set";
+            _dueDateValue.ForeColor = IsOverdue(issue)
+                ? UiTheme.Danger
+                : UiTheme.Ink;
+            _dueDateValue.Font = IsOverdue(issue)
+                ? UiTheme.EmphasizedFont
+                : UiTheme.BodyFont;
             _sourceValue.Text = issue.SourceType == IssueSourceType.Manual
                 ? "Manual"
                 : string.Format(

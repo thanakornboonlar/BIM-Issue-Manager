@@ -1,0 +1,285 @@
+using System;
+using System.Drawing;
+using System.Drawing.Drawing2D;
+using System.Windows.Forms;
+using BIMIssueManager.AddIn.Domain;
+
+namespace BIMIssueManager.AddIn.Presentation
+{
+    internal static class UiTheme
+    {
+        internal static readonly Color Canvas = Color.FromArgb(0xEE, 0xF2, 0xF7);
+        internal static readonly Color Surface = Color.FromArgb(0xFF, 0xFF, 0xFF);
+        internal static readonly Color SurfaceAlt = Color.FromArgb(0xF7, 0xF9, 0xFC);
+        internal static readonly Color RowAlternate = Color.FromArgb(0xFB, 0xFC, 0xFE);
+        internal static readonly Color Line = Color.FromArgb(0xE2, 0xE8, 0xF0);
+        internal static readonly Color LineStrong = Color.FromArgb(0xCB, 0xD5, 0xE1);
+        internal static readonly Color Ink = Color.FromArgb(0x0F, 0x17, 0x2A);
+        internal static readonly Color Ink2 = Color.FromArgb(0x47, 0x55, 0x69);
+        internal static readonly Color Ink3 = Color.FromArgb(0x7B, 0x87, 0x94);
+        internal static readonly Color Brand = Color.FromArgb(0x0F, 0x6C, 0xBD);
+        internal static readonly Color BrandDark = Color.FromArgb(0x0B, 0x5A, 0xA0);
+        internal static readonly Color BrandSoft = Color.FromArgb(0xE8, 0xF1, 0xFB);
+        internal static readonly Color Danger = Color.FromArgb(0xB4, 0x23, 0x18);
+        internal static readonly Color DangerSoft = Color.FromArgb(0xFD, 0xEC, 0xEA);
+        internal static readonly Color Success = Color.FromArgb(0x15, 0x80, 0x3D);
+        internal static readonly Color SuccessSoft = Color.FromArgb(0xE7, 0xF6, 0xEC);
+        internal static readonly Color Warn = Color.FromArgb(0xB4, 0x53, 0x09);
+        internal static readonly Color WarnSoft = Color.FromArgb(0xFD, 0xF3, 0xE3);
+        internal static readonly Color Info = Color.FromArgb(0x0E, 0x74, 0x90);
+        internal static readonly Color InfoSoft = Color.FromArgb(0xE6, 0xF6, 0xF9);
+        internal static readonly Color NeutralSoft = Color.FromArgb(0xEE, 0xF1, 0xF5);
+
+        internal static readonly Font BodyFont = new Font("Segoe UI", 9F, FontStyle.Regular);
+        internal static readonly Font EmphasizedFont = new Font("Segoe UI", 9F, FontStyle.Bold);
+        internal static readonly Font SmallFont = new Font("Segoe UI", 8.25F, FontStyle.Regular);
+        internal static readonly Font SmallBoldFont = new Font("Segoe UI", 8.25F, FontStyle.Bold);
+        internal static readonly Font TitleFont = new Font("Segoe UI", 10.5F, FontStyle.Bold);
+        internal static readonly Font MicroBoldFont = new Font("Segoe UI", 7.5F, FontStyle.Bold);
+
+        internal static void ApplyForm(Form form)
+        {
+            form.BackColor = Canvas;
+            form.Font = BodyFont;
+        }
+
+        internal static Color GetStatusForeColor(IssueStatus status)
+        {
+            switch (status)
+            {
+                case IssueStatus.Open: return Info;
+                case IssueStatus.InProgress: return Warn;
+                case IssueStatus.Resolved: return Success;
+                default: return Ink2;
+            }
+        }
+
+        internal static Color GetStatusBackColor(IssueStatus status)
+        {
+            switch (status)
+            {
+                case IssueStatus.Open: return InfoSoft;
+                case IssueStatus.InProgress: return WarnSoft;
+                case IssueStatus.Resolved: return SuccessSoft;
+                default: return NeutralSoft;
+            }
+        }
+
+        internal static Color GetPriorityForeColor(IssuePriority priority)
+        {
+            switch (priority)
+            {
+                case IssuePriority.Critical: return Danger;
+                case IssuePriority.High: return Warn;
+                case IssuePriority.Normal: return Ink2;
+                default: return Ink3;
+            }
+        }
+
+        internal static Color GetPriorityBackColor(IssuePriority priority)
+        {
+            switch (priority)
+            {
+                case IssuePriority.Critical: return DangerSoft;
+                case IssuePriority.High: return WarnSoft;
+                default: return NeutralSoft;
+            }
+        }
+
+        internal static string GetInitials(string name)
+        {
+            if (string.IsNullOrWhiteSpace(name))
+            {
+                return "?";
+            }
+
+            var parts = name.Trim().Split(
+                new[] { ' ' },
+                StringSplitOptions.RemoveEmptyEntries);
+            var initials = string.Empty;
+            for (var index = 0; index < parts.Length && initials.Length < 2; index++)
+            {
+                initials += char.ToUpperInvariant(parts[index][0]);
+            }
+
+            return initials.Length == 0 ? "?" : initials;
+        }
+
+        internal static GraphicsPath CreateRoundedRectangle(Rectangle bounds, int radius)
+        {
+            var path = new GraphicsPath();
+            var diameter = Math.Max(1, Math.Min(radius * 2, Math.Min(bounds.Width, bounds.Height)));
+            var arc = new Rectangle(bounds.Location, new Size(diameter, diameter));
+            path.AddArc(arc, 180, 90);
+            arc.X = bounds.Right - diameter;
+            path.AddArc(arc, 270, 90);
+            arc.Y = bounds.Bottom - diameter;
+            path.AddArc(arc, 0, 90);
+            arc.X = bounds.Left;
+            path.AddArc(arc, 90, 90);
+            path.CloseFigure();
+            return path;
+        }
+
+        internal static void DrawPill(
+            Graphics graphics,
+            Rectangle bounds,
+            string text,
+            Color foreColor,
+            Color backColor,
+            Font font)
+        {
+            if (bounds.Width <= 0 || bounds.Height <= 0)
+            {
+                return;
+            }
+
+            graphics.SmoothingMode = SmoothingMode.AntiAlias;
+            using (var path = CreateRoundedRectangle(bounds, bounds.Height / 2))
+            using (var brush = new SolidBrush(backColor))
+            {
+                graphics.FillPath(brush, path);
+            }
+
+            TextRenderer.DrawText(
+                graphics,
+                text ?? string.Empty,
+                font ?? SmallBoldFont,
+                bounds,
+                foreColor,
+                TextFormatFlags.HorizontalCenter
+                    | TextFormatFlags.VerticalCenter
+                    | TextFormatFlags.EndEllipsis
+                    | TextFormatFlags.NoPrefix);
+        }
+
+        internal static void StylePrimaryButton(Button button)
+        {
+            StyleButton(button, Brand, Color.White, BrandDark, Brand, 0, EmphasizedFont);
+        }
+
+        internal static void StyleActionButton(Button button)
+        {
+            StyleButton(button, Surface, Ink, SurfaceAlt, Line, 1, BodyFont);
+        }
+
+        internal static void StyleDangerButton(Button button)
+        {
+            StyleButton(button, Surface, Danger, DangerSoft, Line, 1, BodyFont);
+        }
+
+        internal static void StyleFilterButton(Button button, bool active)
+        {
+            button.AutoSize = true;
+            button.AutoSizeMode = AutoSizeMode.GrowAndShrink;
+            button.Height = 28;
+            button.FlatStyle = FlatStyle.Flat;
+            button.FlatAppearance.BorderSize = 1;
+            button.FlatAppearance.BorderColor = active ? Brand : LineStrong;
+            button.BackColor = active ? BrandSoft : Surface;
+            button.ForeColor = active ? BrandDark : Ink2;
+            button.Font = active ? SmallBoldFont : SmallFont;
+            button.Padding = new Padding(10, 2, 10, 2);
+            button.Margin = new Padding(0, 4, 6, 4);
+            button.TextAlign = ContentAlignment.MiddleCenter;
+            button.Cursor = Cursors.Hand;
+            button.UseVisualStyleBackColor = false;
+            button.FlatAppearance.MouseOverBackColor = active ? BrandSoft : SurfaceAlt;
+        }
+
+        private static void StyleButton(
+            Button button,
+            Color backColor,
+            Color foreColor,
+            Color hoverColor,
+            Color borderColor,
+            int borderSize,
+            Font font)
+        {
+            button.AutoSize = true;
+            button.AutoSizeMode = AutoSizeMode.GrowAndShrink;
+            button.FlatStyle = FlatStyle.Flat;
+            button.FlatAppearance.BorderSize = borderSize;
+            button.FlatAppearance.BorderColor = borderColor;
+            button.FlatAppearance.MouseOverBackColor = hoverColor;
+            button.BackColor = backColor;
+            button.ForeColor = foreColor;
+            button.Font = font;
+            button.Padding = new Padding(12, 5, 12, 5);
+            button.Margin = new Padding(0, 6, 6, 6);
+            button.Cursor = Cursors.Hand;
+            button.UseVisualStyleBackColor = false;
+            button.TextAlign = ContentAlignment.MiddleCenter;
+        }
+
+        internal static Label CreateFieldCaption(string text)
+        {
+            return new Label
+            {
+                AutoSize = false,
+                Dock = DockStyle.Fill,
+                Font = MicroBoldFont,
+                ForeColor = Ink3,
+                Text = text.ToUpperInvariant(),
+                TextAlign = ContentAlignment.BottomLeft
+            };
+        }
+
+        internal static Label CreateFieldValue()
+        {
+            return new Label
+            {
+                AutoEllipsis = true,
+                Dock = DockStyle.Fill,
+                Font = BodyFont,
+                ForeColor = Ink,
+                TextAlign = ContentAlignment.MiddleLeft
+            };
+        }
+    }
+
+    internal sealed class PillLabel : Control
+    {
+        private Color _pillBackColor = UiTheme.BrandSoft;
+        private Color _pillForeColor = UiTheme.BrandDark;
+
+        public PillLabel()
+        {
+            SetStyle(
+                ControlStyles.UserPaint
+                    | ControlStyles.AllPaintingInWmPaint
+                    | ControlStyles.OptimizedDoubleBuffer
+                    | ControlStyles.ResizeRedraw
+                    | ControlStyles.SupportsTransparentBackColor,
+                true);
+            BackColor = Color.Transparent;
+            Font = UiTheme.SmallBoldFont;
+            Height = 22;
+            Margin = new Padding(0, 0, 6, 0);
+            Visible = false;
+        }
+
+        public void SetPill(string text, Color foreColor, Color backColor)
+        {
+            Text = text ?? string.Empty;
+            _pillForeColor = foreColor;
+            _pillBackColor = backColor;
+            Width = string.IsNullOrEmpty(Text)
+                ? 0
+                : TextRenderer.MeasureText(Text, Font).Width + 22;
+            Visible = !string.IsNullOrEmpty(Text);
+            Invalidate();
+        }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            UiTheme.DrawPill(
+                e.Graphics,
+                new Rectangle(0, 0, Math.Max(1, Width - 1), Math.Max(1, Height - 1)),
+                Text,
+                _pillForeColor,
+                _pillBackColor,
+                Font);
+        }
+    }
+}

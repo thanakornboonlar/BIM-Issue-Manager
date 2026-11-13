@@ -53,9 +53,10 @@ namespace BIMIssueManager.AddIn.Presentation
             _imagesGallery = new FlowLayoutPanel
             {
                 AutoScroll = true,
+                BackColor = UiTheme.Canvas,
                 Dock = DockStyle.Fill,
                 FlowDirection = FlowDirection.TopDown,
-                Padding = new Padding(4),
+                Padding = new Padding(6),
                 WrapContents = false
             };
             if (!_viewOnly)
@@ -67,7 +68,7 @@ namespace BIMIssueManager.AddIn.Presentation
             }
             _preview = new PictureBox
             {
-                BackColor = System.Drawing.Color.DimGray,
+                BackColor = System.Drawing.Color.FromArgb(0x0F, 0x17, 0x2A),
                 Dock = DockStyle.Fill,
                 SizeMode = PictureBoxSizeMode.Zoom
             };
@@ -86,9 +87,10 @@ namespace BIMIssueManager.AddIn.Presentation
             Text = (_viewOnly ? "View Issue Images - " : "Issue Images - ")
                 + issue.Title;
             StartPosition = FormStartPosition.CenterParent;
-            Width = 900;
-            Height = 620;
-            MinimumSize = new Size(680, 440);
+            Width = 980;
+            Height = 640;
+            MinimumSize = new Size(760, 480);
+            UiTheme.ApplyForm(this);
 
             BuildLayout();
             _imagesGallery.SizeChanged += ImagesGallery_SizeChanged;
@@ -106,18 +108,21 @@ namespace BIMIssueManager.AddIn.Presentation
         {
             var layout = new TableLayoutPanel
             {
+                BackColor = UiTheme.Canvas,
                 Dock = DockStyle.Fill,
                 ColumnCount = 1,
                 RowCount = 3,
-                Padding = new Padding(8)
+                Padding = new Padding(10, 8, 10, 8)
             };
-            layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 30));
+            layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 26));
             layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-            layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 64));
+            layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 84));
 
             var heading = new Label
             {
                 Dock = DockStyle.Fill,
+                Font = UiTheme.SmallFont,
+                ForeColor = UiTheme.Ink2,
                 Text = _viewOnly
                     ? "Select a snapshot to view it."
                     : "Snapshots of the current Navisworks view for this issue",
@@ -126,44 +131,46 @@ namespace BIMIssueManager.AddIn.Presentation
 
             var splitContainer = new SplitContainer
             {
+                BackColor = UiTheme.Line,
                 Dock = DockStyle.Fill,
                 Orientation = Orientation.Vertical,
                 Size = new Size(850, 520),
-                SplitterDistance = 230,
-                Panel1MinSize = 160,
+                SplitterDistance = 250,
+                Panel1MinSize = 180,
                 Panel2MinSize = 280
             };
+            splitContainer.Panel1.BackColor = UiTheme.Surface;
+            splitContainer.Panel2.BackColor = UiTheme.Surface;
             splitContainer.Panel1.Controls.Add(_imagesGallery);
             splitContainer.Panel2.Controls.Add(_preview);
 
             var actions = new FlowLayoutPanel
             {
+                AutoScroll = false,
+                BackColor = UiTheme.Canvas,
                 Dock = DockStyle.Fill,
                 FlowDirection = FlowDirection.LeftToRight,
-                WrapContents = false
+                Padding = new Padding(0, 2, 0, 0),
+                WrapContents = true
             };
-            var captureButton = new Button
-            {
-                Text = "Capture current view",
-                AutoSize = true
-            };
+            var captureButton = new Button { Text = "Capture current view" };
+            UiTheme.StylePrimaryButton(captureButton);
             _editImageButton = new Button
             {
                 Text = "Edit selected image",
-                AutoSize = true,
                 Enabled = false
             };
+            UiTheme.StyleActionButton(_editImageButton);
             _paintButton = new Button
             {
                 Text = "Edit in Paint",
-                AutoSize = true,
                 Enabled = false
             };
-            var closeButton = new Button
-            {
-                Text = "Close",
-                AutoSize = true
-            };
+            UiTheme.StyleActionButton(_paintButton);
+            _removeButton.Text = "Remove";
+            UiTheme.StyleDangerButton(_removeButton);
+            var closeButton = new Button { Text = "Close" };
+            UiTheme.StyleActionButton(closeButton);
             _editImageButton.Visible = !_viewOnly;
             _paintButton.Visible = !_viewOnly;
             captureButton.Visible = !_viewOnly;
@@ -176,12 +183,51 @@ namespace BIMIssueManager.AddIn.Presentation
             actions.Controls.Add(_editImageButton);
             actions.Controls.Add(_paintButton);
             actions.Controls.Add(_removeButton);
-            actions.Controls.Add(closeButton);
-            actions.Controls.Add(_statusLabel);
+
+            var rightActions = new FlowLayoutPanel
+            {
+                AutoSize = true,
+                BackColor = UiTheme.Canvas,
+                Dock = DockStyle.Fill,
+                FlowDirection = FlowDirection.LeftToRight,
+                Margin = new Padding(0),
+                WrapContents = false
+            };
+            rightActions.Controls.Add(closeButton);
+
+            var actionLayout = new TableLayoutPanel
+            {
+                BackColor = UiTheme.Canvas,
+                ColumnCount = 2,
+                Dock = DockStyle.Fill,
+                RowCount = 1
+            };
+            actionLayout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+            actionLayout.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+            actionLayout.Controls.Add(actions, 0, 0);
+            actionLayout.Controls.Add(rightActions, 1, 0);
+
+            _statusLabel.AutoSize = false;
+            _statusLabel.Dock = DockStyle.Fill;
+            _statusLabel.Font = UiTheme.SmallFont;
+            _statusLabel.ForeColor = UiTheme.Ink2;
+            _statusLabel.TextAlign = ContentAlignment.MiddleLeft;
+
+            var bottom = new TableLayoutPanel
+            {
+                BackColor = UiTheme.Canvas,
+                ColumnCount = 1,
+                Dock = DockStyle.Fill,
+                RowCount = 2
+            };
+            bottom.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+            bottom.RowStyles.Add(new RowStyle(SizeType.Absolute, 18));
+            bottom.Controls.Add(actionLayout, 0, 0);
+            bottom.Controls.Add(_statusLabel, 0, 1);
 
             layout.Controls.Add(heading, 0, 0);
             layout.Controls.Add(splitContainer, 0, 1);
-            layout.Controls.Add(actions, 0, 2);
+            layout.Controls.Add(bottom, 0, 2);
             Controls.Add(layout);
         }
 
@@ -235,11 +281,27 @@ namespace BIMIssueManager.AddIn.Presentation
 
             var card = new Panel
             {
-                BackColor = SystemColors.ControlLightLight,
-                BorderStyle = BorderStyle.FixedSingle,
+                BackColor = UiTheme.Surface,
+                BorderStyle = BorderStyle.None,
                 Height = 156,
                 Margin = new Padding(4),
+                Padding = new Padding(1),
                 Tag = index
+            };
+            card.Paint += (sender, args) =>
+            {
+                var selected = (int)card.Tag == _selectedImageIndex;
+                using (var pen = new Pen(
+                    selected ? UiTheme.Brand : UiTheme.Line,
+                    selected ? 2f : 1f))
+                {
+                    args.Graphics.DrawRectangle(
+                        pen,
+                        0,
+                        0,
+                        card.ClientSize.Width - 1,
+                        card.ClientSize.Height - 1);
+                }
             };
             var content = new TableLayoutPanel
             {
@@ -253,7 +315,7 @@ namespace BIMIssueManager.AddIn.Presentation
             content.RowStyles.Add(new RowStyle(SizeType.Percent, 28));
             var picture = new PictureBox
             {
-                BackColor = System.Drawing.Color.Gainsboro,
+                BackColor = UiTheme.SurfaceAlt,
                 Dock = DockStyle.Fill,
                 Image = thumbnail,
                 SizeMode = PictureBoxSizeMode.Zoom,
@@ -261,8 +323,10 @@ namespace BIMIssueManager.AddIn.Presentation
             };
             var details = new Label
             {
-                BackColor = SystemColors.ControlLightLight,
+                BackColor = UiTheme.Surface,
                 Dock = DockStyle.Fill,
+                Font = UiTheme.SmallFont,
+                ForeColor = UiTheme.Ink2,
                 Text = string.Format(
                     "Snapshot {0}\r\n{1}{2}",
                     index + 1,
@@ -535,14 +599,15 @@ namespace BIMIssueManager.AddIn.Presentation
                     ? null
                     : content.GetControlFromPosition(0, 1) as Label;
                 var isSelected = (int)card.Tag == index;
+                card.Invalidate();
                 if (details != null)
                 {
                     details.BackColor = isSelected
-                        ? SystemColors.Highlight
-                        : SystemColors.ControlLightLight;
+                        ? UiTheme.BrandSoft
+                        : UiTheme.Surface;
                     details.ForeColor = isSelected
-                        ? SystemColors.HighlightText
-                        : SystemColors.ControlText;
+                        ? UiTheme.BrandDark
+                        : UiTheme.Ink2;
                 }
             }
 
