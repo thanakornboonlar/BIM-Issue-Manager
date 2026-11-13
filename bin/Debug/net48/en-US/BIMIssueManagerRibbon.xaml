@@ -20,6 +20,7 @@
                     x:Uid="BIMIssueManagerOpenButton"
                     Id="ID_BIMIssueManager_Open"
                     Size="Large"
+                    Orientation="Vertical"
                     ShowText="True"
                     ShowImage="True"
                     Text="BIM Issue Manager"

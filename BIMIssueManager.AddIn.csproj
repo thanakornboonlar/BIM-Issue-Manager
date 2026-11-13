@@ -51,6 +51,7 @@
   <ItemGroup>
     <EmbeddedResource Include="Resources\RibbonLogo16.png" />
     <EmbeddedResource Include="Resources\RibbonLogo32.png" />
+    <EmbeddedResource Include="Resources\RibbonLogo48.png" />
     <EmbeddedResource Include="Resources\BIMIssueManagerLogo.ico" />
   </ItemGroup>
 

@@ -270,7 +270,8 @@ namespace BIMIssueManager.AddIn
             try
             {
                 var small = LoadRibbonImage("RibbonLogo16.png");
-                var large = LoadRibbonImage("RibbonLogo32.png");
+                var large = LoadRibbonImage("RibbonLogo48.png")
+                    ?? LoadRibbonImage("RibbonLogo32.png");
                 if (small != null)
                 {
                     button.Image = small;
@@ -281,7 +282,10 @@ namespace BIMIssueManager.AddIn
                     button.LargeImage = large;
                 }
 
+                button.Size = Autodesk.Windows.RibbonItemSize.Large;
+                button.Orientation = System.Windows.Controls.Orientation.Vertical;
                 button.ShowImage = true;
+                button.ShowText = true;
                 _ribbonIconApplied = true;
             }
             catch (Exception exception)
