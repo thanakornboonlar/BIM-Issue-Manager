@@ -48,6 +48,14 @@
     </None>
   </ItemGroup>
 
+  <!-- Ribbon icons are referenced from the layout XAML with relative paths, so
+       they must sit next to en-US\ in the deployed folder. -->
+  <ItemGroup>
+    <None Update="Images\BIMIssueManager16.png;Images\BIMIssueManager32.png;Images\BIMIssueManager.ico">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </None>
+  </ItemGroup>
+
   <ItemGroup>
     <EmbeddedResource Include="Resources\RibbonLogo16.png" />
     <EmbeddedResource Include="Resources\RibbonLogo32.png" />

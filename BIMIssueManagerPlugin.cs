@@ -269,27 +269,28 @@ namespace BIMIssueManager.AddIn
         {
             try
             {
-                // The large ribbon slot is 32x32 when UseOriginalImageSize is off,
-                // so the 32 px asset is used to keep the logo pixel crisp and
-                // scaled to a comfortable size instead of being stretched.
-                var small = LoadRibbonImage("RibbonLogo16.png");
-                var large = LoadRibbonImage("RibbonLogo32.png")
-                    ?? LoadRibbonImage("RibbonLogo48.png");
-                if (small != null)
-                {
-                    button.Image = small;
-                }
-
-                if (large != null)
-                {
-                    button.LargeImage = large;
-                }
-
                 button.Size = Autodesk.Windows.RibbonItemSize.Large;
                 button.Orientation = System.Windows.Controls.Orientation.Vertical;
                 button.ShowImage = true;
                 button.ShowText = true;
-                _ribbonIconApplied = true;
+
+                // The layout XAML already points at ..\Images\* so the host shows
+                // the logo as soon as the tab is built. The embedded copies are a
+                // fallback for the case where the host could not resolve them.
+                if (button.Image == null)
+                {
+                    button.Image = LoadRibbonImage("RibbonLogo16.png");
+                }
+
+                if (button.LargeImage == null)
+                {
+                    // The large ribbon slot is 32x32 when UseOriginalImageSize is
+                    // off, so the 32 px asset stays pixel crisp there.
+                    button.LargeImage = LoadRibbonImage("RibbonLogo32.png")
+                        ?? LoadRibbonImage("RibbonLogo48.png");
+                }
+
+                _ribbonIconApplied = button.LargeImage != null || button.Image != null;
             }
             catch (Exception exception)
             {

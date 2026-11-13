@@ -24,6 +24,8 @@
                     ShowText="True"
                     ShowImage="True"
                     Text="BIM Issue Manager"
+                    Image="..\Images\BIMIssueManager16.png"
+                    LargeImage="..\Images\BIMIssueManager32.png"
                     KeyTip="IM" />
             </RibbonPanelSource>
         </RibbonPanel>
