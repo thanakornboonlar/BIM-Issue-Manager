@@ -138,8 +138,17 @@ tests/
 4. Navisworks 2027 ติดตั้ง .NET Framework/API assemblies และโหลด add-in ตามค่าในโปรเจกต์ปัจจุบันได้จริงหรือไม่
 5. SQLite provider และไลบรารี BCF ใดทำงานกับ `net48`/x64 และอนุญาตให้ redistribute ตาม license ได้; Excel `.xlsx` ใช้ ZIP/XML ของ .NET โดยไม่เพิ่มแพ็กเกจ Excel
 
-## 4. UI Design
+### 3.6 การแพ็กและติดตั้ง (installer)
 
+- [installer/Build-Installer.ps1](./installer/Build-Installer.ps1) build add-in เป็น `Release`, รวม output เป็น `payload.zip` แล้วคอมไพล์ [installer/BIMIssueManagerSetup.cs](./installer/BIMIssueManagerSetup.cs) ด้วย `csc.exe` ของ .NET Framework ให้เป็น **Setup.exe ไฟล์เดียว** (ฝัง payload + ไอคอน) ไว้ที่ `installer/output/`
+- ตัวติดตั้งตรวจหา Navisworks จาก registry `HKLM\SOFTWARE\Autodesk\Navisworks Manage\<version>\Location\Path` (เลือก version สูงสุด) และ fallback เป็น `C:\Program Files\Autodesk\Navisworks Manage 2027`; ผู้ใช้เลือกโฟลเดอร์เองได้ถ้าตรวจไม่พบ
+- ติดตั้งไปที่ `<Navisworks>\Plugins\BIMIssueManager.AddIn`; ถ้ามีของเดิมจะ backup ก่อนและ rollback อัตโนมัติถ้าคัดลอกล้มเหลว; คัดลอกตัวเองเป็น `BIMIssueManagerUninstall.exe` และลงทะเบียนใน Apps & Features ชื่อ `BIM Issue Manager for Navisworks 2027`
+- ต้องใช้สิทธิ์ผู้ดูแลระบบ (self-elevate ด้วย UAC); จะไม่ทำงานถ้า `Roamer.exe` เปิดอยู่ ยกเว้นระบุ `--force`; ก่อนถอนจะตรวจว่าโฟลเดอร์มีไฟล์ของ add-in จริงก่อนลบ
+- ถอนแล้วเก็บฐานข้อมูลใน `%LOCALAPPDATA%\BIMIssueManager` ไว้ (ใช้ `--remove-data` เพื่อลบด้วย); log ที่ `%TEMP%\BIMIssueManagerSetup.log`
+- CLI: `--silent`, `--uninstall`, `--extract=<folder>`, `--target=<path>`, `--no-registry` (สำหรับทดสอบ), `--force`, `--remove-data`
+- ทดสอบอัตโนมัติแล้ว: payload ตรงกับ build output (SHA-256 ทุกไฟล์), ติดตั้ง/อัปเกรด/ถอนบนโฟลเดอร์จำลอง, ถอนจากโฟลเดอร์ที่ติดตั้ง (self-copy ไป temp), ป้องกันการลบโฟลเดอร์ที่ไม่ใช่ add-in; ส่วน registry + UAC ต้องทดสอบบนเครื่องจริง
+
+## 4. UI Design
 ### 4.1 หน้าต่างหลัก: Issue Manager
 
 ```text

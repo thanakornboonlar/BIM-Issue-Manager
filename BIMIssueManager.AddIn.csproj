@@ -29,6 +29,12 @@
   </ItemGroup>
 
   <ItemGroup>
+    <Compile Remove="installer\**" />
+    <None Remove="installer\**" />
+    <EmbeddedResource Remove="installer\**" />
+  </ItemGroup>
+
+  <ItemGroup>
     <None Update="en-US\BIMIssueManagerRibbon.xaml">
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
     </None>
