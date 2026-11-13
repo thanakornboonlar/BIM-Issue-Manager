@@ -1,13 +1,13 @@
 
 using Autodesk.Navisworks.Api.Plugins;
 using System;
+using System.Collections;
 using System.Data.Common;
 using System.IO;
 using System.Reflection;
 using System.Windows.Forms;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
-using System.Windows.Threading;
 using BIMIssueManager.AddIn.Infrastructure.SQLite;
 using BIMIssueManager.AddIn.Presentation;
 
@@ -84,9 +84,13 @@ namespace BIMIssueManager.AddIn
         }
 
         private static bool _ribbonIconHooked;
+        private static bool _ribbonIconApplied;
+        private static int _ribbonIconAttempts;
+        private static Timer _ribbonIconTimer;
 
         // The ribbon XAML is parsed before this assembly is loaded, so the icon
-        // is applied here once the ribbon items exist.
+        // is applied here once the ribbon items exist. Retried for a few seconds
+        // because the ribbon can be built after the plugin is loaded.
         private static void EnsureRibbonIcon()
         {
             if (_ribbonIconHooked)
@@ -99,20 +103,59 @@ namespace BIMIssueManager.AddIn
             {
                 Autodesk.Windows.ComponentManager.ItemInitialized +=
                     RibbonItemInitialized;
-                ApplyRibbonIcon();
-
-                var dispatcher = Dispatcher.CurrentDispatcher;
-                if (dispatcher != null)
-                {
-                    dispatcher.BeginInvoke(
-                        new Action(ApplyRibbonIcon),
-                        DispatcherPriority.ApplicationIdle);
-                }
             }
             catch (Exception)
             {
-                // The ribbon icon is cosmetic; never break the add-in for it.
             }
+
+            if (TryApplyRibbonIcon())
+            {
+                return;
+            }
+
+            try
+            {
+                var timer = new Timer { Interval = 400 };
+                timer.Tick += RibbonIconTimerTick;
+                _ribbonIconTimer = timer;
+                timer.Start();
+            }
+            catch (Exception)
+            {
+                WriteRibbonIconLog("could not start retry timer");
+            }
+        }
+
+        private static void RibbonIconTimerTick(object sender, EventArgs e)
+        {
+            _ribbonIconAttempts++;
+            if (TryApplyRibbonIcon())
+            {
+                StopRibbonIconTimer();
+                return;
+            }
+
+            if (_ribbonIconAttempts >= 25)
+            {
+                StopRibbonIconTimer();
+                WriteRibbonIconLog(
+                    "gave up after " + _ribbonIconAttempts + " attempts: "
+                    + DescribeRibbon());
+            }
+        }
+
+        private static void StopRibbonIconTimer()
+        {
+            var timer = _ribbonIconTimer;
+            _ribbonIconTimer = null;
+            if (timer == null)
+            {
+                return;
+            }
+
+            timer.Stop();
+            timer.Tick -= RibbonIconTimerTick;
+            timer.Dispose();
         }
 
         private static void RibbonItemInitialized(
@@ -120,24 +163,25 @@ namespace BIMIssueManager.AddIn
             Autodesk.Windows.RibbonItemEventArgs e)
         {
             var button = e.Item as Autodesk.Windows.RibbonButton;
-            if (button != null
-                && string.Equals(
-                    button.Id,
-                    OpenIssueManagerCommandId,
-                    StringComparison.Ordinal))
+            if (button != null && IsBimIssueManagerButton(button))
             {
                 ApplyButtonIcon(button);
             }
         }
 
-        private static void ApplyRibbonIcon()
+        private static bool TryApplyRibbonIcon()
         {
+            if (_ribbonIconApplied)
+            {
+                return true;
+            }
+
             try
             {
                 var ribbon = Autodesk.Windows.ComponentManager.Ribbon;
                 if (ribbon == null)
                 {
-                    return;
+                    return false;
                 }
 
                 foreach (Autodesk.Windows.RibbonTab tab in ribbon.Tabs)
@@ -150,25 +194,75 @@ namespace BIMIssueManager.AddIn
                             continue;
                         }
 
-                        foreach (Autodesk.Windows.RibbonItem item in source.Items)
+                        if (ApplyIconToItems(source.Items))
                         {
-                            var button = item as Autodesk.Windows.RibbonButton;
-                            if (button != null
-                                && string.Equals(
-                                    button.Id,
-                                    OpenIssueManagerCommandId,
-                                    StringComparison.Ordinal))
-                            {
-                                ApplyButtonIcon(button);
-                            }
+                            _ribbonIconApplied = true;
+                            return true;
                         }
                     }
                 }
             }
-            catch (Exception)
+            catch (Exception exception)
             {
-                // The ribbon icon is cosmetic; never break the add-in for it.
+                WriteRibbonIconLog("walk failed: " + exception.GetType().Name);
             }
+
+            return false;
+        }
+
+        private static bool ApplyIconToItems(IEnumerable items)
+        {
+            if (items == null)
+            {
+                return false;
+            }
+
+            foreach (var entry in items)
+            {
+                if (entry == null)
+                {
+                    continue;
+                }
+
+                var button = entry as Autodesk.Windows.RibbonButton;
+                if (button != null && IsBimIssueManagerButton(button))
+                {
+                    ApplyButtonIcon(button);
+                    return true;
+                }
+
+                var itemsProperty = entry.GetType().GetProperty("Items");
+                if (itemsProperty == null)
+                {
+                    continue;
+                }
+
+                var children = itemsProperty.GetValue(entry, null) as IEnumerable;
+                if (children != null && ApplyIconToItems(children))
+                {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
+        private static bool IsBimIssueManagerButton(
+            Autodesk.Windows.RibbonButton button)
+        {
+            var id = button.Id ?? string.Empty;
+            if (string.Equals(id, OpenIssueManagerCommandId, StringComparison.Ordinal))
+            {
+                return true;
+            }
+
+            if (id.IndexOf("BIMIssueManager", StringComparison.OrdinalIgnoreCase) >= 0)
+            {
+                return true;
+            }
+
+            var text = button.Text ?? string.Empty;
+            return text.IndexOf("BIM Issue Manager", StringComparison.OrdinalIgnoreCase) >= 0;
         }
 
         private static void ApplyButtonIcon(Autodesk.Windows.RibbonButton button)
@@ -188,10 +282,91 @@ namespace BIMIssueManager.AddIn
                 }
 
                 button.ShowImage = true;
+                _ribbonIconApplied = true;
+            }
+            catch (Exception exception)
+            {
+                WriteRibbonIconLog("apply failed: " + exception.GetType().Name);
+            }
+        }
+
+        // Temporary diagnostics for the ribbon icon: %LOCALAPPDATA%\BIMIssueManager\ribbon-icon.log
+        private static string DescribeRibbon()
+        {
+            try
+            {
+                var ribbon = Autodesk.Windows.ComponentManager.Ribbon;
+                if (ribbon == null)
+                {
+                    return "ribbon=null";
+                }
+
+                var tabs = 0;
+                var panels = 0;
+                var items = 0;
+                var buttons = new System.Text.StringBuilder();
+                foreach (Autodesk.Windows.RibbonTab tab in ribbon.Tabs)
+                {
+                    tabs++;
+                    foreach (Autodesk.Windows.RibbonPanel panel in tab.Panels)
+                    {
+                        panels++;
+                        var source = panel.Source;
+                        if (source == null)
+                        {
+                            continue;
+                        }
+
+                        items += source.Items.Count;
+                        foreach (var entry in source.Items)
+                        {
+                            var button = entry as Autodesk.Windows.RibbonButton;
+                            if (button != null)
+                            {
+                                buttons.Append('[')
+                                    .Append(button.Id)
+                                    .Append('|')
+                                    .Append(button.Text)
+                                    .Append(']');
+                            }
+                            else if (entry != null)
+                            {
+                                buttons.Append('<')
+                                    .Append(entry.GetType().Name)
+                                    .Append('>');
+                            }
+                        }
+                    }
+                }
+
+                return string.Format(
+                    System.Globalization.CultureInfo.InvariantCulture,
+                    "tabs={0} panels={1} items={2} entries={3}",
+                    tabs,
+                    panels,
+                    items,
+                    buttons);
+            }
+            catch (Exception exception)
+            {
+                return "describe failed: " + exception.GetType().Name;
+            }
+        }
+
+        private static void WriteRibbonIconLog(string message)
+        {
+            try
+            {
+                var folder = Path.Combine(
+                    Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                    "BIMIssueManager");
+                Directory.CreateDirectory(folder);
+                File.AppendAllText(
+                    Path.Combine(folder, "ribbon-icon.log"),
+                    DateTime.Now.ToString("s") + " " + message + Environment.NewLine);
             }
             catch (Exception)
             {
-                // The ribbon icon is cosmetic; never break the add-in for it.
             }
         }
 
