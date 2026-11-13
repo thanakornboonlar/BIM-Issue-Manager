@@ -9,5 +9,4 @@ D:\BIMIssueMangement\obj\Debug\net48\BIMIssueManager.AddIn.dll
 D:\BIMIssueMangement\obj\Debug\net48\BIMIssueManager.AddIn.pdb
 D:\BIMIssueMangement\bin\Debug\net48\System.Data.SQLite.dll
 D:\BIMIssueMangement\obj\Debug\net48\BIMIssue.599B0DDD.Up2Date
-D:\BIMIssueMangement\obj\Debug\net48\BIMIssueManager.AddIn.g.resources
 D:\BIMIssueMangement\bin\Debug\net48\en-US\BIMIssueManagerRibbon.xaml

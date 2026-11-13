@@ -21,10 +21,8 @@
                     Id="ID_BIMIssueManager_Open"
                     Size="Large"
                     ShowText="True"
-                    Orientation="Vertical"
+                    ShowImage="True"
                     Text="BIM Issue Manager"
-                    Image="pack://application:,,,/BIMIssueManager.AddIn;component/Resources/RibbonLogo16.png"
-                    LargeImage="pack://application:,,,/BIMIssueManager.AddIn;component/Resources/RibbonLogo32.png"
                     KeyTip="IM" />
             </RibbonPanelSource>
         </RibbonPanel>

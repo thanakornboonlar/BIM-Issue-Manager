@@ -19,6 +19,10 @@
       <HintPath>C:\Program Files\Autodesk\Navisworks Manage 2027\Autodesk.Navisworks.Clash.dll</HintPath>
       <Private>false</Private>
     </Reference>
+    <Reference Include="AdWindows">
+      <HintPath>C:\Program Files\Autodesk\Navisworks Manage 2027\AdWindows.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
 
     <Reference Include="System.IO.Compression" />
     <Reference Include="System.Drawing" />
@@ -45,8 +49,8 @@
   </ItemGroup>
 
   <ItemGroup>
-    <Resource Include="Resources\RibbonLogo16.png" />
-    <Resource Include="Resources\RibbonLogo32.png" />
+    <EmbeddedResource Include="Resources\RibbonLogo16.png" />
+    <EmbeddedResource Include="Resources\RibbonLogo32.png" />
     <EmbeddedResource Include="Resources\BIMIssueManagerLogo.ico" />
   </ItemGroup>
 
