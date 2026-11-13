@@ -269,9 +269,12 @@ namespace BIMIssueManager.AddIn
         {
             try
             {
+                // The large ribbon slot is 32x32 when UseOriginalImageSize is off,
+                // so the 32 px asset is used to keep the logo pixel crisp and
+                // scaled to a comfortable size instead of being stretched.
                 var small = LoadRibbonImage("RibbonLogo16.png");
-                var large = LoadRibbonImage("RibbonLogo48.png")
-                    ?? LoadRibbonImage("RibbonLogo32.png");
+                var large = LoadRibbonImage("RibbonLogo32.png")
+                    ?? LoadRibbonImage("RibbonLogo48.png");
                 if (small != null)
                 {
                     button.Image = small;
