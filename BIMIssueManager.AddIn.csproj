@@ -7,6 +7,7 @@
     <PlatformTarget>x64</PlatformTarget>
     <LangVersion>latest</LangVersion>
     <Nullable>disable</Nullable>
+    <UseWPF>true</UseWPF>
   </PropertyGroup>
 
   <ItemGroup>
@@ -32,12 +33,21 @@
     <Compile Remove="installer\**" />
     <None Remove="installer\**" />
     <EmbeddedResource Remove="installer\**" />
+    <Page Remove="installer\**" />
+    <Page Remove="en-US\**" />
+    <ApplicationDefinition Remove="en-US\**" />
   </ItemGroup>
 
   <ItemGroup>
-    <None Update="en-US\BIMIssueManagerRibbon.xaml">
+    <None Include="en-US\BIMIssueManagerRibbon.xaml">
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
     </None>
+  </ItemGroup>
+
+  <ItemGroup>
+    <Resource Include="Resources\RibbonLogo16.png" />
+    <Resource Include="Resources\RibbonLogo32.png" />
+    <EmbeddedResource Include="Resources\BIMIssueManagerLogo.ico" />
   </ItemGroup>
 
 </Project>

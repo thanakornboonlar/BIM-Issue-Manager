@@ -43,6 +43,42 @@ namespace BIMIssueManager.AddIn.Presentation
         {
             form.BackColor = Canvas;
             form.Font = BodyFont;
+            var icon = GetAppIcon();
+            if (icon != null)
+            {
+                form.Icon = icon;
+            }
+        }
+
+        private static Icon _appIcon;
+
+        internal static Icon GetAppIcon()
+        {
+            if (_appIcon != null)
+            {
+                return _appIcon;
+            }
+
+            try
+            {
+                var stream = typeof(UiTheme).Assembly.GetManifestResourceStream(
+                    "BIMIssueManager.AddIn.Resources.BIMIssueManagerLogo.ico");
+                if (stream != null)
+                {
+                    using (stream)
+                    {
+                        _appIcon = new Icon(stream);
+                    }
+                }
+            }
+            catch (ArgumentException)
+            {
+            }
+            catch (System.IO.IOException)
+            {
+            }
+
+            return _appIcon;
         }
 
         // Keeps every button in one row at the same height and margin pair.

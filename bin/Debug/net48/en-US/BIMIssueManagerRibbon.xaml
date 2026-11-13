@@ -23,6 +23,8 @@
                     ShowText="True"
                     Orientation="Vertical"
                     Text="BIM Issue Manager"
+                    Image="pack://application:,,,/BIMIssueManager.AddIn;component/Resources/RibbonLogo16.png"
+                    LargeImage="pack://application:,,,/BIMIssueManager.AddIn;component/Resources/RibbonLogo32.png"
                     KeyTip="IM" />
             </RibbonPanelSource>
         </RibbonPanel>
