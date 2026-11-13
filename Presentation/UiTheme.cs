@@ -45,6 +45,23 @@ namespace BIMIssueManager.AddIn.Presentation
             form.Font = BodyFont;
         }
 
+        // Keeps every button in one row at the same height and margin pair.
+        internal static void AlignButtonRow(params Button[] buttons)
+        {
+            const int height = 30;
+            foreach (var button in buttons)
+            {
+                if (button == null)
+                {
+                    continue;
+                }
+
+                button.AutoSize = true;
+                button.AutoSizeMode = AutoSizeMode.GrowAndShrink;
+                button.MinimumSize = new Size(0, height);
+            }
+        }
+
         internal static Color GetStatusForeColor(IssueStatus status)
         {
             switch (status)

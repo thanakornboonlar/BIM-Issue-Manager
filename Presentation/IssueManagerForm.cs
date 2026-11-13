@@ -514,16 +514,21 @@ namespace BIMIssueManager.AddIn.Presentation
                     DialogResult = DialogResult.OK
                 };
                 UiTheme.StylePrimaryButton(applyButton);
+                applyButton.Margin = new Padding(0, 4, 6, 4);
                 var cancelButton = new Button
                 {
                     Text = "Cancel",
                     DialogResult = DialogResult.Cancel
                 };
                 UiTheme.StyleActionButton(cancelButton);
+                cancelButton.Margin = new Padding(0, 4, 0, 4);
                 var clearButton = new Button { Text = "Clear" };
                 UiTheme.StyleFilterButton(clearButton, false);
                 var selectAllButton = new Button { Text = "Select all" };
                 UiTheme.StyleFilterButton(selectAllButton, false);
+                clearButton.Margin = new Padding(0, 4, 6, 4);
+                selectAllButton.Margin = new Padding(0, 4, 6, 4);
+                UiTheme.AlignButtonRow(applyButton, cancelButton, clearButton, selectAllButton);
                 clearButton.Click += (sender, args) =>
                 {
                     for (var index = 0; index < checkedList.Items.Count; index++)
@@ -543,7 +548,7 @@ namespace BIMIssueManager.AddIn.Presentation
                 {
                     BackColor = UiTheme.Surface,
                     Dock = DockStyle.Fill,
-                    Padding = new Padding(14, 8, 14, 8)
+                    Padding = new Padding(14, 4, 14, 4)
                 };
                 footer.Paint += (sender, args) =>
                 {
@@ -560,43 +565,35 @@ namespace BIMIssueManager.AddIn.Presentation
                 var footerLayout = new TableLayoutPanel
                 {
                     BackColor = UiTheme.Surface,
-                    ColumnCount = 2,
+                    ColumnCount = 5,
                     Dock = DockStyle.Fill,
                     RowCount = 1
                 };
+                footerLayout.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+                footerLayout.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
                 footerLayout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
                 footerLayout.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+                footerLayout.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
 
-                var leftButtons = new FlowLayoutPanel
+                selectAllButton.Margin = new Padding(0, 0, 6, 0);
+                clearButton.Margin = new Padding(0);
+                applyButton.Margin = new Padding(0, 0, 6, 0);
+                cancelButton.Margin = new Padding(0);
+                foreach (var button in new[]
                 {
-                    AutoSize = true,
-                    AutoSizeMode = AutoSizeMode.GrowAndShrink,
-                    BackColor = UiTheme.Surface,
-                    FlowDirection = FlowDirection.LeftToRight,
-                    Margin = new Padding(0),
-                    Padding = new Padding(0),
-                    WrapContents = false
-                };
-                leftButtons.Anchor = AnchorStyles.Left;
-                leftButtons.Controls.Add(selectAllButton);
-                leftButtons.Controls.Add(clearButton);
-
-                var rightButtons = new FlowLayoutPanel
+                    selectAllButton,
+                    clearButton,
+                    applyButton,
+                    cancelButton
+                })
                 {
-                    AutoSize = true,
-                    AutoSizeMode = AutoSizeMode.GrowAndShrink,
-                    BackColor = UiTheme.Surface,
-                    FlowDirection = FlowDirection.RightToLeft,
-                    Margin = new Padding(0),
-                    Padding = new Padding(0),
-                    WrapContents = false
-                };
-                rightButtons.Anchor = AnchorStyles.Right;
-                rightButtons.Controls.Add(cancelButton);
-                rightButtons.Controls.Add(applyButton);
+                    button.Anchor = AnchorStyles.None;
+                }
 
-                footerLayout.Controls.Add(leftButtons, 0, 0);
-                footerLayout.Controls.Add(rightButtons, 1, 0);
+                footerLayout.Controls.Add(selectAllButton, 0, 0);
+                footerLayout.Controls.Add(clearButton, 1, 0);
+                footerLayout.Controls.Add(applyButton, 3, 0);
+                footerLayout.Controls.Add(cancelButton, 4, 0);
                 footer.Controls.Add(footerLayout);
 
                 var shell = new TableLayoutPanel

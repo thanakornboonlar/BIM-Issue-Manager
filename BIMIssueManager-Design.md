@@ -197,7 +197,7 @@ tests/
 - Dashboard ([DashboardForm.cs](./Presentation/DashboardForm.cs)): KPI 5 ใบ (Total/Open/In progress/Resolved/Overdue) และ donut 3 วง (status, priority, assignee top 5 + Other) พร้อม legend; ตัวเลขยังคงนับทุก issue และกฎ overdue เดิม
 - Excel image options ([ExcelImageExportOptionsForm.cs](./Presentation/ExcelImageExportOptionsForm.cs)): การ์ดตัวเลือกแบบ radio พร้อม badge `RECOMMENDED`, ไฮไลต์การ์ดที่เลือก และ hint จำนวนภาพที่จะฝัง
 - Create/Edit issue ([IssueEditorForm.cs](./Presentation/IssueEditorForm.cs)): header มีชื่อหน้าต่างและบรรทัดรอง (source หรือ `ISSUE-0xx · Source: …`), ฟิลด์ใช้ caption ตัวพิมพ์เล็กตัวหนาเหนือช่องกรอก (Title/Description เต็มความกว้าง; Status–Priority, Assignee–Due date, Level–Location อยู่คู่กัน), พื้นที่ `Views to add` พร้อม hint, footer มี hint ด้านซ้ายและ Save (primary)/Cancel ชิดขวา
-- ตัวกรอง Status/Priority/Assignee: ปุ่ม chip ในแถบตัวกรองใช้ธีมเดิม และหน้าต่างเลือกค่าหลายรายการใช้ธีมเดียวกัน (header + hint "Selecting nothing shows every value.", รายการพื้นขาว, `Select all`/`Clear` ด้านซ้าย, Apply (primary)/Cancel ด้านขวา) โดยปรับความสูงตามจำนวนรายการ
+- ตัวกรอง Status/Priority/Assignee: ปุ่ม chip ในแถบตัวกรองใช้ธีมเดิม และหน้าต่างเลือกค่าหลายรายการใช้ธีมเดียวกัน (header + hint "Selecting nothing shows every value.", รายการพื้นขาว, `Select all`/`Clear` ด้านซ้าย, Apply (primary)/Cancel ด้านขวา) โดยปรับความสูงตามจำนวนรายการ และปุ่มทั้งสี่สูง 30 px เท่ากันในแถวเดียว (จัดด้วย TableLayoutPanel + `UiTheme.AlignButtonRow`)
 - ค่า Status/Priority ของฟอร์มสร้าง/แก้ไขถูกกำหนดหลังหน้าต่างโหลดเสร็จ (`OnLoad`) เพราะ ComboBox ที่ผูกด้วย `DataSource` จะรีเซ็ตค่าที่ตั้งไว้ก่อนสร้าง handle กลับไปเป็นรายการแรก
 
 ## 5. Development Roadmap
