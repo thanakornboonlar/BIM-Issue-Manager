@@ -18,6 +18,7 @@ namespace BIMIssueManager.AddIn.Presentation
         private readonly Button _redoButton;
         private readonly List<RadioButton> _toolButtons =
             new List<RadioButton>();
+        private Image _colorSwatch;
         private Color _penColor = Color.Red;
 
         public Bitmap ResultImage { get; private set; }
@@ -73,10 +74,41 @@ namespace BIMIssueManager.AddIn.Presentation
             _undoButton.Click += (sender, args) => _canvas.Undo();
             _redoButton.Click += (sender, args) => _canvas.Redo();
             _canvas.HistoryChanged += Canvas_HistoryChanged;
-            _colorButton.BackColor = _penColor;
-            _colorButton.ForeColor = GetContrastingColor(_penColor);
             _canvas.PenColor = _penColor;
             _canvas.StrokeWidth = (float)_strokeWidth.Value;
+            UpdateColorSwatch();
+            FormClosed += (sender, args) =>
+            {
+                if (_colorSwatch != null)
+                {
+                    _colorSwatch.Dispose();
+                    _colorSwatch = null;
+                }
+            };
+        }
+
+        private void UpdateColorSwatch()
+        {
+            var previous = _colorSwatch;
+            var swatch = new Bitmap(14, 14);
+            using (var graphics = Graphics.FromImage(swatch))
+            {
+                graphics.Clear(_penColor);
+                using (var border = new Pen(Color.FromArgb(70, 0, 0, 0)))
+                {
+                    graphics.DrawRectangle(border, 0, 0, 13, 13);
+                }
+            }
+
+            _colorSwatch = swatch;
+            _colorButton.Image = swatch;
+            _colorButton.Text = "Color";
+            _colorButton.ImageAlign = ContentAlignment.MiddleLeft;
+            _colorButton.TextImageRelation = TextImageRelation.ImageBeforeText;
+            if (previous != null)
+            {
+                previous.Dispose();
+            }
         }
 
         private void BuildLayout()
@@ -91,7 +123,7 @@ namespace BIMIssueManager.AddIn.Presentation
             };
             layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 40));
             layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-            layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 52));
+            layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 56));
 
             var tools = new FlowLayoutPanel
             {
@@ -108,26 +140,32 @@ namespace BIMIssueManager.AddIn.Presentation
             tools.Controls.Add(CreateToolButton("Text", DrawingTool.Text));
             tools.Controls.Add(_eraserToolButton);
 
-            var actions = new FlowLayoutPanel
+            var options = new FlowLayoutPanel
             {
+                AutoSize = true,
+                AutoSizeMode = AutoSizeMode.GrowAndShrink,
                 BackColor = UiTheme.Surface,
-                Dock = DockStyle.Fill,
                 FlowDirection = FlowDirection.LeftToRight,
-                WrapContents = true
+                Margin = new Padding(0),
+                WrapContents = false
             };
             UiTheme.StyleActionButton(_colorButton);
             UiTheme.StyleActionButton(_undoButton);
             UiTheme.StyleActionButton(_redoButton);
-            actions.Controls.Add(_colorButton);
-            actions.Controls.Add(new Label
+            _strokeWidth.BorderStyle = BorderStyle.FixedSingle;
+            _strokeWidth.Margin = new Padding(0, 7, 0, 0);
+            options.Controls.Add(_colorButton);
+            options.Controls.Add(new Label
             {
                 AutoSize = true,
-                Padding = new Padding(6, 7, 0, 0),
+                Font = UiTheme.SmallFont,
+                ForeColor = UiTheme.Ink2,
+                Margin = new Padding(8, 12, 5, 0),
                 Text = "Size"
             });
-            actions.Controls.Add(_strokeWidth);
-            actions.Controls.Add(_undoButton);
-            actions.Controls.Add(_redoButton);
+            options.Controls.Add(_strokeWidth);
+            options.Controls.Add(_undoButton);
+            options.Controls.Add(_redoButton);
 
             var clearButton = new Button
             {
@@ -151,13 +189,50 @@ namespace BIMIssueManager.AddIn.Presentation
                 DialogResult = DialogResult.Cancel;
                 Close();
             };
-            actions.Controls.Add(clearButton);
-            actions.Controls.Add(saveButton);
-            actions.Controls.Add(cancelButton);
+            options.Controls.Add(clearButton);
+
+            var hint = new Label
+            {
+                AutoEllipsis = true,
+                AutoSize = false,
+                BackColor = UiTheme.Surface,
+                Dock = DockStyle.Fill,
+                Font = UiTheme.SmallFont,
+                ForeColor = UiTheme.Ink3,
+                Padding = new Padding(12, 0, 8, 0),
+                Text = "Saving overwrites this snapshot. Cancel keeps the original.",
+                TextAlign = ContentAlignment.MiddleLeft
+            };
+
+            var commands = new FlowLayoutPanel
+            {
+                AutoSize = true,
+                AutoSizeMode = AutoSizeMode.GrowAndShrink,
+                BackColor = UiTheme.Surface,
+                FlowDirection = FlowDirection.LeftToRight,
+                Margin = new Padding(0),
+                WrapContents = false
+            };
+            commands.Controls.Add(cancelButton);
+            commands.Controls.Add(saveButton);
+
+            var footer = new TableLayoutPanel
+            {
+                BackColor = UiTheme.Surface,
+                ColumnCount = 3,
+                Dock = DockStyle.Fill,
+                RowCount = 1
+            };
+            footer.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+            footer.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+            footer.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+            footer.Controls.Add(options, 0, 0);
+            footer.Controls.Add(hint, 1, 0);
+            footer.Controls.Add(commands, 2, 0);
 
             layout.Controls.Add(tools, 0, 0);
             layout.Controls.Add(_canvas, 0, 1);
-            layout.Controls.Add(actions, 0, 2);
+            layout.Controls.Add(footer, 0, 2);
             Controls.Add(layout);
         }
 
@@ -220,8 +295,7 @@ namespace BIMIssueManager.AddIn.Presentation
 
                 _penColor = dialog.Color;
                 _canvas.PenColor = _penColor;
-                _colorButton.BackColor = _penColor;
-                _colorButton.ForeColor = GetContrastingColor(_penColor);
+                UpdateColorSwatch();
             }
         }
 
@@ -257,13 +331,6 @@ namespace BIMIssueManager.AddIn.Presentation
             ResultImage = _canvas.CreateImage();
             DialogResult = DialogResult.OK;
             Close();
-        }
-
-        private static Color GetContrastingColor(Color color)
-        {
-            return color.R * 299 + color.G * 587 + color.B * 114 >= 128000
-                ? Color.Black
-                : Color.White;
         }
 
         private enum DrawingTool

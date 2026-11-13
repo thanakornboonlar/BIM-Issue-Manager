@@ -1,6 +1,8 @@
 using System;
 using System.Collections.Generic;
 using System.Drawing;
+using System.Drawing.Drawing2D;
+using System.Globalization;
 using System.Linq;
 using System.Windows.Forms;
 using BIMIssueManager.AddIn.Domain;
@@ -9,6 +11,16 @@ namespace BIMIssueManager.AddIn.Presentation
 {
     internal sealed class DashboardForm : Form
     {
+        private static readonly Color[] AssigneeColors =
+        {
+            Color.FromArgb(0x0F, 0x6C, 0xBD),
+            Color.FromArgb(0x0E, 0x74, 0x90),
+            Color.FromArgb(0xB4, 0x53, 0x09),
+            Color.FromArgb(0x15, 0x80, 0x3D),
+            Color.FromArgb(0x6D, 0x28, 0xD9),
+            Color.FromArgb(0x94, 0xA3, 0xB8)
+        };
+
         private readonly IList<Issue> _issues;
 
         public DashboardForm(IList<Issue> issues)
@@ -17,61 +29,385 @@ namespace BIMIssueManager.AddIn.Presentation
 
             Text = "BIM Issue Manager - Dashboard";
             StartPosition = FormStartPosition.CenterParent;
-            Width = 720;
-            Height = 520;
-            MinimumSize = new Size(560, 400);
+            Width = 940;
+            Height = 680;
+            MinimumSize = new Size(760, 560);
+            UiTheme.ApplyForm(this);
 
             BuildLayout();
         }
 
         private void BuildLayout()
         {
-            var overdueCount = _issues.Count(IsOverdue);
-            var summary = new FlowLayoutPanel
+            var root = new TableLayoutPanel
             {
-                Dock = DockStyle.Top,
-                Height = 72,
-                Padding = new Padding(12),
-                WrapContents = false
-            };
-            summary.Controls.Add(CreateSummaryLabel("Total issues", _issues.Count));
-            summary.Controls.Add(CreateSummaryLabel("Overdue", overdueCount));
-
-            var tabs = new TabControl
-            {
+                BackColor = UiTheme.Canvas,
+                ColumnCount = 1,
                 Dock = DockStyle.Fill,
-                Padding = new Point(10, 4)
+                Padding = new Padding(16, 12, 16, 16),
+                RowCount = 3
             };
-            tabs.TabPages.Add(CreateCountPage(
-                "Status",
-                Enum.GetValues(typeof(IssueStatus))
-                    .Cast<IssueStatus>()
-                    .Select(status => new DashboardCountRow(
-                        IssueStatusDisplay.GetDisplayName(status),
-                        _issues.Count(issue => issue.Status == status)))));
-            tabs.TabPages.Add(CreateCountPage(
-                "Priority",
-                Enum.GetValues(typeof(IssuePriority))
-                    .Cast<IssuePriority>()
-                    .Select(priority => new DashboardCountRow(
-                        priority.ToString(),
-                        _issues.Count(issue => issue.Priority == priority)))));
-            tabs.TabPages.Add(CreateCountPage(
-                "Assignee",
-                GetAssigneeCounts()));
-            tabs.TabPages.Add(CreateCountPage(
-                "Overdue",
-                new[]
-                {
-                    new DashboardCountRow("Overdue", overdueCount),
-                    new DashboardCountRow("Not overdue", _issues.Count - overdueCount)
-                }));
+            root.RowStyles.Add(new RowStyle(SizeType.Absolute, 58));
+            root.RowStyles.Add(new RowStyle(SizeType.Absolute, 104));
+            root.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
 
-            Controls.Add(tabs);
-            Controls.Add(summary);
+            root.Controls.Add(CreateHeader(), 0, 0);
+            root.Controls.Add(CreateKpiRow(), 0, 1);
+            root.Controls.Add(CreateChartsRow(), 0, 2);
+            Controls.Add(root);
         }
 
-        private IEnumerable<DashboardCountRow> GetAssigneeCounts()
+        private Control CreateHeader()
+        {
+            var header = new TableLayoutPanel
+            {
+                BackColor = UiTheme.Canvas,
+                ColumnCount = 2,
+                Dock = DockStyle.Fill,
+                RowCount = 1
+            };
+            header.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+            header.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+
+            var titles = new TableLayoutPanel
+            {
+                BackColor = UiTheme.Canvas,
+                ColumnCount = 1,
+                Dock = DockStyle.Fill,
+                RowCount = 2
+            };
+            titles.RowStyles.Add(new RowStyle(SizeType.Absolute, 30));
+            titles.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+            titles.Controls.Add(new Label
+            {
+                AutoSize = true,
+                Dock = DockStyle.Fill,
+                Font = UiTheme.HeadingFont,
+                ForeColor = UiTheme.Ink,
+                Text = "Dashboard",
+                TextAlign = ContentAlignment.MiddleLeft
+            }, 0, 0);
+            titles.Controls.Add(new Label
+            {
+                AutoSize = true,
+                Dock = DockStyle.Fill,
+                Font = UiTheme.SmallFont,
+                ForeColor = UiTheme.Ink3,
+                Text = "All saved issues · not affected by the list filters",
+                TextAlign = ContentAlignment.TopLeft
+            }, 0, 1);
+
+            var total = new PillLabel
+            {
+                Margin = new Padding(0, 14, 2, 0)
+            };
+            total.SetPill(
+                string.Format(
+                    CultureInfo.CurrentCulture,
+                    "{0} issues",
+                    _issues.Count),
+                UiTheme.Ink2,
+                UiTheme.NeutralSoft);
+
+            header.Controls.Add(titles, 0, 0);
+            header.Controls.Add(total, 1, 0);
+            return header;
+        }
+
+        private Control CreateKpiRow()
+        {
+            var row = new TableLayoutPanel
+            {
+                BackColor = UiTheme.Canvas,
+                ColumnCount = 5,
+                Dock = DockStyle.Fill,
+                Padding = new Padding(0, 0, 0, 12),
+                RowCount = 1
+            };
+            for (var index = 0; index < 5; index++)
+            {
+                row.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 20));
+            }
+
+            var overdue = _issues.Count(IsOverdue);
+            row.Controls.Add(CreateKpiCard(
+                "Total issues",
+                _issues.Count,
+                "all saved issues",
+                UiTheme.Ink), 0, 0);
+            row.Controls.Add(CreateKpiCard(
+                "Open",
+                _issues.Count(issue => issue.Status == IssueStatus.Open),
+                "waiting to start",
+                UiTheme.Info), 1, 0);
+            row.Controls.Add(CreateKpiCard(
+                "In progress",
+                _issues.Count(issue => issue.Status == IssueStatus.InProgress),
+                "being worked on",
+                UiTheme.Warn), 2, 0);
+            row.Controls.Add(CreateKpiCard(
+                "Resolved",
+                _issues.Count(issue => issue.Status == IssueStatus.Resolved),
+                "ready to verify",
+                UiTheme.Success), 3, 0);
+            row.Controls.Add(CreateKpiCard(
+                "Overdue",
+                overdue,
+                "before today, not closed",
+                UiTheme.Danger), 4, 0);
+            return row;
+        }
+
+        private static Control CreateKpiCard(
+            string caption,
+            int value,
+            string detail,
+            Color valueColor)
+        {
+            var card = new Panel
+            {
+                BackColor = UiTheme.Surface,
+                Dock = DockStyle.Fill,
+                Margin = new Padding(0, 0, 12, 0),
+                Padding = new Padding(14, 10, 12, 10)
+            };
+            card.Paint += (sender, args) =>
+            {
+                using (var pen = new Pen(UiTheme.Line))
+                {
+                    args.Graphics.DrawRectangle(
+                        pen,
+                        0,
+                        0,
+                        card.ClientSize.Width - 1,
+                        card.ClientSize.Height - 1);
+                }
+            };
+
+            var layout = new TableLayoutPanel
+            {
+                BackColor = UiTheme.Surface,
+                ColumnCount = 1,
+                Dock = DockStyle.Fill,
+                RowCount = 3
+            };
+            layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 16));
+            layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 34));
+            layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+            layout.Controls.Add(UiTheme.CreateFieldCaption(caption), 0, 0);
+            layout.Controls.Add(new Label
+            {
+                AutoSize = true,
+                Dock = DockStyle.Fill,
+                Font = UiTheme.MetricFont,
+                ForeColor = valueColor,
+                Text = value.ToString(CultureInfo.CurrentCulture),
+                TextAlign = ContentAlignment.MiddleLeft
+            }, 0, 1);
+            layout.Controls.Add(new Label
+            {
+                AutoEllipsis = true,
+                AutoSize = false,
+                Dock = DockStyle.Fill,
+                Font = UiTheme.SmallFont,
+                ForeColor = UiTheme.Ink3,
+                Text = detail,
+                TextAlign = ContentAlignment.TopLeft
+            }, 0, 2);
+            card.Controls.Add(layout);
+            return card;
+        }
+
+        private Control CreateChartsRow()
+        {
+            var row = new TableLayoutPanel
+            {
+                BackColor = UiTheme.Canvas,
+                ColumnCount = 3,
+                Dock = DockStyle.Fill,
+                RowCount = 1
+            };
+            for (var index = 0; index < 3; index++)
+            {
+                row.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 33.34f));
+            }
+
+            row.Controls.Add(CreateChartCard(
+                "By status",
+                BuildStatusSlices()), 0, 0);
+            row.Controls.Add(CreateChartCard(
+                "By priority",
+                BuildPrioritySlices()), 1, 0);
+            row.Controls.Add(CreateChartCard(
+                "By assignee",
+                BuildAssigneeSlices()), 2, 0);
+            return row;
+        }
+
+        private static Control CreateChartCard(
+            string title,
+            IList<DashboardSlice> slices)
+        {
+            var card = new Panel
+            {
+                BackColor = UiTheme.Surface,
+                Dock = DockStyle.Fill,
+                Margin = new Padding(0, 0, 12, 0),
+                Padding = new Padding(12, 10, 12, 10)
+            };
+            card.Paint += (sender, args) =>
+            {
+                using (var pen = new Pen(UiTheme.Line))
+                {
+                    args.Graphics.DrawRectangle(
+                        pen,
+                        0,
+                        0,
+                        card.ClientSize.Width - 1,
+                        card.ClientSize.Height - 1);
+                }
+            };
+
+            var layout = new TableLayoutPanel
+            {
+                BackColor = UiTheme.Surface,
+                ColumnCount = 1,
+                Dock = DockStyle.Fill,
+                RowCount = 3
+            };
+            layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 24));
+            layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+            layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+            layout.Controls.Add(new Label
+            {
+                AutoSize = true,
+                Dock = DockStyle.Fill,
+                Font = UiTheme.SmallBoldFont,
+                ForeColor = UiTheme.Ink2,
+                Text = title,
+                TextAlign = ContentAlignment.MiddleLeft
+            }, 0, 0);
+            layout.Controls.Add(new DashboardDonutChart(slices), 0, 1);
+            layout.Controls.Add(CreateLegend(slices), 0, 2);
+            card.Controls.Add(layout);
+            return card;
+        }
+
+        private static Control CreateLegend(IList<DashboardSlice> slices)
+        {
+            var legend = new TableLayoutPanel
+            {
+                AutoSize = true,
+                AutoSizeMode = AutoSizeMode.GrowAndShrink,
+                BackColor = UiTheme.Surface,
+                ColumnCount = 3,
+                Dock = DockStyle.Fill,
+                Margin = new Padding(0, 8, 0, 0),
+                RowCount = Math.Max(1, slices.Count)
+            };
+            legend.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 14));
+            legend.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+            legend.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+            for (var index = 0; index < Math.Max(1, slices.Count); index++)
+            {
+                legend.RowStyles.Add(new RowStyle(SizeType.Absolute, 20));
+            }
+
+            if (slices.Count == 0)
+            {
+                legend.Controls.Add(new Label
+                {
+                    AutoSize = true,
+                    Dock = DockStyle.Fill,
+                    Font = UiTheme.SmallFont,
+                    ForeColor = UiTheme.Ink3,
+                    Text = "No issues to chart"
+                }, 1, 0);
+                return legend;
+            }
+
+            for (var index = 0; index < slices.Count; index++)
+            {
+                var slice = slices[index];
+                var marker = new Panel
+                {
+                    BackColor = slice.Color,
+                    Height = 8,
+                    Margin = new Padding(2, 6, 4, 6),
+                    Width = 8
+                };
+                legend.Controls.Add(marker, 0, index);
+                legend.Controls.Add(new Label
+                {
+                    AutoEllipsis = true,
+                    AutoSize = false,
+                    Dock = DockStyle.Fill,
+                    Font = UiTheme.SmallFont,
+                    ForeColor = UiTheme.Ink2,
+                    Text = slice.Label,
+                    TextAlign = ContentAlignment.MiddleLeft
+                }, 1, index);
+                legend.Controls.Add(new Label
+                {
+                    AutoSize = true,
+                    Dock = DockStyle.Fill,
+                    Font = UiTheme.SmallBoldFont,
+                    ForeColor = UiTheme.Ink,
+                    Text = slice.Count.ToString(CultureInfo.CurrentCulture),
+                    TextAlign = ContentAlignment.MiddleRight
+                }, 2, index);
+            }
+
+            return legend;
+        }
+
+        private IList<DashboardSlice> BuildStatusSlices()
+        {
+            return new List<DashboardSlice>
+            {
+                new DashboardSlice(
+                    IssueStatusDisplay.GetDisplayName(IssueStatus.Open),
+                    _issues.Count(issue => issue.Status == IssueStatus.Open),
+                    UiTheme.Info),
+                new DashboardSlice(
+                    IssueStatusDisplay.GetDisplayName(IssueStatus.InProgress),
+                    _issues.Count(issue => issue.Status == IssueStatus.InProgress),
+                    UiTheme.Warn),
+                new DashboardSlice(
+                    IssueStatusDisplay.GetDisplayName(IssueStatus.Resolved),
+                    _issues.Count(issue => issue.Status == IssueStatus.Resolved),
+                    UiTheme.Success),
+                new DashboardSlice(
+                    IssueStatusDisplay.GetDisplayName(IssueStatus.Closed),
+                    _issues.Count(issue => issue.Status == IssueStatus.Closed),
+                    Color.FromArgb(0x94, 0xA3, 0xB8))
+            };
+        }
+
+        private IList<DashboardSlice> BuildPrioritySlices()
+        {
+            return new List<DashboardSlice>
+            {
+                new DashboardSlice(
+                    IssuePriority.Critical.ToString(),
+                    _issues.Count(issue => issue.Priority == IssuePriority.Critical),
+                    UiTheme.Danger),
+                new DashboardSlice(
+                    IssuePriority.High.ToString(),
+                    _issues.Count(issue => issue.Priority == IssuePriority.High),
+                    UiTheme.Warn),
+                new DashboardSlice(
+                    IssuePriority.Normal.ToString(),
+                    _issues.Count(issue => issue.Priority == IssuePriority.Normal),
+                    Color.FromArgb(0x64, 0x74, 0x8B)),
+                new DashboardSlice(
+                    IssuePriority.Low.ToString(),
+                    _issues.Count(issue => issue.Priority == IssuePriority.Low),
+                    Color.FromArgb(0x94, 0xA3, 0xB8))
+            };
+        }
+
+        private IList<DashboardSlice> BuildAssigneeSlices()
         {
             var groups = _issues
                 .GroupBy(
@@ -79,11 +415,33 @@ namespace BIMIssueManager.AddIn.Presentation
                         ? "Unassigned"
                         : issue.Assignee.Trim(),
                     StringComparer.OrdinalIgnoreCase)
-                .Select(group => new DashboardCountRow(group.Key, group.Count()))
-                .OrderBy(row => row.Category, StringComparer.OrdinalIgnoreCase)
+                .Select(group => new
+                {
+                    Name = group.Key,
+                    Count = group.Count()
+                })
+                .OrderByDescending(group => group.Count)
+                .ThenBy(group => group.Name, StringComparer.OrdinalIgnoreCase)
                 .ToList();
 
-            return groups;
+            var slices = new List<DashboardSlice>();
+            for (var index = 0; index < groups.Count && index < 5; index++)
+            {
+                slices.Add(new DashboardSlice(
+                    groups[index].Name,
+                    groups[index].Count,
+                    AssigneeColors[index % AssigneeColors.Length]));
+            }
+
+            if (groups.Count > 5)
+            {
+                slices.Add(new DashboardSlice(
+                    "Other",
+                    groups.Skip(5).Sum(group => group.Count),
+                    AssigneeColors[AssigneeColors.Length - 1]));
+            }
+
+            return slices;
         }
 
         private static bool IsOverdue(Issue issue)
@@ -93,215 +451,104 @@ namespace BIMIssueManager.AddIn.Presentation
                 && issue.Status != IssueStatus.Resolved
                 && issue.Status != IssueStatus.Closed;
         }
-
-        private static Label CreateSummaryLabel(string title, int count)
-        {
-            return new Label
-            {
-                AutoSize = true,
-                BorderStyle = BorderStyle.FixedSingle,
-                Font = new Font(SystemFonts.DefaultFont, FontStyle.Bold),
-                Margin = new Padding(0, 0, 12, 0),
-                Padding = new Padding(10),
-                Text = string.Format("{0}: {1}", title, count),
-                TextAlign = ContentAlignment.MiddleCenter
-            };
-        }
-
-        private static TabPage CreateCountPage(
-            string title,
-            IEnumerable<DashboardCountRow> rows)
-        {
-            var countRows = rows.ToList();
-            var page = new TabPage(title);
-            var splitContainer = new SplitContainer
-            {
-                Dock = DockStyle.Fill,
-                Orientation = Orientation.Vertical,
-                Size = new Size(640, 380),
-                Panel1MinSize = 150,
-                Panel2MinSize = 180,
-                SplitterDistance = 240
-            };
-            var pieChart = new DashboardPieChart(countRows);
-            splitContainer.Panel1.Controls.Add(pieChart);
-
-            var grid = new DataGridView
-            {
-                AllowUserToAddRows = false,
-                AllowUserToDeleteRows = false,
-                AutoGenerateColumns = false,
-                Dock = DockStyle.Fill,
-                ReadOnly = true,
-                RowHeadersVisible = false,
-                SelectionMode = DataGridViewSelectionMode.FullRowSelect
-            };
-            grid.Columns.Add(new DataGridViewTextBoxColumn
-            {
-                Name = "SliceColor",
-                HeaderText = string.Empty,
-                Width = 32,
-                ReadOnly = true,
-                SortMode = DataGridViewColumnSortMode.NotSortable
-            });
-            grid.Columns.Add(new DataGridViewTextBoxColumn
-            {
-                HeaderText = title,
-                DataPropertyName = "Category",
-                AutoSizeMode = DataGridViewAutoSizeColumnMode.Fill,
-                SortMode = DataGridViewColumnSortMode.Automatic
-            });
-            grid.Columns.Add(new DataGridViewTextBoxColumn
-            {
-                HeaderText = "Count",
-                DataPropertyName = "Count",
-                Width = 100,
-                SortMode = DataGridViewColumnSortMode.Automatic
-            });
-            grid.CellPainting += (sender, args) =>
-            {
-                if (args.RowIndex < 0
-                    || args.ColumnIndex < 0
-                    || grid.Columns[args.ColumnIndex].Name != "SliceColor")
-                {
-                    return;
-                }
-
-                args.PaintBackground(args.ClipBounds, true);
-                var row = grid.Rows[args.RowIndex].DataBoundItem as DashboardCountRow;
-                if (row == null)
-                {
-                    return;
-                }
-
-                var color = pieChart.GetSliceColor(row);
-                var markerSize = Math.Min(14, Math.Min(args.CellBounds.Width, args.CellBounds.Height) - 6);
-                if (markerSize > 0)
-                {
-                    var marker = new Rectangle(
-                        args.CellBounds.Left + (args.CellBounds.Width - markerSize) / 2,
-                        args.CellBounds.Top + (args.CellBounds.Height - markerSize) / 2,
-                        markerSize,
-                        markerSize);
-                    using (var brush = new SolidBrush(color))
-                    {
-                        args.Graphics.FillEllipse(brush, marker);
-                    }
-                }
-
-                args.Handled = true;
-            };
-            grid.DataSource = countRows;
-            splitContainer.Panel2.Controls.Add(grid);
-            page.Controls.Add(splitContainer);
-            return page;
-        }
     }
 
-    internal sealed class DashboardCountRow
+    internal sealed class DashboardSlice
     {
-        public string Category { get; private set; }
+        public string Label { get; private set; }
         public int Count { get; private set; }
+        public Color Color { get; private set; }
 
-        public DashboardCountRow(string category, int count)
+        public DashboardSlice(string label, int count, Color color)
         {
-            Category = category;
+            Label = label;
             Count = count;
+            Color = color;
         }
     }
 
-    internal sealed class DashboardPieChart : Control
+    internal sealed class DashboardDonutChart : Control
     {
-        private static readonly Color[] SliceColors =
-        {
-            Color.FromArgb(52, 120, 198),
-            Color.FromArgb(237, 125, 49),
-            Color.FromArgb(112, 173, 71),
-            Color.FromArgb(165, 105, 189),
-            Color.FromArgb(237, 194, 66),
-            Color.FromArgb(76, 174, 178),
-            Color.FromArgb(214, 90, 90),
-            Color.FromArgb(120, 130, 140)
-        };
+        private const float RingThickness = 18f;
+        private readonly IList<DashboardSlice> _slices;
 
-        private readonly IList<DashboardCountRow> _rows;
-
-        public DashboardPieChart(IEnumerable<DashboardCountRow> rows)
+        public DashboardDonutChart(IEnumerable<DashboardSlice> slices)
         {
-            _rows = rows.ToList();
-            BackColor = SystemColors.Window;
+            _slices = slices.ToList();
+            BackColor = UiTheme.Surface;
             Dock = DockStyle.Fill;
             DoubleBuffered = true;
             ResizeRedraw = true;
-        }
-
-        public static Color GetSliceColor(int index)
-        {
-            return SliceColors[index % SliceColors.Length];
-        }
-
-        public Color GetSliceColor(DashboardCountRow row)
-        {
-            return GetSliceColor(_rows.IndexOf(row));
+            MinimumSize = new Size(120, 120);
         }
 
         protected override void OnPaint(PaintEventArgs e)
         {
             base.OnPaint(e);
-            var total = _rows.Sum(row => row.Count);
-            if (total <= 0)
-            {
-                TextRenderer.DrawText(
-                    e.Graphics,
-                    "No issues to chart",
-                    Font,
-                    ClientRectangle,
-                    SystemColors.GrayText,
-                    TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
-                return;
-            }
-
-            var diameter = Math.Min(ClientSize.Width, ClientSize.Height) - 32;
+            var total = _slices.Sum(slice => slice.Count);
+            var diameter = Math.Min(ClientSize.Width, ClientSize.Height)
+                - (int)(RingThickness * 2) - 12;
             if (diameter <= 0)
             {
                 return;
             }
 
-            var pieBounds = new Rectangle(
+            var bounds = new Rectangle(
                 (ClientSize.Width - diameter) / 2,
                 (ClientSize.Height - diameter) / 2,
                 diameter,
                 diameter);
-            e.Graphics.SmoothingMode =
-                System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+            e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
 
-            var startAngle = -90f;
-            var remainingAngle = 360f;
-            var positiveRows = _rows.Where(row => row.Count > 0).ToList();
-            for (var index = 0; index < positiveRows.Count; index++)
+            using (var track = new Pen(
+                Color.FromArgb(0xEE, 0xF1, 0xF5),
+                RingThickness))
             {
-                var row = positiveRows[index];
-                var sweepAngle = index == positiveRows.Count - 1
-                    ? remainingAngle
-                    : 360f * row.Count / total;
-                using (var brush = new SolidBrush(GetSliceColor(_rows.IndexOf(row))))
-                {
-                    e.Graphics.FillPie(brush, pieBounds, startAngle, sweepAngle);
-                }
-
-                using (var pen = new Pen(BackColor, 2))
-                {
-                    e.Graphics.DrawPie(pen, pieBounds, startAngle, sweepAngle);
-                }
-
-                startAngle += sweepAngle;
-                remainingAngle -= sweepAngle;
+                e.Graphics.DrawEllipse(track, bounds);
             }
 
-            using (var pen = new Pen(SystemColors.Window, 2))
+            if (total > 0)
             {
-                e.Graphics.DrawEllipse(pen, pieBounds);
+                var startAngle = -90f;
+                var positive = _slices.Where(slice => slice.Count > 0).ToList();
+                for (var index = 0; index < positive.Count; index++)
+                {
+                    var slice = positive[index];
+                    var sweep = 360f * slice.Count / total;
+                    using (var pen = new Pen(slice.Color, RingThickness))
+                    {
+                        pen.StartCap = LineCap.Flat;
+                        pen.EndCap = LineCap.Flat;
+                        e.Graphics.DrawArc(
+                            pen,
+                            bounds,
+                            startAngle + 1.5f,
+                            Math.Max(1f, sweep - 3f));
+                    }
+
+                    startAngle += sweep;
+                }
             }
+
+            var centerBounds = new Rectangle(
+                bounds.X,
+                bounds.Y + (bounds.Height / 2) - 22,
+                bounds.Width,
+                44);
+            TextRenderer.DrawText(
+                e.Graphics,
+                total.ToString(CultureInfo.CurrentCulture),
+                UiTheme.MetricFont,
+                centerBounds,
+                UiTheme.Ink,
+                TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
+            TextRenderer.DrawText(
+                e.Graphics,
+                "issues",
+                UiTheme.SmallFont,
+                new Rectangle(centerBounds.X, centerBounds.Bottom - 4, centerBounds.Width, 18),
+                UiTheme.Ink3,
+                TextFormatFlags.HorizontalCenter | TextFormatFlags.Top);
         }
     }
 }

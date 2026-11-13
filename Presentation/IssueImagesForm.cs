@@ -24,6 +24,7 @@ namespace BIMIssueManager.AddIn.Presentation
         private readonly PictureBox _preview;
         private readonly Button _removeButton;
         private readonly Label _statusLabel;
+        private readonly Label _previewCaption;
         private Button _editImageButton;
         private Button _paintButton;
         private System.Windows.Forms.Timer _paintWatchTimer;
@@ -83,6 +84,15 @@ namespace BIMIssueManager.AddIn.Presentation
                 AutoSize = true,
                 TextAlign = ContentAlignment.MiddleLeft
             };
+            _previewCaption = new Label
+            {
+                AutoSize = false,
+                Font = UiTheme.SmallFont,
+                ForeColor = UiTheme.Ink3,
+                Padding = new Padding(8, 0, 0, 0),
+                Text = "No image selected",
+                TextAlign = ContentAlignment.MiddleLeft
+            };
 
             Text = (_viewOnly ? "View Issue Images - " : "Issue Images - ")
                 + issue.Title;
@@ -135,14 +145,14 @@ namespace BIMIssueManager.AddIn.Presentation
                 Dock = DockStyle.Fill,
                 Orientation = Orientation.Vertical,
                 Size = new Size(850, 520),
-                SplitterDistance = 250,
-                Panel1MinSize = 180,
+                SplitterDistance = 270,
+                Panel1MinSize = 200,
                 Panel2MinSize = 280
             };
             splitContainer.Panel1.BackColor = UiTheme.Surface;
             splitContainer.Panel2.BackColor = UiTheme.Surface;
-            splitContainer.Panel1.Controls.Add(_imagesGallery);
-            splitContainer.Panel2.Controls.Add(_preview);
+            splitContainer.Panel1.Controls.Add(CreateGalleryHost());
+            splitContainer.Panel2.Controls.Add(CreatePreviewHost());
 
             var actions = new FlowLayoutPanel
             {
@@ -183,29 +193,7 @@ namespace BIMIssueManager.AddIn.Presentation
             actions.Controls.Add(_editImageButton);
             actions.Controls.Add(_paintButton);
             actions.Controls.Add(_removeButton);
-
-            var rightActions = new FlowLayoutPanel
-            {
-                AutoSize = true,
-                BackColor = UiTheme.Canvas,
-                Dock = DockStyle.Fill,
-                FlowDirection = FlowDirection.LeftToRight,
-                Margin = new Padding(0),
-                WrapContents = false
-            };
-            rightActions.Controls.Add(closeButton);
-
-            var actionLayout = new TableLayoutPanel
-            {
-                BackColor = UiTheme.Canvas,
-                ColumnCount = 2,
-                Dock = DockStyle.Fill,
-                RowCount = 1
-            };
-            actionLayout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-            actionLayout.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
-            actionLayout.Controls.Add(actions, 0, 0);
-            actionLayout.Controls.Add(rightActions, 1, 0);
+            actions.Controls.Add(closeButton);
 
             _statusLabel.AutoSize = false;
             _statusLabel.Dock = DockStyle.Fill;
@@ -222,13 +210,56 @@ namespace BIMIssueManager.AddIn.Presentation
             };
             bottom.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
             bottom.RowStyles.Add(new RowStyle(SizeType.Absolute, 18));
-            bottom.Controls.Add(actionLayout, 0, 0);
+            bottom.Controls.Add(actions, 0, 0);
             bottom.Controls.Add(_statusLabel, 0, 1);
 
             layout.Controls.Add(heading, 0, 0);
             layout.Controls.Add(splitContainer, 0, 1);
             layout.Controls.Add(bottom, 0, 2);
             Controls.Add(layout);
+        }
+
+        private Control CreateGalleryHost()
+        {
+            var host = new TableLayoutPanel
+            {
+                BackColor = UiTheme.Canvas,
+                ColumnCount = 1,
+                Dock = DockStyle.Fill,
+                RowCount = 2
+            };
+            host.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+            host.RowStyles.Add(new RowStyle(SizeType.Absolute, 38));
+            host.Controls.Add(_imagesGallery, 0, 0);
+            host.Controls.Add(new Label
+            {
+                Dock = DockStyle.Fill,
+                Font = UiTheme.SmallFont,
+                ForeColor = UiTheme.Ink3,
+                Padding = new Padding(8, 4, 8, 0),
+                Text = _viewOnly
+                    ? "Select a snapshot to preview it."
+                    : "Drag cards to reorder. The first image is the primary thumbnail and Excel image.",
+                TextAlign = ContentAlignment.TopLeft
+            }, 0, 1);
+            return host;
+        }
+
+        private Control CreatePreviewHost()
+        {
+            var host = new TableLayoutPanel
+            {
+                BackColor = UiTheme.Surface,
+                ColumnCount = 1,
+                Dock = DockStyle.Fill,
+                RowCount = 2
+            };
+            host.RowStyles.Add(new RowStyle(SizeType.Absolute, 26));
+            host.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+            _previewCaption.Dock = DockStyle.Fill;
+            host.Controls.Add(_previewCaption, 0, 0);
+            host.Controls.Add(_preview, 0, 1);
+            return host;
         }
 
         private void LoadImages(Guid? selectedImageId = null)
@@ -328,8 +359,9 @@ namespace BIMIssueManager.AddIn.Presentation
                 Font = UiTheme.SmallFont,
                 ForeColor = UiTheme.Ink2,
                 Text = string.Format(
-                    "Snapshot {0}\r\n{1}{2}",
+                    "Snapshot {0}{1}\r\n{2}{3}",
                     index + 1,
+                    index == 0 ? " · Primary" : string.Empty,
                     issueImage.CreatedAtUtc.ToLocalTime().ToString("g"),
                     thumbnail == null ? "\r\nPreview unavailable" : string.Empty),
                 TextAlign = ContentAlignment.MiddleCenter,
@@ -584,6 +616,13 @@ namespace BIMIssueManager.AddIn.Presentation
             _removeButton.Enabled = !_viewOnly && index >= 0 && index < _images.Count;
             _editImageButton.Enabled = _removeButton.Enabled;
             _paintButton.Enabled = _removeButton.Enabled;
+            _previewCaption.Text = index >= 0 && index < _images.Count
+                ? string.Format(
+                    "Snapshot {0}{1} — captured {2}",
+                    index + 1,
+                    index == 0 ? " (primary)" : string.Empty,
+                    _images[index].CreatedAtUtc.ToLocalTime().ToString("g"))
+                : "No image selected";
             foreach (Control control in _imagesGallery.Controls)
             {
                 var card = control as Panel;

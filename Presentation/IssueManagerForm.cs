@@ -2042,7 +2042,8 @@ namespace BIMIssueManager.AddIn.Presentation
                     var imageMode = ExcelImageExportMode.FloatingInCell;
                     if (imagesByIssueId.Count > 0)
                     {
-                        using (var options = new ExcelImageExportOptionsForm())
+                        using (var options = new ExcelImageExportOptionsForm(
+                            imagesByIssueId.Count))
                         {
                             if (options.ShowDialog(this) != DialogResult.OK)
                             {

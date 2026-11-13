@@ -35,6 +35,8 @@ namespace BIMIssueManager.AddIn.Presentation
         internal static readonly Font SmallFont = new Font("Segoe UI", 8.25F, FontStyle.Regular);
         internal static readonly Font SmallBoldFont = new Font("Segoe UI", 8.25F, FontStyle.Bold);
         internal static readonly Font TitleFont = new Font("Segoe UI", 10.5F, FontStyle.Bold);
+        internal static readonly Font HeadingFont = new Font("Segoe UI", 14F, FontStyle.Bold);
+        internal static readonly Font MetricFont = new Font("Segoe UI", 20F, FontStyle.Regular);
         internal static readonly Font MicroBoldFont = new Font("Segoe UI", 7.5F, FontStyle.Bold);
 
         internal static void ApplyForm(Form form)
