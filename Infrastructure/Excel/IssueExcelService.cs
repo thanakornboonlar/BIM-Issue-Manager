@@ -11,6 +11,12 @@ using BIMIssueManager.AddIn.Domain;
 
 namespace BIMIssueManager.AddIn.Infrastructure.Excel
 {
+    public enum ExcelImageExportMode
+    {
+        FloatingInCell,
+        PlaceInCell
+    }
+
     public sealed class IssueExcelImportRow
     {
         public int RowNumber { get; }
@@ -60,8 +66,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.Excel
 
     public sealed class IssueExcelService
     {
-        private const string SpreadsheetNamespace =
-            "http://schemas.openxmlformats.org/spreadsheetml/2006/main";
+        private const string SpreadsheetNamespace =            "http://schemas.openxmlformats.org/spreadsheetml/2006/main";
         private const string SpreadsheetDrawingNamespace =
             "http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing";
         private const string DrawingNamespace =
@@ -70,6 +75,14 @@ namespace BIMIssueManager.AddIn.Infrastructure.Excel
             "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
         private const string PackageRelationshipNamespace =
             "http://schemas.openxmlformats.org/package/2006/relationships";
+        private const string RichDataNamespace =
+            "http://schemas.microsoft.com/office/spreadsheetml/2017/richdata";
+        private const string RichDataTypesNamespace =
+            "http://schemas.microsoft.com/office/spreadsheetml/2017/richdata2";
+        private const string RichValueRelNamespace =
+            "http://schemas.microsoft.com/office/spreadsheetml/2022/richvaluerel";
+        private const string RichValueExtensionUri =
+            "{3e2802c4-a4d2-4d8b-9148-e3be6c30e623}";
         private const string XmlNamespace = "http://www.w3.org/XML/1998/namespace";
 
         private static readonly string[] Headers =
@@ -112,6 +125,15 @@ namespace BIMIssueManager.AddIn.Infrastructure.Excel
             IDictionary<Guid, byte[]> imagesByIssueId,
             string filePath)
         {
+            Export(issues, imagesByIssueId, filePath, ExcelImageExportMode.FloatingInCell);
+        }
+
+        public void Export(
+            IEnumerable<Issue> issues,
+            IDictionary<Guid, byte[]> imagesByIssueId,
+            string filePath,
+            ExcelImageExportMode imageMode)
+        {
             if (issues == null)
             {
                 throw new ArgumentNullException(nameof(issues));
@@ -127,8 +149,17 @@ namespace BIMIssueManager.AddIn.Infrastructure.Excel
                 throw new ArgumentException("Export file path is required.", nameof(filePath));
             }
 
+            if (!Enum.IsDefined(typeof(ExcelImageExportMode), imageMode))
+            {
+                throw new ArgumentOutOfRangeException(nameof(imageMode));
+            }
+
             var issueList = issues.ToList();
             var images = CreateExportImages(issueList, imagesByIssueId);
+            var includeDrawing = images.Count > 0
+                && imageMode == ExcelImageExportMode.FloatingInCell;
+            var includeRichImages = images.Count > 0
+                && imageMode == ExcelImageExportMode.PlaceInCell;
             using (var file = new FileStream(
                 filePath,
                 FileMode.Create,
@@ -139,15 +170,18 @@ namespace BIMIssueManager.AddIn.Infrastructure.Excel
                 WritePackageXml(
                     archive,
                     "[Content_Types].xml",
-                    writer => WriteContentTypes(writer, images.Count > 0));
+                    writer => WriteContentTypes(writer, images.Count > 0, imageMode));
                 WritePackageXml(archive, "_rels/.rels", WriteRootRelationships);
                 WritePackageXml(archive, "xl/workbook.xml", WriteWorkbook);
-                WritePackageXml(archive, "xl/_rels/workbook.xml.rels", WriteWorkbookRelationships);
+                WritePackageXml(
+                    archive,
+                    "xl/_rels/workbook.xml.rels",
+                    writer => WriteWorkbookRelationships(writer, includeRichImages));
                 WritePackageXml(
                     archive,
                     "xl/worksheets/sheet1.xml",
-                    writer => WriteWorksheet(writer, issueList, images.Count > 0));
-                if (images.Count > 0)
+                    writer => WriteWorksheet(writer, issueList, images, imageMode));
+                if (includeDrawing)
                 {
                     WritePackageXml(
                         archive,
@@ -161,14 +195,43 @@ namespace BIMIssueManager.AddIn.Infrastructure.Excel
                         archive,
                         "xl/drawings/_rels/drawing1.xml.rels",
                         writer => WriteDrawingRelationships(writer, images));
-                    for (var index = 0; index < images.Count; index++)
-                    {
-                        WritePackageBytes(
-                            archive,
-                            "xl/media/image" + (index + 1).ToString(CultureInfo.InvariantCulture)
-                                + ".png",
-                            images[index].Data);
-                    }
+                }
+
+                if (includeRichImages)
+                {
+                    WritePackageXml(
+                        archive,
+                        "xl/metadata.xml",
+                        writer => WriteMetadata(writer, images.Count));
+                    WritePackageXml(
+                        archive,
+                        "xl/richData/rdrichvalue.xml",
+                        writer => WriteRichValueData(writer, images.Count));
+                    WritePackageXml(
+                        archive,
+                        "xl/richData/rdrichvaluestructure.xml",
+                        WriteRichValueStructure);
+                    WritePackageXml(
+                        archive,
+                        "xl/richData/richValueRel.xml",
+                        writer => WriteRichValueRelationships(writer, images.Count));
+                    WritePackageXml(
+                        archive,
+                        "xl/richData/_rels/richValueRel.xml.rels",
+                        writer => WriteRichValueRelationshipParts(writer, images.Count));
+                    WritePackageXml(
+                        archive,
+                        "xl/richData/rdRichValueTypes.xml",
+                        WriteRichValueTypes);
+                }
+
+                for (var index = 0; index < images.Count; index++)
+                {
+                    WritePackageBytes(
+                        archive,
+                        "xl/media/image" + (index + 1).ToString(CultureInfo.InvariantCulture)
+                            + ".png",
+                        images[index].Data);
                 }
             }
         }
@@ -726,9 +789,11 @@ namespace BIMIssueManager.AddIn.Infrastructure.Excel
             IList<Issue> issues,
             IDictionary<Guid, byte[]> imagesByIssueId)
         {
-            const double maxWidthPixels = 128;
-            const double maxHeightPixels = 64;
             const double emusPerPixel = 9525;
+            // Matches the Image column width (20 characters) and the 60pt data row height.
+            const double imageColumnWidthPixels = 140;
+            const double imageRowHeightPixels = 80;
+            const double cellPaddingPixels = 4;
             var images = new List<ExcelExportImage>();
             for (var index = 0; index < issues.Count; index++)
             {
@@ -768,18 +833,28 @@ namespace BIMIssueManager.AddIn.Infrastructure.Excel
                         var scale = Math.Min(
                             1.0,
                             Math.Min(
-                                maxWidthPixels / image.Width,
-                                maxHeightPixels / image.Height));
+                                (imageColumnWidthPixels - (cellPaddingPixels * 2)) / image.Width,
+                                (imageRowHeightPixels - (cellPaddingPixels * 2)) / image.Height));
+                        var widthEmu = Math.Max(
+                            1L,
+                            (long)Math.Round(image.Width * scale * emusPerPixel));
+                        var heightEmu = Math.Max(
+                            1L,
+                            (long)Math.Round(image.Height * scale * emusPerPixel));
                         images.Add(new ExcelExportImage(
                             index + 2,
                             issue.DisplayId,
                             data,
+                            widthEmu,
+                            heightEmu,
                             Math.Max(
-                                1,
-                                (long)Math.Round(image.Width * scale * emusPerPixel)),
+                                0,
+                                (int)Math.Round(
+                                    ((imageColumnWidthPixels * emusPerPixel) - widthEmu) / 2.0)),
                             Math.Max(
-                                1,
-                                (long)Math.Round(image.Height * scale * emusPerPixel))));
+                                0,
+                                (int)Math.Round(
+                                    ((imageRowHeightPixels * emusPerPixel) - heightEmu) / 2.0))));
                     }
                 }
                 catch (Exception exception) when (
@@ -798,7 +873,8 @@ namespace BIMIssueManager.AddIn.Infrastructure.Excel
 
         private static void WriteContentTypes(
             XmlWriter writer,
-            bool includeImages)
+            bool includeImages,
+            ExcelImageExportMode imageMode)
         {
             writer.WriteStartElement(
                 "Types",
@@ -831,14 +907,49 @@ namespace BIMIssueManager.AddIn.Infrastructure.Excel
                 writer.WriteAttributeString("Extension", "png");
                 writer.WriteAttributeString("ContentType", "image/png");
                 writer.WriteEndElement();
-                writer.WriteStartElement("Override");
-                writer.WriteAttributeString("PartName", "/xl/drawings/drawing1.xml");
-                writer.WriteAttributeString(
-                    "ContentType",
-                    "application/vnd.openxmlformats-officedocument.drawing+xml");
-                writer.WriteEndElement();
+                if (imageMode == ExcelImageExportMode.PlaceInCell)
+                {
+                    WriteContentTypeOverride(
+                        writer,
+                        "/xl/metadata.xml",
+                        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheetMetadata+xml");
+                    WriteContentTypeOverride(
+                        writer,
+                        "/xl/richData/richValueRel.xml",
+                        "application/vnd.ms-excel.richvaluerel+xml");
+                    WriteContentTypeOverride(
+                        writer,
+                        "/xl/richData/rdrichvalue.xml",
+                        "application/vnd.ms-excel.rdrichvalue+xml");
+                    WriteContentTypeOverride(
+                        writer,
+                        "/xl/richData/rdrichvaluestructure.xml",
+                        "application/vnd.ms-excel.rdrichvaluestructure+xml");
+                    WriteContentTypeOverride(
+                        writer,
+                        "/xl/richData/rdRichValueTypes.xml",
+                        "application/vnd.ms-excel.rdrichvaluetypes+xml");
+                }
+                else
+                {
+                    WriteContentTypeOverride(
+                        writer,
+                        "/xl/drawings/drawing1.xml",
+                        "application/vnd.openxmlformats-officedocument.drawing+xml");
+                }
             }
 
+            writer.WriteEndElement();
+        }
+
+        private static void WriteContentTypeOverride(
+            XmlWriter writer,
+            string partName,
+            string contentType)
+        {
+            writer.WriteStartElement("Override");
+            writer.WriteAttributeString("PartName", partName);
+            writer.WriteAttributeString("ContentType", contentType);
             writer.WriteEndElement();
         }
 
@@ -873,7 +984,9 @@ namespace BIMIssueManager.AddIn.Infrastructure.Excel
             writer.WriteEndElement();
         }
 
-        private static void WriteWorkbookRelationships(XmlWriter writer)
+        private static void WriteWorkbookRelationships(
+            XmlWriter writer,
+            bool includeRichImages)
         {
             writer.WriteStartElement("Relationships", PackageRelationshipNamespace);
             writer.WriteStartElement("Relationship");
@@ -883,6 +996,48 @@ namespace BIMIssueManager.AddIn.Infrastructure.Excel
                 "http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet");
             writer.WriteAttributeString("Target", "worksheets/sheet1.xml");
             writer.WriteEndElement();
+            if (includeRichImages)
+            {
+                WriteWorkbookRelationship(
+                    writer,
+                    "rId2",
+                    "http://schemas.openxmlformats.org/officeDocument/2006/relationships/sheetMetadata",
+                    "metadata.xml");
+                WriteWorkbookRelationship(
+                    writer,
+                    "rId3",
+                    "http://schemas.microsoft.com/office/2022/10/relationships/richValueRel",
+                    "richData/richValueRel.xml");
+                WriteWorkbookRelationship(
+                    writer,
+                    "rId4",
+                    "http://schemas.microsoft.com/office/2017/06/relationships/rdRichValue",
+                    "richData/rdrichvalue.xml");
+                WriteWorkbookRelationship(
+                    writer,
+                    "rId5",
+                    "http://schemas.microsoft.com/office/2017/06/relationships/rdRichValueStructure",
+                    "richData/rdrichvaluestructure.xml");
+                WriteWorkbookRelationship(
+                    writer,
+                    "rId6",
+                    "http://schemas.microsoft.com/office/2017/06/relationships/rdRichValueTypes",
+                    "richData/rdRichValueTypes.xml");
+            }
+
+            writer.WriteEndElement();
+        }
+
+        private static void WriteWorkbookRelationship(
+            XmlWriter writer,
+            string id,
+            string type,
+            string target)
+        {
+            writer.WriteStartElement("Relationship");
+            writer.WriteAttributeString("Id", id);
+            writer.WriteAttributeString("Type", type);
+            writer.WriteAttributeString("Target", target);
             writer.WriteEndElement();
         }
 
@@ -912,20 +1067,25 @@ namespace BIMIssueManager.AddIn.Infrastructure.Excel
             for (var index = 0; index < images.Count; index++)
             {
                 var image = images[index];
-                writer.WriteStartElement("xdr", "oneCellAnchor", SpreadsheetDrawingNamespace);
+                writer.WriteStartElement("xdr", "twoCellAnchor", SpreadsheetDrawingNamespace);
+                writer.WriteAttributeString("editAs", "twoCell");
                 writer.WriteStartElement("xdr", "from", SpreadsheetDrawingNamespace);
                 WriteDrawingMarker(writer, "col", 1);
-                WriteDrawingMarker(writer, "colOff", 38100);
+                WriteDrawingMarker(writer, "colOff", image.OffsetXEmu);
                 WriteDrawingMarker(writer, "row", image.RowNumber - 1);
-                WriteDrawingMarker(writer, "rowOff", 38100);
+                WriteDrawingMarker(writer, "rowOff", image.OffsetYEmu);
                 writer.WriteEndElement();
-                writer.WriteStartElement("xdr", "ext", SpreadsheetDrawingNamespace);
-                writer.WriteAttributeString(
-                    "cx",
-                    image.WidthEmu.ToString(CultureInfo.InvariantCulture));
-                writer.WriteAttributeString(
-                    "cy",
-                    image.HeightEmu.ToString(CultureInfo.InvariantCulture));
+                writer.WriteStartElement("xdr", "to", SpreadsheetDrawingNamespace);
+                WriteDrawingMarker(writer, "col", 1);
+                WriteDrawingMarker(
+                    writer,
+                    "colOff",
+                    image.OffsetXEmu + checked((int)image.WidthEmu));
+                WriteDrawingMarker(writer, "row", image.RowNumber - 1);
+                WriteDrawingMarker(
+                    writer,
+                    "rowOff",
+                    image.OffsetYEmu + checked((int)image.HeightEmu));
                 writer.WriteEndElement();
 
                 writer.WriteStartElement("xdr", "pic", SpreadsheetDrawingNamespace);
@@ -1027,11 +1187,224 @@ namespace BIMIssueManager.AddIn.Infrastructure.Excel
             writer.WriteEndElement();
         }
 
+        private static void WriteMetadata(XmlWriter writer, int imageCount)
+        {
+            writer.WriteStartElement("metadata", SpreadsheetNamespace);
+            writer.WriteAttributeString("xmlns", "xlrd", null, RichDataNamespace);
+            writer.WriteStartElement("metadataTypes");
+            writer.WriteAttributeString(
+                "count",
+                "1");
+            writer.WriteStartElement("metadataType");
+            writer.WriteAttributeString("name", "XLRICHVALUE");
+            writer.WriteAttributeString("minSupportedVersion", "120000");
+            writer.WriteAttributeString("copy", "1");
+            writer.WriteAttributeString("pasteAll", "1");
+            writer.WriteAttributeString("pasteValues", "1");
+            writer.WriteAttributeString("merge", "1");
+            writer.WriteAttributeString("splitFirst", "1");
+            writer.WriteAttributeString("rowColShift", "1");
+            writer.WriteAttributeString("clearFormats", "1");
+            writer.WriteAttributeString("clearComments", "1");
+            writer.WriteAttributeString("assign", "1");
+            writer.WriteAttributeString("coerce", "1");
+            writer.WriteEndElement();
+            writer.WriteEndElement();
+
+            writer.WriteStartElement("futureMetadata");
+            writer.WriteAttributeString("name", "XLRICHVALUE");
+            writer.WriteAttributeString(
+                "count",
+                imageCount.ToString(CultureInfo.InvariantCulture));
+            for (var index = 0; index < imageCount; index++)
+            {
+                writer.WriteStartElement("bk");
+                writer.WriteStartElement("extLst");
+                writer.WriteStartElement("ext");
+                writer.WriteAttributeString("uri", RichValueExtensionUri);
+                writer.WriteStartElement("xlrd", "rvb", RichDataNamespace);
+                writer.WriteAttributeString(
+                    "i",
+                    index.ToString(CultureInfo.InvariantCulture));
+                writer.WriteEndElement();
+                writer.WriteEndElement();
+                writer.WriteEndElement();
+                writer.WriteEndElement();
+            }
+
+            writer.WriteEndElement();
+
+            writer.WriteStartElement("valueMetadata");
+            writer.WriteAttributeString(
+                "count",
+                imageCount.ToString(CultureInfo.InvariantCulture));
+            for (var index = 0; index < imageCount; index++)
+            {
+                writer.WriteStartElement("bk");
+                writer.WriteStartElement("rc");
+                writer.WriteAttributeString("t", "1");
+                writer.WriteAttributeString(
+                    "v",
+                    index.ToString(CultureInfo.InvariantCulture));
+                writer.WriteEndElement();
+                writer.WriteEndElement();
+            }
+
+            writer.WriteEndElement();
+            writer.WriteEndElement();
+        }
+
+        private static void WriteRichValueData(XmlWriter writer, int imageCount)
+        {
+            writer.WriteStartElement("rvData", RichDataNamespace);
+            writer.WriteAttributeString(
+                "count",
+                imageCount.ToString(CultureInfo.InvariantCulture));
+            for (var index = 0; index < imageCount; index++)
+            {
+                writer.WriteStartElement("rv", RichDataNamespace);
+                writer.WriteAttributeString("s", "0");
+                writer.WriteStartElement("v", RichDataNamespace);
+                writer.WriteString(index.ToString(CultureInfo.InvariantCulture));
+                writer.WriteEndElement();
+                writer.WriteStartElement("v", RichDataNamespace);
+                writer.WriteString("5");
+                writer.WriteEndElement();
+                writer.WriteEndElement();
+            }
+
+            writer.WriteEndElement();
+        }
+
+        private static void WriteRichValueStructure(XmlWriter writer)
+        {
+            writer.WriteStartElement("rvStructures", RichDataNamespace);
+            writer.WriteAttributeString("count", "1");
+            writer.WriteStartElement("s", RichDataNamespace);
+            writer.WriteAttributeString("t", "_localImage");
+            writer.WriteStartElement("k", RichDataNamespace);
+            writer.WriteAttributeString("n", "_rvRel:LocalImageIdentifier");
+            writer.WriteAttributeString("t", "i");
+            writer.WriteEndElement();
+            writer.WriteStartElement("k", RichDataNamespace);
+            writer.WriteAttributeString("n", "CalcOrigin");
+            writer.WriteAttributeString("t", "i");
+            writer.WriteEndElement();
+            writer.WriteEndElement();
+            writer.WriteEndElement();
+        }
+
+        private static void WriteRichValueRelationships(
+            XmlWriter writer,
+            int imageCount)
+        {
+            writer.WriteStartElement("richValueRels", RichValueRelNamespace);
+            writer.WriteAttributeString("xmlns", "r", null, OfficeRelationshipNamespace);
+            for (var index = 0; index < imageCount; index++)
+            {
+                writer.WriteStartElement("rel", RichValueRelNamespace);
+                writer.WriteAttributeString(
+                    "r",
+                    "id",
+                    OfficeRelationshipNamespace,
+                    "rId" + (index + 1).ToString(CultureInfo.InvariantCulture));
+                writer.WriteEndElement();
+            }
+
+            writer.WriteEndElement();
+        }
+
+        private static void WriteRichValueRelationshipParts(
+            XmlWriter writer,
+            int imageCount)
+        {
+            writer.WriteStartElement("Relationships", PackageRelationshipNamespace);
+            for (var index = 0; index < imageCount; index++)
+            {
+                writer.WriteStartElement("Relationship");
+                writer.WriteAttributeString(
+                    "Id",
+                    "rId" + (index + 1).ToString(CultureInfo.InvariantCulture));
+                writer.WriteAttributeString(
+                    "Type",
+                    "http://schemas.openxmlformats.org/officeDocument/2006/relationships/image");
+                writer.WriteAttributeString(
+                    "Target",
+                    "../media/image"
+                        + (index + 1).ToString(CultureInfo.InvariantCulture)
+                        + ".png");
+                writer.WriteEndElement();
+            }
+
+            writer.WriteEndElement();
+        }
+
+        private static void WriteRichValueTypes(XmlWriter writer)
+        {
+            writer.WriteStartElement("rvTypesInfo", RichDataTypesNamespace);
+            writer.WriteStartElement("global", RichDataTypesNamespace);
+            writer.WriteStartElement("keyFlags", RichDataTypesNamespace);
+            WriteRichValueTypeKey(writer, "_Self", true, true);
+            WriteRichValueTypeKey(writer, "_DisplayString", false, true);
+            WriteRichValueTypeKey(writer, "_Flags", false, true);
+            WriteRichValueTypeKey(writer, "_Format", false, true);
+            WriteRichValueTypeKey(writer, "_SubLabel", false, true);
+            WriteRichValueTypeKey(writer, "_Attribution", false, true);
+            WriteRichValueTypeKey(writer, "_Icon", false, true);
+            WriteRichValueTypeKey(writer, "_Display", false, true);
+            WriteRichValueTypeKey(writer, "_CanonicalPropertyNames", false, true);
+            WriteRichValueTypeKey(writer, "_ClassificationId", false, true);
+            writer.WriteEndElement();
+            writer.WriteEndElement();
+            writer.WriteEndElement();
+        }
+
+        private static void WriteRichValueTypeKey(
+            XmlWriter writer,
+            string name,
+            bool excludeFromFile,
+            bool excludeFromCalcComparison)
+        {
+            writer.WriteStartElement("key", RichDataTypesNamespace);
+            writer.WriteAttributeString("name", name);
+            if (excludeFromFile)
+            {
+                writer.WriteStartElement("flag", RichDataTypesNamespace);
+                writer.WriteAttributeString("name", "ExcludeFromFile");
+                writer.WriteAttributeString("value", "1");
+                writer.WriteEndElement();
+            }
+
+            if (excludeFromCalcComparison)
+            {
+                writer.WriteStartElement("flag", RichDataTypesNamespace);
+                writer.WriteAttributeString("name", "ExcludeFromCalcComparison");
+                writer.WriteAttributeString("value", "1");
+                writer.WriteEndElement();
+            }
+
+            writer.WriteEndElement();
+        }
+
         private static void WriteWorksheet(
             XmlWriter writer,
             IList<Issue> issues,
-            bool includeDrawing)
+            IList<ExcelExportImage> images,
+            ExcelImageExportMode imageMode)
         {
+            var includeDrawing = images.Count > 0
+                && imageMode == ExcelImageExportMode.FloatingInCell;
+            var includeRichImages = images.Count > 0
+                && imageMode == ExcelImageExportMode.PlaceInCell;
+            var richMetadataByRow = new Dictionary<int, int>();
+            if (includeRichImages)
+            {
+                for (var index = 0; index < images.Count; index++)
+                {
+                    richMetadataByRow[images[index].RowNumber] = index + 1;
+                }
+            }
+
             var lastRow = issues.Count + 1;
             var lastColumnReference = GetCellReference(ExportHeaders.Length, 1);
             var lastColumn = lastColumnReference.Substring(
@@ -1104,7 +1477,8 @@ namespace BIMIssueManager.AddIn.Infrastructure.Excel
                         issue.Description,
                         issue.SourceReference
                     },
-                    60);
+                    60,
+                    GetImageMetadataIndex(richMetadataByRow, index + 2));
             }
 
             writer.WriteEndElement();
@@ -1147,11 +1521,22 @@ namespace BIMIssueManager.AddIn.Infrastructure.Excel
             writer.WriteEndElement();
         }
 
+        private static int? GetImageMetadataIndex(
+            IDictionary<int, int> metadataByRow,
+            int rowNumber)
+        {
+            int metadataIndex;
+            return metadataByRow.TryGetValue(rowNumber, out metadataIndex)
+                ? (int?)metadataIndex
+                : null;
+        }
+
         private static void WriteRow(
             XmlWriter writer,
             int rowNumber,
             IList<string> values,
-            double? height = null)
+            double? height = null,
+            int? richImageMetadataIndex = null)
         {
             writer.WriteStartElement("row");
             writer.WriteAttributeString(
@@ -1167,6 +1552,24 @@ namespace BIMIssueManager.AddIn.Infrastructure.Excel
 
             for (var column = 0; column < values.Count; column++)
             {
+                if (column == 1 && richImageMetadataIndex.HasValue)
+                {
+                    writer.WriteStartElement("c");
+                    writer.WriteAttributeString(
+                        "r",
+                        GetCellReference(column + 1, rowNumber));
+                    writer.WriteAttributeString("t", "e");
+                    writer.WriteAttributeString(
+                        "vm",
+                        richImageMetadataIndex.Value.ToString(
+                            CultureInfo.InvariantCulture));
+                    writer.WriteStartElement("v");
+                    writer.WriteString("#VALUE!");
+                    writer.WriteEndElement();
+                    writer.WriteEndElement();
+                    continue;
+                }
+
                 writer.WriteStartElement("c");
                 writer.WriteAttributeString(
                     "r",
@@ -1429,19 +1832,25 @@ namespace BIMIssueManager.AddIn.Infrastructure.Excel
             public byte[] Data { get; }
             public long WidthEmu { get; }
             public long HeightEmu { get; }
+            public int OffsetXEmu { get; }
+            public int OffsetYEmu { get; }
 
             public ExcelExportImage(
                 int rowNumber,
                 string issueDisplayId,
                 byte[] data,
                 long widthEmu,
-                long heightEmu)
+                long heightEmu,
+                int offsetXEmu,
+                int offsetYEmu)
             {
                 RowNumber = rowNumber;
                 IssueDisplayId = issueDisplayId;
                 Data = data;
                 WidthEmu = widthEmu;
                 HeightEmu = heightEmu;
+                OffsetXEmu = offsetXEmu;
+                OffsetYEmu = offsetYEmu;
             }
         }
     }

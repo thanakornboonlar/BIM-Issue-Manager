@@ -2144,7 +2144,25 @@ namespace BIMIssueManager.AddIn.Presentation
                         imagesByIssueId.Add(issue.Id, File.ReadAllBytes(imagePath));
                     }
 
-                    _excelService.Export(issues, imagesByIssueId, dialog.FileName);
+                    var imageMode = ExcelImageExportMode.FloatingInCell;
+                    if (imagesByIssueId.Count > 0)
+                    {
+                        using (var options = new ExcelImageExportOptionsForm())
+                        {
+                            if (options.ShowDialog(this) != DialogResult.OK)
+                            {
+                                return;
+                            }
+
+                            imageMode = options.ImageMode;
+                        }
+                    }
+
+                    _excelService.Export(
+                        issues,
+                        imagesByIssueId,
+                        dialog.FileName,
+                        imageMode);
                     MessageBox.Show(
                         this,
                         string.Format(
