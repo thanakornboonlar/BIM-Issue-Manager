@@ -363,13 +363,26 @@ namespace BIMIssueManager.AddIn.Infrastructure.Backup
                             "The backup database schema version does not match its manifest or is not supported.");
                     }
 
-                    if (version == DatabaseSchemaVersion - 1)
+                    if (version == DatabaseSchemaVersion - 2)
                     {
                         using (var transaction = connection.BeginTransaction())
                         {
                             IssueDatabase.MigrateVersion8To9(connection, transaction);
                             transaction.Commit();
                         }
+
+                        version++;
+                    }
+
+                    if (version == DatabaseSchemaVersion - 1)
+                    {
+                        using (var transaction = connection.BeginTransaction())
+                        {
+                            IssueDatabase.MigrateVersion9To10(connection, transaction);
+                            transaction.Commit();
+                        }
+
+                        version++;
                     }
                 }
 
@@ -399,7 +412,10 @@ namespace BIMIssueManager.AddIn.Infrastructure.Backup
                     },
                     {
                         "IssueImages",
-                        new[] { "Id", "IssueId", "RelativePath", "CreatedAtUtc" }
+                        new[]
+                        {
+                            "Id", "IssueId", "RelativePath", "CreatedAtUtc", "DisplayOrder"
+                        }
                     }
                 };
                 foreach (var table in requiredColumns)
@@ -429,8 +445,8 @@ namespace BIMIssueManager.AddIn.Infrastructure.Backup
 
         private static bool IsSupportedDatabaseSchemaVersion(int version)
         {
-            return version == DatabaseSchemaVersion
-                || version == DatabaseSchemaVersion - 1;
+            return version >= DatabaseSchemaVersion - 2
+                && version <= DatabaseSchemaVersion;
         }
 
         private static void ValidateAttachmentReferences(

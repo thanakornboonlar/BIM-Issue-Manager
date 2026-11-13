@@ -12,7 +12,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
 {
     public sealed class IssueDatabase
     {
-        internal const int CurrentSchemaVersion = 9;
+        internal const int CurrentSchemaVersion = 10;
         private readonly string _connectionString;
 
         public string DatabasePath { get; }
@@ -483,8 +483,20 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
                 {
                     command.Transaction = transaction;
                     command.CommandText =
-                        @"INSERT INTO IssueImages (Id, IssueId, RelativePath, CreatedAtUtc)
-                          SELECT @Id, @IssueId, @RelativePath, @CreatedAtUtc
+                        @"UPDATE IssueImages
+                          SET DisplayOrder = DisplayOrder + 1
+                          WHERE IssueId = @IssueId;";
+                    command.Parameters.AddWithValue("@IssueId", issueId.ToString("D"));
+                    command.ExecuteNonQuery();
+                }
+
+                using (var command = connection.CreateCommand())
+                {
+                    command.Transaction = transaction;
+                    command.CommandText =
+                        @"INSERT INTO IssueImages
+                              (Id, IssueId, RelativePath, CreatedAtUtc, DisplayOrder)
+                          SELECT @Id, @IssueId, @RelativePath, @CreatedAtUtc, 0
                           WHERE EXISTS (SELECT 1 FROM Issues WHERE Id = @IssueId);";
                     command.Parameters.AddWithValue("@Id", imageId.ToString("D"));
                     command.Parameters.AddWithValue("@IssueId", issueId.ToString("D"));
@@ -533,7 +545,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
                     @"SELECT Id, IssueId, RelativePath, CreatedAtUtc
                       FROM IssueImages
                       WHERE IssueId = @IssueId
-                      ORDER BY CreatedAtUtc DESC, rowid DESC;";
+                      ORDER BY DisplayOrder, CreatedAtUtc DESC, rowid DESC;";
                 command.Parameters.AddWithValue("@IssueId", issueId.ToString("D"));
 
                 using (var reader = command.ExecuteReader())
@@ -562,6 +574,119 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
             }
 
             return images;
+        }
+
+        public bool ReorderIssueImages(
+            Guid issueId,
+            IList<Guid> orderedImageIds)
+        {
+            if (issueId == Guid.Empty)
+            {
+                throw new ArgumentException("Issue ID is required.", nameof(issueId));
+            }
+
+            if (orderedImageIds == null)
+            {
+                throw new ArgumentNullException(nameof(orderedImageIds));
+            }
+
+            var requestedOrder = orderedImageIds.ToList();
+            if (requestedOrder.Any(imageId => imageId == Guid.Empty)
+                || requestedOrder.Distinct().Count() != requestedOrder.Count)
+            {
+                throw new ArgumentException(
+                    "Image order must contain unique, non-empty image IDs.",
+                    nameof(orderedImageIds));
+            }
+
+            using (var connection = OpenConnection())
+            using (var transaction = connection.BeginTransaction())
+            {
+                using (var command = connection.CreateCommand())
+                {
+                    command.Transaction = transaction;
+                    command.CommandText = "SELECT 1 FROM Issues WHERE Id = @IssueId;";
+                    command.Parameters.AddWithValue("@IssueId", issueId.ToString("D"));
+                    if (command.ExecuteScalar() == null)
+                    {
+                        throw new InvalidOperationException(
+                            "Images could not be reordered because the issue no longer exists.");
+                    }
+                }
+
+                var currentOrder = new List<Guid>();
+                using (var command = connection.CreateCommand())
+                {
+                    command.Transaction = transaction;
+                    command.CommandText =
+                        @"SELECT Id
+                          FROM IssueImages
+                          WHERE IssueId = @IssueId
+                          ORDER BY DisplayOrder, CreatedAtUtc DESC, rowid DESC;";
+                    command.Parameters.AddWithValue("@IssueId", issueId.ToString("D"));
+                    using (var reader = command.ExecuteReader())
+                    {
+                        while (reader.Read())
+                        {
+                            currentOrder.Add(Guid.Parse(reader.GetString(0)));
+                        }
+                    }
+                }
+
+                if (currentOrder.Count != requestedOrder.Count
+                    || !new HashSet<Guid>(currentOrder).SetEquals(requestedOrder))
+                {
+                    throw new InvalidOperationException(
+                        "The issue's image list changed. Reload the images and try again.");
+                }
+
+                if (currentOrder.SequenceEqual(requestedOrder))
+                {
+                    transaction.Commit();
+                    return false;
+                }
+
+                for (var index = 0; index < requestedOrder.Count; index++)
+                {
+                    using (var command = connection.CreateCommand())
+                    {
+                        command.Transaction = transaction;
+                        command.CommandText =
+                            @"UPDATE IssueImages
+                              SET DisplayOrder = @DisplayOrder
+                              WHERE IssueId = @IssueId AND Id = @ImageId;";
+                        command.Parameters.AddWithValue("@DisplayOrder", index);
+                        command.Parameters.AddWithValue("@IssueId", issueId.ToString("D"));
+                        command.Parameters.AddWithValue(
+                            "@ImageId",
+                            requestedOrder[index].ToString("D"));
+                        if (command.ExecuteNonQuery() != 1)
+                        {
+                            throw new InvalidOperationException(
+                                "An issue image could not be reordered because it no longer exists.");
+                        }
+                    }
+                }
+
+                var occurredAtUtc = DateTime.UtcNow;
+                UpdateIssueImageTimestamp(connection, transaction, issueId, occurredAtUtc);
+                InsertHistory(
+                    connection,
+                    transaction,
+                    issueId,
+                    IssueHistoryAction.Updated,
+                    GetActorName(),
+                    occurredAtUtc,
+                    new List<IssueHistoryChange>
+                    {
+                        new IssueHistoryChange(
+                            "ImageOrder",
+                            FormatImageOrder(currentOrder),
+                            FormatImageOrder(requestedOrder))
+                    });
+                transaction.Commit();
+                return true;
+            }
         }
 
         public IssueImage RemoveIssueImage(Guid issueId, Guid imageId)
@@ -982,6 +1107,18 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
                 version = 9;
             }
 
+            if (version == 9)
+            {
+                using (var connection = OpenConnection())
+                using (var transaction = connection.BeginTransaction())
+                {
+                    MigrateVersion9To10(connection, transaction);
+                    transaction.Commit();
+                }
+
+                version = 10;
+            }
+
             if (version != CurrentSchemaVersion)
             {
                 throw new InvalidDataException(
@@ -1022,6 +1159,38 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
                       UPDATE SchemaInfo SET Version = 9 WHERE Id = 1;";
                 command.ExecuteNonQuery();
             }
+        }
+
+        internal static void MigrateVersion9To10(
+            SQLiteConnection connection,
+            SQLiteTransaction transaction)
+        {
+            using (var command = connection.CreateCommand())
+            {
+                command.Transaction = transaction;
+                command.CommandText =
+                    @"ALTER TABLE IssueImages
+                      ADD COLUMN DisplayOrder INTEGER NOT NULL DEFAULT 0;
+                      UPDATE IssueImages
+                      SET DisplayOrder =
+                          (SELECT COUNT(*)
+                           FROM IssueImages AS newer
+                           WHERE newer.IssueId = IssueImages.IssueId
+                             AND (newer.CreatedAtUtc > IssueImages.CreatedAtUtc
+                                  OR (newer.CreatedAtUtc = IssueImages.CreatedAtUtc
+                                      AND newer.rowid > IssueImages.rowid)));
+                      CREATE INDEX IX_IssueImages_IssueId_DisplayOrder
+                      ON IssueImages (IssueId, DisplayOrder);
+                      UPDATE SchemaInfo SET Version = 10 WHERE Id = 1;";
+                command.ExecuteNonQuery();
+            }
+        }
+
+        private static string FormatImageOrder(IEnumerable<Guid> imageIds)
+        {
+            return string.Join(
+                ",",
+                imageIds.Select(imageId => imageId.ToString("D")));
         }
 
         private static void UpdateIssueImageTimestamp(

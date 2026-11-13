@@ -40,6 +40,8 @@ namespace BIMIssueManager.AddIn.Presentation
         private readonly Button _issueImagesButton;
         private readonly ToolStripStatusLabel _countLabel;
         private readonly TextBox _searchTextBox;
+        private readonly ComboBox _gridSizeSelector;
+        private readonly ComboBox _rowSizeSelector;
         private readonly Button _statusFilter;
         private readonly Button _priorityFilter;
         private readonly Button _assigneeFilter;
@@ -66,6 +68,8 @@ namespace BIMIssueManager.AddIn.Presentation
         private IList<string> _availableAssignees = new List<string>();
         private readonly Dictionary<Guid, Image> _issueThumbnails =
             new Dictionary<Guid, Image>();
+        private Font _gridViewFont;
+        private Font _gridHeaderFont;
         private string _sortColumnName = "Issue ID";
         private bool _sortDescending = true;
 
@@ -88,6 +92,7 @@ namespace BIMIssueManager.AddIn.Presentation
             _bindingSource = new BindingSource();
             _issuesGrid = CreateIssuesGrid();
             _issuesGrid.ColumnHeaderMouseClick += IssuesGrid_ColumnHeaderMouseClick;
+            _issuesGrid.CellDoubleClick += IssuesGrid_CellDoubleClick;
             UpdateSortGlyph();
             ConfigureIssueContextMenu();
             _issuesGrid.CellFormatting += FormatThumbnailCell;
@@ -95,7 +100,11 @@ namespace BIMIssueManager.AddIn.Presentation
             _issuesGrid.CurrentCellDirtyStateChanged +=
                 IssuesGrid_CurrentCellDirtyStateChanged;
             _issuesGrid.CellEndEdit += IssuesGrid_CellEndEdit;
-            FormClosed += (sender, args) => ClearIssueThumbnails();
+            FormClosed += (sender, args) =>
+            {
+                ClearIssueThumbnails();
+                DisposeGridViewFonts();
+            };
             _editButton = new Button
             {
                 Text = "Edit",
@@ -174,6 +183,8 @@ namespace BIMIssueManager.AddIn.Presentation
             };
             _countLabel = new ToolStripStatusLabel("0 issues");
             _searchTextBox = new TextBox { Width = 170 };
+            _gridSizeSelector = CreateViewSizeSelector();
+            _rowSizeSelector = CreateViewSizeSelector();
             _statusFilter = CreateFilterButton(120, "All statuses");
             _priorityFilter = CreateFilterButton(115, "All priorities");
             _assigneeFilter = CreateFilterButton(150, "All assignees");
@@ -259,9 +270,19 @@ namespace BIMIssueManager.AddIn.Presentation
             _priorityFilter.Click += PriorityFilter_Click;
             _assigneeFilter.Click += AssigneeFilter_Click;
 
+            var viewToolbar = new FlowLayoutPanel
+            {
+                Dock = DockStyle.Fill,
+                Padding = new Padding(6, 3, 6, 0),
+                FlowDirection = FlowDirection.LeftToRight,
+                WrapContents = false
+            };
+            AddFilterField(viewToolbar, "Grid size", _gridSizeSelector, 66);
+            AddFilterField(viewToolbar, "Row height", _rowSizeSelector, 72);
+
             var filterToolbar = new FlowLayoutPanel
             {
-                Dock = DockStyle.Top,
+                Dock = DockStyle.Fill,
                 Height = 76,
                 Padding = new Padding(6),
                 FlowDirection = FlowDirection.LeftToRight
@@ -278,6 +299,29 @@ namespace BIMIssueManager.AddIn.Presentation
             };
             clearFiltersButton.Click += ClearFiltersButton_Click;
             filterToolbar.Controls.Add(clearFiltersButton);
+            var viewAndFilterToolbar = new TableLayoutPanel
+            {
+                Dock = DockStyle.Top,
+                Height = 118,
+                ColumnCount = 1,
+                RowCount = 2,
+                Margin = Padding.Empty,
+                Padding = Padding.Empty
+            };
+            viewAndFilterToolbar.ColumnStyles.Add(
+                new ColumnStyle(SizeType.Percent, 100));
+            viewAndFilterToolbar.RowStyles.Add(
+                new RowStyle(SizeType.Absolute, 42));
+            viewAndFilterToolbar.RowStyles.Add(
+                new RowStyle(SizeType.Percent, 100));
+            viewAndFilterToolbar.Controls.Add(viewToolbar, 0, 0);
+            viewAndFilterToolbar.Controls.Add(filterToolbar, 0, 1);
+            _gridSizeSelector.SelectedIndexChanged +=
+                (sender, args) => ApplyGridSize();
+            _rowSizeSelector.SelectedIndexChanged +=
+                (sender, args) => ApplyRowSize();
+            ApplyGridSize();
+            ApplyRowSize();
 
             var splitContainer = new SplitContainer
             {
@@ -295,7 +339,7 @@ namespace BIMIssueManager.AddIn.Presentation
             statusStrip.Items.Add(_countLabel);
 
             Controls.Add(splitContainer);
-            Controls.Add(filterToolbar);
+            Controls.Add(viewAndFilterToolbar);
             Controls.Add(toolbar);
             Controls.Add(statusStrip);
             MainMenuStrip = null;
@@ -674,6 +718,18 @@ namespace BIMIssueManager.AddIn.Presentation
             };
         }
 
+        private static ComboBox CreateViewSizeSelector()
+        {
+            var selector = new ComboBox
+            {
+                DropDownStyle = ComboBoxStyle.DropDownList,
+                Width = 92
+            };
+            selector.Items.AddRange(new object[] { "Small", "Medium", "Large" });
+            selector.SelectedIndex = 1;
+            return selector;
+        }
+
         private static DataGridView CreateIssuesGrid()
         {
             var grid = new DataGridView
@@ -705,6 +761,7 @@ namespace BIMIssueManager.AddIn.Presentation
                 ValueType = typeof(Image),
                 AutoSizeMode = DataGridViewAutoSizeColumnMode.None,
                 Width = 82,
+                ToolTipText = "Double-click to view all issue snapshots",
                 ReadOnly = true,
                 ImageLayout = DataGridViewImageCellLayout.Zoom,
                 SortMode = DataGridViewColumnSortMode.NotSortable
@@ -786,6 +843,93 @@ namespace BIMIssueManager.AddIn.Presentation
             return grid;
         }
 
+        private void ApplyGridSize()
+        {
+            var sizeIndex = Math.Max(0, _gridSizeSelector.SelectedIndex);
+            var scale = sizeIndex == 0 ? 0.85 : sizeIndex == 2 ? 1.2 : 1.0;
+            var fontSize = sizeIndex == 0 ? 8.0f : sizeIndex == 2 ? 10.0f : 9.0f;
+            var font = new Font(Font.FontFamily, fontSize, FontStyle.Regular);
+            var headerFont = new Font(Font.FontFamily, fontSize, FontStyle.Bold);
+            var previousFont = _gridViewFont;
+            var previousHeaderFont = _gridHeaderFont;
+            _gridViewFont = font;
+            _gridHeaderFont = headerFont;
+
+            _issuesGrid.Font = font;
+            _issuesGrid.ColumnHeadersDefaultCellStyle.Font = headerFont;
+            _issuesGrid.Columns["Issue ID"].AutoSizeMode =
+                DataGridViewAutoSizeColumnMode.None;
+            _issuesGrid.Columns["Issue ID"].Width = ScaleColumnWidth(96, scale);
+            _issuesGrid.Columns["Thumbnail"].Width = ScaleColumnWidth(82, scale);
+            _issuesGrid.Columns["Title"].MinimumWidth = ScaleColumnWidth(170, scale);
+            _issuesGrid.Columns["Level"].AutoSizeMode =
+                DataGridViewAutoSizeColumnMode.None;
+            _issuesGrid.Columns["Level"].Width = ScaleColumnWidth(130, scale);
+            _issuesGrid.Columns["Location"].AutoSizeMode =
+                DataGridViewAutoSizeColumnMode.None;
+            _issuesGrid.Columns["Location"].Width = ScaleColumnWidth(130, scale);
+            _issuesGrid.Columns["Status"].AutoSizeMode =
+                DataGridViewAutoSizeColumnMode.None;
+            _issuesGrid.Columns["Status"].Width = ScaleColumnWidth(115, scale);
+            _issuesGrid.Columns["Priority"].AutoSizeMode =
+                DataGridViewAutoSizeColumnMode.None;
+            _issuesGrid.Columns["Priority"].Width = ScaleColumnWidth(90, scale);
+            _issuesGrid.Columns["Assignee"].AutoSizeMode =
+                DataGridViewAutoSizeColumnMode.None;
+            _issuesGrid.Columns["Assignee"].Width = ScaleColumnWidth(130, scale);
+            _issuesGrid.Columns["Due date"].AutoSizeMode =
+                DataGridViewAutoSizeColumnMode.None;
+            _issuesGrid.Columns["Due date"].Width = ScaleColumnWidth(105, scale);
+            _issuesGrid.Columns["Source"].AutoSizeMode =
+                DataGridViewAutoSizeColumnMode.None;
+            _issuesGrid.Columns["Source"].Width = ScaleColumnWidth(95, scale);
+
+            LoadIssueThumbnails(_bindingSource.List.Cast<Issue>());
+            _issuesGrid.Invalidate();
+            if (previousFont != null)
+            {
+                previousFont.Dispose();
+            }
+
+            if (previousHeaderFont != null)
+            {
+                previousHeaderFont.Dispose();
+            }
+        }
+
+        private static int ScaleColumnWidth(int width, double scale)
+        {
+            return Math.Max(48, (int)Math.Round(width * scale));
+        }
+
+        private void ApplyRowSize()
+        {
+            var rowHeights = new[] { 48, 64, 84 };
+            var rowHeight = rowHeights[Math.Max(0, _rowSizeSelector.SelectedIndex)];
+            _issuesGrid.RowTemplate.Height = rowHeight;
+            foreach (DataGridViewRow row in _issuesGrid.Rows)
+            {
+                row.Height = rowHeight;
+            }
+        }
+
+        private void DisposeGridViewFonts()
+        {
+            _issuesGrid.Font = Font;
+            _issuesGrid.ColumnHeadersDefaultCellStyle.Font = Font;
+            if (_gridViewFont != null)
+            {
+                _gridViewFont.Dispose();
+                _gridViewFont = null;
+            }
+
+            if (_gridHeaderFont != null)
+            {
+                _gridHeaderFont.Dispose();
+                _gridHeaderFont = null;
+            }
+        }
+
         private void FormatThumbnailCell(
             object sender,
             DataGridViewCellFormattingEventArgs args)
@@ -809,6 +953,24 @@ namespace BIMIssueManager.AddIn.Presentation
             args.FormattingApplied = true;
         }
 
+        private void IssuesGrid_CellDoubleClick(
+            object sender,
+            DataGridViewCellEventArgs e)
+        {
+            if (e.RowIndex < 0
+                || e.ColumnIndex < 0
+                || _issuesGrid.Columns[e.ColumnIndex].Name != "Thumbnail")
+            {
+                return;
+            }
+
+            var issue = _issuesGrid.Rows[e.RowIndex].DataBoundItem as Issue;
+            if (issue != null)
+            {
+                OpenIssueImages(issue, true);
+            }
+        }
+
         private void LoadIssueThumbnails(IEnumerable<Issue> issues)
         {
             ClearIssueThumbnails();
@@ -816,13 +978,13 @@ namespace BIMIssueManager.AddIn.Presentation
             {
                 try
                 {
-                    var image = _imageService.GetIssueImages(issue.Id).FirstOrDefault();
-                    if (image == null)
+                    var primaryImage = _imageService.GetIssueImages(issue.Id).FirstOrDefault();
+                    if (primaryImage == null)
                     {
                         continue;
                     }
 
-                    var imagePath = _imageService.GetImagePath(image);
+                    var imagePath = _imageService.GetImagePath(primaryImage);
                     if (!File.Exists(imagePath))
                     {
                         continue;
@@ -830,8 +992,14 @@ namespace BIMIssueManager.AddIn.Presentation
 
                     using (var source = Image.FromFile(imagePath))
                     {
-                        const int width = 72;
-                        const int height = 54;
+                        var sizeIndex = Math.Max(0, _gridSizeSelector.SelectedIndex);
+                        var dimensions = sizeIndex == 0
+                            ? new System.Drawing.Size(56, 42)
+                            : sizeIndex == 2
+                                ? new System.Drawing.Size(96, 72)
+                                : new System.Drawing.Size(72, 54);
+                        var width = dimensions.Width;
+                        var height = dimensions.Height;
                         var thumbnail = new Bitmap(width, height);
                         using (var graphics = System.Drawing.Graphics.FromImage(thumbnail))
                         {
@@ -921,6 +1089,8 @@ namespace BIMIssueManager.AddIn.Presentation
                     ? (object)issue.DueDate.Value.Date
                     : null;
             }
+
+            ApplyRowSize();
         }
 
         private void IssuesGrid_CurrentCellDirtyStateChanged(object sender, EventArgs e)
@@ -1634,17 +1804,26 @@ namespace BIMIssueManager.AddIn.Presentation
                 return;
             }
 
+            OpenIssueImages(issue, false);
+        }
+
+        private void OpenIssueImages(Issue issue, bool viewOnly)
+        {
             try
             {
                 using (var dialog = new IssueImagesForm(
                     issue,
                     _modelKey,
-                    _imageService))
+                    _imageService,
+                    viewOnly))
                 {
                     dialog.ShowDialog(this);
                 }
 
-                ReloadIssues();
+                if (!viewOnly)
+                {
+                    ReloadIssues();
+                }
             }
             catch (Exception exception) when (IsImageOperationError(exception))
             {
@@ -1944,19 +2123,19 @@ namespace BIMIssueManager.AddIn.Presentation
                     var imagesByIssueId = new Dictionary<Guid, byte[]>();
                     foreach (var issue in issues)
                     {
-                        var latestImage = _imageService
+                        var primaryImage = _imageService
                             .GetIssueImages(issue.Id)
                             .FirstOrDefault();
-                        if (latestImage == null)
+                        if (primaryImage == null)
                         {
                             continue;
                         }
 
-                        var imagePath = _imageService.GetImagePath(latestImage);
+                        var imagePath = _imageService.GetImagePath(primaryImage);
                         if (!File.Exists(imagePath))
                         {
                             throw new FileNotFoundException(
-                                "The latest image for "
+                                "The primary image for "
                                     + issue.DisplayId
                                     + " could not be found.",
                                 imagePath);

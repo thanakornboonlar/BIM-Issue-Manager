@@ -23,6 +23,11 @@ namespace BIMIssueManager.AddIn.Infrastructure.Images
             return _database.GetIssueImages(issueId);
         }
 
+        public bool ReorderImages(Guid issueId, IList<Guid> orderedImageIds)
+        {
+            return _database.ReorderIssueImages(issueId, orderedImageIds);
+        }
+
         public IssueImage AddSnapshot(Guid issueId, Bitmap snapshot)
         {
             if (snapshot == null)
