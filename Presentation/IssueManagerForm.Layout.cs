@@ -274,7 +274,7 @@ namespace BIMIssueManager.AddIn.Presentation
             {
                 BackColor = UiTheme.Surface,
                 Height = 30,
-                Margin = new Padding(0, 11, 8, 11),
+                Margin = new Padding(0, 12, 8, 12),
                 Width = 250
             };
             container.Paint += (sender, args) =>
@@ -324,7 +324,7 @@ namespace BIMIssueManager.AddIn.Presentation
                 AutoSizeMode = AutoSizeMode.GrowAndShrink,
                 BackColor = UiTheme.SurfaceAlt,
                 FlowDirection = FlowDirection.LeftToRight,
-                Margin = new Padding(0, 12, 10, 12),
+                Margin = new Padding(0, 0, 10, 0),
                 WrapContents = false
             };
             field.Controls.Add(new Label
@@ -332,10 +332,10 @@ namespace BIMIssueManager.AddIn.Presentation
                 AutoSize = true,
                 Font = UiTheme.SmallFont,
                 ForeColor = UiTheme.Ink3,
-                Margin = new Padding(0, 7, 6, 0),
+                Margin = new Padding(0, 19, 6, 0),
                 Text = caption
             });
-            control.Margin = new Padding(0, 3, 0, 3);
+            control.Margin = new Padding(0, 12, 0, 12);
             if (control is ComboBox comboBox)
             {
                 comboBox.FlatStyle = FlatStyle.Flat;

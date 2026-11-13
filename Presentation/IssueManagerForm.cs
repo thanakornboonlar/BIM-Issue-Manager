@@ -672,13 +672,40 @@ namespace BIMIssueManager.AddIn.Presentation
 
         private static ComboBox CreateViewSizeSelector()
         {
+            // Owner draw keeps the control height equal to the filter chips.
             var selector = new ComboBox
             {
                 DropDownStyle = ComboBoxStyle.DropDownList,
+                DrawMode = DrawMode.OwnerDrawFixed,
+                ItemHeight = 24,
                 Width = 92
             };
             selector.Items.AddRange(new object[] { "Small", "Medium", "Large" });
             selector.SelectedIndex = 1;
+            selector.DrawItem += (sender, args) =>
+            {
+                if (args.Index < 0)
+                {
+                    return;
+                }
+
+                args.DrawBackground();
+                TextRenderer.DrawText(
+                    args.Graphics,
+                    selector.Items[args.Index].ToString(),
+                    UiTheme.SmallFont,
+                    new Rectangle(
+                        args.Bounds.X + 4,
+                        args.Bounds.Y,
+                        Math.Max(0, args.Bounds.Width - 4),
+                        args.Bounds.Height),
+                    UiTheme.Ink,
+                    TextFormatFlags.Left | TextFormatFlags.VerticalCenter);
+                if ((args.State & DrawItemState.Focus) == DrawItemState.Focus)
+                {
+                    args.DrawFocusRectangle();
+                }
+            };
             return selector;
         }
 
