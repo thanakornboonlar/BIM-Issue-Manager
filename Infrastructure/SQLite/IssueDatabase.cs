@@ -689,6 +689,57 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
             }
         }
 
+        public void UpdateIssueImage(Guid issueId, Guid imageId)
+        {
+            if (issueId == Guid.Empty)
+            {
+                throw new ArgumentException("Issue ID is required.", nameof(issueId));
+            }
+
+            if (imageId == Guid.Empty)
+            {
+                throw new ArgumentException("Image ID is required.", nameof(imageId));
+            }
+
+            using (var connection = OpenConnection())
+            using (var transaction = connection.BeginTransaction())
+            {
+                using (var command = connection.CreateCommand())
+                {
+                    command.Transaction = transaction;
+                    command.CommandText =
+                        @"SELECT 1
+                          FROM IssueImages
+                          WHERE IssueId = @IssueId AND Id = @ImageId;";
+                    command.Parameters.AddWithValue("@IssueId", issueId.ToString("D"));
+                    command.Parameters.AddWithValue("@ImageId", imageId.ToString("D"));
+                    if (command.ExecuteScalar() == null)
+                    {
+                        throw new InvalidOperationException(
+                            "The image could not be updated because it no longer exists.");
+                    }
+                }
+
+                var occurredAtUtc = DateTime.UtcNow;
+                UpdateIssueImageTimestamp(connection, transaction, issueId, occurredAtUtc);
+                InsertHistory(
+                    connection,
+                    transaction,
+                    issueId,
+                    IssueHistoryAction.Updated,
+                    GetActorName(),
+                    occurredAtUtc,
+                    new List<IssueHistoryChange>
+                    {
+                        new IssueHistoryChange(
+                            "ImageEdited",
+                            null,
+                            imageId.ToString("D"))
+                    });
+                transaction.Commit();
+            }
+        }
+
         public IssueImage RemoveIssueImage(Guid issueId, Guid imageId)
         {
             if (issueId == Guid.Empty)

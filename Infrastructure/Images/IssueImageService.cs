@@ -28,6 +28,97 @@ namespace BIMIssueManager.AddIn.Infrastructure.Images
             return _database.ReorderIssueImages(issueId, orderedImageIds);
         }
 
+        public void RegisterImageEdit(Guid issueId, IssueImage image)
+        {
+            if (image == null)
+            {
+                throw new ArgumentNullException(nameof(image));
+            }
+
+            if (image.IssueId != issueId)
+            {
+                throw new ArgumentException(
+                    "The image does not belong to the selected issue.",
+                    nameof(image));
+            }
+
+            _database.UpdateIssueImage(issueId, image.Id);
+        }
+
+        public void ReplaceImage(Guid issueId, IssueImage image, Bitmap replacement)
+        {
+            if (image == null)
+            {
+                throw new ArgumentNullException(nameof(image));
+            }
+
+            if (replacement == null)
+            {
+                throw new ArgumentNullException(nameof(replacement));
+            }
+
+            if (image.IssueId != issueId)
+            {
+                throw new ArgumentException(
+                    "The image does not belong to the selected issue.",
+                    nameof(image));
+            }
+
+            var imagePath = GetImagePath(image);
+            var temporaryPath = imagePath + ".tmp";
+            var backupPath = imagePath + ".bak";
+            var keepBackup = false;
+            try
+            {
+                replacement.Save(temporaryPath, ImageFormat.Png);
+                if (File.Exists(imagePath))
+                {
+                    File.Replace(temporaryPath, imagePath, backupPath, true);
+                }
+                else
+                {
+                    File.Move(temporaryPath, imagePath);
+                }
+
+                try
+                {
+                    _database.UpdateIssueImage(issueId, image.Id);
+                }
+                catch (Exception exception) when (IsDatabaseOperationError(exception))
+                {
+                    try
+                    {
+                        if (File.Exists(backupPath))
+                        {
+                            File.Replace(backupPath, imagePath, null);
+                        }
+                    }
+                    catch (Exception rollbackException) when (
+                        rollbackException is IOException
+                        || rollbackException is UnauthorizedAccessException)
+                    {
+                        keepBackup = true;
+                        throw new IOException(
+                            "The image was updated but the issue could not record the change, "
+                                + "and the previous image could not be restored. "
+                                + "The previous image is kept at: "
+                                + backupPath,
+                            new AggregateException(exception, rollbackException));
+                    }
+
+                    throw;
+                }
+            }
+            finally
+            {
+                TryDeleteFile(temporaryPath);
+                if (!keepBackup)
+                {
+                    TryDeleteFile(backupPath);
+                }
+            }
+        }
+
         public IssueImage AddSnapshot(Guid issueId, Bitmap snapshot)
         {
             if (snapshot == null)
@@ -179,6 +270,23 @@ namespace BIMIssueManager.AddIn.Infrastructure.Images
                 "images",
                 issueId.ToString("D"),
                 imageId.ToString("D") + ".png");
+        }
+
+        private static void TryDeleteFile(string path)
+        {
+            try
+            {
+                if (File.Exists(path))
+                {
+                    File.Delete(path);
+                }
+            }
+            catch (Exception exception) when (
+                exception is IOException
+                || exception is UnauthorizedAccessException)
+            {
+                // Keep the original exception; leftover temp/backup files are harmless.
+            }
         }
 
         private static bool IsDatabaseOperationError(Exception exception)

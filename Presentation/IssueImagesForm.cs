@@ -1,6 +1,8 @@
 using System;
 using System.Collections.Generic;
+using System.ComponentModel;
 using System.Data.Common;
+using System.Diagnostics;
 using System.Drawing;
 using System.IO;
 using System.Linq;
@@ -22,6 +24,13 @@ namespace BIMIssueManager.AddIn.Presentation
         private readonly PictureBox _preview;
         private readonly Button _removeButton;
         private readonly Label _statusLabel;
+        private Button _editImageButton;
+        private Button _paintButton;
+        private System.Windows.Forms.Timer _paintWatchTimer;
+        private string _paintWatchPath;
+        private IssueImage _paintWatchImage;
+        private DateTime _paintWatchTimestampUtc;
+        private long _paintWatchLength;
         private readonly List<Image> _galleryThumbnails = new List<Image>();
         private IList<IssueImage> _images = new List<IssueImage>();
         private Panel _dragSourceCard;
@@ -86,6 +95,7 @@ namespace BIMIssueManager.AddIn.Presentation
             _removeButton.Click += RemoveButton_Click;
             FormClosed += (sender, args) =>
             {
+                CompletePaintWatchIfChanged();
                 ClearPreview();
                 ClearImageGallery();
             };
@@ -103,7 +113,7 @@ namespace BIMIssueManager.AddIn.Presentation
             };
             layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 30));
             layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-            layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 42));
+            layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 64));
 
             var heading = new Label
             {
@@ -137,16 +147,34 @@ namespace BIMIssueManager.AddIn.Presentation
                 Text = "Capture current view",
                 AutoSize = true
             };
+            _editImageButton = new Button
+            {
+                Text = "Edit selected image",
+                AutoSize = true,
+                Enabled = false
+            };
+            _paintButton = new Button
+            {
+                Text = "Edit in Paint",
+                AutoSize = true,
+                Enabled = false
+            };
             var closeButton = new Button
             {
                 Text = "Close",
                 AutoSize = true
             };
+            _editImageButton.Visible = !_viewOnly;
+            _paintButton.Visible = !_viewOnly;
             captureButton.Visible = !_viewOnly;
             _removeButton.Visible = !_viewOnly;
             captureButton.Click += CaptureButton_Click;
+            _editImageButton.Click += EditImageButton_Click;
+            _paintButton.Click += PaintButton_Click;
             closeButton.Click += (sender, args) => Close();
             actions.Controls.Add(captureButton);
+            actions.Controls.Add(_editImageButton);
+            actions.Controls.Add(_paintButton);
             actions.Controls.Add(_removeButton);
             actions.Controls.Add(closeButton);
             actions.Controls.Add(_statusLabel);
@@ -157,9 +185,7 @@ namespace BIMIssueManager.AddIn.Presentation
             Controls.Add(layout);
         }
 
-        private void LoadImages(
-            Guid? selectedImageId = null,
-            string statusMessage = null)
+        private void LoadImages(Guid? selectedImageId = null)
         {
             ClearImageGallery();
             _images = _imageService.GetIssueImages(_issue.Id);
@@ -174,15 +200,13 @@ namespace BIMIssueManager.AddIn.Presentation
                     ? IndexOfImage(selectedImageId.Value)
                     : 0;
                 SelectImageCard(selectedIndex >= 0 ? selectedIndex : 0);
-                if (!string.IsNullOrWhiteSpace(statusMessage))
-                {
-                    _statusLabel.Text = statusMessage;
-                }
             }
             else
             {
                 _selectedImageIndex = -1;
                 _removeButton.Enabled = false;
+                _editImageButton.Enabled = false;
+                _paintButton.Enabled = false;
                 ClearPreview();
                 _statusLabel.Text = _viewOnly
                     ? "No images are attached to this issue."
@@ -396,7 +420,8 @@ namespace BIMIssueManager.AddIn.Presentation
                     _issue.Id,
                     reorderedImages.Select(image => image.Id).ToList()))
                 {
-                    LoadImages(selectedImageId, "Image order saved.");
+                    LoadImages(selectedImageId);
+                    _statusLabel.Text = "Image order saved.";
                 }
             }
             catch (Exception exception) when (IsImageOperationError(exception))
@@ -493,6 +518,8 @@ namespace BIMIssueManager.AddIn.Presentation
         {
             _selectedImageIndex = index;
             _removeButton.Enabled = !_viewOnly && index >= 0 && index < _images.Count;
+            _editImageButton.Enabled = _removeButton.Enabled;
+            _paintButton.Enabled = _removeButton.Enabled;
             foreach (Control control in _imagesGallery.Controls)
             {
                 var card = control as Panel;
@@ -650,6 +677,233 @@ namespace BIMIssueManager.AddIn.Presentation
             }
         }
 
+        private void EditImageButton_Click(object sender, EventArgs e)
+        {
+            var index = _selectedImageIndex;
+            if (index < 0 || index >= _images.Count)
+            {
+                return;
+            }
+
+            var image = _images[index];
+            var imagePath = _imageService.GetImagePath(image);
+            if (!File.Exists(imagePath))
+            {
+                _statusLabel.Text = "Image file is missing.";
+                return;
+            }
+
+            Bitmap source;
+            try
+            {
+                using (var loaded = Image.FromFile(imagePath))
+                {
+                    source = new Bitmap(loaded);
+                }
+            }
+            catch (Exception exception) when (IsImageOperationError(exception))
+            {
+                _statusLabel.Text = "Could not load this image.";
+                ShowImageError(exception);
+                return;
+            }
+
+            using (source)
+            using (var drawingForm = new IssueImageDrawingForm(source, true))
+            {
+                if (drawingForm.ShowDialog(this) != DialogResult.OK)
+                {
+                    return;
+                }
+
+                try
+                {
+                    using (var annotatedImage = drawingForm.ResultImage)
+                    {
+                        _imageService.ReplaceImage(
+                            _issue.Id,
+                            image,
+                            annotatedImage);
+                    }
+
+                    LoadImages(image.Id);
+                    _statusLabel.Text = "Image updated.";
+                }
+                catch (Exception exception) when (IsImageOperationError(exception))
+                {
+                    try
+                    {
+                        LoadImages(image.Id);
+                    }
+                    catch (Exception refreshException) when (
+                        IsImageOperationError(refreshException))
+                    {
+                        ShowImageError(new AggregateException(exception, refreshException));
+                        return;
+                    }
+
+                    ShowImageError(exception);
+                }
+            }
+        }
+
+        private void PaintButton_Click(object sender, EventArgs e)
+        {
+            var index = _selectedImageIndex;
+            if (index < 0 || index >= _images.Count)
+            {
+                return;
+            }
+
+            if (_paintWatchTimer != null)
+            {
+                _statusLabel.Text = "Finish the current Paint session before editing another image.";
+                return;
+            }
+
+            var image = _images[index];
+            var imagePath = _imageService.GetImagePath(image);
+            if (!File.Exists(imagePath))
+            {
+                _statusLabel.Text = "Image file is missing.";
+                return;
+            }
+
+            try
+            {
+                LaunchPaint(imagePath);
+            }
+            catch (Exception exception) when (IsImageOperationError(exception))
+            {
+                ShowImageError(exception);
+                return;
+            }
+
+            var fileInfo = new FileInfo(imagePath);
+            _paintWatchPath = imagePath;
+            _paintWatchImage = image;
+            _paintWatchTimestampUtc = fileInfo.LastWriteTimeUtc;
+            _paintWatchLength = fileInfo.Length;
+            _paintWatchTimer = new System.Windows.Forms.Timer { Interval = 1000 };
+            _paintWatchTimer.Tick += PaintWatchTimer_Tick;
+            _paintWatchTimer.Start();
+            _statusLabel.Text =
+                "Editing in Paint. Save the image in Paint to update this snapshot.";
+        }
+
+        private static void LaunchPaint(string imagePath)
+        {
+            try
+            {
+                Process.Start(new ProcessStartInfo
+                {
+                    FileName = "mspaint.exe",
+                    Arguments = "\"" + imagePath + "\"",
+                    UseShellExecute = true
+                });
+            }
+            catch (Win32Exception)
+            {
+                Process.Start(new ProcessStartInfo
+                {
+                    FileName = imagePath,
+                    UseShellExecute = true
+                });
+            }
+        }
+
+        private void PaintWatchTimer_Tick(object sender, EventArgs e)
+        {
+            if (_paintWatchTimer == null || string.IsNullOrEmpty(_paintWatchPath))
+            {
+                return;
+            }
+
+            FileInfo fileInfo;
+            try
+            {
+                fileInfo = new FileInfo(_paintWatchPath);
+                if (!fileInfo.Exists
+                    || (fileInfo.LastWriteTimeUtc == _paintWatchTimestampUtc
+                        && fileInfo.Length == _paintWatchLength))
+                {
+                    return;
+                }
+            }
+            catch (Exception exception) when (
+                exception is IOException
+                || exception is UnauthorizedAccessException)
+            {
+                return;
+            }
+
+            var image = _paintWatchImage;
+            StopPaintWatch();
+            try
+            {
+                _imageService.RegisterImageEdit(_issue.Id, image);
+                LoadImages(image.Id);
+                _statusLabel.Text = "Image updated in Paint.";
+            }
+            catch (Exception exception) when (IsImageOperationError(exception))
+            {
+                try
+                {
+                    LoadImages(image.Id);
+                }
+                catch (Exception refreshException) when (
+                    IsImageOperationError(refreshException))
+                {
+                    ShowImageError(new AggregateException(exception, refreshException));
+                    return;
+                }
+
+                ShowImageError(exception);
+            }
+        }
+
+        private void CompletePaintWatchIfChanged()
+        {
+            if (_paintWatchTimer == null || string.IsNullOrEmpty(_paintWatchPath))
+            {
+                StopPaintWatch();
+                return;
+            }
+
+            try
+            {
+                var fileInfo = new FileInfo(_paintWatchPath);
+                if (fileInfo.Exists
+                    && (fileInfo.LastWriteTimeUtc != _paintWatchTimestampUtc
+                        || fileInfo.Length != _paintWatchLength))
+                {
+                    _imageService.RegisterImageEdit(_issue.Id, _paintWatchImage);
+                }
+            }
+            catch (Exception exception) when (IsImageOperationError(exception))
+            {
+                // The dialog is closing; keep the saved file and let the caller refresh.
+            }
+            finally
+            {
+                StopPaintWatch();
+            }
+        }
+
+        private void StopPaintWatch()
+        {
+            if (_paintWatchTimer != null)
+            {
+                _paintWatchTimer.Stop();
+                _paintWatchTimer.Tick -= PaintWatchTimer_Tick;
+                _paintWatchTimer.Dispose();
+                _paintWatchTimer = null;
+            }
+
+            _paintWatchPath = null;
+            _paintWatchImage = null;
+        }
+
         private void RemoveButton_Click(object sender, EventArgs e)
         {
             var index = _selectedImageIndex;
@@ -657,6 +911,8 @@ namespace BIMIssueManager.AddIn.Presentation
             {
                 return;
             }
+
+            StopPaintWatch();
 
             var confirmation = MessageBox.Show(
                 this,
