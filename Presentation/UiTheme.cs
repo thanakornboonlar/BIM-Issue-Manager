@@ -214,6 +214,58 @@ namespace BIMIssueManager.AddIn.Presentation
             button.TextAlign = ContentAlignment.MiddleCenter;
         }
 
+        internal static void DrawBottomBorder(Graphics graphics, Size clientSize)
+        {
+            using (var pen = new Pen(Line))
+            {
+                graphics.DrawLine(
+                    pen,
+                    0,
+                    clientSize.Height - 1,
+                    clientSize.Width,
+                    clientSize.Height - 1);
+            }
+        }
+
+        internal static void StyleInput(Control control)
+        {
+            if (control == null)
+            {
+                return;
+            }
+
+            control.Font = BodyFont;
+            control.BackColor = Surface;
+            control.ForeColor = Ink;
+
+            if (control is TextBox textBox)
+            {
+                textBox.BorderStyle = BorderStyle.FixedSingle;
+            }
+            else if (control is ListBox listBox)
+            {
+                listBox.BorderStyle = BorderStyle.FixedSingle;
+            }
+            else if (control is ComboBox comboBox)
+            {
+                comboBox.FlatStyle = FlatStyle.Flat;
+            }
+        }
+
+        internal static Label CreateHintLabel(string text)
+        {
+            return new Label
+            {
+                AutoEllipsis = true,
+                AutoSize = false,
+                Dock = DockStyle.Fill,
+                Font = SmallFont,
+                ForeColor = Ink3,
+                Text = text,
+                TextAlign = ContentAlignment.MiddleLeft
+            };
+        }
+
         internal static Label CreateFieldCaption(string text)
         {
             return new Label

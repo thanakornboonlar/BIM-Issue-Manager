@@ -6,6 +6,7 @@ using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Runtime.InteropServices;
+using System.Text;
 using System.Windows.Forms;
 using Autodesk.Navisworks.Api;
 using Autodesk.Navisworks.Api.Clash;
@@ -113,7 +114,7 @@ namespace BIMIssueManager.AddIn
 
                 var draft = new Issue(
                     title,
-                    result.Description,
+                    BuildClashDescription(test, result),
                     IssueStatus.Open,
                     IssuePriority.Normal,
                     sourceType: IssueSourceType.Clash,
@@ -234,6 +235,36 @@ namespace BIMIssueManager.AddIn
         public override bool SupportsMultipleItems()
         {
             return false;
+        }
+
+        private static string BuildClashDescription(ClashTest test, ClashResult result)
+        {
+            // The clash test name identifies where the result came from; keep the
+            // result's own description as a second paragraph when it exists.
+            var testName = test == null || string.IsNullOrWhiteSpace(test.DisplayName)
+                ? string.Empty
+                : test.DisplayName.Trim();
+            var resultDescription = result == null || string.IsNullOrWhiteSpace(result.Description)
+                ? string.Empty
+                : result.Description.Trim();
+
+            if (testName.Length == 0)
+            {
+                return resultDescription;
+            }
+
+            if (resultDescription.Length == 0
+                || string.Equals(resultDescription, testName, StringComparison.OrdinalIgnoreCase))
+            {
+                return testName;
+            }
+
+            var builder = new StringBuilder();
+            builder.Append("Clash Test: ").Append(testName);
+            builder.AppendLine();
+            builder.AppendLine();
+            builder.Append(resultDescription);
+            return builder.ToString();
         }
 
         private static ClashTest FindContainingTest(ClashResult result)

@@ -26,6 +26,8 @@ namespace BIMIssueManager.AddIn.Presentation
         private readonly TextBox _locationTextBox;
         private readonly ListBox _imagesListBox;
         private readonly List<Bitmap> _capturedSnapshots = new List<Bitmap>();
+        private IssueStatus _selectedStatus = IssueStatus.Open;
+        private IssuePriority _selectedPriority = IssuePriority.Normal;
 
         public Issue ResultIssue { get; private set; }
         public IList<Bitmap> CapturedSnapshots
@@ -106,7 +108,8 @@ namespace BIMIssueManager.AddIn.Presentation
             MinimizeBox = false;
             MaximizeBox = false;
             ShowInTaskbar = false;
-            ClientSize = new Size(620, 640);
+            ClientSize = new Size(700, 660);
+            UiTheme.ApplyForm(this);
 
             BuildLayout();
             LoadIssue(issue);
@@ -114,97 +117,313 @@ namespace BIMIssueManager.AddIn.Presentation
 
         private void BuildLayout()
         {
-            var layout = new TableLayoutPanel
-            {
-                Dock = DockStyle.Fill,
-                ColumnCount = 2,
-                RowCount = 10,
-                Padding = new Padding(12)
-            };
-            layout.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 115));
-            layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-            layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 38));
-            layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-            layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 38));
-            layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 38));
-            layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 38));
-            layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 38));
-            layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 38));
-            layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 38));
-            layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 112));
-            layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 48));
+            var saveButton = new Button { Text = "Save" };
+            UiTheme.StylePrimaryButton(saveButton);
+            saveButton.Click += SaveButton_Click;
 
-            AddField(layout, "Title", _titleTextBox, 0);
-            AddField(layout, "Description", _descriptionTextBox, 1);
-            AddField(layout, "Status", _statusComboBox, 2);
-            AddField(layout, "Priority", _priorityComboBox, 3);
-            AddField(layout, "Assignee", _assigneeTextBox, 4);
-            AddField(layout, "Due date", _dueDatePicker, 5);
-            AddField(layout, "Level", _levelTextBox, 6);
-            AddField(layout, "Location", _locationTextBox, 7);
-            AddField(layout, "Views to add", CreateImagesControl(), 8);
-
-            var buttons = new FlowLayoutPanel
-            {
-                Dock = DockStyle.Fill,
-                FlowDirection = FlowDirection.RightToLeft
-            };
-            var saveButton = new Button
-            {
-                Text = "Save",
-                AutoSize = true
-            };
             var cancelButton = new Button
             {
                 Text = "Cancel",
-                AutoSize = true,
                 DialogResult = DialogResult.Cancel
             };
-            saveButton.Click += SaveButton_Click;
-            buttons.Controls.Add(cancelButton);
-            buttons.Controls.Add(saveButton);
-            layout.Controls.Add(buttons, 1, 9);
+            UiTheme.StyleActionButton(cancelButton);
 
-            Controls.Add(layout);
+            var root = new TableLayoutPanel
+            {
+                BackColor = UiTheme.Canvas,
+                ColumnCount = 1,
+                Dock = DockStyle.Fill,
+                RowCount = 3
+            };
+            root.RowStyles.Add(new RowStyle(SizeType.Absolute, 58));
+            root.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+            root.RowStyles.Add(new RowStyle(SizeType.Absolute, 54));
+            root.Controls.Add(CreateHeaderBar(), 0, 0);
+            root.Controls.Add(CreateBodyPanel(), 0, 1);
+            root.Controls.Add(CreateFooterBar(saveButton, cancelButton), 0, 2);
+
+            Controls.Add(root);
             AcceptButton = saveButton;
             CancelButton = cancelButton;
         }
 
-        private Control CreateImagesControl()
+        private Control CreateHeaderBar()
         {
-            var container = new TableLayoutPanel
+            var header = new Panel
             {
+                BackColor = UiTheme.Surface,
+                Dock = DockStyle.Fill,
+                Padding = new Padding(16, 6, 16, 6)
+            };
+            header.Paint += (sender, args) => UiTheme.DrawBottomBorder(
+                args.Graphics,
+                header.ClientSize);
+
+            var layout = new TableLayoutPanel
+            {
+                BackColor = UiTheme.Surface,
+                ColumnCount = 1,
+                Dock = DockStyle.Fill,
+                RowCount = 2
+            };
+            layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+            layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 18));
+
+            layout.Controls.Add(
+                new Label
+                {
+                    AutoEllipsis = true,
+                    Dock = DockStyle.Fill,
+                    Font = UiTheme.TitleFont,
+                    ForeColor = UiTheme.Ink,
+                    Text = _isNewIssue
+                        ? (_sourceType == IssueSourceType.Clash
+                            ? "New issue from clash"
+                            : "New issue")
+                        : "Edit issue",
+                    TextAlign = ContentAlignment.MiddleLeft
+                },
+                0,
+                0);
+
+            layout.Controls.Add(
+                new Label
+                {
+                    AutoEllipsis = true,
+                    Dock = DockStyle.Fill,
+                    Font = UiTheme.SmallFont,
+                    ForeColor = UiTheme.Ink3,
+                    Text = GetHeaderSubtitle(),
+                    TextAlign = ContentAlignment.MiddleLeft
+                },
+                0,
+                1);
+
+            header.Controls.Add(layout);
+            return header;
+        }
+
+        private string GetHeaderSubtitle()
+        {
+            if (_isNewIssue)
+            {
+                return _sourceType == IssueSourceType.Clash
+                    ? "Review the details pulled from the clash result, then save."
+                    : "Describe the issue, then set status and priority.";
+            }
+
+            var displayId = _originalIssue == null
+                ? string.Empty
+                : _originalIssue.DisplayId;
+            var subtitle = "Source: " + _sourceType;
+            return string.IsNullOrEmpty(displayId)
+                ? subtitle
+                : displayId + " · " + subtitle;
+        }
+
+        private Control CreateBodyPanel()
+        {
+            var body = new TableLayoutPanel
+            {
+                BackColor = UiTheme.Canvas,
+                ColumnCount = 1,
+                Dock = DockStyle.Fill,
+                Padding = new Padding(16, 10, 16, 6),
+                RowCount = 6
+            };
+            body.RowStyles.Add(new RowStyle(SizeType.Absolute, 50));
+            body.RowStyles.Add(new RowStyle(SizeType.Absolute, 132));
+            body.RowStyles.Add(new RowStyle(SizeType.Absolute, 50));
+            body.RowStyles.Add(new RowStyle(SizeType.Absolute, 50));
+            body.RowStyles.Add(new RowStyle(SizeType.Absolute, 50));
+            body.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+
+            body.Controls.Add(
+                CreateFieldBlock("Title", _titleTextBox, new Padding(0, 2, 0, 2)),
+                0,
+                0);
+            body.Controls.Add(
+                CreateFieldBlock("Description", _descriptionTextBox, new Padding(0, 2, 0, 2)),
+                0,
+                1);
+            body.Controls.Add(
+                CreateFieldRow(
+                    CreateFieldBlock("Status", _statusComboBox, new Padding(0, 2, 8, 2)),
+                    CreateFieldBlock("Priority", _priorityComboBox, new Padding(8, 2, 0, 2))),
+                0,
+                2);
+            body.Controls.Add(
+                CreateFieldRow(
+                    CreateFieldBlock("Assignee", _assigneeTextBox, new Padding(0, 2, 8, 2)),
+                    CreateFieldBlock("Due date", _dueDatePicker, new Padding(8, 2, 0, 2))),
+                0,
+                3);
+            body.Controls.Add(
+                CreateFieldRow(
+                    CreateFieldBlock("Level", _levelTextBox, new Padding(0, 2, 8, 2)),
+                    CreateFieldBlock("Location", _locationTextBox, new Padding(8, 2, 0, 2))),
+                0,
+                4);
+            body.Controls.Add(CreateViewsBlock(), 0, 5);
+            return body;
+        }
+
+        private static Control CreateFieldRow(Control left, Control right)
+        {
+            var row = new TableLayoutPanel
+            {
+                BackColor = UiTheme.Canvas,
                 ColumnCount = 2,
                 Dock = DockStyle.Fill,
+                Margin = new Padding(0),
+                RowCount = 1
+            };
+            row.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
+            row.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
+            row.Controls.Add(left, 0, 0);
+            row.Controls.Add(right, 1, 0);
+            return row;
+        }
+
+        private static Control CreateFieldBlock(
+            string caption,
+            Control control,
+            Padding margin)
+        {
+            UiTheme.StyleInput(control);
+            control.Dock = DockStyle.Fill;
+            control.Margin = new Padding(0, 2, 0, 0);
+
+            var block = new TableLayoutPanel
+            {
+                BackColor = UiTheme.Canvas,
+                ColumnCount = 1,
+                Dock = DockStyle.Fill,
+                Margin = margin,
+                RowCount = 2
+            };
+            block.RowStyles.Add(new RowStyle(SizeType.Absolute, 16));
+            block.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+            block.Controls.Add(UiTheme.CreateFieldCaption(caption), 0, 0);
+            block.Controls.Add(control, 0, 1);
+            return block;
+        }
+
+        private Control CreateViewsBlock()
+        {
+            var block = new TableLayoutPanel
+            {
+                BackColor = UiTheme.Canvas,
+                ColumnCount = 1,
+                Dock = DockStyle.Fill,
+                Margin = new Padding(0, 8, 0, 0),
+                RowCount = 3
+            };
+            block.RowStyles.Add(new RowStyle(SizeType.Absolute, 16));
+            block.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+            block.RowStyles.Add(new RowStyle(SizeType.Absolute, 22));
+            block.Controls.Add(UiTheme.CreateFieldCaption("Views to add"), 0, 0);
+            block.Controls.Add(CreateImagesControl(), 0, 1);
+            block.Controls.Add(
+                UiTheme.CreateHintLabel(
+                    "Captured pictures are attached to this issue when you save."),
+                0,
+                2);
+            return block;
+        }
+
+        private Control CreateImagesControl()
+        {
+            UiTheme.StyleInput(_imagesListBox);
+            _imagesListBox.Dock = DockStyle.Fill;
+            _imagesListBox.Margin = new Padding(0, 2, 8, 0);
+
+            var container = new TableLayoutPanel
+            {
+                BackColor = UiTheme.Canvas,
+                ColumnCount = 2,
+                Dock = DockStyle.Fill,
+                Margin = new Padding(0),
                 RowCount = 1
             };
             container.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-            container.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 148));
+            container.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 168));
             container.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
             container.Controls.Add(_imagesListBox, 0, 0);
 
             var actions = new FlowLayoutPanel
             {
+                BackColor = UiTheme.Canvas,
                 Dock = DockStyle.Fill,
                 FlowDirection = FlowDirection.TopDown,
+                Margin = new Padding(0),
+                Padding = new Padding(0),
                 WrapContents = false
             };
-            var addButton = new Button
-            {
-                Text = "Capture current view",
-                AutoSize = true
-            };
-            var removeButton = new Button
-            {
-                Text = "Remove",
-                AutoSize = true
-            };
+            var addButton = new Button { Text = "Capture view" };
+            UiTheme.StyleActionButton(addButton);
+            var removeButton = new Button { Text = "Remove" };
+            UiTheme.StyleDangerButton(removeButton);
             addButton.Click += CaptureViewButton_Click;
             removeButton.Click += RemoveImageButton_Click;
             actions.Controls.Add(addButton);
             actions.Controls.Add(removeButton);
             container.Controls.Add(actions, 1, 0);
             return container;
+        }
+
+        private static Control CreateFooterBar(Button saveButton, Button cancelButton)
+        {
+            var footer = new Panel
+            {
+                BackColor = UiTheme.Surface,
+                Dock = DockStyle.Fill,
+                Padding = new Padding(16, 8, 16, 8)
+            };
+            footer.Paint += (sender, args) =>
+            {
+                using (var pen = new Pen(UiTheme.Line))
+                {
+                    args.Graphics.DrawLine(
+                        pen,
+                        0,
+                        0,
+                        footer.ClientSize.Width,
+                        0);
+                }
+            };
+
+            var layout = new TableLayoutPanel
+            {
+                BackColor = UiTheme.Surface,
+                ColumnCount = 2,
+                Dock = DockStyle.Fill,
+                RowCount = 1
+            };
+            layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+            layout.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+            layout.Controls.Add(
+                UiTheme.CreateHintLabel("Title, status and priority are required."),
+                0,
+                0);
+
+            var buttons = new FlowLayoutPanel
+            {
+                AutoSize = true,
+                AutoSizeMode = AutoSizeMode.GrowAndShrink,
+                BackColor = UiTheme.Surface,
+                FlowDirection = FlowDirection.RightToLeft,
+                Margin = new Padding(0),
+                Padding = new Padding(0),
+                WrapContents = false
+            };
+            buttons.Anchor = AnchorStyles.Right;
+            buttons.Controls.Add(cancelButton);
+            buttons.Controls.Add(saveButton);
+            layout.Controls.Add(buttons, 1, 0);
+
+            footer.Controls.Add(layout);
+            return footer;
         }
 
         private void CaptureViewButton_Click(object sender, EventArgs e)
@@ -330,36 +549,19 @@ namespace BIMIssueManager.AddIn.Presentation
             base.Dispose(disposing);
         }
 
-        private static void AddField(
-            TableLayoutPanel layout,
-            string labelText,
-            Control control,
-            int row)
-        {
-            var label = new Label
-            {
-                Text = labelText,
-                Dock = DockStyle.Fill,
-                TextAlign = ContentAlignment.MiddleLeft
-            };
-            control.Dock = DockStyle.Fill;
-            layout.Controls.Add(label, 0, row);
-            layout.Controls.Add(control, 1, row);
-        }
-
         private void LoadIssue(Issue issue)
         {
             if (issue == null)
             {
-                _statusComboBox.SelectedItem = IssueStatus.Open;
-                _priorityComboBox.SelectedItem = IssuePriority.Normal;
+                _selectedStatus = IssueStatus.Open;
+                _selectedPriority = IssuePriority.Normal;
                 return;
             }
 
             _titleTextBox.Text = issue.Title;
             _descriptionTextBox.Text = issue.Description;
-            _statusComboBox.SelectedItem = issue.Status;
-            _priorityComboBox.SelectedItem = issue.Priority;
+            _selectedStatus = issue.Status;
+            _selectedPriority = issue.Priority;
             _assigneeTextBox.Text = issue.Assignee;
             _levelTextBox.Text = issue.Level;
             _locationTextBox.Text = issue.Location;
@@ -370,12 +572,26 @@ namespace BIMIssueManager.AddIn.Presentation
             }
         }
 
+        protected override void OnLoad(EventArgs e)
+        {
+            base.OnLoad(e);
+
+            // ComboBox selections bound through DataSource are reset when the
+            // control handle is created, so apply them once the form is loaded.
+            _statusComboBox.SelectedItem = _selectedStatus;
+            _priorityComboBox.SelectedItem = _selectedPriority;
+        }
+
         private void SaveButton_Click(object sender, EventArgs e)
         {
             var title = _titleTextBox.Text;
             var description = _descriptionTextBox.Text;
-            var status = (IssueStatus)_statusComboBox.SelectedItem;
-            var priority = (IssuePriority)_priorityComboBox.SelectedItem;
+            var status = _statusComboBox.SelectedItem is IssueStatus
+                ? (IssueStatus)_statusComboBox.SelectedItem
+                : _selectedStatus;
+            var priority = _priorityComboBox.SelectedItem is IssuePriority
+                ? (IssuePriority)_priorityComboBox.SelectedItem
+                : _selectedPriority;
             var assignee = _assigneeTextBox.Text;
             DateTime? dueDate = _dueDatePicker.Checked
                 ? (DateTime?)_dueDatePicker.Value.Date

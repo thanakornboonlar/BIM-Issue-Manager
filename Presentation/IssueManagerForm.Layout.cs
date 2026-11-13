@@ -573,15 +573,7 @@ namespace BIMIssueManager.AddIn.Presentation
 
         private static void DrawBottomBorder(Graphics graphics, Size clientSize)
         {
-            using (var pen = new Pen(UiTheme.Line))
-            {
-                graphics.DrawLine(
-                    pen,
-                    0,
-                    clientSize.Height - 1,
-                    clientSize.Width,
-                    clientSize.Height - 1);
-            }
+            UiTheme.DrawBottomBorder(graphics, clientSize);
         }
 
         private void IssuesGrid_CellPainting(

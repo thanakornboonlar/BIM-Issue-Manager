@@ -432,17 +432,22 @@ namespace BIMIssueManager.AddIn.Presentation
                 FormBorderStyle = FormBorderStyle.FixedDialog,
                 MinimizeBox = false,
                 MaximizeBox = false,
-                ShowInTaskbar = false,
-                ClientSize = new System.Drawing.Size(340, 300)
+                ShowIcon = false,
+                ShowInTaskbar = false
             })
             {
+                UiTheme.ApplyForm(dialog);
+
                 var checkedList = new CheckedListBox
                 {
                     CheckOnClick = true,
                     DisplayMember = "DisplayName",
                     Dock = DockStyle.Fill,
-                    IntegralHeight = false
+                    IntegralHeight = false,
+                    Margin = new Padding(0)
                 };
+                UiTheme.StyleInput(checkedList);
+                checkedList.Font = UiTheme.BodyFont;
                 foreach (var option in options)
                 {
                     var index = checkedList.Items.Add(option);
@@ -451,36 +456,74 @@ namespace BIMIssueManager.AddIn.Presentation
                         selectedValues.Contains(option.Value));
                 }
 
-                var buttons = new FlowLayoutPanel
+                var header = new Panel
                 {
-                    Dock = DockStyle.Bottom,
-                    Height = 42,
-                    FlowDirection = FlowDirection.RightToLeft,
-                    Padding = new Padding(4),
-                    WrapContents = false
+                    BackColor = UiTheme.Surface,
+                    Dock = DockStyle.Fill,
+                    Padding = new Padding(14, 6, 14, 6)
                 };
+                header.Paint += (sender, args) => UiTheme.DrawBottomBorder(
+                    args.Graphics,
+                    header.ClientSize);
+                var headerLayout = new TableLayoutPanel
+                {
+                    BackColor = UiTheme.Surface,
+                    ColumnCount = 1,
+                    Dock = DockStyle.Fill,
+                    RowCount = 2
+                };
+                headerLayout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+                headerLayout.RowStyles.Add(new RowStyle(SizeType.Absolute, 18));
+                headerLayout.Controls.Add(
+                    new Label
+                    {
+                        AutoEllipsis = true,
+                        Dock = DockStyle.Fill,
+                        Font = UiTheme.TitleFont,
+                        ForeColor = UiTheme.Ink,
+                        Text = title,
+                        TextAlign = ContentAlignment.MiddleLeft
+                    },
+                    0,
+                    0);
+                headerLayout.Controls.Add(
+                    new Label
+                    {
+                        AutoEllipsis = true,
+                        Dock = DockStyle.Fill,
+                        Font = UiTheme.SmallFont,
+                        ForeColor = UiTheme.Ink3,
+                        Text = "Selecting nothing shows every value.",
+                        TextAlign = ContentAlignment.MiddleLeft
+                    },
+                    0,
+                    1);
+                header.Controls.Add(headerLayout);
+
+                var listHost = new Panel
+                {
+                    BackColor = UiTheme.Canvas,
+                    Dock = DockStyle.Fill,
+                    Padding = new Padding(14, 10, 14, 10)
+                };
+                listHost.Controls.Add(checkedList);
+
                 var applyButton = new Button
                 {
                     Text = "Apply",
-                    DialogResult = DialogResult.OK,
-                    AutoSize = true
+                    DialogResult = DialogResult.OK
                 };
+                UiTheme.StylePrimaryButton(applyButton);
                 var cancelButton = new Button
                 {
                     Text = "Cancel",
-                    DialogResult = DialogResult.Cancel,
-                    AutoSize = true
+                    DialogResult = DialogResult.Cancel
                 };
-                var clearButton = new Button
-                {
-                    Text = "Clear",
-                    AutoSize = true
-                };
-                var selectAllButton = new Button
-                {
-                    Text = "Select all",
-                    AutoSize = true
-                };
+                UiTheme.StyleActionButton(cancelButton);
+                var clearButton = new Button { Text = "Clear" };
+                UiTheme.StyleFilterButton(clearButton, false);
+                var selectAllButton = new Button { Text = "Select all" };
+                UiTheme.StyleFilterButton(selectAllButton, false);
                 clearButton.Click += (sender, args) =>
                 {
                     for (var index = 0; index < checkedList.Items.Count; index++)
@@ -496,14 +539,89 @@ namespace BIMIssueManager.AddIn.Presentation
                     }
                 };
 
-                buttons.Controls.Add(applyButton);
-                buttons.Controls.Add(cancelButton);
-                buttons.Controls.Add(clearButton);
-                buttons.Controls.Add(selectAllButton);
-                dialog.Controls.Add(checkedList);
-                dialog.Controls.Add(buttons);
+                var footer = new Panel
+                {
+                    BackColor = UiTheme.Surface,
+                    Dock = DockStyle.Fill,
+                    Padding = new Padding(14, 8, 14, 8)
+                };
+                footer.Paint += (sender, args) =>
+                {
+                    using (var pen = new Pen(UiTheme.Line))
+                    {
+                        args.Graphics.DrawLine(
+                            pen,
+                            0,
+                            0,
+                            footer.ClientSize.Width,
+                            0);
+                    }
+                };
+                var footerLayout = new TableLayoutPanel
+                {
+                    BackColor = UiTheme.Surface,
+                    ColumnCount = 2,
+                    Dock = DockStyle.Fill,
+                    RowCount = 1
+                };
+                footerLayout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+                footerLayout.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+
+                var leftButtons = new FlowLayoutPanel
+                {
+                    AutoSize = true,
+                    AutoSizeMode = AutoSizeMode.GrowAndShrink,
+                    BackColor = UiTheme.Surface,
+                    FlowDirection = FlowDirection.LeftToRight,
+                    Margin = new Padding(0),
+                    Padding = new Padding(0),
+                    WrapContents = false
+                };
+                leftButtons.Anchor = AnchorStyles.Left;
+                leftButtons.Controls.Add(selectAllButton);
+                leftButtons.Controls.Add(clearButton);
+
+                var rightButtons = new FlowLayoutPanel
+                {
+                    AutoSize = true,
+                    AutoSizeMode = AutoSizeMode.GrowAndShrink,
+                    BackColor = UiTheme.Surface,
+                    FlowDirection = FlowDirection.RightToLeft,
+                    Margin = new Padding(0),
+                    Padding = new Padding(0),
+                    WrapContents = false
+                };
+                rightButtons.Anchor = AnchorStyles.Right;
+                rightButtons.Controls.Add(cancelButton);
+                rightButtons.Controls.Add(applyButton);
+
+                footerLayout.Controls.Add(leftButtons, 0, 0);
+                footerLayout.Controls.Add(rightButtons, 1, 0);
+                footer.Controls.Add(footerLayout);
+
+                var shell = new TableLayoutPanel
+                {
+                    BackColor = UiTheme.Canvas,
+                    ColumnCount = 1,
+                    Dock = DockStyle.Fill,
+                    RowCount = 3
+                };
+                shell.RowStyles.Add(new RowStyle(SizeType.Absolute, 54));
+                shell.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+                shell.RowStyles.Add(new RowStyle(SizeType.Absolute, 54));
+                shell.Controls.Add(header, 0, 0);
+                shell.Controls.Add(listHost, 0, 1);
+                shell.Controls.Add(footer, 0, 2);
+
+                dialog.Controls.Add(shell);
                 dialog.AcceptButton = applyButton;
                 dialog.CancelButton = cancelButton;
+
+                // Grow with the option count so short lists do not leave dead space.
+                var rowHeight = Math.Max(24, checkedList.ItemHeight + 8);
+                dialog.ClientSize = new System.Drawing.Size(
+                    360,
+                    Math.Min(460, Math.Max(240, 132 + (rowHeight * checkedList.Items.Count))));
 
                 if (dialog.ShowDialog(owner) != DialogResult.OK)
                 {
