@@ -2111,8 +2111,8 @@ namespace BIMIssueManager.AddIn.Presentation
 
             var confirmation = MessageBox.Show(
                 this,
-                "Delete issue \"" + issue.Title + "\"? Its history and attached images will also be deleted. "
-                    + "Any saved viewpoint in the Navisworks model will remain.",
+                "Delete issue \"" + issue.Title + "\"? Its history, attached images "
+                    + "and linked saved viewpoint will also be deleted.",
                 "Delete issue",
                 MessageBoxButtons.YesNo,
                 MessageBoxIcon.Warning);
@@ -2123,15 +2123,76 @@ namespace BIMIssueManager.AddIn.Presentation
 
             RunStorageAction(() =>
             {
+                var issueRemoved = false;
                 try
                 {
                     _imageService.DeleteIssue(issue.Id);
+                    issueRemoved = true;
+                }
+                catch (IOException)
+                {
+                    // The issue row is already gone; only some image files were left behind.
+                    issueRemoved = true;
+                    throw;
                 }
                 finally
                 {
+                    if (issueRemoved)
+                    {
+                        RemoveIssueViewpoint(issue);
+                    }
+
                     ReloadIssues();
                 }
             });
+        }
+
+        /// <summary>
+        /// Drop the saved viewpoint that belonged to a deleted issue so the model
+        /// does not keep orphaned entries in the "BIM Issue Manager" folder.
+        /// </summary>
+        private void RemoveIssueViewpoint(Issue issue)
+        {
+            Guid viewpointId;
+            if (!Guid.TryParse(issue.ViewpointReference, out viewpointId))
+            {
+                return;
+            }
+
+            var document = GetActiveDocumentForModel(false);
+            if (document == null)
+            {
+                ShowViewpointDeleteWarning(
+                    "The model is not the active Navisworks document, so its saved viewpoint was not deleted.");
+                return;
+            }
+
+            try
+            {
+                if (!ViewpointLibrary.RemoveIfPresent(document, viewpointId))
+                {
+                    ShowViewpointDeleteWarning(
+                        "Navisworks did not remove the saved viewpoint from the model.");
+                }
+            }
+            catch (Exception exception) when (IsViewpointOperationError(exception))
+            {
+                ShowViewpointDeleteWarning(exception.Message);
+            }
+        }
+
+        private void ShowViewpointDeleteWarning(string detail)
+        {
+            MessageBox.Show(
+                this,
+                "The issue was deleted, but its saved viewpoint could not be removed from the model."
+                    + Environment.NewLine
+                    + detail
+                    + Environment.NewLine
+                    + "You can delete the viewpoint from the Saved Viewpoints panel in Navisworks.",
+                "BIM Issue Manager",
+                MessageBoxButtons.OK,
+                MessageBoxIcon.Warning);
         }
 
         private void ExportExcelButton_Click(object sender, EventArgs e)

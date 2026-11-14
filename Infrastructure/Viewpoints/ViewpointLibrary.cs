@@ -112,15 +112,45 @@ namespace BIMIssueManager.AddIn.Infrastructure.Viewpoints
 
         internal static bool TryRemove(Document document, Guid viewpointId)
         {
+            return RemoveIfPresent(document, viewpointId);
+        }
+
+        /// <summary>
+        /// Removes the viewpoint when it is still in the document.
+        /// </summary>
+        /// <returns>
+        /// False only when a viewpoint was found but Navisworks refused to remove
+        /// it; a viewpoint that is already gone counts as removed.
+        /// </returns>
+        internal static bool RemoveIfPresent(Document document, Guid viewpointId)
+        {
             if (document == null || viewpointId == Guid.Empty)
             {
-                return false;
+                return true;
+            }
+
+            SavedItem item;
+            try
+            {
+                item = document.SavedViewpoints.ResolveGuid(viewpointId);
+            }
+            catch (ArgumentException)
+            {
+                return true;
+            }
+            catch (InvalidOperationException)
+            {
+                return true;
+            }
+
+            if (item == null)
+            {
+                return true;
             }
 
             try
             {
-                var item = document.SavedViewpoints.ResolveGuid(viewpointId);
-                return item != null && document.SavedViewpoints.Remove(item);
+                return document.SavedViewpoints.Remove(item);
             }
             catch (ArgumentException)
             {
