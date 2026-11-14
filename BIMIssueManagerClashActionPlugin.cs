@@ -13,6 +13,8 @@ using Autodesk.Navisworks.Api.Clash;
 using Autodesk.Navisworks.Api.Plugins;
 using BIMIssueManager.AddIn.Domain;
 using BIMIssueManager.AddIn.Infrastructure.Images;
+using BIMIssueManager.AddIn.Infrastructure.SQLite;
+using BIMIssueManager.AddIn.Infrastructure.Viewpoints;
 using BIMIssueManager.AddIn.Presentation;
 
 namespace BIMIssueManager.AddIn
@@ -185,6 +187,8 @@ namespace BIMIssueManager.AddIn
                         {
                             ShowSnapshotSaveError(exception);
                         }
+
+                        SaveIssueViewpoint(database, document, result, issue);
                     }
                 }
             }
@@ -265,6 +269,93 @@ namespace BIMIssueManager.AddIn
             builder.AppendLine();
             builder.Append(resultDescription);
             return builder.ToString();
+        }
+
+        /// <summary>
+        /// Gives the new clash issue its own viewpoint inside the "BIM Issue
+        /// Manager" folder. The issue is already stored, so a failure only warns.
+        /// </summary>
+        private static void SaveIssueViewpoint(
+            IssueDatabase database,
+            Document document,
+            ClashResult result,
+            Issue issue)
+        {
+            SavedViewpoint savedViewpoint = null;
+            try
+            {
+                var name = ViewpointLibrary.CreateIssueName(issue);
+                var clashViewpoint = GetClashViewpoint(document, result);
+                savedViewpoint = clashViewpoint == null
+                    ? ViewpointLibrary.SaveFromCurrentView(document, name)
+                    : ViewpointLibrary.SaveFromViewpoint(document, clashViewpoint, name);
+
+                if (savedViewpoint.Guid == Guid.Empty)
+                {
+                    throw new InvalidOperationException(
+                        "Navisworks did not assign an identifier to the saved viewpoint.");
+                }
+
+                database.UpdateViewpointReference(
+                    issue.Id,
+                    savedViewpoint.Guid.ToString("D"));
+            }
+            catch (Exception exception) when (IsViewpointOperationError(exception))
+            {
+                if (savedViewpoint != null)
+                {
+                    ViewpointLibrary.TryRemove(document, savedViewpoint.Guid);
+                }
+
+                ShowViewpointSaveWarning(exception);
+            }
+        }
+
+        private static Viewpoint GetClashViewpoint(Document document, ClashResult result)
+        {
+            try
+            {
+                // The clash viewpoint frames the clash itself, which is what the
+                // user expects to see when they jump back from the issue.
+                var clashDocument = document.Clash as DocumentClash;
+                var tests = clashDocument == null ? null : clashDocument.TestsData;
+                return tests == null ? null : tests.TestsViewpointForResult(result);
+            }
+            catch (ArgumentException)
+            {
+                return null;
+            }
+            catch (InvalidOperationException)
+            {
+                return null;
+            }
+        }
+
+        private static bool IsViewpointOperationError(Exception exception)
+        {
+            return exception is DbException
+                || exception is InvalidDataException
+                || exception is UnauthorizedAccessException
+                || exception is BadImageFormatException
+                || exception is IOException
+                || exception is InvalidOperationException
+                || exception is ArgumentException
+                || exception is NotSupportedException
+                || exception is CanceledOperationException
+                || exception is ExternalException;
+        }
+
+        private static void ShowViewpointSaveWarning(Exception exception)
+        {
+            MessageBox.Show(
+                "The clash issue was created, but its Navisworks viewpoint could not be saved."
+                    + Environment.NewLine
+                    + exception.Message
+                    + Environment.NewLine
+                    + "You can link a viewpoint later with Save viewpoint in BIM Issue Manager.",
+                "BIM Issue Manager",
+                MessageBoxButtons.OK,
+                MessageBoxIcon.Warning);
         }
 
         private static ClashTest FindContainingTest(ClashResult result)

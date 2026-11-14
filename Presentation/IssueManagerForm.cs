@@ -15,6 +15,7 @@ using BIMIssueManager.AddIn.Infrastructure.Bcf;
 using BIMIssueManager.AddIn.Infrastructure.Excel;
 using BIMIssueManager.AddIn.Infrastructure.Images;
 using BIMIssueManager.AddIn.Infrastructure.SQLite;
+using BIMIssueManager.AddIn.Infrastructure.Viewpoints;
 
 namespace BIMIssueManager.AddIn.Presentation
 {
@@ -1668,57 +1669,33 @@ namespace BIMIssueManager.AddIn.Presentation
                 return;
             }
 
-            var savedViewpoints = document.SavedViewpoints;
             Guid previousViewpointId;
             var hasPreviousViewpointId = Guid.TryParse(
                 issue.ViewpointReference,
                 out previousViewpointId);
-            SavedViewpoint newViewpoint = null;
+            var name = ViewpointLibrary.CreateIssueName(issue);
+            SavedViewpoint savedViewpoint = null;
+            var created = false;
 
             try
             {
-                var capturedViewpoint = savedViewpoints.CaptureRuntimeOverrides();
-                if (capturedViewpoint == null)
+                if (hasPreviousViewpointId)
                 {
-                    throw new InvalidOperationException(
-                        "Navisworks did not return a viewpoint for the current view.");
+                    // Updating in place keeps the name and folder position of the
+                    // viewpoint that was created with the issue.
+                    savedViewpoint = ViewpointLibrary.ReplaceFromCurrentView(
+                        document,
+                        previousViewpointId,
+                        name);
                 }
 
-                var newIndex = savedViewpoints.Value.Count;
-                savedViewpoints.AddCopy(capturedViewpoint);
-                if (savedViewpoints.Value.Count <= newIndex)
+                if (savedViewpoint == null)
                 {
-                    throw new InvalidOperationException(
-                        "Navisworks did not add the new saved viewpoint.");
+                    savedViewpoint = ViewpointLibrary.SaveFromCurrentView(document, name);
+                    created = true;
                 }
 
-                newViewpoint = savedViewpoints.Value[newIndex] as SavedViewpoint;
-                if (newViewpoint == null)
-                {
-                    throw new InvalidOperationException(
-                        "Navisworks added an unsupported saved viewpoint.");
-                }
-
-                savedViewpoints.EditDisplayName(
-                    newViewpoint,
-                    "BIM Issue Manager - " + issue.Title);
-            }
-            catch (ArgumentException exception)
-            {
-                RemoveUnreferencedViewpoint(savedViewpoints, newViewpoint);
-                ShowViewpointError(exception);
-                return;
-            }
-            catch (InvalidOperationException exception)
-            {
-                RemoveUnreferencedViewpoint(savedViewpoints, newViewpoint);
-                ShowViewpointError(exception);
-                return;
-            }
-
-            try
-            {
-                if (newViewpoint.Guid == Guid.Empty)
+                if (savedViewpoint.Guid == Guid.Empty)
                 {
                     throw new InvalidOperationException(
                         "Navisworks did not assign an identifier to the saved viewpoint.");
@@ -1726,48 +1703,17 @@ namespace BIMIssueManager.AddIn.Presentation
 
                 _database.UpdateViewpointReference(
                     issue.Id,
-                    newViewpoint.Guid.ToString("D"));
+                    savedViewpoint.Guid.ToString("D"));
             }
-            catch (DbException exception)
+            catch (Exception exception) when (IsViewpointOperationError(exception))
             {
-                RemoveUnreferencedViewpoint(savedViewpoints, newViewpoint);
-                ShowStorageError(exception);
-                return;
-            }
-            catch (InvalidDataException exception)
-            {
-                RemoveUnreferencedViewpoint(savedViewpoints, newViewpoint);
-                ShowStorageError(exception);
-                return;
-            }
-            catch (UnauthorizedAccessException exception)
-            {
-                RemoveUnreferencedViewpoint(savedViewpoints, newViewpoint);
-                ShowStorageError(exception);
-                return;
-            }
-            catch (BadImageFormatException exception)
-            {
-                RemoveUnreferencedViewpoint(savedViewpoints, newViewpoint);
-                ShowStorageError(exception);
-                return;
-            }
-            catch (IOException exception)
-            {
-                RemoveUnreferencedViewpoint(savedViewpoints, newViewpoint);
-                ShowStorageError(exception);
-                return;
-            }
-            catch (InvalidOperationException exception)
-            {
-                RemoveUnreferencedViewpoint(savedViewpoints, newViewpoint);
-                ShowStorageError(exception);
-                return;
-            }
+                if (created && savedViewpoint != null)
+                {
+                    ViewpointLibrary.TryRemove(document, savedViewpoint.Guid);
+                }
 
-            if (hasPreviousViewpointId && previousViewpointId != newViewpoint.Guid)
-            {
-                RemovePreviousViewpoint(savedViewpoints, previousViewpointId);
+                ShowViewpointError(exception);
+                return;
             }
 
             ReloadIssues();
@@ -1777,6 +1723,76 @@ namespace BIMIssueManager.AddIn.Presentation
                 "BIM Issue Manager",
                 MessageBoxButtons.OK,
                 MessageBoxIcon.Information);
+        }
+
+        /// <summary>
+        /// Gives a new issue its own viewpoint in the "BIM Issue Manager" folder.
+        /// The issue is already stored, so a failure here only warns the user.
+        /// </summary>
+        private void SaveCreatedIssueViewpoint(Issue issue, Viewpoint viewpoint)
+        {
+            var document = GetActiveDocumentForModel(false);
+            if (document == null)
+            {
+                ShowViewpointNotSavedWarning(
+                    "The active Navisworks document is not available for this model.");
+                return;
+            }
+
+            SavedViewpoint savedViewpoint = null;
+            try
+            {
+                var name = ViewpointLibrary.CreateIssueName(issue);
+                savedViewpoint = viewpoint == null
+                    ? ViewpointLibrary.SaveFromCurrentView(document, name)
+                    : ViewpointLibrary.SaveFromViewpoint(document, viewpoint, name);
+
+                if (savedViewpoint.Guid == Guid.Empty)
+                {
+                    throw new InvalidOperationException(
+                        "Navisworks did not assign an identifier to the saved viewpoint.");
+                }
+
+                _database.UpdateViewpointReference(
+                    issue.Id,
+                    savedViewpoint.Guid.ToString("D"));
+            }
+            catch (Exception exception) when (IsViewpointOperationError(exception))
+            {
+                if (savedViewpoint != null)
+                {
+                    ViewpointLibrary.TryRemove(document, savedViewpoint.Guid);
+                }
+
+                ShowViewpointNotSavedWarning(exception.Message);
+            }
+        }
+
+        private static bool IsViewpointOperationError(Exception exception)
+        {
+            return exception is DbException
+                || exception is InvalidDataException
+                || exception is UnauthorizedAccessException
+                || exception is BadImageFormatException
+                || exception is IOException
+                || exception is InvalidOperationException
+                || exception is ArgumentException
+                || exception is NotSupportedException
+                || exception is ExternalException;
+        }
+
+        private void ShowViewpointNotSavedWarning(string detail)
+        {
+            MessageBox.Show(
+                this,
+                "The issue was saved, but its Navisworks viewpoint could not be created."
+                    + Environment.NewLine
+                    + detail
+                    + Environment.NewLine
+                    + "You can link a viewpoint later with Save viewpoint.",
+                "BIM Issue Manager",
+                MessageBoxButtons.OK,
+                MessageBoxIcon.Warning);
         }
 
         private void GoToViewpointButton_Click(object sender, EventArgs e)
@@ -1888,17 +1904,26 @@ namespace BIMIssueManager.AddIn.Presentation
 
         private Document GetActiveDocumentForModel()
         {
+            return GetActiveDocumentForModel(true);
+        }
+
+        private Document GetActiveDocumentForModel(bool showMessages)
+        {
             var document = Autodesk.Navisworks.Api.Application.ActiveDocument;
             if (document == null
                 || document.IsClear
                 || string.IsNullOrWhiteSpace(document.FileName))
             {
-                MessageBox.Show(
-                    this,
-                    "Please open and save a Navisworks document before using viewpoints.",
-                    "BIM Issue Manager",
-                    MessageBoxButtons.OK,
-                    MessageBoxIcon.Warning);
+                if (showMessages)
+                {
+                    MessageBox.Show(
+                        this,
+                        "Please open and save a Navisworks document before using viewpoints.",
+                        "BIM Issue Manager",
+                        MessageBoxButtons.OK,
+                        MessageBoxIcon.Warning);
+                }
+
                 return null;
             }
 
@@ -1907,84 +1932,20 @@ namespace BIMIssueManager.AddIn.Presentation
                 _modelKey,
                 StringComparison.OrdinalIgnoreCase))
             {
-                MessageBox.Show(
-                    this,
-                    "The active Navisworks document does not match the model linked to this issue list.",
-                    "BIM Issue Manager",
-                    MessageBoxButtons.OK,
-                    MessageBoxIcon.Warning);
-                return null;
-            }
-
-            return document;
-        }
-
-        private void RemoveUnreferencedViewpoint(
-            Autodesk.Navisworks.Api.DocumentParts.DocumentSavedViewpoints savedViewpoints,
-            SavedViewpoint viewpoint)
-        {
-            if (viewpoint == null)
-            {
-                return;
-            }
-
-            try
-            {
-                if (!savedViewpoints.Remove(viewpoint))
-                {
-                    ShowViewpointCleanupWarning(
-                        "Navisworks did not remove the unlinked saved viewpoint from the model.");
-                }
-            }
-            catch (ArgumentException exception)
-            {
-                ShowViewpointCleanupWarning(exception.Message);
-            }
-            catch (InvalidOperationException exception)
-            {
-                ShowViewpointCleanupWarning(exception.Message);
-            }
-        }
-
-        private void ShowViewpointCleanupWarning(string detail)
-        {
-            MessageBox.Show(
-                this,
-                "The operation could not clean up an unlinked saved viewpoint."
-                    + Environment.NewLine
-                    + detail,
-                "BIM Issue Manager",
-                MessageBoxButtons.OK,
-                MessageBoxIcon.Warning);
-        }
-
-        private void RemovePreviousViewpoint(
-            Autodesk.Navisworks.Api.DocumentParts.DocumentSavedViewpoints savedViewpoints,
-            Guid viewpointId)
-        {
-            try
-            {
-                var previousViewpoint =
-                    savedViewpoints.ResolveGuid(viewpointId) as SavedViewpoint;
-                if (previousViewpoint != null
-                    && !savedViewpoints.Remove(previousViewpoint))
+                if (showMessages)
                 {
                     MessageBox.Show(
                         this,
-                        "The new viewpoint is saved, but the previous saved viewpoint could not be removed from the model.",
+                        "The active Navisworks document does not match the model linked to this issue list.",
                         "BIM Issue Manager",
                         MessageBoxButtons.OK,
                         MessageBoxIcon.Warning);
                 }
+
+                return null;
             }
-            catch (ArgumentException exception)
-            {
-                ShowViewpointError(exception);
-            }
-            catch (InvalidOperationException exception)
-            {
-                ShowViewpointError(exception);
-            }
+
+            return document;
         }
 
         private void ShowViewpointError(Exception exception)
@@ -2021,6 +1982,7 @@ namespace BIMIssueManager.AddIn.Presentation
                     var issue = dialog.ResultIssue;
                     _database.Add(issue);
                     AttachEditorImages(issue.Id, dialog.CapturedSnapshots);
+                    SaveCreatedIssueViewpoint(issue, null);
                     ReloadIssues();
                 });
             }

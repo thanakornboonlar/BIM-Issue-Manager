@@ -1,0 +1,352 @@
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.Text;
+using Autodesk.Navisworks.Api;
+using Autodesk.Navisworks.Api.DocumentParts;
+using Autodesk.Navisworks.Api.Interop;
+using BIMIssueManager.AddIn.Domain;
+
+namespace BIMIssueManager.AddIn.Infrastructure.Viewpoints
+{
+    /// <summary>
+    /// Keeps the saved viewpoints created for issues inside one folder of the
+    /// Navisworks document so the model tree stays tidy and every issue can jump
+    /// back to the view it was reported from.
+    /// </summary>
+    internal static class ViewpointLibrary
+    {
+        internal const string FolderName = "BIM Issue Manager";
+
+        private const int MaxNameLength = 120;
+        private const string NameSeparator = " \u00B7 ";
+
+        internal static string CreateIssueName(Issue issue)
+        {
+            if (issue == null)
+            {
+                throw new ArgumentNullException(nameof(issue));
+            }
+
+            var title = NormaliseName(issue.Title);
+            var displayId = issue.DisplayId;
+            var name = string.IsNullOrEmpty(displayId)
+                ? title
+                : displayId + NameSeparator + title;
+
+            return name.Length > MaxNameLength
+                ? name.Substring(0, MaxNameLength)
+                : name;
+        }
+
+        internal static SavedViewpoint SaveFromCurrentView(
+            Document document,
+            string displayName)
+        {
+            if (document == null)
+            {
+                throw new ArgumentNullException(nameof(document));
+            }
+
+            return Add(document, CaptureCurrentView(document), displayName);
+        }
+
+        internal static SavedViewpoint SaveFromViewpoint(
+            Document document,
+            Viewpoint viewpoint,
+            string displayName)
+        {
+            if (document == null)
+            {
+                throw new ArgumentNullException(nameof(document));
+            }
+
+            if (viewpoint == null)
+            {
+                throw new ArgumentNullException(nameof(viewpoint));
+            }
+
+            return Add(document, new SavedViewpoint(viewpoint), displayName);
+        }
+
+        /// <summary>
+        /// Overwrites an existing issue viewpoint with the current view. Returns
+        /// null when the referenced viewpoint is no longer in the document.
+        /// </summary>
+        internal static SavedViewpoint ReplaceFromCurrentView(
+            Document document,
+            Guid viewpointId,
+            string displayName)
+        {
+            if (document == null)
+            {
+                throw new ArgumentNullException(nameof(document));
+            }
+
+            var savedViewpoints = document.SavedViewpoints;
+            SavedViewpoint existing;
+            try
+            {
+                existing = savedViewpoints.ResolveGuid(viewpointId) as SavedViewpoint;
+            }
+            catch (ArgumentException)
+            {
+                return null;
+            }
+            catch (InvalidOperationException)
+            {
+                return null;
+            }
+
+            if (existing == null)
+            {
+                return null;
+            }
+
+            savedViewpoints.ReplaceFromCurrentView(existing);
+            savedViewpoints.EditDisplayName(
+                existing,
+                MakeUniqueName(existing.Parent, existing, displayName));
+            return existing;
+        }
+
+        internal static bool TryRemove(Document document, Guid viewpointId)
+        {
+            if (document == null || viewpointId == Guid.Empty)
+            {
+                return false;
+            }
+
+            try
+            {
+                var item = document.SavedViewpoints.ResolveGuid(viewpointId);
+                return item != null && document.SavedViewpoints.Remove(item);
+            }
+            catch (ArgumentException)
+            {
+                return false;
+            }
+            catch (InvalidOperationException)
+            {
+                return false;
+            }
+        }
+
+        private static SavedViewpoint Add(
+            Document document,
+            SavedViewpoint viewpoint,
+            string displayName)
+        {
+            var savedViewpoints = document.SavedViewpoints;
+            var folder = EnsureFolder(document);
+            var knownGuids = new HashSet<Guid>();
+            foreach (SavedItem child in folder.Children)
+            {
+                knownGuids.Add(child.Guid);
+            }
+
+            var previousCount = folder.Children.Count;
+            savedViewpoints.AddCopy(folder, viewpoint);
+
+            var created = FindNewChild(folder, knownGuids, previousCount);
+            if (created == null)
+            {
+                throw new InvalidOperationException(
+                    "Navisworks did not add the saved viewpoint to the \""
+                        + FolderName
+                        + "\" folder.");
+            }
+
+            savedViewpoints.EditDisplayName(
+                created,
+                MakeUniqueName(folder, created, displayName));
+            return created;
+        }
+
+        private static GroupItem EnsureFolder(Document document)
+        {
+            var savedViewpoints = document.SavedViewpoints;
+            var existing = FindFolder(savedViewpoints.RootItem);
+            if (existing != null)
+            {
+                return existing;
+            }
+
+            var created = AddFolder(savedViewpoints);
+            if (created == null)
+            {
+                throw new InvalidOperationException(
+                    "Navisworks did not create the \"" + FolderName + "\" folder.");
+            }
+
+            try
+            {
+                created.SetGuiExpanded(LcOpSavedItemGuiState.eFLAG_GUI_EXPANDED);
+            }
+            catch (InvalidOperationException)
+            {
+            }
+            catch (ArgumentException)
+            {
+            }
+
+            return created;
+        }
+
+        private static GroupItem AddFolder(DocumentSavedViewpoints savedViewpoints)
+        {
+            var folder = new FolderItem { DisplayName = FolderName };
+
+            try
+            {
+                savedViewpoints.Value.Add(folder);
+                var added = FindFolder(savedViewpoints.RootItem);
+                if (added != null)
+                {
+                    return added;
+                }
+            }
+            catch (ArgumentException)
+            {
+            }
+            catch (InvalidOperationException)
+            {
+            }
+            catch (NotSupportedException)
+            {
+            }
+
+            savedViewpoints.AddCopy(folder);
+            return FindFolder(savedViewpoints.RootItem);
+        }
+
+        private static GroupItem FindFolder(GroupItem root)
+        {
+            if (root == null)
+            {
+                return null;
+            }
+
+            foreach (SavedItem child in root.Children)
+            {
+                var group = child as GroupItem;
+                if (group != null
+                    && string.Equals(
+                        (group.DisplayName ?? string.Empty).Trim(),
+                        FolderName,
+                        StringComparison.OrdinalIgnoreCase))
+                {
+                    return group;
+                }
+            }
+
+            return null;
+        }
+
+        private static SavedViewpoint FindNewChild(
+            GroupItem folder,
+            ICollection<Guid> knownGuids,
+            int previousCount)
+        {
+            foreach (SavedItem child in folder.Children)
+            {
+                var viewpoint = child as SavedViewpoint;
+                if (viewpoint != null && !knownGuids.Contains(viewpoint.Guid))
+                {
+                    return viewpoint;
+                }
+            }
+
+            if (folder.Children.Count > previousCount)
+            {
+                return folder.Children[folder.Children.Count - 1] as SavedViewpoint;
+            }
+
+            return null;
+        }
+
+        private static SavedViewpoint CaptureCurrentView(Document document)
+        {
+            if (document.ActiveView == null)
+            {
+                throw new InvalidOperationException(
+                    "Navisworks does not have an active view.");
+            }
+
+            var captured = document.SavedViewpoints.CaptureRuntimeOverrides();
+            if (captured == null)
+            {
+                throw new InvalidOperationException(
+                    "Navisworks did not return a viewpoint for the current view.");
+            }
+
+            return captured;
+        }
+
+        private static string MakeUniqueName(
+            GroupItem folder,
+            SavedItem item,
+            string displayName)
+        {
+            var name = NormaliseName(displayName);
+            if (folder == null)
+            {
+                return name;
+            }
+
+            var candidate = name;
+            var suffix = 2;
+            while (HasSiblingName(folder, item, candidate))
+            {
+                candidate = name
+                    + " ("
+                    + suffix.ToString(CultureInfo.InvariantCulture)
+                    + ")";
+                suffix++;
+            }
+
+            return candidate;
+        }
+
+        private static bool HasSiblingName(
+            GroupItem folder,
+            SavedItem item,
+            string displayName)
+        {
+            foreach (SavedItem child in folder.Children)
+            {
+                if (ReferenceEquals(child, item))
+                {
+                    continue;
+                }
+
+                if (string.Equals(
+                    (child.DisplayName ?? string.Empty).Trim(),
+                    displayName,
+                    StringComparison.OrdinalIgnoreCase))
+                {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
+        private static string NormaliseName(string value)
+        {
+            if (string.IsNullOrWhiteSpace(value))
+            {
+                return "Issue";
+            }
+
+            var builder = new StringBuilder(value.Length);
+            foreach (var character in value.Trim())
+            {
+                builder.Append(char.IsControl(character) ? ' ' : character);
+            }
+
+            var name = builder.ToString().Trim();
+            return name.Length == 0 ? "Issue" : name;
+        }
+    }
+}
