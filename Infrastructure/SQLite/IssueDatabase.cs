@@ -399,6 +399,134 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
             }
         }
 
+        /// <summary>
+        /// Renumbers every issue to 1..N in creation order so a list that lost
+        /// issues can show ISSUE-001 again without deleting the remaining
+        /// issues. Attached images, history and viewpoints are kept.
+        /// </summary>
+        /// <returns>The number of issues whose identifier changed.</returns>
+        public int RenumberIssues()
+        {
+            using (var connection = OpenConnection())
+            using (var transaction = connection.BeginTransaction())
+            {
+                var issueIds = new List<Guid>();
+                var currentNumbers = new List<long>();
+                using (var command = connection.CreateCommand())
+                {
+                    command.Transaction = transaction;
+                    command.CommandText =
+                        @"SELECT Id, IssueNumber
+                          FROM Issues
+                          ORDER BY CreatedAtUtc, rowid;";
+                    using (var reader = command.ExecuteReader())
+                    {
+                        while (reader.Read())
+                        {
+                            issueIds.Add(Guid.Parse(reader.GetString(0)));
+                            currentNumbers.Add(Convert.ToInt64(
+                                reader.GetValue(1),
+                                CultureInfo.InvariantCulture));
+                        }
+                    }
+                }
+
+                var changed = 0;
+                for (var index = 0; index < issueIds.Count; index++)
+                {
+                    if (currentNumbers[index] != index + 1)
+                    {
+                        changed++;
+                    }
+                }
+
+                if (changed > 0)
+                {
+                    // Park every number outside the target range first, otherwise
+                    // the unique index collides while the numbers are shuffled.
+                    using (var command = connection.CreateCommand())
+                    {
+                        command.Transaction = transaction;
+                        command.CommandText =
+                            "UPDATE Issues SET IssueNumber = -1 - rowid;";
+                        command.ExecuteNonQuery();
+                    }
+
+                    var actor = GetActorName();
+                    var occurredAtUtc = DateTime.UtcNow;
+                    for (var index = 0; index < issueIds.Count; index++)
+                    {
+                        var issueNumber = (long)index + 1;
+                        using (var command = connection.CreateCommand())
+                        {
+                            command.Transaction = transaction;
+                            command.CommandText =
+                                @"UPDATE Issues
+                                  SET IssueNumber = @IssueNumber
+                                  WHERE Id = @Id;";
+                            command.Parameters.AddWithValue("@IssueNumber", issueNumber);
+                            command.Parameters.AddWithValue(
+                                "@Id",
+                                issueIds[index].ToString("D"));
+                            if (command.ExecuteNonQuery() != 1)
+                            {
+                                throw new InvalidOperationException(
+                                    "An issue could not be renumbered because it no longer exists.");
+                            }
+                        }
+
+                        if (currentNumbers[index] == issueNumber)
+                        {
+                            continue;
+                        }
+
+                        var changes = new List<IssueHistoryChange>
+                        {
+                            new IssueHistoryChange(
+                                "IssueNumber",
+                                FormatIssueNumber(currentNumbers[index]),
+                                FormatIssueNumber(issueNumber))
+                        };
+                        InsertHistory(
+                            connection,
+                            transaction,
+                            issueIds[index],
+                            IssueHistoryAction.Updated,
+                            actor,
+                            occurredAtUtc,
+                            changes);
+                    }
+                }
+
+                using (var command = connection.CreateCommand())
+                {
+                    command.Transaction = transaction;
+                    command.CommandText =
+                        @"UPDATE IssueNumberSequence
+                          SET NextNumber = @NextNumber
+                          WHERE Id = 1;";
+                    command.Parameters.AddWithValue(
+                        "@NextNumber",
+                        (long)issueIds.Count + 1);
+                    if (command.ExecuteNonQuery() != 1)
+                    {
+                        throw new InvalidDataException(
+                            "The issue number sequence is missing or invalid.");
+                    }
+                }
+
+                transaction.Commit();
+                return changed;
+            }
+        }
+
+        private static string FormatIssueNumber(long issueNumber)
+        {
+            return issueNumber <= 0
+                ? string.Empty
+                : "ISSUE-" + issueNumber.ToString("D3", CultureInfo.InvariantCulture);
+        }
+
         public void UpdateViewpointReference(Guid issueId, string viewpointReference)
         {
             if (issueId == Guid.Empty)

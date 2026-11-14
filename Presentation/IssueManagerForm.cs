@@ -35,8 +35,7 @@ namespace BIMIssueManager.AddIn.Presentation
         private readonly Button _importBcfButton;
         private readonly Button _exportBcfButton;
         private readonly Button _dashboardButton;
-        private readonly Button _backupButton;
-        private readonly Button _restoreButton;
+        private readonly Button _toolsButton;
         private readonly Button _saveViewpointButton;
         private readonly Button _goToViewpointButton;
         private readonly Button _issueImagesButton;
@@ -163,14 +162,9 @@ namespace BIMIssueManager.AddIn.Presentation
                 Text = "Dashboard",
                 AutoSize = true
             };
-            _backupButton = new Button
+            _toolsButton = new Button
             {
-                Text = "Backup...",
-                AutoSize = true
-            };
-            _restoreButton = new Button
-            {
-                Text = "Restore...",
+                Text = "Tools",
                 AutoSize = true
             };
             _saveViewpointButton = new Button
@@ -245,8 +239,7 @@ namespace BIMIssueManager.AddIn.Presentation
             _importBcfButton.Click += ImportBcfButton_Click;
             _exportBcfButton.Click += ExportBcfButton_Click;
             _dashboardButton.Click += DashboardButton_Click;
-            _backupButton.Click += BackupButton_Click;
-            _restoreButton.Click += RestoreButton_Click;
+            _toolsButton.Click += ToolsButton_Click;
         }
 
         private void StyleButtons()
@@ -260,8 +253,7 @@ namespace BIMIssueManager.AddIn.Presentation
             UiTheme.StyleActionButton(_importBcfButton);
             UiTheme.StyleActionButton(_exportBcfButton);
             UiTheme.StyleActionButton(_dashboardButton);
-            UiTheme.StyleActionButton(_backupButton);
-            UiTheme.StyleActionButton(_restoreButton);
+            UiTheme.StyleActionButton(_toolsButton);
             UiTheme.StyleActionButton(_saveViewpointButton);
             UiTheme.StyleActionButton(_goToViewpointButton);
             UiTheme.StyleActionButton(_issueImagesButton);
@@ -272,8 +264,7 @@ namespace BIMIssueManager.AddIn.Presentation
             _priorityFilter.Text = "Priority · All";
             _assigneeFilter.Text = "Assignee · All";
             _exportExcelTemplateButton.Text = "Template";
-            _backupButton.Text = "Backup";
-            _restoreButton.Text = "Restore";
+            _toolsButton.Text = "Tools";
             _issueImagesButton.Text = "Images...";
         }
 
@@ -1317,6 +1308,52 @@ namespace BIMIssueManager.AddIn.Presentation
                     MessageBoxButtons.OK,
                     MessageBoxIcon.Information);
             }
+        }
+
+        private void ToolsButton_Click(object sender, EventArgs e)
+        {
+            var menu = new ContextMenuStrip { ShowImageMargin = false };
+            var backupItem = menu.Items.Add("Backup...");
+            backupItem.Click += BackupButton_Click;
+            var restoreItem = menu.Items.Add("Restore...");
+            restoreItem.Click += RestoreButton_Click;
+            menu.Items.Add(new ToolStripSeparator());
+            var renumberItem = menu.Items.Add("Renumber issues...");
+            renumberItem.Click += RenumberButton_Click;
+            menu.Closed += (closedSender, closedArgs) => menu.Dispose();
+            menu.Show(_toolsButton, new Point(0, _toolsButton.Height));
+        }
+
+        private void RenumberButton_Click(object sender, EventArgs e)
+        {
+            var confirmation = MessageBox.Show(
+                this,
+                "Renumber every issue as ISSUE-001, ISSUE-002, ... in creation order?"
+                    + Environment.NewLine
+                    + Environment.NewLine
+                    + "Issue numbers will change, so references in e-mails, Excel files or BCF topics may point to a different number. "
+                    + "Attached images and history are kept, but saved viewpoints keep their current names.",
+                "Renumber issues",
+                MessageBoxButtons.YesNo,
+                MessageBoxIcon.Warning);
+            if (confirmation != DialogResult.Yes)
+            {
+                return;
+            }
+
+            RunStorageAction(() =>
+            {
+                var changed = _database.RenumberIssues();
+                ReloadIssues();
+                MessageBox.Show(
+                    this,
+                    changed == 0
+                        ? "The issue numbers are already ISSUE-001 and up, in order."
+                        : "Renumbered " + changed + " issue(s). The list now starts at ISSUE-001.",
+                    "BIM Issue Manager",
+                    MessageBoxButtons.OK,
+                    MessageBoxIcon.Information);
+            });
         }
 
         private async void RestoreButton_Click(object sender, EventArgs e)

@@ -181,8 +181,7 @@ namespace BIMIssueManager.AddIn.Presentation
             bar.Controls.Add(_exportExcelTemplateButton);
             bar.Controls.Add(CreateToolbarSeparator());
             bar.Controls.Add(_dashboardButton);
-            bar.Controls.Add(_backupButton);
-            bar.Controls.Add(_restoreButton);
+            bar.Controls.Add(_toolsButton);
             bar.Controls.Add(CreateToolbarSeparator());
             bar.Controls.Add(refreshButton);
             toolbar.Controls.Add(bar);
