@@ -371,10 +371,32 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
                     }
                 }
 
+                ResetIssueNumberSequenceWhenEmpty(connection, transaction);
+
                 transaction.Commit();
             }
 
             return images;
+        }
+
+        /// <summary>
+        /// Numbering restarts at 1 once the last issue is gone, but numbers are
+        /// never handed out twice while other issues still exist.
+        /// </summary>
+        private static void ResetIssueNumberSequenceWhenEmpty(
+            SQLiteConnection connection,
+            SQLiteTransaction transaction)
+        {
+            using (var command = connection.CreateCommand())
+            {
+                command.Transaction = transaction;
+                command.CommandText =
+                    @"UPDATE IssueNumberSequence
+                      SET NextNumber = 1
+                      WHERE Id = 1
+                        AND NOT EXISTS (SELECT 1 FROM Issues);";
+                command.ExecuteNonQuery();
+            }
         }
 
         public void UpdateViewpointReference(Guid issueId, string viewpointReference)
