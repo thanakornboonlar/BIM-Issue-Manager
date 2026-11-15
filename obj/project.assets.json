@@ -96,11 +96,11 @@
   "project": {
     "version": "1.5.0",
     "restore": {
-      "projectUniqueName": "D:\\BIMIssueMangement\\BIMIssueManager.AddIn.csproj",
+      "projectUniqueName": "d:\\BIMIssueMangement\\BIMIssueManager.AddIn.csproj",
       "projectName": "BIMIssueManager.AddIn",
-      "projectPath": "D:\\BIMIssueMangement\\BIMIssueManager.AddIn.csproj",
+      "projectPath": "d:\\BIMIssueMangement\\BIMIssueManager.AddIn.csproj",
       "packagesPath": "C:\\Users\\bol12\\.nuget\\packages\\",
-      "outputPath": "D:\\BIMIssueMangement\\obj\\",
+      "outputPath": "d:\\BIMIssueMangement\\obj\\",
       "projectStyle": "PackageReference",
       "configFilePaths": [
         "C:\\Users\\bol12\\AppData\\Roaming\\NuGet\\NuGet.Config"

@@ -24,6 +24,7 @@ namespace BIMIssueManager.AddIn.Presentation
         private readonly DateTimePicker _dueDatePicker;
         private readonly TextBox _levelTextBox;
         private readonly TextBox _locationTextBox;
+        private readonly ComboBox _rootCauseComboBox;
         private readonly ListBox _imagesListBox;
         private readonly List<Bitmap> _capturedSnapshots = new List<Bitmap>();
         private IssueStatus _selectedStatus = IssueStatus.Open;
@@ -86,6 +87,15 @@ namespace BIMIssueManager.AddIn.Presentation
             _assigneeTextBox = new TextBox();
             _levelTextBox = new TextBox();
             _locationTextBox = new TextBox();
+            _rootCauseComboBox = new ComboBox
+            {
+                DropDownStyle = ComboBoxStyle.DropDown
+            };
+            _rootCauseComboBox.Items.Add(string.Empty);
+            foreach (var preset in IssueRootCausePresets.All)
+            {
+                _rootCauseComboBox.Items.Add(preset);
+            }
             _dueDatePicker = new DateTimePicker
             {
                 Format = DateTimePickerFormat.Short,
@@ -108,7 +118,7 @@ namespace BIMIssueManager.AddIn.Presentation
             MinimizeBox = false;
             MaximizeBox = false;
             ShowInTaskbar = false;
-            ClientSize = new Size(700, 660);
+            ClientSize = new Size(700, 710);
             UiTheme.ApplyForm(this);
 
             BuildLayout();
@@ -229,10 +239,11 @@ namespace BIMIssueManager.AddIn.Presentation
                 ColumnCount = 1,
                 Dock = DockStyle.Fill,
                 Padding = new Padding(16, 10, 16, 6),
-                RowCount = 6
+                RowCount = 7
             };
             body.RowStyles.Add(new RowStyle(SizeType.Absolute, 50));
             body.RowStyles.Add(new RowStyle(SizeType.Absolute, 132));
+            body.RowStyles.Add(new RowStyle(SizeType.Absolute, 50));
             body.RowStyles.Add(new RowStyle(SizeType.Absolute, 50));
             body.RowStyles.Add(new RowStyle(SizeType.Absolute, 50));
             body.RowStyles.Add(new RowStyle(SizeType.Absolute, 50));
@@ -264,7 +275,11 @@ namespace BIMIssueManager.AddIn.Presentation
                     CreateFieldBlock("Location", _locationTextBox, new Padding(8, 2, 0, 2))),
                 0,
                 4);
-            body.Controls.Add(CreateViewsBlock(), 0, 5);
+            body.Controls.Add(
+                CreateFieldBlock("Root cause (select or type)", _rootCauseComboBox, new Padding(0, 2, 0, 2)),
+                0,
+                5);
+            body.Controls.Add(CreateViewsBlock(), 0, 6);
             return body;
         }
 
@@ -565,6 +580,7 @@ namespace BIMIssueManager.AddIn.Presentation
             _assigneeTextBox.Text = issue.Assignee;
             _levelTextBox.Text = issue.Level;
             _locationTextBox.Text = issue.Location;
+            _rootCauseComboBox.Text = issue.RootCause ?? string.Empty;
             if (issue.DueDate.HasValue)
             {
                 _dueDatePicker.Value = issue.DueDate.Value;
@@ -598,6 +614,7 @@ namespace BIMIssueManager.AddIn.Presentation
                 : null;
             var level = _levelTextBox.Text;
             var location = _locationTextBox.Text;
+            var rootCause = _rootCauseComboBox.Text;
 
             try
             {
@@ -613,7 +630,8 @@ namespace BIMIssueManager.AddIn.Presentation
                         _viewpointReference,
                         dueDate,
                         level,
-                        location)
+                        location,
+                        rootCause)
                     : new Issue(
                         _originalIssue.Id,
                         title,
@@ -629,7 +647,11 @@ namespace BIMIssueManager.AddIn.Presentation
                         dueDate,
                         level,
                         location,
-                        _originalIssue.IssueNumber);
+                        _originalIssue.IssueNumber,
+                        rootCause,
+                        _originalIssue.PinX,
+                        _originalIssue.PinY,
+                        _originalIssue.PinZ);
 
                 DialogResult = DialogResult.OK;
                 Close();

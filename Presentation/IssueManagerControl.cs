@@ -60,7 +60,9 @@ namespace BIMIssueManager.AddIn.Presentation
         private Control _createdField;
         private Control _updatedField;
         private Control _sourceField;
+        private Control _rootCauseField;
         private Control _descriptionField;
+        private Control _commentsField;
         private readonly Button _newButton;
         private readonly Button _editButton;
         private readonly Button _deleteButton;
@@ -94,6 +96,7 @@ namespace BIMIssueManager.AddIn.Presentation
         private readonly Button _priorityFilter;
         private readonly Button _assigneeFilter;
         private readonly Button _dueFilter;
+        private readonly Button _sourceFilter;
         private readonly Label _titleValue;
         private readonly Label _statusValue;
         private readonly Label _priorityValue;
@@ -107,6 +110,13 @@ namespace BIMIssueManager.AddIn.Presentation
         private readonly PillLabel _statusPill;
         private readonly PillLabel _priorityPill;
         private readonly TextBox _descriptionValue;
+        private readonly ComboBox _rootCauseComboBox;
+        private Label _commentsCaptionLabel;
+        private readonly TextBox _commentsHistoryBox;
+        private readonly TextBox _commentInputTextBox;
+        private readonly Button _postCommentButton;
+        private ContextMenuStrip _quickFieldMenu;
+        private bool _suppressRootCauseCommit;
         private readonly IssueExcelService _excelService;
         private IssueBackupService _backupService;
         private readonly BcfService _bcfService;
@@ -121,6 +131,10 @@ namespace BIMIssueManager.AddIn.Presentation
             new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         private readonly HashSet<DueDateFilterOption> _selectedDueFilters =
             new HashSet<DueDateFilterOption>();
+        private readonly HashSet<IssueSourceType> _selectedSources =
+            new HashSet<IssueSourceType>();
+        private IDictionary<Guid, int> _commentCounts =
+            new Dictionary<Guid, int>();
         private IList<string> _availableAssignees = new List<string>();
         private readonly Dictionary<Guid, Image> _issueThumbnails =
             new Dictionary<Guid, Image>();
@@ -135,12 +149,13 @@ namespace BIMIssueManager.AddIn.Presentation
             _bcfService = new BcfService();
             _bindingSource = new BindingSource();
             _issuesGrid = CreateIssuesGrid();
-            _issueCardList = new IssueCardListBox(GetIssueThumbnail)
+            _issueCardList = new IssueCardListBox(GetIssueThumbnail, GetIssueCommentCount)
             {
                 Dock = DockStyle.Fill,
                 Visible = false
             };
             _issueCardList.DoubleClick += IssueCardList_DoubleClick;
+            _issueCardList.MouseUp += IssueCardList_MouseUp;
             _issuesGrid.ColumnHeaderMouseClick += IssuesGrid_ColumnHeaderMouseClick;
             _issuesGrid.CellDoubleClick += IssuesGrid_CellDoubleClick;
             UpdateSortGlyph();
@@ -254,6 +269,7 @@ namespace BIMIssueManager.AddIn.Presentation
             _priorityFilter = CreateFilterButton("Priority ▾");
             _assigneeFilter = CreateFilterButton("Assignee ▾");
             _dueFilter = CreateFilterButton("Due ▾");
+            _sourceFilter = CreateFilterButton("Source ▾");
             _viewMenuButton = new Button
             {
                 Text = "⚙️ View ▾",
@@ -282,6 +298,10 @@ namespace BIMIssueManager.AddIn.Presentation
             _locationValue = CreateValueLabel();
             _statusPill = new PillLabel();
             _priorityPill = new PillLabel();
+            toolTip.SetToolTip(_statusPill, "Click to change status");
+            toolTip.SetToolTip(_priorityPill, "Click to change priority");
+            _statusPill.Click += (sender, args) => ShowQuickFieldMenuForPill(_statusPill, true);
+            _priorityPill.Click += (sender, args) => ShowQuickFieldMenuForPill(_priorityPill, false);
             _saveViewpointButton.Click += SaveViewpointButton_Click;
             _goToViewpointButton.Click += GoToViewpointButton_Click;
             _issueImagesButton.Click += IssueImagesButton_Click;
@@ -292,6 +312,60 @@ namespace BIMIssueManager.AddIn.Presentation
                 ScrollBars = ScrollBars.Vertical,
                 Dock = DockStyle.Fill
             };
+            _rootCauseComboBox = new ComboBox
+            {
+                DropDownStyle = ComboBoxStyle.DropDown,
+                Enabled = false
+            };
+            _rootCauseComboBox.Items.Add(string.Empty);
+            foreach (var preset in IssueRootCausePresets.All)
+            {
+                _rootCauseComboBox.Items.Add(preset);
+            }
+            UiTheme.StyleInput(_rootCauseComboBox);
+            toolTip.SetToolTip(_rootCauseComboBox, "Select or type a root cause");
+            _rootCauseComboBox.SelectionChangeCommitted += (sender, args) =>
+            {
+                if (!IsDisposed && IsHandleCreated)
+                {
+                    BeginInvoke(new Action(CommitSelectedIssueRootCause));
+                }
+            };
+            _rootCauseComboBox.Leave += (sender, args) => CommitSelectedIssueRootCause();
+            _rootCauseComboBox.KeyDown += (sender, args) =>
+            {
+                if (args.KeyCode == Keys.Enter)
+                {
+                    args.SuppressKeyPress = true;
+                    CommitSelectedIssueRootCause();
+                }
+            };
+            _commentsHistoryBox = new TextBox
+            {
+                Multiline = true,
+                ReadOnly = true,
+                ScrollBars = ScrollBars.Vertical,
+                Dock = DockStyle.Fill
+            };
+            _commentInputTextBox = new TextBox
+            {
+                Enabled = false
+            };
+            _commentInputTextBox.KeyDown += (sender, args) =>
+            {
+                if (args.KeyCode == Keys.Enter)
+                {
+                    args.SuppressKeyPress = true;
+                    PostCommentButton_Click(sender, EventArgs.Empty);
+                }
+            };
+            _postCommentButton = new Button
+            {
+                Text = "Post",
+                AutoSize = true,
+                Enabled = false
+            };
+            _postCommentButton.Click += PostCommentButton_Click;
 
             MinimumSize = new System.Drawing.Size(320, 240);
             UiTheme.ApplyControl(this);
@@ -524,6 +598,7 @@ namespace BIMIssueManager.AddIn.Presentation
 
             UpdateModelDisplay("No document open");
             _allIssues.Clear();
+            _commentCounts = new Dictionary<Guid, int>();
             _issueCardList.DataSource = null;
             _issuesGrid.DataSource = null;
             _bindingSource.DataSource = null;
@@ -573,6 +648,7 @@ namespace BIMIssueManager.AddIn.Presentation
             if (_priorityFilter != null) _priorityFilter.Enabled = enabled;
             if (_assigneeFilter != null) _assigneeFilter.Enabled = enabled;
             if (_dueFilter != null) _dueFilter.Enabled = enabled;
+            if (_sourceFilter != null) _sourceFilter.Enabled = enabled;
 
             if (!enabled)
             {
@@ -582,6 +658,9 @@ namespace BIMIssueManager.AddIn.Presentation
                 if (_saveViewpointButton != null) _saveViewpointButton.Enabled = false;
                 if (_goToViewpointButton != null) _goToViewpointButton.Enabled = false;
                 if (_issueImagesButton != null) _issueImagesButton.Enabled = false;
+                if (_rootCauseComboBox != null) _rootCauseComboBox.Enabled = false;
+                if (_commentInputTextBox != null) _commentInputTextBox.Enabled = false;
+                if (_postCommentButton != null) _postCommentButton.Enabled = false;
             }
         }
 
@@ -598,6 +677,7 @@ namespace BIMIssueManager.AddIn.Presentation
                 ClearIssueThumbnails();
                 DisposeGridViewFonts();
                 DisposeIssueContextMenu();
+                DisposeQuickFieldMenu();
                 DisposeToolsMenu();
                 DisposeImportMenu();
                 DisposeExportMenu();
@@ -663,12 +743,14 @@ namespace BIMIssueManager.AddIn.Presentation
             UiTheme.StyleFilterButton(_priorityFilter, false);
             UiTheme.StyleFilterButton(_assigneeFilter, false);
             UiTheme.StyleFilterButton(_dueFilter, false);
+            UiTheme.StyleFilterButton(_sourceFilter, false);
             UiTheme.StyleFilterButton(_viewMenuButton, false);
             UiTheme.StyleFilterButton(_resetFiltersButton, false);
             _statusFilter.Text = "Status ▾";
             _priorityFilter.Text = "Priority ▾";
             _assigneeFilter.Text = "Assignee ▾";
             _dueFilter.Text = "Due ▾";
+            _sourceFilter.Text = "Source ▾";
             _exportExcelTemplateButton.Text = "Template";
             _importButton.Text = "Import ▾";
             _exportButton.Text = "Export ▾";
@@ -680,20 +762,82 @@ namespace BIMIssueManager.AddIn.Presentation
 
         private void ConfigureIssueContextMenu()
         {
-            _issueContextMenu = new ContextMenuStrip();
+            _issueContextMenu = new ContextMenuStrip
+            {
+                Font = UiTheme.BodyFont
+            };
             var editItem = _issueContextMenu.Items.Add("Edit");
             var deleteItem = _issueContextMenu.Items.Add("Delete");
             editItem.Click += EditButton_Click;
             deleteItem.Click += DeleteButton_Click;
+
+            var setStatusItem = new ToolStripMenuItem("Set status");
+            foreach (IssueStatus status in Enum.GetValues(typeof(IssueStatus)))
+            {
+                var targetStatus = status;
+                var statusOption = new ToolStripMenuItem(
+                    IssueStatusDisplay.GetDisplayName(targetStatus))
+                {
+                    Tag = targetStatus
+                };
+                statusOption.Click += (sender, args) => QuickUpdateIssueStatusOrPriority(
+                    _bindingSource.Current as Issue,
+                    targetStatus,
+                    null);
+                setStatusItem.DropDownItems.Add(statusOption);
+            }
+
+            var setPriorityItem = new ToolStripMenuItem("Set priority");
+            foreach (IssuePriority priority in Enum.GetValues(typeof(IssuePriority)))
+            {
+                var targetPriority = priority;
+                var priorityOption = new ToolStripMenuItem(targetPriority.ToString())
+                {
+                    Tag = targetPriority
+                };
+                priorityOption.Click += (sender, args) => QuickUpdateIssueStatusOrPriority(
+                    _bindingSource.Current as Issue,
+                    null,
+                    targetPriority);
+                setPriorityItem.DropDownItems.Add(priorityOption);
+            }
+
+            _issueContextMenu.Items.Add(new ToolStripSeparator());
+            _issueContextMenu.Items.Add(setStatusItem);
+            _issueContextMenu.Items.Add(setPriorityItem);
+
             _issueContextMenu.Opening += (sender, args) =>
             {
-                if (_bindingSource.Current as Issue == null
+                var currentIssue = _bindingSource.Current as Issue;
+                if (currentIssue == null
                     || (_issueContextMenu.SourceControl == _issuesGrid
                         && _issuesGrid.SelectedRows.Count == 0)
                     || (_issueContextMenu.SourceControl == _issueCardList
                         && _issueCardList.ShouldCancelContextMenu()))
                 {
                     args.Cancel = true;
+                    return;
+                }
+
+                var canMutate = _database != null;
+                setStatusItem.Enabled = canMutate;
+                setPriorityItem.Enabled = canMutate;
+                foreach (ToolStripItem item in setStatusItem.DropDownItems)
+                {
+                    var menuItem = item as ToolStripMenuItem;
+                    if (menuItem != null && menuItem.Tag is IssueStatus)
+                    {
+                        menuItem.Checked = (IssueStatus)menuItem.Tag == currentIssue.Status;
+                    }
+                }
+
+                foreach (ToolStripItem item in setPriorityItem.DropDownItems)
+                {
+                    var menuItem = item as ToolStripMenuItem;
+                    if (menuItem != null && menuItem.Tag is IssuePriority)
+                    {
+                        menuItem.Checked = (IssuePriority)menuItem.Tag == currentIssue.Priority;
+                    }
                 }
             };
 
@@ -708,6 +852,15 @@ namespace BIMIssueManager.AddIn.Presentation
             {
                 _issueContextMenu.Dispose();
                 _issueContextMenu = null;
+            }
+        }
+
+        private void DisposeQuickFieldMenu()
+        {
+            if (_quickFieldMenu != null)
+            {
+                _quickFieldMenu.Dispose();
+                _quickFieldMenu = null;
             }
         }
 
@@ -862,6 +1015,45 @@ namespace BIMIssueManager.AddIn.Presentation
                 _selectedDueFilters.Count,
                 options.Count);
             ApplyFilters();
+        }
+
+        private void SourceFilter_Click(object sender, EventArgs e)
+        {
+            var options = Enum.GetValues(typeof(IssueSourceType))
+                .Cast<IssueSourceType>()
+                .Select(source => new FilterOption<IssueSourceType>(
+                    source,
+                    FormatSourceDisplayName(source)))
+                .ToList();
+            var selected = ShowMultiSelectDialog(
+                this,
+                "Filter by source",
+                options,
+                _selectedSources);
+            if (selected == null)
+            {
+                return;
+            }
+
+            _selectedSources.Clear();
+            foreach (var source in selected)
+            {
+                _selectedSources.Add(source);
+            }
+
+            UpdateFilterButtonText(
+                _sourceFilter,
+                "Source",
+                _selectedSources.Count,
+                options.Count);
+            ApplyFilters();
+        }
+
+        private static string FormatSourceDisplayName(IssueSourceType sourceType)
+        {
+            return sourceType == IssueSourceType.Bcf
+                ? "BCF"
+                : sourceType.ToString();
         }
 
         private static IList<FilterOption<DueDateFilterOption>> GetDueDateFilterOptions()
@@ -1677,7 +1869,11 @@ namespace BIMIssueManager.AddIn.Presentation
                 dueDate,
                 levelValue,
                 locationValue,
-                issue.IssueNumber);
+                issue.IssueNumber,
+                issue.RootCause,
+                issue.PinX,
+                issue.PinY,
+                issue.PinZ);
 
             BeginInvoke(new Action(() => SaveIssueGridChanges(updatedIssue)));
         }
@@ -1717,22 +1913,240 @@ namespace BIMIssueManager.AddIn.Presentation
                 _issueCardList.DataSource = null;
                 _bindingSource.DataSource = null;
                 _allIssues = new List<Issue>();
+                _commentCounts = new Dictionary<Guid, int>();
                 _countLabel.Text = "0 issues";
                 _issueCardList.Invalidate();
                 ShowSelectedIssue();
                 return;
             }
 
+            var currentIssue = _bindingSource.Current as Issue;
+            var selectedIssueId = currentIssue != null ? currentIssue.Id : (Guid?)null;
+
             RunStorageAction(() =>
             {
                 var issues = _database.GetAll();
+                _commentCounts = _database.GetCommentCounts();
                 _issuesGrid.DataSource = null;
                 _issueCardList.DataSource = null;
                 _bindingSource.DataSource = null;
                 _allIssues = issues;
                 LoadIssueThumbnails(_allIssues);
                 RefreshAssigneeFilter();
-                ApplyFilters();
+                ApplyFilters(selectedIssueId);
+            });
+        }
+
+        private int GetIssueCommentCount(Guid issueId)
+        {
+            int count;
+            return _commentCounts != null && _commentCounts.TryGetValue(issueId, out count)
+                ? count
+                : 0;
+        }
+
+        private void IssueCardList_MouseUp(object sender, MouseEventArgs e)
+        {
+            if (e.Button != MouseButtons.Left || _database == null)
+            {
+                return;
+            }
+
+            Issue issue;
+            Rectangle pillScreenBounds;
+            bool isStatusPill;
+            if (!_issueCardList.TryHitPill(
+                e.Location,
+                out issue,
+                out pillScreenBounds,
+                out isStatusPill))
+            {
+                return;
+            }
+
+            ShowQuickFieldMenu(
+                issue,
+                new Point(pillScreenBounds.Left, pillScreenBounds.Bottom + 2),
+                isStatusPill);
+        }
+
+        private void ShowQuickFieldMenuForPill(PillLabel pill, bool isStatusPill)
+        {
+            var issue = _bindingSource.Current as Issue;
+            if (issue == null || _database == null || pill == null || !pill.Visible)
+            {
+                return;
+            }
+
+            var screenPoint = pill.PointToScreen(new Point(0, pill.Height + 2));
+            ShowQuickFieldMenu(issue, screenPoint, isStatusPill);
+        }
+
+        private void ShowQuickFieldMenu(Issue issue, Point screenLocation, bool isStatusPill)
+        {
+            if (issue == null || _database == null)
+            {
+                return;
+            }
+
+            DisposeQuickFieldMenu();
+            _quickFieldMenu = new ContextMenuStrip
+            {
+                Font = UiTheme.BodyFont
+            };
+
+            if (isStatusPill)
+            {
+                foreach (IssueStatus status in Enum.GetValues(typeof(IssueStatus)))
+                {
+                    var targetStatus = status;
+                    var item = new ToolStripMenuItem(
+                        IssueStatusDisplay.GetDisplayName(targetStatus))
+                    {
+                        Checked = issue.Status == targetStatus
+                    };
+                    item.Click += (sender, args) =>
+                        QuickUpdateIssueStatusOrPriority(issue, targetStatus, null);
+                    _quickFieldMenu.Items.Add(item);
+                }
+            }
+            else
+            {
+                foreach (IssuePriority priority in Enum.GetValues(typeof(IssuePriority)))
+                {
+                    var targetPriority = priority;
+                    var item = new ToolStripMenuItem(targetPriority.ToString())
+                    {
+                        Checked = issue.Priority == targetPriority
+                    };
+                    item.Click += (sender, args) =>
+                        QuickUpdateIssueStatusOrPriority(issue, null, targetPriority);
+                    _quickFieldMenu.Items.Add(item);
+                }
+            }
+
+            _quickFieldMenu.Show(screenLocation);
+        }
+
+        private void QuickUpdateIssueStatusOrPriority(
+            Issue issue,
+            IssueStatus? newStatus,
+            IssuePriority? newPriority)
+        {
+            if (issue == null || _database == null)
+            {
+                return;
+            }
+
+            var targetStatus = newStatus ?? issue.Status;
+            var targetPriority = newPriority ?? issue.Priority;
+            if (issue.Status == targetStatus && issue.Priority == targetPriority)
+            {
+                return;
+            }
+
+            var updatedIssue = new Issue(
+                issue.Id,
+                issue.Title,
+                issue.Description,
+                targetStatus,
+                targetPriority,
+                issue.Assignee,
+                issue.CreatedAtUtc,
+                DateTime.UtcNow,
+                issue.SourceType,
+                issue.SourceReference,
+                issue.ViewpointReference,
+                issue.DueDate,
+                issue.Level,
+                issue.Location,
+                issue.IssueNumber,
+                issue.RootCause,
+                issue.PinX,
+                issue.PinY,
+                issue.PinZ);
+            SaveIssueGridChanges(updatedIssue);
+        }
+
+        private void CommitSelectedIssueRootCause()
+        {
+            if (_suppressRootCauseCommit
+                || _database == null
+                || _rootCauseComboBox == null
+                || !_rootCauseComboBox.Enabled)
+            {
+                return;
+            }
+
+            var issue = _bindingSource.Current as Issue;
+            if (issue == null
+                || !(_rootCauseComboBox.Tag is Guid)
+                || (Guid)_rootCauseComboBox.Tag != issue.Id)
+            {
+                return;
+            }
+
+            var newRootCause = (_rootCauseComboBox.Text ?? string.Empty).Trim();
+            var currentRootCause = (issue.RootCause ?? string.Empty).Trim();
+            if (string.Equals(newRootCause, currentRootCause, StringComparison.Ordinal))
+            {
+                return;
+            }
+
+            var updatedIssue = new Issue(
+                issue.Id,
+                issue.Title,
+                issue.Description,
+                issue.Status,
+                issue.Priority,
+                issue.Assignee,
+                issue.CreatedAtUtc,
+                DateTime.UtcNow,
+                issue.SourceType,
+                issue.SourceReference,
+                issue.ViewpointReference,
+                issue.DueDate,
+                issue.Level,
+                issue.Location,
+                issue.IssueNumber,
+                newRootCause,
+                issue.PinX,
+                issue.PinY,
+                issue.PinZ);
+            SaveIssueGridChanges(updatedIssue);
+        }
+
+        private void PostCommentButton_Click(object sender, EventArgs e)
+        {
+            if (_database == null)
+            {
+                return;
+            }
+
+            var issue = _bindingSource.Current as Issue;
+            if (issue == null)
+            {
+                return;
+            }
+
+            var body = (_commentInputTextBox.Text ?? string.Empty).Trim();
+            if (body.Length == 0)
+            {
+                _commentInputTextBox.Focus();
+                return;
+            }
+
+            RunStorageAction(() =>
+            {
+                try
+                {
+                    _database.AddComment(issue.Id, body, Environment.UserName);
+                    _commentInputTextBox.Clear();
+                }
+                finally
+                {
+                    ReloadIssues();
+                }
             });
         }
 
@@ -2552,6 +2966,11 @@ namespace BIMIssueManager.AddIn.Presentation
 
         private void ApplyFilters()
         {
+            ApplyFilters(null);
+        }
+
+        private void ApplyFilters(Guid? preferredIssueId)
+        {
             var searchText = _searchTextBox.Text.Trim();
             IEnumerable<Issue> filteredIssues = _allIssues;
 
@@ -2587,10 +3006,25 @@ namespace BIMIssueManager.AddIn.Presentation
                         MatchesDueDateFilter(issue, option, today)));
             }
 
+            if (_selectedSources.Count > 0)
+            {
+                filteredIssues = filteredIssues.Where(issue =>
+                    _selectedSources.Contains(issue.SourceType));
+            }
+
             var results = SortIssues(filteredIssues).ToList();
             _bindingSource.DataSource = results;
             _issuesGrid.DataSource = _bindingSource;
             _issueCardList.DataSource = _bindingSource;
+            if (preferredIssueId.HasValue)
+            {
+                var targetIndex = results.FindIndex(item => item.Id == preferredIssueId.Value);
+                if (targetIndex >= 0 && _bindingSource.Position != targetIndex)
+                {
+                    _bindingSource.Position = targetIndex;
+                }
+            }
+
             SyncCardListSelection();
             _issueCardList.Invalidate();
             _countLabel.Text = results.Count == _allIssues.Count
@@ -2614,7 +3048,8 @@ namespace BIMIssueManager.AddIn.Presentation
                         issue.IssueNumber.ToString(CultureInfo.InvariantCulture),
                         searchText))
                 || ContainsText(issue.Level, searchText)
-                || ContainsText(issue.Location, searchText);
+                || ContainsText(issue.Location, searchText)
+                || ContainsText(issue.RootCause, searchText);
         }
 
         private static bool MatchesDueDateFilter(
@@ -2656,6 +3091,7 @@ namespace BIMIssueManager.AddIn.Presentation
             _selectedPriorities.Clear();
             _selectedAssignees.Clear();
             _selectedDueFilters.Clear();
+            _selectedSources.Clear();
             UpdateFilterButtonText(_statusFilter, "Status", 0, 0);
             UpdateFilterButtonText(_priorityFilter, "Priority", 0, 0);
             UpdateFilterButtonText(
@@ -2664,6 +3100,7 @@ namespace BIMIssueManager.AddIn.Presentation
                 0,
                 GetAssigneeFilterOptions().Count);
             UpdateFilterButtonText(_dueFilter, "Due", 0, 0);
+            UpdateFilterButtonText(_sourceFilter, "Source", 0, 0);
             ApplyFilters();
         }
 
@@ -2693,6 +3130,28 @@ namespace BIMIssueManager.AddIn.Presentation
                 _descriptionValue.Text = string.Empty;
                 _statusPill.SetPill(string.Empty, UiTheme.Ink2, UiTheme.NeutralSoft);
                 _priorityPill.SetPill(string.Empty, UiTheme.Ink2, UiTheme.NeutralSoft);
+
+                _suppressRootCauseCommit = true;
+                try
+                {
+                    _rootCauseComboBox.Tag = null;
+                    _rootCauseComboBox.Text = string.Empty;
+                    _rootCauseComboBox.Enabled = false;
+                }
+                finally
+                {
+                    _suppressRootCauseCommit = false;
+                }
+
+                _commentsHistoryBox.Text = string.Empty;
+                _commentInputTextBox.Text = string.Empty;
+                _commentInputTextBox.Enabled = false;
+                _postCommentButton.Enabled = false;
+                if (_commentsCaptionLabel != null)
+                {
+                    _commentsCaptionLabel.Text = "Comments";
+                }
+
                 return;
             }
 
@@ -2700,11 +3159,11 @@ namespace BIMIssueManager.AddIn.Presentation
             _statusValue.Text = IssueStatusDisplay.GetDisplayName(issue.Status);
             _priorityValue.Text = issue.Priority.ToString();
             _statusPill.SetPill(
-                _statusValue.Text,
+                _statusValue.Text + " ▾",
                 UiTheme.GetStatusForeColor(issue.Status),
                 UiTheme.GetStatusBackColor(issue.Status));
             _priorityPill.SetPill(
-                _priorityValue.Text,
+                _priorityValue.Text + " ▾",
                 UiTheme.GetPriorityForeColor(issue.Priority),
                 UiTheme.GetPriorityBackColor(issue.Priority));
             _assigneeValue.Text = string.IsNullOrWhiteSpace(issue.Assignee)
@@ -2739,6 +3198,77 @@ namespace BIMIssueManager.AddIn.Presentation
                     issue.SourceType,
                     issue.SourceReference);
             _descriptionValue.Text = issue.Description;
+
+            var previousIssueId = _rootCauseComboBox.Tag as Guid?;
+            if (previousIssueId.HasValue && previousIssueId.Value != issue.Id)
+            {
+                _commentInputTextBox.Clear();
+            }
+
+            _suppressRootCauseCommit = true;
+            try
+            {
+                _rootCauseComboBox.Tag = issue.Id;
+                _rootCauseComboBox.Text = issue.RootCause ?? string.Empty;
+                _rootCauseComboBox.Enabled = _database != null;
+            }
+            finally
+            {
+                _suppressRootCauseCommit = false;
+            }
+
+            _commentInputTextBox.Enabled = _database != null;
+            _postCommentButton.Enabled = _database != null;
+
+            IList<IssueComment> comments = new List<IssueComment>();
+            if (_database != null)
+            {
+                RunStorageAction(() => comments = _database.GetComments(issue.Id));
+            }
+
+            if (_commentsCaptionLabel != null)
+            {
+                _commentsCaptionLabel.Text = comments.Count > 0
+                    ? string.Format(CultureInfo.CurrentCulture, "Comments ({0})", comments.Count)
+                    : "Comments";
+            }
+
+            _commentsHistoryBox.Text = FormatCommentsThread(comments);
+        }
+
+        private static string FormatCommentsThread(IList<IssueComment> comments)
+        {
+            if (comments == null || comments.Count == 0)
+            {
+                return "No comments yet.";
+            }
+
+            var entries = new List<string>(comments.Count);
+            foreach (var comment in comments)
+            {
+                if (comment == null)
+                {
+                    continue;
+                }
+
+                var author = string.IsNullOrWhiteSpace(comment.Author)
+                    ? "Unknown"
+                    : comment.Author;
+                var timestamp = comment.CreatedAtUtc.ToLocalTime().ToString(
+                    "g",
+                    CultureInfo.CurrentCulture);
+                entries.Add(string.Format(
+                    CultureInfo.CurrentCulture,
+                    "[{0}] {1}:{2}{3}",
+                    timestamp,
+                    author,
+                    Environment.NewLine,
+                    comment.Body));
+            }
+
+            return entries.Count == 0
+                ? "No comments yet."
+                : string.Join(Environment.NewLine + Environment.NewLine, entries);
         }
 
         private void SaveViewpointButton_Click(object sender, EventArgs e)
@@ -3543,7 +4073,8 @@ namespace BIMIssueManager.AddIn.Presentation
                         out topicCount,
                         out viewpointCount,
                         out snapshotCount,
-                        out skippedCount);
+                        out skippedCount,
+                        issueId => _database != null ? _database.GetComments(issueId) : null);
                     MessageBox.Show(
                         this,
                         string.Format(
@@ -3723,6 +4254,36 @@ namespace BIMIssueManager.AddIn.Presentation
                             }
 
                             importedCount++;
+                            if (row.Comments != null)
+                            {
+                                foreach (var comment in row.Comments)
+                                {
+                                    if (comment == null
+                                        || string.IsNullOrWhiteSpace(comment.Body))
+                                    {
+                                        continue;
+                                    }
+
+                                    try
+                                    {
+                                        _database.AddComment(
+                                            row.Issue.Id,
+                                            comment.Body,
+                                            comment.Author,
+                                            comment.CreatedAtUtc == default(DateTime)
+                                                ? (DateTime?)null
+                                                : comment.CreatedAtUtc);
+                                    }
+                                    catch (Exception exception) when (IsBcfStorageError(exception))
+                                    {
+                                        AddBcfWarning(
+                                            warnings,
+                                            row.Title
+                                                + ": a comment was skipped. "
+                                                + exception.Message);
+                                    }
+                                }
+                            }
                         }
                         catch (Exception exception) when (IsBcfStorageError(exception))
                         {

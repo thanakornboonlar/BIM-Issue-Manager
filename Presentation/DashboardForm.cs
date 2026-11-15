@@ -29,9 +29,9 @@ namespace BIMIssueManager.AddIn.Presentation
 
             Text = "BIM Issue Manager - Dashboard";
             StartPosition = FormStartPosition.CenterParent;
-            Width = 940;
+            Width = 1120;
             Height = 680;
-            MinimumSize = new Size(760, 560);
+            MinimumSize = new Size(860, 560);
             UiTheme.ApplyForm(this);
 
             BuildLayout();
@@ -223,13 +223,13 @@ namespace BIMIssueManager.AddIn.Presentation
             var row = new TableLayoutPanel
             {
                 BackColor = UiTheme.Canvas,
-                ColumnCount = 3,
+                ColumnCount = 4,
                 Dock = DockStyle.Fill,
                 RowCount = 1
             };
-            for (var index = 0; index < 3; index++)
+            for (var index = 0; index < 4; index++)
             {
-                row.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 33.34f));
+                row.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 25f));
             }
 
             row.Controls.Add(CreateChartCard(
@@ -241,6 +241,9 @@ namespace BIMIssueManager.AddIn.Presentation
             row.Controls.Add(CreateChartCard(
                 "By assignee",
                 BuildAssigneeSlices()), 2, 0);
+            row.Controls.Add(CreateChartCard(
+                "By root cause",
+                BuildRootCauseSlices()), 3, 0);
             return row;
         }
 
@@ -409,11 +412,27 @@ namespace BIMIssueManager.AddIn.Presentation
 
         private IList<DashboardSlice> BuildAssigneeSlices()
         {
+            return BuildGroupedSlices(issue => issue.Assignee, "Unassigned");
+        }
+
+        private IList<DashboardSlice> BuildRootCauseSlices()
+        {
+            return BuildGroupedSlices(issue => issue.RootCause, "Unspecified");
+        }
+
+        private IList<DashboardSlice> BuildGroupedSlices(
+            Func<Issue, string> keySelector,
+            string fallbackLabel)
+        {
             var groups = _issues
                 .GroupBy(
-                    issue => string.IsNullOrWhiteSpace(issue.Assignee)
-                        ? "Unassigned"
-                        : issue.Assignee.Trim(),
+                    issue =>
+                    {
+                        var value = keySelector(issue);
+                        return string.IsNullOrWhiteSpace(value)
+                            ? fallbackLabel
+                            : value.Trim();
+                    },
                     StringComparer.OrdinalIgnoreCase)
                 .Select(group => new
                 {

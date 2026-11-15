@@ -61,6 +61,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.Bcf
         public Issue Issue { get; }
         public BcfCamera Camera { get; }
         public IList<byte[]> Snapshots { get; }
+        public IList<IssueComment> Comments { get; }
         public bool IsImportable { get; }
 
         internal BcfImportRow(
@@ -75,7 +76,8 @@ namespace BIMIssueManager.AddIn.Infrastructure.Bcf
             Issue issue,
             BcfCamera camera,
             IList<byte[]> snapshots,
-            bool isImportable)
+            bool isImportable,
+            IList<IssueComment> comments = null)
         {
             RowNumber = rowNumber;
             TopicGuid = topicGuid ?? string.Empty;
@@ -88,6 +90,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.Bcf
             Issue = issue;
             Camera = camera;
             Snapshots = snapshots ?? new List<byte[]>();
+            Comments = comments ?? new List<IssueComment>();
             IsImportable = isImportable;
         }
     }

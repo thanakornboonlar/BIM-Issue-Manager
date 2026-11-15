@@ -21,11 +21,15 @@ namespace BIMIssueManager.AddIn.Presentation
         private const int PillHeight = 18;
 
         private readonly Func<Guid, Image> _thumbnailProvider;
+        private readonly Func<Guid, int> _commentCountProvider;
         private bool _contextMenuBlocked;
 
-        public IssueCardListBox(Func<Guid, Image> thumbnailProvider)
+        public IssueCardListBox(
+            Func<Guid, Image> thumbnailProvider,
+            Func<Guid, int> commentCountProvider = null)
         {
             _thumbnailProvider = thumbnailProvider;
+            _commentCountProvider = commentCountProvider;
             DrawMode = DrawMode.OwnerDrawFixed;
             BorderStyle = BorderStyle.None;
             IntegralHeight = false;
@@ -66,6 +70,67 @@ namespace BIMIssueManager.AddIn.Presentation
             Rectangle thumbRect;
             GetCardGeometry(GetItemRectangle(index), out card, out showThumbnail, out thumbRect);
             return showThumbnail && thumbRect.Contains(location);
+        }
+
+        internal bool TryHitPill(
+            Point location,
+            out Issue issue,
+            out Rectangle pillScreenBounds,
+            out bool isStatusPill)
+        {
+            issue = null;
+            pillScreenBounds = Rectangle.Empty;
+            isStatusPill = false;
+
+            var index = IndexFromPoint(location);
+            if (index < 0 || index >= Items.Count)
+            {
+                return false;
+            }
+
+            issue = Items[index] as Issue;
+            if (issue == null)
+            {
+                return false;
+            }
+
+            Rectangle statusRect;
+            Rectangle priorityRect;
+            bool pillsFit;
+            using (var graphics = CreateGraphics())
+            {
+                GetLine1PillRects(
+                    GetItemRectangle(index),
+                    issue,
+                    graphics,
+                    out _,
+                    out _,
+                    out _,
+                    out statusRect,
+                    out priorityRect,
+                    out pillsFit);
+            }
+
+            if (!pillsFit)
+            {
+                return false;
+            }
+
+            if (statusRect.Contains(location))
+            {
+                isStatusPill = true;
+                pillScreenBounds = RectangleToScreen(statusRect);
+                return true;
+            }
+
+            if (priorityRect.Contains(location))
+            {
+                isStatusPill = false;
+                pillScreenBounds = RectangleToScreen(priorityRect);
+                return true;
+            }
+
+            return false;
         }
 
         internal bool ShouldCancelContextMenu()
@@ -149,7 +214,19 @@ namespace BIMIssueManager.AddIn.Presentation
             Rectangle card;
             bool showThumbnail;
             Rectangle thumbRect;
-            GetCardGeometry(e.Bounds, out card, out showThumbnail, out thumbRect);
+            Rectangle statusRect;
+            Rectangle priorityRect;
+            bool pillsFit;
+            GetLine1PillRects(
+                e.Bounds,
+                issue,
+                graphics,
+                out card,
+                out showThumbnail,
+                out thumbRect,
+                out statusRect,
+                out priorityRect,
+                out pillsFit);
 
             graphics.SmoothingMode = SmoothingMode.AntiAlias;
             using (var path = UiTheme.CreateRoundedRectangle(card, 6))
@@ -196,16 +273,9 @@ namespace BIMIssueManager.AddIn.Presentation
             var line1 = new Rectangle(textLeft, contentTop, textWidth, PillHeight);
             var statusText = IssueStatusDisplay.GetDisplayName(issue.Status);
             var priorityText = issue.Priority.ToString();
-            var statusWidth = MeasurePill(graphics, statusText);
-            var priorityWidth = MeasurePill(graphics, priorityText);
             var pillsRight = line1.Right;
-            var pillsFit = textWidth >= statusWidth + priorityWidth + 70;
             if (pillsFit)
             {
-                var priorityRect = new Rectangle(
-                    pillsRight - priorityWidth, line1.Y, priorityWidth, PillHeight);
-                var statusRect = new Rectangle(
-                    priorityRect.X - 4 - statusWidth, line1.Y, statusWidth, PillHeight);
                 UiTheme.DrawPill(
                     graphics,
                     statusRect,
@@ -251,6 +321,10 @@ namespace BIMIssueManager.AddIn.Presentation
             var assigneeText = string.IsNullOrWhiteSpace(issue.Assignee)
                 ? "Unassigned"
                 : issue.Assignee;
+            var commentCount = _commentCountProvider == null ? 0 : _commentCountProvider(issue.Id);
+            var commentSuffix = commentCount > 0
+                ? " · 💬 " + commentCount.ToString(CultureInfo.CurrentCulture)
+                : string.Empty;
             var dueText = issue.DueDate.HasValue
                 ? "Due " + issue.DueDate.Value.ToString("d", CultureInfo.CurrentCulture)
                 : string.Empty;
@@ -259,7 +333,7 @@ namespace BIMIssueManager.AddIn.Presentation
 
             if (remaining >= 34)
             {
-                // Two meta lines: location, then assignee + due date.
+                // Two meta lines: location, then assignee (+ comment count) + due date.
                 DrawText(
                     graphics,
                     locationText,
@@ -267,7 +341,7 @@ namespace BIMIssueManager.AddIn.Presentation
                     UiTheme.Ink2,
                     new Rectangle(textLeft, y, textWidth, 16));
                 y += 17;
-                DrawMetaLine(graphics, textLeft, y, textWidth, assigneeText, dueText, overdue);
+                DrawMetaLine(graphics, textLeft, y, textWidth, assigneeText + commentSuffix, dueText, overdue);
             }
             else if (remaining >= 14)
             {
@@ -276,7 +350,7 @@ namespace BIMIssueManager.AddIn.Presentation
                     textLeft,
                     y,
                     textWidth,
-                    locationText + " · " + assigneeText,
+                    locationText + " · " + assigneeText + commentSuffix,
                     dueText,
                     overdue);
             }
@@ -410,6 +484,50 @@ namespace BIMIssueManager.AddIn.Presentation
                     | TextFormatFlags.EndEllipsis
                     | TextFormatFlags.SingleLine
                     | TextFormatFlags.NoPrefix);
+        }
+
+        private static void GetLine1PillRects(
+            Rectangle itemBounds,
+            Issue issue,
+            Graphics graphics,
+            out Rectangle card,
+            out bool showThumbnail,
+            out Rectangle thumbRect,
+            out Rectangle statusRect,
+            out Rectangle priorityRect,
+            out bool pillsFit)
+        {
+            GetCardGeometry(itemBounds, out card, out showThumbnail, out thumbRect);
+            var contentTop = card.Y + InnerPadding;
+            var textLeft = showThumbnail
+                ? thumbRect.Right + 10
+                : card.X + AccentWidth + InnerPadding;
+            var textRight = card.Right - InnerPadding;
+            var textWidth = Math.Max(1, textRight - textLeft);
+
+            var statusText = IssueStatusDisplay.GetDisplayName(issue.Status);
+            var priorityText = issue.Priority.ToString();
+            var statusWidth = MeasurePill(graphics, statusText);
+            var priorityWidth = MeasurePill(graphics, priorityText);
+
+            pillsFit = textWidth >= statusWidth + priorityWidth + 70;
+            if (!pillsFit)
+            {
+                statusRect = Rectangle.Empty;
+                priorityRect = Rectangle.Empty;
+                return;
+            }
+
+            priorityRect = new Rectangle(
+                textRight - priorityWidth,
+                contentTop,
+                priorityWidth,
+                PillHeight);
+            statusRect = new Rectangle(
+                priorityRect.X - 4 - statusWidth,
+                contentTop,
+                statusWidth,
+                PillHeight);
         }
 
         private static void GetCardGeometry(

@@ -157,6 +157,29 @@ namespace BIMIssueManager.AddIn.Infrastructure.Bcf
             out int exportedSnapshotCount,
             out int skippedAttachmentCount)
         {
+            Export(
+                issues,
+                filePath,
+                document,
+                imageService,
+                out exportedTopicCount,
+                out exportedViewpointCount,
+                out exportedSnapshotCount,
+                out skippedAttachmentCount,
+                null);
+        }
+
+        internal void Export(
+            IEnumerable<Issue> issues,
+            string filePath,
+            Document document,
+            IssueImageService imageService,
+            out int exportedTopicCount,
+            out int exportedViewpointCount,
+            out int exportedSnapshotCount,
+            out int skippedAttachmentCount,
+            Func<Guid, IList<IssueComment>> commentProvider)
+        {
             if (issues == null)
             {
                 throw new ArgumentNullException(nameof(issues));
@@ -206,11 +229,15 @@ namespace BIMIssueManager.AddIn.Infrastructure.Bcf
 
                     foreach (var issue in issueList)
                     {
+                        var comments = commentProvider == null
+                            ? null
+                            : commentProvider(issue.Id);
                         WriteIssue(
                             archive,
                             issue,
                             document,
                             imageService,
+                            comments,
                             ref exportedViewpointCount,
                             ref exportedSnapshotCount,
                             ref skippedAttachmentCount);
@@ -270,6 +297,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.Bcf
             var priority = ParsePriority(priorityValue, warningDetails);
             var assignee = ChildValue(topic, "AssignedTo");
             var description = ChildValue(topic, "Description");
+            var rootCause = ReadRootCauseFromLabels(topic);
             var issue = new Issue(
                 title,
                 description,
@@ -277,7 +305,13 @@ namespace BIMIssueManager.AddIn.Infrastructure.Bcf
                 priority,
                 assignee,
                 IssueSourceType.Bcf,
-                topicGuid);
+                topicGuid,
+                null,
+                null,
+                null,
+                null,
+                rootCause);
+            var comments = ReadTopicComments(markup.Root, issue.Id);
 
             var camera = default(BcfCamera);
             var snapshots = new List<byte[]>();
@@ -380,7 +414,8 @@ namespace BIMIssueManager.AddIn.Infrastructure.Bcf
                 issue,
                 camera,
                 snapshots,
-                true);
+                true,
+                comments);
         }
 
         private static void WriteIssue(
@@ -388,6 +423,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.Bcf
             Issue issue,
             Document document,
             IssueImageService imageService,
+            IList<IssueComment> comments,
             ref int exportedViewpointCount,
             ref int exportedSnapshotCount,
             ref int skippedAttachmentCount)
@@ -452,7 +488,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.Bcf
             }
 
             WriteXmlEntry(archive, folder + "/markup.bcf", writer =>
-                WriteMarkup(writer, issue, topicId, viewpointRecords));
+                WriteMarkup(writer, issue, topicId, comments, viewpointRecords));
 
             foreach (var record in viewpointRecords)
             {
@@ -484,6 +520,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.Bcf
             XmlWriter writer,
             Issue issue,
             Guid topicId,
+            IList<IssueComment> comments,
             IList<Tuple<Guid, string, string, string>> viewpoints)
         {
             writer.WriteStartElement("Markup");
@@ -519,7 +556,34 @@ namespace BIMIssueManager.AddIn.Infrastructure.Bcf
                     issue.SourceType + ": " + issue.SourceReference);
             }
 
+            if (!string.IsNullOrWhiteSpace(issue.RootCause))
+            {
+                writer.WriteElementString(
+                    "Labels",
+                    "RootCause: " + issue.RootCause);
+            }
+
             writer.WriteEndElement();
+            if (comments != null)
+            {
+                foreach (var comment in comments)
+                {
+                    if (comment == null || string.IsNullOrWhiteSpace(comment.Body))
+                    {
+                        continue;
+                    }
+
+                    writer.WriteStartElement("Comment");
+                    writer.WriteAttributeString("Guid", comment.Id.ToString("D"));
+                    writer.WriteElementString(
+                        "Date",
+                        XmlConvert.ToString(comment.CreatedAtUtc, XmlDateTimeSerializationMode.Utc));
+                    writer.WriteElementString("Author", comment.Author);
+                    writer.WriteElementString("Comment", comment.Body);
+                    writer.WriteEndElement();
+                }
+            }
+
             foreach (var viewpoint in viewpoints)
             {
                 writer.WriteStartElement("Viewpoints");
@@ -1250,6 +1314,68 @@ namespace BIMIssueManager.AddIn.Infrastructure.Bcf
         {
             var child = Child(element, localName);
             return child == null ? string.Empty : child.Value.Trim();
+        }
+
+        private static string ReadRootCauseFromLabels(XElement topic)
+        {
+            if (topic == null)
+            {
+                return string.Empty;
+            }
+
+            const string prefix = "RootCause:";
+            foreach (var label in topic.Elements().Where(e =>
+                string.Equals(e.Name.LocalName, "Labels", StringComparison.Ordinal)))
+            {
+                var text = label.Value == null ? string.Empty : label.Value.Trim();
+                if (text.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
+                {
+                    return text.Substring(prefix.Length).Trim();
+                }
+            }
+
+            return string.Empty;
+        }
+
+        private static IList<IssueComment> ReadTopicComments(XElement markupRoot, Guid issueId)
+        {
+            var result = new List<IssueComment>();
+            if (markupRoot == null || issueId == Guid.Empty)
+            {
+                return result;
+            }
+
+            foreach (var element in markupRoot.Elements().Where(e =>
+                string.Equals(e.Name.LocalName, "Comment", StringComparison.Ordinal)))
+            {
+                var body = ChildValue(element, "Comment");
+                if (string.IsNullOrWhiteSpace(body))
+                {
+                    continue;
+                }
+
+                var author = ChildValue(element, "Author");
+                var dateText = ChildValue(element, "Date");
+                DateTime parsedDate;
+                var createdAtUtc = !string.IsNullOrWhiteSpace(dateText)
+                    && DateTime.TryParse(
+                        dateText,
+                        CultureInfo.InvariantCulture,
+                        DateTimeStyles.AdjustToUniversal | DateTimeStyles.AssumeUniversal,
+                        out parsedDate)
+                    ? DateTime.SpecifyKind(parsedDate, DateTimeKind.Utc)
+                    : DateTime.UtcNow;
+
+                Guid commentId;
+                if (!Guid.TryParse((string)element.Attribute("Guid"), out commentId) || commentId == Guid.Empty)
+                {
+                    commentId = Guid.NewGuid();
+                }
+
+                result.Add(new IssueComment(commentId, issueId, author, body, createdAtUtc));
+            }
+
+            return result;
         }
 
         private static string GetTopicKey(string reference)

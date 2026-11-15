@@ -12,7 +12,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
 {
     public sealed class IssueDatabase
     {
-        internal const int CurrentSchemaVersion = 11;
+        internal const int CurrentSchemaVersion = 12;
         private readonly string _connectionString;
 
         public string DatabasePath { get; }
@@ -263,7 +263,11 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
                               ViewpointReference = @ViewpointReference,
                               DueDate = @DueDate,
                               Level = @Level,
-                              Location = @Location
+                              Location = @Location,
+                              RootCause = @RootCause,
+                              PinX = @PinX,
+                              PinY = @PinY,
+                              PinZ = @PinZ
                           WHERE Id = @Id;";
                     AddIssueParameters(command, issue, false);
 
@@ -354,7 +358,8 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
                           WHERE HistoryId IN
                               (SELECT Id FROM IssueHistory WHERE IssueId = @IssueId);
                           DELETE FROM IssueHistory WHERE IssueId = @IssueId;
-                          DELETE FROM IssueImages WHERE IssueId = @IssueId;";
+                          DELETE FROM IssueImages WHERE IssueId = @IssueId;
+                          DELETE FROM IssueComments WHERE IssueId = @IssueId;";
                     command.Parameters.AddWithValue("@IssueId", issueId.ToString("D"));
                     command.ExecuteNonQuery();
                 }
@@ -993,6 +998,144 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
                 + ".png";
         }
 
+        public IssueComment AddComment(
+            Guid issueId,
+            string body,
+            string author = null,
+            DateTime? createdAtUtc = null)
+        {
+            if (issueId == Guid.Empty)
+            {
+                throw new ArgumentException("Issue ID is required.", nameof(issueId));
+            }
+
+            if (string.IsNullOrWhiteSpace(body))
+            {
+                throw new ArgumentException("Comment text is required.", nameof(body));
+            }
+
+            var resolvedAuthor = string.IsNullOrWhiteSpace(author)
+                ? GetActorName()
+                : author.Trim();
+            var timestampUtc = createdAtUtc.HasValue
+                ? (createdAtUtc.Value.Kind == DateTimeKind.Utc
+                    ? createdAtUtc.Value
+                    : createdAtUtc.Value.ToUniversalTime())
+                : DateTime.UtcNow;
+            var comment = new IssueComment(
+                Guid.NewGuid(),
+                issueId,
+                resolvedAuthor,
+                body,
+                timestampUtc);
+
+            using (var connection = OpenConnection())
+            using (var transaction = connection.BeginTransaction())
+            {
+                using (var existsCommand = connection.CreateCommand())
+                {
+                    existsCommand.Transaction = transaction;
+                    existsCommand.CommandText = "SELECT 1 FROM Issues WHERE Id = @IssueId;";
+                    existsCommand.Parameters.AddWithValue("@IssueId", issueId.ToString("D"));
+                    if (existsCommand.ExecuteScalar() == null)
+                    {
+                        throw new InvalidOperationException(
+                            "The comment could not be saved because the issue no longer exists.");
+                    }
+                }
+
+                using (var command = connection.CreateCommand())
+                {
+                    command.Transaction = transaction;
+                    command.CommandText =
+                        @"INSERT INTO IssueComments (Id, IssueId, Author, Body, CreatedAtUtc)
+                          VALUES (@Id, @IssueId, @Author, @Body, @CreatedAtUtc);";
+                    command.Parameters.AddWithValue("@Id", comment.Id.ToString("D"));
+                    command.Parameters.AddWithValue("@IssueId", comment.IssueId.ToString("D"));
+                    command.Parameters.AddWithValue("@Author", comment.Author);
+                    command.Parameters.AddWithValue("@Body", comment.Body);
+                    command.Parameters.AddWithValue("@CreatedAtUtc", FormatUtc(comment.CreatedAtUtc));
+                    command.ExecuteNonQuery();
+                }
+
+                UpdateIssueImageTimestamp(connection, transaction, issueId, timestampUtc);
+                InsertHistory(
+                    connection,
+                    transaction,
+                    issueId,
+                    IssueHistoryAction.Updated,
+                    resolvedAuthor,
+                    timestampUtc,
+                    new List<IssueHistoryChange>
+                    {
+                        new IssueHistoryChange("Comment", null, comment.Body)
+                    });
+                transaction.Commit();
+            }
+
+            return comment;
+        }
+
+        public IList<IssueComment> GetComments(Guid issueId)
+        {
+            if (issueId == Guid.Empty)
+            {
+                throw new ArgumentException("Issue ID is required.", nameof(issueId));
+            }
+
+            var comments = new List<IssueComment>();
+            using (var connection = OpenConnection())
+            using (var command = connection.CreateCommand())
+            {
+                command.CommandText =
+                    @"SELECT Id, IssueId, Author, Body, CreatedAtUtc
+                      FROM IssueComments
+                      WHERE IssueId = @IssueId
+                      ORDER BY CreatedAtUtc ASC, rowid ASC;";
+                command.Parameters.AddWithValue("@IssueId", issueId.ToString("D"));
+
+                using (var reader = command.ExecuteReader())
+                {
+                    while (reader.Read())
+                    {
+                        comments.Add(new IssueComment(
+                            Guid.Parse(reader.GetString(0)),
+                            Guid.Parse(reader.GetString(1)),
+                            reader.GetString(2),
+                            reader.GetString(3),
+                            ParseUtc(reader.GetString(4))));
+                    }
+                }
+            }
+
+            return comments;
+        }
+
+        public IDictionary<Guid, int> GetCommentCounts()
+        {
+            var counts = new Dictionary<Guid, int>();
+            using (var connection = OpenConnection())
+            using (var command = connection.CreateCommand())
+            {
+                command.CommandText =
+                    @"SELECT IssueId, COUNT(*)
+                      FROM IssueComments
+                      GROUP BY IssueId;";
+
+                using (var reader = command.ExecuteReader())
+                {
+                    while (reader.Read())
+                    {
+                        var issueId = Guid.Parse(reader.GetString(0));
+                        var count = Convert.ToInt32(reader.GetValue(1), CultureInfo.InvariantCulture);
+                        counts[issueId] = count;
+                    }
+                }
+            }
+
+            return counts;
+        }
+
         public IList<Issue> GetAll()
         {
             var issues = new List<Issue>();
@@ -1003,7 +1146,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
                 command.CommandText =
                     @"SELECT Id, Title, Description, Status, Priority, Assignee, CreatedAtUtc, UpdatedAtUtc,
                              SourceType, SourceReference, ViewpointReference, DueDate, Level, Location,
-                             IssueNumber
+                             IssueNumber, RootCause, PinX, PinY, PinZ
                       FROM Issues
                       ORDER BY IssueNumber DESC;";
 
@@ -1332,6 +1475,18 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
                 version = 11;
             }
 
+            if (version == 11)
+            {
+                using (var connection = OpenConnection())
+                using (var transaction = connection.BeginTransaction())
+                {
+                    MigrateVersion11To12(connection, transaction);
+                    transaction.Commit();
+                }
+
+                version = 12;
+            }
+
             if (version != CurrentSchemaVersion)
             {
                 throw new InvalidDataException(
@@ -1453,6 +1608,36 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
             }
         }
 
+        /// <summary>
+        /// Adds RootCause, 3D pushpin coordinates, and the IssueComments table.
+        /// </summary>
+        internal static void MigrateVersion11To12(
+            SQLiteConnection connection,
+            SQLiteTransaction transaction)
+        {
+            using (var command = connection.CreateCommand())
+            {
+                command.Transaction = transaction;
+                command.CommandText =
+                    @"ALTER TABLE Issues ADD COLUMN RootCause TEXT NOT NULL DEFAULT '';
+                      ALTER TABLE Issues ADD COLUMN PinX REAL NULL;
+                      ALTER TABLE Issues ADD COLUMN PinY REAL NULL;
+                      ALTER TABLE Issues ADD COLUMN PinZ REAL NULL;
+                      CREATE TABLE IF NOT EXISTS IssueComments
+                      (
+                          Id TEXT NOT NULL PRIMARY KEY,
+                          IssueId TEXT NOT NULL,
+                          Author TEXT NOT NULL CHECK (length(trim(Author)) > 0),
+                          Body TEXT NOT NULL CHECK (length(trim(Body)) > 0),
+                          CreatedAtUtc TEXT NOT NULL
+                      );
+                      CREATE INDEX IF NOT EXISTS IX_IssueComments_IssueId_CreatedAtUtc
+                      ON IssueComments (IssueId, CreatedAtUtc);
+                      UPDATE SchemaInfo SET Version = 12 WHERE Id = 1;";
+                command.ExecuteNonQuery();
+            }
+        }
+
         private static string FormatImageOrder(IEnumerable<Guid> imageIds)
         {
             return string.Join(
@@ -1501,11 +1686,12 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
                 command.CommandText =
                     @"INSERT INTO Issues
                       (Id, Title, Description, Status, Priority, Assignee, CreatedAtUtc, UpdatedAtUtc,
-                       SourceType, SourceReference, ViewpointReference, DueDate, Level, Location, IssueNumber)
+                       SourceType, SourceReference, ViewpointReference, DueDate, Level, Location, IssueNumber,
+                       RootCause, PinX, PinY, PinZ)
                       VALUES
                       (@Id, @Title, @Description, @Status, @Priority, @Assignee, @CreatedAtUtc, @UpdatedAtUtc,
                        @SourceType, @SourceReference, @ViewpointReference, @DueDate, @Level, @Location,
-                       @IssueNumber);";
+                       @IssueNumber, @RootCause, @PinX, @PinY, @PinZ);";
                 AddIssueParameters(command, issue, true);
                 command.Parameters.AddWithValue("@IssueNumber", issueNumber);
                 command.ExecuteNonQuery();
@@ -1557,7 +1743,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
                 command.CommandText =
                     @"SELECT Id, Title, Description, Status, Priority, Assignee, CreatedAtUtc, UpdatedAtUtc,
                              SourceType, SourceReference, ViewpointReference, DueDate, Level, Location,
-                             IssueNumber
+                             IssueNumber, RootCause, PinX, PinY, PinZ
                       FROM Issues
                       WHERE Id = @Id;";
                 command.Parameters.AddWithValue("@Id", issueId.ToString("D"));
@@ -1613,7 +1799,11 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
                 reader.IsDBNull(11) ? (DateTime?)null : ParseDueDate(reader.GetString(11)),
                 reader.GetString(12),
                 reader.GetString(13),
-                reader.GetInt64(14));
+                reader.GetInt64(14),
+                reader.IsDBNull(15) ? string.Empty : reader.GetString(15),
+                reader.IsDBNull(16) ? (double?)null : Convert.ToDouble(reader.GetValue(16), CultureInfo.InvariantCulture),
+                reader.IsDBNull(17) ? (double?)null : Convert.ToDouble(reader.GetValue(17), CultureInfo.InvariantCulture),
+                reader.IsDBNull(18) ? (double?)null : Convert.ToDouble(reader.GetValue(18), CultureInfo.InvariantCulture));
         }
 
         private static void InsertHistory(
@@ -1685,7 +1875,8 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
                         ? FormatDueDate(issue.DueDate.Value)
                         : null),
                 new IssueHistoryChange("Level", null, issue.Level),
-                new IssueHistoryChange("Location", null, issue.Location)
+                new IssueHistoryChange("Location", null, issue.Location),
+                new IssueHistoryChange("RootCause", null, issue.RootCause)
             };
         }
 
@@ -1741,6 +1932,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
                     : null);
             AddChangeIfDifferent(changes, "Level", previousIssue.Level, updatedIssue.Level);
             AddChangeIfDifferent(changes, "Location", previousIssue.Location, updatedIssue.Location);
+            AddChangeIfDifferent(changes, "RootCause", previousIssue.RootCause, updatedIssue.RootCause);
             return changes;
         }
 
@@ -1837,6 +2029,16 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
                     : DBNull.Value);
             command.Parameters.AddWithValue("@Level", issue.Level);
             command.Parameters.AddWithValue("@Location", issue.Location);
+            command.Parameters.AddWithValue("@RootCause", issue.RootCause ?? string.Empty);
+            command.Parameters.AddWithValue(
+                "@PinX",
+                issue.PinX.HasValue ? (object)issue.PinX.Value : DBNull.Value);
+            command.Parameters.AddWithValue(
+                "@PinY",
+                issue.PinY.HasValue ? (object)issue.PinY.Value : DBNull.Value);
+            command.Parameters.AddWithValue(
+                "@PinZ",
+                issue.PinZ.HasValue ? (object)issue.PinZ.Value : DBNull.Value);
 
             if (includeCreatedAt)
             {

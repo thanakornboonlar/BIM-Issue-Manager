@@ -368,6 +368,7 @@ namespace BIMIssueManager.AddIn.Presentation
                     | ControlStyles.SupportsTransparentBackColor,
                 true);
             BackColor = Color.Transparent;
+            Cursor = Cursors.Hand;
             Font = UiTheme.SmallBoldFont;
             Height = 22;
             Margin = new Padding(0, 0, 6, 0);

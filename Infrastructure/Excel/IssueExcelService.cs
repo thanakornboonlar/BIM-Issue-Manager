@@ -112,7 +112,8 @@ namespace BIMIssueManager.AddIn.Infrastructure.Excel
             "Due date",
             "Source",
             "Description",
-            "SourceReference"
+            "SourceReference",
+            "Root cause"
         };
 
         public void Export(IEnumerable<Issue> issues, string filePath)
@@ -1442,6 +1443,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.Excel
             WriteColumnWidth(writer, 9, 10, 18);
             WriteColumnWidth(writer, 11, 11, 40);
             WriteColumnWidth(writer, 12, 12, 36);
+            WriteColumnWidth(writer, 13, 13, 24);
             writer.WriteEndElement();
             writer.WriteStartElement("sheetData");
             WriteRow(writer, 1, ExportHeaders);
@@ -1475,7 +1477,8 @@ namespace BIMIssueManager.AddIn.Infrastructure.Excel
                             : string.Empty,
                         issue.SourceType.ToString(),
                         issue.Description,
-                        issue.SourceReference
+                        issue.SourceReference,
+                        issue.RootCause
                     },
                     60,
                     GetImageMetadataIndex(richMetadataByRow, index + 2));

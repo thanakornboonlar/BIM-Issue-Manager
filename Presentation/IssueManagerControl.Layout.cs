@@ -217,7 +217,8 @@ namespace BIMIssueManager.AddIn.Presentation
             _statusFilter.Margin = new Padding(0, 1, 3, 1);
             _priorityFilter.Margin = new Padding(0, 1, 3, 1);
             _assigneeFilter.Margin = new Padding(0, 1, 3, 1);
-            _dueFilter.Margin = new Padding(0, 1, 5, 1);
+            _dueFilter.Margin = new Padding(0, 1, 3, 1);
+            _sourceFilter.Margin = new Padding(0, 1, 5, 1);
             _viewMenuButton.Margin = new Padding(0, 1, 3, 1);
             _resetFiltersButton.Margin = new Padding(0, 1, 0, 1);
 
@@ -225,6 +226,7 @@ namespace BIMIssueManager.AddIn.Presentation
             _filterOptionsRow.Controls.Add(_priorityFilter);
             _filterOptionsRow.Controls.Add(_assigneeFilter);
             _filterOptionsRow.Controls.Add(_dueFilter);
+            _filterOptionsRow.Controls.Add(_sourceFilter);
             _filterOptionsRow.Controls.Add(_viewMenuButton);
             _filterOptionsRow.Controls.Add(_resetFiltersButton);
 
@@ -236,6 +238,7 @@ namespace BIMIssueManager.AddIn.Presentation
             _priorityFilter.Click += PriorityFilter_Click;
             _assigneeFilter.Click += AssigneeFilter_Click;
             _dueFilter.Click += DueFilter_Click;
+            _sourceFilter.Click += SourceFilter_Click;
             _gridSizeSelector.SelectedIndexChanged += (sender, args) => ApplyGridSize();
             _rowSizeSelector.SelectedIndexChanged += (sender, args) => ApplyRowSize();
             ApplyGridSize();
@@ -306,7 +309,7 @@ namespace BIMIssueManager.AddIn.Presentation
                     _searchTextBox.Handle,
                     EmSetCueBanner,
                     new IntPtr(1),
-                    "Search issues (ID, Title, Assignee, Level, Location)...");
+                    "Search issues (ID, Title, Assignee, Level, Location, Root cause)...");
 
             _searchTextBox.TextChanged += (sender, args) =>
             {
@@ -502,7 +505,9 @@ namespace BIMIssueManager.AddIn.Presentation
             _createdField = CreateDetailField("Created", _createdValue);
             _updatedField = CreateDetailField("Updated", _updatedValue);
             _sourceField = CreateDetailField("Source", _sourceValue);
+            _rootCauseField = CreateDetailField("Root cause", _rootCauseComboBox);
             _descriptionField = CreateDescriptionField();
+            _commentsField = CreateCommentsField();
 
             ArrangeDetailsBody(false);
             return _detailsBodyTable;
@@ -530,12 +535,13 @@ namespace BIMIssueManager.AddIn.Presentation
                 _detailsBodyTable.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
                 _detailsBodyTable.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
 
-                _detailsBodyTable.RowCount = 5;
-                _detailsBodyTable.RowStyles.Add(new RowStyle(SizeType.Absolute, 42));
-                _detailsBodyTable.RowStyles.Add(new RowStyle(SizeType.Absolute, 42));
-                _detailsBodyTable.RowStyles.Add(new RowStyle(SizeType.Absolute, 42));
-                _detailsBodyTable.RowStyles.Add(new RowStyle(SizeType.Absolute, 42));
-                _detailsBodyTable.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+                _detailsBodyTable.RowCount = 6;
+                _detailsBodyTable.RowStyles.Add(new RowStyle(SizeType.Absolute, 46));
+                _detailsBodyTable.RowStyles.Add(new RowStyle(SizeType.Absolute, 46));
+                _detailsBodyTable.RowStyles.Add(new RowStyle(SizeType.Absolute, 46));
+                _detailsBodyTable.RowStyles.Add(new RowStyle(SizeType.Absolute, 46));
+                _detailsBodyTable.RowStyles.Add(new RowStyle(SizeType.Percent, 50));
+                _detailsBodyTable.RowStyles.Add(new RowStyle(SizeType.Percent, 50));
 
                 _detailsBodyTable.Controls.Add(_levelField, 0, 0);
                 _detailsBodyTable.Controls.Add(_locationField, 1, 0);
@@ -544,9 +550,11 @@ namespace BIMIssueManager.AddIn.Presentation
                 _detailsBodyTable.Controls.Add(_createdField, 0, 2);
                 _detailsBodyTable.Controls.Add(_updatedField, 1, 2);
                 _detailsBodyTable.Controls.Add(_sourceField, 0, 3);
-                _detailsBodyTable.SetColumnSpan(_sourceField, 2);
+                _detailsBodyTable.Controls.Add(_rootCauseField, 1, 3);
                 _detailsBodyTable.Controls.Add(_descriptionField, 0, 4);
                 _detailsBodyTable.SetColumnSpan(_descriptionField, 2);
+                _detailsBodyTable.Controls.Add(_commentsField, 0, 5);
+                _detailsBodyTable.SetColumnSpan(_commentsField, 2);
             }
             else
             {
@@ -568,9 +576,11 @@ namespace BIMIssueManager.AddIn.Presentation
                 _detailsBodyTable.Controls.Add(_createdField, 0, 1);
                 _detailsBodyTable.Controls.Add(_updatedField, 1, 1);
                 _detailsBodyTable.Controls.Add(_sourceField, 2, 1);
-                _detailsBodyTable.SetColumnSpan(_sourceField, 2);
+                _detailsBodyTable.Controls.Add(_rootCauseField, 3, 1);
                 _detailsBodyTable.Controls.Add(_descriptionField, 0, 2);
-                _detailsBodyTable.SetColumnSpan(_descriptionField, 4);
+                _detailsBodyTable.SetColumnSpan(_descriptionField, 2);
+                _detailsBodyTable.Controls.Add(_commentsField, 2, 2);
+                _detailsBodyTable.SetColumnSpan(_commentsField, 2);
             }
 
             _detailsBodyTable.ResumeLayout(true);
@@ -703,8 +713,8 @@ namespace BIMIssueManager.AddIn.Presentation
                 _detailsRootTable.RowStyles[0].Height = headerHeight;
             }
 
-            var metaHeight = _isCompactDetailsLayout ? 174 : 98;
-            var minDescriptionHeight = 84;
+            var metaHeight = _isCompactDetailsLayout ? 190 : 98;
+            var minDescriptionHeight = _isCompactDetailsLayout ? 230 : 120;
             var requiredHeight = headerHeight + metaHeight + minDescriptionHeight;
             var availableHeight = Math.Max(
                 0,
@@ -926,6 +936,82 @@ namespace BIMIssueManager.AddIn.Presentation
             _descriptionValue.ForeColor = UiTheme.Ink2;
             card.Controls.Add(_descriptionValue);
             field.Controls.Add(card, 0, 1);
+            return field;
+        }
+
+        private Control CreateCommentsField()
+        {
+            var field = new TableLayoutPanel
+            {
+                BackColor = UiTheme.Surface,
+                ColumnCount = 1,
+                Dock = DockStyle.Fill,
+                Margin = new Padding(0, 0, 12, 0),
+                RowCount = 3
+            };
+            field.RowStyles.Add(new RowStyle(SizeType.Absolute, 16));
+            field.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+            field.RowStyles.Add(new RowStyle(SizeType.Absolute, 30));
+
+            _commentsCaptionLabel = UiTheme.CreateFieldCaption("Comments");
+            field.Controls.Add(_commentsCaptionLabel, 0, 0);
+
+            var card = new Panel
+            {
+                BackColor = UiTheme.SurfaceAlt,
+                Dock = DockStyle.Fill,
+                Padding = new Padding(10, 6, 10, 6)
+            };
+            card.Paint += (sender, args) =>
+            {
+                using (var pen = new Pen(UiTheme.Line))
+                {
+                    args.Graphics.DrawRectangle(
+                        pen,
+                        0,
+                        0,
+                        card.ClientSize.Width - 1,
+                        card.ClientSize.Height - 1);
+                }
+            };
+
+            _commentsHistoryBox.BackColor = UiTheme.SurfaceAlt;
+            _commentsHistoryBox.BorderStyle = BorderStyle.None;
+            _commentsHistoryBox.Dock = DockStyle.Fill;
+            _commentsHistoryBox.Font = UiTheme.SmallFont;
+            _commentsHistoryBox.ForeColor = UiTheme.Ink;
+            card.Controls.Add(_commentsHistoryBox);
+            field.Controls.Add(card, 0, 1);
+
+            var inputRow = new TableLayoutPanel
+            {
+                BackColor = UiTheme.Surface,
+                ColumnCount = 2,
+                Dock = DockStyle.Fill,
+                Margin = new Padding(0, 4, 0, 0),
+                RowCount = 1
+            };
+            inputRow.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+            inputRow.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+
+            UiTheme.StyleInput(_commentInputTextBox);
+            _commentInputTextBox.Dock = DockStyle.Fill;
+            _commentInputTextBox.Margin = new Padding(0, 1, 6, 0);
+            _commentInputTextBox.HandleCreated += (sender, args) =>
+                SendMessage(
+                    _commentInputTextBox.Handle,
+                    EmSetCueBanner,
+                    new IntPtr(1),
+                    "Add a comment...");
+
+            UiTheme.StylePrimaryButton(_postCommentButton);
+            _postCommentButton.Dock = DockStyle.Fill;
+            _postCommentButton.Margin = new Padding(0);
+            _postCommentButton.MinimumSize = new Size(56, 24);
+
+            inputRow.Controls.Add(_commentInputTextBox, 0, 0);
+            inputRow.Controls.Add(_postCommentButton, 1, 0);
+            field.Controls.Add(inputRow, 0, 2);
             return field;
         }
 

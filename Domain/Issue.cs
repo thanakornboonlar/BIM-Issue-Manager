@@ -42,6 +42,18 @@ namespace BIMIssueManager.AddIn.Domain
         Viewpoint
     }
 
+    public static class IssueRootCausePresets
+    {
+        public static readonly string[] All =
+        {
+            "Design Conflict",
+            "Clearance / Space",
+            "Modeling Oversight",
+            "Constructability",
+            "Missing Info"
+        };
+    }
+
     public sealed class Issue
     {
         public Guid Id { get; }
@@ -68,6 +80,11 @@ namespace BIMIssueManager.AddIn.Domain
         public IssueSourceType SourceType { get; private set; }
         public string SourceReference { get; private set; }
         public string ViewpointReference { get; private set; }
+        public string RootCause { get; private set; }
+        public double? PinX { get; private set; }
+        public double? PinY { get; private set; }
+        public double? PinZ { get; private set; }
+        public bool HasPinPosition => PinX.HasValue && PinY.HasValue && PinZ.HasValue;
 
         public Issue(
             string title,
@@ -80,7 +97,11 @@ namespace BIMIssueManager.AddIn.Domain
             string viewpointReference = null,
             DateTime? dueDate = null,
             string level = null,
-            string location = null)
+            string location = null,
+            string rootCause = null,
+            double? pinX = null,
+            double? pinY = null,
+            double? pinZ = null)
         {
             Id = Guid.NewGuid();
             CreatedAtUtc = DateTime.UtcNow;
@@ -90,6 +111,8 @@ namespace BIMIssueManager.AddIn.Domain
             SetViewpointReference(viewpointReference);
             DueDate = NormalizeDueDate(dueDate);
             SetLocationAndLevel(level, location);
+            SetRootCause(rootCause);
+            SetPinPosition(pinX, pinY, pinZ);
         }
 
         internal Issue(
@@ -107,7 +130,11 @@ namespace BIMIssueManager.AddIn.Domain
             DateTime? dueDate = null,
             string level = null,
             string location = null,
-            long issueNumber = 0)
+            long issueNumber = 0,
+            string rootCause = null,
+            double? pinX = null,
+            double? pinY = null,
+            double? pinZ = null)
         {
             if (id == Guid.Empty)
             {
@@ -133,6 +160,8 @@ namespace BIMIssueManager.AddIn.Domain
             SetViewpointReference(viewpointReference);
             DueDate = NormalizeDueDate(dueDate);
             SetLocationAndLevel(level, location);
+            SetRootCause(rootCause);
+            SetPinPosition(pinX, pinY, pinZ);
         }
 
         internal void AssignIssueNumber(long issueNumber)
@@ -169,12 +198,39 @@ namespace BIMIssueManager.AddIn.Domain
             string assignee,
             DateTime? dueDate = null,
             string level = null,
-            string location = null)
+            string location = null,
+            string rootCause = null)
         {
             SetValues(title, description, status, priority, assignee);
             DueDate = NormalizeDueDate(dueDate);
             SetLocationAndLevel(level ?? Level, location ?? Location);
+            SetRootCause(rootCause ?? RootCause);
             UpdatedAtUtc = DateTime.UtcNow;
+        }
+
+        public void SetRootCause(string rootCause)
+        {
+            RootCause = string.IsNullOrWhiteSpace(rootCause)
+                ? string.Empty
+                : rootCause.Trim();
+        }
+
+        public void SetPinPosition(double? pinX, double? pinY, double? pinZ)
+        {
+            if (pinX.HasValue && pinY.HasValue && pinZ.HasValue
+                && !double.IsNaN(pinX.Value) && !double.IsInfinity(pinX.Value)
+                && !double.IsNaN(pinY.Value) && !double.IsInfinity(pinY.Value)
+                && !double.IsNaN(pinZ.Value) && !double.IsInfinity(pinZ.Value))
+            {
+                PinX = pinX;
+                PinY = pinY;
+                PinZ = pinZ;
+                return;
+            }
+
+            PinX = null;
+            PinY = null;
+            PinZ = null;
         }
 
         private static DateTime? NormalizeDueDate(DateTime? dueDate)
