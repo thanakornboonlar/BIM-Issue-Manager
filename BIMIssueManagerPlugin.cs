@@ -425,6 +425,11 @@ namespace BIMIssueManager.AddIn
 
         internal static int OpenIssueManager()
         {
+            return OpenIssueManager(toggleIfVisible: true);
+        }
+
+        internal static int OpenIssueManager(bool toggleIfVisible)
+        {
             try
             {
                 var pluginRecord = Autodesk.Navisworks.Api.Application.Plugins
@@ -440,8 +445,9 @@ namespace BIMIssueManager.AddIn
                     var dockPane = dockRecord.LoadedPlugin as DockPanePlugin;
                     if (dockPane != null)
                     {
-                        dockPane.Visible = !dockPane.Visible;
-                        if (dockPane.Visible)
+                        var nextVisible = toggleIfVisible ? !dockPane.Visible : true;
+                        dockPane.Visible = nextVisible;
+                        if (nextVisible)
                         {
                             dockPane.ActivatePane();
                             if (dockPane is BIMIssueManagerDockPanePlugin bimDockPane)

@@ -91,6 +91,7 @@ namespace BIMIssueManager.AddIn
 
             var sourceReference = ClashIntegrationService.BuildSourceReference(test, item);
             var legacyReference = ClashIntegrationService.BuildLegacyClashReference(test, item);
+            var createdIssueId = Guid.Empty;
 
             try
             {
@@ -180,6 +181,7 @@ namespace BIMIssueManager.AddIn
                             return false;
                         }
 
+                        createdIssueId = issue.Id;
                         ClashIntegrationService.TryPushIssueToClash(document, issue, out _);
 
                         var imageService = new IssueImageService(database);
@@ -256,8 +258,14 @@ namespace BIMIssueManager.AddIn
                 ShowDatabaseError(exception);
                 return false;
             }
+            catch (Exception exception)
+            {
+                ShowUnexpectedError(exception);
+                return false;
+            }
 
-            BIMIssueManagerPlugin.OpenIssueManager();
+            BIMIssueManagerPlugin.OpenIssueManager(toggleIfVisible: false);
+            BIMIssueManagerDockPanePlugin.SelectIssueFromPin(createdIssueId);
             return true;
         }
 
@@ -371,6 +379,19 @@ namespace BIMIssueManager.AddIn
                 Loc.Text(
                     "The clash issue could not be saved to the issue database.",
                     "ไม่สามารถบันทึกปัญหา Clash ลงในฐานข้อมูลปัญหาได้")
+                    + Environment.NewLine
+                    + exception.Message,
+                Loc.Get("Common.AppTitle"),
+                MessageBoxButtons.OK,
+                MessageBoxIcon.Error);
+        }
+
+        private static void ShowUnexpectedError(Exception exception)
+        {
+            MessageBox.Show(
+                Loc.Text(
+                    "An unexpected error occurred while creating an issue from the clash:",
+                    "เกิดข้อผิดพลาดที่ไม่คาดคิดขณะสร้างปัญหาจาก Clash:")
                     + Environment.NewLine
                     + exception.Message,
                 Loc.Get("Common.AppTitle"),
