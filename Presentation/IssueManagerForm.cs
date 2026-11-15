@@ -36,6 +36,7 @@ namespace BIMIssueManager.AddIn.Presentation
         private readonly Button _exportBcfButton;
         private readonly Button _dashboardButton;
         private readonly Button _toolsButton;
+        private ContextMenuStrip _toolsMenu;
         private readonly Button _saveViewpointButton;
         private readonly Button _goToViewpointButton;
         private readonly Button _issueImagesButton;
@@ -113,6 +114,7 @@ namespace BIMIssueManager.AddIn.Presentation
             {
                 ClearIssueThumbnails();
                 DisposeGridViewFonts();
+                DisposeToolsMenu();
             };
             _editButton = new Button
             {
@@ -223,6 +225,7 @@ namespace BIMIssueManager.AddIn.Presentation
             UiTheme.ApplyForm(this);
             StyleButtons();
             WireButtonEvents();
+            ConfigureToolsMenu();
 
             BuildLayout();
             ReloadIssues();
@@ -1257,126 +1260,145 @@ namespace BIMIssueManager.AddIn.Presentation
             }
         }
 
+        private void ConfigureToolsMenu()
+        {
+            _toolsMenu = new ContextMenuStrip
+            {
+                ShowImageMargin = false,
+                Font = UiTheme.BodyFont
+            };
+
+            var backupItem = _toolsMenu.Items.Add("Backup...");
+            backupItem.Click += BackupButton_Click;
+
+            var restoreItem = _toolsMenu.Items.Add("Restore...");
+            restoreItem.Click += RestoreButton_Click;
+
+            _toolsMenu.Items.Add(new ToolStripSeparator());
+
+            var renumberItem = _toolsMenu.Items.Add("Renumber issues...");
+            renumberItem.Click += RenumberButton_Click;
+
+            if (_toolsButton != null)
+            {
+                _toolsButton.ContextMenuStrip = _toolsMenu;
+            }
+        }
+
+        private void DisposeToolsMenu()
+        {
+            if (_toolsMenu != null)
+            {
+                _toolsMenu.Dispose();
+                _toolsMenu = null;
+            }
+        }
+
         private async void BackupButton_Click(object sender, EventArgs e)
         {
-            using (var dialog = new SaveFileDialog
+            try
             {
-                AddExtension = true,
-                DefaultExt = "bimbackup",
-                FileName = "BIMIssueManager.bimbackup",
-                Filter = "BIM Issue Manager backup (*.bimbackup)|*.bimbackup",
-                OverwritePrompt = true,
-                Title = "Back up BIM Issue Manager data"
-            })
+                using (var dialog = new SaveFileDialog
+                {
+                    AddExtension = true,
+                    DefaultExt = "bimbackup",
+                    FileName = "BIMIssueManager.bimbackup",
+                    Filter = "BIM Issue Manager backup (*.bimbackup)|*.bimbackup",
+                    OverwritePrompt = true,
+                    Title = "Back up BIM Issue Manager data"
+                })
+                {
+                    if (dialog.ShowDialog(this) != DialogResult.OK)
+                    {
+                        return;
+                    }
+
+                    var previousCountText = _countLabel.Text;
+                    Exception operationError = null;
+                    Enabled = false;
+                    UseWaitCursor = true;
+                    _countLabel.Text = "Creating backup...";
+                    try
+                    {
+                        var destination = dialog.FileName;
+                        await Task.Run(() => _backupService.CreateBackup(destination));
+                    }
+                    catch (Exception exception) when (IsBackupOperationError(exception))
+                    {
+                        operationError = exception;
+                    }
+                    finally
+                    {
+                        Enabled = true;
+                        UseWaitCursor = false;
+                        _countLabel.Text = previousCountText;
+                    }
+
+                    if (operationError != null)
+                    {
+                        ShowBackupError(operationError);
+                        return;
+                    }
+
+                    MessageBox.Show(
+                        this,
+                        "The issue database and attached snapshots were backed up successfully.",
+                        "BIM Issue Manager",
+                        MessageBoxButtons.OK,
+                        MessageBoxIcon.Information);
+                }
+            }
+            catch (Exception exception)
             {
-                if (dialog.ShowDialog(this) != DialogResult.OK)
-                {
-                    return;
-                }
-
-                var previousCountText = _countLabel.Text;
-                Exception operationError = null;
-                Enabled = false;
-                UseWaitCursor = true;
-                _countLabel.Text = "Creating backup...";
-                try
-                {
-                    var destination = dialog.FileName;
-                    await Task.Run(() => _backupService.CreateBackup(destination));
-                }
-                catch (Exception exception) when (IsBackupOperationError(exception))
-                {
-                    operationError = exception;
-                }
-                finally
-                {
-                    Enabled = true;
-                    UseWaitCursor = false;
-                    _countLabel.Text = previousCountText;
-                }
-
-                if (operationError != null)
-                {
-                    ShowBackupError(operationError);
-                    return;
-                }
-
                 MessageBox.Show(
                     this,
-                    "The issue database and attached snapshots were backed up successfully.",
+                    "An unexpected error occurred during backup: " + exception.Message,
                     "BIM Issue Manager",
                     MessageBoxButtons.OK,
-                    MessageBoxIcon.Information);
+                    MessageBoxIcon.Error);
             }
         }
 
         private void ToolsButton_Click(object sender, EventArgs e)
         {
-            var menu = new ContextMenuStrip { ShowImageMargin = false };
-            var backupItem = menu.Items.Add("Backup...");
-            backupItem.Click += BackupButton_Click;
-            var restoreItem = menu.Items.Add("Restore...");
-            restoreItem.Click += RestoreButton_Click;
-            menu.Items.Add(new ToolStripSeparator());
-            var renumberItem = menu.Items.Add("Renumber issues...");
-            renumberItem.Click += RenumberButton_Click;
-            menu.Closed += (closedSender, closedArgs) => menu.Dispose();
-            menu.Show(_toolsButton, new Point(0, _toolsButton.Height));
-        }
-
-        private void RenumberButton_Click(object sender, EventArgs e)
-        {
-            var confirmation = MessageBox.Show(
-                this,
-                "Renumber every issue as ISSUE-001, ISSUE-002, ... in creation order?"
-                    + Environment.NewLine
-                    + Environment.NewLine
-                    + "Issue numbers will change, so references in e-mails, Excel files or BCF topics may point to a different number. "
-                    + "Attached images and history are kept, but saved viewpoints keep their current names.",
-                "Renumber issues",
-                MessageBoxButtons.YesNo,
-                MessageBoxIcon.Warning);
-            if (confirmation != DialogResult.Yes)
+            if (_toolsMenu == null || _toolsMenu.IsDisposed)
             {
                 return;
             }
 
-            RunStorageAction(() =>
+            try
             {
-                var changed = _database.RenumberIssues();
-                ReloadIssues();
-                MessageBox.Show(
-                    this,
-                    changed == 0
-                        ? "The issue numbers are already ISSUE-001 and up, in order."
-                        : "Renumbered " + changed + " issue(s). The list now starts at ISSUE-001.",
-                    "BIM Issue Manager",
-                    MessageBoxButtons.OK,
-                    MessageBoxIcon.Information);
-            });
-        }
-
-        private async void RestoreButton_Click(object sender, EventArgs e)
-        {
-            using (var dialog = new OpenFileDialog
-            {
-                CheckFileExists = true,
-                DefaultExt = "bimbackup",
-                Filter = "BIM Issue Manager backup (*.bimbackup)|*.bimbackup",
-                Title = "Restore BIM Issue Manager data"
-            })
-            {
-                if (dialog.ShowDialog(this) != DialogResult.OK)
+                if (_toolsMenu.Visible)
                 {
+                    _toolsMenu.Close();
                     return;
                 }
 
+                _toolsMenu.Show(_toolsButton, new Point(0, _toolsButton.Height));
+            }
+            catch (Exception exception)
+            {
+                MessageBox.Show(
+                    this,
+                    "Could not open Tools menu: " + exception.Message,
+                    "BIM Issue Manager",
+                    MessageBoxButtons.OK,
+                    MessageBoxIcon.Warning);
+            }
+        }
+
+        private void RenumberButton_Click(object sender, EventArgs e)
+        {
+            try
+            {
                 var confirmation = MessageBox.Show(
                     this,
-                    "Restoring this backup will replace all current issues and attached snapshots for this model. "
-                        + "The current data will first be saved to a safety backup in the model data folder. "
-                        + "Continue?",
-                    "Confirm restore",
+                    "Renumber every issue as ISSUE-001, ISSUE-002, ... in creation order?"
+                        + Environment.NewLine
+                        + Environment.NewLine
+                        + "Issue numbers will change, so references in e-mails, Excel files or BCF topics may point to a different number. "
+                        + "Attached images and history are kept, but saved viewpoints keep their current names.",
+                    "Renumber issues",
                     MessageBoxButtons.YesNo,
                     MessageBoxIcon.Warning);
                 if (confirmation != DialogResult.Yes)
@@ -1384,45 +1406,110 @@ namespace BIMIssueManager.AddIn.Presentation
                     return;
                 }
 
-                var previousCountText = _countLabel.Text;
-                Exception operationError = null;
-                string safetyBackup = null;
-                Enabled = false;
-                UseWaitCursor = true;
-                _countLabel.Text = "Restoring backup...";
-                try
+                RunStorageAction(() =>
                 {
-                    var source = dialog.FileName;
-                    safetyBackup = await Task.Run(
-                        () => _backupService.RestoreBackup(source));
-                }
-                catch (Exception exception) when (IsBackupOperationError(exception))
-                {
-                    operationError = exception;
-                }
-                finally
-                {
-                    Enabled = true;
-                    UseWaitCursor = false;
-                    _countLabel.Text = previousCountText;
-                }
-
-                if (operationError != null)
-                {
-                    ShowBackupError(operationError);
-                    return;
-                }
-
-                ReloadIssues();
+                    var changed = _database.RenumberIssues();
+                    ReloadIssues();
+                    MessageBox.Show(
+                        this,
+                        changed == 0
+                            ? "The issue numbers are already ISSUE-001 and up, in order."
+                            : "Renumbered " + changed + " issue(s). The list now starts at ISSUE-001.",
+                        "BIM Issue Manager",
+                        MessageBoxButtons.OK,
+                        MessageBoxIcon.Information);
+                });
+            }
+            catch (Exception exception)
+            {
                 MessageBox.Show(
                     this,
-                    "The backup was restored successfully."
-                        + Environment.NewLine
-                        + "Safety backup: "
-                        + safetyBackup,
+                    "An error occurred while renumbering issues: " + exception.Message,
                     "BIM Issue Manager",
                     MessageBoxButtons.OK,
-                    MessageBoxIcon.Information);
+                    MessageBoxIcon.Error);
+            }
+        }
+
+        private async void RestoreButton_Click(object sender, EventArgs e)
+        {
+            try
+            {
+                using (var dialog = new OpenFileDialog
+                {
+                    CheckFileExists = true,
+                    DefaultExt = "bimbackup",
+                    Filter = "BIM Issue Manager backup (*.bimbackup)|*.bimbackup",
+                    Title = "Restore BIM Issue Manager data"
+                })
+                {
+                    if (dialog.ShowDialog(this) != DialogResult.OK)
+                    {
+                        return;
+                    }
+
+                    var confirmation = MessageBox.Show(
+                        this,
+                        "Restoring this backup will replace all current issues and attached snapshots for this model. "
+                            + "The current data will first be saved to a safety backup in the model data folder. "
+                            + "Continue?",
+                        "Confirm restore",
+                        MessageBoxButtons.YesNo,
+                        MessageBoxIcon.Warning);
+                    if (confirmation != DialogResult.Yes)
+                    {
+                        return;
+                    }
+
+                    var previousCountText = _countLabel.Text;
+                    Exception operationError = null;
+                    string safetyBackup = null;
+                    Enabled = false;
+                    UseWaitCursor = true;
+                    _countLabel.Text = "Restoring backup...";
+                    try
+                    {
+                        var source = dialog.FileName;
+                        safetyBackup = await Task.Run(
+                            () => _backupService.RestoreBackup(source));
+                    }
+                    catch (Exception exception) when (IsBackupOperationError(exception))
+                    {
+                        operationError = exception;
+                    }
+                    finally
+                    {
+                        Enabled = true;
+                        UseWaitCursor = false;
+                        _countLabel.Text = previousCountText;
+                    }
+
+                    if (operationError != null)
+                    {
+                        ShowBackupError(operationError);
+                        return;
+                    }
+
+                    ReloadIssues();
+                    MessageBox.Show(
+                        this,
+                        "The backup was restored successfully."
+                            + Environment.NewLine
+                            + "Safety backup: "
+                            + safetyBackup,
+                        "BIM Issue Manager",
+                        MessageBoxButtons.OK,
+                        MessageBoxIcon.Information);
+                }
+            }
+            catch (Exception exception)
+            {
+                MessageBox.Show(
+                    this,
+                    "An unexpected error occurred during restore: " + exception.Message,
+                    "BIM Issue Manager",
+                    MessageBoxButtons.OK,
+                    MessageBoxIcon.Error);
             }
         }
 

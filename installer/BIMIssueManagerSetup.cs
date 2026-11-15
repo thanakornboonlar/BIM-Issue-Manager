@@ -1012,6 +1012,7 @@ namespace BIMIssueManagerSetup
                     "BIM Issue Manager Setup",
                     MessageBoxButtons.OK,
                     MessageBoxIcon.Information);
+                Close();
             }
             catch (Exception exception)
             {

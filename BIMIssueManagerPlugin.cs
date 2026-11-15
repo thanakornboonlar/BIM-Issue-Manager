@@ -39,15 +39,23 @@ namespace BIMIssueManager.AddIn
             string commandId,
             params string[] parameters)
         {
-            if (!string.Equals(
-                commandId,
-                OpenIssueManagerCommandId,
-                StringComparison.Ordinal))
+            try
             {
-                throw new ArgumentOutOfRangeException(nameof(commandId));
-            }
+                if (!string.Equals(
+                    commandId,
+                    OpenIssueManagerCommandId,
+                    StringComparison.Ordinal))
+                {
+                    return 0;
+                }
 
-            return OpenIssueManager();
+                return OpenIssueManager();
+            }
+            catch (Exception exception)
+            {
+                ShowStartupError(exception);
+                return 0;
+            }
         }
 
         public override CommandState CanExecuteCommand(string commandId)
@@ -461,27 +469,7 @@ namespace BIMIssueManager.AddIn
                 };
                 form.Show();
             }
-            catch (DbException exception)
-            {
-                ShowStartupError(exception);
-            }
-            catch (UnauthorizedAccessException exception)
-            {
-                ShowStartupError(exception);
-            }
-            catch (BadImageFormatException exception)
-            {
-                ShowStartupError(exception);
-            }
-            catch (FileLoadException exception)
-            {
-                ShowStartupError(exception);
-            }
-            catch (IOException exception)
-            {
-                ShowStartupError(exception);
-            }
-            catch (InvalidOperationException exception)
+            catch (Exception exception)
             {
                 ShowStartupError(exception);
             }
@@ -513,7 +501,47 @@ namespace BIMIssueManager.AddIn
                     providerPath);
             }
 
+            // SQLite.Interop.dll (the native shim) must sit next to System.Data.SQLite.dll
+            // so the CLR can find it regardless of the host process working directory.
+            // The NuGet package places it in an x64\ sub-folder; flatten it here at
+            // runtime so it is always discovered even when Navisworks changes the CWD.
+            EnsureSqliteInteropFlattened(pluginDirectory);
+
             Assembly.LoadFrom(providerPath);
+        }
+
+        private static void EnsureSqliteInteropFlattened(string pluginDirectory)
+        {
+            const string interopName = "SQLite.Interop.dll";
+            var rootInterop = Path.Combine(pluginDirectory, interopName);
+            if (File.Exists(rootInterop))
+            {
+                return; // already present at root — nothing to do
+            }
+
+            // Try the architecture-specific sub-folder that the NuGet package creates.
+            var archFolder = Environment.Is64BitProcess ? "x64" : "x86";
+            var subInterop = Path.Combine(pluginDirectory, archFolder, interopName);
+            if (!File.Exists(subInterop))
+            {
+                // Also try the other arch folder as a fallback.
+                var otherArch = Environment.Is64BitProcess ? "x86" : "x64";
+                subInterop = Path.Combine(pluginDirectory, otherArch, interopName);
+                if (!File.Exists(subInterop))
+                {
+                    return; // not found anywhere — let SQLite surface a clear error
+                }
+            }
+
+            try
+            {
+                File.Copy(subInterop, rootInterop, overwrite: false);
+            }
+            catch (Exception)
+            {
+                // If the copy fails (e.g. read-only install dir) continue anyway;
+                // the x64\ sub-folder may still work in some hosting configurations.
+            }
         }
 
         private static void ActiveDocumentChanged(object sender, EventArgs e)

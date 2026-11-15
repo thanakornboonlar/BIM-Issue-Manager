@@ -91,7 +91,8 @@ $arguments = @(
     '/optimize+',
     ('/out:' + $setupExe),
     ('/resource:' + $payloadPath + ',payload.zip'),
-    ('/win32icon:' + (Join-Path $repoRoot 'installer\BIMIssueManager.ico'))
+    ('/win32icon:' + (Join-Path $repoRoot 'installer\BIMIssueManager.ico')),
+    ('/win32manifest:' + (Join-Path $installerRoot 'app.manifest'))
 ) + $references + @(
     (Join-Path $installerRoot 'BIMIssueManagerSetup.cs'),
     $versionFile
