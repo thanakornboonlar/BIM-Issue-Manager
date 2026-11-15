@@ -789,6 +789,335 @@ namespace BIMIssueManager.AddIn.Infrastructure.Clash
                     .ToArray());
         }
 
+        internal static ClashResultStatus MapIssueStatusToClashStatus(IssueStatus status)
+        {
+            switch (status)
+            {
+                case IssueStatus.Open:
+                    return ClashResultStatus.Active;
+                case IssueStatus.InProgress:
+                    return ClashResultStatus.Reviewed;
+                case IssueStatus.Resolved:
+                    return ClashResultStatus.Resolved;
+                case IssueStatus.Closed:
+                    return ClashResultStatus.Approved;
+                default:
+                    return ClashResultStatus.Active;
+            }
+        }
+
+        internal static IssueStatus MapClashStatusToIssueStatus(ClashResultStatus status)
+        {
+            switch (status)
+            {
+                case ClashResultStatus.New:
+                case ClashResultStatus.Active:
+                    return IssueStatus.Open;
+                case ClashResultStatus.Reviewed:
+                    return IssueStatus.InProgress;
+                case ClashResultStatus.Resolved:
+                    return IssueStatus.Resolved;
+                case ClashResultStatus.Approved:
+                    return IssueStatus.Closed;
+                default:
+                    return IssueStatus.Open;
+            }
+        }
+
+        internal static bool AreStatusesEquivalent(IssueStatus issueStatus, ClashResultStatus clashStatus)
+        {
+            if (issueStatus == IssueStatus.Open)
+            {
+                return clashStatus == ClashResultStatus.New
+                    || clashStatus == ClashResultStatus.Active;
+            }
+
+            return MapIssueStatusToClashStatus(issueStatus) == clashStatus;
+        }
+
+        internal static bool TryParseSourceReference(
+            string sourceReference,
+            out Guid testGuid,
+            out Guid itemGuid)
+        {
+            testGuid = Guid.Empty;
+            itemGuid = Guid.Empty;
+
+            if (string.IsNullOrWhiteSpace(sourceReference))
+            {
+                return false;
+            }
+
+            var parts = sourceReference.Trim().Split('/');
+            if (parts.Length != 3)
+            {
+                return false;
+            }
+
+            if (!string.Equals(parts[0], "Clash", StringComparison.OrdinalIgnoreCase)
+                && !string.Equals(parts[0], "ClashGroup", StringComparison.OrdinalIgnoreCase))
+            {
+                return false;
+            }
+
+            return Guid.TryParse(parts[1], out testGuid)
+                && testGuid != Guid.Empty
+                && Guid.TryParse(parts[2], out itemGuid)
+                && itemGuid != Guid.Empty;
+        }
+
+        internal static IClashResult FindClashResultByReference(Document document, string sourceReference)
+        {
+            if (document == null)
+            {
+                return null;
+            }
+
+            Guid testGuid;
+            Guid itemGuid;
+            if (!TryParseSourceReference(sourceReference, out testGuid, out itemGuid))
+            {
+                return null;
+            }
+
+            var clashDoc = document.Clash as DocumentClash;
+            var testsData = clashDoc == null ? null : clashDoc.TestsData;
+            if (testsData == null)
+            {
+                return null;
+            }
+
+            try
+            {
+                var resolved = testsData.ResolveGuid(itemGuid) as IClashResult;
+                if (resolved != null)
+                {
+                    return resolved;
+                }
+            }
+            catch (ArgumentException) { }
+            catch (InvalidOperationException) { }
+
+            var tests = GetClashTests(document);
+            foreach (var test in tests)
+            {
+                if (test.Guid != testGuid)
+                {
+                    continue;
+                }
+
+                var found = FindClashResultInGroup(test, itemGuid);
+                if (found != null)
+                {
+                    return found;
+                }
+            }
+
+            return null;
+        }
+
+        private static IClashResult FindClashResultInGroup(GroupItem container, Guid itemGuid)
+        {
+            if (container == null)
+            {
+                return null;
+            }
+
+            foreach (SavedItem child in container.Children)
+            {
+                if (child.Guid == itemGuid && child is IClashResult matched)
+                {
+                    return matched;
+                }
+
+                if (child is GroupItem childGroup)
+                {
+                    var nested = FindClashResultInGroup(childGroup, itemGuid);
+                    if (nested != null)
+                    {
+                        return nested;
+                    }
+                }
+            }
+
+            return null;
+        }
+
+        internal static bool TryPushIssueToClash(
+            Document document,
+            Issue issue,
+            out string errorMessage)
+        {
+            errorMessage = null;
+            if (document == null || issue == null || issue.SourceType != IssueSourceType.Clash || string.IsNullOrWhiteSpace(issue.SourceReference))
+            {
+                errorMessage = "The issue is not linked to a Navisworks clash.";
+                return false;
+            }
+
+            var clashItem = FindClashResultByReference(document, issue.SourceReference);
+            if (clashItem == null)
+            {
+                errorMessage = "Linked clash was not found in the active document.";
+                return false;
+            }
+
+            var clashDoc = document.Clash as DocumentClash;
+            var testsData = clashDoc == null ? null : clashDoc.TestsData;
+            if (testsData == null)
+            {
+                errorMessage = "Navisworks Clash Detective data is unavailable.";
+                return false;
+            }
+
+            try
+            {
+                if (!AreStatusesEquivalent(issue.Status, clashItem.Status))
+                {
+                    var targetStatus = MapIssueStatusToClashStatus(issue.Status);
+                    var userName = string.IsNullOrWhiteSpace(Environment.UserName)
+                        ? "BIM Issue Manager"
+                        : Environment.UserName.Trim();
+                    var currentUser = new Assignee(userName);
+                    testsData.TestsEditResultStatus(clashItem, targetStatus, currentUser);
+                }
+
+                var currentAssignee = clashItem.AssignedTo != null && clashItem.AssignedTo.Assigned
+                    ? (clashItem.AssignedTo.DisplayName ?? string.Empty).Trim()
+                    : string.Empty;
+                var desiredAssignee = (issue.Assignee ?? string.Empty).Trim();
+
+                if (!string.Equals(currentAssignee, desiredAssignee, StringComparison.Ordinal))
+                {
+                    var assigneeObj = string.IsNullOrEmpty(desiredAssignee)
+                        ? new Assignee()
+                        : new Assignee(desiredAssignee);
+                    testsData.TestsEditResultAssignedTo(clashItem, assigneeObj);
+                }
+
+                return true;
+            }
+            catch (Exception exception) when (IsClashEditError(exception))
+            {
+                errorMessage = exception.Message;
+                return false;
+            }
+        }
+
+        internal static bool TryPullClashToIssue(
+            Document document,
+            IssueDatabase database,
+            Issue issue,
+            IClashResult clashItem,
+            out bool changed,
+            out string errorMessage)
+        {
+            changed = false;
+            errorMessage = null;
+
+            if (database == null || issue == null || clashItem == null)
+            {
+                errorMessage = "Missing issue, database, or clash reference.";
+                return false;
+            }
+
+            try
+            {
+                var mappedStatus = MapClashStatusToIssueStatus(clashItem.Status);
+                var clashAssignee = clashItem.AssignedTo != null
+                    && clashItem.AssignedTo.Assigned
+                    && !string.IsNullOrWhiteSpace(clashItem.AssignedTo.DisplayName)
+                    ? clashItem.AssignedTo.DisplayName.Trim()
+                    : issue.Assignee;
+
+                changed = issue.Status != mappedStatus
+                    || !string.Equals(issue.Assignee ?? string.Empty, clashAssignee ?? string.Empty, StringComparison.Ordinal);
+
+                if (changed)
+                {
+                    issue.Update(
+                        issue.Title,
+                        issue.Description,
+                        mappedStatus,
+                        issue.Priority,
+                        clashAssignee,
+                        issue.DueDate,
+                        issue.Level,
+                        issue.Location);
+                    database.Update(issue);
+                }
+
+                return true;
+            }
+            catch (Exception exception) when (IsClashSyncStorageError(exception))
+            {
+                errorMessage = exception.Message;
+                return false;
+            }
+        }
+
+        internal static IList<ClashSyncRow> LoadSyncRows(Document document, IssueDatabase database)
+        {
+            var rows = new List<ClashSyncRow>();
+            if (database == null)
+            {
+                return rows;
+            }
+
+            var allIssues = database.GetAll();
+            foreach (var issue in allIssues)
+            {
+                if (issue.SourceType != IssueSourceType.Clash
+                    || string.IsNullOrWhiteSpace(issue.SourceReference))
+                {
+                    continue;
+                }
+
+                var clashItem = FindClashResultByReference(document, issue.SourceReference);
+                ClashResultStatus? clashStatus = clashItem != null ? clashItem.Status : (ClashResultStatus?)null;
+                var clashAssignee = clashItem != null
+                    && clashItem.AssignedTo != null
+                    && clashItem.AssignedTo.Assigned
+                    ? (clashItem.AssignedTo.DisplayName ?? string.Empty).Trim()
+                    : string.Empty;
+
+                var isStatusMatch = clashItem != null && AreStatusesEquivalent(issue.Status, clashItem.Status);
+                var issueAssignee = (issue.Assignee ?? string.Empty).Trim();
+                var isAssigneeMatch = string.Equals(issueAssignee, clashAssignee, StringComparison.OrdinalIgnoreCase);
+                var isSelected = clashItem != null && (!isStatusMatch || !isAssigneeMatch);
+
+                rows.Add(new ClashSyncRow(
+                    issue,
+                    clashItem,
+                    clashStatus,
+                    clashAssignee,
+                    isStatusMatch,
+                    isAssigneeMatch,
+                    isSelected));
+            }
+
+            return rows;
+        }
+
+        internal static bool IsClashEditError(Exception exception)
+        {
+            return exception is InvalidOperationException
+                || exception is ArgumentException
+                || exception is ExternalException
+                || exception is CanceledOperationException
+                || exception is NotSupportedException;
+        }
+
+        internal static bool IsClashSyncStorageError(Exception exception)
+        {
+            return exception is DbException
+                || exception is InvalidDataException
+                || exception is UnauthorizedAccessException
+                || exception is IOException
+                || exception is InvalidOperationException
+                || exception is ArgumentException;
+        }
+
         internal static bool IsClashPropertyReadError(Exception exception)
         {
             return exception is InvalidOperationException

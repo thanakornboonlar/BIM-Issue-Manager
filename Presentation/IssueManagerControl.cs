@@ -1547,6 +1547,7 @@ namespace BIMIssueManager.AddIn.Presentation
                 try
                 {
                     _database.Update(updatedIssue);
+                    TrySyncIssueToClashDetective(updatedIssue);
                 }
                 finally
                 {
@@ -1657,6 +1658,11 @@ namespace BIMIssueManager.AddIn.Presentation
                 ShowImageMargin = false,
                 Font = UiTheme.BodyFont
             };
+
+            var syncClashItem = _toolsMenu.Items.Add("Sync with Clash Detective...");
+            syncClashItem.Click += SyncClashButton_Click;
+
+            _toolsMenu.Items.Add(new ToolStripSeparator());
 
             var backupItem = _toolsMenu.Items.Add("Backup...");
             backupItem.Click += BackupButton_Click;
@@ -2000,6 +2006,61 @@ namespace BIMIssueManager.AddIn.Presentation
                     "BIM Issue Manager",
                     MessageBoxButtons.OK,
                     MessageBoxIcon.Warning);
+            }
+        }
+
+        private void TrySyncIssueToClashDetective(Issue issue)
+        {
+            if (issue == null || issue.SourceType != IssueSourceType.Clash)
+            {
+                return;
+            }
+
+            var document = Autodesk.Navisworks.Api.Application.ActiveDocument;
+            if (document == null || document.IsClear)
+            {
+                return;
+            }
+
+            string error;
+            ClashIntegrationService.TryPushIssueToClash(document, issue, out error);
+        }
+
+        private void SyncClashButton_Click(object sender, EventArgs e)
+        {
+            if (_database == null)
+            {
+                AttachToActiveDocument();
+                if (_database == null)
+                {
+                    MessageBox.Show(
+                        this,
+                        "Please open a Navisworks model before synchronizing clashes.",
+                        "BIM Issue Manager",
+                        MessageBoxButtons.OK,
+                        MessageBoxIcon.Information);
+                    return;
+                }
+            }
+
+            var document = Autodesk.Navisworks.Api.Application.ActiveDocument;
+            if (document == null || document.IsClear)
+            {
+                MessageBox.Show(
+                    this,
+                    "Please open a Navisworks model before synchronizing clashes.",
+                    "BIM Issue Manager",
+                    MessageBoxButtons.OK,
+                    MessageBoxIcon.Information);
+                return;
+            }
+
+            using (var dialog = new ClashSyncForm(document, _database))
+            {
+                if (dialog.ShowDialog(this) == DialogResult.OK && dialog.SyncedCount > 0)
+                {
+                    ReloadIssues();
+                }
             }
         }
 
@@ -2761,6 +2822,7 @@ namespace BIMIssueManager.AddIn.Presentation
                 RunStorageAction(() =>
                 {
                     _database.Update(dialog.ResultIssue);
+                    TrySyncIssueToClashDetective(dialog.ResultIssue);
                     AttachEditorImages(
                         dialog.ResultIssue.Id,
                         dialog.CapturedSnapshots);

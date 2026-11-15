@@ -863,6 +863,8 @@ namespace BIMIssueManager.AddIn.Presentation
                     candidate.IsAlreadyImported = true;
                     candidate.IsSelected = false;
 
+                    ClashIntegrationService.TryPushIssueToClash(_document, issue, out _);
+
                     if (captureViewpoint)
                     {
                         try

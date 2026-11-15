@@ -161,6 +161,8 @@ namespace BIMIssueManager.AddIn
                             return false;
                         }
 
+                        ClashIntegrationService.TryPushIssueToClash(document, issue, out _);
+
                         var imageService = new IssueImageService(database);
                         var imageFailures = new List<string>();
                         for (var index = 0; index < dialog.CapturedSnapshots.Count; index++)
