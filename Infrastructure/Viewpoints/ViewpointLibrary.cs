@@ -83,31 +83,52 @@ namespace BIMIssueManager.AddIn.Infrastructure.Viewpoints
                 throw new ArgumentNullException(nameof(document));
             }
 
+            if (viewpointId == Guid.Empty)
+            {
+                return null;
+            }
+
             var savedViewpoints = document.SavedViewpoints;
-            SavedViewpoint existing;
+            if (savedViewpoints == null || savedViewpoints.RootItem == null)
+            {
+                return null;
+            }
+
+            if (!TryFindInGroup(
+                savedViewpoints.RootItem,
+                viewpointId,
+                out var parent,
+                out var existingItem,
+                out var index)
+                || !(existingItem is SavedViewpoint existing)
+                || index < 0)
+            {
+                return null;
+            }
+
+            var targetName = MakeUniqueName(parent, existing, displayName);
             try
             {
-                existing = savedViewpoints.ResolveGuid(viewpointId) as SavedViewpoint;
+                savedViewpoints.ReplaceFromCurrentView(existing);
             }
             catch (ArgumentException)
             {
-                return null;
-            }
-            catch (InvalidOperationException)
-            {
-                return null;
-            }
-
-            if (existing == null)
-            {
-                return null;
+                // ReplaceFromCurrentView(SavedViewpoint) only searches the top-level Value
+                // collection; items inside folders must be replaced via their parent group.
+                ClearCurrentSavedViewpointIfMatching(savedViewpoints, viewpointId);
+                using (var captured = CaptureCurrentView(document))
+                {
+                    captured.DisplayName = targetName;
+                    ReplaceWithParent(savedViewpoints, parent, index, captured);
+                }
             }
 
-            savedViewpoints.ReplaceFromCurrentView(existing);
-            savedViewpoints.EditDisplayName(
-                existing,
-                MakeUniqueName(existing.Parent, existing, displayName));
-            return existing;
+            return ResolveReplacedViewpoint(
+                savedViewpoints,
+                parent ?? savedViewpoints.RootItem,
+                index,
+                viewpointId,
+                targetName);
         }
 
         /// <summary>
@@ -159,20 +180,51 @@ namespace BIMIssueManager.AddIn.Infrastructure.Viewpoints
 
             using (var replacement = new SavedViewpoint(viewpoint) { DisplayName = targetName })
             {
-                if (parent == null || ReferenceEquals(parent, savedViewpoints.RootItem))
-                {
-                    savedViewpoints.ReplaceWithCopy(index, replacement);
-                }
-                else
-                {
-                    savedViewpoints.ReplaceWithCopy(parent, index, replacement);
-                }
+                ReplaceWithParent(savedViewpoints, parent, index, replacement);
             }
 
-            var container = parent ?? savedViewpoints.RootItem;
-            var updated = index < container.Children.Count
-                ? container.Children[index] as SavedViewpoint
-                : null;
+            return ResolveReplacedViewpoint(
+                savedViewpoints,
+                parent ?? savedViewpoints.RootItem,
+                index,
+                viewpointId,
+                targetName);
+        }
+
+        private static void ReplaceWithParent(
+            DocumentSavedViewpoints savedViewpoints,
+            GroupItem parent,
+            int index,
+            SavedViewpoint replacement)
+        {
+            if (parent == null || ReferenceEquals(parent, savedViewpoints.RootItem))
+            {
+                savedViewpoints.ReplaceWithCopy(index, replacement);
+            }
+            else
+            {
+                savedViewpoints.ReplaceWithCopy(parent, index, replacement);
+            }
+        }
+
+        private static SavedViewpoint ResolveReplacedViewpoint(
+            DocumentSavedViewpoints savedViewpoints,
+            GroupItem container,
+            int index,
+            Guid originalGuid,
+            string targetName)
+        {
+            SavedViewpoint updated = null;
+            if (container != null && index >= 0 && index < container.Children.Count)
+            {
+                updated = container.Children[index] as SavedViewpoint;
+            }
+
+            if (updated == null && originalGuid != Guid.Empty)
+            {
+                updated = TryResolveByGuid(savedViewpoints, originalGuid) as SavedViewpoint;
+            }
+
             if (updated != null && !string.Equals(updated.DisplayName, targetName, StringComparison.Ordinal))
             {
                 savedViewpoints.EditDisplayName(updated, targetName);
