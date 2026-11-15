@@ -15,20 +15,21 @@ namespace BIMIssueManager.AddIn.Presentation
             var toolbar = CreateToolbarBar();
             var filterBar = CreateFilterBar();
 
-            var splitContainer = new SplitContainer
+            _splitContainer = new SplitContainer
             {
                 Dock = DockStyle.Fill,
                 Orientation = Orientation.Horizontal,
                 Size = new Size(1080, 620),
-                Panel1MinSize = 140,
-                Panel2MinSize = 180,
-                SplitterDistance = 340,
+                Panel1MinSize = 80,
+                Panel2MinSize = 100,
+                SplitterDistance = 270,
                 BackColor = UiTheme.Line
             };
-            splitContainer.Panel1.BackColor = UiTheme.Surface;
-            splitContainer.Panel2.BackColor = UiTheme.Surface;
-            splitContainer.Panel1.Controls.Add(_issuesGrid);
-            splitContainer.Panel2.Controls.Add(CreateDetailsPanel());
+            _splitContainer.Panel1.BackColor = UiTheme.Surface;
+            _splitContainer.Panel2.BackColor = UiTheme.Surface;
+            _splitContainer.Panel1.Controls.Add(_issuesGrid);
+            _splitContainer.Panel1.Controls.Add(_issueCardList);
+            _splitContainer.Panel2.Controls.Add(CreateDetailsPanel());
 
             var statusStrip = new StatusStrip
             {
@@ -43,22 +44,27 @@ namespace BIMIssueManager.AddIn.Presentation
                 Text = "Ready"
             };
             statusStrip.Items.Add(_statusInfoLabel);
-            statusStrip.Items.Add(new ToolStripStatusLabel
+            _statusStorageLabel = new ToolStripStatusLabel
             {
                 Spring = true,
                 TextAlign = ContentAlignment.MiddleRight,
                 ForeColor = UiTheme.Ink3,
                 Text = "SQLite · local data"
-            });
+            };
+            statusStrip.Items.Add(_statusStorageLabel);
 
-            Controls.Add(splitContainer);
+            Controls.Add(_splitContainer);
             Controls.Add(filterBar);
             Controls.Add(toolbar);
             Controls.Add(header);
             Controls.Add(statusStrip);
 
             _issuesGrid.SelectionChanged += (sender, args) => ShowSelectedIssue();
+            _issueCardList.SelectedIndexChanged += (sender, args) => ShowSelectedIssue();
             _bindingSource.CurrentChanged += (sender, args) => ShowSelectedIssue();
+            SizeChanged += (sender, args) => UpdateResponsiveLayout();
+            _splitContainer.SizeChanged += (sender, args) => UpdateSplitContainerBounds();
+            UpdateResponsiveLayout();
         }
 
         private Control CreateHeaderBar()
@@ -96,7 +102,7 @@ namespace BIMIssueManager.AddIn.Presentation
                 Text = "📁 " + (_modelDisplayName ?? "No document open")
             };
 
-            var storageBadge = new Label
+            _headerStorageBadge = new Label
             {
                 AutoSize = true,
                 Dock = DockStyle.Fill,
@@ -108,14 +114,14 @@ namespace BIMIssueManager.AddIn.Presentation
             };
 
             layout.Controls.Add(_modelLabel, 0, 0);
-            layout.Controls.Add(storageBadge, 1, 0);
+            layout.Controls.Add(_headerStorageBadge, 1, 0);
             header.Controls.Add(layout);
             return header;
         }
 
         private Control CreateToolbarBar()
         {
-            var bar = new FlowLayoutPanel
+            _toolbarBar = new FlowLayoutPanel
             {
                 Dock = DockStyle.Top,
                 AutoSize = true,
@@ -126,17 +132,17 @@ namespace BIMIssueManager.AddIn.Presentation
                 Margin = new Padding(0),
                 WrapContents = true
             };
-            bar.Paint += (sender, args) => DrawBottomBorder(
+            _toolbarBar.Paint += (sender, args) => DrawBottomBorder(
                 args.Graphics,
-                bar.ClientSize);
+                _toolbarBar.ClientSize);
 
-            bar.Controls.Add(_newButton);
-            bar.Controls.Add(_importButton);
-            bar.Controls.Add(_exportButton);
-            bar.Controls.Add(CreateToolbarSeparator());
-            bar.Controls.Add(_dashboardButton);
-            bar.Controls.Add(_toolsButton);
-            return bar;
+            _toolbarBar.Controls.Add(_newButton);
+            _toolbarBar.Controls.Add(_importButton);
+            _toolbarBar.Controls.Add(_exportButton);
+            _toolbarBar.Controls.Add(CreateToolbarSeparator());
+            _toolbarBar.Controls.Add(_dashboardButton);
+            _toolbarBar.Controls.Add(_toolsButton);
+            return _toolbarBar;
         }
 
         private static Control CreateToolbarSeparator()
@@ -196,7 +202,7 @@ namespace BIMIssueManager.AddIn.Presentation
             searchRow.Controls.Add(_refreshButton, 1, 0);
 
             // Row 1: Filter pills & View options (FlowLayoutPanel with WrapContents)
-            var optionsRow = new FlowLayoutPanel
+            _filterOptionsRow = new FlowLayoutPanel
             {
                 Dock = DockStyle.Top,
                 AutoSize = true,
@@ -214,14 +220,14 @@ namespace BIMIssueManager.AddIn.Presentation
             _viewMenuButton.Margin = new Padding(0, 1, 3, 1);
             _resetFiltersButton.Margin = new Padding(0, 1, 0, 1);
 
-            optionsRow.Controls.Add(_statusFilter);
-            optionsRow.Controls.Add(_priorityFilter);
-            optionsRow.Controls.Add(_assigneeFilter);
-            optionsRow.Controls.Add(_viewMenuButton);
-            optionsRow.Controls.Add(_resetFiltersButton);
+            _filterOptionsRow.Controls.Add(_statusFilter);
+            _filterOptionsRow.Controls.Add(_priorityFilter);
+            _filterOptionsRow.Controls.Add(_assigneeFilter);
+            _filterOptionsRow.Controls.Add(_viewMenuButton);
+            _filterOptionsRow.Controls.Add(_resetFiltersButton);
 
             contentTable.Controls.Add(searchRow, 0, 0);
-            contentTable.Controls.Add(optionsRow, 0, 1);
+            contentTable.Controls.Add(_filterOptionsRow, 0, 1);
 
             _searchTextBox.TextChanged += (sender, args) => ApplyFilters();
             _statusFilter.Click += StatusFilter_Click;
@@ -362,40 +368,46 @@ namespace BIMIssueManager.AddIn.Presentation
 
         private Control CreateDetailsPanel()
         {
-            var container = new Panel
+            _detailsContainer = new Panel
             {
+                AutoScroll = true,
                 BackColor = UiTheme.Surface,
                 Dock = DockStyle.Fill,
                 Padding = new Padding(14, 8, 14, 10)
             };
 
-            var root = new TableLayoutPanel
+            _detailsRootTable = new TableLayoutPanel
             {
                 BackColor = UiTheme.Surface,
                 ColumnCount = 1,
                 Dock = DockStyle.Fill,
                 RowCount = 2
             };
-            root.RowStyles.Add(new RowStyle(SizeType.Absolute, 66));
-            root.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-            root.Controls.Add(CreateDetailsHeader(), 0, 0);
-            root.Controls.Add(CreateDetailsBody(), 0, 1);
-            container.Controls.Add(root);
-            return container;
+            _detailsRootTable.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+            _detailsRootTable.RowStyles.Add(new RowStyle(SizeType.Absolute, 68));
+            _detailsRootTable.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+            _detailsRootTable.Controls.Add(CreateDetailsHeader(), 0, 0);
+            _detailsRootTable.Controls.Add(CreateDetailsBody(), 0, 1);
+            _detailsContainer.Controls.Add(_detailsRootTable);
+            _detailsContainer.HandleCreated += (sender, args) => UpdateDetailsContainerLayout();
+            _detailsContainer.SizeChanged += (sender, args) => UpdateDetailsContainerLayout();
+            return _detailsContainer;
         }
 
         private Control CreateDetailsHeader()
         {
-            var header = new TableLayoutPanel
+            _detailsHeaderTable = new TableLayoutPanel
             {
                 BackColor = UiTheme.Surface,
                 ColumnCount = 1,
                 Dock = DockStyle.Fill,
+                Margin = new Padding(0),
                 Padding = new Padding(0, 2, 0, 0),
                 RowCount = 2
             };
-            header.RowStyles.Add(new RowStyle(SizeType.Absolute, 28));
-            header.RowStyles.Add(new RowStyle(SizeType.Absolute, 38));
+            _detailsHeaderTable.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+            _detailsHeaderTable.RowStyles.Add(new RowStyle(SizeType.Absolute, 28));
+            _detailsHeaderTable.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
 
             _titleValue.AutoEllipsis = true;
             _titleValue.AutoSize = false;
@@ -434,16 +446,16 @@ namespace BIMIssueManager.AddIn.Presentation
             titlePanel.Controls.Add(_titleValue, 0, 0);
             titlePanel.Controls.Add(pillsFlow, 1, 0);
 
-            var actions = new FlowLayoutPanel
+            _detailsActionsFlow = new FlowLayoutPanel
             {
                 AutoSize = true,
                 AutoSizeMode = AutoSizeMode.GrowAndShrink,
                 BackColor = UiTheme.Surface,
-                Dock = DockStyle.Fill,
+                Dock = DockStyle.Top,
                 FlowDirection = FlowDirection.LeftToRight,
                 Margin = new Padding(0),
-                Padding = new Padding(0, 2, 0, 0),
-                WrapContents = false
+                Padding = new Padding(0, 2, 0, 2),
+                WrapContents = true
             };
             UiTheme.StyleDangerButton(_deleteButton);
             foreach (var button in new[]
@@ -456,66 +468,398 @@ namespace BIMIssueManager.AddIn.Presentation
                 _deleteButton
             })
             {
-                button.Margin = new Padding(0, 3, 6, 3);
+                button.Margin = new Padding(0, 2, 6, 2);
             }
 
-            actions.Controls.Add(_editButton);
-            actions.Controls.Add(_historyButton);
-            actions.Controls.Add(_issueImagesButton);
-            actions.Controls.Add(_saveViewpointButton);
-            actions.Controls.Add(_goToViewpointButton);
-            actions.Controls.Add(_deleteButton);
+            _detailsActionsFlow.Controls.Add(_editButton);
+            _detailsActionsFlow.Controls.Add(_historyButton);
+            _detailsActionsFlow.Controls.Add(_issueImagesButton);
+            _detailsActionsFlow.Controls.Add(_saveViewpointButton);
+            _detailsActionsFlow.Controls.Add(_goToViewpointButton);
+            _detailsActionsFlow.Controls.Add(_deleteButton);
 
-            var actionsHost = new TableLayoutPanel
-            {
-                BackColor = UiTheme.Surface,
-                ColumnCount = 2,
-                Dock = DockStyle.Fill,
-                Margin = new Padding(0),
-                RowCount = 1
-            };
-            actionsHost.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-            actionsHost.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
-            actionsHost.Controls.Add(actions, 1, 0);
-
-            header.Controls.Add(titlePanel, 0, 0);
-            header.Controls.Add(actionsHost, 0, 1);
-            return header;
+            _detailsHeaderTable.Controls.Add(titlePanel, 0, 0);
+            _detailsHeaderTable.Controls.Add(_detailsActionsFlow, 0, 1);
+            return _detailsHeaderTable;
         }
 
         private Control CreateDetailsBody()
         {
-            var body = new TableLayoutPanel
+            _detailsBodyTable = new TableLayoutPanel
             {
                 BackColor = UiTheme.Surface,
-                ColumnCount = 4,
                 Dock = DockStyle.Fill,
-                Padding = new Padding(0, 6, 0, 0),
-                RowCount = 3
+                Padding = new Padding(0, 6, 0, 0)
             };
-            for (var index = 0; index < 4; index++)
+
+            _levelField = CreateDetailField("Level", _levelValue);
+            _locationField = CreateDetailField("Location", _locationValue);
+            _assigneeField = CreateDetailField("Assignee", _assigneeValue);
+            _dueDateField = CreateDetailField("Due date", _dueDateValue);
+            _createdField = CreateDetailField("Created", _createdValue);
+            _updatedField = CreateDetailField("Updated", _updatedValue);
+            _sourceField = CreateDetailField("Source", _sourceValue);
+            _descriptionField = CreateDescriptionField();
+
+            ArrangeDetailsBody(false);
+            return _detailsBodyTable;
+        }
+
+        private void ArrangeDetailsBody(bool compact)
+        {
+            if (_detailsBodyTable == null
+                || (_detailsBodyArranged && _isCompactDetailsLayout == compact))
             {
-                body.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 25));
+                return;
             }
 
-            body.RowStyles.Add(new RowStyle(SizeType.Absolute, 46));
-            body.RowStyles.Add(new RowStyle(SizeType.Absolute, 46));
-            body.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+            _detailsBodyArranged = true;
+            _isCompactDetailsLayout = compact;
 
-            body.Controls.Add(CreateDetailField("Level", _levelValue), 0, 0);
-            body.Controls.Add(CreateDetailField("Location", _locationValue), 1, 0);
-            body.Controls.Add(CreateDetailField("Assignee", _assigneeValue), 2, 0);
-            body.Controls.Add(CreateDetailField("Due date", _dueDateValue), 3, 0);
-            body.Controls.Add(CreateDetailField("Created", _createdValue), 0, 1);
-            body.Controls.Add(CreateDetailField("Updated", _updatedValue), 1, 1);
-            var sourceField = CreateDetailField("Source", _sourceValue);
-            body.Controls.Add(sourceField, 2, 1);
-            body.SetColumnSpan(sourceField, 2);
+            _detailsBodyTable.SuspendLayout();
+            _detailsBodyTable.Controls.Clear();
+            _detailsBodyTable.ColumnStyles.Clear();
+            _detailsBodyTable.RowStyles.Clear();
 
-            var descriptionField = CreateDescriptionField();
-            body.Controls.Add(descriptionField, 0, 2);
-            body.SetColumnSpan(descriptionField, 4);
-            return body;
+            if (compact)
+            {
+                _detailsBodyTable.ColumnCount = 2;
+                _detailsBodyTable.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
+                _detailsBodyTable.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
+
+                _detailsBodyTable.RowCount = 5;
+                _detailsBodyTable.RowStyles.Add(new RowStyle(SizeType.Absolute, 42));
+                _detailsBodyTable.RowStyles.Add(new RowStyle(SizeType.Absolute, 42));
+                _detailsBodyTable.RowStyles.Add(new RowStyle(SizeType.Absolute, 42));
+                _detailsBodyTable.RowStyles.Add(new RowStyle(SizeType.Absolute, 42));
+                _detailsBodyTable.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+
+                _detailsBodyTable.Controls.Add(_levelField, 0, 0);
+                _detailsBodyTable.Controls.Add(_locationField, 1, 0);
+                _detailsBodyTable.Controls.Add(_assigneeField, 0, 1);
+                _detailsBodyTable.Controls.Add(_dueDateField, 1, 1);
+                _detailsBodyTable.Controls.Add(_createdField, 0, 2);
+                _detailsBodyTable.Controls.Add(_updatedField, 1, 2);
+                _detailsBodyTable.Controls.Add(_sourceField, 0, 3);
+                _detailsBodyTable.SetColumnSpan(_sourceField, 2);
+                _detailsBodyTable.Controls.Add(_descriptionField, 0, 4);
+                _detailsBodyTable.SetColumnSpan(_descriptionField, 2);
+            }
+            else
+            {
+                _detailsBodyTable.ColumnCount = 4;
+                for (var index = 0; index < 4; index++)
+                {
+                    _detailsBodyTable.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 25));
+                }
+
+                _detailsBodyTable.RowCount = 3;
+                _detailsBodyTable.RowStyles.Add(new RowStyle(SizeType.Absolute, 46));
+                _detailsBodyTable.RowStyles.Add(new RowStyle(SizeType.Absolute, 46));
+                _detailsBodyTable.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+
+                _detailsBodyTable.Controls.Add(_levelField, 0, 0);
+                _detailsBodyTable.Controls.Add(_locationField, 1, 0);
+                _detailsBodyTable.Controls.Add(_assigneeField, 2, 0);
+                _detailsBodyTable.Controls.Add(_dueDateField, 3, 0);
+                _detailsBodyTable.Controls.Add(_createdField, 0, 1);
+                _detailsBodyTable.Controls.Add(_updatedField, 1, 1);
+                _detailsBodyTable.Controls.Add(_sourceField, 2, 1);
+                _detailsBodyTable.SetColumnSpan(_sourceField, 2);
+                _detailsBodyTable.Controls.Add(_descriptionField, 0, 2);
+                _detailsBodyTable.SetColumnSpan(_descriptionField, 4);
+            }
+
+            _detailsBodyTable.ResumeLayout(true);
+        }
+
+        private bool ShouldUseCardLayout()
+        {
+            if (_layoutMode == IssueListLayoutMode.Cards)
+            {
+                return true;
+            }
+
+            if (_layoutMode == IssueListLayoutMode.Table)
+            {
+                return false;
+            }
+
+            var width = ClientSize.Width > 0 ? ClientSize.Width : Width;
+            return width < NarrowLayoutWidthThreshold;
+        }
+
+        private void UpdateResponsiveLayout()
+        {
+            if (_isApplyingResponsiveLayout || IsDisposed)
+            {
+                return;
+            }
+
+            _isApplyingResponsiveLayout = true;
+            try
+            {
+                var width = ClientSize.Width > 0 ? ClientSize.Width : Width;
+                if (width <= 0)
+                {
+                    return;
+                }
+
+                if (_toolbarBar != null)
+                {
+                    var maxToolbar = new Size(Math.Max(120, width), 0);
+                    if (_toolbarBar.MaximumSize != maxToolbar)
+                    {
+                        _toolbarBar.MaximumSize = maxToolbar;
+                    }
+                }
+
+                if (_filterOptionsRow != null)
+                {
+                    var maxFilter = new Size(Math.Max(120, width - 12), 0);
+                    if (_filterOptionsRow.MaximumSize != maxFilter)
+                    {
+                        _filterOptionsRow.MaximumSize = maxFilter;
+                    }
+                }
+
+                var showStorageBadge = width >= CompactHeaderWidthThreshold;
+                if (_headerStorageBadge != null && _headerStorageBadge.Visible != showStorageBadge)
+                {
+                    _headerStorageBadge.Visible = showStorageBadge;
+                }
+
+                if (_statusStorageLabel != null)
+                {
+                    if (_statusStorageLabel.Visible != showStorageBadge)
+                    {
+                        _statusStorageLabel.Visible = showStorageBadge;
+                    }
+                }
+
+                if (_statusInfoLabel != null)
+                {
+                    _statusInfoLabel.Spring = !showStorageBadge;
+                    _statusInfoLabel.TextAlign = ContentAlignment.MiddleLeft;
+                }
+
+                var useCards = ShouldUseCardLayout();
+                if (_issueCardList != null && _issuesGrid != null
+                    && (_issueCardList.Visible != useCards || _issuesGrid.Visible == useCards))
+                {
+                    var savedIssue = _bindingSource.Current as Issue;
+                    var savedPosition = _bindingSource.Position;
+                    _issuesGrid.Visible = !useCards;
+                    _issueCardList.Visible = useCards;
+                    RestoreSelectionAfterViewSwitch(savedIssue, savedPosition);
+                }
+
+                ArrangeDetailsBody(width < NarrowLayoutWidthThreshold);
+                UpdateDetailsContainerLayout();
+                UpdateSplitContainerBounds();
+            }
+            finally
+            {
+                _isApplyingResponsiveLayout = false;
+            }
+        }
+
+        private void UpdateDetailsContainerLayout()
+        {
+            if (_detailsContainer == null || _detailsRootTable == null || _detailsHeaderTable == null)
+            {
+                return;
+            }
+
+            if (_detailsContainer.ClientSize.Width <= 0)
+            {
+                return;
+            }
+
+            var availableWidth = Math.Max(
+                120,
+                _detailsContainer.ClientSize.Width - _detailsContainer.Padding.Horizontal);
+
+            var actionsHeight = 38;
+            if (_detailsActionsFlow != null)
+            {
+                var maxActions = new Size(availableWidth, 0);
+                if (_detailsActionsFlow.MaximumSize != maxActions)
+                {
+                    _detailsActionsFlow.MaximumSize = maxActions;
+                }
+
+                actionsHeight = Math.Max(
+                    36,
+                    _detailsActionsFlow.GetPreferredSize(new Size(availableWidth, 0)).Height);
+            }
+
+            var headerHeight = 30 + actionsHeight;
+            if (Math.Abs(_detailsRootTable.RowStyles[0].Height - headerHeight) > 0.5f)
+            {
+                _detailsRootTable.RowStyles[0].Height = headerHeight;
+            }
+
+            var metaHeight = _isCompactDetailsLayout ? 174 : 98;
+            var minDescriptionHeight = 84;
+            var requiredHeight = headerHeight + metaHeight + minDescriptionHeight;
+            var availableHeight = Math.Max(
+                0,
+                _detailsContainer.ClientSize.Height - _detailsContainer.Padding.Vertical);
+
+            if (availableHeight < requiredHeight)
+            {
+                if (_detailsRootTable.Dock != DockStyle.Top)
+                {
+                    _detailsRootTable.Dock = DockStyle.Top;
+                }
+
+                if (_detailsRootTable.Height != requiredHeight)
+                {
+                    _detailsRootTable.Height = requiredHeight;
+                }
+            }
+            else if (_detailsRootTable.Dock != DockStyle.Fill)
+            {
+                _detailsRootTable.Dock = DockStyle.Fill;
+            }
+        }
+
+        private void UpdateSplitContainerBounds()
+        {
+            if (_splitContainer == null || _splitContainer.IsDisposed)
+            {
+                return;
+            }
+
+            var totalHeight = _splitContainer.Height;
+            if (totalHeight <= 0)
+            {
+                return;
+            }
+
+            var available = totalHeight - _splitContainer.SplitterWidth;
+            if (available <= 40)
+            {
+                _splitContainer.Panel1MinSize = 0;
+                _splitContainer.Panel2MinSize = 0;
+                return;
+            }
+
+            const int targetMin1 = 80;
+            const int targetMin2 = 100;
+            int min1;
+            int min2;
+            if (available >= targetMin1 + targetMin2)
+            {
+                min1 = targetMin1;
+                min2 = targetMin2;
+            }
+            else
+            {
+                min1 = Math.Max(16, (available * 45) / 100);
+                min2 = Math.Max(16, available - min1 - 1);
+            }
+
+            // Relax min sizes before clamping SplitterDistance to avoid InvalidOperationException.
+            _splitContainer.Panel1MinSize = 0;
+            _splitContainer.Panel2MinSize = 0;
+
+            var maxDistance = Math.Max(min1, available - min2);
+            var clampedDistance = Math.Max(min1, Math.Min(maxDistance, _splitContainer.SplitterDistance));
+            if (_splitContainer.SplitterDistance != clampedDistance)
+            {
+                _splitContainer.SplitterDistance = clampedDistance;
+            }
+
+            _splitContainer.Panel1MinSize = min1;
+            _splitContainer.Panel2MinSize = min2;
+        }
+
+        private void RestoreSelectionAfterViewSwitch(Issue savedIssue, int savedPosition)
+        {
+            var list = _bindingSource.List;
+            if (list == null || list.Count == 0)
+            {
+                if (_issueCardList != null)
+                {
+                    _issueCardList.SelectedIndex = -1;
+                }
+
+                ShowSelectedIssue();
+                return;
+            }
+
+            var targetIndex = -1;
+            if (savedIssue != null)
+            {
+                for (var index = 0; index < list.Count; index++)
+                {
+                    if (list[index] is Issue item && item.Id == savedIssue.Id)
+                    {
+                        targetIndex = index;
+                        break;
+                    }
+                }
+            }
+
+            if (targetIndex < 0 && savedPosition >= 0 && savedPosition < list.Count)
+            {
+                targetIndex = savedPosition;
+            }
+
+            if (targetIndex < 0)
+            {
+                targetIndex = 0;
+            }
+
+            _bindingSource.Position = targetIndex;
+            SyncCardListSelection();
+            if (_issuesGrid.Visible && targetIndex < _issuesGrid.Rows.Count)
+            {
+                var row = _issuesGrid.Rows[targetIndex];
+                if (!row.Selected)
+                {
+                    _issuesGrid.ClearSelection();
+                    row.Selected = true;
+                }
+
+                var colIndex = _issuesGrid.CurrentCell != null
+                    ? _issuesGrid.CurrentCell.ColumnIndex
+                    : 0;
+                if (colIndex >= 0 && colIndex < _issuesGrid.ColumnCount)
+                {
+                    _issuesGrid.CurrentCell = row.Cells[colIndex];
+                }
+            }
+
+            ShowSelectedIssue();
+        }
+
+        private void SyncCardListSelection()
+        {
+            if (_issueCardList == null)
+            {
+                return;
+            }
+
+            if (_bindingSource.Count == 0)
+            {
+                if (_issueCardList.SelectedIndex != -1)
+                {
+                    _issueCardList.SelectedIndex = -1;
+                }
+
+                return;
+            }
+
+            var targetIndex = _bindingSource.Position;
+            if (targetIndex >= 0
+                && targetIndex < _issueCardList.Items.Count
+                && _issueCardList.SelectedIndex != targetIndex)
+            {
+                _issueCardList.SelectedIndex = targetIndex;
+            }
         }
 
         private static Control CreateDetailField(string caption, Control value)

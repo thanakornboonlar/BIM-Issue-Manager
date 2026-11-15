@@ -17,7 +17,7 @@ namespace BIMIssueManager.AddIn
         680,
         AutoScroll = false,
         FixedSize = false,
-        MinimumWidth = 440,
+        MinimumWidth = 320,
         MinimumHeight = 280
     )]
     public class BIMIssueManagerDockPanePlugin : DockPanePlugin

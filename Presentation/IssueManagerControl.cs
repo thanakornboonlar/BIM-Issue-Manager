@@ -22,11 +22,45 @@ namespace BIMIssueManager.AddIn.Presentation
 {
     public sealed partial class IssueManagerControl : UserControl
     {
+        private enum IssueListLayoutMode
+        {
+            Auto,
+            Table,
+            Cards
+        }
+
+        private const int NarrowLayoutWidthThreshold = 680;
+        private const int CompactHeaderWidthThreshold = 460;
+
         private IssueDatabase _database;
         private string _modelKey;
         private string _modelDisplayName;
         private readonly BindingSource _bindingSource;
         private readonly DataGridView _issuesGrid;
+        private readonly IssueCardListBox _issueCardList;
+        private ContextMenuStrip _issueContextMenu;
+        private IssueListLayoutMode _layoutMode = IssueListLayoutMode.Auto;
+        private bool _isCompactDetailsLayout;
+        private bool _detailsBodyArranged;
+        private bool _isApplyingResponsiveLayout;
+        private Control _headerStorageBadge;
+        private ToolStripStatusLabel _statusStorageLabel;
+        private FlowLayoutPanel _toolbarBar;
+        private FlowLayoutPanel _filterOptionsRow;
+        private SplitContainer _splitContainer;
+        private Panel _detailsContainer;
+        private TableLayoutPanel _detailsRootTable;
+        private TableLayoutPanel _detailsHeaderTable;
+        private FlowLayoutPanel _detailsActionsFlow;
+        private TableLayoutPanel _detailsBodyTable;
+        private Control _levelField;
+        private Control _locationField;
+        private Control _assigneeField;
+        private Control _dueDateField;
+        private Control _createdField;
+        private Control _updatedField;
+        private Control _sourceField;
+        private Control _descriptionField;
         private readonly Button _newButton;
         private readonly Button _editButton;
         private readonly Button _deleteButton;
@@ -98,6 +132,12 @@ namespace BIMIssueManager.AddIn.Presentation
             _bcfService = new BcfService();
             _bindingSource = new BindingSource();
             _issuesGrid = CreateIssuesGrid();
+            _issueCardList = new IssueCardListBox(GetIssueThumbnail)
+            {
+                Dock = DockStyle.Fill,
+                Visible = false
+            };
+            _issueCardList.DoubleClick += IssueCardList_DoubleClick;
             _issuesGrid.ColumnHeaderMouseClick += IssuesGrid_ColumnHeaderMouseClick;
             _issuesGrid.CellDoubleClick += IssuesGrid_CellDoubleClick;
             UpdateSortGlyph();
@@ -224,7 +264,7 @@ namespace BIMIssueManager.AddIn.Presentation
             var toolTip = new ToolTip();
             toolTip.SetToolTip(_refreshButton, "Reload issues from model");
             toolTip.SetToolTip(_resetFiltersButton, "Reset all filters");
-            toolTip.SetToolTip(_viewMenuButton, "Grid & row density settings");
+            toolTip.SetToolTip(_viewMenuButton, "Layout, sort & density settings");
 
             _titleValue = CreateValueLabel();
             _statusValue = CreateValueLabel();
@@ -480,8 +520,10 @@ namespace BIMIssueManager.AddIn.Presentation
 
             UpdateModelDisplay("No document open");
             _allIssues.Clear();
-            _bindingSource.DataSource = null;
+            _issueCardList.DataSource = null;
             _issuesGrid.DataSource = null;
+            _bindingSource.DataSource = null;
+            _issueCardList.Invalidate();
             _countLabel.Text = "0 issues";
             if (_statusInfoLabel != null)
             {
@@ -550,6 +592,7 @@ namespace BIMIssueManager.AddIn.Presentation
 
                 ClearIssueThumbnails();
                 DisposeGridViewFonts();
+                DisposeIssueContextMenu();
                 DisposeToolsMenu();
                 DisposeImportMenu();
                 DisposeExportMenu();
@@ -630,21 +673,35 @@ namespace BIMIssueManager.AddIn.Presentation
 
         private void ConfigureIssueContextMenu()
         {
-            var contextMenu = new ContextMenuStrip();
-            var editItem = contextMenu.Items.Add("Edit");
-            var deleteItem = contextMenu.Items.Add("Delete");
+            _issueContextMenu = new ContextMenuStrip();
+            var editItem = _issueContextMenu.Items.Add("Edit");
+            var deleteItem = _issueContextMenu.Items.Add("Delete");
             editItem.Click += EditButton_Click;
             deleteItem.Click += DeleteButton_Click;
-            contextMenu.Opening += (sender, args) =>
+            _issueContextMenu.Opening += (sender, args) =>
             {
-                if (_bindingSource.Current as Issue == null)
+                if (_bindingSource.Current as Issue == null
+                    || (_issueContextMenu.SourceControl == _issuesGrid
+                        && _issuesGrid.SelectedRows.Count == 0)
+                    || (_issueContextMenu.SourceControl == _issueCardList
+                        && _issueCardList.ShouldCancelContextMenu()))
                 {
                     args.Cancel = true;
                 }
             };
 
-            _issuesGrid.ContextMenuStrip = contextMenu;
+            _issuesGrid.ContextMenuStrip = _issueContextMenu;
             _issuesGrid.MouseDown += IssuesGrid_MouseDown;
+            _issueCardList.ContextMenuStrip = _issueContextMenu;
+        }
+
+        private void DisposeIssueContextMenu()
+        {
+            if (_issueContextMenu != null)
+            {
+                _issueContextMenu.Dispose();
+                _issueContextMenu = null;
+            }
         }
 
         private void IssuesGrid_MouseDown(object sender, MouseEventArgs e)
@@ -1251,6 +1308,7 @@ namespace BIMIssueManager.AddIn.Presentation
 
             LoadIssueThumbnails(_bindingSource.List.Cast<Issue>());
             _issuesGrid.Invalidate();
+            _issueCardList?.Invalidate();
             if (previousFont != null)
             {
                 previousFont.Dispose();
@@ -1270,12 +1328,15 @@ namespace BIMIssueManager.AddIn.Presentation
         private void ApplyRowSize()
         {
             var rowHeights = new[] { 48, 60, 76 };
-            var rowHeight = rowHeights[Math.Max(0, _rowSizeSelector.SelectedIndex)];
+            var densityIndex = Math.Max(0, _rowSizeSelector.SelectedIndex);
+            var rowHeight = rowHeights[densityIndex];
             _issuesGrid.RowTemplate.Height = rowHeight;
             foreach (DataGridViewRow row in _issuesGrid.Rows)
             {
                 row.Height = rowHeight;
             }
+
+            _issueCardList?.SetDensity(densityIndex);
         }
 
         private void DisposeGridViewFonts()
@@ -1334,6 +1395,36 @@ namespace BIMIssueManager.AddIn.Presentation
             {
                 OpenIssueImages(issue, true);
             }
+        }
+
+        private void IssueCardList_DoubleClick(object sender, EventArgs e)
+        {
+            var clientPoint = _issueCardList.PointToClient(
+                System.Windows.Forms.Cursor.Position);
+            if (!_issueCardList.HasItemAt(clientPoint))
+            {
+                return;
+            }
+
+            var issue = _bindingSource.Current as Issue;
+            if (issue == null)
+            {
+                return;
+            }
+
+            if (_issueCardList.IsPointOnThumbnail(clientPoint))
+            {
+                OpenIssueImages(issue, true);
+                return;
+            }
+
+            EditButton_Click(sender, e);
+        }
+
+        private Image GetIssueThumbnail(Guid issueId)
+        {
+            Image thumbnail;
+            return _issueThumbnails.TryGetValue(issueId, out thumbnail) ? thumbnail : null;
         }
 
         private void LoadIssueThumbnails(IEnumerable<Issue> issues)
@@ -1567,9 +1658,11 @@ namespace BIMIssueManager.AddIn.Presentation
             if (_database == null)
             {
                 _issuesGrid.DataSource = null;
+                _issueCardList.DataSource = null;
                 _bindingSource.DataSource = null;
                 _allIssues = new List<Issue>();
                 _countLabel.Text = "0 issues";
+                _issueCardList.Invalidate();
                 ShowSelectedIssue();
                 return;
             }
@@ -1578,6 +1671,7 @@ namespace BIMIssueManager.AddIn.Presentation
             {
                 var issues = _database.GetAll();
                 _issuesGrid.DataSource = null;
+                _issueCardList.DataSource = null;
                 _bindingSource.DataSource = null;
                 _allIssues = issues;
                 LoadIssueThumbnails(_allIssues);
@@ -1835,6 +1929,80 @@ namespace BIMIssueManager.AddIn.Presentation
                 Font = UiTheme.BodyFont
             };
 
+            var layoutMenu = new ToolStripMenuItem("Layout");
+            var autoLayout = (ToolStripMenuItem)layoutMenu.DropDownItems.Add("Auto (Cards when narrow)");
+            var tableLayout = (ToolStripMenuItem)layoutMenu.DropDownItems.Add("Table");
+            var cardLayout = (ToolStripMenuItem)layoutMenu.DropDownItems.Add("Cards");
+
+            autoLayout.Click += (s, e) =>
+            {
+                _layoutMode = IssueListLayoutMode.Auto;
+                UpdateResponsiveLayout();
+            };
+            tableLayout.Click += (s, e) =>
+            {
+                _layoutMode = IssueListLayoutMode.Table;
+                UpdateResponsiveLayout();
+            };
+            cardLayout.Click += (s, e) =>
+            {
+                _layoutMode = IssueListLayoutMode.Cards;
+                UpdateResponsiveLayout();
+            };
+
+            var sortMenu = new ToolStripMenuItem("Sort By");
+            var sortFields = new[]
+            {
+                "Issue ID",
+                "Title",
+                "Status",
+                "Priority",
+                "Assignee",
+                "Due date",
+                "Level",
+                "Location",
+                "Source"
+            };
+            var sortFieldItems = new List<ToolStripMenuItem>();
+            foreach (var field in sortFields)
+            {
+                var columnName = field;
+                var item = (ToolStripMenuItem)sortMenu.DropDownItems.Add(columnName);
+                item.Tag = columnName;
+                item.Click += (s, e) =>
+                {
+                    if (string.Equals(_sortColumnName, columnName, StringComparison.Ordinal))
+                    {
+                        _sortDescending = !_sortDescending;
+                    }
+                    else
+                    {
+                        _sortColumnName = columnName;
+                        _sortDescending = false;
+                    }
+
+                    UpdateSortGlyph();
+                    ApplyFilters();
+                };
+                sortFieldItems.Add(item);
+            }
+
+            sortMenu.DropDownItems.Add(new ToolStripSeparator());
+            var sortAsc = (ToolStripMenuItem)sortMenu.DropDownItems.Add("Ascending");
+            var sortDesc = (ToolStripMenuItem)sortMenu.DropDownItems.Add("Descending");
+            sortAsc.Click += (s, e) =>
+            {
+                _sortDescending = false;
+                UpdateSortGlyph();
+                ApplyFilters();
+            };
+            sortDesc.Click += (s, e) =>
+            {
+                _sortDescending = true;
+                UpdateSortGlyph();
+                ApplyFilters();
+            };
+
             var gridMenu = new ToolStripMenuItem("Grid Size");
             var smallGrid = gridMenu.DropDownItems.Add("Small (Compact)");
             var mediumGrid = gridMenu.DropDownItems.Add("Medium (Normal)");
@@ -1855,6 +2023,21 @@ namespace BIMIssueManager.AddIn.Presentation
 
             _viewMenu.Opening += (s, e) =>
             {
+                autoLayout.Checked = _layoutMode == IssueListLayoutMode.Auto;
+                tableLayout.Checked = _layoutMode == IssueListLayoutMode.Table;
+                cardLayout.Checked = _layoutMode == IssueListLayoutMode.Cards;
+
+                foreach (var item in sortFieldItems)
+                {
+                    item.Checked = string.Equals(
+                        _sortColumnName,
+                        item.Tag as string,
+                        StringComparison.Ordinal);
+                }
+
+                sortAsc.Checked = !_sortDescending;
+                sortDesc.Checked = _sortDescending;
+
                 ((ToolStripMenuItem)smallGrid).Checked = _gridSizeSelector.SelectedIndex == 0;
                 ((ToolStripMenuItem)mediumGrid).Checked = _gridSizeSelector.SelectedIndex == 1;
                 ((ToolStripMenuItem)largeGrid).Checked = _gridSizeSelector.SelectedIndex == 2;
@@ -1864,6 +2047,9 @@ namespace BIMIssueManager.AddIn.Presentation
                 ((ToolStripMenuItem)relaxedRow).Checked = _rowSizeSelector.SelectedIndex == 2;
             };
 
+            _viewMenu.Items.Add(layoutMenu);
+            _viewMenu.Items.Add(sortMenu);
+            _viewMenu.Items.Add(new ToolStripSeparator());
             _viewMenu.Items.Add(gridMenu);
             _viewMenu.Items.Add(rowMenu);
             _viewMenu.Items.Add(new ToolStripSeparator());
@@ -2342,6 +2528,9 @@ namespace BIMIssueManager.AddIn.Presentation
             var results = SortIssues(filteredIssues).ToList();
             _bindingSource.DataSource = results;
             _issuesGrid.DataSource = _bindingSource;
+            _issueCardList.DataSource = _bindingSource;
+            SyncCardListSelection();
+            _issueCardList.Invalidate();
             _countLabel.Text = results.Count == _allIssues.Count
                 ? string.Format(CultureInfo.CurrentCulture, "{0} issues", results.Count)
                 : string.Format(

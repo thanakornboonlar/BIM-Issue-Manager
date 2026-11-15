@@ -1,0 +1,449 @@
+using System;
+using System.Drawing;
+using System.Drawing.Drawing2D;
+using System.Globalization;
+using System.Windows.Forms;
+using BIMIssueManager.AddIn.Domain;
+
+namespace BIMIssueManager.AddIn.Presentation
+{
+    /// <summary>
+    /// Owner-drawn, vertically stacked issue cards for narrow dock panes.
+    /// Bind it to the same BindingSource as the issue grid so selection stays
+    /// in sync between the Table and Card layouts.
+    /// </summary>
+    internal sealed class IssueCardListBox : ListBox
+    {
+        private const int CardMarginX = 8;
+        private const int CardMarginY = 4;
+        private const int InnerPadding = 8;
+        private const int AccentWidth = 4;
+        private const int PillHeight = 18;
+
+        private readonly Func<Guid, Image> _thumbnailProvider;
+        private bool _contextMenuBlocked;
+
+        public IssueCardListBox(Func<Guid, Image> thumbnailProvider)
+        {
+            _thumbnailProvider = thumbnailProvider;
+            DrawMode = DrawMode.OwnerDrawFixed;
+            BorderStyle = BorderStyle.None;
+            IntegralHeight = false;
+            BackColor = UiTheme.Canvas;
+            ItemHeight = 92;
+            SelectionMode = SelectionMode.One;
+            SetStyle(ControlStyles.ResizeRedraw, true);
+        }
+
+        /// <summary>Card height for Compact / Normal / Relaxed row density.</summary>
+        public void SetDensity(int densityIndex)
+        {
+            var heights = new[] { 80, 92, 108 };
+            var height = heights[Math.Max(0, Math.Min(2, densityIndex))];
+            if (ItemHeight != height)
+            {
+                ItemHeight = height;
+                Invalidate();
+            }
+        }
+
+        internal bool HasItemAt(Point location)
+        {
+            var index = IndexFromPoint(location);
+            return index >= 0 && index < Items.Count;
+        }
+
+        internal bool IsPointOnThumbnail(Point location)
+        {
+            var index = IndexFromPoint(location);
+            if (index < 0 || index >= Items.Count)
+            {
+                return false;
+            }
+
+            Rectangle card;
+            bool showThumbnail;
+            Rectangle thumbRect;
+            GetCardGeometry(GetItemRectangle(index), out card, out showThumbnail, out thumbRect);
+            return showThumbnail && thumbRect.Contains(location);
+        }
+
+        internal bool ShouldCancelContextMenu()
+        {
+            var blocked = _contextMenuBlocked || SelectedIndex < 0;
+            _contextMenuBlocked = false;
+            return blocked;
+        }
+
+        protected override void OnKeyDown(KeyEventArgs e)
+        {
+            _contextMenuBlocked = false;
+            base.OnKeyDown(e);
+        }
+
+        protected override void OnMouseDown(MouseEventArgs e)
+        {
+            // Right-click selects the card under the cursor before the
+            // context menu opens, matching the grid behaviour.
+            if (e.Button == MouseButtons.Right)
+            {
+                var index = IndexFromPoint(e.Location);
+                if (index >= 0 && index < Items.Count)
+                {
+                    _contextMenuBlocked = false;
+                    SelectedIndex = index;
+                }
+                else
+                {
+                    _contextMenuBlocked = true;
+                }
+            }
+            else
+            {
+                _contextMenuBlocked = false;
+            }
+
+            base.OnMouseDown(e);
+        }
+
+        protected override void OnPaintBackground(PaintEventArgs pevent)
+        {
+            // Fill the area below the last card; cards paint themselves.
+            using (var brush = new SolidBrush(BackColor))
+            {
+                pevent.Graphics.FillRectangle(brush, ClientRectangle);
+            }
+
+            if (Items.Count == 0 && ClientRectangle.Width > 0 && ClientRectangle.Height > 0)
+            {
+                TextRenderer.DrawText(
+                    pevent.Graphics,
+                    "No issues",
+                    UiTheme.BodyFont,
+                    ClientRectangle,
+                    UiTheme.Ink3,
+                    TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
+            }
+        }
+
+        protected override void OnDrawItem(DrawItemEventArgs e)
+        {
+            if (e.Index < 0 || e.Index >= Items.Count)
+            {
+                return;
+            }
+
+            var graphics = e.Graphics;
+            using (var background = new SolidBrush(BackColor))
+            {
+                graphics.FillRectangle(background, e.Bounds);
+            }
+
+            var issue = Items[e.Index] as Issue;
+            if (issue == null)
+            {
+                return;
+            }
+
+            var selected = (e.State & DrawItemState.Selected) == DrawItemState.Selected;
+            Rectangle card;
+            bool showThumbnail;
+            Rectangle thumbRect;
+            GetCardGeometry(e.Bounds, out card, out showThumbnail, out thumbRect);
+
+            graphics.SmoothingMode = SmoothingMode.AntiAlias;
+            using (var path = UiTheme.CreateRoundedRectangle(card, 6))
+            {
+                using (var fill = new SolidBrush(selected ? UiTheme.BrandSoft : UiTheme.Surface))
+                {
+                    graphics.FillPath(fill, path);
+                }
+
+                // Status accent strip on the left edge.
+                using (var previousClip = graphics.Clip)
+                {
+                    graphics.SetClip(path, CombineMode.Intersect);
+                    using (var accent = new SolidBrush(UiTheme.GetStatusForeColor(issue.Status)))
+                    {
+                        graphics.FillRectangle(
+                            accent,
+                            new Rectangle(card.X, card.Y, AccentWidth, card.Height));
+                    }
+
+                    graphics.Clip = previousClip;
+                }
+
+                using (var border = new Pen(selected ? UiTheme.Brand : UiTheme.Line))
+                {
+                    graphics.DrawPath(border, path);
+                }
+            }
+
+            var contentTop = card.Y + InnerPadding;
+            var textLeft = showThumbnail
+                ? thumbRect.Right + 10
+                : card.X + AccentWidth + InnerPadding;
+            if (showThumbnail)
+            {
+                DrawThumbnail(graphics, thumbRect, issue);
+            }
+
+            var textRight = card.Right - InnerPadding;
+            var textWidth = Math.Max(1, textRight - textLeft);
+            graphics.SmoothingMode = SmoothingMode.None;
+
+            // Line 1: Issue ID + status / priority pills.
+            var line1 = new Rectangle(textLeft, contentTop, textWidth, PillHeight);
+            var statusText = IssueStatusDisplay.GetDisplayName(issue.Status);
+            var priorityText = issue.Priority.ToString();
+            var statusWidth = MeasurePill(graphics, statusText);
+            var priorityWidth = MeasurePill(graphics, priorityText);
+            var pillsRight = line1.Right;
+            var pillsFit = textWidth >= statusWidth + priorityWidth + 70;
+            if (pillsFit)
+            {
+                var priorityRect = new Rectangle(
+                    pillsRight - priorityWidth, line1.Y, priorityWidth, PillHeight);
+                var statusRect = new Rectangle(
+                    priorityRect.X - 4 - statusWidth, line1.Y, statusWidth, PillHeight);
+                UiTheme.DrawPill(
+                    graphics,
+                    statusRect,
+                    statusText,
+                    UiTheme.GetStatusForeColor(issue.Status),
+                    UiTheme.GetStatusBackColor(issue.Status),
+                    UiTheme.MicroBoldFont);
+                UiTheme.DrawPill(
+                    graphics,
+                    priorityRect,
+                    priorityText,
+                    UiTheme.GetPriorityForeColor(issue.Priority),
+                    UiTheme.GetPriorityBackColor(issue.Priority),
+                    UiTheme.MicroBoldFont);
+                graphics.SmoothingMode = SmoothingMode.None;
+                pillsRight = statusRect.X - 6;
+            }
+
+            var idText = string.IsNullOrEmpty(issue.DisplayId) ? "NEW" : issue.DisplayId;
+            if (!pillsFit)
+            {
+                idText += " · " + statusText + " · " + priorityText;
+            }
+
+            DrawText(
+                graphics,
+                idText,
+                UiTheme.SmallBoldFont,
+                UiTheme.Ink3,
+                new Rectangle(line1.X, line1.Y, Math.Max(1, pillsRight - line1.X), line1.Height));
+
+            // Line 2: title.
+            var y = line1.Bottom + 2;
+            DrawText(
+                graphics,
+                issue.Title,
+                UiTheme.EmphasizedFont,
+                UiTheme.Ink,
+                new Rectangle(textLeft, y, textWidth, 20));
+            y += 20;
+
+            var locationText = BuildLocationText(issue);
+            var assigneeText = string.IsNullOrWhiteSpace(issue.Assignee)
+                ? "Unassigned"
+                : issue.Assignee;
+            var dueText = issue.DueDate.HasValue
+                ? "Due " + issue.DueDate.Value.ToString("d", CultureInfo.CurrentCulture)
+                : string.Empty;
+            var overdue = IsOverdue(issue);
+            var remaining = card.Bottom - InnerPadding - y;
+
+            if (remaining >= 34)
+            {
+                // Two meta lines: location, then assignee + due date.
+                DrawText(
+                    graphics,
+                    locationText,
+                    UiTheme.SmallFont,
+                    UiTheme.Ink2,
+                    new Rectangle(textLeft, y, textWidth, 16));
+                y += 17;
+                DrawMetaLine(graphics, textLeft, y, textWidth, assigneeText, dueText, overdue);
+            }
+            else if (remaining >= 14)
+            {
+                DrawMetaLine(
+                    graphics,
+                    textLeft,
+                    y,
+                    textWidth,
+                    locationText + " · " + assigneeText,
+                    dueText,
+                    overdue);
+            }
+        }
+
+        private static void DrawMetaLine(
+            Graphics graphics,
+            int left,
+            int top,
+            int width,
+            string leftText,
+            string dueText,
+            bool overdue)
+        {
+            var dueWidth = 0;
+            if (!string.IsNullOrEmpty(dueText))
+            {
+                var dueFont = overdue ? UiTheme.SmallBoldFont : UiTheme.SmallFont;
+                dueWidth = Math.Min(
+                    width / 2,
+                    TextRenderer.MeasureText(graphics, dueText, dueFont).Width + 4);
+                DrawText(
+                    graphics,
+                    dueText,
+                    dueFont,
+                    overdue ? UiTheme.Danger : UiTheme.Ink2,
+                    new Rectangle(left + width - dueWidth, top, dueWidth, 16),
+                    TextFormatFlags.Right);
+            }
+
+            DrawText(
+                graphics,
+                leftText,
+                UiTheme.SmallFont,
+                UiTheme.Ink2,
+                new Rectangle(left, top, Math.Max(1, width - dueWidth - 6), 16));
+        }
+
+        private void DrawThumbnail(Graphics graphics, Rectangle bounds, Issue issue)
+        {
+            Image thumbnail = null;
+            try
+            {
+                thumbnail = _thumbnailProvider == null ? null : _thumbnailProvider(issue.Id);
+            }
+            catch (ArgumentException)
+            {
+            }
+            catch (InvalidOperationException)
+            {
+            }
+
+            using (var fill = new SolidBrush(UiTheme.NeutralSoft))
+            {
+                graphics.FillRectangle(fill, bounds);
+            }
+
+            if (thumbnail == null)
+            {
+                DrawText(
+                    graphics,
+                    "No image",
+                    UiTheme.MicroBoldFont,
+                    UiTheme.Ink3,
+                    bounds,
+                    TextFormatFlags.HorizontalCenter);
+                return;
+            }
+
+            var scale = Math.Min(
+                (double)bounds.Width / thumbnail.Width,
+                (double)bounds.Height / thumbnail.Height);
+            var width = Math.Max(1, (int)(thumbnail.Width * scale));
+            var height = Math.Max(1, (int)(thumbnail.Height * scale));
+            var destination = new Rectangle(
+                bounds.X + ((bounds.Width - width) / 2),
+                bounds.Y + ((bounds.Height - height) / 2),
+                width,
+                height);
+            graphics.InterpolationMode = InterpolationMode.HighQualityBicubic;
+            graphics.DrawImage(thumbnail, destination);
+            using (var border = new Pen(UiTheme.Line))
+            {
+                graphics.DrawRectangle(border, bounds.X, bounds.Y, bounds.Width - 1, bounds.Height - 1);
+            }
+        }
+
+        private static string BuildLocationText(Issue issue)
+        {
+            var hasLevel = !string.IsNullOrWhiteSpace(issue.Level);
+            var hasLocation = !string.IsNullOrWhiteSpace(issue.Location);
+            if (hasLevel && hasLocation)
+            {
+                return issue.Level + " · " + issue.Location;
+            }
+
+            if (hasLevel)
+            {
+                return issue.Level;
+            }
+
+            return hasLocation ? issue.Location : "No location";
+        }
+
+        private static int MeasurePill(Graphics graphics, string text)
+        {
+            return TextRenderer.MeasureText(graphics, text, UiTheme.MicroBoldFont).Width + 14;
+        }
+
+        private static void DrawText(
+            Graphics graphics,
+            string text,
+            Font font,
+            Color color,
+            Rectangle bounds,
+            TextFormatFlags extraFlags = TextFormatFlags.Left)
+        {
+            if (bounds.Width <= 0 || bounds.Height <= 0)
+            {
+                return;
+            }
+
+            TextRenderer.DrawText(
+                graphics,
+                text ?? string.Empty,
+                font,
+                bounds,
+                color,
+                extraFlags
+                    | TextFormatFlags.VerticalCenter
+                    | TextFormatFlags.EndEllipsis
+                    | TextFormatFlags.SingleLine
+                    | TextFormatFlags.NoPrefix);
+        }
+
+        private static void GetCardGeometry(
+            Rectangle itemBounds,
+            out Rectangle card,
+            out bool showThumbnail,
+            out Rectangle thumbRect)
+        {
+            card = new Rectangle(
+                itemBounds.X + CardMarginX,
+                itemBounds.Y + CardMarginY,
+                Math.Max(1, itemBounds.Width - (CardMarginX * 2)),
+                Math.Max(1, itemBounds.Height - (CardMarginY * 2)));
+
+            var contentTop = card.Y + InnerPadding;
+            var contentHeight = Math.Max(1, card.Height - (InnerPadding * 2));
+            var thumbHeight = Math.Max(24, contentHeight);
+            var thumbWidth = Math.Min(96, (thumbHeight * 4) / 3);
+            thumbRect = new Rectangle(
+                card.X + AccentWidth + InnerPadding,
+                contentTop,
+                thumbWidth,
+                thumbHeight);
+
+            // Hide the thumbnail on very narrow panes so text stays readable.
+            showThumbnail = card.Width >= 310;
+        }
+
+        private static bool IsOverdue(Issue issue)
+        {
+            return issue.DueDate.HasValue
+                && issue.DueDate.Value.Date < DateTime.Today
+                && issue.Status != IssueStatus.Resolved
+                && issue.Status != IssueStatus.Closed;
+        }
+    }
+}
