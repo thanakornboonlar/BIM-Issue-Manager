@@ -216,13 +216,15 @@ namespace BIMIssueManager.AddIn.Presentation
 
             _statusFilter.Margin = new Padding(0, 1, 3, 1);
             _priorityFilter.Margin = new Padding(0, 1, 3, 1);
-            _assigneeFilter.Margin = new Padding(0, 1, 5, 1);
+            _assigneeFilter.Margin = new Padding(0, 1, 3, 1);
+            _dueFilter.Margin = new Padding(0, 1, 5, 1);
             _viewMenuButton.Margin = new Padding(0, 1, 3, 1);
             _resetFiltersButton.Margin = new Padding(0, 1, 0, 1);
 
             _filterOptionsRow.Controls.Add(_statusFilter);
             _filterOptionsRow.Controls.Add(_priorityFilter);
             _filterOptionsRow.Controls.Add(_assigneeFilter);
+            _filterOptionsRow.Controls.Add(_dueFilter);
             _filterOptionsRow.Controls.Add(_viewMenuButton);
             _filterOptionsRow.Controls.Add(_resetFiltersButton);
 
@@ -233,6 +235,7 @@ namespace BIMIssueManager.AddIn.Presentation
             _statusFilter.Click += StatusFilter_Click;
             _priorityFilter.Click += PriorityFilter_Click;
             _assigneeFilter.Click += AssigneeFilter_Click;
+            _dueFilter.Click += DueFilter_Click;
             _gridSizeSelector.SelectedIndexChanged += (sender, args) => ApplyGridSize();
             _rowSizeSelector.SelectedIndexChanged += (sender, args) => ApplyRowSize();
             ApplyGridSize();
@@ -303,7 +306,7 @@ namespace BIMIssueManager.AddIn.Presentation
                     _searchTextBox.Handle,
                     EmSetCueBanner,
                     new IntPtr(1),
-                    "Search issues (Title, ID, Assignee)...");
+                    "Search issues (ID, Title, Assignee, Level, Location)...");
 
             _searchTextBox.TextChanged += (sender, args) =>
             {

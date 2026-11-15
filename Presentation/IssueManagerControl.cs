@@ -93,6 +93,7 @@ namespace BIMIssueManager.AddIn.Presentation
         private readonly Button _statusFilter;
         private readonly Button _priorityFilter;
         private readonly Button _assigneeFilter;
+        private readonly Button _dueFilter;
         private readonly Label _titleValue;
         private readonly Label _statusValue;
         private readonly Label _priorityValue;
@@ -118,6 +119,8 @@ namespace BIMIssueManager.AddIn.Presentation
             new HashSet<IssuePriority>();
         private readonly HashSet<string> _selectedAssignees =
             new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        private readonly HashSet<DueDateFilterOption> _selectedDueFilters =
+            new HashSet<DueDateFilterOption>();
         private IList<string> _availableAssignees = new List<string>();
         private readonly Dictionary<Guid, Image> _issueThumbnails =
             new Dictionary<Guid, Image>();
@@ -250,6 +253,7 @@ namespace BIMIssueManager.AddIn.Presentation
             _statusFilter = CreateFilterButton("Status ▾");
             _priorityFilter = CreateFilterButton("Priority ▾");
             _assigneeFilter = CreateFilterButton("Assignee ▾");
+            _dueFilter = CreateFilterButton("Due ▾");
             _viewMenuButton = new Button
             {
                 Text = "⚙️ View ▾",
@@ -568,6 +572,7 @@ namespace BIMIssueManager.AddIn.Presentation
             if (_statusFilter != null) _statusFilter.Enabled = enabled;
             if (_priorityFilter != null) _priorityFilter.Enabled = enabled;
             if (_assigneeFilter != null) _assigneeFilter.Enabled = enabled;
+            if (_dueFilter != null) _dueFilter.Enabled = enabled;
 
             if (!enabled)
             {
@@ -657,11 +662,13 @@ namespace BIMIssueManager.AddIn.Presentation
             UiTheme.StyleFilterButton(_statusFilter, false);
             UiTheme.StyleFilterButton(_priorityFilter, false);
             UiTheme.StyleFilterButton(_assigneeFilter, false);
+            UiTheme.StyleFilterButton(_dueFilter, false);
             UiTheme.StyleFilterButton(_viewMenuButton, false);
             UiTheme.StyleFilterButton(_resetFiltersButton, false);
             _statusFilter.Text = "Status ▾";
             _priorityFilter.Text = "Priority ▾";
             _assigneeFilter.Text = "Assignee ▾";
+            _dueFilter.Text = "Due ▾";
             _exportExcelTemplateButton.Text = "Template";
             _importButton.Text = "Import ▾";
             _exportButton.Text = "Export ▾";
@@ -828,6 +835,55 @@ namespace BIMIssueManager.AddIn.Presentation
                 _selectedAssignees.Count,
                 options.Count);
             ApplyFilters();
+        }
+
+        private void DueFilter_Click(object sender, EventArgs e)
+        {
+            var options = GetDueDateFilterOptions();
+            var selected = ShowMultiSelectDialog(
+                this,
+                "Filter by due date",
+                options,
+                _selectedDueFilters);
+            if (selected == null)
+            {
+                return;
+            }
+
+            _selectedDueFilters.Clear();
+            foreach (var dueOption in selected)
+            {
+                _selectedDueFilters.Add(dueOption);
+            }
+
+            UpdateFilterButtonText(
+                _dueFilter,
+                "Due",
+                _selectedDueFilters.Count,
+                options.Count);
+            ApplyFilters();
+        }
+
+        private static IList<FilterOption<DueDateFilterOption>> GetDueDateFilterOptions()
+        {
+            return new List<FilterOption<DueDateFilterOption>>
+            {
+                new FilterOption<DueDateFilterOption>(
+                    DueDateFilterOption.Overdue,
+                    "Overdue (Past due & active)"),
+                new FilterOption<DueDateFilterOption>(
+                    DueDateFilterOption.DueToday,
+                    "Due today"),
+                new FilterOption<DueDateFilterOption>(
+                    DueDateFilterOption.DueThisWeek,
+                    "Due within 7 days"),
+                new FilterOption<DueDateFilterOption>(
+                    DueDateFilterOption.Upcoming,
+                    "Upcoming (After 7 days)"),
+                new FilterOption<DueDateFilterOption>(
+                    DueDateFilterOption.NoDueDate,
+                    "No due date")
+            };
         }
 
         private static IList<T> ShowMultiSelectDialog<T>(
@@ -2502,9 +2558,7 @@ namespace BIMIssueManager.AddIn.Presentation
             if (searchText.Length > 0)
             {
                 filteredIssues = filteredIssues.Where(issue =>
-                    ContainsText(issue.Title, searchText)
-                    || ContainsText(issue.Description, searchText)
-                    || ContainsText(issue.Assignee, searchText));
+                    MatchesSearch(issue, searchText));
             }
 
             if (_selectedStatuses.Count > 0)
@@ -2525,6 +2579,14 @@ namespace BIMIssueManager.AddIn.Presentation
                     _selectedAssignees.Contains(issue.Assignee));
             }
 
+            if (_selectedDueFilters.Count > 0)
+            {
+                var today = DateTime.Today;
+                filteredIssues = filteredIssues.Where(issue =>
+                    _selectedDueFilters.Any(option =>
+                        MatchesDueDateFilter(issue, option, today)));
+            }
+
             var results = SortIssues(filteredIssues).ToList();
             _bindingSource.DataSource = results;
             _issuesGrid.DataSource = _bindingSource;
@@ -2541,6 +2603,46 @@ namespace BIMIssueManager.AddIn.Presentation
             ShowSelectedIssue();
         }
 
+        private static bool MatchesSearch(Issue issue, string searchText)
+        {
+            return ContainsText(issue.Title, searchText)
+                || ContainsText(issue.Description, searchText)
+                || ContainsText(issue.Assignee, searchText)
+                || ContainsText(issue.DisplayId, searchText)
+                || (issue.IssueNumber > 0
+                    && ContainsText(
+                        issue.IssueNumber.ToString(CultureInfo.InvariantCulture),
+                        searchText))
+                || ContainsText(issue.Level, searchText)
+                || ContainsText(issue.Location, searchText);
+        }
+
+        private static bool MatchesDueDateFilter(
+            Issue issue,
+            DueDateFilterOption option,
+            DateTime today)
+        {
+            switch (option)
+            {
+                case DueDateFilterOption.Overdue:
+                    return IsOverdue(issue);
+                case DueDateFilterOption.DueToday:
+                    return issue.DueDate.HasValue
+                        && issue.DueDate.Value.Date == today;
+                case DueDateFilterOption.DueThisWeek:
+                    return issue.DueDate.HasValue
+                        && issue.DueDate.Value.Date >= today
+                        && issue.DueDate.Value.Date <= today.AddDays(7);
+                case DueDateFilterOption.Upcoming:
+                    return issue.DueDate.HasValue
+                        && issue.DueDate.Value.Date > today.AddDays(7);
+                case DueDateFilterOption.NoDueDate:
+                    return !issue.DueDate.HasValue;
+                default:
+                    return true;
+            }
+        }
+
         private static bool ContainsText(string value, string searchText)
         {
             return !string.IsNullOrEmpty(value)
@@ -2553,6 +2655,7 @@ namespace BIMIssueManager.AddIn.Presentation
             _selectedStatuses.Clear();
             _selectedPriorities.Clear();
             _selectedAssignees.Clear();
+            _selectedDueFilters.Clear();
             UpdateFilterButtonText(_statusFilter, "Status", 0, 0);
             UpdateFilterButtonText(_priorityFilter, "Priority", 0, 0);
             UpdateFilterButtonText(
@@ -2560,6 +2663,7 @@ namespace BIMIssueManager.AddIn.Presentation
                 "Assignee",
                 0,
                 GetAssigneeFilterOptions().Count);
+            UpdateFilterButtonText(_dueFilter, "Due", 0, 0);
             ApplyFilters();
         }
 
@@ -3864,6 +3968,15 @@ namespace BIMIssueManager.AddIn.Presentation
             {
                 ShowStorageError(exception);
             }
+        }
+
+        private enum DueDateFilterOption
+        {
+            Overdue,
+            DueToday,
+            DueThisWeek,
+            Upcoming,
+            NoDueDate
         }
 
         private sealed class FilterOption<T>

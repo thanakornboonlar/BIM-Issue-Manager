@@ -129,37 +129,196 @@ namespace BIMIssueManager.AddIn.Infrastructure.Viewpoints
                 return true;
             }
 
-            SavedItem item;
-            try
-            {
-                item = document.SavedViewpoints.ResolveGuid(viewpointId);
-            }
-            catch (ArgumentException)
-            {
-                return true;
-            }
-            catch (InvalidOperationException)
+            var savedViewpoints = document.SavedViewpoints;
+            if (savedViewpoints == null)
             {
                 return true;
             }
 
+            var item = TryResolveByGuid(savedViewpoints, viewpointId);
+            GroupItem parent = null;
+            var index = -1;
+
+            if (item == null
+                && !TryFindInGroup(
+                    savedViewpoints.RootItem,
+                    viewpointId,
+                    out parent,
+                    out item,
+                    out index))
+            {
+                return true;
+            }
+
+            ClearCurrentSavedViewpointIfMatching(savedViewpoints, viewpointId);
+
+            // SavedViewpoints.Remove(SavedItem) only searches the top-level Value
+            // collection; viewpoints inside "BIM Issue Manager" (or any folder)
+            // must be removed with their parent group.
+            try
+            {
+                if (TryRemoveItem(savedViewpoints, item.Parent, item))
+                {
+                    return true;
+                }
+            }
+            catch (ArgumentException)
+            {
+            }
+            catch (InvalidOperationException)
+            {
+            }
+
+            if (!TryFindInGroup(
+                savedViewpoints.RootItem,
+                viewpointId,
+                out parent,
+                out item,
+                out index))
+            {
+                return true;
+            }
+
+            try
+            {
+                if (TryRemoveItem(savedViewpoints, parent, item))
+                {
+                    return true;
+                }
+
+                if (index >= 0)
+                {
+                    savedViewpoints.RemoveAt(parent, index);
+                }
+            }
+            catch (ArgumentOutOfRangeException)
+            {
+                return false;
+            }
+            catch (ArgumentException)
+            {
+                return false;
+            }
+            catch (InvalidOperationException)
+            {
+                return false;
+            }
+
+            return !TryFindInGroup(
+                savedViewpoints.RootItem,
+                viewpointId,
+                out _,
+                out _,
+                out _);
+        }
+
+        private static bool TryRemoveItem(
+            DocumentSavedViewpoints savedViewpoints,
+            GroupItem parent,
+            SavedItem item)
+        {
             if (item == null)
             {
                 return true;
             }
 
+            if (savedViewpoints.Remove(parent, item))
+            {
+                return true;
+            }
+
+            if (parent == null || ReferenceEquals(parent, savedViewpoints.RootItem))
+            {
+                return savedViewpoints.Remove(item);
+            }
+
+            return false;
+        }
+
+        private static void ClearCurrentSavedViewpointIfMatching(
+            DocumentSavedViewpoints savedViewpoints,
+            Guid viewpointId)
+        {
             try
             {
-                return document.SavedViewpoints.Remove(item);
+                var current = savedViewpoints.CurrentSavedViewpoint;
+                if (current != null && current.Guid == viewpointId)
+                {
+                    savedViewpoints.CurrentSavedViewpoint = null;
+                }
             }
             catch (ArgumentException)
             {
-                return false;
             }
             catch (InvalidOperationException)
             {
+            }
+        }
+
+        private static SavedItem TryResolveByGuid(
+            DocumentSavedViewpoints savedViewpoints,
+            Guid viewpointId)
+        {
+            try
+            {
+                return savedViewpoints.ResolveGuid(viewpointId);
+            }
+            catch (ArgumentException)
+            {
+                return null;
+            }
+            catch (InvalidOperationException)
+            {
+                return null;
+            }
+        }
+
+        private static bool TryFindInGroup(
+            GroupItem group,
+            Guid viewpointId,
+            out GroupItem parent,
+            out SavedItem found,
+            out int index)
+        {
+            parent = null;
+            found = null;
+            index = -1;
+            if (group == null)
+            {
                 return false;
             }
+
+            var children = group.Children;
+            for (var i = 0; i < children.Count; i++)
+            {
+                var child = children[i];
+                if (child == null)
+                {
+                    continue;
+                }
+
+                if (child.Guid == viewpointId)
+                {
+                    parent = group;
+                    found = child;
+                    index = i;
+                    return true;
+                }
+
+                var childGroup = child as GroupItem;
+                if (childGroup != null
+                    && TryFindInGroup(
+                        childGroup,
+                        viewpointId,
+                        out parent,
+                        out found,
+                        out index))
+                {
+                    return true;
+                }
+            }
+
+            return false;
         }
 
         private static SavedViewpoint Add(
