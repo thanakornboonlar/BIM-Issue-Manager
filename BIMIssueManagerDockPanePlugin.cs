@@ -91,6 +91,37 @@ namespace BIMIssueManager.AddIn
             }
             catch { }
         }
+
+        public static void SelectIssueFromPin(Guid issueId)
+        {
+            try
+            {
+                if (Instance == null || issueId == Guid.Empty)
+                {
+                    return;
+                }
+
+                try
+                {
+                    Instance.Visible = true;
+                }
+                catch { }
+
+                IssueManagerControl control = Instance._control;
+                if (control != null && !control.IsDisposed)
+                {
+                    if (control.InvokeRequired)
+                    {
+                        control.BeginInvoke(new Action(() => control.SelectIssueFromPin(issueId)));
+                    }
+                    else
+                    {
+                        control.SelectIssueFromPin(issueId);
+                    }
+                }
+            }
+            catch { }
+        }
     }
 }
 

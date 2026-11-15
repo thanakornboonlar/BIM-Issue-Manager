@@ -120,6 +120,12 @@ namespace BIMIssueManager.AddIn
                     ? clashItem.AssignedTo.DisplayName.Trim()
                     : null;
 
+                ClashHighlightService.TryGetClashCenter(
+                    clashItem,
+                    out double? pinX,
+                    out double? pinY,
+                    out double? pinZ);
+
                 var draft = new Issue(
                     title,
                     ClashIntegrationService.BuildClashDescription(test, clashItem, isGroup, childCount),
@@ -129,7 +135,10 @@ namespace BIMIssueManager.AddIn
                     sourceType: IssueSourceType.Clash,
                     sourceReference: sourceReference,
                     level: level,
-                    location: location);
+                    location: location,
+                    pinX: pinX,
+                    pinY: pinY,
+                    pinZ: pinZ);
 
                 using (var dialog = new IssueEditorForm(
                     draft,

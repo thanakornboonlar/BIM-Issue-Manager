@@ -471,6 +471,9 @@ namespace BIMIssueManager.AddIn.Presentation
                 _issueImagesButton,
                 _saveViewpointButton,
                 _goToViewpointButton,
+                _highlightClashButton,
+                _isolateClashButton,
+                _setPinButton,
                 _deleteButton
             })
             {
@@ -482,6 +485,9 @@ namespace BIMIssueManager.AddIn.Presentation
             _detailsActionsFlow.Controls.Add(_issueImagesButton);
             _detailsActionsFlow.Controls.Add(_saveViewpointButton);
             _detailsActionsFlow.Controls.Add(_goToViewpointButton);
+            _detailsActionsFlow.Controls.Add(_highlightClashButton);
+            _detailsActionsFlow.Controls.Add(_isolateClashButton);
+            _detailsActionsFlow.Controls.Add(_setPinButton);
             _detailsActionsFlow.Controls.Add(_deleteButton);
 
             _detailsHeaderTable.Controls.Add(titlePanel, 0, 0);

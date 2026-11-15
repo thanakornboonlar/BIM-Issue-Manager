@@ -839,6 +839,12 @@ namespace BIMIssueManager.AddIn.Presentation
                     var assignee = overrideAssignee
                         ?? (string.IsNullOrWhiteSpace(candidate.ClashAssignee) ? null : candidate.ClashAssignee);
 
+                    ClashHighlightService.TryGetClashCenter(
+                        candidate.ClashItem,
+                        out double? pinX,
+                        out double? pinY,
+                        out double? pinZ);
+
                     var issue = new Issue(
                         candidate.Title,
                         candidate.Description,
@@ -849,7 +855,10 @@ namespace BIMIssueManager.AddIn.Presentation
                         sourceReference: candidate.SourceReference,
                         dueDate: dueDate,
                         level: candidate.Level,
-                        location: candidate.Location);
+                        location: candidate.Location,
+                        pinX: pinX,
+                        pinY: pinY,
+                        pinZ: pinZ);
 
                     if (!_database.AddFromSource(issue))
                     {

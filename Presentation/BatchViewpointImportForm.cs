@@ -10,6 +10,7 @@ using Autodesk.Navisworks.Api;
 using BIMIssueManager.AddIn.Domain;
 using BIMIssueManager.AddIn.Infrastructure.Clash;
 using BIMIssueManager.AddIn.Infrastructure.Images;
+using BIMIssueManager.AddIn.Infrastructure.Pushpins;
 using BIMIssueManager.AddIn.Infrastructure.SQLite;
 using BIMIssueManager.AddIn.Infrastructure.Viewpoints;
 
@@ -711,6 +712,24 @@ namespace BIMIssueManager.AddIn.Presentation
                         candidate.Title);
                     System.Windows.Forms.Application.DoEvents();
 
+                    Units activeUnits = _document != null && !_document.IsClear
+                        ? _document.Units
+                        : Units.Meters;
+                    double? pinX = null;
+                    double? pinY = null;
+                    double? pinZ = null;
+                    if (IssuePinOverlayStore.TryComputeViewpointFocusPoint(
+                        candidate.SavedViewpoint?.Viewpoint,
+                        activeUnits,
+                        out double computedX,
+                        out double computedY,
+                        out double computedZ))
+                    {
+                        pinX = computedX;
+                        pinY = computedY;
+                        pinZ = computedZ;
+                    }
+
                     var issue = new Issue(
                         candidate.Title,
                         candidate.Description,
@@ -721,7 +740,10 @@ namespace BIMIssueManager.AddIn.Presentation
                         sourceReference: candidate.SourceReference,
                         dueDate: dueDate,
                         level: candidate.Level,
-                        location: candidate.Location);
+                        location: candidate.Location,
+                        pinX: pinX,
+                        pinY: pinY,
+                        pinZ: pinZ);
 
                     if (!_database.AddFromSource(issue))
                     {

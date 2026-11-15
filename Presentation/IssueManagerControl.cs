@@ -15,6 +15,7 @@ using BIMIssueManager.AddIn.Infrastructure.Bcf;
 using BIMIssueManager.AddIn.Infrastructure.Clash;
 using BIMIssueManager.AddIn.Infrastructure.Excel;
 using BIMIssueManager.AddIn.Infrastructure.Images;
+using BIMIssueManager.AddIn.Infrastructure.Pushpins;
 using BIMIssueManager.AddIn.Infrastructure.SQLite;
 using BIMIssueManager.AddIn.Infrastructure.Viewpoints;
 
@@ -86,6 +87,11 @@ namespace BIMIssueManager.AddIn.Presentation
         private readonly Button _saveViewpointButton;
         private readonly Button _goToViewpointButton;
         private readonly Button _issueImagesButton;
+        private readonly Button _highlightClashButton;
+        private readonly Button _isolateClashButton;
+        private readonly Button _setPinButton;
+        private ContextMenuStrip _isolateMenu;
+        private readonly ClashHighlightService _clashHighlightService = new ClashHighlightService();
         private readonly Button _refreshButton;
         private readonly ToolStripStatusLabel _countLabel;
         private ToolStripStatusLabel _statusInfoLabel;
@@ -261,6 +267,24 @@ namespace BIMIssueManager.AddIn.Presentation
                 AutoSize = true,
                 Enabled = false
             };
+            _highlightClashButton = new Button
+            {
+                Text = "Highlight clash",
+                AutoSize = true,
+                Enabled = false
+            };
+            _isolateClashButton = new Button
+            {
+                Text = "Isolate ▾",
+                AutoSize = true,
+                Enabled = false
+            };
+            _setPinButton = new Button
+            {
+                Text = "📍 Set pin",
+                AutoSize = true,
+                Enabled = false
+            };
             _countLabel = new ToolStripStatusLabel("0 issues");
             _searchTextBox = new TextBox { Width = 170 };
             _gridSizeSelector = CreateViewSizeSelector();
@@ -284,7 +308,10 @@ namespace BIMIssueManager.AddIn.Presentation
             var toolTip = new ToolTip();
             toolTip.SetToolTip(_refreshButton, "Reload issues from model");
             toolTip.SetToolTip(_resetFiltersButton, "Reset all filters");
-            toolTip.SetToolTip(_viewMenuButton, "Layout, sort & density settings");
+            toolTip.SetToolTip(_viewMenuButton, "Layout, sort, 3D pushpins & density settings");
+            toolTip.SetToolTip(_highlightClashButton, "Highlight clashing Side A (Red) and Side B (Green)");
+            toolTip.SetToolTip(_isolateClashButton, "Isolate clashing items (Hide others or Dim 85%)");
+            toolTip.SetToolTip(_setPinButton, "Set or update 3D pushpin location from selection, viewport target, or camera focus");
 
             _titleValue = CreateValueLabel();
             _statusValue = CreateValueLabel();
@@ -305,6 +332,9 @@ namespace BIMIssueManager.AddIn.Presentation
             _saveViewpointButton.Click += SaveViewpointButton_Click;
             _goToViewpointButton.Click += GoToViewpointButton_Click;
             _issueImagesButton.Click += IssueImagesButton_Click;
+            _highlightClashButton.Click += HighlightClashButton_Click;
+            _isolateClashButton.Click += IsolateClashButton_Click;
+            _setPinButton.Click += SetPinButton_Click;
             _descriptionValue = new TextBox
             {
                 Multiline = true,
@@ -374,6 +404,7 @@ namespace BIMIssueManager.AddIn.Presentation
             ConfigureToolsMenu();
             ConfigureImportMenu();
             ConfigureExportMenu();
+            ConfigureIsolateMenu();
             ConfigureViewMenu();
 
             BuildLayout();
@@ -571,6 +602,8 @@ namespace BIMIssueManager.AddIn.Presentation
 
         private void AttachExplicitDocument(IssueDatabase database, string modelName, string modelKey)
         {
+            _clashHighlightService.Clear();
+            IssuePinOverlayStore.Clear();
             _database = database;
             _modelKey = modelKey;
             _modelDisplayName = string.IsNullOrWhiteSpace(modelName) ? modelKey : modelName;
@@ -590,6 +623,8 @@ namespace BIMIssueManager.AddIn.Presentation
                 return;
             }
 
+            _clashHighlightService.Clear();
+            IssuePinOverlayStore.Clear();
             _database = null;
             _modelKey = null;
             _modelDisplayName = null;
@@ -658,6 +693,9 @@ namespace BIMIssueManager.AddIn.Presentation
                 if (_saveViewpointButton != null) _saveViewpointButton.Enabled = false;
                 if (_goToViewpointButton != null) _goToViewpointButton.Enabled = false;
                 if (_issueImagesButton != null) _issueImagesButton.Enabled = false;
+                if (_highlightClashButton != null) _highlightClashButton.Enabled = false;
+                if (_isolateClashButton != null) _isolateClashButton.Enabled = false;
+                if (_setPinButton != null) _setPinButton.Enabled = false;
                 if (_rootCauseComboBox != null) _rootCauseComboBox.Enabled = false;
                 if (_commentInputTextBox != null) _commentInputTextBox.Enabled = false;
                 if (_postCommentButton != null) _postCommentButton.Enabled = false;
@@ -674,6 +712,8 @@ namespace BIMIssueManager.AddIn.Presentation
                 }
                 catch { }
 
+                _clashHighlightService.Clear();
+                IssuePinOverlayStore.Clear();
                 ClearIssueThumbnails();
                 DisposeGridViewFonts();
                 DisposeIssueContextMenu();
@@ -681,6 +721,7 @@ namespace BIMIssueManager.AddIn.Presentation
                 DisposeToolsMenu();
                 DisposeImportMenu();
                 DisposeExportMenu();
+                DisposeIsolateMenu();
                 DisposeViewMenu();
             }
 
@@ -739,6 +780,10 @@ namespace BIMIssueManager.AddIn.Presentation
             UiTheme.StyleActionButton(_saveViewpointButton);
             UiTheme.StyleActionButton(_goToViewpointButton);
             UiTheme.StyleActionButton(_issueImagesButton);
+            UiTheme.StyleActionButton(_highlightClashButton);
+            UiTheme.StyleActionButton(_isolateClashButton);
+            UiTheme.StyleActionButton(_setPinButton);
+            UpdateClashOverrideButtons();
             UiTheme.StyleFilterButton(_statusFilter, false);
             UiTheme.StyleFilterButton(_priorityFilter, false);
             UiTheme.StyleFilterButton(_assigneeFilter, false);
@@ -2523,6 +2568,8 @@ namespace BIMIssueManager.AddIn.Presentation
             _viewMenu.Items.Add(gridMenu);
             _viewMenu.Items.Add(rowMenu);
             _viewMenu.Items.Add(new ToolStripSeparator());
+            _viewMenu.Items.Add(CreatePushpinsViewMenu());
+            _viewMenu.Items.Add(new ToolStripSeparator());
 
             var resetItem = _viewMenu.Items.Add("Reset all filters");
             resetItem.Click += ClearFiltersButton_Click;
@@ -2530,6 +2577,153 @@ namespace BIMIssueManager.AddIn.Presentation
             if (_viewMenuButton != null)
             {
                 _viewMenuButton.ContextMenuStrip = _viewMenu;
+            }
+        }
+
+        private ToolStripMenuItem CreatePushpinsViewMenu()
+        {
+            var pushpinsMenu = new ToolStripMenuItem("3D pushpins");
+            var showPinsItem = new ToolStripMenuItem("Show 3D pushpins");
+            showPinsItem.Click += (sender, args) =>
+            {
+                IssuePinOverlayStore.IsEnabled = !IssuePinOverlayStore.IsEnabled;
+                if (IssuePinOverlayStore.IsEnabled)
+                {
+                    SyncPushpinOverlayStore(_bindingSource.DataSource as IEnumerable<Issue> ?? _allIssues);
+                }
+                else
+                {
+                    IssuePinOverlayStore.RequestOverlayRedraw(GetActiveDocumentForModel(false));
+                }
+            };
+
+            var pickPinsItem = new ToolStripMenuItem("Pick issue pins in 3D view");
+            pickPinsItem.Click += (sender, args) =>
+            {
+                Document doc = GetActiveDocumentForModel(true);
+                if (doc == null)
+                {
+                    return;
+                }
+
+                bool nextActive = !IssuePinOverlayStore.IsPinToolActive(doc);
+                if (nextActive && !IssuePinOverlayStore.IsEnabled)
+                {
+                    IssuePinOverlayStore.IsEnabled = true;
+                    SyncPushpinOverlayStore(_bindingSource.DataSource as IEnumerable<Issue> ?? _allIssues);
+                }
+
+                if (IssuePinOverlayStore.SetPinToolActive(doc, nextActive))
+                {
+                    if (_statusInfoLabel != null)
+                    {
+                        _statusInfoLabel.Text = nextActive
+                            ? "3D Pin Picker active — hover or click any pushpin badge in the 3D scene (press Esc to exit)."
+                            : "Returned to Navisworks Select tool.";
+                    }
+                }
+            };
+
+            var distanceOptions = new (string Label, double? DistanceMeters)[]
+            {
+                ("Distance: All (no limit)", null),
+                ("Distance: 15 m", 15.0),
+                ("Distance: 30 m", 30.0),
+                ("Distance: 50 m", 50.0),
+                ("Distance: 100 m", 100.0)
+            };
+
+            var distanceMenuItems = new List<(ToolStripMenuItem Item, double? DistanceMeters)>();
+            foreach (var option in distanceOptions)
+            {
+                double? distanceValue = option.DistanceMeters;
+                var item = new ToolStripMenuItem(option.Label);
+                item.Click += (sender, args) =>
+                {
+                    IssuePinOverlayStore.MaxDistanceMeters = distanceValue;
+                    IssuePinOverlayStore.RequestOverlayRedraw(GetActiveDocumentForModel(false));
+                };
+                distanceMenuItems.Add((item, distanceValue));
+            }
+
+            pushpinsMenu.DropDownOpening += (sender, args) =>
+            {
+                showPinsItem.Checked = IssuePinOverlayStore.IsEnabled;
+                pickPinsItem.Checked = IssuePinOverlayStore.IsPinToolActive(GetActiveDocumentForModel(false));
+
+                double? activeDistance = IssuePinOverlayStore.MaxDistanceMeters;
+                foreach (var entry in distanceMenuItems)
+                {
+                    entry.Item.Checked = (!activeDistance.HasValue && !entry.DistanceMeters.HasValue) ||
+                                         (activeDistance.HasValue &&
+                                          entry.DistanceMeters.HasValue &&
+                                          Math.Abs(activeDistance.Value - entry.DistanceMeters.Value) < 1e-6);
+                }
+            };
+
+            pushpinsMenu.DropDownItems.Add(showPinsItem);
+            pushpinsMenu.DropDownItems.Add(pickPinsItem);
+            pushpinsMenu.DropDownItems.Add(new ToolStripSeparator());
+            foreach (var entry in distanceMenuItems)
+            {
+                pushpinsMenu.DropDownItems.Add(entry.Item);
+            }
+
+            return pushpinsMenu;
+        }
+
+        private void ConfigureIsolateMenu()
+        {
+            _isolateMenu = new ContextMenuStrip
+            {
+                ShowImageMargin = false
+            };
+
+            var hideOthersItem = new ToolStripMenuItem("Hide other elements");
+            hideOthersItem.Click += (sender, args) => ToggleIsolateMode(ClashIsolateMode.HideOthers);
+
+            var dimOthersItem = new ToolStripMenuItem("Dim other elements (85% transparent)");
+            dimOthersItem.Click += (sender, args) => ToggleIsolateMode(ClashIsolateMode.DimOthers);
+
+            var highlightToggleItem = new ToolStripMenuItem("Include clash highlight (Red / Green)");
+            highlightToggleItem.Click += HighlightClashButton_Click;
+
+            var clearItem = new ToolStripMenuItem("Reset model appearance");
+            clearItem.Click += (sender, args) =>
+            {
+                _clashHighlightService.Clear(GetActiveDocumentForModel(false));
+                UpdateClashOverrideButtons(_bindingSource.Current as Issue);
+            };
+
+            _isolateMenu.Opening += (sender, args) =>
+            {
+                bool active = _clashHighlightService.IsIsolated &&
+                              _clashHighlightService.ActiveIssueId == (_bindingSource.Current as Issue)?.Id;
+                hideOthersItem.Checked = active && _clashHighlightService.IsolateMode == ClashIsolateMode.HideOthers;
+                dimOthersItem.Checked = active && _clashHighlightService.IsolateMode == ClashIsolateMode.DimOthers;
+                highlightToggleItem.Checked = _clashHighlightService.IsHighlighted &&
+                                              _clashHighlightService.ActiveIssueId == (_bindingSource.Current as Issue)?.Id;
+                clearItem.Enabled = _clashHighlightService.HasActiveOverride;
+            };
+
+            _isolateMenu.Items.Add(hideOthersItem);
+            _isolateMenu.Items.Add(dimOthersItem);
+            _isolateMenu.Items.Add(new ToolStripSeparator());
+            _isolateMenu.Items.Add(highlightToggleItem);
+            _isolateMenu.Items.Add(clearItem);
+
+            if (_isolateClashButton != null)
+            {
+                _isolateClashButton.ContextMenuStrip = _isolateMenu;
+            }
+        }
+
+        private void DisposeIsolateMenu()
+        {
+            if (_isolateMenu != null)
+            {
+                _isolateMenu.Dispose();
+                _isolateMenu = null;
             }
         }
 
@@ -3034,6 +3228,7 @@ namespace BIMIssueManager.AddIn.Presentation
                     "{0} of {1} issues",
                     results.Count,
                     _allIssues.Count);
+            SyncPushpinOverlayStore(results);
             ShowSelectedIssue();
         }
 
@@ -3107,6 +3302,15 @@ namespace BIMIssueManager.AddIn.Presentation
         private void ShowSelectedIssue()
         {
             var issue = _bindingSource.Current as Issue;
+            if (_clashHighlightService.HasActiveOverride &&
+                _clashHighlightService.ActiveIssueId != issue?.Id)
+            {
+                _clashHighlightService.Clear(GetActiveDocumentForModel(false));
+            }
+
+            IssuePinOverlayStore.SelectedIssueId = issue?.Id;
+            IssuePinOverlayStore.RequestOverlayRedraw(GetActiveDocumentForModel(false));
+
             _editButton.Enabled = issue != null;
             _deleteButton.Enabled = issue != null;
             _historyButton.Enabled = issue != null;
@@ -3114,6 +3318,15 @@ namespace BIMIssueManager.AddIn.Presentation
             _issueImagesButton.Enabled = issue != null;
             _goToViewpointButton.Enabled = issue != null
                 && !string.IsNullOrWhiteSpace(issue.ViewpointReference);
+            if (_setPinButton != null)
+            {
+                _setPinButton.Enabled = issue != null;
+                _setPinButton.Text = issue != null && issue.HasPinPosition
+                    ? "📍 Update pin"
+                    : "📍 Set pin";
+            }
+
+            UpdateClashOverrideButtons(issue);
 
             if (issue == null)
             {
@@ -3328,6 +3541,7 @@ namespace BIMIssueManager.AddIn.Presentation
                         "Navisworks did not assign an identifier to the saved viewpoint.");
                 }
 
+                TryAutoSetIssuePinFromViewpoint(document, issue, savedViewpoint.Viewpoint);
                 _database.UpdateViewpointReference(
                     issue.Id,
                     savedViewpoint.Guid.ToString("D"));
@@ -3380,6 +3594,7 @@ namespace BIMIssueManager.AddIn.Presentation
                         "Navisworks did not assign an identifier to the saved viewpoint.");
                 }
 
+                TryAutoSetIssuePinFromViewpoint(document, issue, savedViewpoint.Viewpoint ?? viewpoint);
                 _database.UpdateViewpointReference(
                     issue.Id,
                     savedViewpoint.Guid.ToString("D"));
@@ -3393,6 +3608,351 @@ namespace BIMIssueManager.AddIn.Presentation
 
                 ShowViewpointNotSavedWarning(exception.Message);
             }
+        }
+
+        private void HighlightClashButton_Click(object sender, EventArgs e)
+        {
+            var issue = _bindingSource.Current as Issue;
+            if (!ClashHighlightService.CanHighlightIssue(issue))
+            {
+                return;
+            }
+
+            var document = GetActiveDocumentForModel();
+            if (document == null)
+            {
+                return;
+            }
+
+            bool nextHighlight = !(_clashHighlightService.IsHighlighted &&
+                                   _clashHighlightService.ActiveIssueId == issue.Id);
+            bool keepIsolate = _clashHighlightService.IsIsolated &&
+                               _clashHighlightService.ActiveIssueId == issue.Id;
+
+            if (!_clashHighlightService.ApplyState(
+                document,
+                issue,
+                nextHighlight,
+                keepIsolate,
+                _clashHighlightService.IsolateMode,
+                out string failureReason))
+            {
+                MessageBox.Show(
+                    this,
+                    failureReason ?? "Unable to highlight clash items.",
+                    "BIM Issue Manager",
+                    MessageBoxButtons.OK,
+                    MessageBoxIcon.Warning);
+            }
+
+            UpdateClashOverrideButtons(issue);
+            if (_statusInfoLabel != null && string.IsNullOrEmpty(failureReason))
+            {
+                _statusInfoLabel.Text = _clashHighlightService.HasActiveOverride
+                    ? string.Format(
+                        CultureInfo.CurrentCulture,
+                        "Clash {0}: Highlight={1}, Isolate={2}.",
+                        issue.DisplayId,
+                        _clashHighlightService.IsHighlighted ? "On" : "Off",
+                        _clashHighlightService.IsIsolated ? _clashHighlightService.IsolateMode.ToString() : "Off")
+                    : "Cleared clash highlight & isolate.";
+            }
+        }
+
+        private void IsolateClashButton_Click(object sender, EventArgs e)
+        {
+            if (_isolateMenu == null || _isolateClashButton == null)
+            {
+                return;
+            }
+
+            _isolateMenu.Show(_isolateClashButton, new Point(0, _isolateClashButton.Height));
+        }
+
+        private void ToggleIsolateMode(ClashIsolateMode mode)
+        {
+            var issue = _bindingSource.Current as Issue;
+            if (!ClashHighlightService.CanHighlightIssue(issue))
+            {
+                return;
+            }
+
+            var document = GetActiveDocumentForModel();
+            if (document == null)
+            {
+                return;
+            }
+
+            bool alreadySameMode = _clashHighlightService.IsIsolated &&
+                                 _clashHighlightService.ActiveIssueId == issue.Id &&
+                                 _clashHighlightService.IsolateMode == mode;
+            bool nextIsolate = !alreadySameMode;
+            bool keepHighlight = _clashHighlightService.IsHighlighted &&
+                                 _clashHighlightService.ActiveIssueId == issue.Id;
+
+            if (!_clashHighlightService.ApplyState(
+                document,
+                issue,
+                keepHighlight,
+                nextIsolate,
+                mode,
+                out string failureReason))
+            {
+                MessageBox.Show(
+                    this,
+                    failureReason ?? "Unable to isolate clash items.",
+                    "BIM Issue Manager",
+                    MessageBoxButtons.OK,
+                    MessageBoxIcon.Warning);
+            }
+
+            UpdateClashOverrideButtons(issue);
+            if (_statusInfoLabel != null && string.IsNullOrEmpty(failureReason))
+            {
+                _statusInfoLabel.Text = _clashHighlightService.HasActiveOverride
+                    ? string.Format(
+                        CultureInfo.CurrentCulture,
+                        "Clash {0}: {1}.",
+                        issue.DisplayId,
+                        nextIsolate
+                            ? (mode == ClashIsolateMode.HideOthers ? "Hid other elements" : "Dimmed other elements (85%)")
+                            : "Isolate cleared")
+                    : "Cleared clash highlight & isolate.";
+            }
+        }
+
+        private void UpdateClashOverrideButtons(Issue issue = null)
+        {
+            if (_highlightClashButton == null || _isolateClashButton == null)
+            {
+                return;
+            }
+
+            bool canHighlight = ClashHighlightService.CanHighlightIssue(issue);
+            bool activeOnIssue = canHighlight &&
+                                 _clashHighlightService.ActiveIssueId == issue.Id;
+            bool isHighlighted = activeOnIssue && _clashHighlightService.IsHighlighted;
+            bool isIsolated = activeOnIssue && _clashHighlightService.IsIsolated;
+
+            _highlightClashButton.Enabled = canHighlight;
+            _highlightClashButton.Text = isHighlighted ? "Highlight clash ✓" : "Highlight clash";
+            StyleToggleActionButton(_highlightClashButton, isHighlighted);
+
+            _isolateClashButton.Enabled = canHighlight;
+            if (isIsolated)
+            {
+                _isolateClashButton.Text = _clashHighlightService.IsolateMode == ClashIsolateMode.HideOthers
+                    ? "Isolating: Hide ▾"
+                    : "Isolating: Dim ▾";
+            }
+            else
+            {
+                _isolateClashButton.Text = "Isolate ▾";
+            }
+
+            StyleToggleActionButton(_isolateClashButton, isIsolated);
+        }
+
+        private static void StyleToggleActionButton(Button button, bool active)
+        {
+            if (button == null)
+            {
+                return;
+            }
+
+            UiTheme.StyleActionButton(button);
+            button.Margin = new Padding(0, 2, 6, 2);
+            if (active)
+            {
+                button.BackColor = UiTheme.BrandSoft;
+                button.ForeColor = UiTheme.BrandDark;
+                button.FlatAppearance.BorderColor = UiTheme.Brand;
+                button.FlatAppearance.MouseOverBackColor = UiTheme.BrandSoft;
+            }
+        }
+
+        private void SetPinButton_Click(object sender, EventArgs e)
+        {
+            var issue = _bindingSource.Current as Issue;
+            if (issue == null || _database == null)
+            {
+                return;
+            }
+
+            var document = GetActiveDocumentForModel();
+            if (document == null)
+            {
+                return;
+            }
+
+            if (!IssuePinOverlayStore.TryCaptureManualPinPoint(
+                document,
+                out double x,
+                out double y,
+                out double z,
+                out string sourceLabel))
+            {
+                MessageBox.Show(
+                    this,
+                    "Unable to determine a 3D pin coordinate from the current selection or active view.",
+                    "BIM Issue Manager",
+                    MessageBoxButtons.OK,
+                    MessageBoxIcon.Warning);
+                return;
+            }
+
+            try
+            {
+                issue.SetPinPosition(x, y, z);
+                _database.Update(issue);
+                IssuePinOverlayStore.IsEnabled = true;
+                ReloadIssues();
+                if (_statusInfoLabel != null)
+                {
+                    _statusInfoLabel.Text = string.Format(
+                        CultureInfo.CurrentCulture,
+                        "Pinned {0} from {1} ({2:F2}, {3:F2}, {4:F2}).",
+                        issue.DisplayId,
+                        sourceLabel ?? "view",
+                        x,
+                        y,
+                        z);
+                }
+            }
+            catch (Exception ex) when (IsViewpointOperationError(ex))
+            {
+                MessageBox.Show(
+                    this,
+                    "Failed to save pin coordinates: " + ex.Message,
+                    "BIM Issue Manager",
+                    MessageBoxButtons.OK,
+                    MessageBoxIcon.Error);
+            }
+        }
+
+        private void TryAutoSetIssuePinFromViewpoint(
+            Document document,
+            Issue issue,
+            Viewpoint viewpoint)
+        {
+            if (_database == null || document == null || issue == null || issue.HasPinPosition)
+            {
+                return;
+            }
+
+            if (viewpoint == null && document.ActiveView != null && !document.ActiveView.IsDisposed)
+            {
+                try
+                {
+                    viewpoint = document.ActiveView.CreateViewpointCopy();
+                }
+                catch
+                {
+                    return;
+                }
+            }
+
+            Units units = !document.IsClear ? document.Units : Units.Meters;
+            if (!IssuePinOverlayStore.TryComputeViewpointFocusPoint(
+                viewpoint,
+                units,
+                out double px,
+                out double py,
+                out double pz))
+            {
+                return;
+            }
+
+            try
+            {
+                issue.SetPinPosition(px, py, pz);
+                _database.Update(issue);
+                SyncPushpinOverlayStore(_bindingSource.DataSource as IEnumerable<Issue> ?? _allIssues);
+            }
+            catch
+            {
+                // Auto-pin capture must not block saving the viewpoint.
+            }
+        }
+
+        private void SyncPushpinOverlayStore(IEnumerable<Issue> visibleIssues)
+        {
+            IssuePinOverlayStore.SetPins(visibleIssues);
+            IssuePinOverlayStore.RequestOverlayRedraw(GetActiveDocumentForModel(false));
+        }
+
+        public void SelectIssueFromPin(Guid issueId)
+        {
+            if (issueId == Guid.Empty)
+            {
+                return;
+            }
+
+            if (InvokeRequired)
+            {
+                BeginInvoke(new Action(() => SelectIssueFromPin(issueId)));
+                return;
+            }
+
+            int index = FindIssueIndexInBindingSource(issueId);
+            if (index < 0 && _allIssues.Any(item => item.Id == issueId))
+            {
+                ClearFiltersButton_Click(this, EventArgs.Empty);
+                index = FindIssueIndexInBindingSource(issueId);
+            }
+
+            if (index < 0)
+            {
+                return;
+            }
+
+            _bindingSource.Position = index;
+            SyncCardListSelection();
+
+            try
+            {
+                if (_issuesGrid != null &&
+                    _issuesGrid.Visible &&
+                    index < _issuesGrid.Rows.Count)
+                {
+                    _issuesGrid.ClearSelection();
+                    _issuesGrid.Rows[index].Selected = true;
+                    DataGridViewCell firstVisibleCell = _issuesGrid.Rows[index].Cells
+                        .Cast<DataGridViewCell>()
+                        .FirstOrDefault(cell => cell.Visible);
+                    if (firstVisibleCell != null)
+                    {
+                        _issuesGrid.CurrentCell = firstVisibleCell;
+                    }
+
+                    if (_issuesGrid.IsHandleCreated && !_issuesGrid.Rows[index].Displayed)
+                    {
+                        _issuesGrid.FirstDisplayedScrollingRowIndex = index;
+                    }
+                }
+            }
+            catch
+            {
+                // Ignore grid scroll/cell focus errors in headless or hidden states.
+            }
+
+            ShowSelectedIssue();
+        }
+
+        private int FindIssueIndexInBindingSource(Guid issueId)
+        {
+            if (_bindingSource.DataSource is IList<Issue> currentList)
+            {
+                for (int i = 0; i < currentList.Count; i++)
+                {
+                    if (currentList[i].Id == issueId)
+                    {
+                        return i;
+                    }
+                }
+            }
+
+            return -1;
         }
 
         private static bool IsViewpointOperationError(Exception exception)
