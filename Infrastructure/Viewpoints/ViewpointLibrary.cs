@@ -233,6 +233,68 @@ namespace BIMIssueManager.AddIn.Infrastructure.Viewpoints
             return updated;
         }
 
+        internal static bool TryRename(Document document, Issue issue)
+        {
+            if (document == null)
+            {
+                throw new ArgumentNullException(nameof(document));
+            }
+
+            if (issue == null)
+            {
+                throw new ArgumentNullException(nameof(issue));
+            }
+
+            Guid viewpointId;
+            if (!Guid.TryParse(issue.ViewpointReference, out viewpointId))
+            {
+                return false;
+            }
+
+            return TryRename(document, viewpointId, CreateIssueName(issue));
+        }
+
+        internal static bool TryRename(
+            Document document,
+            Guid viewpointId,
+            string displayName)
+        {
+            if (document == null)
+            {
+                throw new ArgumentNullException(nameof(document));
+            }
+
+            if (viewpointId == Guid.Empty)
+            {
+                return false;
+            }
+
+            var savedViewpoints = document.SavedViewpoints;
+            if (savedViewpoints == null || savedViewpoints.RootItem == null)
+            {
+                return false;
+            }
+
+            if (!TryFindInGroup(
+                savedViewpoints.RootItem,
+                viewpointId,
+                out var parent,
+                out var existingItem,
+                out _)
+                || !(existingItem is SavedViewpoint))
+            {
+                return false;
+            }
+
+            var targetName = MakeUniqueName(parent, existingItem, displayName);
+            if (!string.Equals(existingItem.DisplayName, targetName, StringComparison.Ordinal))
+            {
+                savedViewpoints.EditDisplayName(existingItem, targetName);
+            }
+
+            return true;
+        }
+
         internal static bool TryRemove(Document document, Guid viewpointId)
         {
             return RemoveIfPresent(document, viewpointId);

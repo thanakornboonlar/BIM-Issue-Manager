@@ -4590,6 +4590,11 @@ namespace BIMIssueManager.AddIn.Presentation
                     return;
                 }
 
+                var titleChanged = !string.Equals(
+                    issue.Title,
+                    dialog.ResultIssue.Title,
+                    StringComparison.Ordinal);
+
                 RunStorageAction(() =>
                 {
                     _database.Update(dialog.ResultIssue);
@@ -4597,6 +4602,7 @@ namespace BIMIssueManager.AddIn.Presentation
                     AttachEditorImages(
                         dialog.ResultIssue.Id,
                         dialog.CapturedSnapshots);
+                    var renamedViewpoint = false;
                     if (dialog.CapturedViewpoint != null)
                     {
                         SaveIssueViewpointFromEditor(
@@ -4604,8 +4610,19 @@ namespace BIMIssueManager.AddIn.Presentation
                             dialog.CapturedViewpoint,
                             true);
                     }
+                    else if (titleChanged)
+                    {
+                        renamedViewpoint = RenameIssueViewpoint(dialog.ResultIssue);
+                    }
 
                     ReloadIssues();
+                    if (renamedViewpoint && _statusInfoLabel != null)
+                    {
+                        _statusInfoLabel.Text = Loc.TextFormat(
+                            "Renamed saved viewpoint for {0}. Save the Navisworks document to keep this change.",
+                            "เปลี่ยนชื่อมุมมองของ {0} แล้ว กรุณาบันทึกไฟล์ Navisworks เพื่อเก็บการเปลี่ยนแปลงนี้",
+                            dialog.ResultIssue.DisplayId);
+                    }
                 });
             }
         }
@@ -4712,6 +4729,58 @@ namespace BIMIssueManager.AddIn.Presentation
         /// Drop the saved viewpoint that belonged to a deleted issue so the model
         /// does not keep orphaned entries in the "BIM Issue Manager" folder.
         /// </summary>
+        private bool RenameIssueViewpoint(Issue issue)
+        {
+            Guid viewpointId;
+            if (issue == null || !Guid.TryParse(issue.ViewpointReference, out viewpointId))
+            {
+                return false;
+            }
+
+            var document = GetActiveDocumentForModel(false);
+            if (document == null)
+            {
+                ShowViewpointRenameWarning(
+                    Loc.Text(
+                        "The model is not the active Navisworks document, so its saved viewpoint was not renamed.",
+                        "โมเดลนี้ไม่ใช่ไฟล์ที่เปิดใช้งานอยู่ จึงไม่ได้เปลี่ยนชื่อมุมมองที่บันทึกไว้"));
+                return false;
+            }
+
+            try
+            {
+                if (!ViewpointLibrary.TryRename(document, issue))
+                {
+                    ShowViewpointRenameWarning(
+                        Loc.Text(
+                            "The linked saved viewpoint could not be found in this Navisworks document.",
+                            "ไม่พบมุมมองที่เชื่อมไว้ในไฟล์ Navisworks นี้"));
+                    return false;
+                }
+
+                return true;
+            }
+            catch (Exception exception) when (IsViewpointOperationError(exception))
+            {
+                ShowViewpointRenameWarning(exception.Message);
+                return false;
+            }
+        }
+
+        private void ShowViewpointRenameWarning(string detail)
+        {
+            MessageBox.Show(
+                this,
+                Loc.Text(
+                    "The issue title was updated, but its saved viewpoint in Navisworks could not be renamed.",
+                    "อัปเดตหัวข้อประเด็นแล้ว แต่ไม่สามารถเปลี่ยนชื่อมุมมองใน Navisworks ได้")
+                    + Environment.NewLine
+                    + detail,
+                Loc.Get("Common.AppTitle"),
+                MessageBoxButtons.OK,
+                MessageBoxIcon.Warning);
+        }
+
         private void RemoveIssueViewpoint(Issue issue)
         {
             Guid viewpointId;
