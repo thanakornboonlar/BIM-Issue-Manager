@@ -435,10 +435,17 @@ namespace BIMIssueManager.AddIn.Infrastructure.Clash
             IssueDatabase database,
             Document document,
             IClashResult clashItem,
-            Issue issue)
+            Issue issue,
+            Viewpoint preferredViewpoint = null)
         {
             string errorMessage;
-            if (!TrySaveIssueViewpoint(database, document, clashItem, issue, out errorMessage))
+            if (!TrySaveIssueViewpoint(
+                database,
+                document,
+                clashItem,
+                issue,
+                out errorMessage,
+                preferredViewpoint))
             {
                 MessageBox.Show(
                     "The clash issue was created, but its Navisworks viewpoint could not be saved."
@@ -457,17 +464,18 @@ namespace BIMIssueManager.AddIn.Infrastructure.Clash
             Document document,
             IClashResult clashItem,
             Issue issue,
-            out string errorMessage)
+            out string errorMessage,
+            Viewpoint preferredViewpoint = null)
         {
             errorMessage = null;
             SavedViewpoint savedViewpoint = null;
             try
             {
                 var name = ViewpointLibrary.CreateIssueName(issue);
-                var clashViewpoint = GetClashViewpoint(document, clashItem);
-                savedViewpoint = clashViewpoint == null
+                var targetViewpoint = preferredViewpoint ?? GetClashViewpoint(document, clashItem);
+                savedViewpoint = targetViewpoint == null
                     ? ViewpointLibrary.SaveFromCurrentView(document, name)
-                    : ViewpointLibrary.SaveFromViewpoint(document, clashViewpoint, name);
+                    : ViewpointLibrary.SaveFromViewpoint(document, targetViewpoint, name);
 
                 if (savedViewpoint.Guid == Guid.Empty)
                 {

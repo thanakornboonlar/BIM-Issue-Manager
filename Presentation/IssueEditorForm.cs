@@ -27,14 +27,30 @@ namespace BIMIssueManager.AddIn.Presentation
         private readonly TextBox _locationTextBox;
         private readonly ComboBox _rootCauseComboBox;
         private readonly ListBox _imagesListBox;
-        private readonly List<Bitmap> _capturedSnapshots = new List<Bitmap>();
+        private readonly List<CapturedViewEntry> _capturedEntries = new List<CapturedViewEntry>();
         private IssueStatus _selectedStatus = IssueStatus.Open;
         private IssuePriority _selectedPriority = IssuePriority.Normal;
 
         public Issue ResultIssue { get; private set; }
         public IList<Bitmap> CapturedSnapshots
         {
-            get { return _capturedSnapshots.AsReadOnly(); }
+            get { return _capturedEntries.ConvertAll(entry => entry.Snapshot).AsReadOnly(); }
+        }
+
+        internal Viewpoint CapturedViewpoint
+        {
+            get
+            {
+                for (var index = _capturedEntries.Count - 1; index >= 0; index--)
+                {
+                    if (_capturedEntries[index].Viewpoint != null)
+                    {
+                        return _capturedEntries[index].Viewpoint;
+                    }
+                }
+
+                return null;
+            }
         }
 
         public IssueEditorForm(Issue issue = null)
@@ -350,7 +366,9 @@ namespace BIMIssueManager.AddIn.Presentation
             block.Controls.Add(CreateImagesControl(), 0, 1);
             block.Controls.Add(
                 UiTheme.CreateHintLabel(
-                    Loc.Text("Captured pictures are attached to this issue when you save.", "ภาพที่จับไว้จะถูกแนบกับประเด็นนี้เมื่อกดบันทึก")),
+                    Loc.Text(
+                        "Captured pictures and the latest viewpoint are saved to this issue when you save.",
+                        "ภาพที่จับไว้และมุมมองล่าสุดจะถูกบันทึกกับประเด็นนี้เมื่อกดบันทึก")),
                 0,
                 2);
             return block;
@@ -371,14 +389,16 @@ namespace BIMIssueManager.AddIn.Presentation
                 RowCount = 1
             };
             container.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-            container.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 168));
+            container.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
             container.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
             container.Controls.Add(_imagesListBox, 0, 0);
 
             var actions = new FlowLayoutPanel
             {
+                AutoSize = true,
+                AutoSizeMode = AutoSizeMode.GrowAndShrink,
                 BackColor = UiTheme.Canvas,
-                Dock = DockStyle.Fill,
+                Dock = DockStyle.Top,
                 FlowDirection = FlowDirection.TopDown,
                 Margin = new Padding(0),
                 Padding = new Padding(0),
@@ -388,6 +408,7 @@ namespace BIMIssueManager.AddIn.Presentation
             UiTheme.StyleActionButton(addButton);
             var removeButton = new Button { Text = Loc.Get("Editor.RemoveSnapshot") };
             UiTheme.StyleDangerButton(removeButton);
+            removeButton.Margin = new Padding(0, 4, 0, 0);
             addButton.Click += CaptureViewButton_Click;
             removeButton.Click += RemoveImageButton_Click;
             actions.Controls.Add(addButton);
@@ -471,22 +492,38 @@ namespace BIMIssueManager.AddIn.Presentation
 
             try
             {
-                using (var snapshot = document.ActiveView.GenerateImage(
-                    ImageGenerationStyle.ScenePlusOverlay,
-                    1280,
-                    720,
-                    true))
+                Bitmap copiedSnapshot = null;
+                Viewpoint capturedViewpoint = null;
+                try
                 {
-                    if (snapshot == null)
+                    using (var snapshot = document.ActiveView.GenerateImage(
+                        ImageGenerationStyle.ScenePlusOverlay,
+                        1280,
+                        720,
+                        true))
                     {
-                        throw new InvalidOperationException(
-                            Loc.Text("Navisworks did not return an image for the current view.", "Navisworks ไม่ได้ส่งคืนรูปภาพของมุมมองปัจจุบัน"));
+                        if (snapshot == null)
+                        {
+                            throw new InvalidOperationException(
+                                Loc.Text("Navisworks did not return an image for the current view.", "Navisworks ไม่ได้ส่งคืนรูปภาพของมุมมองปัจจุบัน"));
+                        }
+
+                        copiedSnapshot = new Bitmap(snapshot);
                     }
 
-                    _capturedSnapshots.Add(new Bitmap(snapshot));
+                    capturedViewpoint = document.ActiveView.CreateViewpointCopy();
+                    _capturedEntries.Add(new CapturedViewEntry(copiedSnapshot, capturedViewpoint));
                     _imagesListBox.Items.Add(
-                        Loc.Text("Current view - ", "มุมมองปัจจุบัน - ")
+                        (capturedViewpoint != null
+                            ? Loc.Text("Current view + viewpoint - ", "มุมมองปัจจุบัน + Viewpoint - ")
+                            : Loc.Text("Current view - ", "มุมมองปัจจุบัน - "))
                             + Loc.FormatLocalDateTime(DateTime.Now));
+                }
+                catch
+                {
+                    copiedSnapshot?.Dispose();
+                    capturedViewpoint?.Dispose();
+                    throw;
                 }
             }
             catch (Exception exception) when (IsCaptureOperationError(exception))
@@ -540,6 +577,7 @@ namespace BIMIssueManager.AddIn.Presentation
         {
             return exception is InvalidOperationException
                 || exception is ArgumentException
+                || exception is NotSupportedException
                 || exception is CanceledOperationException
                 || exception is ExternalException
                 || exception is OutOfMemoryException;
@@ -554,23 +592,41 @@ namespace BIMIssueManager.AddIn.Presentation
             }
 
             _imagesListBox.Items.RemoveAt(selectedIndex);
-            _capturedSnapshots[selectedIndex].Dispose();
-            _capturedSnapshots.RemoveAt(selectedIndex);
+            _capturedEntries[selectedIndex].Dispose();
+            _capturedEntries.RemoveAt(selectedIndex);
         }
 
         protected override void Dispose(bool disposing)
         {
             if (disposing)
             {
-                foreach (var snapshot in _capturedSnapshots)
+                foreach (var entry in _capturedEntries)
                 {
-                    snapshot.Dispose();
+                    entry.Dispose();
                 }
 
-                _capturedSnapshots.Clear();
+                _capturedEntries.Clear();
             }
 
             base.Dispose(disposing);
+        }
+
+        private sealed class CapturedViewEntry : IDisposable
+        {
+            public CapturedViewEntry(Bitmap snapshot, Viewpoint viewpoint)
+            {
+                Snapshot = snapshot;
+                Viewpoint = viewpoint;
+            }
+
+            public Bitmap Snapshot { get; }
+            public Viewpoint Viewpoint { get; }
+
+            public void Dispose()
+            {
+                Snapshot?.Dispose();
+                Viewpoint?.Dispose();
+            }
         }
 
         private void LoadIssue(Issue issue)

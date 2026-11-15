@@ -191,9 +191,10 @@ namespace BIMIssueManager.AddIn.Presentation.Localization
                 ["Editor.FieldRootCause"] = "Root cause",
                 ["Editor.FieldDescription"] = "Description",
                 ["Editor.SnapshotsSection"] = "Viewpoint Snapshots (New Issue)",
-                ["Editor.CaptureSnapshot"] = "Capture current view",
+                ["Editor.CaptureSnapshot"] = "Capture current view and save viewpoint",
                 ["Editor.AnnotateSnapshot"] = "Annotate...",
                 ["Editor.RemoveSnapshot"] = "Remove",
+                ["Images.CaptureSnapshot"] = "Capture current view",
 
                 // Issue History
                 ["History.WindowTitle"] = "Issue History - {0}",

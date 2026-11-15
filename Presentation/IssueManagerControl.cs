@@ -3905,6 +3905,14 @@ namespace BIMIssueManager.AddIn.Presentation
         /// </summary>
         private void SaveCreatedIssueViewpoint(Issue issue, Viewpoint viewpoint)
         {
+            SaveIssueViewpointFromEditor(issue, viewpoint, false);
+        }
+
+        private void SaveIssueViewpointFromEditor(
+            Issue issue,
+            Viewpoint viewpoint,
+            bool replaceExisting)
+        {
             var document = GetActiveDocumentForModel(false);
             if (document == null)
             {
@@ -3916,12 +3924,28 @@ namespace BIMIssueManager.AddIn.Presentation
             }
 
             SavedViewpoint savedViewpoint = null;
+            var created = false;
             try
             {
                 var name = ViewpointLibrary.CreateIssueName(issue);
-                savedViewpoint = viewpoint == null
-                    ? ViewpointLibrary.SaveFromCurrentView(document, name)
-                    : ViewpointLibrary.SaveFromViewpoint(document, viewpoint, name);
+                if (replaceExisting
+                    && viewpoint != null
+                    && Guid.TryParse(issue.ViewpointReference, out var existingId))
+                {
+                    savedViewpoint = ViewpointLibrary.ReplaceFromViewpoint(
+                        document,
+                        existingId,
+                        viewpoint,
+                        name);
+                }
+
+                if (savedViewpoint == null)
+                {
+                    savedViewpoint = viewpoint == null
+                        ? ViewpointLibrary.SaveFromCurrentView(document, name)
+                        : ViewpointLibrary.SaveFromViewpoint(document, viewpoint, name);
+                    created = true;
+                }
 
                 if (savedViewpoint.Guid == Guid.Empty)
                 {
@@ -3938,7 +3962,7 @@ namespace BIMIssueManager.AddIn.Presentation
             }
             catch (Exception exception) when (IsViewpointOperationError(exception))
             {
-                if (savedViewpoint != null)
+                if (created && savedViewpoint != null)
                 {
                     ViewpointLibrary.TryRemove(document, savedViewpoint.Guid);
                 }
@@ -4545,7 +4569,7 @@ namespace BIMIssueManager.AddIn.Presentation
                     var issue = dialog.ResultIssue;
                     _database.Add(issue);
                     AttachEditorImages(issue.Id, dialog.CapturedSnapshots);
-                    SaveCreatedIssueViewpoint(issue, null);
+                    SaveCreatedIssueViewpoint(issue, dialog.CapturedViewpoint);
                     ReloadIssues();
                 });
             }
@@ -4573,6 +4597,14 @@ namespace BIMIssueManager.AddIn.Presentation
                     AttachEditorImages(
                         dialog.ResultIssue.Id,
                         dialog.CapturedSnapshots);
+                    if (dialog.CapturedViewpoint != null)
+                    {
+                        SaveIssueViewpointFromEditor(
+                            dialog.ResultIssue,
+                            dialog.CapturedViewpoint,
+                            true);
+                    }
+
                     ReloadIssues();
                 });
             }

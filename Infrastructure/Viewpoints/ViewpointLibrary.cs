@@ -110,6 +110,77 @@ namespace BIMIssueManager.AddIn.Infrastructure.Viewpoints
             return existing;
         }
 
+        /// <summary>
+        /// Overwrites an existing issue viewpoint with a captured Viewpoint
+        /// snapshot. Returns null when the referenced viewpoint is no longer in
+        /// the document.
+        /// </summary>
+        internal static SavedViewpoint ReplaceFromViewpoint(
+            Document document,
+            Guid viewpointId,
+            Viewpoint viewpoint,
+            string displayName)
+        {
+            if (document == null)
+            {
+                throw new ArgumentNullException(nameof(document));
+            }
+
+            if (viewpoint == null)
+            {
+                throw new ArgumentNullException(nameof(viewpoint));
+            }
+
+            if (viewpointId == Guid.Empty)
+            {
+                return null;
+            }
+
+            var savedViewpoints = document.SavedViewpoints;
+            if (savedViewpoints == null || savedViewpoints.RootItem == null)
+            {
+                return null;
+            }
+
+            if (!TryFindInGroup(
+                savedViewpoints.RootItem,
+                viewpointId,
+                out var parent,
+                out var existingItem,
+                out var index)
+                || !(existingItem is SavedViewpoint)
+                || index < 0)
+            {
+                return null;
+            }
+
+            var targetName = MakeUniqueName(parent, existingItem, displayName);
+            ClearCurrentSavedViewpointIfMatching(savedViewpoints, viewpointId);
+
+            using (var replacement = new SavedViewpoint(viewpoint) { DisplayName = targetName })
+            {
+                if (parent == null || ReferenceEquals(parent, savedViewpoints.RootItem))
+                {
+                    savedViewpoints.ReplaceWithCopy(index, replacement);
+                }
+                else
+                {
+                    savedViewpoints.ReplaceWithCopy(parent, index, replacement);
+                }
+            }
+
+            var container = parent ?? savedViewpoints.RootItem;
+            var updated = index < container.Children.Count
+                ? container.Children[index] as SavedViewpoint
+                : null;
+            if (updated != null && !string.Equals(updated.DisplayName, targetName, StringComparison.Ordinal))
+            {
+                savedViewpoints.EditDisplayName(updated, targetName);
+            }
+
+            return updated;
+        }
+
         internal static bool TryRemove(Document document, Guid viewpointId)
         {
             return RemoveIfPresent(document, viewpointId);

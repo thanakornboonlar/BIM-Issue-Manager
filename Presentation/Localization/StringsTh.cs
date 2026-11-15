@@ -191,9 +191,10 @@ namespace BIMIssueManager.AddIn.Presentation.Localization
                 ["Editor.FieldRootCause"] = "สาเหตุหลัก (Root cause)",
                 ["Editor.FieldDescription"] = "รายละเอียด",
                 ["Editor.SnapshotsSection"] = "ภาพถ่ายมุมมอง (สำหรับประเด็นใหม่)",
-                ["Editor.CaptureSnapshot"] = "จับภาพมุมมองปัจจุบัน",
+                ["Editor.CaptureSnapshot"] = "จับภาพและบันทึกมุมมองปัจจุบัน",
                 ["Editor.AnnotateSnapshot"] = "วาดเส้นเน้นจุด...",
                 ["Editor.RemoveSnapshot"] = "ลบรูป",
+                ["Images.CaptureSnapshot"] = "จับภาพมุมมองปัจจุบัน",
 
                 // Issue History
                 ["History.WindowTitle"] = "ประวัติการแก้ไข - {0}",

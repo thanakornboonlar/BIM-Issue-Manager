@@ -166,7 +166,7 @@ namespace BIMIssueManager.AddIn.Presentation
                 Padding = new Padding(0, 2, 0, 0),
                 WrapContents = true
             };
-            var captureButton = new Button { Text = Loc.Get("Editor.CaptureSnapshot") };
+            var captureButton = new Button { Text = Loc.Get("Images.CaptureSnapshot") };
             UiTheme.StylePrimaryButton(captureButton);
             _editImageButton = new Button
             {

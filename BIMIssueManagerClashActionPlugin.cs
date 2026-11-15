@@ -218,7 +218,12 @@ namespace BIMIssueManager.AddIn
                             ShowSnapshotSaveError(exception);
                         }
 
-                        ClashIntegrationService.SaveIssueViewpoint(database, document, clashItem, issue);
+                        ClashIntegrationService.SaveIssueViewpoint(
+                            database,
+                            document,
+                            clashItem,
+                            issue,
+                            dialog.CapturedViewpoint);
                         BIMIssueManagerDockPanePlugin.RefreshActivePane();
                     }
                 }
