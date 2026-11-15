@@ -32,8 +32,6 @@ namespace BIMIssueManager.AddIn
     {
         private const string OpenIssueManagerCommandId =
             "ID_BIMIssueManager_Open";
-        private static IssueManagerForm _issueManagerForm;
-        private static string _activeModelKey;
 
         public override int ExecuteCommand(
             string commandId,
@@ -70,10 +68,26 @@ namespace BIMIssueManager.AddIn
                 EnsureRibbonIcon();
             }
 
+            var isChecked = false;
+            if (isOpenIssueManagerCommand)
+            {
+                try
+                {
+                    var pluginRecord = Autodesk.Navisworks.Api.Application.Plugins
+                        .FindPlugin("BIMIssueManagerDockPane.BIMI");
+                    if (pluginRecord != null && pluginRecord.IsLoaded && pluginRecord.LoadedPlugin is DockPanePlugin dockPane)
+                    {
+                        isChecked = dockPane.Visible;
+                    }
+                }
+                catch { }
+            }
+
             return new CommandState
             {
                 IsEnabled = isOpenIssueManagerCommand,
-                IsVisible = isOpenIssueManagerCommand
+                IsVisible = isOpenIssueManagerCommand,
+                IsChecked = isChecked
             };
         }
 
@@ -410,64 +424,29 @@ namespace BIMIssueManager.AddIn
 
         internal static int OpenIssueManager()
         {
-            var document =
-                Autodesk.Navisworks.Api.Application.ActiveDocument;
-
-            if (document == null)
-            {
-                MessageBox.Show(
-                    "Please open a Navisworks document first."
-                );
-                return 0;
-            }
-
-            var modelKey = document.FileName;
-            if (string.IsNullOrWhiteSpace(modelKey))
-            {
-                MessageBox.Show(
-                    "Please save the Navisworks document before using BIM Issue Manager.",
-                    "BIM Issue Manager"
-                );
-                return 0;
-            }
-
-            if (_issueManagerForm != null && !_issueManagerForm.IsDisposed)
-            {
-                if (string.Equals(_activeModelKey, modelKey, StringComparison.OrdinalIgnoreCase))
-                {
-                    _issueManagerForm.RefreshIssues();
-                    _issueManagerForm.Activate();
-                    return 0;
-                }
-
-                _issueManagerForm.Close();
-                _issueManagerForm = null;
-            }
-
             try
             {
-                var database = CreateIssueDatabase(modelKey);
-                var modelName = string.IsNullOrWhiteSpace(document.Title)
-                    ? modelKey
-                    : document.Title;
-                var form = new IssueManagerForm(database, modelName, modelKey);
+                var pluginRecord = Autodesk.Navisworks.Api.Application.Plugins
+                    .FindPlugin("BIMIssueManagerDockPane.BIMI");
 
-                _issueManagerForm = form;
-                _activeModelKey = modelKey;
-                Autodesk.Navisworks.Api.Application.ActiveDocumentChanged +=
-                    ActiveDocumentChanged;
-                form.FormClosed += (sender, args) =>
+                if (pluginRecord != null && pluginRecord is DockPanePluginRecord dockRecord && dockRecord.IsEnabled)
                 {
-                    Autodesk.Navisworks.Api.Application.ActiveDocumentChanged -=
-                        ActiveDocumentChanged;
-
-                    if (ReferenceEquals(_issueManagerForm, form))
+                    if (dockRecord.LoadedPlugin == null)
                     {
-                        _issueManagerForm = null;
-                        _activeModelKey = null;
+                        dockRecord.LoadPlugin();
                     }
-                };
-                form.Show();
+
+                    var dockPane = dockRecord.LoadedPlugin as DockPanePlugin;
+                    if (dockPane != null)
+                    {
+                        dockPane.Visible = !dockPane.Visible;
+                        if (dockPane.Visible)
+                        {
+                            dockPane.ActivatePane();
+                        }
+                        return 0;
+                    }
+                }
             }
             catch (Exception exception)
             {
@@ -477,9 +456,14 @@ namespace BIMIssueManager.AddIn
             return 0;
         }
 
-        internal static IssueDatabase CreateIssueDatabase(string modelKey)
+        internal static void EnsureSqliteReady()
         {
             LoadSqliteProvider();
+        }
+
+        internal static IssueDatabase CreateIssueDatabase(string modelKey)
+        {
+            EnsureSqliteReady();
             return new IssueDatabase(modelKey);
         }
 
@@ -541,14 +525,6 @@ namespace BIMIssueManager.AddIn
             {
                 // If the copy fails (e.g. read-only install dir) continue anyway;
                 // the x64\ sub-folder may still work in some hosting configurations.
-            }
-        }
-
-        private static void ActiveDocumentChanged(object sender, EventArgs e)
-        {
-            if (_issueManagerForm != null && !_issueManagerForm.IsDisposed)
-            {
-                _issueManagerForm.Close();
             }
         }
 

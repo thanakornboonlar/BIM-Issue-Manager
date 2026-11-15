@@ -189,6 +189,7 @@ namespace BIMIssueManager.AddIn
                         }
 
                         SaveIssueViewpoint(database, document, result, issue);
+                        BIMIssueManagerDockPanePlugin.RefreshActivePane();
                     }
                 }
             }

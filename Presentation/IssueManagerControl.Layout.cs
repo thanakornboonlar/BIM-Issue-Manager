@@ -7,7 +7,7 @@ using BIMIssueManager.AddIn.Domain;
 
 namespace BIMIssueManager.AddIn.Presentation
 {
-    public sealed partial class IssueManagerForm
+    public sealed partial class IssueManagerControl
     {
         private void BuildLayout()
         {
@@ -20,9 +20,9 @@ namespace BIMIssueManager.AddIn.Presentation
                 Dock = DockStyle.Fill,
                 Orientation = Orientation.Horizontal,
                 Size = new Size(1080, 620),
-                Panel1MinSize = 160,
-                Panel2MinSize = 220,
-                SplitterDistance = 360,
+                Panel1MinSize = 140,
+                Panel2MinSize = 180,
+                SplitterDistance = 340,
                 BackColor = UiTheme.Line
             };
             splitContainer.Panel1.BackColor = UiTheme.Surface;
@@ -37,6 +37,12 @@ namespace BIMIssueManager.AddIn.Presentation
                 SizingGrip = false
             };
             statusStrip.Items.Add(_countLabel);
+            _statusInfoLabel = new ToolStripStatusLabel
+            {
+                ForeColor = UiTheme.Ink2,
+                Text = "Ready"
+            };
+            statusStrip.Items.Add(_statusInfoLabel);
             statusStrip.Items.Add(new ToolStripStatusLabel
             {
                 Spring = true,
@@ -50,7 +56,6 @@ namespace BIMIssueManager.AddIn.Presentation
             Controls.Add(toolbar);
             Controls.Add(header);
             Controls.Add(statusStrip);
-            MainMenuStrip = null;
 
             _issuesGrid.SelectionChanged += (sender, args) => ShowSelectedIssue();
             _bindingSource.CurrentChanged += (sender, args) => ShowSelectedIssue();
@@ -98,17 +103,17 @@ namespace BIMIssueManager.AddIn.Presentation
                 Text = "BIM Issue Manager"
             });
 
-            var modelLabel = new Label
+            _modelLabel = new Label
             {
                 AutoSize = true,
                 Font = UiTheme.SmallFont,
                 ForeColor = UiTheme.Ink2,
                 Margin = new Padding(0, 17, 2, 0),
-                Text = "Model · " + _modelDisplayName
+                Text = "Model · " + (_modelDisplayName ?? "No document open")
             };
 
             layout.Controls.Add(titleFlow, 0, 0);
-            layout.Controls.Add(modelLabel, 1, 0);
+            layout.Controls.Add(_modelLabel, 1, 0);
             header.Controls.Add(layout);
             return header;
         }
@@ -165,15 +170,15 @@ namespace BIMIssueManager.AddIn.Presentation
                 WrapContents = false
             };
 
-            var newButton = new Button { Text = "New issue" };
-            UiTheme.StylePrimaryButton(newButton);
-            newButton.Click += NewButton_Click;
+            _newButton = new Button { Text = "New issue" };
+            UiTheme.StylePrimaryButton(_newButton);
+            _newButton.Click += NewButton_Click;
 
-            var refreshButton = new Button { Text = "Refresh" };
-            UiTheme.StyleActionButton(refreshButton);
-            refreshButton.Click += (sender, args) => ReloadIssues();
+            _refreshButton = new Button { Text = "Refresh" };
+            UiTheme.StyleActionButton(_refreshButton);
+            _refreshButton.Click += (sender, args) => ReloadIssues();
 
-            bar.Controls.Add(newButton);
+            bar.Controls.Add(_newButton);
             bar.Controls.Add(_importExcelButton);
             bar.Controls.Add(CreateToolbarSeparator());
             bar.Controls.Add(_exportExcelButton);
@@ -183,7 +188,7 @@ namespace BIMIssueManager.AddIn.Presentation
             bar.Controls.Add(_dashboardButton);
             bar.Controls.Add(_toolsButton);
             bar.Controls.Add(CreateToolbarSeparator());
-            bar.Controls.Add(refreshButton);
+            bar.Controls.Add(_refreshButton);
             toolbar.Controls.Add(bar);
             return toolbar;
         }

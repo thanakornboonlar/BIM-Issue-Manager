@@ -50,6 +50,12 @@ namespace BIMIssueManager.AddIn.Presentation
             }
         }
 
+        internal static void ApplyControl(Control control)
+        {
+            control.BackColor = Canvas;
+            control.Font = BodyFont;
+        }
+
         private static Icon _appIcon;
 
         internal static Icon GetAppIcon()

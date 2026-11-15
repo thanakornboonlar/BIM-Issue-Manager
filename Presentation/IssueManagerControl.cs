@@ -19,13 +19,14 @@ using BIMIssueManager.AddIn.Infrastructure.Viewpoints;
 
 namespace BIMIssueManager.AddIn.Presentation
 {
-    public sealed partial class IssueManagerForm : Form
+    public sealed partial class IssueManagerControl : UserControl
     {
-        private readonly IssueDatabase _database;
-        private readonly string _modelKey;
-        private readonly string _modelDisplayName;
+        private IssueDatabase _database;
+        private string _modelKey;
+        private string _modelDisplayName;
         private readonly BindingSource _bindingSource;
         private readonly DataGridView _issuesGrid;
+        private Button _newButton;
         private readonly Button _editButton;
         private readonly Button _deleteButton;
         private readonly Button _historyButton;
@@ -40,7 +41,9 @@ namespace BIMIssueManager.AddIn.Presentation
         private readonly Button _saveViewpointButton;
         private readonly Button _goToViewpointButton;
         private readonly Button _issueImagesButton;
+        private Button _refreshButton;
         private readonly ToolStripStatusLabel _countLabel;
+        private ToolStripStatusLabel _statusInfoLabel;
         private readonly TextBox _searchTextBox;
         private readonly ComboBox _gridSizeSelector;
         private readonly ComboBox _rowSizeSelector;
@@ -61,9 +64,10 @@ namespace BIMIssueManager.AddIn.Presentation
         private readonly PillLabel _priorityPill;
         private readonly TextBox _descriptionValue;
         private readonly IssueExcelService _excelService;
-        private readonly IssueBackupService _backupService;
+        private IssueBackupService _backupService;
         private readonly BcfService _bcfService;
-        private readonly IssueImageService _imageService;
+        private IssueImageService _imageService;
+        private Label _modelLabel;
         private IList<Issue> _allIssues = new List<Issue>();
         private readonly HashSet<IssueStatus> _selectedStatuses =
             new HashSet<IssueStatus>();
@@ -79,25 +83,10 @@ namespace BIMIssueManager.AddIn.Presentation
         private string _sortColumnName = "Issue ID";
         private bool _sortDescending = true;
 
-        public IssueManagerForm(
-            IssueDatabase database,
-            string modelName,
-            string modelKey)
+        public IssueManagerControl()
         {
-            _database = database ?? throw new ArgumentNullException(nameof(database));
             _excelService = new IssueExcelService();
             _bcfService = new BcfService();
-            _imageService = new IssueImageService(database);
-            if (string.IsNullOrWhiteSpace(modelKey))
-            {
-                throw new ArgumentException("Model key is required.", nameof(modelKey));
-            }
-
-            _modelKey = modelKey;
-            _modelDisplayName = string.IsNullOrWhiteSpace(modelName)
-                ? modelKey
-                : modelName;
-            _backupService = new IssueBackupService(database, modelKey);
             _bindingSource = new BindingSource();
             _issuesGrid = CreateIssuesGrid();
             _issuesGrid.ColumnHeaderMouseClick += IssuesGrid_ColumnHeaderMouseClick;
@@ -110,12 +99,7 @@ namespace BIMIssueManager.AddIn.Presentation
             _issuesGrid.CurrentCellDirtyStateChanged +=
                 IssuesGrid_CurrentCellDirtyStateChanged;
             _issuesGrid.CellEndEdit += IssuesGrid_CellEndEdit;
-            FormClosed += (sender, args) =>
-            {
-                ClearIssueThumbnails();
-                DisposeGridViewFonts();
-                DisposeToolsMenu();
-            };
+
             _editButton = new Button
             {
                 Text = "Edit",
@@ -217,18 +201,182 @@ namespace BIMIssueManager.AddIn.Presentation
                 Dock = DockStyle.Fill
             };
 
-            Text = "BIM Issue Manager - " + modelName;
-            StartPosition = FormStartPosition.CenterScreen;
-            Width = 1180;
-            Height = 780;
-            MinimumSize = new System.Drawing.Size(960, 640);
-            UiTheme.ApplyForm(this);
+            MinimumSize = new System.Drawing.Size(320, 240);
+            UiTheme.ApplyControl(this);
             StyleButtons();
             WireButtonEvents();
             ConfigureToolsMenu();
 
             BuildLayout();
+
+            try
+            {
+                Autodesk.Navisworks.Api.Application.ActiveDocumentChanged += OnActiveDocumentChanged;
+            }
+            catch { }
+
+            AttachToActiveDocument();
+        }
+
+        public IssueManagerControl(
+            IssueDatabase database,
+            string modelName,
+            string modelKey)
+            : this()
+        {
+            if (database != null && !string.IsNullOrWhiteSpace(modelKey))
+            {
+                AttachExplicitDocument(database, modelName, modelKey);
+            }
+        }
+
+        public void AttachToActiveDocument()
+        {
+            if (InvokeRequired)
+            {
+                BeginInvoke(new Action(AttachToActiveDocument));
+                return;
+            }
+
+            var document = Autodesk.Navisworks.Api.Application.ActiveDocument;
+            if (document == null || string.IsNullOrWhiteSpace(document.FileName))
+            {
+                DetachDocument();
+                return;
+            }
+
+            var modelKey = document.FileName;
+            var modelName = string.IsNullOrWhiteSpace(document.Title) ? modelKey : document.Title;
+
+            if (_database != null && string.Equals(_modelKey, modelKey, StringComparison.OrdinalIgnoreCase))
+            {
+                ReloadIssues();
+                return;
+            }
+
+            try
+            {
+                BIMIssueManagerPlugin.EnsureSqliteReady();
+                _database = new IssueDatabase(modelKey);
+                _modelKey = modelKey;
+                _modelDisplayName = modelName;
+                _imageService = new IssueImageService(_database);
+                _backupService = new IssueBackupService(_database, modelKey);
+
+                UpdateModelDisplay(modelName);
+                SetDocumentControlsEnabled(true);
+                ReloadIssues();
+                if (_statusInfoLabel != null)
+                {
+                    _statusInfoLabel.Text = "Connected";
+                }
+            }
+            catch (Exception ex)
+            {
+                DetachDocument();
+                if (_statusInfoLabel != null)
+                {
+                    _statusInfoLabel.Text = "Database error: " + ex.Message;
+                }
+            }
+        }
+
+        private void AttachExplicitDocument(IssueDatabase database, string modelName, string modelKey)
+        {
+            _database = database;
+            _modelKey = modelKey;
+            _modelDisplayName = string.IsNullOrWhiteSpace(modelName) ? modelKey : modelName;
+            _imageService = new IssueImageService(database);
+            _backupService = new IssueBackupService(database, modelKey);
+
+            UpdateModelDisplay(_modelDisplayName);
+            SetDocumentControlsEnabled(true);
             ReloadIssues();
+        }
+
+        public void DetachDocument()
+        {
+            if (InvokeRequired)
+            {
+                BeginInvoke(new Action(DetachDocument));
+                return;
+            }
+
+            _database = null;
+            _modelKey = null;
+            _modelDisplayName = null;
+            _imageService = null;
+            _backupService = null;
+
+            UpdateModelDisplay("No document open");
+            _allIssues.Clear();
+            _bindingSource.DataSource = null;
+            _issuesGrid.DataSource = null;
+            _countLabel.Text = "0 issues";
+            if (_statusInfoLabel != null)
+            {
+                _statusInfoLabel.Text = "Please open a Navisworks document to manage issues.";
+            }
+            SetDocumentControlsEnabled(false);
+            ShowSelectedIssue();
+        }
+
+        private void UpdateModelDisplay(string text)
+        {
+            if (_modelLabel != null)
+            {
+                _modelLabel.Text = "Model · " + text;
+            }
+        }
+
+        private void OnActiveDocumentChanged(object sender, EventArgs e)
+        {
+            AttachToActiveDocument();
+        }
+
+        private void SetDocumentControlsEnabled(bool enabled)
+        {
+            if (_newButton != null) _newButton.Enabled = enabled;
+            if (_importExcelButton != null) _importExcelButton.Enabled = enabled;
+            if (_exportExcelButton != null) _exportExcelButton.Enabled = enabled;
+            if (_exportExcelTemplateButton != null) _exportExcelTemplateButton.Enabled = enabled;
+            if (_importBcfButton != null) _importBcfButton.Enabled = enabled;
+            if (_exportBcfButton != null) _exportBcfButton.Enabled = enabled;
+            if (_dashboardButton != null) _dashboardButton.Enabled = enabled;
+            if (_toolsButton != null) _toolsButton.Enabled = enabled;
+            if (_refreshButton != null) _refreshButton.Enabled = enabled;
+            if (_searchTextBox != null) _searchTextBox.Enabled = enabled;
+            if (_statusFilter != null) _statusFilter.Enabled = enabled;
+            if (_priorityFilter != null) _priorityFilter.Enabled = enabled;
+            if (_assigneeFilter != null) _assigneeFilter.Enabled = enabled;
+
+            if (!enabled)
+            {
+                if (_editButton != null) _editButton.Enabled = false;
+                if (_deleteButton != null) _deleteButton.Enabled = false;
+                if (_historyButton != null) _historyButton.Enabled = false;
+                if (_saveViewpointButton != null) _saveViewpointButton.Enabled = false;
+                if (_goToViewpointButton != null) _goToViewpointButton.Enabled = false;
+                if (_issueImagesButton != null) _issueImagesButton.Enabled = false;
+            }
+        }
+
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing)
+            {
+                try
+                {
+                    Autodesk.Navisworks.Api.Application.ActiveDocumentChanged -= OnActiveDocumentChanged;
+                }
+                catch { }
+
+                ClearIssueThumbnails();
+                DisposeGridViewFonts();
+                DisposeToolsMenu();
+            }
+
+            base.Dispose(disposing);
         }
 
         private void WireButtonEvents()
@@ -1196,8 +1344,24 @@ namespace BIMIssueManager.AddIn.Presentation
             });
         }
 
-        private void ReloadIssues()
+        public void ReloadIssues()
         {
+            if (InvokeRequired)
+            {
+                BeginInvoke(new Action(ReloadIssues));
+                return;
+            }
+
+            if (_database == null)
+            {
+                _issuesGrid.DataSource = null;
+                _bindingSource.DataSource = null;
+                _allIssues = new List<Issue>();
+                _countLabel.Text = "0 issues";
+                ShowSelectedIssue();
+                return;
+            }
+
             RunStorageAction(() =>
             {
                 var issues = _database.GetAll();
@@ -2842,6 +3006,11 @@ namespace BIMIssueManager.AddIn.Presentation
 
         private void RunStorageAction(Action action)
         {
+            if (_database == null)
+            {
+                return;
+            }
+
             try
             {
                 action();
@@ -2867,6 +3036,10 @@ namespace BIMIssueManager.AddIn.Presentation
                 ShowStorageError(exception);
             }
             catch (InvalidOperationException exception)
+            {
+                ShowStorageError(exception);
+            }
+            catch (Exception exception)
             {
                 ShowStorageError(exception);
             }
