@@ -12,6 +12,7 @@ using Autodesk.Navisworks.Api;
 using BIMIssueManager.AddIn.Domain;
 using BIMIssueManager.AddIn.Infrastructure.Backup;
 using BIMIssueManager.AddIn.Infrastructure.Bcf;
+using BIMIssueManager.AddIn.Infrastructure.Clash;
 using BIMIssueManager.AddIn.Infrastructure.Excel;
 using BIMIssueManager.AddIn.Infrastructure.Images;
 using BIMIssueManager.AddIn.Infrastructure.SQLite;
@@ -1691,6 +1692,11 @@ namespace BIMIssueManager.AddIn.Presentation
                 Font = UiTheme.BodyFont
             };
 
+            var clashItem = _importMenu.Items.Add("From Clash Detective (Batch)...");
+            clashItem.Click += ImportFromClashButton_Click;
+
+            _importMenu.Items.Add(new ToolStripSeparator());
+
             var excelItem = _importMenu.Items.Add("Import from Excel (.xlsx)...");
             excelItem.Click += ImportExcelButton_Click;
 
@@ -3198,6 +3204,65 @@ namespace BIMIssueManager.AddIn.Presentation
                 catch (Exception exception) when (IsBcfOperationError(exception))
                 {
                     ShowBcfError(exception);
+                }
+            }
+        }
+
+        private void ImportFromClashButton_Click(object sender, EventArgs e)
+        {
+            if (_database == null)
+            {
+                AttachToActiveDocument();
+                if (_database == null)
+                {
+                    MessageBox.Show(
+                        this,
+                        "Please open a Navisworks model before importing clashes.",
+                        "BIM Issue Manager",
+                        MessageBoxButtons.OK,
+                        MessageBoxIcon.Information);
+                    return;
+                }
+            }
+
+            var document = Autodesk.Navisworks.Api.Application.ActiveDocument;
+            if (document == null || document.IsClear)
+            {
+                MessageBox.Show(
+                    this,
+                    "Please open a Navisworks model before importing clashes.",
+                    "BIM Issue Manager",
+                    MessageBoxButtons.OK,
+                    MessageBoxIcon.Information);
+                return;
+            }
+
+            var tests = ClashIntegrationService.GetClashTests(document);
+            if (tests.Count == 0)
+            {
+                MessageBox.Show(
+                    this,
+                    "No Clash Detective tests were found in the active Navisworks model.",
+                    "BIM Issue Manager",
+                    MessageBoxButtons.OK,
+                    MessageBoxIcon.Information);
+                return;
+            }
+
+            using (var dialog = new BatchClashImportForm(document, _database))
+            {
+                if (dialog.ShowDialog(this) == DialogResult.OK && dialog.ImportedCount > 0)
+                {
+                    ReloadIssues();
+                    MessageBox.Show(
+                        this,
+                        string.Format(
+                            CultureInfo.InvariantCulture,
+                            "Successfully imported {0} clash issue(s).",
+                            dialog.ImportedCount),
+                        "BIM Issue Manager",
+                        MessageBoxButtons.OK,
+                        MessageBoxIcon.Information);
                 }
             }
         }
