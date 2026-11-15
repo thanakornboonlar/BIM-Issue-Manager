@@ -38,7 +38,8 @@ namespace BIMIssueManager.AddIn.Domain
     {
         Manual,
         Clash,
-        Bcf
+        Bcf,
+        Viewpoint
     }
 
     public sealed class Issue

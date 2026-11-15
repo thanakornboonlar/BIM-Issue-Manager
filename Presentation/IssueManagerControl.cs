@@ -1701,6 +1701,9 @@ namespace BIMIssueManager.AddIn.Presentation
             var clashItem = _importMenu.Items.Add("From Clash Detective (Batch)...");
             clashItem.Click += ImportFromClashButton_Click;
 
+            var viewpointItem = _importMenu.Items.Add("From Saved Viewpoints (Views to Issues)...");
+            viewpointItem.Click += ImportFromViewpointsButton_Click;
+
             _importMenu.Items.Add(new ToolStripSeparator());
 
             var excelItem = _importMenu.Items.Add("Import from Excel (.xlsx)...");
@@ -3266,6 +3269,47 @@ namespace BIMIssueManager.AddIn.Presentation
                 catch (Exception exception) when (IsBcfOperationError(exception))
                 {
                     ShowBcfError(exception);
+                }
+            }
+        }
+
+        private void ImportFromViewpointsButton_Click(object sender, EventArgs e)
+        {
+            if (_database == null)
+            {
+                AttachToActiveDocument();
+            }
+
+            var document = Autodesk.Navisworks.Api.Application.ActiveDocument;
+            if (_database == null || document == null || document.IsClear)
+            {
+                MessageBox.Show(
+                    this,
+                    "Please open a Navisworks model before importing saved viewpoints.",
+                    "BIM Issue Manager",
+                    MessageBoxButtons.OK,
+                    MessageBoxIcon.Information);
+                return;
+            }
+
+            if (document.SavedViewpoints.RootItem == null
+                || document.SavedViewpoints.RootItem.Children.Count == 0)
+            {
+                MessageBox.Show(
+                    this,
+                    "No Saved Viewpoints were found in the active Navisworks model.",
+                    "BIM Issue Manager",
+                    MessageBoxButtons.OK,
+                    MessageBoxIcon.Information);
+                return;
+            }
+
+            using (var dialog = new BatchViewpointImportForm(document, _database))
+            {
+                dialog.ShowDialog(this);
+                if (dialog.ImportedCount > 0)
+                {
+                    ReloadIssues();
                 }
             }
         }

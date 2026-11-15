@@ -552,6 +552,60 @@ namespace BIMIssueManager.AddIn.Infrastructure.Clash
             }
         }
 
+        /// <summary>
+        /// Resolves the Level and Grid intersection nearest to a model-space point
+        /// (for example a Saved Viewpoint camera position). Never throws for
+        /// missing grids; both outputs are empty when nothing can be resolved.
+        /// </summary>
+        internal static void GetGridDataForPoint(
+            Document document,
+            Point3D point,
+            out string level,
+            out string location)
+        {
+            level = string.Empty;
+            location = string.Empty;
+            if (document == null)
+            {
+                return;
+            }
+
+            try
+            {
+                var gridSystem = document.Grids.ActiveSystem;
+                if (gridSystem == null)
+                {
+                    return;
+                }
+
+                var intersection = gridSystem.ClosestIntersection(point);
+                if (intersection == null)
+                {
+                    return;
+                }
+
+                if (intersection.Level != null)
+                {
+                    level = ParseLevelName(intersection.Level.DisplayName);
+                }
+
+                var firstLine = intersection.Line1 == null
+                    ? string.Empty
+                    : intersection.Line1.DisplayName;
+                var secondLine = intersection.Line2 == null
+                    ? string.Empty
+                    : intersection.Line2.DisplayName;
+                location = FormatGridIntersection(firstLine, secondLine);
+                if (string.IsNullOrWhiteSpace(location))
+                {
+                    location = intersection.DisplayName ?? string.Empty;
+                }
+            }
+            catch (Exception exception) when (IsClashPropertyReadError(exception))
+            {
+            }
+        }
+
         private static string GetClashItemLevel(
             IClashResult result,
             IList<string> propertyReadErrors)

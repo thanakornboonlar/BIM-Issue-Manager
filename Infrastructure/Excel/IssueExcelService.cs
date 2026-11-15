@@ -1643,7 +1643,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.Excel
                 && (!Enum.TryParse(sourceTypeText, true, out sourceType)
                     || !Enum.IsDefined(typeof(IssueSourceType), sourceType)))
             {
-                errors.Add("SourceType must be Manual, Clash, or Bcf.");
+                errors.Add("SourceType must be Manual, Clash, Bcf, or Viewpoint.");
             }
 
             if (sourceType == IssueSourceType.Clash
@@ -1655,6 +1655,11 @@ namespace BIMIssueManager.AddIn.Infrastructure.Excel
                 && sourceReference.Length == 0)
             {
                 errors.Add("SourceReference is required for Bcf issues.");
+            }
+            else if (sourceType == IssueSourceType.Viewpoint
+                && sourceReference.Length == 0)
+            {
+                errors.Add("SourceReference is required for Viewpoint issues.");
             }
             else if (sourceType == IssueSourceType.Manual
                 && sourceReference.Length > 0)

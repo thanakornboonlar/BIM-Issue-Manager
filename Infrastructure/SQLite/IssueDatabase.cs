@@ -12,7 +12,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
 {
     public sealed class IssueDatabase
     {
-        internal const int CurrentSchemaVersion = 10;
+        internal const int CurrentSchemaVersion = 11;
         private readonly string _connectionString;
 
         public string DatabasePath { get; }
@@ -1320,6 +1320,18 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
                 version = 10;
             }
 
+            if (version == 10)
+            {
+                using (var connection = OpenConnection())
+                using (var transaction = connection.BeginTransaction())
+                {
+                    MigrateVersion10To11(connection, transaction);
+                    transaction.Commit();
+                }
+
+                version = 11;
+            }
+
             if (version != CurrentSchemaVersion)
             {
                 throw new InvalidDataException(
@@ -1383,6 +1395,60 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
                       CREATE INDEX IX_IssueImages_IssueId_DisplayOrder
                       ON IssueImages (IssueId, DisplayOrder);
                       UPDATE SchemaInfo SET Version = 10 WHERE Id = 1;";
+                command.ExecuteNonQuery();
+            }
+        }
+
+        /// <summary>
+        /// Rebuilds the Issues table so SourceType accepts 'Viewpoint'
+        /// (issues created from Navisworks Saved Viewpoints).
+        /// </summary>
+        internal static void MigrateVersion10To11(
+            SQLiteConnection connection,
+            SQLiteTransaction transaction)
+        {
+            using (var command = connection.CreateCommand())
+            {
+                command.Transaction = transaction;
+                command.CommandText =
+                    @"DROP INDEX IF EXISTS UX_Issues_Source;
+                      DROP INDEX IF EXISTS UX_Issues_ViewpointReference;
+                      DROP INDEX IF EXISTS UX_Issues_IssueNumber;
+                      CREATE TABLE Issues_v11
+                      (
+                          Id TEXT NOT NULL PRIMARY KEY,
+                          Title TEXT NOT NULL CHECK (length(trim(Title)) > 0),
+                          Description TEXT NOT NULL,
+                          Status TEXT NOT NULL CHECK (Status IN ('Open', 'InProgress', 'Resolved', 'Closed')),
+                          Priority TEXT NOT NULL CHECK (Priority IN ('Low', 'Normal', 'High', 'Critical')),
+                          Assignee TEXT NOT NULL,
+                          CreatedAtUtc TEXT NOT NULL,
+                          UpdatedAtUtc TEXT NOT NULL,
+                          SourceType TEXT NOT NULL DEFAULT 'Manual'
+                              CHECK (SourceType IN ('Manual', 'Clash', 'Bcf', 'Viewpoint')),
+                          SourceReference TEXT NULL,
+                          ViewpointReference TEXT NULL,
+                          DueDate TEXT NULL,
+                          Level TEXT NOT NULL DEFAULT '',
+                          Location TEXT NOT NULL DEFAULT '',
+                          IssueNumber INTEGER NOT NULL DEFAULT 0
+                      );
+                      INSERT INTO Issues_v11
+                      (Id, Title, Description, Status, Priority, Assignee, CreatedAtUtc, UpdatedAtUtc,
+                       SourceType, SourceReference, ViewpointReference, DueDate, Level, Location, IssueNumber)
+                      SELECT Id, Title, Description, Status, Priority, Assignee, CreatedAtUtc, UpdatedAtUtc,
+                             SourceType, SourceReference, ViewpointReference, DueDate, Level, Location, IssueNumber
+                      FROM Issues;
+                      DROP TABLE Issues;
+                      ALTER TABLE Issues_v11 RENAME TO Issues;
+                      CREATE UNIQUE INDEX UX_Issues_Source
+                      ON Issues (SourceType, SourceReference);
+                      CREATE UNIQUE INDEX UX_Issues_ViewpointReference
+                      ON Issues (ViewpointReference)
+                      WHERE ViewpointReference IS NOT NULL;
+                      CREATE UNIQUE INDEX UX_Issues_IssueNumber
+                      ON Issues (IssueNumber);
+                      UPDATE SchemaInfo SET Version = 11 WHERE Id = 1;";
                 command.ExecuteNonQuery();
             }
         }

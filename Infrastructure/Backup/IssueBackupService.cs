@@ -363,7 +363,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.Backup
                             "The backup database schema version does not match its manifest or is not supported.");
                     }
 
-                    if (version == DatabaseSchemaVersion - 2)
+                    if (version == 8)
                     {
                         using (var transaction = connection.BeginTransaction())
                         {
@@ -374,11 +374,22 @@ namespace BIMIssueManager.AddIn.Infrastructure.Backup
                         version++;
                     }
 
-                    if (version == DatabaseSchemaVersion - 1)
+                    if (version == 9)
                     {
                         using (var transaction = connection.BeginTransaction())
                         {
                             IssueDatabase.MigrateVersion9To10(connection, transaction);
+                            transaction.Commit();
+                        }
+
+                        version++;
+                    }
+
+                    if (version == 10)
+                    {
+                        using (var transaction = connection.BeginTransaction())
+                        {
+                            IssueDatabase.MigrateVersion10To11(connection, transaction);
                             transaction.Commit();
                         }
 
@@ -445,7 +456,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.Backup
 
         private static bool IsSupportedDatabaseSchemaVersion(int version)
         {
-            return version >= DatabaseSchemaVersion - 2
+            return version >= 8
                 && version <= DatabaseSchemaVersion;
         }
 
