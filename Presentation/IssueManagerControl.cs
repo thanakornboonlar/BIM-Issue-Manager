@@ -2254,7 +2254,7 @@ namespace BIMIssueManager.AddIn.Presentation
                 return;
             }
 
-            using (var dashboard = new DashboardForm(issues))
+            using (var dashboard = new DashboardForm(issues, _modelDisplayName))
             {
                 dashboard.ShowDialog(this);
             }
