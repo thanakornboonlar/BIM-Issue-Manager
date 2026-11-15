@@ -233,16 +233,17 @@ namespace BIMIssueManager.AddIn.Presentation
         {
             button.AutoSize = true;
             button.AutoSizeMode = AutoSizeMode.GrowAndShrink;
-            button.MinimumSize = new Size(0, 30);
-            button.Height = 30;
+            button.MinimumSize = new Size(48, 26);
+            button.MaximumSize = new Size(500, 26);
+            button.Height = 26;
             button.FlatStyle = FlatStyle.Flat;
             button.FlatAppearance.BorderSize = 1;
             button.FlatAppearance.BorderColor = active ? Brand : LineStrong;
             button.BackColor = active ? BrandSoft : Surface;
             button.ForeColor = active ? BrandDark : Ink2;
             button.Font = active ? SmallBoldFont : SmallFont;
-            button.Padding = new Padding(10, 2, 10, 2);
-            button.Margin = new Padding(0, 12, 6, 12);
+            button.Padding = new Padding(5, 0, 5, 0);
+            button.Margin = new Padding(0, 1, 3, 1);
             button.TextAlign = ContentAlignment.MiddleCenter;
             button.Cursor = Cursors.Hand;
             button.UseVisualStyleBackColor = false;
@@ -267,8 +268,8 @@ namespace BIMIssueManager.AddIn.Presentation
             button.BackColor = backColor;
             button.ForeColor = foreColor;
             button.Font = font;
-            button.Padding = new Padding(12, 5, 12, 5);
-            button.Margin = new Padding(0, 6, 6, 6);
+            button.Padding = new Padding(5, 2, 5, 2);
+            button.Margin = new Padding(0, 1, 2, 1);
             button.Cursor = Cursors.Hand;
             button.UseVisualStyleBackColor = false;
             button.TextAlign = ContentAlignment.MiddleCenter;

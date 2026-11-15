@@ -26,7 +26,7 @@ namespace BIMIssueManager.AddIn.Presentation
         private string _modelDisplayName;
         private readonly BindingSource _bindingSource;
         private readonly DataGridView _issuesGrid;
-        private Button _newButton;
+        private readonly Button _newButton;
         private readonly Button _editButton;
         private readonly Button _deleteButton;
         private readonly Button _historyButton;
@@ -35,13 +35,21 @@ namespace BIMIssueManager.AddIn.Presentation
         private readonly Button _exportExcelTemplateButton;
         private readonly Button _importBcfButton;
         private readonly Button _exportBcfButton;
+        private readonly Button _importButton;
+        private ContextMenuStrip _importMenu;
+        private readonly Button _exportButton;
+        private ContextMenuStrip _exportMenu;
         private readonly Button _dashboardButton;
         private readonly Button _toolsButton;
         private ContextMenuStrip _toolsMenu;
+        private readonly Button _viewMenuButton;
+        private ContextMenuStrip _viewMenu;
+        private readonly Button _resetFiltersButton;
+        private Label _clearSearchLabel;
         private readonly Button _saveViewpointButton;
         private readonly Button _goToViewpointButton;
         private readonly Button _issueImagesButton;
-        private Button _refreshButton;
+        private readonly Button _refreshButton;
         private readonly ToolStripStatusLabel _countLabel;
         private ToolStripStatusLabel _statusInfoLabel;
         private readonly TextBox _searchTextBox;
@@ -100,6 +108,19 @@ namespace BIMIssueManager.AddIn.Presentation
                 IssuesGrid_CurrentCellDirtyStateChanged;
             _issuesGrid.CellEndEdit += IssuesGrid_CellEndEdit;
 
+            _newButton = new Button
+            {
+                Text = "➕ New",
+                AutoSize = true
+            };
+            _refreshButton = new Button
+            {
+                Text = "🔄",
+                AutoSize = false,
+                Size = new Size(28, 26),
+                MinimumSize = new Size(24, 26),
+                MaximumSize = new Size(32, 26)
+            };
             _editButton = new Button
             {
                 Text = "Edit",
@@ -143,6 +164,16 @@ namespace BIMIssueManager.AddIn.Presentation
                 Text = "Export BCF",
                 AutoSize = true
             };
+            _importButton = new Button
+            {
+                Text = "Import ▾",
+                AutoSize = true
+            };
+            _exportButton = new Button
+            {
+                Text = "Export ▾",
+                AutoSize = true
+            };
             _dashboardButton = new Button
             {
                 Text = "Dashboard",
@@ -150,7 +181,7 @@ namespace BIMIssueManager.AddIn.Presentation
             };
             _toolsButton = new Button
             {
-                Text = "Tools",
+                Text = "Tools ▾",
                 AutoSize = true
             };
             _saveViewpointButton = new Button
@@ -175,9 +206,25 @@ namespace BIMIssueManager.AddIn.Presentation
             _searchTextBox = new TextBox { Width = 170 };
             _gridSizeSelector = CreateViewSizeSelector();
             _rowSizeSelector = CreateViewSizeSelector();
-            _statusFilter = CreateFilterButton(120, "Status");
-            _priorityFilter = CreateFilterButton(115, "Priority");
-            _assigneeFilter = CreateFilterButton(150, "Assignee");
+            _statusFilter = CreateFilterButton("Status ▾");
+            _priorityFilter = CreateFilterButton("Priority ▾");
+            _assigneeFilter = CreateFilterButton("Assignee ▾");
+            _viewMenuButton = new Button
+            {
+                Text = "⚙️ View ▾",
+                AutoSize = true
+            };
+            _resetFiltersButton = new Button
+            {
+                Text = "Reset",
+                AutoSize = true
+            };
+
+            var toolTip = new ToolTip();
+            toolTip.SetToolTip(_refreshButton, "Reload issues from model");
+            toolTip.SetToolTip(_resetFiltersButton, "Reset all filters");
+            toolTip.SetToolTip(_viewMenuButton, "Grid & row density settings");
+
             _titleValue = CreateValueLabel();
             _statusValue = CreateValueLabel();
             _priorityValue = CreateValueLabel();
@@ -206,6 +253,9 @@ namespace BIMIssueManager.AddIn.Presentation
             StyleButtons();
             WireButtonEvents();
             ConfigureToolsMenu();
+            ConfigureImportMenu();
+            ConfigureExportMenu();
+            ConfigureViewMenu();
 
             BuildLayout();
 
@@ -214,6 +264,14 @@ namespace BIMIssueManager.AddIn.Presentation
                 Autodesk.Navisworks.Api.Application.ActiveDocumentChanged += OnActiveDocumentChanged;
             }
             catch { }
+
+            VisibleChanged += (s, e) =>
+            {
+                if (Visible && _database == null)
+                {
+                    AttachToActiveDocument();
+                }
+            };
 
             AttachToActiveDocument();
         }
@@ -238,15 +296,21 @@ namespace BIMIssueManager.AddIn.Presentation
                 return;
             }
 
-            var document = Autodesk.Navisworks.Api.Application.ActiveDocument;
-            if (document == null || string.IsNullOrWhiteSpace(document.FileName))
+            Document document = null;
+            try
+            {
+                document = Autodesk.Navisworks.Api.Application.ActiveDocument;
+            }
+            catch { }
+
+            var modelKey = ResolveDocumentKey(document);
+            if (string.IsNullOrWhiteSpace(modelKey))
             {
                 DetachDocument();
                 return;
             }
 
-            var modelKey = document.FileName;
-            var modelName = string.IsNullOrWhiteSpace(document.Title) ? modelKey : document.Title;
+            var modelName = ResolveDocumentDisplayName(document, modelKey);
 
             if (_database != null && string.Equals(_modelKey, modelKey, StringComparison.OrdinalIgnoreCase))
             {
@@ -279,6 +343,111 @@ namespace BIMIssueManager.AddIn.Presentation
                     _statusInfoLabel.Text = "Database error: " + ex.Message;
                 }
             }
+        }
+
+        private static string ResolveDocumentKey(Document document)
+        {
+            if (document == null)
+            {
+                return null;
+            }
+
+            try
+            {
+                if (!string.IsNullOrWhiteSpace(document.FileName))
+                {
+                    return document.FileName;
+                }
+            }
+            catch { }
+
+            try
+            {
+                if (!string.IsNullOrWhiteSpace(document.CurrentFileName))
+                {
+                    return document.CurrentFileName;
+                }
+            }
+            catch { }
+
+            try
+            {
+                if (!string.IsNullOrWhiteSpace(document.SuggestedFileName))
+                {
+                    return document.SuggestedFileName;
+                }
+            }
+            catch { }
+
+            try
+            {
+                if (document.Models != null && document.Models.Count > 0)
+                {
+                    foreach (var model in document.Models)
+                    {
+                        if (!string.IsNullOrWhiteSpace(model.FileName))
+                        {
+                            return model.FileName;
+                        }
+                    }
+                }
+            }
+            catch { }
+
+            try
+            {
+                if (!string.IsNullOrWhiteSpace(document.Title))
+                {
+                    return document.Title;
+                }
+            }
+            catch { }
+
+            return null;
+        }
+
+        private static string ResolveDocumentDisplayName(Document document, string fallback)
+        {
+            if (document != null)
+            {
+                try
+                {
+                    if (!string.IsNullOrWhiteSpace(document.Title))
+                    {
+                        return document.Title;
+                    }
+                }
+                catch { }
+
+                try
+                {
+                    if (!string.IsNullOrWhiteSpace(document.CurrentFileName))
+                    {
+                        return Path.GetFileName(document.CurrentFileName);
+                    }
+                }
+                catch { }
+
+                try
+                {
+                    if (!string.IsNullOrWhiteSpace(document.FileName))
+                    {
+                        return Path.GetFileName(document.FileName);
+                    }
+                }
+                catch { }
+            }
+
+            try
+            {
+                if (!string.IsNullOrWhiteSpace(fallback))
+                {
+                    return Path.GetFileName(fallback);
+                }
+            }
+            catch { }
+
+            return fallback ?? "No document open";
         }
 
         private void AttachExplicitDocument(IssueDatabase database, string modelName, string modelKey)
@@ -325,7 +494,7 @@ namespace BIMIssueManager.AddIn.Presentation
         {
             if (_modelLabel != null)
             {
-                _modelLabel.Text = "Model · " + text;
+                _modelLabel.Text = "📁 " + text;
             }
         }
 
@@ -336,15 +505,22 @@ namespace BIMIssueManager.AddIn.Presentation
 
         private void SetDocumentControlsEnabled(bool enabled)
         {
-            if (_newButton != null) _newButton.Enabled = enabled;
-            if (_importExcelButton != null) _importExcelButton.Enabled = enabled;
-            if (_exportExcelButton != null) _exportExcelButton.Enabled = enabled;
-            if (_exportExcelTemplateButton != null) _exportExcelTemplateButton.Enabled = enabled;
-            if (_importBcfButton != null) _importBcfButton.Enabled = enabled;
-            if (_exportBcfButton != null) _exportBcfButton.Enabled = enabled;
-            if (_dashboardButton != null) _dashboardButton.Enabled = enabled;
-            if (_toolsButton != null) _toolsButton.Enabled = enabled;
-            if (_refreshButton != null) _refreshButton.Enabled = enabled;
+            // Core toolbar buttons always remain enabled so the user can interact
+            // or trigger auto-connect when clicking them.
+            if (_newButton != null) _newButton.Enabled = true;
+            if (_importExcelButton != null) _importExcelButton.Enabled = true;
+            if (_exportExcelButton != null) _exportExcelButton.Enabled = true;
+            if (_exportExcelTemplateButton != null) _exportExcelTemplateButton.Enabled = true;
+            if (_importBcfButton != null) _importBcfButton.Enabled = true;
+            if (_exportBcfButton != null) _exportBcfButton.Enabled = true;
+            if (_importButton != null) _importButton.Enabled = true;
+            if (_exportButton != null) _exportButton.Enabled = true;
+            if (_dashboardButton != null) _dashboardButton.Enabled = true;
+            if (_toolsButton != null) _toolsButton.Enabled = true;
+            if (_refreshButton != null) _refreshButton.Enabled = true;
+            if (_viewMenuButton != null) _viewMenuButton.Enabled = true;
+            if (_resetFiltersButton != null) _resetFiltersButton.Enabled = true;
+
             if (_searchTextBox != null) _searchTextBox.Enabled = enabled;
             if (_statusFilter != null) _statusFilter.Enabled = enabled;
             if (_priorityFilter != null) _priorityFilter.Enabled = enabled;
@@ -374,6 +550,9 @@ namespace BIMIssueManager.AddIn.Presentation
                 ClearIssueThumbnails();
                 DisposeGridViewFonts();
                 DisposeToolsMenu();
+                DisposeImportMenu();
+                DisposeExportMenu();
+                DisposeViewMenu();
             }
 
             base.Dispose(disposing);
@@ -381,6 +560,12 @@ namespace BIMIssueManager.AddIn.Presentation
 
         private void WireButtonEvents()
         {
+            _newButton.Click += NewButton_Click;
+            _refreshButton.Click += (sender, args) =>
+            {
+                AttachToActiveDocument();
+                ReloadIssues();
+            };
             _editButton.Click += EditButton_Click;
             _deleteButton.Click += DeleteButton_Click;
             _historyButton.Click += HistoryButton_Click;
@@ -389,12 +574,27 @@ namespace BIMIssueManager.AddIn.Presentation
             _exportExcelTemplateButton.Click += ExportExcelTemplateButton_Click;
             _importBcfButton.Click += ImportBcfButton_Click;
             _exportBcfButton.Click += ExportBcfButton_Click;
+            _importButton.Click += ImportButton_Click;
+            _exportButton.Click += ExportButton_Click;
             _dashboardButton.Click += DashboardButton_Click;
             _toolsButton.Click += ToolsButton_Click;
+            _viewMenuButton.Click += ViewMenuButton_Click;
+            _resetFiltersButton.Click += ClearFiltersButton_Click;
         }
 
         private void StyleButtons()
         {
+            UiTheme.StylePrimaryButton(_newButton);
+            UiTheme.StyleFilterButton(_refreshButton, false);
+            _refreshButton.AutoSize = false;
+            _refreshButton.Size = new Size(28, 26);
+            _refreshButton.MinimumSize = new Size(26, 26);
+            _refreshButton.MaximumSize = new Size(500, 26);
+            _refreshButton.Height = 26;
+            _refreshButton.Padding = new Padding(0);
+            _refreshButton.Margin = new Padding(0);
+            _refreshButton.Font = UiTheme.BodyFont;
+            _refreshButton.TextAlign = ContentAlignment.MiddleCenter;
             UiTheme.StyleActionButton(_editButton);
             UiTheme.StyleActionButton(_deleteButton);
             UiTheme.StyleActionButton(_historyButton);
@@ -403,6 +603,8 @@ namespace BIMIssueManager.AddIn.Presentation
             UiTheme.StyleActionButton(_exportExcelTemplateButton);
             UiTheme.StyleActionButton(_importBcfButton);
             UiTheme.StyleActionButton(_exportBcfButton);
+            UiTheme.StyleActionButton(_importButton);
+            UiTheme.StyleActionButton(_exportButton);
             UiTheme.StyleActionButton(_dashboardButton);
             UiTheme.StyleActionButton(_toolsButton);
             UiTheme.StyleActionButton(_saveViewpointButton);
@@ -411,11 +613,17 @@ namespace BIMIssueManager.AddIn.Presentation
             UiTheme.StyleFilterButton(_statusFilter, false);
             UiTheme.StyleFilterButton(_priorityFilter, false);
             UiTheme.StyleFilterButton(_assigneeFilter, false);
-            _statusFilter.Text = "Status · All";
-            _priorityFilter.Text = "Priority · All";
-            _assigneeFilter.Text = "Assignee · All";
+            UiTheme.StyleFilterButton(_viewMenuButton, false);
+            UiTheme.StyleFilterButton(_resetFiltersButton, false);
+            _statusFilter.Text = "Status ▾";
+            _priorityFilter.Text = "Priority ▾";
+            _assigneeFilter.Text = "Assignee ▾";
             _exportExcelTemplateButton.Text = "Template";
-            _toolsButton.Text = "Tools";
+            _importButton.Text = "Import ▾";
+            _exportButton.Text = "Export ▾";
+            _toolsButton.Text = "Tools ▾";
+            _viewMenuButton.Text = "⚙️ View ▾";
+            _resetFiltersButton.Text = "Reset";
             _issueImagesButton.Text = "Images...";
         }
 
@@ -460,12 +668,14 @@ namespace BIMIssueManager.AddIn.Presentation
                 hit.ColumnIndex >= 0 ? hit.ColumnIndex : 0];
         }
 
-        private static Button CreateFilterButton(int width, string text)
+        private static Button CreateFilterButton(string text)
         {
             var button = new Button
             {
                 Text = text,
-                AutoEllipsis = true
+                AutoSize = true,
+                AutoEllipsis = true,
+                Padding = new Padding(6, 2, 6, 2)
             };
             UiTheme.StyleFilterButton(button, false);
             return button;
@@ -794,8 +1004,8 @@ namespace BIMIssueManager.AddIn.Presentation
         {
             var isAll = selectedCount == 0 || selectedCount == optionCount;
             button.Text = isAll
-                ? caption + " · All"
-                : caption + " · " + selectedCount.ToString(CultureInfo.CurrentCulture);
+                ? caption + " ▾"
+                : caption + " (" + selectedCount.ToString(CultureInfo.CurrentCulture) + ") ▾";
             UiTheme.StyleFilterButton(button, !isAll);
         }
 
@@ -1411,6 +1621,21 @@ namespace BIMIssueManager.AddIn.Presentation
 
         private void DashboardButton_Click(object sender, EventArgs e)
         {
+            if (_database == null)
+            {
+                AttachToActiveDocument();
+                if (_database == null)
+                {
+                    MessageBox.Show(
+                        this,
+                        "Please open a Navisworks model before opening Dashboard.",
+                        "BIM Issue Manager",
+                        MessageBoxButtons.OK,
+                        MessageBoxIcon.Information);
+                    return;
+                }
+            }
+
             IList<Issue> issues = null;
             RunStorageAction(() => issues = _database.GetAll());
             if (issues == null)
@@ -1455,6 +1680,222 @@ namespace BIMIssueManager.AddIn.Presentation
             {
                 _toolsMenu.Dispose();
                 _toolsMenu = null;
+            }
+        }
+
+        private void ConfigureImportMenu()
+        {
+            _importMenu = new ContextMenuStrip
+            {
+                ShowImageMargin = false,
+                Font = UiTheme.BodyFont
+            };
+
+            var excelItem = _importMenu.Items.Add("Import from Excel (.xlsx)...");
+            excelItem.Click += ImportExcelButton_Click;
+
+            var bcfItem = _importMenu.Items.Add("Import from BCF (.bcfzip)...");
+            bcfItem.Click += ImportBcfButton_Click;
+
+            if (_importButton != null)
+            {
+                _importButton.ContextMenuStrip = _importMenu;
+            }
+        }
+
+        private void DisposeImportMenu()
+        {
+            if (_importMenu != null)
+            {
+                _importMenu.Dispose();
+                _importMenu = null;
+            }
+        }
+
+        private void ImportButton_Click(object sender, EventArgs e)
+        {
+            if (_database == null)
+            {
+                AttachToActiveDocument();
+            }
+
+            if (_importMenu == null || _importMenu.IsDisposed)
+            {
+                return;
+            }
+
+            try
+            {
+                if (_importMenu.Visible)
+                {
+                    _importMenu.Close();
+                    return;
+                }
+
+                _importMenu.Show(_importButton, new Point(0, _importButton.Height));
+            }
+            catch (Exception exception)
+            {
+                MessageBox.Show(
+                    this,
+                    "Could not open Import menu: " + exception.Message,
+                    "BIM Issue Manager",
+                    MessageBoxButtons.OK,
+                    MessageBoxIcon.Warning);
+            }
+        }
+
+        private void ConfigureExportMenu()
+        {
+            _exportMenu = new ContextMenuStrip
+            {
+                ShowImageMargin = false,
+                Font = UiTheme.BodyFont
+            };
+
+            var excelItem = _exportMenu.Items.Add("Export to Excel (.xlsx)...");
+            excelItem.Click += ExportExcelButton_Click;
+
+            var bcfItem = _exportMenu.Items.Add("Export to BCF (.bcfzip)...");
+            bcfItem.Click += ExportBcfButton_Click;
+
+            _exportMenu.Items.Add(new ToolStripSeparator());
+
+            var templateItem = _exportMenu.Items.Add("Download Excel template...");
+            templateItem.Click += ExportExcelTemplateButton_Click;
+
+            if (_exportButton != null)
+            {
+                _exportButton.ContextMenuStrip = _exportMenu;
+            }
+        }
+
+        private void DisposeExportMenu()
+        {
+            if (_exportMenu != null)
+            {
+                _exportMenu.Dispose();
+                _exportMenu = null;
+            }
+        }
+
+        private void ExportButton_Click(object sender, EventArgs e)
+        {
+            if (_database == null)
+            {
+                AttachToActiveDocument();
+            }
+
+            if (_exportMenu == null || _exportMenu.IsDisposed)
+            {
+                return;
+            }
+
+            try
+            {
+                if (_exportMenu.Visible)
+                {
+                    _exportMenu.Close();
+                    return;
+                }
+
+                _exportMenu.Show(_exportButton, new Point(0, _exportButton.Height));
+            }
+            catch (Exception exception)
+            {
+                MessageBox.Show(
+                    this,
+                    "Could not open Export menu: " + exception.Message,
+                    "BIM Issue Manager",
+                    MessageBoxButtons.OK,
+                    MessageBoxIcon.Warning);
+            }
+        }
+
+        private void ConfigureViewMenu()
+        {
+            _viewMenu = new ContextMenuStrip
+            {
+                ShowImageMargin = true,
+                Font = UiTheme.BodyFont
+            };
+
+            var gridMenu = new ToolStripMenuItem("Grid Size");
+            var smallGrid = gridMenu.DropDownItems.Add("Small (Compact)");
+            var mediumGrid = gridMenu.DropDownItems.Add("Medium (Normal)");
+            var largeGrid = gridMenu.DropDownItems.Add("Large");
+
+            smallGrid.Click += (s, e) => { _gridSizeSelector.SelectedIndex = 0; };
+            mediumGrid.Click += (s, e) => { _gridSizeSelector.SelectedIndex = 1; };
+            largeGrid.Click += (s, e) => { _gridSizeSelector.SelectedIndex = 2; };
+
+            var rowMenu = new ToolStripMenuItem("Row Density");
+            var compactRow = rowMenu.DropDownItems.Add("Compact");
+            var normalRow = rowMenu.DropDownItems.Add("Normal");
+            var relaxedRow = rowMenu.DropDownItems.Add("Relaxed");
+
+            compactRow.Click += (s, e) => { _rowSizeSelector.SelectedIndex = 0; };
+            normalRow.Click += (s, e) => { _rowSizeSelector.SelectedIndex = 1; };
+            relaxedRow.Click += (s, e) => { _rowSizeSelector.SelectedIndex = 2; };
+
+            _viewMenu.Opening += (s, e) =>
+            {
+                ((ToolStripMenuItem)smallGrid).Checked = _gridSizeSelector.SelectedIndex == 0;
+                ((ToolStripMenuItem)mediumGrid).Checked = _gridSizeSelector.SelectedIndex == 1;
+                ((ToolStripMenuItem)largeGrid).Checked = _gridSizeSelector.SelectedIndex == 2;
+
+                ((ToolStripMenuItem)compactRow).Checked = _rowSizeSelector.SelectedIndex == 0;
+                ((ToolStripMenuItem)normalRow).Checked = _rowSizeSelector.SelectedIndex == 1;
+                ((ToolStripMenuItem)relaxedRow).Checked = _rowSizeSelector.SelectedIndex == 2;
+            };
+
+            _viewMenu.Items.Add(gridMenu);
+            _viewMenu.Items.Add(rowMenu);
+            _viewMenu.Items.Add(new ToolStripSeparator());
+
+            var resetItem = _viewMenu.Items.Add("Reset all filters");
+            resetItem.Click += ClearFiltersButton_Click;
+
+            if (_viewMenuButton != null)
+            {
+                _viewMenuButton.ContextMenuStrip = _viewMenu;
+            }
+        }
+
+        private void DisposeViewMenu()
+        {
+            if (_viewMenu != null)
+            {
+                _viewMenu.Dispose();
+                _viewMenu = null;
+            }
+        }
+
+        private void ViewMenuButton_Click(object sender, EventArgs e)
+        {
+            if (_viewMenu == null || _viewMenu.IsDisposed)
+            {
+                return;
+            }
+
+            try
+            {
+                if (_viewMenu.Visible)
+                {
+                    _viewMenu.Close();
+                    return;
+                }
+
+                _viewMenu.Show(_viewMenuButton, new Point(0, _viewMenuButton.Height));
+            }
+            catch (Exception exception)
+            {
+                MessageBox.Show(
+                    this,
+                    "Could not open View menu: " + exception.Message,
+                    "BIM Issue Manager",
+                    MessageBoxButtons.OK,
+                    MessageBoxIcon.Warning);
             }
         }
 
@@ -1525,6 +1966,11 @@ namespace BIMIssueManager.AddIn.Presentation
 
         private void ToolsButton_Click(object sender, EventArgs e)
         {
+            if (_database == null)
+            {
+                AttachToActiveDocument();
+            }
+
             if (_toolsMenu == null || _toolsMenu.IsDisposed)
             {
                 return;
@@ -2258,6 +2704,21 @@ namespace BIMIssueManager.AddIn.Presentation
 
         private void NewButton_Click(object sender, EventArgs e)
         {
+            if (_database == null)
+            {
+                AttachToActiveDocument();
+                if (_database == null)
+                {
+                    MessageBox.Show(
+                        this,
+                        "Please open a Navisworks model before creating an issue.",
+                        "BIM Issue Manager",
+                        MessageBoxButtons.OK,
+                        MessageBoxIcon.Information);
+                    return;
+                }
+            }
+
             using (var dialog = new IssueEditorForm(null, true, _modelKey))
             {
                 if (dialog.ShowDialog(this) != DialogResult.OK)

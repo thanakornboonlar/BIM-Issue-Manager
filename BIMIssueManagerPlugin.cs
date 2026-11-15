@@ -443,6 +443,10 @@ namespace BIMIssueManager.AddIn
                         if (dockPane.Visible)
                         {
                             dockPane.ActivatePane();
+                            if (dockPane is BIMIssueManagerDockPanePlugin bimDockPane)
+                            {
+                                bimDockPane.Control?.AttachToActiveDocument();
+                            }
                         }
                         return 0;
                     }

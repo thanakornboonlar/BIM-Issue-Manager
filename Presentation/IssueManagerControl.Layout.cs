@@ -66,9 +66,9 @@ namespace BIMIssueManager.AddIn.Presentation
             var header = new Panel
             {
                 Dock = DockStyle.Top,
-                Height = 54,
-                BackColor = UiTheme.Surface,
-                Padding = new Padding(12, 0, 14, 0)
+                Height = 26,
+                BackColor = UiTheme.SurfaceAlt,
+                Padding = new Padding(8, 0, 8, 0)
             };
             header.Paint += (sender, args) => DrawBottomBorder(
                 args.Graphics,
@@ -79,118 +79,64 @@ namespace BIMIssueManager.AddIn.Presentation
                 ColumnCount = 2,
                 RowCount = 1,
                 Dock = DockStyle.Fill,
-                BackColor = UiTheme.Surface
+                BackColor = UiTheme.SurfaceAlt
             };
             layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
             layout.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
 
-            var titleFlow = new FlowLayoutPanel
-            {
-                AutoSize = true,
-                BackColor = UiTheme.Surface,
-                Dock = DockStyle.Fill,
-                FlowDirection = FlowDirection.LeftToRight,
-                Margin = new Padding(0),
-                WrapContents = false
-            };
-            titleFlow.Controls.Add(CreateLogoPanel());
-            titleFlow.Controls.Add(new Label
-            {
-                AutoSize = true,
-                Font = UiTheme.TitleFont,
-                ForeColor = UiTheme.Ink,
-                Margin = new Padding(10, 10, 0, 0),
-                Text = "BIM Issue Manager"
-            });
-
             _modelLabel = new Label
             {
                 AutoSize = true,
+                AutoEllipsis = true,
+                Dock = DockStyle.Fill,
+                TextAlign = ContentAlignment.MiddleLeft,
                 Font = UiTheme.SmallFont,
                 ForeColor = UiTheme.Ink2,
-                Margin = new Padding(0, 17, 2, 0),
-                Text = "Model · " + (_modelDisplayName ?? "No document open")
+                Margin = new Padding(0),
+                Text = "📁 " + (_modelDisplayName ?? "No document open")
             };
 
-            layout.Controls.Add(titleFlow, 0, 0);
-            layout.Controls.Add(_modelLabel, 1, 0);
+            var storageBadge = new Label
+            {
+                AutoSize = true,
+                Dock = DockStyle.Fill,
+                TextAlign = ContentAlignment.MiddleRight,
+                Font = UiTheme.SmallFont,
+                ForeColor = UiTheme.Ink3,
+                Margin = new Padding(0),
+                Text = "SQLite · local data"
+            };
+
+            layout.Controls.Add(_modelLabel, 0, 0);
+            layout.Controls.Add(storageBadge, 1, 0);
             header.Controls.Add(layout);
             return header;
         }
 
-        private static Control CreateLogoPanel()
-        {
-            var logo = new Panel
-            {
-                BackColor = UiTheme.Surface,
-                Margin = new Padding(0, 12, 0, 0),
-                Size = new Size(28, 28)
-            };
-            logo.Paint += (sender, args) =>
-            {
-                args.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
-                var bounds = new Rectangle(0, 0, 27, 27);
-                using (var path = UiTheme.CreateRoundedRectangle(bounds, 7))
-                using (var brush = new SolidBrush(UiTheme.Brand))
-                {
-                    args.Graphics.FillPath(brush, path);
-                }
-
-                TextRenderer.DrawText(
-                    args.Graphics,
-                    "B",
-                    UiTheme.SmallBoldFont,
-                    bounds,
-                    Color.White,
-                    TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
-            };
-            return logo;
-        }
-
         private Control CreateToolbarBar()
         {
-            var toolbar = new Panel
-            {
-                Dock = DockStyle.Top,
-                Height = 48,
-                BackColor = UiTheme.Surface,
-                Padding = new Padding(10, 0, 10, 0)
-            };
-            toolbar.Paint += (sender, args) => DrawBottomBorder(
-                args.Graphics,
-                toolbar.ClientSize);
-
             var bar = new FlowLayoutPanel
             {
-                AutoScroll = false,
+                Dock = DockStyle.Top,
+                AutoSize = true,
+                AutoSizeMode = AutoSizeMode.GrowAndShrink,
                 BackColor = UiTheme.Surface,
-                Dock = DockStyle.Fill,
                 FlowDirection = FlowDirection.LeftToRight,
-                Padding = new Padding(0),
-                WrapContents = false
+                Padding = new Padding(6, 4, 6, 4),
+                Margin = new Padding(0),
+                WrapContents = true
             };
-
-            _newButton = new Button { Text = "New issue" };
-            UiTheme.StylePrimaryButton(_newButton);
-            _newButton.Click += NewButton_Click;
-
-            _refreshButton = new Button { Text = "Refresh" };
-            UiTheme.StyleActionButton(_refreshButton);
-            _refreshButton.Click += (sender, args) => ReloadIssues();
+            bar.Paint += (sender, args) => DrawBottomBorder(
+                args.Graphics,
+                bar.ClientSize);
 
             bar.Controls.Add(_newButton);
-            bar.Controls.Add(_importExcelButton);
-            bar.Controls.Add(CreateToolbarSeparator());
-            bar.Controls.Add(_exportExcelButton);
-            bar.Controls.Add(_exportBcfButton);
-            bar.Controls.Add(_exportExcelTemplateButton);
+            bar.Controls.Add(_importButton);
+            bar.Controls.Add(_exportButton);
             bar.Controls.Add(CreateToolbarSeparator());
             bar.Controls.Add(_dashboardButton);
             bar.Controls.Add(_toolsButton);
-            bar.Controls.Add(CreateToolbarSeparator());
-            bar.Controls.Add(_refreshButton);
-            toolbar.Controls.Add(bar);
-            return toolbar;
+            return bar;
         }
 
         private static Control CreateToolbarSeparator()
@@ -198,68 +144,84 @@ namespace BIMIssueManager.AddIn.Presentation
             return new Panel
             {
                 BackColor = UiTheme.Line,
-                Height = 20,
-                Margin = new Padding(6, 13, 8, 13),
+                Height = 16,
+                Margin = new Padding(2, 4, 2, 4),
                 Width = 1
             };
         }
 
         private Control CreateFilterBar()
         {
-            var bar = new Panel
+            var contentTable = new TableLayoutPanel
             {
-                BackColor = UiTheme.SurfaceAlt,
                 Dock = DockStyle.Top,
-                Height = 54,
-                Padding = new Padding(10, 0, 10, 0)
+                AutoSize = true,
+                AutoSizeMode = AutoSizeMode.GrowAndShrink,
+                BackColor = UiTheme.SurfaceAlt,
+                ColumnCount = 1,
+                RowCount = 2,
+                Margin = new Padding(0),
+                Padding = new Padding(6, 4, 6, 4)
             };
-            bar.Paint += (sender, args) => DrawBottomBorder(
+            contentTable.Paint += (sender, args) => DrawBottomBorder(
                 args.Graphics,
-                bar.ClientSize);
+                contentTable.ClientSize);
+            contentTable.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100F));
+            contentTable.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+            contentTable.RowStyles.Add(new RowStyle(SizeType.AutoSize));
 
-            var layout = new TableLayoutPanel
+            // Row 0: Search input (flex full width) + Refresh button (height 26px)
+            var searchRow = new TableLayoutPanel
             {
-                BackColor = UiTheme.SurfaceAlt,
+                Dock = DockStyle.Top,
+                Height = 26,
                 ColumnCount = 2,
-                Dock = DockStyle.Fill,
-                RowCount = 1
+                RowCount = 1,
+                Margin = new Padding(0, 0, 0, 4),
+                Padding = new Padding(0),
+                BackColor = Color.Transparent
             };
-            layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-            layout.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+            searchRow.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100F));
+            searchRow.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 28F));
+            searchRow.RowStyles.Add(new RowStyle(SizeType.Percent, 100F));
 
-            var left = new FlowLayoutPanel
+            var searchBox = CreateSearchBox();
+            searchBox.Dock = DockStyle.Fill;
+            searchBox.Margin = new Padding(0, 0, 4, 0);
+
+            _refreshButton.Dock = DockStyle.Fill;
+            _refreshButton.Margin = new Padding(0);
+
+            searchRow.Controls.Add(searchBox, 0, 0);
+            searchRow.Controls.Add(_refreshButton, 1, 0);
+
+            // Row 1: Filter pills & View options (FlowLayoutPanel with WrapContents)
+            var optionsRow = new FlowLayoutPanel
             {
+                Dock = DockStyle.Top,
                 AutoSize = true,
+                AutoSizeMode = AutoSizeMode.GrowAndShrink,
                 BackColor = UiTheme.SurfaceAlt,
-                Dock = DockStyle.Fill,
                 FlowDirection = FlowDirection.LeftToRight,
+                WrapContents = true,
                 Margin = new Padding(0),
-                WrapContents = false
+                Padding = new Padding(0)
             };
-            left.Controls.Add(CreateSearchBox());
-            left.Controls.Add(_statusFilter);
-            left.Controls.Add(_priorityFilter);
-            left.Controls.Add(_assigneeFilter);
 
-            var right = new FlowLayoutPanel
-            {
-                AutoSize = true,
-                BackColor = UiTheme.SurfaceAlt,
-                Dock = DockStyle.Fill,
-                FlowDirection = FlowDirection.LeftToRight,
-                Margin = new Padding(0),
-                WrapContents = false
-            };
-            right.Controls.Add(CreateLabeledControl("Grid", _gridSizeSelector));
-            right.Controls.Add(CreateLabeledControl("Rows", _rowSizeSelector));
-            var clearFiltersButton = new Button { Text = "Clear filters" };
-            UiTheme.StyleFilterButton(clearFiltersButton, false);
-            clearFiltersButton.Click += ClearFiltersButton_Click;
-            right.Controls.Add(clearFiltersButton);
+            _statusFilter.Margin = new Padding(0, 1, 3, 1);
+            _priorityFilter.Margin = new Padding(0, 1, 3, 1);
+            _assigneeFilter.Margin = new Padding(0, 1, 5, 1);
+            _viewMenuButton.Margin = new Padding(0, 1, 3, 1);
+            _resetFiltersButton.Margin = new Padding(0, 1, 0, 1);
 
-            layout.Controls.Add(left, 0, 0);
-            layout.Controls.Add(right, 1, 0);
-            bar.Controls.Add(layout);
+            optionsRow.Controls.Add(_statusFilter);
+            optionsRow.Controls.Add(_priorityFilter);
+            optionsRow.Controls.Add(_assigneeFilter);
+            optionsRow.Controls.Add(_viewMenuButton);
+            optionsRow.Controls.Add(_resetFiltersButton);
+
+            contentTable.Controls.Add(searchRow, 0, 0);
+            contentTable.Controls.Add(optionsRow, 0, 1);
 
             _searchTextBox.TextChanged += (sender, args) => ApplyFilters();
             _statusFilter.Click += StatusFilter_Click;
@@ -269,7 +231,7 @@ namespace BIMIssueManager.AddIn.Presentation
             _rowSizeSelector.SelectedIndexChanged += (sender, args) => ApplyRowSize();
             ApplyGridSize();
             ApplyRowSize();
-            return bar;
+            return contentTable;
         }
 
         private Control CreateSearchBox()
@@ -277,9 +239,9 @@ namespace BIMIssueManager.AddIn.Presentation
             var container = new Panel
             {
                 BackColor = UiTheme.Surface,
-                Height = 30,
-                Margin = new Padding(0, 12, 8, 12),
-                Width = 250
+                Height = 26,
+                Margin = new Padding(0),
+                MinimumSize = new Size(100, 26)
             };
             container.Paint += (sender, args) =>
             {
@@ -294,17 +256,62 @@ namespace BIMIssueManager.AddIn.Presentation
                 }
             };
 
+            var searchIcon = new Label
+            {
+                Text = "🔍",
+                AutoSize = true,
+                Font = UiTheme.SmallFont,
+                ForeColor = UiTheme.Ink3,
+                Location = new Point(4, 5),
+                BackColor = Color.Transparent
+            };
+
+            _clearSearchLabel = new Label
+            {
+                Text = "✕",
+                AutoSize = true,
+                Font = UiTheme.SmallBoldFont,
+                ForeColor = UiTheme.Ink3,
+                Cursor = Cursors.Hand,
+                Location = new Point(Math.Max(80, container.ClientSize.Width - 18), 5),
+                Anchor = AnchorStyles.Right | AnchorStyles.Top,
+                BackColor = Color.Transparent,
+                Visible = false
+            };
+            _clearSearchLabel.Click += (sender, args) =>
+            {
+                _searchTextBox.Clear();
+                _searchTextBox.Focus();
+            };
+            _clearSearchLabel.MouseEnter += (sender, args) => _clearSearchLabel.ForeColor = UiTheme.Ink;
+            _clearSearchLabel.MouseLeave += (sender, args) => _clearSearchLabel.ForeColor = UiTheme.Ink3;
+
             _searchTextBox.BorderStyle = BorderStyle.None;
             _searchTextBox.Font = UiTheme.BodyFont;
-            _searchTextBox.Location = new Point(10, 7);
-            _searchTextBox.Width = 228;
+            _searchTextBox.Location = new Point(22, 5);
+            _searchTextBox.Width = Math.Max(50, container.ClientSize.Width - 42);
+            _searchTextBox.Anchor = AnchorStyles.Left | AnchorStyles.Right | AnchorStyles.Top;
+
             _searchTextBox.HandleCreated += (sender, args) =>
                 SendMessage(
                     _searchTextBox.Handle,
                     EmSetCueBanner,
                     new IntPtr(1),
-                    "Search issues...");
+                    "Search issues (Title, ID, Assignee)...");
 
+            _searchTextBox.TextChanged += (sender, args) =>
+            {
+                _clearSearchLabel.Visible = !string.IsNullOrEmpty(_searchTextBox.Text);
+            };
+
+            container.Resize += (sender, args) =>
+            {
+                _searchTextBox.Width = Math.Max(50, container.ClientSize.Width - 42);
+                _clearSearchLabel.Location = new Point(Math.Max(70, container.ClientSize.Width - 18), 5);
+            };
+
+            container.Controls.Add(searchIcon);
+            container.Controls.Add(_clearSearchLabel);
             container.Controls.Add(_searchTextBox);
             return container;
         }
@@ -328,25 +335,25 @@ namespace BIMIssueManager.AddIn.Presentation
                 AutoSizeMode = AutoSizeMode.GrowAndShrink,
                 BackColor = UiTheme.SurfaceAlt,
                 FlowDirection = FlowDirection.LeftToRight,
-                Margin = new Padding(0, 0, 10, 0),
+                Margin = new Padding(0, 0, 8, 0),
                 WrapContents = false
             };
             field.Controls.Add(new Label
             {
                 AutoSize = true,
                 Font = UiTheme.SmallFont,
-                ForeColor = UiTheme.Ink3,
-                Margin = new Padding(0, 19, 6, 0),
-                Text = caption
+                ForeColor = UiTheme.Ink2,
+                Margin = new Padding(0, 5, 4, 0),
+                Text = caption + ":"
             });
-            control.Margin = new Padding(0, 12, 0, 12);
+            control.Margin = new Padding(0);
             if (control is ComboBox comboBox)
             {
                 comboBox.FlatStyle = FlatStyle.Flat;
                 comboBox.BackColor = UiTheme.Surface;
                 comboBox.ForeColor = UiTheme.Ink;
                 comboBox.Font = UiTheme.SmallFont;
-                comboBox.Width = 92;
+                comboBox.Width = 84;
             }
 
             field.Controls.Add(control);

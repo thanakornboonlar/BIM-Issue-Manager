@@ -85,6 +85,7 @@ namespace BIMIssueManager.AddIn
             {
                 if (Instance?._control != null && !Instance._control.IsDisposed)
                 {
+                    Instance._control.AttachToActiveDocument();
                     Instance._control.ReloadIssues();
                 }
             }
