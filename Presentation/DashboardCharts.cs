@@ -5,6 +5,7 @@ using System.Drawing.Drawing2D;
 using System.Globalization;
 using System.Linq;
 using System.Windows.Forms;
+using BIMIssueManager.AddIn.Presentation.Localization;
 
 namespace BIMIssueManager.AddIn.Presentation
 {
@@ -316,9 +317,9 @@ namespace BIMIssueManager.AddIn.Presentation
 
             var centerBounds = new Rectangle(
                 bounds.X + 8,
-                bounds.Y + (bounds.Height / 2) - 22,
+                bounds.Y + (bounds.Height / 2) - 25,
                 Math.Max(10, bounds.Width - 16),
-                28);
+                26);
             TextRenderer.DrawText(
                 e.Graphics,
                 total.ToString(CultureInfo.CurrentCulture),
@@ -329,9 +330,9 @@ namespace BIMIssueManager.AddIn.Presentation
 
             TextRenderer.DrawText(
                 e.Graphics,
-                total == 1 ? "issue" : "issues",
+                total == 1 ? Loc.Get("Dash.DonutIssueOne") : Loc.Get("Dash.DonutIssueMany"),
                 UiTheme.SmallFont,
-                new Rectangle(centerBounds.X, centerBounds.Bottom - 2, centerBounds.Width, 16),
+                new Rectangle(centerBounds.X, centerBounds.Bottom + 1, centerBounds.Width, 20),
                 UiTheme.Ink3,
                 TextFormatFlags.HorizontalCenter | TextFormatFlags.Top);
         }

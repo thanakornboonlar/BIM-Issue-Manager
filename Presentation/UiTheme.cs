@@ -335,8 +335,9 @@ namespace BIMIssueManager.AddIn.Presentation
                 Dock = DockStyle.Fill,
                 Font = MicroBoldFont,
                 ForeColor = Ink3,
-                Text = text.ToUpperInvariant(),
-                TextAlign = ContentAlignment.BottomLeft
+                Text = (text ?? string.Empty).ToUpperInvariant(),
+                TextAlign = ContentAlignment.BottomLeft,
+                UseMnemonic = false
             };
         }
 

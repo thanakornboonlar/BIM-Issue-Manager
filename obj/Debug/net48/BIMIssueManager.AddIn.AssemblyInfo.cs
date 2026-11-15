@@ -13,7 +13,7 @@ using System.Reflection;
 [assembly: System.Reflection.AssemblyCompanyAttribute("BIMIssueManager.AddIn")]
 [assembly: System.Reflection.AssemblyConfigurationAttribute("Debug")]
 [assembly: System.Reflection.AssemblyFileVersionAttribute("1.6.0.0")]
-[assembly: System.Reflection.AssemblyInformationalVersionAttribute("1.6.0.0+9d19f6aad53587b90d5b422f64a2dda9dff0d7c4")]
+[assembly: System.Reflection.AssemblyInformationalVersionAttribute("1.6.0.0+a3d6f0384a19f90266b83010717b0aa0cedfde8a")]
 [assembly: System.Reflection.AssemblyProductAttribute("BIMIssueManager.AddIn")]
 [assembly: System.Reflection.AssemblyTitleAttribute("BIMIssueManager.AddIn")]
 [assembly: System.Reflection.AssemblyVersionAttribute("1.6.0.0")]

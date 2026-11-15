@@ -1,0 +1,402 @@
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using BIMIssueManager.AddIn.Domain;
+using BIMIssueManager.AddIn.Infrastructure.Settings;
+
+namespace BIMIssueManager.AddIn.Presentation.Localization
+{
+    internal static class Loc
+    {
+        private static bool _initialized;
+        private static AppSettings _current = new AppSettings();
+
+        public static event EventHandler LanguageChanged;
+
+        public static AppLanguage CurrentLanguage
+        {
+            get
+            {
+                EnsureInitialized();
+                return _current.Language;
+            }
+        }
+
+        public static DateCalendarMode CurrentDateCalendarMode
+        {
+            get
+            {
+                EnsureInitialized();
+                return _current.DateCalendarMode;
+            }
+        }
+
+        public static bool IsThai => CurrentLanguage == AppLanguage.Thai;
+
+        public static AppSettings GetCurrentSettings()
+        {
+            EnsureInitialized();
+            return _current.Clone();
+        }
+
+        public static void EnsureInitialized()
+        {
+            if (_initialized)
+            {
+                return;
+            }
+
+            _initialized = true;
+            _current = AppSettingsService.Load() ?? new AppSettings();
+        }
+
+        public static void ReloadFromDisk()
+        {
+            _initialized = true;
+            var loaded = AppSettingsService.Load() ?? new AppSettings();
+            var changed = loaded.Language != _current.Language
+                || loaded.DateCalendarMode != _current.DateCalendarMode;
+            _current = loaded;
+            if (changed)
+            {
+                RaiseLanguageChanged();
+            }
+        }
+
+        public static void ApplySettings(AppSettings settings, bool persist = true)
+        {
+            if (settings == null)
+            {
+                throw new ArgumentNullException(nameof(settings));
+            }
+
+            EnsureInitialized();
+            var changed = settings.Language != _current.Language
+                || settings.DateCalendarMode != _current.DateCalendarMode;
+            _current = settings.Clone();
+
+            if (persist)
+            {
+                try
+                {
+                    AppSettingsService.Save(_current);
+                }
+                catch
+                {
+                }
+            }
+
+            if (changed)
+            {
+                RaiseLanguageChanged();
+            }
+        }
+
+        public static void SetLanguage(AppLanguage language, bool persist = true)
+        {
+            EnsureInitialized();
+            var next = _current.Clone();
+            next.Language = language;
+            ApplySettings(next, persist);
+        }
+
+        public static void ToggleLanguage(bool persist = true)
+        {
+            SetLanguage(IsThai ? AppLanguage.English : AppLanguage.Thai, persist);
+        }
+
+        public static string Get(string key)
+        {
+            if (string.IsNullOrEmpty(key))
+            {
+                return string.Empty;
+            }
+
+            EnsureInitialized();
+            IReadOnlyDictionary<string, string> active = IsThai ? StringsTh.All : StringsEn.All;
+            if (active.TryGetValue(key, out string value) && value != null)
+            {
+                return value;
+            }
+
+            if (StringsEn.All.TryGetValue(key, out string fallback) && fallback != null)
+            {
+                return fallback;
+            }
+
+            return key;
+        }
+
+        public static string Format(string key, params object[] args)
+        {
+            string pattern = Get(key);
+            if (args == null || args.Length == 0)
+            {
+                return pattern;
+            }
+
+            return string.Format(CultureInfo.CurrentCulture, pattern, args);
+        }
+
+        public static string Text(string english, string thai)
+        {
+            return IsThai ? (thai ?? english ?? string.Empty) : (english ?? string.Empty);
+        }
+
+        public static string TextFormat(string english, string thai, params object[] args)
+        {
+            string pattern = Text(english, thai);
+            if (args == null || args.Length == 0)
+            {
+                return pattern;
+            }
+
+            return string.Format(CultureInfo.CurrentCulture, pattern, args);
+        }
+
+        public static string Status(IssueStatus status)
+        {
+            switch (status)
+            {
+                case IssueStatus.Open:
+                    return Get("Enum.Status.Open");
+                case IssueStatus.InProgress:
+                    return Get("Enum.Status.InProgress");
+                case IssueStatus.Resolved:
+                    return Get("Enum.Status.Resolved");
+                case IssueStatus.Closed:
+                    return Get("Enum.Status.Closed");
+                default:
+                    return status.ToString();
+            }
+        }
+
+        public static string Priority(IssuePriority priority)
+        {
+            switch (priority)
+            {
+                case IssuePriority.Low:
+                    return Get("Enum.Priority.Low");
+                case IssuePriority.Normal:
+                    return Get("Enum.Priority.Normal");
+                case IssuePriority.High:
+                    return Get("Enum.Priority.High");
+                case IssuePriority.Critical:
+                    return Get("Enum.Priority.Critical");
+                default:
+                    return priority.ToString();
+            }
+        }
+
+        public static string Source(IssueSourceType sourceType)
+        {
+            switch (sourceType)
+            {
+                case IssueSourceType.Manual:
+                    return Get("Enum.Source.Manual");
+                case IssueSourceType.Clash:
+                    return Get("Enum.Source.Clash");
+                case IssueSourceType.Bcf:
+                    return Get("Enum.Source.Bcf");
+                case IssueSourceType.Viewpoint:
+                    return Get("Enum.Source.Viewpoint");
+                default:
+                    return sourceType.ToString();
+            }
+        }
+
+        public static string RootCausePresetLabel(string value)
+        {
+            if (string.IsNullOrWhiteSpace(value))
+            {
+                return string.Empty;
+            }
+
+            string trimmed = value.Trim();
+            if (!IsThai)
+            {
+                return trimmed;
+            }
+
+            if (string.Equals(trimmed, "Design Conflict", StringComparison.OrdinalIgnoreCase))
+            {
+                return Get("RootCause.DesignConflict");
+            }
+
+            if (string.Equals(trimmed, "Clearance / Space", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(trimmed, "Clearance / Access", StringComparison.OrdinalIgnoreCase))
+            {
+                return Get("RootCause.ClearanceSpace");
+            }
+
+            if (string.Equals(trimmed, "Modeling Oversight", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(trimmed, "Modeling Error", StringComparison.OrdinalIgnoreCase))
+            {
+                return Get("RootCause.ModelingOversight");
+            }
+
+            if (string.Equals(trimmed, "Constructability", StringComparison.OrdinalIgnoreCase))
+            {
+                return Get("RootCause.Constructability");
+            }
+
+            if (string.Equals(trimmed, "Missing Info", StringComparison.OrdinalIgnoreCase))
+            {
+                return Get("RootCause.MissingInfo");
+            }
+
+            if (string.Equals(trimmed, "Code Compliance", StringComparison.OrdinalIgnoreCase))
+            {
+                return "ข้อกำหนด / มาตรฐานกฎหมาย";
+            }
+
+            if (string.Equals(trimmed, "Unspecified", StringComparison.OrdinalIgnoreCase))
+            {
+                return Get("Common.Unspecified");
+            }
+
+            return trimmed;
+        }
+
+        public static string RootCauseCanonicalFromInput(string input)
+        {
+            if (string.IsNullOrWhiteSpace(input))
+            {
+                return string.Empty;
+            }
+
+            string trimmed = input.Trim();
+            var pairs = new (string Canonical, string Key)[]
+            {
+                ("Design Conflict", "RootCause.DesignConflict"),
+                ("Clearance / Space", "RootCause.ClearanceSpace"),
+                ("Modeling Oversight", "RootCause.ModelingOversight"),
+                ("Constructability", "RootCause.Constructability"),
+                ("Missing Info", "RootCause.MissingInfo")
+            };
+
+            foreach (var pair in pairs)
+            {
+                if (string.Equals(trimmed, pair.Canonical, StringComparison.OrdinalIgnoreCase)
+                    || string.Equals(trimmed, StringsEn.All[pair.Key], StringComparison.OrdinalIgnoreCase)
+                    || string.Equals(trimmed, StringsTh.All[pair.Key], StringComparison.OrdinalIgnoreCase))
+                {
+                    return pair.Canonical;
+                }
+            }
+
+            return trimmed;
+        }
+
+        public static string HistoryAction(string action)
+        {
+            if (string.IsNullOrWhiteSpace(action) || !IsThai)
+            {
+                return action ?? string.Empty;
+            }
+
+            switch (action.Trim())
+            {
+                case "Created":
+                    return "สร้างประเด็น";
+                case "Updated":
+                    return "แก้ไขข้อมูล";
+                case "Status Changed":
+                    return "เปลี่ยนสถานะ";
+                case "Restored":
+                    return "กู้คืนข้อมูล";
+                default:
+                    return action;
+            }
+        }
+
+        public static string HistoryField(string fieldName)
+        {
+            if (string.IsNullOrWhiteSpace(fieldName) || !IsThai)
+            {
+                return fieldName ?? string.Empty;
+            }
+
+            switch (fieldName.Trim())
+            {
+                case "Title":
+                    return "หัวข้อ";
+                case "Description":
+                    return "รายละเอียด";
+                case "Status":
+                    return "สถานะ";
+                case "Priority":
+                    return "ความสำคัญ";
+                case "Assignee":
+                    return "ผู้รับผิดชอบ";
+                case "DueDate":
+                case "Due date":
+                    return "กำหนดเสร็จ";
+                case "Level":
+                    return "ชั้น (Level)";
+                case "Location":
+                    return "ตำแหน่ง";
+                case "RootCause":
+                case "Root cause":
+                    return "สาเหตุหลัก";
+                case "ViewpointReference":
+                case "Viewpoint":
+                    return "มุมมอง (Viewpoint)";
+                case "PinPosition":
+                case "Pin":
+                    return "หมุด 3D";
+                default:
+                    return fieldName;
+            }
+        }
+
+        public static string FormatShortDate(DateTime date)
+        {
+            EnsureInitialized();
+            if (!IsThai && _current.DateCalendarMode == DateCalendarMode.GregorianCE)
+            {
+                return date.ToString("d", CultureInfo.CurrentCulture);
+            }
+
+            int year = _current.DateCalendarMode == DateCalendarMode.ThaiSystemBE
+                ? date.Year + 543
+                : date.Year;
+            return string.Format(
+                CultureInfo.InvariantCulture,
+                "{0:D2}/{1:D2}/{2:D4}",
+                date.Day,
+                date.Month,
+                year);
+        }
+
+        public static string FormatLocalDateTime(DateTime utcOrLocal)
+        {
+            DateTime local = utcOrLocal.Kind == DateTimeKind.Utc
+                ? utcOrLocal.ToLocalTime()
+                : utcOrLocal;
+            EnsureInitialized();
+            if (!IsThai && _current.DateCalendarMode == DateCalendarMode.GregorianCE)
+            {
+                return local.ToString("g", CultureInfo.CurrentCulture);
+            }
+
+            return string.Format(
+                CultureInfo.InvariantCulture,
+                "{0} {1:D2}:{2:D2}",
+                FormatShortDate(local),
+                local.Hour,
+                local.Minute);
+        }
+
+        private static void RaiseLanguageChanged()
+        {
+            try
+            {
+                LanguageChanged?.Invoke(null, EventArgs.Empty);
+            }
+            catch
+            {
+            }
+        }
+    }
+}

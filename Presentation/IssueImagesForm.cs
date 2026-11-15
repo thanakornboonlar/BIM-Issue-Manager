@@ -11,6 +11,7 @@ using System.Windows.Forms;
 using Autodesk.Navisworks.Api;
 using BIMIssueManager.AddIn.Domain;
 using BIMIssueManager.AddIn.Infrastructure.Images;
+using BIMIssueManager.AddIn.Presentation.Localization;
 
 namespace BIMIssueManager.AddIn.Presentation
 {
@@ -75,7 +76,7 @@ namespace BIMIssueManager.AddIn.Presentation
             };
             _removeButton = new Button
             {
-                Text = "Remove selected",
+                Text = Loc.Text("Remove selected", "ลบรูปที่เลือก"),
                 AutoSize = true,
                 Enabled = false
             };
@@ -90,11 +91,13 @@ namespace BIMIssueManager.AddIn.Presentation
                 Font = UiTheme.SmallFont,
                 ForeColor = UiTheme.Ink3,
                 Padding = new Padding(8, 0, 0, 0),
-                Text = "No image selected",
+                Text = Loc.Text("No image selected", "ยังไม่ได้เลือกรูปภาพ"),
                 TextAlign = ContentAlignment.MiddleLeft
             };
 
-            Text = (_viewOnly ? "View Issue Images - " : "Issue Images - ")
+            Text = Loc.Text(
+                _viewOnly ? "View Issue Images - " : "Issue Images - ",
+                _viewOnly ? "ดูรูปภาพประเด็น - " : "จัดการรูปภาพประเด็น - ")
                 + issue.Title;
             StartPosition = FormStartPosition.CenterParent;
             Width = 980;
@@ -134,8 +137,8 @@ namespace BIMIssueManager.AddIn.Presentation
                 Font = UiTheme.SmallFont,
                 ForeColor = UiTheme.Ink2,
                 Text = _viewOnly
-                    ? "Select a snapshot to view it."
-                    : "Snapshots of the current Navisworks view for this issue",
+                    ? Loc.Text("Select a snapshot to view it.", "เลือกรูปภาพเพื่อดูตัวอย่างขนาดใหญ่")
+                    : Loc.Text("Snapshots of the current Navisworks view for this issue", "รูปภาพมุมมอง Navisworks สำหรับประเด็นนี้"),
                 TextAlign = ContentAlignment.MiddleLeft
             };
 
@@ -163,23 +166,23 @@ namespace BIMIssueManager.AddIn.Presentation
                 Padding = new Padding(0, 2, 0, 0),
                 WrapContents = true
             };
-            var captureButton = new Button { Text = "Capture current view" };
+            var captureButton = new Button { Text = Loc.Get("Editor.CaptureSnapshot") };
             UiTheme.StylePrimaryButton(captureButton);
             _editImageButton = new Button
             {
-                Text = "Edit selected image",
+                Text = Loc.Text("Edit selected image", "แก้ไข/วาดลงรูป"),
                 Enabled = false
             };
             UiTheme.StyleActionButton(_editImageButton);
             _paintButton = new Button
             {
-                Text = "Edit in Paint",
+                Text = Loc.Text("Edit in Paint", "เปิดแก้ใน Paint"),
                 Enabled = false
             };
             UiTheme.StyleActionButton(_paintButton);
-            _removeButton.Text = "Remove";
+            _removeButton.Text = Loc.Get("Editor.RemoveSnapshot");
             UiTheme.StyleDangerButton(_removeButton);
-            var closeButton = new Button { Text = "Close" };
+            var closeButton = new Button { Text = Loc.Get("Common.Close") };
             UiTheme.StyleActionButton(closeButton);
             _editImageButton.Visible = !_viewOnly;
             _paintButton.Visible = !_viewOnly;
@@ -286,7 +289,7 @@ namespace BIMIssueManager.AddIn.Presentation
                 _paintButton.Enabled = false;
                 ClearPreview();
                 _statusLabel.Text = _viewOnly
-                    ? "No images are attached to this issue."
+                    ? Loc.Text("No images are attached to this issue.", "ไม่มีรูปภาพแนบในประเด็นนี้")
                     : string.Empty;
             }
         }
@@ -307,7 +310,7 @@ namespace BIMIssueManager.AddIn.Presentation
             }
             catch (Exception exception) when (IsImageOperationError(exception))
             {
-                _statusLabel.Text = "One or more image thumbnails could not be loaded.";
+                _statusLabel.Text = Loc.Text("One or more image thumbnails could not be loaded.", "ไม่สามารถโหลดภาพขนาดย่อบางรูปได้");
             }
 
             var card = new Panel
@@ -359,11 +362,11 @@ namespace BIMIssueManager.AddIn.Presentation
                 Font = UiTheme.SmallFont,
                 ForeColor = UiTheme.Ink2,
                 Text = string.Format(
-                    "Snapshot {0}{1}\r\n{2}{3}",
+                    Loc.Text("Snapshot {0}{1}\r\n{2}{3}", "ภาพที่ {0}{1}\r\n{2}{3}"),
                     index + 1,
-                    index == 0 ? " · Primary" : string.Empty,
-                    issueImage.CreatedAtUtc.ToLocalTime().ToString("g"),
-                    thumbnail == null ? "\r\nPreview unavailable" : string.Empty),
+                    index == 0 ? Loc.Text(" · Primary", " · ภาพหลัก") : string.Empty,
+                    Loc.FormatLocalDateTime(issueImage.CreatedAtUtc),
+                    thumbnail == null ? Loc.Text("\r\nPreview unavailable", "\r\nไม่สามารถแสดงตัวอย่างได้") : string.Empty),
                 TextAlign = ContentAlignment.MiddleCenter,
                 Tag = index
             };
@@ -517,7 +520,7 @@ namespace BIMIssueManager.AddIn.Presentation
                     reorderedImages.Select(image => image.Id).ToList()))
                 {
                     LoadImages(selectedImageId);
-                    _statusLabel.Text = "Image order saved.";
+                    _statusLabel.Text = Loc.Text("Image order saved.", "บันทึกลำดับรูปภาพแล้ว");
                 }
             }
             catch (Exception exception) when (IsImageOperationError(exception))
@@ -617,12 +620,13 @@ namespace BIMIssueManager.AddIn.Presentation
             _editImageButton.Enabled = _removeButton.Enabled;
             _paintButton.Enabled = _removeButton.Enabled;
             _previewCaption.Text = index >= 0 && index < _images.Count
-                ? string.Format(
+                ? Loc.TextFormat(
                     "Snapshot {0}{1} — captured {2}",
+                    "ภาพที่ {0}{1} — บันทึกเมื่อ {2}",
                     index + 1,
-                    index == 0 ? " (primary)" : string.Empty,
-                    _images[index].CreatedAtUtc.ToLocalTime().ToString("g"))
-                : "No image selected";
+                    index == 0 ? Loc.Text(" (primary)", " (ภาพหลัก)") : string.Empty,
+                    Loc.FormatLocalDateTime(_images[index].CreatedAtUtc))
+                : Loc.Text("No image selected", "ยังไม่ได้เลือกรูปภาพ");
             foreach (Control control in _imagesGallery.Controls)
             {
                 var card = control as Panel;
@@ -659,7 +663,7 @@ namespace BIMIssueManager.AddIn.Presentation
             var path = _imageService.GetImagePath(_images[index]);
             if (!File.Exists(path))
             {
-                _statusLabel.Text = "Image file is missing.";
+                _statusLabel.Text = Loc.Text("Image file is missing.", "ไม่พบไฟล์รูปภาพ");
                 return;
             }
 
@@ -674,7 +678,7 @@ namespace BIMIssueManager.AddIn.Presentation
             }
             catch (Exception exception) when (IsImageOperationError(exception))
             {
-                _statusLabel.Text = "Could not load this image.";
+                _statusLabel.Text = Loc.Text("Could not load this image.", "ไม่สามารถโหลดรูปภาพนี้ได้");
                 ShowImageError(exception);
             }
         }
@@ -748,8 +752,8 @@ namespace BIMIssueManager.AddIn.Presentation
             {
                 MessageBox.Show(
                     this,
-                    "Navisworks does not have an active view.",
-                    "BIM Issue Manager",
+                    Loc.Text("Navisworks does not have an active view.", "Navisworks ไม่มีมุมมองที่เปิดใช้งานอยู่"),
+                    Loc.Get("Common.AppTitle"),
                     MessageBoxButtons.OK,
                     MessageBoxIcon.Warning);
                 return;
@@ -766,14 +770,14 @@ namespace BIMIssueManager.AddIn.Presentation
                     if (snapshot == null)
                     {
                         throw new InvalidOperationException(
-                            "Navisworks did not return an image for the current view.");
+                            Loc.Text("Navisworks did not return an image for the current view.", "Navisworks ไม่ได้ส่งคืนภาพจากมุมมองปัจจุบัน"));
                     }
 
                     _imageService.AddSnapshot(_issue.Id, snapshot);
                 }
 
                 LoadImages();
-                _statusLabel.Text = "Snapshot captured.";
+                _statusLabel.Text = Loc.Text("Snapshot captured.", "จับภาพหน้าจอแล้ว");
             }
             catch (Exception exception) when (IsImageOperationError(exception))
             {
@@ -793,7 +797,7 @@ namespace BIMIssueManager.AddIn.Presentation
             var imagePath = _imageService.GetImagePath(image);
             if (!File.Exists(imagePath))
             {
-                _statusLabel.Text = "Image file is missing.";
+                _statusLabel.Text = Loc.Text("Image file is missing.", "ไม่พบไฟล์รูปภาพ");
                 return;
             }
 
@@ -807,7 +811,7 @@ namespace BIMIssueManager.AddIn.Presentation
             }
             catch (Exception exception) when (IsImageOperationError(exception))
             {
-                _statusLabel.Text = "Could not load this image.";
+                _statusLabel.Text = Loc.Text("Could not load this image.", "ไม่สามารถโหลดรูปภาพนี้ได้");
                 ShowImageError(exception);
                 return;
             }
@@ -831,7 +835,7 @@ namespace BIMIssueManager.AddIn.Presentation
                     }
 
                     LoadImages(image.Id);
-                    _statusLabel.Text = "Image updated.";
+                    _statusLabel.Text = Loc.Text("Image updated.", "อัปเดตรูปภาพแล้ว");
                 }
                 catch (Exception exception) when (IsImageOperationError(exception))
                 {
@@ -861,7 +865,7 @@ namespace BIMIssueManager.AddIn.Presentation
 
             if (_paintWatchTimer != null)
             {
-                _statusLabel.Text = "Finish the current Paint session before editing another image.";
+                _statusLabel.Text = Loc.Text("Finish the current Paint session before editing another image.", "กรุณาปิดการแก้ไขใน Paint รอบปัจจุบันก่อนแก้ไขรูปอื่น");
                 return;
             }
 
@@ -869,7 +873,7 @@ namespace BIMIssueManager.AddIn.Presentation
             var imagePath = _imageService.GetImagePath(image);
             if (!File.Exists(imagePath))
             {
-                _statusLabel.Text = "Image file is missing.";
+                _statusLabel.Text = Loc.Text("Image file is missing.", "ไม่พบไฟล์รูปภาพ");
                 return;
             }
 
@@ -892,7 +896,7 @@ namespace BIMIssueManager.AddIn.Presentation
             _paintWatchTimer.Tick += PaintWatchTimer_Tick;
             _paintWatchTimer.Start();
             _statusLabel.Text =
-                "Editing in Paint. Save the image in Paint to update this snapshot.";
+                Loc.Text("Editing in Paint. Save the image in Paint to update this snapshot.", "กำลังแก้ไขใน Paint — กดบันทึก (Save) ใน Paint เพื่ออัปเดตภาพ");
         }
 
         private static void LaunchPaint(string imagePath)
@@ -947,7 +951,7 @@ namespace BIMIssueManager.AddIn.Presentation
             {
                 _imageService.RegisterImageEdit(_issue.Id, image);
                 LoadImages(image.Id);
-                _statusLabel.Text = "Image updated in Paint.";
+                _statusLabel.Text = Loc.Text("Image updated in Paint.", "อัปเดตรูปภาพจาก Paint แล้ว");
             }
             catch (Exception exception) when (IsImageOperationError(exception))
             {
@@ -1020,8 +1024,10 @@ namespace BIMIssueManager.AddIn.Presentation
 
             var confirmation = MessageBox.Show(
                 this,
-                "Remove this snapshot from the issue and delete its managed image file?",
-                "Remove issue image",
+                Loc.Text(
+                    "Remove this snapshot from the issue and delete its managed image file?",
+                    "ต้องการลบรูปภาพนี้ออกจากประเด็นและลบไฟล์รูปภาพหรือไม่?"),
+                Loc.Text("Remove issue image", "ลบรูปภาพประเด็น"),
                 MessageBoxButtons.YesNo,
                 MessageBoxIcon.Warning);
             if (confirmation != DialogResult.Yes)
@@ -1033,7 +1039,7 @@ namespace BIMIssueManager.AddIn.Presentation
             {
                 _imageService.RemoveImage(_issue.Id, _images[index]);
                 LoadImages();
-                _statusLabel.Text = "Snapshot removed.";
+                _statusLabel.Text = Loc.Text("Snapshot removed.", "ลบรูปภาพแล้ว");
             }
             catch (Exception exception) when (IsImageOperationError(exception))
             {
@@ -1061,8 +1067,10 @@ namespace BIMIssueManager.AddIn.Presentation
             {
                 MessageBox.Show(
                     this,
-                    "Please open and save a Navisworks document before capturing a snapshot.",
-                    "BIM Issue Manager",
+                    Loc.Text(
+                        "Please open and save a Navisworks document before capturing a snapshot.",
+                        "กรุณาเปิดและบันทึกไฟล์ Navisworks ก่อนจับภาพหน้าจอ"),
+                    Loc.Get("Common.AppTitle"),
                     MessageBoxButtons.OK,
                     MessageBoxIcon.Warning);
                 return null;
@@ -1075,8 +1083,10 @@ namespace BIMIssueManager.AddIn.Presentation
             {
                 MessageBox.Show(
                     this,
-                    "The active Navisworks document does not match the model linked to this issue list.",
-                    "BIM Issue Manager",
+                    Loc.Text(
+                        "The active Navisworks document does not match the model linked to this issue list.",
+                        "ไฟล์ Navisworks ที่เปิดอยู่ไม่ตรงกับโมเดลที่เชื่อมโยงกับรายการประเด็นนี้"),
+                    Loc.Get("Common.AppTitle"),
                     MessageBoxButtons.OK,
                     MessageBoxIcon.Warning);
                 return null;
@@ -1099,8 +1109,8 @@ namespace BIMIssueManager.AddIn.Presentation
         {
             MessageBox.Show(
                 this,
-                "The issue image operation failed." + Environment.NewLine + exception.Message,
-                "BIM Issue Manager",
+                Loc.Text("The issue image operation failed.", "การทำงานกับรูปภาพประเด็นล้มเหลว") + Environment.NewLine + exception.Message,
+                Loc.Get("Common.AppTitle"),
                 MessageBoxButtons.OK,
                 MessageBoxIcon.Error);
         }

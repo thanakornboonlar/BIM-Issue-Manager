@@ -17,11 +17,13 @@ namespace BIMIssueManager.AddIn.Domain
         {
             switch (status)
             {
-                case IssueStatus.Open: return "Open";
-                case IssueStatus.InProgress: return "In Progress";
-                case IssueStatus.Resolved: return "Resolved";
-                case IssueStatus.Closed: return "Closed";
-                default: throw new ArgumentOutOfRangeException(nameof(status));
+                case IssueStatus.Open:
+                case IssueStatus.InProgress:
+                case IssueStatus.Resolved:
+                case IssueStatus.Closed:
+                    return BIMIssueManager.AddIn.Presentation.Localization.Loc.Status(status);
+                default:
+                    throw new ArgumentOutOfRangeException(nameof(status));
             }
         }
     }

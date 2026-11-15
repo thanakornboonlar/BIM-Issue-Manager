@@ -3,6 +3,7 @@ using System.Drawing;
 using System.Globalization;
 using System.Windows.Forms;
 using BIMIssueManager.AddIn.Infrastructure.Excel;
+using BIMIssueManager.AddIn.Presentation.Localization;
 
 namespace BIMIssueManager.AddIn.Presentation
 {
@@ -23,27 +24,29 @@ namespace BIMIssueManager.AddIn.Presentation
             _placeInCellButton = new RadioButton { AutoSize = true, Checked = true };
             _floatingButton = new RadioButton { AutoSize = true };
 
-            Text = "Excel image options";
+            Text = Loc.Text("Excel image options", "ตัวเลือกการส่งออกรูปภาพใน Excel");
             StartPosition = FormStartPosition.CenterParent;
             FormBorderStyle = FormBorderStyle.FixedDialog;
             MaximizeBox = false;
             MinimizeBox = false;
             ShowInTaskbar = false;
-            ClientSize = new Size(500, 316);
+            ClientSize = new Size(520, 326);
             UiTheme.ApplyForm(this);
 
             _placeInCellCard = CreateOptionCard(
                 _placeInCellButton,
-                "Place in cell",
-                "RECOMMENDED",
-                "The picture is stored inside the cell using rich values. "
-                    + "Requires Microsoft 365; older Excel shows #VALUE!.");
+                Loc.Text("Place in cell", "ฝังรูปลงในเซลล์ (Place in cell)"),
+                Loc.Text("RECOMMENDED", "แนะนำ"),
+                Loc.Text(
+                    "The picture is stored inside the cell using rich values. Requires Microsoft 365; older Excel shows #VALUE!.",
+                    "เก็บรูปภาพไว้ภายในเซลล์โดยตรง เหมาะกับ Microsoft 365 (Excel รุ่นเก่าอาจแสดง #VALUE!)"));
             _floatingCard = CreateOptionCard(
                 _floatingButton,
-                "Floating picture in cell",
+                Loc.Text("Floating picture in cell", "วางรูปภาพลอยในเซลล์ (Floating)"),
                 null,
-                "Anchors a normal picture to the cell. Works in every Excel version "
-                    + "but the picture stays a floating object.");
+                Loc.Text(
+                    "Anchors a normal picture to the cell. Works in every Excel version but the picture stays a floating object.",
+                    "ยึดรูปภาพปกติไว้กับตำแหน่งเซลล์ เปิดได้ใน Excel ทุกเวอร์ชันโดยรูปภาพจะเป็นวัตถุแยก"));
 
             BuildLayout();
             _placeInCellButton.CheckedChanged += (sender, args) =>
@@ -96,7 +99,7 @@ namespace BIMIssueManager.AddIn.Presentation
                 Dock = DockStyle.Fill,
                 Font = UiTheme.TitleFont,
                 ForeColor = UiTheme.Ink,
-                Text = "How should issue images be written?",
+                Text = Loc.Text("How should issue images be written?", "ต้องการบันทึกรูปภาพประเด็นใน Excel แบบใด?"),
                 TextAlign = ContentAlignment.MiddleLeft
             }, 0, 0);
             header.Controls.Add(new Label
@@ -105,7 +108,7 @@ namespace BIMIssueManager.AddIn.Presentation
                 Dock = DockStyle.Fill,
                 Font = UiTheme.SmallFont,
                 ForeColor = UiTheme.Ink3,
-                Text = "The choice applies to the images included in this export.",
+                Text = Loc.Text("The choice applies to the images included in this export.", "ตัวเลือกนี้จะมีผลกับรูปภาพทั้งหมดในการส่งออกครั้งนี้"),
                 TextAlign = ContentAlignment.TopLeft
             }, 0, 1);
 
@@ -142,18 +145,18 @@ namespace BIMIssueManager.AddIn.Presentation
                 Font = UiTheme.SmallFont,
                 ForeColor = UiTheme.Ink3,
                 Text = _imageCount > 0
-                    ? string.Format(
-                        CultureInfo.CurrentCulture,
+                    ? Loc.TextFormat(
                         "Applies to {0} issue(s) with an image.",
+                        "ใช้กับ {0} ประเด็นที่มีรูปภาพ",
                         _imageCount)
                     : string.Empty,
                 TextAlign = ContentAlignment.MiddleLeft
             };
 
-            var cancelButton = new Button { Text = "Cancel" };
+            var cancelButton = new Button { Text = Loc.Get("Common.Cancel") };
             UiTheme.StyleActionButton(cancelButton);
             cancelButton.DialogResult = DialogResult.Cancel;
-            var exportButton = new Button { Text = "Export" };
+            var exportButton = new Button { Text = Loc.Text("Export", "ส่งออก") };
             UiTheme.StylePrimaryButton(exportButton);
             exportButton.Click += (sender, args) =>
             {

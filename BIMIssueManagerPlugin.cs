@@ -10,6 +10,7 @@ using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using BIMIssueManager.AddIn.Infrastructure.SQLite;
 using BIMIssueManager.AddIn.Presentation;
+using BIMIssueManager.AddIn.Presentation.Localization;
 
 namespace BIMIssueManager.AddIn
 {
@@ -534,11 +535,14 @@ namespace BIMIssueManager.AddIn
 
         private static void ShowStartupError(Exception exception)
         {
+            Loc.EnsureInitialized();
             MessageBox.Show(
-                "BIM Issue Manager could not open the issue database."
+                Loc.Text(
+                    "BIM Issue Manager could not open the issue database.",
+                    "BIM Issue Manager ไม่สามารถเปิดฐานข้อมูลปัญหาได้")
                     + Environment.NewLine
                     + exception,
-                "BIM Issue Manager",
+                Loc.Get("Common.AppTitle"),
                 MessageBoxButtons.OK,
                 MessageBoxIcon.Error);
         }

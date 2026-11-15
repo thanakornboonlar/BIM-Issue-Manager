@@ -2,6 +2,7 @@ using System;
 using System.ComponentModel;
 using System.Globalization;
 using System.Windows.Forms;
+using BIMIssueManager.AddIn.Presentation.Localization;
 
 namespace BIMIssueManager.AddIn.Presentation
 {
@@ -107,7 +108,7 @@ namespace BIMIssueManager.AddIn.Presentation
                     return parsedDate.Date;
                 }
 
-                throw new FormatException("Enter a valid due date.");
+                throw new FormatException(Loc.Text("Enter a valid due date.", "กรุณาระบุวันครบกำหนดที่ถูกต้อง"));
             }
 
             return base.ParseFormattedValue(
@@ -174,7 +175,7 @@ namespace BIMIssueManager.AddIn.Presentation
                         return;
                     }
 
-                    throw new FormatException("Enter a valid due date.");
+                    throw new FormatException(Loc.Text("Enter a valid due date.", "กรุณาระบุวันครบกำหนดที่ถูกต้อง"));
                 }
             }
         }

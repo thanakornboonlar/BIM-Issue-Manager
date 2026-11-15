@@ -5,6 +5,7 @@ using System.Linq;
 using System.Windows.Forms;
 using BIMIssueManager.AddIn.Domain;
 using BIMIssueManager.AddIn.Infrastructure.Excel;
+using BIMIssueManager.AddIn.Presentation.Localization;
 
 namespace BIMIssueManager.AddIn.Presentation
 {
@@ -21,7 +22,7 @@ namespace BIMIssueManager.AddIn.Presentation
             _rows = rows ?? throw new ArgumentNullException(nameof(rows));
             _importButton = new Button
             {
-                Text = "Import valid rows",
+                Text = Loc.Text("Import valid rows", "นำเข้าแถวที่ถูกต้อง"),
                 AutoSize = true,
                 Enabled = rows.Any(row => row.IsImportable)
             };
@@ -32,7 +33,7 @@ namespace BIMIssueManager.AddIn.Presentation
                 TextAlign = ContentAlignment.MiddleLeft
             };
 
-            Text = "Excel Import Preview";
+            Text = Loc.Text("Excel Import Preview", "ตัวอย่างก่อนนำเข้า Excel");
             StartPosition = FormStartPosition.CenterParent;
             Width = 1080;
             Height = 580;
@@ -55,7 +56,7 @@ namespace BIMIssueManager.AddIn.Presentation
             };
             var cancelButton = new Button
             {
-                Text = "Cancel",
+                Text = Loc.Get("Common.Cancel"),
                 AutoSize = true,
                 DialogResult = DialogResult.Cancel
             };
@@ -86,17 +87,17 @@ namespace BIMIssueManager.AddIn.Presentation
                 RowHeadersVisible = false,
                 SelectionMode = DataGridViewSelectionMode.FullRowSelect
             };
-            grid.Columns.Add(CreateColumn("Row", "RowNumber", 55));
-            grid.Columns.Add(CreateColumn("Title", "Title", 180));
-            grid.Columns.Add(CreateColumn("Status", "Status", 85));
-            grid.Columns.Add(CreateColumn("Priority", "Priority", 80));
-            grid.Columns.Add(CreateColumn("Assignee", "Assignee", 110));
-            grid.Columns.Add(CreateColumn("Due date", "DueDate", 95));
-            grid.Columns.Add(CreateColumn("Level", "Level", 95));
-            grid.Columns.Add(CreateColumn("Location", "Location", 110));
-            grid.Columns.Add(CreateColumn("Source", "SourceType", 80));
-            grid.Columns.Add(CreateColumn("Result", "Result", 150));
-            grid.Columns.Add(CreateColumn("Details", "Details", 280));
+            grid.Columns.Add(CreateColumn(Loc.Text("Row", "แถว"), "RowNumber", 55));
+            grid.Columns.Add(CreateColumn(Loc.Get("Grid.Title"), "Title", 180));
+            grid.Columns.Add(CreateColumn(Loc.Get("Grid.Status"), "Status", 85));
+            grid.Columns.Add(CreateColumn(Loc.Get("Grid.Priority"), "Priority", 80));
+            grid.Columns.Add(CreateColumn(Loc.Get("Grid.Assignee"), "Assignee", 110));
+            grid.Columns.Add(CreateColumn(Loc.Get("Grid.DueDate"), "DueDate", 95));
+            grid.Columns.Add(CreateColumn(Loc.Get("Grid.Level"), "Level", 95));
+            grid.Columns.Add(CreateColumn(Loc.Get("Grid.Location"), "Location", 110));
+            grid.Columns.Add(CreateColumn(Loc.Get("Grid.Source"), "SourceType", 80));
+            grid.Columns.Add(CreateColumn(Loc.Text("Result", "ผลลัพธ์"), "Result", 150));
+            grid.Columns.Add(CreateColumn(Loc.Text("Details", "รายละเอียด"), "Details", 280));
             return grid;
         }
 
@@ -123,8 +124,9 @@ namespace BIMIssueManager.AddIn.Presentation
                     "Duplicate source - skipped",
                     StringComparison.Ordinal));
             var invalidCount = rows.Count - readyCount - duplicateCount;
-            return string.Format(
+            return Loc.TextFormat(
                 "Rows: {0}    Ready: {1}    Duplicate sources (will skip): {2}    Invalid: {3}",
+                "แถวทั้งหมด: {0}    พร้อมนำเข้า: {1}    รายการซ้ำ (ข้าม): {2}    ข้อมูลไม่สมบูรณ์: {3}",
                 rows.Count,
                 readyCount,
                 duplicateCount,

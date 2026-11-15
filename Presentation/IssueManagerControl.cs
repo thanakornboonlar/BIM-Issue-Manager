@@ -18,6 +18,7 @@ using BIMIssueManager.AddIn.Infrastructure.Images;
 using BIMIssueManager.AddIn.Infrastructure.Pushpins;
 using BIMIssueManager.AddIn.Infrastructure.SQLite;
 using BIMIssueManager.AddIn.Infrastructure.Viewpoints;
+using BIMIssueManager.AddIn.Presentation.Localization;
 
 namespace BIMIssueManager.AddIn.Presentation
 {
@@ -146,11 +147,13 @@ namespace BIMIssueManager.AddIn.Presentation
             new Dictionary<Guid, Image>();
         private Font _gridViewFont;
         private Font _gridHeaderFont;
+        private readonly ToolTip _toolTip = new ToolTip();
         private string _sortColumnName = "Issue ID";
         private bool _sortDescending = true;
 
         public IssueManagerControl()
         {
+            Loc.EnsureInitialized();
             _excelService = new IssueExcelService();
             _bcfService = new BcfService();
             _bindingSource = new BindingSource();
@@ -164,9 +167,20 @@ namespace BIMIssueManager.AddIn.Presentation
             _issueCardList.MouseUp += IssueCardList_MouseUp;
             _issuesGrid.ColumnHeaderMouseClick += IssuesGrid_ColumnHeaderMouseClick;
             _issuesGrid.CellDoubleClick += IssuesGrid_CellDoubleClick;
+            _issuesGrid.MouseDown += IssuesGrid_MouseDown;
             UpdateSortGlyph();
             ConfigureIssueContextMenu();
             _issuesGrid.CellFormatting += FormatThumbnailCell;
+            _issuesGrid.CellFormatting += (sender, args) =>
+            {
+                if (args.ColumnIndex >= 0
+                    && _issuesGrid.Columns[args.ColumnIndex].Name == "Source"
+                    && args.Value is IssueSourceType sourceType)
+                {
+                    args.Value = Loc.Source(sourceType);
+                    args.FormattingApplied = true;
+                }
+            };
             _issuesGrid.CellPainting += IssuesGrid_CellPainting;
             _issuesGrid.DataBindingComplete += IssuesGrid_DataBindingComplete;
             _issuesGrid.CurrentCellDirtyStateChanged +=
@@ -175,143 +189,164 @@ namespace BIMIssueManager.AddIn.Presentation
 
             _newButton = new Button
             {
-                Text = "➕ New",
+                Text = Loc.Get("Toolbar.New"),
                 AutoSize = true
             };
             _refreshButton = new Button
             {
-                Text = "🔄",
+                Text = string.Empty,
                 AutoSize = false,
                 Size = new Size(28, 26),
                 MinimumSize = new Size(24, 26),
                 MaximumSize = new Size(32, 26)
             };
+            _refreshButton.Paint += (sender, args) =>
+            {
+                args.Graphics.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+                var cx = _refreshButton.Width / 2f;
+                var cy = _refreshButton.Height / 2f;
+                var color = _refreshButton.Enabled ? UiTheme.Ink2 : UiTheme.Ink3;
+                using (var pen = new Pen(color, 1.6f))
+                {
+                    args.Graphics.DrawArc(pen, cx - 5.5f, cy - 5.5f, 11f, 11f, -35f, 290f);
+                }
+                using (var brush = new SolidBrush(color))
+                {
+                    args.Graphics.FillPolygon(
+                        brush,
+                        new[]
+                        {
+                            new PointF(cx + 6.5f, cy - 1.5f),
+                            new PointF(cx + 2.5f, cy - 5.0f),
+                            new PointF(cx + 2.5f, cy + 0.2f)
+                        });
+                }
+            };
             _editButton = new Button
             {
-                Text = "Edit",
+                Text = Loc.Get("Action.Edit"),
                 AutoSize = true,
                 Enabled = false
             };
             _deleteButton = new Button
             {
-                Text = "Delete",
+                Text = Loc.Get("Action.Delete"),
                 AutoSize = true,
                 Enabled = false
             };
             _historyButton = new Button
             {
-                Text = "History",
+                Text = Loc.Get("Action.History"),
                 AutoSize = true,
                 Enabled = false
             };
             _importExcelButton = new Button
             {
-                Text = "Import Excel",
+                Text = Loc.Get("Menu.Import.Excel"),
                 AutoSize = true
             };
             _exportExcelButton = new Button
             {
-                Text = "Export Excel",
+                Text = Loc.Get("Menu.Export.Excel"),
                 AutoSize = true
             };
             _exportExcelTemplateButton = new Button
             {
-                Text = "Excel template",
+                Text = Loc.Text("Excel template", "เทมเพลต Excel"),
                 AutoSize = true
             };
             _importBcfButton = new Button
             {
-                Text = "Import BCF",
+                Text = Loc.Get("Menu.Import.Bcf"),
                 AutoSize = true
             };
             _exportBcfButton = new Button
             {
-                Text = "Export BCF",
+                Text = Loc.Get("Menu.Export.Bcf"),
                 AutoSize = true
             };
             _importButton = new Button
             {
-                Text = "Import ▾",
+                Text = Loc.Get("Toolbar.Import"),
                 AutoSize = true
             };
             _exportButton = new Button
             {
-                Text = "Export ▾",
+                Text = Loc.Get("Toolbar.Export"),
                 AutoSize = true
             };
             _dashboardButton = new Button
             {
-                Text = "Dashboard",
+                Text = Loc.Get("Toolbar.Dashboard"),
                 AutoSize = true
             };
             _toolsButton = new Button
             {
-                Text = "Tools ▾",
+                Text = Loc.Get("Toolbar.Tools"),
                 AutoSize = true
             };
             _saveViewpointButton = new Button
             {
-                Text = "Save viewpoint",
+                Text = Loc.Get("Action.SaveViewpoint"),
                 AutoSize = true,
                 Enabled = false
             };
             _goToViewpointButton = new Button
             {
-                Text = "Go to viewpoint",
+                Text = Loc.Get("Action.GoToViewpoint"),
                 AutoSize = true,
                 Enabled = false
             };
             _issueImagesButton = new Button
             {
-                Text = "Manage images...",
+                Text = Loc.Get("Action.ManageImages"),
                 AutoSize = true,
                 Enabled = false
             };
             _highlightClashButton = new Button
             {
-                Text = "Highlight clash",
+                Text = Loc.Get("Action.HighlightClash"),
                 AutoSize = true,
                 Enabled = false
             };
             _isolateClashButton = new Button
             {
-                Text = "Isolate ▾",
+                Text = Loc.Get("Action.Isolate"),
                 AutoSize = true,
                 Enabled = false
             };
             _setPinButton = new Button
             {
-                Text = "📍 Set pin",
+                Text = Loc.Get("Action.SetPin"),
                 AutoSize = true,
                 Enabled = false
             };
-            _countLabel = new ToolStripStatusLabel("0 issues");
+            _countLabel = new ToolStripStatusLabel(Loc.Format("Status.IssueCountMany", 0));
             _searchTextBox = new TextBox { Width = 170 };
             _gridSizeSelector = CreateViewSizeSelector();
             _rowSizeSelector = CreateViewSizeSelector();
-            _statusFilter = CreateFilterButton("Status ▾");
-            _priorityFilter = CreateFilterButton("Priority ▾");
-            _assigneeFilter = CreateFilterButton("Assignee ▾");
-            _dueFilter = CreateFilterButton("Due ▾");
-            _sourceFilter = CreateFilterButton("Source ▾");
+            _statusFilter = CreateFilterButton(Loc.Get("Filter.Status"));
+            _priorityFilter = CreateFilterButton(Loc.Get("Filter.Priority"));
+            _assigneeFilter = CreateFilterButton(Loc.Get("Filter.Assignee"));
+            _dueFilter = CreateFilterButton(Loc.Get("Filter.Due"));
+            _sourceFilter = CreateFilterButton(Loc.Get("Filter.Source"));
             _viewMenuButton = new Button
             {
-                Text = "⚙️ View ▾",
+                Text = Loc.Get("Filter.View"),
                 AutoSize = true
             };
             _resetFiltersButton = new Button
             {
-                Text = "Reset",
+                Text = Loc.Get("Filter.Reset"),
                 AutoSize = true
             };
 
-            var toolTip = new ToolTip();
-            toolTip.SetToolTip(_refreshButton, "Reload issues from model");
-            toolTip.SetToolTip(_resetFiltersButton, "Reset all filters");
-            toolTip.SetToolTip(_viewMenuButton, "Layout, sort, 3D pushpins & density settings");
-            toolTip.SetToolTip(_highlightClashButton, "Highlight clashing Side A (Red) and Side B (Green)");
-            toolTip.SetToolTip(_isolateClashButton, "Isolate clashing items (Hide others or Dim 85%)");
-            toolTip.SetToolTip(_setPinButton, "Set or update 3D pushpin location from selection, viewport target, or camera focus");
+            _toolTip.SetToolTip(_refreshButton, Loc.Get("Tip.Refresh"));
+            _toolTip.SetToolTip(_resetFiltersButton, Loc.Get("Tip.ResetFilters"));
+            _toolTip.SetToolTip(_viewMenuButton, Loc.Get("Tip.ViewMenu"));
+            _toolTip.SetToolTip(_highlightClashButton, Loc.Get("Tip.HighlightClash"));
+            _toolTip.SetToolTip(_isolateClashButton, Loc.Get("Tip.IsolateClash"));
+            _toolTip.SetToolTip(_setPinButton, Loc.Get("Tip.SetPin"));
 
             _titleValue = CreateValueLabel();
             _statusValue = CreateValueLabel();
@@ -325,8 +360,8 @@ namespace BIMIssueManager.AddIn.Presentation
             _locationValue = CreateValueLabel();
             _statusPill = new PillLabel();
             _priorityPill = new PillLabel();
-            toolTip.SetToolTip(_statusPill, "Click to change status");
-            toolTip.SetToolTip(_priorityPill, "Click to change priority");
+            _toolTip.SetToolTip(_statusPill, Loc.Get("Tip.StatusPill"));
+            _toolTip.SetToolTip(_priorityPill, Loc.Get("Tip.PriorityPill"));
             _statusPill.Click += (sender, args) => ShowQuickFieldMenuForPill(_statusPill, true);
             _priorityPill.Click += (sender, args) => ShowQuickFieldMenuForPill(_priorityPill, false);
             _saveViewpointButton.Click += SaveViewpointButton_Click;
@@ -347,13 +382,9 @@ namespace BIMIssueManager.AddIn.Presentation
                 DropDownStyle = ComboBoxStyle.DropDown,
                 Enabled = false
             };
-            _rootCauseComboBox.Items.Add(string.Empty);
-            foreach (var preset in IssueRootCausePresets.All)
-            {
-                _rootCauseComboBox.Items.Add(preset);
-            }
+            PopulateRootCauseDropdown();
             UiTheme.StyleInput(_rootCauseComboBox);
-            toolTip.SetToolTip(_rootCauseComboBox, "Select or type a root cause");
+            _toolTip.SetToolTip(_rootCauseComboBox, Loc.Text("Select or type a root cause", "เลือกหรือพิมพ์สาเหตุหลัก"));
             _rootCauseComboBox.SelectionChangeCommitted += (sender, args) =>
             {
                 if (!IsDisposed && IsHandleCreated)
@@ -391,7 +422,7 @@ namespace BIMIssueManager.AddIn.Presentation
             };
             _postCommentButton = new Button
             {
-                Text = "Post",
+                Text = Loc.Get("Detail.PostComment"),
                 AutoSize = true,
                 Enabled = false
             };
@@ -408,6 +439,8 @@ namespace BIMIssueManager.AddIn.Presentation
             ConfigureViewMenu();
 
             BuildLayout();
+            Loc.LanguageChanged += OnLanguageChanged;
+            ApplyLocalization();
 
             try
             {
@@ -631,17 +664,19 @@ namespace BIMIssueManager.AddIn.Presentation
             _imageService = null;
             _backupService = null;
 
-            UpdateModelDisplay("No document open");
+            UpdateModelDisplay(Loc.Get("Header.NoDocument"));
             _allIssues.Clear();
             _commentCounts = new Dictionary<Guid, int>();
             _issueCardList.DataSource = null;
             _issuesGrid.DataSource = null;
             _bindingSource.DataSource = null;
             _issueCardList.Invalidate();
-            _countLabel.Text = "0 issues";
+            _countLabel.Text = Loc.Format("Status.IssueCountMany", 0);
             if (_statusInfoLabel != null)
             {
-                _statusInfoLabel.Text = "Please open a Navisworks document to manage issues.";
+                _statusInfoLabel.Text = Loc.Text(
+                    "Please open a Navisworks document to manage issues.",
+                    "กรุณาเปิดไฟล์โมเดล Navisworks เพื่อจัดการประเด็น");
             }
             SetDocumentControlsEnabled(false);
             ShowSelectedIssue();
@@ -651,7 +686,7 @@ namespace BIMIssueManager.AddIn.Presentation
         {
             if (_modelLabel != null)
             {
-                _modelLabel.Text = "📁 " + text;
+                _modelLabel.Text = text ?? string.Empty;
             }
         }
 
@@ -702,10 +737,237 @@ namespace BIMIssueManager.AddIn.Presentation
             }
         }
 
+        public void OpenSettingsDialog()
+        {
+            using (var dialog = new SettingsForm())
+            {
+                dialog.ShowDialog(this);
+            }
+        }
+
+        private void OnLanguageChanged(object sender, EventArgs e)
+        {
+            if (IsDisposed || Disposing)
+            {
+                return;
+            }
+
+            if (InvokeRequired)
+            {
+                try
+                {
+                    BeginInvoke(new Action(ApplyLocalization));
+                }
+                catch
+                {
+                }
+
+                return;
+            }
+
+            ApplyLocalization();
+        }
+
+        private void PopulateRootCauseDropdown()
+        {
+            var currentText = _rootCauseComboBox.Text;
+            var canonical = Loc.RootCauseCanonicalFromInput(currentText);
+            _suppressRootCauseCommit = true;
+            try
+            {
+                _rootCauseComboBox.Items.Clear();
+                _rootCauseComboBox.Items.Add(string.Empty);
+                foreach (var preset in IssueRootCausePresets.All)
+                {
+                    _rootCauseComboBox.Items.Add(Loc.RootCausePresetLabel(preset));
+                }
+
+                if (!string.IsNullOrEmpty(canonical))
+                {
+                    _rootCauseComboBox.Text = Loc.RootCausePresetLabel(canonical);
+                }
+            }
+            finally
+            {
+                _suppressRootCauseCommit = false;
+            }
+        }
+
+        private void ApplyLocalization()
+        {
+            if (IsDisposed || Disposing)
+            {
+                return;
+            }
+
+            SuspendLayout();
+            try
+            {
+                if (_headerStorageBadge != null)
+                {
+                    _headerStorageBadge.Text = Loc.Get("Header.StorageBadge");
+                }
+
+                if (_statusStorageLabel != null)
+                {
+                    _statusStorageLabel.Text = Loc.Get("Header.StorageBadge");
+                }
+
+                if (_languageToggleButton != null)
+                {
+                    _languageToggleButton.Text = GetLanguageToggleButtonText();
+                    _toolTip.SetToolTip(_languageToggleButton, Loc.Get("Header.LangToggleTooltip"));
+                }
+
+                if (_database == null)
+                {
+                    UpdateModelDisplay(Loc.Get("Header.NoDocument"));
+                    if (_statusInfoLabel != null)
+                    {
+                        _statusInfoLabel.Text = Loc.Text(
+                            "Please open a Navisworks document to manage issues.",
+                            "กรุณาเปิดไฟล์โมเดล Navisworks เพื่อจัดการประเด็น");
+                    }
+                }
+                else if (_statusInfoLabel != null &&
+                         (string.Equals(_statusInfoLabel.Text, "Ready", StringComparison.Ordinal) ||
+                          string.Equals(_statusInfoLabel.Text, "พร้อมใช้งาน", StringComparison.Ordinal) ||
+                          string.Equals(_statusInfoLabel.Text, "Please open a Navisworks document to manage issues.", StringComparison.Ordinal) ||
+                          string.Equals(_statusInfoLabel.Text, "กรุณาเปิดไฟล์โมเดล Navisworks เพื่อจัดการประเด็น", StringComparison.Ordinal)))
+                {
+                    _statusInfoLabel.Text = Loc.Get("Status.Ready");
+                }
+
+                UpdateCueBanners();
+                ApplyLocalizedButtonTexts();
+                UpdateAllFilterButtonTexts();
+
+                _toolTip.SetToolTip(_refreshButton, Loc.Get("Tip.Refresh"));
+                _toolTip.SetToolTip(_resetFiltersButton, Loc.Get("Tip.ResetFilters"));
+                _toolTip.SetToolTip(_viewMenuButton, Loc.Get("Tip.ViewMenu"));
+                _toolTip.SetToolTip(_highlightClashButton, Loc.Get("Tip.HighlightClash"));
+                _toolTip.SetToolTip(_isolateClashButton, Loc.Get("Tip.IsolateClash"));
+                _toolTip.SetToolTip(_setPinButton, Loc.Get("Tip.SetPin"));
+                _toolTip.SetToolTip(_statusPill, Loc.Get("Tip.StatusPill"));
+                _toolTip.SetToolTip(_priorityPill, Loc.Get("Tip.PriorityPill"));
+                _toolTip.SetToolTip(_rootCauseComboBox, Loc.Text("Select or type a root cause", "เลือกหรือพิมพ์สาเหตุหลัก"));
+
+                if (_levelCaptionLabel != null) _levelCaptionLabel.Text = Loc.Get("Detail.Level");
+                if (_locationCaptionLabel != null) _locationCaptionLabel.Text = Loc.Get("Detail.Location");
+                if (_assigneeCaptionLabel != null) _assigneeCaptionLabel.Text = Loc.Get("Detail.Assignee");
+                if (_dueDateCaptionLabel != null) _dueDateCaptionLabel.Text = Loc.Get("Detail.DueDate");
+                if (_createdCaptionLabel != null) _createdCaptionLabel.Text = Loc.Get("Detail.Created");
+                if (_updatedCaptionLabel != null) _updatedCaptionLabel.Text = Loc.Get("Detail.Updated");
+                if (_sourceCaptionLabel != null) _sourceCaptionLabel.Text = Loc.Get("Detail.Source");
+                if (_rootCauseCaptionLabel != null) _rootCauseCaptionLabel.Text = Loc.Get("Detail.RootCause");
+                if (_descriptionCaptionLabel != null) _descriptionCaptionLabel.Text = Loc.Get("Detail.Description");
+
+                PopulateRootCauseDropdown();
+
+                if (_issuesGrid != null)
+                {
+                    ApplyIssuesGridLocalization(_issuesGrid);
+                    RefreshAssigneeColumnOptions();
+                    _issuesGrid.Invalidate();
+                }
+
+                _issueCardList?.Invalidate();
+
+                DisposeIssueContextMenu();
+                ConfigureIssueContextMenu();
+                DisposeToolsMenu();
+                ConfigureToolsMenu();
+                DisposeImportMenu();
+                ConfigureImportMenu();
+                DisposeExportMenu();
+                ConfigureExportMenu();
+                DisposeIsolateMenu();
+                ConfigureIsolateMenu();
+                DisposeViewMenu();
+                ConfigureViewMenu();
+
+                UpdateIssueCountLabel();
+                ShowSelectedIssue();
+            }
+            finally
+            {
+                ResumeLayout(true);
+            }
+        }
+
+        private void ApplyLocalizedButtonTexts()
+        {
+            _newButton.Text = Loc.Get("Toolbar.New");
+            _editButton.Text = Loc.Get("Action.Edit");
+            _deleteButton.Text = Loc.Get("Action.Delete");
+            _historyButton.Text = Loc.Get("Action.History");
+            _exportExcelTemplateButton.Text = Loc.Text("Template", "เทมเพลต");
+            _importButton.Text = Loc.Get("Toolbar.Import");
+            _exportButton.Text = Loc.Get("Toolbar.Export");
+            _dashboardButton.Text = Loc.Get("Toolbar.Dashboard");
+            _toolsButton.Text = Loc.Get("Toolbar.Tools");
+            _saveViewpointButton.Text = Loc.Get("Action.SaveViewpoint");
+            _goToViewpointButton.Text = Loc.Get("Action.GoToViewpoint");
+            _issueImagesButton.Text = Loc.Get("Action.ManageImages");
+            _viewMenuButton.Text = Loc.Get("Filter.View");
+            _resetFiltersButton.Text = Loc.Get("Filter.Reset");
+            _postCommentButton.Text = Loc.Get("Detail.PostComment");
+            UpdateClashOverrideButtons(_bindingSource.Current as Issue);
+        }
+
+        private void UpdateAllFilterButtonTexts()
+        {
+            UpdateFilterButtonText(_statusFilter, Loc.Get("Grid.Status"), _selectedStatuses.Count, Enum.GetValues(typeof(IssueStatus)).Length);
+            UpdateFilterButtonText(_priorityFilter, Loc.Get("Grid.Priority"), _selectedPriorities.Count, Enum.GetValues(typeof(IssuePriority)).Length);
+            UpdateFilterButtonText(_assigneeFilter, Loc.Get("Grid.Assignee"), _selectedAssignees.Count, GetAssigneeFilterOptions().Count);
+            UpdateFilterButtonText(_dueFilter, Loc.Get("Grid.DueDate"), _selectedDueFilters.Count, Enum.GetValues(typeof(DueDateFilterOption)).Length);
+            UpdateFilterButtonText(_sourceFilter, Loc.Get("Grid.Source"), _selectedSources.Count, Enum.GetValues(typeof(IssueSourceType)).Length);
+        }
+
+        private void UpdateIssueCountLabel()
+        {
+            if (_database == null)
+            {
+                _countLabel.Text = Loc.Format("Status.IssueCountMany", 0);
+                return;
+            }
+
+            var currentCount = _bindingSource.Count;
+            if (currentCount == _allIssues.Count)
+            {
+                _countLabel.Text = currentCount == 1
+                    ? Loc.Get("Status.IssueCountOne")
+                    : Loc.Format("Status.IssueCountMany", currentCount);
+            }
+            else
+            {
+                _countLabel.Text = Loc.Format("Status.FilteredCount", currentCount, _allIssues.Count);
+            }
+        }
+
+        private void RefreshAssigneeColumnOptions()
+        {
+            if (_issuesGrid == null || !_issuesGrid.Columns.Contains("Assignee"))
+            {
+                return;
+            }
+
+            var assigneeOptions = new List<KeyValuePair<string, string>>
+            {
+                new KeyValuePair<string, string>(string.Empty, Loc.Get("Common.Unassigned"))
+            };
+            assigneeOptions.AddRange(_availableAssignees.Select(assignee =>
+                new KeyValuePair<string, string>(assignee, assignee)));
+            ((DataGridViewComboBoxColumn)_issuesGrid.Columns["Assignee"]).DataSource = assigneeOptions;
+        }
+
         protected override void Dispose(bool disposing)
         {
             if (disposing)
             {
+                Loc.LanguageChanged -= OnLanguageChanged;
+                _toolTip.Dispose();
+
                 try
                 {
                     Autodesk.Navisworks.Api.Application.ActiveDocumentChanged -= OnActiveDocumentChanged;
@@ -791,18 +1053,8 @@ namespace BIMIssueManager.AddIn.Presentation
             UiTheme.StyleFilterButton(_sourceFilter, false);
             UiTheme.StyleFilterButton(_viewMenuButton, false);
             UiTheme.StyleFilterButton(_resetFiltersButton, false);
-            _statusFilter.Text = "Status ▾";
-            _priorityFilter.Text = "Priority ▾";
-            _assigneeFilter.Text = "Assignee ▾";
-            _dueFilter.Text = "Due ▾";
-            _sourceFilter.Text = "Source ▾";
-            _exportExcelTemplateButton.Text = "Template";
-            _importButton.Text = "Import ▾";
-            _exportButton.Text = "Export ▾";
-            _toolsButton.Text = "Tools ▾";
-            _viewMenuButton.Text = "⚙️ View ▾";
-            _resetFiltersButton.Text = "Reset";
-            _issueImagesButton.Text = "Images...";
+            UpdateAllFilterButtonTexts();
+            ApplyLocalizedButtonTexts();
         }
 
         private void ConfigureIssueContextMenu()
@@ -811,12 +1063,12 @@ namespace BIMIssueManager.AddIn.Presentation
             {
                 Font = UiTheme.BodyFont
             };
-            var editItem = _issueContextMenu.Items.Add("Edit");
-            var deleteItem = _issueContextMenu.Items.Add("Delete");
+            var editItem = _issueContextMenu.Items.Add(Loc.Get("Action.Edit"));
+            var deleteItem = _issueContextMenu.Items.Add(Loc.Get("Action.Delete"));
             editItem.Click += EditButton_Click;
             deleteItem.Click += DeleteButton_Click;
 
-            var setStatusItem = new ToolStripMenuItem("Set status");
+            var setStatusItem = new ToolStripMenuItem(Loc.Text("Set status", "เปลี่ยนสถานะ"));
             foreach (IssueStatus status in Enum.GetValues(typeof(IssueStatus)))
             {
                 var targetStatus = status;
@@ -832,11 +1084,11 @@ namespace BIMIssueManager.AddIn.Presentation
                 setStatusItem.DropDownItems.Add(statusOption);
             }
 
-            var setPriorityItem = new ToolStripMenuItem("Set priority");
+            var setPriorityItem = new ToolStripMenuItem(Loc.Text("Set priority", "เปลี่ยนความสำคัญ"));
             foreach (IssuePriority priority in Enum.GetValues(typeof(IssuePriority)))
             {
                 var targetPriority = priority;
-                var priorityOption = new ToolStripMenuItem(targetPriority.ToString())
+                var priorityOption = new ToolStripMenuItem(Loc.Priority(targetPriority))
                 {
                     Tag = targetPriority
                 };
@@ -887,7 +1139,6 @@ namespace BIMIssueManager.AddIn.Presentation
             };
 
             _issuesGrid.ContextMenuStrip = _issueContextMenu;
-            _issuesGrid.MouseDown += IssuesGrid_MouseDown;
             _issueCardList.ContextMenuStrip = _issueContextMenu;
         }
 
@@ -954,7 +1205,7 @@ namespace BIMIssueManager.AddIn.Presentation
                 .ToList();
             var selected = ShowMultiSelectDialog(
                 this,
-                "Filter by status",
+                Loc.Text("Filter by status", "กรองตามสถานะ"),
                 options,
                 _selectedStatuses);
             if (selected == null)
@@ -970,7 +1221,7 @@ namespace BIMIssueManager.AddIn.Presentation
 
             UpdateFilterButtonText(
                 _statusFilter,
-                "Status",
+                Loc.Get("Grid.Status"),
                 _selectedStatuses.Count,
                 options.Count);
             ApplyFilters();
@@ -982,11 +1233,11 @@ namespace BIMIssueManager.AddIn.Presentation
                 .Cast<IssuePriority>()
                 .Select(priority => new FilterOption<IssuePriority>(
                     priority,
-                    priority.ToString()))
+                    Loc.Priority(priority)))
                 .ToList();
             var selected = ShowMultiSelectDialog(
                 this,
-                "Filter by priority",
+                Loc.Text("Filter by priority", "กรองตามความสำคัญ"),
                 options,
                 _selectedPriorities);
             if (selected == null)
@@ -1002,7 +1253,7 @@ namespace BIMIssueManager.AddIn.Presentation
 
             UpdateFilterButtonText(
                 _priorityFilter,
-                "Priority",
+                Loc.Get("Grid.Priority"),
                 _selectedPriorities.Count,
                 options.Count);
             ApplyFilters();
@@ -1013,7 +1264,7 @@ namespace BIMIssueManager.AddIn.Presentation
             var options = GetAssigneeFilterOptions();
             var selected = ShowMultiSelectDialog(
                 this,
-                "Filter by assignee",
+                Loc.Text("Filter by assignee", "กรองตามผู้รับผิดชอบ"),
                 options,
                 _selectedAssignees);
             if (selected == null)
@@ -1029,7 +1280,7 @@ namespace BIMIssueManager.AddIn.Presentation
 
             UpdateFilterButtonText(
                 _assigneeFilter,
-                "Assignee",
+                Loc.Get("Grid.Assignee"),
                 _selectedAssignees.Count,
                 options.Count);
             ApplyFilters();
@@ -1040,7 +1291,7 @@ namespace BIMIssueManager.AddIn.Presentation
             var options = GetDueDateFilterOptions();
             var selected = ShowMultiSelectDialog(
                 this,
-                "Filter by due date",
+                Loc.Text("Filter by due date", "กรองตามกำหนดเสร็จ"),
                 options,
                 _selectedDueFilters);
             if (selected == null)
@@ -1056,7 +1307,7 @@ namespace BIMIssueManager.AddIn.Presentation
 
             UpdateFilterButtonText(
                 _dueFilter,
-                "Due",
+                Loc.Get("Grid.DueDate"),
                 _selectedDueFilters.Count,
                 options.Count);
             ApplyFilters();
@@ -1072,7 +1323,7 @@ namespace BIMIssueManager.AddIn.Presentation
                 .ToList();
             var selected = ShowMultiSelectDialog(
                 this,
-                "Filter by source",
+                Loc.Text("Filter by source", "กรองตามแหล่งที่มา"),
                 options,
                 _selectedSources);
             if (selected == null)
@@ -1088,7 +1339,7 @@ namespace BIMIssueManager.AddIn.Presentation
 
             UpdateFilterButtonText(
                 _sourceFilter,
-                "Source",
+                Loc.Get("Grid.Source"),
                 _selectedSources.Count,
                 options.Count);
             ApplyFilters();
@@ -1096,9 +1347,7 @@ namespace BIMIssueManager.AddIn.Presentation
 
         private static string FormatSourceDisplayName(IssueSourceType sourceType)
         {
-            return sourceType == IssueSourceType.Bcf
-                ? "BCF"
-                : sourceType.ToString();
+            return Loc.Source(sourceType);
         }
 
         private static IList<FilterOption<DueDateFilterOption>> GetDueDateFilterOptions()
@@ -1107,19 +1356,19 @@ namespace BIMIssueManager.AddIn.Presentation
             {
                 new FilterOption<DueDateFilterOption>(
                     DueDateFilterOption.Overdue,
-                    "Overdue (Past due & active)"),
+                    Loc.Text("Overdue (Past due & active)", "เกินกำหนด (ยังไม่ปิดงาน)")),
                 new FilterOption<DueDateFilterOption>(
                     DueDateFilterOption.DueToday,
-                    "Due today"),
+                    Loc.Get("Filter.DueToday")),
                 new FilterOption<DueDateFilterOption>(
                     DueDateFilterOption.DueThisWeek,
-                    "Due within 7 days"),
+                    Loc.Get("Filter.DueNext7Days")),
                 new FilterOption<DueDateFilterOption>(
                     DueDateFilterOption.Upcoming,
-                    "Upcoming (After 7 days)"),
+                    Loc.Text("Upcoming (After 7 days)", "กำหนดถัดไป (มากกว่า 7 วัน)")),
                 new FilterOption<DueDateFilterOption>(
                     DueDateFilterOption.NoDueDate,
-                    "No due date")
+                    Loc.Get("Filter.DueNoDate"))
             };
         }
 
@@ -1197,7 +1446,7 @@ namespace BIMIssueManager.AddIn.Presentation
                         Dock = DockStyle.Fill,
                         Font = UiTheme.SmallFont,
                         ForeColor = UiTheme.Ink3,
-                        Text = "Selecting nothing shows every value.",
+                        Text = Loc.Text("Selecting nothing shows every value.", "หากไม่เลือกเลย จะแสดงทุกรายการ"),
                         TextAlign = ContentAlignment.MiddleLeft
                     },
                     0,
@@ -1214,21 +1463,21 @@ namespace BIMIssueManager.AddIn.Presentation
 
                 var applyButton = new Button
                 {
-                    Text = "Apply",
+                    Text = Loc.Text("Apply", "ตกลง"),
                     DialogResult = DialogResult.OK
                 };
                 UiTheme.StylePrimaryButton(applyButton);
                 applyButton.Margin = new Padding(0, 4, 6, 4);
                 var cancelButton = new Button
                 {
-                    Text = "Cancel",
+                    Text = Loc.Get("Common.Cancel"),
                     DialogResult = DialogResult.Cancel
                 };
                 UiTheme.StyleActionButton(cancelButton);
                 cancelButton.Margin = new Padding(0, 4, 0, 4);
-                var clearButton = new Button { Text = "Clear" };
+                var clearButton = new Button { Text = Loc.Text("Clear", "ล้าง") };
                 UiTheme.StyleFilterButton(clearButton, false);
-                var selectAllButton = new Button { Text = "Select all" };
+                var selectAllButton = new Button { Text = Loc.Text("Select all", "เลือกทั้งหมด") };
                 UiTheme.StyleFilterButton(selectAllButton, false);
                 clearButton.Margin = new Padding(0, 4, 6, 4);
                 selectAllButton.Margin = new Padding(0, 4, 6, 4);
@@ -1340,7 +1589,7 @@ namespace BIMIssueManager.AddIn.Presentation
         {
             var options = new List<FilterOption<string>>
             {
-                new FilterOption<string>(string.Empty, "Unassigned")
+                new FilterOption<string>(string.Empty, Loc.Get("Common.Unassigned"))
             };
             options.AddRange(_availableAssignees.Select(assignee =>
                 new FilterOption<string>(assignee, assignee)));
@@ -1463,7 +1712,7 @@ namespace BIMIssueManager.AddIn.Presentation
             grid.Columns.Add(new DataGridViewTextBoxColumn
             {
                 Name = "Issue ID",
-                HeaderText = "ISSUE ID",
+                HeaderText = Loc.Get("Grid.IssueId"),
                 DataPropertyName = nameof(Issue.DisplayId),
                 ReadOnly = true,
                 AutoSizeMode = DataGridViewAutoSizeColumnMode.AllCells,
@@ -1472,11 +1721,11 @@ namespace BIMIssueManager.AddIn.Presentation
             grid.Columns.Add(new DataGridViewImageColumn
             {
                 Name = "Thumbnail",
-                HeaderText = "Image",
+                HeaderText = Loc.Get("Grid.Image"),
                 ValueType = typeof(Image),
                 AutoSizeMode = DataGridViewAutoSizeColumnMode.None,
                 Width = 82,
-                ToolTipText = "Double-click to view all issue snapshots",
+                ToolTipText = Loc.Text("Double-click to view all issue snapshots", "ดับเบิลคลิกเพื่อดูรูปภาพทั้งหมดของประเด็น"),
                 ReadOnly = true,
                 ImageLayout = DataGridViewImageCellLayout.Zoom,
                 SortMode = DataGridViewColumnSortMode.NotSortable
@@ -1491,7 +1740,7 @@ namespace BIMIssueManager.AddIn.Presentation
             grid.Columns.Add(new DataGridViewComboBoxColumn
             {
                 Name = "Status",
-                HeaderText = "Status",
+                HeaderText = Loc.Get("Grid.Status"),
                 ValueType = typeof(IssueStatus),
                 DataSource = Enum.GetValues(typeof(IssueStatus))
                     .Cast<IssueStatus>()
@@ -1509,13 +1758,13 @@ namespace BIMIssueManager.AddIn.Presentation
             grid.Columns.Add(new DataGridViewComboBoxColumn
             {
                 Name = "Priority",
-                HeaderText = "Priority",
+                HeaderText = Loc.Get("Grid.Priority"),
                 ValueType = typeof(IssuePriority),
                 DataSource = Enum.GetValues(typeof(IssuePriority))
                     .Cast<IssuePriority>()
                     .Select(priority => new KeyValuePair<IssuePriority, string>(
                         priority,
-                        priority.ToString()))
+                        Loc.Priority(priority)))
                     .ToList(),
                 ValueMember = "Key",
                 DisplayMember = "Value",
@@ -1527,11 +1776,11 @@ namespace BIMIssueManager.AddIn.Presentation
             grid.Columns.Add(new DataGridViewComboBoxColumn
             {
                 Name = "Assignee",
-                HeaderText = "Assignee",
+                HeaderText = Loc.Get("Grid.Assignee"),
                 ValueType = typeof(string),
                 DataSource = new List<KeyValuePair<string, string>>
                 {
-                    new KeyValuePair<string, string>(string.Empty, "Unassigned")
+                    new KeyValuePair<string, string>(string.Empty, Loc.Get("Common.Unassigned"))
                 },
                 ValueMember = "Key",
                 DisplayMember = "Value",
@@ -1543,19 +1792,96 @@ namespace BIMIssueManager.AddIn.Presentation
             grid.Columns.Add(new DataGridViewDateTimePickerColumn
             {
                 Name = "Due date",
-                HeaderText = "Due date",
+                HeaderText = Loc.Get("Grid.DueDate"),
                 ValueType = typeof(DateTime),
                 DefaultCellStyle =
                 {
                     Format = "d",
-                    NullValue = "(none)"
+                    NullValue = Loc.Get("Common.None")
                 },
                 AutoSizeMode = DataGridViewAutoSizeColumnMode.AllCells,
                 SortMode = DataGridViewColumnSortMode.Programmatic
             });
             grid.Columns.Add(CreateColumn("Source", "SourceType", DataGridViewAutoSizeColumnMode.AllCells));
+            ApplyIssuesGridLocalization(grid);
             grid.DataSource = null;
             return grid;
+        }
+
+        private static string GetColumnDisplayName(string canonicalName)
+        {
+            switch (canonicalName)
+            {
+                case "Issue ID":
+                    return Loc.Get("Grid.IssueId");
+                case "Thumbnail":
+                    return Loc.Get("Grid.Image");
+                case "Title":
+                    return Loc.Get("Grid.Title");
+                case "Level":
+                    return Loc.Get("Grid.Level");
+                case "Location":
+                    return Loc.Get("Grid.Location");
+                case "Status":
+                    return Loc.Get("Grid.Status");
+                case "Priority":
+                    return Loc.Get("Grid.Priority");
+                case "Assignee":
+                    return Loc.Get("Grid.Assignee");
+                case "Due date":
+                    return Loc.Get("Grid.DueDate");
+                case "Source":
+                    return Loc.Get("Grid.Source");
+                default:
+                    return canonicalName;
+            }
+        }
+
+        private static void ApplyIssuesGridLocalization(DataGridView grid)
+        {
+            if (grid == null)
+            {
+                return;
+            }
+
+            foreach (DataGridViewColumn column in grid.Columns)
+            {
+                column.HeaderText = GetColumnDisplayName(column.Name);
+            }
+
+            if (grid.Columns.Contains("Thumbnail"))
+            {
+                grid.Columns["Thumbnail"].ToolTipText = Loc.Text(
+                    "Double-click to view all issue snapshots",
+                    "ดับเบิลคลิกเพื่อดูรูปภาพทั้งหมดของประเด็น");
+            }
+
+            if (grid.Columns.Contains("Status"))
+            {
+                var statusColumn = (DataGridViewComboBoxColumn)grid.Columns["Status"];
+                statusColumn.DataSource = Enum.GetValues(typeof(IssueStatus))
+                    .Cast<IssueStatus>()
+                    .Select(status => new KeyValuePair<IssueStatus, string>(
+                        status,
+                        IssueStatusDisplay.GetDisplayName(status)))
+                    .ToList();
+            }
+
+            if (grid.Columns.Contains("Priority"))
+            {
+                var priorityColumn = (DataGridViewComboBoxColumn)grid.Columns["Priority"];
+                priorityColumn.DataSource = Enum.GetValues(typeof(IssuePriority))
+                    .Cast<IssuePriority>()
+                    .Select(priority => new KeyValuePair<IssuePriority, string>(
+                        priority,
+                        Loc.Priority(priority)))
+                    .ToList();
+            }
+
+            if (grid.Columns.Contains("Due date"))
+            {
+                grid.Columns["Due date"].DefaultCellStyle.NullValue = Loc.Get("Common.None");
+            }
         }
 
         private void ApplyGridSize()
@@ -1959,7 +2285,7 @@ namespace BIMIssueManager.AddIn.Presentation
                 _bindingSource.DataSource = null;
                 _allIssues = new List<Issue>();
                 _commentCounts = new Dictionary<Guid, int>();
-                _countLabel.Text = "0 issues";
+                _countLabel.Text = Loc.Format("Status.IssueCountMany", 0);
                 _issueCardList.Invalidate();
                 ShowSelectedIssue();
                 return;
@@ -2060,7 +2386,7 @@ namespace BIMIssueManager.AddIn.Presentation
                 foreach (IssuePriority priority in Enum.GetValues(typeof(IssuePriority)))
                 {
                     var targetPriority = priority;
-                    var item = new ToolStripMenuItem(targetPriority.ToString())
+                    var item = new ToolStripMenuItem(Loc.Priority(targetPriority))
                     {
                         Checked = issue.Priority == targetPriority
                     };
@@ -2131,7 +2457,7 @@ namespace BIMIssueManager.AddIn.Presentation
                 return;
             }
 
-            var newRootCause = (_rootCauseComboBox.Text ?? string.Empty).Trim();
+            var newRootCause = Loc.RootCauseCanonicalFromInput(_rootCauseComboBox.Text);
             var currentRootCause = (issue.RootCause ?? string.Empty).Trim();
             if (string.Equals(newRootCause, currentRootCause, StringComparison.Ordinal))
             {
@@ -2217,7 +2543,7 @@ namespace BIMIssueManager.AddIn.Presentation
 
             var assigneeOptions = new List<KeyValuePair<string, string>>
             {
-                new KeyValuePair<string, string>(string.Empty, "Unassigned")
+                new KeyValuePair<string, string>(string.Empty, Loc.Get("Common.Unassigned"))
             };
             assigneeOptions.AddRange(assignees.Select(assignee =>
                 new KeyValuePair<string, string>(assignee, assignee)));
@@ -2225,7 +2551,7 @@ namespace BIMIssueManager.AddIn.Presentation
                 assigneeOptions;
             UpdateFilterButtonText(
                 _assigneeFilter,
-                "Assignee",
+                Loc.Get("Grid.Assignee"),
                 _selectedAssignees.Count,
                 GetAssigneeFilterOptions().Count);
         }
@@ -2268,21 +2594,26 @@ namespace BIMIssueManager.AddIn.Presentation
                 Font = UiTheme.BodyFont
             };
 
-            var syncClashItem = _toolsMenu.Items.Add("Sync with Clash Detective...");
+            var syncClashItem = _toolsMenu.Items.Add(Loc.Get("Menu.Tools.SyncClash"));
             syncClashItem.Click += SyncClashButton_Click;
 
             _toolsMenu.Items.Add(new ToolStripSeparator());
 
-            var backupItem = _toolsMenu.Items.Add("Backup...");
+            var backupItem = _toolsMenu.Items.Add(Loc.Get("Menu.Tools.Backup"));
             backupItem.Click += BackupButton_Click;
 
-            var restoreItem = _toolsMenu.Items.Add("Restore...");
+            var restoreItem = _toolsMenu.Items.Add(Loc.Get("Menu.Tools.Restore"));
             restoreItem.Click += RestoreButton_Click;
 
             _toolsMenu.Items.Add(new ToolStripSeparator());
 
-            var renumberItem = _toolsMenu.Items.Add("Renumber issues...");
+            var renumberItem = _toolsMenu.Items.Add(Loc.Get("Menu.Tools.Renumber"));
             renumberItem.Click += RenumberButton_Click;
+
+            _toolsMenu.Items.Add(new ToolStripSeparator());
+
+            var settingsItem = _toolsMenu.Items.Add(Loc.Get("Menu.Tools.Settings"));
+            settingsItem.Click += (sender, args) => OpenSettingsDialog();
 
             if (_toolsButton != null)
             {
@@ -2307,18 +2638,18 @@ namespace BIMIssueManager.AddIn.Presentation
                 Font = UiTheme.BodyFont
             };
 
-            var clashItem = _importMenu.Items.Add("From Clash Detective (Batch)...");
+            var clashItem = _importMenu.Items.Add(Loc.Get("Menu.Import.ClashBatch"));
             clashItem.Click += ImportFromClashButton_Click;
 
-            var viewpointItem = _importMenu.Items.Add("From Saved Viewpoints (Views to Issues)...");
+            var viewpointItem = _importMenu.Items.Add(Loc.Get("Menu.Import.ViewpointsBatch"));
             viewpointItem.Click += ImportFromViewpointsButton_Click;
 
             _importMenu.Items.Add(new ToolStripSeparator());
 
-            var excelItem = _importMenu.Items.Add("Import from Excel (.xlsx)...");
+            var excelItem = _importMenu.Items.Add(Loc.Get("Menu.Import.Excel"));
             excelItem.Click += ImportExcelButton_Click;
 
-            var bcfItem = _importMenu.Items.Add("Import from BCF (.bcfzip)...");
+            var bcfItem = _importMenu.Items.Add(Loc.Get("Menu.Import.Bcf"));
             bcfItem.Click += ImportBcfButton_Click;
 
             if (_importButton != null)
@@ -2362,8 +2693,8 @@ namespace BIMIssueManager.AddIn.Presentation
             {
                 MessageBox.Show(
                     this,
-                    "Could not open Import menu: " + exception.Message,
-                    "BIM Issue Manager",
+                    Loc.TextFormat("Could not open Import menu: {0}", "ไม่สามารถเปิดเมนูนำเข้าได้: {0}", exception.Message),
+                    Loc.Get("Common.AppTitle"),
                     MessageBoxButtons.OK,
                     MessageBoxIcon.Warning);
             }
@@ -2377,15 +2708,15 @@ namespace BIMIssueManager.AddIn.Presentation
                 Font = UiTheme.BodyFont
             };
 
-            var excelItem = _exportMenu.Items.Add("Export to Excel (.xlsx)...");
+            var excelItem = _exportMenu.Items.Add(Loc.Get("Menu.Export.Excel"));
             excelItem.Click += ExportExcelButton_Click;
 
-            var bcfItem = _exportMenu.Items.Add("Export to BCF (.bcfzip)...");
+            var bcfItem = _exportMenu.Items.Add(Loc.Get("Menu.Export.Bcf"));
             bcfItem.Click += ExportBcfButton_Click;
 
             _exportMenu.Items.Add(new ToolStripSeparator());
 
-            var templateItem = _exportMenu.Items.Add("Download Excel template...");
+            var templateItem = _exportMenu.Items.Add(Loc.Text("Download Excel template...", "ดาวน์โหลดเทมเพลต Excel..."));
             templateItem.Click += ExportExcelTemplateButton_Click;
 
             if (_exportButton != null)
@@ -2429,8 +2760,8 @@ namespace BIMIssueManager.AddIn.Presentation
             {
                 MessageBox.Show(
                     this,
-                    "Could not open Export menu: " + exception.Message,
-                    "BIM Issue Manager",
+                    Loc.TextFormat("Could not open Export menu: {0}", "ไม่สามารถเปิดเมนูส่งออกได้: {0}", exception.Message),
+                    Loc.Get("Common.AppTitle"),
                     MessageBoxButtons.OK,
                     MessageBoxIcon.Warning);
             }
@@ -2444,10 +2775,10 @@ namespace BIMIssueManager.AddIn.Presentation
                 Font = UiTheme.BodyFont
             };
 
-            var layoutMenu = new ToolStripMenuItem("Layout");
-            var autoLayout = (ToolStripMenuItem)layoutMenu.DropDownItems.Add("Auto (Cards when narrow)");
-            var tableLayout = (ToolStripMenuItem)layoutMenu.DropDownItems.Add("Table");
-            var cardLayout = (ToolStripMenuItem)layoutMenu.DropDownItems.Add("Cards");
+            var layoutMenu = new ToolStripMenuItem(Loc.Get("Menu.View.Layout"));
+            var autoLayout = (ToolStripMenuItem)layoutMenu.DropDownItems.Add(Loc.Get("Menu.View.LayoutAuto"));
+            var tableLayout = (ToolStripMenuItem)layoutMenu.DropDownItems.Add(Loc.Get("Menu.View.LayoutTable"));
+            var cardLayout = (ToolStripMenuItem)layoutMenu.DropDownItems.Add(Loc.Get("Menu.View.LayoutCards"));
 
             autoLayout.Click += (s, e) =>
             {
@@ -2465,7 +2796,7 @@ namespace BIMIssueManager.AddIn.Presentation
                 UpdateResponsiveLayout();
             };
 
-            var sortMenu = new ToolStripMenuItem("Sort By");
+            var sortMenu = new ToolStripMenuItem(Loc.Get("Menu.View.SortBy"));
             var sortFields = new[]
             {
                 "Issue ID",
@@ -2482,7 +2813,7 @@ namespace BIMIssueManager.AddIn.Presentation
             foreach (var field in sortFields)
             {
                 var columnName = field;
-                var item = (ToolStripMenuItem)sortMenu.DropDownItems.Add(columnName);
+                var item = (ToolStripMenuItem)sortMenu.DropDownItems.Add(GetColumnDisplayName(columnName));
                 item.Tag = columnName;
                 item.Click += (s, e) =>
                 {
@@ -2503,8 +2834,8 @@ namespace BIMIssueManager.AddIn.Presentation
             }
 
             sortMenu.DropDownItems.Add(new ToolStripSeparator());
-            var sortAsc = (ToolStripMenuItem)sortMenu.DropDownItems.Add("Ascending");
-            var sortDesc = (ToolStripMenuItem)sortMenu.DropDownItems.Add("Descending");
+            var sortAsc = (ToolStripMenuItem)sortMenu.DropDownItems.Add(Loc.Get("Menu.View.SortAscending"));
+            var sortDesc = (ToolStripMenuItem)sortMenu.DropDownItems.Add(Loc.Get("Menu.View.SortDescending"));
             sortAsc.Click += (s, e) =>
             {
                 _sortDescending = false;
@@ -2518,19 +2849,19 @@ namespace BIMIssueManager.AddIn.Presentation
                 ApplyFilters();
             };
 
-            var gridMenu = new ToolStripMenuItem("Grid Size");
-            var smallGrid = gridMenu.DropDownItems.Add("Small (Compact)");
-            var mediumGrid = gridMenu.DropDownItems.Add("Medium (Normal)");
-            var largeGrid = gridMenu.DropDownItems.Add("Large");
+            var gridMenu = new ToolStripMenuItem(Loc.Get("Menu.View.TableHeight"));
+            var smallGrid = gridMenu.DropDownItems.Add(Loc.Get("Menu.View.SizeCompact"));
+            var mediumGrid = gridMenu.DropDownItems.Add(Loc.Get("Menu.View.SizeNormal"));
+            var largeGrid = gridMenu.DropDownItems.Add(Loc.Get("Menu.View.SizeLarge"));
 
             smallGrid.Click += (s, e) => { _gridSizeSelector.SelectedIndex = 0; };
             mediumGrid.Click += (s, e) => { _gridSizeSelector.SelectedIndex = 1; };
             largeGrid.Click += (s, e) => { _gridSizeSelector.SelectedIndex = 2; };
 
-            var rowMenu = new ToolStripMenuItem("Row Density");
-            var compactRow = rowMenu.DropDownItems.Add("Compact");
-            var normalRow = rowMenu.DropDownItems.Add("Normal");
-            var relaxedRow = rowMenu.DropDownItems.Add("Relaxed");
+            var rowMenu = new ToolStripMenuItem(Loc.Get("Menu.View.RowDensity"));
+            var compactRow = rowMenu.DropDownItems.Add(Loc.Get("Menu.View.SizeCompact"));
+            var normalRow = rowMenu.DropDownItems.Add(Loc.Get("Menu.View.SizeNormal"));
+            var relaxedRow = rowMenu.DropDownItems.Add(Loc.Get("Menu.View.SizeRelaxed"));
 
             compactRow.Click += (s, e) => { _rowSizeSelector.SelectedIndex = 0; };
             normalRow.Click += (s, e) => { _rowSizeSelector.SelectedIndex = 1; };
@@ -2571,8 +2902,12 @@ namespace BIMIssueManager.AddIn.Presentation
             _viewMenu.Items.Add(CreatePushpinsViewMenu());
             _viewMenu.Items.Add(new ToolStripSeparator());
 
-            var resetItem = _viewMenu.Items.Add("Reset all filters");
+            var resetItem = _viewMenu.Items.Add(Loc.Get("Menu.View.ResetFilters"));
             resetItem.Click += ClearFiltersButton_Click;
+
+            _viewMenu.Items.Add(new ToolStripSeparator());
+            var settingsItem = _viewMenu.Items.Add(Loc.Get("Menu.View.Settings"));
+            settingsItem.Click += (s, e) => OpenSettingsDialog();
 
             if (_viewMenuButton != null)
             {
@@ -2582,8 +2917,8 @@ namespace BIMIssueManager.AddIn.Presentation
 
         private ToolStripMenuItem CreatePushpinsViewMenu()
         {
-            var pushpinsMenu = new ToolStripMenuItem("3D pushpins");
-            var showPinsItem = new ToolStripMenuItem("Show 3D pushpins");
+            var pushpinsMenu = new ToolStripMenuItem(Loc.Get("Menu.View.Pushpins"));
+            var showPinsItem = new ToolStripMenuItem(Loc.Get("Menu.View.ShowPushpins"));
             showPinsItem.Click += (sender, args) =>
             {
                 IssuePinOverlayStore.IsEnabled = !IssuePinOverlayStore.IsEnabled;
@@ -2597,7 +2932,7 @@ namespace BIMIssueManager.AddIn.Presentation
                 }
             };
 
-            var pickPinsItem = new ToolStripMenuItem("Pick issue pins in 3D view");
+            var pickPinsItem = new ToolStripMenuItem(Loc.Get("Menu.View.PickPushpins"));
             pickPinsItem.Click += (sender, args) =>
             {
                 Document doc = GetActiveDocumentForModel(true);
@@ -2618,19 +2953,21 @@ namespace BIMIssueManager.AddIn.Presentation
                     if (_statusInfoLabel != null)
                     {
                         _statusInfoLabel.Text = nextActive
-                            ? "3D Pin Picker active — hover or click any pushpin badge in the 3D scene (press Esc to exit)."
-                            : "Returned to Navisworks Select tool.";
+                            ? Loc.Text(
+                                "3D Pin Picker active — hover or click any pushpin badge in the 3D scene (press Esc to exit).",
+                                "โหมดเลือกหมุด 3D เปิดอยู่ — ชี้หรือคลิกป้ายหมุดในหน้าจอ 3D (กด Esc เพื่อออก)")
+                            : Loc.Text("Returned to Navisworks Select tool.", "กลับสู่เครื่องมือ Select ของ Navisworks แล้ว");
                     }
                 }
             };
 
             var distanceOptions = new (string Label, double? DistanceMeters)[]
             {
-                ("Distance: All (no limit)", null),
-                ("Distance: 15 m", 15.0),
-                ("Distance: 30 m", 30.0),
-                ("Distance: 50 m", 50.0),
-                ("Distance: 100 m", 100.0)
+                (Loc.Get("Menu.View.DistanceAll"), null),
+                (Loc.Format("Menu.View.DistanceMeters", 15), 15.0),
+                (Loc.Format("Menu.View.DistanceMeters", 30), 30.0),
+                (Loc.Format("Menu.View.DistanceMeters", 50), 50.0),
+                (Loc.Format("Menu.View.DistanceMeters", 100), 100.0)
             };
 
             var distanceMenuItems = new List<(ToolStripMenuItem Item, double? DistanceMeters)>();
@@ -2679,16 +3016,16 @@ namespace BIMIssueManager.AddIn.Presentation
                 ShowImageMargin = false
             };
 
-            var hideOthersItem = new ToolStripMenuItem("Hide other elements");
+            var hideOthersItem = new ToolStripMenuItem(Loc.Get("Menu.Isolate.HideOthers"));
             hideOthersItem.Click += (sender, args) => ToggleIsolateMode(ClashIsolateMode.HideOthers);
 
-            var dimOthersItem = new ToolStripMenuItem("Dim other elements (85% transparent)");
+            var dimOthersItem = new ToolStripMenuItem(Loc.Get("Menu.Isolate.DimOthers"));
             dimOthersItem.Click += (sender, args) => ToggleIsolateMode(ClashIsolateMode.DimOthers);
 
-            var highlightToggleItem = new ToolStripMenuItem("Include clash highlight (Red / Green)");
+            var highlightToggleItem = new ToolStripMenuItem(Loc.Get("Menu.Isolate.IncludeHighlight"));
             highlightToggleItem.Click += HighlightClashButton_Click;
 
-            var clearItem = new ToolStripMenuItem("Reset model appearance");
+            var clearItem = new ToolStripMenuItem(Loc.Get("Menu.Isolate.ResetAppearance"));
             clearItem.Click += (sender, args) =>
             {
                 _clashHighlightService.Clear(GetActiveDocumentForModel(false));
@@ -2757,8 +3094,8 @@ namespace BIMIssueManager.AddIn.Presentation
             {
                 MessageBox.Show(
                     this,
-                    "Could not open View menu: " + exception.Message,
-                    "BIM Issue Manager",
+                    Loc.TextFormat("Could not open View menu: {0}", "ไม่สามารถเปิดเมนูมุมมองได้: {0}", exception.Message),
+                    Loc.Get("Common.AppTitle"),
                     MessageBoxButtons.OK,
                     MessageBoxIcon.Warning);
             }
@@ -2773,9 +3110,9 @@ namespace BIMIssueManager.AddIn.Presentation
                     AddExtension = true,
                     DefaultExt = "bimbackup",
                     FileName = "BIMIssueManager.bimbackup",
-                    Filter = "BIM Issue Manager backup (*.bimbackup)|*.bimbackup",
+                    Filter = Loc.Text("BIM Issue Manager backup (*.bimbackup)|*.bimbackup", "ไฟล์สำรอง BIM Issue Manager (*.bimbackup)|*.bimbackup"),
                     OverwritePrompt = true,
-                    Title = "Back up BIM Issue Manager data"
+                    Title = Loc.Text("Back up BIM Issue Manager data", "สำรองข้อมูล BIM Issue Manager")
                 })
                 {
                     if (dialog.ShowDialog(this) != DialogResult.OK)
@@ -2787,7 +3124,7 @@ namespace BIMIssueManager.AddIn.Presentation
                     Exception operationError = null;
                     Enabled = false;
                     UseWaitCursor = true;
-                    _countLabel.Text = "Creating backup...";
+                    _countLabel.Text = Loc.Text("Creating backup...", "กำลังสำรองข้อมูล...");
                     try
                     {
                         var destination = dialog.FileName;
@@ -2812,8 +3149,10 @@ namespace BIMIssueManager.AddIn.Presentation
 
                     MessageBox.Show(
                         this,
-                        "The issue database and attached snapshots were backed up successfully.",
-                        "BIM Issue Manager",
+                        Loc.Text(
+                            "The issue database and attached snapshots were backed up successfully.",
+                            "สำรองฐานข้อมูลประเด็นและรูปภาพแนบสำเร็จแล้ว"),
+                        Loc.Get("Common.AppTitle"),
                         MessageBoxButtons.OK,
                         MessageBoxIcon.Information);
                 }
@@ -2822,8 +3161,8 @@ namespace BIMIssueManager.AddIn.Presentation
             {
                 MessageBox.Show(
                     this,
-                    "An unexpected error occurred during backup: " + exception.Message,
-                    "BIM Issue Manager",
+                    Loc.TextFormat("An unexpected error occurred during backup: {0}", "เกิดข้อผิดพลาดระหว่างการสำรองข้อมูล: {0}", exception.Message),
+                    Loc.Get("Common.AppTitle"),
                     MessageBoxButtons.OK,
                     MessageBoxIcon.Error);
             }
@@ -2855,8 +3194,8 @@ namespace BIMIssueManager.AddIn.Presentation
             {
                 MessageBox.Show(
                     this,
-                    "Could not open Tools menu: " + exception.Message,
-                    "BIM Issue Manager",
+                    Loc.TextFormat("Could not open Tools menu: {0}", "ไม่สามารถเปิดเมนูเครื่องมือได้: {0}", exception.Message),
+                    Loc.Get("Common.AppTitle"),
                     MessageBoxButtons.OK,
                     MessageBoxIcon.Warning);
             }
@@ -2888,8 +3227,10 @@ namespace BIMIssueManager.AddIn.Presentation
                 {
                     MessageBox.Show(
                         this,
-                        "Please open a Navisworks model before synchronizing clashes.",
-                        "BIM Issue Manager",
+                        Loc.Text(
+                            "Please open a Navisworks model before synchronizing clashes.",
+                            "กรุณาเปิดไฟล์โมเดล Navisworks ก่อนซิงค์ข้อมูล Clash"),
+                        Loc.Get("Common.AppTitle"),
                         MessageBoxButtons.OK,
                         MessageBoxIcon.Information);
                     return;
@@ -2901,8 +3242,10 @@ namespace BIMIssueManager.AddIn.Presentation
             {
                 MessageBox.Show(
                     this,
-                    "Please open a Navisworks model before synchronizing clashes.",
-                    "BIM Issue Manager",
+                    Loc.Text(
+                        "Please open a Navisworks model before synchronizing clashes.",
+                        "กรุณาเปิดไฟล์โมเดล Navisworks ก่อนซิงค์ข้อมูล Clash"),
+                    Loc.Get("Common.AppTitle"),
                     MessageBoxButtons.OK,
                     MessageBoxIcon.Information);
                 return;
@@ -2923,12 +3266,15 @@ namespace BIMIssueManager.AddIn.Presentation
             {
                 var confirmation = MessageBox.Show(
                     this,
-                    "Renumber every issue as ISSUE-001, ISSUE-002, ... in creation order?"
+                    Loc.Text(
+                        "Renumber every issue as ISSUE-001, ISSUE-002, ... in creation order?",
+                        "เรียงเลขประเด็นใหม่ทั้งหมดเป็น ISSUE-001, ISSUE-002, ... ตามลำดับการสร้างหรือไม่?")
                         + Environment.NewLine
                         + Environment.NewLine
-                        + "Issue numbers will change, so references in e-mails, Excel files or BCF topics may point to a different number. "
-                        + "Attached images and history are kept, but saved viewpoints keep their current names.",
-                    "Renumber issues",
+                        + Loc.Text(
+                            "Issue numbers will change, so references in e-mails, Excel files or BCF topics may point to a different number. Attached images and history are kept, but saved viewpoints keep their current names.",
+                            "หมายเลขประเด็นจะเปลี่ยนไป ดังนั้นการอ้างอิงในอีเมล ไฟล์ Excel หรือ BCF อาจไม่ตรงกับเลขใหม่ ส่วนรูปภาพแนบและประวัติจะยังคงอยู่ และ Saved Viewpoints จะยังคงใช้ชื่อเดิม"),
+                    Loc.Text("Renumber issues", "เรียงเลขประเด็นใหม่"),
                     MessageBoxButtons.YesNo,
                     MessageBoxIcon.Warning);
                 if (confirmation != DialogResult.Yes)
@@ -2943,9 +3289,14 @@ namespace BIMIssueManager.AddIn.Presentation
                     MessageBox.Show(
                         this,
                         changed == 0
-                            ? "The issue numbers are already ISSUE-001 and up, in order."
-                            : "Renumbered " + changed + " issue(s). The list now starts at ISSUE-001.",
-                        "BIM Issue Manager",
+                            ? Loc.Text(
+                                "The issue numbers are already ISSUE-001 and up, in order.",
+                                "หมายเลขประเด็นเรียงตามลำดับตั้งแต่ ISSUE-001 ถูกต้องอยู่แล้ว")
+                            : Loc.TextFormat(
+                                "Renumbered {0} issue(s). The list now starts at ISSUE-001.",
+                                "เรียงเลขประเด็นใหม่แล้ว {0} รายการ รายการจะเริ่มต้นที่ ISSUE-001",
+                                changed),
+                        Loc.Get("Common.AppTitle"),
                         MessageBoxButtons.OK,
                         MessageBoxIcon.Information);
                 });
@@ -2954,8 +3305,8 @@ namespace BIMIssueManager.AddIn.Presentation
             {
                 MessageBox.Show(
                     this,
-                    "An error occurred while renumbering issues: " + exception.Message,
-                    "BIM Issue Manager",
+                    Loc.TextFormat("An error occurred while renumbering issues: {0}", "เกิดข้อผิดพลาดระหว่างการเรียงเลขประเด็น: {0}", exception.Message),
+                    Loc.Get("Common.AppTitle"),
                     MessageBoxButtons.OK,
                     MessageBoxIcon.Error);
             }
@@ -2969,8 +3320,8 @@ namespace BIMIssueManager.AddIn.Presentation
                 {
                     CheckFileExists = true,
                     DefaultExt = "bimbackup",
-                    Filter = "BIM Issue Manager backup (*.bimbackup)|*.bimbackup",
-                    Title = "Restore BIM Issue Manager data"
+                    Filter = Loc.Text("BIM Issue Manager backup (*.bimbackup)|*.bimbackup", "ไฟล์สำรอง BIM Issue Manager (*.bimbackup)|*.bimbackup"),
+                    Title = Loc.Text("Restore BIM Issue Manager data", "กู้คืนข้อมูล BIM Issue Manager")
                 })
                 {
                     if (dialog.ShowDialog(this) != DialogResult.OK)
@@ -2980,10 +3331,10 @@ namespace BIMIssueManager.AddIn.Presentation
 
                     var confirmation = MessageBox.Show(
                         this,
-                        "Restoring this backup will replace all current issues and attached snapshots for this model. "
-                            + "The current data will first be saved to a safety backup in the model data folder. "
-                            + "Continue?",
-                        "Confirm restore",
+                        Loc.Text(
+                            "Restoring this backup will replace all current issues and attached snapshots for this model. The current data will first be saved to a safety backup in the model data folder. Continue?",
+                            "การกู้คืนไฟล์สำรองนี้จะเขียนทับประเด็นและรูปภาพทั้งหมดของโมเดลปัจจุบัน โดยระบบจะสำรองข้อมูลเดิมเก็บไว้ในโฟลเดอร์ข้อมูลโมเดลให้อัตโนมัติ ต้องการดำเนินการต่อหรือไม่?"),
+                        Loc.Text("Confirm restore", "ยืนยันการกู้คืนข้อมูล"),
                         MessageBoxButtons.YesNo,
                         MessageBoxIcon.Warning);
                     if (confirmation != DialogResult.Yes)
@@ -2996,7 +3347,7 @@ namespace BIMIssueManager.AddIn.Presentation
                     string safetyBackup = null;
                     Enabled = false;
                     UseWaitCursor = true;
-                    _countLabel.Text = "Restoring backup...";
+                    _countLabel.Text = Loc.Text("Restoring backup...", "กำลังกู้คืนข้อมูล...");
                     try
                     {
                         var source = dialog.FileName;
@@ -3023,11 +3374,11 @@ namespace BIMIssueManager.AddIn.Presentation
                     ReloadIssues();
                     MessageBox.Show(
                         this,
-                        "The backup was restored successfully."
+                        Loc.Text("The backup was restored successfully.", "กู้คืนข้อมูลจากไฟล์สำรองสำเร็จแล้ว")
                             + Environment.NewLine
-                            + "Safety backup: "
+                            + Loc.Text("Safety backup: ", "ไฟล์สำรองเพื่อความปลอดภัย: ")
                             + safetyBackup,
-                        "BIM Issue Manager",
+                        Loc.Get("Common.AppTitle"),
                         MessageBoxButtons.OK,
                         MessageBoxIcon.Information);
                 }
@@ -3036,8 +3387,8 @@ namespace BIMIssueManager.AddIn.Presentation
             {
                 MessageBox.Show(
                     this,
-                    "An unexpected error occurred during restore: " + exception.Message,
-                    "BIM Issue Manager",
+                    Loc.TextFormat("An unexpected error occurred during restore: {0}", "เกิดข้อผิดพลาดระหว่างการกู้คืนข้อมูล: {0}", exception.Message),
+                    Loc.Get("Common.AppTitle"),
                     MessageBoxButtons.OK,
                     MessageBoxIcon.Error);
             }
@@ -3125,7 +3476,7 @@ namespace BIMIssueManager.AddIn.Presentation
                 case "Priority":
                     return OrderIssues(
                         issues,
-                        issue => issue.Priority.ToString(),
+                        issue => Loc.Priority(issue.Priority),
                         StringComparer.CurrentCultureIgnoreCase);
                 case "Assignee":
                     return OrderIssues(
@@ -3141,7 +3492,7 @@ namespace BIMIssueManager.AddIn.Presentation
                 case "Source":
                     return OrderIssues(
                         issues,
-                        issue => issue.SourceType.ToString(),
+                        issue => Loc.Source(issue.SourceType),
                         StringComparer.CurrentCultureIgnoreCase);
                 default:
                     return issues;
@@ -3221,13 +3572,7 @@ namespace BIMIssueManager.AddIn.Presentation
 
             SyncCardListSelection();
             _issueCardList.Invalidate();
-            _countLabel.Text = results.Count == _allIssues.Count
-                ? string.Format(CultureInfo.CurrentCulture, "{0} issues", results.Count)
-                : string.Format(
-                    CultureInfo.CurrentCulture,
-                    "{0} of {1} issues",
-                    results.Count,
-                    _allIssues.Count);
+            UpdateIssueCountLabel();
             SyncPushpinOverlayStore(results);
             ShowSelectedIssue();
         }
@@ -3287,15 +3632,7 @@ namespace BIMIssueManager.AddIn.Presentation
             _selectedAssignees.Clear();
             _selectedDueFilters.Clear();
             _selectedSources.Clear();
-            UpdateFilterButtonText(_statusFilter, "Status", 0, 0);
-            UpdateFilterButtonText(_priorityFilter, "Priority", 0, 0);
-            UpdateFilterButtonText(
-                _assigneeFilter,
-                "Assignee",
-                0,
-                GetAssigneeFilterOptions().Count);
-            UpdateFilterButtonText(_dueFilter, "Due", 0, 0);
-            UpdateFilterButtonText(_sourceFilter, "Source", 0, 0);
+            UpdateAllFilterButtonTexts();
             ApplyFilters();
         }
 
@@ -3322,8 +3659,8 @@ namespace BIMIssueManager.AddIn.Presentation
             {
                 _setPinButton.Enabled = issue != null;
                 _setPinButton.Text = issue != null && issue.HasPinPosition
-                    ? "📍 Update pin"
-                    : "📍 Set pin";
+                    ? Loc.Get("Action.UpdatePin")
+                    : Loc.Get("Action.SetPin");
             }
 
             UpdateClashOverrideButtons(issue);
@@ -3362,7 +3699,7 @@ namespace BIMIssueManager.AddIn.Presentation
                 _postCommentButton.Enabled = false;
                 if (_commentsCaptionLabel != null)
                 {
-                    _commentsCaptionLabel.Text = "Comments";
+                    _commentsCaptionLabel.Text = Loc.Get("Detail.Comments");
                 }
 
                 return;
@@ -3370,7 +3707,7 @@ namespace BIMIssueManager.AddIn.Presentation
 
             _titleValue.Text = issue.Title;
             _statusValue.Text = IssueStatusDisplay.GetDisplayName(issue.Status);
-            _priorityValue.Text = issue.Priority.ToString();
+            _priorityValue.Text = Loc.Priority(issue.Priority);
             _statusPill.SetPill(
                 _statusValue.Text + " ▾",
                 UiTheme.GetStatusForeColor(issue.Status),
@@ -3380,23 +3717,19 @@ namespace BIMIssueManager.AddIn.Presentation
                 UiTheme.GetPriorityForeColor(issue.Priority),
                 UiTheme.GetPriorityBackColor(issue.Priority));
             _assigneeValue.Text = string.IsNullOrWhiteSpace(issue.Assignee)
-                ? "Unassigned"
+                ? Loc.Get("Common.Unassigned")
                 : issue.Assignee;
             _levelValue.Text = string.IsNullOrWhiteSpace(issue.Level)
-                ? "Not set"
+                ? Loc.Get("Common.NotSet")
                 : issue.Level;
             _locationValue.Text = string.IsNullOrWhiteSpace(issue.Location)
-                ? "Not set"
+                ? Loc.Get("Common.NotSet")
                 : issue.Location;
-            _createdValue.Text = issue.CreatedAtUtc.ToLocalTime().ToString(
-                "g",
-                CultureInfo.CurrentCulture);
-            _updatedValue.Text = issue.UpdatedAtUtc.ToLocalTime().ToString(
-                "g",
-                CultureInfo.CurrentCulture);
+            _createdValue.Text = Loc.FormatLocalDateTime(issue.CreatedAtUtc);
+            _updatedValue.Text = Loc.FormatLocalDateTime(issue.UpdatedAtUtc);
             _dueDateValue.Text = issue.DueDate.HasValue
-                ? issue.DueDate.Value.ToString("d", CultureInfo.CurrentCulture)
-                : "Not set";
+                ? Loc.FormatShortDate(issue.DueDate.Value)
+                : Loc.Get("Common.NotSet");
             _dueDateValue.ForeColor = IsOverdue(issue)
                 ? UiTheme.Danger
                 : UiTheme.Ink;
@@ -3404,11 +3737,11 @@ namespace BIMIssueManager.AddIn.Presentation
                 ? UiTheme.EmphasizedFont
                 : UiTheme.BodyFont;
             _sourceValue.Text = issue.SourceType == IssueSourceType.Manual
-                ? "Manual"
+                ? Loc.Source(IssueSourceType.Manual)
                 : string.Format(
                     CultureInfo.CurrentCulture,
                     "{0} - {1}",
-                    issue.SourceType,
+                    Loc.Source(issue.SourceType),
                     issue.SourceReference);
             _descriptionValue.Text = issue.Description;
 
@@ -3422,7 +3755,7 @@ namespace BIMIssueManager.AddIn.Presentation
             try
             {
                 _rootCauseComboBox.Tag = issue.Id;
-                _rootCauseComboBox.Text = issue.RootCause ?? string.Empty;
+                _rootCauseComboBox.Text = Loc.RootCausePresetLabel(issue.RootCause ?? string.Empty);
                 _rootCauseComboBox.Enabled = _database != null;
             }
             finally
@@ -3442,8 +3775,8 @@ namespace BIMIssueManager.AddIn.Presentation
             if (_commentsCaptionLabel != null)
             {
                 _commentsCaptionLabel.Text = comments.Count > 0
-                    ? string.Format(CultureInfo.CurrentCulture, "Comments ({0})", comments.Count)
-                    : "Comments";
+                    ? Loc.Format("Detail.CommentsCount", comments.Count)
+                    : Loc.Get("Detail.Comments");
             }
 
             _commentsHistoryBox.Text = FormatCommentsThread(comments);
@@ -3453,7 +3786,7 @@ namespace BIMIssueManager.AddIn.Presentation
         {
             if (comments == null || comments.Count == 0)
             {
-                return "No comments yet.";
+                return Loc.Get("Detail.NoComments");
             }
 
             var entries = new List<string>(comments.Count);
@@ -3465,11 +3798,9 @@ namespace BIMIssueManager.AddIn.Presentation
                 }
 
                 var author = string.IsNullOrWhiteSpace(comment.Author)
-                    ? "Unknown"
+                    ? Loc.Text("Unknown", "ไม่ทราบชื่อ")
                     : comment.Author;
-                var timestamp = comment.CreatedAtUtc.ToLocalTime().ToString(
-                    "g",
-                    CultureInfo.CurrentCulture);
+                var timestamp = Loc.FormatLocalDateTime(comment.CreatedAtUtc);
                 entries.Add(string.Format(
                     CultureInfo.CurrentCulture,
                     "[{0}] {1}:{2}{3}",
@@ -3560,8 +3891,10 @@ namespace BIMIssueManager.AddIn.Presentation
             ReloadIssues();
             MessageBox.Show(
                 this,
-                "The viewpoint is linked to this issue. Save the Navisworks document to keep it available after closing the model.",
-                "BIM Issue Manager",
+                Loc.Text(
+                    "The viewpoint is linked to this issue. Save the Navisworks document to keep it available after closing the model.",
+                    "เชื่อมมุมมองกับประเด็นนี้แล้ว กรุณาบันทึกไฟล์ Navisworks เพื่อให้มุมมองยังคงอยู่หลังปิดโมเดล"),
+                Loc.Get("Common.AppTitle"),
                 MessageBoxButtons.OK,
                 MessageBoxIcon.Information);
         }
@@ -3576,7 +3909,9 @@ namespace BIMIssueManager.AddIn.Presentation
             if (document == null)
             {
                 ShowViewpointNotSavedWarning(
-                    "The active Navisworks document is not available for this model.");
+                    Loc.Text(
+                        "The active Navisworks document is not available for this model.",
+                        "ไม่พบไฟล์ Navisworks ที่เปิดใช้งานสำหรับโมเดลนี้"));
                 return;
             }
 
@@ -3591,7 +3926,9 @@ namespace BIMIssueManager.AddIn.Presentation
                 if (savedViewpoint.Guid == Guid.Empty)
                 {
                     throw new InvalidOperationException(
-                        "Navisworks did not assign an identifier to the saved viewpoint.");
+                        Loc.Text(
+                            "Navisworks did not assign an identifier to the saved viewpoint.",
+                            "Navisworks ไม่ได้กำหนดรหัสให้มุมมองที่บันทึกไว้"));
                 }
 
                 TryAutoSetIssuePinFromViewpoint(document, issue, savedViewpoint.Viewpoint ?? viewpoint);
@@ -3639,8 +3976,8 @@ namespace BIMIssueManager.AddIn.Presentation
             {
                 MessageBox.Show(
                     this,
-                    failureReason ?? "Unable to highlight clash items.",
-                    "BIM Issue Manager",
+                    failureReason ?? Loc.Text("Unable to highlight clash items.", "ไม่สามารถไฮไลท์ชิ้นงาน Clash ได้"),
+                    Loc.Get("Common.AppTitle"),
                     MessageBoxButtons.OK,
                     MessageBoxIcon.Warning);
             }
@@ -3649,13 +3986,19 @@ namespace BIMIssueManager.AddIn.Presentation
             if (_statusInfoLabel != null && string.IsNullOrEmpty(failureReason))
             {
                 _statusInfoLabel.Text = _clashHighlightService.HasActiveOverride
-                    ? string.Format(
-                        CultureInfo.CurrentCulture,
+                    ? Loc.TextFormat(
                         "Clash {0}: Highlight={1}, Isolate={2}.",
+                        "Clash {0}: ไฮไลท์={1}, แยกแสดง={2}",
                         issue.DisplayId,
-                        _clashHighlightService.IsHighlighted ? "On" : "Off",
-                        _clashHighlightService.IsIsolated ? _clashHighlightService.IsolateMode.ToString() : "Off")
-                    : "Cleared clash highlight & isolate.";
+                        _clashHighlightService.IsHighlighted
+                            ? Loc.Text("On", "เปิด")
+                            : Loc.Text("Off", "ปิด"),
+                        _clashHighlightService.IsIsolated
+                            ? (_clashHighlightService.IsolateMode == ClashIsolateMode.HideOthers
+                                ? Loc.Text("HideOthers", "ซ่อนอื่น")
+                                : Loc.Text("DimOthers", "จางอื่น"))
+                            : Loc.Text("Off", "ปิด"))
+                    : Loc.Text("Cleared clash highlight & isolate.", "ล้างการไฮไลท์และแยกแสดงผล Clash แล้ว");
             }
         }
 
@@ -3700,8 +4043,8 @@ namespace BIMIssueManager.AddIn.Presentation
             {
                 MessageBox.Show(
                     this,
-                    failureReason ?? "Unable to isolate clash items.",
-                    "BIM Issue Manager",
+                    failureReason ?? Loc.Text("Unable to isolate clash items.", "ไม่สามารถแยกแสดงชิ้นงาน Clash ได้"),
+                    Loc.Get("Common.AppTitle"),
                     MessageBoxButtons.OK,
                     MessageBoxIcon.Warning);
             }
@@ -3710,14 +4053,16 @@ namespace BIMIssueManager.AddIn.Presentation
             if (_statusInfoLabel != null && string.IsNullOrEmpty(failureReason))
             {
                 _statusInfoLabel.Text = _clashHighlightService.HasActiveOverride
-                    ? string.Format(
-                        CultureInfo.CurrentCulture,
+                    ? Loc.TextFormat(
                         "Clash {0}: {1}.",
+                        "Clash {0}: {1}",
                         issue.DisplayId,
                         nextIsolate
-                            ? (mode == ClashIsolateMode.HideOthers ? "Hid other elements" : "Dimmed other elements (85%)")
-                            : "Isolate cleared")
-                    : "Cleared clash highlight & isolate.";
+                            ? (mode == ClashIsolateMode.HideOthers
+                                ? Loc.Text("Hid other elements", "ซ่อนชิ้นงานอื่นแล้ว")
+                                : Loc.Text("Dimmed other elements (85%)", "ทำให้ชิ้นงานอื่นจางลง (85%)"))
+                            : Loc.Text("Isolate cleared", "ยกเลิกการแยกแสดงผลแล้ว"))
+                    : Loc.Text("Cleared clash highlight & isolate.", "ล้างการไฮไลท์และแยกแสดงผล Clash แล้ว");
             }
         }
 
@@ -3735,19 +4080,21 @@ namespace BIMIssueManager.AddIn.Presentation
             bool isIsolated = activeOnIssue && _clashHighlightService.IsIsolated;
 
             _highlightClashButton.Enabled = canHighlight;
-            _highlightClashButton.Text = isHighlighted ? "Highlight clash ✓" : "Highlight clash";
+            _highlightClashButton.Text = isHighlighted
+                ? Loc.Text("Highlight clash ✓", "ไฮไลท์ Clash ✓")
+                : Loc.Get("Action.HighlightClash");
             StyleToggleActionButton(_highlightClashButton, isHighlighted);
 
             _isolateClashButton.Enabled = canHighlight;
             if (isIsolated)
             {
                 _isolateClashButton.Text = _clashHighlightService.IsolateMode == ClashIsolateMode.HideOthers
-                    ? "Isolating: Hide ▾"
-                    : "Isolating: Dim ▾";
+                    ? Loc.Text("Isolating: Hide ▾", "กำลังแยก: ซ่อน ▾")
+                    : Loc.Text("Isolating: Dim ▾", "กำลังแยก: จาง ▾");
             }
             else
             {
-                _isolateClashButton.Text = "Isolate ▾";
+                _isolateClashButton.Text = Loc.Get("Action.Isolate");
             }
 
             StyleToggleActionButton(_isolateClashButton, isIsolated);
@@ -3794,8 +4141,10 @@ namespace BIMIssueManager.AddIn.Presentation
             {
                 MessageBox.Show(
                     this,
-                    "Unable to determine a 3D pin coordinate from the current selection or active view.",
-                    "BIM Issue Manager",
+                    Loc.Text(
+                        "Unable to determine a 3D pin coordinate from the current selection or active view.",
+                        "ไม่สามารถระบุพิกัด 3D สำหรับปักหมุดจากวัตถุที่เลือกหรือมุมมองปัจจุบันได้"),
+                    Loc.Get("Common.AppTitle"),
                     MessageBoxButtons.OK,
                     MessageBoxIcon.Warning);
                 return;
@@ -3809,11 +4158,11 @@ namespace BIMIssueManager.AddIn.Presentation
                 ReloadIssues();
                 if (_statusInfoLabel != null)
                 {
-                    _statusInfoLabel.Text = string.Format(
-                        CultureInfo.CurrentCulture,
+                    _statusInfoLabel.Text = Loc.TextFormat(
                         "Pinned {0} from {1} ({2:F2}, {3:F2}, {4:F2}).",
+                        "ปักหมุด {0} จาก {1} ({2:F2}, {3:F2}, {4:F2}) แล้ว",
                         issue.DisplayId,
-                        sourceLabel ?? "view",
+                        sourceLabel ?? Loc.Text("view", "มุมมอง"),
                         x,
                         y,
                         z);
@@ -3823,8 +4172,8 @@ namespace BIMIssueManager.AddIn.Presentation
             {
                 MessageBox.Show(
                     this,
-                    "Failed to save pin coordinates: " + ex.Message,
-                    "BIM Issue Manager",
+                    Loc.TextFormat("Failed to save pin coordinates: {0}", "บันทึกพิกัดหมุดไม่สำเร็จ: {0}", ex.Message),
+                    Loc.Get("Common.AppTitle"),
                     MessageBoxButtons.OK,
                     MessageBoxIcon.Error);
             }
@@ -3972,12 +4321,16 @@ namespace BIMIssueManager.AddIn.Presentation
         {
             MessageBox.Show(
                 this,
-                "The issue was saved, but its Navisworks viewpoint could not be created."
+                Loc.Text(
+                    "The issue was saved, but its Navisworks viewpoint could not be created.",
+                    "บันทึกประเด็นแล้ว แต่ไม่สามารถสร้างมุมมอง Navisworks ได้")
                     + Environment.NewLine
                     + detail
                     + Environment.NewLine
-                    + "You can link a viewpoint later with Save viewpoint.",
-                "BIM Issue Manager",
+                    + Loc.Text(
+                        "You can link a viewpoint later with Save viewpoint.",
+                        "สามารถเชื่อมมุมมองภายหลังได้ด้วยปุ่ม \"บันทึกมุมมอง\""),
+                Loc.Get("Common.AppTitle"),
                 MessageBoxButtons.OK,
                 MessageBoxIcon.Warning);
         }
@@ -4017,8 +4370,8 @@ namespace BIMIssueManager.AddIn.Presentation
                 {
                     MessageBox.Show(
                         this,
-                        "Navisworks does not have an active view.",
-                        "BIM Issue Manager",
+                        Loc.Text("Navisworks does not have an active view.", "ไม่พบมุมมองที่เปิดใช้งานใน Navisworks"),
+                        Loc.Get("Common.AppTitle"),
                         MessageBoxButtons.OK,
                         MessageBoxIcon.Warning);
                     return;
@@ -4069,8 +4422,8 @@ namespace BIMIssueManager.AddIn.Presentation
             {
                 MessageBox.Show(
                     this,
-                    "The issue images could not be opened." + Environment.NewLine + exception.Message,
-                    "BIM Issue Manager",
+                    Loc.Text("The issue images could not be opened.", "ไม่สามารถเปิดรูปภาพของประเด็นได้") + Environment.NewLine + exception.Message,
+                    Loc.Get("Common.AppTitle"),
                     MessageBoxButtons.OK,
                     MessageBoxIcon.Error);
             }
@@ -4105,8 +4458,10 @@ namespace BIMIssueManager.AddIn.Presentation
                 {
                     MessageBox.Show(
                         this,
-                        "Please open and save a Navisworks document before using viewpoints.",
-                        "BIM Issue Manager",
+                        Loc.Text(
+                            "Please open and save a Navisworks document before using viewpoints.",
+                            "กรุณาเปิดและบันทึกไฟล์ Navisworks ก่อนใช้งานมุมมอง"),
+                        Loc.Get("Common.AppTitle"),
                         MessageBoxButtons.OK,
                         MessageBoxIcon.Warning);
                 }
@@ -4123,8 +4478,10 @@ namespace BIMIssueManager.AddIn.Presentation
                 {
                     MessageBox.Show(
                         this,
-                        "The active Navisworks document does not match the model linked to this issue list.",
-                        "BIM Issue Manager",
+                        Loc.Text(
+                            "The active Navisworks document does not match the model linked to this issue list.",
+                            "ไฟล์ Navisworks ที่เปิดอยู่ไม่ตรงกับโมเดลที่เชื่อมโยงกับรายการประเด็นนี้"),
+                        Loc.Get("Common.AppTitle"),
                         MessageBoxButtons.OK,
                         MessageBoxIcon.Warning);
                 }
@@ -4139,8 +4496,8 @@ namespace BIMIssueManager.AddIn.Presentation
         {
             MessageBox.Show(
                 this,
-                "The Navisworks viewpoint operation failed." + Environment.NewLine + exception.Message,
-                "BIM Issue Manager",
+                Loc.Text("The Navisworks viewpoint operation failed.", "การจัดการมุมมอง Navisworks ล้มเหลว") + Environment.NewLine + exception.Message,
+                Loc.Get("Common.AppTitle"),
                 MessageBoxButtons.OK,
                 MessageBoxIcon.Error);
         }
@@ -4149,8 +4506,10 @@ namespace BIMIssueManager.AddIn.Presentation
         {
             MessageBox.Show(
                 this,
-                "The saved viewpoint is not available in the active Navisworks document. Save a new viewpoint for this issue.",
-                "BIM Issue Manager",
+                Loc.Text(
+                    "The saved viewpoint is not available in the active Navisworks document. Save a new viewpoint for this issue.",
+                    "ไม่พบมุมมองที่บันทึกไว้ในไฟล์ Navisworks ปัจจุบัน กรุณาบันทึกมุมมองใหม่สำหรับประเด็นนี้"),
+                Loc.Get("Common.AppTitle"),
                 MessageBoxButtons.OK,
                 MessageBoxIcon.Warning);
         }
@@ -4164,8 +4523,10 @@ namespace BIMIssueManager.AddIn.Presentation
                 {
                     MessageBox.Show(
                         this,
-                        "Please open a Navisworks model before creating an issue.",
-                        "BIM Issue Manager",
+                        Loc.Text(
+                            "Please open a Navisworks model before creating an issue.",
+                            "กรุณาเปิดไฟล์โมเดล Navisworks ก่อนสร้างประเด็น"),
+                        Loc.Get("Common.AppTitle"),
                         MessageBoxButtons.OK,
                         MessageBoxIcon.Information);
                     return;
@@ -4277,9 +4638,11 @@ namespace BIMIssueManager.AddIn.Presentation
 
             var confirmation = MessageBox.Show(
                 this,
-                "Delete issue \"" + issue.Title + "\"? Its history, attached images "
-                    + "and linked saved viewpoint will also be deleted.",
-                "Delete issue",
+                Loc.TextFormat(
+                    "Delete issue \"{0}\"? Its history, attached images and linked saved viewpoint will also be deleted.",
+                    "ต้องการลบประเด็น \"{0}\" หรือไม่? ประวัติ รูปภาพแนบ และมุมมองที่เชื่อมไว้จะถูกลบด้วย",
+                    issue.Title),
+                Loc.Text("Delete issue", "ลบประเด็น"),
                 MessageBoxButtons.YesNo,
                 MessageBoxIcon.Warning);
             if (confirmation != DialogResult.Yes)
@@ -4329,7 +4692,9 @@ namespace BIMIssueManager.AddIn.Presentation
             if (document == null)
             {
                 ShowViewpointDeleteWarning(
-                    "The model is not the active Navisworks document, so its saved viewpoint was not deleted.");
+                    Loc.Text(
+                        "The model is not the active Navisworks document, so its saved viewpoint was not deleted.",
+                        "โมเดลนี้ไม่ใช่ไฟล์ที่เปิดใช้งานอยู่ จึงไม่ได้ลบมุมมองที่บันทึกไว้"));
                 return;
             }
 
@@ -4338,7 +4703,9 @@ namespace BIMIssueManager.AddIn.Presentation
                 if (!ViewpointLibrary.RemoveIfPresent(document, viewpointId))
                 {
                     ShowViewpointDeleteWarning(
-                        "Navisworks did not remove the saved viewpoint from the model.");
+                        Loc.Text(
+                            "Navisworks did not remove the saved viewpoint from the model.",
+                            "Navisworks ไม่ได้ลบมุมมองที่บันทึกไว้ออกจากโมเดล"));
                 }
             }
             catch (Exception exception) when (IsViewpointOperationError(exception))
@@ -4351,12 +4718,16 @@ namespace BIMIssueManager.AddIn.Presentation
         {
             MessageBox.Show(
                 this,
-                "The issue was deleted, but its saved viewpoint could not be removed from the model."
+                Loc.Text(
+                    "The issue was deleted, but its saved viewpoint could not be removed from the model.",
+                    "ลบประเด็นแล้ว แต่ไม่สามารถลบมุมมองที่บันทึกไว้ออกจากโมเดลได้")
                     + Environment.NewLine
                     + detail
                     + Environment.NewLine
-                    + "You can delete the viewpoint from the Saved Viewpoints panel in Navisworks.",
-                "BIM Issue Manager",
+                    + Loc.Text(
+                        "You can delete the viewpoint from the Saved Viewpoints panel in Navisworks.",
+                        "คุณสามารถลบมุมมองได้จากแผง Saved Viewpoints ใน Navisworks"),
+                Loc.Get("Common.AppTitle"),
                 MessageBoxButtons.OK,
                 MessageBoxIcon.Warning);
         }
@@ -4370,9 +4741,9 @@ namespace BIMIssueManager.AddIn.Presentation
                 FileName = "BIM-Issues-" + DateTime.Now.ToString(
                     "yyyyMMdd-HHmm",
                     CultureInfo.InvariantCulture) + ".xlsx",
-                Filter = "Excel Workbook (*.xlsx)|*.xlsx",
+                Filter = Loc.Text("Excel Workbook (*.xlsx)|*.xlsx", "ไฟล์ Excel (*.xlsx)|*.xlsx"),
                 OverwritePrompt = true,
-                Title = "Export filtered issues"
+                Title = Loc.Text("Export filtered issues", "ส่งออกประเด็นตามตัวกรอง")
             })
             {
                 if (dialog.ShowDialog(this) != DialogResult.OK)
@@ -4429,11 +4800,11 @@ namespace BIMIssueManager.AddIn.Presentation
                         imageMode);
                     MessageBox.Show(
                         this,
-                        string.Format(
-                            CultureInfo.CurrentCulture,
+                        Loc.TextFormat(
                             "Exported {0} filtered issue(s).",
+                            "ส่งออกประเด็นตามตัวกรองแล้ว {0} รายการ",
                             _bindingSource.Count),
-                        "BIM Issue Manager",
+                        Loc.Get("Common.AppTitle"),
                         MessageBoxButtons.OK,
                         MessageBoxIcon.Information);
                 }
@@ -4465,9 +4836,9 @@ namespace BIMIssueManager.AddIn.Presentation
             using (var dialog = new OpenFileDialog
             {
                 CheckFileExists = true,
-                Filter = "Excel Workbook (*.xlsx)|*.xlsx",
+                Filter = Loc.Text("Excel Workbook (*.xlsx)|*.xlsx", "ไฟล์ Excel (*.xlsx)|*.xlsx"),
                 Multiselect = false,
-                Title = "Import issues from Excel"
+                Title = Loc.Text("Import issues from Excel", "นำเข้าประเด็นจาก Excel")
             })
             {
                 if (dialog.ShowDialog(this) != DialogResult.OK)
@@ -4536,12 +4907,12 @@ namespace BIMIssueManager.AddIn.Presentation
                     ReloadIssues();
                     MessageBox.Show(
                         this,
-                        string.Format(
-                            CultureInfo.CurrentCulture,
+                        Loc.TextFormat(
                             "Imported {0} issue(s). Skipped {1} duplicate source row(s).",
+                            "นำเข้าประเด็นแล้ว {0} รายการ (ข้ามรายการซ้ำ {1} รายการ)",
                             importedCount,
                             skippedDuplicates),
-                        "BIM Issue Manager",
+                        Loc.Get("Common.AppTitle"),
                         MessageBoxButtons.OK,
                         MessageBoxIcon.Information);
                 }
@@ -4555,9 +4926,9 @@ namespace BIMIssueManager.AddIn.Presentation
                 AddExtension = true,
                 DefaultExt = "xlsx",
                 FileName = "BIM-Issue-Template.xlsx",
-                Filter = "Excel Workbook (*.xlsx)|*.xlsx",
+                Filter = Loc.Text("Excel Workbook (*.xlsx)|*.xlsx", "ไฟล์ Excel (*.xlsx)|*.xlsx"),
                 OverwritePrompt = true,
-                Title = "Save Excel import template"
+                Title = Loc.Text("Save Excel import template", "บันทึกไฟล์เทมเพลตนำเข้า Excel")
             })
             {
                 if (dialog.ShowDialog(this) != DialogResult.OK)
@@ -4570,8 +4941,10 @@ namespace BIMIssueManager.AddIn.Presentation
                     _excelService.ExportTemplate(dialog.FileName);
                     MessageBox.Show(
                         this,
-                        "The standard Excel import template was saved.",
-                        "BIM Issue Manager",
+                        Loc.Text(
+                            "The standard Excel import template was saved.",
+                            "บันทึกเทมเพลตมาตรฐานสำหรับนำเข้า Excel สำเร็จแล้ว"),
+                        Loc.Get("Common.AppTitle"),
                         MessageBoxButtons.OK,
                         MessageBoxIcon.Information);
                 }
@@ -4609,9 +4982,9 @@ namespace BIMIssueManager.AddIn.Presentation
                 FileName = "BIM-Issues-" + DateTime.Now.ToString(
                     "yyyyMMdd-HHmm",
                     CultureInfo.InvariantCulture) + ".bcf",
-                Filter = "BCF 2.1 file (*.bcf)|*.bcf",
+                Filter = Loc.Text("BCF 2.1 file (*.bcf)|*.bcf", "ไฟล์ BCF 2.1 (*.bcf)|*.bcf"),
                 OverwritePrompt = true,
-                Title = "Export filtered issues to BCF 2.1"
+                Title = Loc.Text("Export filtered issues to BCF 2.1", "ส่งออกประเด็นตามตัวกรองเป็น BCF 2.1")
             })
             {
                 if (dialog.ShowDialog(this) != DialogResult.OK)
@@ -4637,14 +5010,14 @@ namespace BIMIssueManager.AddIn.Presentation
                         issueId => _database != null ? _database.GetComments(issueId) : null);
                     MessageBox.Show(
                         this,
-                        string.Format(
-                            CultureInfo.CurrentCulture,
+                        Loc.TextFormat(
                             "Exported {0} filtered topic(s), {1} viewpoint(s), and {2} snapshot(s). Skipped {3} unavailable attachment(s).",
+                            "ส่งออก {0} หัวข้อ, {1} มุมมอง และ {2} รูปภาพ (ข้ามไฟล์แนบที่ไม่พร้อมใช้งาน {3} รายการ)",
                             topicCount,
                             viewpointCount,
                             snapshotCount,
                             skippedCount),
-                        "BIM Issue Manager",
+                        Loc.Get("Common.AppTitle"),
                         MessageBoxButtons.OK,
                         skippedCount == 0
                             ? MessageBoxIcon.Information
@@ -4669,8 +5042,10 @@ namespace BIMIssueManager.AddIn.Presentation
             {
                 MessageBox.Show(
                     this,
-                    "Please open a Navisworks model before importing saved viewpoints.",
-                    "BIM Issue Manager",
+                    Loc.Text(
+                        "Please open a Navisworks model before importing saved viewpoints.",
+                        "กรุณาเปิดไฟล์โมเดล Navisworks ก่อนนำเข้า Saved Viewpoints"),
+                    Loc.Get("Common.AppTitle"),
                     MessageBoxButtons.OK,
                     MessageBoxIcon.Information);
                 return;
@@ -4681,8 +5056,10 @@ namespace BIMIssueManager.AddIn.Presentation
             {
                 MessageBox.Show(
                     this,
-                    "No Saved Viewpoints were found in the active Navisworks model.",
-                    "BIM Issue Manager",
+                    Loc.Text(
+                        "No Saved Viewpoints were found in the active Navisworks model.",
+                        "ไม่พบ Saved Viewpoints ในไฟล์โมเดล Navisworks ที่เปิดอยู่"),
+                    Loc.Get("Common.AppTitle"),
                     MessageBoxButtons.OK,
                     MessageBoxIcon.Information);
                 return;
@@ -4707,8 +5084,10 @@ namespace BIMIssueManager.AddIn.Presentation
                 {
                     MessageBox.Show(
                         this,
-                        "Please open a Navisworks model before importing clashes.",
-                        "BIM Issue Manager",
+                        Loc.Text(
+                            "Please open a Navisworks model before importing clashes.",
+                            "กรุณาเปิดไฟล์โมเดล Navisworks ก่อนนำเข้า Clash"),
+                        Loc.Get("Common.AppTitle"),
                         MessageBoxButtons.OK,
                         MessageBoxIcon.Information);
                     return;
@@ -4720,8 +5099,10 @@ namespace BIMIssueManager.AddIn.Presentation
             {
                 MessageBox.Show(
                     this,
-                    "Please open a Navisworks model before importing clashes.",
-                    "BIM Issue Manager",
+                    Loc.Text(
+                        "Please open a Navisworks model before importing clashes.",
+                        "กรุณาเปิดไฟล์โมเดล Navisworks ก่อนนำเข้า Clash"),
+                    Loc.Get("Common.AppTitle"),
                     MessageBoxButtons.OK,
                     MessageBoxIcon.Information);
                 return;
@@ -4732,8 +5113,10 @@ namespace BIMIssueManager.AddIn.Presentation
             {
                 MessageBox.Show(
                     this,
-                    "No Clash Detective tests were found in the active Navisworks model.",
-                    "BIM Issue Manager",
+                    Loc.Text(
+                        "No Clash Detective tests were found in the active Navisworks model.",
+                        "ไม่พบ Clash Detective test ในไฟล์โมเดล Navisworks ที่เปิดอยู่"),
+                    Loc.Get("Common.AppTitle"),
                     MessageBoxButtons.OK,
                     MessageBoxIcon.Information);
                 return;
@@ -4746,11 +5129,11 @@ namespace BIMIssueManager.AddIn.Presentation
                     ReloadIssues();
                     MessageBox.Show(
                         this,
-                        string.Format(
-                            CultureInfo.InvariantCulture,
+                        Loc.TextFormat(
                             "Successfully imported {0} clash issue(s).",
+                            "นำเข้าประเด็น Clash สำเร็จ {0} รายการ",
                             dialog.ImportedCount),
-                        "BIM Issue Manager",
+                        Loc.Get("Common.AppTitle"),
                         MessageBoxButtons.OK,
                         MessageBoxIcon.Information);
                 }
@@ -4762,9 +5145,9 @@ namespace BIMIssueManager.AddIn.Presentation
             using (var dialog = new OpenFileDialog
             {
                 CheckFileExists = true,
-                Filter = "BCF 2.1 file (*.bcf)|*.bcf",
+                Filter = Loc.Text("BCF 2.1 file (*.bcf)|*.bcf", "ไฟล์ BCF 2.1 (*.bcf)|*.bcf"),
                 Multiselect = false,
-                Title = "Import issues from BCF 2.1"
+                Title = Loc.Text("Import issues from BCF 2.1", "นำเข้าประเด็นจาก BCF 2.1")
             })
             {
                 if (dialog.ShowDialog(this) != DialogResult.OK)
@@ -4897,9 +5280,9 @@ namespace BIMIssueManager.AddIn.Presentation
                     }
 
                     ReloadIssues();
-                    var message = string.Format(
-                        CultureInfo.CurrentCulture,
+                    var message = Loc.TextFormat(
                         "Imported {0} topic(s), {1} viewpoint(s), and {2} snapshot(s). Skipped {3} duplicate or invalid topic(s).",
+                        "นำเข้า {0} หัวข้อ, {1} มุมมอง และ {2} รูปภาพ (ข้ามรายการซ้ำหรือไม่สมบูรณ์ {3} รายการ)",
                         importedCount,
                         viewpointCount,
                         snapshotCount,
@@ -4907,14 +5290,16 @@ namespace BIMIssueManager.AddIn.Presentation
                     if (viewpointCount > 0)
                     {
                         message += Environment.NewLine
-                            + "Save the Navisworks document to keep the imported viewpoints.";
+                            + Loc.Text(
+                                "Save the Navisworks document to keep the imported viewpoints.",
+                                "กรุณาบันทึกไฟล์ Navisworks เพื่อให้มุมมองที่นำเข้ายังคงอยู่");
                     }
 
                     if (warnings.Count > 0)
                     {
                         message += Environment.NewLine
                             + Environment.NewLine
-                            + "Some items need attention:"
+                            + Loc.Text("Some items need attention:", "รายการที่ควรตรวจสอบ:")
                             + Environment.NewLine
                             + string.Join(Environment.NewLine, warnings);
                     }
@@ -4922,7 +5307,7 @@ namespace BIMIssueManager.AddIn.Presentation
                     MessageBox.Show(
                         this,
                         message,
-                        "BIM Issue Manager",
+                        Loc.Get("Common.AppTitle"),
                         MessageBoxButtons.OK,
                         warnings.Count == 0
                             ? MessageBoxIcon.Information
@@ -5012,8 +5397,8 @@ namespace BIMIssueManager.AddIn.Presentation
         {
             MessageBox.Show(
                 this,
-                "The BCF operation failed." + Environment.NewLine + exception.Message,
-                "BIM Issue Manager",
+                Loc.Text("The BCF operation failed.", "การจัดการไฟล์ BCF ล้มเหลว") + Environment.NewLine + exception.Message,
+                Loc.Get("Common.AppTitle"),
                 MessageBoxButtons.OK,
                 MessageBoxIcon.Error);
         }
@@ -5022,8 +5407,8 @@ namespace BIMIssueManager.AddIn.Presentation
         {
             MessageBox.Show(
                 this,
-                "The Excel operation failed." + Environment.NewLine + exception.Message,
-                "BIM Issue Manager",
+                Loc.Text("The Excel operation failed.", "การจัดการไฟล์ Excel ล้มเหลว") + Environment.NewLine + exception.Message,
+                Loc.Get("Common.AppTitle"),
                 MessageBoxButtons.OK,
                 MessageBoxIcon.Error);
         }
@@ -5044,8 +5429,8 @@ namespace BIMIssueManager.AddIn.Presentation
         {
             MessageBox.Show(
                 this,
-                "The backup operation failed." + Environment.NewLine + exception.Message,
-                "BIM Issue Manager",
+                Loc.Text("The backup operation failed.", "การสำรอง/กู้คืนข้อมูลล้มเหลว") + Environment.NewLine + exception.Message,
+                Loc.Get("Common.AppTitle"),
                 MessageBoxButtons.OK,
                 MessageBoxIcon.Error);
         }
@@ -5116,8 +5501,8 @@ namespace BIMIssueManager.AddIn.Presentation
         {
             MessageBox.Show(
                 this,
-                "The issue database operation failed." + Environment.NewLine + exception.Message,
-                "BIM Issue Manager",
+                Loc.Text("The issue database operation failed.", "การทำงานกับฐานข้อมูลประเด็นล้มเหลว") + Environment.NewLine + exception.Message,
+                Loc.Get("Common.AppTitle"),
                 MessageBoxButtons.OK,
                 MessageBoxIcon.Error);
         }

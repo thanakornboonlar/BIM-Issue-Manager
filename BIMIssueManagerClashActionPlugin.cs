@@ -12,6 +12,7 @@ using BIMIssueManager.AddIn.Domain;
 using BIMIssueManager.AddIn.Infrastructure.Clash;
 using BIMIssueManager.AddIn.Infrastructure.Images;
 using BIMIssueManager.AddIn.Presentation;
+using BIMIssueManager.AddIn.Presentation.Localization;
 
 namespace BIMIssueManager.AddIn
 {
@@ -49,12 +50,15 @@ namespace BIMIssueManager.AddIn
                     nameof(item));
             }
 
+            Loc.EnsureInitialized();
             var document = Autodesk.Navisworks.Api.Application.ActiveDocument;
             if (document == null || string.IsNullOrWhiteSpace(document.FileName))
             {
                 MessageBox.Show(
-                    "Save the Navisworks document before creating an issue from a clash.",
-                    "BIM Issue Manager",
+                    Loc.Text(
+                        "Save the Navisworks document before creating an issue from a clash.",
+                        "กรุณาบันทึกเอกสาร Navisworks ก่อนสร้างปัญหาจากการชน (Clash)"),
+                    Loc.Get("Common.AppTitle"),
                     MessageBoxButtons.OK,
                     MessageBoxIcon.Warning);
                 return false;
@@ -64,8 +68,10 @@ namespace BIMIssueManager.AddIn
             if (test == null)
             {
                 MessageBox.Show(
-                    "The source clash test could not be identified.",
-                    "BIM Issue Manager",
+                    Loc.Text(
+                        "The source clash test could not be identified.",
+                        "ไม่สามารถระบุ Clash Test ต้นทางได้"),
+                    Loc.Get("Common.AppTitle"),
                     MessageBoxButtons.OK,
                     MessageBoxIcon.Error);
                 return false;
@@ -74,8 +80,10 @@ namespace BIMIssueManager.AddIn
             if (test.Guid == Guid.Empty || item.Guid == Guid.Empty)
             {
                 MessageBox.Show(
-                    "Navisworks did not provide a stable identifier for this clash result.",
-                    "BIM Issue Manager",
+                    Loc.Text(
+                        "Navisworks did not provide a stable identifier for this clash result.",
+                        "Navisworks ไม่มีตัวระบุถาวร (Identifier) สำหรับผล Clash นี้"),
+                    Loc.Get("Common.AppTitle"),
                     MessageBoxButtons.OK,
                     MessageBoxIcon.Error);
                 return false;
@@ -100,7 +108,9 @@ namespace BIMIssueManager.AddIn
                 var childCount = isGroup ? ClashIntegrationService.CountGroupClashes(group) : 0;
 
                 var title = string.IsNullOrWhiteSpace(item.DisplayName)
-                    ? (isGroup ? "Clash group" : "Clash issue")
+                    ? (isGroup
+                        ? Loc.Text("Clash group", "กลุ่ม Clash")
+                        : Loc.Text("Clash issue", "ปัญหา Clash"))
                     : item.DisplayName;
 
                 var level = string.Empty;
@@ -268,12 +278,12 @@ namespace BIMIssueManager.AddIn
             var missingProperties = new List<string>();
             if (string.IsNullOrWhiteSpace(level))
             {
-                missingProperties.Add("Level");
+                missingProperties.Add(Loc.Text("Level", "ชั้น (Level)"));
             }
 
             if (string.IsNullOrWhiteSpace(location))
             {
-                missingProperties.Add("Grid Intersection");
+                missingProperties.Add(Loc.Text("Grid Intersection", "จุดตัดกริด (Grid Intersection)"));
             }
 
             if (missingProperties.Count == 0)
@@ -281,10 +291,11 @@ namespace BIMIssueManager.AddIn
                 return;
             }
 
-            var message =
-                "Navisworks could not determine " + string.Join(" and ", missingProperties)
-                    + " for this clash. "
-                    + "You can enter these values in the issue form.";
+            var joinedProperties = string.Join(Loc.Text(" and ", " และ "), missingProperties);
+            var message = Loc.TextFormat(
+                "Navisworks could not determine {0} for this clash. You can enter these values in the issue form.",
+                "Navisworks ไม่สามารถอ่านค่า {0} สำหรับ Clash นี้ได้ คุณสามารถกรอกค่าเหล่านี้ในฟอร์มปัญหาได้ภายหลัง",
+                joinedProperties);
             if (propertyReadErrors.Count > 0)
             {
                 message += Environment.NewLine
@@ -295,7 +306,7 @@ namespace BIMIssueManager.AddIn
 
             MessageBox.Show(
                 message,
-                "BIM Issue Manager",
+                Loc.Get("Common.AppTitle"),
                 MessageBoxButtons.OK,
                 MessageBoxIcon.Warning);
         }
@@ -303,8 +314,10 @@ namespace BIMIssueManager.AddIn
         private static void ShowDuplicateMessage()
         {
             MessageBox.Show(
-                "This clash result has already been added as an issue.",
-                "BIM Issue Manager",
+                Loc.Text(
+                    "This clash result has already been added as an issue.",
+                    "ผล Clash นี้ถูกเพิ่มเป็นปัญหาไว้แล้ว"),
+                Loc.Get("Common.AppTitle"),
                 MessageBoxButtons.OK,
                 MessageBoxIcon.Information);
         }
@@ -312,10 +325,12 @@ namespace BIMIssueManager.AddIn
         private static void ShowSnapshotError(Exception exception)
         {
             MessageBox.Show(
-                "The clash snapshot could not be captured. The issue was not created."
+                Loc.Text(
+                    "The clash snapshot could not be captured. The issue was not created.",
+                    "ไม่สามารถจับภาพ Clash ได้ จึงไม่ได้สร้างปัญหา")
                     + Environment.NewLine
                     + exception.Message,
-                "BIM Issue Manager",
+                Loc.Get("Common.AppTitle"),
                 MessageBoxButtons.OK,
                 MessageBoxIcon.Error);
         }
@@ -323,12 +338,16 @@ namespace BIMIssueManager.AddIn
         private static void ShowSnapshotSaveError(Exception exception)
         {
             MessageBox.Show(
-                "The issue was created, but its clash snapshot could not be attached."
+                Loc.Text(
+                    "The issue was created, but its clash snapshot could not be attached.",
+                    "สร้างปัญหาแล้ว แต่ไม่สามารถแนบภาพ Clash ได้")
                     + Environment.NewLine
                     + exception.Message
                     + Environment.NewLine
-                    + "You can try capturing the image from Manage images in BIM Issue Manager.",
-                "BIM Issue Manager",
+                    + Loc.Text(
+                        "You can try capturing the image from Manage images in BIM Issue Manager.",
+                        "คุณสามารถลองจับภาพใหม่จากเมนูจัดการรูปภาพใน BIM Issue Manager"),
+                Loc.Get("Common.AppTitle"),
                 MessageBoxButtons.OK,
                 MessageBoxIcon.Error);
         }
@@ -336,10 +355,12 @@ namespace BIMIssueManager.AddIn
         private static void ShowSelectedImageSaveError(IList<string> failures)
         {
             MessageBox.Show(
-                "The clash issue was created, but some captured views could not be attached:"
+                Loc.Text(
+                    "The clash issue was created, but some captured views could not be attached:",
+                    "สร้างปัญหา Clash แล้ว แต่ไม่สามารถแนบบางมุมมองที่จับภาพไว้ได้:")
                     + Environment.NewLine
                     + string.Join(Environment.NewLine, failures),
-                "Image attachment warning",
+                Loc.Text("Image attachment warning", "คำเตือนการแนบรูปภาพ"),
                 MessageBoxButtons.OK,
                 MessageBoxIcon.Warning);
         }
@@ -347,10 +368,12 @@ namespace BIMIssueManager.AddIn
         private static void ShowDatabaseError(Exception exception)
         {
             MessageBox.Show(
-                "The clash issue could not be saved to the issue database."
+                Loc.Text(
+                    "The clash issue could not be saved to the issue database.",
+                    "ไม่สามารถบันทึกปัญหา Clash ลงในฐานข้อมูลปัญหาได้")
                     + Environment.NewLine
                     + exception.Message,
-                "BIM Issue Manager",
+                Loc.Get("Common.AppTitle"),
                 MessageBoxButtons.OK,
                 MessageBoxIcon.Error);
         }

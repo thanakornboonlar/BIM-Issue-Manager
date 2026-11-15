@@ -5,6 +5,7 @@ using System.Globalization;
 using System.Linq;
 using System.Windows.Forms;
 using BIMIssueManager.AddIn.Domain;
+using BIMIssueManager.AddIn.Presentation.Localization;
 
 namespace BIMIssueManager.AddIn.Presentation
 {
@@ -55,7 +56,7 @@ namespace BIMIssueManager.AddIn.Presentation
             _issues = issues ?? throw new ArgumentNullException(nameof(issues));
             _modelDisplayName = modelDisplayName;
 
-            Text = "BIM Issue Manager - Dashboard";
+            Text = Loc.Get("Dash.WindowTitle");
             StartPosition = FormStartPosition.CenterParent;
             Width = 1180;
             Height = 800;
@@ -63,7 +64,32 @@ namespace BIMIssueManager.AddIn.Presentation
             DoubleBuffered = true;
             UiTheme.ApplyForm(this);
 
+            Loc.LanguageChanged += OnLanguageChanged;
             BuildLayout();
+            RenderDashboard();
+        }
+
+        private void OnLanguageChanged(object sender, EventArgs e)
+        {
+            if (IsDisposed)
+            {
+                return;
+            }
+
+            if (InvokeRequired)
+            {
+                BeginInvoke(new Action(() =>
+                {
+                    if (!IsDisposed)
+                    {
+                        Text = Loc.Get("Dash.WindowTitle");
+                        RenderDashboard();
+                    }
+                }));
+                return;
+            }
+
+            Text = Loc.Get("Dash.WindowTitle");
             RenderDashboard();
         }
 
@@ -71,6 +97,7 @@ namespace BIMIssueManager.AddIn.Presentation
         {
             if (disposing)
             {
+                Loc.LanguageChanged -= OnLanguageChanged;
                 _toolTip.Dispose();
             }
 
@@ -263,7 +290,8 @@ namespace BIMIssueManager.AddIn.Presentation
                 Font = UiTheme.HeadingFont,
                 ForeColor = UiTheme.Ink,
                 Margin = new Padding(0, 0, 10, 0),
-                Text = "Coordination Dashboard"
+                Text = Loc.Get("Dash.Heading"),
+                UseMnemonic = false
             });
 
             IList<Issue> activeIssues = GetFilteredIssues();
@@ -273,11 +301,7 @@ namespace BIMIssueManager.AddIn.Presentation
             };
             string countText = activeIssues.Count == _issues.Count
                 ? FormatIssueCount(_issues.Count)
-                : string.Format(
-                    CultureInfo.CurrentCulture,
-                    "{0} of {1}",
-                    activeIssues.Count,
-                    FormatIssueCount(_issues.Count));
+                : Loc.Format("Status.FilteredCount", activeIssues.Count, _issues.Count);
             countPill.SetPill(countText, UiTheme.Ink2, UiTheme.Surface);
             titleFlow.Controls.Add(countPill);
 
@@ -298,7 +322,10 @@ namespace BIMIssueManager.AddIn.Presentation
                 Font = UiTheme.SmallFont,
                 ForeColor = UiTheme.Ink3,
                 Margin = new Padding(0, 2, 0, 0),
-                Text = "All saved issues · click any source pill or chart bar to cross-filter"
+                Text = _sourceFilter == null && _drillKind == DrillFilterKind.None
+                    ? Loc.Get("Dash.SubheadingAll")
+                    : Loc.Format("Dash.SubheadingFiltered", activeIssues.Count, _issues.Count),
+                UseMnemonic = false
             }, 0, 1);
 
             var rightControls = new FlowLayoutPanel
@@ -335,16 +362,16 @@ namespace BIMIssueManager.AddIn.Presentation
                 }
             };
 
-            AddSourcePillButton(sourceFlow, "All", null, _issues.Count);
-            AddSourcePillButton(sourceFlow, "Clash", IssueSourceType.Clash, _issues.Count(i => i.SourceType == IssueSourceType.Clash));
-            AddSourcePillButton(sourceFlow, "Viewpoint", IssueSourceType.Viewpoint, _issues.Count(i => i.SourceType == IssueSourceType.Viewpoint));
-            AddSourcePillButton(sourceFlow, "Manual", IssueSourceType.Manual, _issues.Count(i => i.SourceType == IssueSourceType.Manual));
+            AddSourcePillButton(sourceFlow, Loc.Get("Common.All"), null, _issues.Count);
+            AddSourcePillButton(sourceFlow, Loc.Source(IssueSourceType.Clash), IssueSourceType.Clash, _issues.Count(i => i.SourceType == IssueSourceType.Clash));
+            AddSourcePillButton(sourceFlow, Loc.Source(IssueSourceType.Viewpoint), IssueSourceType.Viewpoint, _issues.Count(i => i.SourceType == IssueSourceType.Viewpoint));
+            AddSourcePillButton(sourceFlow, Loc.Source(IssueSourceType.Manual), IssueSourceType.Manual, _issues.Count(i => i.SourceType == IssueSourceType.Manual));
             rightControls.Controls.Add(sourceFlow);
 
             if (_drillKind != DrillFilterKind.None)
             {
                 var clearBtn = CreateTogglePillButton(
-                    string.Format(CultureInfo.CurrentCulture, "{0}: {1}  ✕", _drillKind, _drillValue),
+                    string.Format(CultureInfo.CurrentCulture, "{0}: {1}  ✕", GetDrillKindLabel(_drillKind), GetDrillDisplayValue(_drillKind, _drillValue)),
                     active: true,
                     useSoftActiveStyle: true);
                 clearBtn.Margin = new Padding(0, 2, 8, 2);
@@ -454,9 +481,9 @@ namespace BIMIssueManager.AddIn.Presentation
             int manualCount = issues.Count(i => i.SourceType == IssueSourceType.Manual);
 
             row.Controls.Add(CreateKpiCard(
-                "TOTAL ISSUES",
+                Loc.Get("Dash.KpiTotal"),
                 total.ToString(CultureInfo.CurrentCulture),
-                string.Format(CultureInfo.CurrentCulture, "{0} Clash · {1} View · {2} Manual", clashCount, vpCount, manualCount),
+                Loc.Format("Dash.KpiTotalSub", clashCount, vpCount, manualCount),
                 UiTheme.Brand,
                 isLast: false,
                 progressPercent: null,
@@ -470,36 +497,36 @@ namespace BIMIssueManager.AddIn.Presentation
                     }), 0, 0);
 
             row.Controls.Add(CreateKpiCard(
-                "OPEN",
+                Loc.Get("Dash.KpiOpen"),
                 openCount.ToString(CultureInfo.CurrentCulture),
-                string.Format(CultureInfo.CurrentCulture, "{0}% waiting to start", FormatPercent(openCount, total)),
+                Loc.Format("Dash.KpiOpenSub", FormatPercent(openCount, total)),
                 UiTheme.Info,
                 isLast: false,
                 progressPercent: null,
                 onClick: () => ToggleDrillFilter(DrillFilterKind.Status, IssueStatus.Open.ToString())), 1, 0);
 
             row.Controls.Add(CreateKpiCard(
-                "IN PROGRESS",
+                Loc.Get("Dash.KpiInProgress"),
                 inProgCount.ToString(CultureInfo.CurrentCulture),
-                string.Format(CultureInfo.CurrentCulture, "{0}% active coordination", FormatPercent(inProgCount, total)),
+                Loc.Format("Dash.KpiInProgressSub", FormatPercent(inProgCount, total)),
                 UiTheme.Warn,
                 isLast: false,
                 progressPercent: null,
                 onClick: () => ToggleDrillFilter(DrillFilterKind.Status, IssueStatus.InProgress.ToString())), 2, 0);
 
             row.Controls.Add(CreateKpiCard(
-                "RESOLUTION RATE",
+                Loc.Get("Dash.KpiResolution"),
                 string.Format(CultureInfo.CurrentCulture, "{0}%", resRate),
-                string.Format(CultureInfo.CurrentCulture, "{0} Resolved · {1} Closed", resolvedCount, closedCount),
+                Loc.Format("Dash.KpiResolutionSub", resolvedCount, closedCount),
                 UiTheme.Success,
                 isLast: false,
                 progressPercent: resRate,
                 onClick: () => ToggleDrillFilter(DrillFilterKind.Status, IssueStatus.Resolved.ToString())), 3, 0);
 
             row.Controls.Add(CreateKpiCard(
-                "OVERDUE & URGENT",
+                Loc.Get("Dash.KpiOverdueUrgent"),
                 overdueCount.ToString(CultureInfo.CurrentCulture),
-                string.Format(CultureInfo.CurrentCulture, "{0} Critical · {1} Unassigned", criticalActive, unassignedActive),
+                Loc.Format("Dash.KpiOverdueUrgentSub", criticalActive, unassignedActive),
                 overdueCount > 0 ? UiTheme.Danger : UiTheme.Success,
                 isLast: true,
                 progressPercent: null,
@@ -628,11 +655,11 @@ namespace BIMIssueManager.AddIn.Presentation
 
             var badge = new PillLabel { Margin = new Padding(0) };
             badge.SetPill(
-                string.Format(CultureInfo.CurrentCulture, "{0}% resolved", resRate),
+                Loc.Format("Dash.ResolvedBadge", resRate),
                 resRate >= 50 ? UiTheme.Success : UiTheme.Ink2,
                 resRate >= 50 ? UiTheme.SuccessSoft : UiTheme.NeutralSoft);
 
-            var cardLayout = CreateAnalyticsCardShell("Status & Resolution", badge, isLastColumn: false, out Control card);
+            var cardLayout = CreateAnalyticsCardShell(Loc.Get("Dash.StatusCardTitle"), badge, isLastColumn: false, out Control card);
 
             var split = new TableLayoutPanel
             {
@@ -682,9 +709,8 @@ namespace BIMIssueManager.AddIn.Presentation
                 Font = UiTheme.SmallFont,
                 ForeColor = UiTheme.Ink3,
                 Padding = new Padding(0, 4, 0, 0),
-                Text = string.Format(
-                    CultureInfo.CurrentCulture,
-                    "Source mix: Clash {0} · Viewpoint {1} · Manual {2}",
+                Text = Loc.Format(
+                    "Dash.SourceMixFooter",
                     activeIssues.Count(i => i.SourceType == IssueSourceType.Clash),
                     activeIssues.Count(i => i.SourceType == IssueSourceType.Viewpoint),
                     activeIssues.Count(i => i.SourceType == IssueSourceType.Manual)),
@@ -712,10 +738,11 @@ namespace BIMIssueManager.AddIn.Presentation
                 AutoSize = true,
                 Font = UiTheme.SmallFont,
                 ForeColor = UiTheme.Ink3,
-                Text = "click bar to filter"
+                Text = Loc.Get("Dash.ClickBarHint"),
+                UseMnemonic = false
             };
 
-            var cardLayout = CreateAnalyticsCardShell("Priority & Model Coverage", hint, isLastColumn: false, out Control card);
+            var cardLayout = CreateAnalyticsCardShell(Loc.Get("Dash.PriorityCardTitle"), hint, isLastColumn: false, out Control card);
 
             TableLayoutPanel rowsStack = CreateVerticalRowStack();
             foreach (DashboardSlice slice in slices)
@@ -753,12 +780,12 @@ namespace BIMIssueManager.AddIn.Presentation
             coverageRow.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50f));
             coverageRow.RowStyles.Add(new RowStyle(SizeType.Percent, 100f));
             coverageRow.Controls.Add(CreateCoverageTile(
-                "3D Pushpins",
+                Loc.Get("Dash.TilePushpins"),
                 pinCount,
                 activeTotal,
                 isRightTile: false), 0, 0);
             coverageRow.Controls.Add(CreateCoverageTile(
-                "Viewpoints",
+                Loc.Get("Dash.TileViewpoints"),
                 vpCount,
                 activeTotal,
                 isRightTile: true), 1, 0);
@@ -847,15 +874,15 @@ namespace BIMIssueManager.AddIn.Presentation
                 AutoSize = true,
                 Font = UiTheme.SmallFont,
                 ForeColor = UiTheme.Ink3,
-                Text = string.Format(CultureInfo.CurrentCulture, "{0}/{1} tagged", taggedCount, total)
+                Text = Loc.Format("Dash.TaggedBadge", taggedCount, total)
             };
 
-            var cardLayout = CreateAnalyticsCardShell("Top Root Causes", taggedLabel, isLastColumn: true, out Control card);
+            var cardLayout = CreateAnalyticsCardShell(Loc.Get("Dash.RootCauseCardTitle"), taggedLabel, isLastColumn: true, out Control card);
 
             TableLayoutPanel rowsStack = CreateVerticalRowStack();
             if (slices.Count == 0)
             {
-                rowsStack.Controls.Add(CreateEmptyHintLabel("No root cause data in this view"));
+                rowsStack.Controls.Add(CreateEmptyHintLabel(Loc.Get("Dash.NoRootCauses")));
             }
             else
             {
@@ -864,11 +891,14 @@ namespace BIMIssueManager.AddIn.Presentation
                 {
                     bool selected = _drillKind == DrillFilterKind.RootCause
                         && string.Equals(_drillValue, slice.Key, StringComparison.OrdinalIgnoreCase);
-                    Color barColor = string.Equals(slice.Label, "Unspecified", StringComparison.OrdinalIgnoreCase)
+                    Color barColor = string.Equals(slice.Key, "Unspecified", StringComparison.OrdinalIgnoreCase)
                         ? Color.FromArgb(0x94, 0xA3, 0xB8)
                         : slice.Color;
+                    string displayLabel = string.Equals(slice.Key, "Other", StringComparison.OrdinalIgnoreCase)
+                        ? Loc.Get("Common.Other")
+                        : Loc.RootCausePresetLabel(slice.Label);
                     var barRow = new DashboardBarRowControl(
-                        slice.Label,
+                        displayLabel,
                         slice.Count,
                         total,
                         maxCount,
@@ -879,7 +909,7 @@ namespace BIMIssueManager.AddIn.Presentation
                         string.Format(
                             CultureInfo.CurrentCulture,
                             "{0}: {1} ({2}%)",
-                            slice.Label,
+                            displayLabel,
                             FormatIssueCount(slice.Count),
                             FormatPercent(slice.Count, total)));
                     barRow.Click += (sender, args) => ToggleDrillFilter(DrillFilterKind.RootCause, slice.Key);
@@ -924,11 +954,11 @@ namespace BIMIssueManager.AddIn.Presentation
                 Margin = new Padding(0),
                 WrapContents = false
             };
-            AddMiniColorLegend(legendFlow, "Open", UiTheme.Info);
-            AddMiniColorLegend(legendFlow, "In Prog", UiTheme.Warn);
-            AddMiniColorLegend(legendFlow, "Done", UiTheme.Success);
+            AddMiniColorLegend(legendFlow, Loc.Get("Dash.LegendOpen"), UiTheme.Info);
+            AddMiniColorLegend(legendFlow, Loc.Get("Dash.LegendInProg"), UiTheme.Warn);
+            AddMiniColorLegend(legendFlow, Loc.Get("Dash.LegendDone"), UiTheme.Success);
 
-            var cardLayout = CreateAnalyticsCardShell("Assignee Workload", legendFlow, isLastColumn: false, out Control card);
+            var cardLayout = CreateAnalyticsCardShell(Loc.Get("Dash.AssigneeCardTitle"), legendFlow, isLastColumn: false, out Control card);
 
             var grouped = scope
                 .GroupBy(i => NormalizeLabel(i.Assignee, "Unassigned"), StringComparer.OrdinalIgnoreCase)
@@ -948,7 +978,7 @@ namespace BIMIssueManager.AddIn.Presentation
             TableLayoutPanel rowsStack = CreateVerticalRowStack();
             if (grouped.Count == 0)
             {
-                rowsStack.Controls.Add(CreateEmptyHintLabel("No assignee records in this view"));
+                rowsStack.Controls.Add(CreateEmptyHintLabel(Loc.Get("Dash.NoAssignees")));
             }
             else
             {
@@ -972,29 +1002,33 @@ namespace BIMIssueManager.AddIn.Presentation
                         && string.Equals(_drillValue, entry.Name, StringComparison.OrdinalIgnoreCase);
                     bool needsOwner = string.Equals(entry.Name, "Unassigned", StringComparison.OrdinalIgnoreCase)
                         && (entry.Open + entry.InProgress) > 0;
+                    string displayName = string.Equals(entry.Name, "Unassigned", StringComparison.OrdinalIgnoreCase)
+                        ? Loc.Get("Common.Unassigned")
+                        : (string.Equals(entry.Name, "Other", StringComparison.OrdinalIgnoreCase)
+                            ? Loc.Get("Common.Other")
+                            : entry.Name);
 
                     var segments = new[]
                     {
-                        new StackedSegment("Open", entry.Open, UiTheme.Info),
-                        new StackedSegment("In Progress", entry.InProgress, UiTheme.Warn),
-                        new StackedSegment("Done", entry.Done, UiTheme.Success)
+                        new StackedSegment(Loc.Get("Dash.LegendOpen"), entry.Open, UiTheme.Info),
+                        new StackedSegment(Loc.Get("Dash.LegendInProg"), entry.InProgress, UiTheme.Warn),
+                        new StackedSegment(Loc.Get("Dash.LegendDone"), entry.Done, UiTheme.Success)
                     };
 
-                    string summary = string.Format(
-                        CultureInfo.CurrentCulture,
-                        "{0} · {1} Open · {2} Prog · {3} Done",
+                    string summary = Loc.Format(
+                        "Dash.AssigneeSummary",
                         entry.Total,
                         entry.Open,
                         entry.InProgress,
                         entry.Done);
 
                     var stackedRow = new DashboardStackedRowControl(
-                        entry.Name,
+                        displayName,
                         summary,
                         segments,
                         maxTotal,
                         isSelected: selected,
-                        badgeText: needsOwner ? "Needs owner" : null);
+                        badgeText: needsOwner ? Loc.Get("Dash.NeedsOwner") : null);
                     stackedRow.Click += (sender, args) => ToggleDrillFilter(DrillFilterKind.Assignee, entry.Name);
                     AddRowToStack(rowsStack, stackedRow);
                 }
@@ -1032,7 +1066,7 @@ namespace BIMIssueManager.AddIn.Presentation
                 }
             };
 
-            Button attentionBtn = CreateTogglePillButton("Attention Queue", !_showLevelHotspots, useSoftActiveStyle: false);
+            Button attentionBtn = CreateTogglePillButton(Loc.Get("Dash.TabAttentionQueue"), !_showLevelHotspots, useSoftActiveStyle: false);
             attentionBtn.MinimumSize = new Size(0, 22);
             attentionBtn.Margin = new Padding(1);
             attentionBtn.Padding = new Padding(7, 1, 7, 1);
@@ -1045,7 +1079,7 @@ namespace BIMIssueManager.AddIn.Presentation
                 }
             };
 
-            Button levelsBtn = CreateTogglePillButton("Level Hotspots", _showLevelHotspots, useSoftActiveStyle: false);
+            Button levelsBtn = CreateTogglePillButton(Loc.Get("Dash.TabLevelHotspots"), _showLevelHotspots, useSoftActiveStyle: false);
             levelsBtn.MinimumSize = new Size(0, 22);
             levelsBtn.Margin = new Padding(1);
             levelsBtn.Padding = new Padding(7, 1, 7, 1);
@@ -1062,7 +1096,7 @@ namespace BIMIssueManager.AddIn.Presentation
             tabFlow.Controls.Add(levelsBtn);
 
             var cardLayout = CreateAnalyticsCardShell(
-                _showLevelHotspots ? "Level Hotspots" : "Attention Queue",
+                _showLevelHotspots ? Loc.Get("Dash.TabLevelHotspots") : Loc.Get("Dash.TabAttentionQueue"),
                 tabFlow,
                 isLastColumn: true,
                 out Control card);
@@ -1099,7 +1133,7 @@ namespace BIMIssueManager.AddIn.Presentation
 
             if (urgent.Count == 0)
             {
-                rowsStack.Controls.Add(CreateEmptyHintLabel("No open or overdue issues in the current view."));
+                rowsStack.Controls.Add(CreateEmptyHintLabel(Loc.Get("Dash.NoUrgentItems")));
                 return;
             }
 
@@ -1111,26 +1145,29 @@ namespace BIMIssueManager.AddIn.Presentation
                 Color badgeBack;
                 if (overdueDays > 0)
                 {
-                    badgeText = string.Format(CultureInfo.CurrentCulture, "Overdue {0}d", overdueDays);
+                    badgeText = Loc.Format("Dash.BadgeOverdueDays", overdueDays);
                     badgeFore = UiTheme.Danger;
                     badgeBack = UiTheme.DangerSoft;
                 }
                 else if (issue.DueDate.HasValue && (issue.DueDate.Value.Date - DateTime.Today).TotalDays <= 3)
                 {
-                    badgeText = "Due soon";
+                    int daysLeft = Math.Max(0, (int)(issue.DueDate.Value.Date - DateTime.Today).TotalDays);
+                    badgeText = daysLeft == 0
+                        ? Loc.Get("Dash.BadgeDueToday")
+                        : Loc.Format("Dash.BadgeDueSoon", daysLeft);
                     badgeFore = UiTheme.Warn;
                     badgeBack = UiTheme.WarnSoft;
                 }
                 else
                 {
-                    badgeText = issue.Priority.ToString();
+                    badgeText = Loc.Priority(issue.Priority);
                     badgeFore = UiTheme.GetPriorityForeColor(issue.Priority);
                     badgeBack = UiTheme.GetPriorityBackColor(issue.Priority);
                 }
 
-                string levelText = string.IsNullOrWhiteSpace(issue.Level) ? "No level" : issue.Level;
+                string levelText = string.IsNullOrWhiteSpace(issue.Level) ? Loc.Get("Dash.NoLevelLabel") : issue.Level;
                 string locText = string.IsNullOrWhiteSpace(issue.Location) ? string.Empty : " · " + issue.Location;
-                string ownerText = string.IsNullOrWhiteSpace(issue.Assignee) ? "Unassigned" : issue.Assignee;
+                string ownerText = string.IsNullOrWhiteSpace(issue.Assignee) ? Loc.Get("Common.Unassigned") : issue.Assignee;
                 string subtitle = string.Format(
                     CultureInfo.CurrentCulture,
                     "{0}{1} · {2} · {3}",
@@ -1146,7 +1183,7 @@ namespace BIMIssueManager.AddIn.Presentation
                     badgeText,
                     badgeFore,
                     badgeBack);
-                _toolTip.SetToolTip(qRow, "Click to inspect issue details");
+                _toolTip.SetToolTip(qRow, Loc.Text("Click to inspect issue details", "คลิกเพื่อดูรายละเอียดประเด็น"));
                 qRow.Click += (sender, args) => ShowIssueDetailsPreview(issue);
                 AddRowToStack(rowsStack, qRow);
             }
@@ -1172,7 +1209,7 @@ namespace BIMIssueManager.AddIn.Presentation
 
             if (levels.Count == 0)
             {
-                rowsStack.Controls.Add(CreateEmptyHintLabel("No level records in this view."));
+                rowsStack.Controls.Add(CreateEmptyHintLabel(Loc.Get("Dash.NoLevels")));
                 return;
             }
 
@@ -1184,16 +1221,15 @@ namespace BIMIssueManager.AddIn.Presentation
                 var segments = new[]
                 {
                     new StackedSegment("Active", lvl.Active, UiTheme.Warn),
-                    new StackedSegment("Resolved/Closed", lvl.Done, UiTheme.Success)
+                    new StackedSegment("Done", lvl.Done, UiTheme.Success)
                 };
-                string summary = string.Format(
-                    CultureInfo.CurrentCulture,
-                    "{0} active / {1} total",
-                    lvl.Active,
-                    lvl.Total);
+                string displayLevel = string.Equals(lvl.Name, "Unspecified", StringComparison.OrdinalIgnoreCase)
+                    ? Loc.Get("Common.Unspecified")
+                    : lvl.Name;
+                string summary = Loc.Format("Dash.LevelSummary", lvl.Active, lvl.Total);
 
                 var row = new DashboardStackedRowControl(
-                    lvl.Name,
+                    displayLevel,
                     summary,
                     segments,
                     maxTotal,
@@ -1211,32 +1247,43 @@ namespace BIMIssueManager.AddIn.Presentation
             }
 
             string dueText = issue.DueDate.HasValue
-                ? issue.DueDate.Value.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)
-                : "Not set";
+                ? Loc.FormatShortDate(issue.DueDate.Value)
+                : Loc.Get("Common.NotSet");
             string details = string.Format(
                 CultureInfo.CurrentCulture,
                 "{0} — {1}{2}{2}"
-                + "Status: {3}   |   Priority: {4}{2}"
-                + "Source: {5}   |   Assignee: {6}{2}"
-                + "Level / Location: {7} / {8}{2}"
-                + "Root Cause: {9}{2}"
-                + "Due Date: {10}{2}"
-                + "3D Pin: {11}   |   Viewpoint: {12}{2}{2}"
-                + "Description:{2}{13}",
+                + "{3}: {4}   |   {5}: {6}{2}"
+                + "{7}: {8}   |   {9}: {10}{2}"
+                + "{11} / {12}: {13} / {14}{2}"
+                + "{15}: {16}{2}"
+                + "{17}: {18}{2}"
+                + "{19}: {20}   |   {21}: {22}{2}{2}"
+                + "{23}:{2}{24}",
                 issue.DisplayId,
                 issue.Title,
                 Environment.NewLine,
+                Loc.Get("Detail.Status"),
                 IssueStatusDisplay.GetDisplayName(issue.Status),
-                issue.Priority,
-                issue.SourceType,
-                string.IsNullOrWhiteSpace(issue.Assignee) ? "Unassigned" : issue.Assignee,
-                string.IsNullOrWhiteSpace(issue.Level) ? "Not set" : issue.Level,
-                string.IsNullOrWhiteSpace(issue.Location) ? "Not set" : issue.Location,
-                string.IsNullOrWhiteSpace(issue.RootCause) ? "Unspecified" : issue.RootCause,
+                Loc.Get("Detail.Priority"),
+                Loc.Priority(issue.Priority),
+                Loc.Get("Detail.Source"),
+                Loc.Source(issue.SourceType),
+                Loc.Get("Detail.Assignee"),
+                string.IsNullOrWhiteSpace(issue.Assignee) ? Loc.Get("Common.Unassigned") : issue.Assignee,
+                Loc.Get("Detail.Level"),
+                Loc.Get("Detail.Location"),
+                string.IsNullOrWhiteSpace(issue.Level) ? Loc.Get("Common.NotSet") : issue.Level,
+                string.IsNullOrWhiteSpace(issue.Location) ? Loc.Get("Common.NotSet") : issue.Location,
+                Loc.Get("Detail.RootCause"),
+                string.IsNullOrWhiteSpace(issue.RootCause) ? Loc.Get("Common.Unspecified") : Loc.RootCausePresetLabel(issue.RootCause),
+                Loc.Get("Detail.DueDate"),
                 dueText,
-                issue.HasPinPosition ? "Pinned" : "None",
-                string.IsNullOrWhiteSpace(issue.ViewpointReference) ? "None" : "Linked",
-                string.IsNullOrWhiteSpace(issue.Description) ? "(No description)" : issue.Description);
+                Loc.Get("Dash.TilePushpins"),
+                issue.HasPinPosition ? Loc.Text("Pinned", "ปักหมุดแล้ว") : Loc.Get("Common.None"),
+                Loc.Get("Dash.TileViewpoints"),
+                string.IsNullOrWhiteSpace(issue.ViewpointReference) ? Loc.Get("Common.None") : Loc.Text("Linked", "เชื่อมโยงแล้ว"),
+                Loc.Get("Detail.Description"),
+                string.IsNullOrWhiteSpace(issue.Description) ? Loc.Get("Detail.NoDescription") : issue.Description);
 
             MessageBox.Show(
                 this,
@@ -1423,21 +1470,25 @@ namespace BIMIssueManager.AddIn.Presentation
             return new List<DashboardSlice>
             {
                 new DashboardSlice(
-                    IssuePriority.Critical.ToString(),
+                    Loc.Priority(IssuePriority.Critical),
                     issues.Count(issue => issue.Priority == IssuePriority.Critical),
-                    UiTheme.Danger),
+                    UiTheme.Danger,
+                    IssuePriority.Critical.ToString()),
                 new DashboardSlice(
-                    IssuePriority.High.ToString(),
+                    Loc.Priority(IssuePriority.High),
                     issues.Count(issue => issue.Priority == IssuePriority.High),
-                    UiTheme.Warn),
+                    UiTheme.Warn,
+                    IssuePriority.High.ToString()),
                 new DashboardSlice(
-                    IssuePriority.Normal.ToString(),
+                    Loc.Priority(IssuePriority.Normal),
                     issues.Count(issue => issue.Priority == IssuePriority.Normal),
-                    UiTheme.Brand),
+                    UiTheme.Brand,
+                    IssuePriority.Normal.ToString()),
                 new DashboardSlice(
-                    IssuePriority.Low.ToString(),
+                    Loc.Priority(IssuePriority.Low),
                     issues.Count(issue => issue.Priority == IssuePriority.Low),
-                    Color.FromArgb(0x94, 0xA3, 0xB8))
+                    Color.FromArgb(0x94, 0xA3, 0xB8),
+                    IssuePriority.Low.ToString())
             };
         }
 
@@ -1492,8 +1543,72 @@ namespace BIMIssueManager.AddIn.Presentation
         private static string FormatIssueCount(int count)
         {
             return count == 1
-                ? "1 issue"
-                : string.Format(CultureInfo.CurrentCulture, "{0} issues", count);
+                ? Loc.Get("Status.IssueCountOne")
+                : Loc.Format("Status.IssueCountMany", count);
+        }
+
+        private static string GetDrillKindLabel(DrillFilterKind kind)
+        {
+            switch (kind)
+            {
+                case DrillFilterKind.Status:
+                    return Loc.Get("Detail.Status");
+                case DrillFilterKind.Priority:
+                    return Loc.Get("Detail.Priority");
+                case DrillFilterKind.RootCause:
+                    return Loc.Get("Detail.RootCause");
+                case DrillFilterKind.Assignee:
+                    return Loc.Get("Detail.Assignee");
+                case DrillFilterKind.Level:
+                    return Loc.Get("Detail.Level");
+                default:
+                    return kind.ToString();
+            }
+        }
+
+        private static string GetDrillDisplayValue(DrillFilterKind kind, string rawValue)
+        {
+            if (string.IsNullOrWhiteSpace(rawValue))
+            {
+                return string.Empty;
+            }
+
+            if (kind == DrillFilterKind.Status && Enum.TryParse(rawValue, true, out IssueStatus st))
+            {
+                return IssueStatusDisplay.GetDisplayName(st);
+            }
+
+            if (kind == DrillFilterKind.Priority && Enum.TryParse(rawValue, true, out IssuePriority pr))
+            {
+                return Loc.Priority(pr);
+            }
+
+            if (kind == DrillFilterKind.RootCause)
+            {
+                return string.Equals(rawValue, "Other", StringComparison.OrdinalIgnoreCase)
+                    ? Loc.Get("Common.Other")
+                    : Loc.RootCausePresetLabel(rawValue);
+            }
+
+            if (kind == DrillFilterKind.Assignee)
+            {
+                if (string.Equals(rawValue, "Unassigned", StringComparison.OrdinalIgnoreCase))
+                {
+                    return Loc.Get("Common.Unassigned");
+                }
+
+                if (string.Equals(rawValue, "Other", StringComparison.OrdinalIgnoreCase))
+                {
+                    return Loc.Get("Common.Other");
+                }
+            }
+
+            if (kind == DrillFilterKind.Level && string.Equals(rawValue, "Unspecified", StringComparison.OrdinalIgnoreCase))
+            {
+                return Loc.Get("Common.Unspecified");
+            }
+
+            return rawValue;
         }
 
         private static int FormatPercent(int part, int total)

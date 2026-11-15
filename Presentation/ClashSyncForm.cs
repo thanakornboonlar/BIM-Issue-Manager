@@ -8,6 +8,7 @@ using System.Windows.Forms;
 using Autodesk.Navisworks.Api;
 using BIMIssueManager.AddIn.Infrastructure.Clash;
 using BIMIssueManager.AddIn.Infrastructure.SQLite;
+using BIMIssueManager.AddIn.Presentation.Localization;
 
 namespace BIMIssueManager.AddIn.Presentation
 {
@@ -37,7 +38,9 @@ namespace BIMIssueManager.AddIn.Presentation
             _document = document ?? throw new ArgumentNullException(nameof(document));
             _database = database ?? throw new ArgumentNullException(nameof(database));
 
-            Text = "Two-Way Clash Synchronization — BIM Issue Manager \u2194 Clash Detective";
+            Text = Loc.Text(
+                "Two-Way Clash Synchronization — BIM Issue Manager \u2194 Clash Detective",
+                "ซิงค์ข้อมูล Clash สองทาง — BIM Issue Manager \u2194 Clash Detective");
             StartPosition = FormStartPosition.CenterParent;
             Width = 980;
             Height = 580;
@@ -47,16 +50,20 @@ namespace BIMIssueManager.AddIn.Presentation
             _directionSelector = new ComboBox
             {
                 DropDownStyle = ComboBoxStyle.DropDownList,
-                Width = 340
+                Width = 360
             };
-            _directionSelector.Items.Add("Push: BIM Issue Manager \u2192 Navisworks Clash Detective");
-            _directionSelector.Items.Add("Pull: Navisworks Clash Detective \u2192 BIM Issue Manager");
+            _directionSelector.Items.Add(Loc.Text(
+                "Push: BIM Issue Manager \u2192 Navisworks Clash Detective",
+                "ส่งออก (Push): BIM Issue Manager \u2192 Navisworks Clash Detective"));
+            _directionSelector.Items.Add(Loc.Text(
+                "Pull: Navisworks Clash Detective \u2192 BIM Issue Manager",
+                "ดึงกลับ (Pull): Navisworks Clash Detective \u2192 BIM Issue Manager"));
             _directionSelector.SelectedIndex = 0;
             UiTheme.StyleInput(_directionSelector);
 
             _onlyOutOfSyncCheckBox = new CheckBox
             {
-                Text = "Show only out-of-sync issues",
+                Text = Loc.Text("Show only out-of-sync issues", "แสดงเฉพาะประเด็นที่ข้อมูลยังไม่ตรงกัน"),
                 AutoSize = true,
                 Checked = false,
                 ForeColor = UiTheme.Ink
@@ -69,27 +76,27 @@ namespace BIMIssueManager.AddIn.Presentation
                 ForeColor = UiTheme.Ink2
             };
 
-            _selectOutOfSyncButton = new Button { Text = "Select Out of Sync" };
+            _selectOutOfSyncButton = new Button { Text = Loc.Text("Select Out of Sync", "เลือกที่ไม่ตรงกัน") };
             UiTheme.StyleFilterButton(_selectOutOfSyncButton, false);
 
-            _selectAllButton = new Button { Text = "Select All" };
+            _selectAllButton = new Button { Text = Loc.Text("Select All", "เลือกทั้งหมด") };
             UiTheme.StyleFilterButton(_selectAllButton, false);
 
-            _selectNoneButton = new Button { Text = "Select None" };
+            _selectNoneButton = new Button { Text = Loc.Text("Select None", "ไม่เลือกเลย") };
             UiTheme.StyleFilterButton(_selectNoneButton, false);
 
             _grid = CreateSyncGrid();
 
             _syncButton = new Button
             {
-                Text = "Sync Selected (0)",
+                Text = Loc.Text("Sync Selected (0)", "ซิงค์ที่เลือก (0)"),
                 Enabled = false
             };
             UiTheme.StylePrimaryButton(_syncButton);
 
             _cancelButton = new Button
             {
-                Text = "Close",
+                Text = Loc.Get("Common.Close"),
                 DialogResult = DialogResult.Cancel
             };
             UiTheme.StyleActionButton(_cancelButton);
@@ -131,7 +138,7 @@ namespace BIMIssueManager.AddIn.Presentation
             row1.Controls.Add(new Label
             {
                 AutoSize = true,
-                Text = "Sync Direction:",
+                Text = Loc.Text("Sync Direction:", "ทิศทางการซิงค์:"),
                 Font = UiTheme.SmallBoldFont,
                 ForeColor = UiTheme.Ink2,
                 Margin = new Padding(0, 6, 8, 0)
@@ -206,7 +213,9 @@ namespace BIMIssueManager.AddIn.Presentation
             bottomTable.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
 
             var mappingHint = UiTheme.CreateHintLabel(
-                "Mapping: Open \u2194 New/Active \u00B7 In Progress \u2194 Reviewed \u00B7 Resolved \u2194 Resolved \u00B7 Closed \u2194 Approved");
+                Loc.Text(
+                    "Mapping: Open \u2194 New/Active \u00B7 In Progress \u2194 Reviewed \u00B7 Resolved \u2194 Resolved \u00B7 Closed \u2194 Approved",
+                    "การจับคู่สถานะ: เปิด \u2194 New/Active \u00B7 กำลังดำเนินการ \u2194 Reviewed \u00B7 แก้ไขแล้ว \u2194 Resolved \u00B7 ปิดงาน \u2194 Approved"));
 
             var buttonsFlow = new FlowLayoutPanel
             {
@@ -300,13 +309,13 @@ namespace BIMIssueManager.AddIn.Presentation
                 ReadOnly = false,
                 Resizable = DataGridViewTriState.False
             });
-            grid.Columns.Add(CreateTextColumn("ISSUE ID", nameof(ClashSyncRow.IssueDisplayId), 90));
-            grid.Columns.Add(CreateTextColumn("Title", nameof(ClashSyncRow.Title), 190));
-            grid.Columns.Add(CreateTextColumn("Issue Status", nameof(ClashSyncRow.IssueStatusDisplay), 110));
-            grid.Columns.Add(CreateTextColumn("Clash Status", nameof(ClashSyncRow.ClashStatusDisplay), 110));
-            grid.Columns.Add(CreateTextColumn("Issue Assignee", nameof(ClashSyncRow.IssueAssignee), 130));
-            grid.Columns.Add(CreateTextColumn("Clash Assignee", nameof(ClashSyncRow.ClashAssignee), 130));
-            grid.Columns.Add(CreateTextColumn("Sync Status", nameof(ClashSyncRow.SyncStateDisplay), 130));
+            grid.Columns.Add(CreateTextColumn(Loc.Get("Grid.IssueId"), nameof(ClashSyncRow.IssueDisplayId), 90));
+            grid.Columns.Add(CreateTextColumn(Loc.Get("Grid.Title"), nameof(ClashSyncRow.Title), 190));
+            grid.Columns.Add(CreateTextColumn(Loc.Text("Issue Status", "สถานะประเด็น"), nameof(ClashSyncRow.IssueStatusDisplay), 110));
+            grid.Columns.Add(CreateTextColumn(Loc.Text("Clash Status", "สถานะ Clash"), nameof(ClashSyncRow.ClashStatusDisplay), 110));
+            grid.Columns.Add(CreateTextColumn(Loc.Text("Issue Assignee", "ผู้รับผิดชอบ (ประเด็น)"), nameof(ClashSyncRow.IssueAssignee), 130));
+            grid.Columns.Add(CreateTextColumn(Loc.Text("Clash Assignee", "ผู้รับผิดชอบ (Clash)"), nameof(ClashSyncRow.ClashAssignee), 130));
+            grid.Columns.Add(CreateTextColumn(Loc.Text("Sync Status", "สถานะการซิงค์"), nameof(ClashSyncRow.SyncStateDisplay), 130));
 
             return grid;
         }
@@ -449,16 +458,16 @@ namespace BIMIssueManager.AddIn.Presentation
             var outOfSync = _allRows.Count(r => r.IsClashFound && !r.IsInSync);
             var selectedCount = _visibleRows.Count(r => r.IsSelected && r.IsClashFound);
 
-            _summaryLabel.Text = string.Format(
-                CultureInfo.InvariantCulture,
+            _summaryLabel.Text = Loc.TextFormat(
                 "Linked Clash Issues: {0} \u00B7 Out of Sync: {1} \u00B7 Selected: {2}",
+                "ประเด็น Clash ที่เชื่อมไว้: {0} \u00B7 ยังไม่ตรงกัน: {1} \u00B7 เลือกอยู่: {2}",
                 totalLinked,
                 outOfSync,
                 selectedCount);
 
-            _syncButton.Text = string.Format(
-                CultureInfo.InvariantCulture,
+            _syncButton.Text = Loc.TextFormat(
                 "Sync Selected ({0})",
+                "ซิงค์ที่เลือก ({0})",
                 selectedCount);
             _syncButton.Enabled = selectedCount > 0;
         }
@@ -528,14 +537,14 @@ namespace BIMIssueManager.AddIn.Presentation
                 {
                     MessageBox.Show(
                         this,
-                        string.Format(
-                            CultureInfo.InvariantCulture,
+                        Loc.TextFormat(
                             "Synchronized {0} item(s) with {1} error(s):{2}{3}",
+                            "ซิงค์แล้ว {0} รายการ แต่พบข้อผิดพลาด {1} รายการ:{2}{3}",
                             synced,
                             errors.Count,
                             Environment.NewLine,
                             string.Join(Environment.NewLine, errors.Take(8))),
-                        "Clash Synchronization Completed with Warnings",
+                        Loc.Text("Clash Synchronization Completed with Warnings", "ซิงค์ข้อมูล Clash เสร็จสิ้นโดยมีคำเตือน"),
                         MessageBoxButtons.OK,
                         MessageBoxIcon.Warning);
                 }
@@ -543,11 +552,11 @@ namespace BIMIssueManager.AddIn.Presentation
                 {
                     MessageBox.Show(
                         this,
-                        string.Format(
-                            CultureInfo.InvariantCulture,
+                        Loc.TextFormat(
                             "Successfully synchronized {0} item(s).",
+                            "ซิงค์ข้อมูลสำเร็จ {0} รายการ",
                             synced),
-                        "BIM Issue Manager",
+                        Loc.Get("Common.AppTitle"),
                         MessageBoxButtons.OK,
                         MessageBoxIcon.Information);
                 }

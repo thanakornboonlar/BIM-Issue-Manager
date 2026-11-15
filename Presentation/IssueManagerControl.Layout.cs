@@ -4,11 +4,49 @@ using System.Drawing.Drawing2D;
 using System.Globalization;
 using System.Windows.Forms;
 using BIMIssueManager.AddIn.Domain;
+using BIMIssueManager.AddIn.Presentation.Localization;
 
 namespace BIMIssueManager.AddIn.Presentation
 {
     public sealed partial class IssueManagerControl
     {
+        private Button _languageToggleButton;
+        private Label _levelCaptionLabel;
+        private Label _locationCaptionLabel;
+        private Label _assigneeCaptionLabel;
+        private Label _dueDateCaptionLabel;
+        private Label _createdCaptionLabel;
+        private Label _updatedCaptionLabel;
+        private Label _sourceCaptionLabel;
+        private Label _rootCauseCaptionLabel;
+        private Label _descriptionCaptionLabel;
+
+        private static string GetLanguageToggleButtonText()
+        {
+            return Loc.IsThai ? "ไทย / EN" : "EN / ไทย";
+        }
+
+        private void UpdateCueBanners()
+        {
+            if (_searchTextBox != null && _searchTextBox.IsHandleCreated)
+            {
+                SendMessage(
+                    _searchTextBox.Handle,
+                    EmSetCueBanner,
+                    new IntPtr(1),
+                    Loc.Get("Filter.SearchPlaceholder"));
+            }
+
+            if (_commentInputTextBox != null && _commentInputTextBox.IsHandleCreated)
+            {
+                SendMessage(
+                    _commentInputTextBox.Handle,
+                    EmSetCueBanner,
+                    new IntPtr(1),
+                    Loc.Get("Detail.CommentPlaceholder"));
+            }
+        }
+
         private void BuildLayout()
         {
             var header = CreateHeaderBar();
@@ -41,7 +79,7 @@ namespace BIMIssueManager.AddIn.Presentation
             _statusInfoLabel = new ToolStripStatusLabel
             {
                 ForeColor = UiTheme.Ink2,
-                Text = "Ready"
+                Text = Localization.Loc.Get("Status.Ready")
             };
             statusStrip.Items.Add(_statusInfoLabel);
             _statusStorageLabel = new ToolStripStatusLabel
@@ -49,7 +87,7 @@ namespace BIMIssueManager.AddIn.Presentation
                 Spring = true,
                 TextAlign = ContentAlignment.MiddleRight,
                 ForeColor = UiTheme.Ink3,
-                Text = "SQLite · local data"
+                Text = Localization.Loc.Get("Header.StorageBadge")
             };
             statusStrip.Items.Add(_statusStorageLabel);
 
@@ -99,22 +137,53 @@ namespace BIMIssueManager.AddIn.Presentation
                 Font = UiTheme.SmallFont,
                 ForeColor = UiTheme.Ink2,
                 Margin = new Padding(0),
-                Text = "📁 " + (_modelDisplayName ?? "No document open")
+                Text = _modelDisplayName ?? Localization.Loc.Get("Header.NoDocument")
             };
 
             _headerStorageBadge = new Label
             {
                 AutoSize = true,
-                Dock = DockStyle.Fill,
                 TextAlign = ContentAlignment.MiddleRight,
                 Font = UiTheme.SmallFont,
                 ForeColor = UiTheme.Ink3,
-                Margin = new Padding(0),
-                Text = "SQLite · local data"
+                Margin = new Padding(0, 3, 8, 0),
+                Text = Localization.Loc.Get("Header.StorageBadge")
             };
 
+            _languageToggleButton = new Button
+            {
+                AutoSize = true,
+                AutoSizeMode = AutoSizeMode.GrowAndShrink,
+                FlatStyle = FlatStyle.Flat,
+                Font = UiTheme.SmallFont,
+                ForeColor = UiTheme.Brand,
+                BackColor = UiTheme.Surface,
+                Cursor = Cursors.Hand,
+                TabStop = false,
+                Margin = new Padding(0),
+                Padding = new Padding(7, 1, 7, 1),
+                Text = GetLanguageToggleButtonText()
+            };
+            _languageToggleButton.FlatAppearance.BorderColor = UiTheme.LineStrong;
+            _languageToggleButton.FlatAppearance.BorderSize = 1;
+            _languageToggleButton.FlatAppearance.MouseOverBackColor = UiTheme.BrandSoft;
+            _languageToggleButton.Click += (sender, args) => Loc.ToggleLanguage(true);
+
+            var headerRightPanel = new FlowLayoutPanel
+            {
+                AutoSize = true,
+                AutoSizeMode = AutoSizeMode.GrowAndShrink,
+                Dock = DockStyle.Fill,
+                FlowDirection = FlowDirection.LeftToRight,
+                WrapContents = false,
+                Margin = new Padding(0),
+                Padding = new Padding(0)
+            };
+            headerRightPanel.Controls.Add(_headerStorageBadge);
+            headerRightPanel.Controls.Add(_languageToggleButton);
+
             layout.Controls.Add(_modelLabel, 0, 0);
-            layout.Controls.Add(_headerStorageBadge, 1, 0);
+            layout.Controls.Add(headerRightPanel, 1, 0);
             header.Controls.Add(layout);
             return header;
         }
@@ -268,14 +337,20 @@ namespace BIMIssueManager.AddIn.Presentation
                 }
             };
 
-            var searchIcon = new Label
+            var searchIcon = new Panel
             {
-                Text = "🔍",
-                AutoSize = true,
-                Font = UiTheme.SmallFont,
-                ForeColor = UiTheme.Ink3,
-                Location = new Point(4, 5),
+                Size = new Size(16, 16),
+                Location = new Point(5, 5),
                 BackColor = Color.Transparent
+            };
+            searchIcon.Paint += (s, args) =>
+            {
+                args.Graphics.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+                using (var pen = new Pen(UiTheme.Ink3, 1.5f))
+                {
+                    args.Graphics.DrawEllipse(pen, 2f, 2f, 8f, 8f);
+                    args.Graphics.DrawLine(pen, 9f, 9f, 13f, 13f);
+                }
             };
 
             _clearSearchLabel = new Label
@@ -309,7 +384,7 @@ namespace BIMIssueManager.AddIn.Presentation
                     _searchTextBox.Handle,
                     EmSetCueBanner,
                     new IntPtr(1),
-                    "Search issues (ID, Title, Assignee, Level, Location, Root cause)...");
+                    Localization.Loc.Get("Filter.SearchPlaceholder"));
 
             _searchTextBox.TextChanged += (sender, args) =>
             {
@@ -504,14 +579,14 @@ namespace BIMIssueManager.AddIn.Presentation
                 Padding = new Padding(0, 6, 0, 0)
             };
 
-            _levelField = CreateDetailField("Level", _levelValue);
-            _locationField = CreateDetailField("Location", _locationValue);
-            _assigneeField = CreateDetailField("Assignee", _assigneeValue);
-            _dueDateField = CreateDetailField("Due date", _dueDateValue);
-            _createdField = CreateDetailField("Created", _createdValue);
-            _updatedField = CreateDetailField("Updated", _updatedValue);
-            _sourceField = CreateDetailField("Source", _sourceValue);
-            _rootCauseField = CreateDetailField("Root cause", _rootCauseComboBox);
+            _levelField = CreateDetailField(Localization.Loc.Get("Detail.Level"), _levelValue, out _levelCaptionLabel);
+            _locationField = CreateDetailField(Localization.Loc.Get("Detail.Location"), _locationValue, out _locationCaptionLabel);
+            _assigneeField = CreateDetailField(Localization.Loc.Get("Detail.Assignee"), _assigneeValue, out _assigneeCaptionLabel);
+            _dueDateField = CreateDetailField(Localization.Loc.Get("Detail.DueDate"), _dueDateValue, out _dueDateCaptionLabel);
+            _createdField = CreateDetailField(Localization.Loc.Get("Detail.Created"), _createdValue, out _createdCaptionLabel);
+            _updatedField = CreateDetailField(Localization.Loc.Get("Detail.Updated"), _updatedValue, out _updatedCaptionLabel);
+            _sourceField = CreateDetailField(Localization.Loc.Get("Detail.Source"), _sourceValue, out _sourceCaptionLabel);
+            _rootCauseField = CreateDetailField(Localization.Loc.Get("Detail.RootCause"), _rootCauseComboBox, out _rootCauseCaptionLabel);
             _descriptionField = CreateDescriptionField();
             _commentsField = CreateCommentsField();
 
@@ -881,7 +956,10 @@ namespace BIMIssueManager.AddIn.Presentation
             }
         }
 
-        private static Control CreateDetailField(string caption, Control value)
+        private static Control CreateDetailField(
+            string caption,
+            Control value,
+            out Label captionLabel)
         {
             var field = new TableLayoutPanel
             {
@@ -891,9 +969,10 @@ namespace BIMIssueManager.AddIn.Presentation
                 Margin = new Padding(0, 0, 12, 6),
                 RowCount = 2
             };
-            field.RowStyles.Add(new RowStyle(SizeType.Absolute, 16));
+            field.RowStyles.Add(new RowStyle(SizeType.Absolute, 18));
             field.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-            field.Controls.Add(UiTheme.CreateFieldCaption(caption), 0, 0);
+            captionLabel = UiTheme.CreateFieldCaption(caption);
+            field.Controls.Add(captionLabel, 0, 0);
             value.Dock = DockStyle.Fill;
             value.Margin = new Padding(0);
             value.Font = UiTheme.BodyFont;
@@ -912,9 +991,10 @@ namespace BIMIssueManager.AddIn.Presentation
                 Margin = new Padding(0, 0, 12, 0),
                 RowCount = 2
             };
-            field.RowStyles.Add(new RowStyle(SizeType.Absolute, 16));
+            field.RowStyles.Add(new RowStyle(SizeType.Absolute, 18));
             field.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-            field.Controls.Add(UiTheme.CreateFieldCaption("Description"), 0, 0);
+            _descriptionCaptionLabel = UiTheme.CreateFieldCaption(Loc.Get("Detail.Description"));
+            field.Controls.Add(_descriptionCaptionLabel, 0, 0);
 
             var card = new Panel
             {
@@ -955,11 +1035,11 @@ namespace BIMIssueManager.AddIn.Presentation
                 Margin = new Padding(0, 0, 12, 0),
                 RowCount = 3
             };
-            field.RowStyles.Add(new RowStyle(SizeType.Absolute, 16));
+            field.RowStyles.Add(new RowStyle(SizeType.Absolute, 18));
             field.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
             field.RowStyles.Add(new RowStyle(SizeType.Absolute, 30));
 
-            _commentsCaptionLabel = UiTheme.CreateFieldCaption("Comments");
+            _commentsCaptionLabel = UiTheme.CreateFieldCaption(Loc.Get("Detail.Comments"));
             field.Controls.Add(_commentsCaptionLabel, 0, 0);
 
             var card = new Panel
@@ -1008,7 +1088,7 @@ namespace BIMIssueManager.AddIn.Presentation
                     _commentInputTextBox.Handle,
                     EmSetCueBanner,
                     new IntPtr(1),
-                    "Add a comment...");
+                    Loc.Get("Detail.CommentPlaceholder"));
 
             UiTheme.StylePrimaryButton(_postCommentButton);
             _postCommentButton.Dock = DockStyle.Fill;
@@ -1061,7 +1141,7 @@ namespace BIMIssueManager.AddIn.Presentation
                 case "Priority":
                     PaintPillCell(
                         e,
-                        issue.Priority.ToString(),
+                        Loc.Priority(issue.Priority),
                         UiTheme.GetPriorityForeColor(issue.Priority),
                         UiTheme.GetPriorityBackColor(issue.Priority));
                     break;
@@ -1129,7 +1209,7 @@ namespace BIMIssueManager.AddIn.Presentation
                 e.CellBounds.Height);
             TextRenderer.DrawText(
                 e.Graphics,
-                unassigned ? "Unassigned" : assignee,
+                unassigned ? Loc.Get("Common.Unassigned") : assignee,
                 UiTheme.BodyFont,
                 textBounds,
                 unassigned ? UiTheme.Ink3 : UiTheme.Ink,
@@ -1153,7 +1233,7 @@ namespace BIMIssueManager.AddIn.Presentation
             var overdue = IsOverdue(issue);
             TextRenderer.DrawText(
                 e.Graphics,
-                issue.DueDate.Value.ToString("d", CultureInfo.CurrentCulture),
+                Loc.FormatShortDate(issue.DueDate.Value),
                 overdue ? UiTheme.EmphasizedFont : UiTheme.BodyFont,
                 new Rectangle(
                     e.CellBounds.X + 6,
@@ -1178,9 +1258,9 @@ namespace BIMIssueManager.AddIn.Presentation
 
             e.Paint(e.ClipBounds, GetBackgroundPaintParts());
             var box = new Rectangle(
-                e.CellBounds.X + ((e.CellBounds.Width - 52) / 2),
+                e.CellBounds.X + ((e.CellBounds.Width - 58) / 2),
                 e.CellBounds.Y + ((e.CellBounds.Height - 34) / 2),
-                52,
+                58,
                 34);
             using (var pen = new Pen(UiTheme.LineStrong) { DashStyle = DashStyle.Dash })
             {
@@ -1189,7 +1269,7 @@ namespace BIMIssueManager.AddIn.Presentation
 
             TextRenderer.DrawText(
                 e.Graphics,
-                "No image",
+                Loc.Get("Grid.NoImage"),
                 UiTheme.SmallFont,
                 box,
                 UiTheme.Ink3,

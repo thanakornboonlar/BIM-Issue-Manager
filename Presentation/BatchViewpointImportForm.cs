@@ -13,6 +13,7 @@ using BIMIssueManager.AddIn.Infrastructure.Images;
 using BIMIssueManager.AddIn.Infrastructure.Pushpins;
 using BIMIssueManager.AddIn.Infrastructure.SQLite;
 using BIMIssueManager.AddIn.Infrastructure.Viewpoints;
+using BIMIssueManager.AddIn.Presentation.Localization;
 
 namespace BIMIssueManager.AddIn.Presentation
 {
@@ -22,7 +23,11 @@ namespace BIMIssueManager.AddIn.Presentation
     internal sealed class BatchViewpointImportForm : Form
     {
         private const int EmSetCueBanner = 0x1501;
-        private const string AllFoldersText = "All Folders";
+
+        private static string GetAllFoldersText()
+        {
+            return Loc.Text("All Folders", "ทุกโฟลเดอร์");
+        }
 
         [DllImport("user32.dll", CharSet = CharSet.Unicode)]
         private static extern IntPtr SendMessage(
@@ -83,7 +88,9 @@ namespace BIMIssueManager.AddIn.Presentation
             _document = document ?? throw new ArgumentNullException(nameof(document));
             _database = database ?? throw new ArgumentNullException(nameof(database));
 
-            Text = "Views to Issues — Import Saved Viewpoints (BIM Track Workflow)";
+            Text = Loc.Text(
+                "Views to Issues — Import Saved Viewpoints (BIM Track Workflow)",
+                "แปลงมุมมองเป็นประเด็น — นำเข้า Saved Viewpoints (Batch Import)");
             StartPosition = FormStartPosition.CenterParent;
             Width = 1040;
             Height = 640;
@@ -104,19 +111,19 @@ namespace BIMIssueManager.AddIn.Presentation
                     _searchBox.Handle,
                     EmSetCueBanner,
                     new IntPtr(1),
-                    "Search views...");
+                    Loc.Text("Search views...", "ค้นหามุมมอง..."));
 
             _hideImportedCheckBox = new CheckBox
             {
-                Text = "Hide already imported",
+                Text = Loc.Text("Hide already imported", "ซ่อนรายการที่นำเข้าแล้ว"),
                 AutoSize = true,
                 Checked = true,
                 ForeColor = UiTheme.Ink
             };
 
-            _selectAllButton = new Button { Text = "Select All" };
+            _selectAllButton = new Button { Text = Loc.Text("Select All", "เลือกทั้งหมด") };
             UiTheme.StyleFilterButton(_selectAllButton, false);
-            _selectNoneButton = new Button { Text = "Select None" };
+            _selectNoneButton = new Button { Text = Loc.Text("Select None", "ไม่เลือกเลย") };
             UiTheme.StyleFilterButton(_selectNoneButton, false);
 
             _summaryLabel = new Label
@@ -145,7 +152,15 @@ namespace BIMIssueManager.AddIn.Presentation
             _prioritySelector = new ComboBox
             {
                 DropDownStyle = ComboBoxStyle.DropDownList,
+                FormattingEnabled = true,
                 Width = 105
+            };
+            _prioritySelector.Format += (s, e) =>
+            {
+                if (e.ListItem is IssuePriority priority)
+                {
+                    e.Value = Loc.Priority(priority);
+                }
             };
             foreach (IssuePriority priority in Enum.GetValues(typeof(IssuePriority)))
             {
@@ -162,11 +177,11 @@ namespace BIMIssueManager.AddIn.Presentation
                     _assigneeTextBox.Handle,
                     EmSetCueBanner,
                     new IntPtr(1),
-                    "Unassigned");
+                    Loc.Get("Common.Unassigned"));
 
             _dueDateCheckBox = new CheckBox
             {
-                Text = "Due Date:",
+                Text = Loc.Text("Due Date:", "กำหนดเสร็จ:"),
                 AutoSize = true,
                 ForeColor = UiTheme.Ink
             };
@@ -180,7 +195,7 @@ namespace BIMIssueManager.AddIn.Presentation
 
             _captureSnapshotCheckBox = new CheckBox
             {
-                Text = "Capture 3D snapshot from Viewpoint",
+                Text = Loc.Text("Capture 3D snapshot from Viewpoint", "บันทึกรูปภาพ 3D จาก Viewpoint"),
                 AutoSize = true,
                 Checked = true,
                 ForeColor = UiTheme.Ink
@@ -202,14 +217,14 @@ namespace BIMIssueManager.AddIn.Presentation
 
             _importButton = new Button
             {
-                Text = "Import Selected (0)",
+                Text = Loc.Text("Import Selected (0)", "นำเข้าที่เลือก (0)"),
                 Enabled = false
             };
             UiTheme.StylePrimaryButton(_importButton);
 
             _cancelButton = new Button
             {
-                Text = "Close",
+                Text = Loc.Get("Common.Close"),
                 DialogResult = DialogResult.Cancel
             };
             UiTheme.StyleActionButton(_cancelButton);
@@ -241,10 +256,10 @@ namespace BIMIssueManager.AddIn.Presentation
             topTable.RowStyles.Add(new RowStyle(SizeType.Absolute, 34));
 
             var row1 = CreateFlow();
-            row1.Controls.Add(CreateInlineLabel("Folder:"));
+            row1.Controls.Add(CreateInlineLabel(Loc.Text("Folder:", "โฟลเดอร์:")));
             _folderSelector.Margin = new Padding(0, 2, 16, 0);
             row1.Controls.Add(_folderSelector);
-            row1.Controls.Add(CreateInlineLabel("Search:"));
+            row1.Controls.Add(CreateInlineLabel(Loc.Text("Search:", "ค้นหา:")));
             _searchBox.Margin = new Padding(0, 3, 16, 0);
             row1.Controls.Add(_searchBox);
             _hideImportedCheckBox.Margin = new Padding(0, 5, 0, 0);
@@ -305,13 +320,13 @@ namespace BIMIssueManager.AddIn.Presentation
             bottomTable.RowStyles.Add(new RowStyle(SizeType.Absolute, 44));
 
             var defaults = CreateFlow();
-            defaults.Controls.Add(CreateInlineLabel("Issue Status:"));
+            defaults.Controls.Add(CreateInlineLabel(Loc.Text("Issue Status:", "สถานะประเด็น:")));
             _issueStatusSelector.Margin = new Padding(0, 3, 12, 0);
             defaults.Controls.Add(_issueStatusSelector);
-            defaults.Controls.Add(CreateInlineLabel("Priority:"));
+            defaults.Controls.Add(CreateInlineLabel(Loc.Text("Priority:", "ความสำคัญ:")));
             _prioritySelector.Margin = new Padding(0, 3, 12, 0);
             defaults.Controls.Add(_prioritySelector);
-            defaults.Controls.Add(CreateInlineLabel("Default Assignee:"));
+            defaults.Controls.Add(CreateInlineLabel(Loc.Text("Default Assignee:", "ผู้รับผิดชอบเริ่มต้น:")));
             _assigneeTextBox.Margin = new Padding(0, 3, 12, 0);
             defaults.Controls.Add(_assigneeTextBox);
             _dueDateCheckBox.Margin = new Padding(0, 6, 4, 0);
@@ -450,12 +465,12 @@ namespace BIMIssueManager.AddIn.Presentation
                 Width = 36,
                 Resizable = DataGridViewTriState.False
             });
-            grid.Columns.Add(CreateTextColumn("Folder", nameof(ViewpointImportCandidate.FolderDisplay), 170));
-            grid.Columns.Add(CreateTextColumn("View Name", nameof(ViewpointImportCandidate.Title), 220));
-            grid.Columns.Add(CreateTextColumn("Level", nameof(ViewpointImportCandidate.Level), 110));
-            grid.Columns.Add(CreateTextColumn("Grid Location", nameof(ViewpointImportCandidate.Location), 105));
-            grid.Columns.Add(CreateTextColumn("Comments", nameof(ViewpointImportCandidate.CommentPreview), 230));
-            grid.Columns.Add(CreateTextColumn("Import Status", nameof(ViewpointImportCandidate.StateDisplay), 115));
+            grid.Columns.Add(CreateTextColumn(Loc.Text("Folder", "โฟลเดอร์"), nameof(ViewpointImportCandidate.FolderDisplay), 170));
+            grid.Columns.Add(CreateTextColumn(Loc.Text("View Name", "ชื่อมุมมอง"), nameof(ViewpointImportCandidate.Title), 220));
+            grid.Columns.Add(CreateTextColumn(Loc.Get("Grid.Level"), nameof(ViewpointImportCandidate.Level), 110));
+            grid.Columns.Add(CreateTextColumn(Loc.Text("Grid Location", "ตำแหน่งกริด"), nameof(ViewpointImportCandidate.Location), 105));
+            grid.Columns.Add(CreateTextColumn(Loc.Get("Detail.Comments"), nameof(ViewpointImportCandidate.CommentPreview), 230));
+            grid.Columns.Add(CreateTextColumn(Loc.Text("Import Status", "สถานะนำเข้า"), nameof(ViewpointImportCandidate.StateDisplay), 115));
             return grid;
         }
 
@@ -549,7 +564,7 @@ namespace BIMIssueManager.AddIn.Presentation
 
                 var previous = _folderSelector.SelectedItem as string;
                 _folderSelector.Items.Clear();
-                _folderSelector.Items.Add(AllFoldersText);
+                _folderSelector.Items.Add(GetAllFoldersText());
                 foreach (var folder in _allCandidates
                     .Select(c => c.FolderDisplay)
                     .Distinct(StringComparer.OrdinalIgnoreCase)
@@ -573,8 +588,8 @@ namespace BIMIssueManager.AddIn.Presentation
         private void ApplyFilter()
         {
             var folder = _folderSelector.SelectedItem as string;
-            var filterFolder = !string.IsNullOrEmpty(folder)
-                && !string.Equals(folder, AllFoldersText, StringComparison.Ordinal);
+            var filterFolder = _folderSelector.SelectedIndex > 0
+                && !string.IsNullOrEmpty(folder);
             var search = (_searchBox.Text ?? string.Empty).Trim();
             var hideImported = _hideImportedCheckBox.Checked;
 
@@ -618,17 +633,17 @@ namespace BIMIssueManager.AddIn.Presentation
             var selectedCount = _visibleCandidates.Count(c => c.IsSelected && !c.IsAlreadyImported);
             var alreadyImported = _allCandidates.Count(c => c.IsAlreadyImported);
 
-            _summaryLabel.Text = string.Format(
-                CultureInfo.InvariantCulture,
+            _summaryLabel.Text = Loc.TextFormat(
                 "Showing {0} of {1} views · {2} selected · {3} already imported",
+                "แสดง {0} จาก {1} มุมมอง · เลือก {2} รายการ · นำเข้าแล้ว {3} รายการ",
                 _visibleCandidates.Count,
                 _allCandidates.Count,
                 selectedCount,
                 alreadyImported);
 
-            _importButton.Text = string.Format(
-                CultureInfo.InvariantCulture,
+            _importButton.Text = Loc.TextFormat(
                 "Import Selected ({0})",
+                "นำเข้าที่เลือก ({0})",
                 selectedCount);
             _importButton.Enabled = selectedCount > 0;
         }
@@ -704,9 +719,9 @@ namespace BIMIssueManager.AddIn.Presentation
                 for (var index = 0; index < selected.Count; index++)
                 {
                     var candidate = selected[index];
-                    _progressLabel.Text = string.Format(
-                        CultureInfo.InvariantCulture,
+                    _progressLabel.Text = Loc.TextFormat(
                         "Importing {0} / {1}: {2}",
+                        "กำลังนำเข้า {0} / {1}: {2}",
                         index + 1,
                         selected.Count,
                         candidate.Title);
@@ -796,8 +811,8 @@ namespace BIMIssueManager.AddIn.Presentation
                 ImportedCount += imported;
                 MessageBox.Show(
                     this,
-                    "Import stopped due to an error: " + exception.Message,
-                    "BIM Issue Manager",
+                    Loc.TextFormat("Import stopped due to an error: {0}", "หยุดการนำเข้าเนื่องจากเกิดข้อผิดพลาด: {0}", exception.Message),
+                    Loc.Get("Common.AppTitle"),
                     MessageBoxButtons.OK,
                     MessageBoxIcon.Error);
             }
@@ -814,14 +829,14 @@ namespace BIMIssueManager.AddIn.Presentation
             {
                 MessageBox.Show(
                     this,
-                    string.Format(
-                        CultureInfo.InvariantCulture,
+                    Loc.TextFormat(
                         "Imported {0} issues with {1} warning(s):{2}{3}",
+                        "นำเข้า {0} ประเด็น โดยมีคำเตือน {1} รายการ:{2}{3}",
                         imported,
                         warnings.Count,
                         Environment.NewLine,
                         string.Join(Environment.NewLine, warnings.Take(8))),
-                    "Views to Issues — Completed with Warnings",
+                    Loc.Text("Views to Issues — Completed with Warnings", "แปลงมุมมองเป็นประเด็น — เสร็จสิ้นโดยมีคำเตือน"),
                     MessageBoxButtons.OK,
                     MessageBoxIcon.Warning);
             }
@@ -829,11 +844,11 @@ namespace BIMIssueManager.AddIn.Presentation
             {
                 MessageBox.Show(
                     this,
-                    string.Format(
-                        CultureInfo.InvariantCulture,
+                    Loc.TextFormat(
                         "Imported {0} issues from Saved Viewpoints.",
+                        "นำเข้า {0} ประเด็นจาก Saved Viewpoints สำเร็จ",
                         imported),
-                    "Views to Issues",
+                    Loc.Text("Views to Issues", "แปลงมุมมองเป็นประเด็น"),
                     MessageBoxButtons.OK,
                     MessageBoxIcon.Information);
             }

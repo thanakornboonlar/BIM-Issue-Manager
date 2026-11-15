@@ -4,6 +4,7 @@ using System.Drawing.Drawing2D;
 using System.Globalization;
 using System.Windows.Forms;
 using BIMIssueManager.AddIn.Domain;
+using BIMIssueManager.AddIn.Presentation.Localization;
 
 namespace BIMIssueManager.AddIn.Presentation
 {
@@ -183,7 +184,7 @@ namespace BIMIssueManager.AddIn.Presentation
             {
                 TextRenderer.DrawText(
                     pevent.Graphics,
-                    "No issues",
+                    Loc.Get("Card.NoIssues"),
                     UiTheme.BodyFont,
                     ClientRectangle,
                     UiTheme.Ink3,
@@ -272,7 +273,7 @@ namespace BIMIssueManager.AddIn.Presentation
             // Line 1: Issue ID + status / priority pills.
             var line1 = new Rectangle(textLeft, contentTop, textWidth, PillHeight);
             var statusText = IssueStatusDisplay.GetDisplayName(issue.Status);
-            var priorityText = issue.Priority.ToString();
+            var priorityText = Loc.Priority(issue.Priority);
             var pillsRight = line1.Right;
             if (pillsFit)
             {
@@ -294,7 +295,7 @@ namespace BIMIssueManager.AddIn.Presentation
                 pillsRight = statusRect.X - 6;
             }
 
-            var idText = string.IsNullOrEmpty(issue.DisplayId) ? "NEW" : issue.DisplayId;
+            var idText = string.IsNullOrEmpty(issue.DisplayId) ? Loc.Get("Card.New") : issue.DisplayId;
             if (!pillsFit)
             {
                 idText += " · " + statusText + " · " + priorityText;
@@ -319,14 +320,14 @@ namespace BIMIssueManager.AddIn.Presentation
 
             var locationText = BuildLocationText(issue);
             var assigneeText = string.IsNullOrWhiteSpace(issue.Assignee)
-                ? "Unassigned"
+                ? Loc.Get("Common.Unassigned")
                 : issue.Assignee;
             var commentCount = _commentCountProvider == null ? 0 : _commentCountProvider(issue.Id);
             var commentSuffix = commentCount > 0
                 ? " · 💬 " + commentCount.ToString(CultureInfo.CurrentCulture)
                 : string.Empty;
             var dueText = issue.DueDate.HasValue
-                ? "Due " + issue.DueDate.Value.ToString("d", CultureInfo.CurrentCulture)
+                ? Loc.Format("Card.DuePrefix", Loc.FormatShortDate(issue.DueDate.Value))
                 : string.Empty;
             var overdue = IsOverdue(issue);
             var remaining = card.Bottom - InnerPadding - y;
@@ -412,7 +413,7 @@ namespace BIMIssueManager.AddIn.Presentation
             {
                 DrawText(
                     graphics,
-                    "No image",
+                    Loc.Get("Grid.NoImage"),
                     UiTheme.MicroBoldFont,
                     UiTheme.Ink3,
                     bounds,
@@ -452,7 +453,7 @@ namespace BIMIssueManager.AddIn.Presentation
                 return issue.Level;
             }
 
-            return hasLocation ? issue.Location : "No location";
+            return hasLocation ? issue.Location : Loc.Get("Card.NoLocation");
         }
 
         private static int MeasurePill(Graphics graphics, string text)
@@ -506,7 +507,7 @@ namespace BIMIssueManager.AddIn.Presentation
             var textWidth = Math.Max(1, textRight - textLeft);
 
             var statusText = IssueStatusDisplay.GetDisplayName(issue.Status);
-            var priorityText = issue.Priority.ToString();
+            var priorityText = Loc.Priority(issue.Priority);
             var statusWidth = MeasurePill(graphics, statusText);
             var priorityWidth = MeasurePill(graphics, priorityText);
 

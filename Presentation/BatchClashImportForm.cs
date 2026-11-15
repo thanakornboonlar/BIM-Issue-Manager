@@ -12,6 +12,7 @@ using BIMIssueManager.AddIn.Domain;
 using BIMIssueManager.AddIn.Infrastructure.Clash;
 using BIMIssueManager.AddIn.Infrastructure.Images;
 using BIMIssueManager.AddIn.Infrastructure.SQLite;
+using BIMIssueManager.AddIn.Presentation.Localization;
 
 namespace BIMIssueManager.AddIn.Presentation
 {
@@ -100,7 +101,9 @@ namespace BIMIssueManager.AddIn.Presentation
             _document = document ?? throw new ArgumentNullException(nameof(document));
             _database = database ?? throw new ArgumentNullException(nameof(database));
 
-            Text = "Clashes to Issues — Batch Convert (BIM Track Workflow)";
+            Text = Loc.Text(
+                "Clashes to Issues — Batch Convert (BIM Track Workflow)",
+                "แปลง Clash เป็นประเด็นแบบกลุ่ม (Batch Import)");
             StartPosition = FormStartPosition.CenterParent;
             Width = 1040;
             Height = 640;
@@ -119,15 +122,15 @@ namespace BIMIssueManager.AddIn.Presentation
                 DropDownStyle = ComboBoxStyle.DropDownList,
                 Width = 210
             };
-            _groupingSelector.Items.Add("Groups & Ungrouped Clashes");
-            _groupingSelector.Items.Add("Groups Only");
-            _groupingSelector.Items.Add("All Individual Clashes");
+            _groupingSelector.Items.Add(Loc.Text("Groups & Ungrouped Clashes", "กลุ่ม Clash และรายการเดี่ยว"));
+            _groupingSelector.Items.Add(Loc.Text("Groups Only", "เฉพาะกลุ่ม Clash"));
+            _groupingSelector.Items.Add(Loc.Text("All Individual Clashes", "รายการ Clash เดี่ยวทั้งหมด"));
             _groupingSelector.SelectedIndex = 0;
             UiTheme.StyleInput(_groupingSelector);
 
             _hideImportedCheckBox = new CheckBox
             {
-                Text = "Hide already imported",
+                Text = Loc.Text("Hide already imported", "ซ่อนรายการที่นำเข้าแล้ว"),
                 AutoSize = true,
                 Checked = true,
                 ForeColor = UiTheme.Ink
@@ -139,10 +142,10 @@ namespace BIMIssueManager.AddIn.Presentation
             _statusApprovedCheckBox = CreateStatusCheckBox("Approved", false);
             _statusResolvedCheckBox = CreateStatusCheckBox("Resolved", false);
 
-            _selectAllButton = new Button { Text = "Select All" };
+            _selectAllButton = new Button { Text = Loc.Text("Select All", "เลือกทั้งหมด") };
             UiTheme.StyleFilterButton(_selectAllButton, false);
 
-            _selectNoneButton = new Button { Text = "Select None" };
+            _selectNoneButton = new Button { Text = Loc.Text("Select None", "ไม่เลือกเลย") };
             UiTheme.StyleFilterButton(_selectNoneButton, false);
 
             _summaryLabel = new Label
@@ -170,7 +173,15 @@ namespace BIMIssueManager.AddIn.Presentation
             _prioritySelector = new ComboBox
             {
                 DropDownStyle = ComboBoxStyle.DropDownList,
+                FormattingEnabled = true,
                 Width = 105
+            };
+            _prioritySelector.Format += (s, e) =>
+            {
+                if (e.ListItem is IssuePriority priority)
+                {
+                    e.Value = Loc.Priority(priority);
+                }
             };
             foreach (IssuePriority priority in Enum.GetValues(typeof(IssuePriority)))
             {
@@ -186,11 +197,11 @@ namespace BIMIssueManager.AddIn.Presentation
                     _assigneeTextBox.Handle,
                     EmSetCueBanner,
                     new IntPtr(1),
-                    "Keep clash assignee");
+                    Loc.Text("Keep clash assignee", "ใช้ผู้รับผิดชอบจาก Clash"));
 
             _dueDateCheckBox = new CheckBox
             {
-                Text = "Due Date:",
+                Text = Loc.Text("Due Date:", "กำหนดเสร็จ:"),
                 AutoSize = true,
                 Checked = false,
                 ForeColor = UiTheme.Ink
@@ -206,7 +217,7 @@ namespace BIMIssueManager.AddIn.Presentation
 
             _captureViewpointCheckBox = new CheckBox
             {
-                Text = "Capture 3D snapshot & save Viewpoint",
+                Text = Loc.Text("Capture 3D snapshot & save Viewpoint", "บันทึกรูปภาพ 3D และสร้าง Viewpoint"),
                 AutoSize = true,
                 Checked = true,
                 ForeColor = UiTheme.Ink
@@ -230,14 +241,14 @@ namespace BIMIssueManager.AddIn.Presentation
 
             _importButton = new Button
             {
-                Text = "Import Selected (0)",
+                Text = Loc.Text("Import Selected (0)", "นำเข้าที่เลือก (0)"),
                 Enabled = false
             };
             UiTheme.StylePrimaryButton(_importButton);
 
             _cancelButton = new Button
             {
-                Text = "Cancel",
+                Text = Loc.Get("Common.Cancel"),
                 DialogResult = DialogResult.Cancel
             };
             UiTheme.StyleActionButton(_cancelButton);
@@ -290,11 +301,11 @@ namespace BIMIssueManager.AddIn.Presentation
                 BackColor = UiTheme.Surface,
                 Margin = new Padding(0)
             };
-            row1.Controls.Add(CreateInlineLabel("Clash Test:"));
+            row1.Controls.Add(CreateInlineLabel(Loc.Text("Clash Test:", "ชุดทดสอบ Clash:")));
             _testSelector.Margin = new Padding(0, 2, 16, 0);
             row1.Controls.Add(_testSelector);
 
-            row1.Controls.Add(CreateInlineLabel("Grouping:"));
+            row1.Controls.Add(CreateInlineLabel(Loc.Text("Grouping:", "การจัดกลุ่ม:")));
             _groupingSelector.Margin = new Padding(0, 2, 16, 0);
             row1.Controls.Add(_groupingSelector);
 
@@ -320,7 +331,7 @@ namespace BIMIssueManager.AddIn.Presentation
                 BackColor = UiTheme.Surface,
                 Margin = new Padding(0)
             };
-            statusFlow.Controls.Add(CreateInlineLabel("Clash Status:"));
+            statusFlow.Controls.Add(CreateInlineLabel(Loc.Text("Clash Status:", "สถานะ Clash:")));
             statusFlow.Controls.Add(_statusNewCheckBox);
             statusFlow.Controls.Add(_statusActiveCheckBox);
             statusFlow.Controls.Add(_statusReviewedCheckBox);
@@ -383,15 +394,15 @@ namespace BIMIssueManager.AddIn.Presentation
                 BackColor = UiTheme.Surface,
                 Margin = new Padding(0)
             };
-            defaultsFlow.Controls.Add(CreateInlineLabel("Issue Status:"));
+            defaultsFlow.Controls.Add(CreateInlineLabel(Loc.Text("Issue Status:", "สถานะประเด็น:")));
             _issueStatusSelector.Margin = new Padding(0, 3, 12, 0);
             defaultsFlow.Controls.Add(_issueStatusSelector);
 
-            defaultsFlow.Controls.Add(CreateInlineLabel("Priority:"));
+            defaultsFlow.Controls.Add(CreateInlineLabel(Loc.Text("Priority:", "ความสำคัญ:")));
             _prioritySelector.Margin = new Padding(0, 3, 12, 0);
             defaultsFlow.Controls.Add(_prioritySelector);
 
-            defaultsFlow.Controls.Add(CreateInlineLabel("Default Assignee:"));
+            defaultsFlow.Controls.Add(CreateInlineLabel(Loc.Text("Default Assignee:", "ผู้รับผิดชอบเริ่มต้น:")));
             _assigneeTextBox.Margin = new Padding(0, 3, 12, 0);
             defaultsFlow.Controls.Add(_assigneeTextBox);
 
@@ -534,15 +545,15 @@ namespace BIMIssueManager.AddIn.Presentation
                 ReadOnly = false,
                 Resizable = DataGridViewTriState.False
             });
-            grid.Columns.Add(CreateTextColumn("Type", nameof(ClashImportCandidate.TypeDisplay), 88));
-            grid.Columns.Add(CreateTextColumn("Clash Test", nameof(ClashImportCandidate.TestName), 150));
-            grid.Columns.Add(CreateTextColumn("Clash / Group Name", nameof(ClashImportCandidate.Title), 175));
-            grid.Columns.Add(CreateTextColumn("Clash Status", nameof(ClashImportCandidate.ClashStatusDisplay), 90));
-            grid.Columns.Add(CreateTextColumn("Level", nameof(ClashImportCandidate.Level), 100));
-            grid.Columns.Add(CreateTextColumn("Grid Location", nameof(ClashImportCandidate.Location), 105));
-            grid.Columns.Add(CreateTextColumn("Distance", nameof(ClashImportCandidate.DistanceDisplay), 76));
-            grid.Columns.Add(CreateTextColumn("Clash Assignee", nameof(ClashImportCandidate.ClashAssignee), 105));
-            grid.Columns.Add(CreateTextColumn("Import Status", nameof(ClashImportCandidate.StateDisplay), 115));
+            grid.Columns.Add(CreateTextColumn(Loc.Text("Type", "ประเภท"), nameof(ClashImportCandidate.TypeDisplay), 88));
+            grid.Columns.Add(CreateTextColumn(Loc.Text("Clash Test", "ชุดทดสอบ Clash"), nameof(ClashImportCandidate.TestName), 150));
+            grid.Columns.Add(CreateTextColumn(Loc.Text("Clash / Group Name", "ชื่อ Clash / กลุ่ม"), nameof(ClashImportCandidate.Title), 175));
+            grid.Columns.Add(CreateTextColumn(Loc.Text("Clash Status", "สถานะ Clash"), nameof(ClashImportCandidate.ClashStatusDisplay), 90));
+            grid.Columns.Add(CreateTextColumn(Loc.Get("Grid.Level"), nameof(ClashImportCandidate.Level), 100));
+            grid.Columns.Add(CreateTextColumn(Loc.Text("Grid Location", "ตำแหน่งกริด"), nameof(ClashImportCandidate.Location), 105));
+            grid.Columns.Add(CreateTextColumn(Loc.Text("Distance", "ระยะชน"), nameof(ClashImportCandidate.DistanceDisplay), 76));
+            grid.Columns.Add(CreateTextColumn(Loc.Text("Clash Assignee", "ผู้รับผิดชอบ Clash"), nameof(ClashImportCandidate.ClashAssignee), 105));
+            grid.Columns.Add(CreateTextColumn(Loc.Text("Import Status", "สถานะนำเข้า"), nameof(ClashImportCandidate.StateDisplay), 115));
 
             return grid;
         }
@@ -648,7 +659,7 @@ namespace BIMIssueManager.AddIn.Presentation
             try
             {
                 _testSelector.Items.Clear();
-                _testSelector.Items.Add(new ClashTestOption(Guid.Empty, "All Clash Tests"));
+                _testSelector.Items.Add(new ClashTestOption(Guid.Empty, Loc.Text("All Clash Tests", "ชุดทดสอบ Clash ทั้งหมด")));
 
                 var tests = ClashIntegrationService.GetClashTests(_document);
                 foreach (var test in tests)
@@ -753,16 +764,16 @@ namespace BIMIssueManager.AddIn.Presentation
             var selectedCount = _visibleCandidates.Count(c => c.IsSelected && !c.IsAlreadyImported);
             var alreadyImportedCount = _allCandidates.Count(c => c.IsAlreadyImported);
 
-            _summaryLabel.Text = string.Format(
-                CultureInfo.InvariantCulture,
+            _summaryLabel.Text = Loc.TextFormat(
                 "Showing {0} items · {1} selected · {2} already imported",
+                "แสดง {0} รายการ · เลือก {1} รายการ · นำเข้าแล้ว {2} รายการ",
                 _visibleCandidates.Count,
                 selectedCount,
                 alreadyImportedCount);
 
-            _importButton.Text = string.Format(
-                CultureInfo.InvariantCulture,
+            _importButton.Text = Loc.TextFormat(
                 "Import Selected ({0})",
+                "นำเข้าที่เลือก ({0})",
                 selectedCount);
             _importButton.Enabled = selectedCount > 0;
         }
@@ -828,9 +839,9 @@ namespace BIMIssueManager.AddIn.Presentation
                 for (var index = 0; index < selected.Count; index++)
                 {
                     var candidate = selected[index];
-                    _progressLabel.Text = string.Format(
-                        CultureInfo.InvariantCulture,
+                    _progressLabel.Text = Loc.TextFormat(
                         "Importing {0} / {1}: {2}",
+                        "กำลังนำเข้า {0} / {1}: {2}",
                         index + 1,
                         selected.Count,
                         candidate.Title);
@@ -909,14 +920,14 @@ namespace BIMIssueManager.AddIn.Presentation
                 {
                     MessageBox.Show(
                         this,
-                        string.Format(
-                            CultureInfo.InvariantCulture,
+                        Loc.TextFormat(
                             "Imported {0} issues with {1} minor warning(s):{2}{3}",
+                            "นำเข้า {0} ประเด็น โดยมีคำเตือนเล็กน้อย {1} รายการ:{2}{3}",
                             imported,
                             warnings.Count,
                             Environment.NewLine,
                             string.Join(Environment.NewLine, warnings.Take(8))),
-                        "Batch Import Completed with Warnings",
+                        Loc.Text("Batch Import Completed with Warnings", "การนำเข้าแบบกลุ่มเสร็จสิ้นโดยมีคำเตือน"),
                         MessageBoxButtons.OK,
                         MessageBoxIcon.Warning);
                 }

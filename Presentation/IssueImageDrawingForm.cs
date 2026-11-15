@@ -4,6 +4,7 @@ using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.Drawing.Imaging;
 using System.Windows.Forms;
+using BIMIssueManager.AddIn.Presentation.Localization;
 
 namespace BIMIssueManager.AddIn.Presentation
 {
@@ -31,12 +32,12 @@ namespace BIMIssueManager.AddIn.Presentation
             }
 
             _canvas = new DrawingCanvas(backgroundImage);
-            _penToolButton = CreateToolButton("Pen", DrawingTool.Pen);
-            _eraserToolButton = CreateToolButton("Eraser", DrawingTool.Eraser);
+            _penToolButton = CreateToolButton(Loc.Text("Pen", "ปากกา"), DrawingTool.Pen);
+            _eraserToolButton = CreateToolButton(Loc.Text("Eraser", "ยางลบ"), DrawingTool.Eraser);
             _colorButton = new Button
             {
                 AutoSize = true,
-                Text = "Color"
+                Text = Loc.Text("Color", "สี")
             };
             _strokeWidth = new NumericUpDown
             {
@@ -49,16 +50,18 @@ namespace BIMIssueManager.AddIn.Presentation
             {
                 AutoSize = true,
                 Enabled = false,
-                Text = "Undo"
+                Text = Loc.Text("Undo", "ย้อนกลับ")
             };
             _redoButton = new Button
             {
                 AutoSize = true,
                 Enabled = false,
-                Text = "Redo"
+                Text = Loc.Text("Redo", "ทำซ้ำ")
             };
 
-            Text = isEditing ? "Edit Issue Image" : "Draw on Issue Image";
+            Text = isEditing
+                ? Loc.Text("Edit Issue Image", "แก้ไขรูปภาพปัญหา")
+                : Loc.Text("Draw on Issue Image", "วาดคำอธิบายบนรูปภาพปัญหา");
             StartPosition = FormStartPosition.CenterParent;
             Width = 1060;
             Height = 760;
@@ -102,7 +105,7 @@ namespace BIMIssueManager.AddIn.Presentation
 
             _colorSwatch = swatch;
             _colorButton.Image = swatch;
-            _colorButton.Text = "Color";
+            _colorButton.Text = Loc.Text("Color", "สี");
             _colorButton.ImageAlign = ContentAlignment.MiddleLeft;
             _colorButton.TextImageRelation = TextImageRelation.ImageBeforeText;
             if (previous != null)
@@ -133,11 +136,11 @@ namespace BIMIssueManager.AddIn.Presentation
                 WrapContents = true
             };
             tools.Controls.Add(_penToolButton);
-            tools.Controls.Add(CreateToolButton("Line", DrawingTool.Line));
-            tools.Controls.Add(CreateToolButton("Arrow", DrawingTool.Arrow));
-            tools.Controls.Add(CreateToolButton("Rectangle", DrawingTool.Rectangle));
-            tools.Controls.Add(CreateToolButton("Ellipse", DrawingTool.Ellipse));
-            tools.Controls.Add(CreateToolButton("Text", DrawingTool.Text));
+            tools.Controls.Add(CreateToolButton(Loc.Text("Line", "เส้นตรง"), DrawingTool.Line));
+            tools.Controls.Add(CreateToolButton(Loc.Text("Arrow", "ลูกศร"), DrawingTool.Arrow));
+            tools.Controls.Add(CreateToolButton(Loc.Text("Rectangle", "สี่เหลี่ยม"), DrawingTool.Rectangle));
+            tools.Controls.Add(CreateToolButton(Loc.Text("Ellipse", "วงรี"), DrawingTool.Ellipse));
+            tools.Controls.Add(CreateToolButton(Loc.Text("Text", "ข้อความ"), DrawingTool.Text));
             tools.Controls.Add(_eraserToolButton);
 
             var options = new FlowLayoutPanel
@@ -161,7 +164,7 @@ namespace BIMIssueManager.AddIn.Presentation
                 Font = UiTheme.SmallFont,
                 ForeColor = UiTheme.Ink2,
                 Margin = new Padding(8, 12, 5, 0),
-                Text = "Size"
+                Text = Loc.Text("Size", "ขนาด")
             });
             options.Controls.Add(_strokeWidth);
             options.Controls.Add(_undoButton);
@@ -169,17 +172,17 @@ namespace BIMIssueManager.AddIn.Presentation
 
             var clearButton = new Button
             {
-                Text = "Clear annotations"
+                Text = Loc.Text("Clear annotations", "ล้างคำอธิบายทั้งหมด")
             };
             UiTheme.StyleActionButton(clearButton);
             var saveButton = new Button
             {
-                Text = "Save"
+                Text = Loc.Get("Common.Save")
             };
             UiTheme.StylePrimaryButton(saveButton);
             var cancelButton = new Button
             {
-                Text = "Cancel"
+                Text = Loc.Get("Common.Cancel")
             };
             UiTheme.StyleActionButton(cancelButton);
             clearButton.Click += ClearButton_Click;
@@ -200,7 +203,9 @@ namespace BIMIssueManager.AddIn.Presentation
                 Font = UiTheme.SmallFont,
                 ForeColor = UiTheme.Ink3,
                 Padding = new Padding(12, 0, 8, 0),
-                Text = "Saving overwrites this snapshot. Cancel keeps the original.",
+                Text = Loc.Text(
+                    "Saving overwrites this snapshot. Cancel keeps the original.",
+                    "การบันทึกจะเขียนทับภาพเดิม หากยกเลิกจะคงภาพต้นฉบับไว้"),
                 TextAlign = ContentAlignment.MiddleLeft
             };
 
@@ -308,8 +313,10 @@ namespace BIMIssueManager.AddIn.Presentation
 
             var confirmation = MessageBox.Show(
                 this,
-                "Discard all annotations drawn on this image?",
-                "Clear annotations",
+                Loc.Text(
+                    "Discard all annotations drawn on this image?",
+                    "ต้องการล้างคำอธิบายที่วาดบนรูปภาพนี้ทั้งหมดใช่หรือไม่?"),
+                Loc.Text("Clear annotations", "ล้างคำอธิบายทั้งหมด"),
                 MessageBoxButtons.YesNo,
                 MessageBoxIcon.Warning);
             if (confirmation != DialogResult.Yes)
@@ -631,7 +638,7 @@ namespace BIMIssueManager.AddIn.Presentation
                     MinimizeBox = false,
                     ShowInTaskbar = false,
                     StartPosition = FormStartPosition.CenterParent,
-                    Text = "Annotation text"
+                    Text = Loc.Text("Annotation text", "ข้อความประกอบ")
                 })
                 {
                     var textBox = new TextBox
@@ -644,7 +651,7 @@ namespace BIMIssueManager.AddIn.Presentation
                     {
                         DialogResult = DialogResult.OK,
                         Left = 220,
-                        Text = "OK",
+                        Text = Loc.Get("Common.OK"),
                         Top = 50,
                         Width = 70
                     };
@@ -652,7 +659,7 @@ namespace BIMIssueManager.AddIn.Presentation
                     {
                         DialogResult = DialogResult.Cancel,
                         Left = 298,
-                        Text = "Cancel",
+                        Text = Loc.Get("Common.Cancel"),
                         Top = 50,
                         Width = 70
                     };

@@ -5,6 +5,7 @@ using System.Runtime.InteropServices;
 using System.Windows.Forms;
 using Autodesk.Navisworks.Api;
 using BIMIssueManager.AddIn.Domain;
+using BIMIssueManager.AddIn.Presentation.Localization;
 
 namespace BIMIssueManager.AddIn.Presentation
 {
@@ -82,7 +83,15 @@ namespace BIMIssueManager.AddIn.Presentation
             _priorityComboBox = new ComboBox
             {
                 DropDownStyle = ComboBoxStyle.DropDownList,
-                DataSource = Enum.GetValues(typeof(IssuePriority))
+                DataSource = Enum.GetValues(typeof(IssuePriority)),
+                FormattingEnabled = true
+            };
+            _priorityComboBox.Format += (sender, args) =>
+            {
+                if (args.ListItem is IssuePriority priority)
+                {
+                    args.Value = Loc.Priority(priority);
+                }
             };
             _assigneeTextBox = new TextBox();
             _levelTextBox = new TextBox();
@@ -94,7 +103,7 @@ namespace BIMIssueManager.AddIn.Presentation
             _rootCauseComboBox.Items.Add(string.Empty);
             foreach (var preset in IssueRootCausePresets.All)
             {
-                _rootCauseComboBox.Items.Add(preset);
+                _rootCauseComboBox.Items.Add(Loc.RootCausePresetLabel(preset));
             }
             _dueDatePicker = new DateTimePicker
             {
@@ -110,9 +119,9 @@ namespace BIMIssueManager.AddIn.Presentation
 
             Text = isNewIssue
                 ? (_sourceType == IssueSourceType.Clash
-                    ? "New Issue from Clash"
-                    : "New Issue")
-                : "Edit Issue";
+                    ? Loc.Text("New Issue from Clash", "สร้างประเด็นจาก Clash")
+                    : Loc.Get("Editor.TitleNew"))
+                : Loc.Get("Editor.TitleEdit");
             StartPosition = FormStartPosition.CenterParent;
             FormBorderStyle = FormBorderStyle.FixedDialog;
             MinimizeBox = false;
@@ -127,13 +136,13 @@ namespace BIMIssueManager.AddIn.Presentation
 
         private void BuildLayout()
         {
-            var saveButton = new Button { Text = "Save" };
+            var saveButton = new Button { Text = Loc.Get("Common.Save") };
             UiTheme.StylePrimaryButton(saveButton);
             saveButton.Click += SaveButton_Click;
 
             var cancelButton = new Button
             {
-                Text = "Cancel",
+                Text = Loc.Get("Common.Cancel"),
                 DialogResult = DialogResult.Cancel
             };
             UiTheme.StyleActionButton(cancelButton);
@@ -188,9 +197,9 @@ namespace BIMIssueManager.AddIn.Presentation
                     ForeColor = UiTheme.Ink,
                     Text = _isNewIssue
                         ? (_sourceType == IssueSourceType.Clash
-                            ? "New issue from clash"
-                            : "New issue")
-                        : "Edit issue",
+                            ? Loc.Text("New issue from clash", "สร้างประเด็นใหม่จาก Clash")
+                            : Loc.Get("Editor.TitleNew"))
+                        : Loc.Get("Editor.TitleEdit"),
                     TextAlign = ContentAlignment.MiddleLeft
                 },
                 0,
@@ -218,14 +227,14 @@ namespace BIMIssueManager.AddIn.Presentation
             if (_isNewIssue)
             {
                 return _sourceType == IssueSourceType.Clash
-                    ? "Review the details pulled from the clash result, then save."
-                    : "Describe the issue, then set status and priority.";
+                    ? Loc.Text("Review the details pulled from the clash result, then save.", "ตรวจสอบรายละเอียดที่ดึงมาจากผล Clash แล้วกดบันทึก")
+                    : Loc.Text("Describe the issue, then set status and priority.", "ระบุรายละเอียดประเด็น พร้อมกำหนดสถานะและความสำคัญ");
             }
 
             var displayId = _originalIssue == null
                 ? string.Empty
                 : _originalIssue.DisplayId;
-            var subtitle = "Source: " + _sourceType;
+            var subtitle = Loc.Get("Detail.Source") + ": " + Loc.Source(_sourceType);
             return string.IsNullOrEmpty(displayId)
                 ? subtitle
                 : displayId + " · " + subtitle;
@@ -250,33 +259,33 @@ namespace BIMIssueManager.AddIn.Presentation
             body.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
 
             body.Controls.Add(
-                CreateFieldBlock("Title", _titleTextBox, new Padding(0, 2, 0, 2)),
+                CreateFieldBlock(Loc.Get("Editor.FieldTitle"), _titleTextBox, new Padding(0, 2, 0, 2)),
                 0,
                 0);
             body.Controls.Add(
-                CreateFieldBlock("Description", _descriptionTextBox, new Padding(0, 2, 0, 2)),
+                CreateFieldBlock(Loc.Get("Editor.FieldDescription"), _descriptionTextBox, new Padding(0, 2, 0, 2)),
                 0,
                 1);
             body.Controls.Add(
                 CreateFieldRow(
-                    CreateFieldBlock("Status", _statusComboBox, new Padding(0, 2, 8, 2)),
-                    CreateFieldBlock("Priority", _priorityComboBox, new Padding(8, 2, 0, 2))),
+                    CreateFieldBlock(Loc.Get("Editor.FieldStatus"), _statusComboBox, new Padding(0, 2, 8, 2)),
+                    CreateFieldBlock(Loc.Get("Editor.FieldPriority"), _priorityComboBox, new Padding(8, 2, 0, 2))),
                 0,
                 2);
             body.Controls.Add(
                 CreateFieldRow(
-                    CreateFieldBlock("Assignee", _assigneeTextBox, new Padding(0, 2, 8, 2)),
-                    CreateFieldBlock("Due date", _dueDatePicker, new Padding(8, 2, 0, 2))),
+                    CreateFieldBlock(Loc.Get("Editor.FieldAssignee"), _assigneeTextBox, new Padding(0, 2, 8, 2)),
+                    CreateFieldBlock(Loc.Get("Editor.FieldDueDate"), _dueDatePicker, new Padding(8, 2, 0, 2))),
                 0,
                 3);
             body.Controls.Add(
                 CreateFieldRow(
-                    CreateFieldBlock("Level", _levelTextBox, new Padding(0, 2, 8, 2)),
-                    CreateFieldBlock("Location", _locationTextBox, new Padding(8, 2, 0, 2))),
+                    CreateFieldBlock(Loc.Get("Editor.FieldLevel"), _levelTextBox, new Padding(0, 2, 8, 2)),
+                    CreateFieldBlock(Loc.Get("Editor.FieldLocation"), _locationTextBox, new Padding(8, 2, 0, 2))),
                 0,
                 4);
             body.Controls.Add(
-                CreateFieldBlock("Root cause (select or type)", _rootCauseComboBox, new Padding(0, 2, 0, 2)),
+                CreateFieldBlock(Loc.Get("Editor.FieldRootCause"), _rootCauseComboBox, new Padding(0, 2, 0, 2)),
                 0,
                 5);
             body.Controls.Add(CreateViewsBlock(), 0, 6);
@@ -337,11 +346,11 @@ namespace BIMIssueManager.AddIn.Presentation
             block.RowStyles.Add(new RowStyle(SizeType.Absolute, 16));
             block.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
             block.RowStyles.Add(new RowStyle(SizeType.Absolute, 22));
-            block.Controls.Add(UiTheme.CreateFieldCaption("Views to add"), 0, 0);
+            block.Controls.Add(UiTheme.CreateFieldCaption(Loc.Get("Editor.SnapshotsSection")), 0, 0);
             block.Controls.Add(CreateImagesControl(), 0, 1);
             block.Controls.Add(
                 UiTheme.CreateHintLabel(
-                    "Captured pictures are attached to this issue when you save."),
+                    Loc.Text("Captured pictures are attached to this issue when you save.", "ภาพที่จับไว้จะถูกแนบกับประเด็นนี้เมื่อกดบันทึก")),
                 0,
                 2);
             return block;
@@ -375,9 +384,9 @@ namespace BIMIssueManager.AddIn.Presentation
                 Padding = new Padding(0),
                 WrapContents = false
             };
-            var addButton = new Button { Text = "Capture view" };
+            var addButton = new Button { Text = Loc.Get("Editor.CaptureSnapshot") };
             UiTheme.StyleActionButton(addButton);
-            var removeButton = new Button { Text = "Remove" };
+            var removeButton = new Button { Text = Loc.Get("Editor.RemoveSnapshot") };
             UiTheme.StyleDangerButton(removeButton);
             addButton.Click += CaptureViewButton_Click;
             removeButton.Click += RemoveImageButton_Click;
@@ -418,7 +427,7 @@ namespace BIMIssueManager.AddIn.Presentation
             layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
             layout.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
             layout.Controls.Add(
-                UiTheme.CreateHintLabel("Title, status and priority are required."),
+                UiTheme.CreateHintLabel(Loc.Text("Title, status and priority are required.", "กรุณาระบุหัวข้อ สถานะ และความสำคัญ")),
                 0,
                 0);
 
@@ -453,8 +462,8 @@ namespace BIMIssueManager.AddIn.Presentation
             {
                 MessageBox.Show(
                     this,
-                    "Navisworks does not have an active view.",
-                    "BIM Issue Manager",
+                    Loc.Text("Navisworks does not have an active view.", "Navisworks ยังไม่มีมุมมองที่เปิดใช้งานอยู่"),
+                    Loc.Get("Common.AppTitle"),
                     MessageBoxButtons.OK,
                     MessageBoxIcon.Warning);
                 return;
@@ -471,23 +480,23 @@ namespace BIMIssueManager.AddIn.Presentation
                     if (snapshot == null)
                     {
                         throw new InvalidOperationException(
-                            "Navisworks did not return an image for the current view.");
+                            Loc.Text("Navisworks did not return an image for the current view.", "Navisworks ไม่ได้ส่งคืนรูปภาพของมุมมองปัจจุบัน"));
                     }
 
                     _capturedSnapshots.Add(new Bitmap(snapshot));
                     _imagesListBox.Items.Add(
-                        "Current view - "
-                            + DateTime.Now.ToString("g"));
+                        Loc.Text("Current view - ", "มุมมองปัจจุบัน - ")
+                            + Loc.FormatLocalDateTime(DateTime.Now));
                 }
             }
             catch (Exception exception) when (IsCaptureOperationError(exception))
             {
                 MessageBox.Show(
                     this,
-                    "The current view could not be captured."
+                    Loc.Text("The current view could not be captured.", "ไม่สามารถจับภาพมุมมองปัจจุบันได้")
                         + Environment.NewLine
                         + exception.Message,
-                    "BIM Issue Manager",
+                    Loc.Get("Common.AppTitle"),
                     MessageBoxButtons.OK,
                     MessageBoxIcon.Error);
             }
@@ -502,8 +511,8 @@ namespace BIMIssueManager.AddIn.Presentation
             {
                 MessageBox.Show(
                     this,
-                    "Please open and save a Navisworks document before capturing a view.",
-                    "BIM Issue Manager",
+                    Loc.Text("Please open and save a Navisworks document before capturing a view.", "กรุณาเปิดและบันทึกไฟล์ Navisworks ก่อนจับภาพมุมมอง"),
+                    Loc.Get("Common.AppTitle"),
                     MessageBoxButtons.OK,
                     MessageBoxIcon.Warning);
                 return null;
@@ -517,8 +526,8 @@ namespace BIMIssueManager.AddIn.Presentation
             {
                 MessageBox.Show(
                     this,
-                    "The active Navisworks document does not match the model linked to this issue list.",
-                    "BIM Issue Manager",
+                    Loc.Text("The active Navisworks document does not match the model linked to this issue list.", "เอกสาร Navisworks ที่เปิดอยู่ไม่ตรงกับโมเดลที่เชื่อมกับรายการประเด็นนี้"),
+                    Loc.Get("Common.AppTitle"),
                     MessageBoxButtons.OK,
                     MessageBoxIcon.Warning);
                 return null;
@@ -580,7 +589,7 @@ namespace BIMIssueManager.AddIn.Presentation
             _assigneeTextBox.Text = issue.Assignee;
             _levelTextBox.Text = issue.Level;
             _locationTextBox.Text = issue.Location;
-            _rootCauseComboBox.Text = issue.RootCause ?? string.Empty;
+            _rootCauseComboBox.Text = Loc.RootCausePresetLabel(issue.RootCause ?? string.Empty);
             if (issue.DueDate.HasValue)
             {
                 _dueDatePicker.Value = issue.DueDate.Value;
@@ -614,7 +623,7 @@ namespace BIMIssueManager.AddIn.Presentation
                 : null;
             var level = _levelTextBox.Text;
             var location = _locationTextBox.Text;
-            var rootCause = _rootCauseComboBox.Text;
+            var rootCause = Loc.RootCauseCanonicalFromInput(_rootCauseComboBox.Text);
 
             try
             {
@@ -661,7 +670,7 @@ namespace BIMIssueManager.AddIn.Presentation
                 MessageBox.Show(
                     this,
                     exception.Message,
-                    "Invalid Issue",
+                    Loc.Text("Invalid Issue", "ข้อมูลประเด็นไม่ถูกต้อง"),
                     MessageBoxButtons.OK,
                     MessageBoxIcon.Warning);
             }

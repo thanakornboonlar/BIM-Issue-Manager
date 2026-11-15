@@ -4,6 +4,7 @@ using System.Drawing;
 using System.Linq;
 using System.Windows.Forms;
 using BIMIssueManager.AddIn.Domain;
+using BIMIssueManager.AddIn.Presentation.Localization;
 
 namespace BIMIssueManager.AddIn.Presentation
 {
@@ -25,21 +26,23 @@ namespace BIMIssueManager.AddIn.Presentation
 
             _history = history;
             _entriesGrid = CreateEntriesGrid();
+            _entriesGrid.CellFormatting += FormatEntryCell;
             _changesGrid = CreateChangesGrid();
             _changesGrid.CellFormatting += FormatStatusChangeCell;
             _emptyLabel = new Label
             {
                 Dock = DockStyle.Fill,
-                Text = "No history has been recorded for this issue yet.",
+                Text = Loc.Get("History.Empty"),
                 TextAlign = ContentAlignment.MiddleCenter,
                 Visible = history.Count == 0
             };
 
-            Text = "Issue History - " + issueTitle;
+            Text = Loc.Format("History.WindowTitle", issueTitle);
             StartPosition = FormStartPosition.CenterParent;
             Width = 900;
             Height = 560;
             MinimumSize = new Size(700, 420);
+            UiTheme.ApplyForm(this);
 
             BuildLayout();
             _entriesGrid.DataSource = _history.ToList();
@@ -69,7 +72,7 @@ namespace BIMIssueManager.AddIn.Presentation
             var grid = CreateReadOnlyGrid();
             grid.Columns.Add(new DataGridViewTextBoxColumn
             {
-                HeaderText = "When (UTC)",
+                HeaderText = Loc.Get("History.ColWhenUtc"),
                 DataPropertyName = "OccurredAtUtc",
                 Width = 190,
                 DefaultCellStyle = new DataGridViewCellStyle
@@ -79,13 +82,13 @@ namespace BIMIssueManager.AddIn.Presentation
             });
             grid.Columns.Add(new DataGridViewTextBoxColumn
             {
-                HeaderText = "Actor",
+                HeaderText = Loc.Get("History.ColActor"),
                 DataPropertyName = "Actor",
                 Width = 140
             });
             grid.Columns.Add(new DataGridViewTextBoxColumn
             {
-                HeaderText = "Action",
+                HeaderText = Loc.Get("History.ColAction"),
                 DataPropertyName = "Action",
                 AutoSizeMode = DataGridViewAutoSizeColumnMode.Fill
             });
@@ -97,24 +100,24 @@ namespace BIMIssueManager.AddIn.Presentation
             var grid = CreateReadOnlyGrid();
             var missingValueStyle = new DataGridViewCellStyle
             {
-                NullValue = "(not set)"
+                NullValue = Loc.Get("Common.None")
             };
             grid.Columns.Add(new DataGridViewTextBoxColumn
             {
-                HeaderText = "Field",
+                HeaderText = Loc.Get("History.ColField"),
                 DataPropertyName = "FieldName",
                 Width = 170
             });
             grid.Columns.Add(new DataGridViewTextBoxColumn
             {
-                HeaderText = "Previous value",
+                HeaderText = Loc.Get("History.ColPrevious"),
                 DataPropertyName = "PreviousValue",
                 AutoSizeMode = DataGridViewAutoSizeColumnMode.Fill,
                 DefaultCellStyle = missingValueStyle
             });
             grid.Columns.Add(new DataGridViewTextBoxColumn
             {
-                HeaderText = "New value",
+                HeaderText = Loc.Get("History.ColNew"),
                 DataPropertyName = "NewValue",
                 AutoSizeMode = DataGridViewAutoSizeColumnMode.Fill,
                 DefaultCellStyle = missingValueStyle
@@ -137,29 +140,69 @@ namespace BIMIssueManager.AddIn.Presentation
             };
         }
 
+        private static void FormatEntryCell(
+            object sender,
+            DataGridViewCellFormattingEventArgs args)
+        {
+            if (args.RowIndex < 0 || args.ColumnIndex != 2)
+            {
+                return;
+            }
+
+            if (args.Value is string action)
+            {
+                args.Value = Loc.HistoryAction(action);
+                args.FormattingApplied = true;
+            }
+        }
+
         private static void FormatStatusChangeCell(
             object sender,
             DataGridViewCellFormattingEventArgs args)
         {
-            if (args.RowIndex < 0
-                || (args.ColumnIndex != 1 && args.ColumnIndex != 2))
+            if (args.RowIndex < 0)
             {
                 return;
             }
 
             var grid = (DataGridView)sender;
-            var fieldName = grid.Rows[args.RowIndex].Cells[0].Value as string;
-            if (!string.Equals(fieldName, "Status", StringComparison.Ordinal)
-                || !string.Equals(
-                    args.Value as string,
-                    IssueStatus.InProgress.ToString(),
-                    StringComparison.Ordinal))
+            if (args.ColumnIndex == 0 && args.Value is string rawField)
+            {
+                args.Value = Loc.HistoryField(rawField);
+                args.FormattingApplied = true;
+                return;
+            }
+
+            if (args.ColumnIndex != 1 && args.ColumnIndex != 2)
             {
                 return;
             }
 
-            args.Value = IssueStatusDisplay.GetDisplayName(IssueStatus.InProgress);
-            args.FormattingApplied = true;
+            var entry = grid.Rows[args.RowIndex].DataBoundItem as IssueHistoryChange;
+            var fieldName = entry?.FieldName;
+            var val = args.Value as string;
+            if (string.IsNullOrEmpty(val))
+            {
+                return;
+            }
+
+            if (string.Equals(fieldName, "Status", StringComparison.Ordinal)
+                && Enum.TryParse(val, true, out IssueStatus statusVal))
+            {
+                args.Value = IssueStatusDisplay.GetDisplayName(statusVal);
+                args.FormattingApplied = true;
+            }
+            else if (string.Equals(fieldName, "Priority", StringComparison.Ordinal)
+                && Enum.TryParse(val, true, out IssuePriority priorityVal))
+            {
+                args.Value = Loc.Priority(priorityVal);
+                args.FormattingApplied = true;
+            }
+            else if (string.Equals(fieldName, "RootCause", StringComparison.Ordinal))
+            {
+                args.Value = Loc.RootCausePresetLabel(val);
+                args.FormattingApplied = true;
+            }
         }
 
         private void ShowSelectedEntry()

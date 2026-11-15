@@ -3,6 +3,7 @@ using System.Drawing;
 using System.Windows.Forms;
 using Autodesk.Navisworks.Api.Plugins;
 using BIMIssueManager.AddIn.Presentation;
+using BIMIssueManager.AddIn.Presentation.Localization;
 
 namespace BIMIssueManager.AddIn
 {
@@ -33,6 +34,7 @@ namespace BIMIssueManager.AddIn
 
             try
             {
+                Loc.EnsureInitialized();
                 BIMIssueManagerPlugin.EnsureSqliteReady();
 
                 _control = new IssueManagerControl
@@ -44,16 +46,21 @@ namespace BIMIssueManager.AddIn
             }
             catch (Exception ex)
             {
+                Loc.EnsureInitialized();
                 MessageBox.Show(
-                    "BIM Issue Manager could not initialize dock pane:\n" + ex,
-                    "BIM Issue Manager",
+                    Loc.Text(
+                        "BIM Issue Manager could not initialize dock pane:\n",
+                        "BIM Issue Manager ไม่สามารถเริ่มต้นหน้าต่าง Dock Pane ได้:\n") + ex,
+                    Loc.Get("Common.AppTitle"),
                     MessageBoxButtons.OK,
                     MessageBoxIcon.Error);
 
                 var errorPanel = new Panel { Dock = DockStyle.Fill, BackColor = Color.White };
                 errorPanel.Controls.Add(new Label
                 {
-                    Text = "Could not initialize BIM Issue Manager:\n" + ex.Message,
+                    Text = Loc.Text(
+                        "Could not initialize BIM Issue Manager:\n",
+                        "ไม่สามารถเริ่มต้น BIM Issue Manager ได้:\n") + ex.Message,
                     Dock = DockStyle.Fill,
                     TextAlign = ContentAlignment.MiddleCenter
                 });
