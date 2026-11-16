@@ -376,7 +376,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
                     }
                 }
 
-                ResetIssueNumberSequenceWhenEmpty(connection, transaction);
+                SyncIssueNumberSequenceAfterDelete(connection, transaction);
 
                 transaction.Commit();
             }
@@ -385,10 +385,11 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
         }
 
         /// <summary>
-        /// Numbering restarts at 1 once the last issue is gone, but numbers are
-        /// never handed out twice while other issues still exist.
+        /// Aligns the sequence counter with the highest remaining issue number
+        /// so deleting the latest issue(s) lets the next created issue reuse
+        /// the trailing number, and restarts at 1 when no issues remain.
         /// </summary>
-        private static void ResetIssueNumberSequenceWhenEmpty(
+        private static void SyncIssueNumberSequenceAfterDelete(
             SQLiteConnection connection,
             SQLiteTransaction transaction)
         {
@@ -397,10 +398,15 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
                 command.Transaction = transaction;
                 command.CommandText =
                     @"UPDATE IssueNumberSequence
-                      SET NextNumber = 1
-                      WHERE Id = 1
-                        AND NOT EXISTS (SELECT 1 FROM Issues);";
-                command.ExecuteNonQuery();
+                      SET NextNumber = COALESCE(
+                          (SELECT MAX(IssueNumber) FROM Issues WHERE IssueNumber > 0),
+                          0) + 1
+                      WHERE Id = 1;";
+                if (command.ExecuteNonQuery() != 1)
+                {
+                    throw new InvalidDataException(
+                        "The issue number sequence is missing or invalid.");
+                }
             }
         }
 
