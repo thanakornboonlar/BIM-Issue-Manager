@@ -11,6 +11,7 @@ namespace BIMIssueManager.AddIn.Presentation
     {
         private AppLanguage _selectedLanguage;
         private DateCalendarMode _selectedDateMode;
+        private bool _updatingLanguageSelection;
 
         private Panel _englishCard;
         private Panel _thaiCard;
@@ -120,30 +121,38 @@ namespace BIMIssueManager.AddIn.Presentation
                 "English",
                 "Standard English interface for BIM coordination.",
                 isRight: false,
+                onSelect: () => SelectLanguage(AppLanguage.English),
                 out _englishRadio);
             _thaiCard = CreateLanguageOptionCard(
                 "ภาษาไทย (Thai)",
                 "แสดงเมนู หน้าต่าง ตาราง และแดชบอร์ดเป็นภาษาไทย",
                 isRight: true,
+                onSelect: () => SelectLanguage(AppLanguage.Thai),
                 out _thaiRadio);
 
-            _englishRadio.Checked = _selectedLanguage == AppLanguage.English;
-            _thaiRadio.Checked = _selectedLanguage == AppLanguage.Thai;
+            _updatingLanguageSelection = true;
+            try
+            {
+                _englishRadio.Checked = _selectedLanguage == AppLanguage.English;
+                _thaiRadio.Checked = _selectedLanguage == AppLanguage.Thai;
+            }
+            finally
+            {
+                _updatingLanguageSelection = false;
+            }
 
             _englishRadio.CheckedChanged += (sender, args) =>
             {
-                if (_englishRadio.Checked)
+                if (!_updatingLanguageSelection && _englishRadio.Checked)
                 {
-                    _selectedLanguage = AppLanguage.English;
-                    UpdatePreviewAndLabels();
+                    SelectLanguage(AppLanguage.English);
                 }
             };
             _thaiRadio.CheckedChanged += (sender, args) =>
             {
-                if (_thaiRadio.Checked)
+                if (!_updatingLanguageSelection && _thaiRadio.Checked)
                 {
-                    _selectedLanguage = AppLanguage.Thai;
-                    UpdatePreviewAndLabels();
+                    SelectLanguage(AppLanguage.Thai);
                 }
             };
 
@@ -328,6 +337,7 @@ namespace BIMIssueManager.AddIn.Presentation
             string title,
             string subtitle,
             bool isRight,
+            Action onSelect,
             out RadioButton radio)
         {
             var panel = new BufferedPanel
@@ -379,13 +389,43 @@ namespace BIMIssueManager.AddIn.Presentation
             {
                 desc.Width = Math.Max(80, panel.ClientSize.Width - 36);
             };
-            desc.Click += (sender, args) => r.Checked = true;
-            panel.Click += (sender, args) => r.Checked = true;
+            desc.Click += (sender, args) => onSelect?.Invoke();
+            panel.Click += (sender, args) => onSelect?.Invoke();
 
             panel.Controls.Add(r);
             panel.Controls.Add(desc);
             radio = r;
             return panel;
+        }
+
+        private void SelectLanguage(AppLanguage language)
+        {
+            if (_updatingLanguageSelection)
+            {
+                return;
+            }
+
+            _updatingLanguageSelection = true;
+            try
+            {
+                _selectedLanguage = language;
+                bool isThai = language == AppLanguage.Thai;
+                if (_englishRadio.Checked != !isThai)
+                {
+                    _englishRadio.Checked = !isThai;
+                }
+
+                if (_thaiRadio.Checked != isThai)
+                {
+                    _thaiRadio.Checked = isThai;
+                }
+
+                UpdatePreviewAndLabels();
+            }
+            finally
+            {
+                _updatingLanguageSelection = false;
+            }
         }
 
         private void UpdatePreviewAndLabels()
