@@ -84,6 +84,60 @@ namespace BIMIssueManager.AddIn.Infrastructure.Pushpins
         public double Depth { get; }
     }
 
+    internal enum PinPlacementMode
+    {
+        None = 0,
+        NewIssue = 1,
+        UpdateIssuePin = 2
+    }
+
+    internal sealed class PinPlacementPreview
+    {
+        public PinPlacementPreview(double x, double y, double z, string elementName)
+        {
+            X = x;
+            Y = y;
+            Z = z;
+            ElementName = elementName ?? string.Empty;
+        }
+
+        public double X { get; }
+        public double Y { get; }
+        public double Z { get; }
+        public string ElementName { get; }
+
+        public Point3D ToPoint3D()
+        {
+            return new Point3D(X, Y, Z);
+        }
+    }
+
+    internal sealed class PinPlacementResult
+    {
+        public PinPlacementResult(
+            PinPlacementMode mode,
+            Guid? targetIssueId,
+            double x,
+            double y,
+            double z,
+            string elementName)
+        {
+            Mode = mode;
+            TargetIssueId = targetIssueId;
+            X = x;
+            Y = y;
+            Z = z;
+            ElementName = elementName ?? string.Empty;
+        }
+
+        public PinPlacementMode Mode { get; }
+        public Guid? TargetIssueId { get; }
+        public double X { get; }
+        public double Y { get; }
+        public double Z { get; }
+        public string ElementName { get; }
+    }
+
     internal static class IssuePinOverlayStore
     {
         public const string RenderPluginId = "BIMIssueManagerPushpinRender.BIMI";
@@ -97,6 +151,12 @@ namespace BIMIssueManager.AddIn.Infrastructure.Pushpins
         private static double? _maxDistanceMeters;
         private static Guid? _selectedIssueId;
         private static Guid? _hoveredIssueId;
+        private static PinPlacementMode _placementMode = PinPlacementMode.None;
+        private static Guid? _placementTargetIssueId;
+        private static PinPlacementPreview _placementPreview;
+        private static bool _restorePinToolAfterPlacement;
+        private static Tool _previousTool = Tool.Select;
+        private static bool _hasPreviousTool;
 
         public static bool IsEnabled
         {
@@ -240,6 +300,227 @@ namespace BIMIssueManager.AddIn.Infrastructure.Pushpins
                 _projectedPins = Array.Empty<ProjectedIssuePin>();
                 _selectedIssueId = null;
                 _hoveredIssueId = null;
+                _placementMode = PinPlacementMode.None;
+                _placementTargetIssueId = null;
+                _placementPreview = null;
+                _restorePinToolAfterPlacement = false;
+                _hasPreviousTool = false;
+            }
+        }
+
+        public static PinPlacementMode PlacementMode
+        {
+            get
+            {
+                lock (SyncRoot)
+                {
+                    return _placementMode;
+                }
+            }
+        }
+
+        public static Guid? PlacementTargetIssueId
+        {
+            get
+            {
+                lock (SyncRoot)
+                {
+                    return _placementTargetIssueId;
+                }
+            }
+        }
+
+        public static bool IsPlacingPin => PlacementMode != PinPlacementMode.None;
+
+        public static PinPlacementPreview GetPlacementPreviewSnapshot()
+        {
+            lock (SyncRoot)
+            {
+                return _placementPreview;
+            }
+        }
+
+        public static void SetPlacementPreview(
+            double? x,
+            double? y,
+            double? z,
+            string elementName)
+        {
+            lock (SyncRoot)
+            {
+                if (_placementMode != PinPlacementMode.None
+                    && x.HasValue
+                    && y.HasValue
+                    && z.HasValue
+                    && IsFinitePoint(x.Value, y.Value, z.Value))
+                {
+                    _placementPreview = new PinPlacementPreview(
+                        x.Value,
+                        y.Value,
+                        z.Value,
+                        elementName);
+                }
+                else
+                {
+                    _placementPreview = null;
+                }
+            }
+        }
+
+        public static bool BeginPinPlacement(
+            Document document,
+            PinPlacementMode mode,
+            Guid? targetIssueId = null)
+        {
+            if (document == null
+                || document.IsClear
+                || document.Tool == null
+                || mode == PinPlacementMode.None)
+            {
+                return false;
+            }
+
+            bool wasPinToolActive = IsPinToolActive(document);
+            Tool currentTool = Tool.Select;
+            bool hasCurrentTool = false;
+            if (!wasPinToolActive)
+            {
+                try
+                {
+                    currentTool = document.Tool.Value;
+                    hasCurrentTool = currentTool != Tool.CustomToolPlugin;
+                }
+                catch
+                {
+                    currentTool = Tool.Select;
+                    hasCurrentTool = false;
+                }
+            }
+
+            lock (SyncRoot)
+            {
+                if (_placementMode == PinPlacementMode.None)
+                {
+                    _restorePinToolAfterPlacement = wasPinToolActive;
+                    _previousTool = currentTool;
+                    _hasPreviousTool = hasCurrentTool;
+                }
+
+                _isEnabled = true;
+                _placementMode = mode;
+                _placementTargetIssueId = targetIssueId;
+                _placementPreview = null;
+            }
+
+            if (!SetPinToolActive(document, true))
+            {
+                lock (SyncRoot)
+                {
+                    _placementMode = PinPlacementMode.None;
+                    _placementTargetIssueId = null;
+                    _placementPreview = null;
+                }
+
+                return false;
+            }
+
+            RequestOverlayRedraw(document);
+            return true;
+        }
+
+        public static void CancelPinPlacement(Document document = null)
+        {
+            bool restorePinTool;
+            Tool previousTool;
+            bool hasPreviousTool;
+            lock (SyncRoot)
+            {
+                if (_placementMode == PinPlacementMode.None)
+                {
+                    return;
+                }
+
+                _placementMode = PinPlacementMode.None;
+                _placementTargetIssueId = null;
+                _placementPreview = null;
+                restorePinTool = _restorePinToolAfterPlacement;
+                previousTool = _previousTool;
+                hasPreviousTool = _hasPreviousTool;
+                _restorePinToolAfterPlacement = false;
+                _hasPreviousTool = false;
+            }
+
+            RestoreToolAfterPlacement(document, restorePinTool, previousTool, hasPreviousTool);
+            RequestOverlayRedraw(document);
+        }
+
+        public static PinPlacementResult CompletePinPlacement(
+            Document document,
+            double x,
+            double y,
+            double z,
+            string elementName)
+        {
+            if (!IsFinitePoint(x, y, z))
+            {
+                return null;
+            }
+
+            PinPlacementMode mode;
+            Guid? targetIssueId;
+            bool restorePinTool;
+            Tool previousTool;
+            bool hasPreviousTool;
+            lock (SyncRoot)
+            {
+                mode = _placementMode;
+                targetIssueId = _placementTargetIssueId;
+                _placementMode = PinPlacementMode.None;
+                _placementTargetIssueId = null;
+                _placementPreview = null;
+                restorePinTool = _restorePinToolAfterPlacement;
+                previousTool = _previousTool;
+                hasPreviousTool = _hasPreviousTool;
+                _restorePinToolAfterPlacement = false;
+                _hasPreviousTool = false;
+            }
+
+            RestoreToolAfterPlacement(document, restorePinTool, previousTool, hasPreviousTool);
+            RequestOverlayRedraw(document);
+
+            if (mode == PinPlacementMode.None)
+            {
+                return null;
+            }
+
+            return new PinPlacementResult(mode, targetIssueId, x, y, z, elementName);
+        }
+
+        private static void RestoreToolAfterPlacement(
+            Document document,
+            bool restorePinTool,
+            Tool previousTool,
+            bool hasPreviousTool)
+        {
+            if (document == null || document.IsClear || document.Tool == null)
+            {
+                return;
+            }
+
+            try
+            {
+                if (restorePinTool)
+                {
+                    SetPinToolActive(document, true);
+                }
+                else
+                {
+                    document.Tool.Set(hasPreviousTool ? previousTool : Tool.Select);
+                }
+            }
+            catch
+            {
+                // Ignore if document is closing or read-only.
             }
         }
 

@@ -77,7 +77,8 @@ namespace BIMIssueManager.AddIn.Presentation.Localization
                 ["Tip.ViewMenu"] = "ตั้งค่ารูปแบบการแสดงผล การเรียงลำดับ และหมุด 3D",
                 ["Tip.HighlightClash"] = "ไฮไลต์วัตถุที่ชนกัน ฝั่ง A (สีแดง) และฝั่ง B (สีเขียว)",
                 ["Tip.IsolateClash"] = "แยกแสดงเฉพาะวัตถุที่ชนกัน (ซ่อนส่วนอื่น หรือทำโปร่งใส 85%)",
-                ["Tip.SetPin"] = "ปักหรืออัปเดตตำแหน่งหมุด 3D จากวัตถุที่เลือก หรือจุดโฟกัสของกล้อง",
+                ["Tip.NewIssue"] = "คลิกเพื่อวางหมุด 3D บนโมเดลก่อนสร้างประเด็น (กด ▾ เพื่อเปิดฟอร์มทันที)",
+                ["Tip.SetPin"] = "คลิกเพื่อชี้วางหมุดบนผิวชิ้นงาน 3D ในโมเดล (กด ▾ เพื่อปักกลางวัตถุ/กลางมุมมอง)",
                 ["Tip.StatusPill"] = "คลิกเพื่อเปลี่ยนสถานะ",
                 ["Tip.PriorityPill"] = "คลิกเพื่อเปลี่ยนความสำคัญ",
 
@@ -142,6 +143,10 @@ namespace BIMIssueManager.AddIn.Presentation.Localization
                 ["Menu.Isolate.DimOthers"] = "ทำวัตถุอื่นโปร่งใส (85%)",
                 ["Menu.Isolate.IncludeHighlight"] = "แสดงสีไฮไลต์ แดง / เขียว ของคู่ที่ชน",
                 ["Menu.Isolate.ResetAppearance"] = "คืนค่าการแสดงผลโมเดลปกติ",
+                ["Menu.New.PickPin"] = "คลิกวางหมุดบนโมเดลแล้วสร้างประเด็น",
+                ["Menu.New.DirectForm"] = "เปิดฟอร์มทันที (ไม่วางหมุดก่อน)",
+                ["Menu.Pin.PickSurface"] = "คลิกเลือกตำแหน่งบนโมเดล 3D",
+                ["Menu.Pin.AutoCenter"] = "ปักจากวัตถุที่เลือก / จุดกลางมุมมอง",
 
                 // Grid & Cards
                 ["Grid.IssueId"] = "รหัสประเด็น",

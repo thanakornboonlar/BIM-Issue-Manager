@@ -205,13 +205,40 @@ namespace BIMIssueManager.AddIn.Presentation
                 args.Graphics,
                 _toolbarBar.ClientSize);
 
-            _toolbarBar.Controls.Add(_newButton);
+            _toolbarBar.Controls.Add(
+                CreateSplitButtonPair(_newButton, _newDropdownButton, new Padding(0, 1, 2, 1)));
             _toolbarBar.Controls.Add(_importButton);
             _toolbarBar.Controls.Add(_exportButton);
             _toolbarBar.Controls.Add(CreateToolbarSeparator());
             _toolbarBar.Controls.Add(_dashboardButton);
             _toolbarBar.Controls.Add(_toolsButton);
             return _toolbarBar;
+        }
+
+        private static Control CreateSplitButtonPair(
+            Button primaryButton,
+            Button dropdownButton,
+            Padding margin)
+        {
+            var group = new FlowLayoutPanel
+            {
+                AutoSize = true,
+                AutoSizeMode = AutoSizeMode.GrowAndShrink,
+                BackColor = Color.Transparent,
+                FlowDirection = FlowDirection.LeftToRight,
+                Margin = margin,
+                Padding = new Padding(0),
+                WrapContents = false
+            };
+
+            primaryButton.Margin = new Padding(0);
+            dropdownButton.Margin = new Padding(1, 0, 0, 0);
+            int targetHeight = Math.Max(26, primaryButton.PreferredSize.Height);
+            dropdownButton.Height = targetHeight;
+
+            group.Controls.Add(primaryButton);
+            group.Controls.Add(dropdownButton);
+            return group;
         }
 
         private static Control CreateToolbarSeparator()
@@ -548,7 +575,6 @@ namespace BIMIssueManager.AddIn.Presentation
                 _goToViewpointButton,
                 _highlightClashButton,
                 _isolateClashButton,
-                _setPinButton,
                 _deleteButton
             })
             {
@@ -562,7 +588,8 @@ namespace BIMIssueManager.AddIn.Presentation
             _detailsActionsFlow.Controls.Add(_goToViewpointButton);
             _detailsActionsFlow.Controls.Add(_highlightClashButton);
             _detailsActionsFlow.Controls.Add(_isolateClashButton);
-            _detailsActionsFlow.Controls.Add(_setPinButton);
+            _detailsActionsFlow.Controls.Add(
+                CreateSplitButtonPair(_setPinButton, _setPinDropdownButton, new Padding(0, 2, 6, 2)));
             _detailsActionsFlow.Controls.Add(_deleteButton);
 
             _detailsHeaderTable.Controls.Add(titlePanel, 0, 0);

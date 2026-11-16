@@ -38,8 +38,9 @@ namespace BIMIssueManager.AddIn
                 return;
             }
 
+            PinPlacementPreview preview = IssuePinOverlayStore.GetPlacementPreviewSnapshot();
             IReadOnlyList<IssuePinEntry> visiblePins = IssuePinOverlayStore.GetVisiblePins(view);
-            if (visiblePins.Count == 0)
+            if (visiblePins.Count == 0 && preview == null)
             {
                 IssuePinOverlayStore.SetProjectedPins(Array.Empty<ProjectedIssuePin>());
                 return;
@@ -77,63 +78,123 @@ namespace BIMIssueManager.AddIn
                 projected.Add(new ProjectedIssuePin(pin, result.X, result.Y, result.Depth));
             }
 
-            if (projected.Count == 0)
+            if (projected.Count > 0)
+            {
+                List<ProjectedIssuePin> ordered = projected
+                    .OrderByDescending(p => p.Depth)
+                    .ToList();
+                IssuePinOverlayStore.SetProjectedPins(ordered);
+
+                Guid? selectedId = IssuePinOverlayStore.SelectedIssueId;
+                Guid? hoveredId = IssuePinOverlayStore.HoveredIssueId;
+
+                Color darkBorderColor = new Color(0.09, 0.11, 0.15);
+                Color whiteColor = new Color(1.0, 1.0, 1.0);
+                Color selectedRingColor = new Color(1.0, 0.85, 0.22);
+
+                for (int i = 0; i < ordered.Count; i++)
+                {
+                    ProjectedIssuePin item = ordered[i];
+                    bool isSelected = selectedId.HasValue && item.Pin.IssueId == selectedId.Value;
+                    bool isHovered = hoveredId.HasValue && item.Pin.IssueId == hoveredId.Value;
+
+                    double radius = isSelected ? 12.0 : (isHovered ? 11.0 : 9.0);
+                    var center = new Point2D(item.ScreenX, item.ScreenY);
+
+                    // Selection or hover halo
+                    if (isSelected)
+                    {
+                        graphics.LineWidth(3.0);
+                        graphics.Color(selectedRingColor, 0.96);
+                        graphics.Circle(center, radius + 4.0, false);
+                    }
+                    else if (isHovered)
+                    {
+                        graphics.LineWidth(2.0);
+                        graphics.Color(whiteColor, 0.9);
+                        graphics.Circle(center, radius + 3.0, false);
+                    }
+
+                    // Status fill
+                    graphics.Color(GetStatusColor(item.Pin.Status), 0.92);
+                    graphics.Circle(center, radius, true);
+
+                    // Crisp border outline
+                    graphics.LineWidth(2.0);
+                    graphics.Color(darkBorderColor, 0.95);
+                    graphics.Circle(center, radius, false);
+
+                    // Center pin dot
+                    graphics.Color(whiteColor, 0.95);
+                    graphics.Circle(center, isSelected ? 3.5 : 2.5, true);
+
+                    // Issue number badge label
+                    DrawPinLabel(graphics, item.Pin.BadgeText, center, (int)(radius + 6), whiteColor);
+                }
+            }
+            else
             {
                 IssuePinOverlayStore.SetProjectedPins(Array.Empty<ProjectedIssuePin>());
+            }
+
+            if (preview != null)
+            {
+                RenderPlacementPreview(view, graphics, preview);
+            }
+
+            graphics.LineWidth(1.0);
+        }
+
+        private void RenderPlacementPreview(
+            View view,
+            Graphics graphics,
+            PinPlacementPreview preview)
+        {
+            ProjectionResult projected;
+            try
+            {
+                projected = view.ProjectPoint(preview.ToPoint3D(), true, true);
+            }
+            catch
+            {
                 return;
             }
 
-            List<ProjectedIssuePin> ordered = projected
-                .OrderByDescending(p => p.Depth)
-                .ToList();
-            IssuePinOverlayStore.SetProjectedPins(ordered);
-
-            Guid? selectedId = IssuePinOverlayStore.SelectedIssueId;
-            Guid? hoveredId = IssuePinOverlayStore.HoveredIssueId;
-
-            Color darkBorderColor = new Color(0.09, 0.11, 0.15);
-            Color whiteColor = new Color(1.0, 1.0, 1.0);
-            Color selectedRingColor = new Color(1.0, 0.85, 0.22);
-
-            for (int i = 0; i < ordered.Count; i++)
+            if (projected == null ||
+                double.IsNaN(projected.X) || double.IsInfinity(projected.X) ||
+                double.IsNaN(projected.Y) || double.IsInfinity(projected.Y))
             {
-                ProjectedIssuePin item = ordered[i];
-                bool isSelected = selectedId.HasValue && item.Pin.IssueId == selectedId.Value;
-                bool isHovered = hoveredId.HasValue && item.Pin.IssueId == hoveredId.Value;
-
-                double radius = isSelected ? 12.0 : (isHovered ? 11.0 : 9.0);
-                var center = new Point2D(item.ScreenX, item.ScreenY);
-
-                // Selection or hover halo
-                if (isSelected)
-                {
-                    graphics.LineWidth(3.0);
-                    graphics.Color(selectedRingColor, 0.96);
-                    graphics.Circle(center, radius + 4.0, false);
-                }
-                else if (isHovered)
-                {
-                    graphics.LineWidth(2.0);
-                    graphics.Color(whiteColor, 0.9);
-                    graphics.Circle(center, radius + 3.0, false);
-                }
-
-                // Status fill
-                graphics.Color(GetStatusColor(item.Pin.Status), 0.92);
-                graphics.Circle(center, radius, true);
-
-                // Crisp border outline
-                graphics.LineWidth(2.0);
-                graphics.Color(darkBorderColor, 0.95);
-                graphics.Circle(center, radius, false);
-
-                // Center pin dot
-                graphics.Color(whiteColor, 0.95);
-                graphics.Circle(center, isSelected ? 3.5 : 2.5, true);
-
-                // Issue number badge label
-                DrawPinLabel(graphics, item.Pin.BadgeText, center, (int)(radius + 6), whiteColor);
+                return;
             }
+
+            var center = new Point2D(projected.X, projected.Y);
+            bool isNew = IssuePinOverlayStore.PlacementMode == PinPlacementMode.NewIssue;
+            var ringColor = new Color(0.06, 0.65, 0.91);
+            var dotColor = isNew ? new Color(0.94, 0.27, 0.27) : new Color(0.96, 0.62, 0.04);
+            var whiteColor = new Color(1.0, 1.0, 1.0);
+
+            graphics.LineWidth(1.5);
+            graphics.Color(ringColor, 0.92);
+            graphics.Line(new Point2D(center.X - 20.0, center.Y), new Point2D(center.X + 20.0, center.Y));
+            graphics.Line(new Point2D(center.X, center.Y - 20.0), new Point2D(center.X, center.Y + 20.0));
+
+            graphics.LineWidth(2.5);
+            graphics.Color(ringColor, 0.96);
+            graphics.Circle(center, 13.0, false);
+
+            graphics.Color(dotColor, 0.96);
+            graphics.Circle(center, 6.0, true);
+
+            graphics.LineWidth(1.5);
+            graphics.Color(whiteColor, 0.98);
+            graphics.Circle(center, 6.0, false);
+
+            DrawPinLabel(
+                graphics,
+                isNew ? "+ Pin" : "Move",
+                center,
+                18,
+                whiteColor);
         }
 
         private void DrawPinLabel(

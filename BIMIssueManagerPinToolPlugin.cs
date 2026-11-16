@@ -13,8 +13,17 @@ namespace BIMIssueManager.AddIn
     )]
     public class BIMIssueManagerPinToolPlugin : ToolPlugin
     {
+        private int _lastMoveTick;
+        private int _lastMoveX = int.MinValue;
+        private int _lastMoveY = int.MinValue;
+
         public override Cursor GetCursor(View view, KeyModifiers modifier)
         {
+            if (IssuePinOverlayStore.IsPlacingPin)
+            {
+                return Cursor.Focus;
+            }
+
             if (IssuePinOverlayStore.HoveredIssueId.HasValue)
             {
                 return Cursor.HyperHand;
@@ -30,7 +39,37 @@ namespace BIMIssueManager.AddIn
             int y,
             double timeOffset)
         {
-            if (view == null || view.IsDisposed || !IssuePinOverlayStore.IsEnabled)
+            if (view == null || view.IsDisposed)
+            {
+                return false;
+            }
+
+            if (IssuePinOverlayStore.IsPlacingPin)
+            {
+                int now = Environment.TickCount;
+                int dx = Math.Abs(x - _lastMoveX);
+                int dy = Math.Abs(y - _lastMoveY);
+                if (dx < 2 && dy < 2)
+                {
+                    return false;
+                }
+
+                if (unchecked(now - _lastMoveTick) < 28)
+                {
+                    return false;
+                }
+
+                _lastMoveTick = now;
+                _lastMoveX = x;
+                _lastMoveY = y;
+
+                TryPickSurfacePoint(view, x, y, out double? px, out double? py, out double? pz, out string elementName);
+                IssuePinOverlayStore.SetPlacementPreview(px, py, pz, elementName);
+                view.RequestDelayedRedraw(ViewRedrawRequests.OverlayRender);
+                return false;
+            }
+
+            if (!IssuePinOverlayStore.IsEnabled)
             {
                 return false;
             }
@@ -55,6 +94,17 @@ namespace BIMIssueManager.AddIn
 
         public override bool MouseLeave(View view, double timeOffset)
         {
+            if (IssuePinOverlayStore.IsPlacingPin)
+            {
+                IssuePinOverlayStore.SetPlacementPreview(null, null, null, null);
+                if (view != null && !view.IsDisposed)
+                {
+                    view.RequestDelayedRedraw(ViewRedrawRequests.OverlayRender);
+                }
+
+                return false;
+            }
+
             if (IssuePinOverlayStore.HoveredIssueId.HasValue)
             {
                 IssuePinOverlayStore.HoveredIssueId = null;
@@ -69,6 +119,19 @@ namespace BIMIssueManager.AddIn
 
         public override TooltipResult GetTooltip(View view, int x, int y)
         {
+            if (view != null && !view.IsDisposed && IssuePinOverlayStore.IsPlacingPin)
+            {
+                PinPlacementPreview preview = IssuePinOverlayStore.GetPlacementPreviewSnapshot();
+                string label = preview != null && !string.IsNullOrWhiteSpace(preview.ElementName)
+                    ? "Click to place pin on: " + preview.ElementName
+                    : "Move onto a model surface and click to place pin (Esc to cancel)";
+                return new TooltipResult
+                {
+                    Id = 900001UL,
+                    DisplayName = label
+                };
+            }
+
             if (view != null &&
                 !view.IsDisposed &&
                 IssuePinOverlayStore.IsEnabled &&
@@ -97,7 +160,57 @@ namespace BIMIssueManager.AddIn
             int y,
             double timeOffset)
         {
-            if (button != 1 || view == null || view.IsDisposed || !IssuePinOverlayStore.IsEnabled)
+            if (view == null || view.IsDisposed)
+            {
+                return false;
+            }
+
+            if (IssuePinOverlayStore.IsPlacingPin)
+            {
+                if (button == 3)
+                {
+                    IssuePinOverlayStore.CancelPinPlacement(view.Document);
+                    BIMIssueManagerDockPanePlugin.NotifyPinPlacementCancelled();
+                    return true;
+                }
+
+                if (button != 1)
+                {
+                    // Allow middle-button orbit/pan while placing pin.
+                    return false;
+                }
+
+                if (!TryPickSurfacePoint(
+                    view,
+                    x,
+                    y,
+                    out double? px,
+                    out double? py,
+                    out double? pz,
+                    out string elementName)
+                    || !px.HasValue
+                    || !py.HasValue
+                    || !pz.HasValue)
+                {
+                    BIMIssueManagerDockPanePlugin.NotifyPinPlacementMissed();
+                    return true;
+                }
+
+                PinPlacementResult result = IssuePinOverlayStore.CompletePinPlacement(
+                    view.Document,
+                    px.Value,
+                    py.Value,
+                    pz.Value,
+                    elementName);
+                if (result != null)
+                {
+                    BIMIssueManagerDockPanePlugin.CompletePinPlacement(result);
+                }
+
+                return true;
+            }
+
+            if (button != 1 || !IssuePinOverlayStore.IsEnabled)
             {
                 return false;
             }
@@ -124,6 +237,13 @@ namespace BIMIssueManager.AddIn
             ushort key,
             double timeOffset)
         {
+            if (key == 27 && IssuePinOverlayStore.IsPlacingPin)
+            {
+                IssuePinOverlayStore.CancelPinPlacement(view?.Document);
+                BIMIssueManagerDockPanePlugin.NotifyPinPlacementCancelled();
+                return true;
+            }
+
             // Exit Pin Picker on Escape back to Navisworks Select tool.
             if (key == 27 && view?.Document?.Tool != null)
             {
@@ -134,6 +254,60 @@ namespace BIMIssueManager.AddIn
             }
 
             return base.KeyDown(view, modifier, key, timeOffset);
+        }
+
+        private static bool TryPickSurfacePoint(
+            View view,
+            int x,
+            int y,
+            out double? px,
+            out double? py,
+            out double? pz,
+            out string elementName)
+        {
+            px = null;
+            py = null;
+            pz = null;
+            elementName = null;
+
+            if (view == null || view.IsDisposed)
+            {
+                return false;
+            }
+
+            try
+            {
+                PickItemResult pick = view.PickItemFromPoint(x, y);
+                if (pick?.Point == null || !IssuePinOverlayStore.IsFinitePoint(pick.Point))
+                {
+                    return false;
+                }
+
+                px = pick.Point.X;
+                py = pick.Point.Y;
+                pz = pick.Point.Z;
+
+                string rawName = pick.ModelItem?.DisplayName;
+                if (string.IsNullOrWhiteSpace(rawName))
+                {
+                    rawName = pick.ModelItem?.ClassDisplayName;
+                }
+
+                if (!string.IsNullOrWhiteSpace(rawName))
+                {
+                    elementName = rawName.Trim();
+                    if (elementName.Length > 64)
+                    {
+                        elementName = elementName.Substring(0, 64);
+                    }
+                }
+
+                return true;
+            }
+            catch
+            {
+                return false;
+            }
         }
     }
 }

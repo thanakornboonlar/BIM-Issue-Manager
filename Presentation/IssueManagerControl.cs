@@ -66,6 +66,8 @@ namespace BIMIssueManager.AddIn.Presentation
         private Control _descriptionField;
         private Control _commentsField;
         private readonly Button _newButton;
+        private readonly Button _newDropdownButton;
+        private ContextMenuStrip _newIssueMenu;
         private readonly Button _editButton;
         private readonly Button _deleteButton;
         private readonly Button _historyButton;
@@ -91,6 +93,8 @@ namespace BIMIssueManager.AddIn.Presentation
         private readonly Button _highlightClashButton;
         private readonly Button _isolateClashButton;
         private readonly Button _setPinButton;
+        private readonly Button _setPinDropdownButton;
+        private ContextMenuStrip _setPinMenu;
         private ContextMenuStrip _isolateMenu;
         private readonly ClashHighlightService _clashHighlightService = new ClashHighlightService();
         private readonly Button _refreshButton;
@@ -191,6 +195,12 @@ namespace BIMIssueManager.AddIn.Presentation
             {
                 Text = Loc.Get("Toolbar.New"),
                 AutoSize = true
+            };
+            _newDropdownButton = new Button
+            {
+                Text = "▾",
+                AutoSize = false,
+                Width = 22
             };
             _refreshButton = new Button
             {
@@ -321,6 +331,13 @@ namespace BIMIssueManager.AddIn.Presentation
                 AutoSize = true,
                 Enabled = false
             };
+            _setPinDropdownButton = new Button
+            {
+                Text = "▾",
+                AutoSize = false,
+                Width = 22,
+                Enabled = false
+            };
             _countLabel = new ToolStripStatusLabel(Loc.Format("Status.IssueCountMany", 0));
             _searchTextBox = new TextBox { Width = 170 };
             _gridSizeSelector = CreateViewSizeSelector();
@@ -344,9 +361,12 @@ namespace BIMIssueManager.AddIn.Presentation
             _toolTip.SetToolTip(_refreshButton, Loc.Get("Tip.Refresh"));
             _toolTip.SetToolTip(_resetFiltersButton, Loc.Get("Tip.ResetFilters"));
             _toolTip.SetToolTip(_viewMenuButton, Loc.Get("Tip.ViewMenu"));
+            _toolTip.SetToolTip(_newButton, Loc.Get("Tip.NewIssue"));
+            _toolTip.SetToolTip(_newDropdownButton, Loc.Get("Tip.NewIssue"));
             _toolTip.SetToolTip(_highlightClashButton, Loc.Get("Tip.HighlightClash"));
             _toolTip.SetToolTip(_isolateClashButton, Loc.Get("Tip.IsolateClash"));
             _toolTip.SetToolTip(_setPinButton, Loc.Get("Tip.SetPin"));
+            _toolTip.SetToolTip(_setPinDropdownButton, Loc.Get("Tip.SetPin"));
 
             _titleValue = CreateValueLabel();
             _statusValue = CreateValueLabel();
@@ -432,10 +452,12 @@ namespace BIMIssueManager.AddIn.Presentation
             UiTheme.ApplyControl(this);
             StyleButtons();
             WireButtonEvents();
+            ConfigureNewIssueMenu();
             ConfigureToolsMenu();
             ConfigureImportMenu();
             ConfigureExportMenu();
             ConfigureIsolateMenu();
+            ConfigureSetPinMenu();
             ConfigureViewMenu();
 
             BuildLayout();
@@ -731,6 +753,7 @@ namespace BIMIssueManager.AddIn.Presentation
                 if (_highlightClashButton != null) _highlightClashButton.Enabled = false;
                 if (_isolateClashButton != null) _isolateClashButton.Enabled = false;
                 if (_setPinButton != null) _setPinButton.Enabled = false;
+                if (_setPinDropdownButton != null) _setPinDropdownButton.Enabled = false;
                 if (_rootCauseComboBox != null) _rootCauseComboBox.Enabled = false;
                 if (_commentInputTextBox != null) _commentInputTextBox.Enabled = false;
                 if (_postCommentButton != null) _postCommentButton.Enabled = false;
@@ -845,9 +868,12 @@ namespace BIMIssueManager.AddIn.Presentation
                 _toolTip.SetToolTip(_refreshButton, Loc.Get("Tip.Refresh"));
                 _toolTip.SetToolTip(_resetFiltersButton, Loc.Get("Tip.ResetFilters"));
                 _toolTip.SetToolTip(_viewMenuButton, Loc.Get("Tip.ViewMenu"));
+                _toolTip.SetToolTip(_newButton, Loc.Get("Tip.NewIssue"));
+                _toolTip.SetToolTip(_newDropdownButton, Loc.Get("Tip.NewIssue"));
                 _toolTip.SetToolTip(_highlightClashButton, Loc.Get("Tip.HighlightClash"));
                 _toolTip.SetToolTip(_isolateClashButton, Loc.Get("Tip.IsolateClash"));
                 _toolTip.SetToolTip(_setPinButton, Loc.Get("Tip.SetPin"));
+                _toolTip.SetToolTip(_setPinDropdownButton, Loc.Get("Tip.SetPin"));
                 _toolTip.SetToolTip(_statusPill, Loc.Get("Tip.StatusPill"));
                 _toolTip.SetToolTip(_priorityPill, Loc.Get("Tip.PriorityPill"));
                 _toolTip.SetToolTip(_rootCauseComboBox, Loc.Text("Select or type a root cause", "เลือกหรือพิมพ์สาเหตุหลัก"));
@@ -875,6 +901,8 @@ namespace BIMIssueManager.AddIn.Presentation
 
                 DisposeIssueContextMenu();
                 ConfigureIssueContextMenu();
+                DisposeNewIssueMenu();
+                ConfigureNewIssueMenu();
                 DisposeToolsMenu();
                 ConfigureToolsMenu();
                 DisposeImportMenu();
@@ -883,6 +911,8 @@ namespace BIMIssueManager.AddIn.Presentation
                 ConfigureExportMenu();
                 DisposeIsolateMenu();
                 ConfigureIsolateMenu();
+                DisposeSetPinMenu();
+                ConfigureSetPinMenu();
                 DisposeViewMenu();
                 ConfigureViewMenu();
 
@@ -898,6 +928,10 @@ namespace BIMIssueManager.AddIn.Presentation
         private void ApplyLocalizedButtonTexts()
         {
             _newButton.Text = Loc.Get("Toolbar.New");
+            if (_newDropdownButton != null)
+            {
+                _newDropdownButton.Height = Math.Max(26, _newButton.PreferredSize.Height);
+            }
             _editButton.Text = Loc.Get("Action.Edit");
             _deleteButton.Text = Loc.Get("Action.Delete");
             _historyButton.Text = Loc.Get("Action.History");
@@ -978,12 +1012,14 @@ namespace BIMIssueManager.AddIn.Presentation
                 IssuePinOverlayStore.Clear();
                 ClearIssueThumbnails();
                 DisposeGridViewFonts();
+                DisposeNewIssueMenu();
                 DisposeIssueContextMenu();
                 DisposeQuickFieldMenu();
                 DisposeToolsMenu();
                 DisposeImportMenu();
                 DisposeExportMenu();
                 DisposeIsolateMenu();
+                DisposeSetPinMenu();
                 DisposeViewMenu();
             }
 
@@ -993,6 +1029,8 @@ namespace BIMIssueManager.AddIn.Presentation
         private void WireButtonEvents()
         {
             _newButton.Click += NewButton_Click;
+            _newDropdownButton.Click += NewDropdownButton_Click;
+            _setPinDropdownButton.Click += SetPinDropdownButton_Click;
             _refreshButton.Click += (sender, args) =>
             {
                 AttachToActiveDocument();
@@ -1017,6 +1055,12 @@ namespace BIMIssueManager.AddIn.Presentation
         private void StyleButtons()
         {
             UiTheme.StylePrimaryButton(_newButton);
+            _newButton.Margin = Padding.Empty;
+            UiTheme.StylePrimaryButton(_newDropdownButton);
+            _newDropdownButton.AutoSize = false;
+            _newDropdownButton.Size = new Size(22, Math.Max(26, _newButton.PreferredSize.Height));
+            _newDropdownButton.Padding = Padding.Empty;
+            _newDropdownButton.Margin = new Padding(1, 0, 0, 0);
             UiTheme.StyleFilterButton(_refreshButton, false);
             _refreshButton.AutoSize = false;
             _refreshButton.Size = new Size(28, 26);
@@ -1045,6 +1089,12 @@ namespace BIMIssueManager.AddIn.Presentation
             UiTheme.StyleActionButton(_highlightClashButton);
             UiTheme.StyleActionButton(_isolateClashButton);
             UiTheme.StyleActionButton(_setPinButton);
+            _setPinButton.Margin = Padding.Empty;
+            UiTheme.StyleActionButton(_setPinDropdownButton);
+            _setPinDropdownButton.AutoSize = false;
+            _setPinDropdownButton.Size = new Size(22, Math.Max(26, _setPinButton.PreferredSize.Height));
+            _setPinDropdownButton.Padding = Padding.Empty;
+            _setPinDropdownButton.Margin = new Padding(1, 0, 0, 0);
             UpdateClashOverrideButtons();
             UiTheme.StyleFilterButton(_statusFilter, false);
             UiTheme.StyleFilterButton(_priorityFilter, false);
@@ -3028,8 +3078,16 @@ namespace BIMIssueManager.AddIn.Presentation
             var clearItem = new ToolStripMenuItem(Loc.Get("Menu.Isolate.ResetAppearance"));
             clearItem.Click += (sender, args) =>
             {
-                _clashHighlightService.Clear(GetActiveDocumentForModel(false));
+                var doc = GetActiveDocumentForModel(false);
+                _clashHighlightService.Clear(doc);
+                ClashHighlightService.ResetModelOverrides(doc);
                 UpdateClashOverrideButtons(_bindingSource.Current as Issue);
+                if (_statusInfoLabel != null)
+                {
+                    _statusInfoLabel.Text = Loc.Text(
+                        "Reset model appearance overrides.",
+                        "คืนค่าการแสดงผลโมเดลเป็นปกติแล้ว");
+                }
             };
 
             _isolateMenu.Opening += (sender, args) =>
@@ -3040,7 +3098,8 @@ namespace BIMIssueManager.AddIn.Presentation
                 dimOthersItem.Checked = active && _clashHighlightService.IsolateMode == ClashIsolateMode.DimOthers;
                 highlightToggleItem.Checked = _clashHighlightService.IsHighlighted &&
                                               _clashHighlightService.ActiveIssueId == (_bindingSource.Current as Issue)?.Id;
-                clearItem.Enabled = _clashHighlightService.HasActiveOverride;
+                var doc = GetActiveDocumentForModel(false);
+                clearItem.Enabled = doc != null && !doc.IsClear;
             };
 
             _isolateMenu.Items.Add(hideOthersItem);
@@ -3053,6 +3112,98 @@ namespace BIMIssueManager.AddIn.Presentation
             {
                 _isolateClashButton.ContextMenuStrip = _isolateMenu;
             }
+        }
+
+        private void ConfigureNewIssueMenu()
+        {
+            _newIssueMenu = new ContextMenuStrip
+            {
+                Font = UiTheme.BodyFont,
+                ShowImageMargin = false
+            };
+
+            var pickPinItem = new ToolStripMenuItem(Loc.Get("Menu.New.PickPin"));
+            pickPinItem.Click += (sender, args) => StartNewIssuePinPlacement();
+
+            var directFormItem = new ToolStripMenuItem(Loc.Get("Menu.New.DirectForm"));
+            directFormItem.Click += (sender, args) => OpenNewIssueEditorDirect();
+
+            _newIssueMenu.Items.Add(pickPinItem);
+            _newIssueMenu.Items.Add(directFormItem);
+
+            if (_newDropdownButton != null)
+            {
+                _newDropdownButton.ContextMenuStrip = _newIssueMenu;
+            }
+        }
+
+        private void DisposeNewIssueMenu()
+        {
+            if (_newIssueMenu != null)
+            {
+                _newIssueMenu.Dispose();
+                _newIssueMenu = null;
+            }
+        }
+
+        private void NewDropdownButton_Click(object sender, EventArgs e)
+        {
+            if (_newIssueMenu == null || _newIssueMenu.IsDisposed || _newDropdownButton == null)
+            {
+                return;
+            }
+
+            _newIssueMenu.Show(_newButton ?? _newDropdownButton, new Point(0, _newDropdownButton.Height));
+        }
+
+        private void ConfigureSetPinMenu()
+        {
+            _setPinMenu = new ContextMenuStrip
+            {
+                Font = UiTheme.BodyFont,
+                ShowImageMargin = false
+            };
+
+            var pickSurfaceItem = new ToolStripMenuItem(Loc.Get("Menu.Pin.PickSurface"));
+            pickSurfaceItem.Click += (sender, args) => StartUpdateIssuePinPlacement();
+
+            var autoCenterItem = new ToolStripMenuItem(Loc.Get("Menu.Pin.AutoCenter"));
+            autoCenterItem.Click += (sender, args) =>
+            {
+                var issue = _bindingSource.Current as Issue;
+                var document = GetActiveDocumentForModel();
+                if (issue != null && document != null)
+                {
+                    ApplyAutoManualPin(issue, document);
+                }
+            };
+
+            _setPinMenu.Items.Add(pickSurfaceItem);
+            _setPinMenu.Items.Add(autoCenterItem);
+
+            if (_setPinDropdownButton != null)
+            {
+                _setPinDropdownButton.ContextMenuStrip = _setPinMenu;
+            }
+        }
+
+        private void DisposeSetPinMenu()
+        {
+            if (_setPinMenu != null)
+            {
+                _setPinMenu.Dispose();
+                _setPinMenu = null;
+            }
+        }
+
+        private void SetPinDropdownButton_Click(object sender, EventArgs e)
+        {
+            if (_setPinMenu == null || _setPinMenu.IsDisposed || _setPinDropdownButton == null)
+            {
+                return;
+            }
+
+            _setPinMenu.Show(_setPinButton ?? _setPinDropdownButton, new Point(0, _setPinDropdownButton.Height));
         }
 
         private void DisposeIsolateMenu()
@@ -3661,6 +3812,11 @@ namespace BIMIssueManager.AddIn.Presentation
                 _setPinButton.Text = issue != null && issue.HasPinPosition
                     ? Loc.Get("Action.UpdatePin")
                     : Loc.Get("Action.SetPin");
+                if (_setPinDropdownButton != null)
+                {
+                    _setPinDropdownButton.Enabled = issue != null;
+                    _setPinDropdownButton.Height = Math.Max(26, _setPinButton.PreferredSize.Height);
+                }
             }
 
             UpdateClashOverrideButtons(issue);
@@ -4144,6 +4300,11 @@ namespace BIMIssueManager.AddIn.Presentation
 
         private void SetPinButton_Click(object sender, EventArgs e)
         {
+            StartUpdateIssuePinPlacement();
+        }
+
+        private void StartUpdateIssuePinPlacement()
+        {
             var issue = _bindingSource.Current as Issue;
             if (issue == null || _database == null)
             {
@@ -4152,6 +4313,39 @@ namespace BIMIssueManager.AddIn.Presentation
 
             var document = GetActiveDocumentForModel();
             if (document == null)
+            {
+                return;
+            }
+
+            if (IssuePinOverlayStore.PlacementMode == PinPlacementMode.UpdateIssuePin)
+            {
+                IssuePinOverlayStore.CancelPinPlacement(document);
+                NotifyPinPlacementCancelled();
+                return;
+            }
+
+            if (IssuePinOverlayStore.BeginPinPlacement(
+                document,
+                PinPlacementMode.UpdateIssuePin,
+                issue.Id))
+            {
+                if (_statusInfoLabel != null)
+                {
+                    _statusInfoLabel.Text = Loc.TextFormat(
+                        "Pick pin mode: Click new 3D surface position for {0} (Right-click or Esc to cancel).",
+                        "โหมดวางหมุด: คลิกตำแหน่งผิว 3D ใหม่สำหรับ {0} (คลิกขวาหรือกด Esc เพื่อยกเลิก)",
+                        issue.DisplayId);
+                }
+
+                return;
+            }
+
+            ApplyAutoManualPin(issue, document);
+        }
+
+        private void ApplyAutoManualPin(Issue issue, Document document)
+        {
+            if (issue == null || document == null || _database == null)
             {
                 return;
             }
@@ -4174,19 +4368,35 @@ namespace BIMIssueManager.AddIn.Presentation
                 return;
             }
 
+            SaveIssuePinCoordinate(issue, x, y, z, sourceLabel);
+        }
+
+        private void SaveIssuePinCoordinate(
+            Issue issue,
+            double x,
+            double y,
+            double z,
+            string sourceLabel)
+        {
+            if (issue == null || _database == null)
+            {
+                return;
+            }
+
             try
             {
                 issue.SetPinPosition(x, y, z);
                 _database.Update(issue);
                 IssuePinOverlayStore.IsEnabled = true;
                 ReloadIssues();
+                SelectIssueFromPin(issue.Id);
                 if (_statusInfoLabel != null)
                 {
                     _statusInfoLabel.Text = Loc.TextFormat(
                         "Pinned {0} from {1} ({2:F2}, {3:F2}, {4:F2}).",
                         "ปักหมุด {0} จาก {1} ({2:F2}, {3:F2}, {4:F2}) แล้ว",
                         issue.DisplayId,
-                        sourceLabel ?? Loc.Text("view", "มุมมอง"),
+                        string.IsNullOrWhiteSpace(sourceLabel) ? Loc.Text("view", "มุมมอง") : sourceLabel,
                         x,
                         y,
                         z);
@@ -4401,6 +4611,13 @@ namespace BIMIssueManager.AddIn.Presentation
                     return;
                 }
 
+                if (_clashHighlightService.HasActiveOverride
+                    && _clashHighlightService.ActiveIssueId != issue.Id)
+                {
+                    _clashHighlightService.Clear(document);
+                    UpdateClashOverrideButtons(issue);
+                }
+
                 document.SavedViewpoints.CurrentSavedViewpoint = savedViewpoint;
             }
             catch (ArgumentException exception)
@@ -4540,21 +4757,49 @@ namespace BIMIssueManager.AddIn.Presentation
 
         private void NewButton_Click(object sender, EventArgs e)
         {
-            if (_database == null)
+            StartNewIssuePinPlacement();
+        }
+
+        private void StartNewIssuePinPlacement()
+        {
+            if (!EnsureDatabaseReady())
             {
-                AttachToActiveDocument();
-                if (_database == null)
+                return;
+            }
+
+            var document = GetActiveDocumentForModel(true);
+            if (document == null)
+            {
+                return;
+            }
+
+            if (IssuePinOverlayStore.PlacementMode == PinPlacementMode.NewIssue)
+            {
+                IssuePinOverlayStore.CancelPinPlacement(document);
+                NotifyPinPlacementCancelled();
+                return;
+            }
+
+            if (IssuePinOverlayStore.BeginPinPlacement(document, PinPlacementMode.NewIssue))
+            {
+                if (_statusInfoLabel != null)
                 {
-                    MessageBox.Show(
-                        this,
-                        Loc.Text(
-                            "Please open a Navisworks model before creating an issue.",
-                            "กรุณาเปิดไฟล์โมเดล Navisworks ก่อนสร้างประเด็น"),
-                        Loc.Get("Common.AppTitle"),
-                        MessageBoxButtons.OK,
-                        MessageBoxIcon.Information);
-                    return;
+                    _statusInfoLabel.Text = Loc.Text(
+                        "Pick pin mode: Click on a 3D model surface to place the pin for a new issue (Right-click or Esc to cancel).",
+                        "โหมดวางหมุด: คลิกบนผิวชิ้นงาน 3D เพื่อวางหมุดสร้างประเด็นใหม่ (คลิกขวาหรือกด Esc เพื่อยกเลิก)");
                 }
+
+                return;
+            }
+
+            OpenNewIssueEditorDirect();
+        }
+
+        private void OpenNewIssueEditorDirect()
+        {
+            if (!EnsureDatabaseReady())
+            {
+                return;
             }
 
             using (var dialog = new IssueEditorForm(null, true, _modelKey))
@@ -4564,14 +4809,159 @@ namespace BIMIssueManager.AddIn.Presentation
                     return;
                 }
 
-                RunStorageAction(() =>
+                SaveNewIssueFromEditor(dialog);
+            }
+        }
+
+        private bool EnsureDatabaseReady()
+        {
+            if (_database != null)
+            {
+                return true;
+            }
+
+            AttachToActiveDocument();
+            if (_database != null)
+            {
+                return true;
+            }
+
+            MessageBox.Show(
+                this,
+                Loc.Text(
+                    "Please open a Navisworks model before creating an issue.",
+                    "กรุณาเปิดไฟล์โมเดล Navisworks ก่อนสร้างประเด็น"),
+                Loc.Get("Common.AppTitle"),
+                MessageBoxButtons.OK,
+                MessageBoxIcon.Information);
+            return false;
+        }
+
+        private void SaveNewIssueFromEditor(IssueEditorForm dialog)
+        {
+            RunStorageAction(() =>
+            {
+                var issue = dialog.ResultIssue;
+                _database.Add(issue);
+                AttachEditorImages(issue.Id, dialog.CapturedSnapshots);
+                SaveCreatedIssueViewpoint(issue, dialog.CapturedViewpoint);
+                ReloadIssues();
+                SelectIssueFromPin(issue.Id);
+            });
+        }
+
+        internal void CompletePinPlacement(PinPlacementResult result)
+        {
+            if (result == null || IsDisposed || Disposing)
+            {
+                return;
+            }
+
+            if (result.Mode == PinPlacementMode.UpdateIssuePin)
+            {
+                Issue targetIssue = null;
+                if (result.TargetIssueId.HasValue)
                 {
-                    var issue = dialog.ResultIssue;
-                    _database.Add(issue);
-                    AttachEditorImages(issue.Id, dialog.CapturedSnapshots);
-                    SaveCreatedIssueViewpoint(issue, dialog.CapturedViewpoint);
-                    ReloadIssues();
-                });
+                    targetIssue = _allIssues.FirstOrDefault(item => item.Id == result.TargetIssueId.Value);
+                }
+
+                if (targetIssue == null)
+                {
+                    targetIssue = _bindingSource.Current as Issue;
+                }
+
+                if (targetIssue != null)
+                {
+                    SaveIssuePinCoordinate(
+                        targetIssue,
+                        result.X,
+                        result.Y,
+                        result.Z,
+                        result.ElementName);
+                }
+
+                return;
+            }
+
+            if (result.Mode == PinPlacementMode.NewIssue)
+            {
+                if (!EnsureDatabaseReady())
+                {
+                    return;
+                }
+
+                Bitmap initialSnapshot = null;
+                Viewpoint initialViewpoint = null;
+                var document = GetActiveDocumentForModel(false);
+                if (document?.ActiveView != null && !document.ActiveView.IsDisposed)
+                {
+                    try
+                    {
+                        using (var captured = document.ActiveView.GenerateImage(
+                            ImageGenerationStyle.ScenePlusOverlay,
+                            1280,
+                            720,
+                            true))
+                        {
+                            if (captured != null)
+                            {
+                                initialSnapshot = new Bitmap(captured);
+                            }
+                        }
+                    }
+                    catch
+                    {
+                        // Snapshot capture is optional; continue opening editor.
+                    }
+
+                    try
+                    {
+                        initialViewpoint = document.ActiveView.CreateViewpointCopy();
+                    }
+                    catch
+                    {
+                        initialViewpoint = null;
+                    }
+                }
+
+                using (var dialog = new IssueEditorForm(
+                    null,
+                    true,
+                    _modelKey,
+                    initialSnapshot,
+                    initialViewpoint,
+                    result.X,
+                    result.Y,
+                    result.Z,
+                    result.ElementName))
+                {
+                    if (dialog.ShowDialog(this) != DialogResult.OK)
+                    {
+                        return;
+                    }
+
+                    SaveNewIssueFromEditor(dialog);
+                }
+            }
+        }
+
+        internal void NotifyPinPlacementCancelled()
+        {
+            if (_statusInfoLabel != null && !IsDisposed && !Disposing)
+            {
+                _statusInfoLabel.Text = Loc.Text(
+                    "Pin placement cancelled.",
+                    "ยกเลิกการวางหมุด 3D แล้ว");
+            }
+        }
+
+        internal void NotifyPinPlacementMissed()
+        {
+            if (_statusInfoLabel != null && !IsDisposed && !Disposing)
+            {
+                _statusInfoLabel.Text = Loc.Text(
+                    "Click directly on a 3D model element surface (Right-click or Esc to cancel).",
+                    "กรุณาคลิกลงบนผิวชิ้นงาน 3D โดยตรง (คลิกขวาหรือกด Esc เพื่อยกเลิก)");
             }
         }
 

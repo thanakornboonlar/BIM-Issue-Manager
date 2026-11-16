@@ -2,6 +2,7 @@ using System;
 using System.Drawing;
 using System.Windows.Forms;
 using Autodesk.Navisworks.Api.Plugins;
+using BIMIssueManager.AddIn.Infrastructure.Pushpins;
 using BIMIssueManager.AddIn.Presentation;
 using BIMIssueManager.AddIn.Presentation.Localization;
 
@@ -124,6 +125,66 @@ namespace BIMIssueManager.AddIn
                     else
                     {
                         control.SelectIssueFromPin(issueId);
+                    }
+                }
+            }
+            catch { }
+        }
+
+        internal static void CompletePinPlacement(PinPlacementResult result)
+        {
+            if (result == null)
+            {
+                return;
+            }
+
+            DispatchToControl(control => control.CompletePinPlacement(result), ensureVisible: true);
+        }
+
+        internal static void NotifyPinPlacementCancelled()
+        {
+            DispatchToControl(control => control.NotifyPinPlacementCancelled(), ensureVisible: false);
+        }
+
+        internal static void NotifyPinPlacementMissed()
+        {
+            DispatchToControl(control => control.NotifyPinPlacementMissed(), ensureVisible: false);
+        }
+
+        private static void DispatchToControl(Action<IssueManagerControl> action, bool ensureVisible)
+        {
+            try
+            {
+                if (Instance == null || action == null)
+                {
+                    return;
+                }
+
+                if (ensureVisible)
+                {
+                    try
+                    {
+                        Instance.Visible = true;
+                    }
+                    catch { }
+                }
+
+                IssueManagerControl control = Instance._control;
+                if (control != null && !control.IsDisposed)
+                {
+                    if (control.InvokeRequired || control.IsHandleCreated)
+                    {
+                        control.BeginInvoke(new Action(() =>
+                        {
+                            if (!control.IsDisposed)
+                            {
+                                action(control);
+                            }
+                        }));
+                    }
+                    else
+                    {
+                        action(control);
                     }
                 }
             }

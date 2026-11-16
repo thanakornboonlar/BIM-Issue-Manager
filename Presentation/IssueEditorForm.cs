@@ -17,6 +17,10 @@ namespace BIMIssueManager.AddIn.Presentation
         private readonly IssueSourceType _sourceType;
         private readonly string _sourceReference;
         private readonly string _viewpointReference;
+        private readonly double? _pinX;
+        private readonly double? _pinY;
+        private readonly double? _pinZ;
+        private readonly string _pickedPinElementName;
         private readonly TextBox _titleTextBox;
         private readonly TextBox _descriptionTextBox;
         private readonly ComboBox _statusComboBox;
@@ -59,6 +63,20 @@ namespace BIMIssueManager.AddIn.Presentation
         }
 
         internal IssueEditorForm(Issue issue, bool isNewIssue, string modelKey)
+            : this(issue, isNewIssue, modelKey, null, null, null, null, null, null)
+        {
+        }
+
+        internal IssueEditorForm(
+            Issue issue,
+            bool isNewIssue,
+            string modelKey,
+            Bitmap initialSnapshot,
+            Viewpoint initialViewpoint,
+            double? initialPinX,
+            double? initialPinY,
+            double? initialPinZ,
+            string pickedPinElementName)
         {
             if (!isNewIssue && issue == null)
             {
@@ -77,6 +95,10 @@ namespace BIMIssueManager.AddIn.Presentation
             _viewpointReference = issue == null
                 ? string.Empty
                 : issue.ViewpointReference;
+            _pinX = initialPinX ?? issue?.PinX;
+            _pinY = initialPinY ?? issue?.PinY;
+            _pinZ = initialPinZ ?? issue?.PinZ;
+            _pickedPinElementName = pickedPinElementName;
             _titleTextBox = new TextBox();
             _descriptionTextBox = new TextBox
             {
@@ -148,6 +170,13 @@ namespace BIMIssueManager.AddIn.Presentation
 
             BuildLayout();
             LoadIssue(issue);
+            if (initialSnapshot != null || initialViewpoint != null)
+            {
+                _capturedEntries.Add(new CapturedViewEntry(initialSnapshot, initialViewpoint));
+                _imagesListBox.Items.Add(
+                    Loc.Text("Picked pin view - ", "มุมมองจุดปักหมุด - ")
+                        + Loc.FormatLocalDateTime(DateTime.Now));
+            }
         }
 
         private void BuildLayout()
@@ -242,6 +271,23 @@ namespace BIMIssueManager.AddIn.Presentation
         {
             if (_isNewIssue)
             {
+                if (_sourceType != IssueSourceType.Clash
+                    && _pinX.HasValue
+                    && _pinY.HasValue
+                    && _pinZ.HasValue)
+                {
+                    string elementSuffix = string.IsNullOrWhiteSpace(_pickedPinElementName)
+                        ? string.Empty
+                        : " · " + _pickedPinElementName;
+                    return Loc.TextFormat(
+                        "3D Pin: ({0:F2}, {1:F2}, {2:F2}){3}",
+                        "ตำแหน่งหมุด 3D: ({0:F2}, {1:F2}, {2:F2}){3}",
+                        _pinX.Value,
+                        _pinY.Value,
+                        _pinZ.Value,
+                        elementSuffix);
+                }
+
                 return _sourceType == IssueSourceType.Clash
                     ? Loc.Text("Review the details pulled from the clash result, then save.", "ตรวจสอบรายละเอียดที่ดึงมาจากผล Clash แล้วกดบันทึก")
                     : Loc.Text("Describe the issue, then set status and priority.", "ระบุรายละเอียดประเด็น พร้อมกำหนดสถานะและความสำคัญ");
@@ -696,7 +742,10 @@ namespace BIMIssueManager.AddIn.Presentation
                         dueDate,
                         level,
                         location,
-                        rootCause)
+                        rootCause,
+                        _pinX,
+                        _pinY,
+                        _pinZ)
                     : new Issue(
                         _originalIssue.Id,
                         title,

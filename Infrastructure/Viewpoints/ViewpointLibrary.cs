@@ -48,7 +48,10 @@ namespace BIMIssueManager.AddIn.Infrastructure.Viewpoints
                 throw new ArgumentNullException(nameof(document));
             }
 
-            return Add(document, CaptureCurrentView(document), displayName);
+            using (var captured = CaptureCurrentView(document))
+            {
+                return Add(document, captured, displayName);
+            }
         }
 
         internal static SavedViewpoint SaveFromViewpoint(
@@ -66,12 +69,16 @@ namespace BIMIssueManager.AddIn.Infrastructure.Viewpoints
                 throw new ArgumentNullException(nameof(viewpoint));
             }
 
-            return Add(document, new SavedViewpoint(viewpoint), displayName);
+            using (var wrapper = new SavedViewpoint(viewpoint))
+            {
+                return Add(document, wrapper, displayName);
+            }
         }
 
         /// <summary>
-        /// Overwrites an existing issue viewpoint with the current view. Returns
-        /// null when the referenced viewpoint is no longer in the document.
+        /// Overwrites an existing issue viewpoint with the current camera view
+        /// without capturing temporary appearance/transparency overrides.
+        /// Returns null when the referenced viewpoint is no longer in the document.
         /// </summary>
         internal static SavedViewpoint ReplaceFromCurrentView(
             Document document,
@@ -83,52 +90,22 @@ namespace BIMIssueManager.AddIn.Infrastructure.Viewpoints
                 throw new ArgumentNullException(nameof(document));
             }
 
-            if (viewpointId == Guid.Empty)
+            if (document.ActiveView == null)
             {
-                return null;
+                throw new InvalidOperationException(
+                    "Navisworks does not have an active view.");
             }
 
-            var savedViewpoints = document.SavedViewpoints;
-            if (savedViewpoints == null || savedViewpoints.RootItem == null)
+            using (var viewpointCopy = document.ActiveView.CreateViewpointCopy())
             {
-                return null;
-            }
-
-            if (!TryFindInGroup(
-                savedViewpoints.RootItem,
-                viewpointId,
-                out var parent,
-                out var existingItem,
-                out var index)
-                || !(existingItem is SavedViewpoint existing)
-                || index < 0)
-            {
-                return null;
-            }
-
-            var targetName = MakeUniqueName(parent, existing, displayName);
-            try
-            {
-                savedViewpoints.ReplaceFromCurrentView(existing);
-            }
-            catch (ArgumentException)
-            {
-                // ReplaceFromCurrentView(SavedViewpoint) only searches the top-level Value
-                // collection; items inside folders must be replaced via their parent group.
-                ClearCurrentSavedViewpointIfMatching(savedViewpoints, viewpointId);
-                using (var captured = CaptureCurrentView(document))
+                if (viewpointCopy == null)
                 {
-                    captured.DisplayName = targetName;
-                    ReplaceWithParent(savedViewpoints, parent, index, captured);
+                    throw new InvalidOperationException(
+                        "Navisworks did not return a viewpoint for the current view.");
                 }
-            }
 
-            return ResolveReplacedViewpoint(
-                savedViewpoints,
-                parent ?? savedViewpoints.RootItem,
-                index,
-                viewpointId,
-                targetName);
+                return ReplaceFromViewpoint(document, viewpointId, viewpointCopy, displayName);
+            }
         }
 
         /// <summary>
@@ -647,14 +624,14 @@ namespace BIMIssueManager.AddIn.Infrastructure.Viewpoints
                     "Navisworks does not have an active view.");
             }
 
-            var captured = document.SavedViewpoints.CaptureRuntimeOverrides();
-            if (captured == null)
+            var viewpointCopy = document.ActiveView.CreateViewpointCopy();
+            if (viewpointCopy == null)
             {
                 throw new InvalidOperationException(
                     "Navisworks did not return a viewpoint for the current view.");
             }
 
-            return captured;
+            return new SavedViewpoint(viewpointCopy);
         }
 
         private static string MakeUniqueName(

@@ -207,7 +207,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.Clash
             _lastDocument = null;
         }
 
-        private static void ResetModelOverrides(Document document)
+        public static void ResetModelOverrides(Document document)
         {
             if (document == null || document.IsClear)
             {

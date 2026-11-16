@@ -77,7 +77,8 @@ namespace BIMIssueManager.AddIn.Presentation.Localization
                 ["Tip.ViewMenu"] = "Layout, sort, 3D pushpins & density settings",
                 ["Tip.HighlightClash"] = "Highlight clashing Side A (Red) and Side B (Green)",
                 ["Tip.IsolateClash"] = "Isolate clashing items (Hide others or Dim 85%)",
-                ["Tip.SetPin"] = "Set or update 3D pushpin location from selection, viewport target, or camera focus",
+                ["Tip.NewIssue"] = "Click to pick a 3D pin location on the model, then create an issue (use ▾ to open form directly)",
+                ["Tip.SetPin"] = "Click to pick a 3D surface point on the model (use ▾ for selection/view center)",
                 ["Tip.StatusPill"] = "Click to change status",
                 ["Tip.PriorityPill"] = "Click to change priority",
 
@@ -142,6 +143,10 @@ namespace BIMIssueManager.AddIn.Presentation.Localization
                 ["Menu.Isolate.DimOthers"] = "Dim other elements (85% transparent)",
                 ["Menu.Isolate.IncludeHighlight"] = "Include Red / Green clash colors",
                 ["Menu.Isolate.ResetAppearance"] = "Reset model appearance",
+                ["Menu.New.PickPin"] = "Pick 3D pin on model & create",
+                ["Menu.New.DirectForm"] = "Open form directly (without picking pin)",
+                ["Menu.Pin.PickSurface"] = "Pick location on 3D model",
+                ["Menu.Pin.AutoCenter"] = "Pin from selected items / view center",
 
                 // Grid & Cards
                 ["Grid.IssueId"] = "ISSUE ID",
