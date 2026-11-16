@@ -17,6 +17,7 @@ using BIMIssueManager.AddIn.Infrastructure.Excel;
 using BIMIssueManager.AddIn.Infrastructure.Images;
 using BIMIssueManager.AddIn.Infrastructure.Pushpins;
 using BIMIssueManager.AddIn.Infrastructure.SQLite;
+using BIMIssueManager.AddIn.Infrastructure.Templates;
 using BIMIssueManager.AddIn.Infrastructure.Viewpoints;
 using BIMIssueManager.AddIn.Presentation.Localization;
 
@@ -63,6 +64,9 @@ namespace BIMIssueManager.AddIn.Presentation
         private Control _updatedField;
         private Control _sourceField;
         private Control _rootCauseField;
+        private Control _typeField;
+        private Control _startDateField;
+        private Control _watchersField;
         private Control _descriptionField;
         private Control _commentsField;
         private readonly Button _newButton;
@@ -108,6 +112,9 @@ namespace BIMIssueManager.AddIn.Presentation
         private readonly Button _assigneeFilter;
         private readonly Button _dueFilter;
         private readonly Button _sourceFilter;
+        private readonly Button _typeFilter;
+        private readonly Button _visibilityFilter;
+        private readonly Button _watchersFilter;
         private readonly Label _titleValue;
         private readonly Label _statusValue;
         private readonly Label _priorityValue;
@@ -118,6 +125,10 @@ namespace BIMIssueManager.AddIn.Presentation
         private readonly Label _dueDateValue;
         private readonly Label _levelValue;
         private readonly Label _locationValue;
+        private readonly Label _typeValue;
+        private readonly Label _startDateValue;
+        private readonly Label _watchersValue;
+        private readonly PillLabel _draftPill;
         private readonly PillLabel _statusPill;
         private readonly PillLabel _priorityPill;
         private readonly TextBox _descriptionValue;
@@ -144,6 +155,14 @@ namespace BIMIssueManager.AddIn.Presentation
             new HashSet<DueDateFilterOption>();
         private readonly HashSet<IssueSourceType> _selectedSources =
             new HashSet<IssueSourceType>();
+        private readonly HashSet<string> _selectedTypes =
+            new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        private readonly HashSet<bool> _selectedVisibility =
+            new HashSet<bool>();
+        private readonly HashSet<string> _selectedWatchers =
+            new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        private bool _hideDraftPushpins;
+        private IssueTemplate _pendingNewIssueTemplate;
         private IDictionary<Guid, int> _commentCounts =
             new Dictionary<Guid, int>();
         private IList<string> _availableAssignees = new List<string>();
@@ -178,12 +197,22 @@ namespace BIMIssueManager.AddIn.Presentation
             _issuesGrid.CellFormatting += FormatThumbnailCell;
             _issuesGrid.CellFormatting += (sender, args) =>
             {
-                if (args.ColumnIndex >= 0
-                    && _issuesGrid.Columns[args.ColumnIndex].Name == "Source"
-                    && args.Value is IssueSourceType sourceType)
+                if (args.ColumnIndex >= 0 && args.RowIndex >= 0 && args.RowIndex < _issuesGrid.Rows.Count)
                 {
-                    args.Value = Loc.Source(sourceType);
-                    args.FormattingApplied = true;
+                    var colName = _issuesGrid.Columns[args.ColumnIndex].Name;
+                    if (colName == "Source" && args.Value is IssueSourceType sourceType)
+                    {
+                        args.Value = Loc.Source(sourceType);
+                        args.FormattingApplied = true;
+                    }
+                    else if (colName == "Issue ID"
+                        && _issuesGrid.Rows[args.RowIndex].DataBoundItem is Issue rowIssue
+                        && !rowIssue.IsPublished)
+                    {
+                        args.Value = (rowIssue.DisplayId ?? string.Empty)
+                            + " (" + Loc.Get("Card.DraftBadge") + ")";
+                        args.FormattingApplied = true;
+                    }
                 }
             };
             _issuesGrid.CellPainting += IssuesGrid_CellPainting;
@@ -348,6 +377,9 @@ namespace BIMIssueManager.AddIn.Presentation
             _assigneeFilter = CreateFilterButton(Loc.Get("Filter.Assignee"));
             _dueFilter = CreateFilterButton(Loc.Get("Filter.Due"));
             _sourceFilter = CreateFilterButton(Loc.Get("Filter.Source"));
+            _typeFilter = CreateFilterButton(Loc.Get("Filter.Type"));
+            _visibilityFilter = CreateFilterButton(Loc.Get("Filter.Visibility"));
+            _watchersFilter = CreateFilterButton(Loc.Get("Filter.Watchers"));
             _viewMenuButton = new Button
             {
                 Text = Loc.Get("Filter.View"),
@@ -379,6 +411,10 @@ namespace BIMIssueManager.AddIn.Presentation
             _dueDateValue = CreateValueLabel();
             _levelValue = CreateValueLabel();
             _locationValue = CreateValueLabel();
+            _typeValue = CreateValueLabel();
+            _startDateValue = CreateValueLabel();
+            _watchersValue = CreateValueLabel();
+            _draftPill = new PillLabel();
             _statusPill = new PillLabel();
             _priorityPill = new PillLabel();
             _toolTip.SetToolTip(_statusPill, Loc.Get("Tip.StatusPill"));
@@ -745,6 +781,9 @@ namespace BIMIssueManager.AddIn.Presentation
             if (_assigneeFilter != null) _assigneeFilter.Enabled = enabled;
             if (_dueFilter != null) _dueFilter.Enabled = enabled;
             if (_sourceFilter != null) _sourceFilter.Enabled = enabled;
+            if (_typeFilter != null) _typeFilter.Enabled = enabled;
+            if (_visibilityFilter != null) _visibilityFilter.Enabled = enabled;
+            if (_watchersFilter != null) _watchersFilter.Enabled = enabled;
 
             if (!enabled)
             {
@@ -965,6 +1004,9 @@ namespace BIMIssueManager.AddIn.Presentation
                 if (_updatedCaptionLabel != null) _updatedCaptionLabel.Text = Loc.Get("Detail.Updated");
                 if (_sourceCaptionLabel != null) _sourceCaptionLabel.Text = Loc.Get("Detail.Source");
                 if (_rootCauseCaptionLabel != null) _rootCauseCaptionLabel.Text = Loc.Get("Detail.RootCause");
+                if (_typeCaptionLabel != null) _typeCaptionLabel.Text = Loc.Get("Detail.Type");
+                if (_startDateCaptionLabel != null) _startDateCaptionLabel.Text = Loc.Get("Detail.StartDate");
+                if (_watchersCaptionLabel != null) _watchersCaptionLabel.Text = Loc.Get("Detail.Watchers");
                 if (_descriptionCaptionLabel != null) _descriptionCaptionLabel.Text = Loc.Get("Detail.Description");
 
                 PopulateRootCauseDropdown();
@@ -1035,6 +1077,9 @@ namespace BIMIssueManager.AddIn.Presentation
             UpdateFilterButtonText(_assigneeFilter, Loc.Get("Grid.Assignee"), _selectedAssignees.Count, GetAssigneeFilterOptions().Count);
             UpdateFilterButtonText(_dueFilter, Loc.Get("Grid.DueDate"), _selectedDueFilters.Count, Enum.GetValues(typeof(DueDateFilterOption)).Length);
             UpdateFilterButtonText(_sourceFilter, Loc.Get("Grid.Source"), _selectedSources.Count, Enum.GetValues(typeof(IssueSourceType)).Length);
+            UpdateFilterButtonText(_typeFilter, Loc.Get("Detail.Type"), _selectedTypes.Count, GetTypeFilterOptions().Count);
+            UpdateFilterButtonText(_visibilityFilter, Loc.Get("Detail.Visibility"), _selectedVisibility.Count, GetVisibilityFilterOptions().Count);
+            UpdateFilterButtonText(_watchersFilter, Loc.Get("Detail.Watchers"), _selectedWatchers.Count, GetWatcherFilterOptions().Count);
         }
 
         private void UpdateIssueCountLabel()
@@ -1192,6 +1237,9 @@ namespace BIMIssueManager.AddIn.Presentation
             UiTheme.StyleFilterButton(_assigneeFilter, false);
             UiTheme.StyleFilterButton(_dueFilter, false);
             UiTheme.StyleFilterButton(_sourceFilter, false);
+            UiTheme.StyleFilterButton(_typeFilter, false);
+            UiTheme.StyleFilterButton(_visibilityFilter, false);
+            UiTheme.StyleFilterButton(_watchersFilter, false);
             UiTheme.StyleFilterButton(_viewMenuButton, false);
             UiTheme.StyleFilterButton(_resetFiltersButton, false);
             UpdateAllFilterButtonTexts();
@@ -1205,8 +1253,10 @@ namespace BIMIssueManager.AddIn.Presentation
                 Font = UiTheme.BodyFont
             };
             var editItem = _issueContextMenu.Items.Add(Loc.Get("Action.Edit"));
+            var publishItem = _issueContextMenu.Items.Add(Loc.Get("Action.Publish"));
             var deleteItem = _issueContextMenu.Items.Add(Loc.Get("Action.Delete"));
             editItem.Click += EditButton_Click;
+            publishItem.Click += (sender, args) => QuickPublishIssue(_bindingSource.Current as Issue);
             deleteItem.Click += DeleteButton_Click;
 
             var setStatusItem = new ToolStripMenuItem(Loc.Text("Set status", "เปลี่ยนสถานะ"));
@@ -1258,6 +1308,8 @@ namespace BIMIssueManager.AddIn.Presentation
                 }
 
                 var canMutate = _database != null;
+                publishItem.Visible = !currentIssue.IsPublished;
+                publishItem.Enabled = canMutate && !currentIssue.IsPublished;
                 setStatusItem.Enabled = canMutate;
                 setPriorityItem.Enabled = canMutate;
                 foreach (ToolStripItem item in setStatusItem.DropDownItems)
@@ -1484,6 +1536,156 @@ namespace BIMIssueManager.AddIn.Presentation
                 _selectedSources.Count,
                 options.Count);
             ApplyFilters();
+        }
+
+        private void TypeFilter_Click(object sender, EventArgs e)
+        {
+            var options = GetTypeFilterOptions();
+            var selected = ShowMultiSelectDialog(
+                this,
+                Loc.Text("Filter by issue type", "กรองตามประเภทประเด็น"),
+                options,
+                _selectedTypes);
+            if (selected == null)
+            {
+                return;
+            }
+
+            _selectedTypes.Clear();
+            foreach (var typeValue in selected)
+            {
+                _selectedTypes.Add(typeValue);
+            }
+
+            UpdateFilterButtonText(
+                _typeFilter,
+                Loc.Get("Detail.Type"),
+                _selectedTypes.Count,
+                options.Count);
+            ApplyFilters();
+        }
+
+        private void VisibilityFilter_Click(object sender, EventArgs e)
+        {
+            var options = GetVisibilityFilterOptions();
+            var selected = ShowMultiSelectDialog(
+                this,
+                Loc.Text("Filter by visibility", "กรองตามสถานะการเผยแพร่"),
+                options,
+                _selectedVisibility);
+            if (selected == null)
+            {
+                return;
+            }
+
+            _selectedVisibility.Clear();
+            foreach (var vis in selected)
+            {
+                _selectedVisibility.Add(vis);
+            }
+
+            UpdateFilterButtonText(
+                _visibilityFilter,
+                Loc.Get("Detail.Visibility"),
+                _selectedVisibility.Count,
+                options.Count);
+            ApplyFilters();
+        }
+
+        private void WatchersFilter_Click(object sender, EventArgs e)
+        {
+            var options = GetWatcherFilterOptions();
+            var selected = ShowMultiSelectDialog(
+                this,
+                Loc.Text("Filter by watcher", "กรองตามผู้ติดตาม"),
+                options,
+                _selectedWatchers);
+            if (selected == null)
+            {
+                return;
+            }
+
+            _selectedWatchers.Clear();
+            foreach (var watcher in selected)
+            {
+                _selectedWatchers.Add(watcher);
+            }
+
+            UpdateFilterButtonText(
+                _watchersFilter,
+                Loc.Get("Detail.Watchers"),
+                _selectedWatchers.Count,
+                options.Count);
+            ApplyFilters();
+        }
+
+        private IList<FilterOption<string>> GetTypeFilterOptions()
+        {
+            var values = new HashSet<string>(
+                IssueTypePresets.AllTypes.Concat(_allIssues
+                    .Select(i => i.IssueType ?? string.Empty)
+                    .Where(t => !string.IsNullOrWhiteSpace(t))),
+                StringComparer.OrdinalIgnoreCase);
+
+            var options = new List<FilterOption<string>>
+            {
+                new FilterOption<string>(string.Empty, Loc.Get("Common.Unspecified"))
+            };
+            foreach (var t in values.OrderBy(v => Loc.IssueTypeLabel(v), StringComparer.CurrentCultureIgnoreCase))
+            {
+                options.Add(new FilterOption<string>(t, Loc.IssueTypeLabel(t)));
+            }
+            return options;
+        }
+
+        private static IList<FilterOption<bool>> GetVisibilityFilterOptions()
+        {
+            return new List<FilterOption<bool>>
+            {
+                new FilterOption<bool>(true, Loc.Get("Visibility.Published")),
+                new FilterOption<bool>(false, Loc.Get("Visibility.Draft"))
+            };
+        }
+
+        private IList<FilterOption<string>> GetWatcherFilterOptions()
+        {
+            var watchers = _allIssues
+                .SelectMany(i => i.Watchers ?? Array.Empty<string>())
+                .Where(w => !string.IsNullOrWhiteSpace(w))
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .OrderBy(w => w, StringComparer.CurrentCultureIgnoreCase)
+                .ToList();
+
+            var options = new List<FilterOption<string>>
+            {
+                new FilterOption<string>(string.Empty, Loc.Get("Common.None"))
+            };
+            foreach (var w in watchers)
+            {
+                options.Add(new FilterOption<string>(w, w));
+            }
+            return options;
+        }
+
+        private IReadOnlyList<string> GetKnownTeamMembers()
+        {
+            return Issue.NormalizeWatchers(
+                _availableAssignees.Concat(_allIssues.SelectMany(i => i.Watchers ?? Array.Empty<string>())));
+        }
+
+        private void QuickPublishIssue(Issue issue)
+        {
+            if (issue == null || _database == null || issue.IsPublished)
+            {
+                return;
+            }
+
+            RunStorageAction(() =>
+            {
+                issue.SetPublished(true);
+                _database.Update(issue);
+                ReloadIssues();
+            });
         }
 
         private static string FormatSourceDisplayName(IssueSourceType sourceType)
@@ -2753,6 +2955,9 @@ namespace BIMIssueManager.AddIn.Presentation
             var renumberItem = _toolsMenu.Items.Add(Loc.Get("Menu.Tools.Renumber"));
             renumberItem.Click += RenumberButton_Click;
 
+            var templatesItem = _toolsMenu.Items.Add(Loc.Get("Menu.Tools.Templates"));
+            templatesItem.Click += (sender, args) => OpenTemplateManagerDialog();
+
             _toolsMenu.Items.Add(new ToolStripSeparator());
 
             var settingsItem = _toolsMenu.Items.Add(Loc.Get("Menu.Tools.Settings"));
@@ -3104,6 +3309,13 @@ namespace BIMIssueManager.AddIn.Presentation
                 }
             };
 
+            var hideDraftPinsItem = new ToolStripMenuItem(Loc.Get("Menu.View.HideDraftPins"));
+            hideDraftPinsItem.Click += (sender, args) =>
+            {
+                _hideDraftPushpins = !_hideDraftPushpins;
+                SyncPushpinOverlayStore(_bindingSource.DataSource as IEnumerable<Issue> ?? _allIssues);
+            };
+
             var distanceOptions = new (string Label, double? DistanceMeters)[]
             {
                 (Loc.Get("Menu.View.DistanceAll"), null),
@@ -3130,6 +3342,7 @@ namespace BIMIssueManager.AddIn.Presentation
             {
                 showPinsItem.Checked = IssuePinOverlayStore.IsEnabled;
                 pickPinsItem.Checked = IssuePinOverlayStore.IsPinToolActive(GetActiveDocumentForModel(false));
+                hideDraftPinsItem.Checked = _hideDraftPushpins;
 
                 double? activeDistance = IssuePinOverlayStore.MaxDistanceMeters;
                 foreach (var entry in distanceMenuItems)
@@ -3143,6 +3356,7 @@ namespace BIMIssueManager.AddIn.Presentation
 
             pushpinsMenu.DropDownItems.Add(showPinsItem);
             pushpinsMenu.DropDownItems.Add(pickPinsItem);
+            pushpinsMenu.DropDownItems.Add(hideDraftPinsItem);
             pushpinsMenu.DropDownItems.Add(new ToolStripSeparator());
             foreach (var entry in distanceMenuItems)
             {
@@ -3225,12 +3439,47 @@ namespace BIMIssueManager.AddIn.Presentation
             var directFormItem = new ToolStripMenuItem(Loc.Get("Menu.New.DirectForm"));
             directFormItem.Click += (sender, args) => OpenNewIssueEditorDirect();
 
+            var fromTemplateMenu = new ToolStripMenuItem(Loc.Get("Menu.New.FromTemplate"));
+            var manageTemplatesItem = new ToolStripMenuItem(Loc.Get("Menu.New.ManageTemplates"));
+            manageTemplatesItem.Click += (sender, args) => OpenTemplateManagerDialog();
+
+            _newIssueMenu.Opening += (sender, args) =>
+            {
+                fromTemplateMenu.DropDownItems.Clear();
+                var templates = IssueTemplateService.LoadAll();
+                foreach (var tpl in templates)
+                {
+                    var selectedTemplate = tpl.Clone();
+                    var tplItem = new ToolStripMenuItem(selectedTemplate.Name);
+                    var pickItem = new ToolStripMenuItem(Loc.Get("Menu.New.PickPin"));
+                    pickItem.Click += (s, e) => StartNewIssuePinPlacement(selectedTemplate);
+                    var formItem = new ToolStripMenuItem(Loc.Get("Menu.New.DirectForm"));
+                    formItem.Click += (s, e) => OpenNewIssueEditorDirect(selectedTemplate);
+                    tplItem.DropDownItems.Add(pickItem);
+                    tplItem.DropDownItems.Add(formItem);
+                    fromTemplateMenu.DropDownItems.Add(tplItem);
+                }
+
+                fromTemplateMenu.Enabled = templates.Count > 0;
+            };
+
             _newIssueMenu.Items.Add(pickPinItem);
             _newIssueMenu.Items.Add(directFormItem);
+            _newIssueMenu.Items.Add(new ToolStripSeparator());
+            _newIssueMenu.Items.Add(fromTemplateMenu);
+            _newIssueMenu.Items.Add(manageTemplatesItem);
 
             if (_newDropdownButton != null)
             {
                 _newDropdownButton.ContextMenuStrip = _newIssueMenu;
+            }
+        }
+
+        private void OpenTemplateManagerDialog()
+        {
+            using (var dialog = new TemplateManagerForm())
+            {
+                dialog.ShowDialog(this);
             }
         }
 
@@ -3805,6 +4054,32 @@ namespace BIMIssueManager.AddIn.Presentation
                     _selectedSources.Contains(issue.SourceType));
             }
 
+            if (_selectedTypes.Count > 0)
+            {
+                filteredIssues = filteredIssues.Where(issue =>
+                    _selectedTypes.Contains(issue.IssueType ?? string.Empty));
+            }
+
+            if (_selectedVisibility.Count > 0)
+            {
+                filteredIssues = filteredIssues.Where(issue =>
+                    _selectedVisibility.Contains(issue.IsPublished));
+            }
+
+            if (_selectedWatchers.Count > 0)
+            {
+                filteredIssues = filteredIssues.Where(issue =>
+                {
+                    var hasWatchers = issue.Watchers != null && issue.Watchers.Count > 0;
+                    if (!hasWatchers)
+                    {
+                        return _selectedWatchers.Contains(string.Empty);
+                    }
+
+                    return issue.Watchers.Any(w => _selectedWatchers.Contains(w));
+                });
+            }
+
             var results = SortIssues(filteredIssues).ToList();
             _bindingSource.DataSource = results;
             _issuesGrid.DataSource = _bindingSource;
@@ -3837,7 +4112,12 @@ namespace BIMIssueManager.AddIn.Presentation
                         searchText))
                 || ContainsText(issue.Level, searchText)
                 || ContainsText(issue.Location, searchText)
-                || ContainsText(issue.RootCause, searchText);
+                || ContainsText(issue.RootCause, searchText)
+                || ContainsText(issue.IssueType, searchText)
+                || ContainsText(Loc.IssueTypeLabel(issue.IssueType), searchText)
+                || ContainsText(issue.IssueSubtype, searchText)
+                || ContainsText(Loc.IssueSubtypeLabel(issue.IssueSubtype), searchText)
+                || ContainsText(issue.WatchersDisplay, searchText);
         }
 
         private static bool MatchesDueDateFilter(
@@ -3880,6 +4160,9 @@ namespace BIMIssueManager.AddIn.Presentation
             _selectedAssignees.Clear();
             _selectedDueFilters.Clear();
             _selectedSources.Clear();
+            _selectedTypes.Clear();
+            _selectedVisibility.Clear();
+            _selectedWatchers.Clear();
             UpdateAllFilterButtonTexts();
             ApplyFilters();
         }
@@ -3930,7 +4213,11 @@ namespace BIMIssueManager.AddIn.Presentation
                 _dueDateValue.Text = string.Empty;
                 _levelValue.Text = string.Empty;
                 _locationValue.Text = string.Empty;
+                _typeValue.Text = string.Empty;
+                _startDateValue.Text = string.Empty;
+                _watchersValue.Text = string.Empty;
                 _descriptionValue.Text = string.Empty;
+                _draftPill.Visible = false;
                 _statusPill.SetPill(string.Empty, UiTheme.Ink2, UiTheme.NeutralSoft);
                 _priorityPill.SetPill(string.Empty, UiTheme.Ink2, UiTheme.NeutralSoft);
 
@@ -3959,6 +4246,15 @@ namespace BIMIssueManager.AddIn.Presentation
             }
 
             _titleValue.Text = issue.Title;
+            _draftPill.Visible = !issue.IsPublished;
+            if (!issue.IsPublished)
+            {
+                _draftPill.SetPill(
+                    Loc.Get("Card.DraftBadge"),
+                    UiTheme.Warn,
+                    UiTheme.WarnSoft);
+            }
+
             _statusValue.Text = IssueStatusDisplay.GetDisplayName(issue.Status);
             _priorityValue.Text = Loc.Priority(issue.Priority);
             _statusPill.SetPill(
@@ -3989,6 +4285,27 @@ namespace BIMIssueManager.AddIn.Presentation
             _dueDateValue.Font = IsOverdue(issue)
                 ? UiTheme.EmphasizedFont
                 : UiTheme.BodyFont;
+            _startDateValue.Text = issue.StartDate.HasValue
+                ? Loc.FormatShortDate(issue.StartDate.Value)
+                : Loc.Get("Common.NotSet");
+            var typeLabel = Loc.IssueTypeLabel(issue.IssueType);
+            var subtypeLabel = Loc.IssueSubtypeLabel(issue.IssueSubtype);
+            if (string.IsNullOrWhiteSpace(typeLabel) && string.IsNullOrWhiteSpace(subtypeLabel))
+            {
+                _typeValue.Text = Loc.Get("Common.NotSet");
+            }
+            else if (!string.IsNullOrWhiteSpace(typeLabel) && !string.IsNullOrWhiteSpace(subtypeLabel))
+            {
+                _typeValue.Text = typeLabel + " / " + subtypeLabel;
+            }
+            else
+            {
+                _typeValue.Text = !string.IsNullOrWhiteSpace(typeLabel) ? typeLabel : subtypeLabel;
+            }
+
+            _watchersValue.Text = issue.Watchers != null && issue.Watchers.Count > 0
+                ? string.Join(", ", issue.Watchers)
+                : Loc.Get("Common.None");
             _sourceValue.Text = issue.SourceType == IssueSourceType.Manual
                 ? Loc.Source(IssueSourceType.Manual)
                 : string.Format(
@@ -4562,7 +4879,13 @@ namespace BIMIssueManager.AddIn.Presentation
 
         private void SyncPushpinOverlayStore(IEnumerable<Issue> visibleIssues)
         {
-            IssuePinOverlayStore.SetPins(visibleIssues);
+            IEnumerable<Issue> pins = visibleIssues;
+            if (_hideDraftPushpins && pins != null)
+            {
+                pins = pins.Where(issue => issue != null && issue.IsPublished).ToList();
+            }
+
+            IssuePinOverlayStore.SetPins(pins);
             IssuePinOverlayStore.RequestOverlayRedraw(GetActiveDocumentForModel(false));
         }
 
@@ -4862,7 +5185,7 @@ namespace BIMIssueManager.AddIn.Presentation
             StartNewIssuePinPlacement();
         }
 
-        private void StartNewIssuePinPlacement()
+        private void StartNewIssuePinPlacement(IssueTemplate template = null)
         {
             if (!EnsureDatabaseReady())
             {
@@ -4877,11 +5200,13 @@ namespace BIMIssueManager.AddIn.Presentation
 
             if (IssuePinOverlayStore.PlacementMode == PinPlacementMode.NewIssue)
             {
+                _pendingNewIssueTemplate = null;
                 IssuePinOverlayStore.CancelPinPlacement(document);
                 NotifyPinPlacementCancelled();
                 return;
             }
 
+            _pendingNewIssueTemplate = template?.Clone();
             if (IssuePinOverlayStore.BeginPinPlacement(document, PinPlacementMode.NewIssue))
             {
                 if (_statusInfoLabel != null)
@@ -4894,17 +5219,20 @@ namespace BIMIssueManager.AddIn.Presentation
                 return;
             }
 
-            OpenNewIssueEditorDirect();
+            var fallbackTemplate = _pendingNewIssueTemplate;
+            _pendingNewIssueTemplate = null;
+            OpenNewIssueEditorDirect(fallbackTemplate);
         }
 
-        private void OpenNewIssueEditorDirect()
+        private void OpenNewIssueEditorDirect(IssueTemplate template = null)
         {
             if (!EnsureDatabaseReady())
             {
                 return;
             }
 
-            using (var dialog = new IssueEditorForm(null, true, _modelKey))
+            _pendingNewIssueTemplate = null;
+            using (var dialog = new IssueEditorForm(null, true, _modelKey, template, GetKnownTeamMembers()))
             {
                 if (dialog.ShowDialog(this) != DialogResult.OK)
                 {
@@ -5026,6 +5354,8 @@ namespace BIMIssueManager.AddIn.Presentation
                     }
                 }
 
+                var template = _pendingNewIssueTemplate;
+                _pendingNewIssueTemplate = null;
                 using (var dialog = new IssueEditorForm(
                     null,
                     true,
@@ -5035,7 +5365,9 @@ namespace BIMIssueManager.AddIn.Presentation
                     result.X,
                     result.Y,
                     result.Z,
-                    result.ElementName))
+                    result.ElementName,
+                    template,
+                    GetKnownTeamMembers()))
                 {
                     if (dialog.ShowDialog(this) != DialogResult.OK)
                     {
@@ -5049,6 +5381,7 @@ namespace BIMIssueManager.AddIn.Presentation
 
         internal void NotifyPinPlacementCancelled()
         {
+            _pendingNewIssueTemplate = null;
             if (_statusInfoLabel != null && !IsDisposed && !Disposing)
             {
                 _statusInfoLabel.Text = Loc.Text(
@@ -5075,7 +5408,7 @@ namespace BIMIssueManager.AddIn.Presentation
                 return;
             }
 
-            using (var dialog = new IssueEditorForm(issue, false, _modelKey))
+            using (var dialog = new IssueEditorForm(issue, false, _modelKey, null, GetKnownTeamMembers()))
             {
                 if (dialog.ShowDialog(this) != DialogResult.OK)
                 {

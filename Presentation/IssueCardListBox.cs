@@ -301,12 +301,47 @@ namespace BIMIssueManager.AddIn.Presentation
                 idText += " · " + statusText + " · " + priorityText;
             }
 
-            DrawText(
-                graphics,
-                idText,
-                UiTheme.SmallBoldFont,
-                UiTheme.Ink3,
-                new Rectangle(line1.X, line1.Y, Math.Max(1, pillsRight - line1.X), line1.Height));
+            var idAreaWidth = Math.Max(1, pillsRight - line1.X);
+            if (!issue.IsPublished)
+            {
+                var idMeasured = TextRenderer.MeasureText(graphics, idText, UiTheme.SmallBoldFont).Width + 4;
+                var draftText = Loc.Get("Card.DraftBadge");
+                var draftPillWidth = MeasurePill(graphics, draftText);
+                if (idAreaWidth > idMeasured + draftPillWidth + 6)
+                {
+                    DrawText(
+                        graphics,
+                        idText,
+                        UiTheme.SmallBoldFont,
+                        UiTheme.Ink3,
+                        new Rectangle(line1.X, line1.Y, idMeasured, line1.Height));
+                    UiTheme.DrawPill(
+                        graphics,
+                        new Rectangle(line1.X + idMeasured + 2, line1.Y, draftPillWidth, PillHeight),
+                        draftText,
+                        UiTheme.Warn,
+                        UiTheme.WarnSoft,
+                        UiTheme.MicroBoldFont);
+                }
+                else
+                {
+                    DrawText(
+                        graphics,
+                        idText + " · " + draftText,
+                        UiTheme.SmallBoldFont,
+                        UiTheme.Warn,
+                        new Rectangle(line1.X, line1.Y, idAreaWidth, line1.Height));
+                }
+            }
+            else
+            {
+                DrawText(
+                    graphics,
+                    idText,
+                    UiTheme.SmallBoldFont,
+                    UiTheme.Ink3,
+                    new Rectangle(line1.X, line1.Y, idAreaWidth, line1.Height));
+            }
 
             // Line 2: title.
             var y = line1.Bottom + 2;
@@ -323,9 +358,17 @@ namespace BIMIssueManager.AddIn.Presentation
                 ? Loc.Get("Common.Unassigned")
                 : issue.Assignee;
             var commentCount = _commentCountProvider == null ? 0 : _commentCountProvider(issue.Id);
-            var commentSuffix = commentCount > 0
-                ? " · 💬 " + commentCount.ToString(CultureInfo.CurrentCulture)
-                : string.Empty;
+            var watcherCount = issue.Watchers == null ? 0 : issue.Watchers.Count;
+            var commentSuffix = string.Empty;
+            if (commentCount > 0)
+            {
+                commentSuffix += " · 💬 " + commentCount.ToString(CultureInfo.CurrentCulture);
+            }
+
+            if (watcherCount > 0)
+            {
+                commentSuffix += " · 👁 " + watcherCount.ToString(CultureInfo.CurrentCulture);
+            }
             var dueText = issue.DueDate.HasValue
                 ? Loc.Format("Card.DuePrefix", Loc.FormatShortDate(issue.DueDate.Value))
                 : string.Empty;
@@ -441,19 +484,22 @@ namespace BIMIssueManager.AddIn.Presentation
 
         private static string BuildLocationText(Issue issue)
         {
+            var typePrefix = string.IsNullOrWhiteSpace(issue.IssueType)
+                ? string.Empty
+                : Loc.IssueTypeLabel(issue.IssueType) + " · ";
             var hasLevel = !string.IsNullOrWhiteSpace(issue.Level);
             var hasLocation = !string.IsNullOrWhiteSpace(issue.Location);
             if (hasLevel && hasLocation)
             {
-                return issue.Level + " · " + issue.Location;
+                return typePrefix + issue.Level + " · " + issue.Location;
             }
 
             if (hasLevel)
             {
-                return issue.Level;
+                return typePrefix + issue.Level;
             }
 
-            return hasLocation ? issue.Location : Loc.Get("Card.NoLocation");
+            return typePrefix + (hasLocation ? issue.Location : Loc.Get("Card.NoLocation"));
         }
 
         private static int MeasurePill(Graphics graphics, string text)

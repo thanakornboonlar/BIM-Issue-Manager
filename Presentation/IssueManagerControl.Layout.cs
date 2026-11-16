@@ -19,6 +19,9 @@ namespace BIMIssueManager.AddIn.Presentation
         private Label _updatedCaptionLabel;
         private Label _sourceCaptionLabel;
         private Label _rootCauseCaptionLabel;
+        private Label _typeCaptionLabel;
+        private Label _startDateCaptionLabel;
+        private Label _watchersCaptionLabel;
         private Label _descriptionCaptionLabel;
 
         private static string GetLanguageToggleButtonText()
@@ -314,7 +317,10 @@ namespace BIMIssueManager.AddIn.Presentation
             _priorityFilter.Margin = new Padding(0, 1, 3, 1);
             _assigneeFilter.Margin = new Padding(0, 1, 3, 1);
             _dueFilter.Margin = new Padding(0, 1, 3, 1);
-            _sourceFilter.Margin = new Padding(0, 1, 5, 1);
+            _sourceFilter.Margin = new Padding(0, 1, 3, 1);
+            _typeFilter.Margin = new Padding(0, 1, 3, 1);
+            _visibilityFilter.Margin = new Padding(0, 1, 3, 1);
+            _watchersFilter.Margin = new Padding(0, 1, 5, 1);
             _viewMenuButton.Margin = new Padding(0, 1, 3, 1);
             _resetFiltersButton.Margin = new Padding(0, 1, 0, 1);
 
@@ -323,6 +329,9 @@ namespace BIMIssueManager.AddIn.Presentation
             _filterOptionsRow.Controls.Add(_assigneeFilter);
             _filterOptionsRow.Controls.Add(_dueFilter);
             _filterOptionsRow.Controls.Add(_sourceFilter);
+            _filterOptionsRow.Controls.Add(_typeFilter);
+            _filterOptionsRow.Controls.Add(_visibilityFilter);
+            _filterOptionsRow.Controls.Add(_watchersFilter);
             _filterOptionsRow.Controls.Add(_viewMenuButton);
             _filterOptionsRow.Controls.Add(_resetFiltersButton);
 
@@ -335,6 +344,9 @@ namespace BIMIssueManager.AddIn.Presentation
             _assigneeFilter.Click += AssigneeFilter_Click;
             _dueFilter.Click += DueFilter_Click;
             _sourceFilter.Click += SourceFilter_Click;
+            _typeFilter.Click += TypeFilter_Click;
+            _visibilityFilter.Click += VisibilityFilter_Click;
+            _watchersFilter.Click += WatchersFilter_Click;
             _gridSizeSelector.SelectedIndexChanged += (sender, args) => ApplyGridSize();
             _rowSizeSelector.SelectedIndexChanged += (sender, args) => ApplyRowSize();
             ApplyGridSize();
@@ -535,8 +547,11 @@ namespace BIMIssueManager.AddIn.Presentation
                 Padding = new Padding(0),
                 WrapContents = false
             };
+            _draftPill.Margin = new Padding(0, 0, 6, 0);
+            _draftPill.Visible = false;
             _statusPill.Margin = new Padding(0, 0, 6, 0);
             _priorityPill.Margin = new Padding(0, 0, 0, 0);
+            pillsFlow.Controls.Add(_draftPill);
             pillsFlow.Controls.Add(_statusPill);
             pillsFlow.Controls.Add(_priorityPill);
 
@@ -609,9 +624,12 @@ namespace BIMIssueManager.AddIn.Presentation
             _levelField = CreateDetailField(Localization.Loc.Get("Detail.Level"), _levelValue, out _levelCaptionLabel);
             _locationField = CreateDetailField(Localization.Loc.Get("Detail.Location"), _locationValue, out _locationCaptionLabel);
             _assigneeField = CreateDetailField(Localization.Loc.Get("Detail.Assignee"), _assigneeValue, out _assigneeCaptionLabel);
+            _watchersField = CreateDetailField(Localization.Loc.Get("Detail.Watchers"), _watchersValue, out _watchersCaptionLabel);
+            _startDateField = CreateDetailField(Localization.Loc.Get("Detail.StartDate"), _startDateValue, out _startDateCaptionLabel);
             _dueDateField = CreateDetailField(Localization.Loc.Get("Detail.DueDate"), _dueDateValue, out _dueDateCaptionLabel);
             _createdField = CreateDetailField(Localization.Loc.Get("Detail.Created"), _createdValue, out _createdCaptionLabel);
             _updatedField = CreateDetailField(Localization.Loc.Get("Detail.Updated"), _updatedValue, out _updatedCaptionLabel);
+            _typeField = CreateDetailField(Localization.Loc.Get("Detail.Type"), _typeValue, out _typeCaptionLabel);
             _sourceField = CreateDetailField(Localization.Loc.Get("Detail.Source"), _sourceValue, out _sourceCaptionLabel);
             _rootCauseField = CreateDetailField(Localization.Loc.Get("Detail.RootCause"), _rootCauseComboBox, out _rootCauseCaptionLabel);
             _descriptionField = CreateDescriptionField();
@@ -643,7 +661,9 @@ namespace BIMIssueManager.AddIn.Presentation
                 _detailsBodyTable.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
                 _detailsBodyTable.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
 
-                _detailsBodyTable.RowCount = 6;
+                _detailsBodyTable.RowCount = 8;
+                _detailsBodyTable.RowStyles.Add(new RowStyle(SizeType.Absolute, 46));
+                _detailsBodyTable.RowStyles.Add(new RowStyle(SizeType.Absolute, 46));
                 _detailsBodyTable.RowStyles.Add(new RowStyle(SizeType.Absolute, 46));
                 _detailsBodyTable.RowStyles.Add(new RowStyle(SizeType.Absolute, 46));
                 _detailsBodyTable.RowStyles.Add(new RowStyle(SizeType.Absolute, 46));
@@ -653,15 +673,19 @@ namespace BIMIssueManager.AddIn.Presentation
 
                 _detailsBodyTable.Controls.Add(_levelField, 0, 0);
                 _detailsBodyTable.Controls.Add(_locationField, 1, 0);
-                _detailsBodyTable.Controls.Add(_assigneeField, 0, 1);
-                _detailsBodyTable.Controls.Add(_dueDateField, 1, 1);
-                _detailsBodyTable.Controls.Add(_createdField, 0, 2);
-                _detailsBodyTable.Controls.Add(_updatedField, 1, 2);
-                _detailsBodyTable.Controls.Add(_sourceField, 0, 3);
-                _detailsBodyTable.Controls.Add(_rootCauseField, 1, 3);
-                _detailsBodyTable.Controls.Add(_descriptionField, 0, 4);
+                _detailsBodyTable.Controls.Add(_typeField, 0, 1);
+                _detailsBodyTable.Controls.Add(_rootCauseField, 1, 1);
+                _detailsBodyTable.Controls.Add(_assigneeField, 0, 2);
+                _detailsBodyTable.Controls.Add(_watchersField, 1, 2);
+                _detailsBodyTable.Controls.Add(_startDateField, 0, 3);
+                _detailsBodyTable.Controls.Add(_dueDateField, 1, 3);
+                _detailsBodyTable.Controls.Add(_createdField, 0, 4);
+                _detailsBodyTable.Controls.Add(_updatedField, 1, 4);
+                _detailsBodyTable.Controls.Add(_sourceField, 0, 5);
+                _detailsBodyTable.SetColumnSpan(_sourceField, 2);
+                _detailsBodyTable.Controls.Add(_descriptionField, 0, 6);
                 _detailsBodyTable.SetColumnSpan(_descriptionField, 2);
-                _detailsBodyTable.Controls.Add(_commentsField, 0, 5);
+                _detailsBodyTable.Controls.Add(_commentsField, 0, 7);
                 _detailsBodyTable.SetColumnSpan(_commentsField, 2);
             }
             else
@@ -672,7 +696,8 @@ namespace BIMIssueManager.AddIn.Presentation
                     _detailsBodyTable.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 25));
                 }
 
-                _detailsBodyTable.RowCount = 3;
+                _detailsBodyTable.RowCount = 4;
+                _detailsBodyTable.RowStyles.Add(new RowStyle(SizeType.Absolute, 46));
                 _detailsBodyTable.RowStyles.Add(new RowStyle(SizeType.Absolute, 46));
                 _detailsBodyTable.RowStyles.Add(new RowStyle(SizeType.Absolute, 46));
                 _detailsBodyTable.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
@@ -680,14 +705,18 @@ namespace BIMIssueManager.AddIn.Presentation
                 _detailsBodyTable.Controls.Add(_levelField, 0, 0);
                 _detailsBodyTable.Controls.Add(_locationField, 1, 0);
                 _detailsBodyTable.Controls.Add(_assigneeField, 2, 0);
-                _detailsBodyTable.Controls.Add(_dueDateField, 3, 0);
-                _detailsBodyTable.Controls.Add(_createdField, 0, 1);
-                _detailsBodyTable.Controls.Add(_updatedField, 1, 1);
-                _detailsBodyTable.Controls.Add(_sourceField, 2, 1);
+                _detailsBodyTable.Controls.Add(_watchersField, 3, 0);
+                _detailsBodyTable.Controls.Add(_typeField, 0, 1);
+                _detailsBodyTable.Controls.Add(_startDateField, 1, 1);
+                _detailsBodyTable.Controls.Add(_dueDateField, 2, 1);
                 _detailsBodyTable.Controls.Add(_rootCauseField, 3, 1);
-                _detailsBodyTable.Controls.Add(_descriptionField, 0, 2);
+                _detailsBodyTable.Controls.Add(_createdField, 0, 2);
+                _detailsBodyTable.Controls.Add(_updatedField, 1, 2);
+                _detailsBodyTable.Controls.Add(_sourceField, 2, 2);
+                _detailsBodyTable.SetColumnSpan(_sourceField, 2);
+                _detailsBodyTable.Controls.Add(_descriptionField, 0, 3);
                 _detailsBodyTable.SetColumnSpan(_descriptionField, 2);
-                _detailsBodyTable.Controls.Add(_commentsField, 2, 2);
+                _detailsBodyTable.Controls.Add(_commentsField, 2, 3);
                 _detailsBodyTable.SetColumnSpan(_commentsField, 2);
             }
 
@@ -821,7 +850,7 @@ namespace BIMIssueManager.AddIn.Presentation
                 _detailsRootTable.RowStyles[0].Height = headerHeight;
             }
 
-            var metaHeight = _isCompactDetailsLayout ? 190 : 98;
+            var metaHeight = _isCompactDetailsLayout ? 282 : 144;
             var minDescriptionHeight = _isCompactDetailsLayout ? 230 : 120;
             var requiredHeight = headerHeight + metaHeight + minDescriptionHeight;
             var availableHeight = Math.Max(

@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Drawing;
+using System.Linq;
 using System.Runtime.InteropServices;
 using System.Windows.Forms;
 using Autodesk.Navisworks.Api;
@@ -21,19 +22,28 @@ namespace BIMIssueManager.AddIn.Presentation
         private readonly double? _pinY;
         private readonly double? _pinZ;
         private readonly string _pickedPinElementName;
+        private readonly IssueTemplate _template;
+        private readonly IList<string> _knownWatchers;
         private readonly TextBox _titleTextBox;
+        private readonly CheckBox _saveAsDraftCheckBox;
         private readonly TextBox _descriptionTextBox;
+        private readonly ComboBox _typeComboBox;
+        private readonly ComboBox _subtypeComboBox;
         private readonly ComboBox _statusComboBox;
         private readonly ComboBox _priorityComboBox;
         private readonly TextBox _assigneeTextBox;
+        private readonly DateTimePicker _startDatePicker;
         private readonly DateTimePicker _dueDatePicker;
         private readonly TextBox _levelTextBox;
         private readonly TextBox _locationTextBox;
         private readonly ComboBox _rootCauseComboBox;
+        private readonly TextBox _watchersTextBox;
+        private readonly Button _pickWatchersButton;
         private readonly ListBox _imagesListBox;
         private readonly List<CapturedViewEntry> _capturedEntries = new List<CapturedViewEntry>();
         private IssueStatus _selectedStatus = IssueStatus.Open;
         private IssuePriority _selectedPriority = IssuePriority.Normal;
+        private bool _suppressTypeEvents;
 
         public Issue ResultIssue { get; private set; }
         public IList<Bitmap> CapturedSnapshots
@@ -62,8 +72,13 @@ namespace BIMIssueManager.AddIn.Presentation
         {
         }
 
-        internal IssueEditorForm(Issue issue, bool isNewIssue, string modelKey)
-            : this(issue, isNewIssue, modelKey, null, null, null, null, null, null)
+        internal IssueEditorForm(
+            Issue issue,
+            bool isNewIssue,
+            string modelKey,
+            IssueTemplate template = null,
+            IEnumerable<string> knownWatchers = null)
+            : this(issue, isNewIssue, modelKey, null, null, null, null, null, null, template, knownWatchers)
         {
         }
 
@@ -76,7 +91,9 @@ namespace BIMIssueManager.AddIn.Presentation
             double? initialPinX,
             double? initialPinY,
             double? initialPinZ,
-            string pickedPinElementName)
+            string pickedPinElementName,
+            IssueTemplate template = null,
+            IEnumerable<string> knownWatchers = null)
         {
             if (!isNewIssue && issue == null)
             {
@@ -86,6 +103,10 @@ namespace BIMIssueManager.AddIn.Presentation
             _originalIssue = isNewIssue ? null : issue;
             _modelKey = modelKey;
             _isNewIssue = isNewIssue;
+            _template = template;
+            _knownWatchers = Issue.NormalizeWatchers(knownWatchers)
+                .OrderBy(name => name, StringComparer.OrdinalIgnoreCase)
+                .ToList();
             _sourceType = issue == null
                 ? IssueSourceType.Manual
                 : issue.SourceType;
@@ -100,10 +121,38 @@ namespace BIMIssueManager.AddIn.Presentation
             _pinZ = initialPinZ ?? issue?.PinZ;
             _pickedPinElementName = pickedPinElementName;
             _titleTextBox = new TextBox();
+            _saveAsDraftCheckBox = new CheckBox
+            {
+                AutoSize = true,
+                Font = UiTheme.SmallBoldFont,
+                ForeColor = UiTheme.Warn,
+                Text = Loc.Get("Editor.SaveAsDraft"),
+                UseMnemonic = false
+            };
             _descriptionTextBox = new TextBox
             {
                 Multiline = true,
                 ScrollBars = ScrollBars.Vertical
+            };
+            _typeComboBox = new ComboBox
+            {
+                DropDownStyle = ComboBoxStyle.DropDown
+            };
+            _typeComboBox.Items.Add(string.Empty);
+            foreach (var presetType in IssueTypePresets.AllTypes)
+            {
+                _typeComboBox.Items.Add(Loc.IssueTypeLabel(presetType));
+            }
+            _subtypeComboBox = new ComboBox
+            {
+                DropDownStyle = ComboBoxStyle.DropDown
+            };
+            _typeComboBox.TextChanged += (sender, args) =>
+            {
+                if (!_suppressTypeEvents)
+                {
+                    RefreshSubtypeItems(_typeComboBox.Text, _subtypeComboBox.Text);
+                }
             };
             _statusComboBox = new ComboBox
             {
@@ -143,12 +192,26 @@ namespace BIMIssueManager.AddIn.Presentation
             {
                 _rootCauseComboBox.Items.Add(Loc.RootCausePresetLabel(preset));
             }
+            _startDatePicker = new DateTimePicker
+            {
+                Format = DateTimePickerFormat.Short,
+                ShowCheckBox = true,
+                Checked = false
+            };
             _dueDatePicker = new DateTimePicker
             {
                 Format = DateTimePickerFormat.Short,
                 ShowCheckBox = true,
                 Checked = false
             };
+            _watchersTextBox = new TextBox();
+            _pickWatchersButton = new Button
+            {
+                AutoSize = true,
+                Text = Loc.Get("Editor.WatchersPick")
+            };
+            UiTheme.StyleActionButton(_pickWatchersButton);
+            _pickWatchersButton.Click += PickWatchersButton_Click;
             _imagesListBox = new ListBox
             {
                 Dock = DockStyle.Fill,
@@ -165,7 +228,7 @@ namespace BIMIssueManager.AddIn.Presentation
             MinimizeBox = false;
             MaximizeBox = false;
             ShowInTaskbar = false;
-            ClientSize = new Size(700, 710);
+            ClientSize = new Size(720, 790);
             UiTheme.ApplyForm(this);
 
             BuildLayout();
@@ -310,48 +373,187 @@ namespace BIMIssueManager.AddIn.Presentation
                 ColumnCount = 1,
                 Dock = DockStyle.Fill,
                 Padding = new Padding(16, 10, 16, 6),
-                RowCount = 7
+                RowCount = 9
             };
-            body.RowStyles.Add(new RowStyle(SizeType.Absolute, 50));
-            body.RowStyles.Add(new RowStyle(SizeType.Absolute, 132));
-            body.RowStyles.Add(new RowStyle(SizeType.Absolute, 50));
-            body.RowStyles.Add(new RowStyle(SizeType.Absolute, 50));
-            body.RowStyles.Add(new RowStyle(SizeType.Absolute, 50));
-            body.RowStyles.Add(new RowStyle(SizeType.Absolute, 50));
+            body.RowStyles.Add(new RowStyle(SizeType.Absolute, 52));
+            body.RowStyles.Add(new RowStyle(SizeType.Absolute, 88));
+            body.RowStyles.Add(new RowStyle(SizeType.Absolute, 48));
+            body.RowStyles.Add(new RowStyle(SizeType.Absolute, 48));
+            body.RowStyles.Add(new RowStyle(SizeType.Absolute, 48));
+            body.RowStyles.Add(new RowStyle(SizeType.Absolute, 48));
+            body.RowStyles.Add(new RowStyle(SizeType.Absolute, 48));
+            body.RowStyles.Add(new RowStyle(SizeType.Absolute, 48));
             body.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
 
-            body.Controls.Add(
-                CreateFieldBlock(Loc.Get("Editor.FieldTitle"), _titleTextBox, new Padding(0, 2, 0, 2)),
-                0,
-                0);
+            body.Controls.Add(CreateTitleAndDraftBlock(), 0, 0);
             body.Controls.Add(
                 CreateFieldBlock(Loc.Get("Editor.FieldDescription"), _descriptionTextBox, new Padding(0, 2, 0, 2)),
                 0,
                 1);
             body.Controls.Add(
                 CreateFieldRow(
-                    CreateFieldBlock(Loc.Get("Editor.FieldStatus"), _statusComboBox, new Padding(0, 2, 8, 2)),
-                    CreateFieldBlock(Loc.Get("Editor.FieldPriority"), _priorityComboBox, new Padding(8, 2, 0, 2))),
+                    CreateFieldBlock(Loc.Get("Editor.FieldType"), _typeComboBox, new Padding(0, 2, 8, 2)),
+                    CreateFieldBlock(Loc.Get("Editor.FieldSubtype"), _subtypeComboBox, new Padding(8, 2, 0, 2))),
                 0,
                 2);
             body.Controls.Add(
                 CreateFieldRow(
-                    CreateFieldBlock(Loc.Get("Editor.FieldAssignee"), _assigneeTextBox, new Padding(0, 2, 8, 2)),
-                    CreateFieldBlock(Loc.Get("Editor.FieldDueDate"), _dueDatePicker, new Padding(8, 2, 0, 2))),
+                    CreateFieldBlock(Loc.Get("Editor.FieldStatus"), _statusComboBox, new Padding(0, 2, 8, 2)),
+                    CreateFieldBlock(Loc.Get("Editor.FieldPriority"), _priorityComboBox, new Padding(8, 2, 0, 2))),
                 0,
                 3);
+            body.Controls.Add(
+                CreateFieldRow(
+                    CreateFieldBlock(Loc.Get("Editor.FieldAssignee"), _assigneeTextBox, new Padding(0, 2, 8, 2)),
+                    CreateFieldBlock(Loc.Get("Editor.FieldRootCause"), _rootCauseComboBox, new Padding(8, 2, 0, 2))),
+                0,
+                4);
+            body.Controls.Add(
+                CreateFieldRow(
+                    CreateFieldBlock(Loc.Get("Editor.FieldStartDate"), _startDatePicker, new Padding(0, 2, 8, 2)),
+                    CreateFieldBlock(Loc.Get("Editor.FieldDueDate"), _dueDatePicker, new Padding(8, 2, 0, 2))),
+                0,
+                5);
             body.Controls.Add(
                 CreateFieldRow(
                     CreateFieldBlock(Loc.Get("Editor.FieldLevel"), _levelTextBox, new Padding(0, 2, 8, 2)),
                     CreateFieldBlock(Loc.Get("Editor.FieldLocation"), _locationTextBox, new Padding(8, 2, 0, 2))),
                 0,
-                4);
-            body.Controls.Add(
-                CreateFieldBlock(Loc.Get("Editor.FieldRootCause"), _rootCauseComboBox, new Padding(0, 2, 0, 2)),
-                0,
-                5);
-            body.Controls.Add(CreateViewsBlock(), 0, 6);
+                6);
+            body.Controls.Add(CreateWatchersBlock(), 0, 7);
+            body.Controls.Add(CreateViewsBlock(), 0, 8);
             return body;
+        }
+
+        private Control CreateTitleAndDraftBlock()
+        {
+            UiTheme.StyleInput(_titleTextBox);
+            _titleTextBox.Dock = DockStyle.Fill;
+            _titleTextBox.Margin = new Padding(0, 2, 0, 0);
+
+            var block = new TableLayoutPanel
+            {
+                BackColor = UiTheme.Canvas,
+                ColumnCount = 2,
+                Dock = DockStyle.Fill,
+                Margin = new Padding(0, 2, 0, 2),
+                RowCount = 2
+            };
+            block.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+            block.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+            block.RowStyles.Add(new RowStyle(SizeType.Absolute, 20));
+            block.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+
+            block.Controls.Add(UiTheme.CreateFieldCaption(Loc.Get("Editor.FieldTitle")), 0, 0);
+            block.Controls.Add(_saveAsDraftCheckBox, 1, 0);
+            block.Controls.Add(_titleTextBox, 0, 1);
+            block.SetColumnSpan(_titleTextBox, 2);
+            return block;
+        }
+
+        private Control CreateWatchersBlock()
+        {
+            UiTheme.StyleInput(_watchersTextBox);
+            _watchersTextBox.Dock = DockStyle.Fill;
+            _watchersTextBox.Margin = new Padding(0, 2, 6, 0);
+
+            var inputRow = new TableLayoutPanel
+            {
+                BackColor = UiTheme.Canvas,
+                ColumnCount = 2,
+                Dock = DockStyle.Fill,
+                Margin = new Padding(0),
+                RowCount = 1
+            };
+            inputRow.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+            inputRow.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+            inputRow.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+            _pickWatchersButton.Margin = new Padding(0, 1, 0, 0);
+            inputRow.Controls.Add(_watchersTextBox, 0, 0);
+            inputRow.Controls.Add(_pickWatchersButton, 1, 0);
+
+            var block = new TableLayoutPanel
+            {
+                BackColor = UiTheme.Canvas,
+                ColumnCount = 1,
+                Dock = DockStyle.Fill,
+                Margin = new Padding(0, 2, 0, 2),
+                RowCount = 2
+            };
+            block.RowStyles.Add(new RowStyle(SizeType.Absolute, 16));
+            block.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+            block.Controls.Add(UiTheme.CreateFieldCaption(Loc.Get("Editor.FieldWatchers")), 0, 0);
+            block.Controls.Add(inputRow, 0, 1);
+            return block;
+        }
+
+        private void RefreshSubtypeItems(string typeInput, string keepSubtypeText)
+        {
+            var canonicalType = Loc.IssueTypeCanonicalFromInput(typeInput);
+            _subtypeComboBox.Items.Clear();
+            _subtypeComboBox.Items.Add(string.Empty);
+            foreach (var subtype in IssueTypePresets.GetSubtypes(canonicalType))
+            {
+                _subtypeComboBox.Items.Add(Loc.IssueSubtypeLabel(subtype));
+            }
+
+            _subtypeComboBox.Text = keepSubtypeText ?? string.Empty;
+        }
+
+        private void PickWatchersButton_Click(object sender, EventArgs e)
+        {
+            var currentWatchers = new HashSet<string>(
+                Issue.ParseWatchersText(_watchersTextBox.Text),
+                StringComparer.OrdinalIgnoreCase);
+            var candidates = Issue.NormalizeWatchers(_knownWatchers.Concat(currentWatchers))
+                .OrderBy(name => name, StringComparer.OrdinalIgnoreCase)
+                .ToList();
+
+            var menu = new ContextMenuStrip { Font = UiTheme.BodyFont, ShowImageMargin = true };
+            if (candidates.Count == 0)
+            {
+                var emptyItem = new ToolStripMenuItem(Loc.Text("No team names found yet — type names above.", "ยังไม่มีรายชื่อในโปรเจกต์ — พิมพ์ชื่อในช่องด้านซ้ายได้โดยตรง"))
+                {
+                    Enabled = false
+                };
+                menu.Items.Add(emptyItem);
+            }
+            else
+            {
+                foreach (var candidate in candidates)
+                {
+                    var name = candidate;
+                    var item = new ToolStripMenuItem(name)
+                    {
+                        Checked = currentWatchers.Contains(name),
+                        CheckOnClick = true
+                    };
+                    item.CheckedChanged += (s, args) =>
+                    {
+                        var updated = new HashSet<string>(
+                            Issue.ParseWatchersText(_watchersTextBox.Text),
+                            StringComparer.OrdinalIgnoreCase);
+                        if (item.Checked)
+                        {
+                            updated.Add(name);
+                        }
+                        else
+                        {
+                            updated.Remove(name);
+                        }
+
+                        var ordered = Issue.NormalizeWatchers(
+                            Issue.ParseWatchersText(_watchersTextBox.Text)
+                                .Where(updated.Contains)
+                                .Concat(updated));
+                        _watchersTextBox.Text = string.Join("; ", ordered);
+                    };
+                    menu.Items.Add(item);
+                }
+            }
+
+            menu.Closed += (s, args) => menu.Dispose();
+            menu.Show(_pickWatchersButton, new Point(0, _pickWatchersButton.Height));
         }
 
         private static Control CreateFieldRow(Control left, Control right)
@@ -679,8 +881,43 @@ namespace BIMIssueManager.AddIn.Presentation
         {
             if (issue == null)
             {
+                if (_template != null)
+                {
+                    _titleTextBox.Text = _template.TitlePrefix ?? string.Empty;
+                    _descriptionTextBox.Text = _template.DefaultDescription ?? string.Empty;
+                    _selectedStatus = _template.DefaultStatus;
+                    _selectedPriority = _template.DefaultPriority;
+                    _assigneeTextBox.Text = _template.DefaultAssignee ?? string.Empty;
+                    _rootCauseComboBox.Text = Loc.RootCausePresetLabel(_template.DefaultRootCause ?? string.Empty);
+                    _suppressTypeEvents = true;
+                    try
+                    {
+                        _typeComboBox.Text = Loc.IssueTypeLabel(_template.IssueType ?? string.Empty);
+                        RefreshSubtypeItems(
+                            _typeComboBox.Text,
+                            Loc.IssueSubtypeLabel(_template.IssueSubtype ?? string.Empty));
+                    }
+                    finally
+                    {
+                        _suppressTypeEvents = false;
+                    }
+
+                    _watchersTextBox.Text = _template.WatchersDisplay;
+                    _startDatePicker.Value = DateTime.Today;
+                    _startDatePicker.Checked = true;
+                    if (_template.DefaultDueDaysOffset.HasValue)
+                    {
+                        _dueDatePicker.Value = DateTime.Today.AddDays(_template.DefaultDueDaysOffset.Value);
+                        _dueDatePicker.Checked = true;
+                    }
+
+                    _saveAsDraftCheckBox.Checked = !_template.DefaultIsPublished;
+                    return;
+                }
+
                 _selectedStatus = IssueStatus.Open;
                 _selectedPriority = IssuePriority.Normal;
+                _saveAsDraftCheckBox.Checked = false;
                 return;
             }
 
@@ -692,6 +929,27 @@ namespace BIMIssueManager.AddIn.Presentation
             _levelTextBox.Text = issue.Level;
             _locationTextBox.Text = issue.Location;
             _rootCauseComboBox.Text = Loc.RootCausePresetLabel(issue.RootCause ?? string.Empty);
+            _suppressTypeEvents = true;
+            try
+            {
+                _typeComboBox.Text = Loc.IssueTypeLabel(issue.IssueType ?? string.Empty);
+                RefreshSubtypeItems(
+                    _typeComboBox.Text,
+                    Loc.IssueSubtypeLabel(issue.IssueSubtype ?? string.Empty));
+            }
+            finally
+            {
+                _suppressTypeEvents = false;
+            }
+
+            _watchersTextBox.Text = issue.WatchersDisplay;
+            _saveAsDraftCheckBox.Checked = !issue.IsPublished;
+            if (issue.StartDate.HasValue)
+            {
+                _startDatePicker.Value = issue.StartDate.Value;
+                _startDatePicker.Checked = true;
+            }
+
             if (issue.DueDate.HasValue)
             {
                 _dueDatePicker.Value = issue.DueDate.Value;
@@ -720,12 +978,30 @@ namespace BIMIssueManager.AddIn.Presentation
                 ? (IssuePriority)_priorityComboBox.SelectedItem
                 : _selectedPriority;
             var assignee = _assigneeTextBox.Text;
+            DateTime? startDate = _startDatePicker.Checked
+                ? (DateTime?)_startDatePicker.Value.Date
+                : null;
             DateTime? dueDate = _dueDatePicker.Checked
                 ? (DateTime?)_dueDatePicker.Value.Date
                 : null;
+            if (startDate.HasValue && dueDate.HasValue && startDate.Value > dueDate.Value)
+            {
+                MessageBox.Show(
+                    this,
+                    Loc.Get("Editor.DateRangeInvalid"),
+                    Loc.Get("Common.AppTitle"),
+                    MessageBoxButtons.OK,
+                    MessageBoxIcon.Warning);
+                return;
+            }
+
             var level = _levelTextBox.Text;
             var location = _locationTextBox.Text;
             var rootCause = Loc.RootCauseCanonicalFromInput(_rootCauseComboBox.Text);
+            var issueType = Loc.IssueTypeCanonicalFromInput(_typeComboBox.Text);
+            var issueSubtype = Loc.IssueSubtypeCanonicalFromInput(_subtypeComboBox.Text);
+            var isPublished = !_saveAsDraftCheckBox.Checked;
+            var watchers = Issue.ParseWatchersText(_watchersTextBox.Text);
 
             try
             {
@@ -745,7 +1021,12 @@ namespace BIMIssueManager.AddIn.Presentation
                         rootCause,
                         _pinX,
                         _pinY,
-                        _pinZ)
+                        _pinZ,
+                        issueType,
+                        issueSubtype,
+                        startDate,
+                        isPublished,
+                        watchers)
                     : new Issue(
                         _originalIssue.Id,
                         title,
@@ -765,7 +1046,12 @@ namespace BIMIssueManager.AddIn.Presentation
                         rootCause,
                         _originalIssue.PinX,
                         _originalIssue.PinY,
-                        _originalIssue.PinZ);
+                        _originalIssue.PinZ,
+                        issueType,
+                        issueSubtype,
+                        startDate,
+                        isPublished,
+                        watchers);
 
                 DialogResult = DialogResult.OK;
                 Close();
