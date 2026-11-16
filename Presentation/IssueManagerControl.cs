@@ -995,6 +995,18 @@ namespace BIMIssueManager.AddIn.Presentation
             ((DataGridViewComboBoxColumn)_issuesGrid.Columns["Assignee"]).DataSource = assigneeOptions;
         }
 
+        protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
+        {
+            if ((keyData & Keys.KeyCode) == Keys.Escape && IssuePinOverlayStore.IsPlacingPin)
+            {
+                IssuePinOverlayStore.CancelPinPlacement(GetActiveDocumentForModel(false));
+                NotifyPinPlacementCancelled();
+                return true;
+            }
+
+            return base.ProcessCmdKey(ref msg, keyData);
+        }
+
         protected override void Dispose(bool disposing)
         {
             if (disposing)

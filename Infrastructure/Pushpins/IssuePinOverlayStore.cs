@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
+using System.Windows.Interop;
 using Autodesk.Navisworks.Api;
 using Autodesk.Navisworks.Api.Plugins;
 using BIMIssueManager.AddIn.Domain;
@@ -157,6 +158,9 @@ namespace BIMIssueManager.AddIn.Infrastructure.Pushpins
         private static bool _restorePinToolAfterPlacement;
         private static Tool _previousTool = Tool.Select;
         private static bool _hasPreviousTool;
+        private static WeakReference<Document> _placementDocument;
+        private static bool _escapeHookAttached;
+        private static bool _toolChangedHookAttached;
 
         public static bool IsEnabled
         {
@@ -294,6 +298,9 @@ namespace BIMIssueManager.AddIn.Infrastructure.Pushpins
 
         public static void Clear()
         {
+            Document doc = TryGetPlacementDocument();
+            DetachPlacementCancelHooks(doc);
+
             lock (SyncRoot)
             {
                 _pins = Array.Empty<IssuePinEntry>();
@@ -305,6 +312,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.Pushpins
                 _placementPreview = null;
                 _restorePinToolAfterPlacement = false;
                 _hasPreviousTool = false;
+                _placementDocument = null;
             }
         }
 
@@ -410,6 +418,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.Pushpins
                 _placementMode = mode;
                 _placementTargetIssueId = targetIssueId;
                 _placementPreview = null;
+                _placementDocument = new WeakReference<Document>(document);
             }
 
             if (!SetPinToolActive(document, true))
@@ -419,17 +428,27 @@ namespace BIMIssueManager.AddIn.Infrastructure.Pushpins
                     _placementMode = PinPlacementMode.None;
                     _placementTargetIssueId = null;
                     _placementPreview = null;
+                    _placementDocument = null;
                 }
 
                 return false;
             }
 
+            AttachPlacementCancelHooks(document);
             RequestOverlayRedraw(document);
             return true;
         }
 
         public static void CancelPinPlacement(Document document = null)
         {
+            CancelPinPlacement(document, restorePreviousTool: true);
+        }
+
+        private static void CancelPinPlacement(Document document, bool restorePreviousTool)
+        {
+            Document targetDoc = document ?? TryGetPlacementDocument();
+            DetachPlacementCancelHooks(targetDoc);
+
             bool restorePinTool;
             Tool previousTool;
             bool hasPreviousTool;
@@ -448,10 +467,15 @@ namespace BIMIssueManager.AddIn.Infrastructure.Pushpins
                 hasPreviousTool = _hasPreviousTool;
                 _restorePinToolAfterPlacement = false;
                 _hasPreviousTool = false;
+                _placementDocument = null;
             }
 
-            RestoreToolAfterPlacement(document, restorePinTool, previousTool, hasPreviousTool);
-            RequestOverlayRedraw(document);
+            if (restorePreviousTool)
+            {
+                RestoreToolAfterPlacement(targetDoc, restorePinTool, previousTool, hasPreviousTool);
+            }
+
+            RequestOverlayRedraw(targetDoc);
         }
 
         public static PinPlacementResult CompletePinPlacement(
@@ -465,6 +489,9 @@ namespace BIMIssueManager.AddIn.Infrastructure.Pushpins
             {
                 return null;
             }
+
+            Document targetDoc = document ?? TryGetPlacementDocument();
+            DetachPlacementCancelHooks(targetDoc);
 
             PinPlacementMode mode;
             Guid? targetIssueId;
@@ -483,10 +510,11 @@ namespace BIMIssueManager.AddIn.Infrastructure.Pushpins
                 hasPreviousTool = _hasPreviousTool;
                 _restorePinToolAfterPlacement = false;
                 _hasPreviousTool = false;
+                _placementDocument = null;
             }
 
-            RestoreToolAfterPlacement(document, restorePinTool, previousTool, hasPreviousTool);
-            RequestOverlayRedraw(document);
+            RestoreToolAfterPlacement(targetDoc, restorePinTool, previousTool, hasPreviousTool);
+            RequestOverlayRedraw(targetDoc);
 
             if (mode == PinPlacementMode.None)
             {
@@ -494,6 +522,122 @@ namespace BIMIssueManager.AddIn.Infrastructure.Pushpins
             }
 
             return new PinPlacementResult(mode, targetIssueId, x, y, z, elementName);
+        }
+
+        private static Document TryGetPlacementDocument()
+        {
+            WeakReference<Document> docRef;
+            lock (SyncRoot)
+            {
+                docRef = _placementDocument;
+            }
+
+            if (docRef != null && docRef.TryGetTarget(out Document doc) && doc != null && !doc.IsClear)
+            {
+                return doc;
+            }
+
+            try
+            {
+                Document active = Application.ActiveDocument;
+                return active != null && !active.IsClear ? active : null;
+            }
+            catch
+            {
+                return null;
+            }
+        }
+
+        private static void AttachPlacementCancelHooks(Document document)
+        {
+            if (!_escapeHookAttached)
+            {
+                try
+                {
+                    ComponentDispatcher.ThreadPreprocessMessage += OnThreadPreprocessMessage;
+                    _escapeHookAttached = true;
+                }
+                catch
+                {
+                    // Ignore in headless environments without a WPF dispatcher.
+                }
+            }
+
+            if (!_toolChangedHookAttached && document?.Tool != null)
+            {
+                try
+                {
+                    document.Tool.Changed += OnDocumentToolChanged;
+                    _toolChangedHookAttached = true;
+                }
+                catch
+                {
+                    // Ignore if Tool.Changed is unsupported in current host.
+                }
+            }
+        }
+
+        private static void DetachPlacementCancelHooks(Document document)
+        {
+            if (_escapeHookAttached)
+            {
+                try
+                {
+                    ComponentDispatcher.ThreadPreprocessMessage -= OnThreadPreprocessMessage;
+                }
+                catch
+                {
+                }
+
+                _escapeHookAttached = false;
+            }
+
+            if (_toolChangedHookAttached)
+            {
+                try
+                {
+                    if (document != null && !document.IsClear && document.Tool != null)
+                    {
+                        document.Tool.Changed -= OnDocumentToolChanged;
+                    }
+                }
+                catch
+                {
+                }
+
+                _toolChangedHookAttached = false;
+            }
+        }
+
+        private static void OnThreadPreprocessMessage(ref MSG msg, ref bool handled)
+        {
+            const int wmKeyDown = 0x0100;
+            const int wmSysKeyDown = 0x0104;
+            const long vkEscape = 0x1B;
+
+            if ((msg.message == wmKeyDown || msg.message == wmSysKeyDown)
+                && (msg.wParam.ToInt64() & 0xFFFF) == vkEscape
+                && IsPlacingPin)
+            {
+                CancelPinPlacement(TryGetPlacementDocument(), restorePreviousTool: true);
+                BIMIssueManagerDockPanePlugin.NotifyPinPlacementCancelled();
+                handled = true;
+            }
+        }
+
+        private static void OnDocumentToolChanged(object sender, EventArgs e)
+        {
+            if (!IsPlacingPin)
+            {
+                return;
+            }
+
+            Document doc = TryGetPlacementDocument();
+            if (doc != null && !IsPinToolActive(doc))
+            {
+                CancelPinPlacement(doc, restorePreviousTool: false);
+                BIMIssueManagerDockPanePlugin.NotifyPinPlacementCancelled();
+            }
         }
 
         private static void RestoreToolAfterPlacement(
