@@ -2,6 +2,7 @@ using System;
 using Autodesk.Navisworks.Api;
 using Autodesk.Navisworks.Api.Plugins;
 using BIMIssueManager.AddIn.Infrastructure.Pushpins;
+using BIMIssueManager.AddIn.Presentation.Localization;
 
 namespace BIMIssueManager.AddIn
 {
@@ -123,8 +124,13 @@ namespace BIMIssueManager.AddIn
             {
                 PinPlacementPreview preview = IssuePinOverlayStore.GetPlacementPreviewSnapshot();
                 string label = preview != null && !string.IsNullOrWhiteSpace(preview.ElementName)
-                    ? "Click to place pin on: " + preview.ElementName
-                    : "Move onto a model surface and click to place pin (Esc to cancel)";
+                    ? Loc.TextFormat(
+                        "Click to place pin on: {0}",
+                        "คลิกเพื่อวางหมุดบน: {0}",
+                        preview.ElementName)
+                    : Loc.Text(
+                        "Move onto a model surface and click to place pin (Esc to cancel)",
+                        "เลื่อนเมาส์ไปบนผิวชิ้นงานแล้วคลิกเพื่อวางหมุด (กด Esc เพื่อยกเลิก)");
                 return new TooltipResult
                 {
                     Id = 900001UL,

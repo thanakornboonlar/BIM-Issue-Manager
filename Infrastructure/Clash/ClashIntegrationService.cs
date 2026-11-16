@@ -13,6 +13,7 @@ using Autodesk.Navisworks.Api.Clash;
 using BIMIssueManager.AddIn.Domain;
 using BIMIssueManager.AddIn.Infrastructure.SQLite;
 using BIMIssueManager.AddIn.Infrastructure.Viewpoints;
+using BIMIssueManager.AddIn.Presentation.Localization;
 
 namespace BIMIssueManager.AddIn.Infrastructure.Clash
 {
@@ -448,12 +449,16 @@ namespace BIMIssueManager.AddIn.Infrastructure.Clash
                 preferredViewpoint))
             {
                 MessageBox.Show(
-                    "The clash issue was created, but its Navisworks viewpoint could not be saved."
+                    Loc.Text(
+                        "The clash issue was created, but its Navisworks viewpoint could not be saved.",
+                        "สร้างประเด็นจาก Clash แล้ว แต่ไม่สามารถบันทึกมุมมอง Navisworks ได้")
                         + Environment.NewLine
                         + errorMessage
                         + Environment.NewLine
-                        + "You can link a viewpoint later with Save viewpoint in BIM Issue Manager.",
-                    "BIM Issue Manager",
+                        + Loc.Text(
+                            "You can link a viewpoint later with Save viewpoint in BIM Issue Manager.",
+                            "คุณสามารถเชื่อมมุมมองภายหลังด้วยปุ่ม Save viewpoint ใน BIM Issue Manager"),
+                    Loc.Get("Common.AppTitle"),
                     MessageBoxButtons.OK,
                     MessageBoxIcon.Warning);
             }

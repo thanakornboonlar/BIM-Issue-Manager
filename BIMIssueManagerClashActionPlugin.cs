@@ -197,7 +197,7 @@ namespace BIMIssueManager.AddIn
                             catch (Exception exception) when (ClashIntegrationService.IsImageOperationError(exception))
                             {
                                 imageFailures.Add(
-                                    "Captured view "
+                                    Loc.Text("Captured view ", "มุมมองที่จับภาพ ")
                                         + (index + 1)
                                         + ": "
                                         + exception.Message);

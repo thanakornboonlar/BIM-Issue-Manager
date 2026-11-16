@@ -939,8 +939,11 @@ namespace BIMIssueManager.AddIn.Presentation
             {
                 MessageBox.Show(
                     this,
-                    "Batch import stopped due to an error: " + exception.Message,
-                    "BIM Issue Manager",
+                    Loc.TextFormat(
+                        "Batch import stopped due to an error: {0}",
+                        "การนำเข้าแบบกลุ่มหยุดลงเนื่องจากเกิดข้อผิดพลาด: {0}",
+                        exception.Message),
+                    Loc.Get("Common.AppTitle"),
                     MessageBoxButtons.OK,
                     MessageBoxIcon.Error);
                 ImportedCount = imported;

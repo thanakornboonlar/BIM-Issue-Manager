@@ -537,7 +537,7 @@ namespace BIMIssueManager.AddIn.Presentation
                 ReloadIssues();
                 if (_statusInfoLabel != null)
                 {
-                    _statusInfoLabel.Text = "Connected";
+                    _statusInfoLabel.Text = Loc.Text("Connected", "เชื่อมต่อแล้ว");
                 }
             }
             catch (Exception ex)
@@ -545,7 +545,10 @@ namespace BIMIssueManager.AddIn.Presentation
                 DetachDocument();
                 if (_statusInfoLabel != null)
                 {
-                    _statusInfoLabel.Text = "Database error: " + ex.Message;
+                    _statusInfoLabel.Text = Loc.TextFormat(
+                        "Database error: {0}",
+                        "ข้อผิดพลาดฐานข้อมูล: {0}",
+                        ex.Message);
                 }
             }
         }
@@ -855,10 +858,15 @@ namespace BIMIssueManager.AddIn.Presentation
                 else if (_statusInfoLabel != null &&
                          (string.Equals(_statusInfoLabel.Text, "Ready", StringComparison.Ordinal) ||
                           string.Equals(_statusInfoLabel.Text, "พร้อมใช้งาน", StringComparison.Ordinal) ||
+                          string.Equals(_statusInfoLabel.Text, "Connected", StringComparison.Ordinal) ||
+                          string.Equals(_statusInfoLabel.Text, "เชื่อมต่อแล้ว", StringComparison.Ordinal) ||
                           string.Equals(_statusInfoLabel.Text, "Please open a Navisworks document to manage issues.", StringComparison.Ordinal) ||
                           string.Equals(_statusInfoLabel.Text, "กรุณาเปิดไฟล์โมเดล Navisworks เพื่อจัดการประเด็น", StringComparison.Ordinal)))
                 {
-                    _statusInfoLabel.Text = Loc.Get("Status.Ready");
+                    _statusInfoLabel.Text = string.Equals(_statusInfoLabel.Text, "Connected", StringComparison.Ordinal) ||
+                                            string.Equals(_statusInfoLabel.Text, "เชื่อมต่อแล้ว", StringComparison.Ordinal)
+                        ? Loc.Text("Connected", "เชื่อมต่อแล้ว")
+                        : Loc.Get("Status.Ready");
                 }
 
                 UpdateCueBanners();
@@ -2627,8 +2635,10 @@ namespace BIMIssueManager.AddIn.Presentation
                 {
                     MessageBox.Show(
                         this,
-                        "Please open a Navisworks model before opening Dashboard.",
-                        "BIM Issue Manager",
+                        Loc.Text(
+                            "Please open a Navisworks model before opening Dashboard.",
+                            "กรุณาเปิดไฟล์โมเดล Navisworks ก่อนเปิดแดชบอร์ด"),
+                        Loc.Get("Common.AppTitle"),
                         MessageBoxButtons.OK,
                         MessageBoxIcon.Information);
                     return;
@@ -4001,8 +4011,10 @@ namespace BIMIssueManager.AddIn.Presentation
             {
                 MessageBox.Show(
                     this,
-                    "Navisworks does not have an active view.",
-                    "BIM Issue Manager",
+                    Loc.Text(
+                        "Navisworks does not have an active view.",
+                        "Navisworks ยังไม่มีมุมมองที่เปิดใช้งานอยู่"),
+                    Loc.Get("Common.AppTitle"),
                     MessageBoxButtons.OK,
                     MessageBoxIcon.Warning);
                 return;
@@ -5041,7 +5053,7 @@ namespace BIMIssueManager.AddIn.Presentation
                 catch (Exception exception) when (IsImageOperationError(exception))
                 {
                     failures.Add(
-                        "Captured view " + (index + 1) + ": " + exception.Message);
+                        Loc.Text("Captured view ", "มุมมองที่จับภาพ ") + (index + 1) + ": " + exception.Message);
                 }
             }
 
@@ -5049,10 +5061,12 @@ namespace BIMIssueManager.AddIn.Presentation
             {
                 MessageBox.Show(
                     this,
-                    "The issue was saved, but some captured views could not be attached:"
+                    Loc.Text(
+                        "The issue was saved, but some captured views could not be attached:",
+                        "บันทึกประเด็นแล้ว แต่ไม่สามารถแนบบางมุมมองที่จับภาพไว้ได้:")
                         + Environment.NewLine
                         + string.Join(Environment.NewLine, failures),
-                    "Image attachment warning",
+                    Loc.Text("Image attachment warning", "คำเตือนการแนบรูปภาพ"),
                     MessageBoxButtons.OK,
                     MessageBoxIcon.Warning);
             }

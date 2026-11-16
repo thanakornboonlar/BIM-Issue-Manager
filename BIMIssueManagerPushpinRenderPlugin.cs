@@ -5,6 +5,7 @@ using Autodesk.Navisworks.Api;
 using Autodesk.Navisworks.Api.Plugins;
 using BIMIssueManager.AddIn.Domain;
 using BIMIssueManager.AddIn.Infrastructure.Pushpins;
+using BIMIssueManager.AddIn.Presentation.Localization;
 
 namespace BIMIssueManager.AddIn
 {
@@ -189,12 +190,17 @@ namespace BIMIssueManager.AddIn
             graphics.Color(whiteColor, 0.98);
             graphics.Circle(center, 6.0, false);
 
+            string fallbackLabel = isNew ? "+ Pin" : "Move";
+            string localizedLabel = isNew
+                ? Loc.Text("+ Pin", "+ วางหมุด")
+                : Loc.Text("Move", "ย้ายหมุด");
             DrawPinLabel(
                 graphics,
-                isNew ? "+ Pin" : "Move",
+                localizedLabel,
                 center,
                 18,
-                whiteColor);
+                whiteColor,
+                fallbackLabel);
         }
 
         private void DrawPinLabel(
@@ -202,7 +208,8 @@ namespace BIMIssueManager.AddIn
             string label,
             Point2D center,
             int offsetX,
-            Color textColor)
+            Color textColor,
+            string fallbackLabel = null)
         {
             if (string.IsNullOrEmpty(label))
             {
@@ -216,14 +223,23 @@ namespace BIMIssueManager.AddIn
                     _labelFontInfo = new TextFontInfo("Segoe UI", 9, 700, false, false);
                 }
 
-                if (graphics.CanRenderText2D(_labelFontInfo, label))
+                string renderLabel = label;
+                if (!graphics.CanRenderText2D(_labelFontInfo, renderLabel))
                 {
-                    graphics.Color(new Color(0.06, 0.08, 0.12), 0.92);
-                    graphics.Text2D(_labelFontInfo, label, center, offsetX + 1, 1);
+                    if (string.IsNullOrEmpty(fallbackLabel)
+                        || !graphics.CanRenderText2D(_labelFontInfo, fallbackLabel))
+                    {
+                        return;
+                    }
 
-                    graphics.Color(textColor, 1.0);
-                    graphics.Text2D(_labelFontInfo, label, center, offsetX, 0);
+                    renderLabel = fallbackLabel;
                 }
+
+                graphics.Color(new Color(0.06, 0.08, 0.12), 0.92);
+                graphics.Text2D(_labelFontInfo, renderLabel, center, offsetX + 1, 1);
+
+                graphics.Color(textColor, 1.0);
+                graphics.Text2D(_labelFontInfo, renderLabel, center, offsetX, 0);
             }
             catch
             {

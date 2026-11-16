@@ -1288,7 +1288,10 @@ namespace BIMIssueManager.AddIn.Presentation
             MessageBox.Show(
                 this,
                 details,
-                string.Format(CultureInfo.CurrentCulture, "Issue Details - {0}", issue.DisplayId),
+                Loc.TextFormat(
+                    "Issue Details - {0}",
+                    "รายละเอียดประเด็น - {0}",
+                    issue.DisplayId),
                 MessageBoxButtons.OK,
                 MessageBoxIcon.Information);
         }

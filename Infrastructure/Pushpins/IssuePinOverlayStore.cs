@@ -6,6 +6,7 @@ using System.Windows.Interop;
 using Autodesk.Navisworks.Api;
 using Autodesk.Navisworks.Api.Plugins;
 using BIMIssueManager.AddIn.Domain;
+using BIMIssueManager.AddIn.Presentation.Localization;
 
 namespace BIMIssueManager.AddIn.Infrastructure.Pushpins
 {
@@ -1088,7 +1089,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.Pushpins
                         x = bounds.Center.X;
                         y = bounds.Center.Y;
                         z = bounds.Center.Z;
-                        sourceLabel = "selected elements";
+                        sourceLabel = Loc.Text("selected elements", "วัตถุที่เลือก");
                         return true;
                     }
                 }
@@ -1110,7 +1111,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.Pushpins
                         x = pick.Point.X;
                         y = pick.Point.Y;
                         z = pick.Point.Z;
-                        sourceLabel = "viewport target";
+                        sourceLabel = Loc.Text("viewport target", "จุดเป้าหมายกลางหน้าจอ");
                         return true;
                     }
                 }
@@ -1128,7 +1129,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.Pushpins
                     : document.CurrentViewpoint?.ToViewpoint();
                 if (TryComputeViewpointFocusPoint(viewpoint, document.Units, out x, out y, out z))
                 {
-                    sourceLabel = "camera focus";
+                    sourceLabel = Loc.Text("camera focus", "จุดโฟกัสของกล้อง");
                     return true;
                 }
             }

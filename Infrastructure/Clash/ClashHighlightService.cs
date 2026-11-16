@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using Autodesk.Navisworks.Api;
 using Autodesk.Navisworks.Api.Clash;
 using BIMIssueManager.AddIn.Domain;
+using BIMIssueManager.AddIn.Presentation.Localization;
 
 namespace BIMIssueManager.AddIn.Infrastructure.Clash
 {
@@ -50,13 +51,17 @@ namespace BIMIssueManager.AddIn.Infrastructure.Clash
 
             if (document == null || document.IsClear)
             {
-                failureReason = "Open a Navisworks model before highlighting clash elements.";
+                failureReason = Loc.Text(
+                    "Open a Navisworks model before highlighting clash elements.",
+                    "กรุณาเปิดไฟล์โมเดล Navisworks ก่อนไฮไลต์ชิ้นงาน Clash");
                 return false;
             }
 
             if (!CanHighlightIssue(issue))
             {
-                failureReason = "Selected issue is not linked to a Clash Detective result.";
+                failureReason = Loc.Text(
+                    "Selected issue is not linked to a Clash Detective result.",
+                    "ประเด็นที่เลือกไม่ได้เชื่อมโยงกับผล Clash Detective");
                 return false;
             }
 
@@ -65,7 +70,9 @@ namespace BIMIssueManager.AddIn.Infrastructure.Clash
                 issue.SourceReference);
             if (clash == null)
             {
-                failureReason = "The linked clash result could not be found in the current document.";
+                failureReason = Loc.Text(
+                    "The linked clash result could not be found in the current document.",
+                    "ไม่พบผล Clash ที่เชื่อมไว้ในไฟล์ Navisworks ปัจจุบัน");
                 return false;
             }
 
@@ -76,7 +83,9 @@ namespace BIMIssueManager.AddIn.Infrastructure.Clash
 
             if (sideA.Count == 0 && sideB.Count == 0)
             {
-                failureReason = "No model geometry items were found on this clash result.";
+                failureReason = Loc.Text(
+                    "No model geometry items were found on this clash result.",
+                    "ไม่พบชิ้นงานเรขาคณิตในผล Clash นี้");
                 return false;
             }
 
