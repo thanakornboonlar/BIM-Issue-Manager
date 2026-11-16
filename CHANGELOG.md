@@ -1,0 +1,135 @@
+# BIM Issue Manager — ประวัติการพัฒนาและฟีเจอร์ใหม่แต่ละเวอร์ชัน (Release Notes)
+
+เอกสารสรุปรายละเอียดฟีเจอร์ใหม่และการอัปเกรดโครงสร้างฐานข้อมูล SQLite ของปลั๊กอิน **BIM Issue Manager** สำหรับ **Autodesk Navisworks Manage 2027** ตั้งแต่เวอร์ชัน `1.0.0.0` จนถึงเวอร์ชันล่าสุด `2.2.0.0`
+
+---
+
+## ภาพรวมวิวัฒนาการเวอร์ชันสำคัญ
+
+| Version | ไฮไลต์หลัก | Schema | ตัวติดตั้ง (Installer) |
+|---|---|---:|---|
+| **v2.2.0.0** | **Phase 4C-1**: Shared LAN Storage (`.bimissues`) + ระบบล็อกทีม (`.bimlock`) & โหมดอ่านอย่างเดียว (Read-Only) | v16 | `BIMIssueManager-Setup-2.2.0.0.exe` |
+| **v2.1.0.0** | **Phase 4A + 4B + 4C-2**: `.bimsync` ซิงก์ข้ามเครื่อง + Merge UI, Saved Views & Batch Edit, Visual PDF/Print Report Builder | v15–v16 | `BIMIssueManager-Setup-2.1.0.0.exe` |
+| **v2.0.0.0** | **Phase 3A + 3B**: Custom Fields (กำหนดฟิลด์เอง), Reference Attachments (แนบเอกสาร PDF/DWG/XLSX) | v14 | `BIMIssueManager-Setup-2.0.0.0.exe` |
+| **v1.9.0.0** | **Phase 2A + 2B**: Private Draft / Publish, Watchers, Issue Type/Subtype, Start Date, Issue Templates | v13 | `BIMIssueManager-Setup-1.9.0.0.exe` |
+| **v1.8.4.0** | **Phase 1 Settings Overhaul**: หน้า Settings 2 แท็บ ปรับสี Clash Side A/B, โหมด Hide/Dim Isolate และระยะ Pushpin | v12 | `BIMIssueManager-Setup-1.8.4.0.exe` |
+| **v1.8.0.0 – v1.8.3.0** | Interactive Viewport Pin Tool (Set/Update/Clear Pin), แปล Clash/Pushpins TH-EN ครบ, SQLite Core 1.0.119 | v12 | `BIMIssueManager-Setup-1.8.*.exe` |
+| **v1.7.0.0 – v1.7.6.0** | **Major UI**: 3D Pushpins, Clash Highlight/Isolate, Interactive Analytics Dashboard, 2 ภาษา ไทย/อังกฤษ + พ.ศ. | v12 | `BIMIssueManager-Setup-1.7.*.exe` |
+| **v1.6.0.0** | Comment Thread, Root Cause Presets, Quick Status/Priority Pill Dropdowns | v11–v12 | `BIMIssueManager-Setup-1.6.0.0.exe` |
+| **v1.1.0.0 – v1.5.0.0** | Batch Clash Import/Sync, Batch Viewpoint Import, Narrow Card View, Auto-Named Viewpoints | v10 | `BIMIssueManager-Setup-1.1–1.5.exe` |
+| **v1.0.0.0** | Base MVP: DockPane, SQLite, Clash Context Issue, Viewpoints, Image Markup & Paint, Excel/BCF 2.1, Backup | v1–v10 | `BIMIssueManager-Setup-1.0.0.0.exe` |
+
+---
+
+## รายละเอียดแต่ละเวอร์ชัน
+
+### **v2.2.0.0** (2026-11-16) — Shared LAN Storage & Read-Only Lock Indicator (Phase 4C-1)
+- **Database Storage Mode 3 รูปแบบ** (`DatabaseStorageMode` & `DatabaseStorageResolver`):
+  - **Local AppData + `.bimsync`** (ค่าเริ่มต้น): ทำงานบน SQLite ในเครื่อง ปลอดภัยจากไฟล์ล็อก 100%
+  - **Shared LAN Folder ข้างไฟล์โมเดล (`<ชื่อโมเดล>.bimissues\issues.db`)**: ทีมเปิดไฟล์ `.nwf`/`.nwd` บนเซิร์ฟเวอร์ LAN แล้วเชื่อมฐานข้อมูลร่วมกันอัตโนมัติ (มี Fallback กลับไป Local หากโมเดลยังไม่ถูกบันทึก)
+  - **Custom Shared Folder**: ระบุโฟลเดอร์แชร์กลางบน Server/NAS พร้อมตัวช่วยคัดลอกข้อมูลเก่า (`CopyDatabaseTo`) ทั้งฐานข้อมูล รูปภาพ และไฟล์แนบขึ้นโฟลเดอร์แชร์เมื่อสลับโหมด
+- **Cloud Sync Folder Warning**: ตรวจจับพาธโฟลเดอร์ Cloud Sync (`OneDrive`, `Google Drive`, `Dropbox`, `SharePoint`, `Box`, `iCloud Drive`) อัตโนมัติและแจ้งเตือนความเสี่ยงฐานข้อมูลเสียหาย/Conflicted Copy
+- **Cooperative Writer Lock (`.bimlock`) & Read-Only Mode**:
+  - ตรวจสอบทั้งสิทธิ์ระดับระบบไฟล์ (NTFS Read-Only / ACL) และไฟล์ Lock ร่วมกัน (`.bimlock` พร้อม Heartbeat และหมดอายุอัตโนมัติใน 10 นาที)
+  - เมื่อเพื่อนร่วมทีมกำลังถือสิทธิ์แก้ไขอยู่ หรือโฟลเดอร์เป็น Read-Only โปรแกรมจะเปิดใน **โหมดอ่านอย่างเดียว** อัตโนมัติ พร้อมแถบสถานะสีแดงบอกชื่อผู้ถือ Lock และปิดปุ่มแก้ไข/ลบ/นำเข้า/สร้างใหม่เพื่อป้องกันข้อมูลชนกัน
+  - ปุ่ม **รีเฟรช / ขอสิทธิ์แก้ไข** และ **ยึดสิทธิ์แก้ไขแทน... (Force Take Over)** ในหน้า Team Sync Hub
+- **SQLite LAN Safety**: เปิด `BusyTimeout = 5000 ms`, ใช้ `PRAGMA journal_mode = DELETE;` เพื่อความปลอดภัยบน SMB/UNC และเปิด Connection แบบ `ReadOnly=True` เมื่อไม่มีสิทธิ์เขียน
+- **Clickable Storage Badge**: ป้ายแสดงสถานะฐานข้อมูลบน Header (คลิกเปิดหน้าจัดการ Sync & Storage ได้ทันที) และ Status Bar
+
+---
+
+### **v2.1.0.0** (2026-11-16) — Team Sync Package (`.bimsync`), Batch Edit, Saved Views & Report Builder
+*(รวมงานพัฒนา **Phase 4A**, **Phase 4B** และ **Phase 4C-2** ไว้ในรุ่นนี้)*
+
+#### **1. Team Sync Engine (`.bimsync` + Schema v16 — Phase 4C-2)**
+- **`.bimsync` Delta Package Engine (`IssueSyncService`)**: แพ็กเกจซิงก์ข้ามเครื่องแบบ `.zip` + `sync-manifest.xml` (ป้องกัน XXE และ Path Traversal)
+  - ส่งออกได้ 3 ขอบเขต: **Incremental Delta** (เฉพาะรายการเปลี่ยนแปลงหลัง Sync ล่าสุด), **Filtered Subset** (เฉพาะตัวกรองปัจจุบัน) และ **All Published** (ตัดฉบับร่าง Draft ส่วนตัวออกเสมอ)
+  - เลือกแนบภาพ Snapshot PNG, เอกสารแนบอ้างอิง, Custom Field Definitions และ **Tombstones** (ประวัติการลบประเด็นข้ามเครื่อง)
+- **Cross-Machine Model Matching & Auto-Renumbering**: จับคู่โมเดลด้วย `ModelKeyHash` หรือชื่อไฟล์ (พร้อมแจ้งเตือนหากเปิดต่างโมเดล) และต่อเลข `ISSUE-xxx` ลำดับสูงสุดถัดไปให้อัตโนมัติสำหรับประเด็นนำเข้าใหม่ (พร้อมบันทึก ID เดิมไว้ใน History)
+- **Interactive Merge & Conflict Resolution UI (`SyncHubForm`, `SyncMergePreviewForm`)**:
+  - จำแนกรายการเป็น `NewIssue`, `FastForwardUpdate`, `Conflict` และ `DeletedTombstone`
+  - ตารางเปรียบเทียบ Side-by-Side Diff ระหว่างเครื่องเรากับไฟล์นำเข้า, ปุ่มจัดการ Conflict รายตัวหรือแบบเหมา (`Use Incoming` / `Keep Local` / `Merge Comments Only`)
+  - ผสานคอมเมนต์ ภาพ Snapshot และไฟล์แนบแบบ **Append-only** (ไม่ลบประวัติเดิมของเครื่องปลายทาง)
+  - ตาราง **Sync Watermarks (`SyncHistoryLog`)** และ `DeletedIssueTombstones` (Schema v16 + รองรับ Restore Backup v15 → v16)
+  - เชื่อมเมนู **Tools → Team Sync (.bimsync)...**, **Import → .bimsync Package...** และ **Export → Export .bimsync Package...**
+
+#### **2. Batch Operations & Saved Filter Views (Phase 4A — Schema v15)**
+- **Saved Filter Views (`SavedFilterViews`)**: แถบมุมมองด่วน (`ทั้งหมด`, `วิกฤตที่ยังไม่ปิด`, `เกินกำหนด`, `ฉบับร่าง`) และปุ่ม `+ บันทึกมุมมอง...` สำหรับจำชุดตัวกรองที่ใช้บ่อย
+- **Multi-Select & Floating Batch Action Bar**: ช่องติ๊กเลือกหลายประเด็น (รองรับทั้งโหมดตารางและการ์ด) พร้อมแถบ Batch Action ด้านล่างสำหรับ:
+  - **แก้ไขแบบกลุ่ม (`BatchEditForm`)**: เปลี่ยน Status, Priority, Assignee, Start/Due Date, Level, Location, Issue Type/Subtype, Root Cause, Watchers และ Published Status พร้อมกันใน Transaction เดียว
+  - **เผยแพร่แบบกลุ่ม (Batch Publish)** และ **ลบแบบกลุ่ม (Batch Delete)**
+
+#### **3. Visual Print & HTML/PDF Report Builder (Phase 4B)**
+- **Report Builder (`ReportBuilderForm`)**: เลือกขอบเขตประเด็น (Filtered / Checked Selected / All), รูปแบบหน้า (Detailed Cards / Compact Summary Table), แนวตั้ง/แนวนอน (Portrait / Landscape) และตัวเลือกแสดงภาพ/ข้อมูลประกอบ
+- **Dual Output Engines**:
+  - **WinForms Live Print Preview (`IssueReportPrintDocument`)**: พรีวิวก่อนพิมพ์หลายหน้าอัตโนมัติ (Pagination), พิมพ์ออกเครื่องพิมพ์หรือ Microsoft Print to PDF ได้ทันที
+  - **HTML5 Report + Browser Save as PDF (`IssueReportHtmlBuilder`)**: สร้างรายงานหน้าเดียวแบบ Standalone พร้อมกราฟ SVG, KPI Summary, รูปภาพ Base64 และโลโก้/หัวกระดาษองค์กร (Project Name, Document Code, Prepared By, Logo) พร้อมป้องกัน HTML Injection
+
+---
+
+### **v2.0.0.0** (2026-11-16) — Custom Fields & Reference Attachments (Phase 3A + 3B)
+- **Dynamic Custom Fields (Schema v14 — Phase 3A/3B)**:
+  - หน้าจัดการฟิลด์เสริม (`CustomFieldsManagerForm`): สร้าง/แก้ไข/จัดลำดับฟิลด์ได้ 5 ชนิด (`Text`, `Number`, `Dropdown`, `Date`, `Checkbox`) และแบ่งปัน Schema ข้ามโปรเจกต์ผ่าน XML (`CustomFieldXmlService`)
+  - แสดงแท็บฟิลด์เสริมแยกในหน้าสร้าง/แก้ไข (`IssueEditorForm`), บันทึกประวัติการแก้ (`CF:<ชื่อฟิลด์>`) และส่งออก/นำเข้าคอลัมน์ `CF:` ใน Excel อัตโนมัติ
+- **Reference File Attachments (`IssueAttachmentService`, `IssueAttachmentsForm`)**:
+  - แนบไฟล์อ้างอิงรายประเด็น (เช่น `.pdf`, `.dwg`, `.xlsx`, ภาพ ฯลฯ) สูงสุด 25 MB/ไฟล์ พร้อม Security Blocklist ป้องกันไฟล์สคริปต์/Executable (`.exe`, `.bat`, `.ps1`, `.js` ฯลฯ)
+  - แสดงตัวนับจำนวนไฟล์แนบบนปุ่ม, รองรับการเลือกไฟล์รอแนบตั้งแต่ตอนสร้าง Issue ใหม่ (Pending Attachments), รวมไฟล์แนบในระบบ Backup `.bimbackup` และลบไฟล์บนดิสก์เมื่อลบประเด็น
+
+---
+
+### **v1.9.0.0** (2026-11-16) — Issue Coordination Fields & Issue Templates (Phase 2A + 2B)
+- **Extended Coordination Schema (Schema v13 — Phase 2A)**:
+  - เพิ่มฟิลด์ **Issue Type / Subtype**, **Start Date** และระบบ **Watchers** (ผู้ติดตามหลายคน) พร้อมตัวกรอง Watchers
+  - ระบบ **Private Draft vs Published (`IsPublished`)**: ซ่อนฉบับร่างส่วนตัวด้วยตัวกรอง `Visibility` และเลือกซ่อน/แสดงหมุด 3D ของ Draft ได้ (`HideDraftPushpins`), รองรับการแลกเปลี่ยนผ่าน Excel, BCF 2.1 และ Backup
+- **Issue Templates (`IssueTemplateService`, `TemplateManagerForm` — Phase 2B)**:
+  - จัดการแม่แบบประเด็น (Starter Templates + แม่แบบที่สร้างเอง), นำเข้า/ส่งออก Template เป็น XML
+  - เมนูสร้างด่วน `+ สร้างประเด็น ▾ → จากแม่แบบ` และเลือกเปลี่ยนแม่แบบได้ทันทีใน `IssueEditorForm`
+
+---
+
+### **v1.8.4.0** (2026-11-16) — Settings & Display Customization Overhaul (Phase 1)
+- **Settings Form 2 แท็บ (`SettingsForm`)**: แยกแท็บ **Language & Date** และ **Clash & Pushpins**
+- **Clash Visual Controls (`AppSettings`, `ClashHighlightService`)**: กำหนดสี Side A และ Side B ด้วย Color Picker, เลือกโหมด Isolate (`HideOthers` ซ่อนชิ้นงานอื่น หรือ `DimOthers` ทำให้ชิ้นงานอื่นโปร่งใส 50%–95%)
+- **Startup Pushpin Defaults**: ตั้งค่าเปิด/ปิด 3D Pushpin ตอนเริ่มโปรแกรม และกำหนดระยะแสดงผลสูงสุด (`15m`, `30m`, `50m`, `100m`, `Unlimited`)
+
+---
+
+### **v1.8.0.0 – v1.8.3.0** (2026-11-16) — Interactive Viewport Pin Tool & Stabilization
+- **v1.8.0.0**: ปรับระบบปักหมุด 3D เป็นแบบโต้ตอบตรงใน Navisworks Viewport (**Set / Update / Clear 3D Pin**), รองรับโหมด Pick Pin จากใน `IssueEditorForm` และการจัดการพิกัด Viewpoint
+- **v1.8.1.0**: ปรับปรุง `IssuePinOverlayStore` ให้วาด Overlay, Hover Tooltip และ Filter ระยะ 3D ได้ลื่นไหลยิ่งขึ้น
+- **v1.8.2.0**: แปลข้อความ UI, Clash Prompts, Status Messages และ 3D Pin Toolbars เป็น 2 ภาษา ไทย/อังกฤษ ครบทุกจุด
+- **v1.8.3.0**: อัปเกรด `IssueDatabase` (Schema v12) และจัดโครงสร้างแพ็กเกจ `System.Data.SQLite.Core 1.0.119` ให้โหลด Native Interop ได้เสถียรบน x64
+
+---
+
+### **v1.7.0.0 – v1.7.6.0** (2026-11-16) — 3D Pushpins, Analytics Dashboard & Bilingual UI
+- **v1.7.0.0 (Major Milestone)**:
+  - **3D Pushpin Overlay & Pin Tool Plugins** (`BIMIssueManagerPinToolPlugin`, `BIMIssueManagerPushpinRenderPlugin`, `IssuePinOverlayStore`): วาดหมุด 3D สีตามสถานะ/ความสำคัญลงใน Viewport 3D พร้อมป้าย `ISSUE-xxx` และคลิกเลือกประเด็นจากในโมเดลได้
+  - **Clash Highlight & Isolate** (`ClashHighlightService`): ไฮไลต์คู่ Clash Side A / Side B และซูมไปยังจุดชนในโมเดล
+  - **Interactive Coordination Dashboard** (`DashboardForm`, `DashboardCharts`): แสดง KPI Cards, Donut Chart (Status), Bar Chart (Priority, Top Root Causes, Assignee Workload, Level Hotspots) พร้อมคลิกแท่งกราฟเพื่อ Cross-filter
+  - **Bilingual Localization (TH / EN) + ปฏิทิน พ.ศ. / ค.ศ.** (`Loc`, `StringsEn`, `StringsTh`, `AppSettingsService`): ปุ่มสลับภาษา `ไทย / EN` แบบ Live Reload และบันทึกลง `settings.xml`
+- **v1.7.1.0 – v1.7.6.0**: Auto-select ประเด็นที่สร้างใหม่จาก Clash context menu, ปรับปรุง `ViewpointLibrary` GUID matching และการบันทึก/อัปเดต Viewpoint และปรับ UI `SettingsForm`
+
+---
+
+### **v1.6.0.0** (2026-11-16) — Comments, Root Cause & Quick Inline Status
+- **Comment Thread (`IssueComment`)**: ระบบสนทนา/คอมเมนต์แยกตามประเด็นพร้อมบันทึกเวลาและผู้เขียนใน SQLite
+- **Root Cause & Quick Pills**: ฟิลด์ `RootCause` พร้อมตัวเลือกมาตรฐาน (Design, Constructability, Model Quality ฯลฯ), สถานะ `InProgress`, และป้าย Pill คลิกเปลี่ยน Status/Priority ได้ทันทีในแผงรายละเอียด
+
+---
+
+### **v1.1.0.0 – v1.5.0.0** (2026-11-15 – 2026-11-16) — Batch Importers & Responsive Card Layout
+- **v1.1.0.0**: แยก `ClashIntegrationService` และเพิ่มหน้าต่าง **Batch Import from Clash Detective (`BatchClashImportForm`)** นำเข้าผล Clash ครั้งละหลายรายการพร้อมตรวจซ้ำ
+- **v1.2.0.0**: เพิ่ม **Sync with Clash Detective (`ClashSyncForm`)** ซิงก์สถานะ Issue กลับไปยังผล Clash Test ใน Navisworks (เช่น New / Active / Reviewed / Approved / Resolved)
+- **v1.3.0.0**: เพิ่ม **Batch Import Saved Viewpoints (`BatchViewpointImportForm`, `ViewpointIntegrationService`)** นำเข้า Saved Viewpoints จากโมเดลเป็น Issues พร้อม Snapshot อัตโนมัติ
+- **v1.4.0.0**: เพิ่ม **Responsive Card View (`IssueCardListBox`)** สลับมุมมองเป็น Card เมื่อ DockPane แคบลง และปรับได้ทั้งโหมด Auto / Table / Cards
+- **v1.5.0.0**: ปรับปรุง `ViewpointLibrary` ให้ตั้งชื่อโฟลเดอร์ `BIM Issue Manager/<ISSUE-0xx> · <Title>` อัตโนมัติ, อัปเดตมุมมองเดิมซ้ำได้และลบร่วมกันเมื่อลบ Issue
+
+---
+
+### **v1.0.0.0** (2026-11-12 – 2026-11-15) — Base MVP Release
+- **Navisworks DockPane & Ribbon**: แถบเครื่องมือบน Ribbon พร้อมโลโก้และ DockPane จัดการ Issue แยกฐานข้อมูล SQLite ตามโมเดล (SHA-256 `ModelKeyHash`)
+- **CRUD & Issue Numbering (`ISSUE-001`)**: สร้าง/แก้ไข/ลบ/ค้นหา/เรียง/กรองหลายเงื่อนไข (Status, Priority, Assignee, Due), Inline Grid Editing, ปรับขนาด Grid/Row, คำสั่ง `Tools ▸ Renumber issues...` และรีเซ็ตเป็น `ISSUE-001` เมื่อลบหมด
+- **Clash Integration**: สร้าง Issue จาก Clash Result Context Menu พร้อมเติม Test Name ลง Description และคำนวณ Level / Grid Intersection จาก Active Grid System อัตโนมัติ
+- **Viewpoints & Snapshots**: บันทึก Saved Viewpoint อัตโนมัติ, จัดการหลายภาพต่อ 1 ประเด็น (จัดลำดับภาพหลัก), หน้าต่างวาดเขียน Markup ในตัว และปุ่ม **Edit in Paint (`mspaint.exe`)** ที่เฝ้าตรวจการบันทึกไฟล์พร้อมบันทึก Audit History
+- **Excel, BCF 2.1 & Backup**: Export/Import `.xlsx` (รองรับภาพแบบ `Place in cell` สำหรับ Microsoft 365 และ `Floating`), นำเข้า/ส่งออก **BCF 2.1**, ระบบ Backup/Restore `.bimbackup` และ **Standalone Setup Installer** (`BIMIssueManager-Setup.exe`)

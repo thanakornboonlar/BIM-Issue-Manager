@@ -1,0 +1,745 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>BIM Issue Manager — User Manual</title>
+  <style>
+    :root {
+      --navy: #0B2545;
+      --brand: #0F6CBD;
+      --brand-soft: #EBF4FC;
+      --ink: #0F172A;
+      --ink-2: #334155;
+      --ink-3: #64748B;
+      --line: #CBD5E1;
+      --surface: #FFFFFF;
+      --canvas: #F1F5F9;
+      --warn-bg: #FFFBEB;
+      --warn-border: #D97706;
+      --warn-ink: #92400E;
+      --info-bg: #EFF6FF;
+      --info-border: #2563EB;
+      --info-ink: #1E40AF;
+    }
+
+    * { box-sizing: border-box; }
+
+    body {
+      margin: 0;
+      font-family: 'Leelawadee UI', 'Segoe UI', 'Sarabun', Tahoma, sans-serif;
+      color: var(--ink);
+      background: var(--canvas);
+      line-height: 1.65;
+      font-size: 10.5pt;
+      -webkit-print-color-adjust: exact;
+      print-color-adjust: exact;
+    }
+
+    /* Browser Screen Toolbar & Sidebar */
+    .topbar {
+      position: fixed;
+      top: 0; left: 0; right: 0;
+      height: 54px;
+      background: var(--navy);
+      color: #FFFFFF;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 0 24px;
+      z-index: 1000;
+      box-shadow: 0 2px 10px rgba(15, 23, 42, 0.25);
+    }
+    .topbar-left { font-weight: 700; font-size: 14px; display: flex; align-items: center; gap: 10px; }
+    .topbar-actions { display: flex; align-items: center; gap: 10px; }
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 7px 14px;
+      border-radius: 6px;
+      font-size: 13px;
+      font-weight: 600;
+      text-decoration: none;
+      cursor: pointer;
+      border: 1px solid rgba(255,255,255,0.25);
+      background: rgba(255,255,255,0.1);
+      color: #FFFFFF;
+    }
+    .btn:hover { background: rgba(255,255,255,0.2); }
+    .btn-primary {
+      background: var(--brand);
+      border-color: #3898EC;
+    }
+    .btn-primary:hover { background: #147CD6; }
+
+    .screen-shell {
+      display: flex;
+      max-width: 1240px;
+      margin: 74px auto 48px auto;
+      padding: 0 20px;
+      gap: 24px;
+      align-items: flex-start;
+    }
+
+    .sidebar-toc {
+      width: 270px;
+      flex-shrink: 0;
+      position: sticky;
+      top: 74px;
+      max-height: calc(100vh - 94px);
+      overflow-y: auto;
+      background: var(--surface);
+      border: 1px solid var(--line);
+      border-radius: 10px;
+      padding: 14px 12px;
+      box-shadow: 0 2px 8px rgba(15,23,42,0.05);
+    }
+    .sidebar-toc-cap {
+      font-size: 11px;
+      font-weight: 700;
+      letter-spacing: 0.06em;
+      color: var(--ink-3);
+      text-transform: uppercase;
+      padding: 0 8px 8px 8px;
+      border-bottom: 1px solid #E2E8F0;
+      margin-bottom: 8px;
+    }
+    .nav-item {
+      display: block;
+      padding: 5px 8px;
+      font-size: 12.5px;
+      color: var(--ink-2);
+      text-decoration: none;
+      border-radius: 5px;
+      line-height: 1.4;
+      margin-bottom: 2px;
+    }
+    .nav-item:hover { background: var(--brand-soft); color: var(--brand); font-weight: 600; }
+
+    .book-document {
+      flex: 1;
+      min-width: 0;
+      background: var(--surface);
+      border: 1px solid var(--line);
+      border-radius: 10px;
+      box-shadow: 0 4px 20px rgba(15,23,42,0.08);
+      overflow: hidden;
+    }
+
+    /* Front Cover */
+    .cover-page {
+      background: linear-gradient(155deg, #071931 0%, #0B2545 48%, #0F6CBD 100%);
+      color: #FFFFFF;
+      padding: 54mm 24mm 26mm 24mm;
+      min-height: 245mm;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      position: relative;
+      break-after: page;
+    }
+    .cover-top-badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 12px;
+      background: rgba(255,255,255,0.12);
+      border: 1px solid rgba(255,255,255,0.22);
+      border-radius: 999px;
+      padding: 8px 18px;
+      font-size: 9.5pt;
+      font-weight: 700;
+      letter-spacing: 0.05em;
+      align-self: flex-start;
+      margin-bottom: 24px;
+    }
+    .cover-logo { width: 28px; height: 28px; border-radius: 6px; }
+    .cover-title {
+      font-size: 30pt;
+      font-weight: 800;
+      line-height: 1.22;
+      margin: 0 0 14px 0;
+      letter-spacing: -0.01em;
+    }
+    .cover-subtitle {
+      font-size: 14pt;
+      font-weight: 400;
+      color: #CBD5E1;
+      margin: 0 0 32px 0;
+      line-height: 1.5;
+    }
+    .cover-accent-rule {
+      width: 90px;
+      height: 5px;
+      background: #38BDF8;
+      border-radius: 3px;
+      margin-bottom: 32px;
+    }
+    .cover-meta-card {
+      background: rgba(15, 23, 42, 0.45);
+      border: 1px solid rgba(255,255,255,0.18);
+      border-radius: 10px;
+      padding: 18px 22px;
+      font-size: 10.5pt;
+      line-height: 1.85;
+      color: #E2E8F0;
+    }
+    .cover-meta-row strong { color: #FFFFFF; }
+    .cover-footer {
+      border-top: 1px solid rgba(255,255,255,0.2);
+      padding-top: 14px;
+      display: flex;
+      justify-content: space-between;
+      font-size: 9.5pt;
+      color: #94A3B8;
+    }
+
+    /* Book Body */
+    .book-body {
+      padding: 20mm 22mm 24mm 22mm;
+    }
+
+    .toc-page-start {
+      break-before: page;
+    }
+
+    h2 {
+      font-size: 16pt;
+      font-weight: 800;
+      color: var(--navy);
+      margin: 26px 0 12px 0;
+      padding-bottom: 6px;
+      border-bottom: 2px solid var(--brand);
+      break-after: avoid;
+    }
+    h2.chapter-heading {
+      margin-top: 30px;
+      background: linear-gradient(90deg, var(--brand-soft) 0%, rgba(255,255,255,0) 100%);
+      padding: 8px 12px 7px 12px;
+      border-left: 5px solid var(--brand);
+      border-bottom: 1px solid #CBD5E1;
+      border-radius: 0 6px 6px 0;
+      break-before: page;
+    }
+    h3 {
+      font-size: 12.2pt;
+      font-weight: 700;
+      color: var(--brand);
+      margin: 18px 0 8px 0;
+      break-after: avoid;
+    }
+    h4 {
+      font-size: 10.8pt;
+      font-weight: 700;
+      color: var(--ink);
+      margin: 14px 0 6px 0;
+      break-after: avoid;
+    }
+
+    p { margin: 0 0 8px 0; color: var(--ink-2); }
+    ul, ol { margin: 0 0 10px 0; padding-left: 22px; color: var(--ink-2); }
+    li { margin-bottom: 3.5px; }
+    li strong { color: var(--ink); }
+
+    code {
+      font-family: Consolas, 'Courier New', monospace;
+      font-size: 9.2pt;
+      background: #F1F5F9;
+      border: 1px solid #E2E8F0;
+      border-radius: 4px;
+      padding: 1px 5px;
+      color: #0F172A;
+    }
+
+    a { color: var(--brand); text-decoration: none; }
+    a:hover { text-decoration: underline; }
+
+    .callout {
+      padding: 12px 16px;
+      border-radius: 6px;
+      margin: 12px 0 14px 0;
+      font-size: 10pt;
+      line-height: 1.55;
+      break-inside: avoid;
+    }
+    .callout-info {
+      background: var(--info-bg);
+      border-left: 4px solid var(--info-border);
+      color: var(--info-ink);
+    }
+    .callout-warn {
+      background: var(--warn-bg);
+      border-left: 4px solid var(--warn-border);
+      color: var(--warn-ink);
+    }
+
+    .table-wrap {
+      margin: 12px 0 16px 0;
+      break-inside: avoid;
+    }
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 9.5pt;
+    }
+    th {
+      background: #F1F5F9;
+      color: var(--navy);
+      font-weight: 700;
+      text-align: left;
+      padding: 8px 10px;
+      border: 1px solid #CBD5E1;
+    }
+    td {
+      padding: 7px 10px;
+      border: 1px solid #CBD5E1;
+      vertical-align: top;
+      color: var(--ink-2);
+    }
+    tr:nth-child(even) td { background: #F8FAFC; }
+
+    .section-divider {
+      border: 0;
+      border-top: 1px solid #E2E8F0;
+      margin: 18px 0;
+    }
+
+    @media (max-width: 980px) {
+      .sidebar-toc { display: none; }
+    }
+
+    @page {
+      size: A4;
+      margin: 15mm 15mm 15mm 16mm;
+    }
+    @page :first {
+      margin: 0;
+    }
+
+    @media print {
+      .no-print { display: none !important; }
+      body { background: #FFFFFF; font-size: 10pt; }
+      .screen-shell { display: block; margin: 0; padding: 0; max-width: none; }
+      .book-document { border: none; box-shadow: none; border-radius: 0; }
+      .cover-page { min-height: 297mm; padding: 55mm 24mm 26mm 24mm; }
+      .book-body { padding: 0; }
+      a { color: var(--navy); }
+    }
+  </style>
+</head>
+<body>
+  <div class="topbar no-print">
+    <div class="topbar-left">
+      <img src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAADAAAAAwCAYAAABXAvmHAAAAAXNSR0IArs4c6QAAAARnQU1BAACxjwv8YQUAAAAJcEhZcwAADsMAAA7DAcdvqGQAAAJBSURBVGhD7ZkxaBsxFIY9mtJKGUunbskY6JItHQtZOmZzxmApxNAOJVPJUjqVZOtUyJil0AwmyRMXCCSQoU0nU0gpHUKhS0aPLu9cJ/avO3zy+SQF/MM3We/5/fekky3VajPN5E8PdbIg1fFzoWhVKvN26mha4/yyebiI311K/cTUkdr0fCE0/WJTtUZSx3oK60EzeSy1aWNynwhtvnHnsbaxkppeCkU3mDAM1BWK1rHGXPGTj6f4Ox5tHC1hrZkKPW1yUdQZuya4VVZgTCh6hzWPKF39GBQRPLVzu8DvXwyIEdE8foG1p0o3qIyA6FDUwtpTRT//B/AGl6X+dp4REBszA6GZtoEi2ju77q1+/G7FTkQIAwOdX930nrw6sXI4EdIA6+Dyr5XDiaoNLL+/uP1sZedr+tRRmMMJnwYYNoHCHE74NsCLd1j3bgqhnm2fWzmcqNpAnnbpd29+69SKdyaUAd4LcHpNRCgDA3EnMIcTVRsYfso8Zba//MQh5Trh08AAfvMMq1QXQhh4vf9jZEypV2kIA7gb84LGMYXxaYDXAE8XVKlfplUbGCfuBuZwIqQBLr70ZhbCgKc/NNSyBsdIrgG+B8DBMZJngE9/rcERwgdwWHtfjaQe47E6wsf/WPqthDYfMCAmhDKfseYRyc1kLt4TaurKzeQp1mwpvSm0gsPjdM3EFwmYIDBtrHGs+BxeavqTkcwj1BXavMHaCitdExvmk524eoQ2yURXrFn6f3O5nv7cqBxqFVqsM0Wgf32OF+gRg2jtAAAAAElFTkSuQmCC" alt="Logo" class="cover-logo" />
+      <span>BIM Issue Manager — User Manual</span>
+    </div>
+    <div class="topbar-actions">
+      <a class="btn" href="BIMIssueManager-UserManual-TH.html">สลับไปคู่มือภาษาไทย</a>
+      <button class="btn btn-primary" onclick="window.print()">Print / Save as PDF</button>
+    </div>
+  </div>
+
+  <div class="screen-shell">
+    <aside class="sidebar-toc no-print">
+      <div class="sidebar-toc-cap">BOOK CONTENTS</div>
+      <a class="nav-item" href="#preface">Preface</a>
+<a class="nav-item" href="#table-of-contents">Table of Contents</a>
+<a class="nav-item" href="#chapter-1-introduction--system-requirements">Chapter 1: Introduction &amp; System Requirements</a>
+<a class="nav-item" href="#chapter-2-installation--getting-started">Chapter 2: Installation &amp; Getting Started</a>
+<a class="nav-item" href="#chapter-3-workspace--user-interface-tour">Chapter 3: Workspace &amp; User Interface Tour</a>
+<a class="nav-item" href="#chapter-4-creating-editing--managing-issues">Chapter 4: Creating, Editing &amp; Managing Issues</a>
+<a class="nav-item" href="#chapter-5-3d-viewpoints-3d-pushpins--clash-detective-integration">Chapter 5: 3D Viewpoints, 3D Pushpins &amp; Clash Detective Integration</a>
+<a class="nav-item" href="#chapter-6-snapshots-markup--reference-attachments">Chapter 6: Snapshots, Markup &amp; Reference Attachments</a>
+<a class="nav-item" href="#chapter-7-standardizing-team-data--templates--custom-fields">Chapter 7: Standardizing Team Data — Templates &amp; Custom Fields</a>
+<a class="nav-item" href="#chapter-8-analytics-dashboard--visual-report-builder">Chapter 8: Analytics Dashboard &amp; Visual Report Builder</a>
+<a class="nav-item" href="#chapter-9-team-collaboration-sync-bimsync--shared-lan--backuprestore">Chapter 9: Team Collaboration, Sync (.bimsync / Shared LAN) &amp; Backup/Restore</a>
+<a class="nav-item" href="#chapter-10-application-settings--display-preferences">Chapter 10: Application Settings &amp; Display Preferences</a>
+<a class="nav-item" href="#appendix-a-file-extensions--storage-paths-reference">Appendix A: File Extensions &amp; Storage Paths Reference</a>
+<a class="nav-item" href="#appendix-b-troubleshooting--faq">Appendix B: Troubleshooting &amp; FAQ</a>
+<a class="nav-item" href="#appendix-c-glossary">Appendix C: Glossary</a>
+
+    </aside>
+
+    <main class="book-document">
+      <section class="cover-page">
+        <div>
+          <div class="cover-top-badge">
+            <img src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAADAAAAAwCAYAAABXAvmHAAAAAXNSR0IArs4c6QAAAARnQU1BAACxjwv8YQUAAAAJcEhZcwAADsMAAA7DAcdvqGQAAAJBSURBVGhD7ZkxaBsxFIY9mtJKGUunbskY6JItHQtZOmZzxmApxNAOJVPJUjqVZOtUyJil0AwmyRMXCCSQoU0nU0gpHUKhS0aPLu9cJ/avO3zy+SQF/MM3We/5/fekky3VajPN5E8PdbIg1fFzoWhVKvN26mha4/yyebiI311K/cTUkdr0fCE0/WJTtUZSx3oK60EzeSy1aWNynwhtvnHnsbaxkppeCkU3mDAM1BWK1rHGXPGTj6f4Ox5tHC1hrZkKPW1yUdQZuya4VVZgTCh6hzWPKF39GBQRPLVzu8DvXwyIEdE8foG1p0o3qIyA6FDUwtpTRT//B/AGl6X+dp4REBszA6GZtoEi2ju77q1+/G7FTkQIAwOdX930nrw6sXI4EdIA6+Dyr5XDiaoNLL+/uP1sZedr+tRRmMMJnwYYNoHCHE74NsCLd1j3bgqhnm2fWzmcqNpAnnbpd29+69SKdyaUAd4LcHpNRCgDA3EnMIcTVRsYfso8Zba//MQh5Trh08AAfvMMq1QXQhh4vf9jZEypV2kIA7gb84LGMYXxaYDXAE8XVKlfplUbGCfuBuZwIqQBLr70ZhbCgKc/NNSyBsdIrgG+B8DBMZJngE9/rcERwgdwWHtfjaQe47E6wsf/WPqthDYfMCAmhDKfseYRyc1kLt4TaurKzeQp1mwpvSm0gsPjdM3EFwmYIDBtrHGs+BxeavqTkcwj1BXavMHaCitdExvmk524eoQ2yURXrFn6f3O5nv7cqBxqFVqsM0Wgf32OF+gRg2jtAAAAAElFTkSuQmCC" alt="Logo" class="cover-logo" />
+            <span>COMPLETE TECHNICAL USER MANUAL · AUTODESK NAVISWORKS MANAGE 2027</span>
+          </div>
+          <h1 class="cover-title">BIM Issue Manager — User Manual</h1>
+          <p class="cover-subtitle"></p>
+          <div class="cover-accent-rule"></div>
+        </div>
+        <div>
+          <div class="cover-meta-card"><div class="cover-meta-row"><strong>Title:</strong> BIM Issue Manager — Complete User Manual (English Edition)</div><div class="cover-meta-row"><strong>Software Version:</strong> 2.2.0.0 (SQLite Database Schema v16)</div><div class="cover-meta-row"><strong>Target Platform:</strong> Autodesk Navisworks Manage 2027 (64-bit)</div><div class="cover-meta-row"><strong>Publication Edition:</strong> November 2026 Release (<code>2026-11-16</code>)</div></div>
+          <div class="cover-footer" style="margin-top:26px;">
+            <span>BIM Issue Manager v2.2.0.0 · English Reference Edition</span>
+            <span>Autodesk Navisworks Manage 2027 (x64)</span>
+          </div>
+        </div>
+      </section>
+
+      <div class="book-body">
+        <h2 id="preface">Preface</h2>
+<p>Modern BIM coordination workflows often suffer from fragmented issue tracking spread across Navisworks viewpoints, static spreadsheets, and disconnected email threads. Valuable context—such as clash pairs, 3D surface pin locations, marked-up screenshots, reference drawings, and audit trails—is easily lost between design teams and subcontractors.</p>
+<p><strong>BIM Issue Manager</strong> brings end-to-end issue management natively inside <strong>Autodesk Navisworks Manage 2027</strong>. From Clash Detective discovery, 3D Pushpin placement, built-in image annotation, reference attachments, live analytics dashboards, and multi-page PDF reporting to safe team collaboration over Shared LAN storage or portable <code>.bimsync</code> delta packages, every coordination task lives in one cohesive workspace.</p>
+<p>This manual is organized like a complete reference book for <strong>BIM Coordinators</strong>, <strong>Clash Managers</strong>, <strong>Discipline Modelers</strong>, and <strong>Project Managers</strong>.</p>
+<hr class="section-divider" />
+<div class="toc-page-start"></div>
+<h2 id="table-of-contents" class="toc-title">Table of Contents</h2>
+<ul>
+<li><a href="#chapter-1-introduction--system-requirements">Chapter 1: Introduction &amp; System Requirements</a></li>
+<li><a href="#chapter-2-installation--getting-started">Chapter 2: Installation &amp; Getting Started</a></li>
+<li><a href="#chapter-3-workspace--user-interface-tour">Chapter 3: Workspace &amp; User Interface Tour</a></li>
+<li><a href="#chapter-4-creating-editing--managing-issues">Chapter 4: Creating, Editing &amp; Managing Issues</a></li>
+<li><a href="#chapter-5-3d-viewpoints-3d-pushpins--clash-detective-integration">Chapter 5: 3D Viewpoints, 3D Pushpins &amp; Clash Detective Integration</a></li>
+<li><a href="#chapter-6-snapshots-markup--reference-attachments">Chapter 6: Snapshots, Markup &amp; Reference Attachments</a></li>
+<li><a href="#chapter-7-standardizing-team-data--templates--custom-fields">Chapter 7: Standardizing Team Data — Templates &amp; Custom Fields</a></li>
+<li><a href="#chapter-8-analytics-dashboard--visual-report-builder">Chapter 8: Analytics Dashboard &amp; Visual Report Builder</a></li>
+<li><a href="#chapter-9-team-collaboration-sync-bimsync--shared-lan--backuprestore">Chapter 9: Team Collaboration, Sync (<code>.bimsync</code> / Shared LAN) &amp; Backup/Restore</a></li>
+<li><a href="#chapter-10-application-settings--display-preferences">Chapter 10: Application Settings &amp; Display Preferences</a></li>
+<li><a href="#appendix-a-file-extensions--storage-paths-reference">Appendix A: File Extensions &amp; Storage Paths Reference</a></li>
+<li><a href="#appendix-b-troubleshooting--faq">Appendix B: Troubleshooting &amp; FAQ</a></li>
+<li><a href="#appendix-c-glossary">Appendix C: Glossary</a></li>
+</ul>
+<hr class="section-divider" />
+<h2 id="chapter-1-introduction--system-requirements" class="chapter-heading">Chapter 1: Introduction &amp; System Requirements</h2>
+<h3 id="11-key-capabilities-overview">1.1 Key Capabilities Overview</h3>
+<ol>
+<li><strong>Native Navisworks DockPane:</strong> Switches automatically between a full <strong>Table</strong> layout and an owner-drawn <strong>Cards</strong> layout when docked narrowly.</li>
+<li><strong>Direct 3D Model Context:</strong> Auto-saves Navisworks Viewpoints, renders interactive <strong>3D Pushpins</strong> directly in the viewport, and integrates bi-directionally with <strong>Clash Detective</strong> (Side A/B highlighting &amp; Hide/Dim isolation).</li>
+<li><strong>Flexible Project Extensibility:</strong> Supports reusable <strong>Issue Templates</strong>, 5 dynamic <strong>Custom Field</strong> types, and per-issue <strong>Reference Attachments</strong> (<code>PDF</code>, <code>DWG</code>, <code>XLSX</code>, etc.).</li>
+<li><strong>Executive Visibility:</strong> Features an interactive GDI+ <strong>Coordination Dashboard</strong> with click-to-filter charts plus a dual-engine <strong>Visual Report Builder</strong> (WinForms Live Print Preview + Standalone HTML5/SVG for Browser Save-as-PDF).</li>
+<li><strong>Safe Multi-User Collaboration:</strong> Offers <strong>Shared LAN Folder</strong> storage (<code>.bimissues</code> next to the model) with cooperative <code>.bimlock</code> Read-Only protection alongside portable <strong><code>.bimsync</code> incremental delta packages</strong> with a side-by-side Conflict Resolution UI.</li>
+</ol>
+<h3 id="12-system-requirements">1.2 System Requirements</h3>
+<ul>
+<li><strong>Operating System:</strong> Windows 10 or Windows 11 (64-bit)</li>
+<li><strong>Host Application:</strong> Autodesk Navisworks Manage 2027 (64-bit)</li>
+<li><strong>Runtime:</strong> .NET Framework 4.8 (built into Windows 10/11)</li>
+<li><strong>Permissions:</strong> Administrator elevation during installation into Navisworks&#39; <code>Plugins</code> folder</li>
+</ul>
+<hr class="section-divider" />
+<h2 id="chapter-2-installation--getting-started" class="chapter-heading">Chapter 2: Installation &amp; Getting Started</h2>
+<h3 id="21-installing-via-setup-bimissuemanager-setup-2200exe">2.1 Installing via Setup (<code>BIMIssueManager-Setup-2.2.0.0.exe</code>)</h3>
+<ol>
+<li>Close all open instances of <strong>Autodesk Navisworks Manage 2027</strong>.</li>
+<li>Double-click <code>BIMIssueManager-Setup-2.2.0.0.exe</code> (or <code>BIMIssueManager-Setup.exe</code>).</li>
+<li>Approve the Windows UAC elevation prompt, verify the target Navisworks Manage 2027 installation folder, and proceed.</li>
+<li>Setup deploys all required binaries (including <code>System.Data.SQLite.dll</code> and x64/x86 native interop libraries) into <code>Plugins\BIMIssueManager\</code> and registers the entry in Windows Installed Apps.</li>
+</ol>
+<div class="callout callout-info"><strong>Command-Line Automation Flags (IT Deployment):</strong><br/>- <code>BIMIssueManager-Setup-2.2.0.0.exe --silent</code> — Quiet unattended install/upgrade<br/>- <code>BIMIssueManager-Setup-2.2.0.0.exe --uninstall</code> — Quiet uninstallation<br/>- <code>BIMIssueManager-Setup-2.2.0.0.exe --extract=&lt;folder&gt;</code> — Extract add-in payload only without installing</div>
+<h3 id="22-launching-the-add-in--switching-languages">2.2 Launching the Add-In &amp; Switching Languages</h3>
+<ol>
+<li>Launch Navisworks Manage 2027 and open a model document (<code>.nwf</code>, <code>.nwd</code>, or <code>.nwc</code>).</li>
+<li>Navigate to the Ribbon tab <strong>BIM Issue Manager</strong> → <strong>Issues</strong> panel → click <strong>BIM Issue Manager</strong>.</li>
+<li>The <strong>BIM Issue Manager</strong> DockPane appears and attaches automatically to the active document&#39;s SQLite database.</li>
+<li>Click <strong><code>ไทย / EN</code></strong> in the top-right header bar at any time to toggle between <strong>English</strong> and <strong>Thai</strong> interfaces instantly without restarting Navisworks.</li>
+</ol>
+<hr class="section-divider" />
+<h2 id="chapter-3-workspace--user-interface-tour" class="chapter-heading">Chapter 3: Workspace &amp; User Interface Tour</h2>
+<p>The DockPane consists of six main vertical bands:</p>
+<ol>
+<li><strong>Header Bar:</strong></li>
+<ul>
+<li><strong>Left:</strong> Active model name (or <em>&quot;No document open&quot;</em> when cleared).</li>
+<li><strong>Right:</strong> Clickable <strong>Storage Badge</strong> (shows <code>Local SQLite</code>, <code>Shared LAN (R/W)</code>, or red <code>READ-ONLY &#183; &lt;Owner&gt;</code> and opens the Team Sync &amp; Storage Hub when clicked) plus the <strong><code>ไทย / EN</code></strong> language toggle.</li>
+</ul>
+<li><strong>Main Toolbar:</strong></li>
+<ul>
+<li><strong><code>+ New issue</code> (Split Button <code>▾</code>):</strong> Click main button to pick a 3D pin location on the model first; click <code>▾</code> to open the form directly or instantiate from an Issue Template.</li>
+<li><strong><code>Import ▾</code>:</strong> Import from Clash Detective (Batch), Saved Viewpoints (Batch), Excel (<code>.xlsx</code>), BCF (<code>.bcf</code>/<code>.bcfzip</code>), or <code>.bimsync</code>.</li>
+<li><strong><code>Export ▾</code>:</strong> Export to Excel (<code>.xlsx</code>), BCF 2.1 (<code>.bcf</code>), Visual Report Builder (<code>PDF / Print / HTML</code>), or <code>.bimsync</code>.</li>
+<li><strong><code>Dashboard</code>:</strong> Opens the interactive coordination analytics window.</li>
+<li><strong><code>Tools ▾</code>:</strong> Sync with Clash Detective, Team Sync (<code>.bimsync</code>), Backup, Restore, Renumber issues, Manage issue templates, Custom fields, and Settings.</li>
+</ul>
+<li><strong>Saved Filter Views Bar:</strong></li>
+<ul>
+<li>Built-in quick views (<code>All</code>, <code>Open Critical</code>, <code>Overdue</code>, <code>Drafts</code>) alongside custom user-saved filter views created via <strong><code>+ Save View...</code></strong> (right-click custom views to delete).</li>
+</ul>
+<li><strong>Search &amp; Multi-Filter Bar:</strong></li>
+<ul>
+<li>Live search box matching ID, title, description, level, location, and assignee, paired with a <strong><code>Refresh</code></strong> button (reloads database and refreshes lock state).</li>
+<li>Multi-select filter pills: <strong><code>Status ▾</code></strong>, <strong><code>Priority ▾</code></strong>, <strong><code>Assignee ▾</code></strong>, <strong><code>Due ▾</code></strong>, <strong><code>Source ▾</code></strong>, <strong><code>Type ▾</code></strong>, <strong><code>Visibility ▾</code></strong>, and <strong><code>Watcher ▾</code></strong>.</li>
+<li><strong>Filter Logic:</strong> Selections <em>within</em> one filter combine with <strong>OR</strong>; selections <em>across different</em> filters combine with <strong>AND</strong>.</li>
+<li><strong><code>View ▾</code> Menu:</strong> Controls Layout (<code>Auto</code>, <code>Table</code>, <code>Cards</code>), Sort column/direction, Table height (<code>Compact</code>/<code>Normal</code>/<code>Large</code>), Row density, and <strong>3D Pushpins</strong> options.</li>
+</ul>
+<li><strong>Issue List (Table / Cards) &amp; Batch Action Bar:</strong></li>
+<ul>
+<li>Checkboxes allow multi-selection across both Table and Card layouts. Checking one or more items reveals the <strong>Batch Action Bar</strong> (<code>Batch Edit...</code>, <code>Publish Selected</code>, <code>Visual Report...</code>, <code>Delete Selected</code>).</li>
+</ul>
+<li><strong>Details Inspector &amp; Status Strip:</strong></li>
+<ul>
+<li>Displays full metadata, clickable <strong><code>Status ▾</code></strong> and <strong><code>Priority ▾</code></strong> pills, action buttons (<code>Edit...</code>, <code>History...</code>, <code>Manage images...</code>, <code>Attachments...</code>, <code>Save/Update viewpoint</code>, <code>Go to viewpoint</code>, <code>Highlight clash</code>, <code>Isolate ▾</code>, <code>Set/Update pin</code>, <code>Delete</code>), <strong>Root cause</strong> selector, and <strong>Comments</strong> thread.</li>
+<li>The bottom status strip reports total/filtered issue counts, connection/lock notices, and storage status.</li>
+</ul>
+</ol>
+<hr class="section-divider" />
+<h2 id="chapter-4-creating-editing--managing-issues" class="chapter-heading">Chapter 4: Creating, Editing &amp; Managing Issues</h2>
+<h3 id="41-creating-issues--new-issue">4.1 Creating Issues (<code>+ New issue</code>)</h3>
+<p>Three creation workflows are supported:</p>
+<ol>
+<li><strong>Pick 3D Pin on Model (Default Click):</strong></li>
+<ul>
+<li>Cursor enters 3D surface pick mode (Right-click or press <code>Esc</code> to cancel).</li>
+<li>Clicking any 3D geometry opens <code>IssueEditorForm</code> pre-loaded with the captured camera Viewpoint, snapshot, and 3D pushpin coordinates.</li>
+</ul>
+<li><strong>Open Form Directly:</strong> Click the <code>▾</code> dropdown → <strong><code>Open form directly (without picking pin)</code></strong>.</li>
+<li><strong>From Template:</strong> Click <code>▾</code> → <strong><code>New from template</code></strong> → select a template to prefill Type, Subtype, Watchers, Root Cause, and relative Due Date.</li>
+</ol>
+<h3 id="42-issue-editor-tabs-issueeditorform">4.2 Issue Editor Tabs (<code>IssueEditorForm</code>)</h3>
+<ul>
+<li><strong>Tab 1 — Core Details:</strong></li>
+<ul>
+<li><strong>Title *:</strong> Required field.</li>
+<li><strong>Type / Subtype:</strong> Disciplines and sub-categories (editable or templated).</li>
+<li><strong>Status / Priority:</strong> <code>Open</code>, <code>In Progress</code>, <code>Resolved</code>, <code>Closed</code> and <code>Low</code>, <code>Normal</code>, <code>High</code>, <code>Critical</code>.</li>
+<li><strong>Assignee &amp; Watchers:</strong> Enter comma/semicolon-separated names or click <strong><code>Pick...</code></strong> to select known team members.</li>
+<li><strong>Start Date &amp; Due Date:</strong> Automatically validates that Start Date is not later than Due Date.</li>
+<li><strong>Level, Location, Root Cause &amp; Description.</strong></li>
+<li><strong><code>Save as Draft (unpublished)</code>:</strong> Keeps personal WIP issues private (excluded from <code>.bimsync</code> team exports and optional in reports; draft pins can be hidden in 3D view).</li>
+<li>Snapshot capture/annotation gallery and <strong>Pending Attachments</strong> list.</li>
+</ul>
+<li><strong>Tab 2 — Custom Fields:</strong> Displays all active project custom fields defined by the coordinator.</li>
+</ul>
+<h3 id="43-quick-updates-comments--audit-history">4.3 Quick Updates, Comments &amp; Audit History</h3>
+<ul>
+<li><strong>Inline Grid Editing:</strong> Modify Status, Priority, Assignee, Due Date, Level, and Location directly inside the table.</li>
+<li><strong>Quick Pills:</strong> Click the Status or Priority pill inside the Details header to change values in one click.</li>
+<li><strong>Comment Thread:</strong> Enter notes at the bottom of the Details panel and click <strong><code>Post</code></strong>. Comments store Windows author identity and UTC timestamp.</li>
+<li><strong>Audit History (<code>History...</code>):</strong> Lists every <code>Created</code>, <code>Updated</code>, <code>Comment</code>, <code>ImageEdited</code>, <code>AttachmentAdded/Deleted</code>, and <code>Renumbered</code> event with before/after values.</li>
+</ul>
+<h3 id="44-renumbering-issues-tools--renumber-issues">4.4 Renumbering Issues (<code>Tools ▸ Renumber issues...</code>)</h3>
+<p>Sequential IDs (<code>ISSUE-001</code>, <code>ISSUE-002</code>, ...) never reuse deleted numbers while issues remain (the counter resets automatically to <code>1</code> only when all issues are deleted). Use <strong>Tools ▾ → Renumber issues...</strong> to cleanly re-sequence existing issues <code>1..N</code> by creation order while preserving GUIDs, snapshots, attachments, and viewpoints.</p>
+<h3 id="45-batch-operations-batch-edit--publish--delete">4.5 Batch Operations (<code>Batch Edit / Publish / Delete</code>)</h3>
+<p>Select multiple issues using the row/card checkboxes to:</p>
+<ul>
+<li><strong><code>Batch Edit...</code>:</strong> Toggle only the specific fields you want to overwrite across all checked issues inside a single atomic SQLite transaction.</li>
+<li><strong><code>Publish Selected</code>:</strong> Promote selected Draft issues to Published status.</li>
+<li><strong><code>Delete Selected</code>:</strong> Batch-remove checked issues along with their snapshots, attachments, and saved viewpoints.</li>
+</ul>
+<hr class="section-divider" />
+<h2 id="chapter-5-3d-viewpoints-3d-pushpins--clash-detective-integration" class="chapter-heading">Chapter 5: 3D Viewpoints, 3D Pushpins &amp; Clash Detective Integration</h2>
+<h3 id="51-viewpoint-synchronization">5.1 Viewpoint Synchronization</h3>
+<ul>
+<li>New issues created inside a model automatically store a Navisworks Saved Viewpoint inside folder <strong><code>BIM Issue Manager</code></strong>, named <code>&lt;ISSUE-0xx&gt; &#183; &lt;Title&gt;</code>.</li>
+<li>Click <strong><code>Go to viewpoint</code></strong> to restore the saved camera immediately.</li>
+<li>Reposition the camera and click <strong><code>Save viewpoint</code> / <code>Update viewpoint</code></strong> to update the linked viewpoint <em>in place</em>.</li>
+</ul>
+<div class="callout callout-info"><strong>Important Reminder:</strong> Saved Viewpoints are stored inside the Navisworks document itself. Always <strong>Save your <code>.nwf</code> / <code>.nwd</code> model file</strong> in Navisworks to keep newly created or updated viewpoints permanently.</div>
+<h3 id="52-interactive-3d-pushpins">5.2 Interactive 3D Pushpins</h3>
+<ul>
+<li><strong>Setting / Updating Pins:</strong> Select an issue and click <strong><code>Set pin</code></strong> to pick a 3D surface point, or click <code>▾</code> → <strong><code>Pin from selected items / view center</code></strong>.</li>
+<li><strong>3D Display Controls (<code>View ▾ → 3D pushpins</code>):</strong></li>
+<ul>
+<li>Toggle <strong><code>Show 3D pushpins</code></strong></li>
+<li>Toggle <strong><code>Pick issue pins in 3D view</code></strong>: Click any rendered pushpin in the 3D viewport to select that issue immediately in the DockPane.</li>
+<li>Toggle <strong><code>Hide draft issue pins</code></strong></li>
+<li>Set max render distance (<code>All</code>, <code>15 m</code>, <code>30 m</code>, <code>50 m</code>, <code>100 m</code>).</li>
+</ul>
+</ul>
+<h3 id="53-clash-detective-integration">5.3 Clash Detective Integration</h3>
+<ol>
+<li><strong>Clash Result Context Menu:</strong> Right-click a clash result inside Navisworks Clash Detective → create BIM Issue. Auto-populates <code>Clash Test: &lt;Name&gt;</code>, computes <strong>Level</strong> and <strong>Grid Intersection</strong> from the Active Grid System (with item-property fallback), captures a snapshot, and prevents duplicate imports.</li>
+<li><strong>Batch Clash Import:</strong> <strong><code>Import ▾ → From Clash Detective (Batch)...</code></strong> imports multiple clash results at once filtered by test and status.</li>
+<li><strong>Batch Viewpoint Import:</strong> <strong><code>Import ▾ → From Saved Viewpoints (Batch)...</code></strong> converts existing Navisworks Saved Viewpoints into tracked issues with snapshots.</li>
+<li><strong>Visual Highlight &amp; Isolate (<code>Highlight clash</code> / <code>Isolate ▾</code>):</strong></li>
+<ul>
+<li>Highlights Side A and Side B items using configured colors.</li>
+<li>Isolate modes: <strong><code>Hide other elements</code></strong> or <strong><code>Dim other elements</code></strong> (50%–95% transparent), plus <strong><code>Reset model appearance</code></strong>.</li>
+</ul>
+<li><strong>Status Sync (<code>Tools ▾ → Sync with Clash Detective...</code>):</strong> Synchronizes resolution statuses back and forth between BIM Issue Manager and Navisworks Clash Detective results.</li>
+</ol>
+<hr class="section-divider" />
+<h2 id="chapter-6-snapshots-markup--reference-attachments" class="chapter-heading">Chapter 6: Snapshots, Markup &amp; Reference Attachments</h2>
+<h3 id="61-managing-multiple-images-manage-images">6.1 Managing Multiple Images (<code>Manage images...</code>)</h3>
+<ul>
+<li>Each issue supports multiple PNG snapshots. <strong>Image #1</strong> acts as the thumbnail/primary image across the DockPane, Excel exports, and visual reports.</li>
+<li>Reorder images <strong>Up / Down</strong> persistently, capture additional live views, or remove outdated screenshots.</li>
+</ul>
+<h3 id="62-built-in-markup-canvas--edit-in-paint">6.2 Built-in Markup Canvas &amp; Edit in Paint</h3>
+<ul>
+<li><strong>Built-in Markup Editor:</strong> Annotate directly onto existing snapshots using <strong>Pen</strong>, <strong>Line</strong>, <strong>Arrow</strong>, <strong>Rectangle</strong>, <strong>Ellipse</strong>, <strong>Text</strong>, and <strong>Eraser</strong> with configurable stroke color/width, Undo/Redo, and Clear. Saves atomically over the image and logs <code>ImageEdited</code> in History.</li>
+<li><strong>Edit in Paint:</strong> Launches Windows Paint (<code>mspaint.exe</code>) with automatic file-change monitoring; saving in Paint updates the database snapshot and records history automatically.</li>
+</ul>
+<h3 id="63-reference-file-attachments-attachments">6.3 Reference File Attachments (<code>Attachments...</code>)</h3>
+<ul>
+<li>Attach engineering documents (<code>.pdf</code>, <code>.dwg</code>, <code>.xlsx</code>, <code>.docx</code>, images, etc.) up to <strong>25 MB per file</strong>.</li>
+<li>Supports queuing <strong>Pending Attachments</strong> before an issue is saved for the first time, exporting attachments to disk, and automatic cleanup upon issue deletion.</li>
+<li>Executable and script extensions (<code>.exe</code>, <code>.bat</code>, <code>.cmd</code>, <code>.ps1</code>, <code>.vbs</code>, <code>.js</code>, <code>.msi</code>, <code>.dll</code>, etc.) are blocked automatically for security.</li>
+</ul>
+<hr class="section-divider" />
+<h2 id="chapter-7-standardizing-team-data--templates--custom-fields" class="chapter-heading">Chapter 7: Standardizing Team Data — Templates &amp; Custom Fields</h2>
+<h3 id="71-issue-templates-tools---manage-issue-templates">7.1 Issue Templates (<code>Tools ▾ → Manage issue templates...</code>)</h3>
+<ul>
+<li>Includes starter templates plus full Create / Edit / Duplicate / Delete management.</li>
+<li>Supports <strong>XML Import/Export</strong> so BIM Managers can distribute standardized Type, Subtype, Watchers, Root Cause, and SLA due-date offsets across teams.</li>
+</ul>
+<h3 id="72-custom-fields-tools---custom-fields">7.2 Custom Fields (<code>Tools ▾ → Custom fields...</code>)</h3>
+<ul>
+<li>Define custom metadata schemas with 5 data types: <strong><code>Text</code></strong>, <strong><code>Number</code></strong>, <strong><code>Dropdown</code></strong>, <strong><code>Date</code></strong>, and <strong><code>Checkbox</code></strong>.</li>
+<li>Reorder active fields, share field definitions between models via XML, inspect changes in History (<code>CF:&lt;FieldName&gt;</code>), and exchange values seamlessly in Excel <code>CF:</code> columns and <code>.bimsync</code> packages.</li>
+</ul>
+<hr class="section-divider" />
+<h2 id="chapter-8-analytics-dashboard--visual-report-builder" class="chapter-heading">Chapter 8: Analytics Dashboard &amp; Visual Report Builder</h2>
+<h3 id="81-coordination-dashboard-dashboard">8.1 Coordination Dashboard (<code>Dashboard</code>)</h3>
+<ul>
+<li>Visualizes either the currently filtered subset or all saved issues:</li>
+<ul>
+<li><strong>KPI Cards:</strong> Total Issues (with Clash / Viewpoint / Manual mix), Open %, In Progress %, Resolution Rate %, and Overdue &amp; Urgent count.</li>
+<li><strong>Interactive Charts:</strong> Status Donut, Priority Breakdown, Top Root Causes, Assignee Workload, and Attention Queue / <strong>Level Hotspots</strong> tabs.</li>
+<li><strong>Cross-Filtering:</strong> Click any chart bar or source badge to filter the dashboard dynamically (click again to clear).</li>
+</ul>
+</ul>
+<h3 id="82-visual-print--htmlpdf-report-builder-export---visual-pdf--print-report">8.2 Visual Print &amp; HTML/PDF Report Builder (<code>Export ▾ → Visual PDF / Print Report...</code>)</h3>
+<ul>
+<li><strong>Organization Branding:</strong> Configure <strong>Project Name</strong>, <strong>Document Code</strong>, <strong>Prepared By</strong>, and <strong>Company Logo</strong> (saved persistently in <code>settings.xml</code>).</li>
+<li><strong>Layout Options:</strong> Select scope (<code>Filtered</code>, <code>Checked Selected</code>, <code>All</code>), template (<code>Detailed Issue Cards</code> or <code>Compact Summary Table</code>), orientation (<code>Portrait</code> / <code>Landscape</code>), and Draft/Attachment inclusion toggles.</li>
+<li><strong>Dual Output Modes:</strong></li>
+</ul>
+<ol>
+<li><strong>Built-in Live Print Preview:</strong> Multi-page paginated WinForms preview (<code>Prev</code> / <code>Next</code> / <code>Fit Page</code>) with direct <strong><code>Print...</code></strong> support (physical printer or Microsoft Print to PDF).</li>
+<li><strong>Standalone HTML5 &amp; Browser PDF:</strong> <strong><code>Open in Browser (Save as PDF)...</code></strong> and <strong><code>Export .HTML...</code></strong> generate self-contained HTML5 reports with crisp vector SVG charts and embedded Base64 snapshots.</li>
+</ol>
+<hr class="section-divider" />
+<h2 id="chapter-9-team-collaboration-sync-bimsync--shared-lan--backuprestore" class="chapter-heading">Chapter 9: Team Collaboration, Sync (<code>.bimsync</code> / Shared LAN) &amp; Backup/Restore</h2>
+<h3 id="91-selecting-the-right-storage-mode">9.1 Selecting the Right Storage Mode</h3>
+<p>Open <strong>Tools ▾ → Team Sync (.bimsync)...</strong> or click the <strong>Header Storage Badge</strong>:</p>
+<div class="table-wrap"><table><thead><tr>
+<th>Storage Mode</th>
+<th>Best For</th>
+<th>Advantages &amp; Guidelines</th>
+</tr></thead><tbody>
+<tr>
+<td><strong>Local AppData + <code>.bimsync</code> (Recommended)</strong></td>
+<td>Distributed teams, external subcontractors, OneDrive/Teams exchange</td>
+<td>Maximum SQLite performance, offline-capable, zero risk of database file locks</td>
+</tr>
+<tr>
+<td><strong>Shared LAN Folder Next to Model (<code>.bimissues</code>)</strong></td>
+<td>Co-located office teams opening <code>.nwf</code>/<code>.nwd</code> on a local Windows/SMB file server</td>
+<td>Shared live DB next to the model with automatic cooperative <code>.bimlock</code> Read-Only protection</td>
+</tr>
+<tr>
+<td><strong>Custom Shared Folder</strong></td>
+<td>Organizations centralizing BIM issue databases on a dedicated NAS/server path</td>
+<td>Flexible server layout with guided migration (<code>CopyDatabaseTo</code>) from local DB</td>
+</tr>
+</tbody></table></div>
+<div class="callout callout-warn">⚠️ <strong>Cloud Sync Warning:</strong> Do <strong>not</strong> store live SQLite <code>issues.db</code> files directly inside <strong>OneDrive, Google Drive, or Dropbox</strong> synced folders. Background cloud synchronization can lock the database or create conflicted copies. Always use <strong>Local AppData + <code>.bimsync</code></strong> for cloud-based collaboration.</div>
+<h3 id="92-cooperative-writer-lock--read-only-mode">9.2 Cooperative Writer Lock &amp; Read-Only Mode</h3>
+<ul>
+<li>In Shared LAN modes, the first user acquires write access (<code>Shared LAN (R/W)</code>) and maintains an active <code>issues.db.bimlock</code> file (with automatic 10-minute stale-lock expiration if a session terminates unexpectedly).</li>
+<li>Additional teammates—or users accessing an NTFS Read-Only share—automatically open in <strong>Read-Only Mode</strong> with a clear red indicator <strong><code>READ-ONLY &#183; &lt;Owner&gt;</code></strong>:</li>
+<ul>
+<li><strong>Allowed:</strong> Browsing, filtering, 3D viewpoints/pushpins, Clash highlight/isolate, viewing attachments/images, Dashboard, Print/PDF Reports, and <code>.bimsync</code>/Excel/BCF Exports.</li>
+<li><strong>Protected (Disabled):</strong> Creating, editing, deleting, commenting, or importing data.</li>
+</ul>
+<li>Once the lock holder closes the model or Navisworks, teammates simply click <strong>Refresh</strong> (or <strong><code>Refresh / Acquire Write Lock</code></strong> in Team Sync Hub) to unlock write access immediately. Administrators can also use <strong><code>Force Take Over Lock...</code></strong> if needed.</li>
+</ul>
+<h3 id="93-exporting--merging-bimsync-packages">9.3 Exporting &amp; Merging <code>.bimsync</code> Packages</h3>
+<p><strong>Exporting (<code>Export .bimsync...</code>):</strong></p>
+<ol>
+<li>Choose scope: <strong>Incremental Delta</strong> (changes since last Export Watermark), <strong>Current Filtered Subset</strong>, or <strong>All Published Issues</strong> (private Drafts are always excluded).</li>
+<li>Choose whether to include PNG snapshots, reference attachments, and deleted issue tombstones, inspect the live <code>sync-manifest.xml</code> summary, and save <code>.bimsync</code>.</li>
+</ol>
+<p><strong>Importing &amp; Resolving Conflicts (<code>Import .bimsync package...</code>):</strong></p>
+<ol>
+<li>The analyzer matches models across machines by <code>ModelKeyHash</code> or model filename and groups changes in <strong>Review &amp; Merge (<code>SyncMergePreviewForm</code>)</strong>:</li>
+<ul>
+<li><strong>New:</strong> Brand-new incoming issues <strong>automatically receive the next sequential <code>ISSUE-xxx</code></strong> on the destination database (preventing duplicate ID collisions while recording the source ID in History).</li>
+<li><strong>Updated (Fast-Forward):</strong> Clean updates where the local copy was not modified since the previous sync watermark.</li>
+<li><strong>Conflict:</strong> Issues modified on both machines—inspect the <strong>Side-by-Side Diff</strong> table and choose <strong>Use Incoming</strong>, <strong>Keep Local</strong>, or <strong>Merge Comments &amp; Files Only</strong> (individually or via bulk buttons).</li>
+<li><strong>Deleted Tombstone:</strong> Notifies you when an issue was deleted remotely (<em>Skip</em> by default until explicitly checked).</li>
+</ul>
+<li><strong>Append-Only Guarantee:</strong> Comments, snapshots, and attachments are always merged additively without erasing existing local records.</li>
+</ol>
+<h3 id="94-excel-xlsx-bcf-21--full-backup-bimbackup">9.4 Excel (<code>.xlsx</code>), BCF 2.1 &amp; Full Backup (<code>.bimbackup</code>)</h3>
+<ul>
+<li><strong>Excel (<code>.xlsx</code>):</strong> Export filtered issues with primary thumbnails using either <strong>Place in cell</strong> (Microsoft 365 rich values) or <strong>Floating picture in cell</strong> (legacy Excel). Import validates rows in a preview dialog before committing.</li>
+<li><strong>BCF 2.1:</strong> Bi-directional <code>.bcf</code> / <code>.bcfzip</code> topic exchange with camera viewpoints, snapshots, and GUID deduplication.</li>
+<li><strong>Backup &amp; Restore (<code>Tools ▸ Backup... / Restore...</code>):</strong> Archives the SQLite database plus all images and attachments into <code>.bimbackup</code>, validating model identity and schema integrity before creating an automatic pre-restore safety backup.</li>
+</ul>
+<hr class="section-divider" />
+<h2 id="chapter-10-application-settings--display-preferences" class="chapter-heading">Chapter 10: Application Settings &amp; Display Preferences</h2>
+<p>Access <strong>Tools ▾ → Settings...</strong> (<code>SettingsForm</code>):</p>
+<ol>
+<li><strong>Language &amp; Date Tab:</strong> Choose UI language (<strong>English</strong> / <strong>ภาษาไทย</strong>) and date format (<strong>Gregorian CE 2026</strong> or <strong>Buddhist Era BE 2569</strong>) with live preview.</li>
+<li><strong>Clash &amp; Pushpins Tab:</strong> Customize Clash Side A &amp; Side B highlight colors, choose default Isolate behavior (<strong>Hide others</strong> or <strong>Dim others %</strong>), toggle startup 3D Pushpin visibility, and set default maximum render distance.</li>
+</ol>
+<div class="callout callout-info"><strong>Compatibility Note:</strong> Underlying database enums, BCF topics, and Excel column headers remain standardized in English so multilingual teams can collaborate on the same datasets seamlessly.</div>
+<hr class="section-divider" />
+<h2 id="appendix-a-file-extensions--storage-paths-reference" class="chapter-heading">Appendix A: File Extensions &amp; Storage Paths Reference</h2>
+<div class="table-wrap"><table><thead><tr>
+<th>Extension / Folder</th>
+<th>Description</th>
+</tr></thead><tbody>
+<tr>
+<td><code>issues.db</code></td>
+<td>Model SQLite database (Schema v16)</td>
+</tr>
+<tr>
+<td><code>attachments\images\</code> &amp; <code>files\</code></td>
+<td>PNG snapshots and reference file attachments stored alongside <code>issues.db</code></td>
+</tr>
+<tr>
+<td><code>issues.db.bimlock</code></td>
+<td>Cooperative writer lock metadata file for Shared LAN storage</td>
+</tr>
+<tr>
+<td><code>*.bimsync</code></td>
+<td>Portable compressed delta package (<code>sync-manifest.xml</code> + media/attachments)</td>
+</tr>
+<tr>
+<td><code>*.bimbackup</code></td>
+<td>Full per-model disaster-recovery archive (DB + snapshots + attachments)</td>
+</tr>
+<tr>
+<td><code>%LocalAppData%\BIMIssueManager\settings.xml</code></td>
+<td>Per-user preferences, report branding, and storage mode configuration</td>
+</tr>
+<tr>
+<td><code>%LocalAppData%\BIMIssueManager\&lt;sha256&gt;\</code></td>
+<td>Default local SQLite directory keyed by SHA-256 of normalized model path</td>
+</tr>
+<tr>
+<td><code>&lt;ModelDir&gt;\&lt;ModelName&gt;.bimissues\</code></td>
+<td>Sibling Shared LAN database folder located next to the Navisworks model</td>
+</tr>
+</tbody></table></div>
+<hr class="section-divider" />
+<h2 id="appendix-b-troubleshooting--faq" class="chapter-heading">Appendix B: Troubleshooting &amp; FAQ</h2>
+<ul>
+<li><strong>Q: Why are Create, Edit, Delete, and Import buttons disabled alongside a red <code>READ-ONLY</code> badge?</strong></li>
+<ul>
+<li><strong>A:</strong> Another teammate holds the active Shared LAN <code>.bimlock</code> write lock, or your Windows NTFS permissions on the shared folder are Read-Only. Have them close the model/Navisworks and click <strong>Refresh</strong>, or open <strong>Team Sync</strong> to check lock ownership / force take over if a session crashed.</li>
+</ul>
+<li><strong>Q: Why didn&#39;t my new Saved Viewpoints persist after reopening Navisworks?</strong></li>
+<ul>
+<li><strong>A:</strong> Saved Viewpoints reside inside the Navisworks <code>.nwf</code>/<code>.nwd</code> file. Save the document in Navisworks after creating or updating viewpoints.</li>
+</ul>
+<li><strong>Q: Why did an imported <code>.bimsync</code> issue get assigned a higher <code>ISSUE-xxx</code> number?</strong></li>
+<ul>
+<li><strong>A:</strong> By design, new incoming issues auto-increment from your local database&#39;s highest <code>ISSUE-xxx</code> sequence so IDs never collide with issues created locally on your machine. Identity matching uses the underlying GUID, and the original remote ID is recorded in History.</li>
+</ul>
+<li><strong>Q: The BIM Issue Manager Ribbon tab does not appear in Navisworks.</strong></li>
+<ul>
+<li><strong>A:</strong> Confirm Autodesk Navisworks Manage 2027 (64-bit) is installed, verify files exist under <code>C:\Program Files\Autodesk\Navisworks Manage 2027\Plugins\BIMIssueManager\</code>, and restart Navisworks.</li>
+</ul>
+</ul>
+<hr class="section-divider" />
+<h2 id="appendix-c-glossary" class="chapter-heading">Appendix C: Glossary</h2>
+<ul>
+<li><strong>BIM Issue:</strong> A tracked coordination defect, RFI, or design comment tied to model geometry and accountability metadata.</li>
+<li><strong>3D Pushpin:</strong> A spatial 3D marker rendered at recorded world coordinates in the Navisworks viewport.</li>
+<li><strong>Tombstone:</strong> A lightweight deletion record stored in <code>DeletedIssueTombstones</code> (Schema v16) so deletions can be reviewed when syncing via <code>.bimsync</code>.</li>
+<li><strong>Watermark (<code>SyncHistoryLog</code>):</strong> The UTC timestamp of the latest sync exchange used to compute incremental deltas.</li>
+<li><strong>Append-Only Merge:</strong> A merge strategy that adds incoming comments, snapshots, and attachments without ever deleting existing local entries.</li>
+</ul>
+
+      </div>
+    </main>
+  </div>
+</body>
+</html>

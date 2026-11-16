@@ -1,0 +1,781 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>คู่มือการใช้งาน BIM Issue Manager</title>
+  <style>
+    :root {
+      --navy: #0B2545;
+      --brand: #0F6CBD;
+      --brand-soft: #EBF4FC;
+      --ink: #0F172A;
+      --ink-2: #334155;
+      --ink-3: #64748B;
+      --line: #CBD5E1;
+      --surface: #FFFFFF;
+      --canvas: #F1F5F9;
+      --warn-bg: #FFFBEB;
+      --warn-border: #D97706;
+      --warn-ink: #92400E;
+      --info-bg: #EFF6FF;
+      --info-border: #2563EB;
+      --info-ink: #1E40AF;
+    }
+
+    * { box-sizing: border-box; }
+
+    body {
+      margin: 0;
+      font-family: 'Leelawadee UI', 'Segoe UI', 'Sarabun', Tahoma, sans-serif;
+      color: var(--ink);
+      background: var(--canvas);
+      line-height: 1.65;
+      font-size: 10.5pt;
+      -webkit-print-color-adjust: exact;
+      print-color-adjust: exact;
+    }
+
+    /* Browser Screen Toolbar & Sidebar */
+    .topbar {
+      position: fixed;
+      top: 0; left: 0; right: 0;
+      height: 54px;
+      background: var(--navy);
+      color: #FFFFFF;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 0 24px;
+      z-index: 1000;
+      box-shadow: 0 2px 10px rgba(15, 23, 42, 0.25);
+    }
+    .topbar-left { font-weight: 700; font-size: 14px; display: flex; align-items: center; gap: 10px; }
+    .topbar-actions { display: flex; align-items: center; gap: 10px; }
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 7px 14px;
+      border-radius: 6px;
+      font-size: 13px;
+      font-weight: 600;
+      text-decoration: none;
+      cursor: pointer;
+      border: 1px solid rgba(255,255,255,0.25);
+      background: rgba(255,255,255,0.1);
+      color: #FFFFFF;
+    }
+    .btn:hover { background: rgba(255,255,255,0.2); }
+    .btn-primary {
+      background: var(--brand);
+      border-color: #3898EC;
+    }
+    .btn-primary:hover { background: #147CD6; }
+
+    .screen-shell {
+      display: flex;
+      max-width: 1240px;
+      margin: 74px auto 48px auto;
+      padding: 0 20px;
+      gap: 24px;
+      align-items: flex-start;
+    }
+
+    .sidebar-toc {
+      width: 270px;
+      flex-shrink: 0;
+      position: sticky;
+      top: 74px;
+      max-height: calc(100vh - 94px);
+      overflow-y: auto;
+      background: var(--surface);
+      border: 1px solid var(--line);
+      border-radius: 10px;
+      padding: 14px 12px;
+      box-shadow: 0 2px 8px rgba(15,23,42,0.05);
+    }
+    .sidebar-toc-cap {
+      font-size: 11px;
+      font-weight: 700;
+      letter-spacing: 0.06em;
+      color: var(--ink-3);
+      text-transform: uppercase;
+      padding: 0 8px 8px 8px;
+      border-bottom: 1px solid #E2E8F0;
+      margin-bottom: 8px;
+    }
+    .nav-item {
+      display: block;
+      padding: 5px 8px;
+      font-size: 12.5px;
+      color: var(--ink-2);
+      text-decoration: none;
+      border-radius: 5px;
+      line-height: 1.4;
+      margin-bottom: 2px;
+    }
+    .nav-item:hover { background: var(--brand-soft); color: var(--brand); font-weight: 600; }
+
+    .book-document {
+      flex: 1;
+      min-width: 0;
+      background: var(--surface);
+      border: 1px solid var(--line);
+      border-radius: 10px;
+      box-shadow: 0 4px 20px rgba(15,23,42,0.08);
+      overflow: hidden;
+    }
+
+    /* Front Cover */
+    .cover-page {
+      background: linear-gradient(155deg, #071931 0%, #0B2545 48%, #0F6CBD 100%);
+      color: #FFFFFF;
+      padding: 54mm 24mm 26mm 24mm;
+      min-height: 245mm;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      position: relative;
+      break-after: page;
+    }
+    .cover-top-badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 12px;
+      background: rgba(255,255,255,0.12);
+      border: 1px solid rgba(255,255,255,0.22);
+      border-radius: 999px;
+      padding: 8px 18px;
+      font-size: 9.5pt;
+      font-weight: 700;
+      letter-spacing: 0.05em;
+      align-self: flex-start;
+      margin-bottom: 24px;
+    }
+    .cover-logo { width: 28px; height: 28px; border-radius: 6px; }
+    .cover-title {
+      font-size: 30pt;
+      font-weight: 800;
+      line-height: 1.22;
+      margin: 0 0 14px 0;
+      letter-spacing: -0.01em;
+    }
+    .cover-subtitle {
+      font-size: 14pt;
+      font-weight: 400;
+      color: #CBD5E1;
+      margin: 0 0 32px 0;
+      line-height: 1.5;
+    }
+    .cover-accent-rule {
+      width: 90px;
+      height: 5px;
+      background: #38BDF8;
+      border-radius: 3px;
+      margin-bottom: 32px;
+    }
+    .cover-meta-card {
+      background: rgba(15, 23, 42, 0.45);
+      border: 1px solid rgba(255,255,255,0.18);
+      border-radius: 10px;
+      padding: 18px 22px;
+      font-size: 10.5pt;
+      line-height: 1.85;
+      color: #E2E8F0;
+    }
+    .cover-meta-row strong { color: #FFFFFF; }
+    .cover-footer {
+      border-top: 1px solid rgba(255,255,255,0.2);
+      padding-top: 14px;
+      display: flex;
+      justify-content: space-between;
+      font-size: 9.5pt;
+      color: #94A3B8;
+    }
+
+    /* Book Body */
+    .book-body {
+      padding: 20mm 22mm 24mm 22mm;
+    }
+
+    .toc-page-start {
+      break-before: page;
+    }
+
+    h2 {
+      font-size: 16pt;
+      font-weight: 800;
+      color: var(--navy);
+      margin: 26px 0 12px 0;
+      padding-bottom: 6px;
+      border-bottom: 2px solid var(--brand);
+      break-after: avoid;
+    }
+    h2.chapter-heading {
+      margin-top: 30px;
+      background: linear-gradient(90deg, var(--brand-soft) 0%, rgba(255,255,255,0) 100%);
+      padding: 8px 12px 7px 12px;
+      border-left: 5px solid var(--brand);
+      border-bottom: 1px solid #CBD5E1;
+      border-radius: 0 6px 6px 0;
+      break-before: page;
+    }
+    h3 {
+      font-size: 12.2pt;
+      font-weight: 700;
+      color: var(--brand);
+      margin: 18px 0 8px 0;
+      break-after: avoid;
+    }
+    h4 {
+      font-size: 10.8pt;
+      font-weight: 700;
+      color: var(--ink);
+      margin: 14px 0 6px 0;
+      break-after: avoid;
+    }
+
+    p { margin: 0 0 8px 0; color: var(--ink-2); }
+    ul, ol { margin: 0 0 10px 0; padding-left: 22px; color: var(--ink-2); }
+    li { margin-bottom: 3.5px; }
+    li strong { color: var(--ink); }
+
+    code {
+      font-family: Consolas, 'Courier New', monospace;
+      font-size: 9.2pt;
+      background: #F1F5F9;
+      border: 1px solid #E2E8F0;
+      border-radius: 4px;
+      padding: 1px 5px;
+      color: #0F172A;
+    }
+
+    a { color: var(--brand); text-decoration: none; }
+    a:hover { text-decoration: underline; }
+
+    .callout {
+      padding: 12px 16px;
+      border-radius: 6px;
+      margin: 12px 0 14px 0;
+      font-size: 10pt;
+      line-height: 1.55;
+      break-inside: avoid;
+    }
+    .callout-info {
+      background: var(--info-bg);
+      border-left: 4px solid var(--info-border);
+      color: var(--info-ink);
+    }
+    .callout-warn {
+      background: var(--warn-bg);
+      border-left: 4px solid var(--warn-border);
+      color: var(--warn-ink);
+    }
+
+    .table-wrap {
+      margin: 12px 0 16px 0;
+      break-inside: avoid;
+    }
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 9.5pt;
+    }
+    th {
+      background: #F1F5F9;
+      color: var(--navy);
+      font-weight: 700;
+      text-align: left;
+      padding: 8px 10px;
+      border: 1px solid #CBD5E1;
+    }
+    td {
+      padding: 7px 10px;
+      border: 1px solid #CBD5E1;
+      vertical-align: top;
+      color: var(--ink-2);
+    }
+    tr:nth-child(even) td { background: #F8FAFC; }
+
+    .section-divider {
+      border: 0;
+      border-top: 1px solid #E2E8F0;
+      margin: 18px 0;
+    }
+
+    @media (max-width: 980px) {
+      .sidebar-toc { display: none; }
+    }
+
+    @page {
+      size: A4;
+      margin: 15mm 15mm 15mm 16mm;
+    }
+    @page :first {
+      margin: 0;
+    }
+
+    @media print {
+      .no-print { display: none !important; }
+      body { background: #FFFFFF; font-size: 10pt; }
+      .screen-shell { display: block; margin: 0; padding: 0; max-width: none; }
+      .book-document { border: none; box-shadow: none; border-radius: 0; }
+      .cover-page { min-height: 297mm; padding: 55mm 24mm 26mm 24mm; }
+      .book-body { padding: 0; }
+      a { color: var(--navy); }
+    }
+  </style>
+</head>
+<body>
+  <div class="topbar no-print">
+    <div class="topbar-left">
+      <img src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAADAAAAAwCAYAAABXAvmHAAAAAXNSR0IArs4c6QAAAARnQU1BAACxjwv8YQUAAAAJcEhZcwAADsMAAA7DAcdvqGQAAAJBSURBVGhD7ZkxaBsxFIY9mtJKGUunbskY6JItHQtZOmZzxmApxNAOJVPJUjqVZOtUyJil0AwmyRMXCCSQoU0nU0gpHUKhS0aPLu9cJ/avO3zy+SQF/MM3We/5/fekky3VajPN5E8PdbIg1fFzoWhVKvN26mha4/yyebiI311K/cTUkdr0fCE0/WJTtUZSx3oK60EzeSy1aWNynwhtvnHnsbaxkppeCkU3mDAM1BWK1rHGXPGTj6f4Ox5tHC1hrZkKPW1yUdQZuya4VVZgTCh6hzWPKF39GBQRPLVzu8DvXwyIEdE8foG1p0o3qIyA6FDUwtpTRT//B/AGl6X+dp4REBszA6GZtoEi2ju77q1+/G7FTkQIAwOdX930nrw6sXI4EdIA6+Dyr5XDiaoNLL+/uP1sZedr+tRRmMMJnwYYNoHCHE74NsCLd1j3bgqhnm2fWzmcqNpAnnbpd29+69SKdyaUAd4LcHpNRCgDA3EnMIcTVRsYfso8Zba//MQh5Trh08AAfvMMq1QXQhh4vf9jZEypV2kIA7gb84LGMYXxaYDXAE8XVKlfplUbGCfuBuZwIqQBLr70ZhbCgKc/NNSyBsdIrgG+B8DBMZJngE9/rcERwgdwWHtfjaQe47E6wsf/WPqthDYfMCAmhDKfseYRyc1kLt4TaurKzeQp1mwpvSm0gsPjdM3EFwmYIDBtrHGs+BxeavqTkcwj1BXavMHaCitdExvmk524eoQ2yURXrFn6f3O5nv7cqBxqFVqsM0Wgf32OF+gRg2jtAAAAAElFTkSuQmCC" alt="Logo" class="cover-logo" />
+      <span>คู่มือการใช้งาน BIM Issue Manager</span>
+    </div>
+    <div class="topbar-actions">
+      <a class="btn" href="BIMIssueManager-UserManual-EN.html">Switch to English Manual</a>
+      <button class="btn btn-primary" onclick="window.print()">พิมพ์ / บันทึกเป็น PDF</button>
+    </div>
+  </div>
+
+  <div class="screen-shell">
+    <aside class="sidebar-toc no-print">
+      <div class="sidebar-toc-cap">สารบัญเนื้อหา</div>
+      <a class="nav-item" href="#คำนำ-preface">คำนำ (Preface)</a>
+<a class="nav-item" href="#สารบัญ-table-of-contents">สารบัญ (Table of Contents)</a>
+<a class="nav-item" href="#บทที่-1-บทนำและความต้องการของระบบ">บทที่ 1: บทนำและความต้องการของระบบ</a>
+<a class="nav-item" href="#บทที่-2-การติดตั้งและการเริ่มต้นใช้งาน">บทที่ 2: การติดตั้งและการเริ่มต้นใช้งาน</a>
+<a class="nav-item" href="#บทที่-3-โครงสร้างหน้าจอและส่วนประกอบหลัก">บทที่ 3: โครงสร้างหน้าจอและส่วนประกอบหลัก</a>
+<a class="nav-item" href="#บทที่-4-การสร้าง-แก้ไข-และจัดการประเด็น">บทที่ 4: การสร้าง แก้ไข และจัดการประเด็น</a>
+<a class="nav-item" href="#บทที่-5-มุมมอง-3-มิติ-หมุด-3d-และการเชื่อมโยง-clash-detective">บทที่ 5: มุมมอง 3 มิติ หมุด 3D และการเชื่อมโยง Clash Detective</a>
+<a class="nav-item" href="#บทที่-6-รูปภาพ-มาร์กอัป-และเอกสารแนบอ้างอิง">บทที่ 6: รูปภาพ มาร์กอัป และเอกสารแนบอ้างอิง</a>
+<a class="nav-item" href="#บทที่-7-มาตรฐานข้อมูลทีม--templates-และ-custom-fields">บทที่ 7: มาตรฐานข้อมูลทีม — Templates และ Custom Fields</a>
+<a class="nav-item" href="#บทที่-8-แดชบอร์ดวิเคราะห์ผลและเครื่องมือสร้างรายงาน">บทที่ 8: แดชบอร์ดวิเคราะห์ผลและเครื่องมือสร้างรายงาน</a>
+<a class="nav-item" href="#บทที่-9-การทำงานร่วมกันเป็นทีม-การซิงก์-bimsync--lan-และระบบสำรองข้อมูล">บทที่ 9: การทำงานร่วมกันเป็นทีม การซิงก์ (.bimsync / LAN) และระบบสำรองข้อมูล</a>
+<a class="nav-item" href="#บทที่-10-การตั้งค่าโปรแกรม-settings--display">บทที่ 10: การตั้งค่าโปรแกรม (Settings &amp; Display)</a>
+<a class="nav-item" href="#ภาคผนวก-ก-แผนผังนามสกุลไฟล์และตำแหน่งเก็บข้อมูล">ภาคผนวก ก: แผนผังนามสกุลไฟล์และตำแหน่งเก็บข้อมูล</a>
+<a class="nav-item" href="#ภาคผนวก-ข-การแก้ปัญหาเบื้องต้น-troubleshooting--faq">ภาคผนวก ข: การแก้ปัญหาเบื้องต้น (Troubleshooting &amp; FAQ)</a>
+<a class="nav-item" href="#ภาคผนวก-ค-อภิธานศัพท์-glossary">ภาคผนวก ค: อภิธานศัพท์ (Glossary)</a>
+
+    </aside>
+
+    <main class="book-document">
+      <section class="cover-page">
+        <div>
+          <div class="cover-top-badge">
+            <img src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAADAAAAAwCAYAAABXAvmHAAAAAXNSR0IArs4c6QAAAARnQU1BAACxjwv8YQUAAAAJcEhZcwAADsMAAA7DAcdvqGQAAAJBSURBVGhD7ZkxaBsxFIY9mtJKGUunbskY6JItHQtZOmZzxmApxNAOJVPJUjqVZOtUyJil0AwmyRMXCCSQoU0nU0gpHUKhS0aPLu9cJ/avO3zy+SQF/MM3We/5/fekky3VajPN5E8PdbIg1fFzoWhVKvN26mha4/yyebiI311K/cTUkdr0fCE0/WJTtUZSx3oK60EzeSy1aWNynwhtvnHnsbaxkppeCkU3mDAM1BWK1rHGXPGTj6f4Ox5tHC1hrZkKPW1yUdQZuya4VVZgTCh6hzWPKF39GBQRPLVzu8DvXwyIEdE8foG1p0o3qIyA6FDUwtpTRT//B/AGl6X+dp4REBszA6GZtoEi2ju77q1+/G7FTkQIAwOdX930nrw6sXI4EdIA6+Dyr5XDiaoNLL+/uP1sZedr+tRRmMMJnwYYNoHCHE74NsCLd1j3bgqhnm2fWzmcqNpAnnbpd29+69SKdyaUAd4LcHpNRCgDA3EnMIcTVRsYfso8Zba//MQh5Trh08AAfvMMq1QXQhh4vf9jZEypV2kIA7gb84LGMYXxaYDXAE8XVKlfplUbGCfuBuZwIqQBLr70ZhbCgKc/NNSyBsdIrgG+B8DBMZJngE9/rcERwgdwWHtfjaQe47E6wsf/WPqthDYfMCAmhDKfseYRyc1kLt4TaurKzeQp1mwpvSm0gsPjdM3EFwmYIDBtrHGs+BxeavqTkcwj1BXavMHaCitdExvmk524eoQ2yURXrFn6f3O5nv7cqBxqFVqsM0Wgf32OF+gRg2jtAAAAAElFTkSuQmCC" alt="Logo" class="cover-logo" />
+            <span>เอกสารคู่มือผู้ใช้งานฉบับสมบูรณ์ · AUTODESK NAVISWORKS MANAGE 2027</span>
+          </div>
+          <h1 class="cover-title">คู่มือการใช้งาน BIM Issue Manager</h1>
+          <p class="cover-subtitle"></p>
+          <div class="cover-accent-rule"></div>
+        </div>
+        <div>
+          <div class="cover-meta-card"><div class="cover-meta-row"><strong>ชื่อเรื่อง:</strong> คู่มือการใช้งาน BIM Issue Manager (BIM Issue Manager User Manual — Thai Edition)</div><div class="cover-meta-row"><strong>เวอร์ชันซอฟต์แวร์:</strong> 2.2.0.0 (SQLite Database Schema v16)</div><div class="cover-meta-row"><strong>โปรแกรมโฮสต์:</strong> Autodesk Navisworks Manage 2027 (64-bit)</div><div class="cover-meta-row"><strong>พิมพ์ครั้งที่ / เผยแพร่:</strong> ฉบับปรับปรุง พฤศจิกายน 2026 (2026-11-16)</div></div>
+          <div class="cover-footer" style="margin-top:26px;">
+            <span>BIM Issue Manager v2.2.0.0 · คู่มือการใช้งานภาษาไทย</span>
+            <span>Autodesk Navisworks Manage 2027 (x64)</span>
+          </div>
+        </div>
+      </section>
+
+      <div class="book-body">
+        <h2 id="คำนำ-preface">คำนำ (Preface)</h2>
+<p>ในงานบริหารโครงการก่อสร้างยุคดิจิทัล การประสานงานแบบจำลองสารสนเทศอาคาร (BIM Coordination) มักเผชิญปัญหาข้อมูลประเด็นกระจัดกระจายระหว่างไฟล์ Navisworks, สเปรดชีต Excel และแชทของทีมงาน ทำให้ติดตามการแก้ไขได้ยาก เกิดความสับสนเรื่องเวอร์ชัน และไม่สามารถตรวจสอบย้อนหลังได้</p>
+<p><strong>BIM Issue Manager</strong> ถูกพัฒนาขึ้นเพื่อเป็นศูนย์กลางการจัดการประเด็น BIM (BIM Issue Management) ภายใน Autodesk Navisworks Manage 2027 โดยตรง ตั้งแต่การตรวจพบจุดชน (Clash Detection), การปักหมุด 3 มิติบนโมเดล, การวาดมาร์กอัป, การแนบเอกสารอ้างอิง, การวิเคราะห์ผลบนแดชบอร์ด, การออกรายงาน PDF ไปจนถึงการทำงานร่วมกันเป็นทีมทั้งแบบโฟลเดอร์แชร์บนเครือข่าย LAN พร้อมระบบล็อกอัจฉริยะ และแบบแลกเปลี่ยนแพ็กเกจส่วนต่าง (<code>.bimsync</code>) ข้ามองค์กร</p>
+<p>คู่มือเล่มนี้เรียบเรียงเป็นขั้นตอนตั้งแต่การติดตั้งจนถึงการใช้งานระดับผู้ดูแลระบบ เพื่อช่วยให้ <strong>BIM Coordinator</strong>, <strong>วิศวกรประสานงาน</strong>, <strong>ผู้จัดทำโมเดล (Modeler)</strong> และ <strong>ผู้บริหารโครงการ</strong> ใช้เครื่องมือได้อย่างเต็มประสิทธิภาพ</p>
+<hr class="section-divider" />
+<div class="toc-page-start"></div>
+<h2 id="สารบัญ-table-of-contents" class="toc-title">สารบัญ (Table of Contents)</h2>
+<ul>
+<li><a href="#บทที่-1-บทนำและความต้องการของระบบ">บทที่ 1: บทนำและความต้องการของระบบ</a></li>
+<li><a href="#บทที่-2-การติดตั้งและการเริ่มต้นใช้งาน">บทที่ 2: การติดตั้งและการเริ่มต้นใช้งาน</a></li>
+<li><a href="#บทที่-3-โครงสร้างหน้าจอและส่วนประกอบหลัก">บทที่ 3: โครงสร้างหน้าจอและส่วนประกอบหลัก</a></li>
+<li><a href="#บทที่-4-การสร้าง-แก้ไข-และจัดการประเด็น">บทที่ 4: การสร้าง แก้ไข และจัดการประเด็น</a></li>
+<li><a href="#บทที่-5-มุมมอง-3-มิติ-หมุด-3d-และการเชื่อมโยง-clash-detective">บทที่ 5: มุมมอง 3 มิติ หมุด 3D และการเชื่อมโยง Clash Detective</a></li>
+<li><a href="#บทที่-6-รูปภาพ-มาร์กอัป-และเอกสารแนบอ้างอิง">บทที่ 6: รูปภาพ มาร์กอัป และเอกสารแนบอ้างอิง</a></li>
+<li><a href="#บทที่-7-มาตรฐานข้อมูลทีม--templates-และ-custom-fields">บทที่ 7: มาตรฐานข้อมูลทีม — Templates และ Custom Fields</a></li>
+<li><a href="#บทที่-8-แดชบอร์ดวิเคราะห์ผลและเครื่องมือสร้างรายงาน">บทที่ 8: แดชบอร์ดวิเคราะห์ผลและเครื่องมือสร้างรายงาน</a></li>
+<li><a href="#บทที่-9-การทำงานร่วมกันเป็นทีม-การซิงก์-bimsync--lan-และระบบสำรองข้อมูล">บทที่ 9: การทำงานร่วมกันเป็นทีม การซิงก์ (.bimsync / LAN) และระบบสำรองข้อมูล</a></li>
+<li><a href="#บทที่-10-การตั้งค่าโปรแกรม-settings--display">บทที่ 10: การตั้งค่าโปรแกรม (Settings &amp; Display)</a></li>
+<li><a href="#ภาคผนวก-ก-แผนผังนามสกุลไฟล์และตำแหน่งเก็บข้อมูล">ภาคผนวก ก: แผนผังนามสกุลไฟล์และตำแหน่งเก็บข้อมูล</a></li>
+<li><a href="#ภาคผนวก-ข-การแก้ปัญหาเบื้องต้น-troubleshooting--faq">ภาคผนวก ข: การแก้ปัญหาเบื้องต้น (Troubleshooting &amp; FAQ)</a></li>
+<li><a href="#ภาคผนวก-ค-อภิธานศัพท์-glossary">ภาคผนวก ค: อภิธานศัพท์ (Glossary)</a></li>
+</ul>
+<hr class="section-divider" />
+<h2 id="บทที่-1-บทนำและความต้องการของระบบ" class="chapter-heading">บทที่ 1: บทนำและความต้องการของระบบ</h2>
+<h3 id="11-ภาพรวมความสามารถหลัก">1.1 ภาพรวมความสามารถหลัก</h3>
+<ol>
+<li><strong>ครบวงจรในหน้าต่างเดียว (Integrated DockPane):</strong> ฝังตัวเป็นพาเนลใน Navisworks พร้อมจัดรูปแบบตารางหรือการ์ดอัตโนมัติตามขนาดหน้าจอ</li>
+<li><strong>เชื่อมโยงโมเดล 3 มิติแม่นยำ:</strong> ผูก Saved Viewpoint, ตำแหน่งหมุด 3D Pushpin และผล Clash Detective (ไฮไลต์ Side A / Side B และ Isolate)</li>
+<li><strong>ขยายมาตรฐานได้ไม่จำกัด:</strong> รองรับ Issue Templates, Custom Fields 5 ประเภท และแนบไฟล์ PDF/DWG/XLSX รายประเด็น</li>
+<li><strong>รายงานและแดชบอร์ดระดับมืออาชีพ:</strong> วิเคราะห์สถิติแบบคลิกกรองเชื่อมโยงได้ พร้อมระบบพรีวิวพิมพ์หลายหน้าและส่งออก HTML/PDF</li>
+<li><strong>ร่วมงานข้ามเครื่องได้ทั้ง LAN และ Cloud Workflow:</strong> เลือกใช้ฐานข้อมูลกลาง <code>.bimissues</code> บน LAN (พร้อมระบบ Lock ป้องกันเขียนทับ) หรือเก็บ Local แล้วแลกเปลี่ยนแพ็กเกจ <code>.bimsync</code> ข้ามผู้รับเหมา/OneDrive/Teams</li>
+</ol>
+<h3 id="12-ความต้องการของระบบ-system-requirements">1.2 ความต้องการของระบบ (System Requirements)</h3>
+<ul>
+<li><strong>ระบบปฏิบัติการ:</strong> Windows 10 / Windows 11 (64-bit)</li>
+<li><strong>ซอฟต์แวร์โฮสต์:</strong> Autodesk Navisworks Manage 2027 (x64)</li>
+<li><strong>รันไทม์:</strong> .NET Framework 4.8 (ติดตั้งมาพร้อม Windows 10/11)</li>
+<li><strong>สิทธิ์ติดตั้ง:</strong> Administrator สำหรับการติดตั้งไฟล์ Add-in ลงในโฟลเดอร์ <code>Plugins</code> ของ Navisworks</li>
+</ul>
+<hr class="section-divider" />
+<h2 id="บทที่-2-การติดตั้งและการเริ่มต้นใช้งาน" class="chapter-heading">บทที่ 2: การติดตั้งและการเริ่มต้นใช้งาน</h2>
+<h3 id="21-การติดตั้งด้วยตัวติดตั้ง-bimissuemanager-setup-2200exe">2.1 การติดตั้งด้วยตัวติดตั้ง (<code>BIMIssueManager-Setup-2.2.0.0.exe</code>)</h3>
+<ol>
+<li>ปิดโปรแกรม <strong>Autodesk Navisworks Manage 2027</strong> ให้เรียบร้อยก่อนติดตั้ง</li>
+<li>ดับเบิลคลิกไฟล์ <code>BIMIssueManager-Setup-2.2.0.0.exe</code> (หรือ <code>BIMIssueManager-Setup.exe</code>)</li>
+<li>กดยืนยันสิทธิ์ผู้ดูแลระบบ (UAC) → ตรวจสอบตำแหน่งโฟลเดอร์ Navisworks Manage 2027 → คลิกติดตั้ง</li>
+<li>เมื่อเสร็จสิ้น ตัวติดตั้งจะลงทะเบียนปลั๊กอินลงในโฟลเดอร์ <code>Plugins\BIMIssueManager\</code> และรายการถอนการติดตั้งใน Windows Apps</li>
+</ol>
+<div class="callout callout-info"><strong>คำสั่งบรรทัดคำสั่ง (สำหรับฝ่าย IT / Deploy หลายเครื่อง):</strong><br/>- <code>BIMIssueManager-Setup-2.2.0.0.exe --silent</code> : ติดตั้งแบบเงียบไม่ต้องกดโต้ตอบ<br/>- <code>BIMIssueManager-Setup-2.2.0.0.exe --uninstall</code> : ถอนการติดตั้งแบบเงียบ<br/>- <code>BIMIssueManager-Setup-2.2.0.0.exe --extract=&lt;โฟลเดอร์&gt;</code> : สกัดเฉพาะไฟล์ปลั๊กอินออกมาตรวจสอบ</div>
+<h3 id="22-การเปิดใช้งานใน-navisworks-และสลับภาษา">2.2 การเปิดใช้งานใน Navisworks และสลับภาษา</h3>
+<ol>
+<li>เปิดโปรแกรม Navisworks Manage 2027 และเปิดไฟล์โมเดล (<code>.nwf</code>, <code>.nwd</code>, หรือ <code>.nwc</code>)</li>
+<li>ไปที่แท็บ Ribbon ชื่อ <strong>BIM Issue Manager</strong> → แผง <strong>Issues</strong> → คลิกปุ่ม <strong>BIM Issue Manager</strong></li>
+<li>หน้าต่าง <strong>BIM Issue Manager</strong> จะเปิดขึ้นแบบ DockPane (สามารถลากไปปักหมุดด้านซ้าย ขวา หรือแยกเป็นหน้าต่างลอยได้)</li>
+<li>ที่มุมขวาบนของแถบหัวเรื่อง คลิกปุ่ม <strong><code>ไทย / EN</code></strong> เพื่อสลับภาษา UI ระหว่างภาษาไทยและภาษาอังกฤษได้ทันที</li>
+</ol>
+<hr class="section-divider" />
+<h2 id="บทที่-3-โครงสร้างหน้าจอและส่วนประกอบหลัก" class="chapter-heading">บทที่ 3: โครงสร้างหน้าจอและส่วนประกอบหลัก</h2>
+<p>หน้าต่างหลักของ BIM Issue Manager แบ่งเป็น 6 ส่วนจากบนลงล่าง:</p>
+<ol>
+<li><strong>แถบหัวเรื่อง (Header Bar):</strong></li>
+<ul>
+<li><strong>ด้านซ้าย:</strong> แสดงชื่อไฟล์โมเดลที่เชื่อมต่ออยู่ (หรือข้อความ <em>&quot;ยังไม่ได้เปิดไฟล์โมเดล&quot;</em> หากยังไม่มีเอกสารเปิด)</li>
+<li><strong>ด้านขวา:</strong> ป้ายสถานะที่เก็บฐานข้อมูล (<strong>Storage Badge</strong> — คลิกเพื่อเปิดหน้าศูนย์กลางซิงก์และตั้งค่าที่เก็บข้อมูล) และปุ่มสลับภาษา <strong><code>ไทย / EN</code></strong></li>
+</ul>
+<li><strong>แถบเครื่องมือหลัก (Toolbar):</strong></li>
+<ul>
+<li><strong><code>+ สร้างประเด็น</code> (ปุ่มแยก + เมนู ▾):</strong> คลิกตัวปุ่มเพื่อชี้วางหมุด 3D บนโมเดลแล้วสร้างประเด็น หรือกดลูกศร <code>▾</code> เพื่อเปิดฟอร์มทันที / สร้างจาก Template</li>
+<li><strong><code>นำเข้า ▾</code>:</strong> นำเข้าจาก Clash Detective, Saved Viewpoints, Excel (<code>.xlsx</code>), BCF (<code>.bcf</code>/<code>.bcfzip</code>) หรือ <code>.bimsync</code></li>
+<li><strong><code>ส่งออก ▾</code>:</strong> ส่งออกเป็น Excel (<code>.xlsx</code>), BCF 2.1 (<code>.bcf</code>), สร้างรายงานภาพ/PDF (<code>Report Builder</code>) หรือส่งออก <code>.bimsync</code></li>
+<li><strong><code>แดชบอร์ด</code>:</strong> เปิดหน้าต่างสรุปสถิติและกราฟวิเคราะห์ผล</li>
+<li><strong><code>เครื่องมือ ▾</code>:</strong> ซิงค์สถานะ Clash Detective, Team Sync (<code>.bimsync</code> &amp; Storage), Backup, Restore, Renumber, Templates, Custom Fields และ Settings</li>
+</ul>
+<li><strong>แถบมุมมองที่บันทึก (Saved Filter Views Bar):</strong></li>
+<ul>
+<li>ปุ่มลัดตัวกรองสำเร็จรูป: <code>ทั้งหมด</code>, <code>วิกฤตที่ยังไม่ปิด</code>, <code>เกินกำหนด</code>, <code>ฉบับร่าง</code> และปุ่มที่ผู้ใช้บันทึกเพิ่มผ่าน <strong><code>+ บันทึกมุมมอง...</code></strong> (คลิกขวาที่มุมมองที่สร้างเองเพื่อลบได้)</li>
+</ul>
+<li><strong>แถบค้นหาและตัวกรอง (Search &amp; Filter Bar):</strong></li>
+<ul>
+<li>กล่องค้นหาคำจากรหัส, หัวข้อ, รายละเอียด, ชั้น, ตำแหน่ง, ผู้รับผิดชอบ + ปุ่ม <strong>รีเฟรช</strong> (โหลดข้อมูลใหม่และตรวจสอบสถานะ Lock ฐานข้อมูล)</li>
+<li>ปุ่มกรองแบบเลือกหลายค่า (<code>สถานะ ▾</code>, <code>ความสำคัญ ▾</code>, <code>ผู้รับผิดชอบ ▾</code>, <code>กำหนดเสร็จ ▾</code>, <code>แหล่งที่มา ▾</code>, <code>ประเภท ▾</code>, <code>การเผยแพร่ ▾</code>, <code>ผู้ติดตาม ▾</code>)</li>
+<li><strong>หลักการกรอง:</strong> ค่าภายในปุ่มเดียวกันเชื่อมด้วย <strong>OR</strong> ส่วนปุ่มตัวกรองต่างชนิดกันเชื่อมด้วย <strong>AND</strong></li>
+<li>ปุ่ม <strong><code>มุมมอง ▾</code></strong> ปรับรูปแบบรายการ (<code>อัตโนมัติ</code> / <code>ตาราง</code> / <code>การ์ด</code>), การเรียงลำดับ, ความสูงตาราง, ความหนาแน่นแถว และควบคุม <strong>หมุด 3D (Pushpins)</strong></li>
+</ul>
+<li><strong>พื้นที่แสดงรายการประเด็น (Table / Card List) &amp; แถบ Batch Bar:</strong></li>
+<ul>
+<li>แสดงเป็น <strong>ตาราง</strong> เมื่อหน้าต่างกว้าง หรือสลับเป็น <strong>การ์ด</strong> อัตโนมัติเมื่อหน้าต่างแคบ</li>
+<li>มีช่องติ๊กเลือกด้านซ้ายของแต่ละรายการ เมื่อเลือกอย่างน้อย 1 รายการ แถบ <strong>Batch Action Bar</strong> จะปรากฏขึ้นพร้อมปุ่ม <code>แก้ไขที่เลือก...</code>, <code>เผยแพร่ที่เลือก</code>, <code>ออกรายงาน PDF/พิมพ์...</code> และ <code>ลบที่เลือก</code></li>
+</ul>
+<li><strong>แผงรายละเอียดด้านล่าง (Details Inspector) &amp; แถบสถานะ:</strong></li>
+<ul>
+<li>แสดงข้อมูลทั้งหมดของประเด็นที่เลือก ป้าย <strong><code>สถานะ ▾</code></strong> / <strong><code>ความสำคัญ ▾</code></strong> แบบคลิกเปลี่ยนได้ทันที ปุ่มจัดการรูปภาพ/เอกสารแนบ/มุมมอง/Clash/หมุด 3D ช่องเลือก <strong><code>สาเหตุหลัก (Root cause)</code></strong> และกล่อง <strong><code>ความคิดเห็น (Comments)</code></strong></li>
+<li>ด้านล่างสุดคือแถบ Status Bar แสดงจำนวนประเด็น สถานะการเชื่อมต่อ และป้ายสถานะฐานข้อมูล (เช่น อ่านอย่างเดียว)</li>
+</ul>
+</ol>
+<hr class="section-divider" />
+<h2 id="บทที่-4-การสร้าง-แก้ไข-และจัดการประเด็น" class="chapter-heading">บทที่ 4: การสร้าง แก้ไข และจัดการประเด็น</h2>
+<h3 id="41-วิธีสร้างประเด็นใหม่--สร้างประเด็น">4.1 วิธีสร้างประเด็นใหม่ (<code>+ สร้างประเด็น</code>)</h3>
+<p>มี 3 วิธีให้เลือกใช้งาน:</p>
+<ol>
+<li><strong>ชี้วางหมุด 3D บนโมเดลก่อน (ค่าเริ่มต้นเมื่อคลิก <code>+ สร้างประเด็น</code>):</strong></li>
+<ul>
+<li>เคอร์เซอร์จะเปลี่ยนเป็นโหมดวางหมุด ให้คลิกลงบนผิวชิ้นงาน 3D ในโมเดล (กดคลิกขวาหรือ <code>Esc</code> เพื่อยกเลิก)</li>
+<li>เมื่อคลิกแล้ว หน้าต่าง <strong>สร้างประเด็นใหม่ (<code>IssueEditorForm</code>)</strong> จะเปิดขึ้นพร้อมจับภาพมุมมองและเก็บพิกัดหมุด 3D ให้อัตโนมัติ</li>
+</ul>
+<li><strong>เปิดฟอร์มทันที (ไม่วางหมุดก่อน):</strong> กดลูกศร <code>▾</code> ข้างปุ่ม <code>+ สร้างประเด็น</code> → <strong><code>เปิดฟอร์มทันที (ไม่วางหมุดก่อน)</code></strong></li>
+<li><strong>สร้างจากแม่แบบมาตรฐาน:</strong> กดลูกศร <code>▾</code> → <strong><code>สร้างจาก Template</code></strong> → เลือกชื่อ Template (ระบบจะกรอกหัวข้อ, ประเภท, ผู้ติดตาม, สาเหตุหลัก และวันครบกำหนดล่วงหน้าให้ทันที)</li>
+</ol>
+<h3 id="42-ฟิลด์ข้อมูลในหน้าสร้างแก้ไขประเด็น-issueeditorform">4.2 ฟิลด์ข้อมูลในหน้าสร้าง/แก้ไขประเด็น (<code>IssueEditorForm</code>)</h3>
+<p>หน้าต่างแก้ไขแบ่งเป็น 2 แท็บหลัก:</p>
+<ul>
+<li><strong>แท็บ 1 — ข้อมูลหลัก (Core Details):</strong></li>
+<ul>
+<li><strong>หัวข้อ *:</strong> จำเป็นต้องกรอก</li>
+<li><strong>ประเภท / ประเภทย่อย (Type / Subtype):</strong> เช่น <code>Coordination / Clash</code>, <code>Design / Clearance</code></li>
+<li><strong>สถานะ / ความสำคัญ:</strong> สถานะ (<code>เปิด</code>, <code>กำลังดำเนินการ</code>, <code>แก้ไขแล้ว</code>, <code>ปิดแล้ว</code>) และความสำคัญ (<code>ต่ำ</code>, <code>ปกติ</code>, <code>สูง</code>, <code>วิกฤต</code>)</li>
+<li><strong>ผู้รับผิดชอบ (Assignee) &amp; ผู้ติดตาม (Watchers):</strong> พิมพ์ชื่อหลายคนคั่นด้วย <code>,</code> หรือ <code>;</code> หรือกด <strong><code>เลือก...</code></strong> จากรายชื่อในทีม</li>
+<li><strong>วันเริ่มต้น (Start date) &amp; กำหนดเสร็จ (Due date):</strong> ตรวจสอบความถูกต้องไม่ให้วันเริ่มต้นช้ากว่าวันครบกำหนด</li>
+<li><strong>ชั้น (Level), ตำแหน่ง (Location), สาเหตุหลัก (Root cause) และรายละเอียด (Description)</strong></li>
+<li><strong><code>บันทึกเป็นฉบับร่าง (Draft)</code>:</strong> เมื่อติ๊กเลือก ประเด็นจะเป็นฉบับร่างส่วนตัว (ยังไม่นำไป Export ขึ้น <code>.bimsync</code> หรือรายงานสาธารณะ และสามารถซ่อนหมุด 3D ของฉบับร่างได้)</li>
+<li>ส่วนแนบรูปภาพ (จับภาพมุมมองปัจจุบัน, วาดมาร์กอัป) และปุ่มเพิ่มเอกสารแนบล่วงหน้า (<code>Pending Attachments</code>)</li>
+</ul>
+<li><strong>แท็บ 2 — ฟิลด์กำหนดเอง (Custom Fields):</strong> กรอกข้อมูลฟิลด์เพิ่มเติมที่ผู้ดูแลโครงการสร้างไว้ (ดูบทที่ 7)</li>
+</ul>
+<h3 id="43-การแก้ไขอย่างรวดเร็ว-ความคิดเห็น-และประวัติ-history">4.3 การแก้ไขอย่างรวดเร็ว ความคิดเห็น และประวัติ (<code>History</code>)</h3>
+<ul>
+<li><strong>Inline Editing ในตาราง:</strong> ดับเบิลคลิกหรือเปลี่ยนค่าคอลัมน์สถานะ ความสำคัญ ผู้รับผิดชอบ วันที่ ชั้น ตำแหน่ง ได้ตรงในตาราง</li>
+<li><strong>Pill Dropdowns:</strong> ในแผงรายละเอียด คลิกที่ป้ายสถานะ (เช่น <code>เปิด ▾</code>) หรือความสำคัญ (เช่น <code>สูง ▾</code>) เพื่อสลับค่าได้ทันที</li>
+<li><strong>ความคิดเห็น (Comments):</strong> พิมพ์ข้อความในช่องด้านล่างสุดแล้วกด <strong><code>ส่ง</code></strong> (บันทึกชื่อผู้ใช้งาน Windows และเวลา UTC อัตโนมัติ)</li>
+<li><strong>ประวัติการเปลี่ยนแปลง (<code>ประวัติ...</code>):</strong> ตรวจสอบ Log ทุกการเปลี่ยนแปลง (ใคร แก้ไขฟิลด์ใด จากค่าเดิมเป็นค่าใหม่ เมื่อใด รวมถึงประวัติภาพและเอกสารแนบ)</li>
+</ul>
+<h3 id="44-การจัดลำดับเลขประเด็นใหม่-tools--renumber-issues">4.4 การจัดลำดับเลขประเด็นใหม่ (<code>Tools ▸ Renumber issues...</code>)</h3>
+<p>โดยปกติเลข <code>ISSUE-001</code> จะรันต่อเนื่องเสมอแม้มีการลบประเด็นออก (จะรีเซ็ตกลับเป็น <code>ISSUE-001</code> อัตโนมัติก็ต่อเมื่อลบจนหมดฐานข้อมูล) หากต้องการเรียงเลข <code>1..N</code> ใหม่ตามลำดับเวลาสร้างโดยไม่ลบข้อมูล ใช้คำสั่ง <strong>เครื่องมือ ▾ → จัดลำดับเลขประเด็นใหม่...</strong> (มุมมอง Saved Viewpoints รูปภาพ และประวัติเดิมจะคงอยู่ครบถ้วน)</p>
+<h3 id="45-การดำเนินการแบบกลุ่ม-batch-edit--publish--delete">4.5 การดำเนินการแบบกลุ่ม (<code>Batch Edit / Publish / Delete</code>)</h3>
+<ol>
+<li>ติ๊กช่องสี่เหลี่ยมหน้ารายการที่ต้องการ (มีปุ่ม Select All / Clear Selection ที่หัวตาราง หรือติ๊กที่มุมการ์ด)</li>
+<li>บนแถบ <strong>Batch Action Bar</strong> เลือก:</li>
+<ul>
+<li><strong><code>แก้ไขที่เลือก...</code>:</strong> เลือกติ๊กเฉพาะฟิลด์ที่ต้องการอัปเดตพร้อมกันทุกตัว (ฟิลด์ใดไม่ติ๊กจะคงค่าเดิมของแต่ละประเด็นไว้)</li>
+<li><strong><code>เผยแพร่ที่เลือก</code>:</strong> เปลี่ยนรายการที่ยังเป็น Draft ให้เป็น Published พร้อมกัน</li>
+<li><strong><code>ลบที่เลือก</code>:</strong> ยืนยันการลบประเด็น ภาพ และ Viewpoint ที่เลือกทั้งหมด</li>
+</ul>
+</ol>
+<hr class="section-divider" />
+<h2 id="บทที่-5-มุมมอง-3-มิติ-หมุด-3d-และการเชื่อมโยง-clash-detective" class="chapter-heading">บทที่ 5: มุมมอง 3 มิติ หมุด 3D และการเชื่อมโยง Clash Detective</h2>
+<h3 id="51-saved-viewpoints-อัตโนมัติและการเรียกดู">5.1 Saved Viewpoints อัตโนมัติและการเรียกดู</h3>
+<ul>
+<li>เมื่อสร้างประเด็นจากโมเดล โปรแกรมจะสร้าง Saved Viewpoint เก็บในโฟลเดอร์ชื่อ <strong><code>BIM Issue Manager</code></strong> ในหน้าต่าง Saved Viewpoints ของ Navisworks โดยตั้งชื่อรูปแบบ <code>&lt;ISSUE-0xx&gt; &#183; &lt;หัวข้อ&gt;</code></li>
+<li>คลิกปุ่ม <strong><code>ไปยังมุมมอง</code></strong> (หรือดับเบิลคลิกประเด็น / คลิกลิงก์) เพื่อย้ายกล้องไปยังมุมมองนั้นทันที</li>
+<li>หากหมุนกล้องหามุมมองใหม่แล้วต้องการทับมุมเดิม ให้คลิก <strong><code>บันทึกมุมมอง / อัปเดตมุมมอง</code></strong> (โปรแกรมจะอัปเดต Viewpoint เดิมในที่ ไม่สร้างซ้ำ)</li>
+</ul>
+<div class="callout callout-info"><strong>ข้อควรจำ:</strong> Saved Viewpoints อยู่ในเอกสาร Navisworks กรุณากด <strong>Save (บันทึกไฟล์ <code>.nwf</code>/<code>.nwd</code>)</strong> ใน Navisworks ด้วยเพื่อให้ Viewpoint ที่สร้างหรืออัปเดตคงอยู่ถาวรในไฟล์โมเดล</div>
+<h3 id="52-หมุด-3-มิติ-3d-pushpins">5.2 หมุด 3 มิติ (3D Pushpins)</h3>
+<ul>
+<li><strong>ปัก/ย้ายหมุด:</strong> เลือกประเด็น → คลิก <strong><code>ปักหมุด 3D</code></strong> แล้วคลิกบนผิวชิ้นงาน 3D หรือกด <code>▾</code> เลือก <strong><code>ปักจากวัตถุที่เลือก / จุดกลางมุมมอง</code></strong> (เมนูบริบทของหมุดมีคำสั่งล้างพิกัดหมุดได้)</li>
+<li><strong>ตั้งค่าการแสดงผลบน Viewport (<code>มุมมอง ▾ → หมุด 3D</code>):</strong></li>
+<ul>
+<li>เปิด/ปิด <strong><code>แสดงหมุดประเด็น 3D ในโมเดล</code></strong></li>
+<li>เปิด/ปิด <strong><code>โหมดคลิกเลือกหมุดในมุมมอง 3D</code></strong>: เมื่อเปิดใช้งาน สามารถคลิกที่หัวหมุดในจอ 3D เพื่อกระโดดเลือกประเด็นใน DockPane ได้ทันที</li>
+<li><strong><code>ซ่อนหมุด 3D ของฉบับร่าง (Draft)</code></strong></li>
+<li>กำหนดระยะแสดงผลสูงสุด เช่น <code>15 ม.</code>, <code>30 ม.</code>, <code>50 ม.</code>, <code>100 ม.</code> หรือ <code>ไม่จำกัด</code> เพื่อไม่ให้หมุดที่อยู่ไกลบังหน้าจอ</li>
+</ul>
+</ul>
+<h3 id="53-การเชื่อมโยง-clash-detective">5.3 การเชื่อมโยง Clash Detective</h3>
+<ol>
+<li><strong>สร้างประเด็นจากผล Clash โดยตรง:</strong> ในหน้าต่าง Clash Detective ของ Navisworks คลิกขวาที่ผล Clash → เลือกสร้าง BIM Issue ระบบจะ:</li>
+<ul>
+<li>เติม <code>Clash Test: &lt;ชื่อ Test&gt;</code> ลงในรายละเอียดให้อัตโนมัติ</li>
+<li>คำนวณ <strong>ชั้น (Level)</strong> และ <strong>Grid Intersection</strong> จาก Active Grid System ในโมเดลให้ทันที (และใช้ Level Property จากชิ้นงานเป็น Fallback)</li>
+<li>จับภาพ Snapshot และกันการนำเข้าผล Clash เดิมซ้ำซ้อน</li>
+</ul>
+<li><strong>นำเข้า Clash ครั้งละหลายรายการ:</strong> <strong><code>นำเข้า ▾ → จาก Clash Detective (หลายรายการ)...</code></strong> เลือก Clash Test, กรองสถานะ (<code>New</code>, <code>Active</code>, <code>Reviewed</code> ฯลฯ) และนำเข้าพร้อมกัน</li>
+<li><strong>นำเข้า Saved Viewpoints ครั้งละหลายรายการ:</strong> <strong><code>นำเข้า ▾ → จาก Saved Viewpoints (หลายรายการ)...</code></strong> เพื่อแปลง Viewpoint ที่มีอยู่ให้เป็น BIM Issues</li>
+<li><strong>ไฮไลต์และแยกแสดงผล (<code>ไฮไลต์ Clash</code> / <code>แยกแสดง ▾</code>):</strong></li>
+<ul>
+<li><strong><code>ไฮไลต์ Clash</code>:</strong> ย้อมสีชิ้นงานที่ชนกัน (ค่าเริ่มต้น: Side A สีแดง / Side B สีเขียว)</li>
+<li><strong><code>แยกแสดง ▾</code>:</strong> เลือก <strong><code>ซ่อนวัตถุอื่นทั้งหมด</code></strong> หรือ <strong><code>ทำวัตถุอื่นโปร่งใส (85%)</code></strong> และเลือก <strong><code>คืนค่าการแสดงผลโมเดลปกติ</code></strong> เมื่อดูเสร็จแล้ว</li>
+</ul>
+<li><strong>ซิงก์สถานะกับ Clash Detective (<code>เครื่องมือ ▾ → ซิงค์สถานะกับ Clash Detective...</code>):</strong> เทียบและอัปเดตสถานะกลับไปกลับมาระหว่างตาราง Issue กับสถานะของ Clash Result ใน Navisworks (เช่น เมื่อ Issue เปลี่ยนเป็น <code>แก้ไขแล้ว</code> ให้ Clash เปลี่ยนเป็น <code>Resolved</code> / <code>Approved</code>)</li>
+</ol>
+<hr class="section-divider" />
+<h2 id="บทที่-6-รูปภาพ-มาร์กอัป-และเอกสารแนบอ้างอิง" class="chapter-heading">บทที่ 6: รูปภาพ มาร์กอัป และเอกสารแนบอ้างอิง</h2>
+<h3 id="61-การจัดการรูปภาพประกอบประเด็น-จัดการรูปภาพ">6.1 การจัดการรูปภาพประกอบประเด็น (<code>จัดการรูปภาพ...</code>)</h3>
+<ul>
+<li>1 ประเด็นแนบภาพได้หลายภาพ โดยภาพลำดับที่ 1 จะใช้เป็น <strong>ภาพหลัก (Main Image)</strong> แสดงในตาราง การ์ด Excel และรายงาน PDF</li>
+<li>ในหน้าจัดการรูปภาพ สามารถลากหรือกดเลื่อน <strong>ขึ้น / ลง</strong> เพื่อเปลี่ยนภาพหลัก กด <strong>จับภาพมุมมองปัจจุบัน</strong> เพิ่มเติม และลบรูปที่ไม่ใช้ได้</li>
+</ul>
+<h3 id="62-การวาดมาร์กอัป-built-in-canvas-และ-edit-in-paint">6.2 การวาดมาร์กอัป (Built-in Canvas) และ Edit in Paint</h3>
+<ul>
+<li><strong>ตัววาดในโปรแกรม:</strong> กด <strong><code>วาดเขียน / มาร์กอัป...</code></strong> เพื่อเปิดหน้าต่าง Canvas วาดทับภาพเดิม (เครื่องมือ: ปากกา, เส้นตรง, ลูกศร, สี่เหลี่ยม, วงรี, ข้อความ และยางลบ พร้อมเลือกสี/ขนาดเส้น, Undo/Redo, Clear) เมื่อกดบันทึกจะเขียนทับภาพเดิมอย่างปลอดภัยและบันทึก History <code>ImageEdited</code></li>
+<li><strong>เปิดแก้ไขใน Windows Paint:</strong> กดปุ่ม <strong><code>Edit in Paint</code></strong> เพื่อเปิดภาพใน <code>mspaint.exe</code> โปรแกรมจะเฝ้าตรวจการกด Save ใน Paint อัตโนมัติ (หากปิดโดยไม่ Save ภาพเดิมจะไม่เปลี่ยน)</li>
+</ul>
+<h3 id="63-เอกสารแนบอ้างอิง-เอกสารแนบ">6.3 เอกสารแนบอ้างอิง (<code>เอกสารแนบ...</code>)</h3>
+<ul>
+<li>แนบไฟล์อ้างอิงรายประเด็น เช่น แบบขยาย <code>.pdf</code>, แบบ <code>.dwg</code>, รายการคำนวณ <code>.xlsx</code> (ขนาดสูงสุด <strong>25 MB/ไฟล์</strong>)</li>
+<li>สามารถเปิดดูไฟล์, ส่งออก/บันทึกเป็นไฟล์ใหม่ และลบได้ตามสิทธิ์</li>
+<li>เพื่อความปลอดภัย ระบบบล็อกไฟล์โปรแกรมและสคริปต์ (เช่น <code>.exe</code>, <code>.bat</code>, <code>.cmd</code>, <code>.ps1</code>, <code>.vbs</code>, <code>.js</code>, <code>.msi</code>, <code>.dll</code> ฯลฯ)</li>
+</ul>
+<hr class="section-divider" />
+<h2 id="บทที่-7-มาตรฐานข้อมูลทีม--templates-และ-custom-fields" class="chapter-heading">บทที่ 7: มาตรฐานข้อมูลทีม — Templates และ Custom Fields</h2>
+<h3 id="71-การจัดการ-issue-templates-เครื่องมือ---จัดการ-template-ประเด็น">7.1 การจัดการ Issue Templates (<code>เครื่องมือ ▾ → จัดการ Template ประเด็น...</code>)</h3>
+<ul>
+<li>เหมาะสำหรับตั้งมาตรฐานประจำโครงการ เช่น Template งานระบบชนโครงสร้าง (MEP Clash), งานเคลียร์ระยะฝ้า (Ceiling Clearance) หรือ RFI</li>
+<li>สามารถ <strong>สร้างใหม่ / แก้ไข / ทำสำเนา / ลบ</strong> และ <strong>Import/Export XML</strong> เพื่อแจกจ่ายไฟล์ Template ให้ทุกคนในทีมใช้ตรงกัน</li>
+</ul>
+<h3 id="72-การจัดการฟิลด์กำหนดเอง-เครื่องมือ---ฟิลด์กำหนดเอง-custom-fields">7.2 การจัดการฟิลด์กำหนดเอง (<code>เครื่องมือ ▾ → ฟิลด์กำหนดเอง (Custom Fields)...</code>)</h3>
+<ul>
+<li>สร้างฟิลด์เพิ่มเติมเฉพาะโครงการได้ 5 ชนิด:</li>
+</ul>
+<ol>
+<li><code>Text</code> (ข้อความสั้น)</li>
+<li><code>Number</code> (ตัวเลข)</li>
+<li><code>Dropdown</code> (รายการตัวเลือก คั่นด้วยจุลภาค/บรรทัดใหม่)</li>
+<li><code>Date</code> (วันที่)</li>
+<li><code>Checkbox</code> (ใช่/ไม่ใช่)</li>
+</ol>
+<ul>
+<li>ฟิลด์ที่สร้างจะปรากฏในแท็บที่ 2 ของ <code>IssueEditorForm</code>, ในแผง Details Inspector และถูก Export/Import เป็นคอลัมน์ชื่อ <code>CF:&lt;ชื่อฟิลด์&gt;</code> ใน Excel รวมถึงส่งต่อข้ามเครื่องในแพ็กเกจ <code>.bimsync</code> โดยอัตโนมัติ (สามารถ Import/Export โครงสร้างฟิลด์เป็นไฟล์ XML ได้)</li>
+</ul>
+<hr class="section-divider" />
+<h2 id="บทที่-8-แดชบอร์ดวิเคราะห์ผลและเครื่องมือสร้างรายงาน" class="chapter-heading">บทที่ 8: แดชบอร์ดวิเคราะห์ผลและเครื่องมือสร้างรายงาน</h2>
+<h3 id="81-แดชบอร์ดประสานงาน-bim-แดชบอร์ด">8.1 แดชบอร์ดประสานงาน BIM (<code>แดชบอร์ด</code>)</h3>
+<ul>
+<li>แสดงภาพรวมเฉพาะรายการที่กรองอยู่ (หรือทั้งหมด) ประกอบด้วย:</li>
+<ul>
+<li><strong>KPI Summary Cards:</strong> ประเด็นทั้งหมด (แยกสัดส่วน Clash / Viewpoint / Manual), Open %, In Progress %, Resolution Rate % และ Overdue &amp; Urgent</li>
+<li><strong>Interactive Charts:</strong> กราฟ Donut สถานะ, กราฟแท่งความสำคัญ, สาเหตุหลักสูงสุด (Top Root Causes), ภาระงานตามผู้รับผิดชอบ (Workload) และแท็บ <strong>รายการต้องเร่งติดตาม / จุดหนาแน่นตามชั้น (Level Hotspots)</strong></li>
+<li><strong>Cross-Filter:</strong> คลิกที่แท่งกราฟหรือการ์ดแหล่งที่มาเพื่อกรองข้อมูลบนแดชบอร์ดเชื่อมโยงกันได้ทันที (คลิกซ้ำเพื่อล้างตัวกรอง)</li>
+</ul>
+</ul>
+<h3 id="82-ตัวสร้างรายงานภาพและ-pdf-ส่งออก---สร้างรายงานภาพ--pdf">8.2 ตัวสร้างรายงานภาพและ PDF (<code>ส่งออก ▾ → สร้างรายงานภาพ / PDF...</code>)</h3>
+<ul>
+<li><strong>ตั้งค่าหัวกระดาษองค์กร (Report Branding):</strong> ระบุชื่อโครงการ, รหัสเอกสาร, ผู้จัดทำ และแนบไฟล์โลโก้บริษัท (บันทึกจำค่าไว้ให้ใช้ซ้ำใน <code>settings.xml</code>)</li>
+<li><strong>เลือกขอบเขตและรูปแบบ:</strong> รายการที่กรองอยู่ / เฉพาะที่ติ๊กเลือก / ทั้งหมด, รูปแบบการ์ดพร้อมภาพ (Detailed Cards) หรือตารางสรุปกระชับ (Compact Table), แนวตั้งหรือแนวนอน, เปิด/ปิดการรวม Draft หรือไฟล์แนบ</li>
+<li><strong>ช่องทางการพิมพ์ 2 ระบบ:</strong></li>
+</ul>
+<ol>
+<li><strong>พรีวิวพิมพ์ภายในโปรแกรม (WinForms Live Print Preview):</strong> ดูผลแบ่งหน้าจริง (Page 1..N, ซูม/พอดีหน้า) แล้วกด <strong><code>พิมพ์...</code></strong> ออกเครื่องพิมพ์หรือ Microsoft Print to PDF ได้ทันที</li>
+<li><strong>เบราว์เซอร์ &amp; Web Report (<code>เปิดในเบราว์เซอร์ (Save as PDF)...</code> / <code>ส่งออก .HTML...</code>):</strong> สร้างไฟล์ HTML5 พร้อมกราฟ SVG และรูปภาพ Base64 ฝังในไฟล์เดียว ใช้เบราว์เซอร์สั่งพิมพ์ <code>Ctrl+P</code> → Save as PDF ที่คมชัดระดับเวกเตอร์</li>
+</ol>
+<hr class="section-divider" />
+<h2 id="บทที่-9-การทำงานร่วมกันเป็นทีม-การซิงก์-bimsync--lan-และระบบสำรองข้อมูล" class="chapter-heading">บทที่ 9: การทำงานร่วมกันเป็นทีม การซิงก์ (.bimsync / LAN) และระบบสำรองข้อมูล</h2>
+<h3 id="91-แนวทางการเลือกโหมดที่เก็บข้อมูลให้เหมาะกับทีม">9.1 แนวทางการเลือกโหมดที่เก็บข้อมูลให้เหมาะกับทีม</h3>
+<p>เปิดจาก <strong>เครื่องมือ ▾ → ศูนย์กลางการซิงก์ทีม (.bimsync)...</strong> หรือคลิกที่ <strong>ป้ายสถานะฐานข้อมูล (Storage Badge)</strong> บนหัวหน้าต่าง:</p>
+<div class="table-wrap"><table><thead><tr>
+<th>โหมดการทำงาน</th>
+<th>เหมาะสำหรับ</th>
+<th>ข้อดีและข้อควรระวัง</th>
+</tr></thead><tbody>
+<tr>
+<td><strong>Local AppData + <code>.bimsync</code> (แนะนำ)</strong></td>
+<td>ทำงานต่างสถานที่, ผู้รับเหมาช่วง, แลกเปลี่ยนผ่าน OneDrive/SharePoint/Teams/อีเมล</td>
+<td>ความเร็วสูงสุด ไม่มีโอกาสไฟล์ฐานข้อมูลล็อก/พังจาก Cloud Sync</td>
+</tr>
+<tr>
+<td><strong>Shared LAN Folder (<code>.bimissues</code>)</strong></td>
+<td>ทีมทำงานในออฟฟิศเดียวกัน วางไฟล์ <code>.nwf</code> บน File Server / NAS</td>
+<td>เห็นฐานข้อมูลชุดเดียวกันทันที มีไฟล์ <code>.bimlock</code> กันเขียนชนกัน และเข้าสู่โหมดอ่านอย่างเดียวให้อัตโนมัติ</td>
+</tr>
+<tr>
+<td><strong>Custom Shared Folder</strong></td>
+<td>แยกโฟลเดอร์เก็บฐานข้อมูลกลางไว้บนไดรฟ์/เซิร์ฟเวอร์เฉพาะของฝ่าย BIM</td>
+<td>ยืดหยุ่นตามโครงสร้างสิทธิ์ของเซิร์ฟเวอร์บริษัท</td>
+</tr>
+</tbody></table></div>
+<div class="callout callout-warn">⚠️ <strong>คำเตือนสำคัญ:</strong> ไม่ควรวางไฟล์ SQLite <code>issues.db</code> ลงในโฟลเดอร์ <strong>OneDrive, Google Drive หรือ Dropbox</strong> โดยตรง เพราะระบบซิงก์ไฟล์ของ Cloud อาจล็อกไฟล์หรือสร้าง <em>Conflicted Copy</em> จนฐานข้อมูลเสียหาย หากทีมใช้ Cloud ควรใช้โหมด <strong>Local AppData</strong> แล้วส่งต่อไฟล์ <strong><code>.bimsync</code></strong> แทน!</div>
+<h3 id="92-การจัดการ-writer-lock-และโหมดอ่านอย่างเดียว-read-only-mode">9.2 การจัดการ Writer Lock และโหมดอ่านอย่างเดียว (Read-Only Mode)</h3>
+<ul>
+<li>เมื่อใช้งานโหมด Shared LAN ผู้ใช้คนแรกที่เปิดโมเดลจะได้รับสิทธิ์เขียน (<strong><code>แชร์ LAN (แก้ไขได้)</code></strong>) และสร้างไฟล์ <code>issues.db.bimlock</code></li>
+<li>เพื่อนร่วมทีมคนอื่นที่เปิดโมเดลเดียวกันพร้อมกัน (หรือผู้ใช้ในโฟลเดอร์ที่ตั้งสิทธิ์ NTFS Read-Only) จะเห็นป้ายสีแดง <strong><code>อ่านอย่างเดียว &#183; &lt;ชื่อผู้ใช้งาน&gt;</code></strong>:</li>
+<ul>
+<li><strong>ทำได้:</strong> ดูรายการ, ค้นหา, กรอง, ไปยังมุมมอง 3D, ไฮไลต์ Clash, เปิดดูรูป/ไฟล์แนบ, ดู Dashboard, พิมพ์รายงาน และส่งออก Excel/BCF/<code>.bimsync</code></li>
+<li><strong>ถูกปิดชั่วคราว:</strong> สร้าง/แก้ไข/ลบประเด็น, โพสต์คอมเมนต์, นำเข้าข้อมูล (เพื่อป้องกันไฟล์ชนกัน)</li>
+</ul>
+<li>เมื่อคนแรกปิดโมเดลหรือปิด Navisworks สิทธิ์ Lock จะถูกปล่อยอัตโนมัติ ให้คนที่สองกดปุ่ม <strong>รีเฟรช</strong> (รูปวงกลม) หรือเข้า <strong>Team Sync Hub → <code>รีเฟรช / ขอสิทธิ์แก้ไข</code></strong> เพื่อรับสิทธิ์แก้ไขต่อทันที (กรณีฉุกเฉินที่เครื่องเดิมค้าง สามารถกด <strong><code>ยึดสิทธิ์แก้ไขแทน...</code></strong> ได้)</li>
+</ul>
+<h3 id="93-การส่งออกและรวมไฟล์แพ็กเกจ-bimsync-phase-4c-2">9.3 การส่งออกและรวมไฟล์แพ็กเกจ <code>.bimsync</code> (Phase 4C-2)</h3>
+<p><strong>ฝั่งผู้ส่ง (Export):</strong></p>
+<ol>
+<li>เปิด <strong>เครื่องมือ ▾ → ศูนย์กลางการซิงก์ทีม (.bimsync)...</strong> (หรือ <strong>ส่งออก ▾ → ส่งออกแพ็กเกจ .bimsync...</strong>)</li>
+<li>เลือกขอบเขตที่ต้องการ:</li>
+<ul>
+<li><code>Incremental Delta</code>: ส่งออกเฉพาะประเด็นที่สร้างหรือแก้ไขหลังจากการ Export ครั้งล่าสุด (ประหยัดขนาดไฟล์และเร็วที่สุด)</li>
+<li><code>Current Filtered Subset</code>: ส่งออกเฉพาะกลุ่มที่กรองอยู่ (เช่น แยกส่งเฉพาะงาน MEP หรือผู้รับเหมา A)</li>
+<li><code>All Published Issues</code>: ส่งออกทั้งหมด (ไม่รวม Draft ส่วนตัว)</li>
+</ul>
+<li>ติ๊กเลือกแนบภาพ Snapshot, เอกสารแนบอ้างอิง และ Tombstones (บันทึกการลบ) แล้วกด <strong><code>ส่งออกไฟล์ .bimsync...</code></strong></li>
+</ol>
+<p><strong>ฝั่งผู้รับ (Analyze &amp; Merge):</strong></p>
+<ol>
+<li>เปิด <strong>นำเข้า ▾ → นำเข้าแพ็กเกจ .bimsync...</strong> (หรือกดจากหน้า Sync Hub)</li>
+<li>ระบบจะจับคู่โมเดลอัตโนมัติด้วย <code>ModelKeyHash</code> หรือชื่อไฟล์โมเดล และวิเคราะห์เปรียบเทียบประเด็นทั้งหมดในหน้า <strong>ตรวจสอบและรวมข้อมูลจาก .bimsync (<code>SyncMergePreviewForm</code>)</strong> โดยแบ่งสถานะเป็น:</li>
+<ul>
+<li><strong><code>ใหม่ (New)</code>:</strong> ประเด็นใหม่จากอีกเครื่อง ระบบจะ <strong>ต่อเลข <code>ISSUE-xxx</code> ลำดับสูงสุดถัดไปของเครื่องเราให้อัตโนมัติ</strong> ไม่ทับเลขที่มีอยู่ (และเก็บเลขเดิมจากเครื่องต้นทางไว้ใน History)</li>
+<li><strong><code>อัปเดต (Fast-Forward)</code>:</strong> อีกฝั่งแก้ไขมาโดยที่เครื่องเราไม่ได้แก้ทับตั้งแต่ Sync รอบก่อน อัปเดตได้อย่างปลอดภัย</li>
+<li><strong><code>ชนกัน (Conflict)</code>:</strong> ทั้งสองเครื่องแก้ไขประเด็นเดียวกันพร้อมกัน ให้ตรวจสอบความต่างแบบ <strong>Side-by-Side (ซ้าย=เครื่องเรา / ขวา=จากไฟล์)</strong> และเลือกได้ว่าจะ <strong>ใช้ข้อมูลจากไฟล์</strong>, <strong>คงของเครื่องเรา</strong>, หรือ <strong>รวมเฉพาะคอมเมนต์และรูป</strong> (หรือกดปุ่มเหมาด้านบน)</li>
+<li><strong><code>รายการลบ (Tombstone)</code>:</strong> แจ้งเตือนว่าต้นทางลบประเด็นนี้ไปแล้ว (ค่าเริ่มต้นเป็น <em>ข้าม</em> เพื่อความปลอดภัย ผู้รับต้องติ๊กเลือกยืนยันเองหากต้องการลบตาม)</li>
+</ul>
+<li><strong>ความปลอดภัยแบบ Append-only:</strong> คอมเมนต์ รูปภาพ และไฟล์แนบใหม่จาก <code>.bimsync</code> จะถูก <strong>เพิ่มต่อท้าย</strong> โดยไม่ลบคอมเมนต์หรือภาพเดิมที่มีอยู่ในเครื่อง</li>
+<li>กด <strong><code>ยืนยันรวมข้อมูลเข้าฐานข้อมูล</code></strong></li>
+</ol>
+<h3 id="94-การนำเข้า-ส่งออก-excel-xlsx-bcf-21-และ-backup-bimbackup">9.4 การนำเข้า-ส่งออก Excel (<code>.xlsx</code>), BCF 2.1 และ Backup (<code>.bimbackup</code>)</h3>
+<ul>
+<li><strong>Excel (<code>.xlsx</code>):</strong> ส่งออกเฉพาะรายการที่กรองอยู่ โดยเลือกวิธีฝังภาพได้ 2 แบบ: <code>Place in cell</code> (สำหรับ Microsoft 365 ภาพอยู่ในเซลล์จริง) หรือ <code>Floating picture in cell</code> (สำหรับ Excel รุ่นเก่า) และนำเข้ากลับผ่านหน้า Preview ตรวจ Error ก่อนบันทึก</li>
+<li><strong>BCF 2.1 (<code>.bcf</code> / <code>.bcfzip</code>):</strong> แลกเปลี่ยนมาตรฐานสากลร่วมกับ Revit, Solibri, BIMcollab พร้อม Viewpoint Camera และ Snapshot</li>
+<li><strong>Backup &amp; Restore (<code>เครื่องมือ ▾ → สำรองข้อมูล... / กู้คืนข้อมูล...</code>):</strong> แพ็กฐานข้อมูล SQLite พร้อมรูปภาพและเอกสารแนบทั้งหมดเป็นไฟล์ <code>.bimbackup</code> และตรวจสอบความถูกต้องก่อนกู้คืน (สร้างไฟล์ Pre-restore Safety Backup ให้อัตโนมัติทุกครั้ง)</li>
+</ul>
+<hr class="section-divider" />
+<h2 id="บทที่-10-การตั้งค่าโปรแกรม-settings--display" class="chapter-heading">บทที่ 10: การตั้งค่าโปรแกรม (Settings &amp; Display)</h2>
+<p>เปิดผ่าน <strong>เครื่องมือ ▾ → การตั้งค่า (Settings)...</strong> แบ่งออกเป็น 2 แท็บ:</p>
+<ol>
+<li><strong>แท็บ ภาษาและวันที่ (Language &amp; Date):</strong></li>
+<ul>
+<li>เลือกภาษาที่แสดงผล (<strong>English</strong> / <strong>ภาษาไทย</strong>) และรูปแบบปีของวันที่ (<strong>ค.ศ. 2026</strong> หรือ <strong>พ.ศ. 2569</strong>) พร้อมแถบ Live Preview</li>
+</ul>
+<li><strong>แท็บ Clash และหมุด 3D (Clash &amp; Pushpins):</strong></li>
+<ul>
+<li>กำหนดสีชิ้นงานฝั่ง A และฝั่ง B เวลาใช้คำสั่ง Highlight Clash</li>
+<li>ตั้งค่าโหมด Isolate เริ่มต้น (<strong>ซ่อนชิ้นงานอื่น</strong> หรือ <strong>จางชิ้นงานอื่น</strong> พร้อมระดับความโปร่งใส 50%–95%)</li>
+<li>ตั้งค่าให้แสดง 3D Pushpins อัตโนมัติเมื่อเปิดโมเดลหรือไม่ และกำหนดระยะแสดงผลสูงสุดเริ่มต้น</li>
+</ul>
+</ol>
+<div class="callout callout-info"><strong>หมายเหตุมาตรฐานสากล:</strong> ค่าภายในฐานข้อมูล, ไฟล์ BCF และหัวตาราง Excel จะยังคงมาตรฐานภาษาอังกฤษไว้เสมอ เพื่อให้ทีมงานที่ใช้ภาษา UI ต่างกันสามารถเปิดและแลกเปลี่ยนไฟล์ร่วมกันได้อย่างไร้รอยต่อ</div>
+<hr class="section-divider" />
+<h2 id="ภาคผนวก-ก-แผนผังนามสกุลไฟล์และตำแหน่งเก็บข้อมูล" class="chapter-heading">ภาคผนวก ก: แผนผังนามสกุลไฟล์และตำแหน่งเก็บข้อมูล</h2>
+<div class="table-wrap"><table><thead><tr>
+<th>นามสกุล / โฟลเดอร์</th>
+<th>หน้าที่และการใช้งาน</th>
+</tr></thead><tbody>
+<tr>
+<td><code>issues.db</code></td>
+<td>ฐานข้อมูล SQLite ของโมเดล (Schema v16) เก็บ Issue, History, Comments, Watchers, Custom Fields, Saved Views, Sync Log และ Tombstones</td>
+</tr>
+<tr>
+<td><code>attachments\images\</code> / <code>files\</code></td>
+<td>ที่เก็บรูปภาพ Snapshot (<code>.png</code>) และเอกสารแนบอ้างอิงที่สร้างคู่กับ <code>issues.db</code></td>
+</tr>
+<tr>
+<td><code>issues.db.bimlock</code></td>
+<td>ไฟล์ล็อกชั่วคราวบน Shared LAN แสดงชื่อผู้ถือสิทธิ์แก้ไขและเครื่อง</td>
+</tr>
+<tr>
+<td><code>*.bimsync</code></td>
+<td>แพ็กเกจซิงก์ข้อมูลส่วนต่างข้ามเครื่อง (ZIP + <code>sync-manifest.xml</code> + รูปภาพ/ไฟล์แนบ)</td>
+</tr>
+<tr>
+<td><code>*.bimbackup</code></td>
+<td>ไฟล์สำรองข้อมูลเต็มรูปแบบสำหรับโมเดลนั้น (SQLite + รูปภาพ + ไฟล์แนบ)</td>
+</tr>
+<tr>
+<td><code>%LocalAppData%\BIMIssueManager\settings.xml</code></td>
+<td>ไฟล์เก็บการตั้งค่าโปรแกรม (ภาษา, รูปแบบปี, สี Clash, Branding รายงาน, โหมดที่เก็บข้อมูล)</td>
+</tr>
+<tr>
+<td><code>%LocalAppData%\BIMIssueManager\&lt;sha256&gt;\</code></td>
+<td>ที่เก็บฐานข้อมูลโหมด Local AppData (แยกอัตโนมัติตาม Path ของโมเดล)</td>
+</tr>
+<tr>
+<td><code>&lt;โฟลเดอร์โมเดล&gt;\&lt;ชื่อโมเดล&gt;.bimissues\</code></td>
+<td>โฟลเดอร์ฐานข้อมูลโหมด Shared Sibling LAN ข้างไฟล์โมเดล Navisworks</td>
+</tr>
+</tbody></table></div>
+<hr class="section-divider" />
+<h2 id="ภาคผนวก-ข-การแก้ปัญหาเบื้องต้น-troubleshooting--faq" class="chapter-heading">ภาคผนวก ข: การแก้ปัญหาเบื้องต้น (Troubleshooting &amp; FAQ)</h2>
+<ul>
+<li><strong>ถาม: ปุ่มสร้าง แก้ไข ลบ และนำเข้าเป็นสีเทากดไม่ได้ พร้อมขึ้นแถบสีแดง <code>อ่านอย่างเดียว</code>?</strong></li>
+<ul>
+<li><strong>ตอบ:</strong> ฐานข้อมูลกำลังอยู่ในโหมด Shared LAN และมีเพื่อนร่วมทีมเปิดถือสิทธิ์แก้ไขอยู่ หรือโฟลเดอร์บน Server ตั้งสิทธิ์เป็น Read-Only ไว้ ให้รอเพื่อนปิดโมเดลแล้วกดปุ่ม <strong>รีเฟรช</strong> (หรือเข้า Team Sync Hub เพื่อตรวจสอบผู้ถือ Lock / ใช้ <strong>ยึดสิทธิ์แก้ไขแทน</strong> เฉพาะกรณีเครื่องเดิมค้างปิดโปรแกรมไม่สมบูรณ์)</li>
+</ul>
+<li><strong>ถาม: สร้าง Issue หรืออัปเดต Viewpoint แล้ว พอเปิดไฟล์โมเดลใหม่อีกวันไม่พบ Viewpoint ใน Navisworks?</strong></li>
+<ul>
+<li><strong>ตอบ:</strong> BIM Issue Manager บันทึก Viewpoint ลงใน Session ของไฟล์โมเดล Navisworks ณ เวลานั้น ผู้ใช้ต้องกด <strong>Save (<code>.nwf</code> / <code>.nwd</code>)</strong> ใน Navisworks ก่อนปิดไฟล์ด้วย</li>
+</ul>
+<li><strong>ถาม: นำเข้า <code>.bimsync</code> แล้วทำไมรหัส <code>ISSUE-xxx</code> เปลี่ยนไปจากเครื่องต้นทาง?</strong></li>
+<ul>
+<li><strong>ตอบ:</strong> เป็นการทำงานที่ตั้งใจออกแบบไว้ (Auto-Sequential Numbering) เพื่อป้องกันรหัส <code>ISSUE-xxx</code> ชนกับรายการที่ทีมปลายทางสร้างไว้เอง โดยโปรแกรมจะจับคู่ความสัมพันธ์ด้วย GUID ที่แท้จริงและเก็บเลข <code>ISSUE-xxx</code> เดิมของต้นทางไว้ใน History ให้ตรวจสอบย้อนหลังได้เสมอ</li>
+</ul>
+<li><strong>ถาม: ไม่เห็นไอคอนหรือแท็บ BIM Issue Manager บน Navisworks?</strong></li>
+<ul>
+<li><strong>ตอบ:</strong> ตรวจสอบว่าติดตั้งเวอร์ชันตรงกับ Autodesk Navisworks Manage 2027 (64-bit) และมีไฟล์ Add-in อยู่ใน <code>C:\Program Files\Autodesk\Navisworks Manage 2027\Plugins\BIMIssueManager\</code> จากนั้นรีสตาร์ท Navisworks</li>
+</ul>
+</ul>
+<hr class="section-divider" />
+<h2 id="ภาคผนวก-ค-อภิธานศัพท์-glossary" class="chapter-heading">ภาคผนวก ค: อภิธานศัพท์ (Glossary)</h2>
+<ul>
+<li><strong>BIM Issue:</strong> ประเด็นปัญหาด้านแบบจำลองหรือการออกแบบที่ต้องประสานงานแก้ไข (เช่น ท่อชนคาน, ขาดระยะเซอร์วิส)</li>
+<li><strong>3D Pushpin:</strong> หมุด 3 มิติที่ปักลงบนพิกัดจริงในโมเดลเพื่อให้ทีมเห็นตำแหน่งปัญหาใน Viewport ทันที</li>
+<li><strong>Saved Viewpoint:</strong> มุมกล้องและสถานะการแสดงผลที่บันทึกไว้ในไฟล์ Navisworks</li>
+<li><strong>Tombstone:</strong> บันทึกประวัติการลบประเด็นในฐานข้อมูล (Schema v16) เพื่อนำไปแจ้งเตือนการลบเมื่อซิงก์ข้ามเครื่องผ่าน <code>.bimsync</code></li>
+<li><strong>Watermark (<code>SyncHistoryLog</code>):</strong> ตราประทับเวลา UTC ของการซิงก์ครั้งล่าสุด ใช้คัดกรองเฉพาะรายการเปลี่ยนแปลงรอบใหม่สำหรับ Incremental Delta Export</li>
+<li><strong>Append-only Merge:</strong> หลักการรวมข้อมูลที่เพิ่มคอมเมนต์ รูปภาพ และไฟล์แนบใหม่ต่อท้ายของเดิม โดยไม่มีวันลบข้อมูลเดิมในเครื่องปลายทาง</li>
+</ul>
+
+      </div>
+    </main>
+  </div>
+</body>
+</html>
