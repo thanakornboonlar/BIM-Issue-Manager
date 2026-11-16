@@ -7,16 +7,8 @@ using BIMIssueManager.AddIn.Presentation.Localization;
 
 namespace BIMIssueManager.AddIn.Infrastructure.Clash
 {
-    internal enum ClashIsolateMode
-    {
-        HideOthers = 0,
-        DimOthers = 1
-    }
-
     internal sealed class ClashHighlightService
     {
-        private const double DimOthersTransparency = 0.85;
-
         private WeakReference<Document> _lastDocument;
 
         public bool IsHighlighted { get; private set; }
@@ -126,6 +118,15 @@ namespace BIMIssueManager.AddIn.Infrastructure.Clash
             {
                 ResetModelOverrides(document);
 
+                AppSettings settings = Loc.GetCurrentSettings();
+                double dimTransparency = settings.ClashDimTransparencyPercent / 100.0;
+                Autodesk.Navisworks.Api.Color sideAColor = ToNavisworksColor(
+                    settings.ClashSideAColorHex,
+                    new Autodesk.Navisworks.Api.Color(0.92, 0.22, 0.22));
+                Autodesk.Navisworks.Api.Color sideBColor = ToNavisworksColor(
+                    settings.ClashSideBColorHex,
+                    new Autodesk.Navisworks.Api.Color(0.16, 0.72, 0.34));
+
                 if (isolate)
                 {
                     var combined = new ModelItemCollection();
@@ -146,7 +147,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.Clash
                             {
                                 document.Models.OverrideTemporaryTransparency(
                                     others,
-                                    DimOthersTransparency);
+                                    dimTransparency);
                             }
                         }
                     }
@@ -156,16 +157,12 @@ namespace BIMIssueManager.AddIn.Infrastructure.Clash
                 {
                     if (sideA.Count > 0)
                     {
-                        document.Models.OverrideTemporaryColor(
-                            sideA,
-                            new Autodesk.Navisworks.Api.Color(0.92, 0.22, 0.22));
+                        document.Models.OverrideTemporaryColor(sideA, sideAColor);
                     }
 
                     if (sideB.Count > 0)
                     {
-                        document.Models.OverrideTemporaryColor(
-                            sideB,
-                            new Autodesk.Navisworks.Api.Color(0.16, 0.72, 0.34));
+                        document.Models.OverrideTemporaryColor(sideB, sideBColor);
                     }
                 }
 
@@ -225,6 +222,15 @@ namespace BIMIssueManager.AddIn.Infrastructure.Clash
 
             document.Models.ResetAllTemporaryMaterials();
             document.Models.ResetAllHiddenToModelState();
+        }
+
+        private static Autodesk.Navisworks.Api.Color ToNavisworksColor(
+            string hex,
+            Autodesk.Navisworks.Api.Color fallback)
+        {
+            return AppSettings.TryParseHexColorBytes(hex, out byte r, out byte g, out byte b)
+                ? new Autodesk.Navisworks.Api.Color(r / 255.0, g / 255.0, b / 255.0)
+                : fallback;
         }
 
         private static void CollectSideItems(

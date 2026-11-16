@@ -1,4 +1,5 @@
 using System;
+using System.Globalization;
 
 namespace BIMIssueManager.AddIn.Domain
 {
@@ -14,19 +15,149 @@ namespace BIMIssueManager.AddIn.Domain
         ThaiSystemBE = 1
     }
 
+    public enum ClashIsolateMode
+    {
+        HideOthers = 0,
+        DimOthers = 1
+    }
+
     public sealed class AppSettings
     {
+        public const string DefaultClashSideAColorHex = "#EB3838";
+        public const string DefaultClashSideBColorHex = "#29B857";
+        public const ClashIsolateMode DefaultIsolateMode = ClashIsolateMode.HideOthers;
+        public const int DefaultClashDimTransparencyPercent = 85;
+        public const int MinClashDimTransparencyPercent = 50;
+        public const int MaxClashDimTransparencyPercent = 95;
+        public const bool DefaultPushpinsEnabled = true;
+
+        private string _clashSideAColorHex = DefaultClashSideAColorHex;
+        private string _clashSideBColorHex = DefaultClashSideBColorHex;
+        private int _clashDimTransparencyPercent = DefaultClashDimTransparencyPercent;
+        private double? _defaultPushpinDistanceMeters;
+
         public AppLanguage Language { get; set; } = AppLanguage.English;
 
         public DateCalendarMode DateCalendarMode { get; set; } = DateCalendarMode.GregorianCE;
+
+        public string ClashSideAColorHex
+        {
+            get => _clashSideAColorHex;
+            set => _clashSideAColorHex = NormalizeHexColor(value, DefaultClashSideAColorHex);
+        }
+
+        public string ClashSideBColorHex
+        {
+            get => _clashSideBColorHex;
+            set => _clashSideBColorHex = NormalizeHexColor(value, DefaultClashSideBColorHex);
+        }
+
+        public ClashIsolateMode DefaultClashIsolateMode { get; set; } = DefaultIsolateMode;
+
+        public int ClashDimTransparencyPercent
+        {
+            get => _clashDimTransparencyPercent;
+            set => _clashDimTransparencyPercent = ClampDimTransparencyPercent(value);
+        }
+
+        public bool DefaultShowPushpins { get; set; } = DefaultPushpinsEnabled;
+
+        public double? DefaultPushpinDistanceMeters
+        {
+            get => _defaultPushpinDistanceMeters;
+            set => _defaultPushpinDistanceMeters = NormalizePushpinDistanceMeters(value);
+        }
 
         public AppSettings Clone()
         {
             return new AppSettings
             {
                 Language = Language,
-                DateCalendarMode = DateCalendarMode
+                DateCalendarMode = DateCalendarMode,
+                ClashSideAColorHex = ClashSideAColorHex,
+                ClashSideBColorHex = ClashSideBColorHex,
+                DefaultClashIsolateMode = DefaultClashIsolateMode,
+                ClashDimTransparencyPercent = ClashDimTransparencyPercent,
+                DefaultShowPushpins = DefaultShowPushpins,
+                DefaultPushpinDistanceMeters = DefaultPushpinDistanceMeters
             };
+        }
+
+        public void ResetDisplayDefaults()
+        {
+            ClashSideAColorHex = DefaultClashSideAColorHex;
+            ClashSideBColorHex = DefaultClashSideBColorHex;
+            DefaultClashIsolateMode = DefaultIsolateMode;
+            ClashDimTransparencyPercent = DefaultClashDimTransparencyPercent;
+            DefaultShowPushpins = DefaultPushpinsEnabled;
+            DefaultPushpinDistanceMeters = null;
+        }
+
+        public static string NormalizeHexColor(string value, string fallback)
+        {
+            return TryParseHexColorBytes(value, out byte r, out byte g, out byte b)
+                ? FormatHexColor(r, g, b)
+                : fallback;
+        }
+
+        public static string FormatHexColor(byte r, byte g, byte b)
+        {
+            return string.Format(CultureInfo.InvariantCulture, "#{0:X2}{1:X2}{2:X2}", r, g, b);
+        }
+
+        public static bool TryParseHexColorBytes(
+            string value,
+            out byte r,
+            out byte g,
+            out byte b)
+        {
+            r = 0;
+            g = 0;
+            b = 0;
+            if (string.IsNullOrWhiteSpace(value))
+            {
+                return false;
+            }
+
+            string trimmed = value.Trim();
+            if (trimmed.StartsWith("#", StringComparison.Ordinal))
+            {
+                trimmed = trimmed.Substring(1);
+            }
+
+            if (trimmed.Length != 6)
+            {
+                return false;
+            }
+
+            return byte.TryParse(trimmed.Substring(0, 2), NumberStyles.HexNumber, CultureInfo.InvariantCulture, out r)
+                && byte.TryParse(trimmed.Substring(2, 2), NumberStyles.HexNumber, CultureInfo.InvariantCulture, out g)
+                && byte.TryParse(trimmed.Substring(4, 2), NumberStyles.HexNumber, CultureInfo.InvariantCulture, out b);
+        }
+
+        public static int ClampDimTransparencyPercent(int value)
+        {
+            if (value < MinClashDimTransparencyPercent)
+            {
+                return MinClashDimTransparencyPercent;
+            }
+
+            if (value > MaxClashDimTransparencyPercent)
+            {
+                return MaxClashDimTransparencyPercent;
+            }
+
+            return value;
+        }
+
+        public static double? NormalizePushpinDistanceMeters(double? value)
+        {
+            if (!value.HasValue || double.IsNaN(value.Value) || double.IsInfinity(value.Value) || value.Value <= 0)
+            {
+                return null;
+            }
+
+            return value.Value;
         }
     }
 }

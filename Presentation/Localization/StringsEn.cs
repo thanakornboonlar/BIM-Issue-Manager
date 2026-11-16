@@ -140,8 +140,8 @@ namespace BIMIssueManager.AddIn.Presentation.Localization
                 ["Menu.View.ResetFilters"] = "Reset all filters",
                 ["Menu.View.Settings"] = "Language & settings...",
                 ["Menu.Isolate.HideOthers"] = "Hide other elements",
-                ["Menu.Isolate.DimOthers"] = "Dim other elements (85% transparent)",
-                ["Menu.Isolate.IncludeHighlight"] = "Include Red / Green clash colors",
+                ["Menu.Isolate.DimOthers"] = "Dim other elements ({0}% transparent)",
+                ["Menu.Isolate.IncludeHighlight"] = "Include clash highlight colors",
                 ["Menu.Isolate.ResetAppearance"] = "Reset model appearance",
                 ["Menu.New.PickPin"] = "Pick 3D pin on model & create",
                 ["Menu.New.DirectForm"] = "Open form directly (without picking pin)",
@@ -257,8 +257,10 @@ namespace BIMIssueManager.AddIn.Presentation.Localization
 
                 // Settings Dialog
                 ["Settings.WindowTitle"] = "BIM Issue Manager - Settings",
-                ["Settings.Heading"] = "Settings & Language",
-                ["Settings.Subheading"] = "Choose display language and date format. Changes apply immediately.",
+                ["Settings.Heading"] = "Settings & Display",
+                ["Settings.Subheading"] = "Choose language, date format, clash highlight colors, and startup pushpin defaults.",
+                ["Settings.TabGeneral"] = "Language & Date",
+                ["Settings.TabDisplay"] = "Clash & Pushpins",
                 ["Settings.LanguageSection"] = "DISPLAY LANGUAGE / ภาษาที่แสดงผล",
                 ["Settings.LangEnglish"] = "English",
                 ["Settings.LangEnglishDesc"] = "Standard English interface for international BIM coordination.",
@@ -268,6 +270,18 @@ namespace BIMIssueManager.AddIn.Presentation.Localization
                 ["Settings.DateGregorian"] = "Gregorian Year (ค.ศ. 2026) — Recommended",
                 ["Settings.DateThaiBE"] = "Buddhist Era (พ.ศ. 2569)",
                 ["Settings.PreviewSection"] = "LIVE PREVIEW / ตัวอย่างการแสดงผล",
+                ["Settings.ClashSection"] = "CLASH HIGHLIGHTING & ISOLATE",
+                ["Settings.ClashSideAColor"] = "Side A (Item 1) color",
+                ["Settings.ClashSideBColor"] = "Side B (Item 2) color",
+                ["Settings.ChooseColor"] = "Choose...",
+                ["Settings.DefaultIsolateMode"] = "Default isolate mode",
+                ["Settings.IsolateHide"] = "Hide others",
+                ["Settings.IsolateDim"] = "Dim others",
+                ["Settings.DimTransparency"] = "Dim others transparency (%)",
+                ["Settings.PushpinsSection"] = "3D PUSHPINS (STARTUP DEFAULTS)",
+                ["Settings.DefaultShowPushpins"] = "Show 3D pushpins automatically when opening a model",
+                ["Settings.DefaultPushpinDistance"] = "Default max render distance",
+                ["Settings.ResetDisplayDefaults"] = "Reset Display Defaults",
                 ["Settings.CompatibilityNote"] = "Note: Database values, BCF files, and Excel headers remain standardized in English so team members using different languages can share files seamlessly."
             };
     }

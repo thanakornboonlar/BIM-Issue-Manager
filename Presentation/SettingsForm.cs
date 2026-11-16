@@ -9,9 +9,29 @@ namespace BIMIssueManager.AddIn.Presentation
 {
     internal sealed class SettingsForm : Form
     {
+        private static readonly double?[] DistanceOptionValues =
+        {
+            null,
+            15.0,
+            30.0,
+            50.0,
+            100.0
+        };
+
         private AppLanguage _selectedLanguage;
         private DateCalendarMode _selectedDateMode;
+        private string _selectedSideAColorHex;
+        private string _selectedSideBColorHex;
+        private ClashIsolateMode _selectedIsolateMode;
+        private int _selectedDimPercent;
+        private bool _selectedShowPushpins;
+        private double? _selectedPushpinDistance;
         private bool _updatingLanguageSelection;
+        private bool _updatingDisplayControls;
+
+        private TabControl _tabControl;
+        private TabPage _generalTab;
+        private TabPage _displayTab;
 
         private Panel _englishCard;
         private Panel _thaiCard;
@@ -27,7 +47,29 @@ namespace BIMIssueManager.AddIn.Presentation
         private PillLabel _previewStatusPill;
         private PillLabel _previewPriorityPill;
         private Label _previewMetaLabel;
+
+        private Label _clashSectionLabel;
+        private Label _sideALabel;
+        private Panel _sideASwatch;
+        private Label _sideAHexLabel;
+        private Button _sideAChooseButton;
+        private Label _sideBLabel;
+        private Panel _sideBSwatch;
+        private Label _sideBHexLabel;
+        private Button _sideBChooseButton;
+        private Label _isolateModeLabel;
+        private RadioButton _hideOthersRadio;
+        private RadioButton _dimOthersRadio;
+        private Label _dimTransparencyLabel;
+        private NumericUpDown _dimTransparencyNumeric;
+
+        private Label _pushpinsSectionLabel;
+        private CheckBox _defaultShowPushpinsCheckBox;
+        private Label _defaultDistanceLabel;
+        private ComboBox _defaultDistanceComboBox;
+
         private Label _noteLabel;
+        private Button _resetDisplayButton;
         private Button _saveButton;
         private Button _cancelButton;
 
@@ -38,17 +80,24 @@ namespace BIMIssueManager.AddIn.Presentation
             AppSettings current = Loc.GetCurrentSettings();
             _selectedLanguage = current.Language;
             _selectedDateMode = current.DateCalendarMode;
+            _selectedSideAColorHex = current.ClashSideAColorHex;
+            _selectedSideBColorHex = current.ClashSideBColorHex;
+            _selectedIsolateMode = current.DefaultClashIsolateMode;
+            _selectedDimPercent = current.ClashDimTransparencyPercent;
+            _selectedShowPushpins = current.DefaultShowPushpins;
+            _selectedPushpinDistance = current.DefaultPushpinDistanceMeters;
 
             StartPosition = FormStartPosition.CenterParent;
             FormBorderStyle = FormBorderStyle.FixedDialog;
             MaximizeBox = false;
             MinimizeBox = false;
-            Width = 620;
-            Height = 540;
+            Width = 650;
+            Height = 570;
             DoubleBuffered = true;
             UiTheme.ApplyForm(this);
 
             BuildLayout();
+            SyncDisplayControlsFromState();
             UpdatePreviewAndLabels();
         }
 
@@ -60,14 +109,12 @@ namespace BIMIssueManager.AddIn.Presentation
                 ColumnCount = 1,
                 Dock = DockStyle.Fill,
                 Padding = new Padding(16, 14, 16, 14),
-                RowCount = 6
+                RowCount = 4
             };
             root.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
-            root.RowStyles.Add(new RowStyle(SizeType.Absolute, 52f));
-            root.RowStyles.Add(new RowStyle(SizeType.Absolute, 128f));
-            root.RowStyles.Add(new RowStyle(SizeType.Absolute, 92f));
-            root.RowStyles.Add(new RowStyle(SizeType.Absolute, 98f));
+            root.RowStyles.Add(new RowStyle(SizeType.Absolute, 50f));
             root.RowStyles.Add(new RowStyle(SizeType.Percent, 100f));
+            root.RowStyles.Add(new RowStyle(SizeType.Absolute, 42f));
             root.RowStyles.Add(new RowStyle(SizeType.Absolute, 38f));
 
             // 0. Header
@@ -102,6 +149,157 @@ namespace BIMIssueManager.AddIn.Presentation
             };
             headerPanel.Controls.Add(_headingLabel, 0, 0);
             headerPanel.Controls.Add(_subheadingLabel, 0, 1);
+
+            // 1. TabControl
+            _tabControl = new TabControl
+            {
+                Dock = DockStyle.Fill,
+                Font = UiTheme.BodyFont,
+                Margin = new Padding(0, 6, 0, 4)
+            };
+
+            _generalTab = new TabPage { BackColor = UiTheme.Canvas, Padding = new Padding(8) };
+            _displayTab = new TabPage { BackColor = UiTheme.Canvas, Padding = new Padding(8) };
+
+            BuildGeneralTab(_generalTab);
+            BuildDisplayTab(_displayTab);
+
+            _tabControl.TabPages.Add(_generalTab);
+            _tabControl.TabPages.Add(_displayTab);
+            _tabControl.SelectedIndexChanged += (sender, args) =>
+            {
+                if (_resetDisplayButton != null)
+                {
+                    _resetDisplayButton.Visible = _tabControl.SelectedIndex == 1;
+                }
+            };
+
+            // 2. Note
+            _noteLabel = new Label
+            {
+                Dock = DockStyle.Fill,
+                Font = UiTheme.SmallFont,
+                ForeColor = UiTheme.Ink3,
+                Padding = new Padding(2, 4, 2, 0),
+                TextAlign = ContentAlignment.TopLeft,
+                UseMnemonic = false
+            };
+
+            // 3. Footer buttons
+            var footerLayout = new TableLayoutPanel
+            {
+                BackColor = UiTheme.Canvas,
+                ColumnCount = 2,
+                Dock = DockStyle.Fill,
+                Margin = new Padding(0),
+                RowCount = 1
+            };
+            footerLayout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50f));
+            footerLayout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50f));
+            footerLayout.RowStyles.Add(new RowStyle(SizeType.Percent, 100f));
+
+            var leftButtonFlow = new FlowLayoutPanel
+            {
+                BackColor = UiTheme.Canvas,
+                Dock = DockStyle.Fill,
+                FlowDirection = FlowDirection.LeftToRight,
+                Margin = new Padding(0),
+                Padding = new Padding(0, 4, 0, 0),
+                WrapContents = false
+            };
+            _resetDisplayButton = new Button
+            {
+                AutoSize = true,
+                MinimumSize = new Size(130, 28),
+                Visible = false
+            };
+            UiTheme.StyleActionButton(_resetDisplayButton);
+            _resetDisplayButton.Click += (sender, args) =>
+            {
+                var defaults = new AppSettings();
+                _selectedSideAColorHex = defaults.ClashSideAColorHex;
+                _selectedSideBColorHex = defaults.ClashSideBColorHex;
+                _selectedIsolateMode = defaults.DefaultClashIsolateMode;
+                _selectedDimPercent = defaults.ClashDimTransparencyPercent;
+                _selectedShowPushpins = defaults.DefaultShowPushpins;
+                _selectedPushpinDistance = defaults.DefaultPushpinDistanceMeters;
+                SyncDisplayControlsFromState();
+            };
+            leftButtonFlow.Controls.Add(_resetDisplayButton);
+
+            var rightButtonFlow = new FlowLayoutPanel
+            {
+                BackColor = UiTheme.Canvas,
+                Dock = DockStyle.Fill,
+                FlowDirection = FlowDirection.RightToLeft,
+                Margin = new Padding(0),
+                Padding = new Padding(0, 4, 0, 0),
+                WrapContents = false
+            };
+            _saveButton = new Button
+            {
+                AutoSize = true,
+                DialogResult = DialogResult.OK,
+                MinimumSize = new Size(92, 28)
+            };
+            UiTheme.StylePrimaryButton(_saveButton);
+            _saveButton.Click += (sender, args) =>
+            {
+                ResultSettings = new AppSettings
+                {
+                    Language = _selectedLanguage,
+                    DateCalendarMode = _selectedDateMode,
+                    ClashSideAColorHex = _selectedSideAColorHex,
+                    ClashSideBColorHex = _selectedSideBColorHex,
+                    DefaultClashIsolateMode = _selectedIsolateMode,
+                    ClashDimTransparencyPercent = _selectedDimPercent,
+                    DefaultShowPushpins = _selectedShowPushpins,
+                    DefaultPushpinDistanceMeters = _selectedPushpinDistance
+                };
+                Loc.ApplySettings(ResultSettings, persist: true);
+                DialogResult = DialogResult.OK;
+                Close();
+            };
+
+            _cancelButton = new Button
+            {
+                AutoSize = true,
+                DialogResult = DialogResult.Cancel,
+                Margin = new Padding(0, 1, 8, 1),
+                MinimumSize = new Size(86, 28)
+            };
+            UiTheme.StyleActionButton(_cancelButton);
+
+            rightButtonFlow.Controls.Add(_saveButton);
+            rightButtonFlow.Controls.Add(_cancelButton);
+
+            footerLayout.Controls.Add(leftButtonFlow, 0, 0);
+            footerLayout.Controls.Add(rightButtonFlow, 1, 0);
+
+            AcceptButton = _saveButton;
+            CancelButton = _cancelButton;
+
+            root.Controls.Add(headerPanel, 0, 0);
+            root.Controls.Add(_tabControl, 0, 1);
+            root.Controls.Add(_noteLabel, 0, 2);
+            root.Controls.Add(footerLayout, 0, 3);
+
+            Controls.Add(root);
+        }
+
+        private void BuildGeneralTab(TabPage page)
+        {
+            var layout = new TableLayoutPanel
+            {
+                BackColor = UiTheme.Canvas,
+                ColumnCount = 1,
+                Dock = DockStyle.Fill,
+                RowCount = 3
+            };
+            layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
+            layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 128f));
+            layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 94f));
+            layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100f));
 
             // 1. Language section
             var langCard = CreateSectionCard(out _langSectionLabel, out TableLayoutPanel langContainer);
@@ -238,69 +436,409 @@ namespace BIMIssueManager.AddIn.Presentation
             previewFlow.Controls.Add(_previewMetaLabel);
             previewContainer.Controls.Add(previewFlow, 0, 1);
 
-            // 4. Note
-            _noteLabel = new Label
+            layout.Controls.Add(langCard, 0, 0);
+            layout.Controls.Add(dateCard, 0, 1);
+            layout.Controls.Add(previewCard, 0, 2);
+            page.Controls.Add(layout);
+        }
+
+        private void BuildDisplayTab(TabPage page)
+        {
+            var layout = new TableLayoutPanel
             {
+                BackColor = UiTheme.Canvas,
+                ColumnCount = 1,
                 Dock = DockStyle.Fill,
-                Font = UiTheme.SmallFont,
-                ForeColor = UiTheme.Ink3,
-                Padding = new Padding(2, 4, 2, 0),
-                TextAlign = ContentAlignment.TopLeft,
+                RowCount = 2
+            };
+            layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
+            layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 214f));
+            layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100f));
+
+            // 1. Clash Highlighting card
+            var clashCard = CreateSectionCard(out _clashSectionLabel, out TableLayoutPanel clashContainer);
+            var clashBody = new TableLayoutPanel
+            {
+                BackColor = UiTheme.Surface,
+                ColumnCount = 2,
+                Dock = DockStyle.Fill,
+                Margin = new Padding(0, 4, 0, 0),
+                RowCount = 3
+            };
+            clashBody.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50f));
+            clashBody.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50f));
+            clashBody.RowStyles.Add(new RowStyle(SizeType.Absolute, 70f));
+            clashBody.RowStyles.Add(new RowStyle(SizeType.Absolute, 52f));
+            clashBody.RowStyles.Add(new RowStyle(SizeType.Percent, 100f));
+
+            var sideACard = CreateColorPickerTile(
+                isRight: false,
+                out _sideALabel,
+                out _sideASwatch,
+                out _sideAHexLabel,
+                out _sideAChooseButton,
+                () => PickColor(ref _selectedSideAColorHex));
+            var sideBCard = CreateColorPickerTile(
+                isRight: true,
+                out _sideBLabel,
+                out _sideBSwatch,
+                out _sideBHexLabel,
+                out _sideBChooseButton,
+                () => PickColor(ref _selectedSideBColorHex));
+
+            // Isolate mode selector
+            var isolatePanel = new TableLayoutPanel
+            {
+                BackColor = UiTheme.Surface,
+                ColumnCount = 1,
+                Dock = DockStyle.Fill,
+                Margin = new Padding(0, 6, 8, 0),
+                RowCount = 2
+            };
+            isolatePanel.RowStyles.Add(new RowStyle(SizeType.Absolute, 18f));
+            isolatePanel.RowStyles.Add(new RowStyle(SizeType.Percent, 100f));
+            _isolateModeLabel = new Label
+            {
+                AutoEllipsis = true,
+                Dock = DockStyle.Fill,
+                Font = UiTheme.EmphasizedFont,
+                ForeColor = UiTheme.Ink,
+                TextAlign = ContentAlignment.MiddleLeft,
+                UseMnemonic = false
+            };
+            var isolateRadioFlow = new FlowLayoutPanel
+            {
+                BackColor = UiTheme.Surface,
+                Dock = DockStyle.Fill,
+                FlowDirection = FlowDirection.LeftToRight,
+                Margin = new Padding(0),
+                WrapContents = false
+            };
+            _hideOthersRadio = new RadioButton
+            {
+                AutoSize = true,
+                Font = UiTheme.BodyFont,
+                ForeColor = UiTheme.Ink,
+                Margin = new Padding(0, 3, 14, 0),
+                UseMnemonic = false
+            };
+            _dimOthersRadio = new RadioButton
+            {
+                AutoSize = true,
+                Font = UiTheme.BodyFont,
+                ForeColor = UiTheme.Ink,
+                Margin = new Padding(0, 3, 0, 0),
+                UseMnemonic = false
+            };
+            _hideOthersRadio.CheckedChanged += (sender, args) =>
+            {
+                if (!_updatingDisplayControls && _hideOthersRadio.Checked)
+                {
+                    _selectedIsolateMode = ClashIsolateMode.HideOthers;
+                    SyncDisplayControlsFromState();
+                }
+            };
+            _dimOthersRadio.CheckedChanged += (sender, args) =>
+            {
+                if (!_updatingDisplayControls && _dimOthersRadio.Checked)
+                {
+                    _selectedIsolateMode = ClashIsolateMode.DimOthers;
+                    SyncDisplayControlsFromState();
+                }
+            };
+            isolateRadioFlow.Controls.Add(_hideOthersRadio);
+            isolateRadioFlow.Controls.Add(_dimOthersRadio);
+            isolatePanel.Controls.Add(_isolateModeLabel, 0, 0);
+            isolatePanel.Controls.Add(isolateRadioFlow, 0, 1);
+
+            // Dim transparency %
+            var dimPanel = new TableLayoutPanel
+            {
+                BackColor = UiTheme.Surface,
+                ColumnCount = 1,
+                Dock = DockStyle.Fill,
+                Margin = new Padding(8, 6, 0, 0),
+                RowCount = 2
+            };
+            dimPanel.RowStyles.Add(new RowStyle(SizeType.Absolute, 18f));
+            dimPanel.RowStyles.Add(new RowStyle(SizeType.Percent, 100f));
+            _dimTransparencyLabel = new Label
+            {
+                AutoEllipsis = true,
+                Dock = DockStyle.Fill,
+                Font = UiTheme.EmphasizedFont,
+                ForeColor = UiTheme.Ink,
+                TextAlign = ContentAlignment.MiddleLeft,
+                UseMnemonic = false
+            };
+            _dimTransparencyNumeric = new NumericUpDown
+            {
+                Font = UiTheme.BodyFont,
+                Increment = 5,
+                Margin = new Padding(0, 2, 0, 0),
+                Maximum = AppSettings.MaxClashDimTransparencyPercent,
+                Minimum = AppSettings.MinClashDimTransparencyPercent,
+                Width = 84
+            };
+            _dimTransparencyNumeric.ValueChanged += (sender, args) =>
+            {
+                if (!_updatingDisplayControls)
+                {
+                    _selectedDimPercent = (int)_dimTransparencyNumeric.Value;
+                }
+            };
+            dimPanel.Controls.Add(_dimTransparencyLabel, 0, 0);
+            dimPanel.Controls.Add(_dimTransparencyNumeric, 0, 1);
+
+            clashBody.Controls.Add(sideACard, 0, 0);
+            clashBody.Controls.Add(sideBCard, 1, 0);
+            clashBody.Controls.Add(isolatePanel, 0, 1);
+            clashBody.Controls.Add(dimPanel, 1, 1);
+            clashContainer.Controls.Add(clashBody, 0, 1);
+
+            // 2. 3D Pushpins startup defaults card
+            var pushpinCard = CreateSectionCard(out _pushpinsSectionLabel, out TableLayoutPanel pushpinContainer);
+            var pushpinBody = new TableLayoutPanel
+            {
+                BackColor = UiTheme.Surface,
+                ColumnCount = 2,
+                Dock = DockStyle.Fill,
+                Margin = new Padding(0, 6, 0, 0),
+                RowCount = 2
+            };
+            pushpinBody.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 55f));
+            pushpinBody.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 45f));
+            pushpinBody.RowStyles.Add(new RowStyle(SizeType.Absolute, 32f));
+            pushpinBody.RowStyles.Add(new RowStyle(SizeType.Percent, 100f));
+
+            _defaultShowPushpinsCheckBox = new CheckBox
+            {
+                AutoSize = true,
+                Dock = DockStyle.Fill,
+                Font = UiTheme.BodyFont,
+                ForeColor = UiTheme.Ink,
+                UseMnemonic = false
+            };
+            _defaultShowPushpinsCheckBox.CheckedChanged += (sender, args) =>
+            {
+                if (!_updatingDisplayControls)
+                {
+                    _selectedShowPushpins = _defaultShowPushpinsCheckBox.Checked;
+                }
+            };
+            pushpinBody.SetColumnSpan(_defaultShowPushpinsCheckBox, 2);
+
+            _defaultDistanceLabel = new Label
+            {
+                AutoEllipsis = true,
+                Dock = DockStyle.Fill,
+                Font = UiTheme.BodyFont,
+                ForeColor = UiTheme.Ink,
+                TextAlign = ContentAlignment.MiddleLeft,
+                UseMnemonic = false
+            };
+            _defaultDistanceComboBox = new ComboBox
+            {
+                Dock = DockStyle.Top,
+                DropDownStyle = ComboBoxStyle.DropDownList,
+                Font = UiTheme.BodyFont,
+                Margin = new Padding(0, 4, 0, 0)
+            };
+            _defaultDistanceComboBox.SelectedIndexChanged += (sender, args) =>
+            {
+                if (!_updatingDisplayControls && _defaultDistanceComboBox.SelectedIndex >= 0
+                    && _defaultDistanceComboBox.SelectedIndex < DistanceOptionValues.Length)
+                {
+                    _selectedPushpinDistance = DistanceOptionValues[_defaultDistanceComboBox.SelectedIndex];
+                }
+            };
+
+            pushpinBody.Controls.Add(_defaultShowPushpinsCheckBox, 0, 0);
+            pushpinBody.Controls.Add(_defaultDistanceLabel, 0, 1);
+            pushpinBody.Controls.Add(_defaultDistanceComboBox, 1, 1);
+            pushpinContainer.Controls.Add(pushpinBody, 0, 1);
+
+            layout.Controls.Add(clashCard, 0, 0);
+            layout.Controls.Add(pushpinCard, 0, 1);
+            page.Controls.Add(layout);
+        }
+
+        private Panel CreateColorPickerTile(
+            bool isRight,
+            out Label titleLabel,
+            out Panel swatchPanel,
+            out Label hexLabel,
+            out Button chooseButton,
+            Action onChoose)
+        {
+            var tile = new BufferedPanel
+            {
+                BackColor = UiTheme.SurfaceAlt,
+                Dock = DockStyle.Fill,
+                Margin = new Padding(isRight ? 6 : 0, 2, isRight ? 0 : 6, 2),
+                Padding = new Padding(10, 8, 10, 8)
+            };
+
+            var tileLayout = new TableLayoutPanel
+            {
+                BackColor = UiTheme.SurfaceAlt,
+                ColumnCount = 3,
+                Dock = DockStyle.Fill,
+                RowCount = 2
+            };
+            tileLayout.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 32f));
+            tileLayout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
+            tileLayout.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+            tileLayout.RowStyles.Add(new RowStyle(SizeType.Percent, 52f));
+            tileLayout.RowStyles.Add(new RowStyle(SizeType.Percent, 48f));
+
+            var localSwatch = new Panel
+            {
+                BorderStyle = BorderStyle.FixedSingle,
+                Cursor = Cursors.Hand,
+                Dock = DockStyle.Fill,
+                Margin = new Padding(0, 2, 8, 2)
+            };
+            tileLayout.SetRowSpan(localSwatch, 2);
+
+            titleLabel = new Label
+            {
+                AutoEllipsis = true,
+                Dock = DockStyle.Fill,
+                Font = UiTheme.EmphasizedFont,
+                ForeColor = UiTheme.Ink,
+                TextAlign = ContentAlignment.MiddleLeft,
                 UseMnemonic = false
             };
 
-            // 5. Buttons
-            var buttonFlow = new FlowLayoutPanel
+            hexLabel = new Label
             {
-                BackColor = UiTheme.Canvas,
+                AutoEllipsis = true,
                 Dock = DockStyle.Fill,
-                FlowDirection = FlowDirection.RightToLeft,
-                Margin = new Padding(0),
-                Padding = new Padding(0, 4, 0, 0),
-                WrapContents = false
+                Font = UiTheme.SmallFont,
+                ForeColor = UiTheme.Ink2,
+                TextAlign = ContentAlignment.MiddleLeft,
+                UseMnemonic = false
             };
-            _saveButton = new Button
+
+            chooseButton = new Button
             {
                 AutoSize = true,
-                DialogResult = DialogResult.OK,
-                MinimumSize = new Size(92, 28)
+                Margin = new Padding(6, 6, 0, 6),
+                MinimumSize = new Size(80, 28)
             };
-            UiTheme.StylePrimaryButton(_saveButton);
-            _saveButton.Click += (sender, args) =>
+            UiTheme.StyleActionButton(chooseButton);
+            tileLayout.SetRowSpan(chooseButton, 2);
+
+            localSwatch.Click += (sender, args) => onChoose?.Invoke();
+            chooseButton.Click += (sender, args) => onChoose?.Invoke();
+
+            tile.Paint += (sender, args) =>
             {
-                ResultSettings = new AppSettings
+                var rect = new Rectangle(0, 0, tile.ClientSize.Width - 1, tile.ClientSize.Height - 1);
+                if (rect.Width > 4 && rect.Height > 4)
                 {
-                    Language = _selectedLanguage,
-                    DateCalendarMode = _selectedDateMode
-                };
-                Loc.ApplySettings(ResultSettings, persist: true);
-                DialogResult = DialogResult.OK;
-                Close();
+                    using (var path = UiTheme.CreateRoundedRectangle(rect, 6))
+                    using (var pen = new Pen(UiTheme.Line))
+                    {
+                        args.Graphics.DrawPath(pen, path);
+                    }
+                }
             };
 
-            _cancelButton = new Button
+            tileLayout.Controls.Add(localSwatch, 0, 0);
+            tileLayout.Controls.Add(titleLabel, 1, 0);
+            tileLayout.Controls.Add(hexLabel, 1, 1);
+            tileLayout.Controls.Add(chooseButton, 2, 0);
+            tile.Controls.Add(tileLayout);
+
+            swatchPanel = localSwatch;
+            return tile;
+        }
+
+        private void PickColor(ref string targetHex)
+        {
+            Color initial = ParseDrawingColor(targetHex, Color.Red);
+            using (var dialog = new ColorDialog
             {
-                AutoSize = true,
-                DialogResult = DialogResult.Cancel,
-                Margin = new Padding(0, 1, 8, 1),
-                MinimumSize = new Size(86, 28)
-            };
-            UiTheme.StyleActionButton(_cancelButton);
+                AllowFullOpen = true,
+                AnyColor = true,
+                Color = initial,
+                FullOpen = true
+            })
+            {
+                if (dialog.ShowDialog(this) == DialogResult.OK)
+                {
+                    targetHex = AppSettings.FormatHexColor(
+                        dialog.Color.R,
+                        dialog.Color.G,
+                        dialog.Color.B);
+                    SyncDisplayControlsFromState();
+                }
+            }
+        }
 
-            buttonFlow.Controls.Add(_saveButton);
-            buttonFlow.Controls.Add(_cancelButton);
+        private void SyncDisplayControlsFromState()
+        {
+            _updatingDisplayControls = true;
+            try
+            {
+                _sideASwatch.BackColor = ParseDrawingColor(
+                    _selectedSideAColorHex,
+                    Color.FromArgb(0xEB, 0x38, 0x38));
+                _sideAHexLabel.Text = _selectedSideAColorHex;
 
-            AcceptButton = _saveButton;
-            CancelButton = _cancelButton;
+                _sideBSwatch.BackColor = ParseDrawingColor(
+                    _selectedSideBColorHex,
+                    Color.FromArgb(0x29, 0xB8, 0x57));
+                _sideBHexLabel.Text = _selectedSideBColorHex;
 
-            root.Controls.Add(headerPanel, 0, 0);
-            root.Controls.Add(langCard, 0, 1);
-            root.Controls.Add(dateCard, 0, 2);
-            root.Controls.Add(previewCard, 0, 3);
-            root.Controls.Add(_noteLabel, 0, 4);
-            root.Controls.Add(buttonFlow, 0, 5);
+                _hideOthersRadio.Checked = _selectedIsolateMode == ClashIsolateMode.HideOthers;
+                _dimOthersRadio.Checked = _selectedIsolateMode == ClashIsolateMode.DimOthers;
+                _dimTransparencyNumeric.Value = AppSettings.ClampDimTransparencyPercent(_selectedDimPercent);
+                _dimTransparencyNumeric.Enabled = _selectedIsolateMode == ClashIsolateMode.DimOthers;
 
-            Controls.Add(root);
+                _defaultShowPushpinsCheckBox.Checked = _selectedShowPushpins;
+                SelectDistanceComboItem(_selectedPushpinDistance);
+            }
+            finally
+            {
+                _updatingDisplayControls = false;
+            }
+        }
+
+        private void SelectDistanceComboItem(double? distanceMeters)
+        {
+            if (_defaultDistanceComboBox.Items.Count == 0)
+            {
+                return;
+            }
+
+            int targetIndex = 0;
+            if (distanceMeters.HasValue)
+            {
+                for (int i = 1; i < DistanceOptionValues.Length; i++)
+                {
+                    if (DistanceOptionValues[i].HasValue
+                        && Math.Abs(DistanceOptionValues[i].Value - distanceMeters.Value) < 1e-6)
+                    {
+                        targetIndex = i;
+                        break;
+                    }
+                }
+            }
+
+            if (_defaultDistanceComboBox.SelectedIndex != targetIndex)
+            {
+                _defaultDistanceComboBox.SelectedIndex = targetIndex;
+            }
+        }
+
+        private static Color ParseDrawingColor(string hex, Color fallback)
+        {
+            return AppSettings.TryParseHexColorBytes(hex, out byte r, out byte g, out byte b)
+                ? Color.FromArgb(r, g, b)
+                : fallback;
         }
 
         private static Control CreateSectionCard(
@@ -321,7 +859,7 @@ namespace BIMIssueManager.AddIn.Presentation
                 RowCount = 2
             };
             layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
-            layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 18f));
+            layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 22f));
             layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100f));
 
             captionLabel = UiTheme.CreateFieldCaption(string.Empty);
@@ -436,12 +974,50 @@ namespace BIMIssueManager.AddIn.Presentation
             Text = dict["Settings.WindowTitle"];
             _headingLabel.Text = dict["Settings.Heading"];
             _subheadingLabel.Text = dict["Settings.Subheading"];
+            _generalTab.Text = dict["Settings.TabGeneral"];
+            _displayTab.Text = dict["Settings.TabDisplay"];
+
             _langSectionLabel.Text = dict["Settings.LanguageSection"];
             _dateSectionLabel.Text = dict["Settings.DateSection"];
             _previewSectionLabel.Text = dict["Settings.PreviewSection"];
             _gregorianRadio.Text = dict["Settings.DateGregorian"];
             _thaiBeRadio.Text = dict["Settings.DateThaiBE"];
+
+            _clashSectionLabel.Text = dict["Settings.ClashSection"];
+            _sideALabel.Text = dict["Settings.ClashSideAColor"];
+            _sideBLabel.Text = dict["Settings.ClashSideBColor"];
+            _sideAChooseButton.Text = dict["Settings.ChooseColor"];
+            _sideBChooseButton.Text = dict["Settings.ChooseColor"];
+            _isolateModeLabel.Text = dict["Settings.DefaultIsolateMode"];
+            _hideOthersRadio.Text = dict["Settings.IsolateHide"];
+            _dimOthersRadio.Text = dict["Settings.IsolateDim"];
+            _dimTransparencyLabel.Text = dict["Settings.DimTransparency"];
+
+            _pushpinsSectionLabel.Text = dict["Settings.PushpinsSection"];
+            _defaultShowPushpinsCheckBox.Text = dict["Settings.DefaultShowPushpins"];
+            _defaultDistanceLabel.Text = dict["Settings.DefaultPushpinDistance"];
+
+            _updatingDisplayControls = true;
+            try
+            {
+                _defaultDistanceComboBox.Items.Clear();
+                foreach (double? value in DistanceOptionValues)
+                {
+                    string itemText = value.HasValue
+                        ? string.Format(CultureInfo.CurrentCulture, dict["Menu.View.DistanceMeters"], (int)value.Value)
+                        : dict["Menu.View.DistanceAll"];
+                    _defaultDistanceComboBox.Items.Add(itemText);
+                }
+
+                SelectDistanceComboItem(_selectedPushpinDistance);
+            }
+            finally
+            {
+                _updatingDisplayControls = false;
+            }
+
             _noteLabel.Text = dict["Settings.CompatibilityNote"];
+            _resetDisplayButton.Text = dict["Settings.ResetDisplayDefaults"];
             _saveButton.Text = dict["Common.Save"];
             _cancelButton.Text = dict["Common.Cancel"];
 

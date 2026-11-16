@@ -140,8 +140,8 @@ namespace BIMIssueManager.AddIn.Presentation.Localization
                 ["Menu.View.ResetFilters"] = "ล้างตัวกรองทั้งหมด",
                 ["Menu.View.Settings"] = "ภาษาและการตั้งค่า...",
                 ["Menu.Isolate.HideOthers"] = "ซ่อนวัตถุอื่นทั้งหมด",
-                ["Menu.Isolate.DimOthers"] = "ทำวัตถุอื่นโปร่งใส (85%)",
-                ["Menu.Isolate.IncludeHighlight"] = "แสดงสีไฮไลต์ แดง / เขียว ของคู่ที่ชน",
+                ["Menu.Isolate.DimOthers"] = "ทำวัตถุอื่นโปร่งใส ({0}%)",
+                ["Menu.Isolate.IncludeHighlight"] = "แสดงสีไฮไลต์ของคู่ที่ชน",
                 ["Menu.Isolate.ResetAppearance"] = "คืนค่าการแสดงผลโมเดลปกติ",
                 ["Menu.New.PickPin"] = "คลิกวางหมุดบนโมเดลแล้วสร้างประเด็น",
                 ["Menu.New.DirectForm"] = "เปิดฟอร์มทันที (ไม่วางหมุดก่อน)",
@@ -257,8 +257,10 @@ namespace BIMIssueManager.AddIn.Presentation.Localization
 
                 // Settings Dialog
                 ["Settings.WindowTitle"] = "BIM Issue Manager - การตั้งค่า",
-                ["Settings.Heading"] = "การตั้งค่า & ภาษา (Settings)",
-                ["Settings.Subheading"] = "เลือกภาษาที่ใช้แสดงผลและรูปแบบปีของวันที่ มีผลทันทีโดยไม่ต้องเปิดโปรแกรมใหม่",
+                ["Settings.Heading"] = "การตั้งค่าและการแสดงผล",
+                ["Settings.Subheading"] = "เลือกภาษา รูปแบบวันที่ สีไฮไลท์ Clash และค่าเริ่มต้นหมุด 3D (มีผลทันที)",
+                ["Settings.TabGeneral"] = "ภาษาและวันที่",
+                ["Settings.TabDisplay"] = "Clash และหมุด 3D",
                 ["Settings.LanguageSection"] = "ภาษาที่แสดงผล / DISPLAY LANGUAGE",
                 ["Settings.LangEnglish"] = "English (ภาษาอังกฤษ)",
                 ["Settings.LangEnglishDesc"] = "แสดงเมนูและหน้าต่างเป็นภาษาอังกฤษมาตรฐาน",
@@ -268,6 +270,18 @@ namespace BIMIssueManager.AddIn.Presentation.Localization
                 ["Settings.DateGregorian"] = "ปีคริสต์ศักราช (ค.ศ. 2026) — แนะนำ",
                 ["Settings.DateThaiBE"] = "ปีพุทธศักราช (พ.ศ. 2569)",
                 ["Settings.PreviewSection"] = "ตัวอย่างการแสดงผล / LIVE PREVIEW",
+                ["Settings.ClashSection"] = "สีไฮไลท์และการแยกแสดงผล CLASH",
+                ["Settings.ClashSideAColor"] = "สีชิ้นงานฝั่งที่ 1 (Side A)",
+                ["Settings.ClashSideBColor"] = "สีชิ้นงานฝั่งที่ 2 (Side B)",
+                ["Settings.ChooseColor"] = "เลือกสี...",
+                ["Settings.DefaultIsolateMode"] = "โหมด Isolate เริ่มต้น",
+                ["Settings.IsolateHide"] = "ซ่อนชิ้นงานอื่น",
+                ["Settings.IsolateDim"] = "จางชิ้นงานอื่น",
+                ["Settings.DimTransparency"] = "ความโปร่งแสงเมื่อจางชิ้นงานอื่น (%)",
+                ["Settings.PushpinsSection"] = "ค่าเริ่มต้นหมุด 3D เมื่อเปิดโมเดล",
+                ["Settings.DefaultShowPushpins"] = "แสดงหมุด 3D อัตโนมัติเมื่อเปิดไฟล์โมเดล",
+                ["Settings.DefaultPushpinDistance"] = "ระยะแสดงผลหมุดสูงสุดเริ่มต้น",
+                ["Settings.ResetDisplayDefaults"] = "คืนค่าเริ่มต้นการแสดงผล",
                 ["Settings.CompatibilityNote"] = "หมายเหตุ: ข้อมูลในฐานข้อมูล ไฟล์ BCF และหัวตาราง Excel ยังคงใช้มาตรฐานสากล เพื่อให้ทีมงานที่ตั้งค่าต่างภาษากันเปิดและส่งต่อไฟล์ร่วมกันได้"
             };
     }

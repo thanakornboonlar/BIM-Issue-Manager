@@ -1,4 +1,5 @@
 using System;
+using System.Globalization;
 using System.IO;
 using System.Text;
 using System.Xml;
@@ -68,6 +69,46 @@ namespace BIMIssueManager.AddIn.Infrastructure.Settings
                 {
                     settings.DateCalendarMode = parsedCal;
                 }
+
+                var sideAText = root["ClashSideAColorHex"]?.InnerText?.Trim();
+                if (!string.IsNullOrWhiteSpace(sideAText))
+                {
+                    settings.ClashSideAColorHex = sideAText;
+                }
+
+                var sideBText = root["ClashSideBColorHex"]?.InnerText?.Trim();
+                if (!string.IsNullOrWhiteSpace(sideBText))
+                {
+                    settings.ClashSideBColorHex = sideBText;
+                }
+
+                var isolateText = root["DefaultClashIsolateMode"]?.InnerText?.Trim();
+                if (!string.IsNullOrWhiteSpace(isolateText)
+                    && Enum.TryParse(isolateText, true, out ClashIsolateMode parsedIsolate))
+                {
+                    settings.DefaultClashIsolateMode = parsedIsolate;
+                }
+
+                var dimText = root["ClashDimTransparencyPercent"]?.InnerText?.Trim();
+                if (!string.IsNullOrWhiteSpace(dimText)
+                    && int.TryParse(dimText, NumberStyles.Integer, CultureInfo.InvariantCulture, out int parsedDim))
+                {
+                    settings.ClashDimTransparencyPercent = parsedDim;
+                }
+
+                var showPinsText = root["DefaultShowPushpins"]?.InnerText?.Trim();
+                if (!string.IsNullOrWhiteSpace(showPinsText)
+                    && bool.TryParse(showPinsText, out bool parsedShowPins))
+                {
+                    settings.DefaultShowPushpins = parsedShowPins;
+                }
+
+                var pinDistText = root["DefaultPushpinDistanceMeters"]?.InnerText?.Trim();
+                if (!string.IsNullOrWhiteSpace(pinDistText)
+                    && double.TryParse(pinDistText, NumberStyles.Float, CultureInfo.InvariantCulture, out double parsedDist))
+                {
+                    settings.DefaultPushpinDistanceMeters = parsedDist;
+                }
             }
             catch
             {
@@ -107,6 +148,20 @@ namespace BIMIssueManager.AddIn.Infrastructure.Settings
                     writer.WriteStartElement("Settings");
                     writer.WriteElementString("Language", settings.Language.ToString());
                     writer.WriteElementString("DateCalendarMode", settings.DateCalendarMode.ToString());
+                    writer.WriteElementString("ClashSideAColorHex", settings.ClashSideAColorHex);
+                    writer.WriteElementString("ClashSideBColorHex", settings.ClashSideBColorHex);
+                    writer.WriteElementString("DefaultClashIsolateMode", settings.DefaultClashIsolateMode.ToString());
+                    writer.WriteElementString(
+                        "ClashDimTransparencyPercent",
+                        settings.ClashDimTransparencyPercent.ToString(CultureInfo.InvariantCulture));
+                    writer.WriteElementString(
+                        "DefaultShowPushpins",
+                        settings.DefaultShowPushpins ? "true" : "false");
+                    writer.WriteElementString(
+                        "DefaultPushpinDistanceMeters",
+                        settings.DefaultPushpinDistanceMeters.HasValue
+                            ? settings.DefaultPushpinDistanceMeters.Value.ToString("G", CultureInfo.InvariantCulture)
+                            : string.Empty);
                     writer.WriteEndElement();
                     writer.WriteEndDocument();
                 }

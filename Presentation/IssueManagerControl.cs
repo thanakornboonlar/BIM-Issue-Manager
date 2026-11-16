@@ -158,6 +158,7 @@ namespace BIMIssueManager.AddIn.Presentation
         public IssueManagerControl()
         {
             Loc.EnsureInitialized();
+            ApplyStartupDisplaySettings();
             _excelService = new IssueExcelService();
             _bcfService = new BcfService();
             _bindingSource = new BindingSource();
@@ -763,12 +764,82 @@ namespace BIMIssueManager.AddIn.Presentation
             }
         }
 
+        private void ApplyStartupDisplaySettings()
+        {
+            AppSettings settings = Loc.GetCurrentSettings();
+            IssuePinOverlayStore.IsEnabled = settings.DefaultShowPushpins;
+            IssuePinOverlayStore.MaxDistanceMeters = settings.DefaultPushpinDistanceMeters;
+            _clashHighlightService.IsolateMode = settings.DefaultClashIsolateMode;
+        }
+
         public void OpenSettingsDialog()
         {
+            AppSettings before = Loc.GetCurrentSettings();
             using (var dialog = new SettingsForm())
             {
-                dialog.ShowDialog(this);
+                if (dialog.ShowDialog(this) != DialogResult.OK || dialog.ResultSettings == null)
+                {
+                    return;
+                }
+
+                AppSettings after = dialog.ResultSettings;
+                bool pushpinsChanged = before.DefaultShowPushpins != after.DefaultShowPushpins
+                    || !AreDistancesEqual(before.DefaultPushpinDistanceMeters, after.DefaultPushpinDistanceMeters);
+                if (pushpinsChanged)
+                {
+                    IssuePinOverlayStore.IsEnabled = after.DefaultShowPushpins;
+                    IssuePinOverlayStore.MaxDistanceMeters = after.DefaultPushpinDistanceMeters;
+                    if (IssuePinOverlayStore.IsEnabled)
+                    {
+                        SyncPushpinOverlayStore(_bindingSource.DataSource as IEnumerable<Issue> ?? _allIssues);
+                    }
+                    else
+                    {
+                        IssuePinOverlayStore.RequestOverlayRedraw(GetActiveDocumentForModel(false));
+                    }
+                }
+
+                bool clashChanged = !string.Equals(before.ClashSideAColorHex, after.ClashSideAColorHex, StringComparison.OrdinalIgnoreCase)
+                    || !string.Equals(before.ClashSideBColorHex, after.ClashSideBColorHex, StringComparison.OrdinalIgnoreCase)
+                    || before.DefaultClashIsolateMode != after.DefaultClashIsolateMode
+                    || before.ClashDimTransparencyPercent != after.ClashDimTransparencyPercent;
+                if (clashChanged)
+                {
+                    if (!_clashHighlightService.IsIsolated)
+                    {
+                        _clashHighlightService.IsolateMode = after.DefaultClashIsolateMode;
+                    }
+
+                    if (_clashHighlightService.HasActiveOverride && _clashHighlightService.ActiveIssueId.HasValue)
+                    {
+                        var doc = GetActiveDocumentForModel(false);
+                        var activeIssue = _allIssues.FirstOrDefault(
+                            item => item.Id == _clashHighlightService.ActiveIssueId.Value);
+                        if (doc != null && !doc.IsClear && activeIssue != null)
+                        {
+                            _clashHighlightService.ApplyState(
+                                doc,
+                                activeIssue,
+                                _clashHighlightService.IsHighlighted,
+                                _clashHighlightService.IsIsolated,
+                                _clashHighlightService.IsolateMode,
+                                out _);
+                        }
+                    }
+
+                    UpdateClashOverrideButtons(_bindingSource.Current as Issue);
+                }
             }
+        }
+
+        private static bool AreDistancesEqual(double? first, double? second)
+        {
+            if (!first.HasValue && !second.HasValue)
+            {
+                return true;
+            }
+
+            return first.HasValue && second.HasValue && Math.Abs(first.Value - second.Value) < 1e-6;
         }
 
         private void OnLanguageChanged(object sender, EventArgs e)
@@ -3091,7 +3162,8 @@ namespace BIMIssueManager.AddIn.Presentation
             var hideOthersItem = new ToolStripMenuItem(Loc.Get("Menu.Isolate.HideOthers"));
             hideOthersItem.Click += (sender, args) => ToggleIsolateMode(ClashIsolateMode.HideOthers);
 
-            var dimOthersItem = new ToolStripMenuItem(Loc.Get("Menu.Isolate.DimOthers"));
+            var dimOthersItem = new ToolStripMenuItem(
+                Loc.Format("Menu.Isolate.DimOthers", Loc.GetCurrentSettings().ClashDimTransparencyPercent));
             dimOthersItem.Click += (sender, args) => ToggleIsolateMode(ClashIsolateMode.DimOthers);
 
             var highlightToggleItem = new ToolStripMenuItem(Loc.Get("Menu.Isolate.IncludeHighlight"));
@@ -3117,6 +3189,9 @@ namespace BIMIssueManager.AddIn.Presentation
                 bool active = _clashHighlightService.IsIsolated &&
                               _clashHighlightService.ActiveIssueId == (_bindingSource.Current as Issue)?.Id;
                 hideOthersItem.Checked = active && _clashHighlightService.IsolateMode == ClashIsolateMode.HideOthers;
+                dimOthersItem.Text = Loc.Format(
+                    "Menu.Isolate.DimOthers",
+                    Loc.GetCurrentSettings().ClashDimTransparencyPercent);
                 dimOthersItem.Checked = active && _clashHighlightService.IsolateMode == ClashIsolateMode.DimOthers;
                 highlightToggleItem.Checked = _clashHighlightService.IsHighlighted &&
                                               _clashHighlightService.ActiveIssueId == (_bindingSource.Current as Issue)?.Id;
@@ -4264,7 +4339,10 @@ namespace BIMIssueManager.AddIn.Presentation
                         nextIsolate
                             ? (mode == ClashIsolateMode.HideOthers
                                 ? Loc.Text("Hid other elements", "ซ่อนชิ้นงานอื่นแล้ว")
-                                : Loc.Text("Dimmed other elements (85%)", "ทำให้ชิ้นงานอื่นจางลง (85%)"))
+                                : Loc.TextFormat(
+                                    "Dimmed other elements ({0}%)",
+                                    "ทำให้ชิ้นงานอื่นจางลง ({0}%)",
+                                    Loc.GetCurrentSettings().ClashDimTransparencyPercent))
                             : Loc.Text("Isolate cleared", "ยกเลิกการแยกแสดงผลแล้ว"))
                     : Loc.Text("Cleared clash highlight & isolate.", "ล้างการไฮไลท์และแยกแสดงผล Clash แล้ว");
             }
