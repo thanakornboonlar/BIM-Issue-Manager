@@ -1,8 +1,8 @@
 {
   "version": 2,
-  "dgSpecHash": "p0D+vYSedEY=",
+  "dgSpecHash": "B+b5DWblNoo=",
   "success": true,
-  "projectFilePath": "D:\\BIMIssueMangement\\BIMIssueManager.AddIn.csproj",
+  "projectFilePath": "d:\\BIMIssueMangement\\BIMIssueManager.AddIn.csproj",
   "expectedPackageFiles": [
     "C:\\Users\\bol12\\.nuget\\packages\\stub.system.data.sqlite.core.netframework\\1.0.119\\stub.system.data.sqlite.core.netframework.1.0.119.nupkg.sha512",
     "C:\\Users\\bol12\\.nuget\\packages\\system.data.sqlite.core\\1.0.119\\system.data.sqlite.core.1.0.119.nupkg.sha512"
@@ -12,9 +12,9 @@
       "code": "NU1900",
       "level": "Warning",
       "message": "Error occurred while getting package vulnerability data: Unable to load the service index for source https://api.nuget.org/v3/index.json.",
-      "projectPath": "D:\\BIMIssueMangement\\BIMIssueManager.AddIn.csproj",
+      "projectPath": "d:\\BIMIssueMangement\\BIMIssueManager.AddIn.csproj",
       "warningLevel": 1,
-      "filePath": "D:\\BIMIssueMangement\\BIMIssueManager.AddIn.csproj",
+      "filePath": "d:\\BIMIssueMangement\\BIMIssueManager.AddIn.csproj",
       "targetGraphs": []
     }
   ]

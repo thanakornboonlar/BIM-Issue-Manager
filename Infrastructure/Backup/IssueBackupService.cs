@@ -395,6 +395,28 @@ namespace BIMIssueManager.AddIn.Infrastructure.Backup
 
                         version++;
                     }
+
+                    if (version == 11)
+                    {
+                        using (var transaction = connection.BeginTransaction())
+                        {
+                            IssueDatabase.MigrateVersion11To12(connection, transaction);
+                            transaction.Commit();
+                        }
+
+                        version++;
+                    }
+
+                    if (version == 12)
+                    {
+                        using (var transaction = connection.BeginTransaction())
+                        {
+                            IssueDatabase.MigrateVersion12To13(connection, transaction);
+                            transaction.Commit();
+                        }
+
+                        version++;
+                    }
                 }
 
                 var requiredColumns = new Dictionary<string, string[]>
@@ -406,7 +428,9 @@ namespace BIMIssueManager.AddIn.Infrastructure.Backup
                         {
                             "Id", "Title", "Description", "Status", "Priority", "Assignee",
                             "CreatedAtUtc", "UpdatedAtUtc", "SourceType", "SourceReference",
-                            "ViewpointReference", "DueDate", "Level", "Location", "IssueNumber"
+                            "ViewpointReference", "DueDate", "Level", "Location", "IssueNumber",
+                            "RootCause", "PinX", "PinY", "PinZ",
+                            "IssueType", "IssueSubtype", "StartDate", "IsPublished"
                         }
                     },
                     {
@@ -427,6 +451,10 @@ namespace BIMIssueManager.AddIn.Infrastructure.Backup
                         {
                             "Id", "IssueId", "RelativePath", "CreatedAtUtc", "DisplayOrder"
                         }
+                    },
+                    {
+                        "IssueWatchers",
+                        new[] { "IssueId", "WatcherName" }
                     }
                 };
                 foreach (var table in requiredColumns)

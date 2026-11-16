@@ -288,6 +288,99 @@ namespace BIMIssueManager.AddIn.Presentation.Localization
             return trimmed;
         }
 
+        private static readonly (string Canonical, string Key)[] IssueTypePairs =
+        {
+            ("Coordination", "Type.Coordination"),
+            ("Clash", "Type.Clash"),
+            ("Design", "Type.Design"),
+            ("Quality", "Type.Quality"),
+            ("Safety", "Type.Safety")
+        };
+
+        private static readonly (string Canonical, string Key)[] IssueSubtypePairs =
+        {
+            ("Cross-Discipline", "Subtype.CrossDiscipline"),
+            ("Routing", "Subtype.Routing"),
+            ("Access & Maintenance", "Subtype.AccessMaintenance"),
+            ("Hard Clash", "Subtype.HardClash"),
+            ("Clearance", "Subtype.Clearance"),
+            ("Duplicate", "Subtype.Duplicate"),
+            ("Architectural", "Subtype.Architectural"),
+            ("Structural", "Subtype.Structural"),
+            ("MEP", "Subtype.MEP"),
+            ("Missing Info", "Subtype.MissingInfo"),
+            ("Modeling Standard", "Subtype.ModelingStandard"),
+            ("Naming / Metadata", "Subtype.NamingMetadata"),
+            ("Geometry", "Subtype.Geometry"),
+            ("Egress / Fire", "Subtype.EgressFire"),
+            ("Guardrail / Fall", "Subtype.GuardrailFall"),
+            ("Equipment Clearance", "Subtype.EquipmentClearance")
+        };
+
+        public static string IssueTypeLabel(string value)
+        {
+            return ResolvePresetLabel(value, IssueTypePairs);
+        }
+
+        public static string IssueTypeCanonicalFromInput(string input)
+        {
+            return ResolveCanonicalFromInput(input, IssueTypePairs);
+        }
+
+        public static string IssueSubtypeLabel(string value)
+        {
+            return ResolvePresetLabel(value, IssueSubtypePairs);
+        }
+
+        public static string IssueSubtypeCanonicalFromInput(string input)
+        {
+            return ResolveCanonicalFromInput(input, IssueSubtypePairs);
+        }
+
+        private static string ResolvePresetLabel(
+            string value,
+            (string Canonical, string Key)[] pairs)
+        {
+            if (string.IsNullOrWhiteSpace(value))
+            {
+                return string.Empty;
+            }
+
+            string trimmed = value.Trim();
+            foreach (var pair in pairs)
+            {
+                if (string.Equals(trimmed, pair.Canonical, StringComparison.OrdinalIgnoreCase))
+                {
+                    return Get(pair.Key);
+                }
+            }
+
+            return trimmed;
+        }
+
+        private static string ResolveCanonicalFromInput(
+            string input,
+            (string Canonical, string Key)[] pairs)
+        {
+            if (string.IsNullOrWhiteSpace(input))
+            {
+                return string.Empty;
+            }
+
+            string trimmed = input.Trim();
+            foreach (var pair in pairs)
+            {
+                if (string.Equals(trimmed, pair.Canonical, StringComparison.OrdinalIgnoreCase)
+                    || string.Equals(trimmed, StringsEn.All[pair.Key], StringComparison.OrdinalIgnoreCase)
+                    || string.Equals(trimmed, StringsTh.All[pair.Key], StringComparison.OrdinalIgnoreCase))
+                {
+                    return pair.Canonical;
+                }
+            }
+
+            return trimmed;
+        }
+
         public static string HistoryAction(string action)
         {
             if (string.IsNullOrWhiteSpace(action) || !IsThai)
@@ -345,6 +438,16 @@ namespace BIMIssueManager.AddIn.Presentation.Localization
                 case "PinPosition":
                 case "Pin":
                     return "หมุด 3D";
+                case "IssueType":
+                    return "ประเภทประเด็น";
+                case "IssueSubtype":
+                    return "ประเภทย่อย";
+                case "StartDate":
+                    return "วันเริ่มต้น";
+                case "IsPublished":
+                    return "สถานะเผยแพร่";
+                case "Watchers":
+                    return "ผู้ติดตาม";
                 default:
                     return fieldName;
             }

@@ -297,7 +297,28 @@ namespace BIMIssueManager.AddIn.Infrastructure.Bcf
             var priority = ParsePriority(priorityValue, warningDetails);
             var assignee = ChildValue(topic, "AssignedTo");
             var description = ChildValue(topic, "Description");
-            var rootCause = ReadRootCauseFromLabels(topic);
+            var rootCause = ReadPrefixedLabel(topic, "RootCause:");
+            var rawTopicType = ((string)topic.Attribute("TopicType") ?? string.Empty).Trim();
+            var issueType = string.Equals(rawTopicType, "Issue", StringComparison.OrdinalIgnoreCase)
+                ? string.Empty
+                : rawTopicType;
+            var issueSubtype = ReadPrefixedLabel(topic, "Subtype:");
+            DateTime? startDate = null;
+            var startDateText = ReadPrefixedLabel(topic, "StartDate:");
+            if (DateTime.TryParseExact(
+                startDateText,
+                "yyyy-MM-dd",
+                CultureInfo.InvariantCulture,
+                DateTimeStyles.None,
+                out DateTime parsedStart))
+            {
+                startDate = parsedStart.Date;
+            }
+
+            var visibilityText = ReadPrefixedLabel(topic, "Visibility:");
+            var isPublished = !string.Equals(visibilityText, "Draft", StringComparison.OrdinalIgnoreCase);
+            var watchers = Issue.ParseWatchersText(ReadPrefixedLabel(topic, "Watchers:"));
+
             var issue = new Issue(
                 title,
                 description,
@@ -310,7 +331,15 @@ namespace BIMIssueManager.AddIn.Infrastructure.Bcf
                 null,
                 null,
                 null,
-                rootCause);
+                rootCause,
+                null,
+                null,
+                null,
+                issueType,
+                issueSubtype,
+                startDate,
+                isPublished,
+                watchers);
             var comments = ReadTopicComments(markup.Root, issue.Id);
 
             var camera = default(BcfCamera);
@@ -526,7 +555,9 @@ namespace BIMIssueManager.AddIn.Infrastructure.Bcf
             writer.WriteStartElement("Markup");
             writer.WriteStartElement("Topic");
             writer.WriteAttributeString("Guid", topicId.ToString("D"));
-            writer.WriteAttributeString("TopicType", "Issue");
+            writer.WriteAttributeString(
+                "TopicType",
+                string.IsNullOrWhiteSpace(issue.IssueType) ? "Issue" : issue.IssueType);
             writer.WriteAttributeString("TopicStatus", GetBcfStatus(issue.Status));
             writer.WriteElementString("Title", issue.Title);
             writer.WriteElementString("Priority", issue.Priority.ToString());
@@ -561,6 +592,32 @@ namespace BIMIssueManager.AddIn.Infrastructure.Bcf
                 writer.WriteElementString(
                     "Labels",
                     "RootCause: " + issue.RootCause);
+            }
+
+            if (!string.IsNullOrWhiteSpace(issue.IssueSubtype))
+            {
+                writer.WriteElementString(
+                    "Labels",
+                    "Subtype: " + issue.IssueSubtype);
+            }
+
+            if (issue.StartDate.HasValue)
+            {
+                writer.WriteElementString(
+                    "Labels",
+                    "StartDate: " + issue.StartDate.Value.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture));
+            }
+
+            if (!issue.IsPublished)
+            {
+                writer.WriteElementString("Labels", "Visibility: Draft");
+            }
+
+            if (issue.Watchers != null && issue.Watchers.Count > 0)
+            {
+                writer.WriteElementString(
+                    "Labels",
+                    "Watchers: " + issue.WatchersDisplay);
             }
 
             writer.WriteEndElement();
@@ -1316,14 +1373,13 @@ namespace BIMIssueManager.AddIn.Infrastructure.Bcf
             return child == null ? string.Empty : child.Value.Trim();
         }
 
-        private static string ReadRootCauseFromLabels(XElement topic)
+        private static string ReadPrefixedLabel(XElement topic, string prefix)
         {
-            if (topic == null)
+            if (topic == null || string.IsNullOrEmpty(prefix))
             {
                 return string.Empty;
             }
 
-            const string prefix = "RootCause:";
             foreach (var label in topic.Elements().Where(e =>
                 string.Equals(e.Name.LocalName, "Labels", StringComparison.Ordinal)))
             {

@@ -96,7 +96,13 @@ namespace BIMIssueManager.AddIn.Infrastructure.Excel
             "SourceReference",
             "DueDate",
             "Level",
-            "Location"
+            "Location",
+            "RootCause",
+            "IssueType",
+            "IssueSubtype",
+            "StartDate",
+            "Visibility",
+            "Watchers"
         };
 
         private static readonly string[] ExportHeaders =
@@ -113,7 +119,12 @@ namespace BIMIssueManager.AddIn.Infrastructure.Excel
             "Source",
             "Description",
             "SourceReference",
-            "Root cause"
+            "Root cause",
+            "Type",
+            "Subtype",
+            "Start date",
+            "Visibility",
+            "Watchers"
         };
 
         public void Export(IEnumerable<Issue> issues, string filePath)
@@ -336,7 +347,11 @@ namespace BIMIssueManager.AddIn.Infrastructure.Excel
                     "ISSUE ID",
                     "Image",
                     "Due date",
-                    "Source"
+                    "Source",
+                    "Root cause",
+                    "Type",
+                    "Subtype",
+                    "Start date"
                 }),
                 StringComparer.OrdinalIgnoreCase);
             var headerColumns = new Dictionary<string, int>(
@@ -392,6 +407,26 @@ namespace BIMIssueManager.AddIn.Infrastructure.Excel
             if (string.Equals(header, "Source", StringComparison.OrdinalIgnoreCase))
             {
                 return "SourceType";
+            }
+
+            if (string.Equals(header, "Root cause", StringComparison.OrdinalIgnoreCase))
+            {
+                return "RootCause";
+            }
+
+            if (string.Equals(header, "Type", StringComparison.OrdinalIgnoreCase))
+            {
+                return "IssueType";
+            }
+
+            if (string.Equals(header, "Subtype", StringComparison.OrdinalIgnoreCase))
+            {
+                return "IssueSubtype";
+            }
+
+            if (string.Equals(header, "Start date", StringComparison.OrdinalIgnoreCase))
+            {
+                return "StartDate";
             }
 
             return header;
@@ -1444,6 +1479,10 @@ namespace BIMIssueManager.AddIn.Infrastructure.Excel
             WriteColumnWidth(writer, 11, 11, 40);
             WriteColumnWidth(writer, 12, 12, 36);
             WriteColumnWidth(writer, 13, 13, 24);
+            WriteColumnWidth(writer, 14, 14, 16);
+            WriteColumnWidth(writer, 15, 15, 20);
+            WriteColumnWidth(writer, 16, 17, 14);
+            WriteColumnWidth(writer, 18, 18, 28);
             writer.WriteEndElement();
             writer.WriteStartElement("sheetData");
             WriteRow(writer, 1, ExportHeaders);
@@ -1478,7 +1517,16 @@ namespace BIMIssueManager.AddIn.Infrastructure.Excel
                         issue.SourceType.ToString(),
                         issue.Description,
                         issue.SourceReference,
-                        issue.RootCause
+                        issue.RootCause,
+                        issue.IssueType,
+                        issue.IssueSubtype,
+                        issue.StartDate.HasValue
+                            ? issue.StartDate.Value.ToString(
+                                "yyyy-MM-dd",
+                                CultureInfo.InvariantCulture)
+                            : string.Empty,
+                        issue.IsPublished ? "Published" : "Draft",
+                        issue.WatchersDisplay
                     },
                     60,
                     GetImageMetadataIndex(richMetadataByRow, index + 2));
@@ -1619,11 +1667,22 @@ namespace BIMIssueManager.AddIn.Infrastructure.Excel
             var dueDateText = values[7];
             var level = values[8];
             var location = values[9];
+            var rootCause = values[10];
+            var issueType = values[11];
+            var issueSubtype = values[12];
+            var startDateText = values[13];
+            var visibilityText = values[14];
+            var watchersText = values[15];
             var errors = new List<string>();
             var status = IssueStatus.Open;
             var priority = IssuePriority.Normal;
             var sourceType = IssueSourceType.Manual;
             DateTime? dueDate = null;
+            DateTime? startDate = null;
+            var isPublished = !string.Equals(visibilityText, "Draft", StringComparison.OrdinalIgnoreCase)
+                && !string.Equals(visibilityText, "Unpublished", StringComparison.OrdinalIgnoreCase)
+                && !string.Equals(visibilityText, "false", StringComparison.OrdinalIgnoreCase)
+                && !string.Equals(visibilityText, "0", StringComparison.OrdinalIgnoreCase);
 
             if (title.Length == 0)
             {
@@ -1683,6 +1742,19 @@ namespace BIMIssueManager.AddIn.Infrastructure.Excel
                 }
             }
 
+            if (!string.IsNullOrWhiteSpace(startDateText))
+            {
+                DateTime parsedStartDate;
+                if (TryParseDueDate(startDateText, out parsedStartDate))
+                {
+                    startDate = parsedStartDate;
+                }
+                else
+                {
+                    errors.Add("StartDate must be a valid date, preferably yyyy-MM-dd.");
+                }
+            }
+
             if (errors.Count > 0)
             {
                 return new IssueExcelImportRow(
@@ -1715,7 +1787,16 @@ namespace BIMIssueManager.AddIn.Infrastructure.Excel
                     null,
                     dueDate,
                     level,
-                    location);
+                    location,
+                    rootCause,
+                    null,
+                    null,
+                    null,
+                    issueType,
+                    issueSubtype,
+                    startDate,
+                    isPublished,
+                    Issue.ParseWatchersText(watchersText));
             }
             catch (ArgumentException exception)
             {

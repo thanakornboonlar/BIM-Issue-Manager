@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Globalization;
 
 namespace BIMIssueManager.AddIn.Domain
@@ -56,6 +57,41 @@ namespace BIMIssueManager.AddIn.Domain
         };
     }
 
+    public static class IssueTypePresets
+    {
+        public static readonly string[] AllTypes =
+        {
+            "Coordination",
+            "Clash",
+            "Design",
+            "Quality",
+            "Safety"
+        };
+
+        private static readonly IReadOnlyDictionary<string, string[]> SubtypesByType =
+            new Dictionary<string, string[]>(StringComparer.OrdinalIgnoreCase)
+            {
+                ["Coordination"] = new[] { "Cross-Discipline", "Routing", "Access & Maintenance" },
+                ["Clash"] = new[] { "Hard Clash", "Clearance", "Duplicate" },
+                ["Design"] = new[] { "Architectural", "Structural", "MEP", "Missing Info" },
+                ["Quality"] = new[] { "Modeling Standard", "Naming / Metadata", "Geometry" },
+                ["Safety"] = new[] { "Egress / Fire", "Guardrail / Fall", "Equipment Clearance" }
+            };
+
+        public static IReadOnlyList<string> GetSubtypes(string issueType)
+        {
+            if (string.IsNullOrWhiteSpace(issueType))
+            {
+                return Array.Empty<string>();
+            }
+
+            string[] subtypes;
+            return SubtypesByType.TryGetValue(issueType.Trim(), out subtypes)
+                ? subtypes
+                : Array.Empty<string>();
+        }
+    }
+
     public sealed class Issue
     {
         public Guid Id { get; }
@@ -74,6 +110,7 @@ namespace BIMIssueManager.AddIn.Domain
         public IssueStatus Status { get; private set; }
         public IssuePriority Priority { get; private set; }
         public string Assignee { get; private set; }
+        public DateTime? StartDate { get; private set; }
         public DateTime? DueDate { get; private set; }
         public string Level { get; private set; }
         public string Location { get; private set; }
@@ -83,6 +120,19 @@ namespace BIMIssueManager.AddIn.Domain
         public string SourceReference { get; private set; }
         public string ViewpointReference { get; private set; }
         public string RootCause { get; private set; }
+        public string IssueType { get; private set; }
+        public string IssueSubtype { get; private set; }
+        public bool IsPublished { get; private set; }
+        public IReadOnlyList<string> Watchers { get; private set; }
+        public string WatchersDisplay
+        {
+            get
+            {
+                return Watchers == null || Watchers.Count == 0
+                    ? string.Empty
+                    : string.Join("; ", Watchers);
+            }
+        }
         public double? PinX { get; private set; }
         public double? PinY { get; private set; }
         public double? PinZ { get; private set; }
@@ -103,7 +153,12 @@ namespace BIMIssueManager.AddIn.Domain
             string rootCause = null,
             double? pinX = null,
             double? pinY = null,
-            double? pinZ = null)
+            double? pinZ = null,
+            string issueType = null,
+            string issueSubtype = null,
+            DateTime? startDate = null,
+            bool isPublished = true,
+            IEnumerable<string> watchers = null)
         {
             Id = Guid.NewGuid();
             CreatedAtUtc = DateTime.UtcNow;
@@ -111,9 +166,13 @@ namespace BIMIssueManager.AddIn.Domain
             SetValues(title, description, status, priority, assignee);
             SetSource(sourceType, sourceReference);
             SetViewpointReference(viewpointReference);
+            StartDate = NormalizeDueDate(startDate);
             DueDate = NormalizeDueDate(dueDate);
             SetLocationAndLevel(level, location);
             SetRootCause(rootCause);
+            SetTypeAndSubtype(issueType, issueSubtype);
+            IsPublished = isPublished;
+            SetWatchers(watchers);
             SetPinPosition(pinX, pinY, pinZ);
         }
 
@@ -136,7 +195,12 @@ namespace BIMIssueManager.AddIn.Domain
             string rootCause = null,
             double? pinX = null,
             double? pinY = null,
-            double? pinZ = null)
+            double? pinZ = null,
+            string issueType = null,
+            string issueSubtype = null,
+            DateTime? startDate = null,
+            bool isPublished = true,
+            IEnumerable<string> watchers = null)
         {
             if (id == Guid.Empty)
             {
@@ -160,9 +224,13 @@ namespace BIMIssueManager.AddIn.Domain
             SetValues(title, description, status, priority, assignee);
             SetSource(sourceType, sourceReference);
             SetViewpointReference(viewpointReference);
+            StartDate = NormalizeDueDate(startDate);
             DueDate = NormalizeDueDate(dueDate);
             SetLocationAndLevel(level, location);
             SetRootCause(rootCause);
+            SetTypeAndSubtype(issueType, issueSubtype);
+            IsPublished = isPublished;
+            SetWatchers(watchers);
             SetPinPosition(pinX, pinY, pinZ);
         }
 
@@ -208,6 +276,68 @@ namespace BIMIssueManager.AddIn.Domain
             SetLocationAndLevel(level ?? Level, location ?? Location);
             SetRootCause(rootCause ?? RootCause);
             UpdatedAtUtc = DateTime.UtcNow;
+        }
+
+        public void SetTypeAndSubtype(string issueType, string issueSubtype)
+        {
+            IssueType = string.IsNullOrWhiteSpace(issueType)
+                ? string.Empty
+                : issueType.Trim();
+            IssueSubtype = string.IsNullOrWhiteSpace(issueSubtype)
+                ? string.Empty
+                : issueSubtype.Trim();
+        }
+
+        public void SetStartDate(DateTime? startDate)
+        {
+            StartDate = NormalizeDueDate(startDate);
+        }
+
+        public void SetPublished(bool isPublished)
+        {
+            IsPublished = isPublished;
+            UpdatedAtUtc = DateTime.UtcNow;
+        }
+
+        public void SetWatchers(IEnumerable<string> watchers)
+        {
+            Watchers = NormalizeWatchers(watchers);
+        }
+
+        public static IReadOnlyList<string> ParseWatchersText(string text)
+        {
+            if (string.IsNullOrWhiteSpace(text))
+            {
+                return Array.Empty<string>();
+            }
+
+            return NormalizeWatchers(text.Split(new[] { ';', ',' }, StringSplitOptions.RemoveEmptyEntries));
+        }
+
+        public static IReadOnlyList<string> NormalizeWatchers(IEnumerable<string> watchers)
+        {
+            if (watchers == null)
+            {
+                return Array.Empty<string>();
+            }
+
+            var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var list = new List<string>();
+            foreach (var raw in watchers)
+            {
+                if (string.IsNullOrWhiteSpace(raw))
+                {
+                    continue;
+                }
+
+                var trimmed = raw.Trim();
+                if (seen.Add(trimmed))
+                {
+                    list.Add(trimmed);
+                }
+            }
+
+            return list.AsReadOnly();
         }
 
         public void SetRootCause(string rootCause)

@@ -12,7 +12,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
 {
     public sealed class IssueDatabase
     {
-        internal const int CurrentSchemaVersion = 12;
+        internal const int CurrentSchemaVersion = 13;
         private readonly string _connectionString;
 
         public string DatabasePath { get; }
@@ -267,7 +267,11 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
                               RootCause = @RootCause,
                               PinX = @PinX,
                               PinY = @PinY,
-                              PinZ = @PinZ
+                              PinZ = @PinZ,
+                              IssueType = @IssueType,
+                              IssueSubtype = @IssueSubtype,
+                              StartDate = @StartDate,
+                              IsPublished = @IsPublished
                           WHERE Id = @Id;";
                     AddIssueParameters(command, issue, false);
 
@@ -277,6 +281,8 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
                             "The issue could not be updated because it does not exist.");
                     }
                 }
+
+                ReplaceWatchers(connection, transaction, issue.Id, issue.Watchers);
 
                 if (changes.Count > 0)
                 {
@@ -359,7 +365,8 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
                               (SELECT Id FROM IssueHistory WHERE IssueId = @IssueId);
                           DELETE FROM IssueHistory WHERE IssueId = @IssueId;
                           DELETE FROM IssueImages WHERE IssueId = @IssueId;
-                          DELETE FROM IssueComments WHERE IssueId = @IssueId;";
+                          DELETE FROM IssueComments WHERE IssueId = @IssueId;
+                          DELETE FROM IssueWatchers WHERE IssueId = @IssueId;";
                     command.Parameters.AddWithValue("@IssueId", issueId.ToString("D"));
                     command.ExecuteNonQuery();
                 }
@@ -1147,20 +1154,27 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
             var issues = new List<Issue>();
 
             using (var connection = OpenConnection())
-            using (var command = connection.CreateCommand())
             {
-                command.CommandText =
-                    @"SELECT Id, Title, Description, Status, Priority, Assignee, CreatedAtUtc, UpdatedAtUtc,
-                             SourceType, SourceReference, ViewpointReference, DueDate, Level, Location,
-                             IssueNumber, RootCause, PinX, PinY, PinZ
-                      FROM Issues
-                      ORDER BY IssueNumber DESC;";
-
-                using (var reader = command.ExecuteReader())
+                var watchersByIssue = LoadAllWatchers(connection);
+                using (var command = connection.CreateCommand())
                 {
-                    while (reader.Read())
+                    command.CommandText =
+                        @"SELECT Id, Title, Description, Status, Priority, Assignee, CreatedAtUtc, UpdatedAtUtc,
+                                 SourceType, SourceReference, ViewpointReference, DueDate, Level, Location,
+                                 IssueNumber, RootCause, PinX, PinY, PinZ,
+                                 IssueType, IssueSubtype, StartDate, IsPublished
+                          FROM Issues
+                          ORDER BY IssueNumber DESC;";
+
+                    using (var reader = command.ExecuteReader())
                     {
-                        issues.Add(ReadIssue(reader));
+                        while (reader.Read())
+                        {
+                            Guid id = Guid.Parse(reader.GetString(0));
+                            List<string> watchers;
+                            watchersByIssue.TryGetValue(id, out watchers);
+                            issues.Add(ReadIssue(reader, watchers));
+                        }
                     }
                 }
             }
@@ -1493,6 +1507,18 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
                 version = 12;
             }
 
+            if (version == 12)
+            {
+                using (var connection = OpenConnection())
+                using (var transaction = connection.BeginTransaction())
+                {
+                    MigrateVersion12To13(connection, transaction);
+                    transaction.Commit();
+                }
+
+                version = 13;
+            }
+
             if (version != CurrentSchemaVersion)
             {
                 throw new InvalidDataException(
@@ -1644,6 +1670,34 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
             }
         }
 
+        /// <summary>
+        /// Adds IssueType, IssueSubtype, StartDate, IsPublished and the IssueWatchers table.
+        /// </summary>
+        internal static void MigrateVersion12To13(
+            SQLiteConnection connection,
+            SQLiteTransaction transaction)
+        {
+            using (var command = connection.CreateCommand())
+            {
+                command.Transaction = transaction;
+                command.CommandText =
+                    @"ALTER TABLE Issues ADD COLUMN IssueType TEXT NOT NULL DEFAULT '';
+                      ALTER TABLE Issues ADD COLUMN IssueSubtype TEXT NOT NULL DEFAULT '';
+                      ALTER TABLE Issues ADD COLUMN StartDate TEXT NULL;
+                      ALTER TABLE Issues ADD COLUMN IsPublished INTEGER NOT NULL DEFAULT 1;
+                      CREATE TABLE IF NOT EXISTS IssueWatchers
+                      (
+                          IssueId TEXT NOT NULL,
+                          WatcherName TEXT NOT NULL CHECK (length(trim(WatcherName)) > 0),
+                          PRIMARY KEY (IssueId, WatcherName)
+                      );
+                      CREATE INDEX IF NOT EXISTS IX_IssueWatchers_WatcherName
+                      ON IssueWatchers (WatcherName);
+                      UPDATE SchemaInfo SET Version = 13 WHERE Id = 1;";
+                command.ExecuteNonQuery();
+            }
+        }
+
         private static string FormatImageOrder(IEnumerable<Guid> imageIds)
         {
             return string.Join(
@@ -1693,16 +1747,17 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
                     @"INSERT INTO Issues
                       (Id, Title, Description, Status, Priority, Assignee, CreatedAtUtc, UpdatedAtUtc,
                        SourceType, SourceReference, ViewpointReference, DueDate, Level, Location, IssueNumber,
-                       RootCause, PinX, PinY, PinZ)
+                       RootCause, PinX, PinY, PinZ, IssueType, IssueSubtype, StartDate, IsPublished)
                       VALUES
                       (@Id, @Title, @Description, @Status, @Priority, @Assignee, @CreatedAtUtc, @UpdatedAtUtc,
                        @SourceType, @SourceReference, @ViewpointReference, @DueDate, @Level, @Location,
-                       @IssueNumber, @RootCause, @PinX, @PinY, @PinZ);";
+                       @IssueNumber, @RootCause, @PinX, @PinY, @PinZ, @IssueType, @IssueSubtype, @StartDate, @IsPublished);";
                 AddIssueParameters(command, issue, true);
                 command.Parameters.AddWithValue("@IssueNumber", issueNumber);
                 command.ExecuteNonQuery();
             }
 
+            ReplaceWatchers(connection, transaction, issue.Id, issue.Watchers);
             return issueNumber;
         }
 
@@ -1743,13 +1798,15 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
             SQLiteTransaction transaction,
             Guid issueId)
         {
+            var watchers = GetWatchers(connection, transaction, issueId);
             using (var command = connection.CreateCommand())
             {
                 command.Transaction = transaction;
                 command.CommandText =
                     @"SELECT Id, Title, Description, Status, Priority, Assignee, CreatedAtUtc, UpdatedAtUtc,
                              SourceType, SourceReference, ViewpointReference, DueDate, Level, Location,
-                             IssueNumber, RootCause, PinX, PinY, PinZ
+                             IssueNumber, RootCause, PinX, PinY, PinZ,
+                             IssueType, IssueSubtype, StartDate, IsPublished
                       FROM Issues
                       WHERE Id = @Id;";
                 command.Parameters.AddWithValue("@Id", issueId.ToString("D"));
@@ -1762,7 +1819,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
                             "The issue could not be updated because it does not exist.");
                     }
 
-                    return ReadIssue(reader);
+                    return ReadIssue(reader, watchers);
                 }
             }
         }
@@ -1788,7 +1845,9 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
             }
         }
 
-        private static Issue ReadIssue(SQLiteDataReader reader)
+        private static Issue ReadIssue(
+            SQLiteDataReader reader,
+            IEnumerable<string> watchers = null)
         {
             return new Issue(
                 Guid.Parse(reader.GetString(0)),
@@ -1809,7 +1868,109 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
                 reader.IsDBNull(15) ? string.Empty : reader.GetString(15),
                 reader.IsDBNull(16) ? (double?)null : Convert.ToDouble(reader.GetValue(16), CultureInfo.InvariantCulture),
                 reader.IsDBNull(17) ? (double?)null : Convert.ToDouble(reader.GetValue(17), CultureInfo.InvariantCulture),
-                reader.IsDBNull(18) ? (double?)null : Convert.ToDouble(reader.GetValue(18), CultureInfo.InvariantCulture));
+                reader.IsDBNull(18) ? (double?)null : Convert.ToDouble(reader.GetValue(18), CultureInfo.InvariantCulture),
+                reader.IsDBNull(19) ? string.Empty : reader.GetString(19),
+                reader.IsDBNull(20) ? string.Empty : reader.GetString(20),
+                reader.IsDBNull(21) ? (DateTime?)null : ParseDueDate(reader.GetString(21)),
+                reader.IsDBNull(22) || Convert.ToInt64(reader.GetValue(22), CultureInfo.InvariantCulture) != 0,
+                watchers);
+        }
+
+        private static Dictionary<Guid, List<string>> LoadAllWatchers(SQLiteConnection connection)
+        {
+            var result = new Dictionary<Guid, List<string>>();
+            using (var command = connection.CreateCommand())
+            {
+                command.CommandText =
+                    @"SELECT IssueId, WatcherName
+                      FROM IssueWatchers
+                      ORDER BY rowid;";
+                using (var reader = command.ExecuteReader())
+                {
+                    while (reader.Read())
+                    {
+                        Guid issueId = Guid.Parse(reader.GetString(0));
+                        string name = reader.GetString(1);
+                        List<string> list;
+                        if (!result.TryGetValue(issueId, out list))
+                        {
+                            list = new List<string>();
+                            result.Add(issueId, list);
+                        }
+
+                        list.Add(name);
+                    }
+                }
+            }
+
+            return result;
+        }
+
+        private static List<string> GetWatchers(
+            SQLiteConnection connection,
+            SQLiteTransaction transaction,
+            Guid issueId)
+        {
+            var list = new List<string>();
+            using (var command = connection.CreateCommand())
+            {
+                command.Transaction = transaction;
+                command.CommandText =
+                    @"SELECT WatcherName
+                      FROM IssueWatchers
+                      WHERE IssueId = @IssueId
+                      ORDER BY rowid;";
+                command.Parameters.AddWithValue("@IssueId", issueId.ToString("D"));
+                using (var reader = command.ExecuteReader())
+                {
+                    while (reader.Read())
+                    {
+                        list.Add(reader.GetString(0));
+                    }
+                }
+            }
+
+            return list;
+        }
+
+        private static void ReplaceWatchers(
+            SQLiteConnection connection,
+            SQLiteTransaction transaction,
+            Guid issueId,
+            IReadOnlyList<string> watchers)
+        {
+            using (var deleteCommand = connection.CreateCommand())
+            {
+                deleteCommand.Transaction = transaction;
+                deleteCommand.CommandText =
+                    "DELETE FROM IssueWatchers WHERE IssueId = @IssueId;";
+                deleteCommand.Parameters.AddWithValue("@IssueId", issueId.ToString("D"));
+                deleteCommand.ExecuteNonQuery();
+            }
+
+            if (watchers == null || watchers.Count == 0)
+            {
+                return;
+            }
+
+            foreach (var watcher in watchers)
+            {
+                if (string.IsNullOrWhiteSpace(watcher))
+                {
+                    continue;
+                }
+
+                using (var insertCommand = connection.CreateCommand())
+                {
+                    insertCommand.Transaction = transaction;
+                    insertCommand.CommandText =
+                        @"INSERT OR IGNORE INTO IssueWatchers (IssueId, WatcherName)
+                          VALUES (@IssueId, @WatcherName);";
+                    insertCommand.Parameters.AddWithValue("@IssueId", issueId.ToString("D"));
+                    insertCommand.Parameters.AddWithValue("@WatcherName", watcher.Trim());
+                    insertCommand.ExecuteNonQuery();
+                }
+            }
         }
 
         private static void InsertHistory(
@@ -1882,7 +2043,20 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
                         : null),
                 new IssueHistoryChange("Level", null, issue.Level),
                 new IssueHistoryChange("Location", null, issue.Location),
-                new IssueHistoryChange("RootCause", null, issue.RootCause)
+                new IssueHistoryChange("RootCause", null, issue.RootCause),
+                new IssueHistoryChange("IssueType", null, issue.IssueType),
+                new IssueHistoryChange("IssueSubtype", null, issue.IssueSubtype),
+                new IssueHistoryChange(
+                    "StartDate",
+                    null,
+                    issue.StartDate.HasValue
+                        ? FormatDueDate(issue.StartDate.Value)
+                        : null),
+                new IssueHistoryChange(
+                    "IsPublished",
+                    null,
+                    issue.IsPublished ? "Published" : "Draft"),
+                new IssueHistoryChange("Watchers", null, issue.WatchersDisplay)
             };
         }
 
@@ -1939,6 +2113,23 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
             AddChangeIfDifferent(changes, "Level", previousIssue.Level, updatedIssue.Level);
             AddChangeIfDifferent(changes, "Location", previousIssue.Location, updatedIssue.Location);
             AddChangeIfDifferent(changes, "RootCause", previousIssue.RootCause, updatedIssue.RootCause);
+            AddChangeIfDifferent(changes, "IssueType", previousIssue.IssueType, updatedIssue.IssueType);
+            AddChangeIfDifferent(changes, "IssueSubtype", previousIssue.IssueSubtype, updatedIssue.IssueSubtype);
+            AddChangeIfDifferent(
+                changes,
+                "StartDate",
+                previousIssue.StartDate.HasValue
+                    ? FormatDueDate(previousIssue.StartDate.Value)
+                    : null,
+                updatedIssue.StartDate.HasValue
+                    ? FormatDueDate(updatedIssue.StartDate.Value)
+                    : null);
+            AddChangeIfDifferent(
+                changes,
+                "IsPublished",
+                previousIssue.IsPublished ? "Published" : "Draft",
+                updatedIssue.IsPublished ? "Published" : "Draft");
+            AddChangeIfDifferent(changes, "Watchers", previousIssue.WatchersDisplay, updatedIssue.WatchersDisplay);
             return changes;
         }
 
@@ -2045,6 +2236,14 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
             command.Parameters.AddWithValue(
                 "@PinZ",
                 issue.PinZ.HasValue ? (object)issue.PinZ.Value : DBNull.Value);
+            command.Parameters.AddWithValue("@IssueType", issue.IssueType ?? string.Empty);
+            command.Parameters.AddWithValue("@IssueSubtype", issue.IssueSubtype ?? string.Empty);
+            command.Parameters.AddWithValue(
+                "@StartDate",
+                issue.StartDate.HasValue
+                    ? (object)FormatDueDate(issue.StartDate.Value)
+                    : DBNull.Value);
+            command.Parameters.AddWithValue("@IsPublished", issue.IsPublished ? 1 : 0);
 
             if (includeCreatedAt)
             {
