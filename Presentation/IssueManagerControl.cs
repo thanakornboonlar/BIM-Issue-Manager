@@ -589,6 +589,9 @@ namespace BIMIssueManager.AddIn.Presentation
 
             if (_database != null && string.Equals(_modelKey, modelKey, StringComparison.OrdinalIgnoreCase))
             {
+                _database.RefreshLockStatus();
+                UpdateStorageStatusBadge();
+                SetDocumentControlsEnabled(true);
                 ReloadIssues();
                 return;
             }
@@ -596,7 +599,9 @@ namespace BIMIssueManager.AddIn.Presentation
             try
             {
                 BIMIssueManagerPlugin.EnsureSqliteReady();
+                var prevDb = _database;
                 _database = new IssueDatabase(modelKey);
+                prevDb?.ReleaseWriteLock();
                 _modelKey = modelKey;
                 _modelDisplayName = modelName;
                 _imageService = new IssueImageService(_database);
@@ -605,11 +610,14 @@ namespace BIMIssueManager.AddIn.Presentation
                 _syncService = new IssueSyncService(_database, _imageService, _attachmentService);
 
                 UpdateModelDisplay(modelName);
+                UpdateStorageStatusBadge();
                 SetDocumentControlsEnabled(true);
                 ReloadIssues();
                 if (_statusInfoLabel != null)
                 {
-                    _statusInfoLabel.Text = Loc.Text("Connected", "เชื่อมต่อแล้ว");
+                    _statusInfoLabel.Text = _database.IsReadOnly
+                        ? Loc.Format("Storage.ReadOnlyBanner", _database.ReadOnlyReason)
+                        : Loc.Text("Connected", "เชื่อมต่อแล้ว");
                 }
             }
             catch (Exception ex)
@@ -734,6 +742,10 @@ namespace BIMIssueManager.AddIn.Presentation
         {
             _clashHighlightService.Clear();
             IssuePinOverlayStore.Clear();
+            if (!ReferenceEquals(_database, database))
+            {
+                _database?.ReleaseWriteLock();
+            }
             _database = database;
             _modelKey = modelKey;
             _modelDisplayName = string.IsNullOrWhiteSpace(modelName) ? modelKey : modelName;
@@ -743,8 +755,15 @@ namespace BIMIssueManager.AddIn.Presentation
             _syncService = new IssueSyncService(database, _imageService, _attachmentService);
 
             UpdateModelDisplay(_modelDisplayName);
+            UpdateStorageStatusBadge();
             SetDocumentControlsEnabled(true);
             ReloadIssues();
+            if (_statusInfoLabel != null)
+            {
+                _statusInfoLabel.Text = _database.IsReadOnly
+                    ? Loc.Format("Storage.ReadOnlyBanner", _database.ReadOnlyReason)
+                    : Loc.Text("Connected", "เชื่อมต่อแล้ว");
+            }
         }
 
         public void DetachDocument()
@@ -757,6 +776,7 @@ namespace BIMIssueManager.AddIn.Presentation
 
             _clashHighlightService.Clear();
             IssuePinOverlayStore.Clear();
+            _database?.ReleaseWriteLock();
             _database = null;
             _modelKey = null;
             _modelDisplayName = null;
@@ -764,6 +784,7 @@ namespace BIMIssueManager.AddIn.Presentation
             _attachmentService = null;
             _backupService = null;
             _syncService = null;
+            UpdateStorageStatusBadge();
             _customFieldDefinitions = new List<CustomFieldDefinition>();
             _attachmentCounts = new Dictionary<Guid, int>();
             _checkedIssueIds.Clear();
@@ -807,15 +828,17 @@ namespace BIMIssueManager.AddIn.Presentation
 
         private void SetDocumentControlsEnabled(bool enabled)
         {
-            // Core toolbar buttons always remain enabled so the user can interact
-            // or trigger auto-connect when clicking them.
-            if (_newButton != null) _newButton.Enabled = true;
-            if (_importExcelButton != null) _importExcelButton.Enabled = true;
+            var canWrite = !enabled || (_database != null && !_database.IsReadOnly);
+
+            // Core toolbar buttons remain enabled unless database is Read-Only locked.
+            if (_newButton != null) _newButton.Enabled = canWrite;
+            if (_newDropdownButton != null) _newDropdownButton.Enabled = canWrite;
+            if (_importExcelButton != null) _importExcelButton.Enabled = canWrite;
             if (_exportExcelButton != null) _exportExcelButton.Enabled = true;
             if (_exportExcelTemplateButton != null) _exportExcelTemplateButton.Enabled = true;
-            if (_importBcfButton != null) _importBcfButton.Enabled = true;
+            if (_importBcfButton != null) _importBcfButton.Enabled = canWrite;
             if (_exportBcfButton != null) _exportBcfButton.Enabled = true;
-            if (_importButton != null) _importButton.Enabled = true;
+            if (_importButton != null) _importButton.Enabled = canWrite;
             if (_exportButton != null) _exportButton.Enabled = true;
             if (_dashboardButton != null) _dashboardButton.Enabled = true;
             if (_toolsButton != null) _toolsButton.Enabled = true;
@@ -988,15 +1011,7 @@ namespace BIMIssueManager.AddIn.Presentation
             SuspendLayout();
             try
             {
-                if (_headerStorageBadge != null)
-                {
-                    _headerStorageBadge.Text = Loc.Get("Header.StorageBadge");
-                }
-
-                if (_statusStorageLabel != null)
-                {
-                    _statusStorageLabel.Text = Loc.Get("Header.StorageBadge");
-                }
+                UpdateStorageStatusBadge();
 
                 if (_languageToggleButton != null)
                 {
@@ -1204,6 +1219,7 @@ namespace BIMIssueManager.AddIn.Presentation
 
                 _clashHighlightService.Clear();
                 IssuePinOverlayStore.Clear();
+                _database?.ReleaseWriteLock();
                 ClearIssueThumbnails();
                 DisposeGridViewFonts();
                 DisposeNewIssueMenu();
@@ -1244,6 +1260,10 @@ namespace BIMIssueManager.AddIn.Presentation
             _toolsButton.Click += ToolsButton_Click;
             _viewMenuButton.Click += ViewMenuButton_Click;
             _resetFiltersButton.Click += ClearFiltersButton_Click;
+            if (_headerStorageBadge != null)
+            {
+                _headerStorageBadge.Click += (sender, args) => OpenTeamSyncDialog();
+            }
         }
 
         private void StyleButtons()
@@ -2820,7 +2840,7 @@ namespace BIMIssueManager.AddIn.Presentation
 
         private void ShowQuickFieldMenu(Issue issue, Point screenLocation, bool isStatusPill)
         {
-            if (issue == null || _database == null)
+            if (issue == null || _database == null || !EnsureDatabaseWritable())
             {
                 return;
             }
@@ -2954,7 +2974,7 @@ namespace BIMIssueManager.AddIn.Presentation
 
         private void PostCommentButton_Click(object sender, EventArgs e)
         {
-            if (_database == null)
+            if (_database == null || !EnsureDatabaseWritable())
             {
                 return;
             }
@@ -4434,10 +4454,21 @@ namespace BIMIssueManager.AddIn.Presentation
                 _batchCountBadge.Text = Loc.Format("Batch.SelectedCount", _checkedIssueIds.Count);
             }
 
+            var canWrite = _database != null && !_database.IsReadOnly;
+            if (_batchEditButton != null)
+            {
+                _batchEditButton.Enabled = canWrite;
+            }
+
+            if (_batchDeleteButton != null)
+            {
+                _batchDeleteButton.Enabled = canWrite;
+            }
+
             if (_batchPublishButton != null)
             {
                 var hasDrafts = GetCheckedIssues().Any(issue => !issue.IsPublished);
-                _batchPublishButton.Enabled = hasDrafts;
+                _batchPublishButton.Enabled = canWrite && hasDrafts;
             }
 
             _issuesGrid?.Invalidate();
@@ -4458,7 +4489,7 @@ namespace BIMIssueManager.AddIn.Presentation
 
         private void BatchEditButton_Click(object sender, EventArgs e)
         {
-            if (_database == null)
+            if (_database == null || !EnsureDatabaseWritable())
             {
                 return;
             }
@@ -4495,7 +4526,7 @@ namespace BIMIssueManager.AddIn.Presentation
 
         private void BatchPublishButton_Click(object sender, EventArgs e)
         {
-            if (_database == null)
+            if (_database == null || !EnsureDatabaseWritable())
             {
                 return;
             }
@@ -4553,7 +4584,7 @@ namespace BIMIssueManager.AddIn.Presentation
 
         private void BatchDeleteButton_Click(object sender, EventArgs e)
         {
-            if (_database == null || _imageService == null)
+            if (_database == null || _imageService == null || !EnsureDatabaseWritable())
             {
                 return;
             }
@@ -4652,16 +4683,131 @@ namespace BIMIssueManager.AddIn.Presentation
                 filtered))
             {
                 dialog.ShowDialog(this);
-                if (dialog.DatabaseModified)
+                if (dialog.StorageConfigChanged)
                 {
+                    ReconnectCurrentDocument();
+                }
+                else if (dialog.DatabaseModified)
+                {
+                    UpdateStorageStatusBadge();
+                    SetDocumentControlsEnabled(true);
                     ReloadIssues();
                 }
             }
         }
 
+        private void ReconnectCurrentDocument()
+        {
+            if (string.IsNullOrWhiteSpace(_modelKey))
+            {
+                return;
+            }
+
+            var key = _modelKey;
+            var name = _modelDisplayName;
+            DetachDocument();
+            try
+            {
+                BIMIssueManagerPlugin.EnsureSqliteReady();
+                var db = new IssueDatabase(key);
+                AttachExplicitDocument(db, name, key);
+                if (_statusInfoLabel != null)
+                {
+                    _statusInfoLabel.Text = db.IsReadOnly
+                        ? Loc.Format("Storage.ReadOnlyBanner", db.ReadOnlyReason)
+                        : Loc.Get("Storage.ModeApplied");
+                }
+            }
+            catch (Exception ex)
+            {
+                DetachDocument();
+                MessageBox.Show(this, ex.Message, Loc.Get("Common.AppTitle"), MessageBoxButtons.OK, MessageBoxIcon.Error);
+            }
+        }
+
+        private bool EnsureDatabaseWritable()
+        {
+            if (_database == null)
+            {
+                return false;
+            }
+
+            if (!_database.IsReadOnly)
+            {
+                return true;
+            }
+
+            MessageBox.Show(
+                this,
+                Loc.Format("Storage.ReadOnlyBlocked", _database.ReadOnlyReason),
+                Loc.Get("Common.AppTitle"),
+                MessageBoxButtons.OK,
+                MessageBoxIcon.Warning);
+            return false;
+        }
+
+        private void UpdateStorageStatusBadge()
+        {
+            string badgeText;
+            System.Drawing.Color foreColor;
+            System.Drawing.Color backColor;
+            string tipText;
+
+            if (_database == null)
+            {
+                badgeText = Loc.Get("Storage.BadgeLocal");
+                foreColor = UiTheme.Ink3;
+                backColor = System.Drawing.Color.Transparent;
+                tipText = badgeText;
+            }
+            else if (_database.IsReadOnly)
+            {
+                badgeText = string.IsNullOrWhiteSpace(_database.LockOwnerDisplay)
+                    ? Loc.Get("Storage.BadgeReadOnly")
+                    : Loc.Format("Storage.BadgeReadOnlyOwner", _database.LockOwnerDisplay);
+                foreColor = UiTheme.Danger;
+                backColor = UiTheme.DangerSoft;
+                tipText = Loc.Format("Storage.ReadOnlyBanner", _database.ReadOnlyReason)
+                    + Environment.NewLine + _database.DatabasePath;
+            }
+            else if (_database.EffectiveStorageMode != DatabaseStorageMode.LocalAppData)
+            {
+                badgeText = Loc.Get("Storage.BadgeSharedRw");
+                foreColor = UiTheme.BrandDark;
+                backColor = UiTheme.BrandSoft;
+                tipText = _database.DatabasePath;
+                if (_database.IsCloudSyncWarning)
+                {
+                    tipText += Environment.NewLine + Loc.Format("Storage.CloudWarning", _database.CloudSyncProvider);
+                }
+            }
+            else
+            {
+                badgeText = Loc.Get("Storage.BadgeLocal");
+                foreColor = UiTheme.Ink2;
+                backColor = System.Drawing.Color.Transparent;
+                tipText = _database.DatabasePath;
+            }
+
+            if (_headerStorageBadge != null)
+            {
+                _headerStorageBadge.Text = badgeText;
+                _headerStorageBadge.ForeColor = foreColor;
+                _headerStorageBadge.BackColor = backColor;
+                _toolTip.SetToolTip(_headerStorageBadge, tipText);
+            }
+
+            if (_statusStorageLabel != null)
+            {
+                _statusStorageLabel.Text = badgeText;
+                _statusStorageLabel.ForeColor = foreColor;
+                _statusStorageLabel.ToolTipText = tipText;
+            }
+        }
+
         private void ImportBimsyncPackage()
         {
-            if (!EnsureDatabaseReady() || _syncService == null)
+            if (!EnsureDatabaseReady() || !EnsureDatabaseWritable() || _syncService == null)
             {
                 return;
             }
@@ -5104,10 +5250,11 @@ namespace BIMIssueManager.AddIn.Presentation
             IssuePinOverlayStore.SelectedIssueId = issue?.Id;
             IssuePinOverlayStore.RequestOverlayRedraw(GetActiveDocumentForModel(false));
 
-            _editButton.Enabled = issue != null;
-            _deleteButton.Enabled = issue != null;
+            var canWrite = _database != null && !_database.IsReadOnly;
+            _editButton.Enabled = issue != null && canWrite;
+            _deleteButton.Enabled = issue != null && canWrite;
             _historyButton.Enabled = issue != null;
-            _saveViewpointButton.Enabled = issue != null;
+            _saveViewpointButton.Enabled = issue != null && canWrite;
             _issueImagesButton.Enabled = issue != null;
             if (_issueAttachmentsButton != null)
             {
@@ -5118,13 +5265,13 @@ namespace BIMIssueManager.AddIn.Presentation
                 && !string.IsNullOrWhiteSpace(issue.ViewpointReference);
             if (_setPinButton != null)
             {
-                _setPinButton.Enabled = issue != null;
+                _setPinButton.Enabled = issue != null && canWrite;
                 _setPinButton.Text = issue != null && issue.HasPinPosition
                     ? Loc.Get("Action.UpdatePin")
                     : Loc.Get("Action.SetPin");
                 if (_setPinDropdownButton != null)
                 {
-                    _setPinDropdownButton.Enabled = issue != null;
+                    _setPinDropdownButton.Enabled = issue != null && canWrite;
                     _setPinDropdownButton.Height = Math.Max(26, _setPinButton.PreferredSize.Height);
                 }
             }
@@ -5258,15 +5405,15 @@ namespace BIMIssueManager.AddIn.Presentation
             {
                 _rootCauseComboBox.Tag = issue.Id;
                 _rootCauseComboBox.Text = Loc.RootCausePresetLabel(issue.RootCause ?? string.Empty);
-                _rootCauseComboBox.Enabled = _database != null;
+                _rootCauseComboBox.Enabled = _database != null && !_database.IsReadOnly;
             }
             finally
             {
                 _suppressRootCauseCommit = false;
             }
 
-            _commentInputTextBox.Enabled = _database != null;
-            _postCommentButton.Enabled = _database != null;
+            _commentInputTextBox.Enabled = _database != null && !_database.IsReadOnly;
+            _postCommentButton.Enabled = _database != null && !_database.IsReadOnly;
 
             IList<IssueComment> comments = new List<IssueComment>();
             if (_database != null)
@@ -5319,6 +5466,11 @@ namespace BIMIssueManager.AddIn.Presentation
 
         private void SaveViewpointButton_Click(object sender, EventArgs e)
         {
+            if (!EnsureDatabaseWritable())
+            {
+                return;
+            }
+
             var issue = _bindingSource.Current as Issue;
             if (issue == null)
             {
@@ -6028,7 +6180,7 @@ namespace BIMIssueManager.AddIn.Presentation
 
         private void OpenCustomFieldsDialog()
         {
-            if (!EnsureDatabaseReady())
+            if (!EnsureDatabaseReady() || !EnsureDatabaseWritable())
             {
                 return;
             }
@@ -6240,7 +6392,7 @@ namespace BIMIssueManager.AddIn.Presentation
 
         private void StartNewIssuePinPlacement(IssueTemplate template = null)
         {
-            if (!EnsureDatabaseReady())
+            if (!EnsureDatabaseReady() || !EnsureDatabaseWritable())
             {
                 return;
             }
@@ -6496,6 +6648,11 @@ namespace BIMIssueManager.AddIn.Presentation
 
         private void EditButton_Click(object sender, EventArgs e)
         {
+            if (!EnsureDatabaseWritable())
+            {
+                return;
+            }
+
             var issue = _bindingSource.Current as Issue;
             if (issue == null)
             {
@@ -6607,6 +6764,11 @@ namespace BIMIssueManager.AddIn.Presentation
 
         private void DeleteButton_Click(object sender, EventArgs e)
         {
+            if (!EnsureDatabaseWritable())
+            {
+                return;
+            }
+
             var issue = _bindingSource.Current as Issue;
             if (issue == null)
             {

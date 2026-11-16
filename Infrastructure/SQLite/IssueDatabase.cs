@@ -7,6 +7,7 @@ using System.Linq;
 using System.Security.Cryptography;
 using System.Text;
 using BIMIssueManager.AddIn.Domain;
+using BIMIssueManager.AddIn.Infrastructure.Settings;
 
 namespace BIMIssueManager.AddIn.Infrastructure.SQLite
 {
@@ -14,26 +15,226 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
     {
         internal const int CurrentSchemaVersion = 16;
         private readonly string _connectionString;
+        private readonly string _readOnlyConnectionString;
+        private readonly string _sessionId = Guid.NewGuid().ToString("N");
+        private readonly DateTime _sessionStartedUtc = DateTime.UtcNow;
+        private readonly bool _enableSharedLock;
+        private DateTime _lastHeartbeatUtc = DateTime.MinValue;
 
         public string DatabasePath { get; }
         public string ImageStorageDirectory { get; }
+        public DatabaseStorageMode RequestedStorageMode { get; }
+        public DatabaseStorageMode EffectiveStorageMode { get; }
+        public bool IsFallbackToLocal { get; }
+        public bool IsCloudSyncWarning { get; }
+        public string CloudSyncProvider { get; }
+        public bool IsNetworkUncPath { get; }
+        public bool IsReadOnly { get; private set; }
+        public bool HoldsWriteLock { get; private set; }
+        public string ReadOnlyReason { get; private set; } = string.Empty;
+        public string LockOwnerDisplay { get; private set; } = string.Empty;
 
         public IssueDatabase(string modelKey)
+            : this(modelKey, null, null, true)
         {
-            DatabasePath = GetDatabasePath(modelKey);
-            Directory.CreateDirectory(Path.GetDirectoryName(DatabasePath));
+        }
+
+        public IssueDatabase(
+            string modelKey,
+            DatabaseStorageMode? overrideMode,
+            string overrideSharedRoot = null,
+            bool enableSharedLock = true)
+        {
+            _enableSharedLock = enableSharedLock;
+            AppSettings loadedSettings = null;
+            if (!overrideMode.HasValue)
+            {
+                loadedSettings = AppSettingsService.Load();
+            }
+
+            var requestedMode = overrideMode ?? loadedSettings?.StorageMode ?? DatabaseStorageMode.LocalAppData;
+            var customRoot = overrideSharedRoot ?? loadedSettings?.SharedStorageRootPath ?? string.Empty;
+            var location = DatabaseStorageResolver.Resolve(modelKey, requestedMode, customRoot);
+
+            DatabasePath = location.DatabasePath;
+            RequestedStorageMode = location.RequestedMode;
+            EffectiveStorageMode = location.EffectiveMode;
+            IsFallbackToLocal = location.IsFallbackToLocal;
+            IsCloudSyncWarning = location.IsCloudSyncPath;
+            CloudSyncProvider = location.CloudProviderName;
+            IsNetworkUncPath = location.IsNetworkUncPath;
+
             ImageStorageDirectory = Path.Combine(
                 Path.GetDirectoryName(DatabasePath),
                 "attachments");
 
-            var connectionStringBuilder = new SQLiteConnectionStringBuilder
+            var rwBuilder = new SQLiteConnectionStringBuilder
             {
                 DataSource = DatabasePath,
-                Version = 3
+                Version = 3,
+                BusyTimeout = 5000
             };
-            _connectionString = connectionStringBuilder.ToString();
+            _connectionString = rwBuilder.ToString();
+
+            var roBuilder = new SQLiteConnectionStringBuilder
+            {
+                DataSource = DatabasePath,
+                Version = 3,
+                ReadOnly = true,
+                BusyTimeout = 5000
+            };
+            _readOnlyConnectionString = roBuilder.ToString();
+
+            RefreshLockStatus();
+            if (!IsReadOnly)
+            {
+                Directory.CreateDirectory(Path.GetDirectoryName(DatabasePath));
+            }
 
             Initialize();
+        }
+
+        public void RefreshLockStatus()
+        {
+            TryAcquireWriteLock(false);
+        }
+
+        public bool TryAcquireWriteLock(bool forceTakeOver = false)
+        {
+            if (HoldsWriteLock)
+            {
+                if (!DatabaseStorageResolver.ProbeWriteAccess(DatabasePath, out var stillFail))
+                {
+                    HoldsWriteLock = false;
+                    IsReadOnly = true;
+                    ReadOnlyReason = stillFail;
+                    LockOwnerDisplay = string.Empty;
+                    return false;
+                }
+
+                TouchLockHeartbeat(true);
+                return true;
+            }
+
+            if (!DatabaseStorageResolver.ProbeWriteAccess(DatabasePath, out var writeFailReason))
+            {
+                IsReadOnly = true;
+                HoldsWriteLock = false;
+                ReadOnlyReason = writeFailReason;
+                LockOwnerDisplay = string.Empty;
+                return false;
+            }
+
+            var useCooperativeLock = _enableSharedLock && EffectiveStorageMode != DatabaseStorageMode.LocalAppData;
+            if (useCooperativeLock)
+            {
+                var existing = DatabaseStorageResolver.TryReadActiveLock(DatabasePath);
+                if (existing != null
+                    && !string.Equals(existing.SessionId, _sessionId, StringComparison.Ordinal)
+                    && !forceTakeOver)
+                {
+                    IsReadOnly = true;
+                    HoldsWriteLock = false;
+                    LockOwnerDisplay = string.IsNullOrWhiteSpace(existing.Machine)
+                        ? existing.Owner
+                        : existing.Owner + " (" + existing.Machine + ")";
+                    ReadOnlyReason = string.Format(
+                        CultureInfo.InvariantCulture,
+                        "Locked by {0} since {1}",
+                        LockOwnerDisplay,
+                        existing.AcquiredAtUtc.ToLocalTime().ToString("dd/MM HH:mm", CultureInfo.InvariantCulture));
+                    return false;
+                }
+
+                try
+                {
+                    DatabaseStorageResolver.WriteLockFile(DatabasePath, _sessionId, _sessionStartedUtc);
+                    _lastHeartbeatUtc = DateTime.UtcNow;
+                    HoldsWriteLock = true;
+                }
+                catch (Exception ex)
+                {
+                    IsReadOnly = true;
+                    HoldsWriteLock = false;
+                    ReadOnlyReason = ex.Message;
+                    LockOwnerDisplay = string.Empty;
+                    return false;
+                }
+            }
+
+            IsReadOnly = false;
+            ReadOnlyReason = string.Empty;
+            LockOwnerDisplay = Environment.UserName;
+            return true;
+        }
+
+        public void ReleaseWriteLock()
+        {
+            if (HoldsWriteLock)
+            {
+                DatabaseStorageResolver.TryDeleteOwnLockFile(DatabasePath, _sessionId);
+                HoldsWriteLock = false;
+            }
+        }
+
+        private void EnsureWritable()
+        {
+            if (IsReadOnly)
+            {
+                throw new InvalidOperationException(
+                    string.IsNullOrWhiteSpace(ReadOnlyReason)
+                        ? "Database is open in Read-Only mode."
+                        : "Database is open in Read-Only mode (" + ReadOnlyReason + ").");
+            }
+        }
+
+        private void TouchLockHeartbeat(bool force = false)
+        {
+            if (!HoldsWriteLock)
+            {
+                return;
+            }
+
+            var now = DateTime.UtcNow;
+            if (!force && (now - _lastHeartbeatUtc).TotalSeconds < 60)
+            {
+                return;
+            }
+
+            try
+            {
+                DatabaseStorageResolver.WriteLockFile(DatabasePath, _sessionId, _sessionStartedUtc);
+                _lastHeartbeatUtc = now;
+            }
+            catch
+            {
+            }
+        }
+
+        public void CopyDatabaseTo(string destinationDatabasePath)
+        {
+            if (string.IsNullOrWhiteSpace(destinationDatabasePath))
+            {
+                throw new ArgumentException("Destination path is required.", nameof(destinationDatabasePath));
+            }
+
+            var destDir = Path.GetDirectoryName(destinationDatabasePath);
+            Directory.CreateDirectory(destDir);
+
+            using (var source = OpenConnection())
+            using (var dest = new SQLiteConnection(new SQLiteConnectionStringBuilder
+            {
+                DataSource = destinationDatabasePath,
+                Version = 3,
+                BusyTimeout = 5000
+            }.ToString()))
+            {
+                dest.Open();
+                source.BackupDatabase(dest, "main", "main", -1, null, 0);
+            }
+
+            var destAttachmentsDir = Path.Combine(destDir, "attachments");
+            DatabaseStorageResolver.CopyDirectoryContents(ImageStorageDirectory, destAttachmentsDir);
         }
 
         public void Add(Issue issue)
@@ -43,7 +244,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
                 throw new ArgumentNullException(nameof(issue));
             }
 
-            using (var connection = OpenConnection())
+            using (var connection = OpenWriteConnection())
             using (var transaction = connection.BeginTransaction())
             {
                 var issueNumber = InsertIssue(connection, transaction, issue);
@@ -77,7 +278,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
                     nameof(issue));
             }
 
-            using (var connection = OpenConnection())
+            using (var connection = OpenWriteConnection())
             using (var transaction = connection.BeginTransaction())
             {
                 using (var command = connection.CreateCommand())
@@ -148,7 +349,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
             var addedCount = 0;
             var importedSources = new HashSet<string>(StringComparer.Ordinal);
             var insertedIssueNumbers = new List<KeyValuePair<Issue, long>>();
-            using (var connection = OpenConnection())
+            using (var connection = OpenWriteConnection())
             using (var transaction = connection.BeginTransaction())
             {
                 foreach (var issue in issues)
@@ -250,7 +451,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
                 throw new ArgumentNullException(nameof(issue));
             }
 
-            using (var connection = OpenConnection())
+            using (var connection = OpenWriteConnection())
             using (var transaction = connection.BeginTransaction())
             {
                 var fieldNames = LoadCustomFieldNamesById(connection, transaction);
@@ -272,7 +473,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
                 return 0;
             }
 
-            using (var connection = OpenConnection())
+            using (var connection = OpenWriteConnection())
             using (var transaction = connection.BeginTransaction())
             {
                 var fieldNames = LoadCustomFieldNamesById(connection, transaction);
@@ -373,7 +574,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
                 return images;
             }
 
-            using (var connection = OpenConnection())
+            using (var connection = OpenWriteConnection())
             using (var transaction = connection.BeginTransaction())
             {
                 foreach (var issueId in targets)
@@ -528,7 +729,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
         /// <returns>The number of issues whose identifier changed.</returns>
         public int RenumberIssues()
         {
-            using (var connection = OpenConnection())
+            using (var connection = OpenWriteConnection())
             using (var transaction = connection.BeginTransaction())
             {
                 var issueIds = new List<Guid>();
@@ -663,7 +864,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
                     nameof(viewpointReference));
             }
 
-            using (var connection = OpenConnection())
+            using (var connection = OpenWriteConnection())
             using (var transaction = connection.BeginTransaction())
             {
                 string previousReference;
@@ -747,7 +948,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
 
             var relativePath = GetRelativeImagePath(issueId, imageId);
             var createdAtUtc = DateTime.UtcNow;
-            using (var connection = OpenConnection())
+            using (var connection = OpenWriteConnection())
             using (var transaction = connection.BeginTransaction())
             {
                 using (var command = connection.CreateCommand())
@@ -870,7 +1071,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
                     nameof(orderedImageIds));
             }
 
-            using (var connection = OpenConnection())
+            using (var connection = OpenWriteConnection())
             using (var transaction = connection.BeginTransaction())
             {
                 using (var command = connection.CreateCommand())
@@ -972,7 +1173,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
                 throw new ArgumentException("Image ID is required.", nameof(imageId));
             }
 
-            using (var connection = OpenConnection())
+            using (var connection = OpenWriteConnection())
             using (var transaction = connection.BeginTransaction())
             {
                 using (var command = connection.CreateCommand())
@@ -1023,7 +1224,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
                 throw new ArgumentException("Image ID is required.", nameof(imageId));
             }
 
-            using (var connection = OpenConnection())
+            using (var connection = OpenWriteConnection())
             using (var transaction = connection.BeginTransaction())
             {
                 IssueImage image;
@@ -1205,7 +1406,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
                 view.Id = Guid.NewGuid();
             }
 
-            using (var connection = OpenConnection())
+            using (var connection = OpenWriteConnection())
             using (var transaction = connection.BeginTransaction())
             {
                 using (var check = connection.CreateCommand())
@@ -1272,7 +1473,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
                 return;
             }
 
-            using (var connection = OpenConnection())
+            using (var connection = OpenWriteConnection())
             using (var command = connection.CreateCommand())
             {
                 command.CommandText = "DELETE FROM SavedFilterViews WHERE Id = @Id;";
@@ -1354,7 +1555,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
                 normalized.Add(clone);
             }
 
-            using (var connection = OpenConnection())
+            using (var connection = OpenWriteConnection())
             using (var transaction = connection.BeginTransaction())
             {
                 var keepIds = new HashSet<Guid>(normalized.Select(d => d.Id));
@@ -1449,7 +1650,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
                 Path.GetExtension(safeName));
             var createdAtUtc = DateTime.UtcNow;
 
-            using (var connection = OpenConnection())
+            using (var connection = OpenWriteConnection())
             using (var transaction = connection.BeginTransaction())
             {
                 using (var command = connection.CreateCommand())
@@ -1588,7 +1789,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
             }
 
             var occurredAtUtc = DateTime.UtcNow;
-            using (var connection = OpenConnection())
+            using (var connection = OpenWriteConnection())
             using (var transaction = connection.BeginTransaction())
             {
                 IssueAttachment attachment = null;
@@ -1693,7 +1894,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
                 body,
                 timestampUtc);
 
-            using (var connection = OpenConnection())
+            using (var connection = OpenWriteConnection())
             using (var transaction = connection.BeginTransaction())
             {
                 using (var existsCommand = connection.CreateCommand())
@@ -1894,11 +2095,43 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
 
         private void Initialize()
         {
-            using (var connection = OpenConnection())
+            if (IsReadOnly)
+            {
+                if (!File.Exists(DatabasePath))
+                {
+                    throw new UnauthorizedAccessException(
+                        string.IsNullOrWhiteSpace(ReadOnlyReason)
+                            ? "The shared database does not exist and cannot be created in Read-Only mode."
+                            : ReadOnlyReason);
+                }
+
+                int roVersion;
+                using (var connection = OpenConnection())
+                using (var command = connection.CreateCommand())
+                {
+                    command.CommandText = "SELECT Version FROM SchemaInfo WHERE Id = 1;";
+                    roVersion = Convert.ToInt32(command.ExecuteScalar(), CultureInfo.InvariantCulture);
+                }
+
+                if (roVersion != CurrentSchemaVersion)
+                {
+                    throw new InvalidOperationException(
+                        string.Format(
+                            CultureInfo.InvariantCulture,
+                            "Database schema v{0} requires upgrade to v{1}, which cannot run in Read-Only mode.",
+                            roVersion,
+                            CurrentSchemaVersion));
+                }
+
+                return;
+            }
+
+            using (var connection = OpenWriteConnection())
             using (var command = connection.CreateCommand())
             {
                 command.CommandText =
-                    @"CREATE TABLE IF NOT EXISTS SchemaInfo
+                    @"PRAGMA journal_mode = DELETE;
+                      CREATE TABLE IF NOT EXISTS SchemaInfo
                       (
                           Id INTEGER NOT NULL PRIMARY KEY CHECK (Id = 1),
                           Version INTEGER NOT NULL
@@ -2524,7 +2757,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
                 throw new ArgumentNullException(nameof(issue));
             }
 
-            using (var connection = OpenConnection())
+            using (var connection = OpenWriteConnection())
             using (var transaction = connection.BeginTransaction())
             {
                 using (var delTomb = connection.CreateCommand())
@@ -2568,7 +2801,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
                 throw new ArgumentNullException(nameof(comment));
             }
 
-            using (var connection = OpenConnection())
+            using (var connection = OpenWriteConnection())
             using (var transaction = connection.BeginTransaction())
             {
                 using (var check = connection.CreateCommand())
@@ -2610,7 +2843,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
             }
 
             var relativePath = GetRelativeImagePath(issueId, imageId);
-            using (var connection = OpenConnection())
+            using (var connection = OpenWriteConnection())
             using (var transaction = connection.BeginTransaction())
             {
                 using (var check = connection.CreateCommand())
@@ -2665,7 +2898,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
                 attachment.IssueId,
                 attachment.Id,
                 Path.GetExtension(attachment.OriginalFileName));
-            using (var connection = OpenConnection())
+            using (var connection = OpenWriteConnection())
             using (var transaction = connection.BeginTransaction())
             {
                 using (var check = connection.CreateCommand())
@@ -2743,7 +2976,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
                 throw new ArgumentNullException(nameof(entry));
             }
 
-            using (var connection = OpenConnection())
+            using (var connection = OpenWriteConnection())
             using (var command = connection.CreateCommand())
             {
                 command.CommandText =
@@ -3449,6 +3682,15 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
 
         private SQLiteConnection OpenConnection()
         {
+            var connection = new SQLiteConnection(IsReadOnly ? _readOnlyConnectionString : _connectionString);
+            connection.Open();
+            return connection;
+        }
+
+        private SQLiteConnection OpenWriteConnection()
+        {
+            EnsureWritable();
+            TouchLockHeartbeat();
             var connection = new SQLiteConnection(_connectionString);
             connection.Open();
             return connection;
@@ -3456,32 +3698,12 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
 
         private static string GetDatabasePath(string modelKey)
         {
-            var modelFolder = GetModelKeyHash(modelKey);
-            var localAppData = Environment.GetFolderPath(
-                Environment.SpecialFolder.LocalApplicationData);
-            if (string.IsNullOrWhiteSpace(localAppData))
-            {
-                throw new InvalidOperationException("The local application data folder is unavailable.");
-            }
-
-            return Path.Combine(localAppData, "BIMIssueManager", modelFolder, "issues.db");
+            return DatabaseStorageResolver.GetLocalAppDataDatabasePath(modelKey);
         }
 
         internal static string GetModelKeyHash(string modelKey)
         {
-            if (string.IsNullOrWhiteSpace(modelKey))
-            {
-                throw new ArgumentException("Model key is required.", nameof(modelKey));
-            }
-
-            using (var sha256 = SHA256.Create())
-            {
-                var keyBytes = Encoding.UTF8.GetBytes(modelKey.Trim().ToUpperInvariant());
-                var hash = sha256.ComputeHash(keyBytes);
-                return BitConverter.ToString(hash)
-                    .Replace("-", string.Empty)
-                    .ToLowerInvariant();
-            }
+            return DatabaseStorageResolver.GetModelKeyHash(modelKey);
         }
 
         private static void AddIssueParameters(

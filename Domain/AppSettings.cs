@@ -21,6 +21,13 @@ namespace BIMIssueManager.AddIn.Domain
         DimOthers = 1
     }
 
+    public enum DatabaseStorageMode
+    {
+        LocalAppData = 0,
+        SharedSiblingFolder = 1,
+        CustomSharedFolder = 2
+    }
+
     public sealed class AppSettings
     {
         public const string DefaultClashSideAColorHex = "#EB3838";
@@ -72,6 +79,8 @@ namespace BIMIssueManager.AddIn.Domain
         public string ReportDocumentCode { get; set; } = string.Empty;
         public string ReportPreparedBy { get; set; } = string.Empty;
         public string ReportLogoPath { get; set; } = string.Empty;
+        public DatabaseStorageMode StorageMode { get; set; } = DatabaseStorageMode.LocalAppData;
+        public string SharedStorageRootPath { get; set; } = string.Empty;
 
         public AppSettings Clone()
         {
@@ -88,7 +97,9 @@ namespace BIMIssueManager.AddIn.Domain
                 ReportProjectName = ReportProjectName ?? string.Empty,
                 ReportDocumentCode = ReportDocumentCode ?? string.Empty,
                 ReportPreparedBy = ReportPreparedBy ?? string.Empty,
-                ReportLogoPath = ReportLogoPath ?? string.Empty
+                ReportLogoPath = ReportLogoPath ?? string.Empty,
+                StorageMode = StorageMode,
+                SharedStorageRootPath = SharedStorageRootPath ?? string.Empty
             };
         }
 

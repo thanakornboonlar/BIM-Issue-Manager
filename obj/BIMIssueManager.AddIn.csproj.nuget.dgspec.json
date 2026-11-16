@@ -5,7 +5,7 @@
   },
   "projects": {
     "d:\\BIMIssueMangement\\BIMIssueManager.AddIn.csproj": {
-      "version": "2.1.0",
+      "version": "2.2.0",
       "restore": {
         "projectUniqueName": "d:\\BIMIssueMangement\\BIMIssueManager.AddIn.csproj",
         "projectName": "BIMIssueManager.AddIn",

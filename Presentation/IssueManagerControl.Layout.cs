@@ -152,11 +152,13 @@ namespace BIMIssueManager.AddIn.Presentation
             _headerStorageBadge = new Label
             {
                 AutoSize = true,
+                Cursor = Cursors.Hand,
                 TextAlign = ContentAlignment.MiddleRight,
-                Font = UiTheme.SmallFont,
+                Font = UiTheme.SmallBoldFont,
                 ForeColor = UiTheme.Ink3,
-                Margin = new Padding(0, 3, 8, 0),
-                Text = Localization.Loc.Get("Header.StorageBadge")
+                Padding = new Padding(6, 1, 6, 1),
+                Margin = new Padding(0, 2, 8, 2),
+                Text = Localization.Loc.Get("Storage.BadgeLocal")
             };
 
             _languageToggleButton = new Button

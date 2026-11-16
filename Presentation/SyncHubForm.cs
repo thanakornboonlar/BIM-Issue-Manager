@@ -29,6 +29,17 @@ namespace BIMIssueManager.AddIn.Presentation
         private readonly CheckBox _includeTombstonesCheck;
         private readonly TextBox _manifestSummaryBox;
         private readonly ListView _historyListView;
+        private readonly RadioButton _localModeRadio;
+        private readonly RadioButton _siblingModeRadio;
+        private readonly RadioButton _customModeRadio;
+        private readonly TextBox _customRootTextBox;
+        private readonly Button _browseRootButton;
+        private readonly Label _storagePreviewLabel;
+        private readonly Panel _storageAlertPanel;
+        private readonly Label _storageAlertLabel;
+        private readonly Button _tryUnlockButton;
+        private readonly Button _forceUnlockButton;
+        private readonly Button _applyStorageButton;
         private readonly Button _exportButton;
         private readonly Button _importButton;
         private readonly Button _closeButton;
@@ -36,6 +47,7 @@ namespace BIMIssueManager.AddIn.Presentation
         private DateTime? _lastExportUtc;
 
         public bool DatabaseModified { get; private set; }
+        public bool StorageConfigChanged { get; private set; }
 
         public SyncHubForm(
             IssueDatabase database,
@@ -56,8 +68,8 @@ namespace BIMIssueManager.AddIn.Presentation
             FormBorderStyle = FormBorderStyle.Sizable;
             MinimizeBox = false;
             MaximizeBox = true;
-            MinimumSize = new Size(860, 620);
-            ClientSize = new Size(960, 670);
+            MinimumSize = new Size(920, 680);
+            ClientSize = new Size(1020, 730);
             Icon = UiTheme.GetAppIcon();
 
             var publishedAll = _database.GetAll().Count(i => i.IsPublished);
@@ -100,6 +112,97 @@ namespace BIMIssueManager.AddIn.Presentation
             _historyListView.Columns.Add(Loc.Get("Sync.ColPartner"), 128);
             _historyListView.Columns.Add(Loc.Get("Sync.ColSummary"), 142);
 
+            var currentSettings = Loc.GetCurrentSettings();
+            _localModeRadio = CreateRadio(Loc.Get("Storage.ModeLocal"), currentSettings.StorageMode == DatabaseStorageMode.LocalAppData);
+            _siblingModeRadio = CreateRadio(Loc.Get("Storage.ModeSibling"), currentSettings.StorageMode == DatabaseStorageMode.SharedSiblingFolder);
+            _customModeRadio = CreateRadio(Loc.Get("Storage.ModeCustom"), currentSettings.StorageMode == DatabaseStorageMode.CustomSharedFolder);
+            _customRootTextBox = new TextBox
+            {
+                Width = 315,
+                Font = UiTheme.SmallFont,
+                Text = currentSettings.SharedStorageRootPath ?? string.Empty
+            };
+            _browseRootButton = new Button
+            {
+                Text = Loc.Get("Storage.Browse"),
+                AutoSize = true,
+                Height = 25
+            };
+            _browseRootButton.Click += BrowseRootButton_Click;
+
+            _storagePreviewLabel = new Label
+            {
+                AutoSize = true,
+                MaximumSize = new Size(445, 0),
+                Font = UiTheme.SmallFont,
+                ForeColor = UiTheme.Ink3,
+                Margin = new Padding(0, 4, 0, 4),
+                UseMnemonic = false
+            };
+
+            _storageAlertPanel = new Panel
+            {
+                AutoSize = true,
+                MaximumSize = new Size(445, 0),
+                BackColor = UiTheme.WarnSoft,
+                Padding = new Padding(10, 7, 10, 7),
+                Margin = new Padding(0, 2, 0, 6),
+                Visible = false
+            };
+            var alertStack = new FlowLayoutPanel
+            {
+                Dock = DockStyle.Fill,
+                AutoSize = true,
+                FlowDirection = FlowDirection.TopDown,
+                WrapContents = false
+            };
+            _storageAlertLabel = new Label
+            {
+                AutoSize = true,
+                MaximumSize = new Size(420, 0),
+                Font = UiTheme.SmallBoldFont,
+                ForeColor = UiTheme.Warn,
+                UseMnemonic = false
+            };
+            _tryUnlockButton = new Button
+            {
+                Text = Loc.Get("Storage.TryUnlock"),
+                AutoSize = true,
+                Height = 26,
+                Margin = new Padding(0, 6, 6, 0),
+                Visible = false
+            };
+            _tryUnlockButton.Click += (s, e) => TryAcquireLockFromUi(false);
+            _forceUnlockButton = new Button
+            {
+                Text = Loc.Get("Storage.ForceUnlock"),
+                AutoSize = true,
+                Height = 26,
+                Margin = new Padding(0, 6, 0, 0),
+                Visible = false
+            };
+            _forceUnlockButton.Click += (s, e) => TryAcquireLockFromUi(true);
+            var alertBtns = new FlowLayoutPanel
+            {
+                AutoSize = true,
+                FlowDirection = FlowDirection.LeftToRight,
+                WrapContents = true,
+                Margin = new Padding(0)
+            };
+            alertBtns.Controls.Add(_tryUnlockButton);
+            alertBtns.Controls.Add(_forceUnlockButton);
+            alertStack.Controls.Add(_storageAlertLabel);
+            alertStack.Controls.Add(alertBtns);
+            _storageAlertPanel.Controls.Add(alertStack);
+
+            _applyStorageButton = new Button
+            {
+                Text = Loc.Get("Storage.ApplyMode"),
+                AutoSize = true,
+                Height = 30
+            };
+            _applyStorageButton.Click += ApplyStorageButton_Click;
+
             _exportButton = new Button
             {
                 Text = Loc.Get("Sync.ExportButton"),
@@ -129,11 +232,16 @@ namespace BIMIssueManager.AddIn.Presentation
             UiTheme.ApplyForm(this);
             UiTheme.StylePrimaryButton(_exportButton);
             UiTheme.StylePrimaryButton(_importButton);
+            UiTheme.StyleActionButton(_applyStorageButton);
+            UiTheme.StyleActionButton(_browseRootButton);
+            UiTheme.StyleActionButton(_tryUnlockButton);
+            UiTheme.StyleActionButton(_forceUnlockButton);
             UiTheme.StyleActionButton(_closeButton);
 
             BuildLayout();
             WireEvents();
             RefreshManifestPreview();
+            RefreshStoragePreview();
             RefreshHistoryList();
             CancelButton = _closeButton;
         }
@@ -174,6 +282,10 @@ namespace BIMIssueManager.AddIn.Presentation
             _includeImagesCheck.CheckedChanged += (s, e) => RefreshManifestPreview();
             _includeAttachmentsCheck.CheckedChanged += (s, e) => RefreshManifestPreview();
             _includeTombstonesCheck.CheckedChanged += (s, e) => RefreshManifestPreview();
+            _localModeRadio.CheckedChanged += (s, e) => RefreshStoragePreview();
+            _siblingModeRadio.CheckedChanged += (s, e) => RefreshStoragePreview();
+            _customModeRadio.CheckedChanged += (s, e) => RefreshStoragePreview();
+            _customRootTextBox.TextChanged += (s, e) => RefreshStoragePreview();
         }
 
         private void BuildLayout()
@@ -332,33 +444,38 @@ namespace BIMIssueManager.AddIn.Presentation
                 FlowDirection = FlowDirection.TopDown,
                 WrapContents = false
             };
-            var storeCap = UiTheme.CreateFieldCaption(Loc.Get("Sync.StorageSection"));
-            storeCap.Height = 24;
-            storeCap.Width = 400;
-            var storeInfo = new Label
+            var storeCap = UiTheme.CreateFieldCaption(Loc.Get("Storage.SectionTitle"));
+            storeCap.AutoSize = true;
+
+            var customRow = new FlowLayoutPanel
             {
                 AutoSize = true,
-                MaximumSize = new Size(410, 0),
-                Font = UiTheme.SmallFont,
-                ForeColor = UiTheme.Ink2,
-                Text = Loc.Get("Sync.StorageInfo"),
-                Margin = new Padding(0, 2, 0, 6),
-                UseMnemonic = false
+                FlowDirection = FlowDirection.LeftToRight,
+                WrapContents = false,
+                Margin = new Padding(18, 2, 0, 4)
             };
-            var dbPathLbl = new Label
+            customRow.Controls.Add(_customRootTextBox);
+            customRow.Controls.Add(_browseRootButton);
+
+            var actionRow = new FlowLayoutPanel
             {
                 AutoSize = true,
-                MaximumSize = new Size(410, 0),
-                Font = UiTheme.SmallFont,
-                ForeColor = UiTheme.Ink3,
-                Text = "DB: " + _database.DatabasePath,
-                Margin = new Padding(0, 0, 0, 10),
-                UseMnemonic = false
+                FlowDirection = FlowDirection.LeftToRight,
+                WrapContents = true,
+                Margin = new Padding(0, 6, 0, 0)
             };
+            _applyStorageButton.Margin = new Padding(0, 0, 8, 0);
+            actionRow.Controls.Add(_applyStorageButton);
+            actionRow.Controls.Add(_importButton);
+
             storeStack.Controls.Add(storeCap);
-            storeStack.Controls.Add(storeInfo);
-            storeStack.Controls.Add(dbPathLbl);
-            storeStack.Controls.Add(_importButton);
+            storeStack.Controls.Add(_localModeRadio);
+            storeStack.Controls.Add(_siblingModeRadio);
+            storeStack.Controls.Add(_customModeRadio);
+            storeStack.Controls.Add(customRow);
+            storeStack.Controls.Add(_storagePreviewLabel);
+            storeStack.Controls.Add(_storageAlertPanel);
+            storeStack.Controls.Add(actionRow);
             storageCard.Controls.Add(storeStack);
             rightPane.Controls.Add(storageCard, 0, 0);
 
@@ -578,6 +695,176 @@ namespace BIMIssueManager.AddIn.Presentation
                 {
                     IssueSyncService.CleanupAnalysis(analysis);
                 }
+            }
+        }
+
+        private DatabaseStorageMode GetSelectedStorageMode()
+        {
+            if (_siblingModeRadio.Checked) return DatabaseStorageMode.SharedSiblingFolder;
+            if (_customModeRadio.Checked) return DatabaseStorageMode.CustomSharedFolder;
+            return DatabaseStorageMode.LocalAppData;
+        }
+
+        private void RefreshStoragePreview()
+        {
+            var mode = GetSelectedStorageMode();
+            _customRootTextBox.Enabled = mode == DatabaseStorageMode.CustomSharedFolder;
+            _browseRootButton.Enabled = mode == DatabaseStorageMode.CustomSharedFolder;
+
+            var locInfo = DatabaseStorageResolver.Resolve(_modelKey, mode, _customRootTextBox.Text);
+            var previewText = "DB: " + locInfo.DatabasePath;
+            if (locInfo.IsFallbackToLocal)
+            {
+                previewText += Environment.NewLine + Loc.Get("Storage.FallbackNote");
+            }
+            _storagePreviewLabel.Text = previewText;
+
+            var current = Loc.GetCurrentSettings();
+            var modeDirty = mode != current.StorageMode
+                || (mode == DatabaseStorageMode.CustomSharedFolder
+                    && !string.Equals((_customRootTextBox.Text ?? string.Empty).Trim(), current.SharedStorageRootPath ?? string.Empty, StringComparison.OrdinalIgnoreCase));
+            _applyStorageButton.Enabled = modeDirty;
+
+            _importButton.Enabled = !_database.IsReadOnly;
+            if (locInfo.IsCloudSyncPath)
+            {
+                _storageAlertPanel.BackColor = UiTheme.WarnSoft;
+                _storageAlertLabel.ForeColor = UiTheme.Warn;
+                _storageAlertLabel.Text = Loc.Format("Storage.CloudWarning", locInfo.CloudProviderName);
+                _tryUnlockButton.Visible = false;
+                _forceUnlockButton.Visible = false;
+                _storageAlertPanel.Visible = true;
+            }
+            else if (_database.IsReadOnly)
+            {
+                _storageAlertPanel.BackColor = UiTheme.DangerSoft;
+                _storageAlertLabel.ForeColor = UiTheme.Danger;
+                _storageAlertLabel.Text = Loc.Format("Storage.ReadOnlyBanner", _database.ReadOnlyReason);
+                _tryUnlockButton.Visible = true;
+                _forceUnlockButton.Visible = !string.IsNullOrWhiteSpace(_database.LockOwnerDisplay);
+                _storageAlertPanel.Visible = true;
+            }
+            else
+            {
+                _tryUnlockButton.Visible = false;
+                _forceUnlockButton.Visible = false;
+                _storageAlertPanel.Visible = false;
+            }
+        }
+
+        private void BrowseRootButton_Click(object sender, EventArgs e)
+        {
+            using (var folderDialog = new FolderBrowserDialog
+            {
+                Description = Loc.Get("Storage.BrowseTitle"),
+                SelectedPath = Directory.Exists(_customRootTextBox.Text) ? _customRootTextBox.Text : string.Empty
+            })
+            {
+                if (folderDialog.ShowDialog(this) == DialogResult.OK)
+                {
+                    _customModeRadio.Checked = true;
+                    _customRootTextBox.Text = folderDialog.SelectedPath;
+                }
+            }
+        }
+
+        private void TryAcquireLockFromUi(bool forceTakeOver)
+        {
+            if (forceTakeOver)
+            {
+                var confirm = MessageBox.Show(
+                    this,
+                    Loc.Format("Storage.ForceUnlockConfirm", _database.LockOwnerDisplay, _database.ReadOnlyReason),
+                    Text,
+                    MessageBoxButtons.YesNo,
+                    MessageBoxIcon.Warning);
+                if (confirm != DialogResult.Yes)
+                {
+                    return;
+                }
+            }
+
+            if (_database.TryAcquireWriteLock(forceTakeOver))
+            {
+                DatabaseModified = true;
+                RefreshStoragePreview();
+                MessageBox.Show(this, Loc.Get("Storage.ForceUnlockSuccess"), Text, MessageBoxButtons.OK, MessageBoxIcon.Information);
+            }
+            else
+            {
+                RefreshStoragePreview();
+                MessageBox.Show(
+                    this,
+                    Loc.Format("Storage.ForceUnlockFailed", _database.ReadOnlyReason),
+                    Text,
+                    MessageBoxButtons.OK,
+                    MessageBoxIcon.Warning);
+            }
+        }
+
+        private void ApplyStorageButton_Click(object sender, EventArgs e)
+        {
+            var mode = GetSelectedStorageMode();
+            var customRoot = (_customRootTextBox.Text ?? string.Empty).Trim();
+            if (mode == DatabaseStorageMode.CustomSharedFolder
+                && (string.IsNullOrWhiteSpace(customRoot) || !Path.IsPathRooted(customRoot)))
+            {
+                MessageBox.Show(this, Loc.Get("Storage.CustomPathRequired"), Text, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                return;
+            }
+
+            var target = DatabaseStorageResolver.Resolve(_modelKey, mode, customRoot);
+            if (target.IsCloudSyncPath)
+            {
+                var cloudConfirm = MessageBox.Show(
+                    this,
+                    Loc.Format("Storage.CloudWarning", target.CloudProviderName),
+                    Text,
+                    MessageBoxButtons.YesNo,
+                    MessageBoxIcon.Warning);
+                if (cloudConfirm != DialogResult.Yes)
+                {
+                    return;
+                }
+            }
+
+            try
+            {
+                if (!string.Equals(target.DatabasePath, _database.DatabasePath, StringComparison.OrdinalIgnoreCase)
+                    && !File.Exists(target.DatabasePath)
+                    && _database.GetAll().Count > 0)
+                {
+                    var migrate = MessageBox.Show(
+                        this,
+                        Loc.Format("Storage.MigratePrompt", target.DatabasePath),
+                        Text,
+                        MessageBoxButtons.YesNoCancel,
+                        MessageBoxIcon.Question);
+                    if (migrate == DialogResult.Cancel)
+                    {
+                        return;
+                    }
+
+                    if (migrate == DialogResult.Yes)
+                    {
+                        _database.CopyDatabaseTo(target.DatabasePath);
+                    }
+                }
+
+                var updated = Loc.GetCurrentSettings();
+                updated.StorageMode = mode;
+                updated.SharedStorageRootPath = customRoot;
+                Loc.ApplySettings(updated, true);
+
+                StorageConfigChanged = true;
+                DatabaseModified = true;
+                MessageBox.Show(this, Loc.Get("Storage.ModeApplied"), Text, MessageBoxButtons.OK, MessageBoxIcon.Information);
+                DialogResult = DialogResult.OK;
+                Close();
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show(this, ex.Message, Text, MessageBoxButtons.OK, MessageBoxIcon.Error);
             }
         }
     }

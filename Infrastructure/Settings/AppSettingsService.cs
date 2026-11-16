@@ -114,6 +114,15 @@ namespace BIMIssueManager.AddIn.Infrastructure.Settings
                 settings.ReportDocumentCode = root["ReportDocumentCode"]?.InnerText ?? string.Empty;
                 settings.ReportPreparedBy = root["ReportPreparedBy"]?.InnerText ?? string.Empty;
                 settings.ReportLogoPath = root["ReportLogoPath"]?.InnerText ?? string.Empty;
+
+                var storageModeText = root["StorageMode"]?.InnerText?.Trim();
+                if (!string.IsNullOrWhiteSpace(storageModeText)
+                    && Enum.TryParse(storageModeText, true, out DatabaseStorageMode parsedStorageMode))
+                {
+                    settings.StorageMode = parsedStorageMode;
+                }
+
+                settings.SharedStorageRootPath = root["SharedStorageRootPath"]?.InnerText ?? string.Empty;
             }
             catch
             {
@@ -171,6 +180,8 @@ namespace BIMIssueManager.AddIn.Infrastructure.Settings
                     writer.WriteElementString("ReportDocumentCode", settings.ReportDocumentCode ?? string.Empty);
                     writer.WriteElementString("ReportPreparedBy", settings.ReportPreparedBy ?? string.Empty);
                     writer.WriteElementString("ReportLogoPath", settings.ReportLogoPath ?? string.Empty);
+                    writer.WriteElementString("StorageMode", settings.StorageMode.ToString());
+                    writer.WriteElementString("SharedStorageRootPath", settings.SharedStorageRootPath ?? string.Empty);
                     writer.WriteEndElement();
                     writer.WriteEndDocument();
                 }
