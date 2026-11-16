@@ -20,17 +20,22 @@ namespace BIMIssueManager.AddIn.Presentation
         private const int InnerPadding = 8;
         private const int AccentWidth = 4;
         private const int PillHeight = 18;
+        private const int CheckBoxSize = 15;
+        private const int CheckBoxSlotWidth = 22;
 
         private readonly Func<Guid, Image> _thumbnailProvider;
         private readonly Func<Guid, int> _commentCountProvider;
+        private readonly Func<Guid, bool> _checkedProvider;
         private bool _contextMenuBlocked;
 
         public IssueCardListBox(
             Func<Guid, Image> thumbnailProvider,
-            Func<Guid, int> commentCountProvider = null)
+            Func<Guid, int> commentCountProvider = null,
+            Func<Guid, bool> checkedProvider = null)
         {
             _thumbnailProvider = thumbnailProvider;
             _commentCountProvider = commentCountProvider;
+            _checkedProvider = checkedProvider;
             DrawMode = DrawMode.OwnerDrawFixed;
             BorderStyle = BorderStyle.None;
             IntegralHeight = false;
@@ -71,6 +76,38 @@ namespace BIMIssueManager.AddIn.Presentation
             Rectangle thumbRect;
             GetCardGeometry(GetItemRectangle(index), out card, out showThumbnail, out thumbRect);
             return showThumbnail && thumbRect.Contains(location);
+        }
+
+        internal bool TryHitCheckBox(Point location, out Issue issue)
+        {
+            issue = null;
+            if (_checkedProvider == null)
+            {
+                return false;
+            }
+
+            var index = IndexFromPoint(location);
+            if (index < 0 || index >= Items.Count)
+            {
+                return false;
+            }
+
+            issue = Items[index] as Issue;
+            if (issue == null)
+            {
+                return false;
+            }
+
+            Rectangle card;
+            bool showThumbnail;
+            Rectangle thumbRect;
+            GetCardGeometry(GetItemRectangle(index), out card, out showThumbnail, out thumbRect);
+            var hitRect = new Rectangle(
+                card.X + AccentWidth,
+                card.Y,
+                CheckBoxSlotWidth + InnerPadding + 2,
+                card.Height);
+            return hitRect.Contains(location);
         }
 
         internal bool TryHitPill(
@@ -258,9 +295,21 @@ namespace BIMIssueManager.AddIn.Presentation
             }
 
             var contentTop = card.Y + InnerPadding;
+            var checkBoxLeft = card.X + AccentWidth + InnerPadding;
+            var isChecked = _checkedProvider != null && _checkedProvider(issue.Id);
+            if (_checkedProvider != null)
+            {
+                var checkRect = new Rectangle(
+                    checkBoxLeft,
+                    card.Y + ((card.Height - CheckBoxSize) / 2),
+                    CheckBoxSize,
+                    CheckBoxSize);
+                UiTheme.DrawCheckBox(graphics, checkRect, isChecked);
+            }
+
             var textLeft = showThumbnail
                 ? thumbRect.Right + 10
-                : card.X + AccentWidth + InnerPadding;
+                : checkBoxLeft + (_checkedProvider != null ? CheckBoxSlotWidth : 0);
             if (showThumbnail)
             {
                 DrawThumbnail(graphics, thumbRect, issue);
@@ -548,7 +597,7 @@ namespace BIMIssueManager.AddIn.Presentation
             var contentTop = card.Y + InnerPadding;
             var textLeft = showThumbnail
                 ? thumbRect.Right + 10
-                : card.X + AccentWidth + InnerPadding;
+                : card.X + AccentWidth + InnerPadding + CheckBoxSlotWidth;
             var textRight = card.Right - InnerPadding;
             var textWidth = Math.Max(1, textRight - textLeft);
 
@@ -594,13 +643,13 @@ namespace BIMIssueManager.AddIn.Presentation
             var thumbHeight = Math.Max(24, contentHeight);
             var thumbWidth = Math.Min(96, (thumbHeight * 4) / 3);
             thumbRect = new Rectangle(
-                card.X + AccentWidth + InnerPadding,
+                card.X + AccentWidth + InnerPadding + CheckBoxSlotWidth,
                 contentTop,
                 thumbWidth,
                 thumbHeight);
 
             // Hide the thumbnail on very narrow panes so text stays readable.
-            showThumbnail = card.Width >= 310;
+            showThumbnail = card.Width >= 330;
         }
 
         private static bool IsOverdue(Issue issue)

@@ -68,6 +68,11 @@ namespace BIMIssueManager.AddIn.Domain
             set => _defaultPushpinDistanceMeters = NormalizePushpinDistanceMeters(value);
         }
 
+        public string ReportProjectName { get; set; } = string.Empty;
+        public string ReportDocumentCode { get; set; } = string.Empty;
+        public string ReportPreparedBy { get; set; } = string.Empty;
+        public string ReportLogoPath { get; set; } = string.Empty;
+
         public AppSettings Clone()
         {
             return new AppSettings
@@ -79,7 +84,11 @@ namespace BIMIssueManager.AddIn.Domain
                 DefaultClashIsolateMode = DefaultClashIsolateMode,
                 ClashDimTransparencyPercent = ClashDimTransparencyPercent,
                 DefaultShowPushpins = DefaultShowPushpins,
-                DefaultPushpinDistanceMeters = DefaultPushpinDistanceMeters
+                DefaultPushpinDistanceMeters = DefaultPushpinDistanceMeters,
+                ReportProjectName = ReportProjectName ?? string.Empty,
+                ReportDocumentCode = ReportDocumentCode ?? string.Empty,
+                ReportPreparedBy = ReportPreparedBy ?? string.Empty,
+                ReportLogoPath = ReportLogoPath ?? string.Empty
             };
         }
 

@@ -428,6 +428,17 @@ namespace BIMIssueManager.AddIn.Infrastructure.Backup
 
                         version++;
                     }
+
+                    if (version == 14)
+                    {
+                        using (var transaction = connection.BeginTransaction())
+                        {
+                            IssueDatabase.MigrateVersion14To15(connection, transaction);
+                            transaction.Commit();
+                        }
+
+                        version++;
+                    }
                 }
 
                 var requiredColumns = new Dictionary<string, string[]>
@@ -478,6 +489,15 @@ namespace BIMIssueManager.AddIn.Infrastructure.Backup
                     {
                         "IssueAttachments",
                         new[] { "Id", "IssueId", "OriginalFileName", "RelativePath", "FileSizeBytes", "CreatedAtUtc" }
+                    },
+                    {
+                        "SavedFilterViews",
+                        new[]
+                        {
+                            "Id", "Name", "IconTag", "SearchText", "StatusesCsv", "PrioritiesCsv",
+                            "AssigneesCsv", "DueFiltersCsv", "SourcesCsv", "TypesCsv",
+                            "VisibilityCsv", "WatchersCsv", "DisplayOrder", "CreatedAtUtc"
+                        }
                     }
                 };
                 foreach (var table in requiredColumns)

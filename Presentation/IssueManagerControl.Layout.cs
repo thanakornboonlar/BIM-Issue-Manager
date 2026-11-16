@@ -55,7 +55,9 @@ namespace BIMIssueManager.AddIn.Presentation
         {
             var header = CreateHeaderBar();
             var toolbar = CreateToolbarBar();
+            var savedViewsBar = CreateSavedViewsBar();
             var filterBar = CreateFilterBar();
+            var batchBar = CreateBatchActionBar();
 
             _splitContainer = new SplitContainer
             {
@@ -96,7 +98,9 @@ namespace BIMIssueManager.AddIn.Presentation
             statusStrip.Items.Add(_statusStorageLabel);
 
             Controls.Add(_splitContainer);
+            Controls.Add(batchBar);
             Controls.Add(filterBar);
+            Controls.Add(savedViewsBar);
             Controls.Add(toolbar);
             Controls.Add(header);
             Controls.Add(statusStrip);
@@ -106,6 +110,7 @@ namespace BIMIssueManager.AddIn.Presentation
             _bindingSource.CurrentChanged += (sender, args) => ShowSelectedIssue();
             SizeChanged += (sender, args) => UpdateResponsiveLayout();
             _splitContainer.SizeChanged += (sender, args) => UpdateSplitContainerBounds();
+            RefreshSavedViewsBar();
             UpdateResponsiveLayout();
         }
 
@@ -245,6 +250,130 @@ namespace BIMIssueManager.AddIn.Presentation
             return group;
         }
 
+        private Control CreateSavedViewsBar()
+        {
+            _savedViewsBar = new FlowLayoutPanel
+            {
+                Dock = DockStyle.Top,
+                AutoSize = true,
+                AutoSizeMode = AutoSizeMode.GrowAndShrink,
+                BackColor = UiTheme.Surface,
+                FlowDirection = FlowDirection.LeftToRight,
+                WrapContents = true,
+                Margin = new Padding(0),
+                Padding = new Padding(8, 5, 8, 5)
+            };
+            _savedViewsBar.Paint += (sender, args) => DrawBottomBorder(
+                args.Graphics,
+                _savedViewsBar.ClientSize);
+            return _savedViewsBar;
+        }
+
+        private Control CreateBatchActionBar()
+        {
+            _batchActionBar = new Panel
+            {
+                Dock = DockStyle.Top,
+                AutoSize = true,
+                AutoSizeMode = AutoSizeMode.GrowAndShrink,
+                BackColor = UiTheme.BrandSoft,
+                Padding = new Padding(10, 6, 10, 6),
+                Visible = false
+            };
+            _batchActionBar.Paint += (sender, args) =>
+            {
+                using (var pen = new Pen(Color.FromArgb(0xB6, 0xD4, 0xF2)))
+                {
+                    args.Graphics.DrawLine(
+                        pen,
+                        0,
+                        _batchActionBar.ClientSize.Height - 1,
+                        _batchActionBar.ClientSize.Width,
+                        _batchActionBar.ClientSize.Height - 1);
+                }
+            };
+
+            var flow = new FlowLayoutPanel
+            {
+                Dock = DockStyle.Top,
+                AutoSize = true,
+                AutoSizeMode = AutoSizeMode.GrowAndShrink,
+                BackColor = UiTheme.BrandSoft,
+                FlowDirection = FlowDirection.LeftToRight,
+                WrapContents = true,
+                Margin = new Padding(0),
+                Padding = new Padding(0)
+            };
+
+            _batchCountBadge = new Label
+            {
+                AutoSize = true,
+                BackColor = UiTheme.Brand,
+                ForeColor = Color.White,
+                Font = UiTheme.SmallBoldFont,
+                Padding = new Padding(8, 4, 8, 4),
+                Margin = new Padding(0, 2, 8, 2),
+                UseMnemonic = false
+            };
+
+            _batchEditButton = new Button
+            {
+                Text = Localization.Loc.Get("Batch.Edit"),
+                AutoSize = true,
+                AutoSizeMode = AutoSizeMode.GrowAndShrink,
+                MinimumSize = new Size(124, 26),
+                Margin = new Padding(0, 1, 6, 1)
+            };
+            _batchEditButton.Click += BatchEditButton_Click;
+
+            _batchPublishButton = new Button
+            {
+                Text = Localization.Loc.Get("Batch.PublishDrafts"),
+                AutoSize = true,
+                Margin = new Padding(0, 1, 6, 1)
+            };
+            _batchPublishButton.Click += BatchPublishButton_Click;
+
+            _batchReportButton = new Button
+            {
+                Text = Localization.Loc.Get("Batch.ReportSelected"),
+                AutoSize = true,
+                Margin = new Padding(0, 1, 6, 1)
+            };
+            _batchReportButton.Click += (s, e) => OpenReportBuilderDialog(ReportScope.Selected);
+
+            _batchDeleteButton = new Button
+            {
+                Text = Localization.Loc.Get("Batch.DeleteSelected"),
+                AutoSize = true,
+                Margin = new Padding(0, 1, 6, 1)
+            };
+            _batchDeleteButton.Click += BatchDeleteButton_Click;
+
+            _batchClearButton = new Button
+            {
+                Text = Localization.Loc.Get("Batch.Clear"),
+                AutoSize = true,
+                Margin = new Padding(0, 1, 0, 1)
+            };
+            _batchClearButton.Click += (s, e) => ClearCheckedIssues();
+
+            UiTheme.StylePrimaryButton(_batchEditButton);
+            UiTheme.StyleActionButton(_batchPublishButton);
+            UiTheme.StyleActionButton(_batchReportButton);
+            UiTheme.StyleDangerButton(_batchDeleteButton);
+            UiTheme.StyleActionButton(_batchClearButton);
+
+            flow.Controls.Add(_batchCountBadge);
+            flow.Controls.Add(_batchEditButton);
+            flow.Controls.Add(_batchPublishButton);
+            flow.Controls.Add(_batchReportButton);
+            flow.Controls.Add(_batchDeleteButton);
+            flow.Controls.Add(_batchClearButton);
+            _batchActionBar.Controls.Add(flow);
+            return _batchActionBar;
+        }
+
         private static Control CreateToolbarSeparator()
         {
             return new Panel
@@ -339,7 +468,11 @@ namespace BIMIssueManager.AddIn.Presentation
             contentTable.Controls.Add(searchRow, 0, 0);
             contentTable.Controls.Add(_filterOptionsRow, 0, 1);
 
-            _searchTextBox.TextChanged += (sender, args) => ApplyFilters();
+            _searchTextBox.TextChanged += (sender, args) =>
+            {
+                OnManualFilterChanged();
+                ApplyFilters();
+            };
             _statusFilter.Click += StatusFilter_Click;
             _priorityFilter.Click += PriorityFilter_Click;
             _assigneeFilter.Click += AssigneeFilter_Click;
@@ -1176,6 +1309,22 @@ namespace BIMIssueManager.AddIn.Presentation
             object sender,
             DataGridViewCellPaintingEventArgs e)
         {
+            if (e.ColumnIndex >= 0
+                && _issuesGrid.Columns[e.ColumnIndex].Name == "Select")
+            {
+                if (e.RowIndex == -1)
+                {
+                    PaintSelectHeaderCell(e);
+                    return;
+                }
+
+                if (e.RowIndex >= 0 && _issuesGrid.Rows[e.RowIndex].DataBoundItem is Issue selIssue)
+                {
+                    PaintSelectRowCell(e, _checkedIssueIds.Contains(selIssue.Id));
+                    return;
+                }
+            }
+
             if (e.RowIndex < 0 || e.ColumnIndex < 0)
             {
                 return;
@@ -1239,6 +1388,32 @@ namespace BIMIssueManager.AddIn.Presentation
                 width,
                 22);
             UiTheme.DrawPill(e.Graphics, bounds, text, foreColor, backColor, font);
+            e.Handled = true;
+        }
+
+        private void PaintSelectHeaderCell(DataGridViewCellPaintingEventArgs e)
+        {
+            e.PaintBackground(e.ClipBounds, false);
+            var filteredCount = _bindingSource != null ? _bindingSource.Count : 0;
+            var allSelected = filteredCount > 0 && AllFilteredIssuesChecked();
+            var box = new Rectangle(
+                e.CellBounds.X + ((e.CellBounds.Width - 15) / 2),
+                e.CellBounds.Y + ((e.CellBounds.Height - 15) / 2),
+                15,
+                15);
+            UiTheme.DrawCheckBox(e.Graphics, box, allSelected);
+            e.Handled = true;
+        }
+
+        private void PaintSelectRowCell(DataGridViewCellPaintingEventArgs e, bool isChecked)
+        {
+            e.Paint(e.ClipBounds, GetBackgroundPaintParts());
+            var box = new Rectangle(
+                e.CellBounds.X + ((e.CellBounds.Width - 15) / 2),
+                e.CellBounds.Y + ((e.CellBounds.Height - 15) / 2),
+                15,
+                15);
+            UiTheme.DrawCheckBox(e.Graphics, box, isChecked);
             e.Handled = true;
         }
 

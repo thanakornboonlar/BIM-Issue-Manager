@@ -214,6 +214,40 @@ namespace BIMIssueManager.AddIn.Presentation
                     | TextFormatFlags.NoPrefix);
         }
 
+        internal static void DrawCheckBox(Graphics graphics, Rectangle bounds, bool isChecked)
+        {
+            var previousMode = graphics.SmoothingMode;
+            graphics.SmoothingMode = SmoothingMode.AntiAlias;
+            using (var path = CreateRoundedRectangle(bounds, 3))
+            {
+                using (var fill = new SolidBrush(isChecked ? Brand : Surface))
+                {
+                    graphics.FillPath(fill, path);
+                }
+
+                using (var border = new Pen(isChecked ? BrandDark : LineStrong, 1.2f))
+                {
+                    graphics.DrawPath(border, path);
+                }
+            }
+
+            if (isChecked)
+            {
+                using (var checkPen = new Pen(Color.White, 2f))
+                {
+                    checkPen.StartCap = LineCap.Round;
+                    checkPen.EndCap = LineCap.Round;
+                    checkPen.LineJoin = LineJoin.Round;
+                    var p1 = new PointF(bounds.X + 3.2f, bounds.Y + (bounds.Height * 0.52f));
+                    var p2 = new PointF(bounds.X + (bounds.Width * 0.42f), bounds.Bottom - 3.6f);
+                    var p3 = new PointF(bounds.Right - 3.2f, bounds.Y + 3.8f);
+                    graphics.DrawLines(checkPen, new[] { p1, p2, p3 });
+                }
+            }
+
+            graphics.SmoothingMode = previousMode;
+        }
+
         internal static void StylePrimaryButton(Button button)
         {
             StyleButton(button, Brand, Color.White, BrandDark, Brand, 0, EmphasizedFont);

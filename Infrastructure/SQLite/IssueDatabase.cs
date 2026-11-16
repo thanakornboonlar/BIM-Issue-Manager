@@ -12,7 +12,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
 {
     public sealed class IssueDatabase
     {
-        internal const int CurrentSchemaVersion = 14;
+        internal const int CurrentSchemaVersion = 15;
         private readonly string _connectionString;
 
         public string DatabasePath { get; }
@@ -253,61 +253,99 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
             using (var connection = OpenConnection())
             using (var transaction = connection.BeginTransaction())
             {
-                var previousIssue = GetIssue(connection, transaction, issue.Id);
                 var fieldNames = LoadCustomFieldNamesById(connection, transaction);
-                var changes = CreateUpdateChanges(previousIssue, issue, fieldNames);
+                UpdateIssueInTransaction(connection, transaction, issue, fieldNames, GetActorName());
+                transaction.Commit();
+            }
+        }
 
-                using (var command = connection.CreateCommand())
+        public int BatchUpdateIssues(IEnumerable<Issue> issues)
+        {
+            if (issues == null)
+            {
+                throw new ArgumentNullException(nameof(issues));
+            }
+
+            var list = issues.Where(item => item != null).ToList();
+            if (list.Count == 0)
+            {
+                return 0;
+            }
+
+            using (var connection = OpenConnection())
+            using (var transaction = connection.BeginTransaction())
+            {
+                var fieldNames = LoadCustomFieldNamesById(connection, transaction);
+                var actor = GetActorName();
+                foreach (var issue in list)
                 {
-                    command.Transaction = transaction;
-                    command.CommandText =
-                        @"UPDATE Issues
-                          SET Title = @Title,
-                              Description = @Description,
-                              Status = @Status,
-                              Priority = @Priority,
-                              Assignee = @Assignee,
-                              UpdatedAtUtc = @UpdatedAtUtc,
-                              SourceType = @SourceType,
-                              SourceReference = @SourceReference,
-                              ViewpointReference = @ViewpointReference,
-                              DueDate = @DueDate,
-                              Level = @Level,
-                              Location = @Location,
-                              RootCause = @RootCause,
-                              PinX = @PinX,
-                              PinY = @PinY,
-                              PinZ = @PinZ,
-                              IssueType = @IssueType,
-                              IssueSubtype = @IssueSubtype,
-                              StartDate = @StartDate,
-                              IsPublished = @IsPublished
-                          WHERE Id = @Id;";
-                    AddIssueParameters(command, issue, false);
-
-                    if (command.ExecuteNonQuery() != 1)
-                    {
-                        throw new InvalidOperationException(
-                            "The issue could not be updated because it does not exist.");
-                    }
-                }
-
-                ReplaceWatchers(connection, transaction, issue.Id, issue.Watchers);
-                ReplaceCustomFieldValues(connection, transaction, issue.Id, issue.CustomFieldValues);
-
-                if (changes.Count > 0)
-                {
-                    InsertHistory(
-                        connection,
-                        transaction,
-                        issue.Id,
-                        IssueHistoryAction.Updated,
-                        GetActorName(),
-                        issue.UpdatedAtUtc,
-                        changes);
+                    UpdateIssueInTransaction(connection, transaction, issue, fieldNames, actor);
                 }
 
                 transaction.Commit();
+            }
+
+            return list.Count;
+        }
+
+        private static void UpdateIssueInTransaction(
+            SQLiteConnection connection,
+            SQLiteTransaction transaction,
+            Issue issue,
+            IDictionary<Guid, string> fieldNames,
+            string actor)
+        {
+            var previousIssue = GetIssue(connection, transaction, issue.Id);
+            var changes = CreateUpdateChanges(previousIssue, issue, fieldNames);
+
+            using (var command = connection.CreateCommand())
+            {
+                command.Transaction = transaction;
+                command.CommandText =
+                    @"UPDATE Issues
+                      SET Title = @Title,
+                          Description = @Description,
+                          Status = @Status,
+                          Priority = @Priority,
+                          Assignee = @Assignee,
+                          UpdatedAtUtc = @UpdatedAtUtc,
+                          SourceType = @SourceType,
+                          SourceReference = @SourceReference,
+                          ViewpointReference = @ViewpointReference,
+                          DueDate = @DueDate,
+                          Level = @Level,
+                          Location = @Location,
+                          RootCause = @RootCause,
+                          PinX = @PinX,
+                          PinY = @PinY,
+                          PinZ = @PinZ,
+                          IssueType = @IssueType,
+                          IssueSubtype = @IssueSubtype,
+                          StartDate = @StartDate,
+                          IsPublished = @IsPublished
+                      WHERE Id = @Id;";
+                AddIssueParameters(command, issue, false);
+
+                if (command.ExecuteNonQuery() != 1)
+                {
+                    throw new InvalidOperationException(
+                        "The issue could not be updated because it does not exist.");
+                }
+            }
+
+            ReplaceWatchers(connection, transaction, issue.Id, issue.Watchers);
+            ReplaceCustomFieldValues(connection, transaction, issue.Id, issue.CustomFieldValues);
+
+            if (changes.Count > 0)
+            {
+                InsertHistory(
+                    connection,
+                    transaction,
+                    issue.Id,
+                    IssueHistoryAction.Updated,
+                    actor,
+                    issue.UpdatedAtUtc,
+                    changes);
             }
         }
 
@@ -318,90 +356,117 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
                 throw new ArgumentException("Issue ID is required.", nameof(issueId));
             }
 
+            return BatchDeleteIssues(new[] { issueId });
+        }
+
+        public IList<IssueImage> BatchDeleteIssues(IEnumerable<Guid> issueIds)
+        {
+            if (issueIds == null)
+            {
+                throw new ArgumentNullException(nameof(issueIds));
+            }
+
+            var targets = issueIds.Where(id => id != Guid.Empty).Distinct().ToList();
             var images = new List<IssueImage>();
+            if (targets.Count == 0)
+            {
+                return images;
+            }
+
             using (var connection = OpenConnection())
             using (var transaction = connection.BeginTransaction())
             {
-                using (var command = connection.CreateCommand())
+                foreach (var issueId in targets)
                 {
-                    command.Transaction = transaction;
-                    command.CommandText = "SELECT 1 FROM Issues WHERE Id = @IssueId;";
-                    command.Parameters.AddWithValue("@IssueId", issueId.ToString("D"));
-                    if (command.ExecuteScalar() == null)
-                    {
-                        throw new InvalidOperationException(
-                            "The issue could not be deleted because it no longer exists.");
-                    }
-                }
-
-                using (var command = connection.CreateCommand())
-                {
-                    command.Transaction = transaction;
-                    command.CommandText =
-                        @"SELECT Id, RelativePath, CreatedAtUtc
-                          FROM IssueImages
-                          WHERE IssueId = @IssueId;";
-                    command.Parameters.AddWithValue("@IssueId", issueId.ToString("D"));
-
-                    using (var reader = command.ExecuteReader())
-                    {
-                        while (reader.Read())
-                        {
-                            var imageId = Guid.Parse(reader.GetString(0));
-                            var relativePath = reader.GetString(1);
-                            if (!string.Equals(
-                                relativePath,
-                                GetRelativeImagePath(issueId, imageId),
-                                StringComparison.Ordinal))
-                            {
-                                throw new InvalidDataException(
-                                    "The database contains an invalid issue image path.");
-                            }
-
-                            images.Add(new IssueImage(
-                                imageId,
-                                issueId,
-                                relativePath,
-                                ParseUtc(reader.GetString(2))));
-                        }
-                    }
-                }
-
-                using (var command = connection.CreateCommand())
-                {
-                    command.Transaction = transaction;
-                    command.CommandText =
-                        @"DELETE FROM IssueHistoryChanges
-                          WHERE HistoryId IN
-                              (SELECT Id FROM IssueHistory WHERE IssueId = @IssueId);
-                          DELETE FROM IssueHistory WHERE IssueId = @IssueId;
-                          DELETE FROM IssueImages WHERE IssueId = @IssueId;
-                          DELETE FROM IssueComments WHERE IssueId = @IssueId;
-                          DELETE FROM IssueWatchers WHERE IssueId = @IssueId;
-                          DELETE FROM IssueCustomFieldValues WHERE IssueId = @IssueId;
-                          DELETE FROM IssueAttachments WHERE IssueId = @IssueId;";
-                    command.Parameters.AddWithValue("@IssueId", issueId.ToString("D"));
-                    command.ExecuteNonQuery();
-                }
-
-                using (var command = connection.CreateCommand())
-                {
-                    command.Transaction = transaction;
-                    command.CommandText = "DELETE FROM Issues WHERE Id = @IssueId;";
-                    command.Parameters.AddWithValue("@IssueId", issueId.ToString("D"));
-                    if (command.ExecuteNonQuery() != 1)
-                    {
-                        throw new InvalidOperationException(
-                            "The issue could not be deleted because it no longer exists.");
-                    }
+                    DeleteIssueInTransaction(connection, transaction, issueId, images);
                 }
 
                 SyncIssueNumberSequenceAfterDelete(connection, transaction);
-
                 transaction.Commit();
             }
 
             return images;
+        }
+
+        private static void DeleteIssueInTransaction(
+            SQLiteConnection connection,
+            SQLiteTransaction transaction,
+            Guid issueId,
+            List<IssueImage> images)
+        {
+            using (var command = connection.CreateCommand())
+            {
+                command.Transaction = transaction;
+                command.CommandText = "SELECT 1 FROM Issues WHERE Id = @IssueId;";
+                command.Parameters.AddWithValue("@IssueId", issueId.ToString("D"));
+                if (command.ExecuteScalar() == null)
+                {
+                    throw new InvalidOperationException(
+                        "The issue could not be deleted because it no longer exists.");
+                }
+            }
+
+            using (var command = connection.CreateCommand())
+            {
+                command.Transaction = transaction;
+                command.CommandText =
+                    @"SELECT Id, RelativePath, CreatedAtUtc
+                      FROM IssueImages
+                      WHERE IssueId = @IssueId;";
+                command.Parameters.AddWithValue("@IssueId", issueId.ToString("D"));
+
+                using (var reader = command.ExecuteReader())
+                {
+                    while (reader.Read())
+                    {
+                        var imageId = Guid.Parse(reader.GetString(0));
+                        var relativePath = reader.GetString(1);
+                        if (!string.Equals(
+                            relativePath,
+                            GetRelativeImagePath(issueId, imageId),
+                            StringComparison.Ordinal))
+                        {
+                            throw new InvalidDataException(
+                                "The database contains an invalid issue image path.");
+                        }
+
+                        images.Add(new IssueImage(
+                            imageId,
+                            issueId,
+                            relativePath,
+                            ParseUtc(reader.GetString(2))));
+                    }
+                }
+            }
+
+            using (var command = connection.CreateCommand())
+            {
+                command.Transaction = transaction;
+                command.CommandText =
+                    @"DELETE FROM IssueHistoryChanges
+                      WHERE HistoryId IN
+                          (SELECT Id FROM IssueHistory WHERE IssueId = @IssueId);
+                      DELETE FROM IssueHistory WHERE IssueId = @IssueId;
+                      DELETE FROM IssueImages WHERE IssueId = @IssueId;
+                      DELETE FROM IssueComments WHERE IssueId = @IssueId;
+                      DELETE FROM IssueWatchers WHERE IssueId = @IssueId;
+                      DELETE FROM IssueCustomFieldValues WHERE IssueId = @IssueId;
+                      DELETE FROM IssueAttachments WHERE IssueId = @IssueId;";
+                command.Parameters.AddWithValue("@IssueId", issueId.ToString("D"));
+                command.ExecuteNonQuery();
+            }
+
+            using (var command = connection.CreateCommand())
+            {
+                command.Transaction = transaction;
+                command.CommandText = "DELETE FROM Issues WHERE Id = @IssueId;";
+                command.Parameters.AddWithValue("@IssueId", issueId.ToString("D"));
+                if (command.ExecuteNonQuery() != 1)
+                {
+                    throw new InvalidOperationException(
+                        "The issue could not be deleted because it no longer exists.");
+                }
+            }
         }
 
         /// <summary>
@@ -1055,6 +1120,140 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
                 + "/"
                 + attachmentId.ToString("D")
                 + ext;
+        }
+
+        public IList<SavedFilterView> GetSavedFilterViews()
+        {
+            var result = new List<SavedFilterView>();
+            using (var connection = OpenConnection())
+            using (var command = connection.CreateCommand())
+            {
+                command.CommandText =
+                    @"SELECT Id, Name, IconTag, SearchText, StatusesCsv, PrioritiesCsv,
+                             AssigneesCsv, DueFiltersCsv, SourcesCsv, TypesCsv,
+                             VisibilityCsv, WatchersCsv, DisplayOrder, CreatedAtUtc
+                      FROM SavedFilterViews
+                      ORDER BY DisplayOrder, CreatedAtUtc;";
+                using (var reader = command.ExecuteReader())
+                {
+                    while (reader.Read())
+                    {
+                        result.Add(new SavedFilterView
+                        {
+                            Id = Guid.Parse(reader.GetString(0)),
+                            Name = reader.GetString(1),
+                            IconTag = reader.IsDBNull(2) ? string.Empty : reader.GetString(2),
+                            SearchText = reader.IsDBNull(3) ? string.Empty : reader.GetString(3),
+                            StatusesCsv = reader.IsDBNull(4) ? string.Empty : reader.GetString(4),
+                            PrioritiesCsv = reader.IsDBNull(5) ? string.Empty : reader.GetString(5),
+                            AssigneesCsv = reader.IsDBNull(6) ? string.Empty : reader.GetString(6),
+                            DueFiltersCsv = reader.IsDBNull(7) ? string.Empty : reader.GetString(7),
+                            SourcesCsv = reader.IsDBNull(8) ? string.Empty : reader.GetString(8),
+                            TypesCsv = reader.IsDBNull(9) ? string.Empty : reader.GetString(9),
+                            VisibilityCsv = reader.IsDBNull(10) ? string.Empty : reader.GetString(10),
+                            WatchersCsv = reader.IsDBNull(11) ? string.Empty : reader.GetString(11),
+                            DisplayOrder = Convert.ToInt32(reader.GetValue(12), CultureInfo.InvariantCulture),
+                            CreatedAtUtc = ParseUtc(reader.GetString(13))
+                        });
+                    }
+                }
+            }
+
+            return result;
+        }
+
+        public void SaveFilterView(SavedFilterView view)
+        {
+            if (view == null)
+            {
+                throw new ArgumentNullException(nameof(view));
+            }
+
+            var name = (view.Name ?? string.Empty).Trim();
+            if (string.IsNullOrWhiteSpace(name))
+            {
+                throw new ArgumentException("Saved view name is required.", nameof(view));
+            }
+
+            if (view.Id == Guid.Empty)
+            {
+                view.Id = Guid.NewGuid();
+            }
+
+            using (var connection = OpenConnection())
+            using (var transaction = connection.BeginTransaction())
+            {
+                using (var check = connection.CreateCommand())
+                {
+                    check.Transaction = transaction;
+                    check.CommandText =
+                        "SELECT Id FROM SavedFilterViews WHERE LOWER(Name) = LOWER(@Name) AND Id <> @Id LIMIT 1;";
+                    check.Parameters.AddWithValue("@Name", name);
+                    check.Parameters.AddWithValue("@Id", view.Id.ToString("D"));
+                    var existingId = check.ExecuteScalar() as string;
+                    if (!string.IsNullOrWhiteSpace(existingId) && Guid.TryParse(existingId, out var parsedId))
+                    {
+                        view.Id = parsedId;
+                    }
+                }
+
+                if (view.DisplayOrder <= 0)
+                {
+                    using (var maxCmd = connection.CreateCommand())
+                    {
+                        maxCmd.Transaction = transaction;
+                        maxCmd.CommandText = "SELECT COALESCE(MAX(DisplayOrder), 0) + 1 FROM SavedFilterViews;";
+                        view.DisplayOrder = Convert.ToInt32(maxCmd.ExecuteScalar(), CultureInfo.InvariantCulture);
+                    }
+                }
+
+                using (var cmd = connection.CreateCommand())
+                {
+                    cmd.Transaction = transaction;
+                    cmd.CommandText =
+                        @"INSERT OR REPLACE INTO SavedFilterViews
+                          (Id, Name, IconTag, SearchText, StatusesCsv, PrioritiesCsv,
+                           AssigneesCsv, DueFiltersCsv, SourcesCsv, TypesCsv,
+                           VisibilityCsv, WatchersCsv, DisplayOrder, CreatedAtUtc)
+                          VALUES
+                          (@Id, @Name, @IconTag, @SearchText, @StatusesCsv, @PrioritiesCsv,
+                           @AssigneesCsv, @DueFiltersCsv, @SourcesCsv, @TypesCsv,
+                           @VisibilityCsv, @WatchersCsv, @DisplayOrder, @CreatedAtUtc);";
+                    cmd.Parameters.AddWithValue("@Id", view.Id.ToString("D"));
+                    cmd.Parameters.AddWithValue("@Name", name);
+                    cmd.Parameters.AddWithValue("@IconTag", view.IconTag ?? string.Empty);
+                    cmd.Parameters.AddWithValue("@SearchText", view.SearchText ?? string.Empty);
+                    cmd.Parameters.AddWithValue("@StatusesCsv", view.StatusesCsv ?? string.Empty);
+                    cmd.Parameters.AddWithValue("@PrioritiesCsv", view.PrioritiesCsv ?? string.Empty);
+                    cmd.Parameters.AddWithValue("@AssigneesCsv", view.AssigneesCsv ?? string.Empty);
+                    cmd.Parameters.AddWithValue("@DueFiltersCsv", view.DueFiltersCsv ?? string.Empty);
+                    cmd.Parameters.AddWithValue("@SourcesCsv", view.SourcesCsv ?? string.Empty);
+                    cmd.Parameters.AddWithValue("@TypesCsv", view.TypesCsv ?? string.Empty);
+                    cmd.Parameters.AddWithValue("@VisibilityCsv", view.VisibilityCsv ?? string.Empty);
+                    cmd.Parameters.AddWithValue("@WatchersCsv", view.WatchersCsv ?? string.Empty);
+                    cmd.Parameters.AddWithValue("@DisplayOrder", view.DisplayOrder);
+                    cmd.Parameters.AddWithValue("@CreatedAtUtc", FormatUtc(view.CreatedAtUtc == default(DateTime) ? DateTime.UtcNow : view.CreatedAtUtc));
+                    cmd.ExecuteNonQuery();
+                }
+
+                transaction.Commit();
+            }
+        }
+
+        public void DeleteSavedFilterView(Guid viewId)
+        {
+            if (viewId == Guid.Empty)
+            {
+                return;
+            }
+
+            using (var connection = OpenConnection())
+            using (var command = connection.CreateCommand())
+            {
+                command.CommandText = "DELETE FROM SavedFilterViews WHERE Id = @Id;";
+                command.Parameters.AddWithValue("@Id", viewId.ToString("D"));
+                command.ExecuteNonQuery();
+            }
         }
 
         public IList<CustomFieldDefinition> GetCustomFieldDefinitions(bool activeOnly = false)
@@ -1961,6 +2160,18 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
                 version = 14;
             }
 
+            if (version == 14)
+            {
+                using (var connection = OpenConnection())
+                using (var transaction = connection.BeginTransaction())
+                {
+                    MigrateVersion14To15(connection, transaction);
+                    transaction.Commit();
+                }
+
+                version = 15;
+            }
+
             if (version != CurrentSchemaVersion)
             {
                 throw new InvalidDataException(
@@ -2183,6 +2394,39 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
                       CREATE INDEX IF NOT EXISTS IX_IssueAttachments_IssueId
                       ON IssueAttachments (IssueId, CreatedAtUtc);
                       UPDATE SchemaInfo SET Version = 14 WHERE Id = 1;";
+                command.ExecuteNonQuery();
+            }
+        }
+
+        /// <summary>
+        /// Schema v15: SavedFilterViews table for persistent one-click filter presets.
+        /// </summary>
+        internal static void MigrateVersion14To15(
+            SQLiteConnection connection,
+            SQLiteTransaction transaction)
+        {
+            using (var command = connection.CreateCommand())
+            {
+                command.Transaction = transaction;
+                command.CommandText =
+                    @"CREATE TABLE IF NOT EXISTS SavedFilterViews
+                      (
+                          Id TEXT NOT NULL PRIMARY KEY,
+                          Name TEXT NOT NULL UNIQUE CHECK (length(trim(Name)) > 0),
+                          IconTag TEXT NOT NULL DEFAULT '',
+                          SearchText TEXT NOT NULL DEFAULT '',
+                          StatusesCsv TEXT NOT NULL DEFAULT '',
+                          PrioritiesCsv TEXT NOT NULL DEFAULT '',
+                          AssigneesCsv TEXT NOT NULL DEFAULT '',
+                          DueFiltersCsv TEXT NOT NULL DEFAULT '',
+                          SourcesCsv TEXT NOT NULL DEFAULT '',
+                          TypesCsv TEXT NOT NULL DEFAULT '',
+                          VisibilityCsv TEXT NOT NULL DEFAULT '',
+                          WatchersCsv TEXT NOT NULL DEFAULT '',
+                          DisplayOrder INTEGER NOT NULL DEFAULT 0,
+                          CreatedAtUtc TEXT NOT NULL
+                      );
+                      UPDATE SchemaInfo SET Version = 15 WHERE Id = 1;";
                 command.ExecuteNonQuery();
             }
         }

@@ -168,6 +168,21 @@ namespace BIMIssueManager.AddIn.Presentation
             new HashSet<bool>();
         private readonly HashSet<string> _selectedWatchers =
             new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        private readonly HashSet<Guid> _checkedIssueIds =
+            new HashSet<Guid>();
+        private IList<SavedFilterView> _savedFilterViews = new List<SavedFilterView>();
+        private string _activeBuiltInViewKey = "all";
+        private Guid? _activeSavedViewId;
+        private bool _filterOverdueOnly;
+        private bool _suppressSavedViewReset;
+        private FlowLayoutPanel _savedViewsBar;
+        private Panel _batchActionBar;
+        private Label _batchCountBadge;
+        private Button _batchEditButton;
+        private Button _batchPublishButton;
+        private Button _batchReportButton;
+        private Button _batchDeleteButton;
+        private Button _batchClearButton;
         private bool _hideDraftPushpins;
         private IssueTemplate _pendingNewIssueTemplate;
         private IDictionary<Guid, int> _commentCounts =
@@ -189,7 +204,7 @@ namespace BIMIssueManager.AddIn.Presentation
             _bcfService = new BcfService();
             _bindingSource = new BindingSource();
             _issuesGrid = CreateIssuesGrid();
-            _issueCardList = new IssueCardListBox(GetIssueThumbnail, GetIssueCommentCount)
+            _issueCardList = new IssueCardListBox(GetIssueThumbnail, GetIssueCommentCount, IsIssueChecked)
             {
                 Dock = DockStyle.Fill,
                 Visible = false
@@ -197,6 +212,7 @@ namespace BIMIssueManager.AddIn.Presentation
             _issueCardList.DoubleClick += IssueCardList_DoubleClick;
             _issueCardList.MouseUp += IssueCardList_MouseUp;
             _issuesGrid.ColumnHeaderMouseClick += IssuesGrid_ColumnHeaderMouseClick;
+            _issuesGrid.CellClick += IssuesGrid_CellClick;
             _issuesGrid.CellDoubleClick += IssuesGrid_CellDoubleClick;
             _issuesGrid.MouseDown += IssuesGrid_MouseDown;
             UpdateSortGlyph();
@@ -745,6 +761,11 @@ namespace BIMIssueManager.AddIn.Presentation
             _backupService = null;
             _customFieldDefinitions = new List<CustomFieldDefinition>();
             _attachmentCounts = new Dictionary<Guid, int>();
+            _checkedIssueIds.Clear();
+            _savedFilterViews = new List<SavedFilterView>();
+            _activeBuiltInViewKey = "all";
+            _activeSavedViewId = null;
+            _filterOverdueOnly = false;
 
             UpdateModelDisplay(Loc.Get("Header.NoDocument"));
             _allIssues.Clear();
@@ -761,6 +782,8 @@ namespace BIMIssueManager.AddIn.Presentation
                     "กรุณาเปิดไฟล์โมเดล Navisworks เพื่อจัดการประเด็น");
             }
             SetDocumentControlsEnabled(false);
+            RefreshSavedViewsBar();
+            UpdateBatchBarState();
             ShowSelectedIssue();
         }
 
@@ -1090,6 +1113,13 @@ namespace BIMIssueManager.AddIn.Presentation
             _viewMenuButton.Text = Loc.Get("Filter.View");
             _resetFiltersButton.Text = Loc.Get("Filter.Reset");
             _postCommentButton.Text = Loc.Get("Detail.PostComment");
+            if (_batchEditButton != null) _batchEditButton.Text = Loc.Get("Batch.Edit");
+            if (_batchPublishButton != null) _batchPublishButton.Text = Loc.Get("Batch.PublishDrafts");
+            if (_batchReportButton != null) _batchReportButton.Text = Loc.Get("Batch.ReportSelected");
+            if (_batchDeleteButton != null) _batchDeleteButton.Text = Loc.Get("Batch.DeleteSelected");
+            if (_batchClearButton != null) _batchClearButton.Text = Loc.Get("Batch.Clear");
+            RefreshSavedViewsBar();
+            UpdateBatchBarState();
             UpdateClashOverrideButtons(_bindingSource.Current as Issue);
         }
 
@@ -1441,6 +1471,7 @@ namespace BIMIssueManager.AddIn.Presentation
                 Loc.Get("Grid.Status"),
                 _selectedStatuses.Count,
                 options.Count);
+            OnManualFilterChanged();
             ApplyFilters();
         }
 
@@ -1473,6 +1504,7 @@ namespace BIMIssueManager.AddIn.Presentation
                 Loc.Get("Grid.Priority"),
                 _selectedPriorities.Count,
                 options.Count);
+            OnManualFilterChanged();
             ApplyFilters();
         }
 
@@ -1500,6 +1532,7 @@ namespace BIMIssueManager.AddIn.Presentation
                 Loc.Get("Grid.Assignee"),
                 _selectedAssignees.Count,
                 options.Count);
+            OnManualFilterChanged();
             ApplyFilters();
         }
 
@@ -1527,6 +1560,7 @@ namespace BIMIssueManager.AddIn.Presentation
                 Loc.Get("Grid.DueDate"),
                 _selectedDueFilters.Count,
                 options.Count);
+            OnManualFilterChanged();
             ApplyFilters();
         }
 
@@ -1559,6 +1593,7 @@ namespace BIMIssueManager.AddIn.Presentation
                 Loc.Get("Grid.Source"),
                 _selectedSources.Count,
                 options.Count);
+            OnManualFilterChanged();
             ApplyFilters();
         }
 
@@ -1586,6 +1621,7 @@ namespace BIMIssueManager.AddIn.Presentation
                 Loc.Get("Detail.Type"),
                 _selectedTypes.Count,
                 options.Count);
+            OnManualFilterChanged();
             ApplyFilters();
         }
 
@@ -1613,6 +1649,7 @@ namespace BIMIssueManager.AddIn.Presentation
                 Loc.Get("Detail.Visibility"),
                 _selectedVisibility.Count,
                 options.Count);
+            OnManualFilterChanged();
             ApplyFilters();
         }
 
@@ -1640,6 +1677,7 @@ namespace BIMIssueManager.AddIn.Presentation
                 Loc.Get("Detail.Watchers"),
                 _selectedWatchers.Count,
                 options.Count);
+            OnManualFilterChanged();
             ApplyFilters();
         }
 
@@ -2076,6 +2114,18 @@ namespace BIMIssueManager.AddIn.Presentation
                 RowTemplate = { Height = 60 }
             };
 
+            grid.Columns.Add(new DataGridViewCheckBoxColumn
+            {
+                Name = "Select",
+                HeaderText = string.Empty,
+                ReadOnly = true,
+                AutoSizeMode = DataGridViewAutoSizeColumnMode.None,
+                Width = 34,
+                MinimumWidth = 34,
+                Resizable = DataGridViewTriState.False,
+                SortMode = DataGridViewColumnSortMode.NotSortable,
+                ToolTipText = Loc.Get("Batch.SelectAllTooltip")
+            });
             grid.Columns.Add(new DataGridViewTextBoxColumn
             {
                 Name = "Issue ID",
@@ -2265,6 +2315,11 @@ namespace BIMIssueManager.AddIn.Presentation
 
             _issuesGrid.Font = font;
             _issuesGrid.ColumnHeadersDefaultCellStyle.Font = headerFont;
+            if (_issuesGrid.Columns.Contains("Select"))
+            {
+                _issuesGrid.Columns["Select"].AutoSizeMode = DataGridViewAutoSizeColumnMode.None;
+                _issuesGrid.Columns["Select"].Width = 34;
+            }
             _issuesGrid.Columns["Issue ID"].AutoSizeMode =
                 DataGridViewAutoSizeColumnMode.None;
             _issuesGrid.Columns["Issue ID"].Width = ScaleColumnWidth(92, scale);
@@ -2365,6 +2420,24 @@ namespace BIMIssueManager.AddIn.Presentation
             args.FormattingApplied = true;
         }
 
+        private void IssuesGrid_CellClick(
+            object sender,
+            DataGridViewCellEventArgs e)
+        {
+            if (e.RowIndex < 0
+                || e.ColumnIndex < 0
+                || _issuesGrid.Columns[e.ColumnIndex].Name != "Select")
+            {
+                return;
+            }
+
+            var issue = _issuesGrid.Rows[e.RowIndex].DataBoundItem as Issue;
+            if (issue != null)
+            {
+                ToggleIssueChecked(issue.Id);
+            }
+        }
+
         private void IssuesGrid_CellDoubleClick(
             object sender,
             DataGridViewCellEventArgs e)
@@ -2387,7 +2460,8 @@ namespace BIMIssueManager.AddIn.Presentation
         {
             var clientPoint = _issueCardList.PointToClient(
                 System.Windows.Forms.Cursor.Position);
-            if (!_issueCardList.HasItemAt(clientPoint))
+            if (!_issueCardList.HasItemAt(clientPoint)
+                || _issueCardList.TryHitCheckBox(clientPoint, out _))
             {
                 return;
             }
@@ -2637,6 +2711,7 @@ namespace BIMIssueManager.AddIn.Presentation
             });
         }
 
+
         public void ReloadIssues()
         {
             if (InvokeRequired)
@@ -2654,8 +2729,12 @@ namespace BIMIssueManager.AddIn.Presentation
                 _commentCounts = new Dictionary<Guid, int>();
                 _customFieldDefinitions = new List<CustomFieldDefinition>();
                 _attachmentCounts = new Dictionary<Guid, int>();
+                _savedFilterViews = new List<SavedFilterView>();
+                _checkedIssueIds.Clear();
                 _countLabel.Text = Loc.Format("Status.IssueCountMany", 0);
                 _issueCardList.Invalidate();
+                RefreshSavedViewsBar();
+                UpdateBatchBarState();
                 ShowSelectedIssue();
                 return;
             }
@@ -2669,6 +2748,9 @@ namespace BIMIssueManager.AddIn.Presentation
                 _commentCounts = _database.GetCommentCounts();
                 _customFieldDefinitions = _database.GetCustomFieldDefinitions(activeOnly: true);
                 _attachmentCounts = _database.GetAttachmentCounts();
+                _savedFilterViews = _database.GetSavedFilterViews();
+                var validIds = new HashSet<Guid>(issues.Select(item => item.Id));
+                _checkedIssueIds.RemoveWhere(id => !validIds.Contains(id));
                 _issuesGrid.DataSource = null;
                 _issueCardList.DataSource = null;
                 _bindingSource.DataSource = null;
@@ -2676,6 +2758,7 @@ namespace BIMIssueManager.AddIn.Presentation
                 LoadIssueThumbnails(_allIssues);
                 RefreshAssigneeFilter();
                 ApplyFilters(selectedIssueId);
+                RefreshSavedViewsBar();
             });
         }
 
@@ -2691,6 +2774,12 @@ namespace BIMIssueManager.AddIn.Presentation
         {
             if (e.Button != MouseButtons.Left || _database == null)
             {
+                return;
+            }
+
+            if (_issueCardList.TryHitCheckBox(e.Location, out var checkedIssue))
+            {
+                ToggleIssueChecked(checkedIssue.Id);
                 return;
             }
 
@@ -2892,6 +2981,7 @@ namespace BIMIssueManager.AddIn.Presentation
             });
         }
 
+
         internal void RefreshIssues()
         {
             ReloadIssues();
@@ -3092,6 +3182,9 @@ namespace BIMIssueManager.AddIn.Presentation
 
             var bcfItem = _exportMenu.Items.Add(Loc.Get("Menu.Export.Bcf"));
             bcfItem.Click += ExportBcfButton_Click;
+
+            var reportItem = _exportMenu.Items.Add(Loc.Get("Menu.Export.VisualReport"));
+            reportItem.Click += (sender, args) => OpenReportBuilderDialog(ReportScope.Filtered);
 
             _exportMenu.Items.Add(new ToolStripSeparator());
 
@@ -3932,6 +4025,12 @@ namespace BIMIssueManager.AddIn.Presentation
             }
 
             var columnName = _issuesGrid.Columns[e.ColumnIndex].Name;
+            if (columnName == "Select")
+            {
+                ToggleAllFilteredIssuesChecked();
+                return;
+            }
+
             if (columnName == "Thumbnail")
             {
                 return;
@@ -4127,6 +4226,7 @@ namespace BIMIssueManager.AddIn.Presentation
             SyncCardListSelection();
             _issueCardList.Invalidate();
             UpdateIssueCountLabel();
+            UpdateBatchBarState();
             SyncPushpinOverlayStore(results);
             ShowSelectedIssue();
         }
@@ -4211,6 +4311,454 @@ namespace BIMIssueManager.AddIn.Presentation
 
         private void ClearFiltersButton_Click(object sender, EventArgs e)
         {
+            ApplyBuiltInView("all");
+        }
+
+        private void OnManualFilterChanged()
+        {
+            if (_suppressSavedViewReset)
+            {
+                return;
+            }
+
+            if (!string.IsNullOrEmpty(_activeBuiltInViewKey) || _activeSavedViewId.HasValue || _filterOverdueOnly)
+            {
+                _activeBuiltInViewKey = string.Empty;
+                _activeSavedViewId = null;
+                _filterOverdueOnly = false;
+                RefreshSavedViewsBar();
+            }
+        }
+
+        private bool IsIssueChecked(Guid issueId)
+        {
+            return _checkedIssueIds.Contains(issueId);
+        }
+
+        private void ToggleIssueChecked(Guid issueId)
+        {
+            if (issueId == Guid.Empty)
+            {
+                return;
+            }
+
+            if (!_checkedIssueIds.Add(issueId))
+            {
+                _checkedIssueIds.Remove(issueId);
+            }
+
+            UpdateBatchBarState();
+        }
+
+        private bool AllFilteredIssuesChecked()
+        {
+            if (_bindingSource == null || _bindingSource.Count == 0)
+            {
+                return false;
+            }
+
+            foreach (var item in _bindingSource.List)
+            {
+                if (item is Issue issue && !_checkedIssueIds.Contains(issue.Id))
+                {
+                    return false;
+                }
+            }
+
+            return true;
+        }
+
+        private void ToggleAllFilteredIssuesChecked()
+        {
+            if (_bindingSource == null || _bindingSource.Count == 0)
+            {
+                return;
+            }
+
+            var filtered = _bindingSource.List.OfType<Issue>().ToList();
+            var allChecked = filtered.Count > 0 && filtered.All(item => _checkedIssueIds.Contains(item.Id));
+            if (allChecked)
+            {
+                foreach (var item in filtered)
+                {
+                    _checkedIssueIds.Remove(item.Id);
+                }
+            }
+            else
+            {
+                foreach (var item in filtered)
+                {
+                    _checkedIssueIds.Add(item.Id);
+                }
+            }
+
+            UpdateBatchBarState();
+        }
+
+        private void ClearCheckedIssues()
+        {
+            if (_checkedIssueIds.Count == 0)
+            {
+                return;
+            }
+
+            _checkedIssueIds.Clear();
+            UpdateBatchBarState();
+        }
+
+        private void UpdateBatchBarState()
+        {
+            if (_batchActionBar != null)
+            {
+                _batchActionBar.Visible = _checkedIssueIds.Count > 0;
+            }
+
+            if (_batchCountBadge != null)
+            {
+                _batchCountBadge.Text = Loc.Format("Batch.SelectedCount", _checkedIssueIds.Count);
+            }
+
+            if (_batchPublishButton != null)
+            {
+                var hasDrafts = GetCheckedIssues().Any(issue => !issue.IsPublished);
+                _batchPublishButton.Enabled = hasDrafts;
+            }
+
+            _issuesGrid?.Invalidate();
+            _issueCardList?.Invalidate();
+        }
+
+        private IList<Issue> GetCheckedIssues()
+        {
+            if (_checkedIssueIds.Count == 0 || _allIssues == null)
+            {
+                return new List<Issue>();
+            }
+
+            return _allIssues
+                .Where(issue => _checkedIssueIds.Contains(issue.Id))
+                .ToList();
+        }
+
+        private void BatchEditButton_Click(object sender, EventArgs e)
+        {
+            if (_database == null)
+            {
+                return;
+            }
+
+            var targets = GetCheckedIssues();
+            if (targets.Count == 0)
+            {
+                return;
+            }
+
+            using (var dialog = new BatchEditForm(targets, GetKnownTeamMembers()))
+            {
+                if (dialog.ShowDialog(this) != DialogResult.OK || dialog.UpdatedIssues == null)
+                {
+                    return;
+                }
+
+                RunStorageAction(() =>
+                {
+                    var count = _database.BatchUpdateIssues(dialog.UpdatedIssues);
+                    foreach (var updated in dialog.UpdatedIssues)
+                    {
+                        TrySyncIssueToClashDetective(updated);
+                    }
+
+                    ReloadIssues();
+                    if (_statusInfoLabel != null)
+                    {
+                        _statusInfoLabel.Text = Loc.Format("Batch.UpdatedNotice", count);
+                    }
+                });
+            }
+        }
+
+        private void BatchPublishButton_Click(object sender, EventArgs e)
+        {
+            if (_database == null)
+            {
+                return;
+            }
+
+            var drafts = GetCheckedIssues().Where(issue => !issue.IsPublished).ToList();
+            if (drafts.Count == 0)
+            {
+                MessageBox.Show(
+                    this,
+                    Loc.Get("Batch.NoDraftsNotice"),
+                    Loc.Get("Common.AppTitle"),
+                    MessageBoxButtons.OK,
+                    MessageBoxIcon.Information);
+                return;
+            }
+
+            var nowUtc = DateTime.UtcNow;
+            var publishedIssues = drafts.Select(orig => new Issue(
+                orig.Id,
+                orig.Title,
+                orig.Description,
+                orig.Status,
+                orig.Priority,
+                orig.Assignee,
+                orig.CreatedAtUtc,
+                nowUtc,
+                orig.SourceType,
+                orig.SourceReference,
+                orig.ViewpointReference,
+                orig.DueDate,
+                orig.Level,
+                orig.Location,
+                orig.IssueNumber,
+                orig.RootCause,
+                orig.PinX,
+                orig.PinY,
+                orig.PinZ,
+                orig.IssueType,
+                orig.IssueSubtype,
+                orig.StartDate,
+                true,
+                orig.Watchers,
+                orig.CustomFieldValues)).ToList();
+
+            RunStorageAction(() =>
+            {
+                var count = _database.BatchUpdateIssues(publishedIssues);
+                ReloadIssues();
+                if (_statusInfoLabel != null)
+                {
+                    _statusInfoLabel.Text = Loc.Format("Batch.PublishedNotice", count);
+                }
+            });
+        }
+
+        private void BatchDeleteButton_Click(object sender, EventArgs e)
+        {
+            if (_database == null || _imageService == null)
+            {
+                return;
+            }
+
+            var targets = GetCheckedIssues();
+            if (targets.Count == 0)
+            {
+                return;
+            }
+
+            var confirmation = MessageBox.Show(
+                this,
+                Loc.Format("Batch.DeleteConfirm", targets.Count),
+                Loc.Get("Batch.DeleteSelected"),
+                MessageBoxButtons.YesNo,
+                MessageBoxIcon.Warning);
+            if (confirmation != DialogResult.Yes)
+            {
+                return;
+            }
+
+            RunStorageAction(() =>
+            {
+                var ids = targets.Select(item => item.Id).ToList();
+                var deleted = false;
+                try
+                {
+                    _imageService.DeleteIssues(ids);
+                    deleted = true;
+                }
+                catch (IOException)
+                {
+                    deleted = true;
+                    throw;
+                }
+                finally
+                {
+                    if (deleted)
+                    {
+                        foreach (var issue in targets)
+                        {
+                            RemoveIssueViewpoint(issue);
+                            _checkedIssueIds.Remove(issue.Id);
+                        }
+                    }
+
+                    ReloadIssues();
+                }
+            });
+        }
+
+
+        private void OpenReportBuilderDialog(ReportScope initialScope)
+        {
+            if (!EnsureDatabaseReady())
+            {
+                return;
+            }
+
+            var filtered = _bindingSource != null
+                ? _bindingSource.List.OfType<Issue>().ToList()
+                : new List<Issue>();
+            var selected = GetCheckedIssues();
+
+            using (var dialog = new ReportBuilderForm(
+                _database,
+                _imageService,
+                _attachmentService,
+                _customFieldDefinitions,
+                _modelDisplayName ?? _modelKey,
+                filtered,
+                selected,
+                _allIssues,
+                initialScope))
+            {
+                dialog.ShowDialog(this);
+            }
+        }
+
+        private void RefreshSavedViewsBar()
+        {
+            if (_savedViewsBar == null)
+            {
+                return;
+            }
+
+            _savedViewsBar.SuspendLayout();
+            try
+            {
+                while (_savedViewsBar.Controls.Count > 0)
+                {
+                    var ctrl = _savedViewsBar.Controls[0];
+                    _savedViewsBar.Controls.RemoveAt(0);
+                    ctrl.Dispose();
+                }
+
+                var caption = new Label
+                {
+                    AutoSize = true,
+                    Font = UiTheme.SmallBoldFont,
+                    ForeColor = UiTheme.Ink3,
+                    Text = Loc.Get("Views.Caption"),
+                    Margin = new Padding(0, 5, 6, 3),
+                    UseMnemonic = false
+                };
+                _savedViewsBar.Controls.Add(caption);
+
+                _savedViewsBar.Controls.Add(CreateBuiltInViewButton("all", "◆ " + Loc.Get("Views.All")));
+                _savedViewsBar.Controls.Add(CreateBuiltInViewButton("critical", "⚑ " + Loc.Get("Views.CriticalOpen")));
+                _savedViewsBar.Controls.Add(CreateBuiltInViewButton("overdue", "⏰ " + Loc.Get("Views.Overdue")));
+                _savedViewsBar.Controls.Add(CreateBuiltInViewButton("drafts", "✎ " + Loc.Get("Views.Drafts")));
+
+                if (_savedFilterViews != null)
+                {
+                    foreach (var view in _savedFilterViews)
+                    {
+                        _savedViewsBar.Controls.Add(CreateCustomSavedViewPill(view));
+                    }
+                }
+
+                var saveBtn = new Button
+                {
+                    AutoSize = true,
+                    AutoSizeMode = AutoSizeMode.GrowAndShrink,
+                    FlatStyle = FlatStyle.Flat,
+                    Font = UiTheme.SmallFont,
+                    ForeColor = UiTheme.Brand,
+                    BackColor = UiTheme.Surface,
+                    Cursor = Cursors.Hand,
+                    Padding = new Padding(6, 2, 6, 2),
+                    Margin = new Padding(4, 1, 0, 1),
+                    Text = Loc.Get("Views.SaveCurrent"),
+                    Enabled = _database != null,
+                    UseMnemonic = false
+                };
+                saveBtn.FlatAppearance.BorderColor = UiTheme.Brand;
+                saveBtn.FlatAppearance.BorderSize = 1;
+                saveBtn.FlatAppearance.MouseOverBackColor = UiTheme.BrandSoft;
+                saveBtn.Click += (s, e) => SaveCurrentFilterView();
+                _savedViewsBar.Controls.Add(saveBtn);
+            }
+            finally
+            {
+                _savedViewsBar.ResumeLayout(true);
+            }
+        }
+
+        private Button CreateBuiltInViewButton(string viewKey, string label)
+        {
+            var isActive = string.Equals(_activeBuiltInViewKey, viewKey, StringComparison.Ordinal);
+            var btn = CreateSavedViewPillButton(label, isActive);
+            btn.Click += (s, e) => ApplyBuiltInView(viewKey);
+            return btn;
+        }
+
+        private Control CreateCustomSavedViewPill(SavedFilterView view)
+        {
+            var isActive = _activeSavedViewId.HasValue && _activeSavedViewId.Value == view.Id;
+            var container = new FlowLayoutPanel
+            {
+                AutoSize = true,
+                AutoSizeMode = AutoSizeMode.GrowAndShrink,
+                WrapContents = false,
+                Margin = new Padding(0, 1, 5, 1),
+                Padding = new Padding(0),
+                BackColor = isActive ? UiTheme.BrandSoft : UiTheme.SurfaceAlt
+            };
+
+            var prefix = string.IsNullOrWhiteSpace(view.IconTag) ? "★" : view.IconTag;
+            var mainBtn = CreateSavedViewPillButton(prefix + " " + view.Name, isActive);
+            mainBtn.Margin = new Padding(0);
+            mainBtn.Click += (s, e) => ApplySavedFilterView(view);
+
+            var delBtn = new Button
+            {
+                AutoSize = false,
+                Width = 20,
+                Height = Math.Max(22, mainBtn.PreferredSize.Height),
+                FlatStyle = FlatStyle.Flat,
+                Font = UiTheme.SmallBoldFont,
+                ForeColor = UiTheme.Ink3,
+                BackColor = isActive ? UiTheme.BrandSoft : UiTheme.SurfaceAlt,
+                Cursor = Cursors.Hand,
+                Margin = new Padding(0),
+                Padding = new Padding(0),
+                Text = "×"
+            };
+            delBtn.FlatAppearance.BorderColor = isActive ? UiTheme.Brand : UiTheme.LineStrong;
+            delBtn.FlatAppearance.BorderSize = 1;
+            delBtn.FlatAppearance.MouseOverBackColor = UiTheme.DangerSoft;
+            delBtn.Click += (s, e) => DeleteCustomSavedView(view);
+
+            container.Controls.Add(mainBtn);
+            container.Controls.Add(delBtn);
+            return container;
+        }
+
+        private static Button CreateSavedViewPillButton(string text, bool isActive)
+        {
+            var btn = new Button
+            {
+                AutoSize = true,
+                AutoSizeMode = AutoSizeMode.GrowAndShrink,
+                FlatStyle = FlatStyle.Flat,
+                Font = isActive ? UiTheme.SmallBoldFont : UiTheme.SmallFont,
+                ForeColor = isActive ? UiTheme.BrandDark : UiTheme.Ink2,
+                BackColor = isActive ? UiTheme.BrandSoft : UiTheme.SurfaceAlt,
+                Cursor = Cursors.Hand,
+                Padding = new Padding(6, 2, 6, 2),
+                Margin = new Padding(0, 1, 5, 1),
+                Text = text,
+                UseMnemonic = false
+            };
+            btn.FlatAppearance.BorderColor = isActive ? UiTheme.Brand : UiTheme.LineStrong;
+            btn.FlatAppearance.BorderSize = 1;
+            btn.FlatAppearance.MouseOverBackColor = UiTheme.BrandSoft;
+            return btn;
+        }
+
+        private void ClearAllFilterSelectionsOnly()
+        {
             _searchTextBox.Clear();
             _selectedStatuses.Clear();
             _selectedPriorities.Clear();
@@ -4220,8 +4768,211 @@ namespace BIMIssueManager.AddIn.Presentation
             _selectedTypes.Clear();
             _selectedVisibility.Clear();
             _selectedWatchers.Clear();
-            UpdateAllFilterButtonTexts();
-            ApplyFilters();
+            _filterOverdueOnly = false;
+        }
+
+        private void ApplyBuiltInView(string viewKey)
+        {
+            _suppressSavedViewReset = true;
+            try
+            {
+                ClearAllFilterSelectionsOnly();
+                _activeBuiltInViewKey = viewKey ?? "all";
+                _activeSavedViewId = null;
+
+                switch (_activeBuiltInViewKey)
+                {
+                    case "critical":
+                        _selectedStatuses.Add(IssueStatus.Open);
+                        _selectedPriorities.Add(IssuePriority.Critical);
+                        _selectedVisibility.Add(true);
+                        break;
+
+                    case "overdue":
+                        _selectedDueFilters.Add(DueDateFilterOption.Overdue);
+                        _selectedVisibility.Add(true);
+                        break;
+
+                    case "drafts":
+                        _selectedVisibility.Add(false);
+                        break;
+                }
+
+                UpdateAllFilterButtonTexts();
+                RefreshSavedViewsBar();
+                ApplyFilters();
+            }
+            finally
+            {
+                _suppressSavedViewReset = false;
+            }
+        }
+
+        private void ApplySavedFilterView(SavedFilterView view)
+        {
+            if (view == null)
+            {
+                return;
+            }
+
+            _suppressSavedViewReset = true;
+            try
+            {
+                ClearAllFilterSelectionsOnly();
+                _activeBuiltInViewKey = string.Empty;
+                _activeSavedViewId = view.Id;
+
+                _searchTextBox.Text = view.SearchText ?? string.Empty;
+
+                foreach (var val in SavedFilterView.ParseCsv(view.StatusesCsv))
+                {
+                    if (Enum.TryParse<IssueStatus>(val, true, out var status))
+                    {
+                        _selectedStatuses.Add(status);
+                    }
+                }
+                foreach (var val in SavedFilterView.ParseCsv(view.PrioritiesCsv))
+                {
+                    if (Enum.TryParse<IssuePriority>(val, true, out var priority))
+                    {
+                        _selectedPriorities.Add(priority);
+                    }
+                }
+                foreach (var val in SavedFilterView.ParseCsv(view.AssigneesCsv))
+                {
+                    _selectedAssignees.Add(val);
+                }
+                foreach (var val in SavedFilterView.ParseCsv(view.DueFiltersCsv))
+                {
+                    if (Enum.TryParse<DueDateFilterOption>(val, true, out var dueOpt))
+                    {
+                        _selectedDueFilters.Add(dueOpt);
+                    }
+                }
+                foreach (var val in SavedFilterView.ParseCsv(view.SourcesCsv))
+                {
+                    if (Enum.TryParse<IssueSourceType>(val, true, out var source))
+                    {
+                        _selectedSources.Add(source);
+                    }
+                }
+                foreach (var val in SavedFilterView.ParseCsv(view.TypesCsv))
+                {
+                    _selectedTypes.Add(val);
+                }
+                foreach (var val in SavedFilterView.ParseCsv(view.VisibilityCsv))
+                {
+                    if (bool.TryParse(val, out var vis))
+                    {
+                        _selectedVisibility.Add(vis);
+                    }
+                }
+                foreach (var val in SavedFilterView.ParseCsv(view.WatchersCsv))
+                {
+                    _selectedWatchers.Add(val);
+                }
+
+                UpdateAllFilterButtonTexts();
+                RefreshSavedViewsBar();
+                ApplyFilters();
+            }
+            finally
+            {
+                _suppressSavedViewReset = false;
+            }
+        }
+
+        private SavedFilterView CaptureCurrentFilterView()
+        {
+            return new SavedFilterView
+            {
+                Id = Guid.NewGuid(),
+                SearchText = (_searchTextBox.Text ?? string.Empty).Trim(),
+                StatusesCsv = SavedFilterView.JoinCsv(_selectedStatuses.Select(s => s.ToString())),
+                PrioritiesCsv = SavedFilterView.JoinCsv(_selectedPriorities.Select(p => p.ToString())),
+                AssigneesCsv = SavedFilterView.JoinCsv(_selectedAssignees),
+                DueFiltersCsv = SavedFilterView.JoinCsv(_selectedDueFilters.Select(d => d.ToString())),
+                SourcesCsv = SavedFilterView.JoinCsv(_selectedSources.Select(s => s.ToString())),
+                TypesCsv = SavedFilterView.JoinCsv(_selectedTypes),
+                VisibilityCsv = SavedFilterView.JoinCsv(_selectedVisibility.Select(v => v ? "true" : "false")),
+                WatchersCsv = SavedFilterView.JoinCsv(_selectedWatchers),
+                CreatedAtUtc = DateTime.UtcNow
+            };
+        }
+
+        private string BuildFilterCriteriaSummary()
+        {
+            var parts = new List<string>();
+            var search = (_searchTextBox.Text ?? string.Empty).Trim();
+            if (!string.IsNullOrEmpty(search)) parts.Add("Search: \"" + search + "\"");
+            if (_selectedStatuses.Count > 0) parts.Add("Status: " + string.Join(", ", _selectedStatuses.Select(IssueStatusDisplay.GetDisplayName)));
+            if (_selectedPriorities.Count > 0) parts.Add("Priority: " + string.Join(", ", _selectedPriorities.Select(Loc.Priority)));
+            if (_selectedAssignees.Count > 0) parts.Add("Assignee: " + _selectedAssignees.Count + " selected");
+            if (_selectedDueFilters.Count > 0) parts.Add("Due: " + string.Join(", ", _selectedDueFilters));
+            if (_selectedSources.Count > 0) parts.Add("Source: " + string.Join(", ", _selectedSources));
+            if (_selectedTypes.Count > 0) parts.Add("Type: " + _selectedTypes.Count + " selected");
+            if (_selectedVisibility.Count > 0) parts.Add("Visibility: " + string.Join(", ", _selectedVisibility.Select(v => v ? "Published" : "Draft")));
+            if (_selectedWatchers.Count > 0) parts.Add("Watchers: " + _selectedWatchers.Count + " selected");
+            return parts.Count > 0 ? string.Join(" · ", parts) : Loc.Get("Views.All");
+        }
+
+        private void SaveCurrentFilterView()
+        {
+            if (_database == null)
+            {
+                return;
+            }
+
+            var captured = CaptureCurrentFilterView();
+            using (var dialog = new SaveFilterViewForm(captured, BuildFilterCriteriaSummary()))
+            {
+                if (dialog.ShowDialog(this) != DialogResult.OK || dialog.ResultView == null)
+                {
+                    return;
+                }
+
+                RunStorageAction(() =>
+                {
+                    _database.SaveFilterView(dialog.ResultView);
+                    _savedFilterViews = _database.GetSavedFilterViews();
+                    _activeBuiltInViewKey = string.Empty;
+                    _activeSavedViewId = dialog.ResultView.Id;
+                    RefreshSavedViewsBar();
+                });
+            }
+        }
+
+        private void DeleteCustomSavedView(SavedFilterView view)
+        {
+            if (_database == null || view == null)
+            {
+                return;
+            }
+
+            var confirm = MessageBox.Show(
+                this,
+                Loc.Format("Views.RemoveConfirm", view.Name),
+                Loc.Get("Views.DialogTitle"),
+                MessageBoxButtons.YesNo,
+                MessageBoxIcon.Question);
+            if (confirm != DialogResult.Yes)
+            {
+                return;
+            }
+
+            RunStorageAction(() =>
+            {
+                _database.DeleteSavedFilterView(view.Id);
+                _savedFilterViews = _database.GetSavedFilterViews();
+                if (_activeSavedViewId.HasValue && _activeSavedViewId.Value == view.Id)
+                {
+                    ApplyBuiltInView("all");
+                }
+                else
+                {
+                    RefreshSavedViewsBar();
+                }
+            });
         }
 
         private void ShowSelectedIssue()
@@ -5784,6 +6535,7 @@ namespace BIMIssueManager.AddIn.Presentation
                 }
             });
         }
+
 
         /// <summary>
         /// Drop the saved viewpoint that belonged to a deleted issue so the model

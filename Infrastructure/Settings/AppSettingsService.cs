@@ -109,6 +109,11 @@ namespace BIMIssueManager.AddIn.Infrastructure.Settings
                 {
                     settings.DefaultPushpinDistanceMeters = parsedDist;
                 }
+
+                settings.ReportProjectName = root["ReportProjectName"]?.InnerText ?? string.Empty;
+                settings.ReportDocumentCode = root["ReportDocumentCode"]?.InnerText ?? string.Empty;
+                settings.ReportPreparedBy = root["ReportPreparedBy"]?.InnerText ?? string.Empty;
+                settings.ReportLogoPath = root["ReportLogoPath"]?.InnerText ?? string.Empty;
             }
             catch
             {
@@ -162,6 +167,10 @@ namespace BIMIssueManager.AddIn.Infrastructure.Settings
                         settings.DefaultPushpinDistanceMeters.HasValue
                             ? settings.DefaultPushpinDistanceMeters.Value.ToString("G", CultureInfo.InvariantCulture)
                             : string.Empty);
+                    writer.WriteElementString("ReportProjectName", settings.ReportProjectName ?? string.Empty);
+                    writer.WriteElementString("ReportDocumentCode", settings.ReportDocumentCode ?? string.Empty);
+                    writer.WriteElementString("ReportPreparedBy", settings.ReportPreparedBy ?? string.Empty);
+                    writer.WriteElementString("ReportLogoPath", settings.ReportLogoPath ?? string.Empty);
                     writer.WriteEndElement();
                     writer.WriteEndDocument();
                 }

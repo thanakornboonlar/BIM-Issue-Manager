@@ -4,6 +4,7 @@ using System.Data.Common;
 using System.Drawing;
 using System.Drawing.Imaging;
 using System.IO;
+using System.Linq;
 using BIMIssueManager.AddIn.Domain;
 using BIMIssueManager.AddIn.Infrastructure.SQLite;
 
@@ -139,7 +140,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.Images
             try
             {
                 snapshot.Save(temporaryPath, ImageFormat.Png);
-                File.Move(temporaryPath, imagePath);
+                File.Copy(temporaryPath, imagePath, false);
             }
             finally
             {
@@ -221,7 +222,23 @@ namespace BIMIssueManager.AddIn.Infrastructure.Images
 
         public void DeleteIssue(Guid issueId)
         {
-            var images = _database.DeleteIssue(issueId);
+            DeleteIssues(new[] { issueId });
+        }
+
+        public void DeleteIssues(IEnumerable<Guid> issueIds)
+        {
+            if (issueIds == null)
+            {
+                throw new ArgumentNullException(nameof(issueIds));
+            }
+
+            var targets = issueIds.Where(id => id != Guid.Empty).Distinct().ToList();
+            if (targets.Count == 0)
+            {
+                return;
+            }
+
+            var images = _database.BatchDeleteIssues(targets);
             var failures = new List<string>();
             foreach (var image in images)
             {
@@ -240,30 +257,33 @@ namespace BIMIssueManager.AddIn.Infrastructure.Images
                 }
             }
 
-            var filesDirectory = Path.Combine(
-                _database.ImageStorageDirectory,
-                "files",
-                issueId.ToString("D"));
-            if (Directory.Exists(filesDirectory))
+            foreach (var issueId in targets)
             {
-                try
+                var filesDirectory = Path.Combine(
+                    _database.ImageStorageDirectory,
+                    "files",
+                    issueId.ToString("D"));
+                if (Directory.Exists(filesDirectory))
                 {
-                    Directory.Delete(filesDirectory, true);
-                }
-                catch (IOException exception)
-                {
-                    failures.Add(filesDirectory + ": " + exception.Message);
-                }
-                catch (UnauthorizedAccessException exception)
-                {
-                    failures.Add(filesDirectory + ": " + exception.Message);
+                    try
+                    {
+                        Directory.Delete(filesDirectory, true);
+                    }
+                    catch (IOException exception)
+                    {
+                        failures.Add(filesDirectory + ": " + exception.Message);
+                    }
+                    catch (UnauthorizedAccessException exception)
+                    {
+                        failures.Add(filesDirectory + ": " + exception.Message);
+                    }
                 }
             }
 
             if (failures.Count > 0)
             {
                 throw new IOException(
-                    "The issue was deleted, but some attached image files could not be deleted: "
+                    "The selected issue(s) were deleted, but some attached image files could not be deleted: "
                         + string.Join(Environment.NewLine, failures));
             }
         }
