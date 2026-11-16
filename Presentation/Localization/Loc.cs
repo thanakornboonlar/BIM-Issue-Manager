@@ -448,7 +448,14 @@ namespace BIMIssueManager.AddIn.Presentation.Localization
                     return "สถานะเผยแพร่";
                 case "Watchers":
                     return "ผู้ติดตาม";
+                case "Attachments":
+                    return "ไฟล์แนบ";
                 default:
+                    if (fieldName.Trim().StartsWith("CF:", StringComparison.OrdinalIgnoreCase))
+                    {
+                        return "ฟิลด์: " + fieldName.Trim().Substring(3).Trim();
+                    }
+
                     return fieldName;
             }
         }

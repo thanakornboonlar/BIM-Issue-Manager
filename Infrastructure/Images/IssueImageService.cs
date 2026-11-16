@@ -240,6 +240,26 @@ namespace BIMIssueManager.AddIn.Infrastructure.Images
                 }
             }
 
+            var filesDirectory = Path.Combine(
+                _database.ImageStorageDirectory,
+                "files",
+                issueId.ToString("D"));
+            if (Directory.Exists(filesDirectory))
+            {
+                try
+                {
+                    Directory.Delete(filesDirectory, true);
+                }
+                catch (IOException exception)
+                {
+                    failures.Add(filesDirectory + ": " + exception.Message);
+                }
+                catch (UnauthorizedAccessException exception)
+                {
+                    failures.Add(filesDirectory + ": " + exception.Message);
+                }
+            }
+
             if (failures.Count > 0)
             {
                 throw new IOException(

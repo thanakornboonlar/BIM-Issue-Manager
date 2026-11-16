@@ -146,6 +146,16 @@ namespace BIMIssueManager.AddIn.Infrastructure.Excel
             string filePath,
             ExcelImageExportMode imageMode)
         {
+            Export(issues, imagesByIssueId, filePath, imageMode, null);
+        }
+
+        public void Export(
+            IEnumerable<Issue> issues,
+            IDictionary<Guid, byte[]> imagesByIssueId,
+            string filePath,
+            ExcelImageExportMode imageMode,
+            IList<CustomFieldDefinition> customFields)
+        {
             if (issues == null)
             {
                 throw new ArgumentNullException(nameof(issues));
@@ -192,7 +202,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.Excel
                 WritePackageXml(
                     archive,
                     "xl/worksheets/sheet1.xml",
-                    writer => WriteWorksheet(writer, issueList, images, imageMode));
+                    writer => WriteWorksheet(writer, issueList, images, imageMode, customFields));
                 if (includeDrawing)
                 {
                     WritePackageXml(
@@ -257,6 +267,14 @@ namespace BIMIssueManager.AddIn.Infrastructure.Excel
             string filePath,
             IEnumerable<Issue> existingIssues)
         {
+            return ReadImportPreview(filePath, existingIssues, null);
+        }
+
+        public IList<IssueExcelImportRow> ReadImportPreview(
+            string filePath,
+            IEnumerable<Issue> existingIssues,
+            IList<CustomFieldDefinition> customFields)
+        {
             if (string.IsNullOrWhiteSpace(filePath))
             {
                 throw new ArgumentException("Import file path is required.", nameof(filePath));
@@ -306,7 +324,8 @@ namespace BIMIssueManager.AddIn.Infrastructure.Excel
                         sharedStrings,
                         headerColumns,
                         knownSources,
-                        rows);
+                        rows,
+                        customFields);
                 }
             }
             catch (XmlException exception)
@@ -364,7 +383,8 @@ namespace BIMIssueManager.AddIn.Infrastructure.Excel
                     continue;
                 }
 
-                if (!recognizedHeaders.Contains(actualHeader))
+                if (!recognizedHeaders.Contains(actualHeader)
+                    && !actualHeader.StartsWith("CF:", StringComparison.OrdinalIgnoreCase))
                 {
                     throw new InvalidDataException(
                         "The Issues worksheet contains an unsupported column: "
@@ -437,8 +457,20 @@ namespace BIMIssueManager.AddIn.Infrastructure.Excel
             IList<string> sharedStrings,
             IDictionary<string, int> headerColumns,
             ISet<string> knownSources,
-            IList<IssueExcelImportRow> rows)
+            IList<IssueExcelImportRow> rows,
+            IList<CustomFieldDefinition> customFields = null)
         {
+            var customFieldsByHeader = new Dictionary<string, CustomFieldDefinition>(
+                StringComparer.OrdinalIgnoreCase);
+            if (customFields != null)
+            {
+                foreach (var cf in customFields.Where(f => f != null && !string.IsNullOrWhiteSpace(f.Name)))
+                {
+                    customFieldsByHeader["CF: " + cf.Name.Trim()] = cf;
+                    customFieldsByHeader["CF:" + cf.Name.Trim()] = cf;
+                }
+            }
+
             var rowNodes = worksheet.GetElementsByTagName("row", SpreadsheetNamespace);
             foreach (XmlNode rowNode in rowNodes)
             {
@@ -467,7 +499,34 @@ namespace BIMIssueManager.AddIn.Infrastructure.Excel
                     continue;
                 }
 
-                rows.Add(CreatePreviewRow(rowNumber, values, knownSources));
+                var row = CreatePreviewRow(rowNumber, values, knownSources);
+                if (row.Issue != null && customFieldsByHeader.Count > 0)
+                {
+                    var cfValues = new Dictionary<Guid, string>();
+                    foreach (var headerPair in headerColumns)
+                    {
+                        if (!headerPair.Key.StartsWith("CF:", StringComparison.OrdinalIgnoreCase))
+                        {
+                            continue;
+                        }
+
+                        CustomFieldDefinition def;
+                        string rawCfVal;
+                        if (customFieldsByHeader.TryGetValue(headerPair.Key.Trim(), out def)
+                            && rowValues.TryGetValue(headerPair.Value, out rawCfVal)
+                            && !string.IsNullOrWhiteSpace(rawCfVal))
+                        {
+                            cfValues[def.Id] = rawCfVal.Trim();
+                        }
+                    }
+
+                    if (cfValues.Count > 0)
+                    {
+                        row.Issue.SetCustomFieldValues(cfValues);
+                    }
+                }
+
+                rows.Add(row);
             }
         }
 
@@ -1426,8 +1485,16 @@ namespace BIMIssueManager.AddIn.Infrastructure.Excel
             XmlWriter writer,
             IList<Issue> issues,
             IList<ExcelExportImage> images,
-            ExcelImageExportMode imageMode)
+            ExcelImageExportMode imageMode,
+            IList<CustomFieldDefinition> customFields = null)
         {
+            var exportCustomFields = customFields == null
+                ? new List<CustomFieldDefinition>()
+                : customFields.Where(f => f != null && !string.IsNullOrWhiteSpace(f.Name)).ToList();
+            var allHeaders = ExportHeaders
+                .Concat(exportCustomFields.Select(f => "CF: " + f.Name.Trim()))
+                .ToArray();
+
             var includeDrawing = images.Count > 0
                 && imageMode == ExcelImageExportMode.FloatingInCell;
             var includeRichImages = images.Count > 0
@@ -1442,7 +1509,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.Excel
             }
 
             var lastRow = issues.Count + 1;
-            var lastColumnReference = GetCellReference(ExportHeaders.Length, 1);
+            var lastColumnReference = GetCellReference(allHeaders.Length, 1);
             var lastColumn = lastColumnReference.Substring(
                 0,
                 lastColumnReference.Length - 1);
@@ -1483,9 +1550,18 @@ namespace BIMIssueManager.AddIn.Infrastructure.Excel
             WriteColumnWidth(writer, 15, 15, 20);
             WriteColumnWidth(writer, 16, 17, 14);
             WriteColumnWidth(writer, 18, 18, 28);
+            if (exportCustomFields.Count > 0)
+            {
+                WriteColumnWidth(
+                    writer,
+                    ExportHeaders.Length + 1,
+                    allHeaders.Length,
+                    20);
+            }
+
             writer.WriteEndElement();
             writer.WriteStartElement("sheetData");
-            WriteRow(writer, 1, ExportHeaders);
+            WriteRow(writer, 1, allHeaders);
             for (var index = 0; index < issues.Count; index++)
             {
                 var issue = issues[index];
@@ -1496,38 +1572,44 @@ namespace BIMIssueManager.AddIn.Infrastructure.Excel
                         nameof(issues));
                 }
 
+                var rowCells = new List<string>(allHeaders.Length)
+                {
+                    issue.DisplayId,
+                    string.Empty,
+                    issue.Title,
+                    issue.Level,
+                    issue.Location,
+                    IssueStatusDisplay.GetDisplayName(issue.Status),
+                    issue.Priority.ToString(),
+                    issue.Assignee,
+                    issue.DueDate.HasValue
+                        ? issue.DueDate.Value.ToString(
+                            "yyyy-MM-dd",
+                            CultureInfo.InvariantCulture)
+                        : string.Empty,
+                    issue.SourceType.ToString(),
+                    issue.Description,
+                    issue.SourceReference,
+                    issue.RootCause,
+                    issue.IssueType,
+                    issue.IssueSubtype,
+                    issue.StartDate.HasValue
+                        ? issue.StartDate.Value.ToString(
+                            "yyyy-MM-dd",
+                            CultureInfo.InvariantCulture)
+                        : string.Empty,
+                    issue.IsPublished ? "Published" : "Draft",
+                    issue.WatchersDisplay
+                };
+                foreach (var cf in exportCustomFields)
+                {
+                    rowCells.Add(issue.GetCustomFieldValue(cf.Id));
+                }
+
                 WriteRow(
                     writer,
                     index + 2,
-                    new[]
-                    {
-                        issue.DisplayId,
-                        string.Empty,
-                        issue.Title,
-                        issue.Level,
-                        issue.Location,
-                        IssueStatusDisplay.GetDisplayName(issue.Status),
-                        issue.Priority.ToString(),
-                        issue.Assignee,
-                        issue.DueDate.HasValue
-                            ? issue.DueDate.Value.ToString(
-                                "yyyy-MM-dd",
-                                CultureInfo.InvariantCulture)
-                            : string.Empty,
-                        issue.SourceType.ToString(),
-                        issue.Description,
-                        issue.SourceReference,
-                        issue.RootCause,
-                        issue.IssueType,
-                        issue.IssueSubtype,
-                        issue.StartDate.HasValue
-                            ? issue.StartDate.Value.ToString(
-                                "yyyy-MM-dd",
-                                CultureInfo.InvariantCulture)
-                            : string.Empty,
-                        issue.IsPublished ? "Published" : "Draft",
-                        issue.WatchersDisplay
-                    },
+                    rowCells.ToArray(),
                     60,
                     GetImageMetadataIndex(richMetadataByRow, index + 2));
             }

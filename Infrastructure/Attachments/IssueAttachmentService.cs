@@ -1,0 +1,244 @@
+using System;
+using System.Collections.Generic;
+using System.Data.Common;
+using System.Diagnostics;
+using System.IO;
+using BIMIssueManager.AddIn.Domain;
+using BIMIssueManager.AddIn.Infrastructure.SQLite;
+
+namespace BIMIssueManager.AddIn.Infrastructure.Attachments
+{
+    internal sealed class IssueAttachmentService
+    {
+        public const long MaxAttachmentSizeBytes = 25L * 1024 * 1024;
+
+        private static readonly HashSet<string> BlockedExtensions = new HashSet<string>(
+            new[]
+            {
+                ".exe", ".bat", ".cmd", ".ps1", ".vbs", ".vbe",
+                ".js", ".jse", ".wsf", ".wsh", ".msi", ".msp",
+                ".scr", ".com", ".pif", ".hta", ".cpl", ".reg", ".dll"
+            },
+            StringComparer.OrdinalIgnoreCase);
+
+        private readonly IssueDatabase _database;
+
+        public IssueAttachmentService(IssueDatabase database)
+        {
+            _database = database ?? throw new ArgumentNullException(nameof(database));
+        }
+
+        public static bool IsExtensionAllowed(string filePathOrName)
+        {
+            if (string.IsNullOrWhiteSpace(filePathOrName))
+            {
+                return false;
+            }
+
+            var ext = Path.GetExtension(filePathOrName.Trim());
+            return string.IsNullOrEmpty(ext) || !BlockedExtensions.Contains(ext);
+        }
+
+        public static void ValidateSourceFile(string sourceFilePath)
+        {
+            if (string.IsNullOrWhiteSpace(sourceFilePath))
+            {
+                throw new ArgumentException("A file path is required.", nameof(sourceFilePath));
+            }
+
+            if (!File.Exists(sourceFilePath))
+            {
+                throw new FileNotFoundException("The selected attachment file was not found.", sourceFilePath);
+            }
+
+            if (!IsExtensionAllowed(sourceFilePath))
+            {
+                var ext = Path.GetExtension(sourceFilePath);
+                throw new InvalidDataException(
+                    "Executable or script file types (" + ext + ") are blocked for security.");
+            }
+
+            var info = new FileInfo(sourceFilePath);
+            if (info.Length > MaxAttachmentSizeBytes)
+            {
+                throw new InvalidDataException(
+                    "Attachment files cannot exceed 25 MB.");
+            }
+        }
+
+        public IList<IssueAttachment> GetAttachments(Guid issueId)
+        {
+            return _database.GetIssueAttachments(issueId);
+        }
+
+        public IDictionary<Guid, int> GetAttachmentCounts()
+        {
+            return _database.GetAttachmentCounts();
+        }
+
+        public IssueAttachment AddAttachment(Guid issueId, string sourceFilePath)
+        {
+            if (issueId == Guid.Empty)
+            {
+                throw new ArgumentException("Issue ID is required.", nameof(issueId));
+            }
+
+            ValidateSourceFile(sourceFilePath);
+
+            var info = new FileInfo(sourceFilePath);
+            var originalFileName = Path.GetFileName(info.FullName);
+            var ext = Path.GetExtension(originalFileName) ?? string.Empty;
+            var attachmentId = Guid.NewGuid();
+            var targetPath = GetAttachmentPath(issueId, attachmentId, ext);
+            var directory = Path.GetDirectoryName(targetPath);
+            Directory.CreateDirectory(directory);
+
+            try
+            {
+                File.Copy(info.FullName, targetPath, false);
+            }
+            catch
+            {
+                TryDeleteFile(targetPath);
+                throw;
+            }
+
+            try
+            {
+                return _database.AddIssueAttachment(
+                    issueId,
+                    attachmentId,
+                    originalFileName,
+                    info.Length);
+            }
+            catch (Exception exception) when (
+                exception is DbException
+                || exception is InvalidOperationException
+                || exception is InvalidDataException
+                || exception is ArgumentException)
+            {
+                TryDeleteFile(targetPath);
+                throw;
+            }
+        }
+
+        public void RemoveAttachment(Guid issueId, IssueAttachment attachment)
+        {
+            if (attachment == null)
+            {
+                throw new ArgumentNullException(nameof(attachment));
+            }
+
+            if (attachment.IssueId != issueId)
+            {
+                throw new ArgumentException(
+                    "The attachment does not belong to the selected issue.",
+                    nameof(attachment));
+            }
+
+            var path = GetAttachmentPath(attachment);
+            _database.DeleteIssueAttachment(issueId, attachment.Id);
+            try
+            {
+                if (File.Exists(path))
+                {
+                    File.Delete(path);
+                }
+            }
+            catch (Exception exception) when (
+                exception is IOException
+                || exception is UnauthorizedAccessException)
+            {
+                throw new IOException(
+                    "The attachment was removed from the issue, but its file could not be deleted: "
+                        + path,
+                    exception);
+            }
+        }
+
+        public void OpenAttachment(IssueAttachment attachment)
+        {
+            var path = GetAttachmentPath(attachment);
+            if (!File.Exists(path))
+            {
+                throw new FileNotFoundException(
+                    "The attached file is missing from storage.",
+                    path);
+            }
+
+            Process.Start(new ProcessStartInfo(path) { UseShellExecute = true });
+        }
+
+        public void ExportAttachmentAs(IssueAttachment attachment, string destinationPath)
+        {
+            if (string.IsNullOrWhiteSpace(destinationPath))
+            {
+                throw new ArgumentException("Destination file path is required.", nameof(destinationPath));
+            }
+
+            var path = GetAttachmentPath(attachment);
+            if (!File.Exists(path))
+            {
+                throw new FileNotFoundException(
+                    "The attached file is missing from storage.",
+                    path);
+            }
+
+            var directory = Path.GetDirectoryName(destinationPath);
+            if (!string.IsNullOrWhiteSpace(directory) && !Directory.Exists(directory))
+            {
+                Directory.CreateDirectory(directory);
+            }
+
+            File.Copy(path, destinationPath, true);
+        }
+
+        public string GetAttachmentPath(IssueAttachment attachment)
+        {
+            if (attachment == null)
+            {
+                throw new ArgumentNullException(nameof(attachment));
+            }
+
+            var expected = IssueDatabase.GetRelativeAttachmentPath(
+                attachment.IssueId,
+                attachment.Id,
+                attachment.FileExtension);
+            if (!string.Equals(attachment.RelativePath, expected, StringComparison.Ordinal))
+            {
+                throw new InvalidDataException("The database contains an invalid attachment path.");
+            }
+
+            return GetAttachmentPath(attachment.IssueId, attachment.Id, attachment.FileExtension);
+        }
+
+        private string GetAttachmentPath(Guid issueId, Guid attachmentId, string fileExtension)
+        {
+            var ext = (fileExtension ?? string.Empty).Trim().ToLowerInvariant();
+            if (ext.Length > 0 && !ext.StartsWith(".", StringComparison.Ordinal))
+            {
+                ext = "." + ext;
+            }
+
+            return Path.Combine(
+                _database.ImageStorageDirectory,
+                "files",
+                issueId.ToString("D"),
+                attachmentId.ToString("D") + ext);
+        }
+
+        private static void TryDeleteFile(string path)
+        {
+            try
+            {
+                if (!string.IsNullOrWhiteSpace(path) && File.Exists(path))
+                {
+                    File.Delete(path);
+                }
+            }
+            catch
+            {
+            }
+        }
+    }
+}

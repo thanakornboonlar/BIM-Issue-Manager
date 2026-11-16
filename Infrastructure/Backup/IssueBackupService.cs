@@ -417,6 +417,17 @@ namespace BIMIssueManager.AddIn.Infrastructure.Backup
 
                         version++;
                     }
+
+                    if (version == 13)
+                    {
+                        using (var transaction = connection.BeginTransaction())
+                        {
+                            IssueDatabase.MigrateVersion13To14(connection, transaction);
+                            transaction.Commit();
+                        }
+
+                        version++;
+                    }
                 }
 
                 var requiredColumns = new Dictionary<string, string[]>
@@ -455,6 +466,18 @@ namespace BIMIssueManager.AddIn.Infrastructure.Backup
                     {
                         "IssueWatchers",
                         new[] { "IssueId", "WatcherName" }
+                    },
+                    {
+                        "CustomFieldDefinitions",
+                        new[] { "Id", "Name", "FieldType", "OptionsText", "DisplayOrder", "IsRequired", "IsActive", "CreatedAtUtc" }
+                    },
+                    {
+                        "IssueCustomFieldValues",
+                        new[] { "IssueId", "FieldId", "ValueText" }
+                    },
+                    {
+                        "IssueAttachments",
+                        new[] { "Id", "IssueId", "OriginalFileName", "RelativePath", "FileSizeBytes", "CreatedAtUtc" }
                     }
                 };
                 foreach (var table in requiredColumns)
@@ -525,6 +548,49 @@ namespace BIMIssueManager.AddIn.Infrastructure.Backup
                             {
                                 throw new InvalidDataException(
                                     "A snapshot referenced by the database is missing from the backup.");
+                            }
+                        }
+                    }
+                }
+
+                using (var command = connection.CreateCommand())
+                {
+                    command.CommandText =
+                        "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'IssueAttachments';";
+                    if (command.ExecuteScalar() != null)
+                    {
+                        command.CommandText =
+                            "SELECT Id, IssueId, OriginalFileName, RelativePath FROM IssueAttachments;";
+                        using (var reader = command.ExecuteReader())
+                        {
+                            while (reader.Read())
+                            {
+                                Guid attId;
+                                Guid issueId;
+                                var origName = reader.IsDBNull(2) ? string.Empty : reader.GetString(2);
+                                var relPath = reader.IsDBNull(3) ? string.Empty : reader.GetString(3);
+                                var ext = Path.GetExtension(origName) ?? string.Empty;
+                                if (!Guid.TryParse(reader.GetString(0), out attId)
+                                    || !Guid.TryParse(reader.GetString(1), out issueId)
+                                    || !string.Equals(
+                                        relPath,
+                                        IssueDatabase.GetRelativeAttachmentPath(issueId, attId, ext),
+                                        StringComparison.Ordinal))
+                                {
+                                    throw new InvalidDataException(
+                                        "The backup contains an invalid issue attachment reference.");
+                                }
+
+                                var attPath = Path.Combine(
+                                    attachmentDirectory,
+                                    "files",
+                                    issueId.ToString("D"),
+                                    attId.ToString("D") + ext.ToLowerInvariant());
+                                if (!File.Exists(attPath))
+                                {
+                                    throw new InvalidDataException(
+                                        "An attachment file referenced by the database is missing from the backup.");
+                                }
                             }
                         }
                     }

@@ -12,7 +12,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
 {
     public sealed class IssueDatabase
     {
-        internal const int CurrentSchemaVersion = 13;
+        internal const int CurrentSchemaVersion = 14;
         private readonly string _connectionString;
 
         public string DatabasePath { get; }
@@ -47,6 +47,9 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
             using (var transaction = connection.BeginTransaction())
             {
                 var issueNumber = InsertIssue(connection, transaction, issue);
+                var fieldNames = issue.CustomFieldValues != null && issue.CustomFieldValues.Count > 0
+                    ? LoadCustomFieldNamesById(connection, transaction)
+                    : null;
                 InsertHistory(
                     connection,
                     transaction,
@@ -54,7 +57,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
                     IssueHistoryAction.Created,
                     GetActorName(),
                     issue.CreatedAtUtc,
-                    CreateCreationChanges(issue));
+                    CreateCreationChanges(issue, fieldNames));
                 transaction.Commit();
                 issue.AssignIssueNumber(issueNumber);
             }
@@ -101,6 +104,9 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
                 }
 
                 var issueNumber = InsertIssue(connection, transaction, issue);
+                var fieldNames = issue.CustomFieldValues != null && issue.CustomFieldValues.Count > 0
+                    ? LoadCustomFieldNamesById(connection, transaction)
+                    : null;
                 InsertHistory(
                     connection,
                     transaction,
@@ -108,7 +114,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
                     IssueHistoryAction.Created,
                     GetActorName(),
                     issue.CreatedAtUtc,
-                    CreateCreationChanges(issue));
+                    CreateCreationChanges(issue, fieldNames));
 
                 transaction.Commit();
                 issue.AssignIssueNumber(issueNumber);
@@ -179,6 +185,9 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
                     }
 
                     var issueNumber = InsertIssue(connection, transaction, issue);
+                    var fieldNames = issue.CustomFieldValues != null && issue.CustomFieldValues.Count > 0
+                        ? LoadCustomFieldNamesById(connection, transaction)
+                        : null;
                     InsertHistory(
                         connection,
                         transaction,
@@ -186,7 +195,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
                         IssueHistoryAction.Created,
                         GetActorName(),
                         issue.CreatedAtUtc,
-                        CreateCreationChanges(issue));
+                        CreateCreationChanges(issue, fieldNames));
                     insertedIssueNumbers.Add(
                         new KeyValuePair<Issue, long>(issue, issueNumber));
                     addedCount++;
@@ -245,7 +254,8 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
             using (var transaction = connection.BeginTransaction())
             {
                 var previousIssue = GetIssue(connection, transaction, issue.Id);
-                var changes = CreateUpdateChanges(previousIssue, issue);
+                var fieldNames = LoadCustomFieldNamesById(connection, transaction);
+                var changes = CreateUpdateChanges(previousIssue, issue, fieldNames);
 
                 using (var command = connection.CreateCommand())
                 {
@@ -283,6 +293,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
                 }
 
                 ReplaceWatchers(connection, transaction, issue.Id, issue.Watchers);
+                ReplaceCustomFieldValues(connection, transaction, issue.Id, issue.CustomFieldValues);
 
                 if (changes.Count > 0)
                 {
@@ -366,7 +377,9 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
                           DELETE FROM IssueHistory WHERE IssueId = @IssueId;
                           DELETE FROM IssueImages WHERE IssueId = @IssueId;
                           DELETE FROM IssueComments WHERE IssueId = @IssueId;
-                          DELETE FROM IssueWatchers WHERE IssueId = @IssueId;";
+                          DELETE FROM IssueWatchers WHERE IssueId = @IssueId;
+                          DELETE FROM IssueCustomFieldValues WHERE IssueId = @IssueId;
+                          DELETE FROM IssueAttachments WHERE IssueId = @IssueId;";
                     command.Parameters.AddWithValue("@IssueId", issueId.ToString("D"));
                     command.ExecuteNonQuery();
                 }
@@ -1011,6 +1024,420 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
                 + ".png";
         }
 
+        public static string GetRelativeAttachmentPath(
+            Guid issueId,
+            Guid attachmentId,
+            string fileExtension)
+        {
+            if (issueId == Guid.Empty)
+            {
+                throw new ArgumentException("Issue ID is required.", nameof(issueId));
+            }
+
+            if (attachmentId == Guid.Empty)
+            {
+                throw new ArgumentException("Attachment ID is required.", nameof(attachmentId));
+            }
+
+            var ext = (fileExtension ?? string.Empty).Trim().ToLowerInvariant();
+            if (ext.Length > 0 && !ext.StartsWith(".", StringComparison.Ordinal))
+            {
+                ext = "." + ext;
+            }
+
+            if (ext.IndexOf('/') >= 0 || ext.IndexOf('\\') >= 0)
+            {
+                throw new ArgumentException("Invalid file extension.", nameof(fileExtension));
+            }
+
+            return "files/"
+                + issueId.ToString("D")
+                + "/"
+                + attachmentId.ToString("D")
+                + ext;
+        }
+
+        public IList<CustomFieldDefinition> GetCustomFieldDefinitions(bool activeOnly = false)
+        {
+            var result = new List<CustomFieldDefinition>();
+            using (var connection = OpenConnection())
+            using (var command = connection.CreateCommand())
+            {
+                command.CommandText = activeOnly
+                    ? @"SELECT Id, Name, FieldType, OptionsText, DisplayOrder, IsRequired, IsActive, CreatedAtUtc
+                        FROM CustomFieldDefinitions
+                        WHERE IsActive = 1
+                        ORDER BY DisplayOrder, Name;"
+                    : @"SELECT Id, Name, FieldType, OptionsText, DisplayOrder, IsRequired, IsActive, CreatedAtUtc
+                        FROM CustomFieldDefinitions
+                        ORDER BY DisplayOrder, Name;";
+                using (var reader = command.ExecuteReader())
+                {
+                    while (reader.Read())
+                    {
+                        result.Add(new CustomFieldDefinition
+                        {
+                            Id = Guid.Parse(reader.GetString(0)),
+                            Name = reader.GetString(1),
+                            FieldType = ParseEnum<CustomFieldType>(reader.GetString(2)),
+                            Options = CustomFieldDefinition.ParseOptionsText(
+                                reader.IsDBNull(3) ? string.Empty : reader.GetString(3)).ToList(),
+                            DisplayOrder = Convert.ToInt32(reader.GetValue(4), CultureInfo.InvariantCulture),
+                            IsRequired = Convert.ToInt64(reader.GetValue(5), CultureInfo.InvariantCulture) != 0,
+                            IsActive = Convert.ToInt64(reader.GetValue(6), CultureInfo.InvariantCulture) != 0,
+                            CreatedAtUtc = ParseUtc(reader.GetString(7))
+                        });
+                    }
+                }
+            }
+
+            return result;
+        }
+
+        public void SaveCustomFieldDefinitions(IList<CustomFieldDefinition> definitions)
+        {
+            if (definitions == null)
+            {
+                throw new ArgumentNullException(nameof(definitions));
+            }
+
+            var normalized = new List<CustomFieldDefinition>();
+            var seenNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            for (int index = 0; index < definitions.Count; index++)
+            {
+                var item = definitions[index];
+                if (item == null || string.IsNullOrWhiteSpace(item.Name))
+                {
+                    throw new ArgumentException("Each custom field must have a name.", nameof(definitions));
+                }
+
+                var trimmedName = item.Name.Trim();
+                if (!seenNames.Add(trimmedName))
+                {
+                    throw new ArgumentException(
+                        "Duplicate custom field name: " + trimmedName,
+                        nameof(definitions));
+                }
+
+                var clone = item.Clone();
+                clone.Name = trimmedName;
+                clone.DisplayOrder = index;
+                if (clone.CreatedAtUtc.Kind != DateTimeKind.Utc)
+                {
+                    clone.CreatedAtUtc = DateTime.UtcNow;
+                }
+
+                normalized.Add(clone);
+            }
+
+            using (var connection = OpenConnection())
+            using (var transaction = connection.BeginTransaction())
+            {
+                var keepIds = new HashSet<Guid>(normalized.Select(d => d.Id));
+                var existingIds = new List<Guid>();
+                using (var selectCmd = connection.CreateCommand())
+                {
+                    selectCmd.Transaction = transaction;
+                    selectCmd.CommandText = "SELECT Id FROM CustomFieldDefinitions;";
+                    using (var reader = selectCmd.ExecuteReader())
+                    {
+                        while (reader.Read())
+                        {
+                            existingIds.Add(Guid.Parse(reader.GetString(0)));
+                        }
+                    }
+                }
+
+                foreach (var oldId in existingIds)
+                {
+                    if (!keepIds.Contains(oldId))
+                    {
+                        using (var delValCmd = connection.CreateCommand())
+                        {
+                            delValCmd.Transaction = transaction;
+                            delValCmd.CommandText =
+                                @"DELETE FROM IssueCustomFieldValues WHERE FieldId = @FieldId;
+                                  DELETE FROM CustomFieldDefinitions WHERE Id = @FieldId;";
+                            delValCmd.Parameters.AddWithValue("@FieldId", oldId.ToString("D"));
+                            delValCmd.ExecuteNonQuery();
+                        }
+                    }
+                }
+
+                foreach (var def in normalized)
+                {
+                    using (var upsertCmd = connection.CreateCommand())
+                    {
+                        upsertCmd.Transaction = transaction;
+                        upsertCmd.CommandText =
+                            @"INSERT INTO CustomFieldDefinitions
+                                  (Id, Name, FieldType, OptionsText, DisplayOrder, IsRequired, IsActive, CreatedAtUtc)
+                              VALUES
+                                  (@Id, @Name, @FieldType, @OptionsText, @DisplayOrder, @IsRequired, @IsActive, @CreatedAtUtc)
+                              ON CONFLICT(Id) DO UPDATE SET
+                                  Name = excluded.Name,
+                                  FieldType = excluded.FieldType,
+                                  OptionsText = excluded.OptionsText,
+                                  DisplayOrder = excluded.DisplayOrder,
+                                  IsRequired = excluded.IsRequired,
+                                  IsActive = excluded.IsActive;";
+                        upsertCmd.Parameters.AddWithValue("@Id", def.Id.ToString("D"));
+                        upsertCmd.Parameters.AddWithValue("@Name", def.Name);
+                        upsertCmd.Parameters.AddWithValue("@FieldType", def.FieldType.ToString());
+                        upsertCmd.Parameters.AddWithValue("@OptionsText", def.OptionsText);
+                        upsertCmd.Parameters.AddWithValue("@DisplayOrder", def.DisplayOrder);
+                        upsertCmd.Parameters.AddWithValue("@IsRequired", def.IsRequired ? 1 : 0);
+                        upsertCmd.Parameters.AddWithValue("@IsActive", def.IsActive ? 1 : 0);
+                        upsertCmd.Parameters.AddWithValue("@CreatedAtUtc", FormatUtc(def.CreatedAtUtc));
+                        upsertCmd.ExecuteNonQuery();
+                    }
+                }
+
+                transaction.Commit();
+            }
+        }
+
+        public IssueAttachment AddIssueAttachment(
+            Guid issueId,
+            Guid attachmentId,
+            string originalFileName,
+            long fileSizeBytes)
+        {
+            if (issueId == Guid.Empty)
+            {
+                throw new ArgumentException("Issue ID is required.", nameof(issueId));
+            }
+
+            if (attachmentId == Guid.Empty)
+            {
+                throw new ArgumentException("Attachment ID is required.", nameof(attachmentId));
+            }
+
+            if (string.IsNullOrWhiteSpace(originalFileName))
+            {
+                throw new ArgumentException("File name is required.", nameof(originalFileName));
+            }
+
+            var safeName = Path.GetFileName(originalFileName.Trim());
+            var relativePath = GetRelativeAttachmentPath(
+                issueId,
+                attachmentId,
+                Path.GetExtension(safeName));
+            var createdAtUtc = DateTime.UtcNow;
+
+            using (var connection = OpenConnection())
+            using (var transaction = connection.BeginTransaction())
+            {
+                using (var command = connection.CreateCommand())
+                {
+                    command.Transaction = transaction;
+                    command.CommandText =
+                        @"INSERT INTO IssueAttachments
+                              (Id, IssueId, OriginalFileName, RelativePath, FileSizeBytes, CreatedAtUtc)
+                          SELECT @Id, @IssueId, @OriginalFileName, @RelativePath, @FileSizeBytes, @CreatedAtUtc
+                          WHERE EXISTS (SELECT 1 FROM Issues WHERE Id = @IssueId);";
+                    command.Parameters.AddWithValue("@Id", attachmentId.ToString("D"));
+                    command.Parameters.AddWithValue("@IssueId", issueId.ToString("D"));
+                    command.Parameters.AddWithValue("@OriginalFileName", safeName);
+                    command.Parameters.AddWithValue("@RelativePath", relativePath);
+                    command.Parameters.AddWithValue("@FileSizeBytes", fileSizeBytes);
+                    command.Parameters.AddWithValue("@CreatedAtUtc", FormatUtc(createdAtUtc));
+
+                    if (command.ExecuteNonQuery() != 1)
+                    {
+                        throw new InvalidOperationException(
+                            "The file could not be attached because the issue no longer exists.");
+                    }
+                }
+
+                UpdateIssueImageTimestamp(connection, transaction, issueId, createdAtUtc);
+                InsertHistory(
+                    connection,
+                    transaction,
+                    issueId,
+                    IssueHistoryAction.Updated,
+                    GetActorName(),
+                    createdAtUtc,
+                    new List<IssueHistoryChange>
+                    {
+                        new IssueHistoryChange("Attachments", null, safeName)
+                    });
+                transaction.Commit();
+            }
+
+            return new IssueAttachment(
+                attachmentId,
+                issueId,
+                safeName,
+                relativePath,
+                fileSizeBytes,
+                createdAtUtc);
+        }
+
+        public IList<IssueAttachment> GetIssueAttachments(Guid issueId)
+        {
+            if (issueId == Guid.Empty)
+            {
+                throw new ArgumentException("Issue ID is required.", nameof(issueId));
+            }
+
+            var list = new List<IssueAttachment>();
+            using (var connection = OpenConnection())
+            using (var command = connection.CreateCommand())
+            {
+                command.CommandText =
+                    @"SELECT Id, IssueId, OriginalFileName, RelativePath, FileSizeBytes, CreatedAtUtc
+                      FROM IssueAttachments
+                      WHERE IssueId = @IssueId
+                      ORDER BY CreatedAtUtc DESC, rowid DESC;";
+                command.Parameters.AddWithValue("@IssueId", issueId.ToString("D"));
+                using (var reader = command.ExecuteReader())
+                {
+                    while (reader.Read())
+                    {
+                        var attId = Guid.Parse(reader.GetString(0));
+                        var storedIssueId = Guid.Parse(reader.GetString(1));
+                        var origName = reader.GetString(2);
+                        var relPath = reader.GetString(3);
+                        var expected = GetRelativeAttachmentPath(
+                            storedIssueId,
+                            attId,
+                            Path.GetExtension(origName));
+                        if (!string.Equals(relPath, expected, StringComparison.Ordinal))
+                        {
+                            throw new InvalidDataException(
+                                "The database contains an invalid attachment path.");
+                        }
+
+                        list.Add(new IssueAttachment(
+                            attId,
+                            storedIssueId,
+                            origName,
+                            relPath,
+                            Convert.ToInt64(reader.GetValue(4), CultureInfo.InvariantCulture),
+                            ParseUtc(reader.GetString(5))));
+                    }
+                }
+            }
+
+            return list;
+        }
+
+        public IDictionary<Guid, int> GetAttachmentCounts()
+        {
+            var counts = new Dictionary<Guid, int>();
+            using (var connection = OpenConnection())
+            using (var command = connection.CreateCommand())
+            {
+                command.CommandText =
+                    @"SELECT IssueId, COUNT(*)
+                      FROM IssueAttachments
+                      GROUP BY IssueId;";
+                using (var reader = command.ExecuteReader())
+                {
+                    while (reader.Read())
+                    {
+                        Guid issueId;
+                        if (Guid.TryParse(reader.GetString(0), out issueId))
+                        {
+                            counts[issueId] = Convert.ToInt32(
+                                reader.GetValue(1),
+                                CultureInfo.InvariantCulture);
+                        }
+                    }
+                }
+            }
+
+            return counts;
+        }
+
+        public IssueAttachment DeleteIssueAttachment(Guid issueId, Guid attachmentId)
+        {
+            if (issueId == Guid.Empty)
+            {
+                throw new ArgumentException("Issue ID is required.", nameof(issueId));
+            }
+
+            if (attachmentId == Guid.Empty)
+            {
+                throw new ArgumentException("Attachment ID is required.", nameof(attachmentId));
+            }
+
+            var occurredAtUtc = DateTime.UtcNow;
+            using (var connection = OpenConnection())
+            using (var transaction = connection.BeginTransaction())
+            {
+                IssueAttachment attachment = null;
+                using (var selectCmd = connection.CreateCommand())
+                {
+                    selectCmd.Transaction = transaction;
+                    selectCmd.CommandText =
+                        @"SELECT OriginalFileName, RelativePath, FileSizeBytes, CreatedAtUtc
+                          FROM IssueAttachments
+                          WHERE IssueId = @IssueId AND Id = @Id;";
+                    selectCmd.Parameters.AddWithValue("@IssueId", issueId.ToString("D"));
+                    selectCmd.Parameters.AddWithValue("@Id", attachmentId.ToString("D"));
+                    using (var reader = selectCmd.ExecuteReader())
+                    {
+                        if (!reader.Read())
+                        {
+                            throw new InvalidOperationException(
+                                "The attachment could not be deleted because it no longer exists.");
+                        }
+
+                        var origName = reader.GetString(0);
+                        var relPath = reader.GetString(1);
+                        var expected = GetRelativeAttachmentPath(
+                            issueId,
+                            attachmentId,
+                            Path.GetExtension(origName));
+                        if (!string.Equals(relPath, expected, StringComparison.Ordinal))
+                        {
+                            throw new InvalidDataException(
+                                "The database contains an invalid attachment path.");
+                        }
+
+                        attachment = new IssueAttachment(
+                            attachmentId,
+                            issueId,
+                            origName,
+                            relPath,
+                            Convert.ToInt64(reader.GetValue(2), CultureInfo.InvariantCulture),
+                            ParseUtc(reader.GetString(3)));
+                    }
+                }
+
+                using (var delCmd = connection.CreateCommand())
+                {
+                    delCmd.Transaction = transaction;
+                    delCmd.CommandText =
+                        "DELETE FROM IssueAttachments WHERE IssueId = @IssueId AND Id = @Id;";
+                    delCmd.Parameters.AddWithValue("@IssueId", issueId.ToString("D"));
+                    delCmd.Parameters.AddWithValue("@Id", attachmentId.ToString("D"));
+                    if (delCmd.ExecuteNonQuery() != 1)
+                    {
+                        throw new InvalidOperationException(
+                            "The attachment could not be deleted because it no longer exists.");
+                    }
+                }
+
+                UpdateIssueImageTimestamp(connection, transaction, issueId, occurredAtUtc);
+                InsertHistory(
+                    connection,
+                    transaction,
+                    issueId,
+                    IssueHistoryAction.Updated,
+                    GetActorName(),
+                    occurredAtUtc,
+                    new List<IssueHistoryChange>
+                    {
+                        new IssueHistoryChange("Attachments", attachment.OriginalFileName, null)
+                    });
+                transaction.Commit();
+                return attachment;
+            }
+        }
+
         public IssueComment AddComment(
             Guid issueId,
             string body,
@@ -1156,6 +1583,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
             using (var connection = OpenConnection())
             {
                 var watchersByIssue = LoadAllWatchers(connection);
+                var customValuesByIssue = LoadAllCustomFieldValues(connection);
                 using (var command = connection.CreateCommand())
                 {
                     command.CommandText =
@@ -1173,7 +1601,9 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
                             Guid id = Guid.Parse(reader.GetString(0));
                             List<string> watchers;
                             watchersByIssue.TryGetValue(id, out watchers);
-                            issues.Add(ReadIssue(reader, watchers));
+                            Dictionary<Guid, string> cfValues;
+                            customValuesByIssue.TryGetValue(id, out cfValues);
+                            issues.Add(ReadIssue(reader, watchers, cfValues));
                         }
                     }
                 }
@@ -1519,6 +1949,18 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
                 version = 13;
             }
 
+            if (version == 13)
+            {
+                using (var connection = OpenConnection())
+                using (var transaction = connection.BeginTransaction())
+                {
+                    MigrateVersion13To14(connection, transaction);
+                    transaction.Commit();
+                }
+
+                version = 14;
+            }
+
             if (version != CurrentSchemaVersion)
             {
                 throw new InvalidDataException(
@@ -1698,6 +2140,53 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
             }
         }
 
+        /// <summary>
+        /// Adds CustomFieldDefinitions, IssueCustomFieldValues, and IssueAttachments tables.
+        /// </summary>
+        internal static void MigrateVersion13To14(
+            SQLiteConnection connection,
+            SQLiteTransaction transaction)
+        {
+            using (var command = connection.CreateCommand())
+            {
+                command.Transaction = transaction;
+                command.CommandText =
+                    @"CREATE TABLE IF NOT EXISTS CustomFieldDefinitions
+                      (
+                          Id TEXT NOT NULL PRIMARY KEY,
+                          Name TEXT NOT NULL UNIQUE CHECK (length(trim(Name)) > 0),
+                          FieldType TEXT NOT NULL CHECK (FieldType IN ('Text', 'Dropdown', 'Number', 'Date', 'Checkbox')),
+                          OptionsText TEXT NOT NULL DEFAULT '',
+                          DisplayOrder INTEGER NOT NULL DEFAULT 0,
+                          IsRequired INTEGER NOT NULL DEFAULT 0,
+                          IsActive INTEGER NOT NULL DEFAULT 1,
+                          CreatedAtUtc TEXT NOT NULL
+                      );
+                      CREATE TABLE IF NOT EXISTS IssueCustomFieldValues
+                      (
+                          IssueId TEXT NOT NULL,
+                          FieldId TEXT NOT NULL,
+                          ValueText TEXT NOT NULL DEFAULT '',
+                          PRIMARY KEY (IssueId, FieldId)
+                      );
+                      CREATE INDEX IF NOT EXISTS IX_IssueCustomFieldValues_FieldId
+                      ON IssueCustomFieldValues (FieldId);
+                      CREATE TABLE IF NOT EXISTS IssueAttachments
+                      (
+                          Id TEXT NOT NULL PRIMARY KEY,
+                          IssueId TEXT NOT NULL,
+                          OriginalFileName TEXT NOT NULL CHECK (length(trim(OriginalFileName)) > 0),
+                          RelativePath TEXT NOT NULL,
+                          FileSizeBytes INTEGER NOT NULL CHECK (FileSizeBytes >= 0),
+                          CreatedAtUtc TEXT NOT NULL
+                      );
+                      CREATE INDEX IF NOT EXISTS IX_IssueAttachments_IssueId
+                      ON IssueAttachments (IssueId, CreatedAtUtc);
+                      UPDATE SchemaInfo SET Version = 14 WHERE Id = 1;";
+                command.ExecuteNonQuery();
+            }
+        }
+
         private static string FormatImageOrder(IEnumerable<Guid> imageIds)
         {
             return string.Join(
@@ -1758,6 +2247,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
             }
 
             ReplaceWatchers(connection, transaction, issue.Id, issue.Watchers);
+            ReplaceCustomFieldValues(connection, transaction, issue.Id, issue.CustomFieldValues);
             return issueNumber;
         }
 
@@ -1799,6 +2289,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
             Guid issueId)
         {
             var watchers = GetWatchers(connection, transaction, issueId);
+            var customValues = GetCustomFieldValues(connection, transaction, issueId);
             using (var command = connection.CreateCommand())
             {
                 command.Transaction = transaction;
@@ -1819,7 +2310,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
                             "The issue could not be updated because it does not exist.");
                     }
 
-                    return ReadIssue(reader, watchers);
+                    return ReadIssue(reader, watchers, customValues);
                 }
             }
         }
@@ -1847,7 +2338,8 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
 
         private static Issue ReadIssue(
             SQLiteDataReader reader,
-            IEnumerable<string> watchers = null)
+            IEnumerable<string> watchers = null,
+            IEnumerable<KeyValuePair<Guid, string>> customFieldValues = null)
         {
             return new Issue(
                 Guid.Parse(reader.GetString(0)),
@@ -1873,7 +2365,127 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
                 reader.IsDBNull(20) ? string.Empty : reader.GetString(20),
                 reader.IsDBNull(21) ? (DateTime?)null : ParseDueDate(reader.GetString(21)),
                 reader.IsDBNull(22) || Convert.ToInt64(reader.GetValue(22), CultureInfo.InvariantCulture) != 0,
-                watchers);
+                watchers,
+                customFieldValues);
+        }
+
+        private static Dictionary<Guid, Dictionary<Guid, string>> LoadAllCustomFieldValues(
+            SQLiteConnection connection)
+        {
+            var result = new Dictionary<Guid, Dictionary<Guid, string>>();
+            using (var command = connection.CreateCommand())
+            {
+                command.CommandText =
+                    "SELECT IssueId, FieldId, ValueText FROM IssueCustomFieldValues;";
+                using (var reader = command.ExecuteReader())
+                {
+                    while (reader.Read())
+                    {
+                        Guid issueId = Guid.Parse(reader.GetString(0));
+                        Guid fieldId = Guid.Parse(reader.GetString(1));
+                        string val = reader.IsDBNull(2) ? string.Empty : reader.GetString(2);
+                        Dictionary<Guid, string> map;
+                        if (!result.TryGetValue(issueId, out map))
+                        {
+                            map = new Dictionary<Guid, string>();
+                            result.Add(issueId, map);
+                        }
+
+                        map[fieldId] = val;
+                    }
+                }
+            }
+
+            return result;
+        }
+
+        private static Dictionary<Guid, string> GetCustomFieldValues(
+            SQLiteConnection connection,
+            SQLiteTransaction transaction,
+            Guid issueId)
+        {
+            var result = new Dictionary<Guid, string>();
+            using (var command = connection.CreateCommand())
+            {
+                command.Transaction = transaction;
+                command.CommandText =
+                    @"SELECT FieldId, ValueText
+                      FROM IssueCustomFieldValues
+                      WHERE IssueId = @IssueId;";
+                command.Parameters.AddWithValue("@IssueId", issueId.ToString("D"));
+                using (var reader = command.ExecuteReader())
+                {
+                    while (reader.Read())
+                    {
+                        result[Guid.Parse(reader.GetString(0))] =
+                            reader.IsDBNull(1) ? string.Empty : reader.GetString(1);
+                    }
+                }
+            }
+
+            return result;
+        }
+
+        private static void ReplaceCustomFieldValues(
+            SQLiteConnection connection,
+            SQLiteTransaction transaction,
+            Guid issueId,
+            IReadOnlyDictionary<Guid, string> values)
+        {
+            using (var delCmd = connection.CreateCommand())
+            {
+                delCmd.Transaction = transaction;
+                delCmd.CommandText =
+                    "DELETE FROM IssueCustomFieldValues WHERE IssueId = @IssueId;";
+                delCmd.Parameters.AddWithValue("@IssueId", issueId.ToString("D"));
+                delCmd.ExecuteNonQuery();
+            }
+
+            if (values == null || values.Count == 0)
+            {
+                return;
+            }
+
+            foreach (var pair in values)
+            {
+                if (pair.Key == Guid.Empty || string.IsNullOrWhiteSpace(pair.Value))
+                {
+                    continue;
+                }
+
+                using (var insCmd = connection.CreateCommand())
+                {
+                    insCmd.Transaction = transaction;
+                    insCmd.CommandText =
+                        @"INSERT INTO IssueCustomFieldValues (IssueId, FieldId, ValueText)
+                          VALUES (@IssueId, @FieldId, @ValueText);";
+                    insCmd.Parameters.AddWithValue("@IssueId", issueId.ToString("D"));
+                    insCmd.Parameters.AddWithValue("@FieldId", pair.Key.ToString("D"));
+                    insCmd.Parameters.AddWithValue("@ValueText", pair.Value.Trim());
+                    insCmd.ExecuteNonQuery();
+                }
+            }
+        }
+
+        private static Dictionary<Guid, string> LoadCustomFieldNamesById(
+            SQLiteConnection connection,
+            SQLiteTransaction transaction)
+        {
+            var names = new Dictionary<Guid, string>();
+            using (var command = connection.CreateCommand())
+            {
+                command.Transaction = transaction;
+                command.CommandText = "SELECT Id, Name FROM CustomFieldDefinitions;";
+                using (var reader = command.ExecuteReader())
+                {
+                    while (reader.Read())
+                    {
+                        names[Guid.Parse(reader.GetString(0))] = reader.GetString(1);
+                    }
+                }
+            }
+
+            return names;
         }
 
         private static Dictionary<Guid, List<string>> LoadAllWatchers(SQLiteConnection connection)
@@ -2023,9 +2635,11 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
             }
         }
 
-        private static IList<IssueHistoryChange> CreateCreationChanges(Issue issue)
+        private static IList<IssueHistoryChange> CreateCreationChanges(
+            Issue issue,
+            IDictionary<Guid, string> customFieldNames = null)
         {
-            return new List<IssueHistoryChange>
+            var changes = new List<IssueHistoryChange>
             {
                 new IssueHistoryChange("Title", null, issue.Title),
                 new IssueHistoryChange("Description", null, issue.Description),
@@ -2058,11 +2672,30 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
                     issue.IsPublished ? "Published" : "Draft"),
                 new IssueHistoryChange("Watchers", null, issue.WatchersDisplay)
             };
+
+            if (issue.CustomFieldValues != null && issue.CustomFieldValues.Count > 0)
+            {
+                foreach (var pair in issue.CustomFieldValues)
+                {
+                    if (string.IsNullOrWhiteSpace(pair.Value))
+                    {
+                        continue;
+                    }
+
+                    string label = customFieldNames != null && customFieldNames.TryGetValue(pair.Key, out string n)
+                        ? "CF:" + n
+                        : "CF:" + pair.Key.ToString("D");
+                    changes.Add(new IssueHistoryChange(label, null, pair.Value));
+                }
+            }
+
+            return changes;
         }
 
         private static IList<IssueHistoryChange> CreateUpdateChanges(
             Issue previousIssue,
-            Issue updatedIssue)
+            Issue updatedIssue,
+            IDictionary<Guid, string> customFieldNames = null)
         {
             var changes = new List<IssueHistoryChange>();
             AddChangeIfDifferent(changes, "Title", previousIssue.Title, updatedIssue.Title);
@@ -2130,6 +2763,28 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
                 previousIssue.IsPublished ? "Published" : "Draft",
                 updatedIssue.IsPublished ? "Published" : "Draft");
             AddChangeIfDifferent(changes, "Watchers", previousIssue.WatchersDisplay, updatedIssue.WatchersDisplay);
+
+            var allFieldIds = new HashSet<Guid>();
+            if (previousIssue.CustomFieldValues != null)
+            {
+                foreach (var k in previousIssue.CustomFieldValues.Keys) allFieldIds.Add(k);
+            }
+
+            if (updatedIssue.CustomFieldValues != null)
+            {
+                foreach (var k in updatedIssue.CustomFieldValues.Keys) allFieldIds.Add(k);
+            }
+
+            foreach (var fieldId in allFieldIds)
+            {
+                string prevVal = previousIssue.GetCustomFieldValue(fieldId);
+                string nextVal = updatedIssue.GetCustomFieldValue(fieldId);
+                string label = customFieldNames != null && customFieldNames.TryGetValue(fieldId, out string n)
+                    ? "CF:" + n
+                    : "CF:" + fieldId.ToString("D");
+                AddChangeIfDifferent(changes, label, prevVal, nextVal);
+            }
+
             return changes;
         }
 

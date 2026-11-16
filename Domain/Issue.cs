@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Collections.ObjectModel;
 using System.Globalization;
 
 namespace BIMIssueManager.AddIn.Domain
@@ -133,6 +134,7 @@ namespace BIMIssueManager.AddIn.Domain
                     : string.Join("; ", Watchers);
             }
         }
+        public IReadOnlyDictionary<Guid, string> CustomFieldValues { get; private set; }
         public double? PinX { get; private set; }
         public double? PinY { get; private set; }
         public double? PinZ { get; private set; }
@@ -158,7 +160,8 @@ namespace BIMIssueManager.AddIn.Domain
             string issueSubtype = null,
             DateTime? startDate = null,
             bool isPublished = true,
-            IEnumerable<string> watchers = null)
+            IEnumerable<string> watchers = null,
+            IEnumerable<KeyValuePair<Guid, string>> customFieldValues = null)
         {
             Id = Guid.NewGuid();
             CreatedAtUtc = DateTime.UtcNow;
@@ -173,6 +176,7 @@ namespace BIMIssueManager.AddIn.Domain
             SetTypeAndSubtype(issueType, issueSubtype);
             IsPublished = isPublished;
             SetWatchers(watchers);
+            SetCustomFieldValues(customFieldValues);
             SetPinPosition(pinX, pinY, pinZ);
         }
 
@@ -200,7 +204,8 @@ namespace BIMIssueManager.AddIn.Domain
             string issueSubtype = null,
             DateTime? startDate = null,
             bool isPublished = true,
-            IEnumerable<string> watchers = null)
+            IEnumerable<string> watchers = null,
+            IEnumerable<KeyValuePair<Guid, string>> customFieldValues = null)
         {
             if (id == Guid.Empty)
             {
@@ -231,6 +236,7 @@ namespace BIMIssueManager.AddIn.Domain
             SetTypeAndSubtype(issueType, issueSubtype);
             IsPublished = isPublished;
             SetWatchers(watchers);
+            SetCustomFieldValues(customFieldValues);
             SetPinPosition(pinX, pinY, pinZ);
         }
 
@@ -302,6 +308,38 @@ namespace BIMIssueManager.AddIn.Domain
         public void SetWatchers(IEnumerable<string> watchers)
         {
             Watchers = NormalizeWatchers(watchers);
+        }
+
+        public void SetCustomFieldValues(IEnumerable<KeyValuePair<Guid, string>> values)
+        {
+            var dict = new Dictionary<Guid, string>();
+            if (values != null)
+            {
+                foreach (var pair in values)
+                {
+                    if (pair.Key == Guid.Empty || string.IsNullOrWhiteSpace(pair.Value))
+                    {
+                        continue;
+                    }
+
+                    dict[pair.Key] = pair.Value.Trim();
+                }
+            }
+
+            CustomFieldValues = new ReadOnlyDictionary<Guid, string>(dict);
+        }
+
+        public string GetCustomFieldValue(Guid fieldId)
+        {
+            if (fieldId == Guid.Empty || CustomFieldValues == null)
+            {
+                return string.Empty;
+            }
+
+            string value;
+            return CustomFieldValues.TryGetValue(fieldId, out value)
+                ? value
+                : string.Empty;
         }
 
         public static IReadOnlyList<string> ParseWatchersText(string text)
