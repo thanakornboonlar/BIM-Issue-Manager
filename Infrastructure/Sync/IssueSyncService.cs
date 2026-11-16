@@ -1,0 +1,1159 @@
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.IO;
+using System.IO.Compression;
+using System.Linq;
+using System.Text;
+using System.Xml;
+using BIMIssueManager.AddIn.Domain;
+using BIMIssueManager.AddIn.Infrastructure.Attachments;
+using BIMIssueManager.AddIn.Infrastructure.Images;
+using BIMIssueManager.AddIn.Infrastructure.SQLite;
+using BIMIssueManager.AddIn.Presentation.Localization;
+
+namespace BIMIssueManager.AddIn.Infrastructure.Sync
+{
+    internal sealed class IssueSyncService
+    {
+        private const string ManifestFileName = "sync-manifest.xml";
+        private const int MaxEntries = 25000;
+        private const long MaxEntryBytes = 512L * 1024 * 1024;
+
+        private readonly IssueDatabase _database;
+        private readonly IssueImageService _imageService;
+        private readonly IssueAttachmentService _attachmentService;
+
+        public IssueSyncService(
+            IssueDatabase database,
+            IssueImageService imageService,
+            IssueAttachmentService attachmentService)
+        {
+            _database = database ?? throw new ArgumentNullException(nameof(database));
+            _imageService = imageService ?? throw new ArgumentNullException(nameof(imageService));
+            _attachmentService = attachmentService ?? throw new ArgumentNullException(nameof(attachmentService));
+        }
+
+        public SyncPackageManifest BuildExportManifest(
+            SyncExportScope scope,
+            IList<Issue> filteredIssues,
+            DateTime? sinceUtc,
+            bool includeImages,
+            bool includeAttachments,
+            bool includeTombstones,
+            string modelDisplayName,
+            string modelKey)
+        {
+            var allLocal = _database.GetAll();
+            IEnumerable<Issue> selected;
+
+            switch (scope)
+            {
+                case SyncExportScope.FilteredSubset:
+                    selected = (filteredIssues ?? new List<Issue>()).Where(i => i != null && i.IsPublished);
+                    break;
+
+                case SyncExportScope.AllPublished:
+                    selected = allLocal.Where(i => i.IsPublished);
+                    break;
+
+                case SyncExportScope.IncrementalDelta:
+                default:
+                    selected = sinceUtc.HasValue
+                        ? allLocal.Where(i => i.IsPublished && i.UpdatedAtUtc > sinceUtc.Value)
+                        : allLocal.Where(i => i.IsPublished);
+                    break;
+            }
+
+            var manifest = new SyncPackageManifest
+            {
+                PackageId = Guid.NewGuid(),
+                CreatedAtUtc = DateTime.UtcNow,
+                CreatedBy = string.IsNullOrWhiteSpace(Environment.UserName) ? "User" : Environment.UserName,
+                SourceModelName = modelDisplayName ?? Path.GetFileName(modelKey ?? string.Empty) ?? string.Empty,
+                SourceModelPath = modelKey ?? string.Empty,
+                ModelKeyHash = string.IsNullOrWhiteSpace(modelKey) ? string.Empty : IssueDatabase.GetModelKeyHash(modelKey),
+                SinceUtc = scope == SyncExportScope.IncrementalDelta ? sinceUtc : null,
+                CustomFields = _database.GetCustomFieldDefinitions(activeOnly: false)
+            };
+
+            foreach (var issue in selected)
+            {
+                var rec = new SyncIssueRecord
+                {
+                    Issue = issue,
+                    Comments = _database.GetComments(issue.Id)
+                };
+
+                if (includeImages)
+                {
+                    foreach (var img in _database.GetIssueImages(issue.Id))
+                    {
+                        var diskPath = _imageService.GetImagePath(img);
+                        if (File.Exists(diskPath))
+                        {
+                            rec.Images.Add(new SyncImageEntry
+                            {
+                                Id = img.Id,
+                                ArchivePath = "images/" + issue.Id.ToString("D") + "/" + img.Id.ToString("D") + ".png",
+                                CreatedAtUtc = img.CreatedAtUtc
+                            });
+                        }
+                    }
+                }
+
+                if (includeAttachments)
+                {
+                    foreach (var att in _database.GetIssueAttachments(issue.Id))
+                    {
+                        var diskPath = _attachmentService.GetAttachmentPath(att);
+                        if (File.Exists(diskPath))
+                        {
+                            var ext = (Path.GetExtension(att.OriginalFileName) ?? string.Empty).ToLowerInvariant();
+                            rec.Attachments.Add(new SyncAttachmentEntry
+                            {
+                                Id = att.Id,
+                                OriginalFileName = att.OriginalFileName,
+                                ArchivePath = "files/" + issue.Id.ToString("D") + "/" + att.Id.ToString("D") + ext,
+                                FileSizeBytes = att.FileSizeBytes,
+                                CreatedAtUtc = att.CreatedAtUtc
+                            });
+                        }
+                    }
+                }
+
+                manifest.Issues.Add(rec);
+            }
+
+            if (includeTombstones)
+            {
+                manifest.Tombstones = _database.GetDeletedIssueTombstones(manifest.SinceUtc);
+            }
+
+            return manifest;
+        }
+
+        public SyncPackageManifest ExportPackage(
+            string outputFilePath,
+            SyncExportScope scope,
+            IList<Issue> filteredIssues,
+            DateTime? sinceUtc,
+            bool includeImages,
+            bool includeAttachments,
+            bool includeTombstones,
+            string modelDisplayName,
+            string modelKey)
+        {
+            if (string.IsNullOrWhiteSpace(outputFilePath))
+            {
+                throw new ArgumentException("Output file path is required.", nameof(outputFilePath));
+            }
+
+            var manifest = BuildExportManifest(
+                scope,
+                filteredIssues,
+                sinceUtc,
+                includeImages,
+                includeAttachments,
+                includeTombstones,
+                modelDisplayName,
+                modelKey);
+
+            var stagingDir = Path.Combine(
+                Path.GetTempPath(),
+                "BIMIssueManagerSync_Exp_" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(stagingDir);
+
+            try
+            {
+                WriteManifestXml(manifest, Path.Combine(stagingDir, ManifestFileName));
+
+                foreach (var rec in manifest.Issues)
+                {
+                    foreach (var imgEntry in rec.Images)
+                    {
+                        var src = Path.Combine(
+                            _database.ImageStorageDirectory,
+                            IssueDatabase.GetRelativeImagePath(rec.Issue.Id, imgEntry.Id)
+                                .Replace('/', Path.DirectorySeparatorChar));
+                        if (File.Exists(src))
+                        {
+                            var dst = Path.Combine(stagingDir, imgEntry.ArchivePath.Replace('/', Path.DirectorySeparatorChar));
+                            Directory.CreateDirectory(Path.GetDirectoryName(dst));
+                            File.Copy(src, dst, true);
+                        }
+                    }
+
+                    foreach (var attEntry in rec.Attachments)
+                    {
+                        var src = Path.Combine(
+                            _database.ImageStorageDirectory,
+                            IssueDatabase.GetRelativeAttachmentPath(
+                                rec.Issue.Id,
+                                attEntry.Id,
+                                Path.GetExtension(attEntry.OriginalFileName))
+                                .Replace('/', Path.DirectorySeparatorChar));
+                        if (File.Exists(src))
+                        {
+                            var dst = Path.Combine(stagingDir, attEntry.ArchivePath.Replace('/', Path.DirectorySeparatorChar));
+                            Directory.CreateDirectory(Path.GetDirectoryName(dst));
+                            File.Copy(src, dst, true);
+                        }
+                    }
+                }
+
+                var outDir = Path.GetDirectoryName(outputFilePath);
+                if (!string.IsNullOrWhiteSpace(outDir))
+                {
+                    Directory.CreateDirectory(outDir);
+                }
+
+                var tempZip = outputFilePath + "." + Guid.NewGuid().ToString("N") + ".tmp";
+                try
+                {
+                    ZipFile.CreateFromDirectory(stagingDir, tempZip, CompressionLevel.Optimal, false);
+                    File.Copy(tempZip, outputFilePath, true);
+                }
+                finally
+                {
+                    if (File.Exists(tempZip))
+                    {
+                        File.Delete(tempZip);
+                    }
+                }
+
+                _database.RecordSyncLogEntry(new SyncHistoryEntry
+                {
+                    Direction = "Export",
+                    PartnerOrFile = Path.GetFileName(outputFilePath),
+                    PackageId = manifest.PackageId.ToString("D"),
+                    OccurredAtUtc = DateTime.UtcNow,
+                    WatermarkUtc = manifest.CreatedAtUtc,
+                    ItemSummary = string.Format(
+                        CultureInfo.InvariantCulture,
+                        "{0} issue(s) · {1} deleted",
+                        manifest.Issues.Count,
+                        manifest.Tombstones.Count)
+                });
+
+                return manifest;
+            }
+            finally
+            {
+                TryDeleteDirectory(stagingDir);
+            }
+        }
+
+        public SyncPackageAnalysis AnalyzePackage(
+            string packageFilePath,
+            string currentModelKey,
+            string currentModelDisplayName)
+        {
+            if (string.IsNullOrWhiteSpace(packageFilePath) || !File.Exists(packageFilePath))
+            {
+                throw new FileNotFoundException("The .bimsync package was not found.", packageFilePath);
+            }
+
+            var extractDir = Path.Combine(
+                Path.GetTempPath(),
+                "BIMIssueManagerSync_Imp_" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(extractDir);
+
+            try
+            {
+                ExtractArchiveSafely(packageFilePath, extractDir);
+                var manifestPath = Path.Combine(extractDir, ManifestFileName);
+                if (!File.Exists(manifestPath))
+                {
+                    throw new InvalidDataException("The .bimsync package is missing sync-manifest.xml.");
+                }
+
+                var manifest = ReadManifestXml(manifestPath);
+                var currentHash = string.IsNullOrWhiteSpace(currentModelKey)
+                    ? string.Empty
+                    : IssueDatabase.GetModelKeyHash(currentModelKey);
+                var exactHashMatch = !string.IsNullOrEmpty(currentHash)
+                    && string.Equals(manifest.ModelKeyHash, currentHash, StringComparison.OrdinalIgnoreCase);
+
+                var currentFileName = Path.GetFileName(currentModelKey ?? string.Empty);
+                var sourceFileName = Path.GetFileName(manifest.SourceModelPath ?? string.Empty);
+                var fileNameMatch = (!string.IsNullOrEmpty(currentFileName)
+                        && string.Equals(currentFileName, sourceFileName, StringComparison.OrdinalIgnoreCase))
+                    || (!string.IsNullOrEmpty(currentModelDisplayName)
+                        && string.Equals(currentModelDisplayName, manifest.SourceModelName, StringComparison.OrdinalIgnoreCase));
+
+                var nextIssueNum = _database.PeekNextIssueNumber();
+                var localIssues = _database.GetAll().ToDictionary(i => i.Id);
+                var lastImportWatermark = _database.GetLastSyncWatermarkUtc("Import");
+                var localCustomFieldsById = _database.GetCustomFieldDefinitions(false).ToDictionary(f => f.Id);
+
+                var remoteCfNames = manifest.CustomFields.ToDictionary(f => f.Id, f => f.Name);
+                var analysis = new SyncPackageAnalysis
+                {
+                    PackageFilePath = packageFilePath,
+                    ExtractedDirectory = extractDir,
+                    Manifest = manifest,
+                    IsExactModelHashMatch = exactHashMatch,
+                    IsFileNameMatch = fileNameMatch,
+                    NextSequentialDisplayId = Issue.FormatDisplayId(nextIssueNum)
+                };
+
+                var seenIds = new HashSet<Guid>();
+                foreach (var rec in manifest.Issues)
+                {
+                    if (rec?.Issue == null || !seenIds.Add(rec.Issue.Id))
+                    {
+                        continue;
+                    }
+
+                    if (!localIssues.TryGetValue(rec.Issue.Id, out var local))
+                    {
+                        var assignedId = Issue.FormatDisplayId(nextIssueNum++);
+                        analysis.Items.Add(new SyncAnalysisItem
+                        {
+                            Kind = SyncItemActionKind.NewIssue,
+                            Decision = SyncResolutionDecision.ApplyIncoming,
+                            Included = true,
+                            IncomingRecord = rec,
+                            PlannedAssignedDisplayId = assignedId,
+                            NewCommentsCount = rec.Comments.Count,
+                            NewImagesCount = rec.Images.Count,
+                            NewAttachmentsCount = rec.Attachments.Count
+                        });
+                        continue;
+                    }
+
+                    var localCommentIds = new HashSet<Guid>(_database.GetComments(local.Id).Select(c => c.Id));
+                    var localImageIds = new HashSet<Guid>(_database.GetIssueImages(local.Id).Select(img => img.Id));
+                    var localAttIds = new HashSet<Guid>(_database.GetIssueAttachments(local.Id).Select(a => a.Id));
+
+                    var newComments = rec.Comments.Count(c => !localCommentIds.Contains(c.Id));
+                    var newImgs = rec.Images.Count(img => !localImageIds.Contains(img.Id));
+                    var newAtts = rec.Attachments.Count(a => !localAttIds.Contains(a.Id));
+                    var diffs = BuildFieldDiffs(local, rec.Issue, localCustomFieldsById, remoteCfNames);
+                    var hasMetadataDiff = diffs.Any(d => d.IsDifferent);
+
+                    if (!hasMetadataDiff && newComments == 0 && newImgs == 0 && newAtts == 0)
+                    {
+                        analysis.Items.Add(new SyncAnalysisItem
+                        {
+                            Kind = SyncItemActionKind.Unchanged,
+                            Decision = SyncResolutionDecision.Skip,
+                            Included = false,
+                            IncomingRecord = rec,
+                            LocalIssue = local,
+                            PlannedAssignedDisplayId = local.DisplayId
+                        });
+                        continue;
+                    }
+
+                    if (!hasMetadataDiff)
+                    {
+                        analysis.Items.Add(new SyncAnalysisItem
+                        {
+                            Kind = SyncItemActionKind.FastForwardUpdate,
+                            Decision = SyncResolutionDecision.MergeCommentsOnly,
+                            Included = true,
+                            IncomingRecord = rec,
+                            LocalIssue = local,
+                            PlannedAssignedDisplayId = local.DisplayId,
+                            NewCommentsCount = newComments,
+                            NewImagesCount = newImgs,
+                            NewAttachmentsCount = newAtts,
+                            FieldDiffs = diffs
+                        });
+                        continue;
+                    }
+
+                    var isSafeFastForward = (manifest.SinceUtc.HasValue && local.UpdatedAtUtc <= manifest.SinceUtc.Value)
+                        || (rec.Issue.UpdatedAtUtc > local.UpdatedAtUtc
+                            && (!lastImportWatermark.HasValue || local.UpdatedAtUtc <= lastImportWatermark.Value));
+
+                    analysis.Items.Add(new SyncAnalysisItem
+                    {
+                        Kind = isSafeFastForward ? SyncItemActionKind.FastForwardUpdate : SyncItemActionKind.Conflict,
+                        Decision = isSafeFastForward || rec.Issue.UpdatedAtUtc >= local.UpdatedAtUtc
+                            ? SyncResolutionDecision.ApplyIncoming
+                            : SyncResolutionDecision.KeepLocal,
+                        Included = true,
+                        IncomingRecord = rec,
+                        LocalIssue = local,
+                        PlannedAssignedDisplayId = local.DisplayId,
+                        NewCommentsCount = newComments,
+                        NewImagesCount = newImgs,
+                        NewAttachmentsCount = newAtts,
+                        FieldDiffs = diffs
+                    });
+                }
+
+                if (manifest.Tombstones != null)
+                {
+                    foreach (var tomb in manifest.Tombstones)
+                    {
+                        if (tomb == null || tomb.IssueId == Guid.Empty || seenIds.Contains(tomb.IssueId))
+                        {
+                            continue;
+                        }
+
+                        if (localIssues.TryGetValue(tomb.IssueId, out var localVictim))
+                        {
+                            analysis.Items.Add(new SyncAnalysisItem
+                            {
+                                Kind = SyncItemActionKind.DeletedTombstone,
+                                Decision = SyncResolutionDecision.Skip,
+                                Included = false,
+                                LocalIssue = localVictim,
+                                Tombstone = tomb,
+                                PlannedAssignedDisplayId = localVictim.DisplayId
+                            });
+                        }
+                    }
+                }
+
+                return analysis;
+            }
+            catch
+            {
+                TryDeleteDirectory(extractDir);
+                throw;
+            }
+        }
+
+        public SyncMergeResult ApplyMerge(SyncPackageAnalysis analysis)
+        {
+            if (analysis == null)
+            {
+                throw new ArgumentNullException(nameof(analysis));
+            }
+
+            var result = new SyncMergeResult();
+            var cfIdMap = SyncCustomFieldDefinitions(analysis.Manifest.CustomFields);
+            var idsToDelete = new List<Guid>();
+
+            foreach (var item in analysis.Items)
+            {
+                if (!item.Included || item.Decision == SyncResolutionDecision.Skip)
+                {
+                    continue;
+                }
+
+                if (item.Kind == SyncItemActionKind.DeletedTombstone
+                    && item.Decision == SyncResolutionDecision.DeleteLocal)
+                {
+                    idsToDelete.Add(item.IssueId);
+                    continue;
+                }
+
+                if (item.IncomingRecord == null)
+                {
+                    continue;
+                }
+
+                var rec = item.IncomingRecord;
+                var remappedCfValues = RemapCustomFieldValues(rec.Issue.CustomFieldValues, cfIdMap);
+
+                if (item.Kind == SyncItemActionKind.NewIssue)
+                {
+                    var newIssue = new Issue(
+                        rec.Issue.Id,
+                        rec.Issue.Title,
+                        rec.Issue.Description,
+                        rec.Issue.Status,
+                        rec.Issue.Priority,
+                        rec.Issue.Assignee,
+                        rec.Issue.CreatedAtUtc,
+                        rec.Issue.UpdatedAtUtc,
+                        rec.Issue.SourceType,
+                        rec.Issue.SourceReference,
+                        rec.Issue.ViewpointReference,
+                        rec.Issue.DueDate,
+                        rec.Issue.Level,
+                        rec.Issue.Location,
+                        0, // Auto-assign next sequential IssueNumber on target database
+                        rec.Issue.RootCause,
+                        rec.Issue.PinX,
+                        rec.Issue.PinY,
+                        rec.Issue.PinZ,
+                        rec.Issue.IssueType,
+                        rec.Issue.IssueSubtype,
+                        rec.Issue.StartDate,
+                        rec.Issue.IsPublished,
+                        rec.Issue.Watchers,
+                        remappedCfValues);
+
+                    _database.AddFromSync(newIssue, item.RemoteDisplayId);
+                    result.AddedCount++;
+                    AppendMediaAndComments(rec, analysis.ExtractedDirectory, result);
+                }
+                else if (item.LocalIssue != null)
+                {
+                    if (item.Decision == SyncResolutionDecision.ApplyIncoming)
+                    {
+                        var local = item.LocalIssue;
+                        var mergedWatchers = Issue.NormalizeWatchers(
+                            (local.Watchers ?? Array.Empty<string>()).Concat(rec.Issue.Watchers ?? Array.Empty<string>()));
+                        var mergedCfs = new Dictionary<Guid, string>();
+                        foreach (var kv in local.CustomFieldValues)
+                        {
+                            mergedCfs[kv.Key] = kv.Value;
+                        }
+                        foreach (var kv in remappedCfValues)
+                        {
+                            mergedCfs[kv.Key] = kv.Value;
+                        }
+
+                        var updated = new Issue(
+                            local.Id,
+                            rec.Issue.Title,
+                            rec.Issue.Description,
+                            rec.Issue.Status,
+                            rec.Issue.Priority,
+                            rec.Issue.Assignee,
+                            local.CreatedAtUtc,
+                            DateTime.UtcNow,
+                            local.SourceType,
+                            !string.IsNullOrWhiteSpace(rec.Issue.SourceReference) ? rec.Issue.SourceReference : local.SourceReference,
+                            !string.IsNullOrWhiteSpace(local.ViewpointReference) ? local.ViewpointReference : rec.Issue.ViewpointReference,
+                            rec.Issue.DueDate,
+                            rec.Issue.Level,
+                            rec.Issue.Location,
+                            local.IssueNumber,
+                            rec.Issue.RootCause,
+                            local.PinX ?? rec.Issue.PinX,
+                            local.PinY ?? rec.Issue.PinY,
+                            local.PinZ ?? rec.Issue.PinZ,
+                            rec.Issue.IssueType,
+                            rec.Issue.IssueSubtype,
+                            rec.Issue.StartDate,
+                            rec.Issue.IsPublished,
+                            mergedWatchers,
+                            mergedCfs);
+                        _database.Update(updated);
+                        result.UpdatedCount++;
+                    }
+                    else if (item.Decision == SyncResolutionDecision.MergeCommentsOnly
+                             || item.Decision == SyncResolutionDecision.KeepLocal)
+                    {
+                        result.UpdatedCount++;
+                    }
+
+                    AppendMediaAndComments(rec, analysis.ExtractedDirectory, result);
+                }
+            }
+
+            if (idsToDelete.Count > 0)
+            {
+                _imageService.DeleteIssues(idsToDelete);
+                result.DeletedCount = idsToDelete.Count;
+            }
+
+            _database.RecordSyncLogEntry(new SyncHistoryEntry
+            {
+                Direction = "Import",
+                PartnerOrFile = string.IsNullOrWhiteSpace(analysis.Manifest.CreatedBy)
+                    ? Path.GetFileName(analysis.PackageFilePath)
+                    : analysis.Manifest.CreatedBy + " · " + Path.GetFileName(analysis.PackageFilePath),
+                PackageId = analysis.Manifest.PackageId.ToString("D"),
+                OccurredAtUtc = DateTime.UtcNow,
+                WatermarkUtc = analysis.Manifest.CreatedAtUtc,
+                ItemSummary = string.Format(
+                    CultureInfo.InvariantCulture,
+                    "+{0} new · {1} merged · {2} deleted",
+                    result.AddedCount,
+                    result.UpdatedCount,
+                    result.DeletedCount)
+            });
+
+            return result;
+        }
+
+        public static void CleanupAnalysis(SyncPackageAnalysis analysis)
+        {
+            if (analysis != null && !string.IsNullOrWhiteSpace(analysis.ExtractedDirectory))
+            {
+                TryDeleteDirectory(analysis.ExtractedDirectory);
+            }
+        }
+
+        private void AppendMediaAndComments(
+            SyncIssueRecord rec,
+            string extractedDirectory,
+            SyncMergeResult result)
+        {
+            foreach (var cmt in rec.Comments)
+            {
+                if (_database.ImportCommentFromSync(cmt))
+                {
+                    result.CommentsAppended++;
+                }
+            }
+
+            foreach (var imgEntry in rec.Images)
+            {
+                var src = SafeResolveExtractedPath(extractedDirectory, imgEntry.ArchivePath);
+                if (string.IsNullOrEmpty(src) || !File.Exists(src))
+                {
+                    continue;
+                }
+
+                var dst = Path.Combine(
+                    _database.ImageStorageDirectory,
+                    IssueDatabase.GetRelativeImagePath(rec.Issue.Id, imgEntry.Id)
+                        .Replace('/', Path.DirectorySeparatorChar));
+                Directory.CreateDirectory(Path.GetDirectoryName(dst));
+                if (!File.Exists(dst))
+                {
+                    File.Copy(src, dst, false);
+                }
+
+                if (_database.ImportImageFromSync(rec.Issue.Id, imgEntry.Id, imgEntry.CreatedAtUtc))
+                {
+                    result.ImagesAdded++;
+                }
+            }
+
+            foreach (var attEntry in rec.Attachments)
+            {
+                if (!IssueAttachmentService.IsExtensionAllowed(attEntry.OriginalFileName))
+                {
+                    continue;
+                }
+
+                var src = SafeResolveExtractedPath(extractedDirectory, attEntry.ArchivePath);
+                if (string.IsNullOrEmpty(src) || !File.Exists(src))
+                {
+                    continue;
+                }
+
+                var relPath = IssueDatabase.GetRelativeAttachmentPath(
+                    rec.Issue.Id,
+                    attEntry.Id,
+                    Path.GetExtension(attEntry.OriginalFileName));
+                var dst = Path.Combine(
+                    _database.ImageStorageDirectory,
+                    relPath.Replace('/', Path.DirectorySeparatorChar));
+                Directory.CreateDirectory(Path.GetDirectoryName(dst));
+                if (!File.Exists(dst))
+                {
+                    File.Copy(src, dst, false);
+                }
+
+                var attObj = new IssueAttachment(
+                    attEntry.Id,
+                    rec.Issue.Id,
+                    attEntry.OriginalFileName,
+                    relPath,
+                    attEntry.FileSizeBytes,
+                    attEntry.CreatedAtUtc);
+                if (_database.ImportAttachmentFromSync(attObj))
+                {
+                    result.AttachmentsAdded++;
+                }
+            }
+        }
+
+        private IDictionary<Guid, Guid> SyncCustomFieldDefinitions(IList<CustomFieldDefinition> incomingFields)
+        {
+            var map = new Dictionary<Guid, Guid>();
+            if (incomingFields == null || incomingFields.Count == 0)
+            {
+                return map;
+            }
+
+            var localFields = _database.GetCustomFieldDefinitions(activeOnly: false).ToList();
+            var added = false;
+
+            foreach (var inc in incomingFields)
+            {
+                if (inc == null || string.IsNullOrWhiteSpace(inc.Name))
+                {
+                    continue;
+                }
+
+                var byId = localFields.FirstOrDefault(f => f.Id == inc.Id);
+                if (byId != null)
+                {
+                    map[inc.Id] = byId.Id;
+                    continue;
+                }
+
+                var byName = localFields.FirstOrDefault(
+                    f => string.Equals(f.Name, inc.Name, StringComparison.OrdinalIgnoreCase));
+                if (byName != null)
+                {
+                    map[inc.Id] = byName.Id;
+                    continue;
+                }
+
+                var clone = inc.Clone();
+                clone.DisplayOrder = localFields.Count + 1;
+                localFields.Add(clone);
+                map[inc.Id] = clone.Id;
+                added = true;
+            }
+
+            if (added)
+            {
+                _database.SaveCustomFieldDefinitions(localFields);
+            }
+
+            return map;
+        }
+
+        private static IDictionary<Guid, string> RemapCustomFieldValues(
+            IReadOnlyDictionary<Guid, string> rawValues,
+            IDictionary<Guid, Guid> fieldIdMap)
+        {
+            var result = new Dictionary<Guid, string>();
+            if (rawValues == null)
+            {
+                return result;
+            }
+
+            foreach (var kv in rawValues)
+            {
+                var targetId = fieldIdMap != null && fieldIdMap.TryGetValue(kv.Key, out var mapped)
+                    ? mapped
+                    : kv.Key;
+                result[targetId] = kv.Value;
+            }
+
+            return result;
+        }
+
+        private static IList<SyncFieldDiff> BuildFieldDiffs(
+            Issue local,
+            Issue incoming,
+            IDictionary<Guid, CustomFieldDefinition> localCfs,
+            IDictionary<Guid, string> remoteCfNames)
+        {
+            var diffs = new List<SyncFieldDiff>
+            {
+                new SyncFieldDiff(Loc.Get("Grid.Title"), local.Title, incoming.Title),
+                new SyncFieldDiff(Loc.Get("Grid.Status"), IssueStatusDisplay.GetDisplayName(local.Status), IssueStatusDisplay.GetDisplayName(incoming.Status)),
+                new SyncFieldDiff(Loc.Get("Grid.Priority"), Loc.Priority(local.Priority), Loc.Priority(incoming.Priority)),
+                new SyncFieldDiff(Loc.Get("Grid.Assignee"), local.Assignee, incoming.Assignee),
+                new SyncFieldDiff(Loc.Get("Grid.DueDate"), local.DueDate?.ToString("yyyy-MM-dd") ?? string.Empty, incoming.DueDate?.ToString("yyyy-MM-dd") ?? string.Empty),
+                new SyncFieldDiff(Loc.Get("Detail.StartDate"), local.StartDate?.ToString("yyyy-MM-dd") ?? string.Empty, incoming.StartDate?.ToString("yyyy-MM-dd") ?? string.Empty),
+                new SyncFieldDiff(Loc.Get("Detail.Level"), local.Level, incoming.Level),
+                new SyncFieldDiff(Loc.Get("Detail.Location"), local.Location, incoming.Location),
+                new SyncFieldDiff(Loc.Get("Detail.RootCause"), local.RootCause, incoming.RootCause),
+                new SyncFieldDiff(Loc.Get("Detail.Type"), local.IssueType, incoming.IssueType),
+                new SyncFieldDiff(Loc.Get("Detail.Watchers"), local.WatchersDisplay, incoming.WatchersDisplay),
+                new SyncFieldDiff(Loc.Get("Detail.Visibility"), local.IsPublished ? "Published" : "Draft", incoming.IsPublished ? "Published" : "Draft"),
+                new SyncFieldDiff(Loc.Get("Detail.Description"), local.Description, incoming.Description)
+            };
+
+            foreach (var kv in incoming.CustomFieldValues)
+            {
+                var localVal = local.GetCustomFieldValue(kv.Key);
+                var label = localCfs.TryGetValue(kv.Key, out var cfDef)
+                    ? cfDef.Name
+                    : (remoteCfNames.TryGetValue(kv.Key, out var rName) ? rName : kv.Key.ToString("D"));
+                if (!string.Equals(localVal ?? string.Empty, kv.Value ?? string.Empty, StringComparison.Ordinal))
+                {
+                    diffs.Add(new SyncFieldDiff("CF: " + label, localVal, kv.Value));
+                }
+            }
+
+            return diffs;
+        }
+
+        private static void ExtractArchiveSafely(string zipPath, string destinationDir)
+        {
+            var fullDest = Path.GetFullPath(destinationDir).TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar;
+            using (var archive = ZipFile.OpenRead(zipPath))
+            {
+                if (archive.Entries.Count > MaxEntries)
+                {
+                    throw new InvalidDataException("The .bimsync package exceeds the maximum entry limit.");
+                }
+
+                foreach (var entry in archive.Entries)
+                {
+                    if (string.IsNullOrEmpty(entry.Name))
+                    {
+                        continue;
+                    }
+
+                    if (entry.Length > MaxEntryBytes)
+                    {
+                        throw new InvalidDataException("An entry in the .bimsync package exceeds the allowed file size limit.");
+                    }
+
+                    var targetPath = Path.GetFullPath(Path.Combine(destinationDir, entry.FullName.Replace('/', Path.DirectorySeparatorChar)));
+                    if (!targetPath.StartsWith(fullDest, StringComparison.OrdinalIgnoreCase))
+                    {
+                        throw new InvalidDataException("Unsafe archive path detected in .bimsync package.");
+                    }
+
+                    Directory.CreateDirectory(Path.GetDirectoryName(targetPath));
+                    entry.ExtractToFile(targetPath, true);
+                }
+            }
+        }
+
+        private static string SafeResolveExtractedPath(string baseDir, string archiveRelativePath)
+        {
+            if (string.IsNullOrWhiteSpace(baseDir) || string.IsNullOrWhiteSpace(archiveRelativePath))
+            {
+                return null;
+            }
+
+            var fullBase = Path.GetFullPath(baseDir).TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar;
+            var candidate = Path.GetFullPath(Path.Combine(baseDir, archiveRelativePath.Replace('/', Path.DirectorySeparatorChar)));
+            return candidate.StartsWith(fullBase, StringComparison.OrdinalIgnoreCase) ? candidate : null;
+        }
+
+        private static void WriteManifestXml(SyncPackageManifest manifest, string filePath)
+        {
+            var settings = new XmlWriterSettings { Encoding = new UTF8Encoding(false), Indent = true };
+            using (var stream = new FileStream(filePath, FileMode.Create, FileAccess.Write, FileShare.None))
+            using (var w = XmlWriter.Create(stream, settings))
+            {
+                w.WriteStartDocument();
+                w.WriteStartElement("BimSyncPackage");
+                w.WriteAttributeString("version", "1.0");
+                w.WriteElementString("PackageId", manifest.PackageId.ToString("D"));
+                w.WriteElementString("CreatedAtUtc", manifest.CreatedAtUtc.ToString("o", CultureInfo.InvariantCulture));
+                w.WriteElementString("CreatedBy", manifest.CreatedBy ?? string.Empty);
+                w.WriteElementString("SourceModelName", manifest.SourceModelName ?? string.Empty);
+                w.WriteElementString("SourceModelPath", manifest.SourceModelPath ?? string.Empty);
+                w.WriteElementString("ModelKeyHash", manifest.ModelKeyHash ?? string.Empty);
+                w.WriteElementString("SinceUtc", manifest.SinceUtc.HasValue ? manifest.SinceUtc.Value.ToString("o", CultureInfo.InvariantCulture) : string.Empty);
+
+                w.WriteStartElement("CustomFields");
+                foreach (var cf in manifest.CustomFields)
+                {
+                    w.WriteStartElement("Field");
+                    w.WriteAttributeString("id", cf.Id.ToString("D"));
+                    w.WriteAttributeString("type", cf.FieldType.ToString());
+                    w.WriteAttributeString("order", cf.DisplayOrder.ToString(CultureInfo.InvariantCulture));
+                    w.WriteAttributeString("required", cf.IsRequired ? "true" : "false");
+                    w.WriteAttributeString("active", cf.IsActive ? "true" : "false");
+                    w.WriteElementString("Name", cf.Name ?? string.Empty);
+                    w.WriteElementString("OptionsText", cf.OptionsText ?? string.Empty);
+                    w.WriteEndElement();
+                }
+                w.WriteEndElement();
+
+                w.WriteStartElement("Issues");
+                foreach (var rec in manifest.Issues)
+                {
+                    var iss = rec.Issue;
+                    w.WriteStartElement("Issue");
+                    w.WriteAttributeString("id", iss.Id.ToString("D"));
+                    w.WriteAttributeString("displayId", iss.DisplayId ?? string.Empty);
+                    w.WriteElementString("Title", iss.Title ?? string.Empty);
+                    w.WriteElementString("Description", iss.Description ?? string.Empty);
+                    w.WriteElementString("Status", iss.Status.ToString());
+                    w.WriteElementString("Priority", iss.Priority.ToString());
+                    w.WriteElementString("Assignee", iss.Assignee ?? string.Empty);
+                    w.WriteElementString("CreatedAtUtc", iss.CreatedAtUtc.ToString("o", CultureInfo.InvariantCulture));
+                    w.WriteElementString("UpdatedAtUtc", iss.UpdatedAtUtc.ToString("o", CultureInfo.InvariantCulture));
+                    w.WriteElementString("SourceType", iss.SourceType.ToString());
+                    w.WriteElementString("SourceReference", iss.SourceReference ?? string.Empty);
+                    w.WriteElementString("ViewpointReference", iss.ViewpointReference ?? string.Empty);
+                    w.WriteElementString("DueDate", iss.DueDate.HasValue ? iss.DueDate.Value.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) : string.Empty);
+                    w.WriteElementString("StartDate", iss.StartDate.HasValue ? iss.StartDate.Value.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) : string.Empty);
+                    w.WriteElementString("Level", iss.Level ?? string.Empty);
+                    w.WriteElementString("Location", iss.Location ?? string.Empty);
+                    w.WriteElementString("RootCause", iss.RootCause ?? string.Empty);
+                    w.WriteElementString("IssueType", iss.IssueType ?? string.Empty);
+                    w.WriteElementString("IssueSubtype", iss.IssueSubtype ?? string.Empty);
+                    w.WriteElementString("IsPublished", iss.IsPublished ? "true" : "false");
+                    w.WriteElementString("PinX", iss.PinX.HasValue ? iss.PinX.Value.ToString("R", CultureInfo.InvariantCulture) : string.Empty);
+                    w.WriteElementString("PinY", iss.PinY.HasValue ? iss.PinY.Value.ToString("R", CultureInfo.InvariantCulture) : string.Empty);
+                    w.WriteElementString("PinZ", iss.PinZ.HasValue ? iss.PinZ.Value.ToString("R", CultureInfo.InvariantCulture) : string.Empty);
+
+                    w.WriteStartElement("Watchers");
+                    foreach (var watcher in iss.Watchers)
+                    {
+                        w.WriteElementString("Watcher", watcher);
+                    }
+                    w.WriteEndElement();
+
+                    w.WriteStartElement("CustomFieldValues");
+                    foreach (var kv in iss.CustomFieldValues)
+                    {
+                        w.WriteStartElement("Value");
+                        w.WriteAttributeString("fieldId", kv.Key.ToString("D"));
+                        w.WriteString(kv.Value ?? string.Empty);
+                        w.WriteEndElement();
+                    }
+                    w.WriteEndElement();
+
+                    w.WriteStartElement("Comments");
+                    foreach (var c in rec.Comments)
+                    {
+                        w.WriteStartElement("Comment");
+                        w.WriteAttributeString("id", c.Id.ToString("D"));
+                        w.WriteAttributeString("author", c.Author ?? string.Empty);
+                        w.WriteAttributeString("createdAtUtc", c.CreatedAtUtc.ToString("o", CultureInfo.InvariantCulture));
+                        w.WriteString(c.Body ?? string.Empty);
+                        w.WriteEndElement();
+                    }
+                    w.WriteEndElement();
+
+                    w.WriteStartElement("Images");
+                    foreach (var img in rec.Images)
+                    {
+                        w.WriteStartElement("Image");
+                        w.WriteAttributeString("id", img.Id.ToString("D"));
+                        w.WriteAttributeString("path", img.ArchivePath);
+                        w.WriteAttributeString("createdAtUtc", img.CreatedAtUtc.ToString("o", CultureInfo.InvariantCulture));
+                        w.WriteEndElement();
+                    }
+                    w.WriteEndElement();
+
+                    w.WriteStartElement("Attachments");
+                    foreach (var att in rec.Attachments)
+                    {
+                        w.WriteStartElement("Attachment");
+                        w.WriteAttributeString("id", att.Id.ToString("D"));
+                        w.WriteAttributeString("name", att.OriginalFileName);
+                        w.WriteAttributeString("path", att.ArchivePath);
+                        w.WriteAttributeString("size", att.FileSizeBytes.ToString(CultureInfo.InvariantCulture));
+                        w.WriteAttributeString("createdAtUtc", att.CreatedAtUtc.ToString("o", CultureInfo.InvariantCulture));
+                        w.WriteEndElement();
+                    }
+                    w.WriteEndElement();
+
+                    w.WriteEndElement();
+                }
+                w.WriteEndElement();
+
+                w.WriteStartElement("Tombstones");
+                foreach (var t in manifest.Tombstones)
+                {
+                    w.WriteStartElement("DeletedIssue");
+                    w.WriteAttributeString("id", t.IssueId.ToString("D"));
+                    w.WriteAttributeString("displayId", t.DisplayId ?? string.Empty);
+                    w.WriteAttributeString("deletedBy", t.DeletedBy ?? string.Empty);
+                    w.WriteAttributeString("deletedAtUtc", t.DeletedAtUtc.ToString("o", CultureInfo.InvariantCulture));
+                    w.WriteString(t.Title ?? string.Empty);
+                    w.WriteEndElement();
+                }
+                w.WriteEndElement();
+
+                w.WriteEndElement();
+                w.WriteEndDocument();
+            }
+        }
+
+        private static SyncPackageManifest ReadManifestXml(string filePath)
+        {
+            var doc = new XmlDocument { XmlResolver = null };
+            using (var stream = new FileStream(filePath, FileMode.Open, FileAccess.Read, FileShare.Read))
+            using (var reader = XmlReader.Create(stream, new XmlReaderSettings
+            {
+                DtdProcessing = DtdProcessing.Prohibit,
+                XmlResolver = null
+            }))
+            {
+                doc.Load(reader);
+            }
+
+            var root = doc.DocumentElement ?? throw new InvalidDataException("Invalid sync-manifest.xml.");
+            var manifest = new SyncPackageManifest
+            {
+                PackageId = Guid.TryParse(root["PackageId"]?.InnerText, out var pid) ? pid : Guid.NewGuid(),
+                CreatedAtUtc = ParseUtcOrNow(root["CreatedAtUtc"]?.InnerText),
+                CreatedBy = root["CreatedBy"]?.InnerText ?? string.Empty,
+                SourceModelName = root["SourceModelName"]?.InnerText ?? string.Empty,
+                SourceModelPath = root["SourceModelPath"]?.InnerText ?? string.Empty,
+                ModelKeyHash = root["ModelKeyHash"]?.InnerText ?? string.Empty,
+                SinceUtc = string.IsNullOrWhiteSpace(root["SinceUtc"]?.InnerText) ? (DateTime?)null : ParseUtcOrNow(root["SinceUtc"]?.InnerText)
+            };
+
+            var cfNode = root["CustomFields"];
+            if (cfNode != null)
+            {
+                foreach (XmlElement el in cfNode.ChildNodes.OfType<XmlElement>())
+                {
+                    if (!Guid.TryParse(el.GetAttribute("id"), out var fid)) continue;
+                    Enum.TryParse<CustomFieldType>(el.GetAttribute("type"), true, out var ft);
+                    int.TryParse(el.GetAttribute("order"), NumberStyles.Integer, CultureInfo.InvariantCulture, out var ord);
+                    bool.TryParse(el.GetAttribute("required"), out var req);
+                    var act = !bool.TryParse(el.GetAttribute("active"), out var parsedAct) || parsedAct;
+
+                    manifest.CustomFields.Add(new CustomFieldDefinition
+                    {
+                        Id = fid,
+                        Name = el["Name"]?.InnerText ?? string.Empty,
+                        FieldType = ft,
+                        Options = CustomFieldDefinition.ParseOptionsText(el["OptionsText"]?.InnerText ?? string.Empty).ToList(),
+                        DisplayOrder = ord,
+                        IsRequired = req,
+                        IsActive = act
+                    });
+                }
+            }
+
+            var issuesNode = root["Issues"];
+            if (issuesNode != null)
+            {
+                foreach (XmlElement el in issuesNode.ChildNodes.OfType<XmlElement>())
+                {
+                    if (!Guid.TryParse(el.GetAttribute("id"), out var id)) continue;
+                    var remoteDisp = el.GetAttribute("displayId");
+                    long remoteNum = 0;
+                    if (!string.IsNullOrWhiteSpace(remoteDisp) && remoteDisp.StartsWith("ISSUE-", StringComparison.OrdinalIgnoreCase))
+                    {
+                        long.TryParse(remoteDisp.Substring(6), NumberStyles.Integer, CultureInfo.InvariantCulture, out remoteNum);
+                    }
+
+                    Enum.TryParse<IssueStatus>(el["Status"]?.InnerText, true, out var st);
+                    Enum.TryParse<IssuePriority>(el["Priority"]?.InnerText, true, out var pr);
+                    Enum.TryParse<IssueSourceType>(el["SourceType"]?.InnerText, true, out var srcType);
+                    DateTime? dueDate = DateTime.TryParseExact(el["DueDate"]?.InnerText, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var dDue) ? dDue : (DateTime?)null;
+                    DateTime? startDate = DateTime.TryParseExact(el["StartDate"]?.InnerText, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var dStart) ? dStart : (DateTime?)null;
+                    var isPub = !bool.TryParse(el["IsPublished"]?.InnerText, out var parsedPub) || parsedPub;
+                    double? pinX = double.TryParse(el["PinX"]?.InnerText, NumberStyles.Float, CultureInfo.InvariantCulture, out var px) ? px : (double?)null;
+                    double? pinY = double.TryParse(el["PinY"]?.InnerText, NumberStyles.Float, CultureInfo.InvariantCulture, out var py) ? py : (double?)null;
+                    double? pinZ = double.TryParse(el["PinZ"]?.InnerText, NumberStyles.Float, CultureInfo.InvariantCulture, out var pz) ? pz : (double?)null;
+
+                    var watchers = new List<string>();
+                    if (el["Watchers"] != null)
+                    {
+                        foreach (XmlElement wEl in el["Watchers"].ChildNodes.OfType<XmlElement>())
+                        {
+                            if (!string.IsNullOrWhiteSpace(wEl.InnerText)) watchers.Add(wEl.InnerText);
+                        }
+                    }
+
+                    var cfVals = new Dictionary<Guid, string>();
+                    if (el["CustomFieldValues"] != null)
+                    {
+                        foreach (XmlElement vEl in el["CustomFieldValues"].ChildNodes.OfType<XmlElement>())
+                        {
+                            if (Guid.TryParse(vEl.GetAttribute("fieldId"), out var cfId)) cfVals[cfId] = vEl.InnerText ?? string.Empty;
+                        }
+                    }
+
+                    var issue = new Issue(
+                        id,
+                        el["Title"]?.InnerText ?? string.Empty,
+                        el["Description"]?.InnerText ?? string.Empty,
+                        st,
+                        pr,
+                        el["Assignee"]?.InnerText ?? string.Empty,
+                        ParseUtcOrNow(el["CreatedAtUtc"]?.InnerText),
+                        ParseUtcOrNow(el["UpdatedAtUtc"]?.InnerText),
+                        srcType,
+                        el["SourceReference"]?.InnerText ?? string.Empty,
+                        el["ViewpointReference"]?.InnerText ?? string.Empty,
+                        dueDate,
+                        el["Level"]?.InnerText ?? string.Empty,
+                        el["Location"]?.InnerText ?? string.Empty,
+                        remoteNum,
+                        el["RootCause"]?.InnerText ?? string.Empty,
+                        pinX,
+                        pinY,
+                        pinZ,
+                        el["IssueType"]?.InnerText ?? string.Empty,
+                        el["IssueSubtype"]?.InnerText ?? string.Empty,
+                        startDate,
+                        isPub,
+                        watchers,
+                        cfVals);
+
+                    var rec = new SyncIssueRecord { Issue = issue };
+                    if (el["Comments"] != null)
+                    {
+                        foreach (XmlElement cEl in el["Comments"].ChildNodes.OfType<XmlElement>())
+                        {
+                            if (!Guid.TryParse(cEl.GetAttribute("id"), out var cid)) continue;
+                            if (string.IsNullOrWhiteSpace(cEl.InnerText)) continue;
+                            rec.Comments.Add(new IssueComment(
+                                cid,
+                                id,
+                                cEl.GetAttribute("author"),
+                                cEl.InnerText,
+                                ParseUtcOrNow(cEl.GetAttribute("createdAtUtc"))));
+                        }
+                    }
+
+                    if (el["Images"] != null)
+                    {
+                        foreach (XmlElement iEl in el["Images"].ChildNodes.OfType<XmlElement>())
+                        {
+                            if (!Guid.TryParse(iEl.GetAttribute("id"), out var imgId)) continue;
+                            rec.Images.Add(new SyncImageEntry
+                            {
+                                Id = imgId,
+                                ArchivePath = iEl.GetAttribute("path"),
+                                CreatedAtUtc = ParseUtcOrNow(iEl.GetAttribute("createdAtUtc"))
+                            });
+                        }
+                    }
+
+                    if (el["Attachments"] != null)
+                    {
+                        foreach (XmlElement aEl in el["Attachments"].ChildNodes.OfType<XmlElement>())
+                        {
+                            if (!Guid.TryParse(aEl.GetAttribute("id"), out var attId)) continue;
+                            long.TryParse(aEl.GetAttribute("size"), NumberStyles.Integer, CultureInfo.InvariantCulture, out var sz);
+                            rec.Attachments.Add(new SyncAttachmentEntry
+                            {
+                                Id = attId,
+                                OriginalFileName = aEl.GetAttribute("name"),
+                                ArchivePath = aEl.GetAttribute("path"),
+                                FileSizeBytes = sz,
+                                CreatedAtUtc = ParseUtcOrNow(aEl.GetAttribute("createdAtUtc"))
+                            });
+                        }
+                    }
+
+                    manifest.Issues.Add(rec);
+                }
+            }
+
+            var tombNode = root["Tombstones"];
+            if (tombNode != null)
+            {
+                foreach (XmlElement el in tombNode.ChildNodes.OfType<XmlElement>())
+                {
+                    if (!Guid.TryParse(el.GetAttribute("id"), out var tid)) continue;
+                    manifest.Tombstones.Add(new DeletedIssueTombstone
+                    {
+                        IssueId = tid,
+                        DisplayId = el.GetAttribute("displayId"),
+                        DeletedBy = el.GetAttribute("deletedBy"),
+                        DeletedAtUtc = ParseUtcOrNow(el.GetAttribute("deletedAtUtc")),
+                        Title = el.InnerText ?? string.Empty
+                    });
+                }
+            }
+
+            return manifest;
+        }
+
+        private static DateTime ParseUtcOrNow(string text)
+        {
+            if (DateTime.TryParse(text, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out var dt)
+                && dt.Kind == DateTimeKind.Utc)
+            {
+                return dt;
+            }
+
+            return DateTime.UtcNow;
+        }
+
+        private static void TryDeleteDirectory(string path)
+        {
+            if (string.IsNullOrWhiteSpace(path) || !Directory.Exists(path))
+            {
+                return;
+            }
+
+            try
+            {
+                Directory.Delete(path, true);
+            }
+            catch
+            {
+            }
+        }
+    }
+}

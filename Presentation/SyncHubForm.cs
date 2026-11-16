@@ -1,0 +1,584 @@
+using System;
+using System.Collections.Generic;
+using System.Drawing;
+using System.Globalization;
+using System.IO;
+using System.Linq;
+using System.Text;
+using System.Windows.Forms;
+using BIMIssueManager.AddIn.Domain;
+using BIMIssueManager.AddIn.Infrastructure.SQLite;
+using BIMIssueManager.AddIn.Infrastructure.Sync;
+using BIMIssueManager.AddIn.Presentation.Localization;
+
+namespace BIMIssueManager.AddIn.Presentation
+{
+    internal sealed class SyncHubForm : Form
+    {
+        private readonly IssueDatabase _database;
+        private readonly IssueSyncService _syncService;
+        private readonly string _modelKey;
+        private readonly string _modelDisplayName;
+        private readonly IList<Issue> _filteredIssues;
+
+        private readonly RadioButton _deltaRadio;
+        private readonly RadioButton _filteredRadio;
+        private readonly RadioButton _allRadio;
+        private readonly CheckBox _includeImagesCheck;
+        private readonly CheckBox _includeAttachmentsCheck;
+        private readonly CheckBox _includeTombstonesCheck;
+        private readonly TextBox _manifestSummaryBox;
+        private readonly ListView _historyListView;
+        private readonly Button _exportButton;
+        private readonly Button _importButton;
+        private readonly Button _closeButton;
+
+        private DateTime? _lastExportUtc;
+
+        public bool DatabaseModified { get; private set; }
+
+        public SyncHubForm(
+            IssueDatabase database,
+            IssueSyncService syncService,
+            string modelKey,
+            string modelDisplayName,
+            IList<Issue> filteredIssues)
+        {
+            _database = database ?? throw new ArgumentNullException(nameof(database));
+            _syncService = syncService ?? throw new ArgumentNullException(nameof(syncService));
+            _modelKey = modelKey ?? string.Empty;
+            _modelDisplayName = modelDisplayName ?? string.Empty;
+            _filteredIssues = filteredIssues ?? new List<Issue>();
+            _lastExportUtc = _database.GetLastSyncWatermarkUtc("Export");
+
+            Text = Loc.Get("Sync.WindowTitle");
+            StartPosition = FormStartPosition.CenterParent;
+            FormBorderStyle = FormBorderStyle.Sizable;
+            MinimizeBox = false;
+            MaximizeBox = true;
+            MinimumSize = new Size(860, 620);
+            ClientSize = new Size(960, 670);
+            Icon = UiTheme.GetAppIcon();
+
+            var publishedAll = _database.GetAll().Count(i => i.IsPublished);
+            var publishedFiltered = _filteredIssues.Count(i => i != null && i.IsPublished);
+
+            _deltaRadio = CreateRadio(Loc.Get("Sync.ScopeDelta"), true);
+            _filteredRadio = CreateRadio(Loc.Format("Sync.ScopeFiltered", publishedFiltered), false);
+            _allRadio = CreateRadio(Loc.Format("Sync.ScopeAll", publishedAll), false);
+
+            _includeImagesCheck = CreateCheck(Loc.Get("Sync.IncludeImages"), true);
+            _includeAttachmentsCheck = CreateCheck(Loc.Get("Sync.IncludeAttachments"), true);
+            _includeTombstonesCheck = CreateCheck(Loc.Get("Sync.IncludeTombstones"), true);
+
+            _manifestSummaryBox = new TextBox
+            {
+                Multiline = true,
+                ReadOnly = true,
+                ScrollBars = ScrollBars.Vertical,
+                Height = 112,
+                Dock = DockStyle.Top,
+                BackColor = Color.FromArgb(0x0F, 0x17, 0x2A),
+                ForeColor = Color.FromArgb(0xE2, 0xE8, 0xF0),
+                BorderStyle = BorderStyle.FixedSingle,
+                Font = new Font("Consolas", 9F)
+            };
+
+            _historyListView = new ListView
+            {
+                Dock = DockStyle.Fill,
+                View = View.Details,
+                FullRowSelect = true,
+                GridLines = true,
+                BackColor = UiTheme.Surface,
+                ForeColor = UiTheme.Ink,
+                BorderStyle = BorderStyle.FixedSingle,
+                Font = UiTheme.SmallFont
+            };
+            _historyListView.Columns.Add(Loc.Get("Sync.ColWhen"), 102);
+            _historyListView.Columns.Add(Loc.Get("Sync.ColDirection"), 56);
+            _historyListView.Columns.Add(Loc.Get("Sync.ColPartner"), 128);
+            _historyListView.Columns.Add(Loc.Get("Sync.ColSummary"), 142);
+
+            _exportButton = new Button
+            {
+                Text = Loc.Get("Sync.ExportButton"),
+                AutoSize = true,
+                MinimumSize = new Size(155, 32),
+                Height = 32
+            };
+            _exportButton.Click += ExportButton_Click;
+
+            _importButton = new Button
+            {
+                Text = Loc.Get("Sync.ImportButton"),
+                AutoSize = true,
+                MinimumSize = new Size(175, 32),
+                Height = 32
+            };
+            _importButton.Click += ImportButton_Click;
+
+            _closeButton = new Button
+            {
+                Text = Loc.Get("Common.Close"),
+                DialogResult = DialogResult.OK,
+                AutoSize = true,
+                Height = 32
+            };
+
+            UiTheme.ApplyForm(this);
+            UiTheme.StylePrimaryButton(_exportButton);
+            UiTheme.StylePrimaryButton(_importButton);
+            UiTheme.StyleActionButton(_closeButton);
+
+            BuildLayout();
+            WireEvents();
+            RefreshManifestPreview();
+            RefreshHistoryList();
+            CancelButton = _closeButton;
+        }
+
+        private static RadioButton CreateRadio(string text, bool isChecked)
+        {
+            return new RadioButton
+            {
+                AutoSize = true,
+                Checked = isChecked,
+                Font = UiTheme.SmallBoldFont,
+                ForeColor = UiTheme.Ink,
+                Text = text,
+                UseMnemonic = false,
+                Margin = new Padding(0, 4, 0, 1)
+            };
+        }
+
+        private static CheckBox CreateCheck(string text, bool isChecked)
+        {
+            return new CheckBox
+            {
+                AutoSize = true,
+                Checked = isChecked,
+                Font = UiTheme.BodyFont,
+                ForeColor = UiTheme.Ink,
+                Text = text,
+                UseMnemonic = false,
+                Margin = new Padding(0, 3, 0, 2)
+            };
+        }
+
+        private void WireEvents()
+        {
+            _deltaRadio.CheckedChanged += (s, e) => RefreshManifestPreview();
+            _filteredRadio.CheckedChanged += (s, e) => RefreshManifestPreview();
+            _allRadio.CheckedChanged += (s, e) => RefreshManifestPreview();
+            _includeImagesCheck.CheckedChanged += (s, e) => RefreshManifestPreview();
+            _includeAttachmentsCheck.CheckedChanged += (s, e) => RefreshManifestPreview();
+            _includeTombstonesCheck.CheckedChanged += (s, e) => RefreshManifestPreview();
+        }
+
+        private void BuildLayout()
+        {
+            var root = new TableLayoutPanel
+            {
+                Dock = DockStyle.Fill,
+                ColumnCount = 1,
+                RowCount = 3,
+                BackColor = UiTheme.Canvas
+            };
+            root.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+            root.RowStyles.Add(new RowStyle(SizeType.Percent, 100F));
+            root.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+
+            var header = new Panel
+            {
+                Dock = DockStyle.Fill,
+                BackColor = UiTheme.Surface,
+                Padding = new Padding(16, 12, 16, 12),
+                Height = 64
+            };
+            header.Paint += (s, e) => UiTheme.DrawBottomBorder(e.Graphics, header.ClientSize);
+
+            var heading = new Label
+            {
+                Dock = DockStyle.Top,
+                AutoSize = true,
+                Font = UiTheme.TitleFont,
+                ForeColor = UiTheme.Ink,
+                Text = Loc.Get("Sync.Heading"),
+                UseMnemonic = false
+            };
+            var subheading = new Label
+            {
+                Dock = DockStyle.Top,
+                AutoSize = true,
+                Font = UiTheme.SmallFont,
+                ForeColor = UiTheme.Ink2,
+                Text = Loc.Get("Sync.Subheading"),
+                Padding = new Padding(0, 2, 0, 0),
+                UseMnemonic = false
+            };
+            header.Controls.Add(subheading);
+            header.Controls.Add(heading);
+            root.Controls.Add(header, 0, 0);
+
+            var body = new TableLayoutPanel
+            {
+                Dock = DockStyle.Fill,
+                ColumnCount = 2,
+                RowCount = 1,
+                Padding = new Padding(14)
+            };
+            body.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50F));
+            body.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50F));
+            body.RowStyles.Add(new RowStyle(SizeType.Percent, 100F));
+
+            // Left Card: Export
+            var exportCard = new Panel
+            {
+                Dock = DockStyle.Fill,
+                BackColor = UiTheme.Surface,
+                BorderStyle = BorderStyle.FixedSingle,
+                Padding = new Padding(14),
+                Margin = new Padding(0, 0, 8, 0)
+            };
+            var exportLayout = new TableLayoutPanel
+            {
+                Dock = DockStyle.Fill,
+                ColumnCount = 1,
+                RowCount = 5
+            };
+            exportLayout.RowStyles.Add(new RowStyle(SizeType.Absolute, 24));
+            exportLayout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+            exportLayout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+            exportLayout.RowStyles.Add(new RowStyle(SizeType.Percent, 100F));
+            exportLayout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+
+            var expCap = UiTheme.CreateFieldCaption(Loc.Get("Sync.ExportSection"));
+            expCap.Height = 22;
+            exportLayout.Controls.Add(expCap, 0, 0);
+
+            var scopeFlow = new FlowLayoutPanel
+            {
+                Dock = DockStyle.Top,
+                AutoSize = true,
+                FlowDirection = FlowDirection.TopDown,
+                WrapContents = false,
+                Padding = new Padding(0, 0, 0, 6)
+            };
+            var deltaDesc = _lastExportUtc.HasValue
+                ? Loc.Format("Sync.ScopeDeltaDesc", Loc.FormatLocalDateTime(_lastExportUtc.Value))
+                : Loc.Get("Sync.ScopeDeltaFirst");
+            scopeFlow.Controls.Add(_deltaRadio);
+            scopeFlow.Controls.Add(CreateHint(deltaDesc));
+            scopeFlow.Controls.Add(_filteredRadio);
+            scopeFlow.Controls.Add(CreateHint(Loc.Get("Sync.ScopeFilteredDesc")));
+            scopeFlow.Controls.Add(_allRadio);
+            scopeFlow.Controls.Add(CreateHint(Loc.Get("Sync.ScopeAllDesc")));
+            exportLayout.Controls.Add(scopeFlow, 0, 1);
+
+            var chkFlow = new FlowLayoutPanel
+            {
+                Dock = DockStyle.Top,
+                AutoSize = true,
+                FlowDirection = FlowDirection.TopDown,
+                WrapContents = false,
+                Padding = new Padding(0, 4, 0, 8)
+            };
+            chkFlow.Controls.Add(_includeImagesCheck);
+            chkFlow.Controls.Add(_includeAttachmentsCheck);
+            chkFlow.Controls.Add(_includeTombstonesCheck);
+            exportLayout.Controls.Add(chkFlow, 0, 2);
+
+            _manifestSummaryBox.Dock = DockStyle.Fill;
+            exportLayout.Controls.Add(_manifestSummaryBox, 0, 3);
+
+            var expBtnRow = new FlowLayoutPanel
+            {
+                Dock = DockStyle.Fill,
+                AutoSize = true,
+                FlowDirection = FlowDirection.RightToLeft,
+                Padding = new Padding(0, 10, 0, 0)
+            };
+            expBtnRow.Controls.Add(_exportButton);
+            exportLayout.Controls.Add(expBtnRow, 0, 4);
+
+            exportCard.Controls.Add(exportLayout);
+            body.Controls.Add(exportCard, 0, 0);
+
+            // Right Pane: Storage guidance + Import + History
+            var rightPane = new TableLayoutPanel
+            {
+                Dock = DockStyle.Fill,
+                ColumnCount = 1,
+                RowCount = 2,
+                Margin = new Padding(8, 0, 0, 0)
+            };
+            rightPane.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+            rightPane.RowStyles.Add(new RowStyle(SizeType.Percent, 100F));
+
+            var storageCard = new Panel
+            {
+                Dock = DockStyle.Top,
+                AutoSize = true,
+                BackColor = UiTheme.Surface,
+                BorderStyle = BorderStyle.FixedSingle,
+                Padding = new Padding(14),
+                Margin = new Padding(0, 0, 0, 10)
+            };
+            var storeStack = new FlowLayoutPanel
+            {
+                Dock = DockStyle.Top,
+                AutoSize = true,
+                FlowDirection = FlowDirection.TopDown,
+                WrapContents = false
+            };
+            var storeCap = UiTheme.CreateFieldCaption(Loc.Get("Sync.StorageSection"));
+            storeCap.Height = 24;
+            storeCap.Width = 400;
+            var storeInfo = new Label
+            {
+                AutoSize = true,
+                MaximumSize = new Size(410, 0),
+                Font = UiTheme.SmallFont,
+                ForeColor = UiTheme.Ink2,
+                Text = Loc.Get("Sync.StorageInfo"),
+                Margin = new Padding(0, 2, 0, 6),
+                UseMnemonic = false
+            };
+            var dbPathLbl = new Label
+            {
+                AutoSize = true,
+                MaximumSize = new Size(410, 0),
+                Font = UiTheme.SmallFont,
+                ForeColor = UiTheme.Ink3,
+                Text = "DB: " + _database.DatabasePath,
+                Margin = new Padding(0, 0, 0, 10),
+                UseMnemonic = false
+            };
+            storeStack.Controls.Add(storeCap);
+            storeStack.Controls.Add(storeInfo);
+            storeStack.Controls.Add(dbPathLbl);
+            storeStack.Controls.Add(_importButton);
+            storageCard.Controls.Add(storeStack);
+            rightPane.Controls.Add(storageCard, 0, 0);
+
+            var historyCard = new Panel
+            {
+                Dock = DockStyle.Fill,
+                BackColor = UiTheme.Surface,
+                BorderStyle = BorderStyle.FixedSingle,
+                Padding = new Padding(14)
+            };
+            var histLayout = new TableLayoutPanel
+            {
+                Dock = DockStyle.Fill,
+                ColumnCount = 1,
+                RowCount = 2
+            };
+            histLayout.RowStyles.Add(new RowStyle(SizeType.Absolute, 28));
+            histLayout.RowStyles.Add(new RowStyle(SizeType.Percent, 100F));
+            var histCap = UiTheme.CreateFieldCaption(Loc.Get("Sync.HistorySection"));
+            histCap.AutoSize = true;
+            histCap.Padding = new Padding(0, 0, 0, 4);
+            histLayout.Controls.Add(histCap, 0, 0);
+            histLayout.Controls.Add(_historyListView, 0, 1);
+            historyCard.Controls.Add(histLayout);
+            rightPane.Controls.Add(historyCard, 0, 1);
+
+            body.Controls.Add(rightPane, 1, 0);
+            root.Controls.Add(body, 0, 1);
+
+            var footer = new Panel
+            {
+                Dock = DockStyle.Fill,
+                BackColor = UiTheme.Surface,
+                Padding = new Padding(14, 10, 14, 10),
+                Height = 50
+            };
+            footer.Paint += (s, e) =>
+            {
+                using (var pen = new Pen(UiTheme.Line))
+                {
+                    e.Graphics.DrawLine(pen, 0, 0, footer.ClientSize.Width, 0);
+                }
+            };
+            _closeButton.Dock = DockStyle.Right;
+            footer.Controls.Add(_closeButton);
+            root.Controls.Add(footer, 0, 2);
+
+            Controls.Add(root);
+        }
+
+        private static Label CreateHint(string text)
+        {
+            return new Label
+            {
+                AutoSize = true,
+                MaximumSize = new Size(380, 0),
+                Font = UiTheme.SmallFont,
+                ForeColor = UiTheme.Ink3,
+                Text = text,
+                Margin = new Padding(18, 0, 0, 5),
+                UseMnemonic = false
+            };
+        }
+
+        private SyncExportScope GetSelectedScope()
+        {
+            if (_filteredRadio.Checked) return SyncExportScope.FilteredSubset;
+            if (_allRadio.Checked) return SyncExportScope.AllPublished;
+            return SyncExportScope.IncrementalDelta;
+        }
+
+        private void RefreshManifestPreview()
+        {
+            var manifest = _syncService.BuildExportManifest(
+                GetSelectedScope(),
+                _filteredIssues,
+                _lastExportUtc,
+                _includeImagesCheck.Checked,
+                _includeAttachmentsCheck.Checked,
+                _includeTombstonesCheck.Checked,
+                _modelDisplayName,
+                _modelKey);
+
+            var totalImgs = manifest.Issues.Sum(r => r.Images.Count);
+            var totalAtts = manifest.Issues.Sum(r => r.Attachments.Count);
+            var totalCmts = manifest.Issues.Sum(r => r.Comments.Count);
+
+            var sb = new StringBuilder();
+            sb.AppendLine("sync-manifest.xml (ZIP Package Preview)");
+            sb.AppendLine("  Scope        : " + GetSelectedScope());
+            sb.AppendLine("  Issues       : " + manifest.Issues.Count);
+            sb.AppendLine("  Comments     : " + totalCmts);
+            sb.AppendLine("  Images (PNG) : " + (_includeImagesCheck.Checked ? totalImgs.ToString(CultureInfo.InvariantCulture) : "Excluded"));
+            sb.AppendLine("  Attachments  : " + (_includeAttachmentsCheck.Checked ? totalAtts.ToString(CultureInfo.InvariantCulture) : "Excluded"));
+            sb.Append("  Tombstones   : " + (_includeTombstonesCheck.Checked ? manifest.Tombstones.Count.ToString(CultureInfo.InvariantCulture) : "Excluded"));
+            _manifestSummaryBox.Text = sb.ToString();
+        }
+
+        private void RefreshHistoryList()
+        {
+            _lastExportUtc = _database.GetLastSyncWatermarkUtc("Export");
+            var entries = _database.GetSyncHistoryLog(25);
+            _historyListView.BeginUpdate();
+            _historyListView.Items.Clear();
+            foreach (var entry in entries)
+            {
+                var item = new ListViewItem(Loc.FormatLocalDateTime(entry.OccurredAtUtc));
+                item.SubItems.Add(entry.Direction == "Import" ? Loc.Get("Sync.DirImport") : Loc.Get("Sync.DirExport"));
+                item.SubItems.Add(entry.PartnerOrFile);
+                item.SubItems.Add(entry.ItemSummary);
+                _historyListView.Items.Add(item);
+            }
+            _historyListView.EndUpdate();
+        }
+
+        private void ExportButton_Click(object sender, EventArgs e)
+        {
+            var safeModel = string.IsNullOrWhiteSpace(_modelDisplayName)
+                ? "BIM_Issues"
+                : Path.GetFileNameWithoutExtension(_modelDisplayName);
+            using (var dialog = new SaveFileDialog
+            {
+                Filter = "BIM Sync Package (*.bimsync)|*.bimsync",
+                FileName = safeModel + "_" + DateTime.Now.ToString("yyyyMMdd_HHmm", CultureInfo.InvariantCulture) + ".bimsync",
+                Title = Loc.Get("Sync.ExportButton")
+            })
+            {
+                if (dialog.ShowDialog(this) != DialogResult.OK)
+                {
+                    return;
+                }
+
+                try
+                {
+                    var manifest = _syncService.ExportPackage(
+                        dialog.FileName,
+                        GetSelectedScope(),
+                        _filteredIssues,
+                        _lastExportUtc,
+                        _includeImagesCheck.Checked,
+                        _includeAttachmentsCheck.Checked,
+                        _includeTombstonesCheck.Checked,
+                        _modelDisplayName,
+                        _modelKey);
+                    RefreshHistoryList();
+                    RefreshManifestPreview();
+                    MessageBox.Show(
+                        this,
+                        Loc.Format("Sync.ExportedNotice", manifest.Issues.Count, manifest.Tombstones.Count),
+                        Text,
+                        MessageBoxButtons.OK,
+                        MessageBoxIcon.Information);
+                }
+                catch (Exception ex)
+                {
+                    MessageBox.Show(this, ex.Message, Text, MessageBoxButtons.OK, MessageBoxIcon.Error);
+                }
+            }
+        }
+
+        private void ImportButton_Click(object sender, EventArgs e)
+        {
+            using (var dialog = new OpenFileDialog
+            {
+                Filter = "BIM Sync Package (*.bimsync)|*.bimsync|All Files (*.*)|*.*",
+                Title = Loc.Get("Sync.ImportButton")
+            })
+            {
+                if (dialog.ShowDialog(this) != DialogResult.OK)
+                {
+                    return;
+                }
+
+                SyncPackageAnalysis analysis = null;
+                try
+                {
+                    analysis = _syncService.AnalyzePackage(dialog.FileName, _modelKey, _modelDisplayName);
+                    if (!analysis.IsExactModelHashMatch && !analysis.IsFileNameMatch)
+                    {
+                        var confirm = MessageBox.Show(
+                            this,
+                            Loc.Format("Merge.ModelMismatchConfirm", analysis.Manifest.SourceModelName, _modelDisplayName),
+                            Text,
+                            MessageBoxButtons.YesNo,
+                            MessageBoxIcon.Warning);
+                        if (confirm != DialogResult.Yes)
+                        {
+                            return;
+                        }
+                    }
+
+                    using (var mergeDialog = new SyncMergePreviewForm(_syncService, analysis))
+                    {
+                        if (mergeDialog.ShowDialog(this) == DialogResult.OK && mergeDialog.MergeResult != null)
+                        {
+                            DatabaseModified = true;
+                            RefreshHistoryList();
+                            RefreshManifestPreview();
+                            MessageBox.Show(
+                                this,
+                                Loc.Format(
+                                    "Merge.CompletedNotice",
+                                    mergeDialog.MergeResult.AddedCount,
+                                    mergeDialog.MergeResult.UpdatedCount,
+                                    mergeDialog.MergeResult.DeletedCount),
+                                Text,
+                                MessageBoxButtons.OK,
+                                MessageBoxIcon.Information);
+                        }
+                    }
+                }
+                catch (Exception ex)
+                {
+                    MessageBox.Show(this, ex.Message, Text, MessageBoxButtons.OK, MessageBoxIcon.Error);
+                }
+                finally
+                {
+                    IssueSyncService.CleanupAnalysis(analysis);
+                }
+            }
+        }
+    }
+}

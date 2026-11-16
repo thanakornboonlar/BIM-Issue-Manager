@@ -439,6 +439,17 @@ namespace BIMIssueManager.AddIn.Infrastructure.Backup
 
                         version++;
                     }
+
+                    if (version == 15)
+                    {
+                        using (var transaction = connection.BeginTransaction())
+                        {
+                            IssueDatabase.MigrateVersion15To16(connection, transaction);
+                            transaction.Commit();
+                        }
+
+                        version++;
+                    }
                 }
 
                 var requiredColumns = new Dictionary<string, string[]>
@@ -497,6 +508,20 @@ namespace BIMIssueManager.AddIn.Infrastructure.Backup
                             "Id", "Name", "IconTag", "SearchText", "StatusesCsv", "PrioritiesCsv",
                             "AssigneesCsv", "DueFiltersCsv", "SourcesCsv", "TypesCsv",
                             "VisibilityCsv", "WatchersCsv", "DisplayOrder", "CreatedAtUtc"
+                        }
+                    },
+                    {
+                        "SyncHistoryLog",
+                        new[]
+                        {
+                            "Id", "Direction", "PartnerOrFile", "PackageId", "OccurredAtUtc", "ItemSummary", "WatermarkUtc"
+                        }
+                    },
+                    {
+                        "DeletedIssueTombstones",
+                        new[]
+                        {
+                            "IssueId", "Title", "DisplayId", "DeletedBy", "DeletedAtUtc"
                         }
                     }
                 };

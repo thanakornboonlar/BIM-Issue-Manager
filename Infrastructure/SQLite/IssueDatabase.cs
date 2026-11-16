@@ -12,7 +12,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
 {
     public sealed class IssueDatabase
     {
-        internal const int CurrentSchemaVersion = 15;
+        internal const int CurrentSchemaVersion = 16;
         private readonly string _connectionString;
 
         public string DatabasePath { get; }
@@ -394,16 +394,41 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
             Guid issueId,
             List<IssueImage> images)
         {
+            string deletedTitle = null;
+            long deletedNumber = 0;
             using (var command = connection.CreateCommand())
             {
                 command.Transaction = transaction;
-                command.CommandText = "SELECT 1 FROM Issues WHERE Id = @IssueId;";
+                command.CommandText = "SELECT Title, IssueNumber FROM Issues WHERE Id = @IssueId;";
                 command.Parameters.AddWithValue("@IssueId", issueId.ToString("D"));
-                if (command.ExecuteScalar() == null)
+                using (var reader = command.ExecuteReader())
                 {
-                    throw new InvalidOperationException(
-                        "The issue could not be deleted because it no longer exists.");
+                    if (!reader.Read())
+                    {
+                        throw new InvalidOperationException(
+                            "The issue could not be deleted because it no longer exists.");
+                    }
+
+                    deletedTitle = reader.IsDBNull(0) ? string.Empty : reader.GetString(0);
+                    deletedNumber = reader.IsDBNull(1)
+                        ? 0L
+                        : Convert.ToInt64(reader.GetValue(1), CultureInfo.InvariantCulture);
                 }
+            }
+
+            using (var tombCmd = connection.CreateCommand())
+            {
+                tombCmd.Transaction = transaction;
+                tombCmd.CommandText =
+                    @"INSERT OR REPLACE INTO DeletedIssueTombstones
+                      (IssueId, Title, DisplayId, DeletedBy, DeletedAtUtc)
+                      VALUES (@IssueId, @Title, @DisplayId, @DeletedBy, @DeletedAtUtc);";
+                tombCmd.Parameters.AddWithValue("@IssueId", issueId.ToString("D"));
+                tombCmd.Parameters.AddWithValue("@Title", deletedTitle ?? string.Empty);
+                tombCmd.Parameters.AddWithValue("@DisplayId", deletedNumber > 0 ? Issue.FormatDisplayId(deletedNumber) : string.Empty);
+                tombCmd.Parameters.AddWithValue("@DeletedBy", GetActorName());
+                tombCmd.Parameters.AddWithValue("@DeletedAtUtc", FormatUtc(DateTime.UtcNow));
+                tombCmd.ExecuteNonQuery();
             }
 
             using (var command = connection.CreateCommand())
@@ -2172,6 +2197,18 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
                 version = 15;
             }
 
+            if (version == 15)
+            {
+                using (var connection = OpenConnection())
+                using (var transaction = connection.BeginTransaction())
+                {
+                    MigrateVersion15To16(connection, transaction);
+                    transaction.Commit();
+                }
+
+                version = 16;
+            }
+
             if (version != CurrentSchemaVersion)
             {
                 throw new InvalidDataException(
@@ -2429,6 +2466,357 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
                       UPDATE SchemaInfo SET Version = 15 WHERE Id = 1;";
                 command.ExecuteNonQuery();
             }
+        }
+
+        /// <summary>
+        /// Schema v16: SyncHistoryLog &amp; DeletedIssueTombstones for .bimsync delta exchange.
+        /// </summary>
+        internal static void MigrateVersion15To16(
+            SQLiteConnection connection,
+            SQLiteTransaction transaction)
+        {
+            using (var command = connection.CreateCommand())
+            {
+                command.Transaction = transaction;
+                command.CommandText =
+                    @"CREATE TABLE IF NOT EXISTS SyncHistoryLog
+                      (
+                          Id TEXT NOT NULL PRIMARY KEY,
+                          Direction TEXT NOT NULL CHECK (Direction IN ('Export', 'Import')),
+                          PartnerOrFile TEXT NOT NULL DEFAULT '',
+                          PackageId TEXT NOT NULL DEFAULT '',
+                          OccurredAtUtc TEXT NOT NULL,
+                          ItemSummary TEXT NOT NULL DEFAULT '',
+                          WatermarkUtc TEXT NULL
+                      );
+                      CREATE INDEX IF NOT EXISTS IX_SyncHistoryLog_OccurredAtUtc
+                      ON SyncHistoryLog (OccurredAtUtc DESC);
+                      CREATE TABLE IF NOT EXISTS DeletedIssueTombstones
+                      (
+                          IssueId TEXT NOT NULL PRIMARY KEY,
+                          Title TEXT NOT NULL DEFAULT '',
+                          DisplayId TEXT NOT NULL DEFAULT '',
+                          DeletedBy TEXT NOT NULL DEFAULT '',
+                          DeletedAtUtc TEXT NOT NULL
+                      );
+                      UPDATE SchemaInfo SET Version = 16 WHERE Id = 1;";
+                command.ExecuteNonQuery();
+            }
+        }
+
+        public long PeekNextIssueNumber()
+        {
+            using (var connection = OpenConnection())
+            using (var command = connection.CreateCommand())
+            {
+                command.CommandText = "SELECT COALESCE(NextNumber, 1) FROM IssueNumberSequence WHERE Id = 1;";
+                var scalar = command.ExecuteScalar();
+                return scalar == null || scalar == DBNull.Value
+                    ? 1L
+                    : Math.Max(1L, Convert.ToInt64(scalar, CultureInfo.InvariantCulture));
+            }
+        }
+
+        public void AddFromSync(Issue issue, string remoteDisplayId)
+        {
+            if (issue == null)
+            {
+                throw new ArgumentNullException(nameof(issue));
+            }
+
+            using (var connection = OpenConnection())
+            using (var transaction = connection.BeginTransaction())
+            {
+                using (var delTomb = connection.CreateCommand())
+                {
+                    delTomb.Transaction = transaction;
+                    delTomb.CommandText = "DELETE FROM DeletedIssueTombstones WHERE IssueId = @IssueId;";
+                    delTomb.Parameters.AddWithValue("@IssueId", issue.Id.ToString("D"));
+                    delTomb.ExecuteNonQuery();
+                }
+
+                var issueNumber = InsertIssue(connection, transaction, issue);
+                var fieldNames = issue.CustomFieldValues != null && issue.CustomFieldValues.Count > 0
+                    ? LoadCustomFieldNamesById(connection, transaction)
+                    : null;
+                var changes = CreateCreationChanges(issue, fieldNames);
+                if (!string.IsNullOrWhiteSpace(remoteDisplayId))
+                {
+                    changes.Add(new IssueHistoryChange(
+                        "IssueId",
+                        remoteDisplayId,
+                        Issue.FormatDisplayId(issueNumber)));
+                }
+
+                InsertHistory(
+                    connection,
+                    transaction,
+                    issue.Id,
+                    IssueHistoryAction.Created,
+                    GetActorName(),
+                    DateTime.UtcNow,
+                    changes);
+                transaction.Commit();
+                issue.AssignIssueNumber(issueNumber);
+            }
+        }
+
+        public bool ImportCommentFromSync(IssueComment comment)
+        {
+            if (comment == null)
+            {
+                throw new ArgumentNullException(nameof(comment));
+            }
+
+            using (var connection = OpenConnection())
+            using (var transaction = connection.BeginTransaction())
+            {
+                using (var check = connection.CreateCommand())
+                {
+                    check.Transaction = transaction;
+                    check.CommandText = "SELECT 1 FROM IssueComments WHERE Id = @Id LIMIT 1;";
+                    check.Parameters.AddWithValue("@Id", comment.Id.ToString("D"));
+                    if (check.ExecuteScalar() != null)
+                    {
+                        transaction.Commit();
+                        return false;
+                    }
+                }
+
+                using (var cmd = connection.CreateCommand())
+                {
+                    cmd.Transaction = transaction;
+                    cmd.CommandText =
+                        @"INSERT INTO IssueComments (Id, IssueId, Author, Body, CreatedAtUtc)
+                          SELECT @Id, @IssueId, @Author, @Body, @CreatedAtUtc
+                          WHERE EXISTS (SELECT 1 FROM Issues WHERE Id = @IssueId);";
+                    cmd.Parameters.AddWithValue("@Id", comment.Id.ToString("D"));
+                    cmd.Parameters.AddWithValue("@IssueId", comment.IssueId.ToString("D"));
+                    cmd.Parameters.AddWithValue("@Author", comment.Author);
+                    cmd.Parameters.AddWithValue("@Body", comment.Body);
+                    cmd.Parameters.AddWithValue("@CreatedAtUtc", FormatUtc(comment.CreatedAtUtc));
+                    var inserted = cmd.ExecuteNonQuery() == 1;
+                    transaction.Commit();
+                    return inserted;
+                }
+            }
+        }
+
+        public bool ImportImageFromSync(Guid issueId, Guid imageId, DateTime createdAtUtc)
+        {
+            if (issueId == Guid.Empty || imageId == Guid.Empty)
+            {
+                return false;
+            }
+
+            var relativePath = GetRelativeImagePath(issueId, imageId);
+            using (var connection = OpenConnection())
+            using (var transaction = connection.BeginTransaction())
+            {
+                using (var check = connection.CreateCommand())
+                {
+                    check.Transaction = transaction;
+                    check.CommandText = "SELECT 1 FROM IssueImages WHERE Id = @Id LIMIT 1;";
+                    check.Parameters.AddWithValue("@Id", imageId.ToString("D"));
+                    if (check.ExecuteScalar() != null)
+                    {
+                        transaction.Commit();
+                        return false;
+                    }
+                }
+
+                long nextOrder = 0;
+                using (var ordCmd = connection.CreateCommand())
+                {
+                    ordCmd.Transaction = transaction;
+                    ordCmd.CommandText =
+                        "SELECT COALESCE(MAX(DisplayOrder), -1) + 1 FROM IssueImages WHERE IssueId = @IssueId;";
+                    ordCmd.Parameters.AddWithValue("@IssueId", issueId.ToString("D"));
+                    nextOrder = Convert.ToInt64(ordCmd.ExecuteScalar(), CultureInfo.InvariantCulture);
+                }
+
+                using (var cmd = connection.CreateCommand())
+                {
+                    cmd.Transaction = transaction;
+                    cmd.CommandText =
+                        @"INSERT INTO IssueImages (Id, IssueId, RelativePath, CreatedAtUtc, DisplayOrder)
+                          SELECT @Id, @IssueId, @RelativePath, @CreatedAtUtc, @DisplayOrder
+                          WHERE EXISTS (SELECT 1 FROM Issues WHERE Id = @IssueId);";
+                    cmd.Parameters.AddWithValue("@Id", imageId.ToString("D"));
+                    cmd.Parameters.AddWithValue("@IssueId", issueId.ToString("D"));
+                    cmd.Parameters.AddWithValue("@RelativePath", relativePath);
+                    cmd.Parameters.AddWithValue("@CreatedAtUtc", FormatUtc(createdAtUtc));
+                    cmd.Parameters.AddWithValue("@DisplayOrder", nextOrder);
+                    var inserted = cmd.ExecuteNonQuery() == 1;
+                    transaction.Commit();
+                    return inserted;
+                }
+            }
+        }
+
+        public bool ImportAttachmentFromSync(IssueAttachment attachment)
+        {
+            if (attachment == null)
+            {
+                throw new ArgumentNullException(nameof(attachment));
+            }
+
+            var relativePath = GetRelativeAttachmentPath(
+                attachment.IssueId,
+                attachment.Id,
+                Path.GetExtension(attachment.OriginalFileName));
+            using (var connection = OpenConnection())
+            using (var transaction = connection.BeginTransaction())
+            {
+                using (var check = connection.CreateCommand())
+                {
+                    check.Transaction = transaction;
+                    check.CommandText = "SELECT 1 FROM IssueAttachments WHERE Id = @Id LIMIT 1;";
+                    check.Parameters.AddWithValue("@Id", attachment.Id.ToString("D"));
+                    if (check.ExecuteScalar() != null)
+                    {
+                        transaction.Commit();
+                        return false;
+                    }
+                }
+
+                using (var cmd = connection.CreateCommand())
+                {
+                    cmd.Transaction = transaction;
+                    cmd.CommandText =
+                        @"INSERT INTO IssueAttachments
+                              (Id, IssueId, OriginalFileName, RelativePath, FileSizeBytes, CreatedAtUtc)
+                          SELECT @Id, @IssueId, @OriginalFileName, @RelativePath, @FileSizeBytes, @CreatedAtUtc
+                          WHERE EXISTS (SELECT 1 FROM Issues WHERE Id = @IssueId);";
+                    cmd.Parameters.AddWithValue("@Id", attachment.Id.ToString("D"));
+                    cmd.Parameters.AddWithValue("@IssueId", attachment.IssueId.ToString("D"));
+                    cmd.Parameters.AddWithValue("@OriginalFileName", attachment.OriginalFileName);
+                    cmd.Parameters.AddWithValue("@RelativePath", relativePath);
+                    cmd.Parameters.AddWithValue("@FileSizeBytes", attachment.FileSizeBytes);
+                    cmd.Parameters.AddWithValue("@CreatedAtUtc", FormatUtc(attachment.CreatedAtUtc));
+                    var inserted = cmd.ExecuteNonQuery() == 1;
+                    transaction.Commit();
+                    return inserted;
+                }
+            }
+        }
+
+        public IList<SyncHistoryEntry> GetSyncHistoryLog(int limit = 25)
+        {
+            var list = new List<SyncHistoryEntry>();
+            using (var connection = OpenConnection())
+            using (var command = connection.CreateCommand())
+            {
+                command.CommandText =
+                    @"SELECT Id, Direction, PartnerOrFile, PackageId, OccurredAtUtc, ItemSummary, WatermarkUtc
+                      FROM SyncHistoryLog
+                      ORDER BY OccurredAtUtc DESC
+                      LIMIT @Limit;";
+                command.Parameters.AddWithValue("@Limit", Math.Max(1, limit));
+                using (var reader = command.ExecuteReader())
+                {
+                    while (reader.Read())
+                    {
+                        list.Add(new SyncHistoryEntry
+                        {
+                            Id = Guid.Parse(reader.GetString(0)),
+                            Direction = reader.GetString(1),
+                            PartnerOrFile = reader.IsDBNull(2) ? string.Empty : reader.GetString(2),
+                            PackageId = reader.IsDBNull(3) ? string.Empty : reader.GetString(3),
+                            OccurredAtUtc = ParseUtc(reader.GetString(4)),
+                            ItemSummary = reader.IsDBNull(5) ? string.Empty : reader.GetString(5),
+                            WatermarkUtc = reader.IsDBNull(6) || string.IsNullOrWhiteSpace(reader.GetString(6))
+                                ? (DateTime?)null
+                                : ParseUtc(reader.GetString(6))
+                        });
+                    }
+                }
+            }
+
+            return list;
+        }
+
+        public void RecordSyncLogEntry(SyncHistoryEntry entry)
+        {
+            if (entry == null)
+            {
+                throw new ArgumentNullException(nameof(entry));
+            }
+
+            using (var connection = OpenConnection())
+            using (var command = connection.CreateCommand())
+            {
+                command.CommandText =
+                    @"INSERT INTO SyncHistoryLog
+                      (Id, Direction, PartnerOrFile, PackageId, OccurredAtUtc, ItemSummary, WatermarkUtc)
+                      VALUES
+                      (@Id, @Direction, @PartnerOrFile, @PackageId, @OccurredAtUtc, @ItemSummary, @WatermarkUtc);";
+                command.Parameters.AddWithValue("@Id", (entry.Id == Guid.Empty ? Guid.NewGuid() : entry.Id).ToString("D"));
+                command.Parameters.AddWithValue("@Direction", entry.Direction == "Import" ? "Import" : "Export");
+                command.Parameters.AddWithValue("@PartnerOrFile", entry.PartnerOrFile ?? string.Empty);
+                command.Parameters.AddWithValue("@PackageId", entry.PackageId ?? string.Empty);
+                command.Parameters.AddWithValue("@OccurredAtUtc", FormatUtc(entry.OccurredAtUtc));
+                command.Parameters.AddWithValue("@ItemSummary", entry.ItemSummary ?? string.Empty);
+                command.Parameters.AddWithValue(
+                    "@WatermarkUtc",
+                    entry.WatermarkUtc.HasValue ? (object)FormatUtc(entry.WatermarkUtc.Value) : DBNull.Value);
+                command.ExecuteNonQuery();
+            }
+        }
+
+        public DateTime? GetLastSyncWatermarkUtc(string direction)
+        {
+            using (var connection = OpenConnection())
+            using (var command = connection.CreateCommand())
+            {
+                command.CommandText =
+                    @"SELECT WatermarkUtc
+                      FROM SyncHistoryLog
+                      WHERE Direction = @Direction AND WatermarkUtc IS NOT NULL
+                      ORDER BY OccurredAtUtc DESC
+                      LIMIT 1;";
+                command.Parameters.AddWithValue("@Direction", direction);
+                var scalar = command.ExecuteScalar() as string;
+                return string.IsNullOrWhiteSpace(scalar) ? (DateTime?)null : ParseUtc(scalar);
+            }
+        }
+
+        public IList<DeletedIssueTombstone> GetDeletedIssueTombstones(DateTime? sinceUtc = null)
+        {
+            var result = new List<DeletedIssueTombstone>();
+            using (var connection = OpenConnection())
+            using (var command = connection.CreateCommand())
+            {
+                command.CommandText = sinceUtc.HasValue
+                    ? @"SELECT IssueId, Title, DisplayId, DeletedBy, DeletedAtUtc
+                        FROM DeletedIssueTombstones
+                        WHERE DeletedAtUtc > @SinceUtc
+                        ORDER BY DeletedAtUtc DESC;"
+                    : @"SELECT IssueId, Title, DisplayId, DeletedBy, DeletedAtUtc
+                        FROM DeletedIssueTombstones
+                        ORDER BY DeletedAtUtc DESC;";
+                if (sinceUtc.HasValue)
+                {
+                    command.Parameters.AddWithValue("@SinceUtc", FormatUtc(sinceUtc.Value));
+                }
+
+                using (var reader = command.ExecuteReader())
+                {
+                    while (reader.Read())
+                    {
+                        result.Add(new DeletedIssueTombstone
+                        {
+                            IssueId = Guid.Parse(reader.GetString(0)),
+                            Title = reader.IsDBNull(1) ? string.Empty : reader.GetString(1),
+                            DisplayId = reader.IsDBNull(2) ? string.Empty : reader.GetString(2),
+                            DeletedBy = reader.IsDBNull(3) ? string.Empty : reader.GetString(3),
+                            DeletedAtUtc = ParseUtc(reader.GetString(4))
+                        });
+                    }
+                }
+            }
+
+            return result;
         }
 
         private static string FormatImageOrder(IEnumerable<Guid> imageIds)

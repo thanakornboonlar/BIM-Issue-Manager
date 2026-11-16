@@ -97,14 +97,17 @@ namespace BIMIssueManager.AddIn.Domain
     {
         public Guid Id { get; }
         public long IssueNumber { get; private set; }
+
+        public static string FormatDisplayId(long issueNumber)
+        {
+            return issueNumber <= 0
+                ? string.Empty
+                : "ISSUE-" + issueNumber.ToString("D3", CultureInfo.InvariantCulture);
+        }
+
         public string DisplayId
         {
-            get
-            {
-                return IssueNumber <= 0
-                    ? string.Empty
-                    : "ISSUE-" + IssueNumber.ToString("D3", CultureInfo.InvariantCulture);
-            }
+            get { return FormatDisplayId(IssueNumber); }
         }
         public string Title { get; private set; }
         public string Description { get; private set; }

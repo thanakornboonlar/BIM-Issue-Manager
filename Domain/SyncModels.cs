@@ -1,0 +1,143 @@
+using System;
+using System.Collections.Generic;
+
+namespace BIMIssueManager.AddIn.Domain
+{
+    public enum SyncExportScope
+    {
+        IncrementalDelta = 0,
+        FilteredSubset = 1,
+        AllPublished = 2
+    }
+
+    public enum SyncItemActionKind
+    {
+        NewIssue = 0,
+        FastForwardUpdate = 1,
+        Conflict = 2,
+        DeletedTombstone = 3,
+        Unchanged = 4
+    }
+
+    public enum SyncResolutionDecision
+    {
+        ApplyIncoming = 0,
+        KeepLocal = 1,
+        MergeCommentsOnly = 2,
+        Skip = 3,
+        DeleteLocal = 4
+    }
+
+    public sealed class SyncHistoryEntry
+    {
+        public Guid Id { get; set; } = Guid.NewGuid();
+        public string Direction { get; set; } = "Export";
+        public string PartnerOrFile { get; set; } = string.Empty;
+        public string PackageId { get; set; } = string.Empty;
+        public DateTime OccurredAtUtc { get; set; } = DateTime.UtcNow;
+        public string ItemSummary { get; set; } = string.Empty;
+        public DateTime? WatermarkUtc { get; set; }
+    }
+
+    public sealed class DeletedIssueTombstone
+    {
+        public Guid IssueId { get; set; }
+        public string Title { get; set; } = string.Empty;
+        public string DisplayId { get; set; } = string.Empty;
+        public string DeletedBy { get; set; } = string.Empty;
+        public DateTime DeletedAtUtc { get; set; } = DateTime.UtcNow;
+    }
+
+    internal sealed class SyncImageEntry
+    {
+        public Guid Id { get; set; }
+        public string ArchivePath { get; set; } = string.Empty;
+        public DateTime CreatedAtUtc { get; set; } = DateTime.UtcNow;
+    }
+
+    internal sealed class SyncAttachmentEntry
+    {
+        public Guid Id { get; set; }
+        public string OriginalFileName { get; set; } = string.Empty;
+        public string ArchivePath { get; set; } = string.Empty;
+        public long FileSizeBytes { get; set; }
+        public DateTime CreatedAtUtc { get; set; } = DateTime.UtcNow;
+    }
+
+    internal sealed class SyncIssueRecord
+    {
+        public Issue Issue { get; set; }
+        public IList<IssueComment> Comments { get; set; } = new List<IssueComment>();
+        public IList<SyncImageEntry> Images { get; set; } = new List<SyncImageEntry>();
+        public IList<SyncAttachmentEntry> Attachments { get; set; } = new List<SyncAttachmentEntry>();
+    }
+
+    internal sealed class SyncPackageManifest
+    {
+        public Guid PackageId { get; set; } = Guid.NewGuid();
+        public DateTime CreatedAtUtc { get; set; } = DateTime.UtcNow;
+        public string CreatedBy { get; set; } = Environment.UserName;
+        public string SourceModelName { get; set; } = string.Empty;
+        public string SourceModelPath { get; set; } = string.Empty;
+        public string ModelKeyHash { get; set; } = string.Empty;
+        public DateTime? SinceUtc { get; set; }
+        public IList<CustomFieldDefinition> CustomFields { get; set; } = new List<CustomFieldDefinition>();
+        public IList<SyncIssueRecord> Issues { get; set; } = new List<SyncIssueRecord>();
+        public IList<DeletedIssueTombstone> Tombstones { get; set; } = new List<DeletedIssueTombstone>();
+    }
+
+    internal sealed class SyncFieldDiff
+    {
+        public string FieldLabel { get; }
+        public string LocalValue { get; }
+        public string IncomingValue { get; }
+        public bool IsDifferent => !string.Equals(LocalValue ?? string.Empty, IncomingValue ?? string.Empty, StringComparison.Ordinal);
+
+        public SyncFieldDiff(string fieldLabel, string localValue, string incomingValue)
+        {
+            FieldLabel = fieldLabel;
+            LocalValue = localValue ?? string.Empty;
+            IncomingValue = incomingValue ?? string.Empty;
+        }
+    }
+
+    internal sealed class SyncAnalysisItem
+    {
+        public SyncItemActionKind Kind { get; set; }
+        public SyncResolutionDecision Decision { get; set; }
+        public bool Included { get; set; }
+        public SyncIssueRecord IncomingRecord { get; set; }
+        public Issue LocalIssue { get; set; }
+        public DeletedIssueTombstone Tombstone { get; set; }
+        public string PlannedAssignedDisplayId { get; set; } = string.Empty;
+        public int NewCommentsCount { get; set; }
+        public int NewImagesCount { get; set; }
+        public int NewAttachmentsCount { get; set; }
+        public IList<SyncFieldDiff> FieldDiffs { get; set; } = new List<SyncFieldDiff>();
+
+        public Guid IssueId => IncomingRecord?.Issue?.Id ?? Tombstone?.IssueId ?? LocalIssue?.Id ?? Guid.Empty;
+        public string Title => IncomingRecord?.Issue?.Title ?? Tombstone?.Title ?? LocalIssue?.Title ?? string.Empty;
+        public string RemoteDisplayId => IncomingRecord?.Issue?.DisplayId ?? Tombstone?.DisplayId ?? string.Empty;
+    }
+
+    internal sealed class SyncPackageAnalysis
+    {
+        public string PackageFilePath { get; set; } = string.Empty;
+        public string ExtractedDirectory { get; set; } = string.Empty;
+        public SyncPackageManifest Manifest { get; set; }
+        public bool IsExactModelHashMatch { get; set; }
+        public bool IsFileNameMatch { get; set; }
+        public string NextSequentialDisplayId { get; set; } = "ISSUE-001";
+        public IList<SyncAnalysisItem> Items { get; set; } = new List<SyncAnalysisItem>();
+    }
+
+    internal sealed class SyncMergeResult
+    {
+        public int AddedCount { get; set; }
+        public int UpdatedCount { get; set; }
+        public int DeletedCount { get; set; }
+        public int CommentsAppended { get; set; }
+        public int ImagesAdded { get; set; }
+        public int AttachmentsAdded { get; set; }
+    }
+}

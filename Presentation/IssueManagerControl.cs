@@ -18,6 +18,7 @@ using BIMIssueManager.AddIn.Infrastructure.Excel;
 using BIMIssueManager.AddIn.Infrastructure.Images;
 using BIMIssueManager.AddIn.Infrastructure.Pushpins;
 using BIMIssueManager.AddIn.Infrastructure.SQLite;
+using BIMIssueManager.AddIn.Infrastructure.Sync;
 using BIMIssueManager.AddIn.Infrastructure.Templates;
 using BIMIssueManager.AddIn.Infrastructure.Viewpoints;
 using BIMIssueManager.AddIn.Presentation.Localization;
@@ -148,6 +149,7 @@ namespace BIMIssueManager.AddIn.Presentation
         private readonly BcfService _bcfService;
         private IssueImageService _imageService;
         private IssueAttachmentService _attachmentService;
+        private IssueSyncService _syncService;
         private IList<CustomFieldDefinition> _customFieldDefinitions = new List<CustomFieldDefinition>();
         private IDictionary<Guid, int> _attachmentCounts = new Dictionary<Guid, int>();
         private Label _modelLabel;
@@ -600,6 +602,7 @@ namespace BIMIssueManager.AddIn.Presentation
                 _imageService = new IssueImageService(_database);
                 _attachmentService = new IssueAttachmentService(_database);
                 _backupService = new IssueBackupService(_database, modelKey);
+                _syncService = new IssueSyncService(_database, _imageService, _attachmentService);
 
                 UpdateModelDisplay(modelName);
                 SetDocumentControlsEnabled(true);
@@ -737,6 +740,7 @@ namespace BIMIssueManager.AddIn.Presentation
             _imageService = new IssueImageService(database);
             _attachmentService = new IssueAttachmentService(database);
             _backupService = new IssueBackupService(database, modelKey);
+            _syncService = new IssueSyncService(database, _imageService, _attachmentService);
 
             UpdateModelDisplay(_modelDisplayName);
             SetDocumentControlsEnabled(true);
@@ -759,6 +763,7 @@ namespace BIMIssueManager.AddIn.Presentation
             _imageService = null;
             _attachmentService = null;
             _backupService = null;
+            _syncService = null;
             _customFieldDefinitions = new List<CustomFieldDefinition>();
             _attachmentCounts = new Dictionary<Guid, int>();
             _checkedIssueIds.Clear();
@@ -3060,6 +3065,9 @@ namespace BIMIssueManager.AddIn.Presentation
             var syncClashItem = _toolsMenu.Items.Add(Loc.Get("Menu.Tools.SyncClash"));
             syncClashItem.Click += SyncClashButton_Click;
 
+            var teamSyncItem = _toolsMenu.Items.Add(Loc.Get("Menu.Tools.TeamSync"));
+            teamSyncItem.Click += (sender, args) => OpenTeamSyncDialog();
+
             _toolsMenu.Items.Add(new ToolStripSeparator());
 
             var backupItem = _toolsMenu.Items.Add(Loc.Get("Menu.Tools.Backup"));
@@ -3120,6 +3128,11 @@ namespace BIMIssueManager.AddIn.Presentation
 
             var bcfItem = _importMenu.Items.Add(Loc.Get("Menu.Import.Bcf"));
             bcfItem.Click += ImportBcfButton_Click;
+
+            _importMenu.Items.Add(new ToolStripSeparator());
+
+            var bimsyncImportItem = _importMenu.Items.Add(Loc.Get("Menu.Import.Bimsync"));
+            bimsyncImportItem.Click += (sender, args) => ImportBimsyncPackage();
 
             if (_importButton != null)
             {
@@ -3185,6 +3198,9 @@ namespace BIMIssueManager.AddIn.Presentation
 
             var reportItem = _exportMenu.Items.Add(Loc.Get("Menu.Export.VisualReport"));
             reportItem.Click += (sender, args) => OpenReportBuilderDialog(ReportScope.Filtered);
+
+            var bimsyncExportItem = _exportMenu.Items.Add(Loc.Get("Menu.Export.Bimsync"));
+            bimsyncExportItem.Click += (sender, args) => OpenTeamSyncDialog();
 
             _exportMenu.Items.Add(new ToolStripSeparator());
 
@@ -4614,6 +4630,107 @@ namespace BIMIssueManager.AddIn.Presentation
                 initialScope))
             {
                 dialog.ShowDialog(this);
+            }
+        }
+
+        private void OpenTeamSyncDialog()
+        {
+            if (!EnsureDatabaseReady() || _syncService == null)
+            {
+                return;
+            }
+
+            var filtered = _bindingSource != null
+                ? _bindingSource.List.OfType<Issue>().ToList()
+                : new List<Issue>();
+
+            using (var dialog = new SyncHubForm(
+                _database,
+                _syncService,
+                _modelKey,
+                _modelDisplayName ?? _modelKey,
+                filtered))
+            {
+                dialog.ShowDialog(this);
+                if (dialog.DatabaseModified)
+                {
+                    ReloadIssues();
+                }
+            }
+        }
+
+        private void ImportBimsyncPackage()
+        {
+            if (!EnsureDatabaseReady() || _syncService == null)
+            {
+                return;
+            }
+
+            using (var openDialog = new OpenFileDialog())
+            {
+                openDialog.Filter = "BIM Sync Package (*.bimsync)|*.bimsync|All files (*.*)|*.*";
+                openDialog.Title = Loc.Get("Sync.ImportButton");
+                if (openDialog.ShowDialog(this) != DialogResult.OK)
+                {
+                    return;
+                }
+
+                SyncPackageAnalysis analysis = null;
+                try
+                {
+                    analysis = _syncService.AnalyzePackage(
+                        openDialog.FileName,
+                        _modelKey,
+                        _modelDisplayName ?? _modelKey);
+
+                    if (!analysis.IsExactModelHashMatch && !analysis.IsFileNameMatch)
+                    {
+                        var confirm = MessageBox.Show(
+                            this,
+                            Loc.Format(
+                                "Merge.ModelMismatchConfirm",
+                                analysis.Manifest.SourceModelName,
+                                _modelDisplayName ?? _modelKey),
+                            Loc.Get("Common.AppTitle"),
+                            MessageBoxButtons.YesNo,
+                            MessageBoxIcon.Warning);
+
+                        if (confirm != DialogResult.Yes)
+                        {
+                            return;
+                        }
+                    }
+
+                    using (var mergeForm = new SyncMergePreviewForm(_syncService, analysis))
+                    {
+                        if (mergeForm.ShowDialog(this) == DialogResult.OK && mergeForm.MergeResult != null)
+                        {
+                            ReloadIssues();
+                            if (_statusInfoLabel != null)
+                            {
+                                var r = mergeForm.MergeResult;
+                                _statusInfoLabel.Text = Loc.Format(
+                                    "Merge.CompletedNotice",
+                                    r.AddedCount,
+                                    r.UpdatedCount,
+                                    r.DeletedCount);
+                            }
+                        }
+                    }
+                }
+                catch (Exception ex)
+                {
+                    MessageBox.Show(
+                        this,
+                        ex.Message,
+                        Loc.Get("Common.AppTitle"),
+                        MessageBoxButtons.OK,
+                        MessageBoxIcon.Error);
+                }
+                finally
+                {
+                    IssueSyncService.CleanupAnalysis(analysis);
+                }
             }
         }
 
