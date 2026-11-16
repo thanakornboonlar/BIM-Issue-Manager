@@ -1,11 +1,15 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Drawing;
+using System.Globalization;
+using System.IO;
 using System.Linq;
 using System.Runtime.InteropServices;
 using System.Windows.Forms;
 using Autodesk.Navisworks.Api;
 using BIMIssueManager.AddIn.Domain;
+using BIMIssueManager.AddIn.Infrastructure.Attachments;
 using BIMIssueManager.AddIn.Presentation.Localization;
 
 namespace BIMIssueManager.AddIn.Presentation
@@ -24,6 +28,8 @@ namespace BIMIssueManager.AddIn.Presentation
         private readonly string _pickedPinElementName;
         private readonly IssueTemplate _template;
         private readonly IList<string> _knownWatchers;
+        private readonly IList<CustomFieldDefinition> _customFields;
+        private readonly IssueAttachmentService _attachmentService;
         private readonly TextBox _titleTextBox;
         private readonly CheckBox _saveAsDraftCheckBox;
         private readonly TextBox _descriptionTextBox;
@@ -41,11 +47,22 @@ namespace BIMIssueManager.AddIn.Presentation
         private readonly Button _pickWatchersButton;
         private readonly ListBox _imagesListBox;
         private readonly List<CapturedViewEntry> _capturedEntries = new List<CapturedViewEntry>();
+        private readonly List<CustomFieldBinding> _customFieldBindings = new List<CustomFieldBinding>();
+        private readonly List<string> _pendingAttachmentPaths = new List<string>();
+        private readonly List<IssueAttachment> _existingAttachments = new List<IssueAttachment>();
+        private TabControl _tabControl;
+        private TabPage _generalTab;
+        private TabPage _customTab;
+        private ListBox _attachmentsListBox;
+        private Button _attachFileButton;
+        private Button _openAttachmentButton;
+        private Button _removeAttachmentButton;
         private IssueStatus _selectedStatus = IssueStatus.Open;
         private IssuePriority _selectedPriority = IssuePriority.Normal;
         private bool _suppressTypeEvents;
 
         public Issue ResultIssue { get; private set; }
+        public IReadOnlyList<string> PendingAttachmentPaths => _pendingAttachmentPaths.AsReadOnly();
         public IList<Bitmap> CapturedSnapshots
         {
             get { return _capturedEntries.ConvertAll(entry => entry.Snapshot).AsReadOnly(); }
@@ -76,9 +93,37 @@ namespace BIMIssueManager.AddIn.Presentation
             Issue issue,
             bool isNewIssue,
             string modelKey,
+            IssueTemplate template,
+            IEnumerable<string> knownWatchers)
+            : this(issue, isNewIssue, modelKey, null, null, null, null, null, null, template, knownWatchers, null, null)
+        {
+        }
+
+        internal IssueEditorForm(
+            Issue issue,
+            bool isNewIssue,
+            string modelKey,
             IssueTemplate template = null,
-            IEnumerable<string> knownWatchers = null)
-            : this(issue, isNewIssue, modelKey, null, null, null, null, null, null, template, knownWatchers)
+            IEnumerable<string> knownWatchers = null,
+            IList<CustomFieldDefinition> customFields = null,
+            IssueAttachmentService attachmentService = null)
+            : this(issue, isNewIssue, modelKey, null, null, null, null, null, null, template, knownWatchers, customFields, attachmentService)
+        {
+        }
+
+        internal IssueEditorForm(
+            Issue issue,
+            bool isNewIssue,
+            string modelKey,
+            Bitmap initialSnapshot,
+            Viewpoint initialViewpoint,
+            double? initialPinX,
+            double? initialPinY,
+            double? initialPinZ,
+            string pickedPinElementName,
+            IssueTemplate template,
+            IEnumerable<string> knownWatchers)
+            : this(issue, isNewIssue, modelKey, initialSnapshot, initialViewpoint, initialPinX, initialPinY, initialPinZ, pickedPinElementName, template, knownWatchers, null, null)
         {
         }
 
@@ -93,7 +138,9 @@ namespace BIMIssueManager.AddIn.Presentation
             double? initialPinZ,
             string pickedPinElementName,
             IssueTemplate template = null,
-            IEnumerable<string> knownWatchers = null)
+            IEnumerable<string> knownWatchers = null,
+            IList<CustomFieldDefinition> customFields = null,
+            IssueAttachmentService attachmentService = null)
         {
             if (!isNewIssue && issue == null)
             {
@@ -107,6 +154,15 @@ namespace BIMIssueManager.AddIn.Presentation
             _knownWatchers = Issue.NormalizeWatchers(knownWatchers)
                 .OrderBy(name => name, StringComparer.OrdinalIgnoreCase)
                 .ToList();
+            _customFields = customFields != null
+                ? customFields
+                    .Where(field => field != null && field.IsActive)
+                    .OrderBy(field => field.DisplayOrder)
+                    .ThenBy(field => field.Name, StringComparer.OrdinalIgnoreCase)
+                    .Select(field => field.Clone())
+                    .ToList()
+                : new List<CustomFieldDefinition>();
+            _attachmentService = attachmentService;
             _sourceType = issue == null
                 ? IssueSourceType.Manual
                 : issue.SourceType;
@@ -228,7 +284,7 @@ namespace BIMIssueManager.AddIn.Presentation
             MinimizeBox = false;
             MaximizeBox = false;
             ShowInTaskbar = false;
-            ClientSize = new Size(720, 790);
+            ClientSize = new Size(740, 825);
             UiTheme.ApplyForm(this);
 
             BuildLayout();
@@ -255,6 +311,33 @@ namespace BIMIssueManager.AddIn.Presentation
             };
             UiTheme.StyleActionButton(cancelButton);
 
+            _tabControl = new TabControl
+            {
+                Dock = DockStyle.Fill,
+                Padding = new Point(12, 6),
+                Font = UiTheme.BodyFont
+            };
+
+            _generalTab = new TabPage(Loc.Get("Editor.TabGeneral"))
+            {
+                BackColor = UiTheme.Canvas,
+                UseVisualStyleBackColor = false
+            };
+            var generalBody = CreateBodyPanel();
+            generalBody.Dock = DockStyle.Fill;
+            _generalTab.Controls.Add(generalBody);
+
+            _customTab = new TabPage(Loc.Get("Editor.TabCustomFields"))
+            {
+                BackColor = UiTheme.Canvas,
+                UseVisualStyleBackColor = false,
+                Padding = new Padding(14, 10, 14, 10)
+            };
+            _customTab.Controls.Add(CreateCustomAndAttachmentsPanel());
+
+            _tabControl.TabPages.Add(_generalTab);
+            _tabControl.TabPages.Add(_customTab);
+
             var root = new TableLayoutPanel
             {
                 BackColor = UiTheme.Canvas,
@@ -266,12 +349,242 @@ namespace BIMIssueManager.AddIn.Presentation
             root.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
             root.RowStyles.Add(new RowStyle(SizeType.Absolute, 54));
             root.Controls.Add(CreateHeaderBar(), 0, 0);
-            root.Controls.Add(CreateBodyPanel(), 0, 1);
+            root.Controls.Add(_tabControl, 0, 1);
             root.Controls.Add(CreateFooterBar(saveButton, cancelButton), 0, 2);
 
             Controls.Add(root);
             AcceptButton = saveButton;
             CancelButton = cancelButton;
+        }
+
+        private Control CreateCustomAndAttachmentsPanel()
+        {
+            var layout = new TableLayoutPanel
+            {
+                BackColor = UiTheme.Canvas,
+                ColumnCount = 1,
+                Dock = DockStyle.Fill,
+                RowCount = 2
+            };
+            layout.RowStyles.Add(new RowStyle(SizeType.Percent, 58F));
+            layout.RowStyles.Add(new RowStyle(SizeType.Percent, 42F));
+
+            // Section 1: Custom Fields
+            var cfSection = new TableLayoutPanel
+            {
+                BackColor = UiTheme.Canvas,
+                ColumnCount = 1,
+                Dock = DockStyle.Fill,
+                RowCount = 2,
+                Margin = new Padding(0, 0, 0, 10)
+            };
+            cfSection.RowStyles.Add(new RowStyle(SizeType.Absolute, 22));
+            cfSection.RowStyles.Add(new RowStyle(SizeType.Percent, 100F));
+
+            var cfCaption = UiTheme.CreateFieldCaption(Loc.Get("Editor.CustomFieldsSection"));
+            cfCaption.Height = 20;
+            cfSection.Controls.Add(cfCaption, 0, 0);
+
+            var cfScroll = new Panel
+            {
+                Dock = DockStyle.Fill,
+                BackColor = UiTheme.Surface,
+                BorderStyle = BorderStyle.FixedSingle,
+                AutoScroll = true,
+                Padding = new Padding(12)
+            };
+
+            _customFieldBindings.Clear();
+            if (_customFields.Count == 0)
+            {
+                cfScroll.Controls.Add(new Label
+                {
+                    Dock = DockStyle.Fill,
+                    TextAlign = ContentAlignment.MiddleCenter,
+                    ForeColor = UiTheme.Ink3,
+                    Font = UiTheme.BodyFont,
+                    Text = Loc.Get("Editor.NoCustomFields"),
+                    UseMnemonic = false
+                });
+            }
+            else
+            {
+                var grid = new TableLayoutPanel
+                {
+                    Dock = DockStyle.Top,
+                    AutoSize = true,
+                    ColumnCount = 2,
+                    BackColor = UiTheme.Surface,
+                    Padding = new Padding(0, 0, 8, 4)
+                };
+                grid.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 195F));
+                grid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100F));
+
+                for (var index = 0; index < _customFields.Count; index++)
+                {
+                    var field = _customFields[index];
+                    grid.RowStyles.Add(new RowStyle(SizeType.Absolute, 36));
+
+                    var label = new Label
+                    {
+                        Dock = DockStyle.Fill,
+                        Font = field.IsRequired ? UiTheme.SmallBoldFont : UiTheme.SmallFont,
+                        ForeColor = field.IsRequired ? UiTheme.Ink : UiTheme.Ink2,
+                        Text = field.Name + (field.IsRequired ? " *" : string.Empty),
+                        TextAlign = ContentAlignment.MiddleLeft,
+                        AutoEllipsis = true,
+                        UseMnemonic = false,
+                        Padding = new Padding(0, 0, 8, 0)
+                    };
+                    var inputControl = CreateCustomFieldInputControl(field);
+                    _customFieldBindings.Add(new CustomFieldBinding(field, inputControl));
+
+                    grid.Controls.Add(label, 0, index);
+                    grid.Controls.Add(inputControl, 1, index);
+                }
+
+                cfScroll.Controls.Add(grid);
+            }
+
+            cfSection.Controls.Add(cfScroll, 0, 1);
+            layout.Controls.Add(cfSection, 0, 0);
+
+            // Section 2: Reference Attachments
+            var attSection = new TableLayoutPanel
+            {
+                BackColor = UiTheme.Canvas,
+                ColumnCount = 1,
+                Dock = DockStyle.Fill,
+                RowCount = 3,
+                Margin = new Padding(0)
+            };
+            attSection.RowStyles.Add(new RowStyle(SizeType.Absolute, 22));
+            attSection.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+            attSection.RowStyles.Add(new RowStyle(SizeType.Percent, 100F));
+
+            var attCaption = UiTheme.CreateFieldCaption(Loc.Get("Editor.AttachmentsSection"));
+            attCaption.Height = 20;
+            attSection.Controls.Add(attCaption, 0, 0);
+
+            _attachFileButton = new Button
+            {
+                Text = Loc.Get("Editor.AddAttachment"),
+                AutoSize = true,
+                Height = 28
+            };
+            _attachFileButton.Click += AttachFileButton_Click;
+
+            _openAttachmentButton = new Button
+            {
+                Text = Loc.Get("Attachments.OpenFile"),
+                AutoSize = true,
+                Height = 28,
+                Enabled = false
+            };
+            _openAttachmentButton.Click += (s, e) => OpenSelectedEditorAttachment();
+
+            _removeAttachmentButton = new Button
+            {
+                Text = Loc.Get("Attachments.RemoveFile"),
+                AutoSize = true,
+                Height = 28,
+                Enabled = false
+            };
+            _removeAttachmentButton.Click += RemoveAttachmentButton_Click;
+
+            UiTheme.StyleActionButton(_attachFileButton);
+            UiTheme.StyleActionButton(_openAttachmentButton);
+            UiTheme.StyleDangerButton(_removeAttachmentButton);
+
+            var attToolbar = new FlowLayoutPanel
+            {
+                Dock = DockStyle.Fill,
+                AutoSize = true,
+                WrapContents = false,
+                Margin = new Padding(0, 4, 0, 6)
+            };
+            attToolbar.Controls.Add(_attachFileButton);
+            attToolbar.Controls.Add(_openAttachmentButton);
+            attToolbar.Controls.Add(_removeAttachmentButton);
+            attSection.Controls.Add(attToolbar, 0, 1);
+
+            _attachmentsListBox = new ListBox
+            {
+                Dock = DockStyle.Fill,
+                IntegralHeight = false,
+                BorderStyle = BorderStyle.FixedSingle,
+                BackColor = UiTheme.Surface,
+                ForeColor = UiTheme.Ink,
+                Font = UiTheme.BodyFont
+            };
+            _attachmentsListBox.SelectedIndexChanged += (s, e) => UpdateEditorAttachmentButtons();
+            _attachmentsListBox.DoubleClick += (s, e) => OpenSelectedEditorAttachment();
+            attSection.Controls.Add(_attachmentsListBox, 0, 2);
+
+            layout.Controls.Add(attSection, 0, 1);
+            return layout;
+        }
+
+        private Control CreateCustomFieldInputControl(CustomFieldDefinition field)
+        {
+            switch (field.FieldType)
+            {
+                case CustomFieldType.Dropdown:
+                    var combo = new ComboBox
+                    {
+                        Dock = DockStyle.Fill,
+                        DropDownStyle = ComboBoxStyle.DropDownList,
+                        Margin = new Padding(0, 5, 0, 5)
+                    };
+                    combo.Items.Add(string.Empty);
+                    if (field.Options != null)
+                    {
+                        foreach (var opt in field.Options)
+                        {
+                            combo.Items.Add(opt);
+                        }
+                    }
+                    combo.SelectedIndex = 0;
+                    UiTheme.StyleInput(combo);
+                    combo.SelectedIndexChanged += (s, e) => UpdateCustomTabTitle();
+                    return combo;
+
+                case CustomFieldType.Date:
+                    var picker = new DateTimePicker
+                    {
+                        Dock = DockStyle.Fill,
+                        Format = DateTimePickerFormat.Short,
+                        ShowCheckBox = true,
+                        Checked = false,
+                        Margin = new Padding(0, 6, 0, 6)
+                    };
+                    picker.ValueChanged += (s, e) => UpdateCustomTabTitle();
+                    return picker;
+
+                case CustomFieldType.Checkbox:
+                    var check = new CheckBox
+                    {
+                        Dock = DockStyle.Fill,
+                        AutoSize = true,
+                        Text = Loc.Text("Yes", "ใช่"),
+                        UseMnemonic = false,
+                        Margin = new Padding(0, 6, 0, 6)
+                    };
+                    check.CheckedChanged += (s, e) => UpdateCustomTabTitle();
+                    return check;
+
+                case CustomFieldType.Number:
+                case CustomFieldType.Text:
+                default:
+                    var textBox = new TextBox
+                    {
+                        Dock = DockStyle.Fill,
+                        Margin = new Padding(0, 5, 0, 5)
+                    };
+                    UiTheme.StyleInput(textBox);
+                    textBox.TextChanged += (s, e) => UpdateCustomTabTitle();
+                    return textBox;
+            }
         }
 
         private Control CreateHeaderBar()
@@ -955,6 +1268,295 @@ namespace BIMIssueManager.AddIn.Presentation
                 _dueDatePicker.Value = issue.DueDate.Value;
                 _dueDatePicker.Checked = true;
             }
+
+            LoadCustomFieldValues(issue);
+            ReloadEditorAttachments();
+        }
+
+        private void LoadCustomFieldValues(Issue issue)
+        {
+            if (issue == null)
+            {
+                UpdateCustomTabTitle();
+                return;
+            }
+
+            foreach (var binding in _customFieldBindings)
+            {
+                var raw = issue.GetCustomFieldValue(binding.Field.Id);
+                switch (binding.Field.FieldType)
+                {
+                    case CustomFieldType.Dropdown:
+                        if (binding.Control is ComboBox combo)
+                        {
+                            if (!string.IsNullOrEmpty(raw) && !combo.Items.Contains(raw))
+                            {
+                                combo.Items.Add(raw);
+                            }
+                            combo.SelectedItem = string.IsNullOrEmpty(raw) ? string.Empty : raw;
+                        }
+                        break;
+
+                    case CustomFieldType.Date:
+                        if (binding.Control is DateTimePicker picker)
+                        {
+                            if (DateTime.TryParseExact(
+                                    raw,
+                                    "yyyy-MM-dd",
+                                    CultureInfo.InvariantCulture,
+                                    DateTimeStyles.None,
+                                    out var parsed)
+                                || DateTime.TryParse(raw, CultureInfo.CurrentCulture, DateTimeStyles.None, out parsed))
+                            {
+                                picker.Value = parsed.Date;
+                                picker.Checked = true;
+                            }
+                            else
+                            {
+                                picker.Checked = false;
+                            }
+                        }
+                        break;
+
+                    case CustomFieldType.Checkbox:
+                        if (binding.Control is CheckBox checkBox)
+                        {
+                            checkBox.Checked = string.Equals(raw, "true", StringComparison.OrdinalIgnoreCase)
+                                || string.Equals(raw, "1", StringComparison.OrdinalIgnoreCase)
+                                || string.Equals(raw, "yes", StringComparison.OrdinalIgnoreCase);
+                        }
+                        break;
+
+                    default:
+                        binding.Control.Text = raw ?? string.Empty;
+                        break;
+                }
+            }
+
+            UpdateCustomTabTitle();
+        }
+
+        private void ReloadEditorAttachments()
+        {
+            _attachmentsListBox.Items.Clear();
+            _existingAttachments.Clear();
+
+            if (!_isNewIssue && _originalIssue != null && _attachmentService != null)
+            {
+                foreach (var att in _attachmentService.GetAttachments(_originalIssue.Id))
+                {
+                    _existingAttachments.Add(att);
+                    _attachmentsListBox.Items.Add(att.OriginalFileName + " (" + att.FormattedSize + ")");
+                }
+            }
+            else if (_isNewIssue)
+            {
+                foreach (var path in _pendingAttachmentPaths)
+                {
+                    var info = new FileInfo(path);
+                    var sizeText = info.Exists
+                        ? IssueAttachment.FormatSize(info.Length)
+                        : string.Empty;
+                    _attachmentsListBox.Items.Add(info.Name + " (" + sizeText + ")");
+                }
+            }
+
+            UpdateEditorAttachmentButtons();
+            UpdateCustomTabTitle();
+        }
+
+        private void UpdateEditorAttachmentButtons()
+        {
+            var hasSelection = _attachmentsListBox != null && _attachmentsListBox.SelectedIndex >= 0;
+            if (_openAttachmentButton != null)
+            {
+                _openAttachmentButton.Enabled = hasSelection;
+            }
+            if (_removeAttachmentButton != null)
+            {
+                _removeAttachmentButton.Enabled = hasSelection;
+            }
+            if (_attachFileButton != null)
+            {
+                _attachFileButton.Enabled = _isNewIssue || _attachmentService != null;
+            }
+        }
+
+        private void UpdateCustomTabTitle()
+        {
+            if (_customTab == null)
+            {
+                return;
+            }
+
+            var count = 0;
+            foreach (var binding in _customFieldBindings)
+            {
+                if (!string.IsNullOrWhiteSpace(ReadBindingValue(binding)))
+                {
+                    count++;
+                }
+            }
+
+            count += _isNewIssue ? _pendingAttachmentPaths.Count : _existingAttachments.Count;
+            _customTab.Text = count > 0
+                ? Loc.Format("Editor.TabCustomFieldsCount", count)
+                : Loc.Get("Editor.TabCustomFields");
+        }
+
+        private static string ReadBindingValue(CustomFieldBinding binding)
+        {
+            switch (binding.Field.FieldType)
+            {
+                case CustomFieldType.Dropdown:
+                    return binding.Control is ComboBox combo && combo.SelectedItem != null
+                        ? combo.SelectedItem.ToString().Trim()
+                        : string.Empty;
+
+                case CustomFieldType.Date:
+                    return binding.Control is DateTimePicker picker && picker.Checked
+                        ? picker.Value.Date.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)
+                        : string.Empty;
+
+                case CustomFieldType.Checkbox:
+                    return binding.Control is CheckBox check && check.Checked
+                        ? "true"
+                        : string.Empty;
+
+                default:
+                    return (binding.Control.Text ?? string.Empty).Trim();
+            }
+        }
+
+        private void AttachFileButton_Click(object sender, EventArgs e)
+        {
+            using (var dialog = new OpenFileDialog
+            {
+                Multiselect = true,
+                Title = Loc.Get("Editor.AddAttachment"),
+                Filter = "Supported Documents (*.pdf;*.dwg;*.dxf;*.xlsx;*.xls;*.csv;*.docx;*.doc;*.txt;*.png;*.jpg)|*.pdf;*.dwg;*.dxf;*.xlsx;*.xls;*.csv;*.docx;*.doc;*.txt;*.png;*.jpg|All Files (*.*)|*.*"
+            })
+            {
+                if (dialog.ShowDialog(this) != DialogResult.OK)
+                {
+                    return;
+                }
+
+                AddAttachmentPaths(dialog.FileNames);
+            }
+        }
+
+        internal void AddAttachmentPaths(IEnumerable<string> paths)
+        {
+            if (paths == null)
+            {
+                return;
+            }
+
+            var errors = new List<string>();
+            foreach (var path in paths)
+            {
+                if (string.IsNullOrWhiteSpace(path))
+                {
+                    continue;
+                }
+
+                try
+                {
+                    if (_isNewIssue)
+                    {
+                        IssueAttachmentService.ValidateSourceFile(path);
+                        if (!_pendingAttachmentPaths.Contains(path, StringComparer.OrdinalIgnoreCase))
+                        {
+                            _pendingAttachmentPaths.Add(path);
+                        }
+                    }
+                    else if (_originalIssue != null && _attachmentService != null)
+                    {
+                        _attachmentService.AddAttachment(_originalIssue.Id, path);
+                    }
+                }
+                catch (Exception ex)
+                {
+                    errors.Add(Path.GetFileName(path) + ": " + ex.Message);
+                }
+            }
+
+            ReloadEditorAttachments();
+            if (errors.Count > 0)
+            {
+                MessageBox.Show(
+                    this,
+                    string.Join(Environment.NewLine, errors),
+                    Text,
+                    MessageBoxButtons.OK,
+                    MessageBoxIcon.Warning);
+            }
+        }
+
+        private void OpenSelectedEditorAttachment()
+        {
+            var idx = _attachmentsListBox.SelectedIndex;
+            if (idx < 0)
+            {
+                return;
+            }
+
+            try
+            {
+                if (_isNewIssue)
+                {
+                    if (idx < _pendingAttachmentPaths.Count)
+                    {
+                        Process.Start(new ProcessStartInfo(_pendingAttachmentPaths[idx]) { UseShellExecute = true });
+                    }
+                }
+                else if (_attachmentService != null && idx < _existingAttachments.Count)
+                {
+                    _attachmentService.OpenAttachment(_existingAttachments[idx]);
+                }
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show(this, ex.Message, Text, MessageBoxButtons.OK, MessageBoxIcon.Error);
+            }
+        }
+
+        private void RemoveAttachmentButton_Click(object sender, EventArgs e)
+        {
+            var idx = _attachmentsListBox.SelectedIndex;
+            if (idx < 0)
+            {
+                return;
+            }
+
+            if (_isNewIssue)
+            {
+                if (idx < _pendingAttachmentPaths.Count)
+                {
+                    _pendingAttachmentPaths.RemoveAt(idx);
+                    ReloadEditorAttachments();
+                }
+                return;
+            }
+
+            if (_originalIssue != null && _attachmentService != null && idx < _existingAttachments.Count)
+            {
+                _attachmentService.RemoveAttachment(_originalIssue.Id, _existingAttachments[idx]);
+                ReloadEditorAttachments();
+            }
+        }
+
+        private sealed class CustomFieldBinding
+        {
+            public CustomFieldDefinition Field { get; }
+            public Control Control { get; }
+
+            public CustomFieldBinding(CustomFieldDefinition field, Control control)
+            {
+                Field = field;
+                Control = control;
+            }
         }
 
         protected override void OnLoad(EventArgs e)
@@ -986,9 +1588,78 @@ namespace BIMIssueManager.AddIn.Presentation
                 : null;
             if (startDate.HasValue && dueDate.HasValue && startDate.Value > dueDate.Value)
             {
+                _tabControl.SelectedTab = _generalTab;
                 MessageBox.Show(
                     this,
                     Loc.Get("Editor.DateRangeInvalid"),
+                    Loc.Get("Common.AppTitle"),
+                    MessageBoxButtons.OK,
+                    MessageBoxIcon.Warning);
+                return;
+            }
+
+            var missingRequired = new List<string>();
+            Control firstInvalidControl = null;
+            var customFieldValues = new Dictionary<Guid, string>();
+            if (_originalIssue != null && _originalIssue.CustomFieldValues != null)
+            {
+                foreach (var pair in _originalIssue.CustomFieldValues)
+                {
+                    customFieldValues[pair.Key] = pair.Value;
+                }
+            }
+
+            foreach (var binding in _customFieldBindings)
+            {
+                var value = ReadBindingValue(binding);
+                if (binding.Field.FieldType == CustomFieldType.Number && !string.IsNullOrEmpty(value))
+                {
+                    if (!double.TryParse(value, NumberStyles.Any, CultureInfo.InvariantCulture, out var num)
+                        && !double.TryParse(value, NumberStyles.Any, CultureInfo.CurrentCulture, out num))
+                    {
+                        _tabControl.SelectedTab = _customTab;
+                        binding.Control.Focus();
+                        MessageBox.Show(
+                            this,
+                            Loc.TextFormat(
+                                "Custom field '{0}' must be a valid number.",
+                                "ฟิลด์ '{0}' ต้องเป็นตัวเลขที่ถูกต้อง",
+                                binding.Field.Name),
+                            Loc.Get("Common.AppTitle"),
+                            MessageBoxButtons.OK,
+                            MessageBoxIcon.Warning);
+                        return;
+                    }
+
+                    value = num.ToString("G", CultureInfo.InvariantCulture);
+                }
+
+                if (binding.Field.IsRequired && string.IsNullOrWhiteSpace(value))
+                {
+                    missingRequired.Add(binding.Field.Name);
+                    if (firstInvalidControl == null)
+                    {
+                        firstInvalidControl = binding.Control;
+                    }
+                }
+
+                if (string.IsNullOrWhiteSpace(value))
+                {
+                    customFieldValues.Remove(binding.Field.Id);
+                }
+                else
+                {
+                    customFieldValues[binding.Field.Id] = value;
+                }
+            }
+
+            if (missingRequired.Count > 0)
+            {
+                _tabControl.SelectedTab = _customTab;
+                firstInvalidControl?.Focus();
+                MessageBox.Show(
+                    this,
+                    Loc.Format("Editor.RequiredMissing", string.Join(", ", missingRequired)),
                     Loc.Get("Common.AppTitle"),
                     MessageBoxButtons.OK,
                     MessageBoxIcon.Warning);
@@ -1026,7 +1697,8 @@ namespace BIMIssueManager.AddIn.Presentation
                         issueSubtype,
                         startDate,
                         isPublished,
-                        watchers)
+                        watchers,
+                        customFieldValues)
                     : new Issue(
                         _originalIssue.Id,
                         title,
@@ -1051,13 +1723,15 @@ namespace BIMIssueManager.AddIn.Presentation
                         issueSubtype,
                         startDate,
                         isPublished,
-                        watchers);
+                        watchers,
+                        customFieldValues);
 
                 DialogResult = DialogResult.OK;
                 Close();
             }
             catch (ArgumentException exception)
             {
+                _tabControl.SelectedTab = _generalTab;
                 MessageBox.Show(
                     this,
                     exception.Message,

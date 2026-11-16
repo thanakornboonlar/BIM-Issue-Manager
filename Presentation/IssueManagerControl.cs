@@ -10,6 +10,7 @@ using System.Threading.Tasks;
 using System.Windows.Forms;
 using Autodesk.Navisworks.Api;
 using BIMIssueManager.AddIn.Domain;
+using BIMIssueManager.AddIn.Infrastructure.Attachments;
 using BIMIssueManager.AddIn.Infrastructure.Backup;
 using BIMIssueManager.AddIn.Infrastructure.Bcf;
 using BIMIssueManager.AddIn.Infrastructure.Clash;
@@ -67,6 +68,7 @@ namespace BIMIssueManager.AddIn.Presentation
         private Control _typeField;
         private Control _startDateField;
         private Control _watchersField;
+        private Control _customFieldsField;
         private Control _descriptionField;
         private Control _commentsField;
         private readonly Button _newButton;
@@ -94,6 +96,7 @@ namespace BIMIssueManager.AddIn.Presentation
         private readonly Button _saveViewpointButton;
         private readonly Button _goToViewpointButton;
         private readonly Button _issueImagesButton;
+        private readonly Button _issueAttachmentsButton;
         private readonly Button _highlightClashButton;
         private readonly Button _isolateClashButton;
         private readonly Button _setPinButton;
@@ -128,6 +131,7 @@ namespace BIMIssueManager.AddIn.Presentation
         private readonly Label _typeValue;
         private readonly Label _startDateValue;
         private readonly Label _watchersValue;
+        private readonly Label _customFieldsValue;
         private readonly PillLabel _draftPill;
         private readonly PillLabel _statusPill;
         private readonly PillLabel _priorityPill;
@@ -143,6 +147,9 @@ namespace BIMIssueManager.AddIn.Presentation
         private IssueBackupService _backupService;
         private readonly BcfService _bcfService;
         private IssueImageService _imageService;
+        private IssueAttachmentService _attachmentService;
+        private IList<CustomFieldDefinition> _customFieldDefinitions = new List<CustomFieldDefinition>();
+        private IDictionary<Guid, int> _attachmentCounts = new Dictionary<Guid, int>();
         private Label _modelLabel;
         private IList<Issue> _allIssues = new List<Issue>();
         private readonly HashSet<IssueStatus> _selectedStatuses =
@@ -343,6 +350,12 @@ namespace BIMIssueManager.AddIn.Presentation
                 AutoSize = true,
                 Enabled = false
             };
+            _issueAttachmentsButton = new Button
+            {
+                Text = Loc.Get("Action.ManageAttachments"),
+                AutoSize = true,
+                Enabled = false
+            };
             _highlightClashButton = new Button
             {
                 Text = Loc.Get("Action.HighlightClash"),
@@ -414,6 +427,7 @@ namespace BIMIssueManager.AddIn.Presentation
             _typeValue = CreateValueLabel();
             _startDateValue = CreateValueLabel();
             _watchersValue = CreateValueLabel();
+            _customFieldsValue = CreateValueLabel();
             _draftPill = new PillLabel();
             _statusPill = new PillLabel();
             _priorityPill = new PillLabel();
@@ -424,6 +438,7 @@ namespace BIMIssueManager.AddIn.Presentation
             _saveViewpointButton.Click += SaveViewpointButton_Click;
             _goToViewpointButton.Click += GoToViewpointButton_Click;
             _issueImagesButton.Click += IssueImagesButton_Click;
+            _issueAttachmentsButton.Click += IssueAttachmentsButton_Click;
             _highlightClashButton.Click += HighlightClashButton_Click;
             _isolateClashButton.Click += IsolateClashButton_Click;
             _setPinButton.Click += SetPinButton_Click;
@@ -567,6 +582,7 @@ namespace BIMIssueManager.AddIn.Presentation
                 _modelKey = modelKey;
                 _modelDisplayName = modelName;
                 _imageService = new IssueImageService(_database);
+                _attachmentService = new IssueAttachmentService(_database);
                 _backupService = new IssueBackupService(_database, modelKey);
 
                 UpdateModelDisplay(modelName);
@@ -703,6 +719,7 @@ namespace BIMIssueManager.AddIn.Presentation
             _modelKey = modelKey;
             _modelDisplayName = string.IsNullOrWhiteSpace(modelName) ? modelKey : modelName;
             _imageService = new IssueImageService(database);
+            _attachmentService = new IssueAttachmentService(database);
             _backupService = new IssueBackupService(database, modelKey);
 
             UpdateModelDisplay(_modelDisplayName);
@@ -724,7 +741,10 @@ namespace BIMIssueManager.AddIn.Presentation
             _modelKey = null;
             _modelDisplayName = null;
             _imageService = null;
+            _attachmentService = null;
             _backupService = null;
+            _customFieldDefinitions = new List<CustomFieldDefinition>();
+            _attachmentCounts = new Dictionary<Guid, int>();
 
             UpdateModelDisplay(Loc.Get("Header.NoDocument"));
             _allIssues.Clear();
@@ -793,6 +813,7 @@ namespace BIMIssueManager.AddIn.Presentation
                 if (_saveViewpointButton != null) _saveViewpointButton.Enabled = false;
                 if (_goToViewpointButton != null) _goToViewpointButton.Enabled = false;
                 if (_issueImagesButton != null) _issueImagesButton.Enabled = false;
+                if (_issueAttachmentsButton != null) _issueAttachmentsButton.Enabled = false;
                 if (_highlightClashButton != null) _highlightClashButton.Enabled = false;
                 if (_isolateClashButton != null) _isolateClashButton.Enabled = false;
                 if (_setPinButton != null) _setPinButton.Enabled = false;
@@ -1007,6 +1028,7 @@ namespace BIMIssueManager.AddIn.Presentation
                 if (_typeCaptionLabel != null) _typeCaptionLabel.Text = Loc.Get("Detail.Type");
                 if (_startDateCaptionLabel != null) _startDateCaptionLabel.Text = Loc.Get("Detail.StartDate");
                 if (_watchersCaptionLabel != null) _watchersCaptionLabel.Text = Loc.Get("Detail.Watchers");
+                if (_customFieldsCaptionLabel != null) _customFieldsCaptionLabel.Text = Loc.Get("Detail.CustomFields");
                 if (_descriptionCaptionLabel != null) _descriptionCaptionLabel.Text = Loc.Get("Detail.Description");
 
                 PopulateRootCauseDropdown();
@@ -1064,6 +1086,7 @@ namespace BIMIssueManager.AddIn.Presentation
             _saveViewpointButton.Text = Loc.Get("Action.SaveViewpoint");
             _goToViewpointButton.Text = Loc.Get("Action.GoToViewpoint");
             _issueImagesButton.Text = Loc.Get("Action.ManageImages");
+            UpdateAttachmentsButtonText(_bindingSource.Current as Issue);
             _viewMenuButton.Text = Loc.Get("Filter.View");
             _resetFiltersButton.Text = Loc.Get("Filter.Reset");
             _postCommentButton.Text = Loc.Get("Detail.PostComment");
@@ -1222,6 +1245,7 @@ namespace BIMIssueManager.AddIn.Presentation
             UiTheme.StyleActionButton(_saveViewpointButton);
             UiTheme.StyleActionButton(_goToViewpointButton);
             UiTheme.StyleActionButton(_issueImagesButton);
+            UiTheme.StyleActionButton(_issueAttachmentsButton);
             UiTheme.StyleActionButton(_highlightClashButton);
             UiTheme.StyleActionButton(_isolateClashButton);
             UiTheme.StyleActionButton(_setPinButton);
@@ -2628,6 +2652,8 @@ namespace BIMIssueManager.AddIn.Presentation
                 _bindingSource.DataSource = null;
                 _allIssues = new List<Issue>();
                 _commentCounts = new Dictionary<Guid, int>();
+                _customFieldDefinitions = new List<CustomFieldDefinition>();
+                _attachmentCounts = new Dictionary<Guid, int>();
                 _countLabel.Text = Loc.Format("Status.IssueCountMany", 0);
                 _issueCardList.Invalidate();
                 ShowSelectedIssue();
@@ -2641,6 +2667,8 @@ namespace BIMIssueManager.AddIn.Presentation
             {
                 var issues = _database.GetAll();
                 _commentCounts = _database.GetCommentCounts();
+                _customFieldDefinitions = _database.GetCustomFieldDefinitions(activeOnly: true);
+                _attachmentCounts = _database.GetAttachmentCounts();
                 _issuesGrid.DataSource = null;
                 _issueCardList.DataSource = null;
                 _bindingSource.DataSource = null;
@@ -2957,6 +2985,9 @@ namespace BIMIssueManager.AddIn.Presentation
 
             var templatesItem = _toolsMenu.Items.Add(Loc.Get("Menu.Tools.Templates"));
             templatesItem.Click += (sender, args) => OpenTemplateManagerDialog();
+
+            var customFieldsItem = _toolsMenu.Items.Add(Loc.Get("Menu.Tools.CustomFields"));
+            customFieldsItem.Click += (sender, args) => OpenCustomFieldsDialog();
 
             _toolsMenu.Items.Add(new ToolStripSeparator());
 
@@ -4100,7 +4131,7 @@ namespace BIMIssueManager.AddIn.Presentation
             ShowSelectedIssue();
         }
 
-        private static bool MatchesSearch(Issue issue, string searchText)
+        private bool MatchesSearch(Issue issue, string searchText)
         {
             return ContainsText(issue.Title, searchText)
                 || ContainsText(issue.Description, searchText)
@@ -4117,7 +4148,33 @@ namespace BIMIssueManager.AddIn.Presentation
                 || ContainsText(Loc.IssueTypeLabel(issue.IssueType), searchText)
                 || ContainsText(issue.IssueSubtype, searchText)
                 || ContainsText(Loc.IssueSubtypeLabel(issue.IssueSubtype), searchText)
-                || ContainsText(issue.WatchersDisplay, searchText);
+                || ContainsText(issue.WatchersDisplay, searchText)
+                || MatchesCustomFieldSearch(issue, searchText);
+        }
+
+        private bool MatchesCustomFieldSearch(Issue issue, string searchText)
+        {
+            if (issue == null || _customFieldDefinitions == null || _customFieldDefinitions.Count == 0)
+            {
+                return false;
+            }
+
+            foreach (var field in _customFieldDefinitions)
+            {
+                var raw = issue.GetCustomFieldValue(field.Id);
+                if (string.IsNullOrWhiteSpace(raw))
+                {
+                    continue;
+                }
+
+                var formatted = FormatCustomFieldValueForDisplay(field, raw);
+                if (ContainsText(raw, searchText) || ContainsText(formatted, searchText))
+                {
+                    return true;
+                }
+            }
+
+            return false;
         }
 
         private static bool MatchesDueDateFilter(
@@ -4184,6 +4241,11 @@ namespace BIMIssueManager.AddIn.Presentation
             _historyButton.Enabled = issue != null;
             _saveViewpointButton.Enabled = issue != null;
             _issueImagesButton.Enabled = issue != null;
+            if (_issueAttachmentsButton != null)
+            {
+                _issueAttachmentsButton.Enabled = issue != null && _attachmentService != null;
+                UpdateAttachmentsButtonText(issue);
+            }
             _goToViewpointButton.Enabled = issue != null
                 && !string.IsNullOrWhiteSpace(issue.ViewpointReference);
             if (_setPinButton != null)
@@ -4216,6 +4278,7 @@ namespace BIMIssueManager.AddIn.Presentation
                 _typeValue.Text = string.Empty;
                 _startDateValue.Text = string.Empty;
                 _watchersValue.Text = string.Empty;
+                _customFieldsValue.Text = string.Empty;
                 _descriptionValue.Text = string.Empty;
                 _draftPill.Visible = false;
                 _statusPill.SetPill(string.Empty, UiTheme.Ink2, UiTheme.NeutralSoft);
@@ -4306,6 +4369,7 @@ namespace BIMIssueManager.AddIn.Presentation
             _watchersValue.Text = issue.Watchers != null && issue.Watchers.Count > 0
                 ? string.Join(", ", issue.Watchers)
                 : Loc.Get("Common.None");
+            _customFieldsValue.Text = BuildCustomFieldsSummary(issue);
             _sourceValue.Text = issue.SourceType == IssueSourceType.Manual
                 ? Loc.Source(IssueSourceType.Manual)
                 : string.Format(
@@ -5066,6 +5130,127 @@ namespace BIMIssueManager.AddIn.Presentation
             OpenIssueImages(issue, false);
         }
 
+        private void IssueAttachmentsButton_Click(object sender, EventArgs e)
+        {
+            var issue = _bindingSource.Current as Issue;
+            if (issue == null || _attachmentService == null)
+            {
+                return;
+            }
+
+            try
+            {
+                using (var dialog = new IssueAttachmentsForm(issue, _attachmentService))
+                {
+                    dialog.ShowDialog(this);
+                }
+
+                ReloadIssues();
+            }
+            catch (Exception exception)
+            {
+                MessageBox.Show(
+                    this,
+                    exception.Message,
+                    Loc.Get("Common.AppTitle"),
+                    MessageBoxButtons.OK,
+                    MessageBoxIcon.Error);
+            }
+        }
+
+        private void OpenCustomFieldsDialog()
+        {
+            if (!EnsureDatabaseReady())
+            {
+                return;
+            }
+
+            using (var dialog = new CustomFieldsManagerForm(_database))
+            {
+                if (dialog.ShowDialog(this) == DialogResult.OK)
+                {
+                    ReloadIssues();
+                }
+            }
+        }
+
+        private void UpdateAttachmentsButtonText(Issue issue)
+        {
+            if (_issueAttachmentsButton == null)
+            {
+                return;
+            }
+
+            if (issue == null || _attachmentCounts == null || !_attachmentCounts.TryGetValue(issue.Id, out var count) || count <= 0)
+            {
+                _issueAttachmentsButton.Text = Loc.Get("Action.ManageAttachments");
+                return;
+            }
+
+            _issueAttachmentsButton.Text = Loc.Format("Action.ManageAttachmentsCount", count);
+        }
+
+        private string BuildCustomFieldsSummary(Issue issue)
+        {
+            if (issue == null || _customFieldDefinitions == null || _customFieldDefinitions.Count == 0)
+            {
+                return Loc.Get("Common.None");
+            }
+
+            var parts = new List<string>();
+            foreach (var field in _customFieldDefinitions)
+            {
+                var raw = issue.GetCustomFieldValue(field.Id);
+                if (string.IsNullOrWhiteSpace(raw))
+                {
+                    continue;
+                }
+
+                var formatted = FormatCustomFieldValueForDisplay(field, raw);
+                if (!string.IsNullOrWhiteSpace(formatted))
+                {
+                    parts.Add(field.Name + ": " + formatted);
+                }
+            }
+
+            return parts.Count > 0 ? string.Join(" · ", parts) : Loc.Get("Common.None");
+        }
+
+        private static string FormatCustomFieldValueForDisplay(CustomFieldDefinition field, string raw)
+        {
+            if (field == null || string.IsNullOrWhiteSpace(raw))
+            {
+                return string.Empty;
+            }
+
+            switch (field.FieldType)
+            {
+                case CustomFieldType.Checkbox:
+                    return string.Equals(raw, "true", StringComparison.OrdinalIgnoreCase)
+                        || string.Equals(raw, "1", StringComparison.OrdinalIgnoreCase)
+                        || string.Equals(raw, "yes", StringComparison.OrdinalIgnoreCase)
+                        ? Loc.Text("Yes", "ใช่")
+                        : Loc.Text("No", "ไม่ใช่");
+
+                case CustomFieldType.Date:
+                    if (DateTime.TryParseExact(
+                            raw,
+                            "yyyy-MM-dd",
+                            CultureInfo.InvariantCulture,
+                            DateTimeStyles.None,
+                            out var date)
+                        || DateTime.TryParse(raw, CultureInfo.CurrentCulture, DateTimeStyles.None, out date))
+                    {
+                        return Loc.FormatShortDate(date);
+                    }
+
+                    return raw;
+
+                default:
+                    return raw;
+            }
+        }
+
         private void OpenIssueImages(Issue issue, bool viewOnly)
         {
             try
@@ -5232,7 +5417,14 @@ namespace BIMIssueManager.AddIn.Presentation
             }
 
             _pendingNewIssueTemplate = null;
-            using (var dialog = new IssueEditorForm(null, true, _modelKey, template, GetKnownTeamMembers()))
+            using (var dialog = new IssueEditorForm(
+                null,
+                true,
+                _modelKey,
+                template,
+                GetKnownTeamMembers(),
+                _customFieldDefinitions,
+                _attachmentService))
             {
                 if (dialog.ShowDialog(this) != DialogResult.OK)
                 {
@@ -5274,10 +5466,42 @@ namespace BIMIssueManager.AddIn.Presentation
                 var issue = dialog.ResultIssue;
                 _database.Add(issue);
                 AttachEditorImages(issue.Id, dialog.CapturedSnapshots);
+                AttachEditorFiles(issue.Id, dialog.PendingAttachmentPaths);
                 SaveCreatedIssueViewpoint(issue, dialog.CapturedViewpoint);
                 ReloadIssues();
                 SelectIssueFromPin(issue.Id);
             });
+        }
+
+        private void AttachEditorFiles(Guid issueId, IReadOnlyList<string> filePaths)
+        {
+            if (_attachmentService == null || filePaths == null || filePaths.Count == 0)
+            {
+                return;
+            }
+
+            var errors = new List<string>();
+            foreach (var path in filePaths)
+            {
+                try
+                {
+                    _attachmentService.AddAttachment(issueId, path);
+                }
+                catch (Exception ex)
+                {
+                    errors.Add(Path.GetFileName(path) + ": " + ex.Message);
+                }
+            }
+
+            if (errors.Count > 0)
+            {
+                MessageBox.Show(
+                    this,
+                    string.Join(Environment.NewLine, errors),
+                    Loc.Get("Common.AppTitle"),
+                    MessageBoxButtons.OK,
+                    MessageBoxIcon.Warning);
+            }
         }
 
         internal void CompletePinPlacement(PinPlacementResult result)
@@ -5367,7 +5591,9 @@ namespace BIMIssueManager.AddIn.Presentation
                     result.Z,
                     result.ElementName,
                     template,
-                    GetKnownTeamMembers()))
+                    GetKnownTeamMembers(),
+                    _customFieldDefinitions,
+                    _attachmentService))
                 {
                     if (dialog.ShowDialog(this) != DialogResult.OK)
                     {
@@ -5408,7 +5634,14 @@ namespace BIMIssueManager.AddIn.Presentation
                 return;
             }
 
-            using (var dialog = new IssueEditorForm(issue, false, _modelKey, null, GetKnownTeamMembers()))
+            using (var dialog = new IssueEditorForm(
+                issue,
+                false,
+                _modelKey,
+                null,
+                GetKnownTeamMembers(),
+                _customFieldDefinitions,
+                _attachmentService))
             {
                 if (dialog.ShowDialog(this) != DialogResult.OK)
                 {
@@ -5725,7 +5958,8 @@ namespace BIMIssueManager.AddIn.Presentation
                         issues,
                         imagesByIssueId,
                         dialog.FileName,
-                        imageMode);
+                        imageMode,
+                        _customFieldDefinitions);
                     MessageBox.Show(
                         this,
                         Loc.TextFormat(
@@ -5779,7 +6013,8 @@ namespace BIMIssueManager.AddIn.Presentation
                 {
                     previewRows = _excelService.ReadImportPreview(
                         dialog.FileName,
-                        _database.GetAll());
+                        _database.GetAll(),
+                        _customFieldDefinitions);
                 }
                 catch (ArgumentException exception)
                 {

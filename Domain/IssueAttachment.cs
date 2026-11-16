@@ -26,22 +26,21 @@ namespace BIMIssueManager.AddIn.Domain
             }
         }
 
-        public string FormattedSize
+        public string FormattedSize => FormatSize(FileSizeBytes);
+
+        public static string FormatSize(long fileSizeBytes)
         {
-            get
+            if (fileSizeBytes < 1024)
             {
-                if (FileSizeBytes < 1024)
-                {
-                    return FileSizeBytes.ToString(CultureInfo.InvariantCulture) + " B";
-                }
-
-                if (FileSizeBytes < 1024L * 1024)
-                {
-                    return (FileSizeBytes / 1024.0).ToString("F1", CultureInfo.InvariantCulture) + " KB";
-                }
-
-                return (FileSizeBytes / (1024.0 * 1024.0)).ToString("F2", CultureInfo.InvariantCulture) + " MB";
+                return fileSizeBytes.ToString(CultureInfo.InvariantCulture) + " B";
             }
+
+            if (fileSizeBytes < 1024L * 1024)
+            {
+                return (fileSizeBytes / 1024.0).ToString("F1", CultureInfo.InvariantCulture) + " KB";
+            }
+
+            return (fileSizeBytes / (1024.0 * 1024.0)).ToString("F2", CultureInfo.InvariantCulture) + " MB";
         }
 
         public IssueAttachment(

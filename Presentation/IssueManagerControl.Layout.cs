@@ -22,6 +22,7 @@ namespace BIMIssueManager.AddIn.Presentation
         private Label _typeCaptionLabel;
         private Label _startDateCaptionLabel;
         private Label _watchersCaptionLabel;
+        private Label _customFieldsCaptionLabel;
         private Label _descriptionCaptionLabel;
 
         private static string GetLanguageToggleButtonText()
@@ -586,6 +587,7 @@ namespace BIMIssueManager.AddIn.Presentation
                 _editButton,
                 _historyButton,
                 _issueImagesButton,
+                _issueAttachmentsButton,
                 _saveViewpointButton,
                 _goToViewpointButton,
                 _highlightClashButton,
@@ -599,6 +601,7 @@ namespace BIMIssueManager.AddIn.Presentation
             _detailsActionsFlow.Controls.Add(_editButton);
             _detailsActionsFlow.Controls.Add(_historyButton);
             _detailsActionsFlow.Controls.Add(_issueImagesButton);
+            _detailsActionsFlow.Controls.Add(_issueAttachmentsButton);
             _detailsActionsFlow.Controls.Add(_saveViewpointButton);
             _detailsActionsFlow.Controls.Add(_goToViewpointButton);
             _detailsActionsFlow.Controls.Add(_highlightClashButton);
@@ -632,6 +635,7 @@ namespace BIMIssueManager.AddIn.Presentation
             _typeField = CreateDetailField(Localization.Loc.Get("Detail.Type"), _typeValue, out _typeCaptionLabel);
             _sourceField = CreateDetailField(Localization.Loc.Get("Detail.Source"), _sourceValue, out _sourceCaptionLabel);
             _rootCauseField = CreateDetailField(Localization.Loc.Get("Detail.RootCause"), _rootCauseComboBox, out _rootCauseCaptionLabel);
+            _customFieldsField = CreateDetailField(Localization.Loc.Get("Detail.CustomFields"), _customFieldsValue, out _customFieldsCaptionLabel);
             _descriptionField = CreateDescriptionField();
             _commentsField = CreateCommentsField();
 
@@ -661,7 +665,8 @@ namespace BIMIssueManager.AddIn.Presentation
                 _detailsBodyTable.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
                 _detailsBodyTable.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
 
-                _detailsBodyTable.RowCount = 8;
+                _detailsBodyTable.RowCount = 9;
+                _detailsBodyTable.RowStyles.Add(new RowStyle(SizeType.Absolute, 46));
                 _detailsBodyTable.RowStyles.Add(new RowStyle(SizeType.Absolute, 46));
                 _detailsBodyTable.RowStyles.Add(new RowStyle(SizeType.Absolute, 46));
                 _detailsBodyTable.RowStyles.Add(new RowStyle(SizeType.Absolute, 46));
@@ -683,9 +688,11 @@ namespace BIMIssueManager.AddIn.Presentation
                 _detailsBodyTable.Controls.Add(_updatedField, 1, 4);
                 _detailsBodyTable.Controls.Add(_sourceField, 0, 5);
                 _detailsBodyTable.SetColumnSpan(_sourceField, 2);
-                _detailsBodyTable.Controls.Add(_descriptionField, 0, 6);
+                _detailsBodyTable.Controls.Add(_customFieldsField, 0, 6);
+                _detailsBodyTable.SetColumnSpan(_customFieldsField, 2);
+                _detailsBodyTable.Controls.Add(_descriptionField, 0, 7);
                 _detailsBodyTable.SetColumnSpan(_descriptionField, 2);
-                _detailsBodyTable.Controls.Add(_commentsField, 0, 7);
+                _detailsBodyTable.Controls.Add(_commentsField, 0, 8);
                 _detailsBodyTable.SetColumnSpan(_commentsField, 2);
             }
             else
@@ -696,7 +703,8 @@ namespace BIMIssueManager.AddIn.Presentation
                     _detailsBodyTable.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 25));
                 }
 
-                _detailsBodyTable.RowCount = 4;
+                _detailsBodyTable.RowCount = 5;
+                _detailsBodyTable.RowStyles.Add(new RowStyle(SizeType.Absolute, 46));
                 _detailsBodyTable.RowStyles.Add(new RowStyle(SizeType.Absolute, 46));
                 _detailsBodyTable.RowStyles.Add(new RowStyle(SizeType.Absolute, 46));
                 _detailsBodyTable.RowStyles.Add(new RowStyle(SizeType.Absolute, 46));
@@ -714,9 +722,11 @@ namespace BIMIssueManager.AddIn.Presentation
                 _detailsBodyTable.Controls.Add(_updatedField, 1, 2);
                 _detailsBodyTable.Controls.Add(_sourceField, 2, 2);
                 _detailsBodyTable.SetColumnSpan(_sourceField, 2);
-                _detailsBodyTable.Controls.Add(_descriptionField, 0, 3);
+                _detailsBodyTable.Controls.Add(_customFieldsField, 0, 3);
+                _detailsBodyTable.SetColumnSpan(_customFieldsField, 4);
+                _detailsBodyTable.Controls.Add(_descriptionField, 0, 4);
                 _detailsBodyTable.SetColumnSpan(_descriptionField, 2);
-                _detailsBodyTable.Controls.Add(_commentsField, 2, 3);
+                _detailsBodyTable.Controls.Add(_commentsField, 2, 4);
                 _detailsBodyTable.SetColumnSpan(_commentsField, 2);
             }
 
@@ -850,7 +860,7 @@ namespace BIMIssueManager.AddIn.Presentation
                 _detailsRootTable.RowStyles[0].Height = headerHeight;
             }
 
-            var metaHeight = _isCompactDetailsLayout ? 282 : 144;
+            var metaHeight = _isCompactDetailsLayout ? 328 : 190;
             var minDescriptionHeight = _isCompactDetailsLayout ? 230 : 120;
             var requiredHeight = headerHeight + metaHeight + minDescriptionHeight;
             var availableHeight = Math.Max(

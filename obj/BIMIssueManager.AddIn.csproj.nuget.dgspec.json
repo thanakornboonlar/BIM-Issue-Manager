@@ -1,17 +1,17 @@
 {
   "format": 1,
   "restore": {
-    "d:\\BIMIssueMangement\\BIMIssueManager.AddIn.csproj": {}
+    "D:\\BIMIssueMangement\\BIMIssueManager.AddIn.csproj": {}
   },
   "projects": {
-    "d:\\BIMIssueMangement\\BIMIssueManager.AddIn.csproj": {
-      "version": "1.9.0",
+    "D:\\BIMIssueMangement\\BIMIssueManager.AddIn.csproj": {
+      "version": "2.0.0",
       "restore": {
-        "projectUniqueName": "d:\\BIMIssueMangement\\BIMIssueManager.AddIn.csproj",
+        "projectUniqueName": "D:\\BIMIssueMangement\\BIMIssueManager.AddIn.csproj",
         "projectName": "BIMIssueManager.AddIn",
-        "projectPath": "d:\\BIMIssueMangement\\BIMIssueManager.AddIn.csproj",
+        "projectPath": "D:\\BIMIssueMangement\\BIMIssueManager.AddIn.csproj",
         "packagesPath": "C:\\Users\\bol12\\.nuget\\packages\\",
-        "outputPath": "d:\\BIMIssueMangement\\obj\\",
+        "outputPath": "D:\\BIMIssueMangement\\obj\\",
         "projectStyle": "PackageReference",
         "configFilePaths": [
           "C:\\Users\\bol12\\AppData\\Roaming\\NuGet\\NuGet.Config"
