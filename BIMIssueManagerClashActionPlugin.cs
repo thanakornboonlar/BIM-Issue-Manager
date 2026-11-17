@@ -137,6 +137,11 @@ namespace BIMIssueManager.AddIn
                     out double? pinY,
                     out double? pinZ);
 
+                ClashIntegrationService.ResolveIssueTypeAndSubtype(
+                    test,
+                    out string clashIssueType,
+                    out string clashIssueSubtype);
+
                 var draft = new Issue(
                     title,
                     ClashIntegrationService.BuildClashDescription(test, clashItem, isGroup, childCount),
@@ -149,7 +154,9 @@ namespace BIMIssueManager.AddIn
                     location: location,
                     pinX: pinX,
                     pinY: pinY,
-                    pinZ: pinZ);
+                    pinZ: pinZ,
+                    issueType: clashIssueType,
+                    issueSubtype: clashIssueSubtype);
 
                 using (var dialog = new IssueEditorForm(
                     draft,

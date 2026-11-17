@@ -24,7 +24,9 @@ namespace BIMIssueManager.AddIn.Infrastructure.Clash
             string location,
             string sourceReference,
             bool isAlreadyImported,
-            IClashResult clashItem)
+            IClashResult clashItem,
+            string issueType = "Clash",
+            string issueSubtype = "")
         {
             TestGuid = testGuid;
             TestName = testName ?? string.Empty;
@@ -41,6 +43,8 @@ namespace BIMIssueManager.AddIn.Infrastructure.Clash
             SourceReference = sourceReference ?? string.Empty;
             IsAlreadyImported = isAlreadyImported;
             ClashItem = clashItem ?? throw new ArgumentNullException(nameof(clashItem));
+            IssueType = string.IsNullOrWhiteSpace(issueType) ? "Clash" : issueType.Trim();
+            IssueSubtype = issueSubtype ?? string.Empty;
         }
 
         public bool IsSelected { get; set; }
@@ -49,6 +53,8 @@ namespace BIMIssueManager.AddIn.Infrastructure.Clash
         public Guid ItemGuid { get; }
         public bool IsGroup { get; }
         public int ChildCount { get; }
+        public string IssueType { get; }
+        public string IssueSubtype { get; }
 
         public string TypeDisplay
         {

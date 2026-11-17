@@ -8,6 +8,7 @@
 
 | Version | ไฮไลต์หลัก | Schema | ตัวติดตั้ง (Installer) |
 |---|---|---:|---|
+| **v2.2.1.0** | ดึงข้อมูล **Type & Subtype** (`Hard Clash` / `Clearance` / `Duplicate` / `Custom`) ของ Clash Test มาเติมในหน้า New Issue from Clash และ Batch Clash Import อัตโนมัติ | v16 | `BIMIssueManager-Setup-2.2.1.0.exe` |
 | **v2.2.0.0** | **Phase 4C-1**: Shared LAN Storage (`.bimissues`) + ระบบล็อกทีม (`.bimlock`) & โหมดอ่านอย่างเดียว (Read-Only) | v16 | `BIMIssueManager-Setup-2.2.0.0.exe` |
 | **v2.1.0.0** | **Phase 4A + 4B + 4C-2**: `.bimsync` ซิงก์ข้ามเครื่อง + Merge UI, Saved Views & Batch Edit, Visual PDF/Print Report Builder | v15–v16 | `BIMIssueManager-Setup-2.1.0.0.exe` |
 | **v2.0.0.0** | **Phase 3A + 3B**: Custom Fields (กำหนดฟิลด์เอง), Reference Attachments (แนบเอกสาร PDF/DWG/XLSX) | v14 | `BIMIssueManager-Setup-2.0.0.0.exe` |
@@ -22,6 +23,11 @@
 ---
 
 ## รายละเอียดแต่ละเวอร์ชัน
+
+### **v2.2.1.0** (2026-11-17) — Clash Test Type & Subtype Auto-Fill
+- **ดึงข้อมูล `Type` และ `Subtype` ของ Clash อัตโนมัติ (`ClashIntegrationService.ResolveIssueTypeAndSubtype`)**:
+  - กำหนด `Type` = `Clash` และแปลง `ClashTest.TestType` เป็น `Subtype` ให้อัตโนมัติ (`Hard` / `HardConservative` → `Hard Clash`, `Clearance` → `Clearance`, `Duplicate` → `Duplicate`, `Custom` → ชื่อ `CustomTestName`)
+  - รองรับทั้งหน้าสร้างประเด็นจากผล Clash (`New issue from clash`) และการนำเข้าแบบกลุ่ม (`From Clash Detective (Batch)...`)
 
 ### **v2.2.0.0** (2026-11-16) — Shared LAN Storage & Read-Only Lock Indicator (Phase 4C-1)
 - **Database Storage Mode 3 รูปแบบ** (`DatabaseStorageMode` & `DatabaseStorageResolver`):

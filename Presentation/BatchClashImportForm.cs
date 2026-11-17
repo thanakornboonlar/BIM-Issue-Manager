@@ -869,7 +869,9 @@ namespace BIMIssueManager.AddIn.Presentation
                         location: candidate.Location,
                         pinX: pinX,
                         pinY: pinY,
-                        pinZ: pinZ);
+                        pinZ: pinZ,
+                        issueType: candidate.IssueType,
+                        issueSubtype: candidate.IssueSubtype);
 
                     if (!_database.AddFromSource(issue))
                     {

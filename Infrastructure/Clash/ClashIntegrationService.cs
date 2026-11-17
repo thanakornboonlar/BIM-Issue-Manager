@@ -202,6 +202,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.Clash
                         : savedItem.DisplayName.Trim();
 
                     var description = BuildClashDescription(test, clashResult, isGroup, childCount);
+                    ResolveIssueTypeAndSubtype(test, out var clashIssueType, out var clashIssueSubtype);
 
                     candidates.Add(new ClashImportCandidate(
                         test.Guid,
@@ -218,7 +219,9 @@ namespace BIMIssueManager.AddIn.Infrastructure.Clash
                         location,
                         sourceRef,
                         isAlreadyImported,
-                        clashResult));
+                        clashResult,
+                        clashIssueType,
+                        clashIssueSubtype));
                 }
             }
 
@@ -291,6 +294,42 @@ namespace BIMIssueManager.AddIn.Infrastructure.Clash
             }
 
             return count;
+        }
+
+        internal static void ResolveIssueTypeAndSubtype(
+            ClashTest test,
+            out string issueType,
+            out string issueSubtype)
+        {
+            issueType = "Clash";
+            issueSubtype = ResolveIssueSubtype(test);
+        }
+
+        internal static string ResolveIssueSubtype(ClashTest test)
+        {
+            return test == null
+                ? string.Empty
+                : ResolveIssueSubtype(test.TestType, test.CustomTestName);
+        }
+
+        internal static string ResolveIssueSubtype(ClashTestType testType, string customTestName)
+        {
+            switch (testType)
+            {
+                case ClashTestType.Hard:
+                case ClashTestType.HardConservative:
+                    return "Hard Clash";
+                case ClashTestType.Clearance:
+                    return "Clearance";
+                case ClashTestType.Duplicate:
+                    return "Duplicate";
+                case ClashTestType.Custom:
+                    return string.IsNullOrWhiteSpace(customTestName)
+                        ? string.Empty
+                        : customTestName.Trim();
+                default:
+                    return string.Empty;
+            }
         }
 
         internal static string BuildClashDescription(
