@@ -32,6 +32,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.Excel
             public string Text;
             public double? Number;
             public string Formula;
+            public int? RichValueMetadataIndex;
             public int Style;
         }
 
@@ -40,6 +41,10 @@ namespace BIMIssueManager.AddIn.Infrastructure.Excel
             public int RowOneBased;
             public int ColZeroBased;
             public byte[] PngBytes;
+            public long WidthEmu;
+            public long HeightEmu;
+            public int OffsetXEmu;
+            public int OffsetYEmu;
         }
 
         private sealed class SheetSpec
@@ -66,6 +71,11 @@ namespace BIMIssueManager.AddIn.Infrastructure.Excel
                 GetRow(row).Add(new CellSpec { Col = col, Formula = formula, Style = style });
             }
 
+            public void SetRichImage(int row, int col, int richValueMetadataIndex, int style = 4)
+            {
+                GetRow(row).Add(new CellSpec { Col = col, RichValueMetadataIndex = richValueMetadataIndex, Style = style });
+            }
+
             public void Merge(int r1, int c1, int r2, int c2)
             {
                 Merges.Add(ColName(c1) + r1.ToString(CultureInfo.InvariantCulture) + ":" + ColName(c2) + r2.ToString(CultureInfo.InvariantCulture));
@@ -84,7 +94,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.Excel
             }
         }
 
-        internal void ExportWorkbook(MeetingPackDataset dataset, string filePath)
+        internal void ExportWorkbook(MeetingPackDataset dataset, string filePath, ExcelImageExportMode? imageModeOverride = null)
         {
             if (dataset == null) throw new ArgumentNullException(nameof(dataset));
             if (string.IsNullOrWhiteSpace(filePath)) throw new ArgumentException("File path is required.", nameof(filePath));
@@ -96,9 +106,12 @@ namespace BIMIssueManager.AddIn.Infrastructure.Excel
             }
 
             var profile = dataset.Profile ?? new MeetingPackProfile();
+            var imageMode = imageModeOverride ?? profile.ImageExportMode;
+            var richImages = new List<byte[]>();
+
             var agendaSheet = BuildAgendaSheet(dataset, profile);
             var minutesSheet = BuildMinutesSheet(dataset, profile);
-            var issueLogSheet = BuildIssueLogSheet(dataset, profile);
+            var issueLogSheet = BuildIssueLogSheet(dataset, profile, imageMode, richImages);
             var clashSheet = BuildClashDetectionSheet(dataset, profile);
             var rolesSheet = BuildRolesDirectorySheet();
 
@@ -115,10 +128,16 @@ namespace BIMIssueManager.AddIn.Infrastructure.Excel
                 var drawingIndex = 0;
                 var sheetDrawingMap = new Dictionary<int, int>();
                 var nextImgId = 1;
+                var hasRichImages = imageMode == ExcelImageExportMode.PlaceInCell && richImages.Count > 0;
+
+                if (hasRichImages)
+                {
+                    ExcelRichImageWriter.WriteRichDataPackageParts(zip, richImages);
+                }
 
                 for (int i = 0; i < sheets.Length; i++)
                 {
-                    if (sheets[i].Images.Count > 0)
+                    if (!hasRichImages && sheets[i].Images.Count > 0)
                     {
                         drawingIndex++;
                         sheetDrawingMap[i + 1] = drawingIndex;
@@ -140,7 +159,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.Excel
                         BuildWorksheetXml(sheets[i], sheetDrawingMap.ContainsKey(i + 1)));
                 }
 
-                WriteEntry(zip, "[Content_Types].xml", BuildContentTypesXml(sheets.Length, drawingIndex));
+                WriteEntry(zip, "[Content_Types].xml", BuildContentTypesXml(sheets.Length, drawingIndex, hasRichImages));
                 WriteEntry(
                     zip,
                     "_rels/.rels",
@@ -150,7 +169,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.Excel
                         PkgRelNs,
                         RelNs));
                 WriteEntry(zip, "xl/workbook.xml", BuildWorkbookXml(sheets));
-                WriteEntry(zip, "xl/_rels/workbook.xml.rels", BuildWorkbookRelsXml(sheets.Length));
+                WriteEntry(zip, "xl/_rels/workbook.xml.rels", BuildWorkbookRelsXml(sheets.Length, hasRichImages));
                 WriteEntry(zip, "xl/styles.xml", BuildStylesXml());
             }
         }
@@ -442,13 +461,22 @@ namespace BIMIssueManager.AddIn.Infrastructure.Excel
             return s;
         }
 
-        private static SheetSpec BuildIssueLogSheet(MeetingPackDataset ds, MeetingPackProfile p)
+        private static SheetSpec BuildIssueLogSheet(
+            MeetingPackDataset ds,
+            MeetingPackProfile p,
+            ExcelImageExportMode imageMode,
+            IList<byte[]> richImages)
         {
             var s = new SheetSpec
             {
                 Name = "Issue Log",
                 ColWidths = { 12, 22, 30, 10, 18, 20, 34, 13, 14 }
             };
+
+            const double emusPerPixel = 9525.0;
+            const double imageColumnWidthPixels = 154.0;
+            const double imageRowHeightPixels = 98.0;
+            const double cellPaddingPixels = 4.0;
 
             string[] headers = { "Issue ID", "รูปภาพ", "รายการปัญหา", "อาคาร", "ตำแหน่ง", "ผู้รับผิดชอบ", "แนวทางแก้ไข / มติที่ประชุม", "กำหนดเสร็จ", "สถานะ" };
             int row = 1;
@@ -484,24 +512,48 @@ namespace BIMIssueManager.AddIn.Infrastructure.Excel
                     string comment;
                     building.LatestCommentsByIssueId.TryGetValue(issue.Id, out comment);
 
-                    byte[] thumbBytes = TryLoadThumbnailBytes(building, issue.Id);
+                    int imgW;
+                    int imgH;
+                    byte[] thumbBytes = TryLoadThumbnailBytes(building, issue.Id, out imgW, out imgH);
                     if (thumbBytes != null)
                     {
                         s.RowHeights[row] = 74;
-                        s.Images.Add(new SheetImageSpec
+                        if (imageMode == ExcelImageExportMode.PlaceInCell)
                         {
-                            RowOneBased = row,
-                            ColZeroBased = 1,
-                            PngBytes = thumbBytes
-                        });
+                            richImages.Add(thumbBytes);
+                            s.SetRichImage(row, 2, richImages.Count, 4);
+                        }
+                        else
+                        {
+                            var scale = Math.Min(
+                                1.0,
+                                Math.Min(
+                                    (imageColumnWidthPixels - (cellPaddingPixels * 2)) / imgW,
+                                    (imageRowHeightPixels - (cellPaddingPixels * 2)) / imgH));
+                            var widthEmu = Math.Max(1L, (long)Math.Round(imgW * scale * emusPerPixel));
+                            var heightEmu = Math.Max(1L, (long)Math.Round(imgH * scale * emusPerPixel));
+                            var offsetX = Math.Max(0, (int)Math.Round(((imageColumnWidthPixels * emusPerPixel) - widthEmu) / 2.0));
+                            var offsetY = Math.Max(0, (int)Math.Round(((imageRowHeightPixels * emusPerPixel) - heightEmu) / 2.0));
+                            s.Images.Add(new SheetImageSpec
+                            {
+                                RowOneBased = row,
+                                ColZeroBased = 1,
+                                PngBytes = thumbBytes,
+                                WidthEmu = widthEmu,
+                                HeightEmu = heightEmu,
+                                OffsetXEmu = offsetX,
+                                OffsetYEmu = offsetY
+                            });
+                            s.SetText(row, 2, string.Empty, 4);
+                        }
                     }
                     else
                     {
                         s.RowHeights[row] = 26;
+                        s.SetText(row, 2, string.Empty, 4);
                     }
 
                     s.SetText(row, 1, issue.DisplayId, 7);
-                    s.SetText(row, 2, thumbBytes == null ? string.Empty : string.Empty, 4);
                     s.SetText(row, 3, issue.Title, 4);
                     s.SetText(row, 4, building.BuildingCode, 4);
                     s.SetText(row, 5, location, 4);
@@ -682,8 +734,10 @@ namespace BIMIssueManager.AddIn.Infrastructure.Excel
             return s;
         }
 
-        private static byte[] TryLoadThumbnailBytes(MeetingBuildingDataset building, Guid issueId)
+        private static byte[] TryLoadThumbnailBytes(MeetingBuildingDataset building, Guid issueId, out int pixelWidth, out int pixelHeight)
         {
+            pixelWidth = 0;
+            pixelHeight = 0;
             string relPath;
             if (building == null
                 || string.IsNullOrWhiteSpace(building.AttachmentRootDirectory)
@@ -702,22 +756,31 @@ namespace BIMIssueManager.AddIn.Infrastructure.Excel
             try
             {
                 using (var raw = Image.FromFile(fullPath))
-                using (var resized = new Bitmap(160, 110))
-                using (var g = Graphics.FromImage(resized))
-                using (var ms = new MemoryStream())
                 {
-                    g.InterpolationMode = System.Drawing.Drawing2D.InterpolationMode.HighQualityBicubic;
-                    g.Clear(Color.White);
-                    var ratio = Math.Min(160.0 / raw.Width, 110.0 / raw.Height);
-                    var w = Math.Max(1, (int)(raw.Width * ratio));
-                    var h = Math.Max(1, (int)(raw.Height * ratio));
-                    g.DrawImage(raw, (160 - w) / 2, (110 - h) / 2, w, h);
-                    resized.Save(ms, ImageFormat.Png);
-                    return ms.ToArray();
+                    if (raw.Width <= 0 || raw.Height <= 0)
+                    {
+                        return null;
+                    }
+
+                    var ratio = Math.Min(1.0, Math.Min(480.0 / raw.Width, 360.0 / raw.Height));
+                    pixelWidth = Math.Max(1, (int)Math.Round(raw.Width * ratio));
+                    pixelHeight = Math.Max(1, (int)Math.Round(raw.Height * ratio));
+
+                    using (var resized = new Bitmap(pixelWidth, pixelHeight))
+                    using (var g = Graphics.FromImage(resized))
+                    using (var ms = new MemoryStream())
+                    {
+                        g.InterpolationMode = System.Drawing.Drawing2D.InterpolationMode.HighQualityBicubic;
+                        g.DrawImage(raw, 0, 0, pixelWidth, pixelHeight);
+                        resized.Save(ms, ImageFormat.Png);
+                        return ms.ToArray();
+                    }
                 }
             }
             catch
             {
+                pixelWidth = 0;
+                pixelHeight = 0;
                 return null;
             }
         }
@@ -797,19 +860,23 @@ namespace BIMIssueManager.AddIn.Infrastructure.Excel
 
                 draw.AppendFormat(
                     CultureInfo.InvariantCulture,
-                    "<xdr:twoCellAnchor editAs=\"oneCell\">"
-                    + "<xdr:from><xdr:col>{0}</xdr:col><xdr:colOff>57150</xdr:colOff><xdr:row>{1}</xdr:row><xdr:rowOff>57150</xdr:rowOff></xdr:from>"
-                    + "<xdr:to><xdr:col>{2}</xdr:col><xdr:colOff>-57150</xdr:colOff><xdr:row>{3}</xdr:row><xdr:rowOff>-57150</xdr:rowOff></xdr:to>"
-                    + "<xdr:pic><xdr:nvPicPr><xdr:cNvPr id=\"{4}\" name=\"IssueImg{4}\"/><xdr:cNvPicPr><a:picLocks noChangeAspect=\"1\"/></xdr:cNvPicPr></xdr:nvPicPr>"
-                    + "<xdr:blipFill><a:blip xmlns:r=\"{5}\" r:embed=\"rId{4}\"/><a:stretch><a:fillRect/></a:stretch></xdr:blipFill>"
-                    + "<xdr:spPr><a:xfrm><a:off x=\"0\" y=\"0\"/><a:ext cx=\"1200000\" cy=\"800000\"/></a:xfrm><a:prstGeom prst=\"rect\"><a:avLst/></a:prstGeom></xdr:spPr>"
+                    "<xdr:twoCellAnchor editAs=\"twoCell\">"
+                    + "<xdr:from><xdr:col>{0}</xdr:col><xdr:colOff>{1}</xdr:colOff><xdr:row>{2}</xdr:row><xdr:rowOff>{3}</xdr:rowOff></xdr:from>"
+                    + "<xdr:to><xdr:col>{0}</xdr:col><xdr:colOff>{4}</xdr:colOff><xdr:row>{2}</xdr:row><xdr:rowOff>{5}</xdr:rowOff></xdr:to>"
+                    + "<xdr:pic><xdr:nvPicPr><xdr:cNvPr id=\"{6}\" name=\"IssueImg{6}\"/><xdr:cNvPicPr><a:picLocks noChangeAspect=\"1\"/></xdr:cNvPicPr></xdr:nvPicPr>"
+                    + "<xdr:blipFill><a:blip xmlns:r=\"{7}\" r:embed=\"rId{6}\"/><a:stretch><a:fillRect/></a:stretch></xdr:blipFill>"
+                    + "<xdr:spPr><a:xfrm><a:off x=\"0\" y=\"0\"/><a:ext cx=\"{8}\" cy=\"{9}\"/></a:xfrm><a:prstGeom prst=\"rect\"><a:avLst/></a:prstGeom></xdr:spPr>"
                     + "</xdr:pic><xdr:clientData/></xdr:twoCellAnchor>",
                     img.ColZeroBased,
+                    img.OffsetXEmu,
                     r0,
-                    img.ColZeroBased + 1,
-                    r0 + 1,
+                    img.OffsetYEmu,
+                    img.OffsetXEmu + img.WidthEmu,
+                    img.OffsetYEmu + img.HeightEmu,
                     id,
-                    RelNs);
+                    RelNs,
+                    img.WidthEmu,
+                    img.HeightEmu);
             }
 
             rels.Append("</Relationships>");
@@ -828,7 +895,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.Excel
             }
         }
 
-        private static string BuildContentTypesXml(int sheetCount, int drawingCount)
+        private static string BuildContentTypesXml(int sheetCount, int drawingCount, bool hasRichImages)
         {
             var sb = new StringBuilder();
             sb.Append("<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>");
@@ -841,6 +908,11 @@ namespace BIMIssueManager.AddIn.Infrastructure.Excel
             for (int i = 1; i <= sheetCount; i++)
             {
                 sb.AppendFormat(CultureInfo.InvariantCulture, "<Override PartName=\"/xl/worksheets/sheet{0}.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml\"/>", i);
+            }
+
+            if (hasRichImages)
+            {
+                sb.Append(ExcelRichImageWriter.GetRichContentTypeOverridesXml());
             }
 
             for (int d = 1; d <= drawingCount; d++)
@@ -869,7 +941,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.Excel
             return sb.ToString();
         }
 
-        private static string BuildWorkbookRelsXml(int sheetCount)
+        private static string BuildWorkbookRelsXml(int sheetCount, bool hasRichImages)
         {
             var sb = new StringBuilder();
             sb.AppendFormat("<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?><Relationships xmlns=\"{0}\">", PkgRelNs);
@@ -884,9 +956,15 @@ namespace BIMIssueManager.AddIn.Infrastructure.Excel
 
             sb.AppendFormat(
                 CultureInfo.InvariantCulture,
-                "<Relationship Id=\"rId{0}\" Type=\"{1}/styles\" Target=\"styles.xml\"/></Relationships>",
+                "<Relationship Id=\"rId{0}\" Type=\"{1}/styles\" Target=\"styles.xml\"/>",
                 sheetCount + 1,
                 RelNs);
+            if (hasRichImages)
+            {
+                sb.Append(ExcelRichImageWriter.GetRichWorkbookRelationshipsXml(sheetCount + 2));
+            }
+
+            sb.Append("</Relationships>");
             return sb.ToString();
         }
 
@@ -952,7 +1030,16 @@ namespace BIMIssueManager.AddIn.Infrastructure.Excel
                 foreach (var cell in kv.Value)
                 {
                     var cellRef = ColName(cell.Col) + kv.Key.ToString(CultureInfo.InvariantCulture);
-                    if (!string.IsNullOrEmpty(cell.Formula))
+                    if (cell.RichValueMetadataIndex.HasValue)
+                    {
+                        sb.AppendFormat(
+                            CultureInfo.InvariantCulture,
+                            "<c r=\"{0}\" s=\"{1}\" t=\"e\" vm=\"{2}\"><v>#VALUE!</v></c>",
+                            cellRef,
+                            cell.Style,
+                            cell.RichValueMetadataIndex.Value);
+                    }
+                    else if (!string.IsNullOrEmpty(cell.Formula))
                     {
                         sb.AppendFormat(CultureInfo.InvariantCulture, "<c r=\"{0}\" s=\"{1}\"><f>{2}</f></c>", cellRef, cell.Style, Esc(cell.Formula));
                     }

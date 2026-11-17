@@ -441,8 +441,13 @@ namespace BIMIssueManager.AddIn.Presentation
                 AutoSize = true,
                 Margin = new Padding(0, 0, 0, 6)
             };
-            _imageModeCombo = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 340, Margin = new Padding(0, 0, 0, 18) };
-            _imageModeCombo.Items.Add(Loc.Text("Floating over cells (Compatible with all Excel versions)", "ลอยพอดีในช่องตาราง (รองรับ Excel ทุกเวอร์ชัน — แนะนำ)"));
+            _imageModeCombo = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 440, Margin = new Padding(0, 0, 0, 18) };
+            _imageModeCombo.Items.Add(Loc.Text(
+                "Place in cell (Microsoft 365 — Recommended)",
+                "ฝังรูปลงในเซลล์ (Place in cell) — แนะนำ (Microsoft 365)"));
+            _imageModeCombo.Items.Add(Loc.Text(
+                "Floating picture in cell (All Excel versions)",
+                "วางรูปภาพลอยในเซลล์ (Floating) — รองรับ Excel ทุกเวอร์ชัน"));
             _imageModeCombo.SelectedIndex = 0;
             UiTheme.StyleInput(_imageModeCombo);
 
@@ -553,6 +558,7 @@ namespace BIMIssueManager.AddIn.Presentation
             _recorderRoleBox.Text = _profile.RecorderRole;
 
             _injectLiveStatsCheck.Checked = _profile.InjectLiveStatsIntoAgenda;
+            _imageModeCombo.SelectedIndex = _profile.ImageExportMode == ExcelImageExportMode.FloatingInCell ? 1 : 0;
 
             _buildingRows.Clear();
             foreach (var b in _profile.Buildings)
@@ -593,6 +599,9 @@ namespace BIMIssueManager.AddIn.Presentation
             _profile.RecorderName = _recorderNameBox.Text.Trim();
             _profile.RecorderRole = _recorderRoleBox.Text.Trim();
             _profile.InjectLiveStatsIntoAgenda = _injectLiveStatsCheck.Checked;
+            _profile.ImageExportMode = _imageModeCombo.SelectedIndex == 1
+                ? ExcelImageExportMode.FloatingInCell
+                : ExcelImageExportMode.PlaceInCell;
 
             _profile.Buildings = _buildingRows.Select(r => r.Source).ToList();
             _profile.AgendaItems = _agendaRows.Where(a => !string.IsNullOrWhiteSpace(a.Topic)).ToList();
