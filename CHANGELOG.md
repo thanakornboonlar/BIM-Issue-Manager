@@ -8,7 +8,7 @@
 
 | Version | ไฮไลต์หลัก | Schema | ตัวติดตั้ง (Installer) |
 |---|---|---:|---|
-| **v2.2.4.0** | เพิ่มเมนู **About (`เกี่ยวกับ BIM Issue Manager...`)** พร้อมหน้าต่างข้อมูลระบบ, อีเมลติดต่อผู้พัฒนา (`Best Ball`), คัดลอกข้อมูลระบบ และเปิดคู่มือ PDF (TH/EN) + `Changelog` ได้ทันที | v16 | `BIMIssueManager-Setup-2.2.4.0.exe` |
+| **v2.2.4.0** | เพิ่มเมนู **About (`เกี่ยวกับ BIM Issue Manager...`)** พร้อมหน้าต่างข้อมูลระบบ, อีเมลติดต่อผู้พัฒนา (`Best Ball`) และปุ่มเปิดคู่มือ PDF (TH/EN) + `Changelog` ได้ทันที | v16 | `BIMIssueManager-Setup-2.2.4.0.exe` |
 | **v2.2.3.0** | ปรับปรุง **Clash Sync (`Pull` Safe Default)** พร้อมปุ่มเลือกเฉพาะ `Clash Resolved`, แถบเตือน `Push`, ป้องกัน Auto-Push ทับ `Resolved`, รองรับ Read-Only และแก้ `Save as Draft` ตกขอบ | v16 | `BIMIssueManager-Setup-2.2.3.0.exe` |
 | **v2.2.2.0** | เพิ่มปุ่ม Quick-Action **`View ↗` / `ดู ↗`** มุมขวาล่างของรูป Thumbnail บน Card (คลิกไปยัง Viewpoint ได้ทันทีโดยไม่ทับ Due Date และซ่อนอัตโนมัติเมื่อไม่มี Viewpoint) | v16 | `BIMIssueManager-Setup-2.2.2.0.exe` |
 | **v2.2.1.0** | ดึงข้อมูล **Type & Subtype** (`Hard Clash` / `Clearance` / `Duplicate` / `Custom`) ของ Clash Test มาเติมในหน้า New Issue from Clash และ Batch Clash Import อัตโนมัติ | v16 | `BIMIssueManager-Setup-2.2.1.0.exe` |
@@ -30,7 +30,7 @@
 ### **v2.2.4.0** (2026-11-17) — About Dialog & Packaged Documentation
 - **เพิ่มเมนู `About BIM Issue Manager...` (`เกี่ยวกับ BIM Issue Manager...`)** ในเมนู `Tools`:
   - แสดงเลขเวอร์ชันจาก Assembly, ข้อมูลผู้พัฒนา (`Developed by Best Ball` · `thanakorn.boonlar@gmail.com` คลิกได้), ข้อมูล Host / SQLite / Schema Version และโหมดจัดเก็บ + สถานะสิทธิ์เขียนของฐานข้อมูลปัจจุบัน
-  - ปุ่ม **`Copy System Info`**, **`Open Add-in Folder`**, และปุ่มเปิด **คู่มือการใช้งาน PDF (ไทย / อังกฤษ)** กับ **หน้าต่างอ่าน Changelog** ที่แนบมาพร้อมแพ็กเกจติดตั้ง
+  - ปุ่มเปิด **คู่มือการใช้งาน PDF (ไทย / อังกฤษ)** และ **หน้าต่างอ่าน Changelog** ที่แนบมาพร้อมแพ็กเกจติดตั้ง
 
 ### **v2.2.3.0** (2026-11-17) — Safe Clash Sync Upgrade & Editor Layout Fix
 - **ปรับปรุงหน้าซิงค์ข้อมูล Clash (`ClashSyncForm` & `ClashIntegrationService`) ให้ปลอดภัยและสะดวกขึ้น**:

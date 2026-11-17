@@ -74,34 +74,6 @@ namespace BIMIssueManager.AddIn.Presentation
                 }
             };
 
-            var copyInfoButton = new Button
-            {
-                Text = Loc.Text("Copy System Info", "คัดลอกข้อมูลระบบ")
-            };
-            UiTheme.StyleActionButton(copyInfoButton);
-            copyInfoButton.Margin = new Padding(0, 0, 6, 0);
-            copyInfoButton.Click += (s, e) => CopySystemInfo();
-
-            var openFolderButton = new Button
-            {
-                Text = Loc.Text("Open Add-in Folder", "เปิดโฟลเดอร์ปลั๊กอิน")
-            };
-            UiTheme.StyleActionButton(openFolderButton);
-            openFolderButton.Margin = new Padding(0);
-            openFolderButton.Click += (s, e) => OpenInstallFolder();
-
-            var leftFooter = new FlowLayoutPanel
-            {
-                Dock = DockStyle.Left,
-                AutoSize = true,
-                FlowDirection = FlowDirection.LeftToRight,
-                WrapContents = false,
-                BackColor = UiTheme.Surface,
-                Margin = new Padding(0)
-            };
-            leftFooter.Controls.Add(copyInfoButton);
-            leftFooter.Controls.Add(openFolderButton);
-
             var closeButton = new Button
             {
                 Text = Loc.Get("Common.Close"),
@@ -110,7 +82,7 @@ namespace BIMIssueManager.AddIn.Presentation
             UiTheme.StylePrimaryButton(closeButton);
             closeButton.MinimumSize = new Size(84, 30);
             closeButton.Margin = new Padding(0);
-            UiTheme.AlignButtonRow(copyInfoButton, openFolderButton, closeButton);
+            UiTheme.AlignButtonRow(closeButton);
 
             var rightFooter = new FlowLayoutPanel
             {
@@ -123,7 +95,6 @@ namespace BIMIssueManager.AddIn.Presentation
             };
             rightFooter.Controls.Add(closeButton);
 
-            footer.Controls.Add(leftFooter);
             footer.Controls.Add(rightFooter);
 
             var body = new Panel
@@ -516,12 +487,12 @@ namespace BIMIssueManager.AddIn.Presentation
         private string BuildHighlightsText()
         {
             return Loc.Text(
-                "• v2.2.4.0: Added About dialog with live environment diagnostics, Copy System Info & quick access to TH/EN PDF manuals & Changelog\r\n"
+                "• v2.2.4.0: Added About dialog with live environment diagnostics & quick access to TH/EN PDF manuals & Changelog\r\n"
                 + "• v2.2.3.0: Safer Clash Sync with Pull default, Select Resolved Clashes, Push overwrite confirmation & Draft layout fix\r\n"
                 + "• v2.2.2.0: Quick View ↗ badge at the bottom-right corner of Card thumbnails\r\n"
                 + "• v2.2.1.0: Auto-fill Clash Type & Subtype from Navisworks Clash Tests\r\n"
                 + "• v2.2.0.0: Shared LAN Folder (.bimissues) storage & cooperative .bimlock read-only protection",
-                "• v2.2.4.0: เพิ่มเมนูและหน้าต่าง About แสดงข้อมูลระบบจริง, คัดลอกข้อมูลระบบ และเปิดคู่มือ PDF (ไทย/อังกฤษ) + Changelog\r\n"
+                "• v2.2.4.0: เพิ่มเมนูและหน้าต่าง About แสดงข้อมูลระบบจริง พร้อมปุ่มเปิดคู่มือ PDF (ไทย/อังกฤษ) และ Changelog\r\n"
                 + "• v2.2.3.0: ปรับ Clash Sync เริ่มต้นเป็นโหมด Pull พร้อมปุ่มเลือกเฉพาะ Clash Resolved, คำเตือนก่อน Push ทับ และแก้ Save as Draft ตกขอบ\r\n"
                 + "• v2.2.2.0: เพิ่มปุ่ม ดู ↗ / View ↗ มุมขวาล่าง Thumbnail บน Card View\r\n"
                 + "• v2.2.1.0: ดึง Type และ Subtype ของ Clash Test เข้าหน้าสร้างประเด็นอัตโนมัติ\r\n"
@@ -655,27 +626,6 @@ namespace BIMIssueManager.AddIn.Presentation
             }
         }
 
-        private void OpenInstallFolder()
-        {
-            if (string.IsNullOrWhiteSpace(_installDirectory) || !Directory.Exists(_installDirectory))
-            {
-                return;
-            }
-
-            try
-            {
-                Process.Start(new ProcessStartInfo(_installDirectory) { UseShellExecute = true });
-            }
-            catch (Win32Exception ex)
-            {
-                ShowLaunchError(ex.Message);
-            }
-            catch (InvalidOperationException ex)
-            {
-                ShowLaunchError(ex.Message);
-            }
-        }
-
         private void OpenEmailOrCopy()
         {
             try
@@ -692,28 +642,6 @@ namespace BIMIssueManager.AddIn.Presentation
                     MessageBoxButtons.OK,
                     MessageBoxIcon.Information);
             }
-        }
-
-        private void CopySystemInfo()
-        {
-            var sb = new StringBuilder();
-            sb.AppendLine("BIM Issue Manager v" + _appVersion);
-            sb.AppendLine(DeveloperLine);
-            sb.AppendLine("Email: " + DeveloperEmail);
-            sb.AppendLine("Host: " + _hostLine);
-            sb.AppendLine("SQLite: System.Data.SQLite " + _sqliteVersion + " (Schema v" + IssueDatabase.CurrentSchemaVersion + ")");
-            sb.AppendLine("Storage: " + _storageSummary);
-            sb.AppendLine("Database Path: " + _databasePathDisplay);
-            sb.AppendLine("Install Folder: " + _installDirectory);
-            sb.AppendLine("OS: " + Environment.OSVersion);
-
-            CopyToClipboardSafe(sb.ToString());
-            MessageBox.Show(
-                this,
-                Loc.Text("System info copied to clipboard.", "คัดลอกข้อมูลระบบลงคลิปบอร์ดแล้ว"),
-                Loc.Get("Common.AppTitle"),
-                MessageBoxButtons.OK,
-                MessageBoxIcon.Information);
         }
 
         private static void CopyToClipboardSafe(string text)
