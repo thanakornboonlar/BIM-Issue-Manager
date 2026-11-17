@@ -208,6 +208,8 @@ namespace BIMIssueManager.AddIn.Presentation.Localization
                 ["Card.DraftBadge"] = "DRAFT",
                 ["Card.DuePrefix"] = "Due {0}",
                 ["Card.NoLocation"] = "No location",
+                ["Card.GoToViewpoint"] = "Go to view ↗",
+                ["Card.ViewBadge"] = "View ↗",
 
                 // Details Panel
                 ["Detail.NoIssueSelected"] = "Select an issue to view details",

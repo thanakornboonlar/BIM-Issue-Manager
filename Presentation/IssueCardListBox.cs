@@ -20,6 +20,8 @@ namespace BIMIssueManager.AddIn.Presentation
         private const int InnerPadding = 8;
         private const int AccentWidth = 4;
         private const int PillHeight = 18;
+        private const int ViewpointButtonHeight = 20;
+        private const int ViewpointOverlayHeight = 19;
         private const int CheckBoxSize = 15;
         private const int CheckBoxSlotWidth = 22;
 
@@ -27,6 +29,7 @@ namespace BIMIssueManager.AddIn.Presentation
         private readonly Func<Guid, int> _commentCountProvider;
         private readonly Func<Guid, bool> _checkedProvider;
         private bool _contextMenuBlocked;
+        private int _hoveredViewpointIndex = -1;
 
         public IssueCardListBox(
             Func<Guid, Image> thumbnailProvider,
@@ -171,6 +174,88 @@ namespace BIMIssueManager.AddIn.Presentation
             return false;
         }
 
+        internal bool TryHitViewpointButton(Point location, out Issue issue)
+        {
+            var btnRect = GetViewpointButtonRectAtPoint(location, out _, out issue);
+            if (!btnRect.IsEmpty && btnRect.Contains(location))
+            {
+                return true;
+            }
+
+            issue = null;
+            return false;
+        }
+
+        private Rectangle GetViewpointButtonRectAtPoint(Point location, out int index, out Issue issue)
+        {
+            issue = null;
+            index = IndexFromPoint(location);
+            if (index < 0 || index >= Items.Count)
+            {
+                return Rectangle.Empty;
+            }
+
+            issue = Items[index] as Issue;
+            if (issue == null || string.IsNullOrWhiteSpace(issue.ViewpointReference))
+            {
+                issue = null;
+                return Rectangle.Empty;
+            }
+
+            Rectangle card;
+            bool showThumbnail;
+            Rectangle thumbRect;
+            GetCardGeometry(GetItemRectangle(index), out card, out showThumbnail, out thumbRect);
+            var textLeft = showThumbnail
+                ? thumbRect.Right + 10
+                : card.X + AccentWidth + InnerPadding + (_checkedProvider != null ? CheckBoxSlotWidth : 0);
+
+            using (var graphics = CreateGraphics())
+            {
+                return GetViewpointButtonRect(card, showThumbnail, thumbRect, textLeft, graphics, issue, out _);
+            }
+        }
+
+        protected override void OnMouseMove(MouseEventArgs e)
+        {
+            var btnRect = GetViewpointButtonRectAtPoint(e.Location, out var index, out _);
+            var nextHover = !btnRect.IsEmpty && btnRect.Contains(e.Location) ? index : -1;
+            UpdateHoveredViewpointIndex(nextHover);
+            base.OnMouseMove(e);
+        }
+
+        protected override void OnMouseLeave(EventArgs e)
+        {
+            UpdateHoveredViewpointIndex(-1);
+            base.OnMouseLeave(e);
+        }
+
+        private void UpdateHoveredViewpointIndex(int nextIndex)
+        {
+            var expectedCursor = nextIndex >= 0 ? Cursors.Hand : Cursors.Default;
+            if (Cursor != expectedCursor)
+            {
+                Cursor = expectedCursor;
+            }
+
+            if (_hoveredViewpointIndex == nextIndex)
+            {
+                return;
+            }
+
+            var prev = _hoveredViewpointIndex;
+            _hoveredViewpointIndex = nextIndex;
+            if (prev >= 0 && prev < Items.Count)
+            {
+                Invalidate(GetItemRectangle(prev));
+            }
+
+            if (nextIndex >= 0 && nextIndex < Items.Count)
+            {
+                Invalidate(GetItemRectangle(nextIndex));
+            }
+        }
+
         internal bool ShouldCancelContextMenu()
         {
             var blocked = _contextMenuBlocked || SelectedIndex < 0;
@@ -310,9 +395,11 @@ namespace BIMIssueManager.AddIn.Presentation
             var textLeft = showThumbnail
                 ? thumbRect.Right + 10
                 : checkBoxLeft + (_checkedProvider != null ? CheckBoxSlotWidth : 0);
+            string vpButtonText;
+            var vpButtonRect = GetViewpointButtonRect(card, showThumbnail, thumbRect, textLeft, graphics, issue, out vpButtonText);
             if (showThumbnail)
             {
-                DrawThumbnail(graphics, thumbRect, issue);
+                DrawThumbnail(graphics, thumbRect, issue, !vpButtonRect.IsEmpty);
             }
 
             var textRight = card.Right - InnerPadding;
@@ -424,6 +511,10 @@ namespace BIMIssueManager.AddIn.Presentation
             var overdue = IsOverdue(issue);
             var remaining = card.Bottom - InnerPadding - y;
 
+            var metaWidth = (!vpButtonRect.IsEmpty && !showThumbnail)
+                ? Math.Max(1, vpButtonRect.X - textLeft - 8)
+                : textWidth;
+
             if (remaining >= 34)
             {
                 // Two meta lines: location, then assignee (+ comment count) + due date.
@@ -432,9 +523,9 @@ namespace BIMIssueManager.AddIn.Presentation
                     locationText,
                     UiTheme.SmallFont,
                     UiTheme.Ink2,
-                    new Rectangle(textLeft, y, textWidth, 16));
+                    new Rectangle(textLeft, y, metaWidth, 16));
                 y += 17;
-                DrawMetaLine(graphics, textLeft, y, textWidth, assigneeText + commentSuffix, dueText, overdue);
+                DrawMetaLine(graphics, textLeft, y, metaWidth, assigneeText + commentSuffix, dueText, overdue);
             }
             else if (remaining >= 14)
             {
@@ -442,10 +533,45 @@ namespace BIMIssueManager.AddIn.Presentation
                     graphics,
                     textLeft,
                     y,
-                    textWidth,
+                    metaWidth,
                     locationText + " · " + assigneeText + commentSuffix,
                     dueText,
                     overdue);
+            }
+
+            if (!vpButtonRect.IsEmpty)
+            {
+                var isHovered = _hoveredViewpointIndex == e.Index;
+                var prevSmoothing = graphics.SmoothingMode;
+                graphics.SmoothingMode = SmoothingMode.AntiAlias;
+                var fillColor = showThumbnail
+                    ? (isHovered ? UiTheme.Brand : Color.FromArgb(230, UiTheme.BrandDark))
+                    : (isHovered ? UiTheme.Brand : UiTheme.BrandSoft);
+                var borderColor = showThumbnail
+                    ? (isHovered ? UiTheme.Surface : Color.FromArgb(210, 255, 255, 255))
+                    : UiTheme.Brand;
+                var foreColor = showThumbnail || isHovered ? UiTheme.Surface : UiTheme.BrandDark;
+                using (var btnPath = UiTheme.CreateRoundedRectangle(vpButtonRect, 4))
+                {
+                    using (var fill = new SolidBrush(fillColor))
+                    {
+                        graphics.FillPath(fill, btnPath);
+                    }
+
+                    using (var border = new Pen(borderColor, 1F))
+                    {
+                        graphics.DrawPath(border, btnPath);
+                    }
+                }
+
+                graphics.SmoothingMode = prevSmoothing;
+                DrawText(
+                    graphics,
+                    vpButtonText,
+                    UiTheme.MicroBoldFont,
+                    foreColor,
+                    vpButtonRect,
+                    TextFormatFlags.HorizontalCenter);
             }
         }
 
@@ -482,7 +608,7 @@ namespace BIMIssueManager.AddIn.Presentation
                 new Rectangle(left, top, Math.Max(1, width - dueWidth - 6), 16));
         }
 
-        private void DrawThumbnail(Graphics graphics, Rectangle bounds, Issue issue)
+        private void DrawThumbnail(Graphics graphics, Rectangle bounds, Issue issue, bool shiftNoImageLabel)
         {
             Image thumbnail = null;
             try
@@ -503,12 +629,15 @@ namespace BIMIssueManager.AddIn.Presentation
 
             if (thumbnail == null)
             {
+                var textBounds = shiftNoImageLabel && bounds.Height > 34
+                    ? new Rectangle(bounds.X, bounds.Y, bounds.Width, bounds.Height - ViewpointOverlayHeight - 2)
+                    : bounds;
                 DrawText(
                     graphics,
                     Loc.Get("Grid.NoImage"),
                     UiTheme.MicroBoldFont,
                     UiTheme.Ink3,
-                    bounds,
+                    textBounds,
                     TextFormatFlags.HorizontalCenter);
                 return;
             }
@@ -650,6 +779,74 @@ namespace BIMIssueManager.AddIn.Presentation
 
             // Hide the thumbnail on very narrow panes so text stays readable.
             showThumbnail = card.Width >= 330;
+        }
+
+        private static Rectangle GetViewpointButtonRect(
+            Rectangle card,
+            bool showThumbnail,
+            Rectangle thumbRect,
+            int textLeft,
+            Graphics graphics,
+            Issue issue,
+            out string label)
+        {
+            label = string.Empty;
+            if (issue == null || string.IsNullOrWhiteSpace(issue.ViewpointReference))
+            {
+                return Rectangle.Empty;
+            }
+
+            if (showThumbnail)
+            {
+                var badgeLabel = Loc.Get("Card.ViewBadge");
+                var badgeWidth = TextRenderer.MeasureText(graphics, badgeLabel, UiTheme.MicroBoldFont).Width + 10;
+                int btnWidth;
+                if (thumbRect.Width >= badgeWidth + 8)
+                {
+                    label = badgeLabel;
+                    btnWidth = badgeWidth;
+                }
+                else
+                {
+                    label = "↗";
+                    btnWidth = 22;
+                }
+
+                return new Rectangle(
+                    thumbRect.Right - btnWidth - 3,
+                    thumbRect.Bottom - ViewpointOverlayHeight - 3,
+                    btnWidth,
+                    ViewpointOverlayHeight);
+            }
+
+            // Ultra-narrow pane (< 330px) hides the thumbnail, so fall back to bottom-right.
+            var textRight = card.Right - InnerPadding;
+            var availableWidth = textRight - textLeft;
+            var fullLabel = Loc.Get("Card.ViewBadge");
+            var fullWidth = TextRenderer.MeasureText(graphics, fullLabel, UiTheme.MicroBoldFont).Width + 12;
+
+            int fallbackWidth;
+            if (availableWidth >= fullWidth + 70)
+            {
+                label = fullLabel;
+                fallbackWidth = fullWidth;
+            }
+            else if (availableWidth >= 90)
+            {
+                label = "↗";
+                fallbackWidth = 24;
+            }
+            else
+            {
+                return Rectangle.Empty;
+            }
+
+            var btnY = card.Bottom - InnerPadding - ViewpointButtonHeight;
+            return new Rectangle(
+                textRight - fallbackWidth,
+                btnY,
+                fallbackWidth,
+                ViewpointButtonHeight);
         }
 
         private static bool IsOverdue(Issue issue)

@@ -1,6 +1,6 @@
 # BIM Issue Manager — ประวัติการพัฒนาและฟีเจอร์ใหม่แต่ละเวอร์ชัน (Release Notes)
 
-เอกสารสรุปรายละเอียดฟีเจอร์ใหม่และการอัปเกรดโครงสร้างฐานข้อมูล SQLite ของปลั๊กอิน **BIM Issue Manager** สำหรับ **Autodesk Navisworks Manage 2027** ตั้งแต่เวอร์ชัน `1.0.0.0` จนถึงเวอร์ชันล่าสุด `2.2.0.0`
+เอกสารสรุปรายละเอียดฟีเจอร์ใหม่และการอัปเกรดโครงสร้างฐานข้อมูล SQLite ของปลั๊กอิน **BIM Issue Manager** สำหรับ **Autodesk Navisworks Manage 2027** ตั้งแต่เวอร์ชัน `1.0.0.0` จนถึงเวอร์ชันล่าสุด `2.2.2.0`
 
 ---
 
@@ -8,6 +8,7 @@
 
 | Version | ไฮไลต์หลัก | Schema | ตัวติดตั้ง (Installer) |
 |---|---|---:|---|
+| **v2.2.2.0** | เพิ่มปุ่ม Quick-Action **`View ↗` / `ดู ↗`** มุมขวาล่างของรูป Thumbnail บน Card (คลิกไปยัง Viewpoint ได้ทันทีโดยไม่ทับ Due Date และซ่อนอัตโนมัติเมื่อไม่มี Viewpoint) | v16 | `BIMIssueManager-Setup-2.2.2.0.exe` |
 | **v2.2.1.0** | ดึงข้อมูล **Type & Subtype** (`Hard Clash` / `Clearance` / `Duplicate` / `Custom`) ของ Clash Test มาเติมในหน้า New Issue from Clash และ Batch Clash Import อัตโนมัติ | v16 | `BIMIssueManager-Setup-2.2.1.0.exe` |
 | **v2.2.0.0** | **Phase 4C-1**: Shared LAN Storage (`.bimissues`) + ระบบล็อกทีม (`.bimlock`) & โหมดอ่านอย่างเดียว (Read-Only) | v16 | `BIMIssueManager-Setup-2.2.0.0.exe` |
 | **v2.1.0.0** | **Phase 4A + 4B + 4C-2**: `.bimsync` ซิงก์ข้ามเครื่อง + Merge UI, Saved Views & Batch Edit, Visual PDF/Print Report Builder | v15–v16 | `BIMIssueManager-Setup-2.1.0.0.exe` |
@@ -23,6 +24,12 @@
 ---
 
 ## รายละเอียดแต่ละเวอร์ชัน
+
+### **v2.2.2.0** (2026-11-17) — Card Viewpoint Quick-Action Badge
+- **ปุ่ม `View ↗` / `ดู ↗` บนมุมขวาล่างของ Thumbnail ใน Card View** (`IssueCardListBox` & `IssueManagerControl`):
+  - คลิกซ้ายที่ปุ่มบน Thumbnail ของการ์ดเพื่อกระโดดไปยังมุมมองที่บันทึกไว้ใน Navisworks ได้ทันที (รองรับทั้งโหมดปกติและโหมด Read-Only) โดยไม่เปิดหน้าแก้ไข Issue ซ้อนทับ
+  - ซ่อนปุ่มอัตโนมัติสำหรับ Issue ที่ยังไม่มี `ViewpointReference` และมี Fallback ไปวางมุมขวาล่างเมื่อย่อ DockPane แคบกว่า `330px` (ซ่อน Thumbnail)
+  - ไม่เบียดพื้นที่ของ Level, Location, Assignee และ Due Date
 
 ### **v2.2.1.0** (2026-11-17) — Clash Test Type & Subtype Auto-Fill
 - **ดึงข้อมูล `Type` และ `Subtype` ของ Clash อัตโนมัติ (`ClashIntegrationService.ResolveIssueTypeAndSubtype`)**:

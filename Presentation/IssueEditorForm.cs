@@ -179,9 +179,11 @@ namespace BIMIssueManager.AddIn.Presentation
             _titleTextBox = new TextBox();
             _saveAsDraftCheckBox = new CheckBox
             {
+                Anchor = AnchorStyles.Bottom | AnchorStyles.Right,
                 AutoSize = true,
                 Font = UiTheme.SmallBoldFont,
                 ForeColor = UiTheme.Warn,
+                Margin = new Padding(8, 0, 0, 1),
                 Text = Loc.Get("Editor.SaveAsDraft"),
                 UseMnemonic = false
             };
@@ -688,7 +690,7 @@ namespace BIMIssueManager.AddIn.Presentation
                 Padding = new Padding(16, 10, 16, 6),
                 RowCount = 9
             };
-            body.RowStyles.Add(new RowStyle(SizeType.Absolute, 52));
+            body.RowStyles.Add(new RowStyle(SizeType.Absolute, 58));
             body.RowStyles.Add(new RowStyle(SizeType.Absolute, 88));
             body.RowStyles.Add(new RowStyle(SizeType.Absolute, 48));
             body.RowStyles.Add(new RowStyle(SizeType.Absolute, 48));
@@ -754,7 +756,7 @@ namespace BIMIssueManager.AddIn.Presentation
             };
             block.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
             block.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
-            block.RowStyles.Add(new RowStyle(SizeType.Absolute, 20));
+            block.RowStyles.Add(new RowStyle(SizeType.AutoSize));
             block.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
 
             block.Controls.Add(UiTheme.CreateFieldCaption(Loc.Get("Editor.FieldTitle")), 0, 0);

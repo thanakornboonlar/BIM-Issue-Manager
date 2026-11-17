@@ -208,6 +208,8 @@ namespace BIMIssueManager.AddIn.Presentation.Localization
                 ["Card.DraftBadge"] = "ฉบับร่าง",
                 ["Card.DuePrefix"] = "กำหนด {0}",
                 ["Card.NoLocation"] = "ไม่ระบุตำแหน่ง",
+                ["Card.GoToViewpoint"] = "ดูมุมมอง ↗",
+                ["Card.ViewBadge"] = "ดู ↗",
 
                 // Details Panel
                 ["Detail.NoIssueSelected"] = "เลือกรายการประเด็นเพื่อดูรายละเอียด",

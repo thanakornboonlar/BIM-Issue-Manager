@@ -2486,7 +2486,8 @@ namespace BIMIssueManager.AddIn.Presentation
             var clientPoint = _issueCardList.PointToClient(
                 System.Windows.Forms.Cursor.Position);
             if (!_issueCardList.HasItemAt(clientPoint)
-                || _issueCardList.TryHitCheckBox(clientPoint, out _))
+                || _issueCardList.TryHitCheckBox(clientPoint, out _)
+                || _issueCardList.TryHitViewpointButton(clientPoint, out _))
             {
                 return;
             }
@@ -2805,6 +2806,18 @@ namespace BIMIssueManager.AddIn.Presentation
             if (_issueCardList.TryHitCheckBox(e.Location, out var checkedIssue))
             {
                 ToggleIssueChecked(checkedIssue.Id);
+                return;
+            }
+
+            if (_issueCardList.TryHitViewpointButton(e.Location, out var viewpointIssue))
+            {
+                var targetIndex = _bindingSource.IndexOf(viewpointIssue);
+                if (targetIndex >= 0 && _bindingSource.Position != targetIndex)
+                {
+                    _bindingSource.Position = targetIndex;
+                }
+
+                GoToIssueViewpoint(viewpointIssue);
                 return;
             }
 
@@ -6080,7 +6093,11 @@ namespace BIMIssueManager.AddIn.Presentation
 
         private void GoToViewpointButton_Click(object sender, EventArgs e)
         {
-            var issue = _bindingSource.Current as Issue;
+            GoToIssueViewpoint(_bindingSource.Current as Issue);
+        }
+
+        private void GoToIssueViewpoint(Issue issue)
+        {
             if (issue == null)
             {
                 return;
