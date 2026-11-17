@@ -883,6 +883,14 @@ namespace BIMIssueManager.AddIn.Presentation
             _clashHighlightService.IsolateMode = settings.DefaultClashIsolateMode;
         }
 
+        public void OpenAboutDialog()
+        {
+            using (var dialog = new AboutForm(_database))
+            {
+                dialog.ShowDialog(this);
+            }
+        }
+
         public void OpenSettingsDialog()
         {
             AppSettings before = Loc.GetCurrentSettings();
@@ -3124,6 +3132,11 @@ namespace BIMIssueManager.AddIn.Presentation
 
             var settingsItem = _toolsMenu.Items.Add(Loc.Get("Menu.Tools.Settings"));
             settingsItem.Click += (sender, args) => OpenSettingsDialog();
+
+            _toolsMenu.Items.Add(new ToolStripSeparator());
+
+            var aboutItem = _toolsMenu.Items.Add(Loc.Get("Menu.Tools.About"));
+            aboutItem.Click += (sender, args) => OpenAboutDialog();
 
             if (_toolsButton != null)
             {

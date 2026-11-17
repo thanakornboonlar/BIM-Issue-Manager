@@ -158,6 +158,7 @@ namespace BIMIssueManager.AddIn.Presentation.Localization
                 ["Menu.Tools.Templates"] = "จัดการ Template ประเด็น...",
                 ["Menu.Tools.CustomFields"] = "ฟิลด์กำหนดเอง (Custom Fields)...",
                 ["Menu.Tools.Settings"] = "การตั้งค่า (Settings)...",
+                ["Menu.Tools.About"] = "เกี่ยวกับ BIM Issue Manager...",
                 ["Menu.View.Layout"] = "รูปแบบรายการ",
                 ["Menu.View.LayoutAuto"] = "อัตโนมัติ (ตามความกว้างหน้าจอ)",
                 ["Menu.View.LayoutTable"] = "ตาราง (Table)",

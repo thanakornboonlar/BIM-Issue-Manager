@@ -158,6 +158,7 @@ namespace BIMIssueManager.AddIn.Presentation.Localization
                 ["Menu.Tools.Templates"] = "Manage issue templates...",
                 ["Menu.Tools.CustomFields"] = "Custom fields...",
                 ["Menu.Tools.Settings"] = "Settings...",
+                ["Menu.Tools.About"] = "About BIM Issue Manager...",
                 ["Menu.View.Layout"] = "Layout",
                 ["Menu.View.LayoutAuto"] = "Auto (responsive)",
                 ["Menu.View.LayoutTable"] = "Table",

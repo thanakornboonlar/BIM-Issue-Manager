@@ -8,10 +8,13 @@
     <LangVersion>latest</LangVersion>
     <Nullable>disable</Nullable>
     <UseWPF>true</UseWPF>
-    <Version>2.2.3.0</Version>
-    <AssemblyVersion>2.2.3.0</AssemblyVersion>
-    <FileVersion>2.2.3.0</FileVersion>
-    <InformationalVersion>2.2.3.0</InformationalVersion>
+    <Version>2.2.4.0</Version>
+    <AssemblyVersion>2.2.4.0</AssemblyVersion>
+    <FileVersion>2.2.4.0</FileVersion>
+    <InformationalVersion>2.2.4.0</InformationalVersion>
+    <Product>BIM Issue Manager</Product>
+    <Authors>Best Ball</Authors>
+    <Company>Best Ball</Company>
   </PropertyGroup>
 
   <ItemGroup>
@@ -56,6 +59,12 @@
        they must sit next to en-US\ in the deployed folder. -->
   <ItemGroup>
     <None Update="Images\BIMIssueManager16.png;Images\BIMIssueManager32.png;Images\BIMIssueManager.ico">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </None>
+    <None Include="CHANGELOG.md">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </None>
+    <None Include="docs\BIMIssueManager-UserManual-EN.pdf;docs\BIMIssueManager-UserManual-TH.pdf">
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
     </None>
   </ItemGroup>
