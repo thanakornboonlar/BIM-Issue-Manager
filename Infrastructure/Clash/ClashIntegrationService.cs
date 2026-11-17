@@ -955,6 +955,22 @@ namespace BIMIssueManager.AddIn.Infrastructure.Clash
             return MapIssueStatusToClashStatus(issueStatus) == clashStatus;
         }
 
+        internal static bool ShouldPushIssueStatus(
+            IssueStatus issueStatus,
+            ClashResultStatus clashStatus,
+            bool preserveResolvedClashStatus)
+        {
+            if (AreStatusesEquivalent(issueStatus, clashStatus))
+            {
+                return false;
+            }
+
+            var isClashAlreadyDone = clashStatus == ClashResultStatus.Resolved
+                || clashStatus == ClashResultStatus.Approved;
+            return !(preserveResolvedClashStatus && isClashAlreadyDone
+                && issueStatus != IssueStatus.Closed);
+        }
+
         internal static IList<ClashTestSnapshot> CaptureLiveClashSnapshots(Document document)
         {
             var snapshots = new List<ClashTestSnapshot>();
@@ -1211,20 +1227,15 @@ namespace BIMIssueManager.AddIn.Infrastructure.Clash
 
             try
             {
-                if (syncStatus && !AreStatusesEquivalent(issue.Status, clashItem.Status))
+                if (syncStatus && ShouldPushIssueStatus(
+                    issue.Status, clashItem.Status, preserveResolvedClashStatus))
                 {
-                    var isClashAlreadyDone = clashItem.Status == ClashResultStatus.Resolved
-                        || clashItem.Status == ClashResultStatus.Approved;
-                    var isIssueReopening = issue.Status != IssueStatus.Closed;
-                    if (!(preserveResolvedClashStatus && isClashAlreadyDone && isIssueReopening))
-                    {
-                        var targetStatus = MapIssueStatusToClashStatus(issue.Status);
-                        var userName = string.IsNullOrWhiteSpace(Environment.UserName)
-                            ? "BIM Issue Manager"
-                            : Environment.UserName.Trim();
-                        var currentUser = new Assignee(userName);
-                        testsData.TestsEditResultStatus(clashItem, targetStatus, currentUser);
-                    }
+                    var targetStatus = MapIssueStatusToClashStatus(issue.Status);
+                    var userName = string.IsNullOrWhiteSpace(Environment.UserName)
+                        ? "BIM Issue Manager"
+                        : Environment.UserName.Trim();
+                    var currentUser = new Assignee(userName);
+                    testsData.TestsEditResultStatus(clashItem, targetStatus, currentUser);
                 }
 
                 if (syncAssignee)

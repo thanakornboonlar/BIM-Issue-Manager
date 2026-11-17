@@ -1,0 +1,607 @@
+using System;
+using System.Data.SQLite;
+using System.Globalization;
+using System.IO;
+
+namespace BIMIssueManager.AddIn.Infrastructure.SQLite
+{
+    /// <summary>Upgrades an existing database atomically to the application's current schema.</summary>
+    internal static class IssueDatabaseMigrator
+    {
+        internal static void Migrate(SQLiteConnection connection)
+        {
+            // One transaction covers every step, including table rebuilds and the version stamp.
+            // A failed upgrade leaves the original schema and data available for recovery.
+            using (var transaction = connection.BeginTransaction())
+            {
+                var version = ReadVersion(connection, transaction);
+                if (version < 1 || version > IssueDatabase.CurrentSchemaVersion)
+                {
+                    throw new InvalidDataException("Unsupported issue database schema version: " + version + ".");
+                }
+
+                while (version < IssueDatabase.CurrentSchemaVersion)
+                {
+                    switch (version)
+                    {
+                        case 1: MigrateVersion1To2(connection, transaction); break;
+                        case 2: MigrateVersion2To3(connection, transaction); break;
+                        case 3: MigrateVersion3To4(connection, transaction); break;
+                        case 4: MigrateVersion4To5(connection, transaction); break;
+                        case 5: MigrateVersion5To6(connection, transaction); break;
+                        case 6: MigrateVersion6To7(connection, transaction); break;
+                        case 7: MigrateVersion7To8(connection, transaction); break;
+                        case 8: MigrateVersion8To9(connection, transaction); break;
+                        case 9: MigrateVersion9To10(connection, transaction); break;
+                        case 10: MigrateVersion10To11(connection, transaction); break;
+                        case 11: MigrateVersion11To12(connection, transaction); break;
+                        case 12: MigrateVersion12To13(connection, transaction); break;
+                        case 13: MigrateVersion13To14(connection, transaction); break;
+                        case 14: MigrateVersion14To15(connection, transaction); break;
+                        case 15: MigrateVersion15To16(connection, transaction); break;
+                        case 16: MigrateVersion16To17(connection, transaction); break;
+                        default:
+                            throw new InvalidDataException("No migration exists for schema version " + version + ".");
+                    }
+
+                    var migratedVersion = ReadVersion(connection, transaction);
+                    if (migratedVersion != version + 1)
+                    {
+                        throw new InvalidDataException("Migration did not advance the schema to the expected version.");
+                    }
+
+                    version = migratedVersion;
+                }
+
+                if (ReadVersion(connection, transaction) != IssueDatabase.CurrentSchemaVersion)
+                {
+                    throw new InvalidDataException("Migration did not reach the current database schema.");
+                }
+
+                transaction.Commit();
+            }
+        }
+
+        private static int ReadVersion(SQLiteConnection connection, SQLiteTransaction transaction)
+        {
+            using (var command = connection.CreateCommand())
+            {
+                command.Transaction = transaction;
+                command.CommandText = "SELECT Version FROM SchemaInfo WHERE Id = 1;";
+                return Convert.ToInt32(command.ExecuteScalar(), CultureInfo.InvariantCulture);
+            }
+        }
+
+        private static void MigrateVersion1To2(
+            SQLiteConnection connection,
+            SQLiteTransaction transaction)
+        {
+            using (var command = connection.CreateCommand())
+            {
+                command.Transaction = transaction;
+                command.CommandText =
+                    @"ALTER TABLE Issues
+                          ADD COLUMN SourceType TEXT NOT NULL DEFAULT 'Manual'
+                              CHECK (SourceType IN ('Manual', 'Clash'));
+                          ALTER TABLE Issues
+                          ADD COLUMN SourceReference TEXT NULL;
+                          CREATE UNIQUE INDEX UX_Issues_Source
+                          ON Issues (SourceType, SourceReference);
+                          UPDATE SchemaInfo SET Version = 2 WHERE Id = 1;";
+                command.ExecuteNonQuery();
+            }
+        }
+
+        private static void MigrateVersion2To3(
+            SQLiteConnection connection,
+            SQLiteTransaction transaction)
+        {
+            using (var command = connection.CreateCommand())
+            {
+                command.Transaction = transaction;
+                command.CommandText =
+                    @"ALTER TABLE Issues
+                          ADD COLUMN ViewpointReference TEXT NULL;
+                          CREATE UNIQUE INDEX UX_Issues_ViewpointReference
+                          ON Issues (ViewpointReference)
+                          WHERE ViewpointReference IS NOT NULL;
+                          UPDATE SchemaInfo SET Version = 3 WHERE Id = 1;";
+                command.ExecuteNonQuery();
+            }
+        }
+
+        private static void MigrateVersion3To4(
+            SQLiteConnection connection,
+            SQLiteTransaction transaction)
+        {
+            using (var command = connection.CreateCommand())
+            {
+                command.Transaction = transaction;
+                command.CommandText =
+                    @"CREATE TABLE IssueHistory
+                          (
+                              Id TEXT NOT NULL PRIMARY KEY,
+                              IssueId TEXT NOT NULL,
+                              Action TEXT NOT NULL
+                                  CHECK (Action IN ('Created', 'Updated', 'ViewpointSaved')),
+                              Actor TEXT NOT NULL CHECK (length(trim(Actor)) > 0),
+                              OccurredAtUtc TEXT NOT NULL
+                          );
+                          CREATE TABLE IssueHistoryChanges
+                          (
+                              HistoryId TEXT NOT NULL,
+                              FieldName TEXT NOT NULL,
+                              PreviousValue TEXT NULL,
+                              NewValue TEXT NULL,
+                              PRIMARY KEY (HistoryId, FieldName)
+                          );
+                          CREATE INDEX IX_IssueHistory_IssueId_OccurredAtUtc
+                          ON IssueHistory (IssueId, OccurredAtUtc);
+                          UPDATE SchemaInfo SET Version = 4 WHERE Id = 1;";
+                command.ExecuteNonQuery();
+            }
+        }
+
+        private static void MigrateVersion4To5(
+            SQLiteConnection connection,
+            SQLiteTransaction transaction)
+        {
+            using (var command = connection.CreateCommand())
+            {
+                command.Transaction = transaction;
+                command.CommandText =
+                    @"CREATE TABLE IssueImages
+                          (
+                              Id TEXT NOT NULL PRIMARY KEY,
+                              IssueId TEXT NOT NULL,
+                              RelativePath TEXT NOT NULL UNIQUE,
+                              CreatedAtUtc TEXT NOT NULL
+                          );
+                          CREATE INDEX IX_IssueImages_IssueId_CreatedAtUtc
+                          ON IssueImages (IssueId, CreatedAtUtc);
+                          UPDATE SchemaInfo SET Version = 5 WHERE Id = 1;";
+                command.ExecuteNonQuery();
+            }
+        }
+
+        private static void MigrateVersion5To6(
+            SQLiteConnection connection,
+            SQLiteTransaction transaction)
+        {
+            using (var command = connection.CreateCommand())
+            {
+                command.Transaction = transaction;
+                command.CommandText =
+                    @"DROP INDEX UX_Issues_Source;
+                          DROP INDEX UX_Issues_ViewpointReference;
+                          CREATE TABLE Issues_v6
+                          (
+                              Id TEXT NOT NULL PRIMARY KEY,
+                              Title TEXT NOT NULL CHECK (length(trim(Title)) > 0),
+                              Description TEXT NOT NULL,
+                              Status TEXT NOT NULL CHECK (Status IN ('Open', 'InProgress', 'Resolved', 'Closed')),
+                              Priority TEXT NOT NULL CHECK (Priority IN ('Low', 'Normal', 'High', 'Critical')),
+                              Assignee TEXT NOT NULL,
+                              CreatedAtUtc TEXT NOT NULL,
+                              UpdatedAtUtc TEXT NOT NULL,
+                              SourceType TEXT NOT NULL DEFAULT 'Manual'
+                                  CHECK (SourceType IN ('Manual', 'Clash', 'Bcf')),
+                              SourceReference TEXT NULL,
+                              ViewpointReference TEXT NULL
+                          );
+                          INSERT INTO Issues_v6
+                          (Id, Title, Description, Status, Priority, Assignee, CreatedAtUtc, UpdatedAtUtc,
+                           SourceType, SourceReference, ViewpointReference)
+                          SELECT Id, Title, Description, Status, Priority, Assignee, CreatedAtUtc, UpdatedAtUtc,
+                                 SourceType, SourceReference, ViewpointReference
+                          FROM Issues;
+                          DROP TABLE Issues;
+                          ALTER TABLE Issues_v6 RENAME TO Issues;
+                          CREATE UNIQUE INDEX UX_Issues_Source
+                          ON Issues (SourceType, SourceReference);
+                          CREATE UNIQUE INDEX UX_Issues_ViewpointReference
+                          ON Issues (ViewpointReference)
+                          WHERE ViewpointReference IS NOT NULL;
+                          UPDATE SchemaInfo SET Version = 6 WHERE Id = 1;";
+                command.ExecuteNonQuery();
+            }
+        }
+
+        private static void MigrateVersion6To7(
+            SQLiteConnection connection,
+            SQLiteTransaction transaction)
+        {
+            using (var command = connection.CreateCommand())
+            {
+                command.Transaction = transaction;
+                command.CommandText =
+                    @"ALTER TABLE Issues ADD COLUMN DueDate TEXT NULL;
+                          UPDATE SchemaInfo SET Version = 7 WHERE Id = 1;";
+                command.ExecuteNonQuery();
+            }
+        }
+
+        private static void MigrateVersion7To8(
+            SQLiteConnection connection,
+            SQLiteTransaction transaction)
+        {
+            using (var command = connection.CreateCommand())
+            {
+                command.Transaction = transaction;
+                command.CommandText =
+                    @"ALTER TABLE Issues ADD COLUMN Level TEXT NOT NULL DEFAULT '';
+                          ALTER TABLE Issues ADD COLUMN Location TEXT NOT NULL DEFAULT '';
+                          UPDATE SchemaInfo SET Version = 8 WHERE Id = 1;";
+                command.ExecuteNonQuery();
+            }
+        }
+
+        private static void MigrateVersion8To9(
+            SQLiteConnection connection,
+            SQLiteTransaction transaction)
+        {
+            using (var command = connection.CreateCommand())
+            {
+                command.Transaction = transaction;
+                command.CommandText =
+                    @"ALTER TABLE Issues
+                      ADD COLUMN IssueNumber INTEGER NOT NULL DEFAULT 0;
+                      UPDATE Issues
+                      SET IssueNumber =
+                          (SELECT COUNT(*)
+                           FROM Issues AS earlier
+                           WHERE earlier.CreatedAtUtc < Issues.CreatedAtUtc
+                              OR (earlier.CreatedAtUtc = Issues.CreatedAtUtc
+                                  AND earlier.rowid <= Issues.rowid));
+                      CREATE UNIQUE INDEX UX_Issues_IssueNumber
+                      ON Issues (IssueNumber);
+                      CREATE TABLE IssueNumberSequence
+                      (
+                          Id INTEGER NOT NULL PRIMARY KEY CHECK (Id = 1),
+                          NextNumber INTEGER NOT NULL CHECK (NextNumber > 0)
+                      );
+                      INSERT INTO IssueNumberSequence (Id, NextNumber)
+                      SELECT 1, COALESCE(MAX(IssueNumber), 0) + 1
+                      FROM Issues;
+                      UPDATE SchemaInfo SET Version = 9 WHERE Id = 1;";
+                command.ExecuteNonQuery();
+            }
+        }
+
+        private static void MigrateVersion9To10(
+            SQLiteConnection connection,
+            SQLiteTransaction transaction)
+        {
+            using (var command = connection.CreateCommand())
+            {
+                command.Transaction = transaction;
+                command.CommandText =
+                    @"ALTER TABLE IssueImages
+                      ADD COLUMN DisplayOrder INTEGER NOT NULL DEFAULT 0;
+                      UPDATE IssueImages
+                      SET DisplayOrder =
+                          (SELECT COUNT(*)
+                           FROM IssueImages AS newer
+                           WHERE newer.IssueId = IssueImages.IssueId
+                             AND (newer.CreatedAtUtc > IssueImages.CreatedAtUtc
+                                  OR (newer.CreatedAtUtc = IssueImages.CreatedAtUtc
+                                      AND newer.rowid > IssueImages.rowid)));
+                      CREATE INDEX IX_IssueImages_IssueId_DisplayOrder
+                      ON IssueImages (IssueId, DisplayOrder);
+                      UPDATE SchemaInfo SET Version = 10 WHERE Id = 1;";
+                command.ExecuteNonQuery();
+            }
+        }
+
+        /// <summary>
+        /// Rebuilds the Issues table so SourceType accepts 'Viewpoint'
+        /// (issues created from Navisworks Saved Viewpoints).
+        /// </summary>
+        private static void MigrateVersion10To11(
+            SQLiteConnection connection,
+            SQLiteTransaction transaction)
+        {
+            using (var command = connection.CreateCommand())
+            {
+                command.Transaction = transaction;
+                command.CommandText =
+                    @"DROP INDEX IF EXISTS UX_Issues_Source;
+                      DROP INDEX IF EXISTS UX_Issues_ViewpointReference;
+                      DROP INDEX IF EXISTS UX_Issues_IssueNumber;
+                      CREATE TABLE Issues_v11
+                      (
+                          Id TEXT NOT NULL PRIMARY KEY,
+                          Title TEXT NOT NULL CHECK (length(trim(Title)) > 0),
+                          Description TEXT NOT NULL,
+                          Status TEXT NOT NULL CHECK (Status IN ('Open', 'InProgress', 'Resolved', 'Closed')),
+                          Priority TEXT NOT NULL CHECK (Priority IN ('Low', 'Normal', 'High', 'Critical')),
+                          Assignee TEXT NOT NULL,
+                          CreatedAtUtc TEXT NOT NULL,
+                          UpdatedAtUtc TEXT NOT NULL,
+                          SourceType TEXT NOT NULL DEFAULT 'Manual'
+                              CHECK (SourceType IN ('Manual', 'Clash', 'Bcf', 'Viewpoint')),
+                          SourceReference TEXT NULL,
+                          ViewpointReference TEXT NULL,
+                          DueDate TEXT NULL,
+                          Level TEXT NOT NULL DEFAULT '',
+                          Location TEXT NOT NULL DEFAULT '',
+                          IssueNumber INTEGER NOT NULL DEFAULT 0
+                      );
+                      INSERT INTO Issues_v11
+                      (Id, Title, Description, Status, Priority, Assignee, CreatedAtUtc, UpdatedAtUtc,
+                       SourceType, SourceReference, ViewpointReference, DueDate, Level, Location, IssueNumber)
+                      SELECT Id, Title, Description, Status, Priority, Assignee, CreatedAtUtc, UpdatedAtUtc,
+                             SourceType, SourceReference, ViewpointReference, DueDate, Level, Location, IssueNumber
+                      FROM Issues;
+                      DROP TABLE Issues;
+                      ALTER TABLE Issues_v11 RENAME TO Issues;
+                      CREATE UNIQUE INDEX UX_Issues_Source
+                      ON Issues (SourceType, SourceReference);
+                      CREATE UNIQUE INDEX UX_Issues_ViewpointReference
+                      ON Issues (ViewpointReference)
+                      WHERE ViewpointReference IS NOT NULL;
+                      CREATE UNIQUE INDEX UX_Issues_IssueNumber
+                      ON Issues (IssueNumber);
+                      UPDATE SchemaInfo SET Version = 11 WHERE Id = 1;";
+                command.ExecuteNonQuery();
+            }
+        }
+
+        /// <summary>
+        /// Adds RootCause, 3D pushpin coordinates, and the IssueComments table.
+        /// </summary>
+        private static void MigrateVersion11To12(
+            SQLiteConnection connection,
+            SQLiteTransaction transaction)
+        {
+            using (var command = connection.CreateCommand())
+            {
+                command.Transaction = transaction;
+                command.CommandText =
+                    @"ALTER TABLE Issues ADD COLUMN RootCause TEXT NOT NULL DEFAULT '';
+                      ALTER TABLE Issues ADD COLUMN PinX REAL NULL;
+                      ALTER TABLE Issues ADD COLUMN PinY REAL NULL;
+                      ALTER TABLE Issues ADD COLUMN PinZ REAL NULL;
+                      CREATE TABLE IF NOT EXISTS IssueComments
+                      (
+                          Id TEXT NOT NULL PRIMARY KEY,
+                          IssueId TEXT NOT NULL,
+                          Author TEXT NOT NULL CHECK (length(trim(Author)) > 0),
+                          Body TEXT NOT NULL CHECK (length(trim(Body)) > 0),
+                          CreatedAtUtc TEXT NOT NULL
+                      );
+                      CREATE INDEX IF NOT EXISTS IX_IssueComments_IssueId_CreatedAtUtc
+                      ON IssueComments (IssueId, CreatedAtUtc);
+                      UPDATE SchemaInfo SET Version = 12 WHERE Id = 1;";
+                command.ExecuteNonQuery();
+            }
+        }
+
+        /// <summary>
+        /// Adds IssueType, IssueSubtype, StartDate, IsPublished and the IssueWatchers table.
+        /// </summary>
+        private static void MigrateVersion12To13(
+            SQLiteConnection connection,
+            SQLiteTransaction transaction)
+        {
+            using (var command = connection.CreateCommand())
+            {
+                command.Transaction = transaction;
+                command.CommandText =
+                    @"ALTER TABLE Issues ADD COLUMN IssueType TEXT NOT NULL DEFAULT '';
+                      ALTER TABLE Issues ADD COLUMN IssueSubtype TEXT NOT NULL DEFAULT '';
+                      ALTER TABLE Issues ADD COLUMN StartDate TEXT NULL;
+                      ALTER TABLE Issues ADD COLUMN IsPublished INTEGER NOT NULL DEFAULT 1;
+                      CREATE TABLE IF NOT EXISTS IssueWatchers
+                      (
+                          IssueId TEXT NOT NULL,
+                          WatcherName TEXT NOT NULL CHECK (length(trim(WatcherName)) > 0),
+                          PRIMARY KEY (IssueId, WatcherName)
+                      );
+                      CREATE INDEX IF NOT EXISTS IX_IssueWatchers_WatcherName
+                      ON IssueWatchers (WatcherName);
+                      UPDATE SchemaInfo SET Version = 13 WHERE Id = 1;";
+                command.ExecuteNonQuery();
+            }
+        }
+
+        /// <summary>
+        /// Adds CustomFieldDefinitions, IssueCustomFieldValues, and IssueAttachments tables.
+        /// </summary>
+        private static void MigrateVersion13To14(
+            SQLiteConnection connection,
+            SQLiteTransaction transaction)
+        {
+            using (var command = connection.CreateCommand())
+            {
+                command.Transaction = transaction;
+                command.CommandText =
+                    @"CREATE TABLE IF NOT EXISTS CustomFieldDefinitions
+                      (
+                          Id TEXT NOT NULL PRIMARY KEY,
+                          Name TEXT NOT NULL UNIQUE CHECK (length(trim(Name)) > 0),
+                          FieldType TEXT NOT NULL CHECK (FieldType IN ('Text', 'Dropdown', 'Number', 'Date', 'Checkbox')),
+                          OptionsText TEXT NOT NULL DEFAULT '',
+                          DisplayOrder INTEGER NOT NULL DEFAULT 0,
+                          IsRequired INTEGER NOT NULL DEFAULT 0,
+                          IsActive INTEGER NOT NULL DEFAULT 1,
+                          CreatedAtUtc TEXT NOT NULL
+                      );
+                      CREATE TABLE IF NOT EXISTS IssueCustomFieldValues
+                      (
+                          IssueId TEXT NOT NULL,
+                          FieldId TEXT NOT NULL,
+                          ValueText TEXT NOT NULL DEFAULT '',
+                          PRIMARY KEY (IssueId, FieldId)
+                      );
+                      CREATE INDEX IF NOT EXISTS IX_IssueCustomFieldValues_FieldId
+                      ON IssueCustomFieldValues (FieldId);
+                      CREATE TABLE IF NOT EXISTS IssueAttachments
+                      (
+                          Id TEXT NOT NULL PRIMARY KEY,
+                          IssueId TEXT NOT NULL,
+                          OriginalFileName TEXT NOT NULL CHECK (length(trim(OriginalFileName)) > 0),
+                          RelativePath TEXT NOT NULL,
+                          FileSizeBytes INTEGER NOT NULL CHECK (FileSizeBytes >= 0),
+                          CreatedAtUtc TEXT NOT NULL
+                      );
+                      CREATE INDEX IF NOT EXISTS IX_IssueAttachments_IssueId
+                      ON IssueAttachments (IssueId, CreatedAtUtc);
+                      UPDATE SchemaInfo SET Version = 14 WHERE Id = 1;";
+                command.ExecuteNonQuery();
+            }
+        }
+
+        /// <summary>
+        /// Schema v15: SavedFilterViews table for persistent one-click filter presets.
+        /// </summary>
+        private static void MigrateVersion14To15(
+            SQLiteConnection connection,
+            SQLiteTransaction transaction)
+        {
+            using (var command = connection.CreateCommand())
+            {
+                command.Transaction = transaction;
+                command.CommandText =
+                    @"CREATE TABLE IF NOT EXISTS SavedFilterViews
+                      (
+                          Id TEXT NOT NULL PRIMARY KEY,
+                          Name TEXT NOT NULL UNIQUE CHECK (length(trim(Name)) > 0),
+                          IconTag TEXT NOT NULL DEFAULT '',
+                          SearchText TEXT NOT NULL DEFAULT '',
+                          StatusesCsv TEXT NOT NULL DEFAULT '',
+                          PrioritiesCsv TEXT NOT NULL DEFAULT '',
+                          AssigneesCsv TEXT NOT NULL DEFAULT '',
+                          DueFiltersCsv TEXT NOT NULL DEFAULT '',
+                          SourcesCsv TEXT NOT NULL DEFAULT '',
+                          TypesCsv TEXT NOT NULL DEFAULT '',
+                          VisibilityCsv TEXT NOT NULL DEFAULT '',
+                          WatchersCsv TEXT NOT NULL DEFAULT '',
+                          DisplayOrder INTEGER NOT NULL DEFAULT 0,
+                          CreatedAtUtc TEXT NOT NULL
+                      );
+                      UPDATE SchemaInfo SET Version = 15 WHERE Id = 1;";
+                command.ExecuteNonQuery();
+            }
+        }
+
+        /// <summary>
+        /// Schema v16: SyncHistoryLog &amp; DeletedIssueTombstones for .bimsync delta exchange.
+        /// </summary>
+        private static void MigrateVersion15To16(
+            SQLiteConnection connection,
+            SQLiteTransaction transaction)
+        {
+            using (var command = connection.CreateCommand())
+            {
+                command.Transaction = transaction;
+                command.CommandText =
+                    @"CREATE TABLE IF NOT EXISTS SyncHistoryLog
+                      (
+                          Id TEXT NOT NULL PRIMARY KEY,
+                          Direction TEXT NOT NULL CHECK (Direction IN ('Export', 'Import')),
+                          PartnerOrFile TEXT NOT NULL DEFAULT '',
+                          PackageId TEXT NOT NULL DEFAULT '',
+                          OccurredAtUtc TEXT NOT NULL,
+                          ItemSummary TEXT NOT NULL DEFAULT '',
+                          WatermarkUtc TEXT NULL
+                      );
+                      CREATE INDEX IF NOT EXISTS IX_SyncHistoryLog_OccurredAtUtc
+                      ON SyncHistoryLog (OccurredAtUtc DESC);
+                      CREATE TABLE IF NOT EXISTS DeletedIssueTombstones
+                      (
+                          IssueId TEXT NOT NULL PRIMARY KEY,
+                          Title TEXT NOT NULL DEFAULT '',
+                          DisplayId TEXT NOT NULL DEFAULT '',
+                          DeletedBy TEXT NOT NULL DEFAULT '',
+                          DeletedAtUtc TEXT NOT NULL
+                      );
+                      UPDATE SchemaInfo SET Version = 16 WHERE Id = 1;";
+                command.ExecuteNonQuery();
+            }
+        }
+
+        /// <summary>
+        /// Schema v17: Updates Issues.Status constraint to the 5 workflow statuses
+        /// (Open, InProgress, Pending, InReview, Closed), converts legacy 'Resolved' rows
+        /// to 'Closed', and adds ClashTestSnapshots for multi-building Meeting Packs.
+        /// </summary>
+        private static void MigrateVersion16To17(
+            SQLiteConnection connection,
+            SQLiteTransaction transaction)
+        {
+            using (var command = connection.CreateCommand())
+            {
+                command.Transaction = transaction;
+                command.CommandText =
+                    @"DROP INDEX IF EXISTS UX_Issues_Source;
+                      DROP INDEX IF EXISTS UX_Issues_ViewpointReference;
+                      DROP INDEX IF EXISTS UX_Issues_IssueNumber;
+                      CREATE TABLE Issues_v17
+                      (
+                          Id TEXT NOT NULL PRIMARY KEY,
+                          Title TEXT NOT NULL CHECK (length(trim(Title)) > 0),
+                          Description TEXT NOT NULL,
+                          Status TEXT NOT NULL CHECK (Status IN ('Open', 'InProgress', 'Pending', 'InReview', 'Closed')),
+                          Priority TEXT NOT NULL CHECK (Priority IN ('Low', 'Normal', 'High', 'Critical')),
+                          Assignee TEXT NOT NULL,
+                          CreatedAtUtc TEXT NOT NULL,
+                          UpdatedAtUtc TEXT NOT NULL,
+                          SourceType TEXT NOT NULL DEFAULT 'Manual'
+                              CHECK (SourceType IN ('Manual', 'Clash', 'Bcf', 'Viewpoint')),
+                          SourceReference TEXT NULL,
+                          ViewpointReference TEXT NULL,
+                          DueDate TEXT NULL,
+                          Level TEXT NOT NULL DEFAULT '',
+                          Location TEXT NOT NULL DEFAULT '',
+                          IssueNumber INTEGER NOT NULL DEFAULT 0,
+                          RootCause TEXT NOT NULL DEFAULT '',
+                          PinX REAL NULL,
+                          PinY REAL NULL,
+                          PinZ REAL NULL,
+                          IssueType TEXT NOT NULL DEFAULT '',
+                          IssueSubtype TEXT NOT NULL DEFAULT '',
+                          StartDate TEXT NULL,
+                          IsPublished INTEGER NOT NULL DEFAULT 1
+                      );
+                      INSERT INTO Issues_v17
+                      (Id, Title, Description, Status, Priority, Assignee, CreatedAtUtc, UpdatedAtUtc,
+                       SourceType, SourceReference, ViewpointReference, DueDate, Level, Location,
+                       IssueNumber, RootCause, PinX, PinY, PinZ, IssueType, IssueSubtype, StartDate, IsPublished)
+                      SELECT Id, Title, Description,
+                             CASE WHEN Status = 'Resolved' THEN 'Closed' ELSE Status END,
+                             Priority, Assignee, CreatedAtUtc, UpdatedAtUtc,
+                             SourceType, SourceReference, ViewpointReference, DueDate, Level, Location,
+                             IssueNumber, RootCause, PinX, PinY, PinZ, IssueType, IssueSubtype, StartDate, IsPublished
+                      FROM Issues;
+                      DROP TABLE Issues;
+                      ALTER TABLE Issues_v17 RENAME TO Issues;
+                      CREATE UNIQUE INDEX UX_Issues_Source
+                      ON Issues (SourceType, SourceReference);
+                      CREATE UNIQUE INDEX UX_Issues_ViewpointReference
+                      ON Issues (ViewpointReference)
+                      WHERE ViewpointReference IS NOT NULL;
+                      CREATE UNIQUE INDEX UX_Issues_IssueNumber
+                      ON Issues (IssueNumber);
+                      CREATE TABLE IF NOT EXISTS ClashTestSnapshots
+                      (
+                          TestOrder INTEGER NOT NULL,
+                          TestGuid TEXT NOT NULL PRIMARY KEY,
+                          TestName TEXT NOT NULL DEFAULT '',
+                          ClashType TEXT NOT NULL DEFAULT 'Hard',
+                          ToleranceMm REAL NOT NULL DEFAULT 0,
+                          Priority TEXT NOT NULL DEFAULT 'Medium',
+                          NewCount INTEGER NOT NULL DEFAULT 0,
+                          ActiveCount INTEGER NOT NULL DEFAULT 0,
+                          ReviewedCount INTEGER NOT NULL DEFAULT 0,
+                          ApprovedCount INTEGER NOT NULL DEFAULT 0,
+                          ResolvedCount INTEGER NOT NULL DEFAULT 0,
+                          CapturedAtUtc TEXT NOT NULL
+                      );
+                      UPDATE SchemaInfo SET Version = 17 WHERE Id = 1;";
+                command.ExecuteNonQuery();
+            }
+        }
+    }
+}
+

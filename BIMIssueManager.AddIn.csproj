@@ -42,6 +42,9 @@
 
   <ItemGroup>
     <Compile Remove="installer\**" />
+    <Compile Remove="tests\**" />
+    <EmbeddedResource Remove="tests\**" />
+    <Page Remove="tests\**" />
     <None Remove="installer\**" />
     <EmbeddedResource Remove="installer\**" />
     <Page Remove="installer\**" />

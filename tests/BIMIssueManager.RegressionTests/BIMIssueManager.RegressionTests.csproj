@@ -1,0 +1,24 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net48</TargetFramework>
+    <OutputType>Exe</OutputType>
+    <PlatformTarget>x64</PlatformTarget>
+    <LangVersion>latest</LangVersion>
+    <AutoGenerateBindingRedirects>true</AutoGenerateBindingRedirects>
+    <NavisworksDirectory Condition="'$(NavisworksDirectory)' == ''">C:\Program Files\Autodesk\Navisworks Manage 2027</NavisworksDirectory>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\..\BIMIssueManager.AddIn.csproj" />
+    <Reference Include="System.IO.Compression" />
+    <Reference Include="System.IO.Compression.FileSystem" />
+    <Reference Include="Autodesk.Navisworks.Api">
+      <HintPath>$(NavisworksDirectory)\Autodesk.Navisworks.Api.dll</HintPath>
+      <Private>true</Private>
+    </Reference>
+    <Reference Include="Autodesk.Navisworks.Clash">
+      <HintPath>$(NavisworksDirectory)\Autodesk.Navisworks.Clash.dll</HintPath>
+      <Private>true</Private>
+    </Reference>
+    <None Update="Fixtures\*.sql" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+</Project>

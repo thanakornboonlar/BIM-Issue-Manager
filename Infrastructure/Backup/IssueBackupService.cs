@@ -362,93 +362,16 @@ namespace BIMIssueManager.AddIn.Infrastructure.Backup
                         throw new InvalidDataException(
                             "The backup database schema version does not match its manifest or is not supported.");
                     }
+                }
 
-                    if (version == 8)
+                IssueDatabaseMigrator.Migrate(connection);
+                using (var command = connection.CreateCommand())
+                {
+                    command.CommandText = "SELECT Version FROM SchemaInfo WHERE Id = 1;";
+                    if (Convert.ToInt32(command.ExecuteScalar(), CultureInfo.InvariantCulture)
+                        != IssueDatabase.CurrentSchemaVersion)
                     {
-                        using (var transaction = connection.BeginTransaction())
-                        {
-                            IssueDatabase.MigrateVersion8To9(connection, transaction);
-                            transaction.Commit();
-                        }
-
-                        version++;
-                    }
-
-                    if (version == 9)
-                    {
-                        using (var transaction = connection.BeginTransaction())
-                        {
-                            IssueDatabase.MigrateVersion9To10(connection, transaction);
-                            transaction.Commit();
-                        }
-
-                        version++;
-                    }
-
-                    if (version == 10)
-                    {
-                        using (var transaction = connection.BeginTransaction())
-                        {
-                            IssueDatabase.MigrateVersion10To11(connection, transaction);
-                            transaction.Commit();
-                        }
-
-                        version++;
-                    }
-
-                    if (version == 11)
-                    {
-                        using (var transaction = connection.BeginTransaction())
-                        {
-                            IssueDatabase.MigrateVersion11To12(connection, transaction);
-                            transaction.Commit();
-                        }
-
-                        version++;
-                    }
-
-                    if (version == 12)
-                    {
-                        using (var transaction = connection.BeginTransaction())
-                        {
-                            IssueDatabase.MigrateVersion12To13(connection, transaction);
-                            transaction.Commit();
-                        }
-
-                        version++;
-                    }
-
-                    if (version == 13)
-                    {
-                        using (var transaction = connection.BeginTransaction())
-                        {
-                            IssueDatabase.MigrateVersion13To14(connection, transaction);
-                            transaction.Commit();
-                        }
-
-                        version++;
-                    }
-
-                    if (version == 14)
-                    {
-                        using (var transaction = connection.BeginTransaction())
-                        {
-                            IssueDatabase.MigrateVersion14To15(connection, transaction);
-                            transaction.Commit();
-                        }
-
-                        version++;
-                    }
-
-                    if (version == 15)
-                    {
-                        using (var transaction = connection.BeginTransaction())
-                        {
-                            IssueDatabase.MigrateVersion15To16(connection, transaction);
-                            transaction.Commit();
-                        }
-
-                        version++;
+                        throw new InvalidDataException("The restored database did not reach the current schema version.");
                     }
                 }
 
@@ -483,6 +406,19 @@ namespace BIMIssueManager.AddIn.Infrastructure.Backup
                         new[]
                         {
                             "Id", "IssueId", "RelativePath", "CreatedAtUtc", "DisplayOrder"
+                        }
+                    },
+                    {
+                        "IssueComments",
+                        new[] { "Id", "IssueId", "Author", "Body", "CreatedAtUtc" }
+                    },
+                    {
+                        "ClashTestSnapshots",
+                        new[]
+                        {
+                            "TestOrder", "TestGuid", "TestName", "ClashType", "ToleranceMm",
+                            "Priority", "NewCount", "ActiveCount", "ReviewedCount",
+                            "ApprovedCount", "ResolvedCount", "CapturedAtUtc"
                         }
                     },
                     {
@@ -669,6 +605,11 @@ namespace BIMIssueManager.AddIn.Infrastructure.Backup
                 restoredDatabaseMoved = true;
                 Directory.Move(stagedAttachments, currentAttachments);
                 restoredAttachmentsMoved = true;
+
+                // Validate the installed files before discarding the originals. Any failure
+                // stays inside this rollback boundary and restores both database and attachments.
+                ValidateDatabase(_database.DatabasePath, DatabaseSchemaVersion);
+                ValidateAttachmentReferences(_database.DatabasePath, currentAttachments);
             }
             catch (Exception exception) when (IsBackupOperationError(exception))
             {

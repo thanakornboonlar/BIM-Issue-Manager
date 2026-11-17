@@ -189,7 +189,8 @@ namespace BIMIssueManager.AddIn
                         }
 
                         createdIssueId = issue.Id;
-                        ClashIntegrationService.TryPushIssueToClash(document, issue, out _);
+                        ClashIntegrationService.TryPushIssueToClash(
+                            document, issue, out _, preserveResolvedClashStatus: true);
 
                         var imageService = new IssueImageService(database);
                         var imageFailures = new List<string>();
