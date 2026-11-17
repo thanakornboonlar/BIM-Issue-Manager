@@ -13,7 +13,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
 {
     public sealed class IssueDatabase
     {
-        internal const int CurrentSchemaVersion = 16;
+        internal const int CurrentSchemaVersion = 17;
         private readonly string _connectionString;
         private readonly string _readOnlyConnectionString;
         private readonly string _sessionId = Guid.NewGuid().ToString("N");
@@ -2442,6 +2442,18 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
                 version = 16;
             }
 
+            if (version == 16)
+            {
+                using (var connection = OpenConnection())
+                using (var transaction = connection.BeginTransaction())
+                {
+                    MigrateVersion16To17(connection, transaction);
+                    transaction.Commit();
+                }
+
+                version = 17;
+            }
+
             if (version != CurrentSchemaVersion)
             {
                 throw new InvalidDataException(
@@ -2733,6 +2745,88 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
                           DeletedAtUtc TEXT NOT NULL
                       );
                       UPDATE SchemaInfo SET Version = 16 WHERE Id = 1;";
+                command.ExecuteNonQuery();
+            }
+        }
+
+        /// <summary>
+        /// Schema v17: Updates Issues.Status constraint to the 5 workflow statuses
+        /// (Open, InProgress, Pending, InReview, Closed), converts legacy 'Resolved' rows
+        /// to 'Closed', and adds ClashTestSnapshots for multi-building Meeting Packs.
+        /// </summary>
+        internal static void MigrateVersion16To17(
+            SQLiteConnection connection,
+            SQLiteTransaction transaction)
+        {
+            using (var command = connection.CreateCommand())
+            {
+                command.Transaction = transaction;
+                command.CommandText =
+                    @"DROP INDEX IF EXISTS UX_Issues_Source;
+                      DROP INDEX IF EXISTS UX_Issues_ViewpointReference;
+                      DROP INDEX IF EXISTS UX_Issues_IssueNumber;
+                      CREATE TABLE Issues_v17
+                      (
+                          Id TEXT NOT NULL PRIMARY KEY,
+                          Title TEXT NOT NULL CHECK (length(trim(Title)) > 0),
+                          Description TEXT NOT NULL,
+                          Status TEXT NOT NULL CHECK (Status IN ('Open', 'InProgress', 'Pending', 'InReview', 'Closed')),
+                          Priority TEXT NOT NULL CHECK (Priority IN ('Low', 'Normal', 'High', 'Critical')),
+                          Assignee TEXT NOT NULL,
+                          CreatedAtUtc TEXT NOT NULL,
+                          UpdatedAtUtc TEXT NOT NULL,
+                          SourceType TEXT NOT NULL DEFAULT 'Manual'
+                              CHECK (SourceType IN ('Manual', 'Clash', 'Bcf', 'Viewpoint')),
+                          SourceReference TEXT NULL,
+                          ViewpointReference TEXT NULL,
+                          DueDate TEXT NULL,
+                          Level TEXT NOT NULL DEFAULT '',
+                          Location TEXT NOT NULL DEFAULT '',
+                          IssueNumber INTEGER NOT NULL DEFAULT 0,
+                          RootCause TEXT NOT NULL DEFAULT '',
+                          PinX REAL NULL,
+                          PinY REAL NULL,
+                          PinZ REAL NULL,
+                          IssueType TEXT NOT NULL DEFAULT '',
+                          IssueSubtype TEXT NOT NULL DEFAULT '',
+                          StartDate TEXT NULL,
+                          IsPublished INTEGER NOT NULL DEFAULT 1
+                      );
+                      INSERT INTO Issues_v17
+                      (Id, Title, Description, Status, Priority, Assignee, CreatedAtUtc, UpdatedAtUtc,
+                       SourceType, SourceReference, ViewpointReference, DueDate, Level, Location,
+                       IssueNumber, RootCause, PinX, PinY, PinZ, IssueType, IssueSubtype, StartDate, IsPublished)
+                      SELECT Id, Title, Description,
+                             CASE WHEN Status = 'Resolved' THEN 'Closed' ELSE Status END,
+                             Priority, Assignee, CreatedAtUtc, UpdatedAtUtc,
+                             SourceType, SourceReference, ViewpointReference, DueDate, Level, Location,
+                             IssueNumber, RootCause, PinX, PinY, PinZ, IssueType, IssueSubtype, StartDate, IsPublished
+                      FROM Issues;
+                      DROP TABLE Issues;
+                      ALTER TABLE Issues_v17 RENAME TO Issues;
+                      CREATE UNIQUE INDEX UX_Issues_Source
+                      ON Issues (SourceType, SourceReference);
+                      CREATE UNIQUE INDEX UX_Issues_ViewpointReference
+                      ON Issues (ViewpointReference)
+                      WHERE ViewpointReference IS NOT NULL;
+                      CREATE UNIQUE INDEX UX_Issues_IssueNumber
+                      ON Issues (IssueNumber);
+                      CREATE TABLE IF NOT EXISTS ClashTestSnapshots
+                      (
+                          TestOrder INTEGER NOT NULL,
+                          TestGuid TEXT NOT NULL PRIMARY KEY,
+                          TestName TEXT NOT NULL DEFAULT '',
+                          ClashType TEXT NOT NULL DEFAULT 'Hard',
+                          ToleranceMm REAL NOT NULL DEFAULT 0,
+                          Priority TEXT NOT NULL DEFAULT 'Medium',
+                          NewCount INTEGER NOT NULL DEFAULT 0,
+                          ActiveCount INTEGER NOT NULL DEFAULT 0,
+                          ReviewedCount INTEGER NOT NULL DEFAULT 0,
+                          ApprovedCount INTEGER NOT NULL DEFAULT 0,
+                          ResolvedCount INTEGER NOT NULL DEFAULT 0,
+                          CapturedAtUtc TEXT NOT NULL
+                      );
+                      UPDATE SchemaInfo SET Version = 17 WHERE Id = 1;";
                 command.ExecuteNonQuery();
             }
         }
@@ -3762,9 +3856,245 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
             command.Parameters.AddWithValue("@UpdatedAtUtc", FormatUtc(issue.UpdatedAtUtc));
         }
 
+        internal void SaveClashTestSnapshots(IList<ClashTestSnapshot> snapshots)
+        {
+            if (IsReadOnly || snapshots == null)
+            {
+                return;
+            }
+
+            using (var connection = OpenWriteConnection())
+            using (var transaction = connection.BeginTransaction())
+            {
+                using (var deleteCmd = connection.CreateCommand())
+                {
+                    deleteCmd.Transaction = transaction;
+                    deleteCmd.CommandText = "DELETE FROM ClashTestSnapshots;";
+                    deleteCmd.ExecuteNonQuery();
+                }
+
+                using (var insertCmd = connection.CreateCommand())
+                {
+                    insertCmd.Transaction = transaction;
+                    insertCmd.CommandText =
+                        @"INSERT INTO ClashTestSnapshots
+                          (TestOrder, TestGuid, TestName, ClashType, ToleranceMm, Priority,
+                           NewCount, ActiveCount, ReviewedCount, ApprovedCount, ResolvedCount, CapturedAtUtc)
+                          VALUES
+                          (@TestOrder, @TestGuid, @TestName, @ClashType, @ToleranceMm, @Priority,
+                           @NewCount, @ActiveCount, @ReviewedCount, @ApprovedCount, @ResolvedCount, @CapturedAtUtc);";
+                    foreach (var snap in snapshots)
+                    {
+                        if (snap == null)
+                        {
+                            continue;
+                        }
+
+                        insertCmd.Parameters.Clear();
+                        insertCmd.Parameters.AddWithValue("@TestOrder", snap.TestOrder);
+                        insertCmd.Parameters.AddWithValue("@TestGuid", string.IsNullOrWhiteSpace(snap.TestGuid) ? Guid.NewGuid().ToString("D") : snap.TestGuid);
+                        insertCmd.Parameters.AddWithValue("@TestName", snap.TestName ?? string.Empty);
+                        insertCmd.Parameters.AddWithValue("@ClashType", snap.ClashType ?? "Hard");
+                        insertCmd.Parameters.AddWithValue("@ToleranceMm", snap.ToleranceMm);
+                        insertCmd.Parameters.AddWithValue("@Priority", snap.Priority ?? "Medium");
+                        insertCmd.Parameters.AddWithValue("@NewCount", snap.NewCount);
+                        insertCmd.Parameters.AddWithValue("@ActiveCount", snap.ActiveCount);
+                        insertCmd.Parameters.AddWithValue("@ReviewedCount", snap.ReviewedCount);
+                        insertCmd.Parameters.AddWithValue("@ApprovedCount", snap.ApprovedCount);
+                        insertCmd.Parameters.AddWithValue("@ResolvedCount", snap.ResolvedCount);
+                        insertCmd.Parameters.AddWithValue("@CapturedAtUtc", FormatUtc(snap.CapturedAtUtc));
+                        insertCmd.ExecuteNonQuery();
+                    }
+                }
+
+                transaction.Commit();
+            }
+        }
+
+        internal IList<ClashTestSnapshot> GetClashTestSnapshots()
+        {
+            using (var connection = OpenConnection())
+            {
+                return ReadClashSnapshotsFromConnection(connection);
+            }
+        }
+
+        internal static IList<ClashTestSnapshot> ReadClashSnapshotsFromFileReadOnly(string databasePath)
+        {
+            if (string.IsNullOrWhiteSpace(databasePath) || !File.Exists(databasePath))
+            {
+                return new List<ClashTestSnapshot>();
+            }
+
+            using (var connection = OpenExternalReadOnlyConnection(databasePath))
+            {
+                return ReadClashSnapshotsFromConnection(connection);
+            }
+        }
+
+        internal static IList<Issue> ReadIssuesFromFileReadOnly(
+            string databasePath,
+            out string attachmentRootDirectory,
+            out IDictionary<Guid, string> latestCommentsByIssueId,
+            out IDictionary<Guid, string> primaryImageRelativePaths)
+        {
+            attachmentRootDirectory = string.Empty;
+            latestCommentsByIssueId = new Dictionary<Guid, string>();
+            primaryImageRelativePaths = new Dictionary<Guid, string>();
+
+            if (string.IsNullOrWhiteSpace(databasePath) || !File.Exists(databasePath))
+            {
+                return new List<Issue>();
+            }
+
+            var dbDir = Path.GetDirectoryName(databasePath) ?? string.Empty;
+            attachmentRootDirectory = Path.Combine(dbDir, "attachments");
+
+            var issues = new List<Issue>();
+            using (var connection = OpenExternalReadOnlyConnection(databasePath))
+            {
+                using (var cmd = connection.CreateCommand())
+                {
+                    cmd.CommandText =
+                        @"SELECT Id, Title, Description, Status, Priority, Assignee, CreatedAtUtc, UpdatedAtUtc,
+                                 SourceType, SourceReference, ViewpointReference, DueDate, Level, Location,
+                                 IssueNumber, RootCause, PinX, PinY, PinZ,
+                                 IssueType, IssueSubtype, StartDate, IsPublished
+                          FROM Issues
+                          ORDER BY IssueNumber ASC;";
+                    using (var reader = cmd.ExecuteReader())
+                    {
+                        while (reader.Read())
+                        {
+                            issues.Add(ReadIssue(reader));
+                        }
+                    }
+                }
+
+                if (TableExists(connection, "IssueComments"))
+                {
+                    using (var cmd = connection.CreateCommand())
+                    {
+                        cmd.CommandText =
+                            @"SELECT IssueId, Body
+                              FROM IssueComments
+                              ORDER BY CreatedAtUtc ASC;";
+                        using (var reader = cmd.ExecuteReader())
+                        {
+                            while (reader.Read())
+                            {
+                                Guid iid;
+                                if (Guid.TryParse(reader.GetString(0), out iid))
+                                {
+                                    latestCommentsByIssueId[iid] = reader.IsDBNull(1) ? string.Empty : reader.GetString(1);
+                                }
+                            }
+                        }
+                    }
+                }
+
+                if (TableExists(connection, "IssueImages"))
+                {
+                    using (var cmd = connection.CreateCommand())
+                    {
+                        cmd.CommandText =
+                            @"SELECT IssueId, RelativePath
+                              FROM IssueImages
+                              ORDER BY DisplayOrder ASC, CreatedAtUtc ASC;";
+                        using (var reader = cmd.ExecuteReader())
+                        {
+                            while (reader.Read())
+                            {
+                                Guid iid;
+                                if (Guid.TryParse(reader.GetString(0), out iid) && !primaryImageRelativePaths.ContainsKey(iid))
+                                {
+                                    primaryImageRelativePaths[iid] = reader.IsDBNull(1) ? string.Empty : reader.GetString(1);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            return issues;
+        }
+
+        private static SQLiteConnection OpenExternalReadOnlyConnection(string databasePath)
+        {
+            var conn = new SQLiteConnection(new SQLiteConnectionStringBuilder
+            {
+                DataSource = databasePath,
+                Version = 3,
+                ReadOnly = true,
+                BusyTimeout = 5000
+            }.ToString());
+            conn.Open();
+            return conn;
+        }
+
+        private static bool TableExists(SQLiteConnection connection, string tableName)
+        {
+            using (var cmd = connection.CreateCommand())
+            {
+                cmd.CommandText = "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = @Name LIMIT 1;";
+                cmd.Parameters.AddWithValue("@Name", tableName);
+                return cmd.ExecuteScalar() != null;
+            }
+        }
+
+        private static IList<ClashTestSnapshot> ReadClashSnapshotsFromConnection(SQLiteConnection connection)
+        {
+            var list = new List<ClashTestSnapshot>();
+            if (!TableExists(connection, "ClashTestSnapshots"))
+            {
+                return list;
+            }
+
+            using (var cmd = connection.CreateCommand())
+            {
+                cmd.CommandText =
+                    @"SELECT TestOrder, TestGuid, TestName, ClashType, ToleranceMm, Priority,
+                             NewCount, ActiveCount, ReviewedCount, ApprovedCount, ResolvedCount, CapturedAtUtc
+                      FROM ClashTestSnapshots
+                      ORDER BY TestOrder ASC;";
+                using (var reader = cmd.ExecuteReader())
+                {
+                    while (reader.Read())
+                    {
+                        list.Add(new ClashTestSnapshot(
+                            reader.GetInt32(0),
+                            reader.GetString(1),
+                            reader.GetString(2),
+                            reader.GetString(3),
+                            Convert.ToDouble(reader.GetValue(4), CultureInfo.InvariantCulture),
+                            reader.GetString(5),
+                            reader.GetInt32(6),
+                            reader.GetInt32(7),
+                            reader.GetInt32(8),
+                            reader.GetInt32(9),
+                            reader.GetInt32(10),
+                            ParseUtc(reader.GetString(11))));
+                    }
+                }
+            }
+
+            return list;
+        }
+
         private static TEnum ParseEnum<TEnum>(string value)
             where TEnum : struct
         {
+            if (typeof(TEnum) == typeof(IssueStatus))
+            {
+                IssueStatus parsedStatus;
+                if (IssueStatusDisplay.TryParseFlexible(value, out parsedStatus))
+                {
+                    return (TEnum)(object)parsedStatus;
+                }
+
+                throw new InvalidDataException("The database contains an unsupported issue value.");
+            }
+
             TEnum result;
             if (!Enum.TryParse(value, false, out result)
                 || !Enum.IsDefined(typeof(TEnum), result))

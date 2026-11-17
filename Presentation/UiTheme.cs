@@ -104,13 +104,17 @@ namespace BIMIssueManager.AddIn.Presentation
             }
         }
 
+        internal static readonly Color Gold = Color.FromArgb(0x9A, 0x67, 0x00);
+        internal static readonly Color GoldSoft = Color.FromArgb(0xFE, 0xF9, 0xC3);
+
         internal static Color GetStatusForeColor(IssueStatus status)
         {
             switch (status)
             {
                 case IssueStatus.Open: return Info;
                 case IssueStatus.InProgress: return Warn;
-                case IssueStatus.Resolved: return Success;
+                case IssueStatus.Pending: return Success;
+                case IssueStatus.InReview: return Gold;
                 default: return Ink2;
             }
         }
@@ -121,7 +125,8 @@ namespace BIMIssueManager.AddIn.Presentation
             {
                 case IssueStatus.Open: return InfoSoft;
                 case IssueStatus.InProgress: return WarnSoft;
-                case IssueStatus.Resolved: return SuccessSoft;
+                case IssueStatus.Pending: return SuccessSoft;
+                case IssueStatus.InReview: return GoldSoft;
                 default: return NeutralSoft;
             }
         }

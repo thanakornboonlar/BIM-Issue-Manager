@@ -1,6 +1,6 @@
 # BIM Issue Manager — ประวัติการพัฒนาและฟีเจอร์ใหม่แต่ละเวอร์ชัน (Release Notes)
 
-เอกสารสรุปรายละเอียดฟีเจอร์ใหม่และการอัปเกรดโครงสร้างฐานข้อมูล SQLite ของปลั๊กอิน **BIM Issue Manager** สำหรับ **Autodesk Navisworks Manage 2027** ตั้งแต่เวอร์ชัน `1.0.0.0` จนถึงเวอร์ชันล่าสุด `2.2.4.0`
+เอกสารสรุปรายละเอียดฟีเจอร์ใหม่และการอัปเกรดโครงสร้างฐานข้อมูล SQLite ของปลั๊กอิน **BIM Issue Manager** สำหรับ **Autodesk Navisworks Manage 2027** ตั้งแต่เวอร์ชัน `1.0.0.0` จนถึงเวอร์ชันล่าสุด `2.3.0.0`
 
 ---
 
@@ -8,6 +8,7 @@
 
 | Version | ไฮไลต์หลัก | Schema | ตัวติดตั้ง (Installer) |
 |---|---|---:|---|
+| **v2.3.0.0** | **5-Status ACC Workflow (`Pending` / `In Review`) + Clash Pull Resolved→Closed + Multi-Building BIM Meeting Pack (`.xlsx`)**: แผนผังสถานะใหม่, Snapshot & XML Clash Test Aggregator หลายอาคารในไฟล์เดียว | v17 | `BIMIssueManager-Setup-2.3.0.0.exe` |
 | **v2.2.4.0** | เพิ่มเมนู **About (`เกี่ยวกับ BIM Issue Manager...`)** พร้อมหน้าต่างข้อมูลระบบ, อีเมลติดต่อผู้พัฒนา (`Best Ball`) และปุ่มเปิดคู่มือ PDF (TH/EN) + `Changelog` ได้ทันที | v16 | `BIMIssueManager-Setup-2.2.4.0.exe` |
 | **v2.2.3.0** | ปรับปรุง **Clash Sync (`Pull` Safe Default)** พร้อมปุ่มเลือกเฉพาะ `Clash Resolved`, แถบเตือน `Push`, ป้องกัน Auto-Push ทับ `Resolved`, รองรับ Read-Only และแก้ `Save as Draft` ตกขอบ | v16 | `BIMIssueManager-Setup-2.2.3.0.exe` |
 | **v2.2.2.0** | เพิ่มปุ่ม Quick-Action **`View ↗` / `ดู ↗`** มุมขวาล่างของรูป Thumbnail บน Card (คลิกไปยัง Viewpoint ได้ทันทีโดยไม่ทับ Due Date และซ่อนอัตโนมัติเมื่อไม่มี Viewpoint) | v16 | `BIMIssueManager-Setup-2.2.2.0.exe` |
@@ -26,6 +27,18 @@
 ---
 
 ## รายละเอียดแต่ละเวอร์ชัน
+
+### **v2.3.0.0** (2026-11-17) — 5-Status ACC Workflow & Multi-Building BIM Meeting Pack (`.xlsx`)
+- **ระบบสถานะใหม่ 5 สถานะแบบ ACC (`Open`, `In Progress`, `Pending`, `In Review`, `Closed`) + Schema v17**:
+  - เพิ่มสถานะ **`Pending` (`รอดำเนินการ`, สีเขียว)** และ **`In Review` (`รอตรวจสอบ`, สีเหลืองทอง)** พร้อมปรับหมุด 3D Pushpins, ป้ายบน Card/Table, Dashboard Summary และรายงานให้รองรับครบทั้ง 5 สถานะ
+  - ตัด `IssueStatus.Resolved` ออกจาก BIM Issue Manager (ให้ `Resolved` เป็นระบบของ Navisworks Clash Detective เท่านั้น) พร้อม **Auto-Migrate Schema v16 → v17** ย้ายแถว `'Resolved'` เดิมเป็น `'Closed'` อัตโนมัติ และรองรับการแปลงค่า `'Resolved'` เก่าเมื่ออ่านฐานข้อมูลภายนอก / BCF / Excel
+- **Navisworks Clash Sync Mapping ใหม่ (`ClashIntegrationService` & `ClashSyncForm`)**:
+  - `New` / `Active` ⇄ `Open` · `Reviewed` ⇄ `InProgress` / `Pending` / `InReview` · `Approved` ⇄ `Closed`
+  - **Pull Only สำหรับ Clash ที่เป็น `Resolved`** → เปลี่ยนสถานะประเด็นเป็น `Closed` โดยไม่ Push ค่า `Resolved` กลับไปทับ Navisworks
+- **ชุดรายงานการประชุม BIM หลายอาคาร (`Export → ชุดรายงานการประชุม (.xlsx)...`)**:
+  - รวบรวมประเด็น, คอมเมนต์ล่าสุด, ภาพ Thumbnail และผล Clash Tests จากหลายอาคาร / หลายไฟล์ `.nwf` ด้วย 2 ช่องทางควบคู่กัน: **Auto-Save `ClashTestSnapshots` ลง `issues.db`** และ **นำเข้าไฟล์ Clash XML (`NavisworksClashXmlReader`)**
+  - หน้าต่าง **`MeetingPackForm` 4 แท็บ** (`อาคาร & แหล่งข้อมูล`, `ข้อมูลประชุม & วาระ`, `บันทึกประชุม & ผู้เข้าร่วม`, `ตัวเลือก & Export`) พร้อมเดาชื่อย่ออาคารอัตโนมัติ แก้ไขอินไลน์ และบันทึก/โหลดโปรไฟล์การประชุม (`MeetingPackProfile`)
+  - ส่งออกไฟล์ **`.xlsx` 5 ชีต** (`Meeting Agenda`, `Minutes of Meeting`, `Issue Log` ต่อกันชีตเดียวแยกหัวคั่นตามอาคารพร้อมภาพขนาดย่อ, `Clash Detection` หลายอาคารพร้อมสูตร `=SUM` และ KPI Cards, `Roles Directory`)
 
 ### **v2.2.4.0** (2026-11-17) — About Dialog & Packaged Documentation
 - **เพิ่มเมนู `About BIM Issue Manager...` (`เกี่ยวกับ BIM Issue Manager...`)** ในเมนู `Tools`:

@@ -162,8 +162,10 @@ namespace BIMIssueManager.AddIn.Presentation.Localization
                     return Get("Enum.Status.Open");
                 case IssueStatus.InProgress:
                     return Get("Enum.Status.InProgress");
-                case IssueStatus.Resolved:
-                    return Get("Enum.Status.Resolved");
+                case IssueStatus.Pending:
+                    return Get("Enum.Status.Pending");
+                case IssueStatus.InReview:
+                    return Get("Enum.Status.InReview");
                 case IssueStatus.Closed:
                     return Get("Enum.Status.Closed");
                 default:

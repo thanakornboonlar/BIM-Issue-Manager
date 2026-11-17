@@ -63,6 +63,8 @@ namespace BIMIssueManager.AddIn.Domain
         public int TotalCount => Items.Count;
         public int OpenCount { get; }
         public int InProgressCount { get; }
+        public int PendingCount { get; }
+        public int InReviewCount { get; }
         public int ResolvedOrClosedCount { get; }
         public int OverdueCount { get; }
 
@@ -81,7 +83,12 @@ namespace BIMIssueManager.AddIn.Domain
                     case IssueStatus.InProgress:
                         InProgressCount++;
                         break;
-                    case IssueStatus.Resolved:
+                    case IssueStatus.Pending:
+                        PendingCount++;
+                        break;
+                    case IssueStatus.InReview:
+                        InReviewCount++;
+                        break;
                     case IssueStatus.Closed:
                         ResolvedOrClosedCount++;
                         break;
@@ -89,7 +96,6 @@ namespace BIMIssueManager.AddIn.Domain
 
                 if (issue.DueDate.HasValue
                     && issue.DueDate.Value.Date < today
-                    && issue.Status != IssueStatus.Resolved
                     && issue.Status != IssueStatus.Closed)
                 {
                     OverdueCount++;

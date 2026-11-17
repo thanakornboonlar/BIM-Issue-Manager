@@ -25,7 +25,8 @@ namespace BIMIssueManager.AddIn.Presentation.Localization
                 // Status & Priority & Source
                 ["Enum.Status.Open"] = "Open",
                 ["Enum.Status.InProgress"] = "In Progress",
-                ["Enum.Status.Resolved"] = "Resolved",
+                ["Enum.Status.Pending"] = "Pending",
+                ["Enum.Status.InReview"] = "In Review",
                 ["Enum.Status.Closed"] = "Closed",
                 ["Enum.Priority.Low"] = "Low",
                 ["Enum.Priority.Normal"] = "Normal",
@@ -151,6 +152,7 @@ namespace BIMIssueManager.AddIn.Presentation.Localization
                 ["Menu.Import.Bcf"] = "From BCF (.bcf / .bcfzip)...",
                 ["Menu.Export.Excel"] = "To Excel (.xlsx)...",
                 ["Menu.Export.Bcf"] = "To BCF 2.1 (.bcf)...",
+                ["Menu.Export.MeetingPack"] = "BIM Meeting Pack Workbook (.xlsx)...",
                 ["Menu.Tools.SyncClash"] = "Sync with Clash Detective...",
                 ["Menu.Tools.Backup"] = "Backup...",
                 ["Menu.Tools.Restore"] = "Restore...",

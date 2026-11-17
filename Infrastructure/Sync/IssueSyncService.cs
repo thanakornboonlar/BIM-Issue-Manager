@@ -1003,7 +1003,8 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
                         long.TryParse(remoteDisp.Substring(6), NumberStyles.Integer, CultureInfo.InvariantCulture, out remoteNum);
                     }
 
-                    Enum.TryParse<IssueStatus>(el["Status"]?.InnerText, true, out var st);
+                    IssueStatus st;
+                    IssueStatusDisplay.TryParseFlexible(el["Status"]?.InnerText, out st);
                     Enum.TryParse<IssuePriority>(el["Priority"]?.InnerText, true, out var pr);
                     Enum.TryParse<IssueSourceType>(el["SourceType"]?.InnerText, true, out var srcType);
                     DateTime? dueDate = DateTime.TryParseExact(el["DueDate"]?.InnerText, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var dDue) ? dDue : (DateTime?)null;

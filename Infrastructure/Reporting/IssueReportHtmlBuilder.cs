@@ -144,7 +144,8 @@ namespace BIMIssueManager.AddIn.Infrastructure.Reporting
             sb.AppendLine("      <div class=\"kpi-card\"><div class=\"kpi-lbl\">" + Enc(Loc.Text("OVERDUE", "เกินกำหนด")) + "</div><div class=\"kpi-val\" style=\"color:#B45309;\">" + dataSet.OverdueCount + "</div></div>");
             sb.AppendLine("    </div>");
 
-            var max = Math.Max(1, Math.Max(dataSet.OpenCount, Math.Max(dataSet.InProgressCount, dataSet.ResolvedOrClosedCount)));
+            var activeWorkflow = dataSet.InProgressCount + dataSet.PendingCount + dataSet.InReviewCount;
+            var max = Math.Max(1, Math.Max(dataSet.OpenCount, Math.Max(activeWorkflow, dataSet.ResolvedOrClosedCount)));
             int BarW(int n) => (int)Math.Round((n / (double)max) * 340.0);
 
             sb.AppendLine("    <div class=\"chart-box\">");
@@ -152,9 +153,9 @@ namespace BIMIssueManager.AddIn.Infrastructure.Reporting
             sb.AppendLine("      <svg width=\"100%\" height=\"76\" viewBox=\"0 0 600 76\">");
             sb.AppendLine("        <text x=\"0\" y=\"16\" font-size=\"11\" fill=\"#475569\">" + Enc(Loc.Status(IssueStatus.Open)) + " (" + dataSet.OpenCount + ")</text>");
             sb.AppendLine("        <rect x=\"145\" y=\"6\" width=\"" + BarW(dataSet.OpenCount) + "\" height=\"12\" rx=\"3\" fill=\"#B42318\"/>");
-            sb.AppendLine("        <text x=\"0\" y=\"38\" font-size=\"11\" fill=\"#475569\">" + Enc(Loc.Status(IssueStatus.InProgress)) + " (" + dataSet.InProgressCount + ")</text>");
-            sb.AppendLine("        <rect x=\"145\" y=\"28\" width=\"" + BarW(dataSet.InProgressCount) + "\" height=\"12\" rx=\"3\" fill=\"#0E7490\"/>");
-            sb.AppendLine("        <text x=\"0\" y=\"60\" font-size=\"11\" fill=\"#475569\">" + Enc(Loc.Status(IssueStatus.Resolved) + "/" + Loc.Status(IssueStatus.Closed)) + " (" + dataSet.ResolvedOrClosedCount + ")</text>");
+            sb.AppendLine("        <text x=\"0\" y=\"38\" font-size=\"11\" fill=\"#475569\">" + Enc(Loc.Status(IssueStatus.InProgress) + " / " + Loc.Status(IssueStatus.Pending) + " / " + Loc.Status(IssueStatus.InReview)) + " (" + activeWorkflow + ")</text>");
+            sb.AppendLine("        <rect x=\"145\" y=\"28\" width=\"" + BarW(activeWorkflow) + "\" height=\"12\" rx=\"3\" fill=\"#0E7490\"/>");
+            sb.AppendLine("        <text x=\"0\" y=\"60\" font-size=\"11\" fill=\"#475569\">" + Enc(Loc.Status(IssueStatus.Closed)) + " (" + dataSet.ResolvedOrClosedCount + ")</text>");
             sb.AppendLine("        <rect x=\"145\" y=\"50\" width=\"" + BarW(dataSet.ResolvedOrClosedCount) + "\" height=\"12\" rx=\"3\" fill=\"#15803D\"/>");
             sb.AppendLine("      </svg>");
             sb.AppendLine("    </div>");

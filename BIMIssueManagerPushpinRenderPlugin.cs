@@ -255,8 +255,10 @@ namespace BIMIssueManager.AddIn
                     return new Color(0.90, 0.24, 0.24);
                 case IssueStatus.InProgress:
                     return new Color(0.93, 0.57, 0.14);
-                case IssueStatus.Resolved:
+                case IssueStatus.Pending:
                     return new Color(0.15, 0.67, 0.36);
+                case IssueStatus.InReview:
+                    return new Color(0.86, 0.68, 0.08);
                 case IssueStatus.Closed:
                 default:
                     return new Color(0.44, 0.50, 0.58);

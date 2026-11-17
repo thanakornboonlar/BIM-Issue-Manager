@@ -92,7 +92,6 @@ namespace BIMIssueManager.AddIn.Infrastructure.Clash
                 return IsClashFound
                     && !IsStatusMatch
                     && ClashStatus == ClashResultStatus.Resolved
-                    && Issue.Status != IssueStatus.Resolved
                     && Issue.Status != IssueStatus.Closed;
             }
         }
@@ -103,7 +102,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.Clash
             {
                 return IsClashFound
                     && !IsStatusMatch
-                    && (Issue.Status == IssueStatus.Resolved || Issue.Status == IssueStatus.Closed)
+                    && Issue.Status == IssueStatus.Closed
                     && (ClashStatus == ClashResultStatus.New || ClashStatus == ClashResultStatus.Active);
             }
         }
@@ -129,7 +128,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.Clash
 
                 if (IsClashResolvedReadyToPull)
                 {
-                    return Loc.Text("Clash Resolved (Ready to Pull)", "Clash แก้ไขแล้ว (พร้อมดึง)");
+                    return Loc.Text("Clash Resolved (Pull -> Closed)", "Clash แก้ไขแล้ว (พร้อมปิด → Closed)");
                 }
 
                 if (IsClashReopened)

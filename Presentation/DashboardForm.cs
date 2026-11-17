@@ -467,10 +467,12 @@ namespace BIMIssueManager.AddIn.Presentation
             IList<Issue> issues = GetFilteredIssues();
             int total = issues.Count;
             int openCount = issues.Count(i => i.Status == IssueStatus.Open);
-            int inProgCount = issues.Count(i => i.Status == IssueStatus.InProgress);
-            int resolvedCount = issues.Count(i => i.Status == IssueStatus.Resolved);
+            int inProgCount = issues.Count(i =>
+                i.Status == IssueStatus.InProgress
+                || i.Status == IssueStatus.Pending
+                || i.Status == IssueStatus.InReview);
             int closedCount = issues.Count(i => i.Status == IssueStatus.Closed);
-            int doneCount = resolvedCount + closedCount;
+            int doneCount = closedCount;
             int resRate = total > 0 ? (int)Math.Round(100.0 * doneCount / total) : 0;
             int overdueCount = issues.Count(IsOverdue);
             int criticalActive = issues.Count(i => i.Priority == IssuePriority.Critical && i.Status != IssueStatus.Closed);
@@ -517,11 +519,11 @@ namespace BIMIssueManager.AddIn.Presentation
             row.Controls.Add(CreateKpiCard(
                 Loc.Get("Dash.KpiResolution"),
                 string.Format(CultureInfo.CurrentCulture, "{0}%", resRate),
-                Loc.Format("Dash.KpiResolutionSub", resolvedCount, closedCount),
+                Loc.TextFormat("{0} closed / {1} total", "ปิดแล้ว {0} / ทั้งหมด {1}", closedCount, total),
                 UiTheme.Success,
                 isLast: false,
                 progressPercent: resRate,
-                onClick: () => ToggleDrillFilter(DrillFilterKind.Status, IssueStatus.Resolved.ToString())), 3, 0);
+                onClick: () => ToggleDrillFilter(DrillFilterKind.Status, IssueStatus.Closed.ToString())), 3, 0);
 
             row.Controls.Add(CreateKpiCard(
                 Loc.Get("Dash.KpiOverdueUrgent"),
@@ -650,7 +652,7 @@ namespace BIMIssueManager.AddIn.Presentation
             IList<Issue> scope = GetFilteredIssues(DrillFilterKind.Status);
             IList<DashboardSlice> slices = BuildStatusSlices(scope);
             int total = scope.Count;
-            int done = scope.Count(i => i.Status == IssueStatus.Resolved || i.Status == IssueStatus.Closed);
+            int done = scope.Count(i => i.Status == IssueStatus.Closed);
             int resRate = FormatPercent(done, total);
 
             var badge = new PillLabel { Margin = new Padding(0) };
@@ -966,8 +968,11 @@ namespace BIMIssueManager.AddIn.Presentation
                 {
                     Name = g.Key,
                     Open = g.Count(i => i.Status == IssueStatus.Open),
-                    InProgress = g.Count(i => i.Status == IssueStatus.InProgress),
-                    Done = g.Count(i => i.Status == IssueStatus.Resolved || i.Status == IssueStatus.Closed),
+                    InProgress = g.Count(i =>
+                        i.Status == IssueStatus.InProgress
+                        || i.Status == IssueStatus.Pending
+                        || i.Status == IssueStatus.InReview),
+                    Done = g.Count(i => i.Status == IssueStatus.Closed),
                     Total = g.Count()
                 })
                 .OrderByDescending(g => g.Open + g.InProgress)
@@ -1122,7 +1127,7 @@ namespace BIMIssueManager.AddIn.Presentation
         {
             IList<Issue> activeIssues = GetFilteredIssues();
             List<Issue> urgent = activeIssues
-                .Where(i => i.Status != IssueStatus.Closed && i.Status != IssueStatus.Resolved)
+                .Where(i => i.Status != IssueStatus.Closed)
                 .OrderByDescending(i => IsOverdue(i))
                 .ThenByDescending(i => GetOverdueDays(i))
                 .ThenBy(i => GetPriorityRank(i.Priority))
@@ -1197,8 +1202,12 @@ namespace BIMIssueManager.AddIn.Presentation
                 .Select(g => new
                 {
                     Name = g.Key,
-                    Active = g.Count(i => i.Status == IssueStatus.Open || i.Status == IssueStatus.InProgress),
-                    Done = g.Count(i => i.Status == IssueStatus.Resolved || i.Status == IssueStatus.Closed),
+                    Active = g.Count(i =>
+                        i.Status == IssueStatus.Open
+                        || i.Status == IssueStatus.InProgress
+                        || i.Status == IssueStatus.Pending
+                        || i.Status == IssueStatus.InReview),
+                    Done = g.Count(i => i.Status == IssueStatus.Closed),
                     Total = g.Count()
                 })
                 .OrderByDescending(g => g.Active)
@@ -1456,10 +1465,15 @@ namespace BIMIssueManager.AddIn.Presentation
                     UiTheme.Warn,
                     IssueStatus.InProgress.ToString()),
                 new DashboardSlice(
-                    IssueStatusDisplay.GetDisplayName(IssueStatus.Resolved),
-                    issues.Count(issue => issue.Status == IssueStatus.Resolved),
+                    IssueStatusDisplay.GetDisplayName(IssueStatus.Pending),
+                    issues.Count(issue => issue.Status == IssueStatus.Pending),
                     UiTheme.Success,
-                    IssueStatus.Resolved.ToString()),
+                    IssueStatus.Pending.ToString()),
+                new DashboardSlice(
+                    IssueStatusDisplay.GetDisplayName(IssueStatus.InReview),
+                    issues.Count(issue => issue.Status == IssueStatus.InReview),
+                    UiTheme.Gold,
+                    IssueStatus.InReview.ToString()),
                 new DashboardSlice(
                     IssueStatusDisplay.GetDisplayName(IssueStatus.Closed),
                     issues.Count(issue => issue.Status == IssueStatus.Closed),
@@ -1623,7 +1637,6 @@ namespace BIMIssueManager.AddIn.Presentation
         {
             return issue.DueDate.HasValue
                 && issue.DueDate.Value.Date < DateTime.Today
-                && issue.Status != IssueStatus.Resolved
                 && issue.Status != IssueStatus.Closed;
         }
 

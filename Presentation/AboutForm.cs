@@ -487,16 +487,16 @@ namespace BIMIssueManager.AddIn.Presentation
         private string BuildHighlightsText()
         {
             return Loc.Text(
-                "• v2.2.4.0: Added About dialog with live environment diagnostics & quick access to TH/EN PDF manuals & Changelog\r\n"
+                "• v2.3.0.0: 5-status ACC workflow (Pending & In Review), Navisworks Resolved→Closed pull mapping (Schema v17) & Multi-Building Meeting Pack (.xlsx)\r\n"
+                + "• v2.2.4.0: Added About dialog with live environment diagnostics & quick access to TH/EN PDF manuals & Changelog\r\n"
                 + "• v2.2.3.0: Safer Clash Sync with Pull default, Select Resolved Clashes, Push overwrite confirmation & Draft layout fix\r\n"
                 + "• v2.2.2.0: Quick View ↗ badge at the bottom-right corner of Card thumbnails\r\n"
-                + "• v2.2.1.0: Auto-fill Clash Type & Subtype from Navisworks Clash Tests\r\n"
-                + "• v2.2.0.0: Shared LAN Folder (.bimissues) storage & cooperative .bimlock read-only protection",
-                "• v2.2.4.0: เพิ่มเมนูและหน้าต่าง About แสดงข้อมูลระบบจริง พร้อมปุ่มเปิดคู่มือ PDF (ไทย/อังกฤษ) และ Changelog\r\n"
+                + "• v2.2.1.0: Auto-fill Clash Type & Subtype from Navisworks Clash Tests",
+                "• v2.3.0.0: ระบบ 5 สถานะ ACC (เพิ่ม Pending / In Review + Pull Resolved→Closed, Schema v17) และชุดรายงานประชุม BIM หลายอาคาร (.xlsx)\r\n"
+                + "• v2.2.4.0: เพิ่มเมนูและหน้าต่าง About แสดงข้อมูลระบบจริง พร้อมปุ่มเปิดคู่มือ PDF (ไทย/อังกฤษ) และ Changelog\r\n"
                 + "• v2.2.3.0: ปรับ Clash Sync เริ่มต้นเป็นโหมด Pull พร้อมปุ่มเลือกเฉพาะ Clash Resolved, คำเตือนก่อน Push ทับ และแก้ Save as Draft ตกขอบ\r\n"
                 + "• v2.2.2.0: เพิ่มปุ่ม ดู ↗ / View ↗ มุมขวาล่าง Thumbnail บน Card View\r\n"
-                + "• v2.2.1.0: ดึง Type และ Subtype ของ Clash Test เข้าหน้าสร้างประเด็นอัตโนมัติ\r\n"
-                + "• v2.2.0.0: รองรับ Shared LAN Folder (.bimissues) และระบบล็อก (.bimlock) ป้องกันการเขียนชนกัน");
+                + "• v2.2.1.0: ดึง Type และ Subtype ของ Clash Test เข้าหน้าสร้างประเด็นอัตโนมัติ");
         }
 
         private string ResolvePackagedPath(string relativePath)

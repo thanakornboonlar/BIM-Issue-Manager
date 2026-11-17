@@ -1774,7 +1774,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.Excel
             if (statusText.Length > 0
                 && !TryParseStatus(statusText, out status))
             {
-                errors.Add("Status must be Open, In Progress, Resolved, or Closed.");
+                errors.Add("Status must be Open, In Progress, Pending, In Review, or Closed.");
             }
 
             if (priorityText.Length > 0
@@ -1939,14 +1939,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.Excel
 
         private static bool TryParseStatus(string value, out IssueStatus status)
         {
-            var normalized = string.Equals(
-                value,
-                "In Progress",
-                StringComparison.OrdinalIgnoreCase)
-                ? "InProgress"
-                : value;
-            return Enum.TryParse(normalized, true, out status)
-                && Enum.IsDefined(typeof(IssueStatus), status);
+            return IssueStatusDisplay.TryParseFlexible(value, out status);
         }
 
         private static bool TryParseDueDate(string value, out DateTime dueDate)

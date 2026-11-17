@@ -251,13 +251,14 @@ namespace BIMIssueManager.AddIn.Infrastructure.Reporting
                 g.DrawRectangle(border, chartRect.X, chartRect.Y, chartRect.Width, chartRect.Height);
             }
 
-            var max = Math.Max(1, Math.Max(_dataSet.OpenCount, Math.Max(_dataSet.InProgressCount, _dataSet.ResolvedOrClosedCount)));
+            var activeWorkflow = _dataSet.InProgressCount + _dataSet.PendingCount + _dataSet.InReviewCount;
+            var max = Math.Max(1, Math.Max(_dataSet.OpenCount, Math.Max(activeWorkflow, _dataSet.ResolvedOrClosedCount)));
             var barMaxW = Math.Max(100f, margin.Width - 210f);
             var bars = new[]
             {
                 (Label: Loc.Status(IssueStatus.Open) + " (" + _dataSet.OpenCount + ")", Count: _dataSet.OpenCount, Color: UiTheme.Danger),
-                (Label: Loc.Status(IssueStatus.InProgress) + " (" + _dataSet.InProgressCount + ")", Count: _dataSet.InProgressCount, Color: UiTheme.Info),
-                (Label: Loc.Status(IssueStatus.Resolved) + "/" + Loc.Status(IssueStatus.Closed) + " (" + _dataSet.ResolvedOrClosedCount + ")", Count: _dataSet.ResolvedOrClosedCount, Color: UiTheme.Success)
+                (Label: Loc.Status(IssueStatus.InProgress) + " / " + Loc.Status(IssueStatus.InReview) + " (" + activeWorkflow + ")", Count: activeWorkflow, Color: UiTheme.Info),
+                (Label: Loc.Status(IssueStatus.Closed) + " (" + _dataSet.ResolvedOrClosedCount + ")", Count: _dataSet.ResolvedOrClosedCount, Color: UiTheme.Success)
             };
 
             for (var i = 0; i < 3; i++)

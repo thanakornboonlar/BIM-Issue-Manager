@@ -902,9 +902,9 @@ namespace BIMIssueManager.AddIn.Infrastructure.Clash
                 case IssueStatus.Open:
                     return ClashResultStatus.Active;
                 case IssueStatus.InProgress:
+                case IssueStatus.Pending:
+                case IssueStatus.InReview:
                     return ClashResultStatus.Reviewed;
-                case IssueStatus.Resolved:
-                    return ClashResultStatus.Resolved;
                 case IssueStatus.Closed:
                     return ClashResultStatus.Approved;
                 default:
@@ -912,7 +912,9 @@ namespace BIMIssueManager.AddIn.Infrastructure.Clash
             }
         }
 
-        internal static IssueStatus MapClashStatusToIssueStatus(ClashResultStatus status)
+        internal static IssueStatus MapClashStatusToIssueStatus(
+            ClashResultStatus status,
+            IssueStatus currentIssueStatus = IssueStatus.Open)
         {
             switch (status)
             {
@@ -920,9 +922,15 @@ namespace BIMIssueManager.AddIn.Infrastructure.Clash
                 case ClashResultStatus.Active:
                     return IssueStatus.Open;
                 case ClashResultStatus.Reviewed:
+                    if (currentIssueStatus == IssueStatus.InProgress
+                        || currentIssueStatus == IssueStatus.Pending
+                        || currentIssueStatus == IssueStatus.InReview)
+                    {
+                        return currentIssueStatus;
+                    }
+
                     return IssueStatus.InProgress;
                 case ClashResultStatus.Resolved:
-                    return IssueStatus.Resolved;
                 case ClashResultStatus.Approved:
                     return IssueStatus.Closed;
                 default:
@@ -938,7 +946,129 @@ namespace BIMIssueManager.AddIn.Infrastructure.Clash
                     || clashStatus == ClashResultStatus.Active;
             }
 
+            if (issueStatus == IssueStatus.Closed)
+            {
+                return clashStatus == ClashResultStatus.Approved
+                    || clashStatus == ClashResultStatus.Resolved;
+            }
+
             return MapIssueStatusToClashStatus(issueStatus) == clashStatus;
+        }
+
+        internal static IList<ClashTestSnapshot> CaptureLiveClashSnapshots(Document document)
+        {
+            var snapshots = new List<ClashTestSnapshot>();
+            var tests = GetClashTests(document);
+            if (tests.Count == 0)
+            {
+                return snapshots;
+            }
+
+            var nowUtc = DateTime.UtcNow;
+            var units = document != null && !document.IsClear ? document.Units : Units.Meters;
+            var metersPerUnit = Pushpins.IssuePinOverlayStore.GetMetersPerUnit(units);
+
+            for (int i = 0; i < tests.Count; i++)
+            {
+                var test = tests[i];
+                int newCount = 0;
+                int activeCount = 0;
+                int reviewedCount = 0;
+                int approvedCount = 0;
+                int resolvedCount = 0;
+                CountTestResultStatuses(
+                    test,
+                    ref newCount,
+                    ref activeCount,
+                    ref reviewedCount,
+                    ref approvedCount,
+                    ref resolvedCount);
+
+                var toleranceMm = Math.Round(Math.Max(0d, test.Tolerance) * metersPerUnit * 1000.0, 2);
+                var clashType = test.TestType == ClashTestType.Custom && !string.IsNullOrWhiteSpace(test.CustomTestName)
+                    ? test.CustomTestName.Trim()
+                    : test.TestType.ToString();
+                var priorityText = test.Priority <= 0
+                    ? "Low"
+                    : (test.Priority == 1 ? "Medium" : "High");
+
+                snapshots.Add(new ClashTestSnapshot(
+                    i + 1,
+                    test.Guid.ToString("D"),
+                    test.DisplayName ?? string.Empty,
+                    clashType,
+                    toleranceMm,
+                    priorityText,
+                    newCount,
+                    activeCount,
+                    reviewedCount,
+                    approvedCount,
+                    resolvedCount,
+                    nowUtc));
+            }
+
+            return snapshots;
+        }
+
+        private static void CountTestResultStatuses(
+            GroupItem container,
+            ref int newCount,
+            ref int activeCount,
+            ref int reviewedCount,
+            ref int approvedCount,
+            ref int resolvedCount)
+        {
+            if (container == null)
+            {
+                return;
+            }
+
+            foreach (SavedItem child in container.Children)
+            {
+                if (child is ClashResultGroup group)
+                {
+                    if (group.Children.Count == 0)
+                    {
+                        AccumulateResultStatus(group.Status, ref newCount, ref activeCount, ref reviewedCount, ref approvedCount, ref resolvedCount);
+                    }
+                    else
+                    {
+                        CountTestResultStatuses(group, ref newCount, ref activeCount, ref reviewedCount, ref approvedCount, ref resolvedCount);
+                    }
+                }
+                else if (child is ClashResult result)
+                {
+                    AccumulateResultStatus(result.Status, ref newCount, ref activeCount, ref reviewedCount, ref approvedCount, ref resolvedCount);
+                }
+            }
+        }
+
+        private static void AccumulateResultStatus(
+            ClashResultStatus status,
+            ref int newCount,
+            ref int activeCount,
+            ref int reviewedCount,
+            ref int approvedCount,
+            ref int resolvedCount)
+        {
+            switch (status)
+            {
+                case ClashResultStatus.New:
+                    newCount++;
+                    break;
+                case ClashResultStatus.Active:
+                    activeCount++;
+                    break;
+                case ClashResultStatus.Reviewed:
+                    reviewedCount++;
+                    break;
+                case ClashResultStatus.Approved:
+                    approvedCount++;
+                    break;
+                case ClashResultStatus.Resolved:
+                    resolvedCount++;
+                    break;
+            }
         }
 
         internal static bool TryParseSourceReference(
@@ -1085,8 +1215,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.Clash
                 {
                     var isClashAlreadyDone = clashItem.Status == ClashResultStatus.Resolved
                         || clashItem.Status == ClashResultStatus.Approved;
-                    var isIssueReopening = issue.Status != IssueStatus.Resolved
-                        && issue.Status != IssueStatus.Closed;
+                    var isIssueReopening = issue.Status != IssueStatus.Closed;
                     if (!(preserveResolvedClashStatus && isClashAlreadyDone && isIssueReopening))
                     {
                         var targetStatus = MapIssueStatusToClashStatus(issue.Status);
@@ -1145,7 +1274,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.Clash
             try
             {
                 var mappedStatus = syncStatus
-                    ? MapClashStatusToIssueStatus(clashItem.Status)
+                    ? MapClashStatusToIssueStatus(clashItem.Status, issue.Status)
                     : issue.Status;
                 var clashAssignee = issue.Assignee;
                 if (syncAssignee

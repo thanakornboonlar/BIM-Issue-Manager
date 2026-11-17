@@ -1531,7 +1531,6 @@ namespace BIMIssueManager.AddIn.Presentation
         {
             return issue.DueDate.HasValue
                 && issue.DueDate.Value.Date < DateTime.Today
-                && issue.Status != IssueStatus.Resolved
                 && issue.Status != IssueStatus.Closed;
         }
     }

@@ -185,7 +185,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.Templates
                 }
 
                 IssueStatus status = IssueStatus.Open;
-                Enum.TryParse(el["DefaultStatus"]?.InnerText?.Trim(), true, out status);
+                IssueStatusDisplay.TryParseFlexible(el["DefaultStatus"]?.InnerText, out status);
 
                 IssuePriority priority = IssuePriority.Normal;
                 Enum.TryParse(el["DefaultPriority"]?.InnerText?.Trim(), true, out priority);

@@ -1114,7 +1114,8 @@ namespace BIMIssueManager.AddIn.Infrastructure.Bcf
             switch (status)
             {
                 case IssueStatus.InProgress: return "In Progress";
-                case IssueStatus.Resolved: return "Resolved";
+                case IssueStatus.Pending: return "Pending";
+                case IssueStatus.InReview: return "In Review";
                 case IssueStatus.Closed: return "Closed";
                 default: return "Open";
             }
@@ -1124,26 +1125,13 @@ namespace BIMIssueManager.AddIn.Infrastructure.Bcf
             string value,
             IList<string> warnings)
         {
-            if (string.Equals(value, "InProgress", StringComparison.OrdinalIgnoreCase)
-                || string.Equals(value, "In Progress", StringComparison.OrdinalIgnoreCase))
+            IssueStatus parsed;
+            if (IssueStatusDisplay.TryParseFlexible(value, out parsed))
             {
-                return IssueStatus.InProgress;
+                return parsed;
             }
 
-            if (string.Equals(value, "Resolved", StringComparison.OrdinalIgnoreCase))
-            {
-                return IssueStatus.Resolved;
-            }
-
-            if (string.Equals(value, "Closed", StringComparison.OrdinalIgnoreCase))
-            {
-                return IssueStatus.Closed;
-            }
-
-            if (!string.IsNullOrWhiteSpace(value)
-                && !string.Equals(value, "Open", StringComparison.OrdinalIgnoreCase)
-                && !string.Equals(value, "Active", StringComparison.OrdinalIgnoreCase)
-                && !string.Equals(value, "New", StringComparison.OrdinalIgnoreCase))
+            if (!string.IsNullOrWhiteSpace(value))
             {
                 warnings.Add("Unknown BCF status was imported as Open.");
             }

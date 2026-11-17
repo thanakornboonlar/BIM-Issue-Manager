@@ -613,6 +613,7 @@ namespace BIMIssueManager.AddIn.Presentation
                 UpdateStorageStatusBadge();
                 SetDocumentControlsEnabled(true);
                 ReloadIssues();
+                TryCacheActiveClashSnapshots(document);
                 if (_statusInfoLabel != null)
                 {
                     _statusInfoLabel.Text = _database.IsReadOnly
@@ -881,6 +882,49 @@ namespace BIMIssueManager.AddIn.Presentation
             IssuePinOverlayStore.IsEnabled = settings.DefaultShowPushpins;
             IssuePinOverlayStore.MaxDistanceMeters = settings.DefaultPushpinDistanceMeters;
             _clashHighlightService.IsolateMode = settings.DefaultClashIsolateMode;
+        }
+
+        public void OpenMeetingPackDialog()
+        {
+            if (_database == null)
+            {
+                AttachToActiveDocument();
+            }
+
+            Document doc = null;
+            try
+            {
+                doc = Autodesk.Navisworks.Api.Application.ActiveDocument;
+            }
+            catch { }
+
+            if (doc != null && !doc.IsClear)
+            {
+                TryCacheActiveClashSnapshots(doc);
+            }
+
+            using (var dialog = new MeetingPackForm(doc, _database, _modelKey, _modelDisplayName))
+            {
+                dialog.ShowDialog(this);
+            }
+        }
+
+        private void TryCacheActiveClashSnapshots(Document document)
+        {
+            if (_database == null || _database.IsReadOnly || document == null || document.IsClear)
+            {
+                return;
+            }
+
+            try
+            {
+                var snapshots = ClashIntegrationService.CaptureLiveClashSnapshots(document);
+                if (snapshots.Count > 0)
+                {
+                    _database.SaveClashTestSnapshots(snapshots);
+                }
+            }
+            catch { }
         }
 
         public void OpenAboutDialog()
@@ -3244,6 +3288,9 @@ namespace BIMIssueManager.AddIn.Presentation
 
             var reportItem = _exportMenu.Items.Add(Loc.Get("Menu.Export.VisualReport"));
             reportItem.Click += (sender, args) => OpenReportBuilderDialog(ReportScope.Filtered);
+
+            var meetingPackItem = _exportMenu.Items.Add(Loc.Get("Menu.Export.MeetingPack"));
+            meetingPackItem.Click += (sender, args) => OpenMeetingPackDialog();
 
             var bimsyncExportItem = _exportMenu.Items.Add(Loc.Get("Menu.Export.Bimsync"));
             bimsyncExportItem.Click += (sender, args) => OpenTeamSyncDialog();

@@ -9,19 +9,75 @@ namespace BIMIssueManager.AddIn.Domain
     {
         Open,
         InProgress,
-        Resolved,
+        Pending,
+        InReview,
         Closed
     }
 
     internal static class IssueStatusDisplay
     {
+        internal static bool IsClosed(IssueStatus status)
+        {
+            return status == IssueStatus.Closed;
+        }
+
+        internal static bool TryParseFlexible(string value, out IssueStatus status)
+        {
+            status = IssueStatus.Open;
+            if (string.IsNullOrWhiteSpace(value))
+            {
+                return false;
+            }
+
+            var trimmed = value.Trim();
+            if (string.Equals(trimmed, "Open", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(trimmed, "Active", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(trimmed, "New", StringComparison.OrdinalIgnoreCase))
+            {
+                status = IssueStatus.Open;
+                return true;
+            }
+
+            if (string.Equals(trimmed, "InProgress", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(trimmed, "In Progress", StringComparison.OrdinalIgnoreCase))
+            {
+                status = IssueStatus.InProgress;
+                return true;
+            }
+
+            if (string.Equals(trimmed, "Pending", StringComparison.OrdinalIgnoreCase))
+            {
+                status = IssueStatus.Pending;
+                return true;
+            }
+
+            if (string.Equals(trimmed, "InReview", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(trimmed, "In Review", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(trimmed, "Pending Review", StringComparison.OrdinalIgnoreCase))
+            {
+                status = IssueStatus.InReview;
+                return true;
+            }
+
+            if (string.Equals(trimmed, "Closed", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(trimmed, "Approved", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(trimmed, "Resolved", StringComparison.OrdinalIgnoreCase))
+            {
+                status = IssueStatus.Closed;
+                return true;
+            }
+
+            return false;
+        }
+
         internal static string GetDisplayName(IssueStatus status)
         {
             switch (status)
             {
                 case IssueStatus.Open:
                 case IssueStatus.InProgress:
-                case IssueStatus.Resolved:
+                case IssueStatus.Pending:
+                case IssueStatus.InReview:
                 case IssueStatus.Closed:
                     return BIMIssueManager.AddIn.Presentation.Localization.Loc.Status(status);
                 default:
