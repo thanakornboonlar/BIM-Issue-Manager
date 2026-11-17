@@ -3885,7 +3885,14 @@ namespace BIMIssueManager.AddIn.Presentation
             }
 
             string error;
-            ClashIntegrationService.TryPushIssueToClash(document, issue, out error);
+            // Preserve Resolved/Approved clash status in Navisworks during silent edits on non-closed issues.
+            ClashIntegrationService.TryPushIssueToClash(
+                document,
+                issue,
+                out error,
+                syncStatus: true,
+                syncAssignee: true,
+                preserveResolvedClashStatus: true);
         }
 
         private void SyncClashButton_Click(object sender, EventArgs e)

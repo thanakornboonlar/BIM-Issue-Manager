@@ -1052,7 +1052,10 @@ namespace BIMIssueManager.AddIn.Infrastructure.Clash
         internal static bool TryPushIssueToClash(
             Document document,
             Issue issue,
-            out string errorMessage)
+            out string errorMessage,
+            bool syncStatus = true,
+            bool syncAssignee = true,
+            bool preserveResolvedClashStatus = false)
         {
             errorMessage = null;
             if (document == null || issue == null || issue.SourceType != IssueSourceType.Clash || string.IsNullOrWhiteSpace(issue.SourceReference))
@@ -1078,27 +1081,37 @@ namespace BIMIssueManager.AddIn.Infrastructure.Clash
 
             try
             {
-                if (!AreStatusesEquivalent(issue.Status, clashItem.Status))
+                if (syncStatus && !AreStatusesEquivalent(issue.Status, clashItem.Status))
                 {
-                    var targetStatus = MapIssueStatusToClashStatus(issue.Status);
-                    var userName = string.IsNullOrWhiteSpace(Environment.UserName)
-                        ? "BIM Issue Manager"
-                        : Environment.UserName.Trim();
-                    var currentUser = new Assignee(userName);
-                    testsData.TestsEditResultStatus(clashItem, targetStatus, currentUser);
+                    var isClashAlreadyDone = clashItem.Status == ClashResultStatus.Resolved
+                        || clashItem.Status == ClashResultStatus.Approved;
+                    var isIssueReopening = issue.Status != IssueStatus.Resolved
+                        && issue.Status != IssueStatus.Closed;
+                    if (!(preserveResolvedClashStatus && isClashAlreadyDone && isIssueReopening))
+                    {
+                        var targetStatus = MapIssueStatusToClashStatus(issue.Status);
+                        var userName = string.IsNullOrWhiteSpace(Environment.UserName)
+                            ? "BIM Issue Manager"
+                            : Environment.UserName.Trim();
+                        var currentUser = new Assignee(userName);
+                        testsData.TestsEditResultStatus(clashItem, targetStatus, currentUser);
+                    }
                 }
 
-                var currentAssignee = clashItem.AssignedTo != null && clashItem.AssignedTo.Assigned
-                    ? (clashItem.AssignedTo.DisplayName ?? string.Empty).Trim()
-                    : string.Empty;
-                var desiredAssignee = (issue.Assignee ?? string.Empty).Trim();
-
-                if (!string.Equals(currentAssignee, desiredAssignee, StringComparison.Ordinal))
+                if (syncAssignee)
                 {
-                    var assigneeObj = string.IsNullOrEmpty(desiredAssignee)
-                        ? new Assignee()
-                        : new Assignee(desiredAssignee);
-                    testsData.TestsEditResultAssignedTo(clashItem, assigneeObj);
+                    var currentAssignee = clashItem.AssignedTo != null && clashItem.AssignedTo.Assigned
+                        ? (clashItem.AssignedTo.DisplayName ?? string.Empty).Trim()
+                        : string.Empty;
+                    var desiredAssignee = (issue.Assignee ?? string.Empty).Trim();
+
+                    if (!string.Equals(currentAssignee, desiredAssignee, StringComparison.Ordinal))
+                    {
+                        var assigneeObj = string.IsNullOrEmpty(desiredAssignee)
+                            ? new Assignee()
+                            : new Assignee(desiredAssignee);
+                        testsData.TestsEditResultAssignedTo(clashItem, assigneeObj);
+                    }
                 }
 
                 return true;
@@ -1116,7 +1129,9 @@ namespace BIMIssueManager.AddIn.Infrastructure.Clash
             Issue issue,
             IClashResult clashItem,
             out bool changed,
-            out string errorMessage)
+            out string errorMessage,
+            bool syncStatus = true,
+            bool syncAssignee = true)
         {
             changed = false;
             errorMessage = null;
@@ -1129,12 +1144,17 @@ namespace BIMIssueManager.AddIn.Infrastructure.Clash
 
             try
             {
-                var mappedStatus = MapClashStatusToIssueStatus(clashItem.Status);
-                var clashAssignee = clashItem.AssignedTo != null
+                var mappedStatus = syncStatus
+                    ? MapClashStatusToIssueStatus(clashItem.Status)
+                    : issue.Status;
+                var clashAssignee = issue.Assignee;
+                if (syncAssignee
+                    && clashItem.AssignedTo != null
                     && clashItem.AssignedTo.Assigned
-                    && !string.IsNullOrWhiteSpace(clashItem.AssignedTo.DisplayName)
-                    ? clashItem.AssignedTo.DisplayName.Trim()
-                    : issue.Assignee;
+                    && !string.IsNullOrWhiteSpace(clashItem.AssignedTo.DisplayName))
+                {
+                    clashAssignee = clashItem.AssignedTo.DisplayName.Trim();
+                }
 
                 changed = issue.Status != mappedStatus
                     || !string.Equals(issue.Assignee ?? string.Empty, clashAssignee ?? string.Empty, StringComparison.Ordinal);

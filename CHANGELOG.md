@@ -1,6 +1,6 @@
 # BIM Issue Manager — ประวัติการพัฒนาและฟีเจอร์ใหม่แต่ละเวอร์ชัน (Release Notes)
 
-เอกสารสรุปรายละเอียดฟีเจอร์ใหม่และการอัปเกรดโครงสร้างฐานข้อมูล SQLite ของปลั๊กอิน **BIM Issue Manager** สำหรับ **Autodesk Navisworks Manage 2027** ตั้งแต่เวอร์ชัน `1.0.0.0` จนถึงเวอร์ชันล่าสุด `2.2.2.0`
+เอกสารสรุปรายละเอียดฟีเจอร์ใหม่และการอัปเกรดโครงสร้างฐานข้อมูล SQLite ของปลั๊กอิน **BIM Issue Manager** สำหรับ **Autodesk Navisworks Manage 2027** ตั้งแต่เวอร์ชัน `1.0.0.0` จนถึงเวอร์ชันล่าสุด `2.2.3.0`
 
 ---
 
@@ -8,6 +8,7 @@
 
 | Version | ไฮไลต์หลัก | Schema | ตัวติดตั้ง (Installer) |
 |---|---|---:|---|
+| **v2.2.3.0** | ปรับปรุง **Clash Sync (`Pull` Safe Default)** พร้อมปุ่มเลือกเฉพาะ `Clash Resolved`, แถบเตือน `Push`, ป้องกัน Auto-Push ทับ `Resolved`, รองรับ Read-Only และแก้ `Save as Draft` ตกขอบ | v16 | `BIMIssueManager-Setup-2.2.3.0.exe` |
 | **v2.2.2.0** | เพิ่มปุ่ม Quick-Action **`View ↗` / `ดู ↗`** มุมขวาล่างของรูป Thumbnail บน Card (คลิกไปยัง Viewpoint ได้ทันทีโดยไม่ทับ Due Date และซ่อนอัตโนมัติเมื่อไม่มี Viewpoint) | v16 | `BIMIssueManager-Setup-2.2.2.0.exe` |
 | **v2.2.1.0** | ดึงข้อมูล **Type & Subtype** (`Hard Clash` / `Clearance` / `Duplicate` / `Custom`) ของ Clash Test มาเติมในหน้า New Issue from Clash และ Batch Clash Import อัตโนมัติ | v16 | `BIMIssueManager-Setup-2.2.1.0.exe` |
 | **v2.2.0.0** | **Phase 4C-1**: Shared LAN Storage (`.bimissues`) + ระบบล็อกทีม (`.bimlock`) & โหมดอ่านอย่างเดียว (Read-Only) | v16 | `BIMIssueManager-Setup-2.2.0.0.exe` |
@@ -24,6 +25,14 @@
 ---
 
 ## รายละเอียดแต่ละเวอร์ชัน
+
+### **v2.2.3.0** (2026-11-17) — Safe Clash Sync Upgrade & Editor Layout Fix
+- **ปรับปรุงหน้าซิงค์ข้อมูล Clash (`ClashSyncForm` & `ClashIntegrationService`) ให้ปลอดภัยและสะดวกขึ้น**:
+  - เปลี่ยนทิศทางซิงค์เริ่มต้นเป็น **Pull (Clash Detective → BIM Issue Manager)** และกรอง **เฉพาะรายการที่ไม่ตรงกัน** ให้อัตโนมัติ พร้อม Checkbox เลือกซิงค์เฉพาะ `Status` / `Assignee`
+  - เพิ่มปุ่มลัด **เลือกเฉพาะที่ Clash Resolved (`n`)** และแยกสีสถานะการซิงค์ชัดเจน (`Clash แก้ไขแล้ว (พร้อมดึง)`, `Clash ยังชนอยู่ (Re-opened)`, `สถานะ/ผู้รับผิดชอบต่างกัน`)
+  - เพิ่มแถบคำเตือนสีส้มและหน้าต่างยืนยันซ้ำเมื่อเลือกโหมด **Push** ทับ Clash ที่เป็น `Resolved`/`Approved` และปิดโหมด Pull อัตโนมัติเมื่อฐานข้อมูลอยู่ในสถานะ Read-Only Lock
+  - ปกป้อง `ClashResultStatus.Resolved`/`Approved` ใน Navisworks ไม่ให้ถูก Auto-Push เขียนทับกลับเป็น `Active` ขณะแก้ไข Issue รายตัว (`preserveResolvedClashStatus`)
+- **ปรับแก้ไข UI หน้า Issue Editor (`IssueEditorForm`)**: ปรับความสูงแถวบนและระยะขอบของ `Save as Draft (unpublished)` ไม่ให้ตกขอบล่าง
 
 ### **v2.2.2.0** (2026-11-17) — Card Viewpoint Quick-Action Badge
 - **ปุ่ม `View ↗` / `ดู ↗` บนมุมขวาล่างของ Thumbnail ใน Card View** (`IssueCardListBox` & `IssueManagerControl`):

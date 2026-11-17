@@ -2,10 +2,11 @@ using System;
 using System.Collections.Generic;
 using System.ComponentModel;
 using System.Drawing;
-using System.Globalization;
 using System.Linq;
 using System.Windows.Forms;
 using Autodesk.Navisworks.Api;
+using Autodesk.Navisworks.Api.Clash;
+using BIMIssueManager.AddIn.Domain;
 using BIMIssueManager.AddIn.Infrastructure.Clash;
 using BIMIssueManager.AddIn.Infrastructure.SQLite;
 using BIMIssueManager.AddIn.Presentation.Localization;
@@ -19,8 +20,13 @@ namespace BIMIssueManager.AddIn.Presentation
         private readonly BindingSource _bindingSource = new BindingSource();
 
         private readonly ComboBox _directionSelector;
+        private readonly CheckBox _syncStatusCheckBox;
+        private readonly CheckBox _syncAssigneeCheckBox;
         private readonly CheckBox _onlyOutOfSyncCheckBox;
+        private readonly Panel _bannerPanel;
+        private readonly Label _bannerLabel;
         private readonly Label _summaryLabel;
+        private readonly Button _selectResolvedButton;
         private readonly Button _selectOutOfSyncButton;
         private readonly Button _selectAllButton;
         private readonly Button _selectNoneButton;
@@ -42,32 +48,69 @@ namespace BIMIssueManager.AddIn.Presentation
                 "Two-Way Clash Synchronization — BIM Issue Manager \u2194 Clash Detective",
                 "ซิงค์ข้อมูล Clash สองทาง — BIM Issue Manager \u2194 Clash Detective");
             StartPosition = FormStartPosition.CenterParent;
-            Width = 980;
-            Height = 580;
-            MinimumSize = new Size(780, 440);
+            Width = 1020;
+            Height = 590;
+            MinimumSize = new Size(920, 480);
             UiTheme.ApplyForm(this);
 
             _directionSelector = new ComboBox
             {
                 DropDownStyle = ComboBoxStyle.DropDownList,
-                Width = 360
+                Width = 400
             };
+            // Default to Pull so users do not accidentally overwrite model Clash states after an NWC update.
             _directionSelector.Items.Add(Loc.Text(
-                "Push: BIM Issue Manager \u2192 Navisworks Clash Detective",
-                "ส่งออก (Push): BIM Issue Manager \u2192 Navisworks Clash Detective"));
+                "Pull: Clash Detective \u2192 BIM Issue Manager (Recommended)",
+                "ดึงกลับ (Pull): Clash Detective \u2192 BIM Issue Manager (แนะนำ)"));
             _directionSelector.Items.Add(Loc.Text(
-                "Pull: Navisworks Clash Detective \u2192 BIM Issue Manager",
-                "ดึงกลับ (Pull): Navisworks Clash Detective \u2192 BIM Issue Manager"));
+                "Push: BIM Issue Manager \u2192 Clash Detective",
+                "ส่งออก (Push): BIM Issue Manager \u2192 Clash Detective"));
             _directionSelector.SelectedIndex = 0;
             UiTheme.StyleInput(_directionSelector);
 
-            _onlyOutOfSyncCheckBox = new CheckBox
+            _syncStatusCheckBox = new CheckBox
             {
-                Text = Loc.Text("Show only out-of-sync issues", "แสดงเฉพาะประเด็นที่ข้อมูลยังไม่ตรงกัน"),
+                Text = Loc.Text("Sync status", "ซิงค์สถานะ"),
                 AutoSize = true,
-                Checked = false,
+                Checked = true,
+                Font = UiTheme.SmallFont,
                 ForeColor = UiTheme.Ink
             };
+
+            _syncAssigneeCheckBox = new CheckBox
+            {
+                Text = Loc.Text("Sync assignee", "ซิงค์ผู้รับผิดชอบ"),
+                AutoSize = true,
+                Checked = true,
+                Font = UiTheme.SmallFont,
+                ForeColor = UiTheme.Ink
+            };
+
+            _onlyOutOfSyncCheckBox = new CheckBox
+            {
+                Text = Loc.Text("Only out-of-sync", "เฉพาะรายการที่ไม่ตรงกัน"),
+                AutoSize = true,
+                Checked = true,
+                Font = UiTheme.SmallFont,
+                ForeColor = UiTheme.Ink2
+            };
+
+            _bannerPanel = new Panel
+            {
+                Dock = DockStyle.Fill,
+                BackColor = UiTheme.InfoSoft,
+                Margin = new Padding(0, 4, 0, 4),
+                Padding = new Padding(10, 0, 10, 0)
+            };
+            _bannerLabel = new Label
+            {
+                Dock = DockStyle.Fill,
+                TextAlign = ContentAlignment.MiddleLeft,
+                Font = UiTheme.SmallFont,
+                ForeColor = UiTheme.Info,
+                UseMnemonic = false
+            };
+            _bannerPanel.Controls.Add(_bannerLabel);
 
             _summaryLabel = new Label
             {
@@ -76,6 +119,14 @@ namespace BIMIssueManager.AddIn.Presentation
                 ForeColor = UiTheme.Ink2
             };
 
+            _selectResolvedButton = new Button
+            {
+                Text = Loc.Text("Select Resolved Clashes (0)", "เลือกเฉพาะที่ Clash Resolved (0)"),
+                FlatStyle = FlatStyle.Flat,
+                AutoSize = true,
+                Height = 28,
+                Font = UiTheme.SmallBoldFont
+            };
             _selectOutOfSyncButton = new Button { Text = Loc.Text("Select Out of Sync", "เลือกที่ไม่ตรงกัน") };
             UiTheme.StyleFilterButton(_selectOutOfSyncButton, false);
 
@@ -89,7 +140,7 @@ namespace BIMIssueManager.AddIn.Presentation
 
             _syncButton = new Button
             {
-                Text = Loc.Text("Sync Selected (0)", "ซิงค์ที่เลือก (0)"),
+                Text = Loc.Text("Pull Selected (0)", "ดึงสถานะที่เลือก (0)"),
                 Enabled = false
             };
             UiTheme.StylePrimaryButton(_syncButton);
@@ -106,26 +157,48 @@ namespace BIMIssueManager.AddIn.Presentation
             ReloadRows();
         }
 
+        private ClashSyncDirection GetSelectedDirection()
+        {
+            return _directionSelector.SelectedIndex == 1
+                ? ClashSyncDirection.PushToClashDetective
+                : ClashSyncDirection.PullFromClashDetective;
+        }
+
         private void BuildLayout()
         {
             var topPanel = new Panel
             {
                 Dock = DockStyle.Top,
-                Height = 78,
+                Height = 148,
                 BackColor = UiTheme.Surface,
                 Padding = new Padding(12, 8, 12, 6)
             };
             topPanel.Paint += (s, e) => UiTheme.DrawBottomBorder(e.Graphics, topPanel.ClientSize);
 
+            _bannerPanel.Paint += (s, e) =>
+            {
+                var borderColor = _bannerLabel.ForeColor;
+                using (var pen = new Pen(borderColor))
+                {
+                    e.Graphics.DrawRectangle(
+                        pen,
+                        0,
+                        0,
+                        Math.Max(0, _bannerPanel.ClientSize.Width - 1),
+                        Math.Max(0, _bannerPanel.ClientSize.Height - 1));
+                }
+            };
+
             var topTable = new TableLayoutPanel
             {
                 Dock = DockStyle.Fill,
                 ColumnCount = 1,
-                RowCount = 2,
+                RowCount = 3,
                 BackColor = UiTheme.Surface
             };
-            topTable.RowStyles.Add(new RowStyle(SizeType.Absolute, 32));
-            topTable.RowStyles.Add(new RowStyle(SizeType.Absolute, 32));
+            topTable.RowStyles.Add(new RowStyle(SizeType.Absolute, 34));
+            topTable.RowStyles.Add(new RowStyle(SizeType.Absolute, 42));
+            topTable.RowStyles.Add(new RowStyle(SizeType.Absolute, 34));
 
             var row1 = new FlowLayoutPanel
             {
@@ -141,12 +214,16 @@ namespace BIMIssueManager.AddIn.Presentation
                 Text = Loc.Text("Sync Direction:", "ทิศทางการซิงค์:"),
                 Font = UiTheme.SmallBoldFont,
                 ForeColor = UiTheme.Ink2,
-                Margin = new Padding(0, 6, 8, 0)
+                Margin = new Padding(0, 7, 8, 0)
             });
-            _directionSelector.Margin = new Padding(0, 2, 16, 0);
+            _directionSelector.Margin = new Padding(0, 3, 14, 0);
             row1.Controls.Add(_directionSelector);
 
-            _onlyOutOfSyncCheckBox.Margin = new Padding(0, 5, 0, 0);
+            _syncStatusCheckBox.Margin = new Padding(0, 6, 10, 0);
+            _syncAssigneeCheckBox.Margin = new Padding(0, 6, 12, 0);
+            _onlyOutOfSyncCheckBox.Margin = new Padding(0, 6, 0, 0);
+            row1.Controls.Add(_syncStatusCheckBox);
+            row1.Controls.Add(_syncAssigneeCheckBox);
             row1.Controls.Add(_onlyOutOfSyncCheckBox);
 
             var row2Table = new TableLayoutPanel
@@ -160,7 +237,7 @@ namespace BIMIssueManager.AddIn.Presentation
             row2Table.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100F));
             row2Table.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
 
-            _summaryLabel.Margin = new Padding(0, 6, 0, 0);
+            _summaryLabel.Margin = new Padding(0, 4, 0, 0);
             _summaryLabel.Dock = DockStyle.Fill;
             _summaryLabel.TextAlign = ContentAlignment.MiddleLeft;
 
@@ -173,9 +250,11 @@ namespace BIMIssueManager.AddIn.Presentation
                 BackColor = UiTheme.Surface,
                 Margin = new Padding(0)
             };
+            _selectResolvedButton.Margin = new Padding(0, 1, 6, 0);
             _selectOutOfSyncButton.Margin = new Padding(0, 1, 4, 0);
             _selectAllButton.Margin = new Padding(0, 1, 4, 0);
             _selectNoneButton.Margin = new Padding(0, 1, 0, 0);
+            selectionFlow.Controls.Add(_selectResolvedButton);
             selectionFlow.Controls.Add(_selectOutOfSyncButton);
             selectionFlow.Controls.Add(_selectAllButton);
             selectionFlow.Controls.Add(_selectNoneButton);
@@ -184,7 +263,8 @@ namespace BIMIssueManager.AddIn.Presentation
             row2Table.Controls.Add(selectionFlow, 1, 0);
 
             topTable.Controls.Add(row1, 0, 0);
-            topTable.Controls.Add(row2Table, 0, 1);
+            topTable.Controls.Add(_bannerPanel, 0, 1);
+            topTable.Controls.Add(row2Table, 0, 2);
             topPanel.Controls.Add(topTable);
 
             var bottomPanel = new Panel
@@ -309,13 +389,13 @@ namespace BIMIssueManager.AddIn.Presentation
                 ReadOnly = false,
                 Resizable = DataGridViewTriState.False
             });
-            grid.Columns.Add(CreateTextColumn(Loc.Get("Grid.IssueId"), nameof(ClashSyncRow.IssueDisplayId), 90));
-            grid.Columns.Add(CreateTextColumn(Loc.Get("Grid.Title"), nameof(ClashSyncRow.Title), 190));
-            grid.Columns.Add(CreateTextColumn(Loc.Text("Issue Status", "สถานะประเด็น"), nameof(ClashSyncRow.IssueStatusDisplay), 110));
-            grid.Columns.Add(CreateTextColumn(Loc.Text("Clash Status", "สถานะ Clash"), nameof(ClashSyncRow.ClashStatusDisplay), 110));
-            grid.Columns.Add(CreateTextColumn(Loc.Text("Issue Assignee", "ผู้รับผิดชอบ (ประเด็น)"), nameof(ClashSyncRow.IssueAssignee), 130));
-            grid.Columns.Add(CreateTextColumn(Loc.Text("Clash Assignee", "ผู้รับผิดชอบ (Clash)"), nameof(ClashSyncRow.ClashAssignee), 130));
-            grid.Columns.Add(CreateTextColumn(Loc.Text("Sync Status", "สถานะการซิงค์"), nameof(ClashSyncRow.SyncStateDisplay), 130));
+            grid.Columns.Add(CreateTextColumn(Loc.Get("Grid.IssueId"), nameof(ClashSyncRow.IssueDisplayId), 88));
+            grid.Columns.Add(CreateTextColumn(Loc.Get("Grid.Title"), nameof(ClashSyncRow.Title), 185));
+            grid.Columns.Add(CreateTextColumn(Loc.Text("Issue Status", "สถานะประเด็น"), nameof(ClashSyncRow.IssueStatusDisplay), 112));
+            grid.Columns.Add(CreateTextColumn(Loc.Text("Clash Status", "สถานะ Clash"), nameof(ClashSyncRow.ClashStatusDisplay), 96));
+            grid.Columns.Add(CreateTextColumn(Loc.Text("Issue Assignee", "ผู้รับผิดชอบ (ประเด็น)"), nameof(ClashSyncRow.IssueAssignee), 122));
+            grid.Columns.Add(CreateTextColumn(Loc.Text("Clash Assignee", "ผู้รับผิดชอบ (Clash)"), nameof(ClashSyncRow.ClashAssignee), 122));
+            grid.Columns.Add(CreateTextColumn(Loc.Text("Sync Status", "สถานะการซิงค์"), nameof(ClashSyncRow.SyncStateDisplay), 195));
 
             return grid;
         }
@@ -338,8 +418,12 @@ namespace BIMIssueManager.AddIn.Presentation
 
         private void WireEvents()
         {
+            _directionSelector.SelectedIndexChanged += (s, e) => UpdateSummaryAndButtons();
+            _syncStatusCheckBox.CheckedChanged += (s, e) => UpdateSummaryAndButtons();
+            _syncAssigneeCheckBox.CheckedChanged += (s, e) => UpdateSummaryAndButtons();
             _onlyOutOfSyncCheckBox.CheckedChanged += (s, e) => ApplyFilter();
 
+            _selectResolvedButton.Click += (s, e) => SelectResolvedVisible();
             _selectOutOfSyncButton.Click += (s, e) => SelectOutOfSyncVisible();
             _selectAllButton.Click += (s, e) => SetAllVisibleSelected(true);
             _selectNoneButton.Click += (s, e) => SetAllVisibleSelected(false);
@@ -392,13 +476,26 @@ namespace BIMIssueManager.AddIn.Presentation
                 return;
             }
 
-            if (string.Equals(
-                _grid.Columns[e.ColumnIndex].Name,
-                nameof(ClashSyncRow.SyncStateDisplay),
-                StringComparison.Ordinal))
+            var columnName = _grid.Columns[e.ColumnIndex].Name;
+            if (string.Equals(columnName, nameof(ClashSyncRow.ClashStatusDisplay), StringComparison.Ordinal)
+                && row.ClashStatus == ClashResultStatus.Resolved)
             {
                 e.CellStyle.Font = UiTheme.SmallBoldFont;
-                e.CellStyle.ForeColor = row.IsInSync ? UiTheme.Success : UiTheme.Warn;
+                e.CellStyle.ForeColor = UiTheme.Success;
+                e.CellStyle.SelectionForeColor = UiTheme.Success;
+                return;
+            }
+
+            if (string.Equals(columnName, nameof(ClashSyncRow.SyncStateDisplay), StringComparison.Ordinal))
+            {
+                e.CellStyle.Font = UiTheme.SmallBoldFont;
+                var stateColor = row.IsInSync
+                    ? UiTheme.Success
+                    : (row.IsClashResolvedReadyToPull
+                        ? UiTheme.Success
+                        : (row.IsClashReopened ? UiTheme.Danger : UiTheme.Warn));
+                e.CellStyle.ForeColor = stateColor;
+                e.CellStyle.SelectionForeColor = stateColor;
             }
         }
 
@@ -424,6 +521,17 @@ namespace BIMIssueManager.AddIn.Presentation
                 : _allRows.ToList();
 
             _bindingSource.DataSource = new BindingList<ClashSyncRow>(_visibleRows);
+            UpdateSummaryAndButtons();
+        }
+
+        private void SelectResolvedVisible()
+        {
+            foreach (var row in _visibleRows)
+            {
+                row.IsSelected = row.IsClashResolvedReadyToPull;
+            }
+
+            _grid.Refresh();
             UpdateSummaryAndButtons();
         }
 
@@ -454,22 +562,85 @@ namespace BIMIssueManager.AddIn.Presentation
 
         private void UpdateSummaryAndButtons()
         {
+            var direction = GetSelectedDirection();
+            var isPush = direction == ClashSyncDirection.PushToClashDetective;
+            var hasFieldSelected = _syncStatusCheckBox.Checked || _syncAssigneeCheckBox.Checked;
+            var pullBlockedByReadOnly = !isPush && _database.IsReadOnly;
+
             var totalLinked = _allRows.Count;
             var outOfSync = _allRows.Count(r => r.IsClashFound && !r.IsInSync);
+            var resolvedReadyTotal = _allRows.Count(r => r.IsClashResolvedReadyToPull);
+            var reopenedTotal = _allRows.Count(r => r.IsClashReopened);
+            var resolvedReadyVisible = _visibleRows.Count(r => r.IsClashResolvedReadyToPull);
             var selectedCount = _visibleRows.Count(r => r.IsSelected && r.IsClashFound);
 
             _summaryLabel.Text = Loc.TextFormat(
-                "Linked Clash Issues: {0} \u00B7 Out of Sync: {1} \u00B7 Selected: {2}",
-                "ประเด็น Clash ที่เชื่อมไว้: {0} \u00B7 ยังไม่ตรงกัน: {1} \u00B7 เลือกอยู่: {2}",
+                "Clash Issues: {0} \u00B7 Out of Sync: {1} (Resolved: {2} \u00B7 Re-opened: {3}) \u00B7 Selected: {4}",
+                "ประเด็น Clash: {0} \u00B7 ไม่ตรงกัน: {1} (Clash Resolved: {2} \u00B7 Re-opened: {3}) \u00B7 เลือกอยู่: {4}",
                 totalLinked,
                 outOfSync,
+                resolvedReadyTotal,
+                reopenedTotal,
                 selectedCount);
 
-            _syncButton.Text = Loc.TextFormat(
-                "Sync Selected ({0})",
-                "ซิงค์ที่เลือก ({0})",
-                selectedCount);
-            _syncButton.Enabled = selectedCount > 0;
+            _selectResolvedButton.Text = Loc.TextFormat(
+                "Select Resolved Clashes ({0})",
+                "เลือกเฉพาะที่ Clash Resolved ({0})",
+                resolvedReadyVisible);
+            _selectResolvedButton.Enabled = resolvedReadyVisible > 0;
+            _selectResolvedButton.BackColor = resolvedReadyVisible > 0 ? UiTheme.SuccessSoft : UiTheme.SurfaceAlt;
+            _selectResolvedButton.ForeColor = resolvedReadyVisible > 0 ? UiTheme.Success : UiTheme.Ink3;
+            _selectResolvedButton.FlatAppearance.BorderColor = resolvedReadyVisible > 0 ? UiTheme.Success : UiTheme.LineStrong;
+
+            if (isPush)
+            {
+                _bannerPanel.BackColor = UiTheme.WarnSoft;
+                _bannerLabel.ForeColor = UiTheme.Warn;
+                _bannerLabel.Text = Loc.Text(
+                    "Warning (Push mode): Issue statuses/assignees in BIM Issue Manager will overwrite Clash Detective results — avoid overwriting Resolved clashes.",
+                    "คำเตือน (โหมด Push): สถานะใน BIM Issue Manager จะถูกส่งไปเขียนทับผล Clash Detective ในโมเดล — โปรดตรวจสอบว่าไม่ได้ทับรายการที่ Clash แก้ไขแล้ว (Resolved)");
+                _syncButton.Text = Loc.TextFormat(
+                    "Push Overwrite to Clash ({0})",
+                    "ส่งออกทับ Clash Detective ({0})",
+                    selectedCount);
+                _syncButton.BackColor = UiTheme.Warn;
+                _syncButton.ForeColor = UiTheme.Surface;
+                _syncButton.FlatStyle = FlatStyle.Flat;
+                _syncButton.FlatAppearance.BorderColor = UiTheme.Warn;
+            }
+            else if (pullBlockedByReadOnly)
+            {
+                _bannerPanel.BackColor = UiTheme.DangerSoft;
+                _bannerLabel.ForeColor = UiTheme.Danger;
+                var lockDetail = string.IsNullOrWhiteSpace(_database.LockOwnerDisplay)
+                    ? Loc.Text("read-only permissions", "สิทธิ์อ่านอย่างเดียว")
+                    : _database.LockOwnerDisplay;
+                _bannerLabel.Text = Loc.TextFormat(
+                    "Read-only database ({0}): Pull is disabled until you hold write access or acquire the lock.",
+                    "ฐานข้อมูลอยู่ในโหมดอ่านอย่างเดียว ({0}): ปิดการดึงข้อมูล (Pull) ชั่วคราวจนกว่าจะได้สิทธิ์แก้ไข",
+                    lockDetail);
+                _syncButton.Text = Loc.TextFormat(
+                    "Pull Selected to Issues ({0})",
+                    "ดึงสถานะที่เลือกเข้าประเด็น ({0})",
+                    selectedCount);
+                UiTheme.StylePrimaryButton(_syncButton);
+            }
+            else
+            {
+                _bannerPanel.BackColor = UiTheme.InfoSoft;
+                _bannerLabel.ForeColor = UiTheme.Info;
+                _bannerLabel.Text = Loc.Text(
+                    "Safe mode (Default): Pulls the latest progress from Clash Detective (such as clashes Resolved after an NWC update) into BIM Issue Manager with History.",
+                    "โหมดปลอดภัย (ค่าเริ่มต้น): ดึงความคืบหน้าล่าสุดจาก Clash Detective (เช่น รายการที่ NWC อัปเดตจน Resolved แล้ว) มาอัปเดตลง BIM Issue Manager พร้อมบันทึก History");
+                _syncButton.Text = Loc.TextFormat(
+                    "Pull Selected to Issues ({0})",
+                    "ดึงสถานะที่เลือกเข้าประเด็น ({0})",
+                    selectedCount);
+                UiTheme.StylePrimaryButton(_syncButton);
+            }
+
+            _bannerPanel.Invalidate();
+            _syncButton.Enabled = selectedCount > 0 && hasFieldSelected && !pullBlockedByReadOnly;
         }
 
         private void SyncButton_Click(object sender, EventArgs e)
@@ -483,7 +654,47 @@ namespace BIMIssueManager.AddIn.Presentation
                 return;
             }
 
-            var direction = (ClashSyncDirection)Math.Max(0, _directionSelector.SelectedIndex);
+            var syncStatus = _syncStatusCheckBox.Checked;
+            var syncAssignee = _syncAssigneeCheckBox.Checked;
+            if (!syncStatus && !syncAssignee)
+            {
+                return;
+            }
+
+            var direction = GetSelectedDirection();
+            if (direction == ClashSyncDirection.PullFromClashDetective && _database.IsReadOnly)
+            {
+                UpdateSummaryAndButtons();
+                return;
+            }
+
+            if (direction == ClashSyncDirection.PushToClashDetective && syncStatus)
+            {
+                var overwriteDoneCount = selected.Count(r =>
+                    !r.IsStatusMatch
+                    && (r.ClashStatus == ClashResultStatus.Resolved || r.ClashStatus == ClashResultStatus.Approved)
+                    && r.IssueStatus != IssueStatus.Resolved
+                    && r.IssueStatus != IssueStatus.Closed);
+                if (overwriteDoneCount > 0)
+                {
+                    var confirm = MessageBox.Show(
+                        this,
+                        Loc.TextFormat(
+                            "{0} selected issue(s) are currently marked Resolved or Approved in Navisworks Clash Detective.{1}{1}Push anyway and overwrite those Clash Detective statuses back to Open/Reviewed?",
+                            "มี {0} รายการที่ใน Navisworks Clash Detective มีสถานะเป็น Resolved หรือ Approved อยู่แล้ว{1}{1}ยืนยันส่งสถานะจาก BIM Issue Manager ไปเขียนทับกลับหรือไม่?",
+                            overwriteDoneCount,
+                            Environment.NewLine),
+                        Loc.Text("Confirm Push Overwrite", "ยืนยันการเขียนทับผล Clash Detective"),
+                        MessageBoxButtons.YesNo,
+                        MessageBoxIcon.Warning,
+                        MessageBoxDefaultButton.Button2);
+                    if (confirm != DialogResult.Yes)
+                    {
+                        return;
+                    }
+                }
+            }
+
             var synced = 0;
             var errors = new List<string>();
 
@@ -497,7 +708,13 @@ namespace BIMIssueManager.AddIn.Presentation
                     if (direction == ClashSyncDirection.PushToClashDetective)
                     {
                         string errorMessage;
-                        if (ClashIntegrationService.TryPushIssueToClash(_document, row.Issue, out errorMessage))
+                        if (ClashIntegrationService.TryPushIssueToClash(
+                            _document,
+                            row.Issue,
+                            out errorMessage,
+                            syncStatus,
+                            syncAssignee,
+                            preserveResolvedClashStatus: false))
                         {
                             synced++;
                         }
@@ -516,7 +733,9 @@ namespace BIMIssueManager.AddIn.Presentation
                             row.Issue,
                             row.ClashItem,
                             out changed,
-                            out errorMessage))
+                            out errorMessage,
+                            syncStatus,
+                            syncAssignee))
                         {
                             if (changed)
                             {
