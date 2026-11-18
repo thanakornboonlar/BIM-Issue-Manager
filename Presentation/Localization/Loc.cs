@@ -39,7 +39,9 @@ namespace BIMIssueManager.AddIn.Presentation.Localization
             return _current.Clone();
         }
 
-        public static void EnsureInitialized()
+        public static void EnsureInitialized() => EnsureInitialized(null);
+
+        internal static void EnsureInitialized(AppSettings initialSettings)
         {
             if (_initialized)
             {
@@ -47,7 +49,7 @@ namespace BIMIssueManager.AddIn.Presentation.Localization
             }
 
             _initialized = true;
-            _current = AppSettingsService.Load() ?? new AppSettings();
+            _current = initialSettings?.Clone() ?? AppSettingsService.Load() ?? new AppSettings();
         }
 
         public static void ReloadFromDisk()

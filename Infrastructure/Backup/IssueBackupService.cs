@@ -645,12 +645,14 @@ namespace BIMIssueManager.AddIn.Infrastructure.Backup
                 _database.EnsureWritable();
                 StorageRecovery.Mark(restoreDirectory, "swap.intent", Directory.Exists(currentAttachments) ? "restore-with-files" : "restore");
                 _database.EnsureStorageOwnership();
+                StorageRecovery.TestCheckpoint?.Invoke("restore.intent");
                 File.Move(_database.DatabasePath, oldDatabase);
                 StorageRecovery.TestCheckpoint?.Invoke("restore.old");
                 _database.EnsureStorageOwnership();
                 if (Directory.Exists(currentAttachments))
                 {
                     Directory.Move(currentAttachments, oldAttachments);
+                    StorageRecovery.TestCheckpoint?.Invoke("restore.old-files");
                 }
 
                 _database.EnsureStorageOwnership();
@@ -658,6 +660,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.Backup
                 StorageRecovery.TestCheckpoint?.Invoke("restore.new");
                 _database.EnsureStorageOwnership();
                 Directory.Move(stagedAttachments, currentAttachments);
+                StorageRecovery.TestCheckpoint?.Invoke("restore.files");
 
                 // Validate the installed files before discarding the originals. Any failure
                 // stays inside this rollback boundary and restores both database and attachments.

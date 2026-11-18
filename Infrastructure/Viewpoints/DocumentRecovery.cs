@@ -184,7 +184,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.Viewpoints
                 catch (XmlException e) { throw new InvalidDataException("Unreadable viewpoint record: " + path, e); }
                 input.Close();
                 var kind = (string)record.Attribute("kind");
-                if ((string)record.Attribute("database") != db.Owner.DatabaseId.ToString("D") || (string)record.Attribute("storage") != db.Owner.StorageHash || record.Name != "viewpoint" || (kind != "save" && kind != "delete") ||
+                if (!db.Owner.MatchesJournalScope(record) || record.Name != "viewpoint" || (kind != "save" && kind != "delete") ||
                     !Guid.TryParse((string)record.Attribute("issue"), out var issue) || path != Record(db, issue) ||
                     !Guid.TryParse((string)record.Attribute("old"), out var old) ||
                     !Guid.TryParse((string)record.Attribute("new"), out var next) ||

@@ -559,27 +559,10 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
             using (var connection = OpenWriteConnection())
             using (var transaction = connection.BeginTransaction())
             {
-                using (var command = connection.CreateCommand())
+                if (ContainsSourceReference(connection, transaction, issue.SourceType, issue.SourceReference))
                 {
-                    command.Transaction = transaction;
-                    command.CommandText =
-                        @"SELECT 1
-                          FROM Issues
-                          WHERE SourceType = @SourceType
-                            AND SourceReference = @SourceReference
-                          LIMIT 1;";
-                    command.Parameters.AddWithValue(
-                        "@SourceType",
-                        issue.SourceType.ToString());
-                    command.Parameters.AddWithValue(
-                        "@SourceReference",
-                        issue.SourceReference);
-
-                    if (command.ExecuteScalar() != null)
-                    {
-                        transaction.Commit();
-                        return false;
-                    }
+                    transaction.Commit();
+                    return false;
                 }
 
                 var issueNumber = InsertIssue(connection, transaction, issue);
@@ -617,37 +600,27 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
             return pending;
         }
 
-        internal bool VerifySyncPackage(Guid package, string digest, bool register)
-        {
-            using var c = register ? OpenWriteConnection() : OpenConnection();
-            using var cmd = c.CreateCommand();
-            cmd.Parameters.AddWithValue("@id", package.ToString("D"));
-            cmd.Parameters.AddWithValue("@digest", digest);
-            if (register)
-            {
-                cmd.CommandText = "INSERT OR IGNORE INTO SyncPackages VALUES(@id,@digest)";
-                cmd.ExecuteNonQuery();
-            }
-            cmd.CommandText = "SELECT Digest FROM SyncPackages WHERE Id=@id";
-            var stored = cmd.ExecuteScalar() as string;
-            if (stored != null && stored != digest) throw new InvalidDataException("Package ID already belongs to different content.");
-            return stored != null;
-        }
+        internal bool VerifySyncPackage(Guid package, string digest, bool register) =>
+            VerifyDigest("SyncPackages", package, digest, register, "Package ID already belongs to different content.");
 
-        internal void VerifyBcfTopic(Guid topic, string digest, bool register)
+        internal void VerifyBcfTopic(Guid topic, string digest, bool register) =>
+            VerifyDigest("BcfTopics", topic, digest, register, "BCF topic identity conflict for " + topic);
+
+        private bool VerifyDigest(string table, Guid id, string digest, bool register, string conflict)
         {
-            using var c = register ? OpenWriteConnection() : OpenConnection();
-            using var cmd = c.CreateCommand();
-            cmd.Parameters.AddWithValue("@id", topic.ToString("D"));
-            cmd.Parameters.AddWithValue("@digest", digest);
+            using var connection = register ? OpenWriteConnection() : OpenConnection();
+            using var command = connection.CreateCommand();
+            command.Parameters.AddWithValue("@id", id.ToString("D"));
             if (register)
             {
-                cmd.CommandText = "INSERT OR IGNORE INTO BcfTopics VALUES(@id,@digest)";
-                cmd.ExecuteNonQuery();
+                command.Parameters.AddWithValue("@digest", digest);
+                command.CommandText = $"INSERT OR IGNORE INTO {table}(Id,Digest) VALUES(@id,@digest)";
+                command.ExecuteNonQuery();
             }
-            cmd.CommandText = "SELECT Digest FROM BcfTopics WHERE Id=@id";
-            if (cmd.ExecuteScalar() is string prior && prior != digest)
-                throw new InvalidDataException("BCF topic identity conflict for " + topic);
+            command.CommandText = $"SELECT Digest FROM {table} WHERE Id=@id";
+            var stored = command.ExecuteScalar() as string;
+            if (stored != null && stored != digest) throw new InvalidDataException(conflict);
+            return stored != null;
         }
 
         internal void CompleteBcfImport(Guid issue)
@@ -786,19 +759,8 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
                     nameof(sourceReference));
             }
 
-            using (var connection = OpenConnection())
-            using (var command = connection.CreateCommand())
-            {
-                command.CommandText =
-                    @"SELECT 1
-                      FROM Issues
-                      WHERE SourceType = @SourceType
-                        AND SourceReference = @SourceReference
-                      LIMIT 1;";
-                command.Parameters.AddWithValue("@SourceType", sourceType.ToString());
-                command.Parameters.AddWithValue("@SourceReference", SourceIdentity.Normalize(sourceType, sourceReference));
-                return command.ExecuteScalar() != null;
-            }
+            using var connection = OpenConnection();
+            return ContainsSourceReference(connection, null, sourceType, sourceReference);
         }
 
         public void Update(Issue issue) => Update(issue, null);
@@ -3518,11 +3480,6 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
                 return connection;
             }
             catch { operation.Dispose(); throw; }
-        }
-
-        private static string GetDatabasePath(string modelKey)
-        {
-            return DatabaseStorageResolver.GetLocalAppDataDatabasePath(modelKey);
         }
 
         internal static string GetModelKeyHash(string modelKey)

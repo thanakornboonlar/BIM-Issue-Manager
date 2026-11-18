@@ -26,15 +26,21 @@ namespace BIMIssueManager.RegressionTests
             bitmap.SetPixel(0, 0, Color.Red);
             Action<string> crash = reached =>
             {
-                if (reached == point || point == "attachment." + reached || point == "sync." + reached || point == "batch." + reached)
+                if (reached == point || point == "attachment." + reached || point == "sync." + reached || point == "batch." + reached || point == "clone." + reached || point == "rebind." + reached)
                 {
                     File.WriteAllText(Path.Combine(root, "reached"), point);
                     Process.GetCurrentProcess().Kill();
                 }
             };
-            MediaJournal.TestCheckpoint = crash;
-            StorageRecovery.TestCheckpoint = crash;
+            using var hooks = new Checkpoints(crash, crash);
             if (point.StartsWith("restore.")) new IssueBackupService(db, Path.Combine(root, "test-model.nwf")).RestoreBackup(Path.Combine(root, "source.bimbackup"));
+            else if (point == "clone.copy.files" || point == "rebind.copy.files")
+            {
+                var target = Path.Combine(root, "renamed.nwf");
+                var destination = DatabaseStorageResolver.TryResolveSiblingPath(target);
+                if (point == "clone.copy.files") db.CloneForModel(destination, target);
+                else db.RebindForModel(destination, target);
+            }
             else if (point == "copy.files") db.CopyDatabaseTo(Path.Combine(root, "destination", "issues.db"));
             else if (point.StartsWith("attachment.")) new IssueAttachmentService(db).AddAttachment(issue.Id, Path.Combine(root, "source.txt"));
             else if (point.StartsWith("sync.")) ImportSync(root, db);
@@ -48,14 +54,13 @@ namespace BIMIssueManager.RegressionTests
         private static void Crash(Scope scope, string point)
         {
             scope.Database.Dispose();
-            var info = new ProcessStartInfo(typeof(Program).Assembly.Location,
-                "--media-crash \"" + scope.Root + "\" " + point) { UseShellExecute = false, CreateNoWindow = true };
-            var scratch = Path.Combine(scope.Root, "worker-temp");
-            Directory.CreateDirectory(scratch);
-            info.EnvironmentVariables["TEMP"] = scratch;
-            info.EnvironmentVariables["TMP"] = scratch;
-            using var child = Process.Start(info);
-            if (!child.WaitForExit(20000)) { child.Kill(); child.WaitForExit(5000); throw new TimeoutException(point); }
+            using var child = StartWorker(scope, "--media-crash", point);
+            if (!child.WaitForExit(20000))
+            {
+                StopWorker(child);
+                throw new TimeoutException("Worker missed " + point + ", PID " + child.Id);
+            }
+            True(File.Exists(Path.Combine(scope.Root, "reached")), "Worker exited " + child.ExitCode + " before " + point);
             Equal(point, File.ReadAllText(Path.Combine(scope.Root, "reached")));
         }
 
@@ -74,7 +79,7 @@ namespace BIMIssueManager.RegressionTests
         {
             foreach (var point in new[] { "add.staged", "add.published", "add.committed",
                 "replace.staged", "replace.published", "replace.committed", "remove.published", "remove.committed" })
-                Run("Crash recovery at " + point, scope =>
+                RunProcess("Crash recovery at " + point, scope =>
                 {
                     SeedLive(scope);
                     var issue = scope.Database.GetAll().Single();
@@ -102,8 +107,8 @@ namespace BIMIssueManager.RegressionTests
                         Equal(0, Directory.GetFiles(Path.Combine(Path.GetDirectoryName(reopened.DatabasePath), ".bim-recovery")).Length);
                     }
                 });
-            foreach (var point in new[] { "restore.old", "restore.new", "restore.validated" })
-                Run("Interrupted restore at " + point, scope =>
+            foreach (var point in new[] { "restore.intent", "restore.old", "restore.old-files", "restore.new", "restore.files", "restore.validated" })
+                RunProcess("Interrupted restore at " + point, scope =>
                 {
                     SeedLive(scope);
                     scope.Backups.CreateBackup(Path.Combine(scope.Root, "source.bimbackup"));
@@ -121,7 +126,7 @@ namespace BIMIssueManager.RegressionTests
                         Equal(1, Directory.GetFiles(dir, "pre-restore-*.bimbackup").Length);
                     }
                 });
-            Run("Interrupted copy publishes only complete destination on retry", scope =>
+            RunProcess("Interrupted copy publishes only complete destination on retry", scope =>
             {
                 SeedLive(scope);
                 var destination = Path.Combine(scope.Root, "destination", "issues.db");
@@ -134,7 +139,7 @@ namespace BIMIssueManager.RegressionTests
                 Equal(0, Directory.GetDirectories(Path.GetDirectoryName(destination), ".copy-*").Length);
             });
             foreach (var point in new[] { "add.staged", "add.published", "add.committed" })
-                Run("Attachment crash at " + point, scope =>
+                RunProcess("Attachment crash at " + point, scope =>
                 {
                     SeedLive(scope);
                     File.WriteAllText(Path.Combine(scope.Root, "source.txt"), "contents");
@@ -149,7 +154,7 @@ namespace BIMIssueManager.RegressionTests
                     Equal(0, Directory.GetFiles(Path.Combine(Path.GetDirectoryName(reopened.DatabasePath), ".bim-recovery")).Length);
                 });
             foreach (var point in new[] { "remove.published", "remove.committed" })
-                Run("Batch delete recovery at " + point, scope =>
+                RunProcess("Batch delete recovery at " + point, scope =>
                 {
                     var service = new IssueImageService(scope.Database);
                     using var bitmap = new Bitmap(2, 2);
@@ -168,7 +173,7 @@ namespace BIMIssueManager.RegressionTests
                     Equal(2 - expected, reopened.GetDeletedIssueTombstones().Count);
                     Equal(expected, Directory.GetFiles(reopened.ImageStorageDirectory, "*.png", SearchOption.AllDirectories).Length);
                 });
-            Run("Killed sync media import resumes without duplicate history or rows", scope =>
+            RunProcess("Killed sync media import resumes without duplicate history or rows", scope =>
             {
                 var db = scope.Database;
                 var empty = Path.Combine(scope.Root, "before-sync.bimbackup");
@@ -196,7 +201,7 @@ namespace BIMIssueManager.RegressionTests
                 var file = reopened.GetIssueAttachments(source.Id).Single();
                 Equal("sync bytes", File.ReadAllText(new IssueAttachmentService(reopened).GetAttachmentPath(file)));
             });
-            Run("Excel workbook retry keeps one row", scope =>
+            RunFiles("Excel workbook retry keeps one row", scope =>
             {
                 var excel = new IssueExcelService();
                 var book = Path.Combine(scope.Root, "issues.xlsx");
@@ -208,7 +213,7 @@ namespace BIMIssueManager.RegressionTests
                 }
                 Equal(1, scope.Database.GetAll().Count);
             });
-            Run("BCF topic and clash source keep stable identity on retry", scope =>
+            RunFiles("BCF topic and clash source keep stable identity on retry", scope =>
             {
                 var path = Path.Combine(scope.Root, "topic.bcfzip");
                 var topic = Guid.NewGuid();
@@ -227,51 +232,48 @@ namespace BIMIssueManager.RegressionTests
                 }
                 Equal(2, scope.Database.GetAll().Count);
             });
-            Run("Lost ownership prevents publication and permits a new writer to recover", scope =>
+            RunFiles("Lost ownership prevents publication and permits a new writer to recover", scope =>
             {
                 SeedLive(scope);
                 var id = scope.Database.GetAll().Single().Id;
                 using var bitmap = new Bitmap(2, 2);
-                MediaJournal.TestCheckpoint = point => { if (point == "add.staged") scope.Database.ReleaseWriteLock(); };
-                try { Throws<InvalidOperationException>(() => new IssueImageService(scope.Database).AddSnapshot(id, bitmap)); }
-                finally { MediaJournal.TestCheckpoint = null; }
+                using (new Checkpoints(point => { if (point == "add.staged") scope.Database.ReleaseWriteLock(); }))
+                    Throws<InvalidOperationException>(() => new IssueImageService(scope.Database).AddSnapshot(id, bitmap));
                 using var next = scope.OpenDatabase();
                 Equal(0, next.GetIssueImages(id).Count);
                 Equal(0, Directory.GetFiles(next.ImageStorageDirectory, "*.png", SearchOption.AllDirectories).Length);
             });
             foreach (var invalid in new[] { "oversized", "unknown", "traversal" })
-                Run("Recovery rejects " + invalid, scope =>
+                RunFiles("Recovery rejects " + invalid, scope =>
                 {
                     var root = Path.Combine(Path.GetDirectoryName(scope.Database.DatabasePath), ".bim-recovery");
                     Directory.CreateDirectory(root);
                     var id = Guid.NewGuid();
                     var file = Path.Combine(root, id.ToString("N") + ".xml");
-                    var doc = new XElement("media", new XAttribute("database", scope.Database.Owner.DatabaseId), new XAttribute("storage", scope.Database.Owner.StorageHash), new XAttribute("id", id), new XAttribute("kind", invalid == "unknown" ? "other" : "add"),
-                        new XAttribute("owner", Guid.NewGuid()), new XAttribute("utc", DateTime.UtcNow.ToString("O")), new XAttribute("phase", "prepared"),
-                        new XElement("path", invalid == "traversal" ? "../outside" : "images/" + id + "/" + id + ".png"));
+                    var doc = MediaRecord(scope.Database.Owner, id, invalid == "unknown" ? "other" : "add",
+                        invalid == "traversal" ? "../outside" : IssueDatabase.GetRelativeImagePath(id, id));
                     File.WriteAllText(file, invalid == "oversized" ? new string('x', 1024*1024+1) : doc.ToString());
                     Throws<InvalidDataException>(() => scope.Database.Add(new Issue("rejected")));
                     True(File.Exists(file), "Evidence retained");
                 });
             foreach (var boundary in new[] { "add.prepared", "add.staged", "add.published", "add.committed" })
-                Run("Storage I/O failure at " + boundary, scope =>
+                RunFiles("Storage I/O failure at " + boundary, scope =>
                 {
                     SeedLive(scope);
                     var owner = scope.Database.GetAll().Single().Id;
                     var source = Path.Combine(scope.Root, "sample.txt");
                     File.WriteAllText(source, "test bytes");
-                    MediaJournal.TestCheckpoint = point => { if (point == boundary) throw new IOException("Injected I/O failure"); };
                     var service = new IssueAttachmentService(scope.Database);
                     var id = Guid.NewGuid();
-                    try { Throws<IOException>(() => service.AddAttachment(owner, source, id)); }
-                    finally { MediaJournal.TestCheckpoint = null; }
+                    using (new Checkpoints(point => { if (point == boundary) throw new IOException("Injected I/O failure"); }))
+                        Throws<IOException>(() => service.AddAttachment(owner, source, id));
                     Equal(boundary == "add.committed" ? 1 : 0, service.GetAttachments(owner).Count);
                     var saved = service.AddAttachment(owner, source, id);
                     Equal(id, service.AddAttachment(owner, source, id).Id);
                     Equal(1, service.GetAttachments(owner).Count);
                     Equal("test bytes", File.ReadAllText(service.GetAttachmentPath(saved)));
                 });
-            Run("Committed attachment survives failed journal cleanup and restore", scope =>
+            RunFiles("Committed attachment survives failed journal cleanup and restore", scope =>
             {
                 SeedLive(scope);
                 var db = scope.Database;
@@ -282,11 +284,11 @@ namespace BIMIssueManager.RegressionTests
                 File.WriteAllText(source, "keep");
                 var journal = Path.Combine(Path.GetDirectoryName(db.DatabasePath), ".bim-recovery");
                 FileStream hold = null;
-                MediaJournal.TestCheckpoint = point =>
+                var hooks = new Checkpoints(point =>
                 {
                     if (point == "add.committed")
                         hold = File.Open(Directory.GetFiles(journal, "*.xml").Single(), FileMode.Open, FileAccess.Read, FileShare.Read);
-                };
+                });
                 try
                 {
                     Throws<IOException>(() => new IssueAttachmentService(db).AddAttachment(issue.Id, source));
@@ -294,7 +296,7 @@ namespace BIMIssueManager.RegressionTests
                     Throws<IOException>(() => scope.Backups.RestoreBackup(backup));
                     Equal(0, Directory.GetFiles(Path.GetDirectoryName(db.DatabasePath), "pre-restore-*").Length);
                 }
-                finally { MediaJournal.TestCheckpoint = null; hold?.Dispose(); }
+                finally { hooks.Dispose(); hold?.Dispose(); }
                 var safety = scope.Backups.RestoreBackup(backup);
                 Equal(0, Directory.GetFiles(journal).Length);
                 Equal(0, db.GetIssueAttachments(issue.Id).Count);
@@ -302,7 +304,7 @@ namespace BIMIssueManager.RegressionTests
                 var service = new IssueAttachmentService(db);
                 Equal("keep", File.ReadAllText(service.GetAttachmentPath(service.GetAttachments(issue.Id).Single())));
             });
-            Run("Failed SQLite delete restores both staged attachment and image", scope =>
+            RunFiles("Failed SQLite delete restores both staged attachment and image", scope =>
             {
                 var issue = new Issue("Protected");
                 var db = scope.Database;
@@ -324,7 +326,7 @@ namespace BIMIssueManager.RegressionTests
                 Equal(Color.Blue.ToArgb(), before.GetPixel(0,0).ToArgb());
                 Equal(0, Directory.GetFiles(Path.Combine(Path.GetDirectoryName(db.DatabasePath), ".bim-recovery")).Length);
             });
-            Run("Clash import receipt survives retry and preserves subsequent user edits", scope =>
+            RunFiles("Clash import receipt survives retry and preserves subsequent user edits", scope =>
             {
                 var issue = new Issue("Clash", sourceType: IssueSourceType.Clash, sourceReference: "test-guid");
                 var db = scope.Database;
@@ -338,7 +340,7 @@ namespace BIMIssueManager.RegressionTests
                 Equal(1, db.GetHistory(issue.Id).Count(h => h.Id == receipt));
                 Equal(1, db.GetComments(issue.Id).Count);
             });
-            Run("Pending document prevents storage replacement", scope =>
+            RunFiles("Pending document prevents storage replacement", scope =>
             {
                 SeedLive(scope);
                 var db = scope.Database;
@@ -353,7 +355,7 @@ namespace BIMIssueManager.RegressionTests
                 Throws<IOException>(() => db.CopyDatabaseTo(Path.Combine(scope.Root, "target", "issues.db")));
                 Equal("Live issue", db.GetAll().Single().Title);
             });
-            Run("Malformed recovery blocks a writer and preserves evidence", scope =>
+            RunFiles("Malformed recovery blocks a writer and preserves evidence", scope =>
             {
                 var root = Path.Combine(Path.GetDirectoryName(scope.Database.DatabasePath), ".bim-recovery");
                 Directory.CreateDirectory(root);

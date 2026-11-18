@@ -1,15 +1,14 @@
 using System;
 using System.Data.SQLite;
 using System.IO;
-using System.IO.Compression;
 using System.Linq;
 using System.Reflection;
-using System.Xml.Linq;
 using Autodesk.Navisworks.Api.Clash;
 using BIMIssueManager.AddIn.Domain;
 using BIMIssueManager.AddIn.Infrastructure.Backup;
 using BIMIssueManager.AddIn.Infrastructure.Clash;
 using BIMIssueManager.AddIn.Infrastructure.SQLite;
+using BIMIssueManager.AddIn.Presentation.Localization;
 
 namespace BIMIssueManager.RegressionTests
 {
@@ -18,52 +17,68 @@ namespace BIMIssueManager.RegressionTests
         private const string IssueId = "11111111-1111-1111-1111-111111111111";
         private const string ImageId = "22222222-2222-2222-2222-222222222222";
         private const string Stamp = "2026-01-02T03:04:05.0000000Z";
+        private enum Suite { Pure, SQLite, Files, Process }
+        private static Suite? _selectedSuite;
         private static int _passed;
         private static int _failed;
 
         private static int Main(string[] args)
         {
-            if (args.Length == 3 && args[0] == "--lock-worker") return LockWorker(args[1], args[2]);
+            Loc.EnsureInitialized(new AppSettings());
+            if (args.Length == 3 && !string.Equals(args[1], Environment.GetEnvironmentVariable("BIM_REGRESSION_WORKER_ROOT"), StringComparison.Ordinal))
+                return 2;
+            if (args.Length == 3 && args[0] == "--lock-worker" && new[] { "worker0", "worker1", "worker2", "worker3" }.Contains(args[2])) return LockWorker(args[1], args[2]);
             if (args.Length == 3 && args[0] == "--media-crash") return MediaCrashWorker(args[1], args[2]);
+            if (args.Length != 0)
+            {
+                if (args.Length != 2 || args[0] != "--suite" ||
+                    !Enum.GetNames(typeof(Suite)).Contains(args[1], StringComparer.OrdinalIgnoreCase))
+                {
+                    Console.Error.WriteLine("Usage: BIMIssueManager.RegressionTests [--suite pure|sqlite|files|process]");
+                    return 2;
+                }
+                _selectedSuite = (Suite)Enum.Parse(typeof(Suite), args[1], true);
+            }
+            RunBoundaryTests();
             RunIdentityTests();
             RunRecoveryTests();
             RunSharedStorageTests();
-            Run("Fresh database initializes at v18", scope =>
+            RunSqlite("Fresh database initializes at v18", scope =>
                 Equal(18L, Scalar(scope.Database.DatabasePath, "SELECT Version FROM SchemaInfo")));
             for (var version = 1; version <= 18; version++)
             {
                 var captured = version;
-                Run("Initialization upgrades v" + captured, scope => TestInitialization(scope, captured));
+                RunSqlite("Initialization upgrades v" + captured, scope => TestInitialization(scope, captured));
             }
             foreach (var version in new[] { 8, 10, 16, 17 })
             {
                 var captured = version;
-                Run("Restore v" + captured + " preserves data and supports current writes",
+                RunFiles("Restore v" + captured + " preserves data and supports current writes",
                     scope => TestRestore(scope, captured));
             }
             foreach (var version in new[] { 8, 16 })
             {
                 var captured = version;
-                Run("Failed migration v" + captured + " rolls back every step",
+                RunSqlite("Failed migration v" + captured + " rolls back every step",
                     scope => TestMigrationRollback(scope, captured));
-                Run("Failed restore migration v" + captured + " preserves live files",
+                RunFiles("Failed restore migration v" + captured + " preserves live files",
                     scope => TestRejectedRestore(scope, captured,
                         "CREATE TABLE Issues_v17 (Sentinel TEXT);", captured));
             }
-            Run("Reject manifest/schema mismatch", scope => TestRejectedRestore(scope, 16, "", 17));
-            Run("Reject future schema", scope => TestRejectedRestore(scope, 17,
+            RunFiles("Reject manifest/schema mismatch", scope => TestRejectedRestore(scope, 16, "", 17));
+            RunFiles("Reject future schema", scope => TestRejectedRestore(scope, 17,
                 "UPDATE SchemaInfo SET Version=19;", 19));
-            Run("Reject v17 missing snapshots", scope => TestRejectedRestore(scope, 17,
+            RunFiles("Reject v17 missing snapshots", scope => TestRejectedRestore(scope, 17,
                 "DROP TABLE ClashTestSnapshots;", 17));
-            Run("Reject v17 missing comments", scope => TestRejectedRestore(scope, 17,
+            RunFiles("Reject v17 missing comments", scope => TestRejectedRestore(scope, 17,
                 "DROP TABLE IssueComments;", 17));
-            Run("Reject backup missing image", scope => TestRejectedRestore(scope, 17, "", 17, true));
-            Run("Post-swap schema failure restores database and attachments",
+            RunFiles("Reject backup missing image", scope => TestRejectedRestore(scope, 17, "", 17, true));
+            RunFiles("Post-swap schema failure restores database and attachments",
                 scope => TestReplacementRollback(scope, 16, false));
-            Run("Post-swap attachment failure restores database and attachments",
+            RunFiles("Post-swap attachment failure restores database and attachments",
                 scope => TestReplacementRollback(scope, 17, true));
-            Run("Issue/clash mapping and protected status matrix", scope => TestStatusMapping());
-            Run("Legacy status text mapping", scope =>
+            RunPure("Issue/clash mapping and protected status matrix", TestStatusMapping);
+            RunPure("Legacy status text mapping", () =>
             {
                 foreach (var text in new[] { "Resolved", "Approved", "Closed", " resolved " })
                 {
@@ -72,7 +87,7 @@ namespace BIMIssueManager.RegressionTests
                 }
             });
             Console.WriteLine("RESULT: " + _passed + " passed, " + _failed + " failed");
-            return _failed == 0 ? 0 : 1;
+            return _failed == 0 && _passed > 0 ? 0 : 1;
         }
 
         private static void TestInitialization(Scope scope, int version)
@@ -234,150 +249,20 @@ namespace BIMIssueManager.RegressionTests
             }
         }
 
-        private static string CreateFixture(Scope scope, int version)
-        {
-            var path = Path.Combine(scope.Root, Guid.NewGuid().ToString("N") + ".db");
-            var scripts = Directory.GetFiles(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "Fixtures"), "*.sql")
-                .OrderBy(file => file, StringComparer.Ordinal).ToArray();
-            Equal(18, scripts.Length);
-            for (var schema = 1; schema <= version; schema++)
-            {
-                Execute(path, File.ReadAllText(scripts[schema - 1]));
-                if (schema == 8)
-                {
-                    Execute(path, "INSERT INTO Issues (Id,Title,Description,Status,Priority,Assignee,CreatedAtUtc,"
-                        + "UpdatedAtUtc,SourceType,SourceReference,ViewpointReference,DueDate,Level,Location) VALUES ('"
-                        + IssueId + "','Historical issue','description','Resolved','High','Alice','" + Stamp
-                        + "','" + Stamp + "','Clash','test:result','viewpoint','2026-02-01','L02','Grid A');"
-                        + "INSERT INTO IssueImages VALUES ('" + ImageId + "','" + IssueId + "','"
-                        + ImageRelativePath() + "','" + Stamp + "');"
-                        + "INSERT INTO IssueHistory VALUES ('" + ImageId + "','" + IssueId + "','Created','Alice','"
-                        + Stamp + "');"
-                        + "INSERT INTO IssueHistoryChanges VALUES ('" + ImageId + "','Title',NULL,'Historical issue');");
-                }
-            }
-            if (version >= 16)
-            {
-                Execute(path, "UPDATE Issues SET RootCause='Design Conflict',PinX=1.5,PinY=2.5,PinZ=3.5,"
-                    + "IssueType='Clash',IssueSubtype='Hard Clash',StartDate='2026-01-01',IsPublished=0;"
-                    + "INSERT INTO IssueComments VALUES ('" + ImageId + "','" + IssueId + "','Alice','historic comment','" + Stamp + "');"
-                    + "INSERT INTO IssueWatchers VALUES ('" + IssueId + "','Bob');"
-                    + "INSERT INTO CustomFieldDefinitions (Id,Name,FieldType,CreatedAtUtc) VALUES ('" + ImageId + "','Discipline','Text','" + Stamp + "');"
-                    + "INSERT INTO IssueCustomFieldValues VALUES ('" + IssueId + "','" + ImageId + "','custom value');"
-                    + "INSERT INTO IssueAttachments VALUES ('" + ImageId + "','" + IssueId + "','note.txt','"
-                    + AttachmentRelativePath() + "',10,'" + Stamp + "');"
-                    + "INSERT INTO SavedFilterViews (Id,Name,CreatedAtUtc) VALUES ('" + ImageId + "','My filter','" + Stamp + "');"
-                    + "INSERT INTO SyncHistoryLog (Id,Direction,OccurredAtUtc) VALUES ('" + ImageId + "','Export','" + Stamp + "');"
-                    + "INSERT INTO DeletedIssueTombstones (IssueId,DeletedAtUtc) VALUES ('" + ImageId + "','" + Stamp + "');");
-            }
-            if (version == 18)
-            {
-                using var connection = Open(path);
-                using var transaction = connection.BeginTransaction();
-                scope.Database.Owner.Write(connection, transaction);
-                transaction.Commit();
-            }
-            if (version >= 17)
-                Execute(path, "INSERT INTO ClashTestSnapshots (TestOrder,TestGuid,TestName,CapturedAtUtc)"
-                    + " VALUES (0,'" + ImageId + "','Historical test','" + Stamp + "');");
-            Equal((long)version, Scalar(path, "SELECT Version FROM SchemaInfo"));
-            return path;
-        }
+        private static void RunPure(string name, Action test) => RunCase(Suite.Pure, name, test);
+        private static void RunSqlite(string name, Action<Scope> test) => RunScoped(Suite.SQLite, name, test);
+        private static void RunFiles(string name, Action<Scope> test) => RunScoped(Suite.Files, name, test);
+        private static void RunProcess(string name, Action<Scope> test) => RunScoped(Suite.Process, name, test);
 
-        private static string CreateArchive(Scope scope, string database, int version, bool omitImage = false)
-        {
-            var path = Path.Combine(scope.Root, Guid.NewGuid().ToString("N") + ".bimbackup");
-            var attachments = Convert.ToInt64(Scalar(database,
-                "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='IssueAttachments'")) > 0
-                && Convert.ToInt64(Scalar(database, "SELECT COUNT(*) FROM IssueAttachments")) > 0;
-            using (var zip = ZipFile.Open(path, ZipArchiveMode.Create))
-            {
-                var manifest = new XDocument(new XElement("BimIssueManagerBackup",
-                    new XAttribute("FormatVersion", 1),
-                    new XElement("DatabaseSchemaVersion", version),
-                    new XElement("ModelKeyHash", IssueDatabase.GetModelKeyHash(scope.ModelKey)),
-                    new XElement("AttachmentCount", (omitImage ? 0 : 1) + (attachments ? 1 : 0))));
-                using (var stream = zip.CreateEntry("manifest.xml").Open()) manifest.Save(stream);
-                zip.CreateEntryFromFile(database, "issues.db");
-                if (!omitImage) AddText(zip, "attachments/" + ImageRelativePath(), "fixture image");
-                if (attachments) AddText(zip, "attachments/" + AttachmentRelativePath(), "file bytes");
-            }
-            return path;
-        }
+        private static void RunScoped(Suite suite, string name, Action<Scope> test) =>
+            RunCase(suite, name, () => { using var scope = new Scope(); test(scope); });
 
-        private static void AssertCurrent(string path)
+        private static void RunCase(Suite suite, string name, Action test)
         {
-            Equal(18, IssueDatabase.CurrentSchemaVersion);
-            Equal(18L, Scalar(path, "SELECT Version FROM SchemaInfo"));
-            Equal("ok", Scalar(path, "PRAGMA integrity_check;"));
-            Equal(1L, Scalar(path, "SELECT COUNT(*) FROM sqlite_master WHERE name='ClashTestSnapshots'"));
-        }
-
-        private static string ImageRelativePath() => "images/" + IssueId + "/" + ImageId + ".png";
-        private static string AttachmentRelativePath() => "files/" + IssueId + "/" + ImageId + ".txt";
-        private static void SeedLive(Scope scope)
-        {
-            scope.Database.Add(new Issue("Live issue", "", IssueStatus.Open, IssuePriority.Normal));
-            WriteFile(Path.Combine(scope.Database.ImageStorageDirectory, "live.txt"), "live bytes");
-        }
-        private static void AddText(ZipArchive archive, string path, string text)
-        {
-            using (var writer = new StreamWriter(archive.CreateEntry(path).Open())) writer.Write(text);
-        }
-        private static void WriteFile(string path, string text)
-        {
-            Directory.CreateDirectory(Path.GetDirectoryName(path));
-            File.WriteAllText(path, text);
-        }
-        private static SQLiteConnection Open(string path)
-        {
-            var connection = new SQLiteConnection(new SQLiteConnectionStringBuilder
-                { DataSource = path, Version = 3, Pooling = false }.ToString());
-            connection.Open();
-            return connection;
-        }
-        private static void Execute(string path, string sql)
-        {
-            using (var connection = Open(path))
-            using (var command = connection.CreateCommand())
-            {
-                command.CommandText = sql;
-                command.ExecuteNonQuery();
-            }
-        }
-        private static object Scalar(string path, string sql)
-        {
-            using (var connection = Open(path))
-            using (var command = connection.CreateCommand())
-            {
-                command.CommandText = sql;
-                return command.ExecuteScalar();
-            }
-        }
-        private static void True(bool condition, string message)
-        {
-            if (!condition) throw new Exception(message);
-        }
-        private static void Equal(object expected, object actual)
-        {
-            if (!Equals(expected, actual))
-                throw new Exception("Expected " + expected + ", got " + actual);
-        }
-        private static void Throws<T>(Action action, Func<T, bool> predicate = null) where T : Exception
-        {
-            try { action(); }
-            catch (T error)
-            {
-                if (predicate == null || predicate(error)) return;
-                throw;
-            }
-            throw new Exception("Expected " + typeof(T).Name);
-        }
-        private static void Run(string name, Action<Scope> test)
-        {
+            if (_selectedSuite.HasValue && suite != _selectedSuite) return;
             try
             {
-                var run = System.Threading.Tasks.Task.Run(() => { using (var scope = new Scope()) test(scope); });
+                var run = System.Threading.Tasks.Task.Run(test);
                 if (!((IAsyncResult)run).AsyncWaitHandle.WaitOne(TimeSpan.FromSeconds(75)))
                 {
                     Console.Error.WriteLine("TIMEOUT " + name);
@@ -394,35 +279,5 @@ namespace BIMIssueManager.RegressionTests
             }
         }
 
-        private sealed class Scope : IDisposable
-        {
-            internal string Root { get; } = Path.Combine(Path.GetTempPath(),
-                "BIMR-" + Guid.NewGuid().ToString("N").Substring(0, 12));
-            internal string ModelKey => Path.Combine(Root, "test-model.nwf");
-            internal IssueDatabase Database { get; }
-            internal IssueBackupService Backups { get; }
-            internal Scope()
-            {
-                Directory.CreateDirectory(Root);
-                Database = OpenDatabase();
-                True(Database.DatabasePath.StartsWith(Root + Path.DirectorySeparatorChar,
-                    StringComparison.OrdinalIgnoreCase), "Database must stay in test directory");
-                Backups = new IssueBackupService(Database, ModelKey);
-            }
-            internal IssueDatabase OpenDatabase() =>
-                new IssueDatabase(ModelKey, DatabaseStorageMode.SharedSiblingFolder, null, false);
-            public void Dispose()
-            {
-                Database.Dispose();
-                SQLiteConnection.ClearAllPools();
-                // Root is created here with a unique prefix, never supplied by the user.
-                var fullRoot = Path.GetFullPath(Root);
-                var tempPrefix = Path.GetFullPath(Path.GetTempPath()).TrimEnd(Path.DirectorySeparatorChar)
-                    + Path.DirectorySeparatorChar + "BIMR-";
-                if (!fullRoot.StartsWith(tempPrefix, StringComparison.OrdinalIgnoreCase))
-                    throw new InvalidOperationException("Refusing cleanup outside the test root.");
-                Directory.Delete(fullRoot, true);
-            }
-        }
     }
 }

@@ -15,7 +15,7 @@ namespace BIMIssueManager.RegressionTests
     {
         private static void RunSharedStorageTests()
         {
-            Run("Reader cannot write, force takeover, restore, or release owner lock", scope =>
+            RunFiles("Reader cannot write, force takeover, restore, or release owner lock", scope =>
             {
                 using var other = scope.OpenDatabase();
                 True(other.IsReadOnly && !other.TryAcquireWriteLock(true), "Contender is read-only");
@@ -29,14 +29,14 @@ namespace BIMIssueManager.RegressionTests
                 using var next = scope.OpenDatabase();
                 True(next.HoldsWriteLock, "Short-lived session released handle");
             });
-            Run("Cross-process acquire race and recovery after process termination", Race);
-            Run("Idle heartbeat advances without database traffic", scope =>
+            RunProcess("Cross-process acquire race and recovery after process termination", Race);
+            RunProcess("Idle heartbeat advances without database traffic", scope =>
             {
                 var path = DatabaseStorageResolver.GetLockFilePath(scope.Database.DatabasePath);
                 var initial = File.GetLastWriteTimeUtc(path);
                 True(SpinWait.SpinUntil(() => File.GetLastWriteTimeUtc(path) > initial, 40000), "Idle heartbeat timed out");
             });
-            Run("Missing database demotes writer before next mutation", scope =>
+            RunFiles("Missing database demotes writer before next mutation", scope =>
             {
                 SeedLive(scope);
                 var path = scope.Database.DatabasePath;
@@ -46,7 +46,7 @@ namespace BIMIssueManager.RegressionTests
                 File.Move(path + ".offline", path);
                 Equal("Live issue", scope.Database.GetAll().Single().Title);
             });
-            Run("Malformed, future, active local and inaccessible lock fail closed", scope =>
+            RunFiles("Malformed, future, active local and inaccessible lock fail closed", scope =>
             {
                 var path = DatabaseStorageResolver.GetLockFilePath(scope.Database.DatabasePath);
                 string record;
@@ -65,7 +65,7 @@ namespace BIMIssueManager.RegressionTests
                 using var blocked = scope.OpenDatabase();
                 True(blocked.IsReadOnly, "Inaccessible lock");
             });
-            Run("Detected cloud replica is read-only", scope =>
+            RunFiles("Detected cloud replica is read-only", scope =>
             {
                 var key = Path.Combine(scope.Root, "OneDrive", "model.nwf");
                 Directory.CreateDirectory(Path.GetDirectoryName(key));
@@ -77,9 +77,9 @@ namespace BIMIssueManager.RegressionTests
                 using var db = new IssueDatabase(key, DatabaseStorageMode.SharedSiblingFolder);
                 True(db.IsReadOnly && !db.TryAcquireWriteLock(true), "Replicas cannot coordinate ownership");
             });
-            Run("Invalid shared selection cannot silently use local storage", scope =>
+            RunFiles("Invalid shared selection cannot silently use local storage", scope =>
                 Throws<IOException>(() => new IssueDatabase(scope.ModelKey, DatabaseStorageMode.CustomSharedFolder, "relative")));
-            Run("Isolated LocalAppData mode writes without shared lock", scope =>
+            RunFiles("Isolated LocalAppData mode writes without shared lock", scope =>
             {
                 var local = new DatabaseLocationInfo { DatabasePath = Path.Combine(scope.Root, "local", "issues.db"),
                     RequestedMode = DatabaseStorageMode.LocalAppData, EffectiveMode = DatabaseStorageMode.LocalAppData };
@@ -88,7 +88,7 @@ namespace BIMIssueManager.RegressionTests
                 Equal("Local", db.GetAll().Single().Title);
                 True(!File.Exists(DatabaseStorageResolver.GetLockFilePath(db.DatabasePath)), "No local lock file");
             });
-            Run("Aborted database registration cleans published media", scope =>
+            RunFiles("Aborted database registration cleans published media", scope =>
             {
                 var missing = Guid.NewGuid();
                 var service = new IssueAttachmentService(scope.Database);
@@ -99,7 +99,7 @@ namespace BIMIssueManager.RegressionTests
                 Throws<InvalidOperationException>(() => new IssueImageService(scope.Database).AddSnapshot(missing, image));
                 Equal(0, Directory.GetFiles(scope.Database.ImageStorageDirectory, "*", SearchOption.AllDirectories).Length);
             });
-            Run("Reopen reconciles interrupted file operations against committed rows", scope =>
+            RunFiles("Reopen reconciles interrupted file operations against committed rows", scope =>
             {
                 SeedLive(scope);
                 var issue = scope.Database.GetAll().Single();
@@ -117,7 +117,7 @@ namespace BIMIssueManager.RegressionTests
                 Equal("recover", File.ReadAllText(original));
                 Equal(1, Directory.GetFiles(dir).Length);
             });
-            Run("Locked image and attachment preserve both rows and bytes", scope =>
+            RunFiles("Locked image and attachment preserve both rows and bytes", scope =>
             {
                 SeedLive(scope);
                 var id = scope.Database.GetAll().Single().Id;
@@ -145,8 +145,11 @@ namespace BIMIssueManager.RegressionTests
         {
             if (!SpinWait.SpinUntil(() => File.Exists(Path.Combine(root,"go")), 15000)) return 2;
             using var db = new IssueDatabase(Path.Combine(root, "test-model.nwf"), DatabaseStorageMode.SharedSiblingFolder);
-            File.WriteAllText(Path.Combine(root,worker), db.HoldsWriteLock ? "writer" : "reader");
-            if (db.HoldsWriteLock) Thread.Sleep(20000);
+            var result = Path.Combine(root, worker);
+            File.WriteAllText(result + ".tmp", db.HoldsWriteLock ? "writer" : "reader");
+            File.Move(result + ".tmp", result);
+            if (db.HoldsWriteLock && !SpinWait.SpinUntil(() => File.Exists(Path.Combine(root, "release")), 30000))
+                return 3;
             return 0;
         }
 
@@ -157,24 +160,22 @@ namespace BIMIssueManager.RegressionTests
             try
             {
                 for (int i = 0; i < 4; i++)
-                    children.Add(Process.Start(new ProcessStartInfo(typeof(Program).Assembly.Location,
-                        "--lock-worker \"" + scope.Root + "\" worker" + i) { UseShellExecute = false, CreateNoWindow = true }));
+                    children.Add(StartWorker(scope, "--lock-worker", "worker" + i));
                 File.WriteAllText(Path.Combine(scope.Root, "go"), "");
-                True(SpinWait.SpinUntil(() => Directory.GetFiles(scope.Root, "worker*").Length == 4, 15000), "Worker timeout");
+                True(SpinWait.SpinUntil(() => Enumerable.Range(0, 4).All(i => File.Exists(Path.Combine(scope.Root, "worker" + i))), 15000), "Worker timeout");
                 var winners = Enumerable.Range(0, 4).Where(i => File.ReadAllText(Path.Combine(scope.Root, "worker"+i)) == "writer").ToArray();
                 Equal(1, winners.Length);
                 var owner = children[winners.Single()];
-                owner.Kill();
-                True(owner.WaitForExit(5000), "Owner terminated");
+                StopWorker(owner);
                 using var replacement = scope.OpenDatabase();
                 True(replacement.HoldsWriteLock, "Recovered dead worker's lock");
             }
             finally
             {
+                File.WriteAllText(Path.Combine(scope.Root, "release"), "");
                 foreach (var process in children)
                 {
-                    if (!process.HasExited) process.Kill();
-                    process.WaitForExit(5000);
+                    StopWorker(process);
                     process.Dispose();
                 }
             }

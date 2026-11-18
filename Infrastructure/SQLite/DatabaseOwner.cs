@@ -31,6 +31,10 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
             return new DatabaseOwner(model, database, r.GetString(2), r.GetString(3));
         }
 
+        internal bool MatchesJournalScope(System.Xml.Linq.XElement record) =>
+            (string)record.Attribute("database") == DatabaseId.ToString("D") &&
+            (string)record.Attribute("storage") == StorageHash;
+
         internal void Verify(DatabaseOwner expected)
         {
             if (ModelPathHash != expected.ModelPathHash || ModelId != expected.ModelId)

@@ -1,4 +1,4 @@
-# Phase 1 regression tests
+# BIM Issue Manager regression tests
 
 This is a .NET Framework 4.8 x64 console regression suite. It returns exit code 1
 on any failure; run the executable below (it is not a dotnet test project).
@@ -25,13 +25,15 @@ For an offline build with the packages already cached, append
 This skips the online package vulnerability audit, not compilation or regression
 tests. Navisworks must be on the process PATH for its native dependencies.
 
-Each case creates a unique temporary model/database folder and removes it on
+Each scoped integration case creates a unique temporary model/database folder and removes it on
 completion. The short folder name avoids Windows legacy path-length limits.
 Historical fixture SQL is frozen separately from the production migration runner;
 fixture creation never calls the runner being tested. These are synthetic old
 databases, not backups collected from customer installations.
 
-## Coverage and recorded result
+Use `--suite pure`, `--suite sqlite`, `--suite files` or `--suite process` to run one level. Omit arguments for the complete suite. See the [current regression matrix and manual checks](../docs/phase-5-regression-safety-net.md).
+
+## Historical phase 1 coverage and recorded result
 
 Verified on 2026-11-18: **35 passed, 0 failed**. Release build: **0 errors,
 0 warnings** with the offline build options above.

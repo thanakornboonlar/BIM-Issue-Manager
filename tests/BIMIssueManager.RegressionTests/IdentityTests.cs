@@ -19,7 +19,7 @@ namespace BIMIssueManager.RegressionTests
     {
         private static void RunIdentityTests()
         {
-            Run("Legacy group tombstone stops re-import under its newer typed key", scope =>
+            RunSqlite("Legacy group tombstone stops re-import under its newer typed key", scope =>
             {
                 var test = Guid.NewGuid();
                 var result = Guid.NewGuid();
@@ -30,26 +30,26 @@ namespace BIMIssueManager.RegressionTests
                     sourceReference:SourceIdentity.Clash(test,result,true))));
                 Equal(0,scope.Database.GetAll().Count);
             });
-            Run("NWF and NWD with identical base names can hold separate databases", scope =>
+            RunFiles("NWF and NWD with identical base names can hold separate databases", scope =>
             {
                 var nwd = Path.ChangeExtension(scope.ModelKey,".nwd");
                 using var copy = new IssueDatabase(nwd,DatabaseStorageMode.SharedSiblingFolder);
                 True(copy.DatabasePath != scope.Database.DatabasePath,"distinct files");
                 True(copy.Owner.ModelId != scope.Database.Owner.ModelId,"distinct model IDs");
             });
-            Run("Mapped drive canonicalization matches UNC without accessing a share", scope =>
+            RunPure("Mapped drive canonicalization matches UNC without accessing a share", () =>
             {
                 var mapped = DatabaseStorageResolver.CanonicalPath(@"Z:\models\a.nwf", d => d == "Z:" ? @"\\host\share" : null);
                 Equal(@"\\host\share\models\a.nwf", mapped);
                 Equal(IssueDatabase.GetModelKeyHash(mapped), IssueDatabase.GetModelKeyHash(@"\\HOST\SHARE\models\a.nwf"));
             });
-            Run("Document boundary rejects Save As before resolving any viewpoint GUID", scope =>
+            RunSqlite("Document boundary rejects Save As before resolving any viewpoint GUID", scope =>
             {
                 Equal(scope.Database.ModelKeyHash, BIMIssueManager.AddIn.Infrastructure.Viewpoints.DocumentRecovery.ValidateDocumentKey(scope.Database, scope.ModelKey));
                 Throws<InvalidOperationException>(() => BIMIssueManager.AddIn.Infrastructure.Viewpoints.DocumentRecovery.ValidateDocumentKey(scope.Database,Path.Combine(scope.Root,"save-as.nwf")));
                 Throws<InvalidOperationException>(() => BIMIssueManager.AddIn.Infrastructure.Viewpoints.DocumentRecovery.ValidateDocumentKey(scope.Database,""));
             });
-            Run("Reader cannot clone or rebind storage", scope =>
+            RunSqlite("Reader cannot clone or rebind storage", scope =>
             {
                 using var reader = scope.OpenDatabase();
                 var key = Path.Combine(scope.Root,"other.nwf");
@@ -59,12 +59,13 @@ namespace BIMIssueManager.RegressionTests
                 Throws<InvalidOperationException>(() => reader.RebindForModel(target,key));
                 True(!File.Exists(target),"reader did not publish files");
             });
-            Run("Foreign media recovery preserves evidence across repeated startup", scope =>
+            RunFiles("Foreign media recovery preserves evidence across repeated startup", scope =>
             {
                 var id = Guid.NewGuid();
                 var file = Path.Combine(Path.GetDirectoryName(scope.Database.DatabasePath),".bim-recovery", id.ToString("N")+".xml");
-                var record = "<media database='"+Guid.NewGuid()+"' storage='"+scope.Database.Owner.StorageHash+
-                    "' kind='add' id='"+id+"' owner='"+Guid.NewGuid()+"' utc='"+DateTime.UtcNow.ToString("O")+"' phase='prepared'><path>images/"+id+"/"+id+".png</path></media>";
+                var journal = MediaRecord(scope.Database.Owner, id, "add", IssueDatabase.GetRelativeImagePath(id, id));
+                journal.SetAttributeValue("database", Guid.NewGuid());
+                var record = journal.ToString();
                 WriteFile(file,record);
                 scope.Database.Dispose();
                 for (int i = 0; i < 2; i++)
@@ -73,7 +74,7 @@ namespace BIMIssueManager.RegressionTests
                     Equal(record,File.ReadAllText(file));
                 }
             });
-            Run("Clash source canonicalization preserves legacy case aliases and group scope", scope =>
+            RunSqlite("Clash source canonicalization preserves legacy case aliases and group scope", scope =>
             {
                 var test = Guid.NewGuid();
                 var result = Guid.NewGuid();
@@ -89,7 +90,7 @@ namespace BIMIssueManager.RegressionTests
                 True(!migrated.ContainsSourceReference(IssueSourceType.Clash,group),"result and group differ");
                 Throws<InvalidDataException>(() => SourceIdentity.Clash(Guid.Empty,result,false));
             });
-            Run("Scoped workbook preserves local GUIDs and isolates foreign clash references", scope =>
+            RunFiles("Scoped workbook preserves local GUIDs and isolates foreign clash references", scope =>
             {
                 var excel = new IssueExcelService();
                 var path = Path.Combine(scope.Root,"scoped.xlsx");
@@ -104,7 +105,7 @@ namespace BIMIssueManager.RegressionTests
                 Equal(IssueSourceType.Manual,foreign.SourceType);
                 Equal("",foreign.SourceReference);
             });
-            Run("Foreign tombstone cannot delete a local issue with the same GUID", scope =>
+            RunFiles("Foreign tombstone cannot delete a local issue with the same GUID", scope =>
             {
                 var remote = scope.Database;
                 var issue = new Issue("Original");
@@ -128,7 +129,7 @@ namespace BIMIssueManager.RegressionTests
                 }
                 finally {IssueSyncService.CleanupAnalysis(preview);}
             });
-            Run("Local-mode binding and shared reader respect the same owner metadata", scope =>
+            RunSqlite("Local-mode binding and shared reader respect the same owner metadata", scope =>
             {
                 var location = new DatabaseLocationInfo { DatabasePath = Path.Combine(scope.Root,"local-test","issues.db"),
                     RequestedMode = DatabaseStorageMode.LocalAppData, EffectiveMode = DatabaseStorageMode.LocalAppData };
@@ -138,7 +139,7 @@ namespace BIMIssueManager.RegressionTests
                 Equal(db.Owner.DatabaseId,reopened.Owner.DatabaseId);
                 Equal("local",reopened.GetAll().Single().Title);
             });
-            Run("Same issue GUID with different sync payload requires review", scope =>
+            RunFiles("Same issue GUID with different sync payload requires review", scope =>
             {
                 var db = scope.Database;
                 var issue = new Issue("Before");
@@ -156,7 +157,7 @@ namespace BIMIssueManager.RegressionTests
                 }
                 finally {IssueSyncService.CleanupAnalysis(analysis);}
             });
-            Run("Path canonicalization includes location and normalizes Windows spelling", scope =>
+            RunSqlite("Path canonicalization includes location and normalizes Windows spelling", scope =>
             {
                 var hash = IssueDatabase.GetModelKeyHash(scope.ModelKey);
                 Equal(hash, IssueDatabase.GetModelKeyHash(scope.ModelKey.ToUpperInvariant().Replace('\\','/') + "/"));
@@ -167,7 +168,7 @@ namespace BIMIssueManager.RegressionTests
                 foreach (var key in new[] { "Untitled", @"C:relative.nwf", @"\current-drive.nwf" })
                     Throws<IOException>(() => DatabaseStorageResolver.Resolve(key, DatabaseStorageMode.SharedSiblingFolder, null));
             });
-            Run("Content IDs have a frozen vector across cultures and canonical Unicode", scope =>
+            RunPure("Content IDs have a frozen vector across cultures and canonical Unicode", () =>
             {
                 var prior = CultureInfo.CurrentCulture;
                 try
@@ -182,7 +183,7 @@ namespace BIMIssueManager.RegressionTests
                 }
                 finally { CultureInfo.CurrentCulture = prior; }
             });
-            Run("Wrong model and copied database cannot acquire data ownership", scope =>
+            RunFiles("Wrong model and copied database cannot acquire data ownership", scope =>
             {
                 var source = scope.Database;
                 var target = Path.Combine(scope.Root,"other.nwf");
@@ -195,7 +196,7 @@ namespace BIMIssueManager.RegressionTests
                 Throws<InvalidDataException>(() => source.Add(new Issue("Blocked")));
                 Equal(0L, Scalar(source.DatabasePath,"SELECT COUNT(*) FROM Issues"));
             });
-            Run("Legacy ownership migration rolls back when writer fence fails", scope =>
+            RunSqlite("Legacy ownership migration rolls back when writer fence fails", scope =>
             {
                 var path = CreateFixture(scope,17);
                 using var c = Open(path);
@@ -203,7 +204,7 @@ namespace BIMIssueManager.RegressionTests
                 Equal(17L, Scalar(path,"SELECT Version FROM SchemaInfo"));
                 Equal(0L, Scalar(path,"SELECT COUNT(*) FROM sqlite_master WHERE name='DatabaseOwner'"));
             });
-            Run("Legacy adoption preserves unscoped recovery evidence", scope =>
+            RunFiles("Legacy adoption preserves unscoped recovery evidence", scope =>
             {
                 var db = scope.Database.DatabasePath;
                 scope.Database.Dispose();
@@ -214,7 +215,7 @@ namespace BIMIssueManager.RegressionTests
                 Equal("legacy",File.ReadAllText(pending));
                 Equal(17L,Scalar(db,"SELECT Version FROM SchemaInfo"));
             });
-            Run("Explicit clone isolates model links and audits lineage", scope =>
+            RunFiles("Explicit clone isolates model links and audits lineage", scope =>
             {
                 var db = scope.Database;
                 var issue = new Issue("Original",sourceType: IssueSourceType.Clash, sourceReference:"Clash/test/result");
@@ -232,7 +233,7 @@ namespace BIMIssueManager.RegressionTests
                 Equal(db.Owner.DatabaseId.ToString("D"),Scalar(cloned.DatabasePath,"SELECT PreviousDatabaseId FROM IdentityHistory WHERE Kind='Clone'"));
                 Equal(IssueSourceType.Clash,db.GetAll().Single().SourceType);
             });
-            Run("Storage move preserves identity and retires the source", scope =>
+            RunFiles("Storage move preserves identity and retires the source", scope =>
             {
                 var db = scope.Database;
                 var target = Path.Combine(scope.Root,"new","issues.db");
@@ -243,7 +244,7 @@ namespace BIMIssueManager.RegressionTests
                 Throws<InvalidOperationException>(() => db.Add(new Issue("Stale writer")));
                 Equal(0L,Scalar(db.DatabasePath,"SELECT COUNT(*) FROM Issues"));
             });
-            Run("Rename rebind preserves owner and rejects stale source", scope =>
+            RunFiles("Rename rebind preserves owner and rejects stale source", scope =>
             {
                 var target = Path.Combine(scope.Root,"renamed.nwf");
                 scope.Database.RebindForModel(DatabaseStorageResolver.TryResolveSiblingPath(target), target);
@@ -253,7 +254,7 @@ namespace BIMIssueManager.RegressionTests
                 Equal("Rebind",Scalar(rebound.DatabasePath,"SELECT Kind FROM IdentityHistory"));
                 Throws<InvalidOperationException>(() => scope.Database.Add(new Issue("Old model")));
             });
-            Run("Current backup rejects another model and altered media", scope =>
+            RunFiles("Current backup rejects another model and altered media", scope =>
             {
                 var path = Path.Combine(scope.Root,"test.bimbackup");
                 SeedLive(scope);
@@ -270,7 +271,7 @@ namespace BIMIssueManager.RegressionTests
                 Throws<InvalidDataException>(() => scope.Backups.RestoreBackup(path), e => e.Message.Contains("checksum"));
                 Equal("live bytes",File.ReadAllText(Path.Combine(scope.Database.ImageStorageDirectory,"live.txt")));
             });
-            Run("Tombstone preserves source and prevents GUID or source reuse", scope =>
+            RunSqlite("Tombstone preserves source and prevents GUID or source reuse", scope =>
             {
                 var db = scope.Database;
                 var issue = new Issue("Original",sourceType: IssueSourceType.Clash,sourceReference:"same");
@@ -283,7 +284,7 @@ namespace BIMIssueManager.RegressionTests
                 Equal(db.Owner.DatabaseId.ToString("D"),db.GetDeletedIssueTombstones().Single().OriginDatabase);
                 Equal("Separate",db.GetAll().Single().Title);
             });
-            Run("Excel reorders and resaves preserve item IDs", scope =>
+            RunFiles("Excel reorders and resaves preserve item IDs", scope =>
             {
                 var excel = new IssueExcelService();
                 var first = Path.Combine(scope.Root,"one.xlsx");
@@ -300,7 +301,7 @@ namespace BIMIssueManager.RegressionTests
                 Execute(scope.Database.DatabasePath,"UPDATE Issues SET Title='Edited'");
                 Throws<InvalidDataException>(() => scope.Database.AddImportedIssues(reordered,out _));
             });
-            Run("Duplicate BCF topic IDs and changed BCF content are conflicts", scope =>
+            RunFiles("Duplicate BCF topic IDs and changed BCF content are conflicts", scope =>
             {
                 var path = Path.Combine(scope.Root,"test.bcfzip");
                 var topic = Guid.NewGuid();
@@ -314,7 +315,7 @@ namespace BIMIssueManager.RegressionTests
                 scope.Database.VerifyBcfTopic(topic,"first",true);
                 Throws<InvalidDataException>(() => scope.Database.VerifyBcfTopic(topic,"second",true));
             });
-            Run("Media retry verifies both owner and content", scope =>
+            RunFiles("Media retry verifies both owner and content", scope =>
             {
                 var first = new Issue("A");
                 var next = new Issue("B");
@@ -329,7 +330,7 @@ namespace BIMIssueManager.RegressionTests
                 Throws<InvalidDataException>(() => images.AddSnapshot(first.Id,bitmap,id));
                 Equal(1,scope.Database.GetIssueImages(first.Id).Count);
             });
-            Run("Same-name foreign package requires approval and content receipts survive retry", scope =>
+            RunFiles("Same-name foreign package requires approval and content receipts survive retry", scope =>
             {
                 var path = Path.Combine(scope.Root,"test.bimsync");
                 var remote = scope.Database;

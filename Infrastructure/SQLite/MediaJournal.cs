@@ -228,8 +228,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
             try
             {
                 var record = XElement.Load(reader);
-                if ((string)record.Attribute("database") != db.Owner.DatabaseId.ToString("D") ||
-                    (string)record.Attribute("storage") != db.Owner.StorageHash ||
+                if (!db.Owner.MatchesJournalScope(record) ||
                     (document && (string)record.Attribute("model") != db.ModelKeyHash))
                     throw new InvalidDataException("Recovery belongs to another model or database. Preserve " + path);
             }
@@ -258,7 +257,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
                 if (xml.Elements().Any(e => e.Name != "path" || e.HasElements || e.HasAttributes))
                     throw new InvalidDataException("Unexpected recovery journal contents: " + path);
                 string phase = (string)xml.Attribute("phase");
-                if ((string)xml.Attribute("database") != db.Owner.DatabaseId.ToString("D") || (string)xml.Attribute("storage") != db.Owner.StorageHash)
+                if (!db.Owner.MatchesJournalScope(xml))
                     throw new InvalidDataException("Recovery belongs to another database or storage. Preserve " + path);
                 if (xml.Name != "media" || (phase != "prepared" && phase != "published") ||
                     !Guid.TryParse((string)xml.Attribute("id"), out var id) || Path.GetFileNameWithoutExtension(path) != id.ToString("N") ||
