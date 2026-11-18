@@ -2658,13 +2658,7 @@ namespace BIMIssueManager.AddIn.Presentation
                 return;
             }
 
-            var targetIndex = _bindingSource.IndexOf(viewpointIssue);
-            if (targetIndex >= 0 && _bindingSource.Position != targetIndex)
-            {
-                _bindingSource.Position = targetIndex;
-            }
-
-            GoToIssueViewpoint(viewpointIssue);
+            NavigateFromViewpointBadge(viewpointIssue);
         }
 
         private void IssuesGrid_MouseMove(object sender, MouseEventArgs e)
@@ -3081,13 +3075,7 @@ namespace BIMIssueManager.AddIn.Presentation
 
             if (_issueCardList.TryHitViewpointButton(e.Location, out var viewpointIssue))
             {
-                var targetIndex = _bindingSource.IndexOf(viewpointIssue);
-                if (targetIndex >= 0 && _bindingSource.Position != targetIndex)
-                {
-                    _bindingSource.Position = targetIndex;
-                }
-
-                GoToIssueViewpoint(viewpointIssue);
+                NavigateFromViewpointBadge(viewpointIssue);
                 return;
             }
 
@@ -6289,6 +6277,30 @@ namespace BIMIssueManager.AddIn.Presentation
                 Loc.Get("Common.AppTitle"),
                 MessageBoxButtons.OK,
                 MessageBoxIcon.Warning);
+        }
+
+        private void NavigateFromViewpointBadge(Issue issue)
+        {
+            if (issue == null)
+            {
+                return;
+            }
+
+            var targetIndex = _bindingSource.IndexOf(issue);
+            if (targetIndex >= 0 && _bindingSource.Position != targetIndex)
+            {
+                _bindingSource.Position = targetIndex;
+            }
+
+            GoToIssueViewpoint(issue);
+            if (ClashHighlightService.CanHighlightIssue(issue))
+            {
+                var document = GetActiveDocumentForModel(false);
+                if (document != null)
+                {
+                    ClashIntegrationService.TryLocateClashInDetective(document, issue, out _);
+                }
+            }
         }
 
         private void GoToViewpointButton_Click(object sender, EventArgs e)

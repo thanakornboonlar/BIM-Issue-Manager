@@ -42,7 +42,7 @@
   - **Sync Manifest v2** ตรวจสอบ SHA-256 ของแพ็กเกจ `.bimsync`, แยกการยืนยันเมื่อนำเข้าจากต่างโมเดล/ต่างเจ้าของ และป้องกัน tombstone ข้าม origin
 - **ปุ่มลัด Viewpoint & Locate in Clash Detective (`Table View` & `Card View`)**:
   - เพิ่มปุ่มมุมขวาล่างในคอลัมน์ `Image` เมื่อประเด็นมี `ViewpointReference` (ทั้งกรณีมีภาพและไม่มีภาพ `No image`) โดยโหมด **Small / Medium** แสดงไอคอน `↗` (`22 × 18 px`) และโหมด **Large** แสดงป้าย `View ↗` / `ดู ↗` (สูง `17 px`)
-  - **คลิกซ้าย** บนปุ่ม `↗` / `View ↗` เพื่อกระโดดไปยัง Viewpoint ทันที และ **คลิกขวา** บนปุ่ม (หรือเมนูคลิกขวาบนแถว/การ์ด) เพื่อเลือก **ไปยังมุมมอง (`Go to viewpoint`)** หรือ **ค้นหาใน Clash Detective (`Locate in Clash Detective`)** วิ่งไปเปิด Test และชี้แถว Clash / Clash Group นั้นอัตโนมัติ
+  - **คลิกซ้าย** บนปุ่ม `↗` / `View ↗` เพื่อกระโดดไปยัง Viewpoint ทันที พร้อมเปิด/สลับ **Clash Detective** ไปชี้แถว Clash / Clash Group นั้นให้อัตโนมัติ (เฉพาะประเด็นที่มาจาก Clash) และ **คลิกขวา** บนปุ่ม (หรือเมนูคลิกขวาบนแถว/การ์ด) เพื่อเลือกใช้งานแยกเฉพาะ **ไปยังมุมมอง (`Go to viewpoint`)** หรือ **ค้นหาใน Clash Detective (`Locate in Clash Detective`)** ได้ตามต้องการ
 - **รองรับการสร้าง Issue ใหม่จาก Clash / Viewpoint ที่เคยลบไปแล้ว**:
   - หากลบ Issue แล้วต้องการสร้างใหม่จาก Clash หรือ Saved Viewpoint เดิม ระบบจะแจ้งยืนยันก่อนเปิดฟอร์มและปลดล็อกเฉพาะ `SourceReference` บน Tombstone เดิม (ยังคง `IssueId` เดิมไว้เพื่อความปลอดภัยของ `.bimsync`) แทนการติด `Deleted issue identity cannot be reused`
 - **Regression Test Suite (`BIMIssueManager.RegressionTests`)**:
