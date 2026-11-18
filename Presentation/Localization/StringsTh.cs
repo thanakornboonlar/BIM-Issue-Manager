@@ -94,6 +94,7 @@ namespace BIMIssueManager.AddIn.Presentation.Localization
                 ["Action.SaveViewpoint"] = "บันทึกมุมมอง",
                 ["Action.UpdateViewpoint"] = "อัปเดตมุมมอง",
                 ["Action.GoToViewpoint"] = "ไปยังมุมมอง",
+                ["Action.LocateInClash"] = "ค้นหาใน Clash Detective",
                 ["Action.HighlightClash"] = "ไฮไลต์ Clash",
                 ["Action.Isolate"] = "แยกแสดง ▾",
                 ["Action.SetPin"] = "ปักหมุด 3D",

@@ -94,6 +94,7 @@ namespace BIMIssueManager.AddIn.Presentation.Localization
                 ["Action.SaveViewpoint"] = "Save viewpoint",
                 ["Action.UpdateViewpoint"] = "Update viewpoint",
                 ["Action.GoToViewpoint"] = "Go to viewpoint",
+                ["Action.LocateInClash"] = "Locate in Clash Detective",
                 ["Action.HighlightClash"] = "Highlight clash",
                 ["Action.Isolate"] = "Isolate ▾",
                 ["Action.SetPin"] = "Set pin",

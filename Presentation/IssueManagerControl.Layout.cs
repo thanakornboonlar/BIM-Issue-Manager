@@ -1369,7 +1369,7 @@ namespace BIMIssueManager.AddIn.Presentation
                     PaintDueDateCell(e, issue);
                     break;
                 case "Thumbnail":
-                    PaintEmptyThumbnailCell(e, issue);
+                    PaintThumbnailCell(e, issue);
                     break;
             }
         }
@@ -1490,15 +1490,25 @@ namespace BIMIssueManager.AddIn.Presentation
             e.Handled = true;
         }
 
+        private void PaintThumbnailCell(
+            DataGridViewCellPaintingEventArgs e,
+            Issue issue)
+        {
+            if (!_issueThumbnails.ContainsKey(issue.Id))
+            {
+                PaintEmptyThumbnailCell(e, issue);
+                return;
+            }
+
+            e.Paint(e.ClipBounds, DataGridViewPaintParts.All);
+            PaintThumbnailViewpointBadge(e, issue);
+            e.Handled = true;
+        }
+
         private void PaintEmptyThumbnailCell(
             DataGridViewCellPaintingEventArgs e,
             Issue issue)
         {
-            if (_issueThumbnails.ContainsKey(issue.Id))
-            {
-                return;
-            }
-
             e.Paint(e.ClipBounds, GetBackgroundPaintParts());
             var box = new Rectangle(
                 e.CellBounds.X + ((e.CellBounds.Width - 58) / 2),
@@ -1517,7 +1527,133 @@ namespace BIMIssueManager.AddIn.Presentation
                 box,
                 UiTheme.Ink3,
                 TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
+            PaintThumbnailViewpointBadge(e, issue);
             e.Handled = true;
+        }
+
+        private void PaintThumbnailViewpointBadge(
+            DataGridViewCellPaintingEventArgs e,
+            Issue issue)
+        {
+            var badgeRect = GetGridThumbnailViewpointBadgeRect(
+                e.CellBounds,
+                e.Graphics,
+                issue,
+                out var label);
+            if (badgeRect.IsEmpty)
+            {
+                return;
+            }
+
+            var isHovered = e.RowIndex == _hoveredGridViewpointRow;
+            var prevSmoothing = e.Graphics.SmoothingMode;
+            e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
+            var fillColor = isHovered ? UiTheme.Brand : Color.FromArgb(230, UiTheme.BrandDark);
+            var borderColor = isHovered ? UiTheme.Surface : Color.FromArgb(210, 255, 255, 255);
+            using (var path = UiTheme.CreateRoundedRectangle(badgeRect, 3))
+            {
+                using (var fill = new SolidBrush(fillColor))
+                {
+                    e.Graphics.FillPath(fill, path);
+                }
+
+                using (var border = new Pen(borderColor, 1F))
+                {
+                    e.Graphics.DrawPath(border, path);
+                }
+            }
+
+            e.Graphics.SmoothingMode = prevSmoothing;
+            TextRenderer.DrawText(
+                e.Graphics,
+                label,
+                UiTheme.MicroBoldFont,
+                badgeRect,
+                UiTheme.Surface,
+                TextFormatFlags.HorizontalCenter
+                    | TextFormatFlags.VerticalCenter
+                    | TextFormatFlags.NoPadding
+                    | TextFormatFlags.NoPrefix);
+        }
+
+        private Rectangle GetGridThumbnailViewpointBadgeRect(
+            Rectangle cellBounds,
+            Graphics graphics,
+            Issue issue,
+            out string label)
+        {
+            label = string.Empty;
+            if (issue == null
+                || string.IsNullOrWhiteSpace(issue.ViewpointReference)
+                || cellBounds.Width < 20
+                || cellBounds.Height < 20)
+            {
+                return Rectangle.Empty;
+            }
+
+            var hasThumbnail = _issueThumbnails.TryGetValue(issue.Id, out var thumbnail)
+                && thumbnail != null
+                && thumbnail.Width > 0
+                && thumbnail.Height > 0;
+            Rectangle anchorBounds;
+            if (hasThumbnail)
+            {
+                var availW = Math.Max(1, cellBounds.Width - 2);
+                var availH = Math.Max(1, cellBounds.Height - 2);
+                var zoomScale = Math.Min((double)availW / thumbnail.Width, (double)availH / thumbnail.Height);
+                var drawW = Math.Max(1, (int)Math.Round(thumbnail.Width * zoomScale));
+                var drawH = Math.Max(1, (int)Math.Round(thumbnail.Height * zoomScale));
+                anchorBounds = new Rectangle(
+                    cellBounds.X + ((cellBounds.Width - drawW) / 2),
+                    cellBounds.Y + ((cellBounds.Height - drawH) / 2),
+                    drawW,
+                    drawH);
+            }
+            else
+            {
+                anchorBounds = cellBounds;
+            }
+
+            var sizeIndex = _gridSizeSelector != null ? Math.Max(0, _gridSizeSelector.SelectedIndex) : 1;
+            var edgeMargin = hasThumbnail ? 2 : 3;
+            int badgeWidth;
+            int badgeHeight;
+            if (sizeIndex == 2)
+            {
+                // Large grid: Option A compact pill ("View ↗" / "ดู ↗", 17px tall).
+                var fullLabel = Loc.Get("Card.ViewBadge");
+                var measuredWidth = TextRenderer.MeasureText(
+                    graphics,
+                    fullLabel,
+                    UiTheme.MicroBoldFont,
+                    Size.Empty,
+                    TextFormatFlags.NoPadding).Width + 8;
+                badgeHeight = 17;
+                if (anchorBounds.Width >= measuredWidth + (edgeMargin * 2) + 4
+                    && anchorBounds.Height >= badgeHeight + (edgeMargin * 2))
+                {
+                    label = fullLabel;
+                    badgeWidth = measuredWidth;
+                }
+                else
+                {
+                    label = "↗";
+                    badgeWidth = 20;
+                }
+            }
+            else
+            {
+                // Small & Medium grids: Option C icon-only ("↗", 22x18px).
+                label = "↗";
+                badgeWidth = 22;
+                badgeHeight = 18;
+            }
+
+            var clampedWidth = Math.Min(badgeWidth, Math.Max(1, cellBounds.Width - 2));
+            var clampedHeight = Math.Min(badgeHeight, Math.Max(1, cellBounds.Height - 2));
+            var x = Math.Max(cellBounds.X + 1, anchorBounds.Right - clampedWidth - edgeMargin);
+            var y = Math.Max(cellBounds.Y + 1, anchorBounds.Bottom - clampedHeight - edgeMargin);
+            return new Rectangle(x, y, clampedWidth, clampedHeight);
         }
 
         private static DataGridViewPaintParts GetBackgroundPaintParts()

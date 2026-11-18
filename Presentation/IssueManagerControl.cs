@@ -45,6 +45,8 @@ namespace BIMIssueManager.AddIn.Presentation
         private readonly DataGridView _issuesGrid;
         private readonly IssueCardListBox _issueCardList;
         private ContextMenuStrip _issueContextMenu;
+        private ContextMenuStrip _viewpointBadgeContextMenu;
+        private Issue _badgeTargetIssue;
         private IssueListLayoutMode _layoutMode = IssueListLayoutMode.Auto;
         private bool _isCompactDetailsLayout;
         private bool _detailsBodyArranged;
@@ -193,6 +195,7 @@ namespace BIMIssueManager.AddIn.Presentation
         private IList<string> _availableAssignees = new List<string>();
         private readonly Dictionary<Guid, Image> _issueThumbnails =
             new Dictionary<Guid, Image>();
+        private int _hoveredGridViewpointRow = -1;
         private Font _gridViewFont;
         private Font _gridHeaderFont;
         private readonly ToolTip _toolTip = new ToolTip();
@@ -218,6 +221,9 @@ namespace BIMIssueManager.AddIn.Presentation
             _issuesGrid.CellClick += IssuesGrid_CellClick;
             _issuesGrid.CellDoubleClick += IssuesGrid_CellDoubleClick;
             _issuesGrid.MouseDown += IssuesGrid_MouseDown;
+            _issuesGrid.MouseUp += IssuesGrid_MouseUp;
+            _issuesGrid.MouseMove += IssuesGrid_MouseMove;
+            _issuesGrid.MouseLeave += IssuesGrid_MouseLeave;
             UpdateSortGlyph();
             ConfigureIssueContextMenu();
             _issuesGrid.CellFormatting += FormatThumbnailCell;
@@ -1422,6 +1428,21 @@ namespace BIMIssueManager.AddIn.Presentation
             publishItem.Click += (sender, args) => QuickPublishIssue(_bindingSource.Current as Issue);
             deleteItem.Click += DeleteButton_Click;
 
+            _issueContextMenu.Items.Add(new ToolStripSeparator());
+            var goToViewpointItem = _issueContextMenu.Items.Add(Loc.Get("Action.GoToViewpoint"));
+            var locateInClashItem = _issueContextMenu.Items.Add(Loc.Get("Action.LocateInClash"));
+            goToViewpointItem.Click += (sender, args) => GoToIssueViewpoint(_bindingSource.Current as Issue);
+            locateInClashItem.Click += (sender, args) => LocateIssueInClashDetective(_bindingSource.Current as Issue);
+
+            _viewpointBadgeContextMenu = new ContextMenuStrip
+            {
+                Font = UiTheme.BodyFont
+            };
+            var badgeViewpointItem = _viewpointBadgeContextMenu.Items.Add(Loc.Get("Action.GoToViewpoint"));
+            var badgeClashItem = _viewpointBadgeContextMenu.Items.Add(Loc.Get("Action.LocateInClash"));
+            badgeViewpointItem.Click += (sender, args) => GoToIssueViewpoint(_badgeTargetIssue);
+            badgeClashItem.Click += (sender, args) => LocateIssueInClashDetective(_badgeTargetIssue);
+
             var setStatusItem = new ToolStripMenuItem(Loc.Text("Set status", "เปลี่ยนสถานะ"));
             foreach (IssueStatus status in Enum.GetValues(typeof(IssueStatus)))
             {
@@ -1470,9 +1491,30 @@ namespace BIMIssueManager.AddIn.Presentation
                     return;
                 }
 
+                if (TryGetBadgeIssueAtCursor(_issueContextMenu.SourceControl, out var badgeIssue))
+                {
+                    args.Cancel = true;
+                    var screenPoint = System.Windows.Forms.Cursor.Position;
+                    BeginInvoke(new Action(() =>
+                    {
+                        if (IsDisposed || _viewpointBadgeContextMenu == null)
+                        {
+                            return;
+                        }
+
+                        _badgeTargetIssue = badgeIssue;
+                        badgeViewpointItem.Enabled = !string.IsNullOrWhiteSpace(badgeIssue.ViewpointReference);
+                        badgeClashItem.Enabled = ClashHighlightService.CanHighlightIssue(badgeIssue);
+                        _viewpointBadgeContextMenu.Show(screenPoint);
+                    }));
+                    return;
+                }
+
                 var canMutate = _database != null;
                 publishItem.Visible = !currentIssue.IsPublished;
                 publishItem.Enabled = canMutate && !currentIssue.IsPublished;
+                goToViewpointItem.Enabled = !string.IsNullOrWhiteSpace(currentIssue.ViewpointReference);
+                locateInClashItem.Enabled = ClashHighlightService.CanHighlightIssue(currentIssue);
                 setStatusItem.Enabled = canMutate;
                 setPriorityItem.Enabled = canMutate;
                 foreach (ToolStripItem item in setStatusItem.DropDownItems)
@@ -1505,6 +1547,36 @@ namespace BIMIssueManager.AddIn.Presentation
                 _issueContextMenu.Dispose();
                 _issueContextMenu = null;
             }
+
+            if (_viewpointBadgeContextMenu != null)
+            {
+                _viewpointBadgeContextMenu.Dispose();
+                _viewpointBadgeContextMenu = null;
+            }
+
+            _badgeTargetIssue = null;
+        }
+
+        private bool TryGetBadgeIssueAtCursor(Control sourceControl, out Issue issue)
+        {
+            issue = null;
+            if (sourceControl == null)
+            {
+                return false;
+            }
+
+            var clientPoint = sourceControl.PointToClient(System.Windows.Forms.Cursor.Position);
+            if (sourceControl == _issuesGrid)
+            {
+                return TryHitGridViewpointButton(clientPoint, out _, out issue);
+            }
+
+            if (sourceControl == _issueCardList)
+            {
+                return _issueCardList.TryHitViewpointButton(clientPoint, out issue);
+            }
+
+            return false;
         }
 
         private void DisposeQuickFieldMenu()
@@ -2558,11 +2630,124 @@ namespace BIMIssueManager.AddIn.Presentation
                 return;
             }
 
+            var clientPoint = _issuesGrid.PointToClient(
+                System.Windows.Forms.Cursor.Position);
+            if (TryHitGridViewpointButton(clientPoint, out _, out _))
+            {
+                return;
+            }
+
             var issue = _issuesGrid.Rows[e.RowIndex].DataBoundItem as Issue;
             if (issue != null)
             {
                 OpenIssueImages(issue, true);
             }
+        }
+
+        private void IssuesGrid_MouseUp(object sender, MouseEventArgs e)
+        {
+            if (e.Button != MouseButtons.Left
+                || _database == null
+                || _issuesGrid.IsCurrentCellInEditMode)
+            {
+                return;
+            }
+
+            if (!TryHitGridViewpointButton(e.Location, out _, out var viewpointIssue))
+            {
+                return;
+            }
+
+            var targetIndex = _bindingSource.IndexOf(viewpointIssue);
+            if (targetIndex >= 0 && _bindingSource.Position != targetIndex)
+            {
+                _bindingSource.Position = targetIndex;
+            }
+
+            GoToIssueViewpoint(viewpointIssue);
+        }
+
+        private void IssuesGrid_MouseMove(object sender, MouseEventArgs e)
+        {
+            var hit = TryHitGridViewpointButton(e.Location, out var rowIndex, out _);
+            var nextHover = hit ? rowIndex : -1;
+            if (_hoveredGridViewpointRow != nextHover)
+            {
+                var prevHover = _hoveredGridViewpointRow;
+                _hoveredGridViewpointRow = nextHover;
+                InvalidateGridThumbnailCell(prevHover);
+                InvalidateGridThumbnailCell(nextHover);
+            }
+
+            var targetCursor = hit ? Cursors.Hand : Cursors.Default;
+            if (_issuesGrid.Cursor != targetCursor)
+            {
+                _issuesGrid.Cursor = targetCursor;
+            }
+        }
+
+        private void IssuesGrid_MouseLeave(object sender, EventArgs e)
+        {
+            if (_hoveredGridViewpointRow >= 0)
+            {
+                var prevHover = _hoveredGridViewpointRow;
+                _hoveredGridViewpointRow = -1;
+                InvalidateGridThumbnailCell(prevHover);
+            }
+
+            if (_issuesGrid.Cursor != Cursors.Default)
+            {
+                _issuesGrid.Cursor = Cursors.Default;
+            }
+        }
+
+        private void InvalidateGridThumbnailCell(int rowIndex)
+        {
+            if (rowIndex < 0
+                || rowIndex >= _issuesGrid.Rows.Count
+                || !_issuesGrid.Columns.Contains("Thumbnail"))
+            {
+                return;
+            }
+
+            _issuesGrid.InvalidateCell(_issuesGrid.Columns["Thumbnail"].Index, rowIndex);
+        }
+
+        private bool TryHitGridViewpointButton(Point location, out int rowIndex, out Issue issue)
+        {
+            rowIndex = -1;
+            issue = null;
+            var hit = _issuesGrid.HitTest(location.X, location.Y);
+            if (hit.Type != DataGridViewHitTestType.Cell
+                || hit.RowIndex < 0
+                || hit.RowIndex >= _issuesGrid.Rows.Count
+                || hit.ColumnIndex < 0
+                || _issuesGrid.Columns[hit.ColumnIndex].Name != "Thumbnail")
+            {
+                return false;
+            }
+
+            var candidate = _issuesGrid.Rows[hit.RowIndex].DataBoundItem as Issue;
+            if (candidate == null || string.IsNullOrWhiteSpace(candidate.ViewpointReference))
+            {
+                return false;
+            }
+
+            var cellBounds = _issuesGrid.GetCellDisplayRectangle(hit.ColumnIndex, hit.RowIndex, false);
+            Rectangle badgeRect;
+            using (var graphics = _issuesGrid.CreateGraphics())
+            {
+                badgeRect = GetGridThumbnailViewpointBadgeRect(cellBounds, graphics, candidate, out _);
+            }
+
+            if (badgeRect.IsEmpty || !badgeRect.Contains(location))
+            {
+                return false;
+            }
+
+            rowIndex = hit.RowIndex;
+            issue = candidate;
+            return true;
         }
 
         private void IssueCardList_DoubleClick(object sender, EventArgs e)
@@ -2698,6 +2883,7 @@ namespace BIMIssueManager.AddIn.Presentation
             object sender,
             DataGridViewBindingCompleteEventArgs e)
         {
+            _hoveredGridViewpointRow = -1;
             foreach (DataGridViewRow row in _issuesGrid.Rows)
             {
                 var issue = row.DataBoundItem as Issue;
@@ -6167,6 +6353,31 @@ namespace BIMIssueManager.AddIn.Presentation
             catch (InvalidOperationException exception)
             {
                 ShowViewpointError(exception);
+            }
+        }
+
+        private void LocateIssueInClashDetective(Issue issue)
+        {
+            if (issue == null)
+            {
+                return;
+            }
+
+            var document = GetActiveDocumentForModel();
+            if (document == null)
+            {
+                return;
+            }
+
+            if (!ClashIntegrationService.TryLocateClashInDetective(document, issue, out var failureReason)
+                && !string.IsNullOrWhiteSpace(failureReason))
+            {
+                MessageBox.Show(
+                    this,
+                    failureReason,
+                    Loc.Get("Common.AppTitle"),
+                    MessageBoxButtons.OK,
+                    MessageBoxIcon.Warning);
             }
         }
 

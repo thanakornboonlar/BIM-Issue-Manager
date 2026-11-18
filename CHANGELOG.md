@@ -40,6 +40,9 @@
   - ใช้ `ContentIdentity`, `SourceIdentity` และ `ImportIdentity` เพื่อรักษา GUID และป้องกันการนำเข้าซ้ำเมื่อ Retry สำหรับ Excel, BCF และ Clash (ทั้ง single และ group)
   - **Backup Format 2** ตรวจสอบ checksum/digest ของ SQLite และ attachments ใน staging ก่อนสลับไฟล์จริง พร้อม safety backup
   - **Sync Manifest v2** ตรวจสอบ SHA-256 ของแพ็กเกจ `.bimsync`, แยกการยืนยันเมื่อนำเข้าจากต่างโมเดล/ต่างเจ้าของ และป้องกัน tombstone ข้าม origin
+- **ปุ่มลัด Viewpoint & Locate in Clash Detective (`Table View` & `Card View`)**:
+  - เพิ่มปุ่มมุมขวาล่างในคอลัมน์ `Image` เมื่อประเด็นมี `ViewpointReference` (ทั้งกรณีมีภาพและไม่มีภาพ `No image`) โดยโหมด **Small / Medium** แสดงไอคอน `↗` (`22 × 18 px`) และโหมด **Large** แสดงป้าย `View ↗` / `ดู ↗` (สูง `17 px`)
+  - **คลิกซ้าย** บนปุ่ม `↗` / `View ↗` เพื่อกระโดดไปยัง Viewpoint ทันที และ **คลิกขวา** บนปุ่ม (หรือเมนูคลิกขวาบนแถว/การ์ด) เพื่อเลือก **ไปยังมุมมอง (`Go to viewpoint`)** หรือ **ค้นหาใน Clash Detective (`Locate in Clash Detective`)** วิ่งไปเปิด Test และชี้แถว Clash / Clash Group นั้นอัตโนมัติ
 - **Regression Test Suite (`BIMIssueManager.RegressionTests`)**:
   - เพิ่มชุดทดสอบอัตโนมัติครอบคลุม Schema migration v1→v18, Rollback, Recovery, Ownership, Reader/Writer lock, Excel/BCF/Sync และ Clash identity
 

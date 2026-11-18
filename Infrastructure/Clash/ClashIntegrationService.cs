@@ -5,11 +5,16 @@ using System.Drawing;
 using System.Globalization;
 using System.IO;
 using System.Linq;
+using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Windows.Forms;
+using System.Windows.Media;
+using System.Windows.Threading;
 using Autodesk.Navisworks.Api;
 using Autodesk.Navisworks.Api.Clash;
+using Autodesk.Navisworks.Api.Interop;
+using Autodesk.Navisworks.Api.Plugins;
 using BIMIssueManager.AddIn.Domain;
 using BIMIssueManager.AddIn.Infrastructure.SQLite;
 using BIMIssueManager.AddIn.Infrastructure.Viewpoints;
@@ -1338,6 +1343,197 @@ namespace BIMIssueManager.AddIn.Infrastructure.Clash
             }
 
             return rows;
+        }
+
+        internal static bool TryLocateClashInDetective(
+            Document document,
+            Issue issue,
+            out string failureReason)
+        {
+            failureReason = null;
+            if (document == null || document.IsClear)
+            {
+                failureReason = Loc.Text(
+                    "Open a Navisworks model before locating a clash.",
+                    "กรุณาเปิดไฟล์โมเดล Navisworks ก่อนค้นหาตำแหน่ง Clash");
+                return false;
+            }
+
+            if (issue == null
+                || issue.SourceType != IssueSourceType.Clash
+                || string.IsNullOrWhiteSpace(issue.SourceReference))
+            {
+                failureReason = Loc.Text(
+                    "Selected issue is not linked to a Clash Detective result.",
+                    "ประเด็นที่เลือกไม่ได้เชื่อมโยงกับผล Clash Detective");
+                return false;
+            }
+
+            var clashItem = FindClashResultByReference(document, issue.SourceReference);
+            var test = FindContainingTest(clashItem as SavedItem);
+            if (clashItem == null || test == null)
+            {
+                failureReason = Loc.Text(
+                    "The linked clash result could not be found in the current document.",
+                    "ไม่พบผล Clash ที่เชื่อมไว้ในไฟล์ Navisworks ปัจจุบัน");
+                return false;
+            }
+
+            try
+            {
+                var pluginRecord = Autodesk.Navisworks.Api.Application.Plugins
+                    .FindPlugin("ClashDockPane.Navisworks");
+                if (pluginRecord != null && !pluginRecord.IsLoaded)
+                {
+                    pluginRecord.LoadPlugin();
+                }
+
+                var dockPane = pluginRecord?.LoadedPlugin as DockPanePlugin;
+                if (dockPane != null)
+                {
+                    dockPane.Visible = true;
+                    dockPane.GetType()
+                        .GetMethod("Activate", new[] { typeof(bool) })
+                        ?.Invoke(dockPane, new object[] { true });
+                }
+
+                if (!ClashCurrentIssue.IsInitialised())
+                {
+                    ClashCurrentIssue.Initialise();
+                }
+
+                ClashCurrentIssue.CurrentTest = test;
+                ClashCurrentIssue.SetCurrentIssue(clashItem, false);
+
+                if (dockPane != null)
+                {
+                    SyncClashDockPaneSelection(dockPane, test, clashItem);
+                }
+
+                return true;
+            }
+            catch (Exception exception) when (IsClashEditError(exception) || exception is TargetInvocationException)
+            {
+                failureReason = exception is TargetInvocationException tie && tie.InnerException != null
+                    ? tie.InnerException.Message
+                    : exception.Message;
+                return false;
+            }
+        }
+
+        private static void SyncClashDockPaneSelection(
+            DockPanePlugin dockPane,
+            ClashTest test,
+            IClashResult clashItem)
+        {
+            var dockType = dockPane.GetType();
+            var pluginAssembly = dockType.Assembly;
+            var windowVm = dockType.GetProperty("VM")?.GetValue(dockPane, null);
+            if (windowVm == null)
+            {
+                return;
+            }
+
+            windowVm.GetType().GetProperty("ShowResults")?.SetValue(windowVm, true, null);
+
+            var service = pluginAssembly
+                .GetType("Autodesk.Navisworks.Clash.ClashServiceHolder")
+                ?.GetProperty("Service")
+                ?.GetValue(null, null);
+            if (service == null)
+            {
+                return;
+            }
+
+            var serviceType = service.GetType();
+            var findVmFromTest = serviceType.GetMethod("FindVMFromTest");
+            var findVmFromIssue = serviceType.GetMethod("FindVMFromIssue");
+            var testVm = findVmFromTest?.Invoke(service, new object[] { test });
+            var testsVm = windowVm.GetType().GetProperty("TestsVM")?.GetValue(windowVm, null);
+            if (testsVm != null && testVm != null)
+            {
+                testsVm.GetType().GetProperty("SelectedItem")?.SetValue(testsVm, testVm, null);
+            }
+
+            Action selectAndScroll = () =>
+            {
+                try
+                {
+                    var ancestors = new Stack<SavedItem>();
+                    for (var parent = (clashItem as SavedItem)?.Parent;
+                         parent != null && !(parent is ClashTest);
+                         parent = parent.Parent)
+                    {
+                        ancestors.Push(parent);
+                    }
+
+                    while (ancestors.Count > 0)
+                    {
+                        var groupVm = findVmFromIssue?.Invoke(service, new object[] { ancestors.Pop() });
+                        groupVm?.GetType().GetProperty("IsExpanded")?.SetValue(groupVm, true, null);
+                    }
+
+                    var issueVm = findVmFromIssue?.Invoke(service, new object[] { clashItem });
+                    if (issueVm == null)
+                    {
+                        return;
+                    }
+
+                    var resultsTabVm = windowVm.GetType().GetProperty("ResultsTabVM")?.GetValue(windowVm, null);
+                    if (resultsTabVm?.GetType().GetProperty("SelectedItems")?.GetValue(resultsTabVm, null)
+                        is System.Collections.IList selectedItems)
+                    {
+                        selectedItems.Clear();
+                        selectedItems.Add(issueVm);
+                    }
+
+                    var rootVisual = (dockType.GetProperty("RootVisual")?.GetValue(dockPane, null)
+                        ?? dockType.GetProperty("UI")?.GetValue(dockPane, null)) as System.Windows.DependencyObject;
+                    var resultsGrid = FindVisualDescendant(rootVisual, "Autodesk.Navisworks.Clash.ResultsGrid");
+                    if (resultsGrid != null)
+                    {
+                        resultsGrid.GetType()
+                            .GetMethod("ScrollIntoView", new[] { issueVm.GetType() })
+                            ?.Invoke(resultsGrid, new[] { issueVm });
+                    }
+                }
+                catch
+                {
+                    // Best-effort UI sync inside Navisworks Clash Detective pane.
+                }
+            };
+
+            selectAndScroll();
+            var visual = (dockType.GetProperty("RootVisual")?.GetValue(dockPane, null)
+                ?? dockType.GetProperty("UI")?.GetValue(dockPane, null)) as System.Windows.UIElement;
+            visual?.Dispatcher?.BeginInvoke(DispatcherPriority.Loaded, selectAndScroll);
+        }
+
+        private static System.Windows.DependencyObject FindVisualDescendant(
+            System.Windows.DependencyObject root,
+            string fullTypeName)
+        {
+            if (root == null)
+            {
+                return null;
+            }
+
+            if (string.Equals(root.GetType().FullName, fullTypeName, StringComparison.Ordinal))
+            {
+                return root;
+            }
+
+            var count = VisualTreeHelper.GetChildrenCount(root);
+            for (var index = 0; index < count; index++)
+            {
+                var found = FindVisualDescendant(VisualTreeHelper.GetChild(root, index), fullTypeName);
+                if (found != null)
+                {
+                    return found;
+                }
+            }
+
+            return null;
         }
 
         internal static bool IsClashEditError(Exception exception)
