@@ -813,6 +813,46 @@ namespace BIMIssueManager.AddIn.Presentation
                 return;
             }
 
+            var deletedMatches = selected
+                .Where(c => _database.FindDeletedSourceTombstone(IssueSourceType.Clash, c.SourceReference) != null)
+                .ToList();
+            var allowDeletedReuse = false;
+            if (deletedMatches.Count > 0)
+            {
+                var choice = MessageBox.Show(
+                    this,
+                    Loc.TextFormat(
+                        "{0} selected clash item(s) previously had deleted issues.{1}Yes: Create new issues for them too.{1}No: Skip previously deleted items and import the rest.",
+                        "มีรายการ Clash ที่เลือก {0} รายการที่เคยถูกลบประเด็นไปแล้ว{1}Yes: สร้างประเด็นใหม่สำหรับรายการเหล่านั้นด้วย{1}No: ข้ามรายการที่เคยลบและนำเข้าเฉพาะรายการอื่น",
+                        deletedMatches.Count,
+                        Environment.NewLine),
+                    Loc.Get("Common.AppTitle"),
+                    MessageBoxButtons.YesNoCancel,
+                    MessageBoxIcon.Question);
+                if (choice == DialogResult.Cancel)
+                {
+                    return;
+                }
+
+                allowDeletedReuse = choice == DialogResult.Yes;
+                if (!allowDeletedReuse)
+                {
+                    var deletedSet = new HashSet<ClashImportCandidate>(deletedMatches);
+                    foreach (var item in deletedMatches)
+                    {
+                        item.IsSelected = false;
+                    }
+
+                    selected = selected.Where(c => !deletedSet.Contains(c)).ToList();
+                    if (selected.Count == 0)
+                    {
+                        _grid.Refresh();
+                        UpdateSummaryAndButtons();
+                        return;
+                    }
+                }
+            }
+
             var statusOption = _issueStatusSelector.SelectedItem as StatusOption;
             var defaultStatus = statusOption != null ? statusOption.Value : IssueStatus.Open;
             var defaultPriority = _prioritySelector.SelectedItem is IssuePriority priority
@@ -874,7 +914,10 @@ namespace BIMIssueManager.AddIn.Presentation
                         issueType: candidate.IssueType,
                         issueSubtype: candidate.IssueSubtype);
 
-                    if (_database.AddFromSource(issue, ClashImportRecovery.Intent(candidate.ClashItem, captureViewpoint, 0)))
+                    if (_database.AddFromSource(
+                        issue,
+                        ClashImportRecovery.Intent(candidate.ClashItem, captureViewpoint, 0),
+                        allowDeletedReuse))
                         imported++;
                     else
                     {

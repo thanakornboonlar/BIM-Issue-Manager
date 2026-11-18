@@ -284,6 +284,27 @@ namespace BIMIssueManager.RegressionTests
                 Equal(db.Owner.DatabaseId.ToString("D"),db.GetDeletedIssueTombstones().Single().OriginDatabase);
                 Equal("Separate",db.GetAll().Single().Title);
             });
+            RunSqlite("Explicit clash source reuse clears source lock while keeping deleted GUID tombstone", scope =>
+            {
+                var db = scope.Database;
+                var testGuid = Guid.NewGuid();
+                var groupGuid = Guid.NewGuid();
+                var legacyRef = "Clash/" + testGuid.ToString("D") + "/" + groupGuid.ToString("D");
+                var groupRef = "ClashGroup/" + testGuid.ToString("D") + "/" + groupGuid.ToString("D");
+                var original = new Issue("Deleted group", sourceType: IssueSourceType.Clash, sourceReference: legacyRef);
+                db.AddFromSource(original);
+                db.DeleteIssue(original.Id);
+
+                var tombstone = db.FindDeletedSourceTombstone(IssueSourceType.Clash, groupRef);
+                True(tombstone != null && tombstone.IssueId == original.Id, "finds deleted tombstone including legacy clash prefix");
+
+                var recreated = new Issue("Recreated group", sourceType: IssueSourceType.Clash, sourceReference: groupRef);
+                True(db.AddFromSource(recreated, null, allowDeletedSourceReuse: true), "allows explicit recreated issue");
+                Equal(null, db.FindDeletedSourceTombstone(IssueSourceType.Clash, groupRef));
+                Equal(1, db.GetDeletedIssueTombstones().Count);
+                Equal(original.Id, db.GetDeletedIssueTombstones().Single().IssueId);
+                Throws<SQLiteException>(() => db.Add(new Issue(original.Id, "Old GUID", "", IssueStatus.Open, IssuePriority.Normal, "", DateTime.UtcNow, DateTime.UtcNow)));
+            });
             RunFiles("Excel reorders and resaves preserve item IDs", scope =>
             {
                 var excel = new IssueExcelService();

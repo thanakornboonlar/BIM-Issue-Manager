@@ -107,6 +107,14 @@ namespace BIMIssueManager.AddIn
                     return false;
                 }
 
+                var deletedTombstone = pending == null
+                    ? database.FindDeletedSourceTombstone(IssueSourceType.Clash, sourceReference)
+                    : null;
+                if (deletedTombstone != null && !ConfirmRecreateDeletedClashIssue(deletedTombstone))
+                {
+                    return false;
+                }
+
                 var group = item as ClashResultGroup;
                 var isGroup = group != null;
                 var childCount = isGroup ? ClashIntegrationService.CountGroupClashes(group) : 0;
@@ -188,7 +196,10 @@ namespace BIMIssueManager.AddIn
                         using var operation = database.BeginWrite();
                         Infrastructure.Viewpoints.DocumentRecovery.Key(database, document);
                         var issue = pending ?? dialog.ResultIssue;
-                        if (pending == null && !database.AddFromSource(issue, ClashImportRecovery.Intent(clashItem, true, dialog.CapturedSnapshots.Count)))
+                        if (pending == null && !database.AddFromSource(
+                            issue,
+                            ClashImportRecovery.Intent(clashItem, true, dialog.CapturedSnapshots.Count),
+                            deletedTombstone != null))
                         {
                             ShowDuplicateMessage();
                             return false;
@@ -323,6 +334,29 @@ namespace BIMIssueManager.AddIn
                 Loc.Get("Common.AppTitle"),
                 MessageBoxButtons.OK,
                 MessageBoxIcon.Warning);
+        }
+
+        private static bool ConfirmRecreateDeletedClashIssue(Domain.DeletedIssueTombstone tombstone)
+        {
+            var previousLabel = string.IsNullOrWhiteSpace(tombstone.DisplayId)
+                ? tombstone.Title
+                : string.IsNullOrWhiteSpace(tombstone.Title)
+                    ? tombstone.DisplayId
+                    : tombstone.DisplayId + ": " + tombstone.Title;
+            var message = string.IsNullOrWhiteSpace(previousLabel)
+                ? Loc.Text(
+                    "An issue from this clash was previously deleted. Do you want to create a new issue?",
+                    "ประเด็นจาก Clash นี้เคยถูกลบไปแล้ว ต้องการสร้างเป็นประเด็นใหม่หรือไม่?")
+                : Loc.TextFormat(
+                    "An issue from this clash was previously deleted ({0}).{1}Do you want to create a new issue?",
+                    "ประเด็นจาก Clash นี้เคยถูกลบไปแล้ว ({0}){1}ต้องการสร้างเป็นประเด็นใหม่หรือไม่?",
+                    previousLabel,
+                    Environment.NewLine);
+            return MessageBox.Show(
+                message,
+                Loc.Get("Common.AppTitle"),
+                MessageBoxButtons.YesNo,
+                MessageBoxIcon.Question) == DialogResult.Yes;
         }
 
         private static void ShowDuplicateMessage()

@@ -542,7 +542,13 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
             }
         }
 
-        public bool AddFromSource(Issue issue, IList<IssueHistoryChange> importSteps = null)
+        public bool AddFromSource(Issue issue, IList<IssueHistoryChange> importSteps = null) =>
+            AddFromSource(issue, importSteps, false);
+
+        internal bool AddFromSource(
+            Issue issue,
+            IList<IssueHistoryChange> importSteps,
+            bool allowDeletedSourceReuse)
         {
             if (issue == null)
             {
@@ -563,6 +569,15 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
                 {
                     transaction.Commit();
                     return false;
+                }
+
+                if (allowDeletedSourceReuse)
+                {
+                    ReleaseDeletedSourceTombstone(
+                        connection,
+                        transaction,
+                        issue.SourceType,
+                        issue.SourceReference);
                 }
 
                 var issueNumber = InsertIssue(connection, transaction, issue);
@@ -2832,6 +2847,86 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
             }
 
             return result;
+        }
+
+        internal DeletedIssueTombstone FindDeletedSourceTombstone(
+            IssueSourceType sourceType,
+            string sourceReference)
+        {
+            if (sourceType == IssueSourceType.Manual || string.IsNullOrWhiteSpace(sourceReference))
+            {
+                return null;
+            }
+
+            var normalized = SourceIdentity.Normalize(sourceType, sourceReference);
+            using (var connection = OpenConnection())
+            using (var command = connection.CreateCommand())
+            {
+                command.CommandText =
+                    @"SELECT IssueId, Title, DisplayId, DeletedBy, DeletedAtUtc, OriginDatabase, OriginModel
+                      FROM DeletedIssueTombstones
+                      WHERE " + BuildDeletedSourcePredicate() + @"
+                      ORDER BY DeletedAtUtc DESC
+                      LIMIT 1;";
+                command.Parameters.AddWithValue("@SourceType", sourceType.ToString());
+                command.Parameters.AddWithValue("@SourceReference", normalized);
+                using (var reader = command.ExecuteReader())
+                {
+                    if (!reader.Read())
+                    {
+                        return null;
+                    }
+
+                    return new DeletedIssueTombstone
+                    {
+                        IssueId = Guid.Parse(reader.GetString(0)),
+                        Title = reader.IsDBNull(1) ? string.Empty : reader.GetString(1),
+                        DisplayId = reader.IsDBNull(2) ? string.Empty : reader.GetString(2),
+                        DeletedBy = reader.IsDBNull(3) ? string.Empty : reader.GetString(3),
+                        OriginDatabase = reader.IsDBNull(5) ? null : reader.GetString(5),
+                        OriginModel = reader.IsDBNull(6) ? null : reader.GetString(6),
+                        DeletedAtUtc = ParseUtc(reader.GetString(4))
+                    };
+                }
+            }
+        }
+
+        private static void ReleaseDeletedSourceTombstone(
+            SQLiteConnection connection,
+            SQLiteTransaction transaction,
+            IssueSourceType sourceType,
+            string sourceReference)
+        {
+            if (sourceType == IssueSourceType.Manual || string.IsNullOrWhiteSpace(sourceReference))
+            {
+                return;
+            }
+
+            var normalized = SourceIdentity.Normalize(sourceType, sourceReference);
+            using (var command = connection.CreateCommand())
+            {
+                command.Transaction = transaction;
+                // Keep IssueId in DeletedIssueTombstones so the deleted GUID cannot be
+                // resurrected, while allowing an explicit new issue for the same source.
+                command.CommandText =
+                    @"UPDATE DeletedIssueTombstones
+                      SET SourceType = NULL,
+                          SourceReference = NULL
+                      WHERE " + BuildDeletedSourcePredicate() + ";";
+                command.Parameters.AddWithValue("@SourceType", sourceType.ToString());
+                command.Parameters.AddWithValue("@SourceReference", normalized);
+                command.ExecuteNonQuery();
+            }
+        }
+
+        private static string BuildDeletedSourcePredicate()
+        {
+            return @"(SourceReference <> ''
+                      AND SourceType = @SourceType
+                      AND (SourceReference = @SourceReference
+                           OR (@SourceType = 'Clash'
+                               AND @SourceReference LIKE 'ClashGroup/%'
+                               AND SourceReference = 'Clash/' || substr(@SourceReference, 12))))";
         }
 
         private static string FormatImageOrder(IEnumerable<Guid> imageIds)
