@@ -1,6 +1,6 @@
 # BIM Issue Manager — ประวัติการพัฒนาและฟีเจอร์ใหม่แต่ละเวอร์ชัน (Release Notes)
 
-เอกสารสรุปรายละเอียดฟีเจอร์ใหม่และการอัปเกรดโครงสร้างฐานข้อมูล SQLite ของปลั๊กอิน **BIM Issue Manager** สำหรับ **Autodesk Navisworks Manage 2027** ตั้งแต่เวอร์ชัน `1.0.0.0` จนถึงเวอร์ชันล่าสุด `2.3.0.0`
+เอกสารสรุปรายละเอียดฟีเจอร์ใหม่และการอัปเกรดโครงสร้างฐานข้อมูล SQLite ของปลั๊กอิน **BIM Issue Manager** สำหรับ **Autodesk Navisworks Manage 2027** ตั้งแต่เวอร์ชัน `1.0.0.0` จนถึงเวอร์ชันล่าสุด `2.4.0.0`
 
 ---
 
@@ -8,6 +8,7 @@
 
 | Version | ไฮไลต์หลัก | Schema | ตัวติดตั้ง (Installer) |
 |---|---|---:|---|
+| **v2.4.0.0** | **Schema v18 Reliability, Deterministic Ownership & Operation Recovery**: กู้คืนไฟล์/เอกสารหลังแครช (`MediaJournal`, `StorageRecovery`, `DocumentRecovery`), ระบบเจ้าของโมเดล/ฐานข้อมูล (Move/Reconnect/Clone), Backup v2 & Sync v2 | v18 | `BIMIssueManager-Setup-2.4.0.0.exe` |
 | **v2.3.0.0** | **5-Status ACC Workflow (`Pending` / `In Review`) + Clash Pull Resolved→Closed + Multi-Building BIM Meeting Pack (`.xlsx`)**: แผนผังสถานะใหม่, Snapshot & XML Clash Test Aggregator หลายอาคารในไฟล์เดียว | v17 | `BIMIssueManager-Setup-2.3.0.0.exe` |
 | **v2.2.4.0** | เพิ่มเมนู **About (`เกี่ยวกับ BIM Issue Manager...`)** พร้อมหน้าต่างข้อมูลระบบ, อีเมลติดต่อผู้พัฒนา (`Best Ball`) และปุ่มเปิดคู่มือ PDF (TH/EN) + `Changelog` ได้ทันที | v16 | `BIMIssueManager-Setup-2.2.4.0.exe` |
 | **v2.2.3.0** | ปรับปรุง **Clash Sync (`Pull` Safe Default)** พร้อมปุ่มเลือกเฉพาะ `Clash Resolved`, แถบเตือน `Push`, ป้องกัน Auto-Push ทับ `Resolved`, รองรับ Read-Only และแก้ `Save as Draft` ตกขอบ | v16 | `BIMIssueManager-Setup-2.2.3.0.exe` |
@@ -27,6 +28,20 @@
 ---
 
 ## รายละเอียดแต่ละเวอร์ชัน
+
+### **v2.4.0.0** (2026-11-18) — Operation Recovery, Deterministic Ownership (Schema v18) & Regression Safety Net
+- **SQLite Schema v18 & Deterministic Ownership (`DatabaseOwner`, `IssueDatabaseMigrator`)**:
+  - เพิ่มตาราง `DatabaseOwner`, `IdentityHistory`, `SyncPackages`, `BcfTopics` และ `OwnedViewpoints` พร้อมข้อมูลเจ้าของโมเดล/ฐานข้อมูล (`ModelId`, `DatabaseId`) และ Canonical Path (รองรับ Mapped Drive ⇄ UNC)
+  - ป้องกันการเปิดฐานข้อมูลผิดโมเดล/ผิดตำแหน่งที่เก็บ, ป้องกัน storage ซ้อนกัน (รวมถึง junction/reparse points) และรองรับ **Save As / Move / Reconnect / Clone** ใน `SyncHubForm`
+- **Operation & Crash Recovery (`MediaJournal`, `StorageRecovery`, `DocumentRecovery`, `ClashImportRecovery`, `SharedWriterLock`)**:
+  - บันทึก Journal แบบจำกัดขอบเขตก่อนเขียน/แทนที่/ลบภาพ, ไฟล์แนบ, Backup, การย้าย Storage (`CopyDatabaseTo`), Saved Viewpoints และ Clash Import เพื่อให้กู้คืนหรือทำรายการต่อได้อย่างปลอดภัยเมื่อเกิด Crash หรือไฟล์ล็อก
+  - แยกสิทธิ์ Reader/Writer ชัดเจนและเพิ่ม Writer Fence เพื่อป้องกันการเขียนทับจาก session เก่าที่หลุด Lock
+- **Deterministic Import Identity, Backup Format 2 & Sync Manifest v2**:
+  - ใช้ `ContentIdentity`, `SourceIdentity` และ `ImportIdentity` เพื่อรักษา GUID และป้องกันการนำเข้าซ้ำเมื่อ Retry สำหรับ Excel, BCF และ Clash (ทั้ง single และ group)
+  - **Backup Format 2** ตรวจสอบ checksum/digest ของ SQLite และ attachments ใน staging ก่อนสลับไฟล์จริง พร้อม safety backup
+  - **Sync Manifest v2** ตรวจสอบ SHA-256 ของแพ็กเกจ `.bimsync`, แยกการยืนยันเมื่อนำเข้าจากต่างโมเดล/ต่างเจ้าของ และป้องกัน tombstone ข้าม origin
+- **Regression Test Suite (`BIMIssueManager.RegressionTests`)**:
+  - เพิ่มชุดทดสอบอัตโนมัติครอบคลุม Schema migration v1→v18, Rollback, Recovery, Ownership, Reader/Writer lock, Excel/BCF/Sync และ Clash identity
 
 ### **v2.3.0.0** (2026-11-17) — 5-Status ACC Workflow & Multi-Building BIM Meeting Pack (`.xlsx`)
 - **ระบบสถานะใหม่ 5 สถานะแบบ ACC (`Open`, `In Progress`, `Pending`, `In Review`, `Closed`) + Schema v17**:
