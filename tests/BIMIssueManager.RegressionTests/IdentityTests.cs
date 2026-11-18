@@ -19,6 +19,72 @@ namespace BIMIssueManager.RegressionTests
     {
         private static void RunIdentityTests()
         {
+            RunSqlite("Relink result to group and back preserves issue data and records each change once", scope =>
+            {
+                var db = scope.Database;
+                var test = Guid.NewGuid();
+                var result = Guid.NewGuid();
+                var group = Guid.NewGuid();
+                var oldRef = SourceIdentity.Clash(test, result, false);
+                var groupRef = SourceIdentity.Clash(test, group, true);
+                var issue = new Issue("Beam", status: IssueStatus.Closed, assignee: "QA",
+                    sourceType: IssueSourceType.Clash, sourceReference: oldRef, viewpointReference: "old view");
+                db.AddFromSource(issue);
+                db.AddComment(issue.Id, "Keep me");
+                var historyCount = db.GetHistory(issue.Id).Count;
+                db.RelinkClash(issue, test, group, true);
+                var updated = db.GetAll().Single();
+                Equal(issue.Id, updated.Id);
+                Equal(issue.DisplayId, updated.DisplayId);
+                Equal(issue.Status, updated.Status);
+                Equal(issue.Assignee, updated.Assignee);
+                Equal(issue.ViewpointReference, updated.ViewpointReference);
+                Equal("Keep me", db.GetComments(issue.Id).Single().Body);
+                Equal(groupRef, updated.SourceReference);
+                db.RelinkClash(updated, test, group, true);
+                Equal(historyCount + 1, db.GetHistory(issue.Id).Count);
+                var delta = db.GetHistory(issue.Id).SelectMany(h => h.Changes)
+                    .Single(c => c.FieldName == "SourceReference" && c.PreviousValue == oldRef);
+                Equal(groupRef, delta.NewValue);
+                Throws<InvalidOperationException>(() => db.RelinkClash(issue, test, Guid.NewGuid(), false));
+                db.RelinkClash(updated, test, result, false);
+                Equal(oldRef, db.GetAll().Single().SourceReference);
+            });
+            RunSqlite("Relink checks live and legacy group owners and confirmed deleted targets", scope =>
+            {
+                var db = scope.Database;
+                var test = Guid.NewGuid();
+                var group = Guid.NewGuid();
+                var owner = new Issue("Legacy group", sourceType: IssueSourceType.Clash,
+                    sourceReference: SourceIdentity.Clash(test, group, false));
+                var issue = new Issue("Result", sourceType: IssueSourceType.Clash,
+                    sourceReference: SourceIdentity.Clash(test, Guid.NewGuid(), false));
+                db.AddFromSource(owner);
+                db.AddFromSource(issue);
+                Throws<InvalidOperationException>(() => db.RelinkClash(issue, test, group, true),
+                    ex => ex.Message.Contains(owner.DisplayId));
+                db.DeleteIssue(owner.Id);
+                Throws<InvalidOperationException>(() => db.RelinkClash(issue, test, group, true));
+                Equal(issue.SourceReference, db.GetAll().Single().SourceReference);
+                db.RelinkClash(issue, test, group, true, owner.Id);
+                Equal(SourceIdentity.Clash(test, group, true), db.GetAll().Single().SourceReference);
+                Equal(owner.Id, db.GetDeletedIssueTombstones().Single().IssueId);
+            });
+            RunSqlite("Pending clash import and read-only sessions cannot relink an issue", scope =>
+            {
+                var db = scope.Database;
+                var test = Guid.NewGuid();
+                var issue = new Issue("Pending", sourceType: IssueSourceType.Clash,
+                    sourceReference: SourceIdentity.Clash(test, Guid.NewGuid(), false));
+                db.AddFromSource(issue, new[] { new IssueHistoryChange("Clash import", "", "Pending push") });
+                Throws<InvalidOperationException>(() => db.RelinkClash(issue, test, Guid.NewGuid(), false),
+                    ex => ex.Message.Contains("pending clash import"));
+                using var reader = scope.OpenDatabase();
+                True(reader.IsReadOnly, "reader");
+                Throws<InvalidOperationException>(() => reader.RelinkClash(issue, test, Guid.NewGuid(), true));
+                Equal(issue.SourceReference, db.GetAll().Single().SourceReference);
+                Equal(1, db.GetHistory(issue.Id).Count);
+            });
             RunSqlite("Legacy group tombstone stops re-import under its newer typed key", scope =>
             {
                 var test = Guid.NewGuid();

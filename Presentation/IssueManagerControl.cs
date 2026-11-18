@@ -47,6 +47,7 @@ namespace BIMIssueManager.AddIn.Presentation
         private ContextMenuStrip _issueContextMenu;
         private ContextMenuStrip _viewpointBadgeContextMenu;
         private Issue _badgeTargetIssue;
+        private Issue _pressedViewpointIssue;
         private IssueListLayoutMode _layoutMode = IssueListLayoutMode.Auto;
         private bool _isCompactDetailsLayout;
         private bool _detailsBodyArranged;
@@ -218,11 +219,13 @@ namespace BIMIssueManager.AddIn.Presentation
                 Dock = DockStyle.Fill,
                 Visible = false
             };
-            _issueCardList.DoubleClick += IssueCardList_DoubleClick;
+            _issueCardList.MouseDoubleClick += IssueCardList_DoubleClick;
+            _issueCardList.MouseDown += ViewpointBadge_MouseDown;
+            _issuesGrid.MouseDown += ViewpointBadge_MouseDown;
             _issueCardList.MouseUp += IssueCardList_MouseUp;
             _issuesGrid.ColumnHeaderMouseClick += IssuesGrid_ColumnHeaderMouseClick;
             _issuesGrid.CellClick += IssuesGrid_CellClick;
-            _issuesGrid.CellDoubleClick += IssuesGrid_CellDoubleClick;
+            _issuesGrid.MouseDoubleClick += IssuesGrid_MouseDoubleClick;
             _issuesGrid.MouseDown += IssuesGrid_MouseDown;
             _issuesGrid.MouseUp += IssuesGrid_MouseUp;
             _issuesGrid.MouseMove += IssuesGrid_MouseMove;
@@ -1439,6 +1442,8 @@ namespace BIMIssueManager.AddIn.Presentation
             _issueContextMenu.Items.Add(new ToolStripSeparator());
             var goToViewpointItem = _issueContextMenu.Items.Add(Loc.Get("Action.GoToViewpoint"));
             var locateInClashItem = _issueContextMenu.Items.Add(Loc.Get("Action.LocateInClash"));
+            var relinkItem = _issueContextMenu.Items.Add(Loc.Text("Change linked clash…", "เปลี่ยน Clash ที่ผูก…"));
+            relinkItem.Click += (sender, args) => ChangeLinkedClash(_bindingSource.Current as Issue);
             goToViewpointItem.Click += (sender, args) => GoToIssueViewpoint(_bindingSource.Current as Issue);
             locateInClashItem.Click += (sender, args) => LocateIssueInClashDetective(_bindingSource.Current as Issue);
 
@@ -1523,6 +1528,8 @@ namespace BIMIssueManager.AddIn.Presentation
                 publishItem.Enabled = canMutate && !currentIssue.IsPublished;
                 goToViewpointItem.Enabled = !string.IsNullOrWhiteSpace(currentIssue.ViewpointReference);
                 locateInClashItem.Enabled = ClashHighlightService.CanHighlightIssue(currentIssue);
+                relinkItem.Visible = currentIssue.SourceType == IssueSourceType.Clash;
+                relinkItem.Enabled = canMutate && !_database.IsReadOnly;
                 setStatusItem.Enabled = canMutate;
                 setPriorityItem.Enabled = canMutate;
                 foreach (ToolStripItem item in setStatusItem.DropDownItems)
@@ -2331,7 +2338,7 @@ namespace BIMIssueManager.AddIn.Presentation
                 ValueType = typeof(Image),
                 AutoSizeMode = DataGridViewAutoSizeColumnMode.None,
                 Width = 82,
-                ToolTipText = Loc.Text("Double-click to view all issue snapshots", "ดับเบิลคลิกเพื่อดูรูปภาพทั้งหมดของประเด็น"),
+                ToolTipText = ThumbnailToolTip(),
                 ReadOnly = true,
                 ImageLayout = DataGridViewImageCellLayout.Zoom,
                 SortMode = DataGridViewColumnSortMode.NotSortable
@@ -2457,9 +2464,7 @@ namespace BIMIssueManager.AddIn.Presentation
 
             if (grid.Columns.Contains("Thumbnail"))
             {
-                grid.Columns["Thumbnail"].ToolTipText = Loc.Text(
-                    "Double-click to view all issue snapshots",
-                    "ดับเบิลคลิกเพื่อดูรูปภาพทั้งหมดของประเด็น");
+                grid.Columns["Thumbnail"].ToolTipText = ThumbnailToolTip();
             }
 
             if (grid.Columns.Contains("Status"))
@@ -2627,41 +2632,51 @@ namespace BIMIssueManager.AddIn.Presentation
             }
         }
 
-        private void IssuesGrid_CellDoubleClick(
-            object sender,
-            DataGridViewCellEventArgs e)
+        private void IssuesGrid_MouseDoubleClick(object sender, MouseEventArgs e)
         {
-            if (e.RowIndex < 0
-                || e.ColumnIndex < 0
-                || _issuesGrid.Columns[e.ColumnIndex].Name != "Thumbnail")
+            if (e.Button != MouseButtons.Left) return;
+            var hit = _issuesGrid.HitTest(e.X, e.Y);
+            if (hit.Type != DataGridViewHitTestType.Cell
+                || _issuesGrid.Columns[hit.ColumnIndex].Name != "Thumbnail"
+                || TryHitGridViewpointButton(e.Location, out _, out _))
             {
                 return;
             }
 
-            var clientPoint = _issuesGrid.PointToClient(
-                System.Windows.Forms.Cursor.Position);
-            if (TryHitGridViewpointButton(clientPoint, out _, out _))
-            {
-                return;
-            }
-
-            var issue = _issuesGrid.Rows[e.RowIndex].DataBoundItem as Issue;
+            var issue = _issuesGrid.Rows[hit.RowIndex].DataBoundItem as Issue;
             if (issue != null)
             {
                 OpenIssueImages(issue, true);
             }
         }
 
+        private static string ThumbnailToolTip() => Loc.Text(
+            "Click ↗ to open the saved view and locate its linked clash. Double-click the image to open snapshots.",
+            "คลิก ↗ เพื่อไปยังมุมมองและชี้แถว Clash ที่ผูกไว้ ดับเบิลคลิกภาพเพื่อดูรูปทั้งหมด");
+
+        private void ViewpointBadge_MouseDown(object sender, MouseEventArgs e)
+        {
+            _pressedViewpointIssue = null;
+            if (e.Button != MouseButtons.Left || e.Clicks != 1) return;
+            if (sender == _issuesGrid)
+                TryHitGridViewpointButton(e.Location, out _, out _pressedViewpointIssue);
+            else
+                _issueCardList.TryHitViewpointButton(e.Location, out _pressedViewpointIssue);
+        }
+
         private void IssuesGrid_MouseUp(object sender, MouseEventArgs e)
         {
+            var pressed = _pressedViewpointIssue;
+            _pressedViewpointIssue = null;
             if (e.Button != MouseButtons.Left
+                || pressed == null
                 || _database == null
                 || _issuesGrid.IsCurrentCellInEditMode)
             {
                 return;
             }
 
-            if (!TryHitGridViewpointButton(e.Location, out _, out var viewpointIssue))
+            if (!TryHitGridViewpointButton(e.Location, out _, out var viewpointIssue) || viewpointIssue != pressed)
             {
                 return;
             }
@@ -2752,11 +2767,10 @@ namespace BIMIssueManager.AddIn.Presentation
             return true;
         }
 
-        private void IssueCardList_DoubleClick(object sender, EventArgs e)
+        private void IssueCardList_DoubleClick(object sender, MouseEventArgs e)
         {
-            var clientPoint = _issueCardList.PointToClient(
-                System.Windows.Forms.Cursor.Position);
-            if (!_issueCardList.HasItemAt(clientPoint)
+            var clientPoint = e.Location;
+            if (e.Button != MouseButtons.Left || !_issueCardList.HasItemAt(clientPoint)
                 || _issueCardList.TryHitCheckBox(clientPoint, out _)
                 || _issueCardList.TryHitViewpointButton(clientPoint, out _))
             {
@@ -3090,6 +3104,8 @@ namespace BIMIssueManager.AddIn.Presentation
 
         private void IssueCardList_MouseUp(object sender, MouseEventArgs e)
         {
+            var pressed = _pressedViewpointIssue;
+            _pressedViewpointIssue = null;
             if (e.Button != MouseButtons.Left || _database == null)
             {
                 return;
@@ -3103,7 +3119,7 @@ namespace BIMIssueManager.AddIn.Presentation
 
             if (_issueCardList.TryHitViewpointButton(e.Location, out var viewpointIssue))
             {
-                NavigateFromViewpointBadge(viewpointIssue);
+                if (viewpointIssue == pressed) NavigateFromViewpointBadge(viewpointIssue);
                 return;
             }
 
@@ -5921,6 +5937,51 @@ namespace BIMIssueManager.AddIn.Presentation
             }
         }
 
+        private void ChangeLinkedClash(Issue issue)
+        {
+            var db = _database;
+            if (issue?.SourceType != IssueSourceType.Clash || db == null || db.IsReadOnly) return;
+            var document = GetActiveDocumentForModel();
+            if (document == null) return;
+
+            RunStorageAction(() =>
+            {
+                using var picker = new ClashLinkForm(document, issue);
+                if (picker.ShowDialog(this) != DialogResult.OK) return;
+                var target = picker.Target;
+                if (!ClashIntegrationService.TryParseSourceReference(target, out var testId, out var itemId)) return;
+
+                var deleted = db.FindDeletedSourceTombstone(IssueSourceType.Clash, target);
+                if (deleted != null && MessageBox.Show(this, Loc.TextFormat(
+                    "Reuse the clash previously linked to deleted issue {0}?",
+                    "ใช้ Clash ที่เคยผูกกับประเด็น {0} ซึ่งถูกลบไปแล้วหรือไม่?", deleted.DisplayId),
+                    picker.Text, MessageBoxButtons.YesNo, MessageBoxIcon.Question,
+                    MessageBoxDefaultButton.Button2) != DialogResult.Yes) return;
+
+                DocumentRecovery.Key(db, document);
+                if (_database != db) throw new InvalidOperationException(Loc.Text(
+                    "Issue storage changed. Reopen the picker.", "ฐานข้อมูลเปลี่ยนไป กรุณาเลือก Clash อีกครั้ง"));
+                var item = ClashIntegrationService.FindClashResultByReference(document, target) as SavedItem;
+                var test = ClashIntegrationService.FindContainingTest(item);
+                if (test == null || ClashIntegrationService.BuildSourceReference(test, item) != target)
+                    throw new InvalidOperationException(Loc.Text(
+                        "The selected clash changed or no longer exists. Reopen the picker.",
+                        "Clash ที่เลือกเปลี่ยนไปหรือไม่มีอยู่แล้ว กรุณาเลือกอีกครั้ง"));
+
+                db.RelinkClash(issue, testId, itemId, item is Autodesk.Navisworks.Api.Clash.ClashResultGroup, deleted?.IssueId);
+                var highlight = _clashHighlightService.ActiveIssueId == issue.Id && _clashHighlightService.IsHighlighted;
+                var isolate = _clashHighlightService.ActiveIssueId == issue.Id && _clashHighlightService.IsIsolated;
+                var mode = _clashHighlightService.IsolateMode;
+                ReloadIssues(issue.Id);
+                if ((highlight || isolate) && _bindingSource.Current is Issue updated && updated.Id == issue.Id)
+                {
+                    if (!_clashHighlightService.ApplyState(document, updated, highlight, isolate, mode, out var error))
+                        MessageBox.Show(this, error, picker.Text, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                    UpdateClashOverrideButtons(updated);
+                }
+            });
+        }
+
         private void HighlightClashButton_Click(object sender, EventArgs e)
         {
             var issue = _bindingSource.Current as Issue;
@@ -6413,15 +6474,18 @@ namespace BIMIssueManager.AddIn.Presentation
                 _bindingSource.Position = targetIndex;
             }
 
-            GoToIssueViewpoint(issue);
-            if (ClashHighlightService.CanHighlightIssue(issue))
+            var document = GetActiveDocumentForModel();
+            if (document == null) return;
+            string failureReason = null;
+            if (issue.SourceType == IssueSourceType.Clash)
             {
-                var document = GetActiveDocumentForModel(false);
-                if (document != null)
-                {
-                    ClashIntegrationService.TryLocateClashInDetective(document, issue, out _);
-                }
+                ClashIntegrationService.TryLocateClashInDetective(document, issue, out failureReason);
             }
+            // Selecting a Clash Detective row can apply its clash camera. Apply the issue's saved view last.
+            if (GetActiveDocumentForModel(false) != document) return;
+            GoToIssueViewpoint(issue, document);
+            if (!string.IsNullOrWhiteSpace(failureReason))
+                MessageBox.Show(this, failureReason, Loc.Get("Common.AppTitle"), MessageBoxButtons.OK, MessageBoxIcon.Warning);
         }
 
         private void GoToViewpointButton_Click(object sender, EventArgs e)
@@ -6429,14 +6493,14 @@ namespace BIMIssueManager.AddIn.Presentation
             GoToIssueViewpoint(_bindingSource.Current as Issue);
         }
 
-        private void GoToIssueViewpoint(Issue issue)
+        private void GoToIssueViewpoint(Issue issue, Document document = null)
         {
             if (issue == null)
             {
                 return;
             }
 
-            var document = GetActiveDocumentForModel();
+            document = document ?? GetActiveDocumentForModel();
             if (document == null)
             {
                 return;
@@ -6478,6 +6542,7 @@ namespace BIMIssueManager.AddIn.Presentation
                 }
 
                 document.SavedViewpoints.CurrentSavedViewpoint = savedViewpoint;
+                document.ActiveView.CopyViewpointFrom(savedViewpoint.Viewpoint, ViewChange.JumpCut);
             }
             catch (ArgumentException exception)
             {

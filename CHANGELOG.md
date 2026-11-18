@@ -1,6 +1,6 @@
 # BIM Issue Manager — ประวัติการพัฒนาและฟีเจอร์ใหม่แต่ละเวอร์ชัน (Release Notes)
 
-เอกสารสรุปรายละเอียดฟีเจอร์ใหม่และการอัปเกรดโครงสร้างฐานข้อมูล SQLite ของปลั๊กอิน **BIM Issue Manager** สำหรับ **Autodesk Navisworks Manage 2027** ตั้งแต่เวอร์ชัน `1.0.0.0` จนถึงเวอร์ชันล่าสุด `2.4.0.0`
+เอกสารสรุปรายละเอียดฟีเจอร์ใหม่และการอัปเกรดโครงสร้างฐานข้อมูล SQLite ของปลั๊กอิน **BIM Issue Manager** สำหรับ **Autodesk Navisworks Manage 2027** ตั้งแต่เวอร์ชัน `1.0.0.0` จนถึงเวอร์ชันล่าสุด `2.4.1.0`
 
 ---
 
@@ -8,6 +8,7 @@
 
 | Version | ไฮไลต์หลัก | Schema | ตัวติดตั้ง (Installer) |
 |---|---|---:|---|
+| **v2.4.1.0** | ปุ่ม ↗ เลือกแถว Clash หรือ Group ในหน้า Results และไปยัง Saved Viewpoint ของ Issue | v18 | `BIMIssueManager-Setup-2.4.1.0.exe` |
 | **v2.4.0.0** | **Schema v18 Reliability, Deterministic Ownership & Operation Recovery**: กู้คืนไฟล์/เอกสารหลังแครช (`MediaJournal`, `StorageRecovery`, `DocumentRecovery`), ระบบเจ้าของโมเดล/ฐานข้อมูล (Move/Reconnect/Clone), Backup v2 & Sync v2 | v18 | `BIMIssueManager-Setup-2.4.0.0.exe` |
 | **v2.3.0.0** | **5-Status ACC Workflow (`Pending` / `In Review`) + Clash Pull Resolved→Closed + Multi-Building BIM Meeting Pack (`.xlsx`)**: แผนผังสถานะใหม่, Snapshot & XML Clash Test Aggregator หลายอาคารในไฟล์เดียว | v17 | `BIMIssueManager-Setup-2.3.0.0.exe` |
 | **v2.2.4.0** | เพิ่มเมนู **About (`เกี่ยวกับ BIM Issue Manager...`)** พร้อมหน้าต่างข้อมูลระบบ, อีเมลติดต่อผู้พัฒนา (`Best Ball`) และปุ่มเปิดคู่มือ PDF (TH/EN) + `Changelog` ได้ทันที | v16 | `BIMIssueManager-Setup-2.2.4.0.exe` |
@@ -28,6 +29,10 @@
 ---
 
 ## รายละเอียดแต่ละเวอร์ชัน
+
+### **v2.4.1.0** (2026-11-19) — การเลือกแถวใน Clash Detective
+
+แก้ปุ่ม ↗ ในการ์ดและตารางให้เลือก Clash Test เปิดกลุ่มแม่ และเลื่อนไปยังแถวที่ผูกกับ Issue ถ้าแถวนั้นถูกกรองออก ปุ่มจะแสดงข้อความให้ตรวจตัวกรองในหน้า Results
 
 ### **v2.4.0.0** (2026-11-18) — Operation Recovery, Deterministic Ownership (Schema v18) & Regression Safety Net
 - **SQLite Schema v18 & Deterministic Ownership (`DatabaseOwner`, `IssueDatabaseMigrator`)**:

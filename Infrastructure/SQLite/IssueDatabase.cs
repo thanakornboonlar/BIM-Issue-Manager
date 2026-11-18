@@ -603,9 +603,15 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
 
         internal HashSet<Guid> GetPendingClashImports()
         {
-            var pending = new HashSet<Guid>();
             using var connection = OpenConnection();
+            return GetPendingClashImports(connection, null);
+        }
+
+        private static HashSet<Guid> GetPendingClashImports(SQLiteConnection connection, SQLiteTransaction transaction)
+        {
+            var pending = new HashSet<Guid>();
             using var query = connection.CreateCommand();
+            query.Transaction = transaction;
             query.CommandText = @"SELECT h.IssueId FROM IssueHistory h JOIN IssueHistoryChanges c ON c.HistoryId=h.Id
                 WHERE c.FieldName='Clash import' GROUP BY h.IssueId
                 HAVING MAX(CASE WHEN c.NewValue IN ('Pending capture','Pending push') THEN 1 ELSE 0 END)=1
@@ -779,6 +785,45 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
         }
 
         public void Update(Issue issue) => Update(issue, null);
+
+        internal void RelinkClash(Issue expected, Guid test, Guid item, bool group, Guid? confirmedDeletedIssue = null)
+        {
+            var target = SourceIdentity.Clash(test, item, group);
+            using var connection = OpenWriteConnection();
+            using var transaction = connection.BeginTransaction();
+            var current = GetIssue(connection, transaction, expected.Id);
+            if (current.SourceType != IssueSourceType.Clash || current.SourceReference != expected.SourceReference)
+                throw new InvalidOperationException("The clash link changed. Refresh the issue and select the target again.");
+            if (current.SourceReference == target) return;
+            if (GetPendingClashImports(connection, transaction).Contains(current.Id))
+                throw new InvalidOperationException("Complete the pending clash import before changing its link.");
+
+            using var command = connection.CreateCommand();
+            command.Transaction = transaction;
+            command.Parameters.AddWithValue("@id", current.Id.ToString("D"));
+            command.Parameters.AddWithValue("@SourceType", IssueSourceType.Clash.ToString());
+            command.Parameters.AddWithValue("@SourceReference", target);
+            command.CommandText = "SELECT IssueNumber FROM Issues WHERE Id <> @id AND " + SourceMatchPredicate() + " LIMIT 1";
+            var other = command.ExecuteScalar();
+            if (other != null)
+                throw new InvalidOperationException("Clash already linked to " + Issue.FormatDisplayId(Convert.ToInt64(other)) + ".");
+
+            var deleted = FindDeletedSourceTombstone(connection, transaction, IssueSourceType.Clash, target);
+            if (deleted != null)
+            {
+                if (deleted.IssueId != confirmedDeletedIssue)
+                    throw new InvalidOperationException("Confirm reuse of the clash from deleted issue " + deleted.DisplayId + ".");
+                ReleaseDeletedSourceTombstone(connection, transaction, IssueSourceType.Clash, target);
+            }
+
+            var now = DateTime.UtcNow;
+            command.CommandText = "UPDATE Issues SET SourceReference=@SourceReference, UpdatedAtUtc=@now WHERE Id=@id";
+            command.Parameters.AddWithValue("@now", FormatUtc(now));
+            command.ExecuteNonQuery();
+            InsertHistory(connection, transaction, current.Id, IssueHistoryAction.Updated, GetActorName(), now,
+                new[] { new IssueHistoryChange("SourceReference", current.SourceReference, target) });
+            transaction.Commit();
+        }
 
         internal void Update(Issue issue, Guid? receipt)
         {
@@ -2858,14 +2903,21 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
                 return null;
             }
 
+            using var connection = OpenConnection();
+            return FindDeletedSourceTombstone(connection, null, sourceType, sourceReference);
+        }
+
+        private static DeletedIssueTombstone FindDeletedSourceTombstone(SQLiteConnection connection,
+            SQLiteTransaction transaction, IssueSourceType sourceType, string sourceReference)
+        {
             var normalized = SourceIdentity.Normalize(sourceType, sourceReference);
-            using (var connection = OpenConnection())
             using (var command = connection.CreateCommand())
             {
+                command.Transaction = transaction;
                 command.CommandText =
                     @"SELECT IssueId, Title, DisplayId, DeletedBy, DeletedAtUtc, OriginDatabase, OriginModel
                       FROM DeletedIssueTombstones
-                      WHERE " + BuildDeletedSourcePredicate() + @"
+                      WHERE " + SourceMatchPredicate() + @"
                       ORDER BY DeletedAtUtc DESC
                       LIMIT 1;";
                 command.Parameters.AddWithValue("@SourceType", sourceType.ToString());
@@ -2912,14 +2964,14 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
                     @"UPDATE DeletedIssueTombstones
                       SET SourceType = NULL,
                           SourceReference = NULL
-                      WHERE " + BuildDeletedSourcePredicate() + ";";
+                      WHERE " + SourceMatchPredicate() + ";";
                 command.Parameters.AddWithValue("@SourceType", sourceType.ToString());
                 command.Parameters.AddWithValue("@SourceReference", normalized);
                 command.ExecuteNonQuery();
             }
         }
 
-        private static string BuildDeletedSourcePredicate()
+        private static string SourceMatchPredicate()
         {
             return @"(SourceReference <> ''
                       AND SourceType = @SourceType
