@@ -272,17 +272,20 @@ namespace BIMIssueManager.AddIn.Presentation
 
         private Control CreateSavedViewsBar()
         {
-            _savedViewsBar = new FlowLayoutPanel
+            _savedViewsBar = new TableLayoutPanel
             {
                 Dock = DockStyle.Top,
                 AutoSize = true,
                 AutoSizeMode = AutoSizeMode.GrowAndShrink,
                 BackColor = UiTheme.Surface,
-                FlowDirection = FlowDirection.LeftToRight,
-                WrapContents = true,
+                ColumnCount = 2,
+                RowCount = 1,
                 Margin = new Padding(0),
-                Padding = new Padding(8, 5, 8, 5)
+                Padding = new Padding(6, 4, 6, 4)
             };
+            _savedViewsBar.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100F));
+            _savedViewsBar.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+            _savedViewsBar.RowStyles.Add(new RowStyle(SizeType.AutoSize));
             _savedViewsBar.Paint += (sender, args) => DrawBottomBorder(
                 args.Graphics,
                 _savedViewsBar.ClientSize);
@@ -425,32 +428,45 @@ namespace BIMIssueManager.AddIn.Presentation
             contentTable.RowStyles.Add(new RowStyle(SizeType.AutoSize));
             contentTable.RowStyles.Add(new RowStyle(SizeType.AutoSize));
 
-            // Row 0: Search input (flex full width) + Refresh button (height 26px)
+            // Row 0: Search input (flex full width) + View menu + Reset + Refresh button (height 26px)
             var searchRow = new TableLayoutPanel
             {
                 Dock = DockStyle.Top,
                 Height = 26,
-                ColumnCount = 2,
+                ColumnCount = 4,
                 RowCount = 1,
                 Margin = new Padding(0, 0, 0, 4),
                 Padding = new Padding(0),
                 BackColor = Color.Transparent
             };
             searchRow.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100F));
+            searchRow.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+            searchRow.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
             searchRow.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 28F));
             searchRow.RowStyles.Add(new RowStyle(SizeType.Percent, 100F));
 
             var searchBox = CreateSearchBox();
+            searchBox.MinimumSize = new Size(80, 26);
             searchBox.Dock = DockStyle.Fill;
             searchBox.Margin = new Padding(0, 0, 4, 0);
+
+            _viewMenuButton.Dock = DockStyle.Fill;
+            _viewMenuButton.Margin = new Padding(0, 0, 3, 0);
+            _viewMenuButton.Padding = new Padding(6, 0, 6, 0);
+
+            _resetFiltersButton.Dock = DockStyle.Fill;
+            _resetFiltersButton.Margin = new Padding(0, 0, 3, 0);
+            _resetFiltersButton.Padding = new Padding(6, 0, 6, 0);
 
             _refreshButton.Dock = DockStyle.Fill;
             _refreshButton.Margin = new Padding(0);
 
             searchRow.Controls.Add(searchBox, 0, 0);
-            searchRow.Controls.Add(_refreshButton, 1, 0);
+            searchRow.Controls.Add(_viewMenuButton, 1, 0);
+            searchRow.Controls.Add(_resetFiltersButton, 2, 0);
+            searchRow.Controls.Add(_refreshButton, 3, 0);
 
-            // Row 1: Filter pills & View options (FlowLayoutPanel with WrapContents)
+            // Row 1: 4 primary filter pills + More dropdown (wraps gracefully only at extreme widths)
             _filterOptionsRow = new FlowLayoutPanel
             {
                 Dock = DockStyle.Top,
@@ -467,23 +483,13 @@ namespace BIMIssueManager.AddIn.Presentation
             _priorityFilter.Margin = new Padding(0, 1, 3, 1);
             _assigneeFilter.Margin = new Padding(0, 1, 3, 1);
             _dueFilter.Margin = new Padding(0, 1, 3, 1);
-            _sourceFilter.Margin = new Padding(0, 1, 3, 1);
-            _typeFilter.Margin = new Padding(0, 1, 3, 1);
-            _visibilityFilter.Margin = new Padding(0, 1, 3, 1);
-            _watchersFilter.Margin = new Padding(0, 1, 5, 1);
-            _viewMenuButton.Margin = new Padding(0, 1, 3, 1);
-            _resetFiltersButton.Margin = new Padding(0, 1, 0, 1);
+            _moreFiltersButton.Margin = new Padding(0, 1, 0, 1);
 
             _filterOptionsRow.Controls.Add(_statusFilter);
             _filterOptionsRow.Controls.Add(_priorityFilter);
             _filterOptionsRow.Controls.Add(_assigneeFilter);
             _filterOptionsRow.Controls.Add(_dueFilter);
-            _filterOptionsRow.Controls.Add(_sourceFilter);
-            _filterOptionsRow.Controls.Add(_typeFilter);
-            _filterOptionsRow.Controls.Add(_visibilityFilter);
-            _filterOptionsRow.Controls.Add(_watchersFilter);
-            _filterOptionsRow.Controls.Add(_viewMenuButton);
-            _filterOptionsRow.Controls.Add(_resetFiltersButton);
+            _filterOptionsRow.Controls.Add(_moreFiltersButton);
 
             contentTable.Controls.Add(searchRow, 0, 0);
             contentTable.Controls.Add(_filterOptionsRow, 0, 1);
@@ -502,10 +508,7 @@ namespace BIMIssueManager.AddIn.Presentation
             _priorityFilter.Click += PriorityFilter_Click;
             _assigneeFilter.Click += AssigneeFilter_Click;
             _dueFilter.Click += DueFilter_Click;
-            _sourceFilter.Click += SourceFilter_Click;
-            _typeFilter.Click += TypeFilter_Click;
-            _visibilityFilter.Click += VisibilityFilter_Click;
-            _watchersFilter.Click += WatchersFilter_Click;
+            _moreFiltersButton.Click += MoreFiltersButton_Click;
             _gridSizeSelector.SelectedIndexChanged += (sender, args) => ApplyGridSize();
             _rowSizeSelector.SelectedIndexChanged += (sender, args) => ApplyRowSize();
             ApplyGridSize();
@@ -777,7 +780,7 @@ namespace BIMIssueManager.AddIn.Presentation
             _updatedField = CreateDetailField(Localization.Loc.Get("Detail.Updated"), _updatedValue, out _updatedCaptionLabel);
             _typeField = CreateDetailField(Localization.Loc.Get("Detail.Type"), _typeValue, out _typeCaptionLabel);
             _sourceField = CreateDetailField(Localization.Loc.Get("Detail.Source"), _sourceValue, out _sourceCaptionLabel);
-            _rootCauseField = CreateDetailField(Localization.Loc.Get("Detail.RootCause"), _rootCauseComboBox, out _rootCauseCaptionLabel);
+            _rootCauseField = CreateDetailField(Localization.Loc.Get("Detail.RootCause"), _rootCauseValue, out _rootCauseCaptionLabel);
             _customFieldsField = CreateDetailField(Localization.Loc.Get("Detail.CustomFields"), _customFieldsValue, out _customFieldsCaptionLabel);
             _descriptionField = CreateDescriptionField();
             _commentsField = CreateCommentsField();

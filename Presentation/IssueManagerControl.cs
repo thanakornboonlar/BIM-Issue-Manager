@@ -113,10 +113,9 @@ namespace BIMIssueManager.AddIn.Presentation
         private readonly Button _priorityFilter;
         private readonly Button _assigneeFilter;
         private readonly Button _dueFilter;
-        private readonly Button _sourceFilter;
-        private readonly Button _typeFilter;
-        private readonly Button _visibilityFilter;
-        private readonly Button _watchersFilter;
+        private readonly Button _moreFiltersButton;
+        private ContextMenuStrip _moreFiltersMenu;
+        private ContextMenuStrip _customSavedViewsMenu;
         private readonly Label _titleValue;
         private readonly Label _statusValue;
         private readonly Label _priorityValue;
@@ -135,13 +134,13 @@ namespace BIMIssueManager.AddIn.Presentation
         private readonly PillLabel _statusPill;
         private readonly PillLabel _priorityPill;
         private readonly TextBox _descriptionValue;
-        private readonly ComboBox _rootCauseComboBox;
+        private readonly Label _rootCauseValue;
         private Label _commentsCaptionLabel;
         private readonly TextBox _commentsHistoryBox;
         private readonly TextBox _commentInputTextBox;
         private readonly Button _postCommentButton;
         private ContextMenuStrip _quickFieldMenu;
-        private bool _suppressRootCauseCommit;
+        private Guid? _displayedIssueId;
         private readonly IssueExcelService _excelService;
         private IssueBackupService _backupService;
         private readonly BcfService _bcfService;
@@ -178,7 +177,7 @@ namespace BIMIssueManager.AddIn.Presentation
         private bool _suppressSelectionUpdates;
         private bool _suppressFilterRefresh;
         private string _lastSavedViewsSignature;
-        private FlowLayoutPanel _savedViewsBar;
+        private TableLayoutPanel _savedViewsBar;
         private Panel _batchActionBar;
         private Label _batchCountBadge;
         private Button _batchEditButton;
@@ -378,10 +377,7 @@ namespace BIMIssueManager.AddIn.Presentation
             _priorityFilter = CreateFilterButton(Loc.Get("Filter.Priority"));
             _assigneeFilter = CreateFilterButton(Loc.Get("Filter.Assignee"));
             _dueFilter = CreateFilterButton(Loc.Get("Filter.Due"));
-            _sourceFilter = CreateFilterButton(Loc.Get("Filter.Source"));
-            _typeFilter = CreateFilterButton(Loc.Get("Filter.Type"));
-            _visibilityFilter = CreateFilterButton(Loc.Get("Filter.Visibility"));
-            _watchersFilter = CreateFilterButton(Loc.Get("Filter.Watchers"));
+            _moreFiltersButton = CreateFilterButton(Loc.Get("Filter.More"));
             _viewMenuButton = new Button
             {
                 Text = Loc.Get("Filter.View"),
@@ -396,6 +392,7 @@ namespace BIMIssueManager.AddIn.Presentation
             _toolTip.SetToolTip(_refreshButton, Loc.Get("Tip.Refresh"));
             _toolTip.SetToolTip(_resetFiltersButton, Loc.Get("Tip.ResetFilters"));
             _toolTip.SetToolTip(_viewMenuButton, Loc.Get("Tip.ViewMenu"));
+            _toolTip.SetToolTip(_moreFiltersButton, Loc.Get("Tip.MoreFilters"));
             _toolTip.SetToolTip(_newButton, Loc.Get("Tip.NewIssue"));
             _toolTip.SetToolTip(_newDropdownButton, Loc.Get("Tip.NewIssue"));
             _toolTip.SetToolTip(_highlightClashButton, Loc.Get("Tip.HighlightClash"));
@@ -414,6 +411,7 @@ namespace BIMIssueManager.AddIn.Presentation
             _levelValue = CreateValueLabel();
             _locationValue = CreateValueLabel();
             _typeValue = CreateValueLabel();
+            _rootCauseValue = CreateValueLabel();
             _startDateValue = CreateValueLabel();
             _watchersValue = CreateValueLabel();
             _customFieldsValue = CreateValueLabel();
@@ -434,30 +432,6 @@ namespace BIMIssueManager.AddIn.Presentation
                 ReadOnly = true,
                 ScrollBars = ScrollBars.Vertical,
                 Dock = DockStyle.Fill
-            };
-            _rootCauseComboBox = new ComboBox
-            {
-                DropDownStyle = ComboBoxStyle.DropDown,
-                Enabled = false
-            };
-            PopulateRootCauseDropdown();
-            UiTheme.StyleInput(_rootCauseComboBox);
-            _toolTip.SetToolTip(_rootCauseComboBox, Loc.Text("Select or type a root cause", "เลือกหรือพิมพ์สาเหตุหลัก"));
-            _rootCauseComboBox.SelectionChangeCommitted += (sender, args) =>
-            {
-                if (!IsDisposed && IsHandleCreated)
-                {
-                    BeginInvoke(new Action(CommitSelectedIssueRootCause));
-                }
-            };
-            _rootCauseComboBox.Leave += (sender, args) => CommitSelectedIssueRootCause();
-            _rootCauseComboBox.KeyDown += (sender, args) =>
-            {
-                if (args.KeyCode == Keys.Enter)
-                {
-                    args.SuppressKeyPress = true;
-                    CommitSelectedIssueRootCause();
-                }
             };
             _commentsHistoryBox = new TextBox
             {
@@ -855,10 +829,7 @@ namespace BIMIssueManager.AddIn.Presentation
             if (_priorityFilter != null) _priorityFilter.Enabled = enabled;
             if (_assigneeFilter != null) _assigneeFilter.Enabled = enabled;
             if (_dueFilter != null) _dueFilter.Enabled = enabled;
-            if (_sourceFilter != null) _sourceFilter.Enabled = enabled;
-            if (_typeFilter != null) _typeFilter.Enabled = enabled;
-            if (_visibilityFilter != null) _visibilityFilter.Enabled = enabled;
-            if (_watchersFilter != null) _watchersFilter.Enabled = enabled;
+            if (_moreFiltersButton != null) _moreFiltersButton.Enabled = enabled;
 
             if (!enabled)
             {
@@ -867,7 +838,6 @@ namespace BIMIssueManager.AddIn.Presentation
                 if (_isolateClashButton != null) _isolateClashButton.Enabled = false;
                 if (_setPinButton != null) _setPinButton.Enabled = false;
                 if (_setPinDropdownButton != null) _setPinDropdownButton.Enabled = false;
-                if (_rootCauseComboBox != null) _rootCauseComboBox.Enabled = false;
                 if (_commentInputTextBox != null) _commentInputTextBox.Enabled = false;
                 if (_postCommentButton != null) _postCommentButton.Enabled = false;
             }
@@ -1025,31 +995,6 @@ namespace BIMIssueManager.AddIn.Presentation
             ApplyLocalization();
         }
 
-        private void PopulateRootCauseDropdown()
-        {
-            var currentText = _rootCauseComboBox.Text;
-            var canonical = Loc.RootCauseCanonicalFromInput(currentText);
-            _suppressRootCauseCommit = true;
-            try
-            {
-                _rootCauseComboBox.Items.Clear();
-                _rootCauseComboBox.Items.Add(string.Empty);
-                foreach (var preset in IssueRootCausePresets.All)
-                {
-                    _rootCauseComboBox.Items.Add(Loc.RootCausePresetLabel(preset));
-                }
-
-                if (!string.IsNullOrEmpty(canonical))
-                {
-                    _rootCauseComboBox.Text = Loc.RootCausePresetLabel(canonical);
-                }
-            }
-            finally
-            {
-                _suppressRootCauseCommit = false;
-            }
-        }
-
         private void ApplyLocalization()
         {
             if (IsDisposed || Disposing)
@@ -1099,6 +1044,7 @@ namespace BIMIssueManager.AddIn.Presentation
                 _toolTip.SetToolTip(_refreshButton, Loc.Get("Tip.Refresh"));
                 _toolTip.SetToolTip(_resetFiltersButton, Loc.Get("Tip.ResetFilters"));
                 _toolTip.SetToolTip(_viewMenuButton, Loc.Get("Tip.ViewMenu"));
+                _toolTip.SetToolTip(_moreFiltersButton, Loc.Get("Tip.MoreFilters"));
                 _toolTip.SetToolTip(_newButton, Loc.Get("Tip.NewIssue"));
                 _toolTip.SetToolTip(_newDropdownButton, Loc.Get("Tip.NewIssue"));
                 _toolTip.SetToolTip(_highlightClashButton, Loc.Get("Tip.HighlightClash"));
@@ -1107,7 +1053,6 @@ namespace BIMIssueManager.AddIn.Presentation
                 _toolTip.SetToolTip(_setPinDropdownButton, Loc.Get("Tip.SetPin"));
                 _toolTip.SetToolTip(_statusPill, Loc.Get("Tip.StatusPill"));
                 _toolTip.SetToolTip(_priorityPill, Loc.Get("Tip.PriorityPill"));
-                _toolTip.SetToolTip(_rootCauseComboBox, Loc.Text("Select or type a root cause", "เลือกหรือพิมพ์สาเหตุหลัก"));
 
                 if (_levelCaptionLabel != null) _levelCaptionLabel.Text = Loc.Get("Detail.Level");
                 if (_locationCaptionLabel != null) _locationCaptionLabel.Text = Loc.Get("Detail.Location");
@@ -1122,8 +1067,6 @@ namespace BIMIssueManager.AddIn.Presentation
                 if (_watchersCaptionLabel != null) _watchersCaptionLabel.Text = Loc.Get("Detail.Watchers");
                 if (_customFieldsCaptionLabel != null) _customFieldsCaptionLabel.Text = Loc.Get("Detail.CustomFields");
                 if (_descriptionCaptionLabel != null) _descriptionCaptionLabel.Text = Loc.Get("Detail.Description");
-
-                PopulateRootCauseDropdown();
 
                 if (_issuesGrid != null)
                 {
@@ -1191,11 +1134,8 @@ namespace BIMIssueManager.AddIn.Presentation
             UpdateFilterButtonText(_statusFilter, Loc.Get("Grid.Status"), _selectedStatuses.Count, Enum.GetValues(typeof(IssueStatus)).Length);
             UpdateFilterButtonText(_priorityFilter, Loc.Get("Grid.Priority"), _selectedPriorities.Count, Enum.GetValues(typeof(IssuePriority)).Length);
             UpdateFilterButtonText(_assigneeFilter, Loc.Get("Grid.Assignee"), _selectedAssignees.Count, GetAssigneeFilterOptions().Count);
-            UpdateFilterButtonText(_dueFilter, Loc.Get("Grid.DueDate"), _selectedDueFilters.Count, Enum.GetValues(typeof(DueDateFilterOption)).Length);
-            UpdateFilterButtonText(_sourceFilter, Loc.Get("Grid.Source"), _selectedSources.Count, Enum.GetValues(typeof(IssueSourceType)).Length);
-            UpdateFilterButtonText(_typeFilter, Loc.Get("Detail.Type"), _selectedTypes.Count, GetTypeFilterOptions().Count);
-            UpdateFilterButtonText(_visibilityFilter, Loc.Get("Detail.Visibility"), _selectedVisibility.Count, GetVisibilityFilterOptions().Count);
-            UpdateFilterButtonText(_watchersFilter, Loc.Get("Detail.Watchers"), _selectedWatchers.Count, GetWatcherFilterOptions().Count);
+            UpdateFilterButtonText(_dueFilter, Loc.Text("Due", "กำหนดเสร็จ"), _selectedDueFilters.Count, Enum.GetValues(typeof(DueDateFilterOption)).Length);
+            UpdateMoreFiltersButtonText();
         }
 
         private void UpdateIssueCountLabel()
@@ -1275,6 +1215,8 @@ namespace BIMIssueManager.AddIn.Presentation
                 DisposeIsolateMenu();
                 DisposeSetPinMenu();
                 DisposeViewMenu();
+                DisposeMoreFiltersMenu();
+                DisposeCustomSavedViewsMenu();
             }
 
             base.Dispose(disposing);
@@ -1350,10 +1292,7 @@ namespace BIMIssueManager.AddIn.Presentation
             UiTheme.StyleFilterButton(_priorityFilter, false);
             UiTheme.StyleFilterButton(_assigneeFilter, false);
             UiTheme.StyleFilterButton(_dueFilter, false);
-            UiTheme.StyleFilterButton(_sourceFilter, false);
-            UiTheme.StyleFilterButton(_typeFilter, false);
-            UiTheme.StyleFilterButton(_visibilityFilter, false);
-            UiTheme.StyleFilterButton(_watchersFilter, false);
+            UiTheme.StyleFilterButton(_moreFiltersButton, false);
             UiTheme.StyleFilterButton(_viewMenuButton, false);
             UiTheme.StyleFilterButton(_resetFiltersButton, false);
             UpdateAllFilterButtonTexts();
@@ -1695,11 +1634,129 @@ namespace BIMIssueManager.AddIn.Presentation
 
             UpdateFilterButtonText(
                 _dueFilter,
-                Loc.Get("Grid.DueDate"),
+                Loc.Text("Due", "กำหนดเสร็จ"),
                 _selectedDueFilters.Count,
                 options.Count);
             OnManualFilterChanged();
             ApplyFilters();
+        }
+
+        private void MoreFiltersButton_Click(object sender, EventArgs e)
+        {
+            if (_moreFiltersMenu != null && !_moreFiltersMenu.IsDisposed && _moreFiltersMenu.Visible)
+            {
+                _moreFiltersMenu.Close();
+                return;
+            }
+
+            DisposeMoreFiltersMenu();
+            _moreFiltersMenu = new ContextMenuStrip
+            {
+                Font = UiTheme.BodyFont
+            };
+
+            var sourceCount = Enum.GetValues(typeof(IssueSourceType)).Length;
+            var typeCount = GetTypeFilterOptions().Count;
+            var visCount = GetVisibilityFilterOptions().Count;
+            var watcherCount = GetWatcherFilterOptions().Count;
+
+            var sourceItem = new ToolStripMenuItem(
+                FormatSecondaryFilterMenuText(Loc.Get("Grid.Source"), _selectedSources.Count, sourceCount))
+            {
+                Checked = IsSecondaryFilterActive(_selectedSources.Count, sourceCount)
+            };
+            sourceItem.Click += SourceFilter_Click;
+            _moreFiltersMenu.Items.Add(sourceItem);
+
+            var typeItem = new ToolStripMenuItem(
+                FormatSecondaryFilterMenuText(Loc.Get("Detail.Type"), _selectedTypes.Count, typeCount))
+            {
+                Checked = IsSecondaryFilterActive(_selectedTypes.Count, typeCount)
+            };
+            typeItem.Click += TypeFilter_Click;
+            _moreFiltersMenu.Items.Add(typeItem);
+
+            var visibilityItem = new ToolStripMenuItem(
+                FormatSecondaryFilterMenuText(Loc.Get("Detail.Visibility"), _selectedVisibility.Count, visCount))
+            {
+                Checked = IsSecondaryFilterActive(_selectedVisibility.Count, visCount)
+            };
+            visibilityItem.Click += VisibilityFilter_Click;
+            _moreFiltersMenu.Items.Add(visibilityItem);
+
+            var watchersItem = new ToolStripMenuItem(
+                FormatSecondaryFilterMenuText(Loc.Get("Detail.Watchers"), _selectedWatchers.Count, watcherCount))
+            {
+                Checked = IsSecondaryFilterActive(_selectedWatchers.Count, watcherCount)
+            };
+            watchersItem.Click += WatchersFilter_Click;
+            _moreFiltersMenu.Items.Add(watchersItem);
+
+            if (CountActiveSecondaryFilters() > 0)
+            {
+                _moreFiltersMenu.Items.Add(new ToolStripSeparator());
+                var clearItem = new ToolStripMenuItem(Loc.Get("Filter.ClearSecondary"));
+                clearItem.Click += (s, args) => ClearSecondaryFilters();
+                _moreFiltersMenu.Items.Add(clearItem);
+            }
+
+            _moreFiltersMenu.Show(_moreFiltersButton, new Point(0, _moreFiltersButton.Height));
+        }
+
+        private void ClearSecondaryFilters()
+        {
+            _selectedSources.Clear();
+            _selectedTypes.Clear();
+            _selectedVisibility.Clear();
+            _selectedWatchers.Clear();
+            UpdateMoreFiltersButtonText();
+            OnManualFilterChanged();
+            ApplyFilters();
+        }
+
+        private void DisposeMoreFiltersMenu()
+        {
+            if (_moreFiltersMenu != null)
+            {
+                _moreFiltersMenu.Dispose();
+                _moreFiltersMenu = null;
+            }
+        }
+
+        private static bool IsSecondaryFilterActive(int selectedCount, int optionCount)
+        {
+            return selectedCount > 0 && selectedCount < optionCount;
+        }
+
+        private static string FormatSecondaryFilterMenuText(string caption, int selectedCount, int optionCount)
+        {
+            return IsSecondaryFilterActive(selectedCount, optionCount)
+                ? caption + " (" + selectedCount.ToString(CultureInfo.CurrentCulture) + ")"
+                : caption;
+        }
+
+        private int CountActiveSecondaryFilters()
+        {
+            var count = 0;
+            if (IsSecondaryFilterActive(_selectedSources.Count, Enum.GetValues(typeof(IssueSourceType)).Length)) count++;
+            if (IsSecondaryFilterActive(_selectedTypes.Count, GetTypeFilterOptions().Count)) count++;
+            if (IsSecondaryFilterActive(_selectedVisibility.Count, GetVisibilityFilterOptions().Count)) count++;
+            if (IsSecondaryFilterActive(_selectedWatchers.Count, GetWatcherFilterOptions().Count)) count++;
+            return count;
+        }
+
+        private void UpdateMoreFiltersButtonText()
+        {
+            if (_moreFiltersButton == null)
+            {
+                return;
+            }
+
+            var activeCount = CountActiveSecondaryFilters();
+            _moreFiltersButton.Text = activeCount > 0
+                ? Loc.Format("Filter.MoreActive", activeCount)
+                : Loc.Get("Filter.More");
+            UiTheme.StyleFilterButton(_moreFiltersButton, activeCount > 0);
         }
 
         private void SourceFilter_Click(object sender, EventArgs e)
@@ -1726,11 +1783,7 @@ namespace BIMIssueManager.AddIn.Presentation
                 _selectedSources.Add(source);
             }
 
-            UpdateFilterButtonText(
-                _sourceFilter,
-                Loc.Get("Grid.Source"),
-                _selectedSources.Count,
-                options.Count);
+            UpdateMoreFiltersButtonText();
             OnManualFilterChanged();
             ApplyFilters();
         }
@@ -1754,11 +1807,7 @@ namespace BIMIssueManager.AddIn.Presentation
                 _selectedTypes.Add(typeValue);
             }
 
-            UpdateFilterButtonText(
-                _typeFilter,
-                Loc.Get("Detail.Type"),
-                _selectedTypes.Count,
-                options.Count);
+            UpdateMoreFiltersButtonText();
             OnManualFilterChanged();
             ApplyFilters();
         }
@@ -1782,11 +1831,7 @@ namespace BIMIssueManager.AddIn.Presentation
                 _selectedVisibility.Add(vis);
             }
 
-            UpdateFilterButtonText(
-                _visibilityFilter,
-                Loc.Get("Detail.Visibility"),
-                _selectedVisibility.Count,
-                options.Count);
+            UpdateMoreFiltersButtonText();
             OnManualFilterChanged();
             ApplyFilters();
         }
@@ -1810,11 +1855,7 @@ namespace BIMIssueManager.AddIn.Presentation
                 _selectedWatchers.Add(watcher);
             }
 
-            UpdateFilterButtonText(
-                _watchersFilter,
-                Loc.Get("Detail.Watchers"),
-                _selectedWatchers.Count,
-                options.Count);
+            UpdateMoreFiltersButtonText();
             OnManualFilterChanged();
             ApplyFilters();
         }
@@ -3175,54 +3216,6 @@ namespace BIMIssueManager.AddIn.Presentation
                 issue.Location,
                 issue.IssueNumber,
                 issue.RootCause,
-                issue.PinX,
-                issue.PinY,
-                issue.PinZ);
-            SaveIssueGridChanges(updatedIssue);
-        }
-
-        private void CommitSelectedIssueRootCause()
-        {
-            if (_suppressRootCauseCommit
-                || _database == null
-                || _rootCauseComboBox == null
-                || !_rootCauseComboBox.Enabled)
-            {
-                return;
-            }
-
-            var issue = _bindingSource.Current as Issue;
-            if (issue == null
-                || !(_rootCauseComboBox.Tag is Guid)
-                || (Guid)_rootCauseComboBox.Tag != issue.Id)
-            {
-                return;
-            }
-
-            var newRootCause = Loc.RootCauseCanonicalFromInput(_rootCauseComboBox.Text);
-            var currentRootCause = (issue.RootCause ?? string.Empty).Trim();
-            if (string.Equals(newRootCause, currentRootCause, StringComparison.Ordinal))
-            {
-                return;
-            }
-
-            var updatedIssue = new Issue(
-                issue.Id,
-                issue.Title,
-                issue.Description,
-                issue.Status,
-                issue.Priority,
-                issue.Assignee,
-                issue.CreatedAtUtc,
-                DateTime.UtcNow,
-                issue.SourceType,
-                issue.SourceReference,
-                issue.ViewpointReference,
-                issue.DueDate,
-                issue.Level,
-                issue.Location,
-                issue.IssueNumber,
-                newRootCause,
                 issue.PinX,
                 issue.PinY,
                 issue.PinZ);
@@ -5211,6 +5204,7 @@ namespace BIMIssueManager.AddIn.Presentation
             }
 
             _lastSavedViewsSignature = signature;
+            DisposeCustomSavedViewsMenu();
             _savedViewsBar.SuspendLayout();
             try
             {
@@ -5221,28 +5215,26 @@ namespace BIMIssueManager.AddIn.Presentation
                     ctrl.Dispose();
                 }
 
-                var caption = new Label
+                var leftFlow = new FlowLayoutPanel
                 {
+                    Dock = DockStyle.Fill,
                     AutoSize = true,
-                    Font = UiTheme.SmallBoldFont,
-                    ForeColor = UiTheme.Ink3,
-                    Text = Loc.Get("Views.Caption"),
-                    Margin = new Padding(0, 5, 6, 3),
-                    UseMnemonic = false
+                    AutoSizeMode = AutoSizeMode.GrowAndShrink,
+                    BackColor = System.Drawing.Color.Transparent,
+                    FlowDirection = FlowDirection.LeftToRight,
+                    WrapContents = false,
+                    Margin = Padding.Empty,
+                    Padding = Padding.Empty
                 };
-                _savedViewsBar.Controls.Add(caption);
 
-                _savedViewsBar.Controls.Add(CreateBuiltInViewButton("all", "◆ " + Loc.Get("Views.All")));
-                _savedViewsBar.Controls.Add(CreateBuiltInViewButton("critical", "⚑ " + Loc.Get("Views.CriticalOpen")));
-                _savedViewsBar.Controls.Add(CreateBuiltInViewButton("overdue", "⏰ " + Loc.Get("Views.Overdue")));
-                _savedViewsBar.Controls.Add(CreateBuiltInViewButton("drafts", "✎ " + Loc.Get("Views.Drafts")));
+                leftFlow.Controls.Add(CreateBuiltInViewButton("all", "◆ " + Loc.Get("Views.AllCompact")));
+                leftFlow.Controls.Add(CreateBuiltInViewButton("critical", "⚑ " + Loc.Get("Views.CriticalCompact")));
+                leftFlow.Controls.Add(CreateBuiltInViewButton("overdue", "⏰ " + Loc.Get("Views.OverdueCompact")));
+                leftFlow.Controls.Add(CreateBuiltInViewButton("drafts", "✎ " + Loc.Get("Views.DraftsCompact")));
 
-                if (_savedFilterViews != null)
+                if (_savedFilterViews != null && _savedFilterViews.Count > 0)
                 {
-                    foreach (var view in _savedFilterViews)
-                    {
-                        _savedViewsBar.Controls.Add(CreateCustomSavedViewPill(view));
-                    }
+                    leftFlow.Controls.Add(CreateCustomViewsDropdownButton());
                 }
 
                 var saveBtn = new Button
@@ -5256,7 +5248,8 @@ namespace BIMIssueManager.AddIn.Presentation
                     Cursor = Cursors.Hand,
                     Padding = new Padding(6, 2, 6, 2),
                     Margin = new Padding(4, 1, 0, 1),
-                    Text = Loc.Get("Views.SaveCurrent"),
+                    Anchor = AnchorStyles.Right | AnchorStyles.Top | AnchorStyles.Bottom,
+                    Text = Loc.Get("Views.SaveCompact"),
                     Enabled = _database != null,
                     UseMnemonic = false
                 };
@@ -5264,7 +5257,10 @@ namespace BIMIssueManager.AddIn.Presentation
                 saveBtn.FlatAppearance.BorderSize = 1;
                 saveBtn.FlatAppearance.MouseOverBackColor = UiTheme.BrandSoft;
                 saveBtn.Click += (s, e) => SaveCurrentFilterView();
-                _savedViewsBar.Controls.Add(saveBtn);
+                _toolTip.SetToolTip(saveBtn, Loc.Get("Views.SaveCurrent"));
+
+                _savedViewsBar.Controls.Add(leftFlow, 0, 0);
+                _savedViewsBar.Controls.Add(saveBtn, 1, 0);
             }
             finally
             {
@@ -5280,46 +5276,71 @@ namespace BIMIssueManager.AddIn.Presentation
             return btn;
         }
 
-        private Control CreateCustomSavedViewPill(SavedFilterView view)
+        private Button CreateCustomViewsDropdownButton()
         {
-            var isActive = _activeSavedViewId.HasValue && _activeSavedViewId.Value == view.Id;
-            var container = new FlowLayoutPanel
+            var activeView = _activeSavedViewId.HasValue && _savedFilterViews != null
+                ? _savedFilterViews.FirstOrDefault(v => v.Id == _activeSavedViewId.Value)
+                : null;
+            var btn = CreateSavedViewPillButton("★ ▾", activeView != null);
+            var tooltip = Loc.Format("Views.CustomMenuTooltip", _savedFilterViews?.Count ?? 0);
+            if (activeView != null)
             {
-                AutoSize = true,
-                AutoSizeMode = AutoSizeMode.GrowAndShrink,
-                WrapContents = false,
-                Margin = new Padding(0, 1, 5, 1),
-                Padding = new Padding(0),
-                BackColor = isActive ? UiTheme.BrandSoft : UiTheme.SurfaceAlt
+                tooltip += ": " + activeView.Name;
+            }
+            _toolTip.SetToolTip(btn, tooltip);
+            btn.Click += (s, e) => CustomViewsButton_Click(btn);
+            return btn;
+        }
+
+        private void CustomViewsButton_Click(Button anchor)
+        {
+            if (_savedFilterViews == null || _savedFilterViews.Count == 0 || anchor == null || anchor.IsDisposed)
+            {
+                return;
+            }
+
+            if (_customSavedViewsMenu != null && !_customSavedViewsMenu.IsDisposed && _customSavedViewsMenu.Visible)
+            {
+                _customSavedViewsMenu.Close();
+                return;
+            }
+
+            DisposeCustomSavedViewsMenu();
+            _customSavedViewsMenu = new ContextMenuStrip
+            {
+                Font = UiTheme.BodyFont
             };
 
-            var prefix = string.IsNullOrWhiteSpace(view.IconTag) ? "★" : view.IconTag;
-            var mainBtn = CreateSavedViewPillButton(prefix + " " + view.Name, isActive);
-            mainBtn.Margin = new Padding(0);
-            mainBtn.Click += (s, e) => ApplySavedFilterView(view);
-
-            var delBtn = new Button
+            foreach (var view in _savedFilterViews)
             {
-                AutoSize = false,
-                Width = 20,
-                Height = Math.Max(22, mainBtn.PreferredSize.Height),
-                FlatStyle = FlatStyle.Flat,
-                Font = UiTheme.SmallBoldFont,
-                ForeColor = UiTheme.Ink3,
-                BackColor = isActive ? UiTheme.BrandSoft : UiTheme.SurfaceAlt,
-                Cursor = Cursors.Hand,
-                Margin = new Padding(0),
-                Padding = new Padding(0),
-                Text = "×"
-            };
-            delBtn.FlatAppearance.BorderColor = isActive ? UiTheme.Brand : UiTheme.LineStrong;
-            delBtn.FlatAppearance.BorderSize = 1;
-            delBtn.FlatAppearance.MouseOverBackColor = UiTheme.DangerSoft;
-            delBtn.Click += (s, e) => DeleteCustomSavedView(view);
+                var captured = view;
+                var prefix = string.IsNullOrWhiteSpace(view.IconTag) ? "★" : view.IconTag;
+                var item = new ToolStripMenuItem(prefix + " " + view.Name)
+                {
+                    Checked = _activeSavedViewId.HasValue && _activeSavedViewId.Value == view.Id
+                };
+                item.Click += (s, e) => ApplySavedFilterView(captured);
+                _customSavedViewsMenu.Items.Add(item);
+            }
 
-            container.Controls.Add(mainBtn);
-            container.Controls.Add(delBtn);
-            return container;
+            _customSavedViewsMenu.Items.Add(new ToolStripSeparator());
+            var removeMenu = new ToolStripMenuItem(Loc.Get("Views.RemoveSubmenu"));
+            foreach (var view in _savedFilterViews)
+            {
+                var captured = view;
+                removeMenu.DropDownItems.Add("× " + view.Name, null, (s, e) => DeleteCustomSavedView(captured));
+            }
+            _customSavedViewsMenu.Items.Add(removeMenu);
+            _customSavedViewsMenu.Show(anchor, new Point(0, anchor.Height));
+        }
+
+        private void DisposeCustomSavedViewsMenu()
+        {
+            if (_customSavedViewsMenu != null)
+            {
+                _customSavedViewsMenu.Dispose();
+                _customSavedViewsMenu = null;
+            }
         }
 
         private static Button CreateSavedViewPillButton(string text, bool isActive)
@@ -5333,8 +5354,8 @@ namespace BIMIssueManager.AddIn.Presentation
                 ForeColor = isActive ? UiTheme.BrandDark : UiTheme.Ink2,
                 BackColor = isActive ? UiTheme.BrandSoft : UiTheme.SurfaceAlt,
                 Cursor = Cursors.Hand,
-                Padding = new Padding(6, 2, 6, 2),
-                Margin = new Padding(0, 1, 5, 1),
+                Padding = new Padding(5, 2, 5, 2),
+                Margin = new Padding(0, 1, 3, 1),
                 Text = text,
                 UseMnemonic = false
             };
@@ -5616,17 +5637,8 @@ namespace BIMIssueManager.AddIn.Presentation
                 _statusPill.SetPill(string.Empty, UiTheme.Ink2, UiTheme.NeutralSoft);
                 _priorityPill.SetPill(string.Empty, UiTheme.Ink2, UiTheme.NeutralSoft);
 
-                _suppressRootCauseCommit = true;
-                try
-                {
-                    _rootCauseComboBox.Tag = null;
-                    _rootCauseComboBox.Text = string.Empty;
-                    _rootCauseComboBox.Enabled = false;
-                }
-                finally
-                {
-                    _suppressRootCauseCommit = false;
-                }
+                _displayedIssueId = null;
+                _rootCauseValue.Text = string.Empty;
 
                 _commentsHistoryBox.Text = string.Empty;
                 _commentInputTextBox.Text = string.Empty;
@@ -5711,23 +5723,15 @@ namespace BIMIssueManager.AddIn.Presentation
                     issue.SourceReference);
             _descriptionValue.Text = issue.Description;
 
-            var previousIssueId = _rootCauseComboBox.Tag as Guid?;
-            if (previousIssueId.HasValue && previousIssueId.Value != issue.Id)
+            if (_displayedIssueId.HasValue && _displayedIssueId.Value != issue.Id)
             {
                 _commentInputTextBox.Clear();
             }
 
-            _suppressRootCauseCommit = true;
-            try
-            {
-                _rootCauseComboBox.Tag = issue.Id;
-                _rootCauseComboBox.Text = Loc.RootCausePresetLabel(issue.RootCause ?? string.Empty);
-                _rootCauseComboBox.Enabled = _database != null && !_database.IsReadOnly;
-            }
-            finally
-            {
-                _suppressRootCauseCommit = false;
-            }
+            _displayedIssueId = issue.Id;
+            _rootCauseValue.Text = string.IsNullOrWhiteSpace(issue.RootCause)
+                ? Loc.Get("Common.NotSet")
+                : Loc.RootCausePresetLabel(issue.RootCause);
 
             _commentInputTextBox.Enabled = _database != null && !_database.IsReadOnly;
             _postCommentButton.Enabled = _database != null && !_database.IsReadOnly;

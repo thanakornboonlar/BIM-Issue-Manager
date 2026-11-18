@@ -23,8 +23,6 @@ namespace BIMIssueManager.AddIn.Presentation
         private readonly CheckBox _enableDueDateCheck;
         private readonly DateTimePicker _dueDatePicker;
         private readonly CheckBox _clearDueDateCheck;
-        private readonly CheckBox _enableRootCauseCheck;
-        private readonly ComboBox _rootCauseCombo;
         private readonly CheckBox _enableVisibilityCheck;
         private readonly ComboBox _visibilityCombo;
         private readonly CheckBox _enableAddWatcherCheck;
@@ -122,19 +120,6 @@ namespace BIMIssueManager.AddIn.Presentation
                 Margin = new Padding(10, 4, 0, 0)
             };
 
-            _enableRootCauseCheck = CreateFieldToggle("Batch.ApplyRootCause");
-            _rootCauseCombo = new ComboBox
-            {
-                DropDownStyle = ComboBoxStyle.DropDown,
-                Enabled = false,
-                Dock = DockStyle.Fill
-            };
-            _rootCauseCombo.Items.Add(string.Empty);
-            foreach (var preset in IssueRootCausePresets.All)
-            {
-                _rootCauseCombo.Items.Add(Loc.RootCausePresetLabel(preset));
-            }
-
             _enableVisibilityCheck = CreateFieldToggle("Batch.ApplyVisibility");
             _visibilityCombo = new ComboBox
             {
@@ -187,7 +172,6 @@ namespace BIMIssueManager.AddIn.Presentation
             UiTheme.StyleInput(_statusCombo);
             UiTheme.StyleInput(_priorityCombo);
             UiTheme.StyleInput(_assigneeCombo);
-            UiTheme.StyleInput(_rootCauseCombo);
             UiTheme.StyleInput(_visibilityCombo);
             UiTheme.StyleInput(_addWatchersTextBox);
 
@@ -246,11 +230,6 @@ namespace BIMIssueManager.AddIn.Presentation
                 _dueDatePicker.Enabled = _enableDueDateCheck.Checked && !_clearDueDateCheck.Checked;
                 UpdateAuditPreview();
             };
-            _enableRootCauseCheck.CheckedChanged += (s, e) =>
-            {
-                _rootCauseCombo.Enabled = _enableRootCauseCheck.Checked;
-                UpdateAuditPreview();
-            };
             _enableVisibilityCheck.CheckedChanged += (s, e) =>
             {
                 _visibilityCombo.Enabled = _enableVisibilityCheck.Checked;
@@ -266,7 +245,6 @@ namespace BIMIssueManager.AddIn.Presentation
             _priorityCombo.SelectedIndexChanged += (s, e) => UpdateAuditPreview();
             _assigneeCombo.TextChanged += (s, e) => UpdateAuditPreview();
             _dueDatePicker.ValueChanged += (s, e) => UpdateAuditPreview();
-            _rootCauseCombo.TextChanged += (s, e) => UpdateAuditPreview();
             _visibilityCombo.SelectedIndexChanged += (s, e) => UpdateAuditPreview();
             _addWatchersTextBox.TextChanged += (s, e) => UpdateAuditPreview();
         }
@@ -387,7 +365,7 @@ namespace BIMIssueManager.AddIn.Presentation
                 Dock = DockStyle.Top,
                 AutoSize = true,
                 ColumnCount = 2,
-                RowCount = 7,
+                RowCount = 6,
                 Padding = new Padding(0, 4, 0, 0)
             };
             grid.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 215F));
@@ -407,9 +385,8 @@ namespace BIMIssueManager.AddIn.Presentation
             AddFieldRow(grid, 1, _enablePriorityCheck, _priorityCombo);
             AddFieldRow(grid, 2, _enableAssigneeCheck, _assigneeCombo);
             AddFieldRow(grid, 3, _enableDueDateCheck, dueRow);
-            AddFieldRow(grid, 4, _enableRootCauseCheck, _rootCauseCombo);
-            AddFieldRow(grid, 5, _enableVisibilityCheck, _visibilityCombo);
-            AddFieldRow(grid, 6, _enableAddWatcherCheck, _addWatchersTextBox);
+            AddFieldRow(grid, 4, _enableVisibilityCheck, _visibilityCombo);
+            AddFieldRow(grid, 5, _enableAddWatcherCheck, _addWatchersTextBox);
 
             fieldsCard.Controls.Add(grid);
             fieldsCard.Controls.Add(fieldsCaption);
@@ -478,7 +455,6 @@ namespace BIMIssueManager.AddIn.Presentation
                 || _enablePriorityCheck.Checked
                 || _enableAssigneeCheck.Checked
                 || _enableDueDateCheck.Checked
-                || _enableRootCauseCheck.Checked
                 || _enableVisibilityCheck.Checked
                 || _enableAddWatcherCheck.Checked;
         }
@@ -489,7 +465,6 @@ namespace BIMIssueManager.AddIn.Presentation
             var nextPriority = _priorityCombo.SelectedItem is IssuePriority pr ? pr : IssuePriority.Normal;
             var nextAssignee = (_assigneeCombo.Text ?? string.Empty).Trim();
             DateTime? nextDueDate = _clearDueDateCheck.Checked ? (DateTime?)null : _dueDatePicker.Value.Date;
-            var nextRootCause = Loc.RootCauseCanonicalFromInput(_rootCauseCombo.Text);
             var nextPublished = _visibilityCombo.SelectedIndex == 0;
             var addedWatchers = Issue.ParseWatchersText(_addWatchersTextBox.Text);
 
@@ -524,7 +499,7 @@ namespace BIMIssueManager.AddIn.Presentation
                     orig.Level,
                     orig.Location,
                     orig.IssueNumber,
-                    _enableRootCauseCheck.Checked ? nextRootCause : orig.RootCause,
+                    orig.RootCause,
                     orig.PinX,
                     orig.PinY,
                     orig.PinZ,
@@ -576,10 +551,6 @@ namespace BIMIssueManager.AddIn.Presentation
                 if (before.DueDate != after.DueDate)
                 {
                     sb.AppendLine($"  {idLabel} · DueDate: {before.DueDate?.ToString("yyyy-MM-dd") ?? "(none)"} -> {after.DueDate?.ToString("yyyy-MM-dd") ?? "(none)"}");
-                }
-                if (!string.Equals(before.RootCause ?? string.Empty, after.RootCause ?? string.Empty, StringComparison.Ordinal))
-                {
-                    sb.AppendLine($"  {idLabel} · RootCause: '{before.RootCause}' -> '{after.RootCause}'");
                 }
                 if (before.IsPublished != after.IsPublished)
                 {
