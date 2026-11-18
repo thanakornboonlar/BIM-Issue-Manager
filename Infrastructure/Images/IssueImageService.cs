@@ -48,6 +48,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.Images
 
         public void ReplaceImage(Guid issueId, IssueImage image, Bitmap replacement)
         {
+            using var operation = _database.BeginWrite();
             if (image == null)
             {
                 throw new ArgumentNullException(nameof(image));
@@ -122,6 +123,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.Images
 
         public IssueImage AddSnapshot(Guid issueId, Bitmap snapshot)
         {
+            using var operation = _database.BeginWrite();
             if (snapshot == null)
             {
                 throw new ArgumentNullException(nameof(snapshot));
@@ -136,42 +138,9 @@ namespace BIMIssueManager.AddIn.Infrastructure.Images
             Directory.CreateDirectory(imageDirectory);
 
             var imagePath = GetImagePath(issueId, imageId);
-            var temporaryPath = imagePath + ".tmp";
-            try
-            {
-                snapshot.Save(temporaryPath, ImageFormat.Png);
-                File.Copy(temporaryPath, imagePath, false);
-            }
-            finally
-            {
-                if (File.Exists(temporaryPath))
-                {
-                    File.Delete(temporaryPath);
-                }
-            }
-
-            try
-            {
-                return _database.AddIssueImage(issueId, imageId);
-            }
-            catch (Exception exception) when (IsDatabaseOperationError(exception))
-            {
-                try
-                {
-                    File.Delete(imagePath);
-                }
-                catch (Exception cleanupException) when (
-                    cleanupException is IOException
-                    || cleanupException is UnauthorizedAccessException)
-                {
-                    throw new IOException(
-                        "The issue image could not be registered, and its temporary file could not be removed: "
-                            + imagePath,
-                        new AggregateException(exception, cleanupException));
-                }
-
-                throw;
-            }
+            return ManagedMediaFiles.Add(imagePath, stage => snapshot.Save(stage, ImageFormat.Png),
+                () => _database.AddIssueImage(issueId, imageId),
+                () => _database.GetIssueImages(issueId).Any(x => x.Id == imageId));
         }
 
         public string GetImagePath(IssueImage image)
@@ -186,6 +155,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.Images
 
         public void RemoveImage(Guid issueId, IssueImage image)
         {
+            using var operation = _database.BeginWrite();
             if (image == null)
             {
                 throw new ArgumentNullException(nameof(image));
@@ -199,25 +169,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.Images
             }
 
             var imagePath = GetImagePath(image);
-            _database.RemoveIssueImage(issueId, image.Id);
-            try
-            {
-                File.Delete(imagePath);
-            }
-            catch (IOException exception)
-            {
-                throw new IOException(
-                    "The snapshot was removed from the issue, but its image file could not be deleted: "
-                        + imagePath,
-                    exception);
-            }
-            catch (UnauthorizedAccessException exception)
-            {
-                throw new IOException(
-                    "The snapshot was removed from the issue, but its image file could not be deleted: "
-                        + imagePath,
-                    exception);
-            }
+            ManagedMediaFiles.Remove(new[] { imagePath }, () => _database.RemoveIssueImage(issueId, image.Id));
         }
 
         public void DeleteIssue(Guid issueId)
@@ -227,6 +179,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.Images
 
         public void DeleteIssues(IEnumerable<Guid> issueIds)
         {
+            using var operation = _database.BeginWrite();
             if (issueIds == null)
             {
                 throw new ArgumentNullException(nameof(issueIds));
@@ -238,54 +191,10 @@ namespace BIMIssueManager.AddIn.Infrastructure.Images
                 return;
             }
 
-            var images = _database.BatchDeleteIssues(targets);
-            var failures = new List<string>();
-            foreach (var image in images)
-            {
-                var imagePath = GetImagePath(image);
-                try
-                {
-                    File.Delete(imagePath);
-                }
-                catch (IOException exception)
-                {
-                    failures.Add(imagePath + ": " + exception.Message);
-                }
-                catch (UnauthorizedAccessException exception)
-                {
-                    failures.Add(imagePath + ": " + exception.Message);
-                }
-            }
-
-            foreach (var issueId in targets)
-            {
-                var filesDirectory = Path.Combine(
-                    _database.ImageStorageDirectory,
-                    "files",
-                    issueId.ToString("D"));
-                if (Directory.Exists(filesDirectory))
-                {
-                    try
-                    {
-                        Directory.Delete(filesDirectory, true);
-                    }
-                    catch (IOException exception)
-                    {
-                        failures.Add(filesDirectory + ": " + exception.Message);
-                    }
-                    catch (UnauthorizedAccessException exception)
-                    {
-                        failures.Add(filesDirectory + ": " + exception.Message);
-                    }
-                }
-            }
-
-            if (failures.Count > 0)
-            {
-                throw new IOException(
-                    "The selected issue(s) were deleted, but some attached image files could not be deleted: "
-                        + string.Join(Environment.NewLine, failures));
-            }
+            var attachments = new Infrastructure.Attachments.IssueAttachmentService(_database);
+            var files = targets.SelectMany(id => _database.GetIssueImages(id).Select(GetImagePath)
+                .Concat(_database.GetIssueAttachments(id).Select(attachments.GetAttachmentPath)));
+            ManagedMediaFiles.Remove(files.ToList(), () => _database.BatchDeleteIssues(targets));
         }
 
         private string GetImagePath(Guid issueId, Guid imageId)

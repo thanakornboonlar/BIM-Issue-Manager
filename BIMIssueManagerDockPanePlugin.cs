@@ -87,6 +87,9 @@ namespace BIMIssueManager.AddIn
             }
         }
 
+        internal static Infrastructure.SQLite.IssueDatabase DatabaseFor(string key) =>
+            Instance?._control?.DatabaseFor(key);
+
         public static void RefreshActivePane()
         {
             try

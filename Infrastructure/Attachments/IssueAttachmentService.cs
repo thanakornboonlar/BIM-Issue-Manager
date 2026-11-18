@@ -83,6 +83,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.Attachments
                 throw new ArgumentException("Issue ID is required.", nameof(issueId));
             }
 
+            using var operation = _database.BeginWrite();
             ValidateSourceFile(sourceFilePath);
 
             var info = new FileInfo(sourceFilePath);
@@ -93,33 +94,9 @@ namespace BIMIssueManager.AddIn.Infrastructure.Attachments
             var directory = Path.GetDirectoryName(targetPath);
             Directory.CreateDirectory(directory);
 
-            try
-            {
-                File.Copy(info.FullName, targetPath, false);
-            }
-            catch
-            {
-                TryDeleteFile(targetPath);
-                throw;
-            }
-
-            try
-            {
-                return _database.AddIssueAttachment(
-                    issueId,
-                    attachmentId,
-                    originalFileName,
-                    info.Length);
-            }
-            catch (Exception exception) when (
-                exception is DbException
-                || exception is InvalidOperationException
-                || exception is InvalidDataException
-                || exception is ArgumentException)
-            {
-                TryDeleteFile(targetPath);
-                throw;
-            }
+            return ManagedMediaFiles.Add(targetPath, stage => File.Copy(info.FullName, stage),
+                () => _database.AddIssueAttachment(issueId, attachmentId, originalFileName, info.Length),
+                () => System.Linq.Enumerable.Any(_database.GetIssueAttachments(issueId), x => x.Id == attachmentId));
         }
 
         public void RemoveAttachment(Guid issueId, IssueAttachment attachment)
@@ -136,24 +113,9 @@ namespace BIMIssueManager.AddIn.Infrastructure.Attachments
                     nameof(attachment));
             }
 
+            using var operation = _database.BeginWrite();
             var path = GetAttachmentPath(attachment);
-            _database.DeleteIssueAttachment(issueId, attachment.Id);
-            try
-            {
-                if (File.Exists(path))
-                {
-                    File.Delete(path);
-                }
-            }
-            catch (Exception exception) when (
-                exception is IOException
-                || exception is UnauthorizedAccessException)
-            {
-                throw new IOException(
-                    "The attachment was removed from the issue, but its file could not be deleted: "
-                        + path,
-                    exception);
-            }
+            ManagedMediaFiles.Remove(new[] { path }, () => _database.DeleteIssueAttachment(issueId, attachment.Id));
         }
 
         public void OpenAttachment(IssueAttachment attachment)

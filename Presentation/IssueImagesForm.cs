@@ -877,9 +877,12 @@ namespace BIMIssueManager.AddIn.Presentation
                 return;
             }
 
+            var editPath = Path.Combine(Path.GetTempPath(), "BIMIssue-edit-" + Guid.NewGuid().ToString("N") + ".png");
             try
             {
-                LaunchPaint(imagePath);
+                File.Copy(imagePath, editPath);
+                _paintWatchPath = editPath;
+                LaunchPaint(editPath);
             }
             catch (Exception exception) when (IsImageOperationError(exception))
             {
@@ -887,8 +890,7 @@ namespace BIMIssueManager.AddIn.Presentation
                 return;
             }
 
-            var fileInfo = new FileInfo(imagePath);
-            _paintWatchPath = imagePath;
+            var fileInfo = new FileInfo(editPath);
             _paintWatchImage = image;
             _paintWatchTimestampUtc = fileInfo.LastWriteTimeUtc;
             _paintWatchLength = fileInfo.Length;
@@ -946,10 +948,11 @@ namespace BIMIssueManager.AddIn.Presentation
             }
 
             var image = _paintWatchImage;
-            StopPaintWatch();
             try
             {
-                _imageService.RegisterImageEdit(_issue.Id, image);
+                using (var edited = new Bitmap(_paintWatchPath))
+                    _imageService.ReplaceImage(_issue.Id, image, edited);
+                StopPaintWatch();
                 LoadImages(image.Id);
                 _statusLabel.Text = Loc.Text("Image updated in Paint.", "อัปเดตรูปภาพจาก Paint แล้ว");
             }
@@ -985,7 +988,8 @@ namespace BIMIssueManager.AddIn.Presentation
                     && (fileInfo.LastWriteTimeUtc != _paintWatchTimestampUtc
                         || fileInfo.Length != _paintWatchLength))
                 {
-                    _imageService.RegisterImageEdit(_issue.Id, _paintWatchImage);
+                    using (var edited = new Bitmap(_paintWatchPath))
+                        _imageService.ReplaceImage(_issue.Id, _paintWatchImage, edited);
                 }
             }
             catch (Exception exception) when (IsImageOperationError(exception))
@@ -1008,6 +1012,12 @@ namespace BIMIssueManager.AddIn.Presentation
                 _paintWatchTimer = null;
             }
 
+            if (_paintWatchPath != null)
+            {
+                try { File.Delete(_paintWatchPath); }
+                catch (IOException) { /* Paint may still have its temporary copy open. */ }
+                catch (UnauthorizedAccessException) { }
+            }
             _paintWatchPath = null;
             _paintWatchImage = null;
         }

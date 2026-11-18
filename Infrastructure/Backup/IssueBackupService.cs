@@ -106,6 +106,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.Backup
 
         public string RestoreBackup(string filePath)
         {
+            using var operation = _database.BeginWrite();
             var fullPath = GetBackupPath(filePath);
             if (!File.Exists(fullPath))
             {
@@ -175,7 +176,8 @@ namespace BIMIssueManager.AddIn.Infrastructure.Backup
         private void CreateDatabaseSnapshot(string destinationPath)
         {
             using (var source = new SQLiteConnection(
-                CreateConnectionString(_database.DatabasePath)))
+                new SQLiteConnectionStringBuilder { DataSource = _database.DatabasePath,
+                    Version = 3, ReadOnly = true, FailIfMissing = true }.ToString()))
             using (var destination = new SQLiteConnection(
                 CreateConnectionString(destinationPath)))
             {

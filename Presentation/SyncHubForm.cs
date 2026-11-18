@@ -814,6 +814,11 @@ namespace BIMIssueManager.AddIn.Presentation
             }
 
             var target = DatabaseStorageResolver.Resolve(_modelKey, mode, customRoot);
+            if (target.IsFallbackToLocal)
+            {
+                MessageBox.Show(this, "Shared storage is unavailable. Select a reachable folder.", Text);
+                return;
+            }
             if (target.IsCloudSyncPath)
             {
                 var cloudConfirm = MessageBox.Show(

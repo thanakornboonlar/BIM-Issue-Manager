@@ -11,15 +11,16 @@ using BIMIssueManager.AddIn.Infrastructure.Settings;
 
 namespace BIMIssueManager.AddIn.Infrastructure.SQLite
 {
-    public sealed class IssueDatabase
+    public sealed class IssueDatabase : IDisposable
     {
         internal const int CurrentSchemaVersion = 17;
         private readonly string _connectionString;
         private readonly string _readOnlyConnectionString;
-        private readonly string _sessionId = Guid.NewGuid().ToString("N");
-        private readonly DateTime _sessionStartedUtc = DateTime.UtcNow;
-        private readonly bool _enableSharedLock;
-        private DateTime _lastHeartbeatUtc = DateTime.MinValue;
+        private readonly object _gate = new object();
+        private SharedWriterLock _writer;
+        private System.Threading.Timer _timer;
+        private bool _disposed;
+        private bool _initialized;
 
         public string DatabasePath { get; }
         public string ImageStorageDirectory { get; }
@@ -44,8 +45,14 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
             DatabaseStorageMode? overrideMode,
             string overrideSharedRoot = null,
             bool enableSharedLock = true)
+            : this(modelKey, overrideMode, overrideSharedRoot, null)
         {
-            _enableSharedLock = enableSharedLock;
+            // Retained for binary compatibility. Shared mode always requires a writer lock.
+        }
+
+        internal IssueDatabase(string modelKey, DatabaseStorageMode? overrideMode, string overrideSharedRoot,
+            DatabaseLocationInfo resolvedLocation)
+        {
             AppSettings loadedSettings = null;
             if (!overrideMode.HasValue)
             {
@@ -54,7 +61,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
 
             var requestedMode = overrideMode ?? loadedSettings?.StorageMode ?? DatabaseStorageMode.LocalAppData;
             var customRoot = overrideSharedRoot ?? loadedSettings?.SharedStorageRootPath ?? string.Empty;
-            var location = DatabaseStorageResolver.Resolve(modelKey, requestedMode, customRoot);
+            var location = resolvedLocation ?? DatabaseStorageResolver.Resolve(modelKey, requestedMode, customRoot);
 
             DatabasePath = location.DatabasePath;
             RequestedStorageMode = location.RequestedMode;
@@ -85,130 +92,130 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
             };
             _readOnlyConnectionString = roBuilder.ToString();
 
-            RefreshLockStatus();
-            if (!IsReadOnly)
+            if (IsFallbackToLocal)
+                throw new IOException("Shared storage is unavailable. Choose a reachable folder or explicitly select local storage.");
+            try
             {
-                Directory.CreateDirectory(Path.GetDirectoryName(DatabasePath));
+                RefreshLockStatus();
+                Initialize();
+                _initialized = true;
+                if (HoldsWriteLock) ManagedMediaFiles.Recover(this);
             }
-
-            Initialize();
+            catch { Dispose(); throw; }
         }
 
-        public void RefreshLockStatus()
-        {
-            TryAcquireWriteLock(false);
-        }
+        public void RefreshLockStatus() => TryAcquireWriteLock();
 
         public bool TryAcquireWriteLock(bool forceTakeOver = false)
         {
-            if (HoldsWriteLock)
+            lock (_gate)
             {
-                if (!DatabaseStorageResolver.ProbeWriteAccess(DatabasePath, out var stillFail))
+                if (_disposed) throw new ObjectDisposedException(nameof(IssueDatabase));
+                if (_writer != null) return CheckHeartbeat();
+                try
                 {
-                    HoldsWriteLock = false;
+                    if (EffectiveStorageMode != DatabaseStorageMode.LocalAppData && IsCloudSyncWarning)
+                        throw new IOException("Cloud-synced replicas cannot coordinate writer locks. Use a shared network folder for editing.");
+                    if (_initialized && !File.Exists(DatabasePath))
+                        throw new IOException("Database is no longer accessible.");
+                    if (!DatabaseStorageResolver.ProbeWriteAccess(DatabasePath, out var reason))
+                        throw new IOException(reason);
+                    if (EffectiveStorageMode != DatabaseStorageMode.LocalAppData)
+                    {
+                        _writer = SharedWriterLock.Acquire(DatabasePath);
+                        HoldsWriteLock = true;
+                        if (_initialized) ManagedMediaFiles.Recover(this);
+                        _timer = new System.Threading.Timer(Heartbeat, null, 30000, 30000);
+                    }
+                    IsReadOnly = false;
+                    ReadOnlyReason = "";
+                    LockOwnerDisplay = Environment.UserName;
+                    return true;
+                }
+                catch (Exception e) when (e is IOException || e is UnauthorizedAccessException
+                    || e is InvalidDataException || e is System.ComponentModel.Win32Exception)
+                {
                     IsReadOnly = true;
-                    ReadOnlyReason = stillFail;
-                    LockOwnerDisplay = string.Empty;
+                    if (_writer != null) ReleaseWriteLock();
+                    ReadOnlyReason = e.Message;
+                    LockOwnerDisplay = SharedWriterLock.Describe(DatabasePath);
                     return false;
                 }
+            }
+        }
 
-                TouchLockHeartbeat(true);
+        private void Heartbeat(object state)
+        {
+            lock (_gate) { if (_writer != null) CheckHeartbeat(); }
+        }
+
+        private bool CheckHeartbeat()
+        {
+            try
+            {
+                if (_initialized && !File.Exists(DatabasePath)) throw new IOException("Database is unavailable.");
+                _writer.Beat();
                 return true;
             }
-
-            if (!DatabaseStorageResolver.ProbeWriteAccess(DatabasePath, out var writeFailReason))
+            catch (Exception e) when (e is IOException || e is UnauthorizedAccessException)
             {
                 IsReadOnly = true;
                 HoldsWriteLock = false;
-                ReadOnlyReason = writeFailReason;
-                LockOwnerDisplay = string.Empty;
+                ReadOnlyReason = "Lost access to shared storage: " + e.Message;
+                LockOwnerDisplay = "";
+                _timer?.Dispose();
+                _timer = null;
+                try { _writer.Abandon(); }
+                catch (IOException closeError) { ReadOnlyReason += " " + closeError.Message; }
+                finally { _writer = null; }
                 return false;
             }
-
-            var useCooperativeLock = _enableSharedLock && EffectiveStorageMode != DatabaseStorageMode.LocalAppData;
-            if (useCooperativeLock)
-            {
-                var existing = DatabaseStorageResolver.TryReadActiveLock(DatabasePath);
-                if (existing != null
-                    && !string.Equals(existing.SessionId, _sessionId, StringComparison.Ordinal)
-                    && !forceTakeOver)
-                {
-                    IsReadOnly = true;
-                    HoldsWriteLock = false;
-                    LockOwnerDisplay = string.IsNullOrWhiteSpace(existing.Machine)
-                        ? existing.Owner
-                        : existing.Owner + " (" + existing.Machine + ")";
-                    ReadOnlyReason = string.Format(
-                        CultureInfo.InvariantCulture,
-                        "Locked by {0} since {1}",
-                        LockOwnerDisplay,
-                        existing.AcquiredAtUtc.ToLocalTime().ToString("dd/MM HH:mm", CultureInfo.InvariantCulture));
-                    return false;
-                }
-
-                try
-                {
-                    DatabaseStorageResolver.WriteLockFile(DatabasePath, _sessionId, _sessionStartedUtc);
-                    _lastHeartbeatUtc = DateTime.UtcNow;
-                    HoldsWriteLock = true;
-                }
-                catch (Exception ex)
-                {
-                    IsReadOnly = true;
-                    HoldsWriteLock = false;
-                    ReadOnlyReason = ex.Message;
-                    LockOwnerDisplay = string.Empty;
-                    return false;
-                }
-            }
-
-            IsReadOnly = false;
-            ReadOnlyReason = string.Empty;
-            LockOwnerDisplay = Environment.UserName;
-            return true;
         }
 
         public void ReleaseWriteLock()
         {
-            if (HoldsWriteLock)
+            lock (_gate)
             {
-                DatabaseStorageResolver.TryDeleteOwnLockFile(DatabasePath, _sessionId);
+                IsReadOnly = true;
                 HoldsWriteLock = false;
+                LockOwnerDisplay = "";
+                ReadOnlyReason = "Writer session closed.";
+                _timer?.Dispose();
+                _timer = null;
+                try { _writer?.Dispose(); }
+                catch (Exception e) when (e is IOException || e is UnauthorizedAccessException)
+                { ReadOnlyReason = e.Message; }
+                finally { _writer = null; }
             }
         }
 
-        private void EnsureWritable()
+        public void Dispose()
         {
-            if (IsReadOnly)
+            lock (_gate) { _disposed = true; ReleaseWriteLock(); }
+        }
+
+        internal void EnsureWritable()
+        {
+            lock (_gate)
             {
-                throw new InvalidOperationException(
-                    string.IsNullOrWhiteSpace(ReadOnlyReason)
-                        ? "Database is open in Read-Only mode."
-                        : "Database is open in Read-Only mode (" + ReadOnlyReason + ").");
+                if (_disposed) throw new ObjectDisposedException(nameof(IssueDatabase));
+                if (IsReadOnly || (_writer != null && !CheckHeartbeat()))
+                    throw new InvalidOperationException("Database is read-only: " + ReadOnlyReason);
             }
         }
 
-        private void TouchLockHeartbeat(bool force = false)
+        internal IDisposable BeginWrite()
         {
-            if (!HoldsWriteLock)
-            {
-                return;
-            }
+            System.Threading.Monitor.Enter(_gate);
+            try { EnsureWritable(); return new Operation(_gate); }
+            catch { System.Threading.Monitor.Exit(_gate); throw; }
+        }
 
-            var now = DateTime.UtcNow;
-            if (!force && (now - _lastHeartbeatUtc).TotalSeconds < 60)
-            {
-                return;
-            }
-
-            try
-            {
-                DatabaseStorageResolver.WriteLockFile(DatabasePath, _sessionId, _sessionStartedUtc);
-                _lastHeartbeatUtc = now;
-            }
-            catch
-            {
-            }
+        private sealed class Operation : IDisposable
+        {
+            private readonly object gate;
+            internal Operation(object gate) { this.gate = gate; }
+            public void Dispose() => System.Threading.Monitor.Exit(gate);
         }
 
         public void CopyDatabaseTo(string destinationDatabasePath)
@@ -218,23 +225,35 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
                 throw new ArgumentException("Destination path is required.", nameof(destinationDatabasePath));
             }
 
-            var destDir = Path.GetDirectoryName(destinationDatabasePath);
-            Directory.CreateDirectory(destDir);
-
-            using (var source = OpenConnection())
-            using (var dest = new SQLiteConnection(new SQLiteConnectionStringBuilder
+            using var operation = BeginWrite();
+            var dir = Path.GetDirectoryName(Path.GetFullPath(destinationDatabasePath));
+            if (DatabaseStorageResolver.IsCloudSyncFolder(dir, out _))
+                throw new IOException("Select a destination outside cloud-synced storage.");
+            Directory.CreateDirectory(dir);
+            using var destinationLock = SharedWriterLock.Acquire(destinationDatabasePath);
+            var attachments = Path.Combine(dir, "attachments");
+            if (File.Exists(destinationDatabasePath) || Directory.Exists(attachments))
+                throw new IOException("Destination database or attachments already exist.");
+            var stage = Path.Combine(dir, ".copy-" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(stage);
+            var stagedDatabase = Path.Combine(stage, "issues.db");
+            var stagedFiles = Path.Combine(stage, "attachments");
+            try
             {
-                DataSource = destinationDatabasePath,
-                Version = 3,
-                BusyTimeout = 5000
-            }.ToString()))
-            {
-                dest.Open();
-                source.BackupDatabase(dest, "main", "main", -1, null, 0);
+                using (var source = OpenConnection())
+                using (var dest = new SQLiteConnection(new SQLiteConnectionStringBuilder
+                    { DataSource = stagedDatabase, Version = 3 }.ToString()))
+                {
+                    dest.Open();
+                    source.BackupDatabase(dest, "main", "main", -1, null, 0);
+                }
+                Directory.CreateDirectory(stagedFiles);
+                DatabaseStorageResolver.CopyDirectoryContents(ImageStorageDirectory, stagedFiles);
+                Directory.Move(stagedFiles, attachments);
+                try { File.Move(stagedDatabase, destinationDatabasePath); }
+                catch { Directory.Move(attachments, stagedFiles); throw; }
             }
-
-            var destAttachmentsDir = Path.Combine(destDir, "attachments");
-            DatabaseStorageResolver.CopyDirectoryContents(ImageStorageDirectory, destAttachmentsDir);
+            finally { Directory.Delete(stage, true); }
         }
 
         public void Add(Issue issue)
@@ -3102,18 +3121,22 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
 
         private SQLiteConnection OpenConnection()
         {
-            var connection = new SQLiteConnection(IsReadOnly ? _readOnlyConnectionString : _connectionString);
+            var connection = new SQLiteConnection(_readOnlyConnectionString);
             connection.Open();
             return connection;
         }
 
         private SQLiteConnection OpenWriteConnection()
         {
-            EnsureWritable();
-            TouchLockHeartbeat();
-            var connection = new SQLiteConnection(_connectionString);
-            connection.Open();
-            return connection;
+            var operation = BeginWrite();
+            try
+            {
+                var connection = new SQLiteConnection(_connectionString);
+                connection.Open();
+                connection.Disposed += (sender, args) => operation.Dispose();
+                return connection;
+            }
+            catch { operation.Dispose(); throw; }
         }
 
         private static string GetDatabasePath(string modelKey)

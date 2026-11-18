@@ -20,14 +20,6 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
         public bool IsNetworkUncPath { get; set; }
     }
 
-    internal sealed class DatabaseLockRecord
-    {
-        public string Owner { get; set; } = string.Empty;
-        public string Machine { get; set; } = string.Empty;
-        public string SessionId { get; set; } = string.Empty;
-        public DateTime AcquiredAtUtc { get; set; }
-        public DateTime HeartbeatUtc { get; set; }
-    }
 
     internal static class DatabaseStorageResolver
     {
@@ -308,118 +300,6 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
             }
         }
 
-        public static DatabaseLockRecord TryReadActiveLock(string databasePath)
-        {
-            var lockPath = GetLockFilePath(databasePath);
-            if (!File.Exists(lockPath))
-            {
-                return null;
-            }
-
-            try
-            {
-                string[] lines;
-                using (var stream = new FileStream(lockPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
-                using (var reader = new StreamReader(stream, Encoding.UTF8))
-                {
-                    lines = reader.ReadToEnd().Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries);
-                }
-
-                var record = new DatabaseLockRecord();
-                foreach (var line in lines)
-                {
-                    var eq = line.IndexOf('=');
-                    if (eq <= 0) continue;
-                    var key = line.Substring(0, eq).Trim();
-                    var val = line.Substring(eq + 1).Trim();
-                    switch (key)
-                    {
-                        case "Owner":
-                            record.Owner = val;
-                            break;
-                        case "Machine":
-                            record.Machine = val;
-                            break;
-                        case "SessionId":
-                            record.SessionId = val;
-                            break;
-                        case "AcquiredAtUtc":
-                            if (DateTime.TryParseExact(val, "O", CultureInfo.InvariantCulture, DateTimeStyles.AdjustToUniversal, out var acq))
-                            {
-                                record.AcquiredAtUtc = acq;
-                            }
-                            break;
-                        case "HeartbeatUtc":
-                            if (DateTime.TryParseExact(val, "O", CultureInfo.InvariantCulture, DateTimeStyles.AdjustToUniversal, out var hb))
-                            {
-                                record.HeartbeatUtc = hb;
-                            }
-                            break;
-                    }
-                }
-
-                if (record.HeartbeatUtc == default)
-                {
-                    record.HeartbeatUtc = File.GetLastWriteTimeUtc(lockPath);
-                }
-
-                if (record.HeartbeatUtc + StaleLockTimeout < DateTime.UtcNow)
-                {
-                    return null;
-                }
-
-                return record;
-            }
-            catch
-            {
-                return null;
-            }
-        }
-
-        public static void WriteLockFile(string databasePath, string sessionId, DateTime acquiredAtUtc)
-        {
-            var lockPath = GetLockFilePath(databasePath);
-            var dir = Path.GetDirectoryName(lockPath);
-            if (!string.IsNullOrWhiteSpace(dir))
-            {
-                Directory.CreateDirectory(dir);
-            }
-
-            var content = string.Join(
-                Environment.NewLine,
-                "Owner=" + Environment.UserName,
-                "Machine=" + Environment.MachineName,
-                "SessionId=" + sessionId,
-                "AcquiredAtUtc=" + acquiredAtUtc.ToString("O", CultureInfo.InvariantCulture),
-                "HeartbeatUtc=" + DateTime.UtcNow.ToString("O", CultureInfo.InvariantCulture));
-
-            using (var stream = new FileStream(lockPath, FileMode.Create, FileAccess.Write, FileShare.ReadWrite))
-            using (var writer = new StreamWriter(stream, new UTF8Encoding(false)))
-            {
-                writer.Write(content);
-            }
-        }
-
-        public static void TryDeleteOwnLockFile(string databasePath, string sessionId)
-        {
-            try
-            {
-                var lockPath = GetLockFilePath(databasePath);
-                if (!File.Exists(lockPath))
-                {
-                    return;
-                }
-
-                var current = TryReadActiveLock(databasePath);
-                if (current == null || string.Equals(current.SessionId, sessionId, StringComparison.Ordinal))
-                {
-                    File.Delete(lockPath);
-                }
-            }
-            catch
-            {
-            }
-        }
 
         public static void CopyDirectoryContents(string sourceDir, string targetDir)
         {

@@ -601,7 +601,7 @@ namespace BIMIssueManager.AddIn.Presentation
                 BIMIssueManagerPlugin.EnsureSqliteReady();
                 var prevDb = _database;
                 _database = new IssueDatabase(modelKey);
-                prevDb?.ReleaseWriteLock();
+                prevDb?.Dispose();
                 _modelKey = modelKey;
                 _modelDisplayName = modelName;
                 _imageService = new IssueImageService(_database);
@@ -745,7 +745,7 @@ namespace BIMIssueManager.AddIn.Presentation
             IssuePinOverlayStore.Clear();
             if (!ReferenceEquals(_database, database))
             {
-                _database?.ReleaseWriteLock();
+                _database?.Dispose();
             }
             _database = database;
             _modelKey = modelKey;
@@ -767,6 +767,9 @@ namespace BIMIssueManager.AddIn.Presentation
             }
         }
 
+        internal IssueDatabase DatabaseFor(string key) =>
+            string.Equals(_modelKey, key, StringComparison.OrdinalIgnoreCase) ? _database : null;
+
         public void DetachDocument()
         {
             if (InvokeRequired)
@@ -777,7 +780,7 @@ namespace BIMIssueManager.AddIn.Presentation
 
             _clashHighlightService.Clear();
             IssuePinOverlayStore.Clear();
-            _database?.ReleaseWriteLock();
+            _database?.Dispose();
             _database = null;
             _modelKey = null;
             _modelDisplayName = null;
@@ -1271,7 +1274,7 @@ namespace BIMIssueManager.AddIn.Presentation
 
                 _clashHighlightService.Clear();
                 IssuePinOverlayStore.Clear();
-                _database?.ReleaseWriteLock();
+                _database?.Dispose();
                 ClearIssueThumbnails();
                 DisposeGridViewFonts();
                 DisposeNewIssueMenu();

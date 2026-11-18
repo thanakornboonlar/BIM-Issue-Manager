@@ -13,7 +13,7 @@ using BIMIssueManager.AddIn.Infrastructure.SQLite;
 
 namespace BIMIssueManager.RegressionTests
 {
-    internal static class Program
+    internal static partial class Program
     {
         private const string IssueId = "11111111-1111-1111-1111-111111111111";
         private const string ImageId = "22222222-2222-2222-2222-222222222222";
@@ -21,8 +21,10 @@ namespace BIMIssueManager.RegressionTests
         private static int _passed;
         private static int _failed;
 
-        private static int Main()
+        private static int Main(string[] args)
         {
+            if (args.Length == 3 && args[0] == "--lock-worker") return LockWorker(args[1], args[2]);
+            RunSharedStorageTests();
             Run("Fresh database initializes at v17", scope =>
                 Equal(17L, Scalar(scope.Database.DatabasePath, "SELECT Version FROM SchemaInfo")));
             for (var version = 1; version <= 17; version++)
@@ -74,7 +76,8 @@ namespace BIMIssueManager.RegressionTests
         {
             var fixture = CreateFixture(scope, version);
             File.Copy(fixture, scope.Database.DatabasePath, true);
-            var reopened = scope.OpenDatabase();
+            scope.Database.Dispose();
+            using var reopened = scope.OpenDatabase();
             AssertCurrent(reopened.DatabasePath);
             if (version >= 8)
             {
@@ -83,7 +86,8 @@ namespace BIMIssueManager.RegressionTests
             }
             // Current-schema initialization is idempotent.
             var before = File.ReadAllBytes(reopened.DatabasePath);
-            scope.OpenDatabase();
+            reopened.Dispose();
+            using var again = scope.OpenDatabase();
             True(before.SequenceEqual(File.ReadAllBytes(reopened.DatabasePath)), "Idempotent initialization");
         }
 
@@ -391,6 +395,7 @@ namespace BIMIssueManager.RegressionTests
                 new IssueDatabase(ModelKey, DatabaseStorageMode.SharedSiblingFolder, null, false);
             public void Dispose()
             {
+                Database.Dispose();
                 SQLiteConnection.ClearAllPools();
                 // Root is created here with a unique prefix, never supplied by the user.
                 var fullRoot = Path.GetFullPath(Root);

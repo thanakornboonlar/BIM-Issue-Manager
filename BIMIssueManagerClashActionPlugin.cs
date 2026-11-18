@@ -95,7 +95,10 @@ namespace BIMIssueManager.AddIn
 
             try
             {
-                var database = BIMIssueManagerPlugin.CreateIssueDatabase(document.FileName);
+                var paneDatabase = BIMIssueManagerDockPanePlugin.DatabaseFor(document.FileName);
+                using var ownedDatabase = paneDatabase == null ? BIMIssueManagerPlugin.CreateIssueDatabase(document.FileName) : null;
+                var database = paneDatabase ?? ownedDatabase;
+                database.EnsureWritable();
                 if (database.ContainsSourceReference(IssueSourceType.Clash, sourceReference)
                     || (item is ClashResultGroup
                         && database.ContainsSourceReference(IssueSourceType.Clash, legacyReference)))

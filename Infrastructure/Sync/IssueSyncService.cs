@@ -421,6 +421,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
 
         public SyncMergeResult ApplyMerge(SyncPackageAnalysis analysis)
         {
+            using var operation = _database.BeginWrite();
             if (analysis == null)
             {
                 throw new ArgumentNullException(nameof(analysis));
@@ -600,13 +601,8 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
                     _database.ImageStorageDirectory,
                     IssueDatabase.GetRelativeImagePath(rec.Issue.Id, imgEntry.Id)
                         .Replace('/', Path.DirectorySeparatorChar));
-                Directory.CreateDirectory(Path.GetDirectoryName(dst));
-                if (!File.Exists(dst))
-                {
-                    File.Copy(src, dst, false);
-                }
-
-                if (_database.ImportImageFromSync(rec.Issue.Id, imgEntry.Id, imgEntry.CreatedAtUtc))
+                if (ImportFile(src, dst, () => _database.ImportImageFromSync(rec.Issue.Id, imgEntry.Id, imgEntry.CreatedAtUtc),
+                    () => _database.GetIssueImages(rec.Issue.Id).Any(image => image.Id == imgEntry.Id)))
                 {
                     result.ImagesAdded++;
                 }
@@ -632,11 +628,6 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
                 var dst = Path.Combine(
                     _database.ImageStorageDirectory,
                     relPath.Replace('/', Path.DirectorySeparatorChar));
-                Directory.CreateDirectory(Path.GetDirectoryName(dst));
-                if (!File.Exists(dst))
-                {
-                    File.Copy(src, dst, false);
-                }
 
                 var attObj = new IssueAttachment(
                     attEntry.Id,
@@ -645,11 +636,19 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
                     relPath,
                     attEntry.FileSizeBytes,
                     attEntry.CreatedAtUtc);
-                if (_database.ImportAttachmentFromSync(attObj))
+                if (ImportFile(src, dst, () => _database.ImportAttachmentFromSync(attObj),
+                    () => _database.GetIssueAttachments(rec.Issue.Id).Any(a => a.Id == attObj.Id && a.RelativePath == relPath)))
                 {
                     result.AttachmentsAdded++;
                 }
             }
+        }
+
+        private static bool ImportFile(string source, string destination, Func<bool> register, Func<bool> referenced)
+        {
+            if (File.Exists(destination)) return register();
+            Directory.CreateDirectory(Path.GetDirectoryName(destination));
+            return ManagedMediaFiles.Add(destination, stage => File.Copy(source, stage), register, referenced);
         }
 
         private IDictionary<Guid, Guid> SyncCustomFieldDefinitions(IList<CustomFieldDefinition> incomingFields)
