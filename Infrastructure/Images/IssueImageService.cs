@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.Data.Common;
 using System.Drawing;
 using System.Drawing.Imaging;
 using System.IO;
@@ -46,7 +45,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.Images
             _database.UpdateIssueImage(issueId, image.Id);
         }
 
-        public void ReplaceImage(Guid issueId, IssueImage image, Bitmap replacement)
+        public void ReplaceImage(Guid issueId, IssueImage image, Bitmap replacement, Guid? editId = null)
         {
             using var operation = _database.BeginWrite();
             if (image == null)
@@ -67,61 +66,12 @@ namespace BIMIssueManager.AddIn.Infrastructure.Images
             }
 
             var imagePath = GetImagePath(image);
-            var temporaryPath = imagePath + ".tmp";
-            var backupPath = imagePath + ".bak";
-            var keepBackup = false;
-            try
-            {
-                replacement.Save(temporaryPath, ImageFormat.Png);
-                if (File.Exists(imagePath))
-                {
-                    File.Replace(temporaryPath, imagePath, backupPath, true);
-                }
-                else
-                {
-                    File.Move(temporaryPath, imagePath);
-                }
-
-                try
-                {
-                    _database.UpdateIssueImage(issueId, image.Id);
-                }
-                catch (Exception exception) when (IsDatabaseOperationError(exception))
-                {
-                    try
-                    {
-                        if (File.Exists(backupPath))
-                        {
-                            File.Replace(backupPath, imagePath, null);
-                        }
-                    }
-                    catch (Exception rollbackException) when (
-                        rollbackException is IOException
-                        || rollbackException is UnauthorizedAccessException)
-                    {
-                        keepBackup = true;
-                        throw new IOException(
-                            "The image was updated but the issue could not record the change, "
-                                + "and the previous image could not be restored. "
-                                + "The previous image is kept at: "
-                                + backupPath,
-                            new AggregateException(exception, rollbackException));
-                    }
-
-                    throw;
-                }
-            }
-            finally
-            {
-                TryDeleteFile(temporaryPath);
-                if (!keepBackup)
-                {
-                    TryDeleteFile(backupPath);
-                }
-            }
+            if (editId.HasValue && _database.HistoryExists(issueId, editId.Value)) return;
+            MediaJournal.Replace(_database, imagePath, stage => replacement.Save(stage, ImageFormat.Png),
+                operationId => _database.UpdateIssueImage(issueId, image.Id, operationId), editId);
         }
 
-        public IssueImage AddSnapshot(Guid issueId, Bitmap snapshot)
+        public IssueImage AddSnapshot(Guid issueId, Bitmap snapshot, Guid? importId = null)
         {
             using var operation = _database.BeginWrite();
             if (snapshot == null)
@@ -129,18 +79,19 @@ namespace BIMIssueManager.AddIn.Infrastructure.Images
                 throw new ArgumentNullException(nameof(snapshot));
             }
 
-            var imageId = Guid.NewGuid();
-            var relativePath = IssueDatabase.GetRelativeImagePath(issueId, imageId);
-            var imageDirectory = Path.Combine(
-                _database.ImageStorageDirectory,
-                "images",
-                issueId.ToString("D"));
-            Directory.CreateDirectory(imageDirectory);
-
+            var imageId = importId ?? Guid.NewGuid();
+            if (importId.HasValue)
+            {
+                var existing = _database.GetIssueImages(issueId).SingleOrDefault(i => i.Id == imageId);
+                if (existing != null)
+                {
+                    if (!File.Exists(GetImagePath(existing))) throw new IOException("Imported snapshot file is missing.");
+                    return existing;
+                }
+            }
             var imagePath = GetImagePath(issueId, imageId);
-            return ManagedMediaFiles.Add(imagePath, stage => snapshot.Save(stage, ImageFormat.Png),
-                () => _database.AddIssueImage(issueId, imageId),
-                () => _database.GetIssueImages(issueId).Any(x => x.Id == imageId));
+            return MediaJournal.Add(_database, imagePath, stage => snapshot.Save(stage, ImageFormat.Png),
+                () => _database.AddIssueImage(issueId, imageId));
         }
 
         public string GetImagePath(IssueImage image)
@@ -169,7 +120,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.Images
             }
 
             var imagePath = GetImagePath(image);
-            ManagedMediaFiles.Remove(new[] { imagePath }, () => _database.RemoveIssueImage(issueId, image.Id));
+            MediaJournal.Remove(_database, new[] { imagePath }, () => _database.RemoveIssueImage(issueId, image.Id));
         }
 
         public void DeleteIssue(Guid issueId)
@@ -191,10 +142,13 @@ namespace BIMIssueManager.AddIn.Infrastructure.Images
                 return;
             }
 
+            var ids = new HashSet<Guid>(targets);
+            foreach (var issue in _database.GetAll().Where(i => ids.Contains(i.Id)))
+                Infrastructure.Viewpoints.DocumentRecovery.PrepareDelete(_database, issue);
             var attachments = new Infrastructure.Attachments.IssueAttachmentService(_database);
             var files = targets.SelectMany(id => _database.GetIssueImages(id).Select(GetImagePath)
                 .Concat(_database.GetIssueAttachments(id).Select(attachments.GetAttachmentPath)));
-            ManagedMediaFiles.Remove(files.ToList(), () => _database.BatchDeleteIssues(targets));
+            MediaJournal.Remove(_database, files.ToList(), () => _database.BatchDeleteIssues(targets));
         }
 
         private string GetImagePath(Guid issueId, Guid imageId)
@@ -221,32 +175,5 @@ namespace BIMIssueManager.AddIn.Infrastructure.Images
                 imageId.ToString("D") + ".png");
         }
 
-        private static void TryDeleteFile(string path)
-        {
-            try
-            {
-                if (File.Exists(path))
-                {
-                    File.Delete(path);
-                }
-            }
-            catch (Exception exception) when (
-                exception is IOException
-                || exception is UnauthorizedAccessException)
-            {
-                // Keep the original exception; leftover temp/backup files are harmless.
-            }
-        }
-
-        private static bool IsDatabaseOperationError(Exception exception)
-        {
-            return exception is DbException
-                || exception is InvalidOperationException
-                || exception is InvalidDataException
-                || exception is FormatException
-                || exception is ArgumentException
-                || exception is IOException
-                || exception is UnauthorizedAccessException;
-        }
     }
 }

@@ -21,7 +21,11 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
         private System.Threading.Timer _timer;
         private bool _disposed;
         private bool _initialized;
+        private int _writeDepth;
+        private FileStream _localOperationLock;
+        internal string RecoverySession { get; } = Guid.NewGuid().ToString("N");
 
+        internal string ModelKeyHash { get; }
         public string DatabasePath { get; }
         public string ImageStorageDirectory { get; }
         public DatabaseStorageMode RequestedStorageMode { get; }
@@ -63,6 +67,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
             var customRoot = overrideSharedRoot ?? loadedSettings?.SharedStorageRootPath ?? string.Empty;
             var location = resolvedLocation ?? DatabaseStorageResolver.Resolve(modelKey, requestedMode, customRoot);
 
+            ModelKeyHash = GetModelKeyHash(modelKey);
             DatabasePath = location.DatabasePath;
             RequestedStorageMode = location.RequestedMode;
             EffectiveStorageMode = location.EffectiveMode;
@@ -97,9 +102,16 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
             try
             {
                 RefreshLockStatus();
-                Initialize();
+                if (IsReadOnly) Initialize();
+                else using (BeginWrite())
+                {
+                    StorageRecovery.Recover(DatabasePath, EnsureStorageOwnership);
+                    Initialize();
+                    _initialized = true;
+                    MediaJournal.Recover(this);
+                    ManagedMediaFiles.Recover(this);
+                }
                 _initialized = true;
-                if (HoldsWriteLock) ManagedMediaFiles.Recover(this);
             }
             catch { Dispose(); throw; }
         }
@@ -116,24 +128,23 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
                 {
                     if (EffectiveStorageMode != DatabaseStorageMode.LocalAppData && IsCloudSyncWarning)
                         throw new IOException("Cloud-synced replicas cannot coordinate writer locks. Use a shared network folder for editing.");
-                    if (_initialized && !File.Exists(DatabasePath))
-                        throw new IOException("Database is no longer accessible.");
                     if (!DatabaseStorageResolver.ProbeWriteAccess(DatabasePath, out var reason))
                         throw new IOException(reason);
                     if (EffectiveStorageMode != DatabaseStorageMode.LocalAppData)
                     {
                         _writer = SharedWriterLock.Acquire(DatabasePath);
                         HoldsWriteLock = true;
-                        if (_initialized) ManagedMediaFiles.Recover(this);
                         _timer = new System.Threading.Timer(Heartbeat, null, 30000, 30000);
                     }
                     IsReadOnly = false;
                     ReadOnlyReason = "";
+                    if (_initialized)
+                        using (BeginWrite()) { VerifyRecoverySchema(); ManagedMediaFiles.Recover(this); }
                     LockOwnerDisplay = Environment.UserName;
                     return true;
                 }
                 catch (Exception e) when (e is IOException || e is UnauthorizedAccessException
-                    || e is InvalidDataException || e is System.ComponentModel.Win32Exception)
+                    || e is InvalidDataException || e is InvalidOperationException || e is System.ComponentModel.Win32Exception)
                 {
                     IsReadOnly = true;
                     if (_writer != null) ReleaseWriteLock();
@@ -149,11 +160,11 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
             lock (_gate) { if (_writer != null) CheckHeartbeat(); }
         }
 
-        private bool CheckHeartbeat()
+        private bool CheckHeartbeat(bool checkDatabase = true)
         {
             try
             {
-                if (_initialized && !File.Exists(DatabasePath)) throw new IOException("Database is unavailable.");
+                if (checkDatabase && _initialized && !File.Exists(DatabasePath)) throw new IOException("Database is unavailable.");
                 _writer.Beat();
                 return true;
             }
@@ -204,18 +215,90 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
             }
         }
 
+        internal void EnsureStorageOwnership()
+        {
+            if (_disposed || IsReadOnly || (_writer != null && !CheckHeartbeat(false)))
+                throw new InvalidOperationException("Writer ownership lost: " + ReadOnlyReason);
+        }
+
         internal IDisposable BeginWrite()
         {
             System.Threading.Monitor.Enter(_gate);
-            try { EnsureWritable(); return new Operation(_gate); }
-            catch { System.Threading.Monitor.Exit(_gate); throw; }
+            try
+            {
+                EnsureStorageOwnership();
+                if (_writeDepth == 0)
+                {
+                    if (EffectiveStorageMode == DatabaseStorageMode.LocalAppData)
+                        _localOperationLock = File.Open(DatabasePath + ".operation", FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.Read);
+                    if (_initialized)
+                    {
+                        StorageRecovery.Recover(DatabasePath, EnsureStorageOwnership);
+                        EnsureWritable();
+                        if (!File.Exists(DatabasePath)) throw new IOException("Database is unavailable.");
+                        MediaJournal.Recover(this);
+                    }
+                }
+                else EnsureWritable();
+                _writeDepth++;
+                return new Operation(this);
+            }
+            catch
+            {
+                if (_writeDepth == 0) { _localOperationLock?.Dispose(); _localOperationLock = null; }
+                System.Threading.Monitor.Exit(_gate);
+                throw;
+            }
         }
 
         private sealed class Operation : IDisposable
         {
-            private readonly object gate;
-            internal Operation(object gate) { this.gate = gate; }
-            public void Dispose() => System.Threading.Monitor.Exit(gate);
+            private IssueDatabase db;
+            internal Operation(IssueDatabase database) { db = database; }
+            public void Dispose()
+            {
+                if (db == null) return;
+                try
+                {
+                    if (--db._writeDepth == 0) { db._localOperationLock?.Dispose(); db._localOperationLock = null; }
+                }
+                finally { System.Threading.Monitor.Exit(db._gate); db = null; }
+            }
+        }
+
+        internal void VerifyRecoverySchema()
+        {
+            using var connection = OpenConnection();
+            using var query = connection.CreateCommand();
+            query.CommandText = "SELECT Version FROM SchemaInfo WHERE Id=1";
+            if (Convert.ToInt32(query.ExecuteScalar(), CultureInfo.InvariantCulture) != CurrentSchemaVersion)
+                throw new InvalidDataException("Unexpected schema version. Recovery requires schema v" + CurrentSchemaVersion);
+        }
+
+        internal bool HasMediaReference(bool image, Guid issue, Guid media, string relative)
+        {
+            using var connection = OpenConnection();
+            using var command = connection.CreateCommand();
+            command.CommandText = image
+                ? "SELECT RelativePath FROM IssueImages WHERE IssueId=@issue AND Id=@id"
+                : "SELECT RelativePath FROM IssueAttachments WHERE IssueId=@issue AND Id=@id";
+            command.Parameters.AddWithValue("@issue", issue.ToString("D"));
+            command.Parameters.AddWithValue("@id", media.ToString("D"));
+            var actual = command.ExecuteScalar();
+            if (actual == null) return false;
+            if (!string.Equals(actual as string, relative, StringComparison.Ordinal))
+                throw new InvalidDataException("Recovery path differs from registered media: " + relative);
+            return true;
+        }
+
+        internal bool HistoryExists(Guid issue, Guid operation)
+        {
+            using var connection = OpenConnection();
+            using var command = connection.CreateCommand();
+            command.CommandText = "SELECT 1 FROM IssueHistory WHERE IssueId=@issue AND Id=@id";
+            command.Parameters.AddWithValue("@issue", issue.ToString("D"));
+            command.Parameters.AddWithValue("@id", operation.ToString("D"));
+            return command.ExecuteScalar() != null;
         }
 
         public void CopyDatabaseTo(string destinationDatabasePath)
@@ -226,11 +309,19 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
             }
 
             using var operation = BeginWrite();
+            Infrastructure.Viewpoints.DocumentRecovery.RequireTerminal(this);
             var dir = Path.GetDirectoryName(Path.GetFullPath(destinationDatabasePath));
+            var sourceMedia = Path.GetFullPath(ImageStorageDirectory).TrimEnd(Path.DirectorySeparatorChar);
+            if (string.Equals(dir, sourceMedia, StringComparison.OrdinalIgnoreCase) ||
+                dir.StartsWith(sourceMedia + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))
+                throw new IOException("Destination must be outside source attachments.");
             if (DatabaseStorageResolver.IsCloudSyncFolder(dir, out _))
                 throw new IOException("Select a destination outside cloud-synced storage.");
             Directory.CreateDirectory(dir);
             using var destinationLock = SharedWriterLock.Acquire(destinationDatabasePath);
+            using var destinationOperation = File.Open(destinationDatabasePath + ".operation",
+                FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.Read);
+            StorageRecovery.Recover(destinationDatabasePath, destinationLock.Beat);
             var attachments = Path.Combine(dir, "attachments");
             if (File.Exists(destinationDatabasePath) || Directory.Exists(attachments))
                 throw new IOException("Destination database or attachments already exist.");
@@ -240,6 +331,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
             var stagedFiles = Path.Combine(stage, "attachments");
             try
             {
+                StorageRecovery.Prepare(stage, destinationDatabasePath, RecoverySession);
                 using (var source = OpenConnection())
                 using (var dest = new SQLiteConnection(new SQLiteConnectionStringBuilder
                     { DataSource = stagedDatabase, Version = 3 }.ToString()))
@@ -249,11 +341,25 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
                 }
                 Directory.CreateDirectory(stagedFiles);
                 DatabaseStorageResolver.CopyDirectoryContents(ImageStorageDirectory, stagedFiles);
+                Infrastructure.Backup.IssueBackupService.ValidateDatabase(stagedDatabase, CurrentSchemaVersion);
+                Infrastructure.Backup.IssueBackupService.ValidateAttachmentReferences(stagedDatabase, stagedFiles);
+                EnsureWritable();
+                destinationLock.Beat();
+                StorageRecovery.Mark(stage, "swap.intent", "copy");
                 Directory.Move(stagedFiles, attachments);
-                try { File.Move(stagedDatabase, destinationDatabasePath); }
-                catch { Directory.Move(attachments, stagedFiles); throw; }
+                StorageRecovery.TestCheckpoint?.Invoke("copy.files");
+                EnsureWritable();
+                destinationLock.Beat();
+                File.Move(stagedDatabase, destinationDatabasePath);
+                StorageRecovery.Finish(stage);
             }
-            finally { Directory.Delete(stage, true); }
+            catch
+            {
+                // The destination writer reconciles the two renames from durable evidence.
+                destinationLock.Beat();
+                StorageRecovery.Recover(destinationDatabasePath, destinationLock.Beat);
+                throw;
+            }
         }
 
         public void Add(Issue issue)
@@ -283,7 +389,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
             }
         }
 
-        public bool AddFromSource(Issue issue)
+        public bool AddFromSource(Issue issue, IList<IssueHistoryChange> importSteps = null)
         {
             if (issue == null)
             {
@@ -327,6 +433,8 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
                 var fieldNames = issue.CustomFieldValues != null && issue.CustomFieldValues.Count > 0
                     ? LoadCustomFieldNamesById(connection, transaction)
                     : null;
+                var creation = CreateCreationChanges(issue, fieldNames).ToList();
+                if (importSteps != null) creation.AddRange(importSteps);
                 InsertHistory(
                     connection,
                     transaction,
@@ -334,12 +442,42 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
                     IssueHistoryAction.Created,
                     GetActorName(),
                     issue.CreatedAtUtc,
-                    CreateCreationChanges(issue, fieldNames));
+                    creation);
 
                 transaction.Commit();
                 issue.AssignIssueNumber(issueNumber);
                 return true;
             }
+        }
+
+        internal HashSet<Guid> GetPendingClashImports()
+        {
+            var pending = new HashSet<Guid>();
+            using var connection = OpenConnection();
+            using var query = connection.CreateCommand();
+            query.CommandText = @"SELECT h.IssueId FROM IssueHistory h JOIN IssueHistoryChanges c ON c.HistoryId=h.Id
+                WHERE c.FieldName='Clash import' GROUP BY h.IssueId
+                HAVING MAX(CASE WHEN c.NewValue IN ('Pending capture','Pending push') THEN 1 ELSE 0 END)=1
+                AND MAX(CASE WHEN c.NewValue='Completed' THEN 1 ELSE 0 END)=0";
+            using var rows = query.ExecuteReader();
+            while (rows.Read()) pending.Add(Guid.Parse(rows.GetString(0)));
+            return pending;
+        }
+
+        internal void CompleteBcfImport(Guid issue)
+        {
+            RecordImportStep(issue, "BCF import", "Completed", ImportIdentity.For("BCF completed", issue.ToString("D")));
+        }
+
+        internal void RecordImportStep(Guid issue, string field, string value, Guid receipt)
+        {
+            using var operation = BeginWrite();
+            if (HistoryExists(issue, receipt)) return;
+            using var connection = OpenWriteConnection();
+            using var transaction = connection.BeginTransaction();
+            InsertHistory(connection, transaction, issue, IssueHistoryAction.Updated, GetActorName(), DateTime.UtcNow,
+                new[] { new IssueHistoryChange(field, "", value) }, receipt);
+            transaction.Commit();
         }
 
         public int AddImportedIssues(
@@ -373,6 +511,11 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
             {
                 foreach (var issue in issues)
                 {
+                    using var known = connection.CreateCommand();
+                    known.Transaction = transaction;
+                    known.CommandText = "SELECT 1 FROM Issues WHERE Id=@id UNION ALL SELECT 1 FROM DeletedIssueTombstones WHERE IssueId=@id LIMIT 1";
+                    known.Parameters.AddWithValue("@id", issue.Id.ToString("D"));
+                    if (known.ExecuteScalar() != null) { skippedDuplicates++; continue; }
                     if (issue.SourceType == IssueSourceType.Manual)
                     {
                         if (!string.IsNullOrWhiteSpace(issue.SourceReference))
@@ -463,7 +606,9 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
             }
         }
 
-        public void Update(Issue issue)
+        public void Update(Issue issue) => Update(issue, null);
+
+        internal void Update(Issue issue, Guid? receipt)
         {
             if (issue == null)
             {
@@ -474,7 +619,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
             using (var transaction = connection.BeginTransaction())
             {
                 var fieldNames = LoadCustomFieldNamesById(connection, transaction);
-                UpdateIssueInTransaction(connection, transaction, issue, fieldNames, GetActorName());
+                UpdateIssueInTransaction(connection, transaction, issue, fieldNames, GetActorName(), receipt);
                 transaction.Commit();
             }
         }
@@ -513,7 +658,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
             SQLiteTransaction transaction,
             Issue issue,
             IDictionary<Guid, string> fieldNames,
-            string actor)
+            string actor, Guid? receipt = null)
         {
             var previousIssue = GetIssue(connection, transaction, issue.Id);
             var changes = CreateUpdateChanges(previousIssue, issue, fieldNames);
@@ -556,7 +701,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
             ReplaceWatchers(connection, transaction, issue.Id, issue.Watchers);
             ReplaceCustomFieldValues(connection, transaction, issue.Id, issue.CustomFieldValues);
 
-            if (changes.Count > 0)
+            if (changes.Count > 0 || receipt.HasValue)
             {
                 InsertHistory(
                     connection,
@@ -565,7 +710,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
                     IssueHistoryAction.Updated,
                     actor,
                     issue.UpdatedAtUtc,
-                    changes);
+                    changes, receipt);
             }
         }
 
@@ -1180,7 +1325,9 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
             }
         }
 
-        public void UpdateIssueImage(Guid issueId, Guid imageId)
+        public void UpdateIssueImage(Guid issueId, Guid imageId) => UpdateIssueImage(issueId, imageId, Guid.NewGuid());
+
+        internal void UpdateIssueImage(Guid issueId, Guid imageId, Guid operationId)
         {
             if (issueId == Guid.Empty)
             {
@@ -1226,7 +1373,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
                             "ImageEdited",
                             null,
                             imageId.ToString("D"))
-                    });
+                    }, operationId);
                 transaction.Commit();
             }
         }
@@ -2189,7 +2336,9 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
             }
         }
 
-        public void AddFromSync(Issue issue, string remoteDisplayId)
+        public void AddFromSync(Issue issue, string remoteDisplayId) => AddFromSync(issue, remoteDisplayId, null);
+
+        internal void AddFromSync(Issue issue, string remoteDisplayId, Guid? receipt)
         {
             if (issue == null)
             {
@@ -2227,7 +2376,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
                     IssueHistoryAction.Created,
                     GetActorName(),
                     DateTime.UtcNow,
-                    changes);
+                    changes, receipt);
                 transaction.Commit();
                 issue.AssignIssueNumber(issueNumber);
             }
@@ -2406,6 +2555,15 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
             }
 
             return list;
+        }
+
+        internal bool HasSyncReceipt(Guid id)
+        {
+            using var connection = OpenConnection();
+            using var command = connection.CreateCommand();
+            command.CommandText = "SELECT 1 FROM SyncHistoryLog WHERE Id=@id AND Direction='Import'";
+            command.Parameters.AddWithValue("@id", id.ToString("D"));
+            return command.ExecuteScalar() != null;
         }
 
         public void RecordSyncLogEntry(SyncHistoryEntry entry)
@@ -2896,9 +3054,9 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
             IssueHistoryAction action,
             string actor,
             DateTime occurredAtUtc,
-            IList<IssueHistoryChange> changes)
+            IList<IssueHistoryChange> changes, Guid? operationId = null)
         {
-            var historyId = Guid.NewGuid();
+            var historyId = operationId ?? Guid.NewGuid();
             using (var command = connection.CreateCommand())
             {
                 command.Transaction = transaction;

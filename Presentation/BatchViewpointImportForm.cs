@@ -726,6 +726,8 @@ namespace BIMIssueManager.AddIn.Presentation
                         selected.Count,
                         candidate.Title);
                     System.Windows.Forms.Application.DoEvents();
+                    DocumentRecovery.CheckActive(_document);
+                    using var write = _database.BeginWrite();
 
                     Units activeUnits = _document != null && !_document.IsClear
                         ? _document.Units
@@ -818,7 +820,11 @@ namespace BIMIssueManager.AddIn.Presentation
             }
             finally
             {
-                RestoreView(previousView);
+                try
+                {
+                    if (_document == Autodesk.Navisworks.Api.Application.ActiveDocument) RestoreView(previousView);
+                }
+                finally { previousView?.Dispose(); }
                 Cursor = Cursors.Default;
                 SetControlsBusy(false);
                 _progressLabel.Text = string.Empty;

@@ -319,18 +319,22 @@ namespace BIMIssueManager.AddIn.Infrastructure.Bcf
             var isPublished = !string.Equals(visibilityText, "Draft", StringComparison.OrdinalIgnoreCase);
             var watchers = Issue.ParseWatchersText(ReadPrefixedLabel(topic, "Watchers:"));
 
+            var now = DateTime.UtcNow;
             var issue = new Issue(
+                ImportIdentity.For("BCF topic", topicGuid),
                 title,
                 description,
                 status,
                 priority,
                 assignee,
+                now, now,
                 IssueSourceType.Bcf,
                 topicGuid,
                 null,
                 null,
                 null,
                 null,
+                0,
                 rootCause,
                 null,
                 null,
@@ -1413,7 +1417,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.Bcf
                 Guid commentId;
                 if (!Guid.TryParse((string)element.Attribute("Guid"), out commentId) || commentId == Guid.Empty)
                 {
-                    commentId = Guid.NewGuid();
+                    commentId = ImportIdentity.For(issueId.ToString("D"), "comment " + result.Count.ToString(InvariantCulture) + body);
                 }
 
                 result.Add(new IssueComment(commentId, issueId, author, body, createdAtUtc));

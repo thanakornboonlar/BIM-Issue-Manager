@@ -99,9 +99,9 @@ namespace BIMIssueManager.AddIn
                 using var ownedDatabase = paneDatabase == null ? BIMIssueManagerPlugin.CreateIssueDatabase(document.FileName) : null;
                 var database = paneDatabase ?? ownedDatabase;
                 database.EnsureWritable();
-                if (database.ContainsSourceReference(IssueSourceType.Clash, sourceReference)
-                    || (item is ClashResultGroup
-                        && database.ContainsSourceReference(IssueSourceType.Clash, legacyReference)))
+                var pending = database.GetAll().FirstOrDefault(i => i.SourceType == IssueSourceType.Clash &&
+                    (i.SourceReference == sourceReference || (item is ClashResultGroup && i.SourceReference == legacyReference)));
+                if (pending != null && !ClashImportRecovery.IsPending(database, pending))
                 {
                     ShowDuplicateMessage();
                     return false;
@@ -162,7 +162,7 @@ namespace BIMIssueManager.AddIn
                     issueSubtype: clashIssueSubtype);
 
                 using (var dialog = new IssueEditorForm(
-                    draft,
+                    pending ?? draft,
                     true,
                     document.FileName))
                 {
@@ -171,6 +171,7 @@ namespace BIMIssueManager.AddIn
                         return false;
                     }
 
+                    Infrastructure.Viewpoints.DocumentRecovery.CheckActive(document);
                     Bitmap snapshot;
                     try
                     {
@@ -184,16 +185,16 @@ namespace BIMIssueManager.AddIn
 
                     using (snapshot)
                     {
-                        var issue = dialog.ResultIssue;
-                        if (!database.AddFromSource(issue))
+                        using var operation = database.BeginWrite();
+                        Infrastructure.Viewpoints.DocumentRecovery.CheckActive(document);
+                        var issue = pending ?? dialog.ResultIssue;
+                        if (pending == null && !database.AddFromSource(issue, ClashImportRecovery.Intent(clashItem, true, dialog.CapturedSnapshots.Count)))
                         {
                             ShowDuplicateMessage();
                             return false;
                         }
 
                         createdIssueId = issue.Id;
-                        ClashIntegrationService.TryPushIssueToClash(
-                            document, issue, out _, preserveResolvedClashStatus: true);
 
                         var imageService = new IssueImageService(database);
                         var imageFailures = new List<string>();
@@ -203,7 +204,7 @@ namespace BIMIssueManager.AddIn
                             {
                                 imageService.AddSnapshot(
                                     issue.Id,
-                                    dialog.CapturedSnapshots[index]);
+                                    dialog.CapturedSnapshots[index], ClashImportRecovery.Snapshot(issue.Id, index));
                             }
                             catch (Exception exception) when (ClashIntegrationService.IsImageOperationError(exception))
                             {
@@ -220,21 +221,10 @@ namespace BIMIssueManager.AddIn
                             ShowSelectedImageSaveError(imageFailures);
                         }
 
-                        try
-                        {
-                            imageService.AddSnapshot(issue.Id, snapshot);
-                        }
-                        catch (Exception exception) when (ClashIntegrationService.IsImageOperationError(exception))
-                        {
-                            ShowSnapshotSaveError(exception);
-                        }
-
-                        ClashIntegrationService.SaveIssueViewpoint(
-                            database,
-                            document,
-                            clashItem,
-                            issue,
-                            dialog.CapturedViewpoint);
+                        var remaining = ClashImportRecovery.Resume(database, document, clashItem, issue, dialog.CapturedViewpoint, snapshot);
+                        if (remaining.Count > 0)
+                            MessageBox.Show("Issue saved. Pending steps:" + Environment.NewLine + string.Join(Environment.NewLine, remaining),
+                                Loc.Get("Common.AppTitle"), MessageBoxButtons.OK, MessageBoxIcon.Warning);
                         BIMIssueManagerDockPanePlugin.RefreshActivePane();
                     }
                 }

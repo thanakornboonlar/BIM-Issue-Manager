@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Data.Common;
 using System.Diagnostics;
 using System.IO;
+using System.Linq;
 using BIMIssueManager.AddIn.Domain;
 using BIMIssueManager.AddIn.Infrastructure.SQLite;
 
@@ -76,7 +77,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.Attachments
             return _database.GetAttachmentCounts();
         }
 
-        public IssueAttachment AddAttachment(Guid issueId, string sourceFilePath)
+        public IssueAttachment AddAttachment(Guid issueId, string sourceFilePath, Guid? importId = null)
         {
             if (issueId == Guid.Empty)
             {
@@ -84,19 +85,32 @@ namespace BIMIssueManager.AddIn.Infrastructure.Attachments
             }
 
             using var operation = _database.BeginWrite();
+            if (importId.HasValue)
+            {
+                var existing = _database.GetIssueAttachments(issueId).SingleOrDefault(a => a.Id == importId.Value);
+                if (existing != null)
+                {
+                    if (!File.Exists(GetAttachmentPath(existing))) throw new IOException("Committed attachment is missing.");
+                    return existing;
+                }
+            }
             ValidateSourceFile(sourceFilePath);
 
             var info = new FileInfo(sourceFilePath);
             var originalFileName = Path.GetFileName(info.FullName);
             var ext = Path.GetExtension(originalFileName) ?? string.Empty;
-            var attachmentId = Guid.NewGuid();
+            var attachmentId = importId ?? Guid.NewGuid();
             var targetPath = GetAttachmentPath(issueId, attachmentId, ext);
-            var directory = Path.GetDirectoryName(targetPath);
-            Directory.CreateDirectory(directory);
 
-            return ManagedMediaFiles.Add(targetPath, stage => File.Copy(info.FullName, stage),
-                () => _database.AddIssueAttachment(issueId, attachmentId, originalFileName, info.Length),
-                () => System.Linq.Enumerable.Any(_database.GetIssueAttachments(issueId), x => x.Id == attachmentId));
+            using var input = new FileStream(sourceFilePath, FileMode.Open, FileAccess.Read, FileShare.Read);
+            var size = input.Length;
+            if (size > MaxAttachmentSizeBytes) throw new InvalidDataException("Attachment exceeds 25 MB.");
+            return MediaJournal.Add(_database, targetPath, stage =>
+            {
+                using var output = File.Open(stage, FileMode.CreateNew, FileAccess.Write, FileShare.None);
+                input.CopyTo(output);
+                if (output.Length != size) throw new IOException("Attachment changed during copy.");
+            }, () => _database.AddIssueAttachment(issueId, attachmentId, originalFileName, size));
         }
 
         public void RemoveAttachment(Guid issueId, IssueAttachment attachment)
@@ -115,7 +129,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.Attachments
 
             using var operation = _database.BeginWrite();
             var path = GetAttachmentPath(attachment);
-            ManagedMediaFiles.Remove(new[] { path }, () => _database.DeleteIssueAttachment(issueId, attachment.Id));
+            MediaJournal.Remove(_database, new[] { path }, () => _database.DeleteIssueAttachment(issueId, attachment.Id));
         }
 
         public void OpenAttachment(IssueAttachment attachment)

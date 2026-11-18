@@ -259,32 +259,13 @@ namespace BIMIssueManager.AddIn.Infrastructure.Viewpoints
             out string errorMessage)
         {
             errorMessage = null;
-            SavedViewpoint copy = null;
             try
             {
-                copy = ViewpointLibrary.SaveFromViewpoint(
-                    document,
-                    original.Viewpoint,
-                    ViewpointLibrary.CreateIssueName(issue));
-
-                if (copy.Guid == Guid.Empty)
-                {
-                    throw new InvalidOperationException(
-                        "Navisworks did not assign an identifier to the saved viewpoint.");
-                }
-
-                database.UpdateViewpointReference(
-                    issue.Id,
-                    copy.Guid.ToString("D"));
+                DocumentRecovery.Save(database, document, issue, original.Viewpoint, false, ViewpointLibrary.CreateIssueName(issue));
                 return true;
             }
             catch (Exception exception) when (IsViewpointOperationError(exception))
             {
-                if (copy != null)
-                {
-                    ViewpointLibrary.TryRemove(document, copy.Guid);
-                }
-
                 errorMessage = exception.Message;
                 return false;
             }

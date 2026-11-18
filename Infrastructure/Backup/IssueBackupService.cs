@@ -31,6 +31,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.Backup
 
         public void CreateBackup(string filePath)
         {
+            using var operation = _database.BeginWrite();
             var fullPath = GetBackupPath(filePath);
             var directory = Path.GetDirectoryName(fullPath);
             Directory.CreateDirectory(directory);
@@ -107,6 +108,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.Backup
         public string RestoreBackup(string filePath)
         {
             using var operation = _database.BeginWrite();
+            Infrastructure.Viewpoints.DocumentRecovery.RequireTerminal(_database);
             var fullPath = GetBackupPath(filePath);
             if (!File.Exists(fullPath))
             {
@@ -120,8 +122,10 @@ namespace BIMIssueManager.AddIn.Infrastructure.Backup
                 dataDirectory,
                 ".bimissue-restore-" + Guid.NewGuid().ToString("N"));
             Directory.CreateDirectory(restoreDirectory);
+            bool replacing = false;
             try
             {
+                StorageRecovery.Prepare(restoreDirectory, _database.DatabasePath, _database.RecoverySession);
                 var stagedDatabase = Path.Combine(restoreDirectory, "issues.db");
                 var stagedAttachments = Path.Combine(restoreDirectory, "attachments");
                 Directory.CreateDirectory(stagedAttachments);
@@ -138,16 +142,26 @@ namespace BIMIssueManager.AddIn.Infrastructure.Backup
                         + Guid.NewGuid().ToString("N").Substring(0, 8)
                         + ".bimbackup");
                 CreateBackup(safetyBackup);
+                replacing = true;
                 ReplaceCurrentData(
                     stagedDatabase,
                     stagedAttachments,
                     restoreDirectory);
-                Directory.Delete(restoreDirectory, true);
+                try
+                {
+                    _database.EnsureWritable();
+                    StorageRecovery.Finish(restoreDirectory);
+                }
+                catch (Exception cleanup) when (IsBackupOperationError(cleanup))
+                {
+                    throw new RecoveryDataException("Restored data passed validation. Cleanup pending in " + dataDirectory +
+                        ". Safety backup: " + safetyBackup, cleanup);
+                }
                 return safetyBackup;
             }
             catch (Exception exception) when (IsBackupOperationError(exception))
             {
-                if (exception is RecoveryDataException)
+                if (replacing || exception is RecoveryDataException)
                 {
                     throw;
                 }
@@ -334,7 +348,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.Backup
             return databaseVersion;
         }
 
-        private void ValidateDatabase(
+        internal static void ValidateDatabase(
             string filePath,
             int expectedSchemaVersion)
         {
@@ -494,7 +508,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.Backup
                 && version <= DatabaseSchemaVersion;
         }
 
-        private static void ValidateAttachmentReferences(
+        internal static void ValidateAttachmentReferences(
             string databasePath,
             string attachmentDirectory)
         {
@@ -589,53 +603,40 @@ namespace BIMIssueManager.AddIn.Infrastructure.Backup
             var oldDatabase = Path.Combine(restoreDirectory, "previous-issues.db");
             var oldAttachments = Path.Combine(restoreDirectory, "previous-attachments");
             var currentAttachments = _database.ImageStorageDirectory;
-            var databaseMoved = false;
-            var attachmentsMoved = false;
-            var restoredDatabaseMoved = false;
-            var restoredAttachmentsMoved = false;
             try
             {
+                StorageRecovery.Mark(restoreDirectory, "swap.intent", Directory.Exists(currentAttachments) ? "restore-with-files" : "restore");
+                _database.EnsureStorageOwnership();
                 File.Move(_database.DatabasePath, oldDatabase);
-                databaseMoved = true;
+                StorageRecovery.TestCheckpoint?.Invoke("restore.old");
+                _database.EnsureStorageOwnership();
                 if (Directory.Exists(currentAttachments))
                 {
                     Directory.Move(currentAttachments, oldAttachments);
-                    attachmentsMoved = true;
                 }
 
+                _database.EnsureStorageOwnership();
                 File.Move(stagedDatabase, _database.DatabasePath);
-                restoredDatabaseMoved = true;
+                StorageRecovery.TestCheckpoint?.Invoke("restore.new");
+                _database.EnsureStorageOwnership();
                 Directory.Move(stagedAttachments, currentAttachments);
-                restoredAttachmentsMoved = true;
 
                 // Validate the installed files before discarding the originals. Any failure
                 // stays inside this rollback boundary and restores both database and attachments.
                 ValidateDatabase(_database.DatabasePath, DatabaseSchemaVersion);
                 ValidateAttachmentReferences(_database.DatabasePath, currentAttachments);
+                _database.EnsureWritable();
+                StorageRecovery.Mark(restoreDirectory, "validated", "v17");
+                StorageRecovery.TestCheckpoint?.Invoke("restore.validated");
             }
             catch (Exception exception) when (IsBackupOperationError(exception))
             {
                 try
                 {
-                    if (restoredAttachmentsMoved)
-                    {
-                        Directory.Move(currentAttachments, stagedAttachments);
-                    }
-
-                    if (restoredDatabaseMoved)
-                    {
-                        File.Move(_database.DatabasePath, stagedDatabase);
-                    }
-
-                    if (attachmentsMoved)
-                    {
-                        Directory.Move(oldAttachments, currentAttachments);
-                    }
-
-                    if (databaseMoved)
-                    {
-                        File.Move(oldDatabase, _database.DatabasePath);
-                    }
+                    _database.EnsureStorageOwnership();
+                    if (!File.Exists(Path.Combine(restoreDirectory, "validated")))
+                        StorageRecovery.UndoRestore(_database.DatabasePath, restoreDirectory,
+                            File.ReadAllText(Path.Combine(restoreDirectory, "swap.intent")) == "restore-with-files", _database.EnsureStorageOwnership);
                 }
                 catch (Exception rollbackException) when (
                     IsBackupOperationError(rollbackException))

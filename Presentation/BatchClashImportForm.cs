@@ -824,7 +824,6 @@ namespace BIMIssueManager.AddIn.Presentation
             DateTime? dueDate = _dueDateCheckBox.Checked ? _dueDatePicker.Value.Date : (DateTime?)null;
             var captureViewpoint = _captureViewpointCheckBox.Checked;
 
-            var imageService = new IssueImageService(_database);
             var warnings = new List<string>();
             var imported = 0;
 
@@ -846,6 +845,8 @@ namespace BIMIssueManager.AddIn.Presentation
                         selected.Count,
                         candidate.Title);
                     System.Windows.Forms.Application.DoEvents();
+                    Infrastructure.Viewpoints.DocumentRecovery.CheckActive(_document);
+                    using var operation = _database.BeginWrite();
 
                     var assignee = overrideAssignee
                         ?? (string.IsNullOrWhiteSpace(candidate.ClashAssignee) ? null : candidate.ClashAssignee);
@@ -873,47 +874,24 @@ namespace BIMIssueManager.AddIn.Presentation
                         issueType: candidate.IssueType,
                         issueSubtype: candidate.IssueSubtype);
 
-                    if (!_database.AddFromSource(issue))
+                    if (_database.AddFromSource(issue, ClashImportRecovery.Intent(candidate.ClashItem, captureViewpoint, 0)))
+                        imported++;
+                    else
                     {
-                        candidate.IsAlreadyImported = true;
-                        candidate.IsSelected = false;
-                        _progressBar.Value = index + 1;
-                        continue;
+                        issue = _database.GetAll().First(i => i.SourceType == IssueSourceType.Clash &&
+                            i.SourceReference == candidate.SourceReference);
+                        if (!ClashImportRecovery.IsPending(_database, issue))
+                        {
+                            candidate.IsAlreadyImported = true;
+                            candidate.IsSelected = false;
+                            _progressBar.Value = index + 1;
+                            continue;
+                        }
                     }
-
-                    imported++;
-                    candidate.IsAlreadyImported = true;
+                    var pending = ClashImportRecovery.Resume(_database, _document, candidate.ClashItem, issue);
+                    foreach (var detail in pending) warnings.Add(candidate.Title + ": " + detail);
+                    candidate.IsAlreadyImported = pending.Count == 0;
                     candidate.IsSelected = false;
-
-                    ClashIntegrationService.TryPushIssueToClash(
-                        _document, issue, out _, preserveResolvedClashStatus: true);
-
-                    if (captureViewpoint)
-                    {
-                        try
-                        {
-                            using (var snapshot = ClashIntegrationService.CaptureClashSnapshot(_document, candidate.ClashItem))
-                            {
-                                imageService.AddSnapshot(issue.Id, snapshot);
-                            }
-                        }
-                        catch (Exception exception) when (ClashIntegrationService.IsImageOperationError(exception))
-                        {
-                            warnings.Add(candidate.Title + " (snapshot): " + exception.Message);
-                        }
-
-                        string viewpointError;
-                        if (!ClashIntegrationService.TrySaveIssueViewpoint(
-                            _database,
-                            _document,
-                            candidate.ClashItem,
-                            issue,
-                            out viewpointError))
-                        {
-                            warnings.Add(candidate.Title + " (viewpoint): " + viewpointError);
-                        }
-                    }
-
                     _progressBar.Value = index + 1;
                 }
 

@@ -174,61 +174,68 @@ namespace BIMIssueManager.AddIn.Infrastructure.Excel
                 && imageMode == ExcelImageExportMode.FloatingInCell;
             var includeRichImages = images.Count > 0
                 && imageMode == ExcelImageExportMode.PlaceInCell;
-            using (var file = new FileStream(
-                filePath,
-                FileMode.Create,
-                FileAccess.ReadWrite,
-                FileShare.None))
-            using (var archive = new ZipArchive(file, ZipArchiveMode.Create, false))
+            var temp = filePath + "." + Guid.NewGuid().ToString("N") + ".tmp";
+            try
             {
-                WritePackageXml(
-                    archive,
-                    "[Content_Types].xml",
-                    writer => WriteContentTypes(writer, images.Count > 0, imageMode));
-                WritePackageXml(archive, "_rels/.rels", WriteRootRelationships);
-                WritePackageXml(archive, "xl/workbook.xml", WriteWorkbook);
-                WritePackageXml(
-                    archive,
-                    "xl/_rels/workbook.xml.rels",
-                    writer => WriteWorkbookRelationships(writer, includeRichImages));
-                WritePackageXml(
-                    archive,
-                    "xl/worksheets/sheet1.xml",
-                    writer => WriteWorksheet(writer, issueList, images, imageMode, customFields));
-                if (includeDrawing)
+                using (var file = new FileStream(
+                    temp,
+                    FileMode.CreateNew,
+                    FileAccess.ReadWrite,
+                    FileShare.None))
+                using (var archive = new ZipArchive(file, ZipArchiveMode.Create, false))
                 {
                     WritePackageXml(
                         archive,
-                        "xl/worksheets/_rels/sheet1.xml.rels",
-                        WriteWorksheetRelationships);
+                        "[Content_Types].xml",
+                        writer => WriteContentTypes(writer, images.Count > 0, imageMode));
+                    WritePackageXml(archive, "_rels/.rels", WriteRootRelationships);
+                    WritePackageXml(archive, "xl/workbook.xml", WriteWorkbook);
                     WritePackageXml(
                         archive,
-                        "xl/drawings/drawing1.xml",
-                        writer => WriteDrawing(writer, images));
+                        "xl/_rels/workbook.xml.rels",
+                        writer => WriteWorkbookRelationships(writer, includeRichImages));
                     WritePackageXml(
                         archive,
-                        "xl/drawings/_rels/drawing1.xml.rels",
-                        writer => WriteDrawingRelationships(writer, images));
-                }
-
-                if (includeRichImages)
-                {
-                    ExcelRichImageWriter.WriteRichDataPackageParts(
-                        archive,
-                        images.Select(img => img.Data).ToList());
-                }
-                else
-                {
-                    for (var index = 0; index < images.Count; index++)
+                        "xl/worksheets/sheet1.xml",
+                        writer => WriteWorksheet(writer, issueList, images, imageMode, customFields));
+                    if (includeDrawing)
                     {
-                        ExcelRichImageWriter.WritePackageBytes(
+                        WritePackageXml(
                             archive,
-                            "xl/media/image" + (index + 1).ToString(CultureInfo.InvariantCulture)
-                                + ".png",
-                            images[index].Data);
+                            "xl/worksheets/_rels/sheet1.xml.rels",
+                            WriteWorksheetRelationships);
+                        WritePackageXml(
+                            archive,
+                            "xl/drawings/drawing1.xml",
+                            writer => WriteDrawing(writer, images));
+                        WritePackageXml(
+                            archive,
+                            "xl/drawings/_rels/drawing1.xml.rels",
+                            writer => WriteDrawingRelationships(writer, images));
+                    }
+
+                    if (includeRichImages)
+                    {
+                        ExcelRichImageWriter.WriteRichDataPackageParts(
+                            archive,
+                            images.Select(img => img.Data).ToList());
+                    }
+                    else
+                    {
+                        for (var index = 0; index < images.Count; index++)
+                        {
+                            ExcelRichImageWriter.WritePackageBytes(
+                                archive,
+                                "xl/media/image" + (index + 1).ToString(CultureInfo.InvariantCulture)
+                                    + ".png",
+                                images[index].Data);
+                        }
                     }
                 }
+                if (File.Exists(filePath)) File.Replace(temp, filePath, null);
+                else File.Move(temp, filePath);
             }
+            finally { File.Delete(temp); }
         }
 
         public void ExportTemplate(string filePath)
@@ -292,8 +299,11 @@ namespace BIMIssueManager.AddIn.Infrastructure.Excel
                     var headerColumns = ValidateHeaders(
                         worksheetDocument,
                         sharedStrings);
+                    file.Position = 0;
+                    using var hash = System.Security.Cryptography.SHA256.Create();
+                    var workbookKey = Convert.ToBase64String(hash.ComputeHash(file));
                     ReadWorksheetRows(
-                        worksheetDocument,
+                        workbookKey, worksheetDocument,
                         sharedStrings,
                         headerColumns,
                         knownSources,
@@ -426,7 +436,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.Excel
         }
 
         private static void ReadWorksheetRows(
-            XmlDocument worksheet,
+            string workbookKey, XmlDocument worksheet,
             IList<string> sharedStrings,
             IDictionary<string, int> headerColumns,
             ISet<string> knownSources,
@@ -472,7 +482,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.Excel
                     continue;
                 }
 
-                var row = CreatePreviewRow(rowNumber, values, knownSources);
+                var row = CreatePreviewRow(workbookKey, rowNumber, values, knownSources);
                 if (row.Issue != null && customFieldsByHeader.Count > 0)
                 {
                     var cfValues = new Dictionary<Guid, string>();
@@ -1442,7 +1452,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.Excel
         }
 
         private static IssueExcelImportRow CreatePreviewRow(
-            int rowNumber,
+            string workbookKey, int rowNumber,
             string[] values,
             ISet<string> knownSources)
         {
@@ -1565,19 +1575,22 @@ namespace BIMIssueManager.AddIn.Infrastructure.Excel
             Issue issue;
             try
             {
+                var now = DateTime.UtcNow;
                 issue = new Issue(
+                    ImportIdentity.For(workbookKey, rowNumber.ToString(CultureInfo.InvariantCulture)),
                     title,
                     description,
                     status,
                     priority,
                     assignee,
+                    now, now,
                     sourceType,
                     sourceReference,
                     null,
                     dueDate,
                     level,
                     location,
-                    rootCause,
+                    0, rootCause,
                     null,
                     null,
                     null,

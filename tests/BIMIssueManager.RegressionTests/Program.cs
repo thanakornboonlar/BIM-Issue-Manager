@@ -24,6 +24,8 @@ namespace BIMIssueManager.RegressionTests
         private static int Main(string[] args)
         {
             if (args.Length == 3 && args[0] == "--lock-worker") return LockWorker(args[1], args[2]);
+            if (args.Length == 3 && args[0] == "--media-crash") return MediaCrashWorker(args[1], args[2]);
+            RunRecoveryTests();
             RunSharedStorageTests();
             Run("Fresh database initializes at v17", scope =>
                 Equal(17L, Scalar(scope.Database.DatabasePath, "SELECT Version FROM SchemaInfo")));
@@ -365,7 +367,13 @@ namespace BIMIssueManager.RegressionTests
         {
             try
             {
-                using (var scope = new Scope()) test(scope);
+                var run = System.Threading.Tasks.Task.Run(() => { using (var scope = new Scope()) test(scope); });
+                if (!((IAsyncResult)run).AsyncWaitHandle.WaitOne(TimeSpan.FromSeconds(75)))
+                {
+                    Console.Error.WriteLine("TIMEOUT " + name);
+                    Environment.Exit(2);
+                }
+                run.GetAwaiter().GetResult();
                 _passed++;
                 Console.WriteLine("PASS " + name);
             }

@@ -124,10 +124,11 @@ namespace BIMIssueManager.AddIn.Infrastructure.Clash
             }
 
             var allIssues = database.GetAll();
+            var pending = database.GetPendingClashImports();
             foreach (var issue in allIssues)
             {
                 if (issue.SourceType == IssueSourceType.Clash
-                    && !string.IsNullOrWhiteSpace(issue.SourceReference))
+                    && !string.IsNullOrWhiteSpace(issue.SourceReference) && !pending.Contains(issue.Id))
                 {
                     existing.Add(issue.SourceReference);
                 }
@@ -512,33 +513,14 @@ namespace BIMIssueManager.AddIn.Infrastructure.Clash
             Viewpoint preferredViewpoint = null)
         {
             errorMessage = null;
-            SavedViewpoint savedViewpoint = null;
             try
             {
-                var name = ViewpointLibrary.CreateIssueName(issue);
-                var targetViewpoint = preferredViewpoint ?? GetClashViewpoint(document, clashItem);
-                savedViewpoint = targetViewpoint == null
-                    ? ViewpointLibrary.SaveFromCurrentView(document, name)
-                    : ViewpointLibrary.SaveFromViewpoint(document, targetViewpoint, name);
-
-                if (savedViewpoint.Guid == Guid.Empty)
-                {
-                    throw new InvalidOperationException(
-                        "Navisworks did not assign an identifier to the saved viewpoint.");
-                }
-
-                database.UpdateViewpointReference(
-                    issue.Id,
-                    savedViewpoint.Guid.ToString("D"));
+                var target = preferredViewpoint ?? GetClashViewpoint(document, clashItem);
+                DocumentRecovery.Save(database, document, issue, target, false, ViewpointLibrary.CreateIssueName(issue));
                 return true;
             }
             catch (Exception exception) when (IsViewpointOperationError(exception))
             {
-                if (savedViewpoint != null)
-                {
-                    ViewpointLibrary.TryRemove(document, savedViewpoint.Guid);
-                }
-
                 errorMessage = exception.Message;
                 return false;
             }
@@ -1201,7 +1183,8 @@ namespace BIMIssueManager.AddIn.Infrastructure.Clash
             out string errorMessage,
             bool syncStatus = true,
             bool syncAssignee = true,
-            bool preserveResolvedClashStatus = false)
+            bool preserveResolvedClashStatus = false,
+            Action beforeMutation = null)
         {
             errorMessage = null;
             if (document == null || issue == null || issue.SourceType != IssueSourceType.Clash || string.IsNullOrWhiteSpace(issue.SourceReference))
@@ -1235,6 +1218,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.Clash
                         ? "BIM Issue Manager"
                         : Environment.UserName.Trim();
                     var currentUser = new Assignee(userName);
+                    beforeMutation?.Invoke();
                     testsData.TestsEditResultStatus(clashItem, targetStatus, currentUser);
                 }
 
@@ -1250,6 +1234,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.Clash
                         var assigneeObj = string.IsNullOrEmpty(desiredAssignee)
                             ? new Assignee()
                             : new Assignee(desiredAssignee);
+                        beforeMutation?.Invoke();
                         testsData.TestsEditResultAssignedTo(clashItem, assigneeObj);
                     }
                 }

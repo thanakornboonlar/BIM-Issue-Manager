@@ -417,7 +417,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.Viewpoints
             }
         }
 
-        private static SavedItem TryResolveByGuid(
+        internal static SavedItem TryResolveByGuid(
             DocumentSavedViewpoints savedViewpoints,
             Guid viewpointId)
         {
@@ -497,6 +497,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.Viewpoints
             }
 
             var previousCount = folder.Children.Count;
+            viewpoint.DisplayName = displayName;
             savedViewpoints.AddCopy(folder, viewpoint);
 
             var created = FindNewChild(folder, knownGuids, previousCount);

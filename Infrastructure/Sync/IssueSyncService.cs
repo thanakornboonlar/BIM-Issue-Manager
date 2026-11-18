@@ -90,15 +90,13 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
                     foreach (var img in _database.GetIssueImages(issue.Id))
                     {
                         var diskPath = _imageService.GetImagePath(img);
-                        if (File.Exists(diskPath))
+                        if (!File.Exists(diskPath)) throw new IOException("Required managed file missing: " + diskPath);
+                        rec.Images.Add(new SyncImageEntry
                         {
-                            rec.Images.Add(new SyncImageEntry
-                            {
-                                Id = img.Id,
-                                ArchivePath = "images/" + issue.Id.ToString("D") + "/" + img.Id.ToString("D") + ".png",
-                                CreatedAtUtc = img.CreatedAtUtc
-                            });
-                        }
+                            Id = img.Id,
+                            ArchivePath = "images/" + issue.Id.ToString("D") + "/" + img.Id.ToString("D") + ".png",
+                            CreatedAtUtc = img.CreatedAtUtc
+                        });
                     }
                 }
 
@@ -107,18 +105,16 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
                     foreach (var att in _database.GetIssueAttachments(issue.Id))
                     {
                         var diskPath = _attachmentService.GetAttachmentPath(att);
-                        if (File.Exists(diskPath))
+                        if (!File.Exists(diskPath)) throw new IOException("Required managed file missing: " + diskPath);
+                        var ext = (Path.GetExtension(att.OriginalFileName) ?? string.Empty).ToLowerInvariant();
+                        rec.Attachments.Add(new SyncAttachmentEntry
                         {
-                            var ext = (Path.GetExtension(att.OriginalFileName) ?? string.Empty).ToLowerInvariant();
-                            rec.Attachments.Add(new SyncAttachmentEntry
-                            {
-                                Id = att.Id,
-                                OriginalFileName = att.OriginalFileName,
-                                ArchivePath = "files/" + issue.Id.ToString("D") + "/" + att.Id.ToString("D") + ext,
-                                FileSizeBytes = att.FileSizeBytes,
-                                CreatedAtUtc = att.CreatedAtUtc
-                            });
-                        }
+                            Id = att.Id,
+                            OriginalFileName = att.OriginalFileName,
+                            ArchivePath = "files/" + issue.Id.ToString("D") + "/" + att.Id.ToString("D") + ext,
+                            FileSizeBytes = att.FileSizeBytes,
+                            CreatedAtUtc = att.CreatedAtUtc
+                        });
                     }
                 }
 
@@ -149,6 +145,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
                 throw new ArgumentException("Output file path is required.", nameof(outputFilePath));
             }
 
+            using var operation = _database.BeginWrite();
             var manifest = BuildExportManifest(
                 scope,
                 filteredIssues,
@@ -176,12 +173,9 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
                             _database.ImageStorageDirectory,
                             IssueDatabase.GetRelativeImagePath(rec.Issue.Id, imgEntry.Id)
                                 .Replace('/', Path.DirectorySeparatorChar));
-                        if (File.Exists(src))
-                        {
-                            var dst = Path.Combine(stagingDir, imgEntry.ArchivePath.Replace('/', Path.DirectorySeparatorChar));
-                            Directory.CreateDirectory(Path.GetDirectoryName(dst));
-                            File.Copy(src, dst, true);
-                        }
+                        var dst = Path.Combine(stagingDir, imgEntry.ArchivePath.Replace('/', Path.DirectorySeparatorChar));
+                        Directory.CreateDirectory(Path.GetDirectoryName(dst));
+                        File.Copy(src, dst, true);
                     }
 
                     foreach (var attEntry in rec.Attachments)
@@ -193,12 +187,9 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
                                 attEntry.Id,
                                 Path.GetExtension(attEntry.OriginalFileName))
                                 .Replace('/', Path.DirectorySeparatorChar));
-                        if (File.Exists(src))
-                        {
-                            var dst = Path.Combine(stagingDir, attEntry.ArchivePath.Replace('/', Path.DirectorySeparatorChar));
-                            Directory.CreateDirectory(Path.GetDirectoryName(dst));
-                            File.Copy(src, dst, true);
-                        }
+                        var dst = Path.Combine(stagingDir, attEntry.ArchivePath.Replace('/', Path.DirectorySeparatorChar));
+                        Directory.CreateDirectory(Path.GetDirectoryName(dst));
+                        File.Copy(src, dst, true);
                     }
                 }
 
@@ -212,7 +203,8 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
                 try
                 {
                     ZipFile.CreateFromDirectory(stagingDir, tempZip, CompressionLevel.Optimal, false);
-                    File.Copy(tempZip, outputFilePath, true);
+                    if (File.Exists(outputFilePath)) File.Replace(tempZip, outputFilePath, null);
+                    else File.Move(tempZip, outputFilePath);
                 }
                 finally
                 {
@@ -428,6 +420,39 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
             }
 
             var result = new SyncMergeResult();
+            try { return ApplySelection(analysis, result); }
+            catch (Exception e) when (e is IOException || e is UnauthorizedAccessException || e is System.Data.Common.DbException || e is InvalidOperationException)
+            {
+                throw new InvalidOperationException(string.Format(CultureInfo.InvariantCulture,
+                    "Sync stopped. Confirmed this attempt: {0} created, {1} updated, {2} deleted, {3} comments, {4} images, {5} attachments. Reopen the preview to reconcile the interrupted step. {6}",
+                    result.AddedCount, result.UpdatedCount, result.DeletedCount, result.CommentsAppended,
+                    result.ImagesAdded, result.AttachmentsAdded, e.Message), e);
+            }
+        }
+
+        private SyncMergeResult ApplySelection(SyncPackageAnalysis analysis, SyncMergeResult result)
+        {
+            if (analysis.Manifest == null || analysis.Manifest.PackageId == Guid.Empty)
+                throw new InvalidDataException("Missing package identity.");
+            var selected = analysis.Items.Where(x => x.Included && x.Decision != SyncResolutionDecision.Skip).ToList();
+            if (selected.Count == 0) return result;
+            var package = analysis.Manifest.PackageId.ToString("D");
+            var selectionId = ImportIdentity.For(package, string.Join("|", selected.Select(x =>
+                x.IssueId.ToString("D") + ":" + x.Decision).OrderBy(x => x, StringComparer.Ordinal)));
+            if (_database.HasSyncReceipt(selectionId)) return result;
+            foreach (var item in selected.Where(x => x.IncomingRecord != null))
+            {
+                var rec = item.IncomingRecord;
+                foreach (var path in rec.Images.Select(x => x.ArchivePath).Concat(rec.Attachments.Select(x => x.ArchivePath)))
+                    if (!File.Exists(SafeResolveExtractedPath(analysis.ExtractedDirectory, path)))
+                        throw new InvalidDataException("Required sync media is missing or has an invalid path for " + rec.Issue.Id);
+                foreach (var att in rec.Attachments)
+                    if (Path.GetFileName(att.OriginalFileName) != att.OriginalFileName ||
+                        att.FileSizeBytes < 0 || att.FileSizeBytes > IssueAttachmentService.MaxAttachmentSizeBytes ||
+                        !IssueAttachmentService.IsExtensionAllowed(att.OriginalFileName) ||
+                        new FileInfo(SafeResolveExtractedPath(analysis.ExtractedDirectory, att.ArchivePath)).Length != att.FileSizeBytes)
+                        throw new InvalidDataException("Invalid sync attachment for " + rec.Issue.Id);
+            }
             var cfIdMap = SyncCustomFieldDefinitions(analysis.Manifest.CustomFields);
             var idsToDelete = new List<Guid>();
 
@@ -451,6 +476,12 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
                 }
 
                 var rec = item.IncomingRecord;
+                var receipt = ImportIdentity.For(package, rec.Issue.Id.ToString("D"));
+                if (_database.HistoryExists(rec.Issue.Id, receipt))
+                {
+                    AppendMediaAndComments(rec, analysis.ExtractedDirectory, result);
+                    continue;
+                }
                 var remappedCfValues = RemapCustomFieldValues(rec.Issue.CustomFieldValues, cfIdMap);
 
                 if (item.Kind == SyncItemActionKind.NewIssue)
@@ -482,7 +513,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
                         rec.Issue.Watchers,
                         remappedCfValues);
 
-                    _database.AddFromSync(newIssue, item.RemoteDisplayId);
+                    _database.AddFromSync(newIssue, item.RemoteDisplayId, receipt);
                     result.AddedCount++;
                     AppendMediaAndComments(rec, analysis.ExtractedDirectory, result);
                 }
@@ -529,12 +560,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
                             rec.Issue.IsPublished,
                             mergedWatchers,
                             mergedCfs);
-                        _database.Update(updated);
-                        result.UpdatedCount++;
-                    }
-                    else if (item.Decision == SyncResolutionDecision.MergeCommentsOnly
-                             || item.Decision == SyncResolutionDecision.KeepLocal)
-                    {
+                        _database.Update(updated, receipt);
                         result.UpdatedCount++;
                     }
 
@@ -550,6 +576,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
 
             _database.RecordSyncLogEntry(new SyncHistoryEntry
             {
+                Id = selectionId,
                 Direction = "Import",
                 PartnerOrFile = string.IsNullOrWhiteSpace(analysis.Manifest.CreatedBy)
                     ? Path.GetFileName(analysis.PackageFilePath)
@@ -593,9 +620,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
             {
                 var src = SafeResolveExtractedPath(extractedDirectory, imgEntry.ArchivePath);
                 if (string.IsNullOrEmpty(src) || !File.Exists(src))
-                {
-                    continue;
-                }
+                    throw new IOException("Required sync media disappeared during import.");
 
                 var dst = Path.Combine(
                     _database.ImageStorageDirectory,
@@ -617,9 +642,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
 
                 var src = SafeResolveExtractedPath(extractedDirectory, attEntry.ArchivePath);
                 if (string.IsNullOrEmpty(src) || !File.Exists(src))
-                {
-                    continue;
-                }
+                    throw new IOException("Required sync media disappeared during import.");
 
                 var relPath = IssueDatabase.GetRelativeAttachmentPath(
                     rec.Issue.Id,
@@ -644,11 +667,19 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
             }
         }
 
-        private static bool ImportFile(string source, string destination, Func<bool> register, Func<bool> referenced)
+        private bool ImportFile(string source, string destination, Func<bool> register, Func<bool> referenced)
         {
-            if (File.Exists(destination)) return register();
-            Directory.CreateDirectory(Path.GetDirectoryName(destination));
-            return ManagedMediaFiles.Add(destination, stage => File.Copy(source, stage), register, referenced);
+            if (File.Exists(destination))
+            {
+                if (referenced()) return false;
+                throw new InvalidDataException("Unregistered file occupies sync destination: " + destination);
+            }
+            return MediaJournal.Add(_database, destination, stage => File.Copy(source, stage), () =>
+            {
+                var inserted = register();
+                if (!inserted && !referenced()) throw new InvalidDataException("Conflicting media identity in sync package.");
+                return inserted;
+            });
         }
 
         private IDictionary<Guid, Guid> SyncCustomFieldDefinitions(IList<CustomFieldDefinition> incomingFields)
@@ -760,7 +791,6 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
 
         private static void ExtractArchiveSafely(string zipPath, string destinationDir)
         {
-            var fullDest = Path.GetFullPath(destinationDir).TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar;
             using (var archive = ZipFile.OpenRead(zipPath))
             {
                 if (archive.Entries.Count > MaxEntries)
@@ -768,6 +798,8 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
                     throw new InvalidDataException("The .bimsync package exceeds the maximum entry limit.");
                 }
 
+                long total = 0;
+                var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
                 foreach (var entry in archive.Entries)
                 {
                     if (string.IsNullOrEmpty(entry.Name))
@@ -775,19 +807,20 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
                         continue;
                     }
 
-                    if (entry.Length > MaxEntryBytes)
+                    if (entry.Length > MaxEntryBytes || entry.Length > (4L << 30) - total)
                     {
                         throw new InvalidDataException("An entry in the .bimsync package exceeds the allowed file size limit.");
                     }
 
-                    var targetPath = Path.GetFullPath(Path.Combine(destinationDir, entry.FullName.Replace('/', Path.DirectorySeparatorChar)));
-                    if (!targetPath.StartsWith(fullDest, StringComparison.OrdinalIgnoreCase))
+                    total += entry.Length;
+                    var targetPath = SafeResolveExtractedPath(destinationDir, entry.FullName);
+                    if (targetPath == null || !seen.Add(targetPath))
                     {
                         throw new InvalidDataException("Unsafe archive path detected in .bimsync package.");
                     }
 
                     Directory.CreateDirectory(Path.GetDirectoryName(targetPath));
-                    entry.ExtractToFile(targetPath, true);
+                    entry.ExtractToFile(targetPath, false);
                 }
             }
         }
@@ -799,6 +832,9 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
                 return null;
             }
 
+            if (Path.IsPathRooted(archiveRelativePath) || archiveRelativePath.Replace('\\', '/').Split('/').Any(p =>
+                string.IsNullOrWhiteSpace(p) || p.EndsWith(".") || p.EndsWith(" ") || p.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0))
+                return null;
             var fullBase = Path.GetFullPath(baseDir).TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar;
             var candidate = Path.GetFullPath(Path.Combine(baseDir, archiveRelativePath.Replace('/', Path.DirectorySeparatorChar)));
             return candidate.StartsWith(fullBase, StringComparison.OrdinalIgnoreCase) ? candidate : null;
@@ -956,7 +992,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
             var root = doc.DocumentElement ?? throw new InvalidDataException("Invalid sync-manifest.xml.");
             var manifest = new SyncPackageManifest
             {
-                PackageId = Guid.TryParse(root["PackageId"]?.InnerText, out var pid) ? pid : Guid.NewGuid(),
+                PackageId = Guid.TryParse(root["PackageId"]?.InnerText, out var pid) && pid != Guid.Empty ? pid : throw new InvalidDataException("Missing or invalid sync package ID."),
                 CreatedAtUtc = ParseUtcOrNow(root["CreatedAtUtc"]?.InnerText),
                 CreatedBy = root["CreatedBy"]?.InnerText ?? string.Empty,
                 SourceModelName = root["SourceModelName"]?.InnerText ?? string.Empty,
@@ -1147,13 +1183,20 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
                 return;
             }
 
-            try
-            {
-                Directory.Delete(path, true);
-            }
-            catch
-            {
-            }
+            var full = Path.GetFullPath(path);
+            var temp = Path.GetFullPath(Path.GetTempPath()).TrimEnd(Path.DirectorySeparatorChar);
+            var name = Path.GetFileName(full);
+            const string export = "BIMIssueManagerSync_Exp_";
+            const string import = "BIMIssueManagerSync_Imp_";
+            var prefix = name.StartsWith(export, StringComparison.Ordinal) ? export : import;
+            if (!string.Equals(Path.GetDirectoryName(full), temp, StringComparison.OrdinalIgnoreCase) ||
+                !name.StartsWith(prefix, StringComparison.Ordinal) ||
+                !Guid.TryParseExact(name.Substring(prefix.Length), "N", out _) ||
+                (File.GetAttributes(full) & FileAttributes.ReparsePoint) != 0)
+                throw new InvalidDataException("Invalid sync scratch directory.");
+            try { Directory.Delete(full, true); }
+            catch (IOException) { /* An open preview can retain its disposable scratch files. */ }
+            catch (UnauthorizedAccessException) { /* Leave scratch in place for the current user. */ }
         }
     }
 }

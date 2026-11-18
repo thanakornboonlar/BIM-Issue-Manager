@@ -38,6 +38,7 @@ namespace BIMIssueManager.AddIn.Presentation
         private const int CompactHeaderWidthThreshold = 460;
 
         private IssueDatabase _database;
+        private Document _recoveryDocument;
         private string _modelKey;
         private string _modelDisplayName;
         private readonly BindingSource _bindingSource;
@@ -613,12 +614,20 @@ namespace BIMIssueManager.AddIn.Presentation
                 UpdateStorageStatusBadge();
                 SetDocumentControlsEnabled(true);
                 ReloadIssues();
+                WatchDocumentSaves(document);
+                var pendingViewpoint = DocumentRecovery.Recover(_database, document);
+                if (pendingViewpoint == null)
+                {
+                    var missing = _database.GetAll().Where(i => Guid.TryParse(i.ViewpointReference, out var id) &&
+                        ViewpointLibrary.TryResolveByGuid(document.SavedViewpoints, id) == null).Take(5).Select(i => i.DisplayId).ToList();
+                    if (missing.Count > 0) pendingViewpoint = "Check missing Saved Viewpoints: " + string.Join(", ", missing);
+                }
                 TryCacheActiveClashSnapshots(document);
                 if (_statusInfoLabel != null)
                 {
-                    _statusInfoLabel.Text = _database.IsReadOnly
+                    _statusInfoLabel.Text = pendingViewpoint ?? (_database.IsReadOnly
                         ? Loc.Format("Storage.ReadOnlyBanner", _database.ReadOnlyReason)
-                        : Loc.Text("Connected", "เชื่อมต่อแล้ว");
+                        : Loc.Text("Connected", "เชื่อมต่อแล้ว"));
                 }
             }
             catch (Exception ex)
@@ -750,6 +759,7 @@ namespace BIMIssueManager.AddIn.Presentation
             _database = database;
             _modelKey = modelKey;
             _modelDisplayName = string.IsNullOrWhiteSpace(modelName) ? modelKey : modelName;
+            WatchDocumentSaves(GetActiveDocumentForModel(false));
             _imageService = new IssueImageService(database);
             _attachmentService = new IssueAttachmentService(database);
             _backupService = new IssueBackupService(database, modelKey);
@@ -770,6 +780,28 @@ namespace BIMIssueManager.AddIn.Presentation
         internal IssueDatabase DatabaseFor(string key) =>
             string.Equals(_modelKey, key, StringComparison.OrdinalIgnoreCase) ? _database : null;
 
+        private void WatchDocumentSaves(Document document)
+        {
+            if (_recoveryDocument == document) return;
+            if (_recoveryDocument != null) _recoveryDocument.FileSaved -= OnRecoveryDocumentSaved;
+            _recoveryDocument = document;
+            if (document != null) document.FileSaved += OnRecoveryDocumentSaved;
+        }
+
+        private void OnRecoveryDocumentSaved(object sender, EventArgs args)
+        {
+            if (_database == null || IsDisposed || _recoveryDocument != Autodesk.Navisworks.Api.Application.ActiveDocument) return;
+            try
+            {
+                var pending = DocumentRecovery.Recover(_database, _recoveryDocument, true);
+                if (_statusInfoLabel != null) _statusInfoLabel.Text = pending ?? Loc.Text("Connected", "เชื่อมต่อแล้ว");
+            }
+            catch (Exception e) when (IsViewpointOperationError(e))
+            {
+                if (_statusInfoLabel != null) _statusInfoLabel.Text = e.Message;
+            }
+        }
+
         public void DetachDocument()
         {
             if (InvokeRequired)
@@ -780,6 +812,7 @@ namespace BIMIssueManager.AddIn.Presentation
 
             _clashHighlightService.Clear();
             IssuePinOverlayStore.Clear();
+            WatchDocumentSaves(null);
             _database?.Dispose();
             _database = null;
             _modelKey = null;
@@ -1263,6 +1296,7 @@ namespace BIMIssueManager.AddIn.Presentation
         {
             if (disposing)
             {
+                WatchDocumentSaves(null);
                 Loc.LanguageChanged -= OnLanguageChanged;
                 _toolTip.Dispose();
 
@@ -3941,7 +3975,7 @@ namespace BIMIssueManager.AddIn.Presentation
                 return;
             }
 
-            var document = Autodesk.Navisworks.Api.Application.ActiveDocument;
+            var document = GetActiveDocumentForModel(false);
             if (document == null || document.IsClear)
             {
                 return;
@@ -3949,13 +3983,15 @@ namespace BIMIssueManager.AddIn.Presentation
 
             string error;
             // Preserve Resolved/Approved clash status in Navisworks during silent edits on non-closed issues.
-            ClashIntegrationService.TryPushIssueToClash(
+            if (!ClashIntegrationService.TryPushIssueToClash(
                 document,
                 issue,
                 out error,
                 syncStatus: true,
                 syncAssignee: true,
-                preserveResolvedClashStatus: true);
+                preserveResolvedClashStatus: true))
+                MessageBox.Show(this, "Issue saved. Clash update pending: " + error, Loc.Get("Common.AppTitle"),
+                    MessageBoxButtons.OK, MessageBoxIcon.Warning);
         }
 
         private void SyncClashButton_Click(object sender, EventArgs e)
@@ -4691,31 +4727,7 @@ namespace BIMIssueManager.AddIn.Presentation
 
             RunStorageAction(() =>
             {
-                var ids = targets.Select(item => item.Id).ToList();
-                var deleted = false;
-                try
-                {
-                    _imageService.DeleteIssues(ids);
-                    deleted = true;
-                }
-                catch (IOException)
-                {
-                    deleted = true;
-                    throw;
-                }
-                finally
-                {
-                    if (deleted)
-                    {
-                        foreach (var issue in targets)
-                        {
-                            RemoveIssueViewpoint(issue);
-                            _checkedIssueIds.Remove(issue.Id);
-                        }
-                    }
-
-                    ReloadIssues();
-                }
+                DeleteIssuesWithViewpoints(targets);
             });
         }
 
@@ -4959,6 +4971,12 @@ namespace BIMIssueManager.AddIn.Presentation
                 finally
                 {
                     IssueSyncService.CleanupAnalysis(analysis);
+                    if (analysis != null)
+                    {
+                        ReloadIssues();
+                        var pending = DocumentRecovery.Recover(_database, GetActiveDocumentForModel(false));
+                        if (pending != null && _statusInfoLabel != null) _statusInfoLabel.Text = pending;
+                    }
                 }
             }
         }
@@ -5579,50 +5597,14 @@ namespace BIMIssueManager.AddIn.Presentation
                 return;
             }
 
-            Guid previousViewpointId;
-            var hasPreviousViewpointId = Guid.TryParse(
-                issue.ViewpointReference,
-                out previousViewpointId);
-            var name = ViewpointLibrary.CreateIssueName(issue);
-            SavedViewpoint savedViewpoint = null;
-            var created = false;
-
             try
             {
-                if (hasPreviousViewpointId)
-                {
-                    // Updating in place keeps the name and folder position of the
-                    // viewpoint that was created with the issue.
-                    savedViewpoint = ViewpointLibrary.ReplaceFromCurrentView(
-                        document,
-                        previousViewpointId,
-                        name);
-                }
-
-                if (savedViewpoint == null)
-                {
-                    savedViewpoint = ViewpointLibrary.SaveFromCurrentView(document, name);
-                    created = true;
-                }
-
-                if (savedViewpoint.Guid == Guid.Empty)
-                {
-                    throw new InvalidOperationException(
-                        "Navisworks did not assign an identifier to the saved viewpoint.");
-                }
-
-                TryAutoSetIssuePinFromViewpoint(document, issue, savedViewpoint.Viewpoint);
-                _database.UpdateViewpointReference(
-                    issue.Id,
-                    savedViewpoint.Guid.ToString("D"));
+                var saved = DocumentRecovery.Save(_database, document, issue, null, true, ViewpointLibrary.CreateIssueName(issue));
+                TryAutoSetIssuePinFromViewpoint(document, issue, saved.Viewpoint);
             }
             catch (Exception exception) when (IsViewpointOperationError(exception))
             {
-                if (created && savedViewpoint != null)
-                {
-                    ViewpointLibrary.TryRemove(document, savedViewpoint.Guid);
-                }
-
+                ReloadIssues();
                 ShowViewpointError(exception);
                 return;
             }
@@ -5662,50 +5644,14 @@ namespace BIMIssueManager.AddIn.Presentation
                 return;
             }
 
-            SavedViewpoint savedViewpoint = null;
-            var created = false;
             try
             {
-                var name = ViewpointLibrary.CreateIssueName(issue);
-                if (replaceExisting
-                    && viewpoint != null
-                    && Guid.TryParse(issue.ViewpointReference, out var existingId))
-                {
-                    savedViewpoint = ViewpointLibrary.ReplaceFromViewpoint(
-                        document,
-                        existingId,
-                        viewpoint,
-                        name);
-                }
-
-                if (savedViewpoint == null)
-                {
-                    savedViewpoint = viewpoint == null
-                        ? ViewpointLibrary.SaveFromCurrentView(document, name)
-                        : ViewpointLibrary.SaveFromViewpoint(document, viewpoint, name);
-                    created = true;
-                }
-
-                if (savedViewpoint.Guid == Guid.Empty)
-                {
-                    throw new InvalidOperationException(
-                        Loc.Text(
-                            "Navisworks did not assign an identifier to the saved viewpoint.",
-                            "Navisworks ไม่ได้กำหนดรหัสให้มุมมองที่บันทึกไว้"));
-                }
-
-                TryAutoSetIssuePinFromViewpoint(document, issue, savedViewpoint.Viewpoint ?? viewpoint);
-                _database.UpdateViewpointReference(
-                    issue.Id,
-                    savedViewpoint.Guid.ToString("D"));
+                var saved = DocumentRecovery.Save(_database, document, issue, viewpoint, replaceExisting, ViewpointLibrary.CreateIssueName(issue));
+                TryAutoSetIssuePinFromViewpoint(document, issue, saved.Viewpoint ?? viewpoint);
             }
             catch (Exception exception) when (IsViewpointOperationError(exception))
             {
-                if (created && savedViewpoint != null)
-                {
-                    ViewpointLibrary.TryRemove(document, savedViewpoint.Guid);
-                }
-
+                ReloadIssues();
                 ShowViewpointNotSavedWarning(exception.Message);
             }
         }
@@ -6878,27 +6824,7 @@ namespace BIMIssueManager.AddIn.Presentation
 
             RunStorageAction(() =>
             {
-                var issueRemoved = false;
-                try
-                {
-                    _imageService.DeleteIssue(issue.Id);
-                    issueRemoved = true;
-                }
-                catch (IOException)
-                {
-                    // The issue row is already gone; only some image files were left behind.
-                    issueRemoved = true;
-                    throw;
-                }
-                finally
-                {
-                    if (issueRemoved)
-                    {
-                        RemoveIssueViewpoint(issue);
-                    }
-
-                    ReloadIssues();
-                }
+                DeleteIssuesWithViewpoints(new[] { issue });
             });
         }
 
@@ -6959,37 +6885,24 @@ namespace BIMIssueManager.AddIn.Presentation
                 MessageBoxIcon.Warning);
         }
 
-        private void RemoveIssueViewpoint(Issue issue)
+        private void DeleteIssuesWithViewpoints(IEnumerable<Issue> issues)
         {
-            Guid viewpointId;
-            if (!Guid.TryParse(issue.ViewpointReference, out viewpointId))
-            {
-                return;
-            }
-
-            var document = GetActiveDocumentForModel(false);
-            if (document == null)
-            {
-                ShowViewpointDeleteWarning(
-                    Loc.Text(
-                        "The model is not the active Navisworks document, so its saved viewpoint was not deleted.",
-                        "โมเดลนี้ไม่ใช่ไฟล์ที่เปิดใช้งานอยู่ จึงไม่ได้ลบมุมมองที่บันทึกไว้"));
-                return;
-            }
-
+            using var write = _database.BeginWrite();
+            var targets = issues.ToList();
+            var doc = GetActiveDocumentForModel(false);
             try
             {
-                if (!ViewpointLibrary.RemoveIfPresent(document, viewpointId))
-                {
-                    ShowViewpointDeleteWarning(
-                        Loc.Text(
-                            "Navisworks did not remove the saved viewpoint from the model.",
-                            "Navisworks ไม่ได้ลบมุมมองที่บันทึกไว้ออกจากโมเดล"));
-                }
+                _imageService.DeleteIssues(targets.Select(i => i.Id));
+                foreach (var issue in targets) _checkedIssueIds.Remove(issue.Id);
             }
-            catch (Exception exception) when (IsViewpointOperationError(exception))
+            finally
             {
-                ShowViewpointDeleteWarning(exception.Message);
+                try
+                {
+                    var pending = DocumentRecovery.Recover(_database, doc);
+                    if (pending != null && _statusInfoLabel != null) _statusInfoLabel.Text = pending;
+                }
+                finally { ReloadIssues(); }
             }
         }
 
@@ -7441,7 +7354,9 @@ namespace BIMIssueManager.AddIn.Presentation
                 {
                     previewRows = _bcfService.ReadImportPreview(
                         dialog.FileName,
-                        _database.GetAll());
+                        _database.GetAll().Where(i => i.SourceType != IssueSourceType.Bcf ||
+                            i.Id != ImportIdentity.For("BCF topic", i.SourceReference) ||
+                            _database.HistoryExists(i.Id, ImportIdentity.For("BCF completed", i.Id.ToString("D")))));
                 }
                 catch (Exception exception) when (IsBcfOperationError(exception))
                 {
@@ -7467,97 +7382,123 @@ namespace BIMIssueManager.AddIn.Presentation
                     var viewpointCount = 0;
                     var snapshotCount = 0;
                     var warnings = new List<string>();
-                    foreach (var row in preview.ImportableTopics)
+                    try
                     {
-                        try
+                        foreach (var row in preview.ImportableTopics)
                         {
-                            if (!_database.AddFromSource(row.Issue))
+                            using var operation = _database.BeginWrite();
+                            var complete = true;
+                            Issue existing;
+                            try
+                            {
+                                DocumentRecovery.CheckActive(document);
+                                existing = _database.GetAll().FirstOrDefault(i => i.Id == row.Issue.Id);
+                                if (existing == null && (_database.GetDeletedIssueTombstones().Any(t => t.IssueId == row.Issue.Id) ||
+                                    !_database.AddFromSource(row.Issue)))
+                                {
+                                    skippedCount++;
+                                    continue;
+                                }
+
+                                if (existing == null) importedCount++;
+                                if (row.Comments != null)
+                                {
+                                    foreach (var comment in row.Comments)
+                                    {
+                                        if (comment == null
+                                            || string.IsNullOrWhiteSpace(comment.Body))
+                                        {
+                                            continue;
+                                        }
+
+                                        try
+                                        {
+                                            _database.ImportCommentFromSync(comment);
+                                        }
+                                        catch (Exception exception) when (IsBcfStorageError(exception))
+                                        {
+                                            complete = false;
+                                            AddBcfWarning(
+                                                warnings,
+                                                row.Title
+                                                    + ": a comment was skipped. "
+                                                    + exception.Message);
+                                        }
+                                    }
+                                }
+                            }
+                            catch (Exception exception) when (IsBcfStorageError(exception))
                             {
                                 skippedCount++;
+                                AddBcfWarning(
+                                    warnings,
+                                    row.Title + ": issue could not be saved. " + exception.Message);
                                 continue;
                             }
 
-                            importedCount++;
-                            if (row.Comments != null)
+                            if (row.Camera != null && string.IsNullOrWhiteSpace(existing?.ViewpointReference))
                             {
-                                foreach (var comment in row.Comments)
+                                try
                                 {
-                                    if (comment == null
-                                        || string.IsNullOrWhiteSpace(comment.Body))
+                                    SaveImportedBcfViewpoint(document, row);
+                                    viewpointCount++;
+                                }
+                                catch (Exception exception) when (IsBcfOperationError(exception))
+                                {
+                                    complete = false;
+                                    AddBcfWarning(
+                                        warnings,
+                                        row.Title + ": viewpoint was skipped. " + exception.Message);
+                                }
+                            }
+
+                            for (int n = 0; n < row.Snapshots.Count; n++)
+                            {
+                                var snapshot = row.Snapshots[n];
+                                var imageId = ImportIdentity.For(row.Issue.Id.ToString("D"), "snapshot " + n.ToString(CultureInfo.InvariantCulture));
+                                try
+                                {
+                                    var saved = _database.GetIssueImages(row.Issue.Id).FirstOrDefault(i => i.Id == imageId);
+                                    if (saved != null)
                                     {
+                                        if (!File.Exists(_imageService.GetImagePath(saved))) throw new IOException("Registered snapshot file is missing.");
                                         continue;
                                     }
+                                    using (var stream = new MemoryStream(snapshot, false))
+                                    using (var image = Image.FromStream(stream))
+                                    using (var bitmap = new Bitmap(image))
+                                    {
+                                        _imageService.AddSnapshot(row.Issue.Id, bitmap, imageId);
+                                    }
 
-                                    try
-                                    {
-                                        _database.AddComment(
-                                            row.Issue.Id,
-                                            comment.Body,
-                                            comment.Author,
-                                            comment.CreatedAtUtc == default(DateTime)
-                                                ? (DateTime?)null
-                                                : comment.CreatedAtUtc);
-                                    }
-                                    catch (Exception exception) when (IsBcfStorageError(exception))
-                                    {
-                                        AddBcfWarning(
-                                            warnings,
-                                            row.Title
-                                                + ": a comment was skipped. "
-                                                + exception.Message);
-                                    }
+                                    snapshotCount++;
                                 }
-                            }
-                        }
-                        catch (Exception exception) when (IsBcfStorageError(exception))
-                        {
-                            skippedCount++;
-                            AddBcfWarning(
-                                warnings,
-                                row.Title + ": issue could not be saved. " + exception.Message);
-                            continue;
-                        }
-
-                        if (row.Camera != null)
-                        {
-                            try
-                            {
-                                SaveImportedBcfViewpoint(document, row);
-                                viewpointCount++;
-                            }
-                            catch (Exception exception) when (IsBcfOperationError(exception))
-                            {
-                                AddBcfWarning(
-                                    warnings,
-                                    row.Title + ": viewpoint was skipped. " + exception.Message);
-                            }
-                        }
-
-                        foreach (var snapshot in row.Snapshots)
-                        {
-                            try
-                            {
-                                using (var stream = new MemoryStream(snapshot, false))
-                                using (var image = Image.FromStream(stream))
-                                using (var bitmap = new Bitmap(image))
+                                catch (Exception exception) when (IsImageOperationError(exception))
                                 {
-                                    _imageService.AddSnapshot(row.Issue.Id, bitmap);
+                                    complete = false;
+                                    AddBcfWarning(
+                                        warnings,
+                                        row.Title + ": snapshot was skipped. " + exception.Message);
                                 }
-
-                                snapshotCount++;
                             }
-                            catch (Exception exception) when (IsImageOperationError(exception))
+
+                            if (complete)
                             {
-                                AddBcfWarning(
-                                    warnings,
-                                    row.Title + ": snapshot was skipped. " + exception.Message);
+                                try { _database.CompleteBcfImport(row.Issue.Id); }
+                                catch (Exception exception) when (IsBcfStorageError(exception))
+                                {
+                                    AddBcfWarning(warnings, row.Title + ": topic data saved. Completion receipt pending. " + exception.Message);
+                                }
+                            }
+                            if (!string.IsNullOrWhiteSpace(row.Details))
+                            {
+                                AddBcfWarning(warnings, row.Title + ": " + row.Details);
                             }
                         }
-
-                        if (!string.IsNullOrWhiteSpace(row.Details))
-                        {
-                            AddBcfWarning(warnings, row.Title + ": " + row.Details);
-                        }
+                    }
+                    catch (Exception exception) when (IsBcfOperationError(exception))
+                    {
+                        AddBcfWarning(warnings, "BCF import stopped. Previously committed topics remain available. " + exception.Message);
                     }
 
                     ReloadIssues();
@@ -7599,51 +7540,8 @@ namespace BIMIssueManager.AddIn.Presentation
 
         private void SaveImportedBcfViewpoint(Document document, BcfImportRow row)
         {
-            var savedViewpoints = document.SavedViewpoints;
-            var viewpoint = BcfService.CreateNavisworksViewpoint(document, row.Camera);
-            var previousCount = savedViewpoints.Value.Count;
-            savedViewpoints.AddCopy(new SavedViewpoint(viewpoint));
-            if (savedViewpoints.Value.Count <= previousCount)
-            {
-                throw new InvalidOperationException(
-                    "Navisworks did not add the imported viewpoint.");
-            }
-
-            var savedViewpoint =
-                savedViewpoints.Value[previousCount] as SavedViewpoint;
-            if (savedViewpoint == null)
-            {
-                throw new InvalidOperationException(
-                    "Navisworks added an unsupported imported viewpoint.");
-            }
-
-            try
-            {
-                if (savedViewpoint.Guid == Guid.Empty)
-                {
-                    throw new InvalidOperationException(
-                        "Navisworks did not assign a GUID to the imported viewpoint.");
-                }
-
-                savedViewpoints.EditDisplayName(
-                    savedViewpoint,
-                    "BIM Issue Manager - BCF - " + row.Title);
-                _database.UpdateViewpointReference(
-                    row.Issue.Id,
-                    savedViewpoint.Guid.ToString("D"));
-            }
-            catch (Exception exception) when (IsBcfOperationError(exception))
-            {
-                var removed = savedViewpoints.Remove(savedViewpoint);
-                if (!removed)
-                {
-                    throw new InvalidOperationException(
-                        "The imported viewpoint could not be linked or removed from the model.",
-                        exception);
-                }
-
-                throw;
-            }
+            using var viewpoint = BcfService.CreateNavisworksViewpoint(document, row.Camera);
+            DocumentRecovery.Save(_database, document, row.Issue, viewpoint, false, "BIM Issue Manager - BCF - " + row.Title);
         }
 
         private static void AddBcfWarning(IList<string> warnings, string warning)

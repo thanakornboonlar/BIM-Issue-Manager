@@ -30,6 +30,7 @@ namespace BIMIssueManager.AddIn.Presentation
         private Button _paintButton;
         private System.Windows.Forms.Timer _paintWatchTimer;
         private string _paintWatchPath;
+        private Guid _paintEditId;
         private IssueImage _paintWatchImage;
         private DateTime _paintWatchTimestampUtc;
         private long _paintWatchLength;
@@ -882,6 +883,7 @@ namespace BIMIssueManager.AddIn.Presentation
             {
                 File.Copy(imagePath, editPath);
                 _paintWatchPath = editPath;
+                _paintEditId = Guid.NewGuid();
                 LaunchPaint(editPath);
             }
             catch (Exception exception) when (IsImageOperationError(exception))
@@ -951,7 +953,7 @@ namespace BIMIssueManager.AddIn.Presentation
             try
             {
                 using (var edited = new Bitmap(_paintWatchPath))
-                    _imageService.ReplaceImage(_issue.Id, image, edited);
+                    _imageService.ReplaceImage(_issue.Id, image, edited, _paintEditId);
                 StopPaintWatch();
                 LoadImages(image.Id);
                 _statusLabel.Text = Loc.Text("Image updated in Paint.", "อัปเดตรูปภาพจาก Paint แล้ว");
@@ -989,12 +991,14 @@ namespace BIMIssueManager.AddIn.Presentation
                         || fileInfo.Length != _paintWatchLength))
                 {
                     using (var edited = new Bitmap(_paintWatchPath))
-                        _imageService.ReplaceImage(_issue.Id, _paintWatchImage, edited);
+                        _imageService.ReplaceImage(_issue.Id, _paintWatchImage, edited, _paintEditId);
                 }
             }
             catch (Exception exception) when (IsImageOperationError(exception))
             {
-                // The dialog is closing; keep the saved file and let the caller refresh.
+                var retained = _paintWatchPath;
+                _paintWatchPath = null;
+                ShowImageError(new IOException("Edited copy retained at " + retained, exception));
             }
             finally
             {
@@ -1030,7 +1034,7 @@ namespace BIMIssueManager.AddIn.Presentation
                 return;
             }
 
-            StopPaintWatch();
+            CompletePaintWatchIfChanged();
 
             var confirmation = MessageBox.Show(
                 this,
