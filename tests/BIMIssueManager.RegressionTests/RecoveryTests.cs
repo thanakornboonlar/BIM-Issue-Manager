@@ -171,6 +171,8 @@ namespace BIMIssueManager.RegressionTests
             Run("Killed sync media import resumes without duplicate history or rows", scope =>
             {
                 var db = scope.Database;
+                var empty = Path.Combine(scope.Root, "before-sync.bimbackup");
+                scope.Backups.CreateBackup(empty);
                 var source = new Issue("Sync topic");
                 db.Add(source);
                 db.AddComment(source.Id, "sync text");
@@ -181,7 +183,7 @@ namespace BIMIssueManager.RegressionTests
                 new IssueAttachmentService(db).AddAttachment(source.Id, attachment);
                 Sync(db).ExportPackage(Path.Combine(scope.Root, "transfer.bimsync"), SyncExportScope.AllPublished,
                     null, null, true, true, false, "test-model", scope.ModelKey);
-                new IssueImageService(db).DeleteIssue(source.Id);
+                scope.Backups.RestoreBackup(empty);
                 Crash(scope, "sync.add.published");
                 using var reopened = scope.OpenDatabase();
                 ImportSync(scope.Root, reopened);
@@ -244,7 +246,7 @@ namespace BIMIssueManager.RegressionTests
                     Directory.CreateDirectory(root);
                     var id = Guid.NewGuid();
                     var file = Path.Combine(root, id.ToString("N") + ".xml");
-                    var doc = new XElement("media", new XAttribute("id", id), new XAttribute("kind", invalid == "unknown" ? "other" : "add"),
+                    var doc = new XElement("media", new XAttribute("database", scope.Database.Owner.DatabaseId), new XAttribute("storage", scope.Database.Owner.StorageHash), new XAttribute("id", id), new XAttribute("kind", invalid == "unknown" ? "other" : "add"),
                         new XAttribute("owner", Guid.NewGuid()), new XAttribute("utc", DateTime.UtcNow.ToString("O")), new XAttribute("phase", "prepared"),
                         new XElement("path", invalid == "traversal" ? "../outside" : "images/" + id + "/" + id + ".png"));
                     File.WriteAllText(file, invalid == "oversized" ? new string('x', 1024*1024+1) : doc.ToString());
@@ -344,7 +346,9 @@ namespace BIMIssueManager.RegressionTests
                 scope.Backups.CreateBackup(backup);
                 var folder = Path.Combine(Path.GetDirectoryName(db.DatabasePath), ".bim-document");
                 Directory.CreateDirectory(folder);
-                File.WriteAllText(Path.Combine(folder, Guid.NewGuid().ToString("N") + ".xml"), "<invalid/>");
+                File.WriteAllText(Path.Combine(folder, Guid.NewGuid().ToString("N") + ".xml"),
+                    new XElement("viewpoint", new XAttribute("database", db.Owner.DatabaseId),
+                        new XAttribute("model", db.ModelKeyHash), new XAttribute("storage", db.Owner.StorageHash)).ToString());
                 Throws<IOException>(() => scope.Backups.RestoreBackup(backup));
                 Throws<IOException>(() => db.CopyDatabaseTo(Path.Combine(scope.Root, "target", "issues.db")));
                 Equal("Live issue", db.GetAll().Single().Title);

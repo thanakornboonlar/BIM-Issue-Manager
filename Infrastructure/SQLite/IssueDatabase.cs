@@ -13,7 +13,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
 {
     public sealed class IssueDatabase : IDisposable
     {
-        internal const int CurrentSchemaVersion = 17;
+        internal const int CurrentSchemaVersion = 18;
         private readonly string _connectionString;
         private readonly string _readOnlyConnectionString;
         private readonly object _gate = new object();
@@ -25,6 +25,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
         private FileStream _localOperationLock;
         internal string RecoverySession { get; } = Guid.NewGuid().ToString("N");
 
+        internal DatabaseOwner Owner { get; private set; }
         internal string ModelKeyHash { get; }
         public string DatabasePath { get; }
         public string ImageStorageDirectory { get; }
@@ -102,12 +103,39 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
             try
             {
                 RefreshLockStatus();
-                if (IsReadOnly) Initialize();
+                if (IsReadOnly) { Initialize(); LoadOwner(); }
                 else using (BeginWrite())
                 {
-                    StorageRecovery.Recover(DatabasePath, EnsureStorageOwnership);
+                    StorageRecovery.Recover(DatabasePath, EnsureStorageOwnership, ModelKeyHash);
+                    var storage = Path.GetDirectoryName(DatabasePath);
+                    if (!File.Exists(DatabasePath) && new[] { "attachments", ".bim-document", ".bim-recovery" }
+                        .Select(name => Path.Combine(storage, name)).Any(path => Directory.Exists(path) && Directory.EnumerateFileSystemEntries(path).Any()))
+                        throw new InvalidDataException("Database missing from existing storage. Preserve its files for recovery.");
+                    if (File.Exists(DatabasePath))
+                    {
+                        using var existing = OpenConnection();
+                        using var query = existing.CreateCommand();
+                        query.CommandText = "SELECT 1 FROM sqlite_master WHERE name='DatabaseOwner'";
+                        if (query.ExecuteScalar() != null) LoadOwner();
+                        else
+                        {
+                            var directory = Path.GetDirectoryName(DatabasePath);
+                            foreach (var name in new[] { ".bim-recovery", ".bim-document" })
+                            {
+                                var journal = Path.Combine(directory, name);
+                                if (Directory.Exists(journal) && Directory.EnumerateFileSystemEntries(journal).Any())
+                                    throw new InvalidDataException("Legacy identity requires adoption after pending recovery is reconciled.");
+                            }
+                            if (EffectiveStorageMode == DatabaseStorageMode.SharedSiblingFolder &&
+                                File.Exists(Path.ChangeExtension(modelKey, ".nwf")) && File.Exists(Path.ChangeExtension(modelKey, ".nwd")))
+                                throw new InvalidDataException("Legacy identity requires adoption: sibling NWF and NWD both exist.");
+                        }
+                    }
                     Initialize();
+                    LoadOwner();
+                    ResolveTransfer();
                     _initialized = true;
+                    Infrastructure.Viewpoints.DocumentRecovery.VerifyScope(this);
                     MediaJournal.Recover(this);
                     ManagedMediaFiles.Recover(this);
                 }
@@ -205,6 +233,16 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
             lock (_gate) { _disposed = true; ReleaseWriteLock(); }
         }
 
+        private void LoadOwner()
+        {
+            using var connection = OpenConnection();
+            var current = DatabaseOwner.Read(connection);
+            if (current.ModelPathHash != ModelKeyHash) throw new InvalidDataException("Wrong model for this database.");
+            if (current.StorageHash != GetModelKeyHash(DatabasePath)) throw new InvalidDataException("Wrong storage location for this database.");
+            if (Owner != null) current.Verify(Owner);
+            Owner = current;
+        }
+
         internal void EnsureWritable()
         {
             lock (_gate)
@@ -212,6 +250,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
                 if (_disposed) throw new ObjectDisposedException(nameof(IssueDatabase));
                 if (IsReadOnly || (_writer != null && !CheckHeartbeat()))
                     throw new InvalidOperationException("Database is read-only: " + ReadOnlyReason);
+                if (_initialized) LoadOwner();
             }
         }
 
@@ -233,9 +272,11 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
                         _localOperationLock = File.Open(DatabasePath + ".operation", FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.Read);
                     if (_initialized)
                     {
-                        StorageRecovery.Recover(DatabasePath, EnsureStorageOwnership);
+                        StorageRecovery.Recover(DatabasePath, EnsureStorageOwnership, ModelKeyHash);
                         EnsureWritable();
                         if (!File.Exists(DatabasePath)) throw new IOException("Database is unavailable.");
+                        ResolveTransfer();
+                        Infrastructure.Viewpoints.DocumentRecovery.VerifyScope(this);
                         MediaJournal.Recover(this);
                     }
                 }
@@ -280,14 +321,14 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
             using var connection = OpenConnection();
             using var command = connection.CreateCommand();
             command.CommandText = image
-                ? "SELECT RelativePath FROM IssueImages WHERE IssueId=@issue AND Id=@id"
-                : "SELECT RelativePath FROM IssueAttachments WHERE IssueId=@issue AND Id=@id";
+                ? "SELECT IssueId, RelativePath FROM IssueImages WHERE Id=@id"
+                : "SELECT IssueId, RelativePath FROM IssueAttachments WHERE Id=@id";
             command.Parameters.AddWithValue("@issue", issue.ToString("D"));
             command.Parameters.AddWithValue("@id", media.ToString("D"));
-            var actual = command.ExecuteScalar();
-            if (actual == null) return false;
-            if (!string.Equals(actual as string, relative, StringComparison.Ordinal))
-                throw new InvalidDataException("Recovery path differs from registered media: " + relative);
+            using var row = command.ExecuteReader();
+            if (!row.Read()) return false;
+            if (Guid.Parse(row.GetString(0)) != issue || row.GetString(1) != relative)
+                throw new InvalidDataException("Media identity conflict for " + media);
             return true;
         }
 
@@ -301,7 +342,55 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
             return command.ExecuteScalar() != null;
         }
 
-        public void CopyDatabaseTo(string destinationDatabasePath)
+        public void CopyDatabaseTo(string destinationDatabasePath) => CopyStorage(destinationDatabasePath, ModelKeyHash, false);
+
+        internal void CloneForModel(string destinationDatabasePath, string targetModelKey)
+        {
+            if (!DatabaseStorageResolver.IsAbsoluteModelPath(targetModelKey)) throw new InvalidDataException("Select a saved model.");
+            var key = GetModelKeyHash(targetModelKey);
+            if (key == ModelKeyHash) throw new InvalidDataException("Clone requires a different model.");
+            CopyStorage(destinationDatabasePath, key, true);
+        }
+
+        internal void RebindForModel(string destinationDatabasePath, string targetModelKey)
+        {
+            if (!DatabaseStorageResolver.IsAbsoluteModelPath(targetModelKey)) throw new InvalidDataException("Select a saved model.");
+            CopyStorage(destinationDatabasePath, GetModelKeyHash(targetModelKey), false);
+        }
+
+        private void ResolveTransfer()
+        {
+            string destination, model;
+            using (var c = OpenConnection())
+            using (var q = c.CreateCommand())
+            {
+                q.CommandText = "SELECT Destination,TargetModel,Published FROM StorageTransfer WHERE Id=1";
+                using var row = q.ExecuteReader();
+                if (!row.Read()) return;
+                destination = row.GetString(0);
+                model = row.GetString(1);
+                if (row.GetInt32(2) == 1) throw new InvalidOperationException("Storage was moved. Open the destination database: " + destination);
+            }
+            DatabaseStorageResolver.CheckDistinctStorage(DatabasePath, destination);
+            if (!Directory.Exists(Path.GetDirectoryName(destination))) throw new IOException("Move destination unavailable. Reconnect its storage.");
+            using var writer = SharedWriterLock.Acquire(destination);
+            using var guard = File.Open(destination + ".operation", FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.Read);
+            StorageRecovery.Recover(destination, writer.Beat, model);
+            try
+            {
+                File.GetAttributes(destination);
+                throw new InvalidOperationException("Storage was moved. Open the destination database: " + destination);
+            }
+            catch (FileNotFoundException) { }
+            EnsureStorageOwnership();
+            using var source = new SQLiteConnection(_connectionString);
+            source.Open();
+            using var clear = source.CreateCommand();
+            clear.CommandText = "DELETE FROM StorageTransfer WHERE Id=1";
+            clear.ExecuteNonQuery();
+        }
+
+        private void CopyStorage(string destinationDatabasePath, string targetHash, bool clone)
         {
             if (string.IsNullOrWhiteSpace(destinationDatabasePath))
             {
@@ -310,7 +399,9 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
 
             using var operation = BeginWrite();
             Infrastructure.Viewpoints.DocumentRecovery.RequireTerminal(this);
-            var dir = Path.GetDirectoryName(Path.GetFullPath(destinationDatabasePath));
+            destinationDatabasePath = DatabaseStorageResolver.CanonicalPath(destinationDatabasePath);
+            var dir = Path.GetDirectoryName(destinationDatabasePath);
+            DatabaseStorageResolver.CheckDistinctStorage(DatabasePath, destinationDatabasePath);
             var sourceMedia = Path.GetFullPath(ImageStorageDirectory).TrimEnd(Path.DirectorySeparatorChar);
             if (string.Equals(dir, sourceMedia, StringComparison.OrdinalIgnoreCase) ||
                 dir.StartsWith(sourceMedia + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))
@@ -321,8 +412,24 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
             using var destinationLock = SharedWriterLock.Acquire(destinationDatabasePath);
             using var destinationOperation = File.Open(destinationDatabasePath + ".operation",
                 FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.Read);
-            StorageRecovery.Recover(destinationDatabasePath, destinationLock.Beat);
+            StorageRecovery.Recover(destinationDatabasePath, destinationLock.Beat, targetHash);
             var attachments = Path.Combine(dir, "attachments");
+            if (clone && File.Exists(destinationDatabasePath))
+            {
+                using var existing = new SQLiteConnection(new SQLiteConnectionStringBuilder
+                    { DataSource = destinationDatabasePath, ReadOnly = true, FailIfMissing = true }.ToString());
+                existing.Open();
+                var owner = DatabaseOwner.Read(existing);
+                if (owner.ModelPathHash == targetHash && owner.StorageHash == GetModelKeyHash(destinationDatabasePath))
+                {
+                    using var history = existing.CreateCommand();
+                    history.CommandText = "SELECT 1 FROM IdentityHistory WHERE Kind='Clone' AND PreviousDatabaseId=@db AND PreviousModelId=@model AND PreviousStorage=@storage ORDER BY CreatedUtc DESC LIMIT 1";
+                    history.Parameters.AddWithValue("@db", Owner.DatabaseId.ToString("D"));
+                    history.Parameters.AddWithValue("@model", Owner.ModelId.ToString("D"));
+                    history.Parameters.AddWithValue("@storage", Owner.StorageHash);
+                    if (history.ExecuteScalar() != null) return;
+                }
+            }
             if (File.Exists(destinationDatabasePath) || Directory.Exists(attachments))
                 throw new IOException("Destination database or attachments already exist.");
             var stage = Path.Combine(dir, ".copy-" + Guid.NewGuid().ToString("N"));
@@ -331,13 +438,40 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
             var stagedFiles = Path.Combine(stage, "attachments");
             try
             {
-                StorageRecovery.Prepare(stage, destinationDatabasePath, RecoverySession);
+                var targetOwner = new DatabaseOwner(clone ? Guid.NewGuid() : Owner.ModelId,
+                    clone ? Guid.NewGuid() : Owner.DatabaseId, targetHash, GetModelKeyHash(destinationDatabasePath));
+                StorageRecovery.Prepare(stage, destinationDatabasePath, RecoverySession, targetOwner);
                 using (var source = OpenConnection())
                 using (var dest = new SQLiteConnection(new SQLiteConnectionStringBuilder
                     { DataSource = stagedDatabase, Version = 3 }.ToString()))
                 {
                     dest.Open();
                     source.BackupDatabase(dest, "main", "main", -1, null, 0);
+                    using var tx = dest.BeginTransaction();
+                    DatabaseOwner.Read(dest, tx).Verify(Owner);
+                    using var update = dest.CreateCommand();
+                    update.Transaction = tx;
+                    update.CommandText = "DELETE FROM DatabaseOwner";
+                    update.ExecuteNonQuery();
+                    targetOwner.Write(dest, tx);
+                    update.CommandText = "INSERT INTO IdentityHistory VALUES(@id,@kind,@db,@model,@storage,@utc)";
+                    update.Parameters.AddWithValue("@id", Guid.NewGuid().ToString("D"));
+                    update.Parameters.AddWithValue("@kind", clone ? "Clone" : targetHash == ModelKeyHash ? "Move" : "Rebind");
+                    update.Parameters.AddWithValue("@db", Owner.DatabaseId.ToString("D"));
+                    update.Parameters.AddWithValue("@model", Owner.ModelId.ToString("D"));
+                    update.Parameters.AddWithValue("@storage", Owner.StorageHash);
+                    update.Parameters.AddWithValue("@utc", FormatUtc(DateTime.UtcNow));
+                    update.ExecuteNonQuery();
+                    if (clone)
+                    {
+                        update.CommandText = @"DELETE FROM OwnedViewpoints; DELETE FROM ClashTestSnapshots; DELETE FROM SyncPackages;
+                            UPDATE Issues SET ViewpointReference=NULL;
+                            UPDATE Issues SET SourceType='Manual', SourceReference=NULL WHERE SourceType IN ('Clash','Viewpoint');";
+                        update.ExecuteNonQuery();
+                    }
+                    EnsureWritable();
+                    destinationLock.Beat();
+                    tx.Commit();
                 }
                 Directory.CreateDirectory(stagedFiles);
                 DatabaseStorageResolver.CopyDirectoryContents(ImageStorageDirectory, stagedFiles);
@@ -346,18 +480,37 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
                 EnsureWritable();
                 destinationLock.Beat();
                 StorageRecovery.Mark(stage, "swap.intent", "copy");
+                if (!clone)
+                {
+                    using var c = OpenWriteConnection();
+                    using var transfer = c.CreateCommand();
+                    transfer.CommandText = "INSERT INTO StorageTransfer(Id,Destination,TargetModel) VALUES(1,@destination,@model)";
+                    transfer.Parameters.AddWithValue("@destination", destinationDatabasePath);
+                    transfer.Parameters.AddWithValue("@model", targetHash);
+                    transfer.ExecuteNonQuery();
+                }
+                EnsureWritable();
+                destinationLock.Beat();
                 Directory.Move(stagedFiles, attachments);
                 StorageRecovery.TestCheckpoint?.Invoke("copy.files");
                 EnsureWritable();
                 destinationLock.Beat();
                 File.Move(stagedDatabase, destinationDatabasePath);
+                if (!clone)
+                {
+                    using var c = OpenWriteConnection();
+                    using var complete = c.CreateCommand();
+                    complete.CommandText = "UPDATE StorageTransfer SET Published=1 WHERE Id=1";
+                    complete.ExecuteNonQuery();
+                }
+                destinationLock.Beat();
                 StorageRecovery.Finish(stage);
             }
             catch
             {
                 // The destination writer reconciles the two renames from durable evidence.
                 destinationLock.Beat();
-                StorageRecovery.Recover(destinationDatabasePath, destinationLock.Beat);
+                StorageRecovery.Recover(destinationDatabasePath, destinationLock.Beat, targetHash);
                 throw;
             }
         }
@@ -464,6 +617,39 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
             return pending;
         }
 
+        internal bool VerifySyncPackage(Guid package, string digest, bool register)
+        {
+            using var c = register ? OpenWriteConnection() : OpenConnection();
+            using var cmd = c.CreateCommand();
+            cmd.Parameters.AddWithValue("@id", package.ToString("D"));
+            cmd.Parameters.AddWithValue("@digest", digest);
+            if (register)
+            {
+                cmd.CommandText = "INSERT OR IGNORE INTO SyncPackages VALUES(@id,@digest)";
+                cmd.ExecuteNonQuery();
+            }
+            cmd.CommandText = "SELECT Digest FROM SyncPackages WHERE Id=@id";
+            var stored = cmd.ExecuteScalar() as string;
+            if (stored != null && stored != digest) throw new InvalidDataException("Package ID already belongs to different content.");
+            return stored != null;
+        }
+
+        internal void VerifyBcfTopic(Guid topic, string digest, bool register)
+        {
+            using var c = register ? OpenWriteConnection() : OpenConnection();
+            using var cmd = c.CreateCommand();
+            cmd.Parameters.AddWithValue("@id", topic.ToString("D"));
+            cmd.Parameters.AddWithValue("@digest", digest);
+            if (register)
+            {
+                cmd.CommandText = "INSERT OR IGNORE INTO BcfTopics VALUES(@id,@digest)";
+                cmd.ExecuteNonQuery();
+            }
+            cmd.CommandText = "SELECT Digest FROM BcfTopics WHERE Id=@id";
+            if (cmd.ExecuteScalar() is string prior && prior != digest)
+                throw new InvalidDataException("BCF topic identity conflict for " + topic);
+        }
+
         internal void CompleteBcfImport(Guid issue)
         {
             RecordImportStep(issue, "BCF import", "Completed", ImportIdentity.For("BCF completed", issue.ToString("D")));
@@ -513,8 +699,17 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
                 {
                     using var known = connection.CreateCommand();
                     known.Transaction = transaction;
-                    known.CommandText = "SELECT 1 FROM Issues WHERE Id=@id UNION ALL SELECT 1 FROM DeletedIssueTombstones WHERE IssueId=@id LIMIT 1";
+                    known.CommandText = "SELECT 1 FROM Issues WHERE Id=@id";
                     known.Parameters.AddWithValue("@id", issue.Id.ToString("D"));
+                    if (known.ExecuteScalar() != null)
+                    {
+                        var previous = GetIssue(connection, transaction, issue.Id);
+                        if (CreateUpdateChanges(previous, issue).Count > 0)
+                            throw new InvalidDataException("Issue identity conflict for " + issue.Id);
+                        skippedDuplicates++;
+                        continue;
+                    }
+                    known.CommandText = "SELECT 1 FROM DeletedIssueTombstones WHERE IssueId=@id";
                     if (known.ExecuteScalar() != null) { skippedDuplicates++; continue; }
                     if (issue.SourceType == IssueSourceType.Manual)
                     {
@@ -601,7 +796,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
                         AND SourceReference = @SourceReference
                       LIMIT 1;";
                 command.Parameters.AddWithValue("@SourceType", sourceType.ToString());
-                command.Parameters.AddWithValue("@SourceReference", sourceReference);
+                command.Parameters.AddWithValue("@SourceReference", SourceIdentity.Normalize(sourceType, sourceReference));
                 return command.ExecuteScalar() != null;
             }
         }
@@ -786,8 +981,8 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
                 tombCmd.Transaction = transaction;
                 tombCmd.CommandText =
                     @"INSERT OR REPLACE INTO DeletedIssueTombstones
-                      (IssueId, Title, DisplayId, DeletedBy, DeletedAtUtc)
-                      VALUES (@IssueId, @Title, @DisplayId, @DeletedBy, @DeletedAtUtc);";
+                      (IssueId, Title, DisplayId, DeletedBy, DeletedAtUtc, SourceType, SourceReference, OriginDatabase, OriginModel)
+                      SELECT @IssueId, @Title, @DisplayId, @DeletedBy, @DeletedAtUtc, SourceType, SourceReference, (SELECT DatabaseId FROM DatabaseOwner), (SELECT ModelId FROM DatabaseOwner) FROM Issues WHERE Id=@IssueId;";
                 tombCmd.Parameters.AddWithValue("@IssueId", issueId.ToString("D"));
                 tombCmd.Parameters.AddWithValue("@Title", deletedTitle ?? string.Empty);
                 tombCmd.Parameters.AddWithValue("@DisplayId", deletedNumber > 0 ? Issue.FormatDisplayId(deletedNumber) : string.Empty);
@@ -1013,6 +1208,16 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
                 : "ISSUE-" + issueNumber.ToString("D3", CultureInfo.InvariantCulture);
         }
 
+        internal bool OwnsViewpoint(Guid issue, Guid viewpoint)
+        {
+            using var c = OpenConnection();
+            using var cmd = c.CreateCommand();
+            cmd.CommandText = "SELECT 1 FROM OwnedViewpoints WHERE IssueId=@issue AND ViewpointId=@view";
+            cmd.Parameters.AddWithValue("@issue", issue.ToString("D"));
+            cmd.Parameters.AddWithValue("@view", viewpoint.ToString("D"));
+            return cmd.ExecuteScalar() != null;
+        }
+
         public void UpdateViewpointReference(Guid issueId, string viewpointReference)
         {
             if (issueId == Guid.Empty)
@@ -1021,7 +1226,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
             }
 
             Guid viewpointId;
-            if (!Guid.TryParse(viewpointReference, out viewpointId))
+            if (!Guid.TryParse(viewpointReference, out viewpointId) || viewpointId == Guid.Empty)
             {
                 throw new ArgumentException(
                     "A valid Navisworks viewpoint reference is required.",
@@ -1051,6 +1256,14 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
                 }
 
                 var newReference = viewpointId.ToString("D");
+                using (var own = connection.CreateCommand())
+                {
+                    own.Transaction = transaction;
+                    own.CommandText = "DELETE FROM OwnedViewpoints WHERE IssueId=@issue; INSERT INTO OwnedViewpoints VALUES(@issue,@view)";
+                    own.Parameters.AddWithValue("@issue", issueId.ToString("D"));
+                    own.Parameters.AddWithValue("@view", newReference);
+                    own.ExecuteNonQuery();
+                }
                 var occurredAtUtc = DateTime.UtcNow;
                 using (var command = connection.CreateCommand())
                 {
@@ -2319,7 +2532,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
 
             using (var connection = OpenWriteConnection())
             {
-                IssueDatabaseMigrator.Migrate(connection);
+                IssueDatabaseMigrator.Migrate(connection, new DatabaseOwner(Guid.NewGuid(), Guid.NewGuid(), ModelKeyHash, GetModelKeyHash(DatabasePath)), EnsureStorageOwnership);
             }
         }
 
@@ -2348,14 +2561,6 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
             using (var connection = OpenWriteConnection())
             using (var transaction = connection.BeginTransaction())
             {
-                using (var delTomb = connection.CreateCommand())
-                {
-                    delTomb.Transaction = transaction;
-                    delTomb.CommandText = "DELETE FROM DeletedIssueTombstones WHERE IssueId = @IssueId;";
-                    delTomb.Parameters.AddWithValue("@IssueId", issue.Id.ToString("D"));
-                    delTomb.ExecuteNonQuery();
-                }
-
                 var issueNumber = InsertIssue(connection, transaction, issue);
                 var fieldNames = issue.CustomFieldValues != null && issue.CustomFieldValues.Count > 0
                     ? LoadCustomFieldNamesById(connection, transaction)
@@ -2395,10 +2600,15 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
                 using (var check = connection.CreateCommand())
                 {
                     check.Transaction = transaction;
-                    check.CommandText = "SELECT 1 FROM IssueComments WHERE Id = @Id LIMIT 1;";
+                    check.CommandText = "SELECT IssueId,Author,Body,Id FROM IssueComments WHERE Id IN (@Id,@legacy) ORDER BY Id=@Id DESC LIMIT 1;";
+                    check.Parameters.AddWithValue("@legacy", (object)comment.LegacyImportId?.ToString("D") ?? DBNull.Value);
                     check.Parameters.AddWithValue("@Id", comment.Id.ToString("D"));
-                    if (check.ExecuteScalar() != null)
+                    using var existing = check.ExecuteReader();
+                    if (existing.Read())
                     {
+                        if (existing.GetString(0) != comment.IssueId.ToString("D") || (existing.GetString(1) != comment.Author && !(existing.GetString(3) == comment.LegacyImportId?.ToString("D") && comment.Author == "BCF")) || existing.GetString(2) != comment.Body)
+                            throw new InvalidDataException("Conflicting comment identity.");
+                        existing.Close();
                         transaction.Commit();
                         return false;
                     }
@@ -2437,9 +2647,14 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
                 using (var check = connection.CreateCommand())
                 {
                     check.Transaction = transaction;
-                    check.CommandText = "SELECT 1 FROM IssueImages WHERE Id = @Id LIMIT 1;";
+                    check.CommandText = "SELECT IssueId,RelativePath FROM IssueImages WHERE Id=@Id";
                     check.Parameters.AddWithValue("@Id", imageId.ToString("D"));
-                    if (check.ExecuteScalar() != null)
+                    using var found = check.ExecuteReader();
+                    var exists = found.Read();
+                    if (exists && (found.GetString(0) != issueId.ToString("D") || found.GetString(1) != relativePath))
+                        throw new InvalidDataException("Sync image owner or path conflict.");
+                    found.Close();
+                    if (exists)
                     {
                         transaction.Commit();
                         return false;
@@ -2492,9 +2707,15 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
                 using (var check = connection.CreateCommand())
                 {
                     check.Transaction = transaction;
-                    check.CommandText = "SELECT 1 FROM IssueAttachments WHERE Id = @Id LIMIT 1;";
+                    check.CommandText = "SELECT IssueId,RelativePath,OriginalFileName,FileSizeBytes FROM IssueAttachments WHERE Id=@Id";
                     check.Parameters.AddWithValue("@Id", attachment.Id.ToString("D"));
-                    if (check.ExecuteScalar() != null)
+                    using var found = check.ExecuteReader();
+                    var exists = found.Read();
+                    if (exists && (found.GetString(0) != attachment.IssueId.ToString("D") || found.GetString(1) != relativePath ||
+                        found.GetString(2) != attachment.OriginalFileName || found.GetInt64(3) != attachment.FileSizeBytes))
+                        throw new InvalidDataException("Sync attachment identity conflict.");
+                    found.Close();
+                    if (exists)
                     {
                         transaction.Commit();
                         return false;
@@ -2618,11 +2839,11 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
             using (var command = connection.CreateCommand())
             {
                 command.CommandText = sinceUtc.HasValue
-                    ? @"SELECT IssueId, Title, DisplayId, DeletedBy, DeletedAtUtc
+                    ? @"SELECT IssueId, Title, DisplayId, DeletedBy, DeletedAtUtc, OriginDatabase, OriginModel
                         FROM DeletedIssueTombstones
                         WHERE DeletedAtUtc > @SinceUtc
                         ORDER BY DeletedAtUtc DESC;"
-                    : @"SELECT IssueId, Title, DisplayId, DeletedBy, DeletedAtUtc
+                    : @"SELECT IssueId, Title, DisplayId, DeletedBy, DeletedAtUtc, OriginDatabase, OriginModel
                         FROM DeletedIssueTombstones
                         ORDER BY DeletedAtUtc DESC;";
                 if (sinceUtc.HasValue)
@@ -2640,6 +2861,8 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
                             Title = reader.IsDBNull(1) ? string.Empty : reader.GetString(1),
                             DisplayId = reader.IsDBNull(2) ? string.Empty : reader.GetString(2),
                             DeletedBy = reader.IsDBNull(3) ? string.Empty : reader.GetString(3),
+                            OriginDatabase = reader.IsDBNull(5) ? null : reader.GetString(5),
+                            OriginModel = reader.IsDBNull(6) ? null : reader.GetString(6),
                             DeletedAtUtc = ParseUtc(reader.GetString(4))
                         });
                     }
@@ -2793,7 +3016,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
                         AND SourceReference = @SourceReference
                       LIMIT 1;";
                 command.Parameters.AddWithValue("@SourceType", sourceType.ToString());
-                command.Parameters.AddWithValue("@SourceReference", sourceReference);
+                command.Parameters.AddWithValue("@SourceReference", SourceIdentity.Normalize(sourceType, sourceReference));
                 return command.ExecuteScalar() != null;
             }
         }

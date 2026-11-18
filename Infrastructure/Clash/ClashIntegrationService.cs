@@ -97,22 +97,12 @@ namespace BIMIssueManager.AddIn.Infrastructure.Clash
                 throw new ArgumentNullException(nameof(item));
             }
 
-            var prefix = item is ClashResultGroup ? "ClashGroup" : "Clash";
-            return string.Format(
-                CultureInfo.InvariantCulture,
-                "{0}/{1:D}/{2:D}",
-                prefix,
-                test.Guid,
-                item.Guid);
+            return SourceIdentity.Clash(test.Guid, item.Guid, item is ClashResultGroup);
         }
 
         internal static string BuildLegacyClashReference(ClashTest test, SavedItem item)
         {
-            return string.Format(
-                CultureInfo.InvariantCulture,
-                "Clash/{0:D}/{1:D}",
-                test.Guid,
-                item.Guid);
+            return SourceIdentity.Clash(test.Guid, item.Guid, false);
         }
 
         internal static HashSet<string> GetExistingClashReferences(IssueDatabase database)

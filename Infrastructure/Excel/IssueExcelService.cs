@@ -29,7 +29,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.Excel
         public string Location { get; }
         public string SourceType { get; }
         public string Result { get; }
-        public string Details { get; }
+        public string Details { get; internal set; }
         public Issue Issue { get; }
         public bool IsImportable { get; }
 
@@ -146,7 +146,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.Excel
             IDictionary<Guid, byte[]> imagesByIssueId,
             string filePath,
             ExcelImageExportMode imageMode,
-            IList<CustomFieldDefinition> customFields)
+            IList<CustomFieldDefinition> customFields, Guid? modelId = null, Guid? databaseId = null)
         {
             if (issues == null)
             {
@@ -197,7 +197,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.Excel
                     WritePackageXml(
                         archive,
                         "xl/worksheets/sheet1.xml",
-                        writer => WriteWorksheet(writer, issueList, images, imageMode, customFields));
+                        writer => WriteWorksheet(writer, issueList, images, imageMode, customFields, modelId, databaseId));
                     if (includeDrawing)
                     {
                         WritePackageXml(
@@ -253,7 +253,8 @@ namespace BIMIssueManager.AddIn.Infrastructure.Excel
         public IList<IssueExcelImportRow> ReadImportPreview(
             string filePath,
             IEnumerable<Issue> existingIssues,
-            IList<CustomFieldDefinition> customFields)
+            IList<CustomFieldDefinition> customFields, IEnumerable<Guid> deletedIds = null,
+            Guid? modelId = null, Guid? databaseId = null)
         {
             if (string.IsNullOrWhiteSpace(filePath))
             {
@@ -265,8 +266,11 @@ namespace BIMIssueManager.AddIn.Infrastructure.Excel
                 throw new ArgumentNullException(nameof(existingIssues));
             }
 
+            var existing = existingIssues.ToList();
+            var knownIds = new HashSet<Guid>(existing.Select(i => i.Id));
+            if (deletedIds != null) knownIds.UnionWith(deletedIds);
             var knownSources = new HashSet<string>(
-                existingIssues
+                existing
                     .Where(issue => issue.SourceType != IssueSourceType.Manual
                         && !string.IsNullOrWhiteSpace(issue.SourceReference))
                     .Select(issue => GetSourceKey(issue.SourceType, issue.SourceReference)),
@@ -303,12 +307,12 @@ namespace BIMIssueManager.AddIn.Infrastructure.Excel
                     using var hash = System.Security.Cryptography.SHA256.Create();
                     var workbookKey = Convert.ToBase64String(hash.ComputeHash(file));
                     ReadWorksheetRows(
-                        workbookKey, worksheetDocument,
+                        workbookKey, knownIds, worksheetDocument,
                         sharedStrings,
                         headerColumns,
                         knownSources,
                         rows,
-                        customFields);
+                        customFields, modelId, databaseId);
                 }
             }
             catch (XmlException exception)
@@ -346,7 +350,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.Excel
             var recognizedHeaders = new HashSet<string>(
                 Headers.Concat(new[]
                 {
-                    "ISSUE ID",
+                    "ISSUE ID", "Issue GUID", "Model GUID", "Database GUID",
                     "Image",
                     "Due date",
                     "Source",
@@ -436,12 +440,12 @@ namespace BIMIssueManager.AddIn.Infrastructure.Excel
         }
 
         private static void ReadWorksheetRows(
-            string workbookKey, XmlDocument worksheet,
+            string workbookKey, ISet<Guid> knownIds, XmlDocument worksheet,
             IList<string> sharedStrings,
             IDictionary<string, int> headerColumns,
             ISet<string> knownSources,
             IList<IssueExcelImportRow> rows,
-            IList<CustomFieldDefinition> customFields = null)
+            IList<CustomFieldDefinition> customFields, Guid? modelId, Guid? databaseId)
         {
             var customFieldsByHeader = new Dictionary<string, CustomFieldDefinition>(
                 StringComparer.OrdinalIgnoreCase);
@@ -454,6 +458,8 @@ namespace BIMIssueManager.AddIn.Infrastructure.Excel
                 }
             }
 
+            var occurrences = new Dictionary<Guid,int>();
+            var explicitIds = new HashSet<Guid>();
             var rowNodes = worksheet.GetElementsByTagName("row", SpreadsheetNamespace);
             foreach (XmlNode rowNode in rowNodes)
             {
@@ -482,7 +488,37 @@ namespace BIMIssueManager.AddIn.Infrastructure.Excel
                     continue;
                 }
 
-                var row = CreatePreviewRow(workbookKey, rowNumber, values, knownSources);
+                var columns = headerColumns.Where(p => !p.Key.Equals("ISSUE ID", StringComparison.OrdinalIgnoreCase)
+                    && !p.Key.Equals("Image", StringComparison.OrdinalIgnoreCase)).OrderBy(p => p.Key, StringComparer.OrdinalIgnoreCase)
+                    .SelectMany(p => new[] { p.Key.ToUpperInvariant(), rowValues.TryGetValue(p.Value, out var v) ? (v ?? "").Trim() : "" }).ToArray();
+                var content = ContentIdentity.Id("excel-row", columns);
+                occurrences.TryGetValue(content, out var ordinal);
+                occurrences[content] = ordinal + 1;
+                var id = ContentIdentity.Id("excel-occurrence", content.ToString("D"), ordinal.ToString(CultureInfo.InvariantCulture));
+                var legacy = ImportIdentity.For(workbookKey, rowNumber.ToString(CultureInfo.InvariantCulture));
+                var identity = knownIds.Contains(legacy) ? legacy : id;
+                string Cell(string column) => headerColumns.TryGetValue(column, out var index) &&
+                    rowValues.TryGetValue(index, out var value) ? value.Trim() : "";
+                var scoped = Cell("Issue GUID").Length > 0 || Cell("Model GUID").Length > 0 || Cell("Database GUID").Length > 0;
+                bool sameOwner = false;
+                if (scoped)
+                {
+                    if (!Guid.TryParse(Cell("Issue GUID"), out identity) || identity == Guid.Empty || !explicitIds.Add(identity) ||
+                        !Guid.TryParse(Cell("Model GUID"), out var model) || model == Guid.Empty ||
+                        !Guid.TryParse(Cell("Database GUID"), out var database) || database == Guid.Empty)
+                        throw new InvalidDataException("Invalid or duplicate workbook identity at row " + rowNumber);
+                    sameOwner = modelId == model && databaseId == database;
+                }
+                var unlink = !sameOwner && (string.Equals(values[5], "Clash", StringComparison.OrdinalIgnoreCase) ||
+                    string.Equals(values[5], "Viewpoint", StringComparison.OrdinalIgnoreCase));
+                if (unlink)
+                {
+                    values[5] = "Manual";
+                    values[6] = "";
+                }
+                var row = CreatePreviewRow(identity, rowNumber, values, knownSources);
+                if (row.IsImportable && scoped) row.Details = "Workbook issue GUID: " + identity.ToString("D");
+                if (row.IsImportable && unlink) row.Details = "Imported as Manual. The workbook does not prove ownership of the document link.";
                 if (row.Issue != null && customFieldsByHeader.Count > 0)
                 {
                     var cfValues = new Dictionary<Guid, string>();
@@ -1203,13 +1239,15 @@ namespace BIMIssueManager.AddIn.Infrastructure.Excel
             IList<Issue> issues,
             IList<ExcelExportImage> images,
             ExcelImageExportMode imageMode,
-            IList<CustomFieldDefinition> customFields = null)
+            IList<CustomFieldDefinition> customFields = null, Guid? modelId = null, Guid? databaseId = null)
         {
+            var scoped = modelId.HasValue && databaseId.HasValue;
             var exportCustomFields = customFields == null
                 ? new List<CustomFieldDefinition>()
                 : customFields.Where(f => f != null && !string.IsNullOrWhiteSpace(f.Name)).ToList();
             var allHeaders = ExportHeaders
                 .Concat(exportCustomFields.Select(f => "CF: " + f.Name.Trim()))
+                .Concat(scoped ? new[] { "Issue GUID", "Model GUID", "Database GUID" } : Array.Empty<string>())
                 .ToArray();
 
             var includeDrawing = images.Count > 0
@@ -1322,6 +1360,9 @@ namespace BIMIssueManager.AddIn.Infrastructure.Excel
                 {
                     rowCells.Add(issue.GetCustomFieldValue(cf.Id));
                 }
+
+                if (scoped)
+                    rowCells.AddRange(new[] { issue.Id.ToString("D"), modelId.Value.ToString("D"), databaseId.Value.ToString("D") });
 
                 WriteRow(
                     writer,
@@ -1452,7 +1493,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.Excel
         }
 
         private static IssueExcelImportRow CreatePreviewRow(
-            string workbookKey, int rowNumber,
+            Guid identity, int rowNumber,
             string[] values,
             ISet<string> knownSources)
         {
@@ -1577,7 +1618,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.Excel
             {
                 var now = DateTime.UtcNow;
                 issue = new Issue(
-                    ImportIdentity.For(workbookKey, rowNumber.ToString(CultureInfo.InvariantCulture)),
+                    identity,
                     title,
                     description,
                     status,
@@ -1652,7 +1693,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.Excel
                 location,
                 sourceType.ToString(),
                 "Ready to import",
-                string.Empty,
+                sourceType == IssueSourceType.Manual ? "Content-based identity. Editing values creates a new row." : string.Empty,
                 issue,
                 true);
         }
@@ -1706,7 +1747,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.Excel
             IssueSourceType sourceType,
             string sourceReference)
         {
-            return sourceType + "\0" + sourceReference;
+            return sourceType + "\0" + SourceIdentity.Normalize(sourceType, sourceReference);
         }
 
         private sealed class ExcelExportImage

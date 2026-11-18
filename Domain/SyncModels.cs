@@ -41,6 +41,8 @@ namespace BIMIssueManager.AddIn.Domain
 
     public sealed class DeletedIssueTombstone
     {
+        public string OriginDatabase { get; set; }
+        public string OriginModel { get; set; }
         public Guid IssueId { get; set; }
         public string Title { get; set; } = string.Empty;
         public string DisplayId { get; set; } = string.Empty;
@@ -74,6 +76,8 @@ namespace BIMIssueManager.AddIn.Domain
 
     internal sealed class SyncPackageManifest
     {
+        public string DatabaseId { get; set; }
+        public string ModelId { get; set; }
         public Guid PackageId { get; set; } = Guid.NewGuid();
         public DateTime CreatedAtUtc { get; set; } = DateTime.UtcNow;
         public string CreatedBy { get; set; } = Environment.UserName;
@@ -122,6 +126,12 @@ namespace BIMIssueManager.AddIn.Domain
 
     internal sealed class SyncPackageAnalysis
     {
+        internal string ScratchReceipt { get; set; }
+        internal bool CompletedSelection { get; set; }
+        internal bool HasPendingWrites { get; set; }
+        internal IDictionary<string,string> FileDigests { get; } = new Dictionary<string,string>(StringComparer.Ordinal);
+        internal bool CrossModelApproved { get; set; }
+        internal string ContentDigest { get; set; }
         public string PackageFilePath { get; set; } = string.Empty;
         public string ExtractedDirectory { get; set; } = string.Empty;
         public SyncPackageManifest Manifest { get; set; }

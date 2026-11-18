@@ -88,7 +88,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
         private void Save(string phase)
         {
             db.EnsureWritable();
-            var doc = new XElement("media", new XAttribute("id", id), new XAttribute("kind", kind),
+            var doc = new XElement("media", new XAttribute("database", db.Owner.DatabaseId), new XAttribute("storage", db.Owner.StorageHash), new XAttribute("id", id), new XAttribute("kind", kind),
                 new XAttribute("owner", owner), new XAttribute("utc", created.ToString("O")), new XAttribute("phase", phase),
                 paths.Select(p => new XElement("path", p)));
             if (System.Text.Encoding.UTF8.GetByteCount(doc.ToString()) > 1024*1024 - 128)
@@ -221,6 +221,21 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
             File.Delete(Manifest);
         }
 
+        internal static void VerifyTemporaryRecord(string path, IssueDatabase db, bool document = false)
+        {
+            using var reader = XmlReader.Create(path, new XmlReaderSettings { DtdProcessing = DtdProcessing.Prohibit,
+                XmlResolver = null, MaxCharactersInDocument = 1024 * 1024 });
+            try
+            {
+                var record = XElement.Load(reader);
+                if ((string)record.Attribute("database") != db.Owner.DatabaseId.ToString("D") ||
+                    (string)record.Attribute("storage") != db.Owner.StorageHash ||
+                    (document && (string)record.Attribute("model") != db.ModelKeyHash))
+                    throw new InvalidDataException("Recovery belongs to another model or database. Preserve " + path);
+            }
+            catch (XmlException e) { throw new InvalidDataException("Incomplete recovery record. Preserve " + path, e); }
+        }
+
         internal static void Recover(IssueDatabase db)
         {
             db.EnsureWritable();
@@ -243,6 +258,8 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
                 if (xml.Elements().Any(e => e.Name != "path" || e.HasElements || e.HasAttributes))
                     throw new InvalidDataException("Unexpected recovery journal contents: " + path);
                 string phase = (string)xml.Attribute("phase");
+                if ((string)xml.Attribute("database") != db.Owner.DatabaseId.ToString("D") || (string)xml.Attribute("storage") != db.Owner.StorageHash)
+                    throw new InvalidDataException("Recovery belongs to another database or storage. Preserve " + path);
                 if (xml.Name != "media" || (phase != "prepared" && phase != "published") ||
                     !Guid.TryParse((string)xml.Attribute("id"), out var id) || Path.GetFileNameWithoutExtension(path) != id.ToString("N") ||
                     !Guid.TryParse((string)xml.Attribute("owner"), out _) ||
@@ -263,6 +280,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
                     throw new InvalidDataException("Invalid temporary recovery journal: " + temp);
                 if (Directory.EnumerateFiles(root, unused.ToString("N") + "-*.stage*").Any())
                     throw new InvalidDataException("Media staging without a published intent: " + temp);
+                VerifyTemporaryRecord(temp, db);
                 db.EnsureWritable();
                 File.Delete(temp);
             }

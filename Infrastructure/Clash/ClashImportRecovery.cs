@@ -43,7 +43,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.Clash
             void CheckOwner()
             {
                 db.EnsureWritable();
-                DocumentRecovery.CheckActive(doc);
+                DocumentRecovery.Key(db, doc);
             }
             CheckOwner();
             var warnings = new List<string>();

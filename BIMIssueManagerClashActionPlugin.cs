@@ -171,7 +171,7 @@ namespace BIMIssueManager.AddIn
                         return false;
                     }
 
-                    Infrastructure.Viewpoints.DocumentRecovery.CheckActive(document);
+                    Infrastructure.Viewpoints.DocumentRecovery.Key(database, document);
                     Bitmap snapshot;
                     try
                     {
@@ -186,7 +186,7 @@ namespace BIMIssueManager.AddIn
                     using (snapshot)
                     {
                         using var operation = database.BeginWrite();
-                        Infrastructure.Viewpoints.DocumentRecovery.CheckActive(document);
+                        Infrastructure.Viewpoints.DocumentRecovery.Key(database, document);
                         var issue = pending ?? dialog.ResultIssue;
                         if (pending == null && !database.AddFromSource(issue, ClashImportRecovery.Intent(clashItem, true, dialog.CapturedSnapshots.Count)))
                         {

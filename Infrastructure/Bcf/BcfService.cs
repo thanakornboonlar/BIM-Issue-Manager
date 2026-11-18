@@ -88,17 +88,29 @@ namespace BIMIssueManager.AddIn.Infrastructure.Bcf
                             "The BCF 2.1 archive does not contain any topic markup files.");
                     }
 
+                    var filesByFolder = archive.Entries.Where(e => !e.FullName.EndsWith("/", StringComparison.Ordinal))
+                        .ToLookup(e => Path.GetDirectoryName(e.FullName), StringComparer.OrdinalIgnoreCase);
+                    var topicIds = new HashSet<Guid>();
+                    Guid? duplicate = null;
                     var rowNumber = 0;
                     foreach (var topicEntry in topicEntries)
                     {
                         rowNumber++;
                         try
                         {
-                            rows.Add(ReadTopicPreview(
-                                archive,
-                                topicEntry,
-                                rowNumber,
-                                knownSources));
+                            var markup = ReadXmlEntry(topicEntry);
+                            var topic = Child(markup.Root, "Topic");
+                            if (Guid.TryParse((string)topic?.Attribute("Guid"), out var id) && !topicIds.Add(id)) duplicate = id;
+                            var row = ReadTopicPreview(archive, topicEntry, markup, rowNumber, knownSources);
+                            var fields = new List<string>();
+                            foreach (var entry in filesByFolder[Path.GetDirectoryName(topicEntry.FullName)].OrderBy(e => e.FullName, StringComparer.Ordinal))
+                            {
+                                fields.Add(Path.GetFileName(entry.FullName));
+                                using var stream = entry.Open();
+                                fields.Add(ContentIdentity.Digest(stream));
+                            }
+                            row.ContentDigest = Convert.ToBase64String(ContentIdentity.HashFields("bcf-topic-files", fields));
+                            rows.Add(row);
                         }
                         catch (Exception exception) when (IsTopicDataError(exception))
                         {
@@ -117,6 +129,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.Bcf
                                 false));
                         }
                     }
+                    if (duplicate.HasValue) throw new InvalidDataException("Duplicate BCF topic GUID in archive: " + duplicate);
                 }
             }
             catch (XmlException exception)
@@ -265,10 +278,10 @@ namespace BIMIssueManager.AddIn.Infrastructure.Bcf
         private static BcfImportRow ReadTopicPreview(
             ZipArchive archive,
             ZipArchiveEntry markupEntry,
+            XDocument markup,
             int rowNumber,
             ISet<string> knownSources)
         {
-            var markup = ReadXmlEntry(markupEntry);
             var topic = Child(markup.Root, "Topic");
             if (topic == null)
             {
@@ -1414,13 +1427,19 @@ namespace BIMIssueManager.AddIn.Infrastructure.Bcf
                     ? DateTime.SpecifyKind(parsedDate, DateTimeKind.Utc)
                     : DateTime.UtcNow;
 
+                Guid? legacy = null;
                 Guid commentId;
-                if (!Guid.TryParse((string)element.Attribute("Guid"), out commentId) || commentId == Guid.Empty)
+                var declared = (string)element.Attribute("Guid");
+                if (string.IsNullOrEmpty(declared))
                 {
-                    commentId = ImportIdentity.For(issueId.ToString("D"), "comment " + result.Count.ToString(InvariantCulture) + body);
+                    var ordinal = result.Count.ToString(InvariantCulture);
+                    legacy = ImportIdentity.For(issueId.ToString("D"), "comment " + ordinal + body);
+                    commentId = ContentIdentity.Id("bcf-comment", issueId.ToString("D"), ordinal, author ?? "", body);
                 }
-
-                result.Add(new IssueComment(commentId, issueId, author, body, createdAtUtc));
+                else if (!Guid.TryParse(declared, out commentId) || commentId == Guid.Empty)
+                    throw new InvalidDataException("Invalid BCF comment GUID.");
+                if (result.Any(c => c.Id == commentId)) throw new InvalidDataException("Duplicate BCF comment GUID.");
+                result.Add(new IssueComment(commentId, issueId, string.IsNullOrWhiteSpace(author) ? "BCF" : author, body, createdAtUtc, legacy));
             }
 
             return result;

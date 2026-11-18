@@ -588,7 +588,7 @@ namespace BIMIssueManager.AddIn.Presentation
 
             var modelName = ResolveDocumentDisplayName(document, modelKey);
 
-            if (_database != null && string.Equals(_modelKey, modelKey, StringComparison.OrdinalIgnoreCase))
+            if (_database != null && IssueDatabase.GetModelKeyHash(modelKey) == _database.ModelKeyHash)
             {
                 _database.RefreshLockStatus();
                 UpdateStorageStatusBadge();
@@ -652,7 +652,7 @@ namespace BIMIssueManager.AddIn.Presentation
 
             try
             {
-                if (!string.IsNullOrWhiteSpace(document.FileName))
+                if (DatabaseStorageResolver.IsAbsoluteModelPath(document.FileName))
                 {
                     return document.FileName;
                 }
@@ -661,42 +661,9 @@ namespace BIMIssueManager.AddIn.Presentation
 
             try
             {
-                if (!string.IsNullOrWhiteSpace(document.CurrentFileName))
+                if (DatabaseStorageResolver.IsAbsoluteModelPath(document.CurrentFileName))
                 {
                     return document.CurrentFileName;
-                }
-            }
-            catch { }
-
-            try
-            {
-                if (!string.IsNullOrWhiteSpace(document.SuggestedFileName))
-                {
-                    return document.SuggestedFileName;
-                }
-            }
-            catch { }
-
-            try
-            {
-                if (document.Models != null && document.Models.Count > 0)
-                {
-                    foreach (var model in document.Models)
-                    {
-                        if (!string.IsNullOrWhiteSpace(model.FileName))
-                        {
-                            return model.FileName;
-                        }
-                    }
-                }
-            }
-            catch { }
-
-            try
-            {
-                if (!string.IsNullOrWhiteSpace(document.Title))
-                {
-                    return document.Title;
                 }
             }
             catch { }
@@ -719,7 +686,7 @@ namespace BIMIssueManager.AddIn.Presentation
 
                 try
                 {
-                    if (!string.IsNullOrWhiteSpace(document.CurrentFileName))
+                    if (DatabaseStorageResolver.IsAbsoluteModelPath(document.CurrentFileName))
                     {
                         return Path.GetFileName(document.CurrentFileName);
                     }
@@ -778,7 +745,7 @@ namespace BIMIssueManager.AddIn.Presentation
         }
 
         internal IssueDatabase DatabaseFor(string key) =>
-            string.Equals(_modelKey, key, StringComparison.OrdinalIgnoreCase) ? _database : null;
+            !string.IsNullOrWhiteSpace(key) && _database?.ModelKeyHash == IssueDatabase.GetModelKeyHash(key) ? _database : null;
 
         private void WatchDocumentSaves(Document document)
         {
@@ -793,6 +760,34 @@ namespace BIMIssueManager.AddIn.Presentation
             if (_database == null || IsDisposed || _recoveryDocument != Autodesk.Navisworks.Api.Application.ActiveDocument) return;
             try
             {
+                var key = ResolveDocumentKey(_recoveryDocument);
+                if (string.IsNullOrWhiteSpace(key)) { DetachDocument(); return; }
+                if (IssueDatabase.GetModelKeyHash(key) != _database.ModelKeyHash)
+                {
+                    var source = _database;
+                    SetDocumentControlsEnabled(false);
+                    try
+                    {
+                        var settings = Loc.GetCurrentSettings();
+                        var target = DatabaseStorageResolver.Resolve(key, settings.StorageMode, settings.SharedStorageRootPath);
+                        if (target.IsFallbackToLocal) throw new IOException("Selected storage is unavailable.");
+                        if (!File.Exists(target.DatabasePath) && !source.IsReadOnly)
+                        {
+                            var choice = MessageBox.Show(this,
+                                "This document was saved at a new location. Clone its issues for the new model? Choose No to start a fresh database.",
+                                "Save As", MessageBoxButtons.YesNoCancel, MessageBoxIcon.Question);
+                            if (choice == DialogResult.Cancel) { DetachDocument(); return; }
+                            if (choice == DialogResult.Yes) source.CloneForModel(target.DatabasePath, key);
+                        }
+                    }
+                    catch
+                    {
+                        DetachDocument();
+                        throw;
+                    }
+                    AttachToActiveDocument();
+                    return;
+                }
                 var pending = DocumentRecovery.Recover(_database, _recoveryDocument, true);
                 if (_statusInfoLabel != null) _statusInfoLabel.Text = pending ?? Loc.Text("Connected", "เชื่อมต่อแล้ว");
             }
@@ -4916,6 +4911,7 @@ namespace BIMIssueManager.AddIn.Presentation
                     return;
                 }
 
+                var previewDatabase = _database;
                 SyncPackageAnalysis analysis = null;
                 try
                 {
@@ -4924,7 +4920,7 @@ namespace BIMIssueManager.AddIn.Presentation
                         _modelKey,
                         _modelDisplayName ?? _modelKey);
 
-                    if (!analysis.IsExactModelHashMatch && !analysis.IsFileNameMatch)
+                    if (!analysis.IsExactModelHashMatch)
                     {
                         var confirm = MessageBox.Show(
                             this,
@@ -4940,9 +4936,11 @@ namespace BIMIssueManager.AddIn.Presentation
                         {
                             return;
                         }
+                        analysis.CrossModelApproved = true;
                     }
 
-                    using (var mergeForm = new SyncMergePreviewForm(_syncService, analysis))
+                    using (var mergeForm = new SyncMergePreviewForm(_syncService, analysis, () =>
+                        DocumentRecovery.Key(previewDatabase, Autodesk.Navisworks.Api.Application.ActiveDocument)))
                     {
                         if (mergeForm.ShowDialog(this) == DialogResult.OK && mergeForm.MergeResult != null)
                         {
@@ -6373,10 +6371,7 @@ namespace BIMIssueManager.AddIn.Presentation
                 return null;
             }
 
-            if (!string.Equals(
-                document.FileName,
-                _modelKey,
-                StringComparison.OrdinalIgnoreCase))
+            if (_database == null || IssueDatabase.GetModelKeyHash(document.FileName) != _database.ModelKeyHash)
             {
                 if (showMessages)
                 {
@@ -6853,6 +6848,8 @@ namespace BIMIssueManager.AddIn.Presentation
 
             try
             {
+                DocumentRecovery.Key(_database, document);
+                if (!_database.OwnsViewpoint(issue.Id, viewpointId)) return false;
                 if (!ViewpointLibrary.TryRename(document, issue))
                 {
                     ShowViewpointRenameWarning(
@@ -6990,7 +6987,7 @@ namespace BIMIssueManager.AddIn.Presentation
                         imagesByIssueId,
                         dialog.FileName,
                         imageMode,
-                        _customFieldDefinitions);
+                        _customFieldDefinitions, _database.Owner.ModelId, _database.Owner.DatabaseId);
                     MessageBox.Show(
                         this,
                         Loc.TextFormat(
@@ -7039,13 +7036,15 @@ namespace BIMIssueManager.AddIn.Presentation
                     return;
                 }
 
+                var previewDatabase = _database;
                 IList<IssueExcelImportRow> previewRows = null;
                 try
                 {
                     previewRows = _excelService.ReadImportPreview(
                         dialog.FileName,
                         _database.GetAll(),
-                        _customFieldDefinitions);
+                        _customFieldDefinitions,
+                        _database.GetDeletedIssueTombstones().Select(t => t.IssueId), _database.Owner.ModelId, _database.Owner.DatabaseId);
                 }
                 catch (ArgumentException exception)
                 {
@@ -7088,7 +7087,8 @@ namespace BIMIssueManager.AddIn.Presentation
                     var importedCount = -1;
                     RunStorageAction(() =>
                     {
-                        importedCount = _database.AddImportedIssues(
+                        DocumentRecovery.Key(previewDatabase, Autodesk.Navisworks.Api.Application.ActiveDocument);
+                        importedCount = previewDatabase.AddImportedIssues(
                             preview.ImportableIssues,
                             out skippedDuplicates);
                     });
@@ -7349,6 +7349,7 @@ namespace BIMIssueManager.AddIn.Presentation
                     return;
                 }
 
+                var previewDatabase = _database;
                 IList<BcfImportRow> previewRows;
                 try
                 {
@@ -7357,6 +7358,8 @@ namespace BIMIssueManager.AddIn.Presentation
                         _database.GetAll().Where(i => i.SourceType != IssueSourceType.Bcf ||
                             i.Id != ImportIdentity.For("BCF topic", i.SourceReference) ||
                             _database.HistoryExists(i.Id, ImportIdentity.For("BCF completed", i.Id.ToString("D")))));
+                    foreach (var row in previewRows.Where(r => r.ContentDigest != null))
+                        _database.VerifyBcfTopic(Guid.Parse(row.TopicGuid), row.ContentDigest, false);
                 }
                 catch (Exception exception) when (IsBcfOperationError(exception))
                 {
@@ -7391,8 +7394,12 @@ namespace BIMIssueManager.AddIn.Presentation
                             Issue existing;
                             try
                             {
-                                DocumentRecovery.CheckActive(document);
+                                if (!ReferenceEquals(previewDatabase, _database)) throw new InvalidOperationException("Document changed during BCF import.");
+                                DocumentRecovery.Key(previewDatabase, document);
                                 existing = _database.GetAll().FirstOrDefault(i => i.Id == row.Issue.Id);
+                                if (existing != null && (existing.SourceType != IssueSourceType.Bcf || existing.SourceReference != row.Issue.SourceReference))
+                                    throw new InvalidDataException("BCF topic conflicts with another issue.");
+                                _database.VerifyBcfTopic(Guid.Parse(row.TopicGuid), row.ContentDigest, true);
                                 if (existing == null && (_database.GetDeletedIssueTombstones().Any(t => t.IssueId == row.Issue.Id) ||
                                     !_database.AddFromSource(row.Issue)))
                                 {
@@ -7459,11 +7466,7 @@ namespace BIMIssueManager.AddIn.Presentation
                                 try
                                 {
                                     var saved = _database.GetIssueImages(row.Issue.Id).FirstOrDefault(i => i.Id == imageId);
-                                    if (saved != null)
-                                    {
-                                        if (!File.Exists(_imageService.GetImagePath(saved))) throw new IOException("Registered snapshot file is missing.");
-                                        continue;
-                                    }
+
                                     using (var stream = new MemoryStream(snapshot, false))
                                     using (var image = Image.FromStream(stream))
                                     using (var bitmap = new Bitmap(image))
@@ -7471,7 +7474,7 @@ namespace BIMIssueManager.AddIn.Presentation
                                         _imageService.AddSnapshot(row.Issue.Id, bitmap, imageId);
                                     }
 
-                                    snapshotCount++;
+                                    if (saved == null) snapshotCount++;
                                 }
                                 catch (Exception exception) when (IsImageOperationError(exception))
                                 {

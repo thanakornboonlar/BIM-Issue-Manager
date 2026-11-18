@@ -5,6 +5,7 @@ namespace BIMIssueManager.AddIn.Domain
     public sealed class IssueComment
     {
         public Guid Id { get; }
+        internal Guid? LegacyImportId { get; }
         public Guid IssueId { get; }
         public string Author { get; }
         public string Body { get; }
@@ -20,7 +21,7 @@ namespace BIMIssueManager.AddIn.Domain
             Guid issueId,
             string author,
             string body,
-            DateTime createdAtUtc)
+            DateTime createdAtUtc, Guid? legacyImportId = null)
         {
             if (id == Guid.Empty)
             {
@@ -51,6 +52,7 @@ namespace BIMIssueManager.AddIn.Domain
             }
 
             Id = id;
+            LegacyImportId = legacyImportId;
             IssueId = issueId;
             Author = resolvedAuthor.Trim();
             Body = body.Trim();

@@ -25,11 +25,12 @@ namespace BIMIssueManager.RegressionTests
         {
             if (args.Length == 3 && args[0] == "--lock-worker") return LockWorker(args[1], args[2]);
             if (args.Length == 3 && args[0] == "--media-crash") return MediaCrashWorker(args[1], args[2]);
+            RunIdentityTests();
             RunRecoveryTests();
             RunSharedStorageTests();
-            Run("Fresh database initializes at v17", scope =>
-                Equal(17L, Scalar(scope.Database.DatabasePath, "SELECT Version FROM SchemaInfo")));
-            for (var version = 1; version <= 17; version++)
+            Run("Fresh database initializes at v18", scope =>
+                Equal(18L, Scalar(scope.Database.DatabasePath, "SELECT Version FROM SchemaInfo")));
+            for (var version = 1; version <= 18; version++)
             {
                 var captured = version;
                 Run("Initialization upgrades v" + captured, scope => TestInitialization(scope, captured));
@@ -37,7 +38,7 @@ namespace BIMIssueManager.RegressionTests
             foreach (var version in new[] { 8, 10, 16, 17 })
             {
                 var captured = version;
-                Run("Restore v" + captured + " preserves data and supports v17 writes",
+                Run("Restore v" + captured + " preserves data and supports current writes",
                     scope => TestRestore(scope, captured));
             }
             foreach (var version in new[] { 8, 16 })
@@ -51,7 +52,7 @@ namespace BIMIssueManager.RegressionTests
             }
             Run("Reject manifest/schema mismatch", scope => TestRejectedRestore(scope, 16, "", 17));
             Run("Reject future schema", scope => TestRejectedRestore(scope, 17,
-                "UPDATE SchemaInfo SET Version=18;", 18));
+                "UPDATE SchemaInfo SET Version=19;", 19));
             Run("Reject v17 missing snapshots", scope => TestRejectedRestore(scope, 17,
                 "DROP TABLE ClashTestSnapshots;", 17));
             Run("Reject v17 missing comments", scope => TestRejectedRestore(scope, 17,
@@ -187,6 +188,8 @@ namespace BIMIssueManager.RegressionTests
             Directory.CreateDirectory(directory);
             var staged = Path.Combine(directory, "issues.db");
             File.Copy(CreateFixture(scope, version), staged);
+            if (omitImage)
+                using (var c = Open(staged)) IssueDatabaseMigrator.Migrate(c, scope.Database.Owner);
             var attachments = Path.Combine(directory, "attachments");
             Directory.CreateDirectory(attachments);
             if (!omitImage) WriteFile(Path.Combine(attachments, ImageRelativePath()), "fixture image");
@@ -236,7 +239,7 @@ namespace BIMIssueManager.RegressionTests
             var path = Path.Combine(scope.Root, Guid.NewGuid().ToString("N") + ".db");
             var scripts = Directory.GetFiles(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "Fixtures"), "*.sql")
                 .OrderBy(file => file, StringComparer.Ordinal).ToArray();
-            Equal(17, scripts.Length);
+            Equal(18, scripts.Length);
             for (var schema = 1; schema <= version; schema++)
             {
                 Execute(path, File.ReadAllText(scripts[schema - 1]));
@@ -267,7 +270,14 @@ namespace BIMIssueManager.RegressionTests
                     + "INSERT INTO SyncHistoryLog (Id,Direction,OccurredAtUtc) VALUES ('" + ImageId + "','Export','" + Stamp + "');"
                     + "INSERT INTO DeletedIssueTombstones (IssueId,DeletedAtUtc) VALUES ('" + ImageId + "','" + Stamp + "');");
             }
-            if (version == 17)
+            if (version == 18)
+            {
+                using var connection = Open(path);
+                using var transaction = connection.BeginTransaction();
+                scope.Database.Owner.Write(connection, transaction);
+                transaction.Commit();
+            }
+            if (version >= 17)
                 Execute(path, "INSERT INTO ClashTestSnapshots (TestOrder,TestGuid,TestName,CapturedAtUtc)"
                     + " VALUES (0,'" + ImageId + "','Historical test','" + Stamp + "');");
             Equal((long)version, Scalar(path, "SELECT Version FROM SchemaInfo"));
@@ -297,8 +307,8 @@ namespace BIMIssueManager.RegressionTests
 
         private static void AssertCurrent(string path)
         {
-            Equal(17, IssueDatabase.CurrentSchemaVersion);
-            Equal(17L, Scalar(path, "SELECT Version FROM SchemaInfo"));
+            Equal(18, IssueDatabase.CurrentSchemaVersion);
+            Equal(18L, Scalar(path, "SELECT Version FROM SchemaInfo"));
             Equal("ok", Scalar(path, "PRAGMA integrity_check;"));
             Equal(1L, Scalar(path, "SELECT COUNT(*) FROM sqlite_master WHERE name='ClashTestSnapshots'"));
         }

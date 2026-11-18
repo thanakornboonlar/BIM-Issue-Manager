@@ -8,7 +8,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
     /// <summary>Upgrades an existing database atomically to the application's current schema.</summary>
     internal static class IssueDatabaseMigrator
     {
-        internal static void Migrate(SQLiteConnection connection)
+        internal static void Migrate(SQLiteConnection connection, DatabaseOwner owner = null, Action fence = null)
         {
             // One transaction covers every step, including table rebuilds and the version stamp.
             // A failed upgrade leaves the original schema and data available for recovery.
@@ -40,6 +40,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
                         case 14: MigrateVersion14To15(connection, transaction); break;
                         case 15: MigrateVersion15To16(connection, transaction); break;
                         case 16: MigrateVersion16To17(connection, transaction); break;
+                        case 17: MigrateVersion17To18(connection, transaction, owner); break;
                         default:
                             throw new InvalidDataException("No migration exists for schema version " + version + ".");
                     }
@@ -58,7 +59,67 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
                     throw new InvalidDataException("Migration did not reach the current database schema.");
                 }
 
+                fence?.Invoke();
                 transaction.Commit();
+            }
+        }
+
+        private static void MigrateVersion17To18(SQLiteConnection connection, SQLiteTransaction transaction, DatabaseOwner owner)
+        {
+            if (owner == null) throw new InvalidDataException("Legacy database requires a model binding.");
+            using (var cmd = connection.CreateCommand())
+            {
+                cmd.Transaction = transaction;
+                cmd.CommandText = @"CREATE TABLE DatabaseOwner(Id INTEGER PRIMARY KEY CHECK(Id=1), ModelId TEXT NOT NULL, DatabaseId TEXT NOT NULL, ModelPathHash TEXT NOT NULL, StorageHash TEXT NOT NULL);
+                    CREATE TABLE StorageTransfer(Id INTEGER PRIMARY KEY CHECK(Id=1), Destination TEXT NOT NULL, TargetModel TEXT NOT NULL, Published INTEGER NOT NULL DEFAULT 0);
+                    CREATE TABLE IdentityHistory(Id TEXT PRIMARY KEY, Kind TEXT NOT NULL, PreviousDatabaseId TEXT NOT NULL, PreviousModelId TEXT NOT NULL, PreviousStorage TEXT NOT NULL, CreatedUtc TEXT NOT NULL);
+                    CREATE TABLE OwnedViewpoints(IssueId TEXT PRIMARY KEY, ViewpointId TEXT NOT NULL UNIQUE);
+                    CREATE TABLE BcfTopics(Id TEXT PRIMARY KEY, Digest TEXT NOT NULL);
+                    CREATE TABLE SyncPackages(Id TEXT PRIMARY KEY, Digest TEXT NOT NULL);
+                    ALTER TABLE DeletedIssueTombstones ADD COLUMN OriginDatabase TEXT;
+                    ALTER TABLE DeletedIssueTombstones ADD COLUMN OriginModel TEXT;
+                    ALTER TABLE DeletedIssueTombstones ADD COLUMN SourceType TEXT;
+                    ALTER TABLE DeletedIssueTombstones ADD COLUMN SourceReference TEXT;
+                    CREATE TRIGGER PreventIssueResurrection BEFORE INSERT ON Issues WHEN EXISTS
+                    (SELECT 1 FROM DeletedIssueTombstones WHERE IssueId=NEW.Id OR
+                    (SourceReference<>'' AND SourceType=NEW.SourceType AND (SourceReference=NEW.SourceReference OR
+                    (SourceType='Clash' AND NEW.SourceReference LIKE 'ClashGroup/%' AND SourceReference='Clash/' || substr(NEW.SourceReference,12)))))
+                    BEGIN SELECT RAISE(ABORT,'Deleted issue identity cannot be reused'); END;
+                    UPDATE SchemaInfo SET Version=18 WHERE Id=1;";
+                cmd.ExecuteNonQuery();
+            }
+            NormalizeSources(connection, transaction);
+            owner.Write(connection, transaction);
+            using (var origins = connection.CreateCommand())
+            {
+                origins.Transaction = transaction;
+                origins.CommandText = "UPDATE DeletedIssueTombstones SET OriginDatabase=(SELECT DatabaseId FROM DatabaseOwner), OriginModel=(SELECT ModelId FROM DatabaseOwner)";
+                origins.ExecuteNonQuery();
+            }
+        }
+
+        private static void NormalizeSources(SQLiteConnection connection, SQLiteTransaction transaction)
+        {
+            using var select = connection.CreateCommand();
+            select.Transaction = transaction;
+            select.CommandText = "SELECT Id,SourceType,SourceReference FROM Issues WHERE SourceReference IS NOT NULL";
+            var changes = new System.Collections.Generic.Dictionary<string,string>();
+            using (var rows = select.ExecuteReader())
+                while (rows.Read())
+                {
+                    if (!Enum.TryParse(rows.GetString(1), out Domain.IssueSourceType type)) continue;
+                    var old = rows.GetString(2);
+                    var key = Domain.SourceIdentity.Normalize(type, old);
+                    if (old != key) changes.Add(rows.GetString(0), key);
+                }
+            foreach (var change in changes)
+            {
+                using var update = connection.CreateCommand();
+                update.Transaction = transaction;
+                update.CommandText = "UPDATE Issues SET SourceReference=@key WHERE Id=@id";
+                update.Parameters.AddWithValue("@id", change.Key);
+                update.Parameters.AddWithValue("@key", change.Value);
+                update.ExecuteNonQuery();
             }
         }
 

@@ -82,10 +82,16 @@ namespace BIMIssueManager.AddIn.Infrastructure.Images
             var imageId = importId ?? Guid.NewGuid();
             if (importId.HasValue)
             {
+                _database.HasMediaReference(true, issueId, imageId, IssueDatabase.GetRelativeImagePath(issueId, imageId));
                 var existing = _database.GetIssueImages(issueId).SingleOrDefault(i => i.Id == imageId);
                 if (existing != null)
                 {
                     if (!File.Exists(GetImagePath(existing))) throw new IOException("Imported snapshot file is missing.");
+                    using var encoded = new MemoryStream();
+                    snapshot.Save(encoded, ImageFormat.Png);
+                    encoded.Position = 0;
+                    if (ContentIdentity.Digest(encoded) != ContentIdentity.DigestFile(GetImagePath(existing)))
+                        throw new InvalidDataException("Snapshot identity conflict.");
                     return existing;
                 }
             }

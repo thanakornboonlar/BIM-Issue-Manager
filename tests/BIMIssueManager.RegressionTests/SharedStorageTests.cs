@@ -71,7 +71,9 @@ namespace BIMIssueManager.RegressionTests
                 Directory.CreateDirectory(Path.GetDirectoryName(key));
                 var destination = DatabaseStorageResolver.TryResolveSiblingPath(key);
                 Directory.CreateDirectory(Path.GetDirectoryName(destination));
-                File.Copy(scope.Database.DatabasePath, destination);
+                var fixture = new DatabaseLocationInfo { DatabasePath = destination, RequestedMode = DatabaseStorageMode.LocalAppData,
+                    EffectiveMode = DatabaseStorageMode.LocalAppData };
+                using (var seed = new IssueDatabase(key, DatabaseStorageMode.LocalAppData, null, fixture)) seed.Add(new Issue("Cloud replica"));
                 using var db = new IssueDatabase(key, DatabaseStorageMode.SharedSiblingFolder);
                 True(db.IsReadOnly && !db.TryAcquireWriteLock(true), "Replicas cannot coordinate ownership");
             });

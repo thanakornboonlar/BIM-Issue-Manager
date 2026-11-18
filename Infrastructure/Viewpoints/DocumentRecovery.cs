@@ -17,20 +17,37 @@ namespace BIMIssueManager.AddIn.Infrastructure.Viewpoints
         private static string Folder(IssueDatabase db) => Path.Combine(Path.GetDirectoryName(db.DatabasePath), ".bim-document");
         private static string Record(IssueDatabase db, Guid issue) => Path.Combine(Folder(db), issue.ToString("N") + ".xml");
 
+        internal static void VerifyScope(IssueDatabase db)
+        {
+            var folder = Folder(db);
+            CheckFile(folder);
+            if (!Directory.Exists(folder)) return;
+            var records = Directory.EnumerateFiles(folder, "*.xml*").Take(513).ToArray();
+            if (records.Length > 512) throw new InvalidDataException("Too many viewpoint records.");
+            foreach (var record in records)
+            {
+                CheckFile(record);
+                MediaJournal.VerifyTemporaryRecord(record, db, true);
+            }
+        }
+
         internal static void CheckActive(Document doc)
         {
             if (doc == null || doc != Application.ActiveDocument)
                 throw new InvalidOperationException("The active Navisworks document changed. Reopen the original model.");
         }
 
-        private static string Key(IssueDatabase db, Document doc)
+        internal static string Key(IssueDatabase db, Document doc)
         {
             CheckActive(doc);
             var key = doc.FileName;
             if (string.IsNullOrWhiteSpace(key)) key = doc.CurrentFileName;
-            if (string.IsNullOrWhiteSpace(key)) key = doc.SuggestedFileName;
-            if (string.IsNullOrWhiteSpace(key) && doc.Models.Count > 0) key = doc.Models.First().FileName;
-            if (string.IsNullOrWhiteSpace(key)) throw new InvalidOperationException("Save the model before linking its viewpoint.");
+            return ValidateDocumentKey(db, key);
+        }
+
+        internal static string ValidateDocumentKey(IssueDatabase db, string key)
+        {
+            if (!DatabaseStorageResolver.IsAbsoluteModelPath(key)) throw new InvalidOperationException("Save the model before linking its viewpoint.");
             var hash = IssueDatabase.GetModelKeyHash(key);
             if (hash != db.ModelKeyHash) throw new InvalidOperationException("The open model differs from the issue database.");
             return hash;
@@ -53,6 +70,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.Viewpoints
             var temp = path + ".new";
             CheckFile(temp);
             // The writer holds the operation lock. An unpublished update never authorized a document edit.
+            if (File.Exists(temp)) MediaJournal.VerifyTemporaryRecord(temp, db, true);
             File.Delete(temp);
             using (var stream = new FileStream(temp, FileMode.CreateNew, FileAccess.Write, FileShare.None))
             {
@@ -74,7 +92,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.Viewpoints
             if (File.Exists(path)) throw new IOException("Pending viewpoint operation. Review recovery at " + path);
             if (Directory.EnumerateFiles(folder, "*.xml").Take(256).Count() >= 256)
                 throw new IOException("Too many pending viewpoint operations at " + folder);
-            var record = new XElement("viewpoint", new XAttribute("kind", kind), new XAttribute("phase", "prepared"),
+            var record = new XElement("viewpoint", new XAttribute("database", db.Owner.DatabaseId), new XAttribute("storage", db.Owner.StorageHash), new XAttribute("kind", kind), new XAttribute("phase", "prepared"),
                 new XAttribute("operation", Guid.NewGuid()), new XAttribute("owner", db.RecoverySession),
                 new XAttribute("utc", DateTime.UtcNow.ToString("O")), new XAttribute("model", model),
                 new XAttribute("issue", issue.Id), new XAttribute("old", Guid.TryParse(issue.ViewpointReference, out var old) ? old : Guid.Empty),
@@ -98,13 +116,14 @@ namespace BIMIssueManager.AddIn.Infrastructure.Viewpoints
             var old = (Guid)record.Attribute("old");
             db.EnsureWritable();
             SavedViewpoint saved = null;
-            if (replace && old != Guid.Empty && !ReferencedByAnother(db, issue.Id, old))
+            Key(db, doc);
+            if (replace && db.OwnsViewpoint(issue.Id, old) && !ReferencedByAnother(db, issue.Id, old))
                 saved = view == null ? ViewpointLibrary.ReplaceFromCurrentView(doc, old, token)
                     : ViewpointLibrary.ReplaceFromViewpoint(doc, old, view, token);
             if (saved == null)
             {
                 db.EnsureWritable();
-                CheckActive(doc);
+                Key(db, doc);
                 saved = view == null ? ViewpointLibrary.SaveFromCurrentView(doc, token)
                     : ViewpointLibrary.SaveFromViewpoint(doc, view, token);
             }
@@ -113,9 +132,10 @@ namespace BIMIssueManager.AddIn.Infrastructure.Viewpoints
             record.SetAttributeValue("phase", "document");
             var path = Record(db, issue.Id);
             Write(db, path, record, true);
-            CheckActive(doc);
+            Key(db, doc);
             db.UpdateViewpointReference(issue.Id, saved.Guid.ToString("D"));
             db.EnsureWritable();
+            Key(db, doc);
             if (!ViewpointLibrary.TryRename(doc, saved.Guid, name)) throw new IOException("Viewpoint linked. Name update pending at " + path);
             File.Delete(path);
             return saved;
@@ -126,7 +146,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.Viewpoints
 
         internal static void PrepareDelete(IssueDatabase db, Issue issue)
         {
-            if (Guid.TryParse(issue.ViewpointReference, out _)) Start(db, issue, "delete");
+            if (Guid.TryParse(issue.ViewpointReference, out var view) && db.OwnsViewpoint(issue.Id, view)) Start(db, issue, "delete");
         }
 
         internal static string Recover(IssueDatabase db, Document doc, bool afterModelSave = false)
@@ -148,13 +168,14 @@ namespace BIMIssueManager.AddIn.Infrastructure.Viewpoints
                 var name = Path.GetFileName(temp);
                 if (!Guid.TryParseExact(name.Substring(0, name.Length - ".xml.new".Length), "N", out _))
                     throw new InvalidDataException("Unexpected temporary viewpoint record: " + temp);
+                MediaJournal.VerifyTemporaryRecord(temp, db, true);
                 db.EnsureWritable();
                 File.Delete(temp);
             }
             foreach (var path in files)
             {
                 db.EnsureWritable();
-                CheckActive(doc);
+                Key(db, doc);
                 CheckFile(path);
                 if (new FileInfo(path).Length > 4096) throw new InvalidDataException("Oversized viewpoint journal: " + path);
                 using var input = XmlReader.Create(path, new XmlReaderSettings { DtdProcessing = DtdProcessing.Prohibit, XmlResolver = null, MaxCharactersInDocument = 4096 });
@@ -163,20 +184,20 @@ namespace BIMIssueManager.AddIn.Infrastructure.Viewpoints
                 catch (XmlException e) { throw new InvalidDataException("Unreadable viewpoint record: " + path, e); }
                 input.Close();
                 var kind = (string)record.Attribute("kind");
-                if (record.Name != "viewpoint" || (kind != "save" && kind != "delete") ||
+                if ((string)record.Attribute("database") != db.Owner.DatabaseId.ToString("D") || (string)record.Attribute("storage") != db.Owner.StorageHash || record.Name != "viewpoint" || (kind != "save" && kind != "delete") ||
                     !Guid.TryParse((string)record.Attribute("issue"), out var issue) || path != Record(db, issue) ||
                     !Guid.TryParse((string)record.Attribute("old"), out var old) ||
                     !Guid.TryParse((string)record.Attribute("new"), out var next) ||
-                    !Guid.TryParse((string)record.Attribute("operation"), out var op) ||
+                    !Guid.TryParse((string)record.Attribute("operation"), out var op) || op == Guid.Empty ||
                     !Guid.TryParse((string)record.Attribute("owner"), out _) ||
                     !DateTime.TryParseExact((string)record.Attribute("utc"), "O", CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out _) ||
                     ((string)record.Attribute("phase") != "prepared" && (string)record.Attribute("phase") != "document"))
                     throw new InvalidDataException("Invalid viewpoint journal: " + path);
-                if ((string)record.Attribute("model") != model) continue;
+                if ((string)record.Attribute("model") != model) throw new InvalidDataException("Recovery belongs to another model.");
                 var current = db.GetAll().SingleOrDefault(i => i.Id == issue);
                 if (kind == "delete")
                 {
-                    if (current == null && !ReferencedByAnother(db, issue, old))
+                    if (current == null && db.OwnsViewpoint(issue, old) && !ReferencedByAnother(db, issue, old))
                     {
                         if (ViewpointLibrary.TryResolveByGuid(doc.SavedViewpoints, old) != null)
                         {

@@ -479,7 +479,7 @@ namespace BIMIssueManager.AddIn.Presentation.Localization
                 ["Merge.AppendNote"] = "Append-only safety: +{0} comment(s), +{1} snapshot(s), +{2} file(s) will be added without erasing local history.",
                 ["Merge.ApplyButton"] = "Apply Merge to Database",
                 ["Merge.CompletedNotice"] = "Merge complete: +{0} added, {1} updated/merged, {2} deleted.",
-                ["Merge.ModelMismatchConfirm"] = "This .bimsync package was created from model '{0}', which differs from the currently open model '{1}'. Continue merging anyway?",
+                ["Merge.ModelMismatchConfirm"] = "Package {0} belongs to a different model or database than {1}. Import new issues as Manual without document links? Existing issues and deletions are excluded.",
 
                 // Storage Mode & Read-Only Lock (Phase 4C-1)
                 ["Storage.SectionTitle"] = "2. DATABASE STORAGE MODE (SHARED LAN / LOCAL)",
@@ -500,7 +500,7 @@ namespace BIMIssueManager.AddIn.Presentation.Localization
                 ["Storage.ReadOnlyBanner"] = "Read-Only Mode Active: {0}",
                 ["Storage.ReadOnlyBlocked"] = "Database is open in Read-Only mode ({0}). Editing is disabled to protect team data.",
                 ["Storage.CustomPathRequired"] = "Please select or enter a valid rooted shared folder path.",
-                ["Storage.MigratePrompt"] = "The shared database does not exist yet at:\n{0}\n\nCopy your current issues, snapshots, and attachments there now?",
+                ["Storage.MigratePrompt"] = "Move the issue database and its media to {0}? Moving preserves ownership and retires the source. Choose No to start a separate database.",
                 ["Storage.ModeApplied"] = "Storage mode updated and database reconnected.",
                 ["Storage.ForceUnlockConfirm"] = "Another teammate currently holds the write lock:\n{0}\n\nTaking over the lock can cause write conflicts if their Navisworks session is still actively saving changes. Continue anyway?",
                 ["Storage.ForceUnlockSuccess"] = "Write lock acquired cleanly. Editing is now enabled.",

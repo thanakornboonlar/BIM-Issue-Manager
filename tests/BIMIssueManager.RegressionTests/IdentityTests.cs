@@ -1,0 +1,358 @@
+using System;
+using System.Data.SQLite;
+using System.Drawing;
+using System.Globalization;
+using System.IO;
+using System.IO.Compression;
+using System.Linq;
+using BIMIssueManager.AddIn.Domain;
+using BIMIssueManager.AddIn.Infrastructure.Backup;
+using BIMIssueManager.AddIn.Infrastructure.Bcf;
+using BIMIssueManager.AddIn.Infrastructure.Excel;
+using BIMIssueManager.AddIn.Infrastructure.Images;
+using BIMIssueManager.AddIn.Infrastructure.SQLite;
+using BIMIssueManager.AddIn.Infrastructure.Sync;
+
+namespace BIMIssueManager.RegressionTests
+{
+    internal static partial class Program
+    {
+        private static void RunIdentityTests()
+        {
+            Run("Legacy group tombstone stops re-import under its newer typed key", scope =>
+            {
+                var test = Guid.NewGuid();
+                var result = Guid.NewGuid();
+                var old = new Issue("Original",sourceType:IssueSourceType.Clash,sourceReference:SourceIdentity.Clash(test,result,false));
+                scope.Database.AddFromSource(old);
+                scope.Database.DeleteIssue(old.Id);
+                Throws<SQLiteException>(() => scope.Database.AddFromSource(new Issue("Retry",sourceType:IssueSourceType.Clash,
+                    sourceReference:SourceIdentity.Clash(test,result,true))));
+                Equal(0,scope.Database.GetAll().Count);
+            });
+            Run("NWF and NWD with identical base names can hold separate databases", scope =>
+            {
+                var nwd = Path.ChangeExtension(scope.ModelKey,".nwd");
+                using var copy = new IssueDatabase(nwd,DatabaseStorageMode.SharedSiblingFolder);
+                True(copy.DatabasePath != scope.Database.DatabasePath,"distinct files");
+                True(copy.Owner.ModelId != scope.Database.Owner.ModelId,"distinct model IDs");
+            });
+            Run("Mapped drive canonicalization matches UNC without accessing a share", scope =>
+            {
+                var mapped = DatabaseStorageResolver.CanonicalPath(@"Z:\models\a.nwf", d => d == "Z:" ? @"\\host\share" : null);
+                Equal(@"\\host\share\models\a.nwf", mapped);
+                Equal(IssueDatabase.GetModelKeyHash(mapped), IssueDatabase.GetModelKeyHash(@"\\HOST\SHARE\models\a.nwf"));
+            });
+            Run("Document boundary rejects Save As before resolving any viewpoint GUID", scope =>
+            {
+                Equal(scope.Database.ModelKeyHash, BIMIssueManager.AddIn.Infrastructure.Viewpoints.DocumentRecovery.ValidateDocumentKey(scope.Database, scope.ModelKey));
+                Throws<InvalidOperationException>(() => BIMIssueManager.AddIn.Infrastructure.Viewpoints.DocumentRecovery.ValidateDocumentKey(scope.Database,Path.Combine(scope.Root,"save-as.nwf")));
+                Throws<InvalidOperationException>(() => BIMIssueManager.AddIn.Infrastructure.Viewpoints.DocumentRecovery.ValidateDocumentKey(scope.Database,""));
+            });
+            Run("Reader cannot clone or rebind storage", scope =>
+            {
+                using var reader = scope.OpenDatabase();
+                var key = Path.Combine(scope.Root,"other.nwf");
+                var target = DatabaseStorageResolver.TryResolveSiblingPath(key);
+                True(reader.IsReadOnly,"second session is reader");
+                Throws<InvalidOperationException>(() => reader.CloneForModel(target,key));
+                Throws<InvalidOperationException>(() => reader.RebindForModel(target,key));
+                True(!File.Exists(target),"reader did not publish files");
+            });
+            Run("Foreign media recovery preserves evidence across repeated startup", scope =>
+            {
+                var id = Guid.NewGuid();
+                var file = Path.Combine(Path.GetDirectoryName(scope.Database.DatabasePath),".bim-recovery", id.ToString("N")+".xml");
+                var record = "<media database='"+Guid.NewGuid()+"' storage='"+scope.Database.Owner.StorageHash+
+                    "' kind='add' id='"+id+"' owner='"+Guid.NewGuid()+"' utc='"+DateTime.UtcNow.ToString("O")+"' phase='prepared'><path>images/"+id+"/"+id+".png</path></media>";
+                WriteFile(file,record);
+                scope.Database.Dispose();
+                for (int i = 0; i < 2; i++)
+                {
+                    Throws<InvalidDataException>(() => scope.OpenDatabase());
+                    Equal(record,File.ReadAllText(file));
+                }
+            });
+            Run("Clash source canonicalization preserves legacy case aliases and group scope", scope =>
+            {
+                var test = Guid.NewGuid();
+                var result = Guid.NewGuid();
+                var key = SourceIdentity.Clash(test,result,false);
+                var group = SourceIdentity.Clash(test,result,true);
+                var fixture = CreateFixture(scope,17);
+                Execute(fixture,"UPDATE Issues SET SourceReference='"+key.ToUpperInvariant()+"'");
+                scope.Database.Dispose();
+                File.Copy(fixture,scope.Database.DatabasePath,true);
+                using var migrated = scope.OpenDatabase();
+                Equal(key,migrated.GetAll().Single().SourceReference);
+                True(migrated.ContainsSourceReference(IssueSourceType.Clash,key.ToUpperInvariant()),"legacy lookup");
+                True(!migrated.ContainsSourceReference(IssueSourceType.Clash,group),"result and group differ");
+                Throws<InvalidDataException>(() => SourceIdentity.Clash(Guid.Empty,result,false));
+            });
+            Run("Scoped workbook preserves local GUIDs and isolates foreign clash references", scope =>
+            {
+                var excel = new IssueExcelService();
+                var path = Path.Combine(scope.Root,"scoped.xlsx");
+                var db = scope.Database;
+                var issue = new Issue("Clash",sourceType:IssueSourceType.Clash,sourceReference:"test:item");
+                excel.Export(new[] {issue}, new System.Collections.Generic.Dictionary<Guid,byte[]>(),path,
+                    ExcelImageExportMode.FloatingInCell,null,db.Owner.ModelId,db.Owner.DatabaseId);
+                var same = excel.ReadImportPreview(path,Array.Empty<Issue>(),null,null,db.Owner.ModelId,db.Owner.DatabaseId).Single().Issue;
+                Equal(issue.Id,same.Id);
+                Equal(IssueSourceType.Clash,same.SourceType);
+                var foreign = excel.ReadImportPreview(path,Array.Empty<Issue>(),null,null,Guid.NewGuid(),Guid.NewGuid()).Single().Issue;
+                Equal(IssueSourceType.Manual,foreign.SourceType);
+                Equal("",foreign.SourceReference);
+            });
+            Run("Foreign tombstone cannot delete a local issue with the same GUID", scope =>
+            {
+                var remote = scope.Database;
+                var issue = new Issue("Original");
+                remote.Add(issue);
+                remote.DeleteIssue(issue.Id);
+                var path = Path.Combine(scope.Root,"deleted.bimsync");
+                Sync(remote).ExportPackage(path,SyncExportScope.AllPublished,null,null,false,false,true,"test",scope.ModelKey);
+                var key = Path.Combine(scope.Root,"copy.nwf");
+                using var local = new IssueDatabase(key,DatabaseStorageMode.SharedSiblingFolder);
+                local.Add(new Issue(issue.Id,"Local","",IssueStatus.Open,IssuePriority.Normal,"",DateTime.UtcNow,DateTime.UtcNow));
+                var service = Sync(local);
+                var preview = service.AnalyzePackage(path,key,"copy");
+                try
+                {
+                    preview.CrossModelApproved = true;
+                    var entry = preview.Items.Single();
+                    entry.Included = true;
+                    entry.Decision = SyncResolutionDecision.DeleteLocal;
+                    Throws<InvalidDataException>(() => service.ApplyMerge(preview));
+                    Equal("Local",local.GetAll().Single().Title);
+                }
+                finally {IssueSyncService.CleanupAnalysis(preview);}
+            });
+            Run("Local-mode binding and shared reader respect the same owner metadata", scope =>
+            {
+                var location = new DatabaseLocationInfo { DatabasePath = Path.Combine(scope.Root,"local-test","issues.db"),
+                    RequestedMode = DatabaseStorageMode.LocalAppData, EffectiveMode = DatabaseStorageMode.LocalAppData };
+                using var db = new IssueDatabase(scope.ModelKey,DatabaseStorageMode.LocalAppData,null,location);
+                db.Add(new Issue("local"));
+                using var reopened = new IssueDatabase(scope.ModelKey,DatabaseStorageMode.LocalAppData,null,location);
+                Equal(db.Owner.DatabaseId,reopened.Owner.DatabaseId);
+                Equal("local",reopened.GetAll().Single().Title);
+            });
+            Run("Same issue GUID with different sync payload requires review", scope =>
+            {
+                var db = scope.Database;
+                var issue = new Issue("Before");
+                db.Add(issue);
+                var path = Path.Combine(scope.Root,"candidate.bimsync");
+                Sync(db).ExportPackage(path,SyncExportScope.AllPublished,null,null,false,false,false,"test",scope.ModelKey);
+                Execute(db.DatabasePath,"UPDATE Issues SET Title='Edited'");
+                var analysis = Sync(db).AnalyzePackage(path,scope.ModelKey,"test");
+                try
+                {
+                    Equal(SyncItemActionKind.Conflict,analysis.Items.Single().Kind);
+                    True(!analysis.Items.Single().Included,"review required");
+                    Equal(0,Sync(db).ApplyMerge(analysis).UpdatedCount);
+                    Equal("Edited",db.GetAll().Single().Title);
+                }
+                finally {IssueSyncService.CleanupAnalysis(analysis);}
+            });
+            Run("Path canonicalization includes location and normalizes Windows spelling", scope =>
+            {
+                var hash = IssueDatabase.GetModelKeyHash(scope.ModelKey);
+                Equal(hash, IssueDatabase.GetModelKeyHash(scope.ModelKey.ToUpperInvariant().Replace('\\','/') + "/"));
+                Equal(hash, IssueDatabase.GetModelKeyHash(Path.Combine(scope.Root, "unused", "..", "test-model.nwf")));
+                Equal(IssueDatabase.GetModelKeyHash(Path.GetFullPath("model.nwf")), IssueDatabase.GetModelKeyHash("model.nwf"));
+                True(hash != IssueDatabase.GetModelKeyHash(Path.Combine(scope.Root, "copy", "test-model.nwf")), "distinct folders");
+                Equal(IssueDatabase.GetModelKeyHash(@"\\SERVER\share\A.nwf"), IssueDatabase.GetModelKeyHash(@"\\server\SHARE\a.nwf"));
+                foreach (var key in new[] { "Untitled", @"C:relative.nwf", @"\current-drive.nwf" })
+                    Throws<IOException>(() => DatabaseStorageResolver.Resolve(key, DatabaseStorageMode.SharedSiblingFolder, null));
+            });
+            Run("Content IDs have a frozen vector across cultures and canonical Unicode", scope =>
+            {
+                var prior = CultureInfo.CurrentCulture;
+                try
+                {
+                    CultureInfo.CurrentCulture = new CultureInfo("tr-TR");
+                    var expected = Guid.Parse("2b61d441-fffd-fe40-85fb-2f4a63b51511");
+                    Equal(expected, ContentIdentity.Id("vector", "e\u0301", "a\r\nb"));
+                    True(expected != ContentIdentity.Id("vector", "É", "a\nb"), "case is significant");
+                    True(ContentIdentity.Id("x", "ab","c") != ContentIdentity.Id("x","a","bc"), "field boundaries");
+                    Throws<InvalidDataException>(() => ContentIdentity.Id("x", new string[] { null }));
+                    Throws<ArgumentException>(() => ImportIdentity.For("a\0b", "c"));
+                }
+                finally { CultureInfo.CurrentCulture = prior; }
+            });
+            Run("Wrong model and copied database cannot acquire data ownership", scope =>
+            {
+                var source = scope.Database;
+                var target = Path.Combine(scope.Root,"other.nwf");
+                var otherPath = DatabaseStorageResolver.TryResolveSiblingPath(target);
+                Directory.CreateDirectory(Path.GetDirectoryName(otherPath));
+                File.Copy(source.DatabasePath, otherPath);
+                Throws<InvalidDataException>(() => new IssueDatabase(target, DatabaseStorageMode.SharedSiblingFolder));
+                Equal(source.Owner.ModelId.ToString("D"), Scalar(otherPath,"SELECT ModelId FROM DatabaseOwner"));
+                Execute(source.DatabasePath, "UPDATE DatabaseOwner SET DatabaseId='" + Guid.NewGuid() + "'");
+                Throws<InvalidDataException>(() => source.Add(new Issue("Blocked")));
+                Equal(0L, Scalar(source.DatabasePath,"SELECT COUNT(*) FROM Issues"));
+            });
+            Run("Legacy ownership migration rolls back when writer fence fails", scope =>
+            {
+                var path = CreateFixture(scope,17);
+                using var c = Open(path);
+                Throws<IOException>(() => IssueDatabaseMigrator.Migrate(c, scope.Database.Owner, () => {throw new IOException("Lost lease");}));
+                Equal(17L, Scalar(path,"SELECT Version FROM SchemaInfo"));
+                Equal(0L, Scalar(path,"SELECT COUNT(*) FROM sqlite_master WHERE name='DatabaseOwner'"));
+            });
+            Run("Legacy adoption preserves unscoped recovery evidence", scope =>
+            {
+                var db = scope.Database.DatabasePath;
+                scope.Database.Dispose();
+                File.Copy(CreateFixture(scope,17), db, true);
+                var pending = Path.Combine(Path.GetDirectoryName(db),".bim-document","pending.xml");
+                WriteFile(pending,"legacy");
+                Throws<InvalidDataException>(() => scope.OpenDatabase());
+                Equal("legacy",File.ReadAllText(pending));
+                Equal(17L,Scalar(db,"SELECT Version FROM SchemaInfo"));
+            });
+            Run("Explicit clone isolates model links and audits lineage", scope =>
+            {
+                var db = scope.Database;
+                var issue = new Issue("Original",sourceType: IssueSourceType.Clash, sourceReference:"Clash/test/result");
+                db.AddFromSource(issue);
+                var target = Path.Combine(scope.Root,"copy.nwf");
+                db.CloneForModel(DatabaseStorageResolver.TryResolveSiblingPath(target), target);
+                var destination = DatabaseStorageResolver.TryResolveSiblingPath(target);
+                var published = Scalar(destination,"SELECT DatabaseId FROM DatabaseOwner");
+                db.CloneForModel(destination,target);
+                Equal(published,Scalar(destination,"SELECT DatabaseId FROM DatabaseOwner"));
+                using var cloned = new IssueDatabase(target, DatabaseStorageMode.SharedSiblingFolder);
+                True(cloned.Owner.ModelId != db.Owner.ModelId && cloned.Owner.DatabaseId != db.Owner.DatabaseId,"independent IDs");
+                Equal(issue.Id,cloned.GetAll().Single().Id);
+                Equal(IssueSourceType.Manual,cloned.GetAll().Single().SourceType);
+                Equal(db.Owner.DatabaseId.ToString("D"),Scalar(cloned.DatabasePath,"SELECT PreviousDatabaseId FROM IdentityHistory WHERE Kind='Clone'"));
+                Equal(IssueSourceType.Clash,db.GetAll().Single().SourceType);
+            });
+            Run("Storage move preserves identity and retires the source", scope =>
+            {
+                var db = scope.Database;
+                var target = Path.Combine(scope.Root,"new","issues.db");
+                Throws<IOException>(() => db.CopyDatabaseTo(Path.Combine(Path.GetDirectoryName(db.DatabasePath),"child","issues.db")));
+                Throws<IOException>(() => db.CopyDatabaseTo(Path.Combine(scope.Root,"issues.db")));
+                db.CopyDatabaseTo(target);
+                Equal(db.Owner.DatabaseId.ToString("D"), Scalar(target,"SELECT DatabaseId FROM DatabaseOwner"));
+                Throws<InvalidOperationException>(() => db.Add(new Issue("Stale writer")));
+                Equal(0L,Scalar(db.DatabasePath,"SELECT COUNT(*) FROM Issues"));
+            });
+            Run("Rename rebind preserves owner and rejects stale source", scope =>
+            {
+                var target = Path.Combine(scope.Root,"renamed.nwf");
+                scope.Database.RebindForModel(DatabaseStorageResolver.TryResolveSiblingPath(target), target);
+                using var rebound = new IssueDatabase(target, DatabaseStorageMode.SharedSiblingFolder);
+                Equal(scope.Database.Owner.ModelId,rebound.Owner.ModelId);
+                Equal(scope.Database.Owner.DatabaseId,rebound.Owner.DatabaseId);
+                Equal("Rebind",Scalar(rebound.DatabasePath,"SELECT Kind FROM IdentityHistory"));
+                Throws<InvalidOperationException>(() => scope.Database.Add(new Issue("Old model")));
+            });
+            Run("Current backup rejects another model and altered media", scope =>
+            {
+                var path = Path.Combine(scope.Root,"test.bimbackup");
+                SeedLive(scope);
+                scope.Backups.CreateBackup(path);
+                var other = Path.Combine(scope.Root,"other.nwf");
+                using var db = new IssueDatabase(other, DatabaseStorageMode.SharedSiblingFolder);
+                Throws<InvalidDataException>(() => new IssueBackupService(db,other).RestoreBackup(path));
+                Equal(0,db.GetAll().Count);
+                using (var archive = ZipFile.Open(path, ZipArchiveMode.Update))
+                {
+                    archive.GetEntry("attachments/live.txt").Delete();
+                    AddText(archive,"attachments/live.txt","changed");
+                }
+                Throws<InvalidDataException>(() => scope.Backups.RestoreBackup(path), e => e.Message.Contains("checksum"));
+                Equal("live bytes",File.ReadAllText(Path.Combine(scope.Database.ImageStorageDirectory,"live.txt")));
+            });
+            Run("Tombstone preserves source and prevents GUID or source reuse", scope =>
+            {
+                var db = scope.Database;
+                var issue = new Issue("Original",sourceType: IssueSourceType.Clash,sourceReference:"same");
+                db.AddFromSource(issue);
+                db.AddFromSource(new Issue("Separate",sourceType: IssueSourceType.Viewpoint,sourceReference:"same"));
+                db.DeleteIssue(issue.Id);
+                var retry = new Issue(issue.Id, "Retry", "", IssueStatus.Open, IssuePriority.Normal, "", DateTime.UtcNow, DateTime.UtcNow);
+                Throws<SQLiteException>(() => db.Add(retry));
+                Throws<SQLiteException>(() => db.AddFromSource(new Issue("Retry",sourceType:IssueSourceType.Clash,sourceReference:"same")));
+                Equal(db.Owner.DatabaseId.ToString("D"),db.GetDeletedIssueTombstones().Single().OriginDatabase);
+                Equal("Separate",db.GetAll().Single().Title);
+            });
+            Run("Excel reorders and resaves preserve item IDs", scope =>
+            {
+                var excel = new IssueExcelService();
+                var first = Path.Combine(scope.Root,"one.xlsx");
+                var second = Path.Combine(scope.Root,"two.xlsx");
+                var issues = new[] {new Issue("Alpha"),new Issue("Beta")};
+                excel.Export(issues,first);
+                excel.Export(issues.Reverse(),second);
+                var original = excel.ReadImportPreview(first,Array.Empty<Issue>()).Select(r => r.Issue).ToList();
+                var reordered = excel.ReadImportPreview(second,Array.Empty<Issue>()).Select(r => r.Issue).ToList();
+                True(original.Select(i => i.Id).OrderBy(x => x).SequenceEqual(reordered.Select(i => i.Id).OrderBy(x => x)), "stable row IDs");
+                Equal(2,scope.Database.AddImportedIssues(original,out _));
+                Equal(0,scope.Database.AddImportedIssues(reordered,out var skipped));
+                Equal(2,skipped);
+                Execute(scope.Database.DatabasePath,"UPDATE Issues SET Title='Edited'");
+                Throws<InvalidDataException>(() => scope.Database.AddImportedIssues(reordered,out _));
+            });
+            Run("Duplicate BCF topic IDs and changed BCF content are conflicts", scope =>
+            {
+                var path = Path.Combine(scope.Root,"test.bcfzip");
+                var topic = Guid.NewGuid();
+                using (var archive = ZipFile.Open(path,ZipArchiveMode.Create))
+                {
+                    AddText(archive,"bcf.version","<Version VersionId='2.1'/>");
+                    foreach (var folder in new[] {"one","two"})
+                        AddText(archive,folder+"/markup.bcf","<Markup><Topic Guid='"+topic+"'><Title>"+folder+"</Title></Topic></Markup>");
+                }
+                Throws<InvalidDataException>(() => new BcfService().ReadImportPreview(path,Array.Empty<Issue>()));
+                scope.Database.VerifyBcfTopic(topic,"first",true);
+                Throws<InvalidDataException>(() => scope.Database.VerifyBcfTopic(topic,"second",true));
+            });
+            Run("Media retry verifies both owner and content", scope =>
+            {
+                var first = new Issue("A");
+                var next = new Issue("B");
+                scope.Database.Add(first);
+                scope.Database.Add(next);
+                var images = new IssueImageService(scope.Database);
+                using var bitmap = new Bitmap(2,2);
+                var id = Guid.NewGuid();
+                images.AddSnapshot(first.Id,bitmap,id);
+                Throws<InvalidDataException>(() => images.AddSnapshot(next.Id,bitmap,id));
+                bitmap.SetPixel(0,0,Color.Red);
+                Throws<InvalidDataException>(() => images.AddSnapshot(first.Id,bitmap,id));
+                Equal(1,scope.Database.GetIssueImages(first.Id).Count);
+            });
+            Run("Same-name foreign package requires approval and content receipts survive retry", scope =>
+            {
+                var path = Path.Combine(scope.Root,"test.bimsync");
+                var remote = scope.Database;
+                remote.Add(new Issue("Remote"));
+                Sync(remote).ExportPackage(path,SyncExportScope.AllPublished,null,null,false,false,true,"test-model",scope.ModelKey);
+                var folder = Directory.CreateDirectory(Path.Combine(scope.Root,"other"));
+                var key = Path.Combine(folder.FullName,"test-model.nwf");
+                using var local = new IssueDatabase(key,DatabaseStorageMode.SharedSiblingFolder);
+                var service = Sync(local);
+                var analysis = service.AnalyzePackage(path,key,"test-model");
+                try
+                {
+                    True(analysis.IsFileNameMatch && !analysis.IsExactModelHashMatch,"foreign namesake");
+                    Throws<Exception>(() => service.ApplyMerge(analysis));
+                    Equal(0,local.GetAll().Count);
+                    analysis.CrossModelApproved = true;
+                    service.ApplyMerge(analysis);
+                    Equal(1,local.GetAll().Count);
+                }
+                finally {IssueSyncService.CleanupAnalysis(analysis);}
+                using (var archive = ZipFile.Open(path,ZipArchiveMode.Update)) AddText(archive,"additional.txt","changed");
+                Throws<InvalidDataException>(() => service.AnalyzePackage(path,key,"test-model"));
+            });
+        }
+    }
+}

@@ -16,6 +16,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
 {
     internal sealed class IssueSyncService
     {
+        private const string PendingFile = ".pending-sync";
         private const string ManifestFileName = "sync-manifest.xml";
         private const int MaxEntries = 25000;
         private const long MaxEntryBytes = 512L * 1024 * 1024;
@@ -44,13 +45,16 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
             string modelDisplayName,
             string modelKey)
         {
+            if (IssueDatabase.GetModelKeyHash(modelKey) != _database.ModelKeyHash)
+                throw new InvalidDataException("Wrong model for sync export.");
             var allLocal = _database.GetAll();
             IEnumerable<Issue> selected;
 
             switch (scope)
             {
                 case SyncExportScope.FilteredSubset:
-                    selected = (filteredIssues ?? new List<Issue>()).Where(i => i != null && i.IsPublished);
+                    var ids = new HashSet<Guid>((filteredIssues ?? new List<Issue>()).Where(i => i != null).Select(i => i.Id));
+                    selected = allLocal.Where(i => ids.Contains(i.Id) && i.IsPublished);
                     break;
 
                 case SyncExportScope.AllPublished:
@@ -68,10 +72,12 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
             var manifest = new SyncPackageManifest
             {
                 PackageId = Guid.NewGuid(),
+                DatabaseId = _database.Owner.DatabaseId.ToString("D"),
+                ModelId = _database.Owner.ModelId.ToString("D"),
                 CreatedAtUtc = DateTime.UtcNow,
                 CreatedBy = string.IsNullOrWhiteSpace(Environment.UserName) ? "User" : Environment.UserName,
-                SourceModelName = modelDisplayName ?? Path.GetFileName(modelKey ?? string.Empty) ?? string.Empty,
-                SourceModelPath = modelKey ?? string.Empty,
+                SourceModelName = Path.GetFileName(modelDisplayName ?? modelKey ?? string.Empty),
+                SourceModelPath = Path.GetFileName(modelKey) ?? string.Empty,
                 ModelKeyHash = string.IsNullOrWhiteSpace(modelKey) ? string.Empty : IssueDatabase.GetModelKeyHash(modelKey),
                 SinceUtc = scope == SyncExportScope.IncrementalDelta ? sinceUtc : null,
                 CustomFields = _database.GetCustomFieldDefinitions(activeOnly: false)
@@ -123,7 +129,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
 
             if (includeTombstones)
             {
-                manifest.Tombstones = _database.GetDeletedIssueTombstones(manifest.SinceUtc);
+                manifest.Tombstones = _database.GetDeletedIssueTombstones(manifest.SinceUtc).Where(t => t.OriginDatabase == manifest.DatabaseId && t.OriginModel == manifest.ModelId).ToList();
             }
 
             return manifest;
@@ -203,6 +209,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
                 try
                 {
                     ZipFile.CreateFromDirectory(stagingDir, tempZip, CompressionLevel.Optimal, false);
+                    _database.EnsureWritable();
                     if (File.Exists(outputFilePath)) File.Replace(tempZip, outputFilePath, null);
                     else File.Move(tempZip, outputFilePath);
                 }
@@ -248,11 +255,14 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
 
             var extractDir = Path.Combine(
                 Path.GetTempPath(),
-                "BIMIssueManagerSync_Imp_" + Guid.NewGuid().ToString("N"));
+                "BIMIssueManagerSync_Imp_" + _database.Owner.DatabaseId.ToString("N") + "_" + Guid.NewGuid().ToString("N"));
             Directory.CreateDirectory(extractDir);
 
             try
             {
+                using var packageLock = File.OpenRead(packageFilePath);
+                using var sha = System.Security.Cryptography.SHA256.Create();
+                var digest = Convert.ToBase64String(sha.ComputeHash(packageLock));
                 ExtractArchiveSafely(packageFilePath, extractDir);
                 var manifestPath = Path.Combine(extractDir, ManifestFileName);
                 if (!File.Exists(manifestPath))
@@ -261,10 +271,12 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
                 }
 
                 var manifest = ReadManifestXml(manifestPath);
+                _database.VerifySyncPackage(manifest.PackageId, digest, false);
                 var currentHash = string.IsNullOrWhiteSpace(currentModelKey)
                     ? string.Empty
                     : IssueDatabase.GetModelKeyHash(currentModelKey);
-                var exactHashMatch = !string.IsNullOrEmpty(currentHash)
+                if (currentHash != _database.ModelKeyHash) throw new InvalidDataException("Wrong model for sync preview.");
+                var exactHashMatch = manifest.DatabaseId == _database.Owner.DatabaseId.ToString("D") && manifest.ModelId == _database.Owner.ModelId.ToString("D") && currentHash == _database.ModelKeyHash
                     && string.Equals(manifest.ModelKeyHash, currentHash, StringComparison.OrdinalIgnoreCase);
 
                 var currentFileName = Path.GetFileName(currentModelKey ?? string.Empty);
@@ -276,13 +288,13 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
 
                 var nextIssueNum = _database.PeekNextIssueNumber();
                 var localIssues = _database.GetAll().ToDictionary(i => i.Id);
-                var lastImportWatermark = _database.GetLastSyncWatermarkUtc("Import");
                 var localCustomFieldsById = _database.GetCustomFieldDefinitions(false).ToDictionary(f => f.Id);
 
                 var remoteCfNames = manifest.CustomFields.ToDictionary(f => f.Id, f => f.Name);
                 var analysis = new SyncPackageAnalysis
                 {
                     PackageFilePath = packageFilePath,
+                    ContentDigest = digest,
                     ExtractedDirectory = extractDir,
                     Manifest = manifest,
                     IsExactModelHashMatch = exactHashMatch,
@@ -291,13 +303,24 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
                 };
 
                 var seenIds = new HashSet<Guid>();
+                var commentIds = new HashSet<Guid>();
+                var imageIds = new HashSet<Guid>();
+                var attachmentIds = new HashSet<Guid>();
                 foreach (var rec in manifest.Issues)
                 {
                     if (rec?.Issue == null || !seenIds.Add(rec.Issue.Id))
-                    {
-                        continue;
-                    }
+                        throw new InvalidDataException("Missing or duplicate sync issue identity.");
 
+                    if (rec.Comments.Any(c => !commentIds.Add(c.Id)) || rec.Images.Any(i => !imageIds.Add(i.Id)) ||
+                        rec.Attachments.Any(a => !attachmentIds.Add(a.Id)))
+                        throw new InvalidDataException("Duplicate sync comment or media identity.");
+                    foreach (var path in rec.Images.Select(i => i.ArchivePath).Concat(rec.Attachments.Select(a => a.ArchivePath)))
+                    {
+                        var extracted = SafeResolveExtractedPath(extractDir, path);
+                        if (extracted == null || !File.Exists(extracted)) throw new InvalidDataException("Invalid or missing sync media.");
+                        analysis.FileDigests.Add(path, ContentIdentity.DigestFile(extracted));
+                    }
+                    VerifyRecordMedia(extractDir, rec);
                     if (!localIssues.TryGetValue(rec.Issue.Id, out var local))
                     {
                         var assignedId = Issue.FormatDisplayId(nextIssueNum++);
@@ -315,7 +338,10 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
                         continue;
                     }
 
-                    var localCommentIds = new HashSet<Guid>(_database.GetComments(local.Id).Select(c => c.Id));
+                    var localComments = _database.GetComments(local.Id).ToDictionary(c => c.Id);
+                    if (rec.Comments.Any(c => localComments.TryGetValue(c.Id, out var prior) && (c.Author != prior.Author || c.Body != prior.Body)))
+                        throw new InvalidDataException("Sync comment identity conflict for " + local.Id);
+                    var localCommentIds = new HashSet<Guid>(localComments.Keys);
                     var localImageIds = new HashSet<Guid>(_database.GetIssueImages(local.Id).Select(img => img.Id));
                     var localAttIds = new HashSet<Guid>(_database.GetIssueAttachments(local.Id).Select(a => a.Id));
 
@@ -357,17 +383,11 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
                         continue;
                     }
 
-                    var isSafeFastForward = (manifest.SinceUtc.HasValue && local.UpdatedAtUtc <= manifest.SinceUtc.Value)
-                        || (rec.Issue.UpdatedAtUtc > local.UpdatedAtUtc
-                            && (!lastImportWatermark.HasValue || local.UpdatedAtUtc <= lastImportWatermark.Value));
-
                     analysis.Items.Add(new SyncAnalysisItem
                     {
-                        Kind = isSafeFastForward ? SyncItemActionKind.FastForwardUpdate : SyncItemActionKind.Conflict,
-                        Decision = isSafeFastForward || rec.Issue.UpdatedAtUtc >= local.UpdatedAtUtc
-                            ? SyncResolutionDecision.ApplyIncoming
-                            : SyncResolutionDecision.KeepLocal,
-                        Included = true,
+                        Kind = SyncItemActionKind.Conflict,
+                        Decision = SyncResolutionDecision.KeepLocal,
+                        Included = false,
                         IncomingRecord = rec,
                         LocalIssue = local,
                         PlannedAssignedDisplayId = local.DisplayId,
@@ -382,9 +402,9 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
                 {
                     foreach (var tomb in manifest.Tombstones)
                     {
-                        if (tomb == null || tomb.IssueId == Guid.Empty || seenIds.Contains(tomb.IssueId))
+                        if (tomb == null || tomb.IssueId == Guid.Empty || !seenIds.Add(tomb.IssueId))
                         {
-                            continue;
+                            throw new InvalidDataException("Conflicting tombstone identity.");
                         }
 
                         if (localIssues.TryGetValue(tomb.IssueId, out var localVictim))
@@ -421,7 +441,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
 
             var result = new SyncMergeResult();
             try { return ApplySelection(analysis, result); }
-            catch (Exception e) when (e is IOException || e is UnauthorizedAccessException || e is System.Data.Common.DbException || e is InvalidOperationException)
+            catch (Exception e) when (e is IOException || e is UnauthorizedAccessException || e is System.Data.Common.DbException || e is InvalidOperationException || (analysis.HasPendingWrites && e is InvalidDataException))
             {
                 throw new InvalidOperationException(string.Format(CultureInfo.InvariantCulture,
                     "Sync stopped. Confirmed this attempt: {0} created, {1} updated, {2} deleted, {3} comments, {4} images, {5} attachments. Reopen the preview to reconcile the interrupted step. {6}",
@@ -434,18 +454,47 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
         {
             if (analysis.Manifest == null || analysis.Manifest.PackageId == Guid.Empty)
                 throw new InvalidDataException("Missing package identity.");
+            bool foreign = analysis.Manifest.DatabaseId != _database.Owner.DatabaseId.ToString("D") ||
+                analysis.Manifest.ModelId != _database.Owner.ModelId.ToString("D") || analysis.Manifest.ModelKeyHash != _database.ModelKeyHash;
+            if (foreign && !analysis.CrossModelApproved) throw new InvalidDataException("Cross-model import requires confirmation.");
+            var retry = _database.VerifySyncPackage(analysis.Manifest.PackageId, analysis.ContentDigest, false);
             var selected = analysis.Items.Where(x => x.Included && x.Decision != SyncResolutionDecision.Skip).ToList();
-            if (selected.Count == 0) return result;
+            if (foreign && selected.Any(i => i.Kind != SyncItemActionKind.NewIssue && (i.Tombstone != null || !retry ||
+                !_database.HistoryExists(i.IssueId, ImportIdentity.For(analysis.Manifest.PackageId.ToString("D"), i.IssueId.ToString("D"))))))
+                throw new InvalidDataException("Cross-model merge can import new issues only. Exclude colliding issues and tombstones.");
+            if (selected.Count == 0) { _database.VerifySyncPackage(analysis.Manifest.PackageId, analysis.ContentDigest, true); return result; }
             var package = analysis.Manifest.PackageId.ToString("D");
             var selectionId = ImportIdentity.For(package, string.Join("|", selected.Select(x =>
                 x.IssueId.ToString("D") + ":" + x.Decision).OrderBy(x => x, StringComparer.Ordinal)));
-            if (_database.HasSyncReceipt(selectionId)) return result;
+            analysis.ScratchReceipt = _database.Owner.DatabaseId + "/" + selectionId + "/" + analysis.ContentDigest;
+            if (_database.HasSyncReceipt(selectionId))
+            {
+                analysis.HasPendingWrites = false;
+                analysis.CompletedSelection = true;
+                return result;
+            }
+            var current = _database.GetAll().ToDictionary(i => i.Id);
+            var deleted = new HashSet<Guid>(_database.GetDeletedIssueTombstones().Select(t => t.IssueId));
+            foreach (var item in selected)
+            {
+                if (_database.HistoryExists(item.IssueId, ImportIdentity.For(package, item.IssueId.ToString("D")))) continue;
+                if (!current.TryGetValue(item.IssueId, out var row))
+                {
+                    if (item.Tombstone != null && deleted.Contains(item.IssueId)) continue;
+                    if (deleted.Contains(item.IssueId) || item.LocalIssue != null)
+                        throw new InvalidDataException("Issue was deleted. Reopen sync preview.");
+                }
+                else if (item.LocalIssue == null || row.UpdatedAtUtc != item.LocalIssue.UpdatedAtUtc)
+                    throw new InvalidDataException("Issue changed. Reopen sync preview.");
+            }
             foreach (var item in selected.Where(x => x.IncomingRecord != null))
             {
                 var rec = item.IncomingRecord;
+                VerifyRecordMedia(analysis.ExtractedDirectory, rec);
                 foreach (var path in rec.Images.Select(x => x.ArchivePath).Concat(rec.Attachments.Select(x => x.ArchivePath)))
-                    if (!File.Exists(SafeResolveExtractedPath(analysis.ExtractedDirectory, path)))
-                        throw new InvalidDataException("Required sync media is missing or has an invalid path for " + rec.Issue.Id);
+                    if (!analysis.FileDigests.TryGetValue(path, out var digest) ||
+                        ContentIdentity.DigestFile(SafeResolveExtractedPath(analysis.ExtractedDirectory, path)) != digest)
+                        throw new InvalidDataException("Extracted sync content changed for " + rec.Issue.Id);
                 foreach (var att in rec.Attachments)
                     if (Path.GetFileName(att.OriginalFileName) != att.OriginalFileName ||
                         att.FileSizeBytes < 0 || att.FileSizeBytes > IssueAttachmentService.MaxAttachmentSizeBytes ||
@@ -453,6 +502,9 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
                         new FileInfo(SafeResolveExtractedPath(analysis.ExtractedDirectory, att.ArchivePath)).Length != att.FileSizeBytes)
                         throw new InvalidDataException("Invalid sync attachment for " + rec.Issue.Id);
             }
+            _database.VerifySyncPackage(analysis.Manifest.PackageId, analysis.ContentDigest, true);
+            File.WriteAllText(Path.Combine(analysis.ExtractedDirectory, PendingFile), analysis.ScratchReceipt);
+            analysis.HasPendingWrites = true;
             var cfIdMap = SyncCustomFieldDefinitions(analysis.Manifest.CustomFields);
             var idsToDelete = new List<Guid>();
 
@@ -495,9 +547,9 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
                         rec.Issue.Assignee,
                         rec.Issue.CreatedAtUtc,
                         rec.Issue.UpdatedAtUtc,
-                        rec.Issue.SourceType,
-                        rec.Issue.SourceReference,
-                        rec.Issue.ViewpointReference,
+                        foreign ? IssueSourceType.Manual : rec.Issue.SourceType,
+                        foreign ? null : rec.Issue.SourceReference,
+                        foreign ? null : rec.Issue.ViewpointReference,
                         rec.Issue.DueDate,
                         rec.Issue.Level,
                         rec.Issue.Location,
@@ -592,14 +644,32 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
                     result.DeletedCount)
             });
 
+            analysis.HasPendingWrites = false;
+            analysis.CompletedSelection = true;
             return result;
         }
 
         public static void CleanupAnalysis(SyncPackageAnalysis analysis)
         {
-            if (analysis != null && !string.IsNullOrWhiteSpace(analysis.ExtractedDirectory))
+            if (analysis == null || analysis.HasPendingWrites || string.IsNullOrWhiteSpace(analysis.ExtractedDirectory)) return;
+            TryDeleteDirectory(analysis.ExtractedDirectory);
+            if (!analysis.CompletedSelection || analysis.ScratchReceipt == null) return;
+            var database = Guid.Parse(analysis.ScratchReceipt.Split('/')[0]);
+            var prefix = "BIMIssueManagerSync_Imp_" + database.ToString("N") + "_";
+            foreach (var dir in Directory.EnumerateDirectories(Path.GetTempPath(), prefix + "*"))
             {
-                TryDeleteDirectory(analysis.ExtractedDirectory);
+                var suffix = Path.GetFileName(dir).Substring(prefix.Length);
+                if (!Guid.TryParseExact(suffix, "N", out _)) continue;
+                try
+                {
+                    if ((File.GetAttributes(dir) & FileAttributes.ReparsePoint) != 0) continue;
+                    var marker = new FileInfo(Path.Combine(dir, PendingFile));
+                    if (marker.Exists && (marker.Attributes & FileAttributes.ReparsePoint) == 0 && marker.Length < 256 &&
+                        File.ReadAllText(marker.FullName) == analysis.ScratchReceipt) TryDeleteDirectory(dir);
+                }
+                catch (FileNotFoundException) { }
+                catch (DirectoryNotFoundException) { }
+                catch (UnauthorizedAccessException) { }
             }
         }
 
@@ -667,11 +737,39 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
             }
         }
 
+        private void VerifyRecordMedia(string directory, SyncIssueRecord record)
+        {
+            var issue = record.Issue.Id;
+            foreach (var image in record.Images)
+                VerifyExistingMedia(directory, issue, image.Id, image.ArchivePath, IssueDatabase.GetRelativeImagePath(issue, image.Id), true);
+            foreach (var attachment in record.Attachments)
+                VerifyExistingMedia(directory, issue, attachment.Id, attachment.ArchivePath,
+                    IssueDatabase.GetRelativeAttachmentPath(issue, attachment.Id, Path.GetExtension(attachment.OriginalFileName)), false);
+        }
+
+        private void VerifyExistingMedia(string extracted, Guid issue, Guid id, string archive, string relative, bool image)
+        {
+            if (id == Guid.Empty || !string.Equals(relative, archive, StringComparison.Ordinal))
+                throw new InvalidDataException("Invalid sync media path or ID.");
+            var target = Path.Combine(_database.ImageStorageDirectory, relative);
+            if (_database.HasMediaReference(image, issue, id, relative) &&
+                ContentIdentity.DigestFile(target) != ContentIdentity.DigestFile(SafeResolveExtractedPath(extracted, archive)))
+                throw new InvalidDataException("Sync media content conflict for " + id);
+        }
+
         private bool ImportFile(string source, string destination, Func<bool> register, Func<bool> referenced)
         {
             if (File.Exists(destination))
             {
-                if (referenced()) return false;
+                if (referenced())
+                {
+                    using var sha = System.Security.Cryptography.SHA256.Create();
+                    using var incoming = File.OpenRead(source);
+                    using var local = File.OpenRead(destination);
+                    if (incoming.Length != local.Length || !sha.ComputeHash(incoming).SequenceEqual(sha.ComputeHash(local)))
+                        throw new InvalidDataException("Media identity conflict: " + Path.GetFileName(destination));
+                    return false;
+                }
                 throw new InvalidDataException("Unregistered file occupies sync destination: " + destination);
             }
             return MediaJournal.Add(_database, destination, stage => File.Copy(source, stage), () =>
@@ -703,6 +801,8 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
                 var byId = localFields.FirstOrDefault(f => f.Id == inc.Id);
                 if (byId != null)
                 {
+                    if (byId.FieldType != inc.FieldType || !string.Equals(byId.Name, inc.Name, StringComparison.OrdinalIgnoreCase))
+                        throw new InvalidDataException("Sync custom field identity conflict for " + inc.Id);
                     map[inc.Id] = byId.Id;
                     continue;
                 }
@@ -711,6 +811,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
                     f => string.Equals(f.Name, inc.Name, StringComparison.OrdinalIgnoreCase));
                 if (byName != null)
                 {
+                    if (byName.FieldType != inc.FieldType) throw new InvalidDataException("Conflicting custom field type for " + inc.Name);
                     map[inc.Id] = byName.Id;
                     continue;
                 }
@@ -769,6 +870,9 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
                 new SyncFieldDiff(Loc.Get("Detail.Location"), local.Location, incoming.Location),
                 new SyncFieldDiff(Loc.Get("Detail.RootCause"), local.RootCause, incoming.RootCause),
                 new SyncFieldDiff(Loc.Get("Detail.Type"), local.IssueType, incoming.IssueType),
+                new SyncFieldDiff("Subtype", local.IssueSubtype, incoming.IssueSubtype),
+                new SyncFieldDiff("Source", local.SourceType + "/" + local.SourceReference, incoming.SourceType + "/" + incoming.SourceReference),
+                new SyncFieldDiff("Viewpoint", local.ViewpointReference, incoming.ViewpointReference),
                 new SyncFieldDiff(Loc.Get("Detail.Watchers"), local.WatchersDisplay, incoming.WatchersDisplay),
                 new SyncFieldDiff(Loc.Get("Detail.Visibility"), local.IsPublished ? "Published" : "Draft", incoming.IsPublished ? "Published" : "Draft"),
                 new SyncFieldDiff(Loc.Get("Detail.Description"), local.Description, incoming.Description)
@@ -814,7 +918,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
 
                     total += entry.Length;
                     var targetPath = SafeResolveExtractedPath(destinationDir, entry.FullName);
-                    if (targetPath == null || !seen.Add(targetPath))
+                    if (targetPath == null || entry.FullName.Equals(PendingFile, StringComparison.OrdinalIgnoreCase) || !seen.Add(targetPath))
                     {
                         throw new InvalidDataException("Unsafe archive path detected in .bimsync package.");
                     }
@@ -848,7 +952,10 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
             {
                 w.WriteStartDocument();
                 w.WriteStartElement("BimSyncPackage");
-                w.WriteAttributeString("version", "1.0");
+                w.WriteAttributeString("version", "2.0");
+                w.WriteElementString("TargetScope", "SameModelAndDatabase");
+                w.WriteElementString("DatabaseId", manifest.DatabaseId);
+                w.WriteElementString("ModelId", manifest.ModelId);
                 w.WriteElementString("PackageId", manifest.PackageId.ToString("D"));
                 w.WriteElementString("CreatedAtUtc", manifest.CreatedAtUtc.ToString("o", CultureInfo.InvariantCulture));
                 w.WriteElementString("CreatedBy", manifest.CreatedBy ?? string.Empty);
@@ -963,6 +1070,8 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
                 {
                     w.WriteStartElement("DeletedIssue");
                     w.WriteAttributeString("id", t.IssueId.ToString("D"));
+                    w.WriteAttributeString("originDatabase", t.OriginDatabase);
+                    w.WriteAttributeString("originModel", t.OriginModel);
                     w.WriteAttributeString("displayId", t.DisplayId ?? string.Empty);
                     w.WriteAttributeString("deletedBy", t.DeletedBy ?? string.Empty);
                     w.WriteAttributeString("deletedAtUtc", t.DeletedAtUtc.ToString("o", CultureInfo.InvariantCulture));
@@ -974,6 +1083,13 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
                 w.WriteEndElement();
                 w.WriteEndDocument();
             }
+        }
+
+        private static Guid RequiredId(XmlElement element, string attribute)
+        {
+            if (!Guid.TryParse(element.GetAttribute(attribute), out var id) || id == Guid.Empty)
+                throw new InvalidDataException("Missing or invalid identity in " + element.Name);
+            return id;
         }
 
         private static SyncPackageManifest ReadManifestXml(string filePath)
@@ -990,8 +1106,17 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
             }
 
             var root = doc.DocumentElement ?? throw new InvalidDataException("Invalid sync-manifest.xml.");
+            var version = root.GetAttribute("version");
+            if (root.Name != "BimSyncPackage" || (version != "1.0" && version != "2.0"))
+                throw new InvalidDataException("Unsupported sync package format.");
+            if (version == "2.0" && (root["TargetScope"]?.InnerText != "SameModelAndDatabase" ||
+                !Guid.TryParseExact(root["ModelId"]?.InnerText, "D", out var model) || model == Guid.Empty ||
+                !Guid.TryParseExact(root["DatabaseId"]?.InnerText, "D", out var db) || db == Guid.Empty))
+                throw new InvalidDataException("Invalid sync ownership metadata.");
             var manifest = new SyncPackageManifest
             {
+                DatabaseId = version == "2.0" ? root["DatabaseId"]?.InnerText : null,
+                ModelId = version == "2.0" ? root["ModelId"]?.InnerText : null,
                 PackageId = Guid.TryParse(root["PackageId"]?.InnerText, out var pid) && pid != Guid.Empty ? pid : throw new InvalidDataException("Missing or invalid sync package ID."),
                 CreatedAtUtc = ParseUtcOrNow(root["CreatedAtUtc"]?.InnerText),
                 CreatedBy = root["CreatedBy"]?.InnerText ?? string.Empty,
@@ -1006,7 +1131,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
             {
                 foreach (XmlElement el in cfNode.ChildNodes.OfType<XmlElement>())
                 {
-                    if (!Guid.TryParse(el.GetAttribute("id"), out var fid)) continue;
+                    var fid = RequiredId(el, "id");
                     Enum.TryParse<CustomFieldType>(el.GetAttribute("type"), true, out var ft);
                     int.TryParse(el.GetAttribute("order"), NumberStyles.Integer, CultureInfo.InvariantCulture, out var ord);
                     bool.TryParse(el.GetAttribute("required"), out var req);
@@ -1030,7 +1155,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
             {
                 foreach (XmlElement el in issuesNode.ChildNodes.OfType<XmlElement>())
                 {
-                    if (!Guid.TryParse(el.GetAttribute("id"), out var id)) continue;
+                    var id = RequiredId(el, "id");
                     var remoteDisp = el.GetAttribute("displayId");
                     long remoteNum = 0;
                     if (!string.IsNullOrWhiteSpace(remoteDisp) && remoteDisp.StartsWith("ISSUE-", StringComparison.OrdinalIgnoreCase))
@@ -1063,7 +1188,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
                     {
                         foreach (XmlElement vEl in el["CustomFieldValues"].ChildNodes.OfType<XmlElement>())
                         {
-                            if (Guid.TryParse(vEl.GetAttribute("fieldId"), out var cfId)) cfVals[cfId] = vEl.InnerText ?? string.Empty;
+                            cfVals.Add(RequiredId(vEl, "fieldId"), vEl.InnerText ?? string.Empty);
                         }
                     }
 
@@ -1099,7 +1224,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
                     {
                         foreach (XmlElement cEl in el["Comments"].ChildNodes.OfType<XmlElement>())
                         {
-                            if (!Guid.TryParse(cEl.GetAttribute("id"), out var cid)) continue;
+                            var cid = RequiredId(cEl, "id");
                             if (string.IsNullOrWhiteSpace(cEl.InnerText)) continue;
                             rec.Comments.Add(new IssueComment(
                                 cid,
@@ -1114,7 +1239,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
                     {
                         foreach (XmlElement iEl in el["Images"].ChildNodes.OfType<XmlElement>())
                         {
-                            if (!Guid.TryParse(iEl.GetAttribute("id"), out var imgId)) continue;
+                            var imgId = RequiredId(iEl, "id");
                             rec.Images.Add(new SyncImageEntry
                             {
                                 Id = imgId,
@@ -1128,7 +1253,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
                     {
                         foreach (XmlElement aEl in el["Attachments"].ChildNodes.OfType<XmlElement>())
                         {
-                            if (!Guid.TryParse(aEl.GetAttribute("id"), out var attId)) continue;
+                            var attId = RequiredId(aEl, "id");
                             long.TryParse(aEl.GetAttribute("size"), NumberStyles.Integer, CultureInfo.InvariantCulture, out var sz);
                             rec.Attachments.Add(new SyncAttachmentEntry
                             {
@@ -1150,7 +1275,9 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
             {
                 foreach (XmlElement el in tombNode.ChildNodes.OfType<XmlElement>())
                 {
-                    if (!Guid.TryParse(el.GetAttribute("id"), out var tid)) continue;
+                    var tid = RequiredId(el, "id");
+                    if (version == "2.0" && (el.GetAttribute("originDatabase") != manifest.DatabaseId || el.GetAttribute("originModel") != manifest.ModelId))
+                        throw new InvalidDataException("Tombstone belongs to another origin.");
                     manifest.Tombstones.Add(new DeletedIssueTombstone
                     {
                         IssueId = tid,
@@ -1176,6 +1303,12 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
             return DateTime.UtcNow;
         }
 
+        private static bool ValidScratchName(string suffix, bool import)
+        {
+            var tokens = suffix.Split('_');
+            return tokens.Length == (import ? 2 : 1) && tokens.All(t => Guid.TryParseExact(t, "N", out _));
+        }
+
         private static void TryDeleteDirectory(string path)
         {
             if (string.IsNullOrWhiteSpace(path) || !Directory.Exists(path))
@@ -1191,7 +1324,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
             var prefix = name.StartsWith(export, StringComparison.Ordinal) ? export : import;
             if (!string.Equals(Path.GetDirectoryName(full), temp, StringComparison.OrdinalIgnoreCase) ||
                 !name.StartsWith(prefix, StringComparison.Ordinal) ||
-                !Guid.TryParseExact(name.Substring(prefix.Length), "N", out _) ||
+                !ValidScratchName(name.Substring(prefix.Length), prefix == import) ||
                 (File.GetAttributes(full) & FileAttributes.ReparsePoint) != 0)
                 throw new InvalidDataException("Invalid sync scratch directory.");
             try { Directory.Delete(full, true); }

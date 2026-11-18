@@ -845,7 +845,7 @@ namespace BIMIssueManager.AddIn.Presentation
                         selected.Count,
                         candidate.Title);
                     System.Windows.Forms.Application.DoEvents();
-                    Infrastructure.Viewpoints.DocumentRecovery.CheckActive(_document);
+                    Infrastructure.Viewpoints.DocumentRecovery.Key(_database, _document);
                     using var operation = _database.BeginWrite();
 
                     var assignee = overrideAssignee

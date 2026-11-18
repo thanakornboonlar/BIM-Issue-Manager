@@ -13,7 +13,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.Backup
 {
     internal sealed class IssueBackupService
     {
-        private const int BackupFormatVersion = 1;
+        private const int BackupFormatVersion = 2;
         private const int DatabaseSchemaVersion = IssueDatabase.CurrentSchemaVersion;
         private const int MaximumArchiveEntries = 100000;
         private const long MaximumEntryBytes = 1024L * 1024 * 1024;
@@ -22,11 +22,14 @@ namespace BIMIssueManager.AddIn.Infrastructure.Backup
 
         private readonly IssueDatabase _database;
         private readonly string _modelKeyHash;
+        private readonly string _legacyPathHash;
 
         public IssueBackupService(IssueDatabase database, string modelKey)
         {
             _database = database ?? throw new ArgumentNullException(nameof(database));
             _modelKeyHash = IssueDatabase.GetModelKeyHash(modelKey);
+            _legacyPathHash = DatabaseStorageResolver.LegacyPathHash(modelKey);
+            if (_modelKeyHash != database.ModelKeyHash) throw new InvalidDataException("Wrong model for backup service.");
         }
 
         public void CreateBackup(string filePath)
@@ -71,17 +74,17 @@ namespace BIMIssueManager.AddIn.Infrastructure.Backup
                     FileShare.None))
                 using (var archive = new ZipArchive(file, ZipArchiveMode.Create, false))
                 {
-                    WriteManifest(archive, attachmentFiles.Count);
-                    AddFileEntry(archive, "issues.db", databaseSnapshot);
+                    var hashes = new SortedDictionary<string,string>(StringComparer.Ordinal);
+                    hashes.Add("issues.db", AddFileEntry(archive, "issues.db", databaseSnapshot));
                     foreach (var attachment in attachmentFiles)
                     {
-                        AddFileEntry(
-                            archive,
-                            GetAttachmentEntryName(attachment),
-                            attachment);
+                        var name = GetAttachmentEntryName(attachment);
+                        hashes.Add(name, AddFileEntry(archive, name, attachment));
                     }
+                    WriteManifest(archive, attachmentFiles.Count, Signature(hashes));
                 }
 
+                _database.EnsureWritable();
                 if (File.Exists(fullPath))
                 {
                     File.Replace(temporaryArchive, fullPath, null);
@@ -125,7 +128,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.Backup
             bool replacing = false;
             try
             {
-                StorageRecovery.Prepare(restoreDirectory, _database.DatabasePath, _database.RecoverySession);
+                StorageRecovery.Prepare(restoreDirectory, _database.DatabasePath, _database.RecoverySession, _database.Owner);
                 var stagedDatabase = Path.Combine(restoreDirectory, "issues.db");
                 var stagedAttachments = Path.Combine(restoreDirectory, "attachments");
                 Directory.CreateDirectory(stagedAttachments);
@@ -270,8 +273,10 @@ namespace BIMIssueManager.AddIn.Infrastructure.Backup
                 }
 
                 var manifestSchemaVersion =
-                    ValidateManifest(manifestEntry, attachmentEntries.Count);
+                    ValidateManifest(manifestEntry, attachmentEntries.Count, out var signature, out var manifestModel);
+                var hashes = new SortedDictionary<string,string>(StringComparer.Ordinal);
                 CopyEntry(databaseEntry, databasePath);
+                hashes.Add("issues.db", Domain.ContentIdentity.DigestFile(databasePath));
                 foreach (var entry in attachmentEntries)
                 {
                     var relativePath = entry.FullName.Substring("attachments/".Length);
@@ -280,9 +285,22 @@ namespace BIMIssueManager.AddIn.Infrastructure.Backup
                         relativePath);
                     Directory.CreateDirectory(Path.GetDirectoryName(destination));
                     CopyEntry(entry, destination);
+                    hashes.Add(entry.FullName, Domain.ContentIdentity.DigestFile(destination));
                 }
 
-                ValidateDatabase(databasePath, manifestSchemaVersion);
+                if (signature != null && signature != Signature(hashes)) throw new InvalidDataException("Backup content checksum mismatch.");
+                ValidateDatabase(databasePath, manifestSchemaVersion, _database.Owner);
+                using var check = new SQLiteConnection(CreateConnectionString(databasePath));
+                check.Open();
+                var installed = DatabaseOwner.Read(check);
+                if (installed.ModelId != _database.Owner.ModelId || installed.DatabaseId != _database.Owner.DatabaseId ||
+                    installed.ModelPathHash != (signature == null ? _modelKeyHash : manifestModel))
+                    throw new InvalidDataException("Backup manifest and database ownership differ.");
+                using var bind = check.CreateCommand();
+                bind.CommandText = "UPDATE DatabaseOwner SET ModelPathHash=@model,StorageHash=@storage";
+                bind.Parameters.AddWithValue("@model", _database.ModelKeyHash);
+                bind.Parameters.AddWithValue("@storage", _database.Owner.StorageHash);
+                bind.ExecuteNonQuery();
             }
 
             ValidateAttachmentReferences(databasePath, attachmentDirectory);
@@ -290,7 +308,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.Backup
 
         private int ValidateManifest(
             ZipArchiveEntry entry,
-            int attachmentCount)
+            int attachmentCount, out string signature, out string manifestModel)
         {
             if (entry.Length > MaximumManifestBytes)
             {
@@ -310,6 +328,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.Backup
             }
 
             var root = document.Root;
+            manifestModel = (string)root?.Element("ModelKeyHash");
             int formatVersion;
             int databaseVersion;
             int declaredAttachmentCount;
@@ -323,17 +342,11 @@ namespace BIMIssueManager.AddIn.Infrastructure.Backup
                     NumberStyles.None,
                     CultureInfo.InvariantCulture,
                     out formatVersion)
-                || formatVersion != BackupFormatVersion
                 || !int.TryParse(
                     ChildValue(root, "DatabaseSchemaVersion"),
                     NumberStyles.None,
                     CultureInfo.InvariantCulture,
                     out databaseVersion)
-                || !IsSupportedDatabaseSchemaVersion(databaseVersion)
-                || !string.Equals(
-                    ChildValue(root, "ModelKeyHash"),
-                    _modelKeyHash,
-                    StringComparison.Ordinal)
                 || !int.TryParse(
                     ChildValue(root, "AttachmentCount"),
                     NumberStyles.None,
@@ -342,15 +355,33 @@ namespace BIMIssueManager.AddIn.Infrastructure.Backup
                 || declaredAttachmentCount != attachmentCount)
             {
                 throw new InvalidDataException(
-                    "The backup is invalid, from another model, or uses an unsupported version.");
+                    "Corrupt backup manifest or incorrect attachment count.");
             }
 
+            if ((formatVersion != 1 && formatVersion != BackupFormatVersion) || !IsSupportedDatabaseSchemaVersion(databaseVersion) ||
+                (formatVersion == 1 && databaseVersion >= 18) || (formatVersion == 2 && databaseVersion < 18))
+                throw new InvalidDataException("Unsupported backup format or schema version.");
+            if ((formatVersion == 1 && manifestModel != _modelKeyHash && manifestModel != _legacyPathHash) ||
+                (formatVersion == 2 && (string)root.Element("ModelId") != _database.Owner.ModelId.ToString("D")))
+                throw new InvalidDataException("Wrong model for this backup.");
+            if (formatVersion == 2 && (!DateTime.TryParseExact((string)root.Element("CreatedAtUtc"), "O",
+                CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out var created) || created.Kind != DateTimeKind.Utc))
+                throw new InvalidDataException("Invalid backup creation time.");
+            signature = null;
+            if (formatVersion >= 2 || databaseVersion >= 18)
+            {
+                signature = (string)root.Element("ContentDigest");
+                if (formatVersion != 2 || string.IsNullOrEmpty(signature)) throw new InvalidDataException("Missing backup checksum.");
+            }
+            if (databaseVersion >= 18 && ((string)root.Element("DatabaseId") != _database.Owner.DatabaseId.ToString("D") ||
+                (string)root.Element("ModelId") != _database.Owner.ModelId.ToString("D")))
+                throw new InvalidDataException("Backup belongs to another database.");
             return databaseVersion;
         }
 
         internal static void ValidateDatabase(
             string filePath,
-            int expectedSchemaVersion)
+            int expectedSchemaVersion, DatabaseOwner legacyOwner = null)
         {
             using (var connection = new SQLiteConnection(CreateConnectionString(filePath)))
             {
@@ -380,7 +411,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.Backup
                     }
                 }
 
-                IssueDatabaseMigrator.Migrate(connection);
+                IssueDatabaseMigrator.Migrate(connection, legacyOwner);
                 using (var command = connection.CreateCommand())
                 {
                     command.CommandText = "SELECT Version FROM SchemaInfo WHERE Id = 1;";
@@ -394,6 +425,12 @@ namespace BIMIssueManager.AddIn.Infrastructure.Backup
                 var requiredColumns = new Dictionary<string, string[]>
                 {
                     { "SchemaInfo", new[] { "Id", "Version" } },
+                    { "DatabaseOwner", new[] { "Id", "DatabaseId", "ModelId", "ModelPathHash", "StorageHash" } },
+                    { "OwnedViewpoints", new[] { "IssueId", "ViewpointId" } },
+                    { "IdentityHistory", new[] { "Id", "Kind", "PreviousDatabaseId", "PreviousModelId", "PreviousStorage", "CreatedUtc" } },
+                    { "StorageTransfer", new[] { "Id", "Destination", "TargetModel", "Published" } },
+                    { "SyncPackages", new[] { "Id", "Digest" } },
+                    { "BcfTopics", new[] { "Id", "Digest" } },
                     {
                         "Issues",
                         new[]
@@ -473,7 +510,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.Backup
                         "DeletedIssueTombstones",
                         new[]
                         {
-                            "IssueId", "Title", "DisplayId", "DeletedBy", "DeletedAtUtc"
+                            "IssueId", "Title", "DisplayId", "DeletedBy", "DeletedAtUtc", "SourceType", "SourceReference", "OriginDatabase", "OriginModel"
                         }
                     }
                 };
@@ -605,6 +642,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.Backup
             var currentAttachments = _database.ImageStorageDirectory;
             try
             {
+                _database.EnsureWritable();
                 StorageRecovery.Mark(restoreDirectory, "swap.intent", Directory.Exists(currentAttachments) ? "restore-with-files" : "restore");
                 _database.EnsureStorageOwnership();
                 File.Move(_database.DatabasePath, oldDatabase);
@@ -626,7 +664,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.Backup
                 ValidateDatabase(_database.DatabasePath, DatabaseSchemaVersion);
                 ValidateAttachmentReferences(_database.DatabasePath, currentAttachments);
                 _database.EnsureWritable();
-                StorageRecovery.Mark(restoreDirectory, "validated", "v17");
+                StorageRecovery.Mark(restoreDirectory, "validated", "v18");
                 StorageRecovery.TestCheckpoint?.Invoke("restore.validated");
             }
             catch (Exception exception) when (IsBackupOperationError(exception))
@@ -667,7 +705,10 @@ namespace BIMIssueManager.AddIn.Infrastructure.Backup
                 .ToList();
         }
 
-        private void WriteManifest(ZipArchive archive, int attachmentCount)
+        private static string Signature(SortedDictionary<string,string> hashes) =>
+            Convert.ToBase64String(Domain.ContentIdentity.HashFields("backup", hashes.SelectMany(p => new[] { p.Key, p.Value })));
+
+        private void WriteManifest(ZipArchive archive, int attachmentCount, string digest)
         {
             var entry = archive.CreateEntry("manifest.xml", CompressionLevel.Optimal);
             var document = new XDocument(
@@ -675,6 +716,9 @@ namespace BIMIssueManager.AddIn.Infrastructure.Backup
                     "BimIssueManagerBackup",
                     new XAttribute("FormatVersion", BackupFormatVersion),
                     new XElement("DatabaseSchemaVersion", DatabaseSchemaVersion),
+                    new XElement("ContentDigest", digest),
+                    new XElement("DatabaseId", _database.Owner.DatabaseId),
+                    new XElement("ModelId", _database.Owner.ModelId),
                     new XElement("ModelKeyHash", _modelKeyHash),
                     new XElement("CreatedAtUtc", DateTime.UtcNow.ToString(
                         "o",
@@ -691,7 +735,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.Backup
             }
         }
 
-        private void AddFileEntry(
+        private string AddFileEntry(
             ZipArchive archive,
             string entryName,
             string filePath)
@@ -701,6 +745,8 @@ namespace BIMIssueManager.AddIn.Infrastructure.Backup
             using (var destination = entry.Open())
             {
                 source.CopyTo(destination);
+                source.Position = 0;
+                return Domain.ContentIdentity.Digest(source);
             }
         }
 

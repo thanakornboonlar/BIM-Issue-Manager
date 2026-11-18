@@ -35,8 +35,11 @@ namespace BIMIssueManager.AddIn.Presentation
 
         public SyncMergeResult MergeResult { get; private set; }
 
-        public SyncMergePreviewForm(IssueSyncService syncService, SyncPackageAnalysis analysis)
+        private readonly Action _checkDocument;
+
+        public SyncMergePreviewForm(IssueSyncService syncService, SyncPackageAnalysis analysis, Action checkDocument = null)
         {
+            _checkDocument = checkDocument;
             _syncService = syncService ?? throw new ArgumentNullException(nameof(syncService));
             _analysis = analysis ?? throw new ArgumentNullException(nameof(analysis));
 
@@ -649,6 +652,7 @@ namespace BIMIssueManager.AddIn.Presentation
         {
             try
             {
+                _checkDocument?.Invoke();
                 MergeResult = _syncService.ApplyMerge(_analysis);
                 DialogResult = DialogResult.OK;
                 Close();

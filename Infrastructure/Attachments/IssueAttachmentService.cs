@@ -87,10 +87,15 @@ namespace BIMIssueManager.AddIn.Infrastructure.Attachments
             using var operation = _database.BeginWrite();
             if (importId.HasValue)
             {
+                _database.HasMediaReference(false, issueId, importId.Value,
+                    IssueDatabase.GetRelativeAttachmentPath(issueId, importId.Value, Path.GetExtension(sourceFilePath)));
                 var existing = _database.GetIssueAttachments(issueId).SingleOrDefault(a => a.Id == importId.Value);
                 if (existing != null)
                 {
                     if (!File.Exists(GetAttachmentPath(existing))) throw new IOException("Committed attachment is missing.");
+                    if (!string.Equals(existing.OriginalFileName, Path.GetFileName(sourceFilePath), StringComparison.Ordinal) ||
+                        ContentIdentity.DigestFile(GetAttachmentPath(existing)) != ContentIdentity.DigestFile(sourceFilePath))
+                        throw new InvalidDataException("Attachment identity conflict.");
                     return existing;
                 }
             }

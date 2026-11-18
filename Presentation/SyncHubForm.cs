@@ -467,6 +467,42 @@ namespace BIMIssueManager.AddIn.Presentation
             _applyStorageButton.Margin = new Padding(0, 0, 8, 0);
             actionRow.Controls.Add(_applyStorageButton);
             actionRow.Controls.Add(_importButton);
+            var clone = new Button { Text = "Clone for another model…", AutoSize = true, Enabled = !_database.IsReadOnly };
+            clone.Click += (sender, args) =>
+            {
+                using var picker = new OpenFileDialog { Filter = "Navisworks model|*.nwf;*.nwd", Title = "Select the model that will own the cloned database" };
+                if (picker.ShowDialog(this) != DialogResult.OK) return;
+                try
+                {
+                    var location = DatabaseStorageResolver.Resolve(picker.FileName, GetSelectedStorageMode(), _customRootTextBox.Text.Trim());
+                    if (location.IsFallbackToLocal) throw new IOException("Selected storage is unavailable.");
+                    _database.CloneForModel(location.DatabasePath, picker.FileName);
+                    MessageBox.Show(this, "Clone created at " + location.DatabasePath, Text);
+                }
+                catch (Exception error) { MessageBox.Show(this, error.Message, Text, MessageBoxButtons.OK, MessageBoxIcon.Warning); }
+            };
+            actionRow.Controls.Add(clone);
+            var rebind = new Button { Text = "Move to renamed model…", AutoSize = true, Enabled = !_database.IsReadOnly };
+            rebind.Click += (sender, args) =>
+            {
+                using var picker = new OpenFileDialog { Filter = "Navisworks model|*.nwf;*.nwd", Title = "Select the same model at its new location" };
+                if (picker.ShowDialog(this) != DialogResult.OK) return;
+                try
+                {
+                    var location = DatabaseStorageResolver.Resolve(picker.FileName, GetSelectedStorageMode(), _customRootTextBox.Text.Trim());
+                    if (location.IsFallbackToLocal) throw new IOException("Selected storage is unavailable.");
+                    if (MessageBox.Show(this, "Transfer this issue database to " + picker.FileName + "? Future writes use the destination.",
+                        Text, MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
+                    _database.RebindForModel(location.DatabasePath, picker.FileName);
+                    MessageBox.Show(this, "Open the renamed model using the destination storage.", Text);
+                    Close();
+                }
+                catch (Exception error) { MessageBox.Show(this, error.Message, Text, MessageBoxButtons.OK, MessageBoxIcon.Warning); }
+            };
+            actionRow.Controls.Add(rebind);
+            var recoverMove = new Button { Text = Loc.Text("Reconnect a moved model…", "เชื่อมฐานจากตำแหน่งโมเดลเดิม…"), AutoSize = true, Enabled = !_database.IsReadOnly };
+            recoverMove.Click += ReconnectMovedModel;
+            actionRow.Controls.Add(recoverMove);
 
             storeStack.Controls.Add(storeCap);
             storeStack.Controls.Add(_localModeRadio);
@@ -653,7 +689,7 @@ namespace BIMIssueManager.AddIn.Presentation
                 try
                 {
                     analysis = _syncService.AnalyzePackage(dialog.FileName, _modelKey, _modelDisplayName);
-                    if (!analysis.IsExactModelHashMatch && !analysis.IsFileNameMatch)
+                    if (!analysis.IsExactModelHashMatch)
                     {
                         var confirm = MessageBox.Show(
                             this,
@@ -665,9 +701,11 @@ namespace BIMIssueManager.AddIn.Presentation
                         {
                             return;
                         }
+                        analysis.CrossModelApproved = true;
                     }
 
-                    using (var mergeDialog = new SyncMergePreviewForm(_syncService, analysis))
+                    using (var mergeDialog = new SyncMergePreviewForm(_syncService, analysis, () =>
+                        BIMIssueManager.AddIn.Infrastructure.Viewpoints.DocumentRecovery.Key(_database, Autodesk.Navisworks.Api.Application.ActiveDocument)))
                     {
                         if (mergeDialog.ShowDialog(this) == DialogResult.OK && mergeDialog.MergeResult != null)
                         {
@@ -698,6 +736,35 @@ namespace BIMIssueManager.AddIn.Presentation
             }
         }
 
+        private void ReconnectMovedModel(object sender, EventArgs args)
+        {
+            using var picker = new OpenFileDialog { CheckFileExists = false, CheckPathExists = false,
+                Filter = "Navisworks model|*.nwf;*.nwd", Title = "Enter the model's former full path" };
+            if (picker.ShowDialog(this) != DialogResult.OK) return;
+            try
+            {
+                var settings = Loc.GetCurrentSettings();
+                var former = DatabaseStorageResolver.Resolve(picker.FileName, settings.StorageMode, settings.SharedStorageRootPath);
+                if (former.IsFallbackToLocal || !File.Exists(former.DatabasePath))
+                    throw new IOException("The former model's database is unavailable in the current storage mode.");
+                var mode = GetSelectedStorageMode();
+                var target = DatabaseStorageResolver.Resolve(_modelKey, mode, _customRootTextBox.Text.Trim());
+                if (target.IsFallbackToLocal || File.Exists(target.DatabasePath))
+                    throw new IOException("Select an unused storage location in Sync Hub for the transferred database. Existing databases are preserved.");
+                if (MessageBox.Show(this, "Transfer the previous model's database to " + target.DatabasePath +
+                    " and switch this model to that storage location?", Text, MessageBoxButtons.YesNo,
+                    MessageBoxIcon.Question) != DialogResult.Yes) return;
+                using (var previous = new IssueDatabase(picker.FileName, settings.StorageMode, settings.SharedStorageRootPath, former))
+                    previous.RebindForModel(target.DatabasePath, _modelKey);
+                settings.StorageMode = mode;
+                settings.SharedStorageRootPath = _customRootTextBox.Text.Trim();
+                Loc.ApplySettings(settings, true);
+                StorageConfigChanged = true;
+                Close();
+            }
+            catch (Exception error) { MessageBox.Show(this, error.Message, Text, MessageBoxButtons.OK, MessageBoxIcon.Warning); }
+        }
+
         private DatabaseStorageMode GetSelectedStorageMode()
         {
             if (_siblingModeRadio.Checked) return DatabaseStorageMode.SharedSiblingFolder;
@@ -717,7 +784,8 @@ namespace BIMIssueManager.AddIn.Presentation
             {
                 previewText += Environment.NewLine + Loc.Get("Storage.FallbackNote");
             }
-            _storagePreviewLabel.Text = previewText;
+            _storagePreviewLabel.Text = previewText + Environment.NewLine + "Model " + _database.Owner.ModelId.ToString("N").Substring(0,8)
+                + " / Database " + _database.Owner.DatabaseId.ToString("N").Substring(0,8);
 
             var current = Loc.GetCurrentSettings();
             var modeDirty = mode != current.StorageMode

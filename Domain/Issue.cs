@@ -509,9 +509,7 @@ namespace BIMIssueManager.AddIn.Domain
                 throw new ArgumentOutOfRangeException(nameof(sourceType));
             }
 
-            var normalizedReference = string.IsNullOrWhiteSpace(sourceReference)
-                ? string.Empty
-                : sourceReference.Trim();
+            var normalizedReference = SourceIdentity.Normalize(sourceType, sourceReference);
 
             if (sourceType != IssueSourceType.Manual
                 && normalizedReference.Length == 0)

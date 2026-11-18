@@ -726,7 +726,7 @@ namespace BIMIssueManager.AddIn.Presentation
                         selected.Count,
                         candidate.Title);
                     System.Windows.Forms.Application.DoEvents();
-                    DocumentRecovery.CheckActive(_document);
+                    DocumentRecovery.Key(_database, _document);
                     using var write = _database.BeginWrite();
 
                     Units activeUnits = _document != null && !_document.IsClear

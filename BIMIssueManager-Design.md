@@ -2,6 +2,8 @@
 
 เอกสารนี้เป็นข้อกำหนดตั้งต้นสำหรับพัฒนา Navisworks Add-in ด้วย C# โดยยึดโปรเจกต์ปัจจุบันเป็นฐาน และแยกสิ่งที่ยืนยันแล้วออกจากสมมติฐานที่ต้องตรวจสอบระหว่างทำ prototype
 
+สเปกของ SQLite v18 ครอบคลุมเจ้าของโมเดลและฐานข้อมูล การย้ายหรือ clone storage และการตรวจ identity เมื่อ import, restore และ recovery ดู [ระยะ 4 — Identity และขอบเขตข้อมูล](docs/phase-4-identity.md)
+
 ## 1. เป้าหมายและขอบเขต
 
 สร้าง Add-in สำหรับจัดการ BIM issues ใน Navisworks Manage 2027 โดยเก็บข้อมูลใน SQLite ภายในเครื่อง รองรับ issue จาก clash และการสร้าง issue ด้วยตนเอง รวมถึง viewpoints, Excel, BCF, dashboard, การ assign และประวัติการเปลี่ยนแปลง

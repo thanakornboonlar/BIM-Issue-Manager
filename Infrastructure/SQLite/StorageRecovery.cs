@@ -12,14 +12,14 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
     internal static class StorageRecovery
     {
         internal static Action<string> TestCheckpoint;
-        internal static void Prepare(string stage, string database, string session)
+        internal static void Prepare(string stage, string database, string session, DatabaseOwner owner)
         {
             Mark(stage, "operation.xml", new XElement("operation",
-                new XAttribute("target", Path.GetFileName(database)), new XAttribute("session", session),
+                new XAttribute("model", owner.ModelPathHash), new XAttribute("db", owner.DatabaseId), new XAttribute("storage", IssueDatabase.GetModelKeyHash(database)), new XAttribute("target", Path.GetFileName(database)), new XAttribute("session", session),
                 new XAttribute("utc", DateTime.UtcNow.ToString("O")), new XAttribute("stage", Path.GetFileName(stage))).ToString());
         }
 
-        private static bool OwnsStage(string stage, string database, string name)
+        private static bool OwnsStage(string stage, string database, string name, string modelHash)
         {
             var path = Path.Combine(stage, "operation.xml");
             if (!Exists(path)) return false;
@@ -27,7 +27,22 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
             using var reader = XmlReader.Create(path, new XmlReaderSettings { DtdProcessing = DtdProcessing.Prohibit, XmlResolver = null, MaxCharactersInDocument = 2048 });
             var doc = XElement.Load(reader);
             var target = (string)doc.Attribute("target");
-            if (doc.Name != "operation" || (string)doc.Attribute("stage") != name ||
+            if ((string)doc.Attribute("model") != modelHash || !Guid.TryParse((string)doc.Attribute("db"), out var dbId))
+                throw new InvalidDataException("Recovery belongs to another model or predates database ownership. Preserve " + stage);
+            var candidates = Exists(Path.Combine(stage, "swap.intent"))
+                ? new[] { database, Path.Combine(stage, "previous-issues.db"), Path.Combine(stage, "issues.db") }
+                : new[] { database };
+            foreach (var candidate in candidates)
+            {
+                if (!Exists(candidate)) continue;
+                using var c = new System.Data.SQLite.SQLiteConnection(new System.Data.SQLite.SQLiteConnectionStringBuilder
+                    { DataSource = candidate, ReadOnly = true, FailIfMissing = true }.ToString());
+                c.Open();
+                var owner = DatabaseOwner.Read(c);
+                if (owner.DatabaseId != dbId || owner.ModelPathHash != modelHash || owner.StorageHash != IssueDatabase.GetModelKeyHash(database))
+                    throw new InvalidDataException("Recovery database identity mismatch. Preserve " + stage);
+            }
+            if ((string)doc.Attribute("storage") != IssueDatabase.GetModelKeyHash(database) || doc.Name != "operation" || (string)doc.Attribute("stage") != name ||
                 string.IsNullOrWhiteSpace(target) || Path.GetFileName(target) != target ||
                 !Guid.TryParse((string)doc.Attribute("session"), out _) ||
                 !DateTime.TryParseExact((string)doc.Attribute("utc"), "O", CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out var utc) ||
@@ -47,7 +62,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
             File.Move(target + ".new", target);
         }
 
-        internal static void Recover(string database, Action fence)
+        internal static void Recover(string database, Action fence, string modelHash)
         {
             var dir = Path.GetDirectoryName(database);
             foreach (var prefix in new[] { ".bimissue-restore-", ".copy-" })
@@ -63,7 +78,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
                     var marker = Path.Combine(stage, "swap.intent");
                     fence();
                     VerifyDirectory(stage);
-                    var owns = OwnsStage(stage, database, original);
+                    var owns = OwnsStage(stage, database, original, modelHash);
                     if (Exists(Path.Combine(stage, "operation.xml")) && !owns) continue;
                     if (finished)
                     {
@@ -106,7 +121,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
                             UndoRestore(database, stage, intent == "restore-with-files", fence);
                         else
                         {
-                            if (new FileInfo(validated).Length != 3 || File.ReadAllText(validated) != "v17" ||
+                            if (new FileInfo(validated).Length != 3 || File.ReadAllText(validated) != "v18" ||
                                 !Exists(database) || !Exists(Path.Combine(dir, "attachments")))
                                 throw new InvalidDataException("Cannot confirm installed restore. Preserve " + stage);
                             Backup.IssueBackupService.ValidateDatabase(database, IssueDatabase.CurrentSchemaVersion);

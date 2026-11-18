@@ -704,6 +704,8 @@ namespace BIMIssueManager.AddIn.Presentation
             {
                 foreach (var row in selected)
                 {
+                    using var write = _database.BeginWrite();
+                    Infrastructure.Viewpoints.DocumentRecovery.Key(_database, _document);
                     if (direction == ClashSyncDirection.PushToClashDetective)
                     {
                         string errorMessage;

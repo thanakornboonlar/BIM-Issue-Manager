@@ -52,6 +52,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.Bcf
     {
         public int RowNumber { get; }
         public string TopicGuid { get; }
+        internal string ContentDigest { get; set; }
         public string Title { get; }
         public string Status { get; }
         public string Priority { get; }
