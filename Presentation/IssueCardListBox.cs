@@ -30,7 +30,7 @@ namespace BIMIssueManager.AddIn.Presentation
         private readonly Func<Guid, bool> _checkedProvider;
         private bool _contextMenuBlocked;
         private int _hoveredViewpointIndex = -1;
-        private Bitmap _itemBuffer;
+        private readonly BufferedGraphicsContext _itemBuffer = new BufferedGraphicsContext();
 
         public IssueCardListBox(
             Func<Guid, Image> thumbnailProvider,
@@ -388,53 +388,37 @@ namespace BIMIssueManager.AddIn.Presentation
                 return;
             }
 
-            if (_itemBuffer == null
-                || _itemBuffer.Width < e.Bounds.Width
-                || _itemBuffer.Height < e.Bounds.Height)
+            var capacity = _itemBuffer.MaximumBuffer;
+            if (e.Bounds.Width > capacity.Width || e.Bounds.Height > capacity.Height)
             {
-                _itemBuffer?.Dispose();
-                _itemBuffer = new Bitmap(
-                    Math.Max(e.Bounds.Width, _itemBuffer?.Width ?? 0),
-                    Math.Max(e.Bounds.Height, _itemBuffer?.Height ?? 0),
-                    System.Drawing.Imaging.PixelFormat.Format32bppRgb);
+                _itemBuffer.MaximumBuffer = new Size(
+                    Math.Max(e.Bounds.Width, capacity.Width),
+                    Math.Max(e.Bounds.Height, capacity.Height));
             }
 
-            if (Math.Abs(_itemBuffer.HorizontalResolution - e.Graphics.DpiX) > 0.1f
-                || Math.Abs(_itemBuffer.VerticalResolution - e.Graphics.DpiY) > 0.1f)
+            // The GDI-backed buffer lets TextRenderer blend glyphs against the painted card.
+            using (var buffer = _itemBuffer.Allocate(e.Graphics, e.Bounds))
             {
-                _itemBuffer.SetResolution(e.Graphics.DpiX, e.Graphics.DpiY);
-            }
-
-            var localBounds = new Rectangle(0, 0, e.Bounds.Width, e.Bounds.Height);
-            using (var bufferGraphics = Graphics.FromImage(_itemBuffer))
-            {
+                // GDI text and GDI+ shapes share item-local coordinates. Render places the row.
+                buffer.Graphics.ResetTransform();
                 var bufferedArgs = new DrawItemEventArgs(
-                    bufferGraphics,
+                    buffer.Graphics,
                     e.Font,
-                    localBounds,
+                    new Rectangle(Point.Empty, e.Bounds.Size),
                     e.Index,
                     e.State,
                     e.ForeColor,
                     e.BackColor);
                 DrawCardItem(bufferedArgs, issue);
+                buffer.Render();
             }
-
-            var prevInterpolation = e.Graphics.InterpolationMode;
-            e.Graphics.InterpolationMode = InterpolationMode.NearestNeighbor;
-            e.Graphics.DrawImage(
-                _itemBuffer,
-                e.Bounds,
-                localBounds,
-                GraphicsUnit.Pixel);
-            e.Graphics.InterpolationMode = prevInterpolation;
         }
 
         protected override void Dispose(bool disposing)
         {
             if (disposing)
             {
-                _itemBuffer?.Dispose();
-                _itemBuffer = null;
+                _itemBuffer.Dispose();
             }
 
             base.Dispose(disposing);
