@@ -30,6 +30,7 @@ namespace BIMIssueManager.AddIn.Presentation
         private readonly Func<Guid, bool> _checkedProvider;
         private bool _contextMenuBlocked;
         private int _hoveredViewpointIndex = -1;
+        private Bitmap _itemBuffer;
 
         public IssueCardListBox(
             Func<Guid, Image> thumbnailProvider,
@@ -294,6 +295,58 @@ namespace BIMIssueManager.AddIn.Presentation
             base.OnMouseDown(e);
         }
 
+        protected override void WndProc(ref Message m)
+        {
+            const int WmEraseBkgnd = 0x0014;
+            if (m.Msg == WmEraseBkgnd
+                && m.WParam != IntPtr.Zero
+                && ClientRectangle.Width > 0
+                && ClientRectangle.Height > 0)
+            {
+                // Avoid erasing visible cards to white before OnDrawItem repaints them;
+                // only fill the empty area below the last visible item (or empty state).
+                using (var graphics = Graphics.FromHdc(m.WParam))
+                {
+                    if (Items.Count == 0)
+                    {
+                        using (var brush = new SolidBrush(BackColor))
+                        {
+                            graphics.FillRectangle(brush, ClientRectangle);
+                        }
+
+                        TextRenderer.DrawText(
+                            graphics,
+                            Loc.Get("Card.NoIssues"),
+                            UiTheme.BodyFont,
+                            ClientRectangle,
+                            UiTheme.Ink3,
+                            TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
+                    }
+                    else
+                    {
+                        var lastRect = GetItemRectangle(Items.Count - 1);
+                        if (lastRect.Bottom < ClientRectangle.Bottom)
+                        {
+                            var trailing = new Rectangle(
+                                0,
+                                Math.Max(0, lastRect.Bottom),
+                                ClientRectangle.Width,
+                                ClientRectangle.Bottom - Math.Max(0, lastRect.Bottom));
+                            using (var brush = new SolidBrush(BackColor))
+                            {
+                                graphics.FillRectangle(brush, trailing);
+                            }
+                        }
+                    }
+                }
+
+                m.Result = (IntPtr)1;
+                return;
+            }
+
+            base.WndProc(ref m);
+        }
+
         protected override void OnPaintBackground(PaintEventArgs pevent)
         {
             // Fill the area below the last card; cards paint themselves.
@@ -316,21 +369,83 @@ namespace BIMIssueManager.AddIn.Presentation
 
         protected override void OnDrawItem(DrawItemEventArgs e)
         {
-            if (e.Index < 0 || e.Index >= Items.Count)
+            if (e.Index < 0
+                || e.Index >= Items.Count
+                || e.Bounds.Width <= 0
+                || e.Bounds.Height <= 0)
             {
                 return;
-            }
-
-            var graphics = e.Graphics;
-            using (var background = new SolidBrush(BackColor))
-            {
-                graphics.FillRectangle(background, e.Bounds);
             }
 
             var issue = Items[e.Index] as Issue;
             if (issue == null)
             {
+                using (var background = new SolidBrush(BackColor))
+                {
+                    e.Graphics.FillRectangle(background, e.Bounds);
+                }
+
                 return;
+            }
+
+            if (_itemBuffer == null
+                || _itemBuffer.Width < e.Bounds.Width
+                || _itemBuffer.Height < e.Bounds.Height)
+            {
+                _itemBuffer?.Dispose();
+                _itemBuffer = new Bitmap(
+                    Math.Max(e.Bounds.Width, _itemBuffer?.Width ?? 0),
+                    Math.Max(e.Bounds.Height, _itemBuffer?.Height ?? 0),
+                    System.Drawing.Imaging.PixelFormat.Format32bppRgb);
+            }
+
+            if (Math.Abs(_itemBuffer.HorizontalResolution - e.Graphics.DpiX) > 0.1f
+                || Math.Abs(_itemBuffer.VerticalResolution - e.Graphics.DpiY) > 0.1f)
+            {
+                _itemBuffer.SetResolution(e.Graphics.DpiX, e.Graphics.DpiY);
+            }
+
+            var localBounds = new Rectangle(0, 0, e.Bounds.Width, e.Bounds.Height);
+            using (var bufferGraphics = Graphics.FromImage(_itemBuffer))
+            {
+                var bufferedArgs = new DrawItemEventArgs(
+                    bufferGraphics,
+                    e.Font,
+                    localBounds,
+                    e.Index,
+                    e.State,
+                    e.ForeColor,
+                    e.BackColor);
+                DrawCardItem(bufferedArgs, issue);
+            }
+
+            var prevInterpolation = e.Graphics.InterpolationMode;
+            e.Graphics.InterpolationMode = InterpolationMode.NearestNeighbor;
+            e.Graphics.DrawImage(
+                _itemBuffer,
+                e.Bounds,
+                localBounds,
+                GraphicsUnit.Pixel);
+            e.Graphics.InterpolationMode = prevInterpolation;
+        }
+
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing)
+            {
+                _itemBuffer?.Dispose();
+                _itemBuffer = null;
+            }
+
+            base.Dispose(disposing);
+        }
+
+        private void DrawCardItem(DrawItemEventArgs e, Issue issue)
+        {
+            var graphics = e.Graphics;
+            using (var background = new SolidBrush(BackColor))
+            {
+                graphics.FillRectangle(background, e.Bounds);
             }
 
             var selected = (e.State & DrawItemState.Selected) == DrawItemState.Selected;

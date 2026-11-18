@@ -425,10 +425,10 @@ namespace BIMIssueManager.AddIn
 
         internal static int OpenIssueManager()
         {
-            return OpenIssueManager(toggleIfVisible: true);
+            return OpenIssueManager(toggleIfVisible: true, selectIssueId: null);
         }
 
-        internal static int OpenIssueManager(bool toggleIfVisible)
+        internal static int OpenIssueManager(bool toggleIfVisible, Guid? selectIssueId = null)
         {
             try
             {
@@ -452,7 +452,7 @@ namespace BIMIssueManager.AddIn
                             dockPane.ActivatePane();
                             if (dockPane is BIMIssueManagerDockPanePlugin bimDockPane)
                             {
-                                bimDockPane.Control?.AttachToActiveDocument();
+                                bimDockPane.Control?.AttachToActiveDocument(selectIssueId);
                             }
                         }
                         return 0;

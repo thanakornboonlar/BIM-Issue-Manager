@@ -180,6 +180,9 @@ namespace BIMIssueManager.AddIn.Presentation
         private Guid? _activeSavedViewId;
         private bool _filterOverdueOnly;
         private bool _suppressSavedViewReset;
+        private bool _suppressSelectionUpdates;
+        private bool _suppressFilterRefresh;
+        private string _lastSavedViewsSignature;
         private FlowLayoutPanel _savedViewsBar;
         private Panel _batchActionBar;
         private Label _batchCountBadge;
@@ -572,9 +575,14 @@ namespace BIMIssueManager.AddIn.Presentation
 
         public void AttachToActiveDocument()
         {
+            AttachToActiveDocument(null);
+        }
+
+        public void AttachToActiveDocument(Guid? preferredIssueId)
+        {
             if (InvokeRequired)
             {
-                BeginInvoke(new Action(AttachToActiveDocument));
+                BeginInvoke(new Action(() => AttachToActiveDocument(preferredIssueId)));
                 return;
             }
 
@@ -599,7 +607,7 @@ namespace BIMIssueManager.AddIn.Presentation
                 _database.RefreshLockStatus();
                 UpdateStorageStatusBadge();
                 SetDocumentControlsEnabled(true);
-                ReloadIssues();
+                ReloadIssues(preferredIssueId);
                 return;
             }
 
@@ -619,7 +627,7 @@ namespace BIMIssueManager.AddIn.Presentation
                 UpdateModelDisplay(modelName);
                 UpdateStorageStatusBadge();
                 SetDocumentControlsEnabled(true);
-                ReloadIssues();
+                ReloadIssues(preferredIssueId);
                 WatchDocumentSaves(document);
                 var pendingViewpoint = DocumentRecovery.Recover(_database, document);
                 if (pendingViewpoint == null)
@@ -3004,17 +3012,33 @@ namespace BIMIssueManager.AddIn.Presentation
 
         public void ReloadIssues()
         {
+            ReloadIssues(null);
+        }
+
+        public void ReloadIssues(Guid? preferredIssueId)
+        {
             if (InvokeRequired)
             {
-                BeginInvoke(new Action(ReloadIssues));
+                BeginInvoke(new Action(() => ReloadIssues(preferredIssueId)));
                 return;
             }
 
             if (_database == null)
             {
-                _issuesGrid.DataSource = null;
-                _issueCardList.DataSource = null;
-                _bindingSource.DataSource = null;
+                _suppressSelectionUpdates = true;
+                _issueCardList.BeginUpdate();
+                try
+                {
+                    _issuesGrid.DataSource = null;
+                    _issueCardList.DataSource = null;
+                    _bindingSource.DataSource = null;
+                }
+                finally
+                {
+                    _issueCardList.EndUpdate();
+                    _suppressSelectionUpdates = false;
+                }
+
                 _allIssues = new List<Issue>();
                 _commentCounts = new Dictionary<Guid, int>();
                 _customFieldDefinitions = new List<CustomFieldDefinition>();
@@ -3030,7 +3054,7 @@ namespace BIMIssueManager.AddIn.Presentation
             }
 
             var currentIssue = _bindingSource.Current as Issue;
-            var selectedIssueId = currentIssue != null ? currentIssue.Id : (Guid?)null;
+            var selectedIssueId = preferredIssueId ?? (currentIssue != null ? currentIssue.Id : (Guid?)null);
 
             RunStorageAction(() =>
             {
@@ -3041,12 +3065,16 @@ namespace BIMIssueManager.AddIn.Presentation
                 _savedFilterViews = _database.GetSavedFilterViews();
                 var validIds = new HashSet<Guid>(issues.Select(item => item.Id));
                 _checkedIssueIds.RemoveWhere(id => !validIds.Contains(id));
-                _issuesGrid.DataSource = null;
-                _issueCardList.DataSource = null;
-                _bindingSource.DataSource = null;
                 _allIssues = issues;
                 LoadIssueThumbnails(_allIssues);
                 RefreshAssigneeFilter();
+                if (preferredIssueId.HasValue
+                    && validIds.Contains(preferredIssueId.Value)
+                    && !GetFilteredIssues().Any(item => item.Id == preferredIssueId.Value))
+                {
+                    ResetFiltersSilently();
+                }
+
                 ApplyFilters(selectedIssueId);
                 RefreshSavedViewsBar();
             });
@@ -4465,7 +4493,7 @@ namespace BIMIssueManager.AddIn.Presentation
             ApplyFilters(null);
         }
 
-        private void ApplyFilters(Guid? preferredIssueId)
+        private IEnumerable<Issue> GetFilteredIssues()
         {
             var searchText = _searchTextBox.Text.Trim();
             IEnumerable<Issue> filteredIssues = _allIssues;
@@ -4534,21 +4562,67 @@ namespace BIMIssueManager.AddIn.Presentation
                 });
             }
 
-            var results = SortIssues(filteredIssues).ToList();
-            _bindingSource.DataSource = results;
-            _issuesGrid.DataSource = _bindingSource;
-            _issueCardList.DataSource = _bindingSource;
-            if (preferredIssueId.HasValue)
+            return filteredIssues;
+        }
+
+        private void ResetFiltersSilently()
+        {
+            _suppressSavedViewReset = true;
+            _suppressFilterRefresh = true;
+            try
             {
-                var targetIndex = results.FindIndex(item => item.Id == preferredIssueId.Value);
-                if (targetIndex >= 0 && _bindingSource.Position != targetIndex)
+                ClearAllFilterSelectionsOnly();
+                _activeBuiltInViewKey = "all";
+                _activeSavedViewId = null;
+                UpdateAllFilterButtonTexts();
+            }
+            finally
+            {
+                _suppressFilterRefresh = false;
+                _suppressSavedViewReset = false;
+            }
+        }
+
+        private void ApplyFilters(Guid? preferredIssueId)
+        {
+            var results = SortIssues(GetFilteredIssues()).ToList();
+            var targetIndex = -1;
+            _suppressSelectionUpdates = true;
+            _issueCardList.BeginUpdate();
+            try
+            {
+                _bindingSource.DataSource = results;
+                if (!ReferenceEquals(_issuesGrid.DataSource, _bindingSource))
                 {
-                    _bindingSource.Position = targetIndex;
+                    _issuesGrid.DataSource = _bindingSource;
+                }
+
+                if (!ReferenceEquals(_issueCardList.DataSource, _bindingSource))
+                {
+                    _issueCardList.DataSource = _bindingSource;
+                }
+
+                if (preferredIssueId.HasValue)
+                {
+                    targetIndex = results.FindIndex(item => item.Id == preferredIssueId.Value);
+                    if (targetIndex >= 0 && _bindingSource.Position != targetIndex)
+                    {
+                        _bindingSource.Position = targetIndex;
+                    }
+                }
+
+                SyncCardListSelection();
+                if (targetIndex >= 0)
+                {
+                    ScrollSelectionIntoView(targetIndex);
                 }
             }
+            finally
+            {
+                _issueCardList.EndUpdate();
+                _suppressSelectionUpdates = false;
+            }
 
-            SyncCardListSelection();
-            _issueCardList.Invalidate();
             UpdateIssueCountLabel();
             UpdateBatchBarState();
             SyncPushpinOverlayStore(results);
@@ -5153,6 +5227,18 @@ namespace BIMIssueManager.AddIn.Presentation
             }
         }
 
+        private string BuildSavedViewsSignature()
+        {
+            var custom = _savedFilterViews == null
+                ? string.Empty
+                : string.Join(";", _savedFilterViews.Select(v => v.Id + ":" + v.Name + ":" + v.IconTag));
+            return (Loc.IsThai ? "1" : "0")
+                + "|" + (_database != null ? "1" : "0")
+                + "|" + (_activeBuiltInViewKey ?? string.Empty)
+                + "|" + (_activeSavedViewId.HasValue ? _activeSavedViewId.Value.ToString("N") : string.Empty)
+                + "|" + custom;
+        }
+
         private void RefreshSavedViewsBar()
         {
             if (_savedViewsBar == null)
@@ -5160,6 +5246,13 @@ namespace BIMIssueManager.AddIn.Presentation
                 return;
             }
 
+            var signature = BuildSavedViewsSignature();
+            if (string.Equals(_lastSavedViewsSignature, signature, StringComparison.Ordinal))
+            {
+                return;
+            }
+
+            _lastSavedViewsSignature = signature;
             _savedViewsBar.SuspendLayout();
             try
             {
@@ -6092,8 +6185,7 @@ namespace BIMIssueManager.AddIn.Presentation
                 issue.SetPinPosition(x, y, z);
                 _database.Update(issue);
                 IssuePinOverlayStore.IsEnabled = true;
-                ReloadIssues();
-                SelectIssueFromPin(issue.Id);
+                ReloadIssues(issue.Id);
                 if (_statusInfoLabel != null)
                 {
                     _statusInfoLabel.Text = Loc.TextFormat(
@@ -6190,8 +6282,10 @@ namespace BIMIssueManager.AddIn.Presentation
             int index = FindIssueIndexInBindingSource(issueId);
             if (index < 0 && _allIssues.Any(item => item.Id == issueId))
             {
-                ClearFiltersButton_Click(this, EventArgs.Empty);
-                index = FindIssueIndexInBindingSource(issueId);
+                ResetFiltersSilently();
+                ApplyFilters(issueId);
+                RefreshSavedViewsBar();
+                return;
             }
 
             if (index < 0)
@@ -6199,8 +6293,33 @@ namespace BIMIssueManager.AddIn.Presentation
                 return;
             }
 
-            _bindingSource.Position = index;
-            SyncCardListSelection();
+            if (_bindingSource.Current is Issue current && current.Id == issueId)
+            {
+                ScrollSelectionIntoView(index);
+                return;
+            }
+
+            _suppressSelectionUpdates = true;
+            try
+            {
+                _bindingSource.Position = index;
+                SyncCardListSelection();
+                ScrollSelectionIntoView(index);
+            }
+            finally
+            {
+                _suppressSelectionUpdates = false;
+            }
+
+            ShowSelectedIssue();
+        }
+
+        private void ScrollSelectionIntoView(int index)
+        {
+            if (index < 0)
+            {
+                return;
+            }
 
             try
             {
@@ -6208,12 +6327,16 @@ namespace BIMIssueManager.AddIn.Presentation
                     _issuesGrid.Visible &&
                     index < _issuesGrid.Rows.Count)
                 {
-                    _issuesGrid.ClearSelection();
-                    _issuesGrid.Rows[index].Selected = true;
+                    if (!_issuesGrid.Rows[index].Selected)
+                    {
+                        _issuesGrid.ClearSelection();
+                        _issuesGrid.Rows[index].Selected = true;
+                    }
+
                     DataGridViewCell firstVisibleCell = _issuesGrid.Rows[index].Cells
                         .Cast<DataGridViewCell>()
                         .FirstOrDefault(cell => cell.Visible);
-                    if (firstVisibleCell != null)
+                    if (firstVisibleCell != null && _issuesGrid.CurrentCell != firstVisibleCell)
                     {
                         _issuesGrid.CurrentCell = firstVisibleCell;
                     }
@@ -6228,8 +6351,6 @@ namespace BIMIssueManager.AddIn.Presentation
             {
                 // Ignore grid scroll/cell focus errors in headless or hidden states.
             }
-
-            ShowSelectedIssue();
         }
 
         private int FindIssueIndexInBindingSource(Guid issueId)
@@ -6739,8 +6860,7 @@ namespace BIMIssueManager.AddIn.Presentation
                 AttachEditorImages(issue.Id, dialog.CapturedSnapshots);
                 AttachEditorFiles(issue.Id, dialog.PendingAttachmentPaths);
                 SaveCreatedIssueViewpoint(issue, dialog.CapturedViewpoint);
-                ReloadIssues();
-                SelectIssueFromPin(issue.Id);
+                ReloadIssues(issue.Id);
             });
         }
 

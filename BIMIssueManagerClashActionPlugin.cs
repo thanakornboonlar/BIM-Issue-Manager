@@ -236,7 +236,6 @@ namespace BIMIssueManager.AddIn
                         if (remaining.Count > 0)
                             MessageBox.Show("Issue saved. Pending steps:" + Environment.NewLine + string.Join(Environment.NewLine, remaining),
                                 Loc.Get("Common.AppTitle"), MessageBoxButtons.OK, MessageBoxIcon.Warning);
-                        BIMIssueManagerDockPanePlugin.RefreshActivePane();
                     }
                 }
             }
@@ -281,7 +280,7 @@ namespace BIMIssueManager.AddIn
                 return false;
             }
 
-            BIMIssueManagerPlugin.OpenIssueManager(toggleIfVisible: false);
+            BIMIssueManagerPlugin.OpenIssueManager(toggleIfVisible: false, selectIssueId: createdIssueId);
             BIMIssueManagerDockPanePlugin.SelectIssueFromPin(createdIssueId);
             return true;
         }

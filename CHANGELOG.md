@@ -45,6 +45,8 @@
   - **คลิกซ้าย** บนปุ่ม `↗` / `View ↗` เพื่อกระโดดไปยัง Viewpoint ทันที พร้อมเปิด/สลับ **Clash Detective** ไปชี้แถว Clash / Clash Group นั้นให้อัตโนมัติ (เฉพาะประเด็นที่มาจาก Clash) และ **คลิกขวา** บนปุ่ม (หรือเมนูคลิกขวาบนแถว/การ์ด) เพื่อเลือกใช้งานแยกเฉพาะ **ไปยังมุมมอง (`Go to viewpoint`)** หรือ **ค้นหาใน Clash Detective (`Locate in Clash Detective`)** ได้ตามต้องการ
 - **รองรับการสร้าง Issue ใหม่จาก Clash / Viewpoint ที่เคยลบไปแล้ว**:
   - หากลบ Issue แล้วต้องการสร้างใหม่จาก Clash หรือ Saved Viewpoint เดิม ระบบจะแจ้งยืนยันก่อนเปิดฟอร์มและปลดล็อกเฉพาะ `SourceReference` บน Tombstone เดิม (ยังคง `IssueId` เดิมไว้เพื่อความปลอดภัยของ `.bimsync`) แทนการติด `Deleted issue identity cannot be reused`
+- **ลดอาการกระพริบและ Render ซ้ำตอนสร้าง/โหลดรายการ Issue (`Card View` & `Table View`)**:
+  - รวมการโหลดและเลือก Issue ใหม่หลังสร้างเป็นรอบเดียว, ป้องกันการล้าง `DataSource = null` และ `ShowSelectedIssue()` ซ้ำซ้อน พร้อมเพิ่ม Off-screen Bitmap buffer และป้องกัน `WM_ERASEBKGND` บน `IssueCardListBox`
 - **Regression Test Suite (`BIMIssueManager.RegressionTests`)**:
   - เพิ่มชุดทดสอบอัตโนมัติครอบคลุม Schema migration v1→v18, Rollback, Recovery, Ownership, Reader/Writer lock, Excel/BCF/Sync และ Clash identity
 

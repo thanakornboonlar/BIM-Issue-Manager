@@ -105,9 +105,27 @@ namespace BIMIssueManager.AddIn.Presentation
             Controls.Add(header);
             Controls.Add(statusStrip);
 
-            _issuesGrid.SelectionChanged += (sender, args) => ShowSelectedIssue();
-            _issueCardList.SelectedIndexChanged += (sender, args) => ShowSelectedIssue();
-            _bindingSource.CurrentChanged += (sender, args) => ShowSelectedIssue();
+            _issuesGrid.SelectionChanged += (sender, args) =>
+            {
+                if (!_suppressSelectionUpdates)
+                {
+                    ShowSelectedIssue();
+                }
+            };
+            _issueCardList.SelectedIndexChanged += (sender, args) =>
+            {
+                if (!_suppressSelectionUpdates)
+                {
+                    ShowSelectedIssue();
+                }
+            };
+            _bindingSource.CurrentChanged += (sender, args) =>
+            {
+                if (!_suppressSelectionUpdates)
+                {
+                    ShowSelectedIssue();
+                }
+            };
             SizeChanged += (sender, args) => UpdateResponsiveLayout();
             _splitContainer.SizeChanged += (sender, args) => UpdateSplitContainerBounds();
             RefreshSavedViewsBar();
@@ -472,6 +490,11 @@ namespace BIMIssueManager.AddIn.Presentation
 
             _searchTextBox.TextChanged += (sender, args) =>
             {
+                if (_suppressFilterRefresh)
+                {
+                    return;
+                }
+
                 OnManualFilterChanged();
                 ApplyFilters();
             };

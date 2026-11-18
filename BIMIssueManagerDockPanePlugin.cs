@@ -90,14 +90,13 @@ namespace BIMIssueManager.AddIn
         internal static Infrastructure.SQLite.IssueDatabase DatabaseFor(string key) =>
             Instance?._control?.DatabaseFor(key);
 
-        public static void RefreshActivePane()
+        public static void RefreshActivePane(Guid? selectIssueId = null)
         {
             try
             {
                 if (Instance?._control != null && !Instance._control.IsDisposed)
                 {
-                    Instance._control.AttachToActiveDocument();
-                    Instance._control.ReloadIssues();
+                    Instance._control.AttachToActiveDocument(selectIssueId);
                 }
             }
             catch { }
