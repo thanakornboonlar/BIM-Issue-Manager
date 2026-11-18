@@ -79,9 +79,6 @@ namespace BIMIssueManager.AddIn.Presentation
         private readonly Button _newButton;
         private readonly Button _newDropdownButton;
         private ContextMenuStrip _newIssueMenu;
-        private readonly Button _editButton;
-        private readonly Button _deleteButton;
-        private readonly Button _historyButton;
         private readonly Button _importExcelButton;
         private readonly Button _exportExcelButton;
         private readonly Button _exportExcelTemplateButton;
@@ -98,9 +95,6 @@ namespace BIMIssueManager.AddIn.Presentation
         private ContextMenuStrip _viewMenu;
         private readonly Button _resetFiltersButton;
         private Label _clearSearchLabel;
-        private readonly Button _saveViewpointButton;
-        private readonly Button _goToViewpointButton;
-        private readonly Button _issueImagesButton;
         private readonly Button _issueAttachmentsButton;
         private readonly Button _highlightClashButton;
         private readonly Button _isolateClashButton;
@@ -300,24 +294,6 @@ namespace BIMIssueManager.AddIn.Presentation
                         });
                 }
             };
-            _editButton = new Button
-            {
-                Text = Loc.Get("Action.Edit"),
-                AutoSize = true,
-                Enabled = false
-            };
-            _deleteButton = new Button
-            {
-                Text = Loc.Get("Action.Delete"),
-                AutoSize = true,
-                Enabled = false
-            };
-            _historyButton = new Button
-            {
-                Text = Loc.Get("Action.History"),
-                AutoSize = true,
-                Enabled = false
-            };
             _importExcelButton = new Button
             {
                 Text = Loc.Get("Menu.Import.Excel"),
@@ -362,24 +338,6 @@ namespace BIMIssueManager.AddIn.Presentation
             {
                 Text = Loc.Get("Toolbar.Tools"),
                 AutoSize = true
-            };
-            _saveViewpointButton = new Button
-            {
-                Text = Loc.Get("Action.SaveViewpoint"),
-                AutoSize = true,
-                Enabled = false
-            };
-            _goToViewpointButton = new Button
-            {
-                Text = Loc.Get("Action.GoToViewpoint"),
-                AutoSize = true,
-                Enabled = false
-            };
-            _issueImagesButton = new Button
-            {
-                Text = Loc.Get("Action.ManageImages"),
-                AutoSize = true,
-                Enabled = false
             };
             _issueAttachmentsButton = new Button
             {
@@ -466,9 +424,6 @@ namespace BIMIssueManager.AddIn.Presentation
             _toolTip.SetToolTip(_priorityPill, Loc.Get("Tip.PriorityPill"));
             _statusPill.Click += (sender, args) => ShowQuickFieldMenuForPill(_statusPill, true);
             _priorityPill.Click += (sender, args) => ShowQuickFieldMenuForPill(_priorityPill, false);
-            _saveViewpointButton.Click += SaveViewpointButton_Click;
-            _goToViewpointButton.Click += GoToViewpointButton_Click;
-            _issueImagesButton.Click += IssueImagesButton_Click;
             _issueAttachmentsButton.Click += IssueAttachmentsButton_Click;
             _highlightClashButton.Click += HighlightClashButton_Click;
             _isolateClashButton.Click += IsolateClashButton_Click;
@@ -907,12 +862,6 @@ namespace BIMIssueManager.AddIn.Presentation
 
             if (!enabled)
             {
-                if (_editButton != null) _editButton.Enabled = false;
-                if (_deleteButton != null) _deleteButton.Enabled = false;
-                if (_historyButton != null) _historyButton.Enabled = false;
-                if (_saveViewpointButton != null) _saveViewpointButton.Enabled = false;
-                if (_goToViewpointButton != null) _goToViewpointButton.Enabled = false;
-                if (_issueImagesButton != null) _issueImagesButton.Enabled = false;
                 if (_issueAttachmentsButton != null) _issueAttachmentsButton.Enabled = false;
                 if (_highlightClashButton != null) _highlightClashButton.Enabled = false;
                 if (_isolateClashButton != null) _isolateClashButton.Enabled = false;
@@ -1218,17 +1167,11 @@ namespace BIMIssueManager.AddIn.Presentation
             {
                 _newDropdownButton.Height = Math.Max(26, _newButton.PreferredSize.Height);
             }
-            _editButton.Text = Loc.Get("Action.Edit");
-            _deleteButton.Text = Loc.Get("Action.Delete");
-            _historyButton.Text = Loc.Get("Action.History");
             _exportExcelTemplateButton.Text = Loc.Text("Template", "เทมเพลต");
             _importButton.Text = Loc.Get("Toolbar.Import");
             _exportButton.Text = Loc.Get("Toolbar.Export");
             _dashboardButton.Text = Loc.Get("Toolbar.Dashboard");
             _toolsButton.Text = Loc.Get("Toolbar.Tools");
-            _saveViewpointButton.Text = Loc.Get("Action.SaveViewpoint");
-            _goToViewpointButton.Text = Loc.Get("Action.GoToViewpoint");
-            _issueImagesButton.Text = Loc.Get("Action.ManageImages");
             UpdateAttachmentsButtonText(_bindingSource.Current as Issue);
             _viewMenuButton.Text = Loc.Get("Filter.View");
             _resetFiltersButton.Text = Loc.Get("Filter.Reset");
@@ -1347,9 +1290,6 @@ namespace BIMIssueManager.AddIn.Presentation
                 AttachToActiveDocument();
                 ReloadIssues();
             };
-            _editButton.Click += EditButton_Click;
-            _deleteButton.Click += DeleteButton_Click;
-            _historyButton.Click += HistoryButton_Click;
             _importExcelButton.Click += ImportExcelButton_Click;
             _exportExcelButton.Click += ExportExcelButton_Click;
             _exportExcelTemplateButton.Click += ExportExcelTemplateButton_Click;
@@ -1386,9 +1326,6 @@ namespace BIMIssueManager.AddIn.Presentation
             _refreshButton.Margin = new Padding(0);
             _refreshButton.Font = UiTheme.BodyFont;
             _refreshButton.TextAlign = ContentAlignment.MiddleCenter;
-            UiTheme.StyleActionButton(_editButton);
-            UiTheme.StyleActionButton(_deleteButton);
-            UiTheme.StyleActionButton(_historyButton);
             UiTheme.StyleActionButton(_importExcelButton);
             UiTheme.StyleActionButton(_exportExcelButton);
             UiTheme.StyleActionButton(_exportExcelTemplateButton);
@@ -1398,9 +1335,6 @@ namespace BIMIssueManager.AddIn.Presentation
             UiTheme.StyleActionButton(_exportButton);
             UiTheme.StyleActionButton(_dashboardButton);
             UiTheme.StyleActionButton(_toolsButton);
-            UiTheme.StyleActionButton(_saveViewpointButton);
-            UiTheme.StyleActionButton(_goToViewpointButton);
-            UiTheme.StyleActionButton(_issueImagesButton);
             UiTheme.StyleActionButton(_issueAttachmentsButton);
             UiTheme.StyleActionButton(_highlightClashButton);
             UiTheme.StyleActionButton(_isolateClashButton);
@@ -1432,19 +1366,17 @@ namespace BIMIssueManager.AddIn.Presentation
             {
                 Font = UiTheme.BodyFont
             };
-            var editItem = _issueContextMenu.Items.Add(Loc.Get("Action.Edit"));
-            var publishItem = _issueContextMenu.Items.Add(Loc.Get("Action.Publish"));
-            var deleteItem = _issueContextMenu.Items.Add(Loc.Get("Action.Delete"));
-            editItem.Click += EditButton_Click;
-            publishItem.Click += (sender, args) => QuickPublishIssue(_bindingSource.Current as Issue);
-            deleteItem.Click += DeleteButton_Click;
+            var editItem = _issueContextMenu.Items.Add(Loc.Get("Action.Edit"), null, EditButton_Click);
+            var historyItem = _issueContextMenu.Items.Add(Loc.Get("Action.History"), null, HistoryButton_Click);
+            var imagesItem = _issueContextMenu.Items.Add(Loc.Get("Action.ManageImages"), null, IssueImagesButton_Click);
 
             _issueContextMenu.Items.Add(new ToolStripSeparator());
-            var goToViewpointItem = _issueContextMenu.Items.Add(Loc.Get("Action.GoToViewpoint"));
+            var saveViewpointItem = _issueContextMenu.Items.Add(Loc.Get("Action.SaveViewpoint"), null, SaveViewpointButton_Click);
+            var goToViewpointItem = _issueContextMenu.Items.Add(Loc.Get("Action.GoToViewpoint"), null, GoToViewpointButton_Click);
+            _issueContextMenu.Items.Add(new ToolStripSeparator());
             var locateInClashItem = _issueContextMenu.Items.Add(Loc.Get("Action.LocateInClash"));
             var relinkItem = _issueContextMenu.Items.Add(Loc.Text("Change linked clash…", "เปลี่ยน Clash ที่ผูก…"));
             relinkItem.Click += (sender, args) => ChangeLinkedClash(_bindingSource.Current as Issue);
-            goToViewpointItem.Click += (sender, args) => GoToIssueViewpoint(_bindingSource.Current as Issue);
             locateInClashItem.Click += (sender, args) => LocateIssueInClashDetective(_bindingSource.Current as Issue);
 
             _viewpointBadgeContextMenu = new ContextMenuStrip
@@ -1488,8 +1420,13 @@ namespace BIMIssueManager.AddIn.Presentation
             }
 
             _issueContextMenu.Items.Add(new ToolStripSeparator());
+            var publishItem = _issueContextMenu.Items.Add(Loc.Get("Action.Publish"));
+            publishItem.Click += (sender, args) => QuickPublishIssue(_bindingSource.Current as Issue);
             _issueContextMenu.Items.Add(setStatusItem);
             _issueContextMenu.Items.Add(setPriorityItem);
+            _issueContextMenu.Items.Add(new ToolStripSeparator());
+            var deleteItem = _issueContextMenu.Items.Add(Loc.Get("Action.Delete"), null, DeleteButton_Click);
+            deleteItem.ForeColor = UiTheme.Danger;
 
             _issueContextMenu.Opening += (sender, args) =>
             {
@@ -1523,13 +1460,18 @@ namespace BIMIssueManager.AddIn.Presentation
                     return;
                 }
 
-                var canMutate = _database != null;
+                var canMutate = _database != null && !_database.IsReadOnly;
+                editItem.Enabled = canMutate;
+                historyItem.Enabled = _database != null;
+                imagesItem.Enabled = _database != null && _imageService != null;
+                saveViewpointItem.Enabled = canMutate;
+                deleteItem.Enabled = canMutate;
                 publishItem.Visible = !currentIssue.IsPublished;
                 publishItem.Enabled = canMutate && !currentIssue.IsPublished;
                 goToViewpointItem.Enabled = !string.IsNullOrWhiteSpace(currentIssue.ViewpointReference);
                 locateInClashItem.Enabled = ClashHighlightService.CanHighlightIssue(currentIssue);
                 relinkItem.Visible = currentIssue.SourceType == IssueSourceType.Clash;
-                relinkItem.Enabled = canMutate && !_database.IsReadOnly;
+                relinkItem.Enabled = canMutate;
                 setStatusItem.Enabled = canMutate;
                 setPriorityItem.Enabled = canMutate;
                 foreach (ToolStripItem item in setStatusItem.DropDownItems)
@@ -5633,18 +5575,11 @@ namespace BIMIssueManager.AddIn.Presentation
             IssuePinOverlayStore.RequestOverlayRedraw(GetActiveDocumentForModel(false));
 
             var canWrite = _database != null && !_database.IsReadOnly;
-            _editButton.Enabled = issue != null && canWrite;
-            _deleteButton.Enabled = issue != null && canWrite;
-            _historyButton.Enabled = issue != null;
-            _saveViewpointButton.Enabled = issue != null && canWrite;
-            _issueImagesButton.Enabled = issue != null;
             if (_issueAttachmentsButton != null)
             {
                 _issueAttachmentsButton.Enabled = issue != null && _attachmentService != null;
                 UpdateAttachmentsButtonText(issue);
             }
-            _goToViewpointButton.Enabled = issue != null
-                && !string.IsNullOrWhiteSpace(issue.ViewpointReference);
             if (_setPinButton != null)
             {
                 _setPinButton.Enabled = issue != null && canWrite;
@@ -6587,7 +6522,7 @@ namespace BIMIssueManager.AddIn.Presentation
                 return;
             }
 
-            OpenIssueImages(issue, false);
+            OpenIssueImages(issue, _database == null || _database.IsReadOnly);
         }
 
         private void IssueAttachmentsButton_Click(object sender, EventArgs e)

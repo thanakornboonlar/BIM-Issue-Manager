@@ -739,34 +739,19 @@ namespace BIMIssueManager.AddIn.Presentation
                 Padding = new Padding(0, 2, 0, 2),
                 WrapContents = true
             };
-            UiTheme.StyleDangerButton(_deleteButton);
             foreach (var button in new[]
             {
-                _editButton,
-                _historyButton,
-                _issueImagesButton,
                 _issueAttachmentsButton,
-                _saveViewpointButton,
-                _goToViewpointButton,
                 _highlightClashButton,
-                _isolateClashButton,
-                _deleteButton
+                _isolateClashButton
             })
             {
                 button.Margin = new Padding(0, 2, 6, 2);
+                _detailsActionsFlow.Controls.Add(button);
             }
 
-            _detailsActionsFlow.Controls.Add(_editButton);
-            _detailsActionsFlow.Controls.Add(_historyButton);
-            _detailsActionsFlow.Controls.Add(_issueImagesButton);
-            _detailsActionsFlow.Controls.Add(_issueAttachmentsButton);
-            _detailsActionsFlow.Controls.Add(_saveViewpointButton);
-            _detailsActionsFlow.Controls.Add(_goToViewpointButton);
-            _detailsActionsFlow.Controls.Add(_highlightClashButton);
-            _detailsActionsFlow.Controls.Add(_isolateClashButton);
             _detailsActionsFlow.Controls.Add(
                 CreateSplitButtonPair(_setPinButton, _setPinDropdownButton, new Padding(0, 2, 6, 2)));
-            _detailsActionsFlow.Controls.Add(_deleteButton);
 
             _detailsHeaderTable.Controls.Add(titlePanel, 0, 0);
             _detailsHeaderTable.Controls.Add(_detailsActionsFlow, 0, 1);
