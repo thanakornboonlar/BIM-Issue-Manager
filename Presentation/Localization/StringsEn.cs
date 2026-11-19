@@ -126,6 +126,8 @@ namespace BIMIssueManager.AddIn.Presentation.Localization
                 ["Filter.SourceActive"] = "Source: {0} ▾",
                 ["Filter.Type"] = "Type ▾",
                 ["Filter.TypeActive"] = "Type: {0} ▾",
+                ["Filter.RootCause"] = "Root cause ▾",
+                ["Filter.RootCauseActive"] = "Root cause: {0} ▾",
                 ["Filter.Visibility"] = "Visibility ▾",
                 ["Filter.VisibilityActive"] = "Visibility: {0} ▾",
                 ["Filter.Watchers"] = "Watcher ▾",

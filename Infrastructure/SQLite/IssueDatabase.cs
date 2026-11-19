@@ -1755,12 +1755,18 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
             using (var connection = OpenConnection())
             using (var command = connection.CreateCommand())
             {
-                command.CommandText =
-                    @"SELECT Id, Name, IconTag, SearchText, StatusesCsv, PrioritiesCsv,
-                             AssigneesCsv, DueFiltersCsv, SourcesCsv, TypesCsv,
-                             VisibilityCsv, WatchersCsv, DisplayOrder, CreatedAtUtc
-                      FROM SavedFilterViews
-                      ORDER BY DisplayOrder, CreatedAtUtc;";
+                var hasRootCauseCol = HasTableColumn(connection, null, "SavedFilterViews", "RootCausesCsv");
+                command.CommandText = hasRootCauseCol
+                    ? @"SELECT Id, Name, IconTag, SearchText, StatusesCsv, PrioritiesCsv,
+                               AssigneesCsv, DueFiltersCsv, SourcesCsv, TypesCsv,
+                               VisibilityCsv, WatchersCsv, DisplayOrder, CreatedAtUtc, RootCausesCsv
+                        FROM SavedFilterViews
+                        ORDER BY DisplayOrder, CreatedAtUtc;"
+                    : @"SELECT Id, Name, IconTag, SearchText, StatusesCsv, PrioritiesCsv,
+                               AssigneesCsv, DueFiltersCsv, SourcesCsv, TypesCsv,
+                               VisibilityCsv, WatchersCsv, DisplayOrder, CreatedAtUtc
+                        FROM SavedFilterViews
+                        ORDER BY DisplayOrder, CreatedAtUtc;";
                 using (var reader = command.ExecuteReader())
                 {
                     while (reader.Read())
@@ -1780,13 +1786,39 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
                             VisibilityCsv = reader.IsDBNull(10) ? string.Empty : reader.GetString(10),
                             WatchersCsv = reader.IsDBNull(11) ? string.Empty : reader.GetString(11),
                             DisplayOrder = Convert.ToInt32(reader.GetValue(12), CultureInfo.InvariantCulture),
-                            CreatedAtUtc = ParseUtc(reader.GetString(13))
+                            CreatedAtUtc = ParseUtc(reader.GetString(13)),
+                            RootCausesCsv = hasRootCauseCol && !reader.IsDBNull(14) ? reader.GetString(14) : string.Empty
                         });
                     }
                 }
             }
 
             return result;
+        }
+
+        private static bool HasTableColumn(
+            SQLiteConnection connection,
+            SQLiteTransaction transaction,
+            string tableName,
+            string columnName)
+        {
+            using (var check = connection.CreateCommand())
+            {
+                check.Transaction = transaction;
+                check.CommandText = "PRAGMA table_info(" + tableName + ");";
+                using (var reader = check.ExecuteReader())
+                {
+                    while (reader.Read())
+                    {
+                        if (string.Equals(reader.GetString(1), columnName, StringComparison.OrdinalIgnoreCase))
+                        {
+                            return true;
+                        }
+                    }
+                }
+            }
+
+            return false;
         }
 
         public void SaveFilterView(SavedFilterView view)
@@ -1834,18 +1866,39 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
                     }
                 }
 
+                var hasRootCauseCol = HasTableColumn(connection, transaction, "SavedFilterViews", "RootCausesCsv");
+                if (!hasRootCauseCol && !string.IsNullOrEmpty(view.RootCausesCsv))
+                {
+                    using (var alter = connection.CreateCommand())
+                    {
+                        alter.Transaction = transaction;
+                        alter.CommandText = "ALTER TABLE SavedFilterViews ADD COLUMN RootCausesCsv TEXT NOT NULL DEFAULT '';";
+                        alter.ExecuteNonQuery();
+                    }
+
+                    hasRootCauseCol = true;
+                }
+
                 using (var cmd = connection.CreateCommand())
                 {
                     cmd.Transaction = transaction;
-                    cmd.CommandText =
-                        @"INSERT OR REPLACE INTO SavedFilterViews
-                          (Id, Name, IconTag, SearchText, StatusesCsv, PrioritiesCsv,
-                           AssigneesCsv, DueFiltersCsv, SourcesCsv, TypesCsv,
-                           VisibilityCsv, WatchersCsv, DisplayOrder, CreatedAtUtc)
-                          VALUES
-                          (@Id, @Name, @IconTag, @SearchText, @StatusesCsv, @PrioritiesCsv,
-                           @AssigneesCsv, @DueFiltersCsv, @SourcesCsv, @TypesCsv,
-                           @VisibilityCsv, @WatchersCsv, @DisplayOrder, @CreatedAtUtc);";
+                    cmd.CommandText = hasRootCauseCol
+                        ? @"INSERT OR REPLACE INTO SavedFilterViews
+                            (Id, Name, IconTag, SearchText, StatusesCsv, PrioritiesCsv,
+                             AssigneesCsv, DueFiltersCsv, SourcesCsv, TypesCsv, RootCausesCsv,
+                             VisibilityCsv, WatchersCsv, DisplayOrder, CreatedAtUtc)
+                            VALUES
+                            (@Id, @Name, @IconTag, @SearchText, @StatusesCsv, @PrioritiesCsv,
+                             @AssigneesCsv, @DueFiltersCsv, @SourcesCsv, @TypesCsv, @RootCausesCsv,
+                             @VisibilityCsv, @WatchersCsv, @DisplayOrder, @CreatedAtUtc);"
+                        : @"INSERT OR REPLACE INTO SavedFilterViews
+                            (Id, Name, IconTag, SearchText, StatusesCsv, PrioritiesCsv,
+                             AssigneesCsv, DueFiltersCsv, SourcesCsv, TypesCsv,
+                             VisibilityCsv, WatchersCsv, DisplayOrder, CreatedAtUtc)
+                            VALUES
+                            (@Id, @Name, @IconTag, @SearchText, @StatusesCsv, @PrioritiesCsv,
+                             @AssigneesCsv, @DueFiltersCsv, @SourcesCsv, @TypesCsv,
+                             @VisibilityCsv, @WatchersCsv, @DisplayOrder, @CreatedAtUtc);";
                     cmd.Parameters.AddWithValue("@Id", view.Id.ToString("D"));
                     cmd.Parameters.AddWithValue("@Name", name);
                     cmd.Parameters.AddWithValue("@IconTag", view.IconTag ?? string.Empty);
@@ -1856,6 +1909,10 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
                     cmd.Parameters.AddWithValue("@DueFiltersCsv", view.DueFiltersCsv ?? string.Empty);
                     cmd.Parameters.AddWithValue("@SourcesCsv", view.SourcesCsv ?? string.Empty);
                     cmd.Parameters.AddWithValue("@TypesCsv", view.TypesCsv ?? string.Empty);
+                    if (hasRootCauseCol)
+                    {
+                        cmd.Parameters.AddWithValue("@RootCausesCsv", view.RootCausesCsv ?? string.Empty);
+                    }
                     cmd.Parameters.AddWithValue("@VisibilityCsv", view.VisibilityCsv ?? string.Empty);
                     cmd.Parameters.AddWithValue("@WatchersCsv", view.WatchersCsv ?? string.Empty);
                     cmd.Parameters.AddWithValue("@DisplayOrder", view.DisplayOrder);

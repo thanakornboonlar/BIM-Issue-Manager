@@ -126,6 +126,8 @@ namespace BIMIssueManager.AddIn.Presentation.Localization
                 ["Filter.SourceActive"] = "แหล่งที่มา: {0} ▾",
                 ["Filter.Type"] = "ประเภท ▾",
                 ["Filter.TypeActive"] = "ประเภท: {0} ▾",
+                ["Filter.RootCause"] = "สาเหตุหลัก ▾",
+                ["Filter.RootCauseActive"] = "สาเหตุหลัก: {0} ▾",
                 ["Filter.Visibility"] = "การเผยแพร่ ▾",
                 ["Filter.VisibilityActive"] = "การเผยแพร่: {0} ▾",
                 ["Filter.Watchers"] = "ผู้ติดตาม ▾",

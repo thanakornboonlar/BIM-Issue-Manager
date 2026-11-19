@@ -20,6 +20,7 @@ namespace BIMIssueManager.AddIn.Presentation
             Due,
             Source,
             Type,
+            RootCause,
             Visibility,
             Watchers
         }
@@ -551,6 +552,7 @@ namespace BIMIssueManager.AddIn.Presentation
             _dueFilter.Margin = new Padding(0, 1, 3, 1);
             _sourceFilter.Margin = new Padding(0, 1, 3, 1);
             _typeFilter.Margin = new Padding(0, 1, 3, 1);
+            _rootCauseFilter.Margin = new Padding(0, 1, 3, 1);
             _visibilityFilter.Margin = new Padding(0, 1, 3, 1);
             _watchersFilter.Margin = new Padding(0, 1, 3, 1);
             _moreFiltersButton.Margin = new Padding(0, 1, 0, 1);
@@ -562,6 +564,7 @@ namespace BIMIssueManager.AddIn.Presentation
             _filterOptionsRow.Controls.Add(_dueFilter);
             _filterOptionsRow.Controls.Add(_sourceFilter);
             _filterOptionsRow.Controls.Add(_typeFilter);
+            _filterOptionsRow.Controls.Add(_rootCauseFilter);
             _filterOptionsRow.Controls.Add(_visibilityFilter);
             _filterOptionsRow.Controls.Add(_watchersFilter);
             _filterOptionsRow.Controls.Add(_moreFiltersButton);
@@ -585,6 +588,7 @@ namespace BIMIssueManager.AddIn.Presentation
             _dueFilter.Click += DueFilter_Click;
             _sourceFilter.Click += SourceFilter_Click;
             _typeFilter.Click += TypeFilter_Click;
+            _rootCauseFilter.Click += RootCauseFilter_Click;
             _visibilityFilter.Click += VisibilityFilter_Click;
             _watchersFilter.Click += WatchersFilter_Click;
             _moreFiltersButton.Click += MoreFiltersButton_Click;
@@ -1418,6 +1422,7 @@ namespace BIMIssueManager.AddIn.Presentation
                 (FilterKind.Due, _dueFilter),
                 (FilterKind.Source, _sourceFilter),
                 (FilterKind.Type, _typeFilter),
+                (FilterKind.RootCause, _rootCauseFilter),
                 (FilterKind.Visibility, _visibilityFilter),
                 (FilterKind.Watchers, _watchersFilter)
             };
@@ -1525,6 +1530,10 @@ namespace BIMIssueManager.AddIn.Presentation
                     selectedCount = _selectedTypes.Count;
                     optionCount = GetTypeFilterOptions().Count;
                     return;
+                case FilterKind.RootCause:
+                    selectedCount = _selectedRootCauses.Count;
+                    optionCount = GetRootCauseFilterOptions().Count;
+                    return;
                 case FilterKind.Visibility:
                     selectedCount = _selectedVisibility.Count;
                     optionCount = GetVisibilityFilterOptions().Count;
@@ -1546,6 +1555,7 @@ namespace BIMIssueManager.AddIn.Presentation
                 case FilterKind.Due: return Loc.Text("Due", "กำหนดเสร็จ");
                 case FilterKind.Source: return Loc.Get("Grid.Source");
                 case FilterKind.Type: return Loc.Get("Detail.Type");
+                case FilterKind.RootCause: return Loc.Get("Detail.RootCause");
                 case FilterKind.Visibility: return Loc.Get("Detail.Visibility");
                 default: return Loc.Get("Detail.Watchers");
             }
@@ -1561,6 +1571,7 @@ namespace BIMIssueManager.AddIn.Presentation
                 case FilterKind.Due: DueFilter_Click(sender, e); break;
                 case FilterKind.Source: SourceFilter_Click(sender, e); break;
                 case FilterKind.Type: TypeFilter_Click(sender, e); break;
+                case FilterKind.RootCause: RootCauseFilter_Click(sender, e); break;
                 case FilterKind.Visibility: VisibilityFilter_Click(sender, e); break;
                 case FilterKind.Watchers: WatchersFilter_Click(sender, e); break;
             }
@@ -1627,6 +1638,7 @@ namespace BIMIssueManager.AddIn.Presentation
                     case FilterKind.Due: _selectedDueFilters.Clear(); break;
                     case FilterKind.Source: _selectedSources.Clear(); break;
                     case FilterKind.Type: _selectedTypes.Clear(); break;
+                    case FilterKind.RootCause: _selectedRootCauses.Clear(); break;
                     case FilterKind.Visibility: _selectedVisibility.Clear(); break;
                     case FilterKind.Watchers: _selectedWatchers.Clear(); break;
                 }

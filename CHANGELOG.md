@@ -1,6 +1,6 @@
 # BIM Issue Manager — ประวัติการพัฒนาและฟีเจอร์ใหม่แต่ละเวอร์ชัน (Release Notes)
 
-เอกสารสรุปรายละเอียดฟีเจอร์ใหม่และการอัปเกรดโครงสร้างฐานข้อมูล SQLite ของปลั๊กอิน **BIM Issue Manager** สำหรับ **Autodesk Navisworks Manage 2027** ตั้งแต่เวอร์ชัน `1.0.0.0` จนถึงเวอร์ชันล่าสุด `2.4.3.0`
+เอกสารสรุปรายละเอียดฟีเจอร์ใหม่และการอัปเกรดโครงสร้างฐานข้อมูล SQLite ของปลั๊กอิน **BIM Issue Manager** สำหรับ **Autodesk Navisworks Manage 2027** ตั้งแต่เวอร์ชัน `1.0.0.0` จนถึงเวอร์ชันล่าสุด `2.4.4.0`
 
 ---
 
@@ -8,6 +8,7 @@
 
 | Version | ไฮไลต์หลัก | Schema | ตัวติดตั้ง (Installer) |
 |---|---|---:|---|
+| **v2.4.4.0** | เพิ่มเมนู **Filter ด้วยสาเหตุหลัก (`สาเหตุหลัก ▾` / `Root cause ▾`)** แบบ Multi-select (ค่ามาตรฐาน, ค่าพิมพ์เอง และไม่ระบุ), รองรับ Responsive Overflow เข้า `เพิ่มเติม ▾` และบันทึกใน `SavedFilterViews` | v18 | `BIMIssueManager-Setup-2.4.4.0.exe` |
 | **v2.4.3.0** | แผงรายละเอียดแสดง Root cause เป็นข้อความ แก้สาเหตุจาก Edit รายตัว + ปรับ Responsive Priority+ Overflow (กางครบเมื่อกว้าง / ยุบเข้า More ทีละปุ่มเมื่อแคบ) ทั้งแถบ Toolbar, Saved Views, Filters (8 ตัว) และปุ่ม Details ด้านล่าง | v18 | `BIMIssueManager-Setup-2.4.3.0.exe` |
 | **v2.4.2.0** | คลิกขวาที่การ์ดหรือตาราง Issue เพื่อแก้ไข ดูประวัติ จัดการรูป บันทึกหรือไปที่ Viewpoint และลบ Issue | v18 | `BIMIssueManager-Setup-2.4.2.0.exe` |
 | **v2.4.1.0** | ปุ่ม ↗ เลือกแถว Clash หรือ Group ในหน้า Results และไปยัง Saved Viewpoint ของ Issue | v18 | `BIMIssueManager-Setup-2.4.1.0.exe` |
@@ -31,6 +32,13 @@
 ---
 
 ## รายละเอียดแต่ละเวอร์ชัน
+
+### **v2.4.4.0** (2026-11-19) — Root Cause Filter & Saved View Persistence
+- **เพิ่มเมนู Filter ตามสาเหตุหลัก (`สาเหตุหลัก ▾` / `Root cause ▾`)** บนแถบตัวกรอง:
+  - เลือกกรองหลายค่าพร้อมกันได้ (`Multi-select`) ครบทั้ง **`ไม่ระบุ`**, **5 ค่ามาตรฐาน** (`Design Conflict`, `Clearance / Space`, `Modeling Oversight`, `Constructability`, `Missing Info`) และ **ค่า Custom ที่ผู้ใช้พิมพ์เพิ่มเอง**
+  - รองรับการจับคู่ค่าแบบ Canonical (กรองได้ตรงกันทั้งข้อมูลที่เก็บเป็นภาษาไทยและภาษาอังกฤษ)
+  - รองรับ Responsive Overflow อัตโนมัติ (ย้ายเข้าเมนู **`เพิ่มเติม ▾` / `More ▾`** พร้อมตัวนับและคำสั่งล้างตัวกรองรองเมื่อย่อ DockPane แคบ) และปุ่ม `รีเซ็ต`
+- **บันทึกใน `SavedFilterViews`**: เพิ่มการจำค่าตัวกรองสาเหตุหลัก (`RootCausesCsv`) เมื่อสร้างและเรียกใช้มุมมองที่บันทึก โดยคง Schema v18 เดิมอย่างปลอดภัย
 
 ### **v2.4.1.0** (2026-11-19) — การเลือกแถวใน Clash Detective
 

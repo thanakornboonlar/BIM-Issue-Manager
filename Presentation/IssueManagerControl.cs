@@ -115,6 +115,7 @@ namespace BIMIssueManager.AddIn.Presentation
         private readonly Button _dueFilter;
         private readonly Button _sourceFilter;
         private readonly Button _typeFilter;
+        private readonly Button _rootCauseFilter;
         private readonly Button _visibilityFilter;
         private readonly Button _watchersFilter;
         private readonly Button _moreFiltersButton;
@@ -165,6 +166,8 @@ namespace BIMIssueManager.AddIn.Presentation
         private readonly HashSet<IssueSourceType> _selectedSources =
             new HashSet<IssueSourceType>();
         private readonly HashSet<string> _selectedTypes =
+            new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        private readonly HashSet<string> _selectedRootCauses =
             new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         private readonly HashSet<bool> _selectedVisibility =
             new HashSet<bool>();
@@ -382,6 +385,7 @@ namespace BIMIssueManager.AddIn.Presentation
             _dueFilter = CreateFilterButton(Loc.Get("Filter.Due"));
             _sourceFilter = CreateFilterButton(Loc.Get("Filter.Source"));
             _typeFilter = CreateFilterButton(Loc.Get("Filter.Type"));
+            _rootCauseFilter = CreateFilterButton(Loc.Get("Filter.RootCause"));
             _visibilityFilter = CreateFilterButton(Loc.Get("Filter.Visibility"));
             _watchersFilter = CreateFilterButton(Loc.Get("Filter.Watchers"));
             _moreFiltersButton = CreateFilterButton(Loc.Get("Filter.More"));
@@ -838,6 +842,7 @@ namespace BIMIssueManager.AddIn.Presentation
             if (_dueFilter != null) _dueFilter.Enabled = enabled;
             if (_sourceFilter != null) _sourceFilter.Enabled = enabled;
             if (_typeFilter != null) _typeFilter.Enabled = enabled;
+            if (_rootCauseFilter != null) _rootCauseFilter.Enabled = enabled;
             if (_visibilityFilter != null) _visibilityFilter.Enabled = enabled;
             if (_watchersFilter != null) _watchersFilter.Enabled = enabled;
             if (_moreFiltersButton != null) _moreFiltersButton.Enabled = enabled;
@@ -1156,6 +1161,7 @@ namespace BIMIssueManager.AddIn.Presentation
             UpdateFilterButtonText(_dueFilter, Loc.Text("Due", "กำหนดเสร็จ"), _selectedDueFilters.Count, Enum.GetValues(typeof(DueDateFilterOption)).Length);
             UpdateFilterButtonText(_sourceFilter, Loc.Get("Grid.Source"), _selectedSources.Count, Enum.GetValues(typeof(IssueSourceType)).Length);
             UpdateFilterButtonText(_typeFilter, Loc.Get("Detail.Type"), _selectedTypes.Count, GetTypeFilterOptions().Count);
+            UpdateFilterButtonText(_rootCauseFilter, Loc.Get("Detail.RootCause"), _selectedRootCauses.Count, GetRootCauseFilterOptions().Count);
             UpdateFilterButtonText(_visibilityFilter, Loc.Get("Detail.Visibility"), _selectedVisibility.Count, GetVisibilityFilterOptions().Count);
             UpdateFilterButtonText(_watchersFilter, Loc.Get("Detail.Watchers"), _selectedWatchers.Count, GetWatcherFilterOptions().Count);
             UpdateFiltersOverflowLayout(GetCurrentResponsiveWidth());
@@ -1319,6 +1325,7 @@ namespace BIMIssueManager.AddIn.Presentation
             UiTheme.StyleFilterButton(_dueFilter, false);
             UiTheme.StyleFilterButton(_sourceFilter, false);
             UiTheme.StyleFilterButton(_typeFilter, false);
+            UiTheme.StyleFilterButton(_rootCauseFilter, false);
             UiTheme.StyleFilterButton(_visibilityFilter, false);
             UiTheme.StyleFilterButton(_watchersFilter, false);
             UiTheme.StyleFilterButton(_moreFiltersButton, false);
@@ -1737,6 +1744,35 @@ namespace BIMIssueManager.AddIn.Presentation
             ApplyFilters();
         }
 
+        private void RootCauseFilter_Click(object sender, EventArgs e)
+        {
+            var options = GetRootCauseFilterOptions();
+            var selected = ShowMultiSelectDialog(
+                this,
+                Loc.Text("Filter by root cause", "กรองตามสาเหตุหลัก (Root cause)"),
+                options,
+                _selectedRootCauses);
+            if (selected == null)
+            {
+                return;
+            }
+
+            _selectedRootCauses.Clear();
+            foreach (var rootCauseValue in selected)
+            {
+                _selectedRootCauses.Add(rootCauseValue);
+            }
+
+            UpdateFilterButtonText(
+                _rootCauseFilter,
+                Loc.Get("Detail.RootCause"),
+                _selectedRootCauses.Count,
+                options.Count);
+            UpdateFiltersOverflowLayout(GetCurrentResponsiveWidth());
+            OnManualFilterChanged();
+            ApplyFilters();
+        }
+
         private void VisibilityFilter_Click(object sender, EventArgs e)
         {
             var options = GetVisibilityFilterOptions();
@@ -1810,6 +1846,25 @@ namespace BIMIssueManager.AddIn.Presentation
             foreach (var t in values.OrderBy(v => Loc.IssueTypeLabel(v), StringComparer.CurrentCultureIgnoreCase))
             {
                 options.Add(new FilterOption<string>(t, Loc.IssueTypeLabel(t)));
+            }
+            return options;
+        }
+
+        private IList<FilterOption<string>> GetRootCauseFilterOptions()
+        {
+            var values = new HashSet<string>(
+                IssueRootCausePresets.All.Concat(_allIssues
+                    .Select(i => Loc.RootCauseCanonicalFromInput(i.RootCause))
+                    .Where(rc => !string.IsNullOrWhiteSpace(rc))),
+                StringComparer.OrdinalIgnoreCase);
+
+            var options = new List<FilterOption<string>>
+            {
+                new FilterOption<string>(string.Empty, Loc.Get("Common.Unspecified"))
+            };
+            foreach (var rc in values.OrderBy(v => Loc.RootCausePresetLabel(v), StringComparer.CurrentCultureIgnoreCase))
+            {
+                options.Add(new FilterOption<string>(rc, Loc.RootCausePresetLabel(rc)));
             }
             return options;
         }
@@ -4429,6 +4484,12 @@ namespace BIMIssueManager.AddIn.Presentation
                     _selectedTypes.Contains(issue.IssueType ?? string.Empty));
             }
 
+            if (_selectedRootCauses.Count > 0)
+            {
+                filteredIssues = filteredIssues.Where(issue =>
+                    _selectedRootCauses.Contains(Loc.RootCauseCanonicalFromInput(issue.RootCause)));
+            }
+
             if (_selectedVisibility.Count > 0)
             {
                 filteredIssues = filteredIssues.Where(issue =>
@@ -5332,6 +5393,7 @@ namespace BIMIssueManager.AddIn.Presentation
             _selectedDueFilters.Clear();
             _selectedSources.Clear();
             _selectedTypes.Clear();
+            _selectedRootCauses.Clear();
             _selectedVisibility.Clear();
             _selectedWatchers.Clear();
             _filterOverdueOnly = false;
@@ -5426,6 +5488,10 @@ namespace BIMIssueManager.AddIn.Presentation
                 {
                     _selectedTypes.Add(val);
                 }
+                foreach (var val in SavedFilterView.ParseCsv(view.RootCausesCsv))
+                {
+                    _selectedRootCauses.Add(Loc.RootCauseCanonicalFromInput(val));
+                }
                 foreach (var val in SavedFilterView.ParseCsv(view.VisibilityCsv))
                 {
                     if (bool.TryParse(val, out var vis))
@@ -5460,6 +5526,7 @@ namespace BIMIssueManager.AddIn.Presentation
                 DueFiltersCsv = SavedFilterView.JoinCsv(_selectedDueFilters.Select(d => d.ToString())),
                 SourcesCsv = SavedFilterView.JoinCsv(_selectedSources.Select(s => s.ToString())),
                 TypesCsv = SavedFilterView.JoinCsv(_selectedTypes),
+                RootCausesCsv = SavedFilterView.JoinCsv(_selectedRootCauses),
                 VisibilityCsv = SavedFilterView.JoinCsv(_selectedVisibility.Select(v => v ? "true" : "false")),
                 WatchersCsv = SavedFilterView.JoinCsv(_selectedWatchers),
                 CreatedAtUtc = DateTime.UtcNow
@@ -5477,6 +5544,7 @@ namespace BIMIssueManager.AddIn.Presentation
             if (_selectedDueFilters.Count > 0) parts.Add("Due: " + string.Join(", ", _selectedDueFilters));
             if (_selectedSources.Count > 0) parts.Add("Source: " + string.Join(", ", _selectedSources));
             if (_selectedTypes.Count > 0) parts.Add("Type: " + _selectedTypes.Count + " selected");
+            if (_selectedRootCauses.Count > 0) parts.Add("Root cause: " + _selectedRootCauses.Count + " selected");
             if (_selectedVisibility.Count > 0) parts.Add("Visibility: " + string.Join(", ", _selectedVisibility.Select(v => v ? "Published" : "Draft")));
             if (_selectedWatchers.Count > 0) parts.Add("Watchers: " + _selectedWatchers.Count + " selected");
             return parts.Count > 0 ? string.Join(" · ", parts) : Loc.Get("Views.All");

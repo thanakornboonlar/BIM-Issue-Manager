@@ -19,6 +19,7 @@ namespace BIMIssueManager.AddIn.Domain
         public string DueFiltersCsv { get; set; } = string.Empty;
         public string SourcesCsv { get; set; } = string.Empty;
         public string TypesCsv { get; set; } = string.Empty;
+        public string RootCausesCsv { get; set; } = string.Empty;
         public string VisibilityCsv { get; set; } = string.Empty;
         public string WatchersCsv { get; set; } = string.Empty;
         public int DisplayOrder { get; set; }
@@ -38,6 +39,7 @@ namespace BIMIssueManager.AddIn.Domain
                 DueFiltersCsv = DueFiltersCsv ?? string.Empty,
                 SourcesCsv = SourcesCsv ?? string.Empty,
                 TypesCsv = TypesCsv ?? string.Empty,
+                RootCausesCsv = RootCausesCsv ?? string.Empty,
                 VisibilityCsv = VisibilityCsv ?? string.Empty,
                 WatchersCsv = WatchersCsv ?? string.Empty,
                 DisplayOrder = DisplayOrder,
