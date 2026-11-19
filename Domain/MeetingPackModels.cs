@@ -62,20 +62,33 @@ namespace BIMIssueManager.AddIn.Domain
         public List<MeetingBuildingSource> Buildings { get; set; } = new List<MeetingBuildingSource>();
         public List<MeetingAgendaItem> AgendaItems { get; set; } = new List<MeetingAgendaItem>();
         public List<MeetingAttendee> Attendees { get; set; } = new List<MeetingAttendee>();
+        public bool HasCustomRolesDirectory { get; set; }
+        public List<RoleDirectoryEntry> RolesDirectory { get; set; } = new List<RoleDirectoryEntry>();
     }
 
-    internal sealed class RoleDirectoryEntry
+    public sealed class RoleDirectoryEntry
     {
-        public RoleDirectoryEntry(string groupTitle, string roleName, string departmentName)
+        public RoleDirectoryEntry()
         {
-            GroupTitle = groupTitle;
-            RoleName = roleName;
-            DepartmentName = departmentName;
         }
 
-        public string GroupTitle { get; }
-        public string RoleName { get; }
-        public string DepartmentName { get; }
+        public RoleDirectoryEntry(string groupTitle, string roleName, string departmentName, bool? isCore = null)
+        {
+            GroupTitle = groupTitle ?? string.Empty;
+            RoleName = roleName ?? string.Empty;
+            DepartmentName = departmentName ?? string.Empty;
+            IsCore = isCore ?? GroupTitle.TrimStart().StartsWith("1.", StringComparison.Ordinal);
+        }
+
+        public string GroupTitle { get; set; } = string.Empty;
+        public string RoleName { get; set; } = string.Empty;
+        public string DepartmentName { get; set; } = string.Empty;
+        public bool IsCore { get; set; } = true;
+
+        public RoleDirectoryEntry Clone()
+        {
+            return new RoleDirectoryEntry(GroupTitle, RoleName, DepartmentName, IsCore);
+        }
     }
 
     internal static class MeetingStandardDirectory
@@ -172,6 +185,30 @@ namespace BIMIssueManager.AddIn.Domain
                     DurationMinutes = 2
                 }
             };
+        }
+
+        internal static List<RoleDirectoryEntry> CreateDefaultRolesDirectory()
+        {
+            var result = new List<RoleDirectoryEntry>(CoreRoles.Length + SpecialistRoles.Length);
+            foreach (var r in CoreRoles)
+            {
+                result.Add(new RoleDirectoryEntry(r.GroupTitle, r.RoleName, r.DepartmentName, true));
+            }
+            foreach (var r in SpecialistRoles)
+            {
+                result.Add(new RoleDirectoryEntry(r.GroupTitle, r.RoleName, r.DepartmentName, false));
+            }
+            return result;
+        }
+
+        internal static IList<RoleDirectoryEntry> ResolveEffectiveRoles(MeetingPackProfile profile)
+        {
+            if (profile != null && profile.HasCustomRolesDirectory)
+            {
+                return profile.RolesDirectory ?? new List<RoleDirectoryEntry>();
+            }
+
+            return CreateDefaultRolesDirectory();
         }
     }
 }

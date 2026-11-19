@@ -6,6 +6,7 @@ using System.Drawing;
 using System.Globalization;
 using System.IO;
 using System.Linq;
+using System.Text.RegularExpressions;
 using System.Windows.Forms;
 using Autodesk.Navisworks.Api;
 using BIMIssueManager.AddIn.Domain;
@@ -355,7 +356,7 @@ namespace BIMIssueManager.AddIn.Presentation
             autoGenBtn.Click += (s, e) =>
             {
                 RefreshAggregatedDataset(autoPopulateOverviewIfEmpty: false);
-                _overviewBox.Text = MeetingPackDataBuilder.GenerateExecutiveOverview(_currentDataset);
+                _overviewBox.Text = NormalizeWinFormsLines(MeetingPackDataBuilder.GenerateExecutiveOverview(_currentDataset));
             };
             overviewHdr.Controls.Add(autoGenBtn);
             topGrid.Controls.Add(overviewHdr, 1, 0);
@@ -389,27 +390,81 @@ namespace BIMIssueManager.AddIn.Presentation
             _recorderRoleBox = AddLabeledBox(nextGrid, 1, 4, Loc.Text("Role:", "ตำแหน่ง:"));
             nextPanel.Controls.Add(nextGrid);
 
-            var attToolbar = new Panel { Dock = DockStyle.Top, Height = 40, BackColor = UiTheme.Canvas, Padding = new Padding(12, 6, 12, 4) };
+            var attToolbar = new Panel { Dock = DockStyle.Top, Height = 44, BackColor = UiTheme.Canvas, Padding = new Padding(12, 6, 12, 6) };
             attToolbar.Controls.Add(new Label
             {
-                Text = Loc.Text("Attendees (edit directly or pick from Roles Directory):", "รายชื่อผู้เข้าร่วมการประชุม (พิมพ์เพิ่มหรือเลือกจากทำเนียบตำแหน่ง):"),
+                Text = Loc.Text("Attendees (edit directly or pick from Roles Directory):", "รายชื่อผู้เข้าร่วมการประชุม (พิมพ์เพิ่ม, เลือกจากทำเนียบ หรือคลิกเลือกลบ):"),
                 Font = UiTheme.SmallBoldFont,
                 ForeColor = UiTheme.Ink2,
                 Dock = DockStyle.Left,
-                AutoSize = true
+                AutoSize = true,
+                TextAlign = ContentAlignment.MiddleLeft
             });
-            var pickRoleBtn = new Button { Text = Loc.Text("+ Pick Role from Directory...", "+ เลือกตำแหน่งจากทำเนียบ..."), Dock = DockStyle.Right };
+
+            var attBtnFlow = new FlowLayoutPanel
+            {
+                Dock = DockStyle.Right,
+                AutoSize = true,
+                FlowDirection = FlowDirection.LeftToRight,
+                WrapContents = false,
+                BackColor = UiTheme.Canvas,
+                Margin = Padding.Empty,
+                Padding = Padding.Empty
+            };
+            var pickRoleBtn = new Button
+            {
+                Text = Loc.Text("+ Pick / Manage Roles...", "+ เลือก / จัดการตำแหน่ง (Roles)..."),
+                Margin = new Padding(0, 0, 6, 0)
+            };
             UiTheme.StyleActionButton(pickRoleBtn);
             pickRoleBtn.Click += PickRoleButton_Click;
-            attToolbar.Controls.Add(pickRoleBtn);
+
+            var removeAttBtn = new Button
+            {
+                Text = Loc.Text("Remove Selected", "ลบรายการที่เลือก"),
+                Margin = Padding.Empty
+            };
+            UiTheme.StyleDangerButton(removeAttBtn);
+            removeAttBtn.Click += (s, e) => RemoveSelectedAttendeeRows();
+
+            UiTheme.AlignButtonRow(pickRoleBtn, removeAttBtn);
+            attBtnFlow.Controls.AddRange(new Control[] { pickRoleBtn, removeAttBtn });
+            attToolbar.Controls.Add(attBtnFlow);
 
             _attendeesGrid = CreateStyledGrid(_attendeeRows);
+            _attendeesGrid.MultiSelect = true;
             _attendeesGrid.AllowUserToAddRows = true;
             _attendeesGrid.AllowUserToDeleteRows = true;
             _attendeesGrid.Columns.Add(new DataGridViewTextBoxColumn { DataPropertyName = nameof(MeetingAttendee.FullName), HeaderText = Loc.Text("Full Name", "ชื่อ-นามสกุล"), Width = 220 });
             _attendeesGrid.Columns.Add(new DataGridViewTextBoxColumn { DataPropertyName = nameof(MeetingAttendee.Role), HeaderText = Loc.Text("Role", "ตำแหน่ง"), Width = 230 });
             _attendeesGrid.Columns.Add(new DataGridViewTextBoxColumn { DataPropertyName = nameof(MeetingAttendee.Department), HeaderText = Loc.Text("Department", "หน่วยงาน / ฝ่าย"), Width = 240 });
             _attendeesGrid.Columns.Add(new DataGridViewTextBoxColumn { DataPropertyName = nameof(MeetingAttendee.Status), HeaderText = Loc.Text("Attendance", "สถานะ (เข้าร่วม / ลาประชุม)"), Width = 160 });
+
+            var attContextMenu = new ContextMenuStrip { Font = UiTheme.SmallFont };
+            var deleteRowMenuItem = new ToolStripMenuItem(Loc.Text("Delete Selected Row(s)", "ลบแถวที่เลือก"));
+            deleteRowMenuItem.Click += (s, e) => RemoveSelectedAttendeeRows();
+            attContextMenu.Items.Add(deleteRowMenuItem);
+            _attendeesGrid.ContextMenuStrip = attContextMenu;
+            _attendeesGrid.MouseDown += (s, e) =>
+            {
+                if (e.Button == MouseButtons.Right)
+                {
+                    var hit = _attendeesGrid.HitTest(e.X, e.Y);
+                    if (hit.RowIndex >= 0 && hit.RowIndex < _attendeesGrid.Rows.Count && !_attendeesGrid.Rows[hit.RowIndex].Selected)
+                    {
+                        _attendeesGrid.ClearSelection();
+                        _attendeesGrid.Rows[hit.RowIndex].Selected = true;
+                    }
+                }
+            };
+            _attendeesGrid.KeyDown += (s, e) =>
+            {
+                if (e.KeyCode == Keys.Delete && !_attendeesGrid.IsCurrentCellInEditMode)
+                {
+                    RemoveSelectedAttendeeRows();
+                    e.Handled = true;
+                }
+            };
 
             tab.Controls.Add(_attendeesGrid);
             tab.Controls.Add(attToolbar);
@@ -548,8 +603,8 @@ namespace BIMIssueManager.AddIn.Presentation
             _startTimeBox.Text = _profile.StartTime;
             _locationBox.Text = _profile.Location;
 
-            _purposeBox.Text = _profile.PurposeText;
-            _overviewBox.Text = _profile.ExecutiveOverview;
+            _purposeBox.Text = FormatPurposeMultiline(_profile.PurposeText);
+            _overviewBox.Text = NormalizeWinFormsLines(_profile.ExecutiveOverview);
             _nextDateBox.Text = _profile.NextMeetingDate;
             _nextTimeBox.Text = _profile.NextMeetingTime;
             _nextLocationBox.Text = _profile.NextMeetingLocation;
@@ -728,52 +783,426 @@ namespace BIMIssueManager.AddIn.Presentation
             RefreshAggregatedDataset(autoPopulateOverviewIfEmpty: false);
         }
 
-        private void PickRoleButton_Click(object sender, EventArgs e)
+        private static string NormalizeWinFormsLines(string text)
         {
-            var allRoles = MeetingStandardDirectory.CoreRoles.Concat(MeetingStandardDirectory.SpecialistRoles).ToList();
-            using (var picker = new Form
+            if (string.IsNullOrEmpty(text))
             {
-                Text = Loc.Text("Pick Role from BIM Directory", "เลือกตำแหน่งและฝ่ายจากทำเนียบมาตรฐาน"),
-                StartPosition = FormStartPosition.CenterParent,
-                Size = new Size(560, 440),
-                MinimizeBox = false,
-                MaximizeBox = false
-            })
+                return string.Empty;
+            }
+
+            return text.Replace("\r\n", "\n").Replace("\r", "\n").Replace("\n", Environment.NewLine);
+        }
+
+        private static string FormatPurposeMultiline(string text)
+        {
+            var normalized = NormalizeWinFormsLines(text).Trim();
+            if (normalized.Length == 0 || normalized.IndexOf('\n') >= 0)
             {
-                UiTheme.ApplyForm(picker);
-                var list = new ListBox
-                {
-                    Dock = DockStyle.Fill,
-                    Font = UiTheme.BodyFont
-                };
-                foreach (var r in allRoles)
-                {
-                    list.Items.Add(string.Format(CultureInfo.InvariantCulture, "{0} — {1}", r.RoleName, r.DepartmentName));
-                }
+                return normalized;
+            }
 
-                var okBtn = new Button { Text = Loc.Text("Add to Attendees", "เพิ่มเข้าตารางผู้เข้าร่วม"), DialogResult = DialogResult.OK };
-                UiTheme.StylePrimaryButton(okBtn);
-                okBtn.Dock = DockStyle.Right;
-                var bot = new Panel { Dock = DockStyle.Bottom, Height = 46, BackColor = UiTheme.Surface, Padding = new Padding(10, 8, 10, 8) };
-                bot.Controls.Add(okBtn);
+            // Recover line breaks when numbered items ("1. ...2. ...3. ...") were collapsed onto one line.
+            return Regex.Replace(normalized, @"(?<=\S)\s*(?=(?:[2-9]|1\d)\.\s)", Environment.NewLine);
+        }
 
-                picker.Controls.Add(list);
-                picker.Controls.Add(bot);
-                picker.AcceptButton = okBtn;
-                list.DoubleClick += (s, args) => { if (list.SelectedIndex >= 0) { picker.DialogResult = DialogResult.OK; picker.Close(); } };
+        private void RemoveSelectedAttendeeRows()
+        {
+            if (_attendeesGrid == null)
+            {
+                return;
+            }
 
-                if (picker.ShowDialog(this) == DialogResult.OK && list.SelectedIndex >= 0)
+            _attendeesGrid.EndEdit();
+            var toRemove = new HashSet<MeetingAttendee>();
+            foreach (DataGridViewRow gridRow in _attendeesGrid.SelectedRows)
+            {
+                if (!gridRow.IsNewRow && gridRow.DataBoundItem is MeetingAttendee att)
                 {
-                    var chosen = allRoles[list.SelectedIndex];
-                    _attendeeRows.Add(new MeetingAttendee
-                    {
-                        FullName = string.Empty,
-                        Role = chosen.RoleName,
-                        Department = chosen.DepartmentName,
-                        Status = "เข้าร่วม"
-                    });
+                    toRemove.Add(att);
                 }
             }
+
+            if (toRemove.Count == 0 && _attendeesGrid.CurrentRow != null && !_attendeesGrid.CurrentRow.IsNewRow
+                && _attendeesGrid.CurrentRow.DataBoundItem is MeetingAttendee currentAtt)
+            {
+                toRemove.Add(currentAtt);
+            }
+
+            foreach (var item in toRemove)
+            {
+                _attendeeRows.Remove(item);
+            }
+        }
+
+        private sealed class RolePickerRow
+        {
+            public RoleDirectoryEntry Entry { get; set; }
+            public bool Selected { get; set; }
+            public string GroupLabel => Entry != null && Entry.IsCore
+                ? Loc.Text("Core", "หลัก")
+                : Loc.Text("Specialist", "ผู้เชี่ยวชาญ");
+            public string RoleName => Entry == null ? string.Empty : Entry.RoleName;
+            public string DepartmentName => Entry == null ? string.Empty : Entry.DepartmentName;
+        }
+
+        private void PickRoleButton_Click(object sender, EventArgs e)
+        {
+            Func<DialogResult, bool> applyPickerResult;
+            using (var picker = CreateRolesPickerDialog(out applyPickerResult))
+            {
+                var result = picker.ShowDialog(this);
+                applyPickerResult(result);
+            }
+        }
+
+        internal Form CreateRolesPickerDialog(out Func<DialogResult, bool> applyPickerResult)
+        {
+            var workingEntries = MeetingStandardDirectory.ResolveEffectiveRoles(_profile)
+                .Select(r => r.Clone())
+                .ToList();
+            var allRows = workingEntries.Select(entry => new RolePickerRow { Entry = entry, Selected = false }).ToList();
+            var visibleRows = new BindingList<RolePickerRow>();
+            bool directoryModified = false;
+
+            var picker = new Form
+            {
+                Text = Loc.Text("Pick & Manage BIM Roles Directory", "เลือกและจัดการทำเนียบตำแหน่ง BIM (Multi-Select)"),
+                StartPosition = FormStartPosition.CenterParent,
+                Size = new Size(820, 540),
+                MinimumSize = new Size(500, 440),
+                MinimizeBox = false,
+                MaximizeBox = true
+            };
+            UiTheme.ApplyForm(picker);
+
+                var topBar = new Panel { Dock = DockStyle.Top, Height = 48, BackColor = UiTheme.Surface, Padding = new Padding(12, 9, 12, 9) };
+                topBar.Paint += (s, args) => UiTheme.DrawBottomBorder(args.Graphics, topBar.ClientSize);
+
+                var topLayout = new TableLayoutPanel
+                {
+                    Dock = DockStyle.Fill,
+                    ColumnCount = 2,
+                    RowCount = 1,
+                    BackColor = UiTheme.Surface,
+                    Margin = Padding.Empty,
+                    Padding = Padding.Empty
+                };
+                topLayout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100F));
+                topLayout.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+                topLayout.RowStyles.Add(new RowStyle(SizeType.Percent, 100F));
+
+                var searchBox = new TextBox
+                {
+                    Dock = DockStyle.Fill,
+                    MaximumSize = new Size(260, 28),
+                    MinimumSize = new Size(120, 24),
+                    Font = UiTheme.SmallFont,
+                    Margin = new Padding(0, 2, 10, 0)
+                };
+                UiTheme.StyleInput(searchBox);
+
+                var selectAllBtn = new Button { Text = Loc.Text("Check All", "ติ๊กทั้งหมด"), AutoSize = true };
+                var clearBtn = new Button { Text = Loc.Text("Uncheck All", "ล้างที่ติ๊ก"), AutoSize = true };
+                var showAddBtn = new Button { Text = Loc.Text("+ Add Role", "+ เพิ่มตำแหน่ง"), AutoSize = true };
+                var deleteRoleBtn = new Button { Text = Loc.Text("Delete Checked", "ลบตำแหน่งที่ติ๊ก"), AutoSize = true };
+                var resetDirBtn = new Button { Text = Loc.Text("Reset", "คืนค่าเริ่มต้น"), AutoSize = true };
+                var moreBtn = new Button { Text = "⋯ ▾", AutoSize = true, Visible = false };
+
+                UiTheme.StyleActionButton(selectAllBtn);
+                UiTheme.StyleActionButton(clearBtn);
+                UiTheme.StyleFilterButton(showAddBtn, true);
+                UiTheme.StyleDangerButton(deleteRoleBtn);
+                UiTheme.StyleActionButton(resetDirBtn);
+                UiTheme.StyleActionButton(moreBtn);
+                UiTheme.AlignButtonRow(selectAllBtn, clearBtn, showAddBtn, deleteRoleBtn, resetDirBtn, moreBtn);
+
+                var toolFlow = new FlowLayoutPanel
+                {
+                    AutoSize = true,
+                    AutoSizeMode = AutoSizeMode.GrowAndShrink,
+                    FlowDirection = FlowDirection.LeftToRight,
+                    WrapContents = false,
+                    BackColor = UiTheme.Surface,
+                    Margin = Padding.Empty,
+                    Padding = Padding.Empty
+                };
+                var displayButtons = new[] { selectAllBtn, clearBtn, showAddBtn, deleteRoleBtn, resetDirBtn };
+                foreach (var btn in displayButtons)
+                {
+                    btn.Margin = new Padding(4, 0, 0, 0);
+                    toolFlow.Controls.Add(btn);
+                }
+                moreBtn.Margin = new Padding(4, 0, 0, 0);
+                toolFlow.Controls.Add(moreBtn);
+
+                topLayout.Controls.Add(searchBox, 0, 0);
+                topLayout.Controls.Add(toolFlow, 1, 0);
+                topBar.Controls.Add(topLayout);
+
+                var hiddenOverflowButtons = new List<Button>();
+                var overflowMenu = new ContextMenuStrip { Font = UiTheme.SmallFont };
+
+                void UpdatePickerToolbarOverflow()
+                {
+                    int clientW = Math.Max(460, picker.ClientSize.Width);
+                    int budget = Math.Max(90, clientW - 24 - 165); // keep >=155px for search + 10px gap
+                    int totalAll = displayButtons.Sum(b => b.PreferredSize.Width + 6);
+
+                    toolFlow.SuspendLayout();
+                    try
+                    {
+                        hiddenOverflowButtons.Clear();
+                        if (totalAll <= budget)
+                        {
+                            foreach (var b in displayButtons) b.Visible = true;
+                            moreBtn.Visible = false;
+                            return;
+                        }
+
+                        // Priority order kept visible outside first: + Add Role, Delete Checked, Check All, Uncheck All, Reset
+                        var priorityOrder = new[] { showAddBtn, deleteRoleBtn, selectAllBtn, clearBtn, resetDirBtn };
+                        var keepVisible = new HashSet<Button>();
+                        int used = moreBtn.PreferredSize.Width + 8;
+
+                        foreach (var b in priorityOrder)
+                        {
+                            int w = b.PreferredSize.Width + 6;
+                            if (used + w <= budget)
+                            {
+                                keepVisible.Add(b);
+                                used += w;
+                            }
+                            else
+                            {
+                                hiddenOverflowButtons.Add(b);
+                            }
+                        }
+
+                        foreach (var b in displayButtons)
+                        {
+                            b.Visible = keepVisible.Contains(b);
+                        }
+                        moreBtn.Visible = hiddenOverflowButtons.Count > 0;
+                    }
+                    finally
+                    {
+                        toolFlow.ResumeLayout(true);
+                    }
+                }
+
+                moreBtn.Click += (s, args) =>
+                {
+                    if (hiddenOverflowButtons.Count == 0) return;
+                    overflowMenu.Items.Clear();
+                    foreach (var hb in hiddenOverflowButtons)
+                    {
+                        var captured = hb;
+                        var item = new ToolStripMenuItem(hb.Text) { Enabled = hb.Enabled };
+                        item.Click += (ms, margs) => captured.PerformClick();
+                        overflowMenu.Items.Add(item);
+                    }
+                    overflowMenu.Show(moreBtn, new Point(0, moreBtn.Height));
+                };
+
+                // Inline Quick-Add Bar (hidden by default, wraps cleanly if narrow)
+                var addBar = new Panel
+                {
+                    Dock = DockStyle.Top,
+                    AutoSize = true,
+                    AutoSizeMode = AutoSizeMode.GrowAndShrink,
+                    BackColor = UiTheme.BrandSoft,
+                    Padding = new Padding(12, 8, 12, 8),
+                    Visible = false
+                };
+                addBar.Paint += (s, args) => UiTheme.DrawBottomBorder(args.Graphics, addBar.ClientSize);
+                var addFlow = new FlowLayoutPanel
+                {
+                    Dock = DockStyle.Top,
+                    AutoSize = true,
+                    AutoSizeMode = AutoSizeMode.GrowAndShrink,
+                    FlowDirection = FlowDirection.LeftToRight,
+                    WrapContents = true,
+                    BackColor = UiTheme.BrandSoft
+                };
+                var roleNameBox = new TextBox { Width = 190, Font = UiTheme.SmallFont, Margin = new Padding(0, 2, 6, 2) };
+                var deptNameBox = new TextBox { Width = 190, Font = UiTheme.SmallFont, Margin = new Padding(0, 2, 6, 2) };
+                UiTheme.StyleInput(roleNameBox);
+                UiTheme.StyleInput(deptNameBox);
+                var groupCombo = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 120, Margin = new Padding(0, 2, 6, 2) };
+                groupCombo.Items.Add(Loc.Text("1. Core Role", "1. ตำแหน่งหลัก"));
+                groupCombo.Items.Add(Loc.Text("2. Specialist", "2. ผู้เชี่ยวชาญ"));
+                groupCombo.SelectedIndex = 0;
+                UiTheme.StyleInput(groupCombo);
+                var saveNewBtn = new Button { Text = Loc.Text("Save Role", "บันทึก"), Margin = new Padding(0, 0, 4, 2) };
+                var cancelNewBtn = new Button { Text = Loc.Text("Cancel", "ยกเลิก"), Margin = new Padding(0, 0, 0, 2) };
+                UiTheme.StylePrimaryButton(saveNewBtn);
+                UiTheme.StyleActionButton(cancelNewBtn);
+                UiTheme.AlignButtonRow(saveNewBtn, cancelNewBtn);
+                addFlow.Controls.AddRange(new Control[]
+                {
+                    new Label { Text = Loc.Text("Role:", "ตำแหน่ง:"), AutoSize = true, Margin = new Padding(0, 6, 4, 2), Font = UiTheme.SmallBoldFont },
+                    roleNameBox,
+                    new Label { Text = Loc.Text("Dept:", "ฝ่าย:"), AutoSize = true, Margin = new Padding(0, 6, 4, 2), Font = UiTheme.SmallBoldFont },
+                    deptNameBox,
+                    groupCombo,
+                    saveNewBtn,
+                    cancelNewBtn
+                });
+                addBar.Controls.Add(addFlow);
+
+                var grid = CreateStyledGrid(visibleRows);
+                grid.AutoSizeColumnsMode = DataGridViewAutoSizeColumnsMode.Fill;
+                grid.Columns.Add(new DataGridViewCheckBoxColumn { DataPropertyName = nameof(RolePickerRow.Selected), HeaderText = Loc.Text("Pick", "เลือก"), Width = 48, AutoSizeMode = DataGridViewAutoSizeColumnMode.None });
+                grid.Columns.Add(new DataGridViewTextBoxColumn { DataPropertyName = nameof(RolePickerRow.GroupLabel), HeaderText = Loc.Text("Group", "หมวด"), Width = 90, ReadOnly = true, AutoSizeMode = DataGridViewAutoSizeColumnMode.None });
+                grid.Columns.Add(new DataGridViewTextBoxColumn { DataPropertyName = nameof(RolePickerRow.RoleName), HeaderText = Loc.Text("Role", "ตำแหน่ง"), FillWeight = 48, ReadOnly = true });
+                grid.Columns.Add(new DataGridViewTextBoxColumn { DataPropertyName = nameof(RolePickerRow.DepartmentName), HeaderText = Loc.Text("Department", "หน่วยงาน / ฝ่าย"), FillWeight = 52, ReadOnly = true });
+                grid.CurrentCellDirtyStateChanged += (s, args) =>
+                {
+                    if (grid.IsCurrentCellDirty && grid.CurrentCell is DataGridViewCheckBoxCell)
+                    {
+                        grid.CommitEdit(DataGridViewDataErrorContexts.Commit);
+                    }
+                };
+
+                var statusInfo = new Label
+                {
+                    Dock = DockStyle.Left,
+                    AutoSize = true,
+                    Font = UiTheme.SmallFont,
+                    ForeColor = UiTheme.Ink2,
+                    TextAlign = ContentAlignment.MiddleLeft
+                };
+                var okBtn = new Button { Text = Loc.Text("Add Checked to Attendees", "+ เพิ่มที่ติ๊กลงตาราง Attendees"), DialogResult = DialogResult.OK, Margin = new Padding(0, 0, 6, 0) };
+                var closeBtn = new Button { Text = Loc.Text("Close", "ปิด"), DialogResult = DialogResult.Cancel, Margin = Padding.Empty };
+                UiTheme.StylePrimaryButton(okBtn);
+                UiTheme.StyleActionButton(closeBtn);
+                UiTheme.AlignButtonRow(okBtn, closeBtn);
+                var rightBot = new FlowLayoutPanel { Dock = DockStyle.Right, AutoSize = true, FlowDirection = FlowDirection.LeftToRight, WrapContents = false, BackColor = UiTheme.Surface };
+                rightBot.Controls.AddRange(new Control[] { okBtn, closeBtn });
+
+                var bot = new Panel { Dock = DockStyle.Bottom, Height = 50, BackColor = UiTheme.Surface, Padding = new Padding(12, 9, 12, 9) };
+                bot.Paint += (s, args) =>
+                {
+                    using (var p = new Pen(UiTheme.Line))
+                    {
+                        args.Graphics.DrawLine(p, 0, 0, bot.ClientSize.Width, 0);
+                    }
+                };
+                bot.Controls.Add(statusInfo);
+                bot.Controls.Add(rightBot);
+
+                void RefreshVisibleRows()
+                {
+                    var query = (searchBox.Text ?? string.Empty).Trim();
+                    visibleRows.Clear();
+                    foreach (var r in allRows)
+                    {
+                        if (query.Length == 0
+                            || r.RoleName.IndexOf(query, StringComparison.OrdinalIgnoreCase) >= 0
+                            || r.DepartmentName.IndexOf(query, StringComparison.OrdinalIgnoreCase) >= 0)
+                        {
+                            visibleRows.Add(r);
+                        }
+                    }
+
+                    int checkedCount = allRows.Count(x => x.Selected);
+                    statusInfo.Text = Loc.TextFormat(
+                        "{0} role(s) in directory · {1} checked",
+                        "มีทั้งหมด {0} ตำแหน่งในทำเนียบ · ติ๊กเลือกแล้ว {1}",
+                        allRows.Count,
+                        checkedCount);
+                    okBtn.Enabled = checkedCount > 0;
+                    deleteRoleBtn.Enabled = checkedCount > 0 || grid.CurrentRow != null;
+                }
+
+                grid.CellValueChanged += (s, args) => { if (args.RowIndex >= 0) RefreshVisibleRows(); };
+                grid.SelectionChanged += (s, args) => deleteRoleBtn.Enabled = allRows.Any(x => x.Selected) || grid.CurrentRow != null;
+                searchBox.TextChanged += (s, args) => RefreshVisibleRows();
+                selectAllBtn.Click += (s, args) => { foreach (var r in visibleRows) r.Selected = true; grid.Refresh(); RefreshVisibleRows(); };
+                clearBtn.Click += (s, args) => { foreach (var r in allRows) r.Selected = false; grid.Refresh(); RefreshVisibleRows(); };
+                showAddBtn.Click += (s, args) => { addBar.Visible = !addBar.Visible; if (addBar.Visible) roleNameBox.Focus(); };
+                cancelNewBtn.Click += (s, args) => addBar.Visible = false;
+                saveNewBtn.Click += (s, args) =>
+                {
+                    var rName = (roleNameBox.Text ?? string.Empty).Trim();
+                    if (rName.Length == 0) return;
+                    var dName = (deptNameBox.Text ?? string.Empty).Trim();
+                    bool isCore = groupCombo.SelectedIndex == 0;
+                    var groupTitle = isCore
+                        ? "1. ตำแหน่งหลักในการประสานงาน"
+                        : "2. ผู้เชี่ยวชาญเพิ่มเติมตามวาระและขอบเขตโครงการ";
+                    var newEntry = new RoleDirectoryEntry(groupTitle, rName, dName, isCore);
+                    allRows.Add(new RolePickerRow { Entry = newEntry, Selected = true });
+                    directoryModified = true;
+                    roleNameBox.Clear();
+                    deptNameBox.Clear();
+                    addBar.Visible = false;
+                    RefreshVisibleRows();
+                };
+                deleteRoleBtn.Click += (s, args) =>
+                {
+                    var checkedItems = allRows.Where(r => r.Selected).ToList();
+                    if (checkedItems.Count == 0 && grid.CurrentRow != null && grid.CurrentRow.DataBoundItem is RolePickerRow curRow)
+                    {
+                        checkedItems.Add(curRow);
+                    }
+                    if (checkedItems.Count == 0) return;
+                    foreach (var item in checkedItems)
+                    {
+                        allRows.Remove(item);
+                    }
+                    directoryModified = true;
+                    RefreshVisibleRows();
+                };
+                resetDirBtn.Click += (s, args) =>
+                {
+                    allRows.Clear();
+                    foreach (var def in MeetingStandardDirectory.CreateDefaultRolesDirectory())
+                    {
+                        allRows.Add(new RolePickerRow { Entry = def, Selected = false });
+                    }
+                    directoryModified = true;
+                    RefreshVisibleRows();
+                };
+
+                picker.Controls.Add(grid);
+                picker.Controls.Add(addBar);
+                picker.Controls.Add(topBar);
+                picker.Controls.Add(bot);
+                picker.AcceptButton = okBtn;
+                picker.CancelButton = closeBtn;
+                picker.Load += (s, args) => UpdatePickerToolbarOverflow();
+                picker.Resize += (s, args) => UpdatePickerToolbarOverflow();
+                picker.FormClosed += (s, args) => overflowMenu.Dispose();
+
+                RefreshVisibleRows();
+                applyPickerResult = result =>
+                {
+                    if (directoryModified)
+                    {
+                        _profile.HasCustomRolesDirectory = true;
+                        _profile.RolesDirectory = allRows.Select(r => r.Entry).ToList();
+                        MeetingPackDataBuilder.SaveProfile(_modelKey, _profile);
+                    }
+
+                    if (result == DialogResult.OK)
+                    {
+                        foreach (var chosen in allRows.Where(r => r.Selected))
+                        {
+                            _attendeeRows.Add(new MeetingAttendee
+                            {
+                                FullName = string.Empty,
+                                Role = chosen.RoleName,
+                                Department = chosen.DepartmentName,
+                                Status = "เข้าร่วม"
+                            });
+                        }
+                    }
+
+                    return true;
+                };
+
+                return picker;
         }
 
         private void ExportButton_Click(object sender, EventArgs e)
