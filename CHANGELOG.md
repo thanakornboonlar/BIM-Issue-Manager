@@ -8,7 +8,7 @@
 
 | Version | ไฮไลต์หลัก | Schema | ตัวติดตั้ง (Installer) |
 |---|---|---:|---|
-| **v2.4.3.0** | แผงรายละเอียดแสดง Root cause เป็นข้อความ แก้สาเหตุจาก Edit รายตัว + ย่อแถบ Saved Views และ Filters ให้ Card View มีพื้นที่เพิ่มบนจอเล็ก | v18 | `BIMIssueManager-Setup-2.4.3.0.exe` |
+| **v2.4.3.0** | แผงรายละเอียดแสดง Root cause เป็นข้อความ แก้สาเหตุจาก Edit รายตัว + ปรับ Responsive Priority+ Overflow (กางครบเมื่อกว้าง / ยุบเข้า More ทีละปุ่มเมื่อแคบ) ทั้งแถบ Toolbar, Saved Views, Filters (8 ตัว) และปุ่ม Details ด้านล่าง | v18 | `BIMIssueManager-Setup-2.4.3.0.exe` |
 | **v2.4.2.0** | คลิกขวาที่การ์ดหรือตาราง Issue เพื่อแก้ไข ดูประวัติ จัดการรูป บันทึกหรือไปที่ Viewpoint และลบ Issue | v18 | `BIMIssueManager-Setup-2.4.2.0.exe` |
 | **v2.4.1.0** | ปุ่ม ↗ เลือกแถว Clash หรือ Group ในหน้า Results และไปยัง Saved Viewpoint ของ Issue | v18 | `BIMIssueManager-Setup-2.4.1.0.exe` |
 | **v2.4.0.0** | **Schema v18 Reliability, Deterministic Ownership & Operation Recovery**: กู้คืนไฟล์/เอกสารหลังแครช (`MediaJournal`, `StorageRecovery`, `DocumentRecovery`), ระบบเจ้าของโมเดล/ฐานข้อมูล (Move/Reconnect/Clone), Backup v2 & Sync v2 | v18 | `BIMIssueManager-Setup-2.4.0.0.exe` |

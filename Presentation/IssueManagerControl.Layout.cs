@@ -1,7 +1,9 @@
 using System;
+using System.Collections.Generic;
 using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.Globalization;
+using System.Linq;
 using System.Windows.Forms;
 using BIMIssueManager.AddIn.Domain;
 using BIMIssueManager.AddIn.Presentation.Localization;
@@ -10,7 +12,53 @@ namespace BIMIssueManager.AddIn.Presentation
 {
     public sealed partial class IssueManagerControl
     {
+        private enum FilterKind
+        {
+            Status,
+            Priority,
+            Assignee,
+            Due,
+            Source,
+            Type,
+            Visibility,
+            Watchers
+        }
+
+        private enum DetailActionKind
+        {
+            Highlight,
+            Isolate,
+            Pin,
+            Attachments
+        }
+
+        private sealed class SavedViewOverflowEntry
+        {
+            public Control Control { get; set; }
+            public string BuiltInKey { get; set; }
+            public SavedFilterView CustomView { get; set; }
+            public string DisplayText { get; set; }
+            public bool IsActive { get; set; }
+        }
+
         private Button _languageToggleButton;
+        private Control _newIssueGroup;
+        private Control _toolbarSeparator;
+        private Button _toolbarMoreButton;
+        private ContextMenuStrip _toolbarMoreMenu;
+        private readonly List<string> _hiddenToolbarKeys = new List<string>();
+        private FlowLayoutPanel _savedViewsFlow;
+        private Button _savedViewsMoreButton;
+        private Button _saveViewButton;
+        private ContextMenuStrip _savedViewsMoreMenu;
+        private readonly List<SavedViewOverflowEntry> _savedViewItems = new List<SavedViewOverflowEntry>();
+        private readonly List<SavedViewOverflowEntry> _hiddenSavedViewItems = new List<SavedViewOverflowEntry>();
+        private readonly List<FilterKind> _hiddenFilterKinds = new List<FilterKind>();
+        private Control _setPinGroup;
+        private Button _detailsMoreButton;
+        private ContextMenuStrip _detailsMoreMenu;
+        private readonly List<DetailActionKind> _hiddenDetailActions = new List<DetailActionKind>();
+        private bool _isCompactSearchRow;
         private Label _levelCaptionLabel;
         private Label _locationCaptionLabel;
         private Label _assigneeCaptionLabel;
@@ -228,19 +276,37 @@ namespace BIMIssueManager.AddIn.Presentation
                 FlowDirection = FlowDirection.LeftToRight,
                 Padding = new Padding(6, 4, 6, 4),
                 Margin = new Padding(0),
-                WrapContents = true
+                WrapContents = false
             };
             _toolbarBar.Paint += (sender, args) => DrawBottomBorder(
                 args.Graphics,
                 _toolbarBar.ClientSize);
 
-            _toolbarBar.Controls.Add(
-                CreateSplitButtonPair(_newButton, _newDropdownButton, new Padding(0, 1, 2, 1)));
+            _newIssueGroup = CreateSplitButtonPair(_newButton, _newDropdownButton, new Padding(0, 1, 3, 1));
+            _importButton.Margin = new Padding(0, 1, 3, 1);
+            _exportButton.Margin = new Padding(0, 1, 3, 1);
+            _toolbarSeparator = CreateToolbarSeparator();
+            _dashboardButton.Margin = new Padding(0, 1, 3, 1);
+            _toolsButton.Margin = new Padding(0, 1, 3, 1);
+
+            _toolbarMoreButton = new Button
+            {
+                Text = Loc.Get("Filter.More"),
+                AutoSize = true,
+                Visible = false
+            };
+            UiTheme.StyleActionButton(_toolbarMoreButton);
+            _toolbarMoreButton.Margin = new Padding(0, 1, 0, 1);
+            _toolbarMoreButton.Click += ToolbarMoreButton_Click;
+            _toolTip.SetToolTip(_toolbarMoreButton, Loc.Get("Tip.ToolbarMore"));
+
+            _toolbarBar.Controls.Add(_newIssueGroup);
             _toolbarBar.Controls.Add(_importButton);
             _toolbarBar.Controls.Add(_exportButton);
-            _toolbarBar.Controls.Add(CreateToolbarSeparator());
+            _toolbarBar.Controls.Add(_toolbarSeparator);
             _toolbarBar.Controls.Add(_dashboardButton);
             _toolbarBar.Controls.Add(_toolsButton);
+            _toolbarBar.Controls.Add(_toolbarMoreButton);
             return _toolbarBar;
         }
 
@@ -466,7 +532,7 @@ namespace BIMIssueManager.AddIn.Presentation
             searchRow.Controls.Add(_resetFiltersButton, 2, 0);
             searchRow.Controls.Add(_refreshButton, 3, 0);
 
-            // Row 1: 4 primary filter pills + More dropdown (wraps gracefully only at extreme widths)
+            // Row 1: Priority+ single-row filters (all 8 expand when space allows; overflow collapses into More)
             _filterOptionsRow = new FlowLayoutPanel
             {
                 Dock = DockStyle.Top,
@@ -474,7 +540,7 @@ namespace BIMIssueManager.AddIn.Presentation
                 AutoSizeMode = AutoSizeMode.GrowAndShrink,
                 BackColor = UiTheme.SurfaceAlt,
                 FlowDirection = FlowDirection.LeftToRight,
-                WrapContents = true,
+                WrapContents = false,
                 Margin = new Padding(0),
                 Padding = new Padding(0)
             };
@@ -483,12 +549,21 @@ namespace BIMIssueManager.AddIn.Presentation
             _priorityFilter.Margin = new Padding(0, 1, 3, 1);
             _assigneeFilter.Margin = new Padding(0, 1, 3, 1);
             _dueFilter.Margin = new Padding(0, 1, 3, 1);
+            _sourceFilter.Margin = new Padding(0, 1, 3, 1);
+            _typeFilter.Margin = new Padding(0, 1, 3, 1);
+            _visibilityFilter.Margin = new Padding(0, 1, 3, 1);
+            _watchersFilter.Margin = new Padding(0, 1, 3, 1);
             _moreFiltersButton.Margin = new Padding(0, 1, 0, 1);
+            _moreFiltersButton.Visible = false;
 
             _filterOptionsRow.Controls.Add(_statusFilter);
             _filterOptionsRow.Controls.Add(_priorityFilter);
             _filterOptionsRow.Controls.Add(_assigneeFilter);
             _filterOptionsRow.Controls.Add(_dueFilter);
+            _filterOptionsRow.Controls.Add(_sourceFilter);
+            _filterOptionsRow.Controls.Add(_typeFilter);
+            _filterOptionsRow.Controls.Add(_visibilityFilter);
+            _filterOptionsRow.Controls.Add(_watchersFilter);
             _filterOptionsRow.Controls.Add(_moreFiltersButton);
 
             contentTable.Controls.Add(searchRow, 0, 0);
@@ -508,6 +583,10 @@ namespace BIMIssueManager.AddIn.Presentation
             _priorityFilter.Click += PriorityFilter_Click;
             _assigneeFilter.Click += AssigneeFilter_Click;
             _dueFilter.Click += DueFilter_Click;
+            _sourceFilter.Click += SourceFilter_Click;
+            _typeFilter.Click += TypeFilter_Click;
+            _visibilityFilter.Click += VisibilityFilter_Click;
+            _watchersFilter.Click += WatchersFilter_Click;
             _moreFiltersButton.Click += MoreFiltersButton_Click;
             _gridSizeSelector.SelectedIndexChanged += (sender, args) => ApplyGridSize();
             _rowSizeSelector.SelectedIndexChanged += (sender, args) => ApplyRowSize();
@@ -740,21 +819,30 @@ namespace BIMIssueManager.AddIn.Presentation
                 FlowDirection = FlowDirection.LeftToRight,
                 Margin = new Padding(0),
                 Padding = new Padding(0, 2, 0, 2),
-                WrapContents = true
+                WrapContents = false
             };
-            foreach (var button in new[]
-            {
-                _issueAttachmentsButton,
-                _highlightClashButton,
-                _isolateClashButton
-            })
-            {
-                button.Margin = new Padding(0, 2, 6, 2);
-                _detailsActionsFlow.Controls.Add(button);
-            }
 
-            _detailsActionsFlow.Controls.Add(
-                CreateSplitButtonPair(_setPinButton, _setPinDropdownButton, new Padding(0, 2, 6, 2)));
+            _highlightClashButton.Margin = new Padding(0, 2, 5, 2);
+            _isolateClashButton.Margin = new Padding(0, 2, 5, 2);
+            _setPinGroup = CreateSplitButtonPair(_setPinButton, _setPinDropdownButton, new Padding(0, 2, 5, 2));
+            _issueAttachmentsButton.Margin = new Padding(0, 2, 5, 2);
+
+            _detailsMoreButton = new Button
+            {
+                Text = Loc.Get("Filter.More"),
+                AutoSize = true,
+                Visible = false
+            };
+            UiTheme.StyleActionButton(_detailsMoreButton);
+            _detailsMoreButton.Margin = new Padding(0, 2, 0, 2);
+            _detailsMoreButton.Click += DetailsMoreButton_Click;
+            _toolTip.SetToolTip(_detailsMoreButton, Loc.Get("Tip.DetailsMore"));
+
+            _detailsActionsFlow.Controls.Add(_highlightClashButton);
+            _detailsActionsFlow.Controls.Add(_isolateClashButton);
+            _detailsActionsFlow.Controls.Add(_setPinGroup);
+            _detailsActionsFlow.Controls.Add(_issueAttachmentsButton);
+            _detailsActionsFlow.Controls.Add(_detailsMoreButton);
 
             _detailsHeaderTable.Controls.Add(titlePanel, 0, 0);
             _detailsHeaderTable.Controls.Add(_detailsActionsFlow, 0, 1);
@@ -905,7 +993,7 @@ namespace BIMIssueManager.AddIn.Presentation
             _isApplyingResponsiveLayout = true;
             try
             {
-                var width = ClientSize.Width > 0 ? ClientSize.Width : Width;
+                var width = GetCurrentResponsiveWidth();
                 if (width <= 0)
                 {
                     return;
@@ -928,6 +1016,11 @@ namespace BIMIssueManager.AddIn.Presentation
                         _filterOptionsRow.MaximumSize = maxFilter;
                     }
                 }
+
+                UpdateToolbarOverflowLayout(width);
+                UpdateSavedViewsOverflowLayout(width);
+                UpdateSearchRowCompactLayout(width);
+                UpdateFiltersOverflowLayout(width);
 
                 var showStorageBadge = width >= CompactHeaderWidthThreshold;
                 if (_headerStorageBadge != null && _headerStorageBadge.Visible != showStorageBadge)
@@ -970,6 +1063,811 @@ namespace BIMIssueManager.AddIn.Presentation
             }
         }
 
+        private int GetCurrentResponsiveWidth()
+        {
+            return ClientSize.Width > 0 ? ClientSize.Width : Width;
+        }
+
+        private int GetCurrentDetailsWidth()
+        {
+            if (_detailsContainer != null && _detailsContainer.ClientSize.Width > 0)
+            {
+                return Math.Max(120, _detailsContainer.ClientSize.Width - _detailsContainer.Padding.Horizontal);
+            }
+
+            return Math.Max(120, GetCurrentResponsiveWidth() - 28);
+        }
+
+        private static int MeasureOverflowItemWidth(Control control)
+        {
+            if (control == null)
+            {
+                return 0;
+            }
+
+            if (control is FlowLayoutPanel flow && flow.Controls.Count > 0)
+            {
+                var width = flow.Padding.Horizontal;
+                foreach (Control child in flow.Controls)
+                {
+                    var childWidth = child.AutoSize
+                        ? Math.Max(child.MinimumSize.Width, child.GetPreferredSize(Size.Empty).Width)
+                        : child.Width;
+                    width += Math.Max(1, childWidth) + child.Margin.Horizontal;
+                }
+
+                return width + flow.Margin.Horizontal;
+            }
+
+            var preferredWidth = control.AutoSize
+                ? Math.Max(control.MinimumSize.Width, control.GetPreferredSize(Size.Empty).Width)
+                : control.Width;
+            return Math.Max(1, preferredWidth) + control.Margin.Horizontal;
+        }
+
+        private void UpdateSearchRowCompactLayout(int width)
+        {
+            if (_viewMenuButton == null || _resetFiltersButton == null)
+            {
+                return;
+            }
+
+            var compact = width > 0 && width < 360;
+            _isCompactSearchRow = compact;
+            _viewMenuButton.MinimumSize = compact ? new Size(36, 26) : new Size(48, 26);
+            _resetFiltersButton.MinimumSize = compact ? new Size(28, 26) : new Size(48, 26);
+            _viewMenuButton.Text = compact ? "⊞ ▾" : Loc.Get("Filter.View");
+            _resetFiltersButton.Text = compact ? "✕" : Loc.Get("Filter.Reset");
+        }
+
+        private void UpdateToolbarOverflowLayout(int availableWidth)
+        {
+            if (_toolbarBar == null || _toolbarMoreButton == null || _newIssueGroup == null || availableWidth <= 0)
+            {
+                return;
+            }
+
+            var budget = Math.Max(80, availableWidth - _toolbarBar.Padding.Horizontal - 4);
+            var overflowable = new (string Key, Control Control)[]
+            {
+                ("import", _importButton),
+                ("export", _exportButton),
+                ("dashboard", _dashboardButton),
+                ("tools", _toolsButton)
+            };
+
+            var newGroupWidth = MeasureOverflowItemWidth(_newIssueGroup);
+            var sepWidth = MeasureOverflowItemWidth(_toolbarSeparator);
+            var totalWithAll = newGroupWidth + sepWidth;
+            foreach (var item in overflowable)
+            {
+                totalWithAll += MeasureOverflowItemWidth(item.Control);
+            }
+
+            _toolbarBar.SuspendLayout();
+            try
+            {
+                _hiddenToolbarKeys.Clear();
+                _newIssueGroup.Visible = true;
+
+                if (totalWithAll <= budget)
+                {
+                    foreach (var item in overflowable)
+                    {
+                        if (item.Control != null) item.Control.Visible = true;
+                    }
+                    if (_toolbarSeparator != null) _toolbarSeparator.Visible = true;
+                    _toolbarMoreButton.Visible = false;
+                    return;
+                }
+
+                if (_toolbarSeparator != null) _toolbarSeparator.Visible = false;
+                _toolbarMoreButton.Text = Loc.Get("Filter.More");
+                var moreWidth = MeasureOverflowItemWidth(_toolbarMoreButton);
+                var used = newGroupWidth;
+                var overflowStarted = false;
+
+                foreach (var item in overflowable)
+                {
+                    var itemWidth = MeasureOverflowItemWidth(item.Control);
+                    if (!overflowStarted && used + itemWidth + moreWidth <= budget)
+                    {
+                        if (item.Control != null) item.Control.Visible = true;
+                        used += itemWidth;
+                    }
+                    else
+                    {
+                        overflowStarted = true;
+                        if (item.Control != null) item.Control.Visible = false;
+                        _hiddenToolbarKeys.Add(item.Key);
+                    }
+                }
+
+                _toolbarMoreButton.Visible = _hiddenToolbarKeys.Count > 0;
+                _toolbarBar.Controls.SetChildIndex(_toolbarMoreButton, _toolbarBar.Controls.Count - 1);
+            }
+            finally
+            {
+                _toolbarBar.ResumeLayout(true);
+            }
+        }
+
+        private void ToolbarMoreButton_Click(object sender, EventArgs e)
+        {
+            if (_hiddenToolbarKeys.Count == 0 || _toolbarMoreButton == null)
+            {
+                return;
+            }
+
+            if (_toolbarMoreMenu != null && !_toolbarMoreMenu.IsDisposed && _toolbarMoreMenu.Visible)
+            {
+                _toolbarMoreMenu.Close();
+                return;
+            }
+
+            DisposeToolbarMoreMenu();
+            _toolbarMoreMenu = new ContextMenuStrip
+            {
+                Font = UiTheme.BodyFont,
+                ShowImageMargin = false
+            };
+
+            foreach (var key in _hiddenToolbarKeys)
+            {
+                switch (key)
+                {
+                    case "import":
+                    {
+                        var item = new ToolStripMenuItem(_importButton.Text.Replace(" ▾", string.Empty) + " ▸")
+                        {
+                            Enabled = _importButton.Enabled
+                        };
+                        item.Click += (s, args) => ShowSubmenuFromOverflow(_importMenu, _toolbarMoreButton);
+                        _toolbarMoreMenu.Items.Add(item);
+                        break;
+                    }
+                    case "export":
+                    {
+                        var item = new ToolStripMenuItem(_exportButton.Text.Replace(" ▾", string.Empty) + " ▸")
+                        {
+                            Enabled = _exportButton.Enabled
+                        };
+                        item.Click += (s, args) => ShowSubmenuFromOverflow(_exportMenu, _toolbarMoreButton);
+                        _toolbarMoreMenu.Items.Add(item);
+                        break;
+                    }
+                    case "dashboard":
+                    {
+                        var item = new ToolStripMenuItem(_dashboardButton.Text)
+                        {
+                            Enabled = _dashboardButton.Enabled
+                        };
+                        item.Click += DashboardButton_Click;
+                        _toolbarMoreMenu.Items.Add(item);
+                        break;
+                    }
+                    case "tools":
+                    {
+                        var item = new ToolStripMenuItem(_toolsButton.Text.Replace(" ▾", string.Empty) + " ▸")
+                        {
+                            Enabled = _toolsButton.Enabled
+                        };
+                        item.Click += (s, args) => ShowSubmenuFromOverflow(_toolsMenu, _toolbarMoreButton);
+                        _toolbarMoreMenu.Items.Add(item);
+                        break;
+                    }
+                }
+            }
+
+            _toolbarMoreMenu.Show(_toolbarMoreButton, new Point(0, _toolbarMoreButton.Height));
+        }
+
+        private void DisposeToolbarMoreMenu()
+        {
+            if (_toolbarMoreMenu != null)
+            {
+                _toolbarMoreMenu.Dispose();
+                _toolbarMoreMenu = null;
+            }
+        }
+
+        private void UpdateSavedViewsOverflowLayout(int availableWidth)
+        {
+            if (_savedViewsBar == null || _savedViewsFlow == null || _savedViewsMoreButton == null || availableWidth <= 0)
+            {
+                return;
+            }
+
+            var saveWidth = MeasureOverflowItemWidth(_saveViewButton);
+            var budget = Math.Max(60, availableWidth - _savedViewsBar.Padding.Horizontal - saveWidth - 6);
+
+            var totalAll = 0;
+            foreach (var entry in _savedViewItems)
+            {
+                totalAll += MeasureOverflowItemWidth(entry.Control);
+            }
+
+            _savedViewsFlow.SuspendLayout();
+            try
+            {
+                _hiddenSavedViewItems.Clear();
+
+                if (totalAll <= budget)
+                {
+                    foreach (var entry in _savedViewItems)
+                    {
+                        if (entry.Control != null) entry.Control.Visible = true;
+                    }
+                    _savedViewsMoreButton.Visible = false;
+                    return;
+                }
+
+                // Measure active-styled More button as conservative width so active badge never clips
+                var activeMoreText = Loc.Format("Filter.MoreActive", 1);
+                var normalMoreText = Loc.Get("Filter.More");
+                _savedViewsMoreButton.Text = activeMoreText;
+                var conservativeMoreWidth = MeasureOverflowItemWidth(_savedViewsMoreButton);
+
+                var used = 0;
+                var overflowStarted = false;
+                foreach (var entry in _savedViewItems)
+                {
+                    var itemWidth = MeasureOverflowItemWidth(entry.Control);
+                    if (!overflowStarted && used + itemWidth + conservativeMoreWidth <= budget)
+                    {
+                        if (entry.Control != null) entry.Control.Visible = true;
+                        used += itemWidth;
+                    }
+                    else
+                    {
+                        overflowStarted = true;
+                        if (entry.Control != null) entry.Control.Visible = false;
+                        _hiddenSavedViewItems.Add(entry);
+                    }
+                }
+
+                var hasActiveHidden = _hiddenSavedViewItems.Any(v => v.IsActive);
+                _savedViewsMoreButton.Text = hasActiveHidden ? activeMoreText : normalMoreText;
+                ApplySavedViewPillStyle(_savedViewsMoreButton, hasActiveHidden);
+                _savedViewsMoreButton.Visible = _hiddenSavedViewItems.Count > 0;
+                _savedViewsFlow.Controls.SetChildIndex(_savedViewsMoreButton, _savedViewsFlow.Controls.Count - 1);
+            }
+            finally
+            {
+                _savedViewsFlow.ResumeLayout(true);
+            }
+        }
+
+        private void SavedViewsMoreButton_Click(object sender, EventArgs e)
+        {
+            if (_hiddenSavedViewItems.Count == 0 || _savedViewsMoreButton == null)
+            {
+                return;
+            }
+
+            if (_savedViewsMoreMenu != null && !_savedViewsMoreMenu.IsDisposed && _savedViewsMoreMenu.Visible)
+            {
+                _savedViewsMoreMenu.Close();
+                return;
+            }
+
+            DisposeSavedViewsMoreMenu();
+            _savedViewsMoreMenu = new ContextMenuStrip
+            {
+                Font = UiTheme.BodyFont
+            };
+
+            var hiddenCustomViews = new List<SavedFilterView>();
+            foreach (var entry in _hiddenSavedViewItems)
+            {
+                var captured = entry;
+                var item = new ToolStripMenuItem(entry.DisplayText)
+                {
+                    Checked = entry.IsActive
+                };
+                if (entry.CustomView != null)
+                {
+                    hiddenCustomViews.Add(entry.CustomView);
+                    item.Click += (s, args) => ApplySavedFilterView(captured.CustomView);
+                }
+                else
+                {
+                    item.Click += (s, args) => ApplyBuiltInView(captured.BuiltInKey);
+                }
+
+                _savedViewsMoreMenu.Items.Add(item);
+            }
+
+            if (hiddenCustomViews.Count > 0)
+            {
+                _savedViewsMoreMenu.Items.Add(new ToolStripSeparator());
+                var removeMenu = new ToolStripMenuItem(Loc.Get("Views.RemoveSubmenu"));
+                foreach (var view in hiddenCustomViews)
+                {
+                    var capturedView = view;
+                    removeMenu.DropDownItems.Add("× " + view.Name, null, (s, args) => DeleteCustomSavedView(capturedView));
+                }
+                _savedViewsMoreMenu.Items.Add(removeMenu);
+            }
+
+            _savedViewsMoreMenu.Show(_savedViewsMoreButton, new Point(0, _savedViewsMoreButton.Height));
+        }
+
+        private void DisposeSavedViewsMoreMenu()
+        {
+            if (_savedViewsMoreMenu != null)
+            {
+                _savedViewsMoreMenu.Dispose();
+                _savedViewsMoreMenu = null;
+            }
+        }
+
+        private void UpdateFiltersOverflowLayout(int availableWidth)
+        {
+            if (_filterOptionsRow == null || _moreFiltersButton == null || availableWidth <= 0)
+            {
+                return;
+            }
+
+            var budget = Math.Max(80, availableWidth - 14);
+            var ordered = new (FilterKind Kind, Button Button)[]
+            {
+                (FilterKind.Status, _statusFilter),
+                (FilterKind.Priority, _priorityFilter),
+                (FilterKind.Assignee, _assigneeFilter),
+                (FilterKind.Due, _dueFilter),
+                (FilterKind.Source, _sourceFilter),
+                (FilterKind.Type, _typeFilter),
+                (FilterKind.Visibility, _visibilityFilter),
+                (FilterKind.Watchers, _watchersFilter)
+            };
+
+            var totalAll = 0;
+            foreach (var item in ordered)
+            {
+                totalAll += MeasureOverflowItemWidth(item.Button);
+            }
+
+            _filterOptionsRow.SuspendLayout();
+            try
+            {
+                _hiddenFilterKinds.Clear();
+
+                if (totalAll <= budget)
+                {
+                    foreach (var item in ordered)
+                    {
+                        if (item.Button != null) item.Button.Visible = true;
+                    }
+                    _moreFiltersButton.Visible = false;
+                    return;
+                }
+
+                var used = 0;
+                var overflowStarted = false;
+                for (var i = 0; i < ordered.Length; i++)
+                {
+                    var itemWidth = MeasureOverflowItemWidth(ordered[i].Button);
+                    var remainingActive = 0;
+                    for (var j = i + 1; j < ordered.Length; j++)
+                    {
+                        if (IsFilterKindActive(ordered[j].Kind)) remainingActive++;
+                    }
+
+                    _moreFiltersButton.Text = remainingActive > 0
+                        ? Loc.Format("Filter.MoreActive", remainingActive)
+                        : Loc.Get("Filter.More");
+                    var moreWidth = MeasureOverflowItemWidth(_moreFiltersButton);
+
+                    if (!overflowStarted && used + itemWidth + moreWidth <= budget)
+                    {
+                        ordered[i].Button.Visible = true;
+                        used += itemWidth;
+                    }
+                    else
+                    {
+                        overflowStarted = true;
+                        ordered[i].Button.Visible = false;
+                        _hiddenFilterKinds.Add(ordered[i].Kind);
+                    }
+                }
+
+                var activeHidden = 0;
+                foreach (var kind in _hiddenFilterKinds)
+                {
+                    if (IsFilterKindActive(kind)) activeHidden++;
+                }
+
+                _moreFiltersButton.Text = activeHidden > 0
+                    ? Loc.Format("Filter.MoreActive", activeHidden)
+                    : Loc.Get("Filter.More");
+                UiTheme.StyleFilterButton(_moreFiltersButton, activeHidden > 0);
+                _moreFiltersButton.Visible = _hiddenFilterKinds.Count > 0;
+                _filterOptionsRow.Controls.SetChildIndex(_moreFiltersButton, _filterOptionsRow.Controls.Count - 1);
+            }
+            finally
+            {
+                _filterOptionsRow.ResumeLayout(true);
+            }
+        }
+
+        private bool IsFilterKindActive(FilterKind kind)
+        {
+            GetFilterKindCounts(kind, out var selected, out var total);
+            return selected > 0 && selected < total;
+        }
+
+        private void GetFilterKindCounts(FilterKind kind, out int selectedCount, out int optionCount)
+        {
+            switch (kind)
+            {
+                case FilterKind.Status:
+                    selectedCount = _selectedStatuses.Count;
+                    optionCount = Enum.GetValues(typeof(IssueStatus)).Length;
+                    return;
+                case FilterKind.Priority:
+                    selectedCount = _selectedPriorities.Count;
+                    optionCount = Enum.GetValues(typeof(IssuePriority)).Length;
+                    return;
+                case FilterKind.Assignee:
+                    selectedCount = _selectedAssignees.Count;
+                    optionCount = GetAssigneeFilterOptions().Count;
+                    return;
+                case FilterKind.Due:
+                    selectedCount = _selectedDueFilters.Count;
+                    optionCount = Enum.GetValues(typeof(DueDateFilterOption)).Length;
+                    return;
+                case FilterKind.Source:
+                    selectedCount = _selectedSources.Count;
+                    optionCount = Enum.GetValues(typeof(IssueSourceType)).Length;
+                    return;
+                case FilterKind.Type:
+                    selectedCount = _selectedTypes.Count;
+                    optionCount = GetTypeFilterOptions().Count;
+                    return;
+                case FilterKind.Visibility:
+                    selectedCount = _selectedVisibility.Count;
+                    optionCount = GetVisibilityFilterOptions().Count;
+                    return;
+                default:
+                    selectedCount = _selectedWatchers.Count;
+                    optionCount = GetWatcherFilterOptions().Count;
+                    return;
+            }
+        }
+
+        private string GetFilterKindCaption(FilterKind kind)
+        {
+            switch (kind)
+            {
+                case FilterKind.Status: return Loc.Get("Grid.Status");
+                case FilterKind.Priority: return Loc.Get("Grid.Priority");
+                case FilterKind.Assignee: return Loc.Get("Grid.Assignee");
+                case FilterKind.Due: return Loc.Text("Due", "กำหนดเสร็จ");
+                case FilterKind.Source: return Loc.Get("Grid.Source");
+                case FilterKind.Type: return Loc.Get("Detail.Type");
+                case FilterKind.Visibility: return Loc.Get("Detail.Visibility");
+                default: return Loc.Get("Detail.Watchers");
+            }
+        }
+
+        private void InvokeFilterKindClick(FilterKind kind, object sender, EventArgs e)
+        {
+            switch (kind)
+            {
+                case FilterKind.Status: StatusFilter_Click(sender, e); break;
+                case FilterKind.Priority: PriorityFilter_Click(sender, e); break;
+                case FilterKind.Assignee: AssigneeFilter_Click(sender, e); break;
+                case FilterKind.Due: DueFilter_Click(sender, e); break;
+                case FilterKind.Source: SourceFilter_Click(sender, e); break;
+                case FilterKind.Type: TypeFilter_Click(sender, e); break;
+                case FilterKind.Visibility: VisibilityFilter_Click(sender, e); break;
+                case FilterKind.Watchers: WatchersFilter_Click(sender, e); break;
+            }
+        }
+
+        private void MoreFiltersButton_Click(object sender, EventArgs e)
+        {
+            if (_hiddenFilterKinds.Count == 0 || _moreFiltersButton == null)
+            {
+                return;
+            }
+
+            if (_moreFiltersMenu != null && !_moreFiltersMenu.IsDisposed && _moreFiltersMenu.Visible)
+            {
+                _moreFiltersMenu.Close();
+                return;
+            }
+
+            DisposeMoreFiltersMenu();
+            _moreFiltersMenu = new ContextMenuStrip
+            {
+                Font = UiTheme.BodyFont
+            };
+
+            var activeHidden = 0;
+            foreach (var kind in _hiddenFilterKinds)
+            {
+                var captured = kind;
+                GetFilterKindCounts(kind, out var selected, out var total);
+                var active = selected > 0 && selected < total;
+                if (active) activeHidden++;
+                var caption = GetFilterKindCaption(kind);
+                var label = active
+                    ? caption + " (" + selected.ToString(CultureInfo.CurrentCulture) + ")"
+                    : caption;
+                var item = new ToolStripMenuItem(label)
+                {
+                    Checked = active
+                };
+                item.Click += (s, args) => InvokeFilterKindClick(captured, s, args);
+                _moreFiltersMenu.Items.Add(item);
+            }
+
+            if (activeHidden > 0)
+            {
+                _moreFiltersMenu.Items.Add(new ToolStripSeparator());
+                var clearItem = new ToolStripMenuItem(Loc.Get("Filter.ClearSecondary"));
+                clearItem.Click += (s, args) => ClearHiddenFilters();
+                _moreFiltersMenu.Items.Add(clearItem);
+            }
+
+            _moreFiltersMenu.Show(_moreFiltersButton, new Point(0, _moreFiltersButton.Height));
+        }
+
+        private void ClearHiddenFilters()
+        {
+            foreach (var kind in _hiddenFilterKinds)
+            {
+                switch (kind)
+                {
+                    case FilterKind.Status: _selectedStatuses.Clear(); break;
+                    case FilterKind.Priority: _selectedPriorities.Clear(); break;
+                    case FilterKind.Assignee: _selectedAssignees.Clear(); break;
+                    case FilterKind.Due: _selectedDueFilters.Clear(); break;
+                    case FilterKind.Source: _selectedSources.Clear(); break;
+                    case FilterKind.Type: _selectedTypes.Clear(); break;
+                    case FilterKind.Visibility: _selectedVisibility.Clear(); break;
+                    case FilterKind.Watchers: _selectedWatchers.Clear(); break;
+                }
+            }
+
+            UpdateAllFilterButtonTexts();
+            OnManualFilterChanged();
+            ApplyFilters();
+        }
+
+        private void DisposeMoreFiltersMenu()
+        {
+            if (_moreFiltersMenu != null)
+            {
+                _moreFiltersMenu.Dispose();
+                _moreFiltersMenu = null;
+            }
+        }
+
+        private void UpdateDetailsActionsOverflowLayout(int availableWidth)
+        {
+            if (_detailsActionsFlow == null || _detailsMoreButton == null || availableWidth <= 0)
+            {
+                return;
+            }
+
+            var budget = Math.Max(80, availableWidth - _detailsActionsFlow.Padding.Horizontal - 2);
+            var ordered = new (DetailActionKind Kind, Control Control)[]
+            {
+                (DetailActionKind.Highlight, _highlightClashButton),
+                (DetailActionKind.Isolate, _isolateClashButton),
+                (DetailActionKind.Pin, _setPinGroup),
+                (DetailActionKind.Attachments, _issueAttachmentsButton)
+            };
+
+            var totalAll = 0;
+            foreach (var item in ordered)
+            {
+                totalAll += MeasureOverflowItemWidth(item.Control);
+            }
+
+            _detailsActionsFlow.SuspendLayout();
+            try
+            {
+                _hiddenDetailActions.Clear();
+
+                if (totalAll <= budget)
+                {
+                    foreach (var item in ordered)
+                    {
+                        if (item.Control != null) item.Control.Visible = true;
+                    }
+                    _detailsMoreButton.Visible = false;
+                    return;
+                }
+
+                var currentIssue = _bindingSource?.Current as Issue;
+                var activeOnIssue = currentIssue != null && _clashHighlightService.ActiveIssueId == currentIssue.Id;
+                var isHighlighted = activeOnIssue && _clashHighlightService.IsHighlighted;
+                var isIsolated = activeOnIssue && _clashHighlightService.IsIsolated;
+
+                _detailsMoreButton.Text = Loc.Format("Filter.MoreActive", 2);
+                var conservativeMoreWidth = MeasureOverflowItemWidth(_detailsMoreButton);
+
+                var used = 0;
+                var overflowStarted = false;
+                foreach (var item in ordered)
+                {
+                    var itemWidth = MeasureOverflowItemWidth(item.Control);
+                    if (!overflowStarted && used + itemWidth + conservativeMoreWidth <= budget)
+                    {
+                        if (item.Control != null) item.Control.Visible = true;
+                        used += itemWidth;
+                    }
+                    else
+                    {
+                        overflowStarted = true;
+                        if (item.Control != null) item.Control.Visible = false;
+                        _hiddenDetailActions.Add(item.Kind);
+                    }
+                }
+
+                var activeHidden = 0;
+                var anyHiddenEnabled = false;
+                foreach (var kind in _hiddenDetailActions)
+                {
+                    if (kind == DetailActionKind.Highlight)
+                    {
+                        if (isHighlighted) activeHidden++;
+                        if (_highlightClashButton != null && _highlightClashButton.Enabled) anyHiddenEnabled = true;
+                    }
+                    else if (kind == DetailActionKind.Isolate)
+                    {
+                        if (isIsolated) activeHidden++;
+                        if (_isolateClashButton != null && _isolateClashButton.Enabled) anyHiddenEnabled = true;
+                    }
+                    else if (kind == DetailActionKind.Pin)
+                    {
+                        if ((_setPinButton != null && _setPinButton.Enabled) || (_setPinDropdownButton != null && _setPinDropdownButton.Enabled))
+                        {
+                            anyHiddenEnabled = true;
+                        }
+                    }
+                    else if (kind == DetailActionKind.Attachments)
+                    {
+                        if (_issueAttachmentsButton != null && _issueAttachmentsButton.Enabled) anyHiddenEnabled = true;
+                    }
+                }
+
+                _detailsMoreButton.Text = activeHidden > 0
+                    ? Loc.Format("Filter.MoreActive", activeHidden)
+                    : Loc.Get("Filter.More");
+                StyleToggleActionButton(_detailsMoreButton, activeHidden > 0);
+                _detailsMoreButton.Margin = new Padding(0, 2, 0, 2);
+                _detailsMoreButton.Enabled = anyHiddenEnabled;
+                _detailsMoreButton.Visible = _hiddenDetailActions.Count > 0;
+
+                // Ensure More button always stays on the far right of the details actions row.
+                for (var idx = 0; idx < ordered.Length; idx++)
+                {
+                    if (ordered[idx].Control != null)
+                    {
+                        _detailsActionsFlow.Controls.SetChildIndex(ordered[idx].Control, idx);
+                    }
+                }
+                _detailsActionsFlow.Controls.SetChildIndex(_detailsMoreButton, _detailsActionsFlow.Controls.Count - 1);
+            }
+            finally
+            {
+                _detailsActionsFlow.ResumeLayout(true);
+            }
+        }
+
+        private void DetailsMoreButton_Click(object sender, EventArgs e)
+        {
+            if (_hiddenDetailActions.Count == 0 || _detailsMoreButton == null)
+            {
+                return;
+            }
+
+            if (_detailsMoreMenu != null && !_detailsMoreMenu.IsDisposed && _detailsMoreMenu.Visible)
+            {
+                _detailsMoreMenu.Close();
+                return;
+            }
+
+            DisposeDetailsMoreMenu();
+            _detailsMoreMenu = new ContextMenuStrip
+            {
+                Font = UiTheme.BodyFont
+            };
+
+            var currentIssue = _bindingSource?.Current as Issue;
+            var activeOnIssue = currentIssue != null && _clashHighlightService.ActiveIssueId == currentIssue.Id;
+            var isHighlighted = activeOnIssue && _clashHighlightService.IsHighlighted;
+            var isIsolated = activeOnIssue && _clashHighlightService.IsIsolated;
+
+            foreach (var kind in _hiddenDetailActions)
+            {
+                switch (kind)
+                {
+                    case DetailActionKind.Highlight:
+                    {
+                        var item = new ToolStripMenuItem(_highlightClashButton.Text)
+                        {
+                            Enabled = _highlightClashButton.Enabled,
+                            Checked = isHighlighted
+                        };
+                        item.Click += HighlightClashButton_Click;
+                        _detailsMoreMenu.Items.Add(item);
+                        break;
+                    }
+                    case DetailActionKind.Isolate:
+                    {
+                        var item = new ToolStripMenuItem(_isolateClashButton.Text.Replace(" ▾", string.Empty) + " ▸")
+                        {
+                            Enabled = _isolateClashButton.Enabled,
+                            Checked = isIsolated
+                        };
+                        item.Click += (s, args) => ShowSubmenuFromOverflow(_isolateMenu, _detailsMoreButton);
+                        _detailsMoreMenu.Items.Add(item);
+                        break;
+                    }
+                    case DetailActionKind.Pin:
+                    {
+                        var pinItem = new ToolStripMenuItem(_setPinButton.Text)
+                        {
+                            Enabled = _setPinButton.Enabled
+                        };
+                        pinItem.Click += SetPinButton_Click;
+                        _detailsMoreMenu.Items.Add(pinItem);
+
+                        var pinOptionsItem = new ToolStripMenuItem(Loc.Get("Action.PinOptions"))
+                        {
+                            Enabled = _setPinDropdownButton.Enabled
+                        };
+                        pinOptionsItem.Click += (s, args) => ShowSubmenuFromOverflow(_setPinMenu, _detailsMoreButton);
+                        _detailsMoreMenu.Items.Add(pinOptionsItem);
+                        break;
+                    }
+                    case DetailActionKind.Attachments:
+                    {
+                        var item = new ToolStripMenuItem(_issueAttachmentsButton.Text)
+                        {
+                            Enabled = _issueAttachmentsButton.Enabled
+                        };
+                        item.Click += IssueAttachmentsButton_Click;
+                        _detailsMoreMenu.Items.Add(item);
+                        break;
+                    }
+                }
+            }
+
+            _detailsMoreMenu.Show(_detailsMoreButton, new Point(0, _detailsMoreButton.Height));
+        }
+
+        private void DisposeDetailsMoreMenu()
+        {
+            if (_detailsMoreMenu != null)
+            {
+                _detailsMoreMenu.Dispose();
+                _detailsMoreMenu = null;
+            }
+        }
+
+        private void ShowSubmenuFromOverflow(ContextMenuStrip menu, Button anchor)
+        {
+            if (menu == null || menu.IsDisposed || anchor == null || anchor.IsDisposed || IsDisposed)
+            {
+                return;
+            }
+
+            BeginInvoke(new Action(() =>
+            {
+                if (!IsDisposed && !anchor.IsDisposed && !menu.IsDisposed)
+                {
+                    menu.Show(anchor, new Point(0, anchor.Height));
+                }
+            }));
+        }
+
         private void UpdateDetailsContainerLayout()
         {
             if (_detailsContainer == null || _detailsRootTable == null || _detailsHeaderTable == null)
@@ -994,6 +1892,8 @@ namespace BIMIssueManager.AddIn.Presentation
                 {
                     _detailsActionsFlow.MaximumSize = maxActions;
                 }
+
+                UpdateDetailsActionsOverflowLayout(availableWidth);
 
                 actionsHeight = Math.Max(
                     36,
