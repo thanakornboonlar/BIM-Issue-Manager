@@ -487,16 +487,16 @@ namespace BIMIssueManager.AddIn.Presentation
         private string BuildHighlightsText()
         {
             return Loc.Text(
-                "• v2.4.4.0: Added Root Cause multi-select filter pill (Presets, Unspecified & Custom), Responsive Overflow support, and SavedFilterView persistence\r\n"
+                "• v2.4.5.0: Meeting Pack overhaul — Executive Navy Excel report & Place-in-cell thumbnails, direct Clash XML building import + Active row protection, Roles Manager & Multi-select Picker, multiline Purpose recovery, and Agenda Add/Reorder/Remove with auto-renumber & empty guard\r\n"
+                + "• v2.4.4.0: Added Root Cause multi-select filter pill (Presets, Unspecified & Custom), Responsive Overflow support, and SavedFilterView persistence\r\n"
                 + "• v2.4.0.0: Schema v18 deterministic model/database ownership (Move, Reconnect & Clone), crash/operation recovery journals, Backup v2 & Sync v2, plus Table View thumbnail badge (left-click Viewpoint + auto-locate in Clash Detective / right-click menu)\r\n"
                 + "• v2.3.0.0: 5-status ACC workflow (Pending & In Review), Navisworks Resolved→Closed pull mapping (Schema v17) & Multi-Building Meeting Pack (.xlsx)\r\n"
-                + "• v2.2.4.0: Added About dialog with live environment diagnostics & quick access to TH/EN PDF manuals & Changelog\r\n"
-                + "• v2.2.3.0: Safer Clash Sync with Pull default, Select Resolved Clashes, Push overwrite confirmation & Draft layout fix",
-                "• v2.4.4.0: เพิ่มเมนู Filter ด้วยสาเหตุหลัก (Root cause ▾) รองรับ Multi-select ค่ามาตรฐาน/พิมพ์เอง/ไม่ระบุ, เมนูเพิ่มเติมเมื่อจอกว้าง/แคบ และการบันทึกใน Saved Views\r\n"
+                + "• v2.2.4.0: Added About dialog with live environment diagnostics & quick access to TH/EN PDF manuals & Changelog",
+                "• v2.4.5.0: ยกระดับ Meeting Pack (.xlsx) — ดีไซน์รายงาน Navy & รูป Place-in-cell, เพิ่มอาคารจากไฟล์ Clash XML ได้โดยตรงพร้อมป้องกันการทับแถว Active, จัดการ/เลือกหลายบทบาทจาก Roles Directory, กู้คืนการขึ้นบรรทัดใหม่ของวัตถุประสงค์ และ เพิ่ม/ย้ายขึ้น-ลง/ลบวาระพร้อมรันเลขใหม่อัตโนมัติ\r\n"
+                + "• v2.4.4.0: เพิ่มเมนู Filter ด้วยสาเหตุหลัก (Root cause ▾) รองรับ Multi-select ค่ามาตรฐาน/พิมพ์เอง/ไม่ระบุ, เมนูเพิ่มเติมเมื่อจอกว้าง/แคบ และการบันทึกใน Saved Views\r\n"
                 + "• v2.4.0.0: ยกระดับ Schema v18 ระบบความเป็นเจ้าของฐานข้อมูลและโมเดล (ย้าย/เชื่อมใหม่/โคลน), กู้คืนการเขียนไฟล์และมุมมองหลังแครช, Backup v2 & Sync v2 และเพิ่มปุ่ม ↗ / ดู ↗ บนตาราง (คลิกซ้ายไป Viewpoint + ชี้แถวใน Clash Detective / คลิกขวาเลือกแยกได้)\r\n"
                 + "• v2.3.0.0: ระบบ 5 สถานะ ACC (เพิ่ม Pending / In Review + Pull Resolved→Closed, Schema v17) และชุดรายงานประชุม BIM หลายอาคาร (.xlsx)\r\n"
-                + "• v2.2.4.0: เพิ่มเมนูและหน้าต่าง About แสดงข้อมูลระบบจริง พร้อมปุ่มเปิดคู่มือ PDF (ไทย/อังกฤษ) และ Changelog\r\n"
-                + "• v2.2.3.0: ปรับ Clash Sync เริ่มต้นเป็นโหมด Pull พร้อมปุ่มเลือกเฉพาะ Clash Resolved, คำเตือนก่อน Push ทับ และแก้ Save as Draft ตกขอบ");
+                + "• v2.2.4.0: เพิ่มเมนูและหน้าต่าง About แสดงข้อมูลระบบจริง พร้อมปุ่มเปิดคู่มือ PDF (ไทย/อังกฤษ) และ Changelog");
         }
 
         private string ResolvePackagedPath(string relativePath)

@@ -47,11 +47,22 @@ namespace BIMIssueManager.AddIn.Presentation
 
             public string ModelDisplay
             {
-                get => string.IsNullOrWhiteSpace(Source.ModelFilePath)
-                    ? Source.DatabasePath
-                    : (Source.IsActiveDocument
-                        ? Path.GetFileName(Source.ModelFilePath) + Loc.Text(" (Active)", " (โมเดลที่เปิดอยู่)")
-                        : Source.ModelFilePath);
+                get
+                {
+                    if (!string.IsNullOrWhiteSpace(Source.ModelFilePath))
+                    {
+                        return Source.IsActiveDocument
+                            ? Path.GetFileName(Source.ModelFilePath) + Loc.Text(" (Active)", " (โมเดลที่เปิดอยู่)")
+                            : Source.ModelFilePath;
+                    }
+
+                    if (!string.IsNullOrWhiteSpace(Source.DatabasePath))
+                    {
+                        return Source.DatabasePath;
+                    }
+
+                    return Source.ClashXmlPath ?? string.Empty;
+                }
             }
 
             public string IssueSummary { get; set; } = string.Empty;
@@ -212,12 +223,12 @@ namespace BIMIssueManager.AddIn.Presentation
 
             var flow = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.LeftToRight, WrapContents = false, BackColor = UiTheme.Surface };
 
-            var addNwfBtn = new Button { Text = Loc.Text("+ Add Building (.nwf / .db)...", "+ เพิ่มอาคาร (.nwf / .db)...") };
+            var addNwfBtn = new Button { Text = Loc.Text("+ Add Building (.nwf / .db / .xml)...", "+ เพิ่มอาคาร (.nwf / .db / .xml)...") };
             UiTheme.StylePrimaryButton(addNwfBtn);
             addNwfBtn.Margin = new Padding(0, 0, 6, 0);
             addNwfBtn.Click += AddBuildingButton_Click;
 
-            var importXmlBtn = new Button { Text = Loc.Text("+ Import Clash XML for Selected...", "+ นำเข้า Clash XML ให้อาคารที่เลือก...") };
+            var importXmlBtn = new Button { Text = Loc.Text("+ Attach / Update Clash XML...", "+ แนบ / เปลี่ยน Clash XML...") };
             UiTheme.StyleActionButton(importXmlBtn);
             importXmlBtn.Margin = new Padding(0, 0, 6, 0);
             importXmlBtn.Click += ImportXmlForSelectedButton_Click;
@@ -225,7 +236,7 @@ namespace BIMIssueManager.AddIn.Presentation
             var refreshActiveBtn = new Button { Text = Loc.Text("Refresh Active Clash Snapshot", "รีเฟรช Clash ของโมเดลที่เปิดอยู่") };
             UiTheme.StyleActionButton(refreshActiveBtn);
             refreshActiveBtn.Margin = new Padding(0, 0, 6, 0);
-            refreshActiveBtn.Click += (s, e) => RefreshAggregatedDataset(autoPopulateOverviewIfEmpty: false);
+            refreshActiveBtn.Click += RefreshActiveClashButton_Click;
 
             var removeBtn = new Button { Text = Loc.Text("Remove Selected", "นำอาคารออก") };
             UiTheme.StyleActionButton(removeBtn);
@@ -239,10 +250,41 @@ namespace BIMIssueManager.AddIn.Presentation
             _buildingsGrid = CreateStyledGrid(_buildingRows);
             _buildingsGrid.Columns.Add(new DataGridViewCheckBoxColumn { DataPropertyName = nameof(BuildingGridRow.Included), HeaderText = Loc.Text("Use", "รวม"), Width = 46 });
             _buildingsGrid.Columns.Add(new DataGridViewTextBoxColumn { DataPropertyName = nameof(BuildingGridRow.BuildingCode), HeaderText = Loc.Text("Building Code (Editable)", "ชื่อย่ออาคาร (แก้ไขได้)"), Width = 155 });
-            _buildingsGrid.Columns.Add(new DataGridViewTextBoxColumn { DataPropertyName = nameof(BuildingGridRow.ModelDisplay), HeaderText = Loc.Text("Model (.nwf) / Database", "ไฟล์โมเดล (.nwf) / ฐานข้อมูล"), Width = 310, ReadOnly = true });
+            _buildingsGrid.Columns.Add(new DataGridViewTextBoxColumn { DataPropertyName = nameof(BuildingGridRow.ModelDisplay), HeaderText = Loc.Text("Model (.nwf) / Database / XML", "ไฟล์โมเดล (.nwf) / ฐานข้อมูล / XML"), Width = 310, ReadOnly = true });
             _buildingsGrid.Columns.Add(new DataGridViewTextBoxColumn { DataPropertyName = nameof(BuildingGridRow.IssueSummary), HeaderText = Loc.Text("Issue Log", "ประเด็น"), Width = 95, ReadOnly = true });
             _buildingsGrid.Columns.Add(new DataGridViewTextBoxColumn { DataPropertyName = nameof(BuildingGridRow.ClashSummary), HeaderText = Loc.Text("Clash Tests", "ผล Clash"), Width = 145, ReadOnly = true });
             _buildingsGrid.Columns.Add(new DataGridViewTextBoxColumn { DataPropertyName = nameof(BuildingGridRow.ClashOrigin), HeaderText = Loc.Text("Clash Source", "แหล่งข้อมูล Clash"), Width = 185, ReadOnly = true });
+
+            var buildingContextMenu = new ContextMenuStrip { Font = UiTheme.SmallFont };
+            var clearXmlMenuItem = new ToolStripMenuItem(Loc.Text("Clear Clash XML Override", "ล้างไฟล์ XML ของแถวนี้"));
+            clearXmlMenuItem.Click += (s, e) =>
+            {
+                if (_buildingsGrid.CurrentRow?.DataBoundItem is BuildingGridRow row && !string.IsNullOrWhiteSpace(row.Source.ClashXmlPath))
+                {
+                    row.Source.ClashXmlPath = string.Empty;
+                    RefreshAggregatedDataset(autoPopulateOverviewIfEmpty: false);
+                }
+            };
+            buildingContextMenu.Opening += (s, e) =>
+            {
+                var row = _buildingsGrid.CurrentRow?.DataBoundItem as BuildingGridRow;
+                clearXmlMenuItem.Enabled = row != null && !string.IsNullOrWhiteSpace(row.Source.ClashXmlPath);
+            };
+            buildingContextMenu.Items.Add(clearXmlMenuItem);
+            _buildingsGrid.ContextMenuStrip = buildingContextMenu;
+            _buildingsGrid.MouseDown += (s, e) =>
+            {
+                if (e.Button == MouseButtons.Right)
+                {
+                    var hit = _buildingsGrid.HitTest(e.X, e.Y);
+                    if (hit.RowIndex >= 0 && hit.RowIndex < _buildingsGrid.Rows.Count)
+                    {
+                        _buildingsGrid.ClearSelection();
+                        _buildingsGrid.Rows[hit.RowIndex].Selected = true;
+                        _buildingsGrid.CurrentCell = _buildingsGrid.Rows[hit.RowIndex].Cells[0];
+                    }
+                }
+            };
 
             _buildingsGrid.CurrentCellDirtyStateChanged += (s, e) =>
             {
@@ -286,17 +328,63 @@ namespace BIMIssueManager.AddIn.Presentation
 
             metaPanel.Controls.Add(grid);
 
-            var toolbar = new Panel { Dock = DockStyle.Top, Height = 40, BackColor = UiTheme.Canvas, Padding = new Padding(12, 6, 12, 4) };
-            toolbar.Controls.Add(new Label
+            var toolbar = new Panel
             {
-                Text = Loc.Text("Agenda Items (Items 3–5 auto-inject live Clash/Issue counts when enabled)", "วาระการประชุม (วาระที่ 3–5 แทรกสถิติ Clash/Issue อัตโนมัติ)"),
+                Dock = DockStyle.Top,
+                Height = 44,
+                BackColor = UiTheme.Canvas,
+                Padding = new Padding(12, 6, 12, 6)
+            };
+            var toolbarLayout = new TableLayoutPanel
+            {
+                Dock = DockStyle.Fill,
+                ColumnCount = 2,
+                RowCount = 1,
+                BackColor = UiTheme.Canvas,
+                Margin = new Padding(0),
+                Padding = new Padding(0)
+            };
+            toolbarLayout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100F));
+            toolbarLayout.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+
+            toolbarLayout.Controls.Add(new Label
+            {
+                Text = Loc.Text("Agenda Items (live Clash/Issue stats follow topic automatically)", "วาระการประชุม (สถิติ Clash/Issue อัปเดตตามหัวข้ออัตโนมัติ)"),
                 Font = UiTheme.SmallBoldFont,
                 ForeColor = UiTheme.Ink2,
-                Dock = DockStyle.Left,
-                AutoSize = true,
+                Dock = DockStyle.Fill,
+                AutoEllipsis = true,
                 TextAlign = ContentAlignment.MiddleLeft
-            });
-            var resetAgendaBtn = new Button { Text = Loc.Text("Reset Default 7 Items", "รีเซ็ตวาระมาตรฐาน 7 ข้อ"), Dock = DockStyle.Right };
+            }, 0, 0);
+
+            var actionStrip = new FlowLayoutPanel
+            {
+                Dock = DockStyle.Fill,
+                AutoSize = true,
+                WrapContents = false,
+                FlowDirection = FlowDirection.LeftToRight,
+                Margin = new Padding(8, 0, 0, 0),
+                Padding = new Padding(0),
+                BackColor = UiTheme.Canvas
+            };
+
+            var addAgendaBtn = new Button { Text = Loc.Text("+ Add Item", "+ เพิ่มวาระ") };
+            UiTheme.StyleFilterButton(addAgendaBtn, true);
+            addAgendaBtn.Click += (s, e) => AddAgendaItemButton_Click();
+
+            var moveUpBtn = new Button { Text = "↑" };
+            UiTheme.StyleActionButton(moveUpBtn);
+            moveUpBtn.Click += (s, e) => MoveSelectedAgendaItem(-1);
+
+            var moveDownBtn = new Button { Text = "↓" };
+            UiTheme.StyleActionButton(moveDownBtn);
+            moveDownBtn.Click += (s, e) => MoveSelectedAgendaItem(1);
+
+            var removeAgendaBtn = new Button { Text = Loc.Text("Remove Selected", "ลบรายการที่เลือก") };
+            UiTheme.StyleDangerButton(removeAgendaBtn);
+            removeAgendaBtn.Click += (s, e) => TryRemoveSelectedAgendaItems(true);
+
+            var resetAgendaBtn = new Button { Text = Loc.Text("Reset Default 7 Items", "รีเซ็ตวาระมาตรฐาน 7 ข้อ") };
             UiTheme.StyleActionButton(resetAgendaBtn);
             resetAgendaBtn.Click += (s, e) =>
             {
@@ -305,17 +393,61 @@ namespace BIMIssueManager.AddIn.Presentation
                 {
                     _agendaRows.Add(item);
                 }
+                RenumberAgendaItems();
             };
-            toolbar.Controls.Add(resetAgendaBtn);
+
+            UiTheme.AlignButtonRow(addAgendaBtn, moveUpBtn, moveDownBtn, removeAgendaBtn, resetAgendaBtn);
+            moveUpBtn.Width = 34;
+            moveDownBtn.Width = 34;
+            actionStrip.Controls.AddRange(new Control[] { addAgendaBtn, moveUpBtn, moveDownBtn, removeAgendaBtn, resetAgendaBtn });
+            toolbarLayout.Controls.Add(actionStrip, 1, 0);
+            toolbar.Controls.Add(toolbarLayout);
 
             _agendaGrid = CreateStyledGrid(_agendaRows);
-            _agendaGrid.AllowUserToAddRows = true;
-            _agendaGrid.AllowUserToDeleteRows = true;
-            _agendaGrid.Columns.Add(new DataGridViewTextBoxColumn { DataPropertyName = nameof(MeetingAgendaItem.Order), HeaderText = Loc.Text("#", "ลำดับ"), Width = 54 });
+            _agendaGrid.MultiSelect = true;
+            _agendaGrid.AllowUserToAddRows = false;
+            _agendaGrid.AllowUserToDeleteRows = false;
+            _agendaGrid.Columns.Add(new DataGridViewTextBoxColumn
+            {
+                DataPropertyName = nameof(MeetingAgendaItem.Order),
+                HeaderText = Loc.Text("#", "ลำดับ"),
+                Width = 54,
+                ReadOnly = true
+            });
             _agendaGrid.Columns.Add(new DataGridViewTextBoxColumn { DataPropertyName = nameof(MeetingAgendaItem.Topic), HeaderText = Loc.Text("Agenda Topic", "วาระ"), Width = 240 });
             _agendaGrid.Columns.Add(new DataGridViewTextBoxColumn { DataPropertyName = nameof(MeetingAgendaItem.Details), HeaderText = Loc.Text("Details", "รายละเอียด"), Width = 330 });
             _agendaGrid.Columns.Add(new DataGridViewTextBoxColumn { DataPropertyName = nameof(MeetingAgendaItem.Presenter), HeaderText = Loc.Text("Presenter", "ผู้นำเสนอ"), Width = 190 });
             _agendaGrid.Columns.Add(new DataGridViewTextBoxColumn { DataPropertyName = nameof(MeetingAgendaItem.DurationMinutes), HeaderText = Loc.Text("Minutes", "เวลา (นาที)"), Width = 85 });
+
+            var agendaMenu = new ContextMenuStrip();
+            agendaMenu.Items.Add(Loc.Text("+ Add Item", "+ เพิ่มวาระ"), null, (s, e) => AddAgendaItemButton_Click());
+            agendaMenu.Items.Add(Loc.Text("Move Up (↑)", "เลื่อนขึ้น (↑)"), null, (s, e) => MoveSelectedAgendaItem(-1));
+            agendaMenu.Items.Add(Loc.Text("Move Down (↓)", "เลื่อนลง (↓)"), null, (s, e) => MoveSelectedAgendaItem(1));
+            agendaMenu.Items.Add(new ToolStripSeparator());
+            agendaMenu.Items.Add(Loc.Text("Delete Selected Row(s)", "ลบรายการที่เลือก"), null, (s, e) => TryRemoveSelectedAgendaItems(true));
+            _agendaGrid.ContextMenuStrip = agendaMenu;
+            _agendaGrid.MouseDown += (s, e) =>
+            {
+                if (e.Button != MouseButtons.Right)
+                {
+                    return;
+                }
+                var hit = _agendaGrid.HitTest(e.X, e.Y);
+                if (hit.RowIndex >= 0 && hit.RowIndex < _agendaGrid.Rows.Count && !_agendaGrid.Rows[hit.RowIndex].Selected)
+                {
+                    _agendaGrid.ClearSelection();
+                    _agendaGrid.Rows[hit.RowIndex].Selected = true;
+                    _agendaGrid.CurrentCell = _agendaGrid.Rows[hit.RowIndex].Cells[1];
+                }
+            };
+            _agendaGrid.KeyDown += (s, e) =>
+            {
+                if (e.KeyCode == Keys.Delete && !_agendaGrid.IsCurrentCellInEditMode)
+                {
+                    e.Handled = true;
+                    TryRemoveSelectedAgendaItems(true);
+                }
+            };
 
             tab.Controls.Add(_agendaGrid);
             tab.Controls.Add(toolbar);
@@ -626,6 +758,7 @@ namespace BIMIssueManager.AddIn.Presentation
             {
                 _agendaRows.Add(a);
             }
+            RenumberAgendaItems();
 
             _attendeeRows.Clear();
             foreach (var att in _profile.Attendees)
@@ -659,8 +792,168 @@ namespace BIMIssueManager.AddIn.Presentation
                 : ExcelImageExportMode.PlaceInCell;
 
             _profile.Buildings = _buildingRows.Select(r => r.Source).ToList();
+            RenumberAgendaItems();
             _profile.AgendaItems = _agendaRows.Where(a => !string.IsNullOrWhiteSpace(a.Topic)).ToList();
+            for (int i = 0; i < _profile.AgendaItems.Count; i++)
+            {
+                _profile.AgendaItems[i].Order = i + 1;
+            }
             _profile.Attendees = _attendeeRows.Where(a => !string.IsNullOrWhiteSpace(a.FullName) || !string.IsNullOrWhiteSpace(a.Role)).ToList();
+        }
+
+        internal void RenumberAgendaItems()
+        {
+            for (int i = 0; i < _agendaRows.Count; i++)
+            {
+                if (_agendaRows[i].Order != i + 1)
+                {
+                    _agendaRows[i].Order = i + 1;
+                }
+            }
+            _agendaGrid?.Refresh();
+        }
+
+        internal void AddAgendaItemButton_Click()
+        {
+            if (_agendaGrid != null && _agendaGrid.IsCurrentCellInEditMode)
+            {
+                _agendaGrid.EndEdit();
+            }
+
+            int insertIndex = _agendaRows.Count;
+            if (_agendaGrid != null && _agendaGrid.CurrentRow != null &&
+                _agendaGrid.CurrentRow.Index >= 0 && _agendaGrid.CurrentRow.Index < _agendaRows.Count)
+            {
+                insertIndex = _agendaGrid.CurrentRow.Index + 1;
+            }
+
+            var item = new MeetingAgendaItem
+            {
+                Order = insertIndex + 1,
+                Topic = Loc.Text("New Agenda Item", "วาระเพิ่มเติม"),
+                Details = string.Empty,
+                Presenter = "BIM Coordinator",
+                DurationMinutes = 10
+            };
+
+            _agendaRows.Insert(insertIndex, item);
+            RenumberAgendaItems();
+
+            if (_agendaGrid != null && insertIndex < _agendaGrid.Rows.Count)
+            {
+                _agendaGrid.ClearSelection();
+                _agendaGrid.Rows[insertIndex].Selected = true;
+                _agendaGrid.CurrentCell = _agendaGrid.Rows[insertIndex].Cells[1];
+                _agendaGrid.BeginEdit(true);
+            }
+        }
+
+        internal bool MoveSelectedAgendaItem(int delta)
+        {
+            if (_agendaGrid == null || _agendaRows.Count <= 1 || delta == 0)
+            {
+                return false;
+            }
+            if (_agendaGrid.IsCurrentCellInEditMode)
+            {
+                _agendaGrid.EndEdit();
+            }
+
+            int currentIndex = _agendaGrid.CurrentRow?.Index ?? -1;
+            if (currentIndex < 0 && _agendaGrid.SelectedRows.Count > 0)
+            {
+                currentIndex = _agendaGrid.SelectedRows[0].Index;
+            }
+            if (currentIndex < 0 || currentIndex >= _agendaRows.Count)
+            {
+                return false;
+            }
+
+            int targetIndex = currentIndex + delta;
+            if (targetIndex < 0 || targetIndex >= _agendaRows.Count)
+            {
+                return false;
+            }
+
+            var item = _agendaRows[currentIndex];
+            _agendaRows.RemoveAt(currentIndex);
+            _agendaRows.Insert(targetIndex, item);
+            RenumberAgendaItems();
+
+            if (targetIndex < _agendaGrid.Rows.Count)
+            {
+                _agendaGrid.ClearSelection();
+                _agendaGrid.Rows[targetIndex].Selected = true;
+                _agendaGrid.CurrentCell = _agendaGrid.Rows[targetIndex].Cells[1];
+            }
+            return true;
+        }
+
+        internal bool TryRemoveSelectedAgendaItems(bool showWarningDialog = true)
+        {
+            if (_agendaGrid == null)
+            {
+                return false;
+            }
+            if (_agendaGrid.IsCurrentCellInEditMode)
+            {
+                _agendaGrid.EndEdit();
+            }
+
+            var indices = new SortedSet<int>();
+            foreach (DataGridViewRow row in _agendaGrid.SelectedRows)
+            {
+                if (!row.IsNewRow && row.Index >= 0 && row.Index < _agendaRows.Count)
+                {
+                    indices.Add(row.Index);
+                }
+            }
+            if (indices.Count == 0 && _agendaGrid.CurrentRow != null &&
+                !_agendaGrid.CurrentRow.IsNewRow &&
+                _agendaGrid.CurrentRow.Index >= 0 &&
+                _agendaGrid.CurrentRow.Index < _agendaRows.Count)
+            {
+                indices.Add(_agendaGrid.CurrentRow.Index);
+            }
+
+            if (indices.Count == 0)
+            {
+                return false;
+            }
+
+            if (_agendaRows.Count - indices.Count < 1)
+            {
+                if (showWarningDialog)
+                {
+                    MessageBox.Show(
+                        this,
+                        Loc.Text(
+                            "At least 1 agenda item must remain in the meeting pack.",
+                            "ต้องมีวาระการประชุมเหลืออยู่อย่างน้อย 1 รายการ ไม่สามารถลบจนว่างทั้งหมดได้"),
+                        Loc.Text("Cannot Remove All Agenda Items", "ไม่สามารถลบวาระทั้งหมดได้"),
+                        MessageBoxButtons.OK,
+                        MessageBoxIcon.Warning);
+                }
+                return false;
+            }
+
+            int firstRemoved = indices.Min;
+            foreach (int idx in indices.Reverse())
+            {
+                _agendaRows.RemoveAt(idx);
+            }
+
+            RenumberAgendaItems();
+
+            if (_agendaGrid.Rows.Count > 0)
+            {
+                int nextIndex = Math.Min(firstRemoved, _agendaGrid.Rows.Count - 1);
+                _agendaGrid.ClearSelection();
+                _agendaGrid.Rows[nextIndex].Selected = true;
+                _agendaGrid.CurrentCell = _agendaGrid.Rows[nextIndex].Cells[1];
+            }
+
+            return true;
         }
 
         private void RefreshAggregatedDataset(bool autoPopulateOverviewIfEmpty)
@@ -701,14 +994,45 @@ namespace BIMIssueManager.AddIn.Presentation
             _exportButton.Enabled = _currentDataset.Buildings.Count > 0;
         }
 
+        internal enum XmlImportTargetDecision
+        {
+            Cancel,
+            AttachToSelected,
+            AddAsNewBuilding
+        }
+
+        internal static bool ShouldPromptBeforeOverwritingRow(
+            MeetingBuildingSource selected,
+            string xmlFilePath,
+            out string guessedXmlCode)
+        {
+            guessedXmlCode = MeetingPackDataBuilder.GuessBuildingCode(xmlFilePath);
+            if (selected == null)
+            {
+                return false;
+            }
+
+            if (selected.IsActiveDocument)
+            {
+                return true;
+            }
+
+            var currentCode = (selected.BuildingCode ?? string.Empty).Trim();
+            return currentCode.Length > 0
+                && !string.IsNullOrWhiteSpace(guessedXmlCode)
+                && !string.Equals(currentCode, guessedXmlCode.Trim(), StringComparison.OrdinalIgnoreCase);
+        }
+
         private void AddBuildingButton_Click(object sender, EventArgs e)
         {
             using (var dlg = new OpenFileDialog
             {
-                Title = Loc.Text("Select Building Model (.nwf/.nwd) or SQLite Database (.db)", "เลือกไฟล์โมเดลอาคาร (.nwf/.nwd) หรือฐานข้อมูล (.db)"),
+                Title = Loc.Text(
+                    "Select Building Model (.nwf/.nwd), Database (.db), or Clash XML (.xml)",
+                    "เลือกไฟล์โมเดลอาคาร (.nwf/.nwd), ฐานข้อมูล (.db) หรือ Clash XML (.xml)"),
                 Filter = Loc.Text(
-                    "Navisworks Models & SQLite (*.nwf;*.nwd;*.db)|*.nwf;*.nwd;*.db|All Files (*.*)|*.*",
-                    "ไฟล์ Navisworks & SQLite (*.nwf;*.nwd;*.db)|*.nwf;*.nwd;*.db|ทุกไฟล์ (*.*)|*.*"),
+                    "Models, Databases & Clash XML (*.nwf;*.nwd;*.db;*.xml)|*.nwf;*.nwd;*.db;*.xml|Navisworks Models (*.nwf;*.nwd)|*.nwf;*.nwd|Clash XML Report (*.xml)|*.xml|SQLite Database (*.db)|*.db|All Files (*.*)|*.*",
+                    "ไฟล์โมเดล, ฐานข้อมูล และ Clash XML (*.nwf;*.nwd;*.db;*.xml)|*.nwf;*.nwd;*.db;*.xml|ไฟล์โมเดล Navisworks (*.nwf;*.nwd)|*.nwf;*.nwd|รายงาน Clash XML (*.xml)|*.xml|ฐานข้อมูล SQLite (*.db)|*.db|ทุกไฟล์ (*.*)|*.*"),
                 Multiselect = true
             })
             {
@@ -719,26 +1043,81 @@ namespace BIMIssueManager.AddIn.Presentation
 
                 foreach (var filePath in dlg.FileNames)
                 {
-                    if (_buildingRows.Any(r => string.Equals(r.Source.ModelFilePath, filePath, StringComparison.OrdinalIgnoreCase)
-                        || string.Equals(r.Source.DatabasePath, filePath, StringComparison.OrdinalIgnoreCase)))
-                    {
-                        continue;
-                    }
-
-                    var isDb = string.Equals(Path.GetExtension(filePath), ".db", StringComparison.OrdinalIgnoreCase);
-                    var src = new MeetingBuildingSource
-                    {
-                        Included = true,
-                        IsActiveDocument = false,
-                        BuildingCode = MeetingPackDataBuilder.GuessBuildingCode(filePath),
-                        ModelFilePath = isDb ? string.Empty : filePath,
-                        DatabasePath = isDb ? filePath : MeetingPackDataBuilder.ResolveDatabasePathForModel(filePath)
-                    };
-                    _buildingRows.Add(new BuildingGridRow(src));
+                    AddBuildingFromFile(filePath);
                 }
 
                 RefreshAggregatedDataset(autoPopulateOverviewIfEmpty: false);
             }
+        }
+
+        private void AddBuildingFromFile(string filePath)
+        {
+            if (string.IsNullOrWhiteSpace(filePath))
+            {
+                return;
+            }
+
+            var ext = Path.GetExtension(filePath);
+            if (string.Equals(ext, ".xml", StringComparison.OrdinalIgnoreCase))
+            {
+                AddBuildingFromXmlPath(filePath, MeetingPackDataBuilder.GuessBuildingCode(filePath));
+                return;
+            }
+
+            if (_buildingRows.Any(r => string.Equals(r.Source.ModelFilePath, filePath, StringComparison.OrdinalIgnoreCase)
+                || string.Equals(r.Source.DatabasePath, filePath, StringComparison.OrdinalIgnoreCase)))
+            {
+                return;
+            }
+
+            var isDb = string.Equals(ext, ".db", StringComparison.OrdinalIgnoreCase);
+            var src = new MeetingBuildingSource
+            {
+                Included = true,
+                IsActiveDocument = false,
+                BuildingCode = MeetingPackDataBuilder.GuessBuildingCode(filePath),
+                ModelFilePath = isDb ? string.Empty : filePath,
+                DatabasePath = isDb ? filePath : MeetingPackDataBuilder.ResolveDatabasePathForModel(filePath)
+            };
+            _buildingRows.Add(new BuildingGridRow(src));
+        }
+
+        private void AddBuildingFromXmlPath(string xmlFilePath, string buildingCode)
+        {
+            if (string.IsNullOrWhiteSpace(xmlFilePath))
+            {
+                return;
+            }
+
+            if (_buildingRows.Any(r => string.Equals(r.Source.ClashXmlPath, xmlFilePath, StringComparison.OrdinalIgnoreCase)))
+            {
+                return;
+            }
+
+            // If an inactive building row with the same BuildingCode exists and has no XML yet, attach cleanly instead of duplicating.
+            var code = string.IsNullOrWhiteSpace(buildingCode)
+                ? MeetingPackDataBuilder.GuessBuildingCode(xmlFilePath)
+                : buildingCode.Trim();
+            var matchingRow = _buildingRows.FirstOrDefault(r =>
+                !r.Source.IsActiveDocument
+                && string.Equals((r.Source.BuildingCode ?? string.Empty).Trim(), code, StringComparison.OrdinalIgnoreCase)
+                && string.IsNullOrWhiteSpace(r.Source.ClashXmlPath));
+            if (matchingRow != null)
+            {
+                matchingRow.Source.ClashXmlPath = xmlFilePath;
+                return;
+            }
+
+            var src = new MeetingBuildingSource
+            {
+                Included = true,
+                IsActiveDocument = false,
+                BuildingCode = code,
+                ModelFilePath = string.Empty,
+                DatabasePath = string.Empty,
+                ClashXmlPath = xmlFilePath
+            };
+            _buildingRows.Add(new BuildingGridRow(src));
         }
 
         private void ImportXmlForSelectedButton_Click(object sender, EventArgs e)
@@ -755,11 +1134,135 @@ namespace BIMIssueManager.AddIn.Presentation
                 Filter = "Clash XML Report (*.xml)|*.xml"
             })
             {
-                if (dlg.ShowDialog(this) == DialogResult.OK)
+                if (dlg.ShowDialog(this) != DialogResult.OK)
                 {
-                    selectedRow.Source.ClashXmlPath = dlg.FileName;
-                    RefreshAggregatedDataset(autoPopulateOverviewIfEmpty: false);
+                    return;
                 }
+
+                string guessedXmlCode;
+                if (ShouldPromptBeforeOverwritingRow(selectedRow.Source, dlg.FileName, out guessedXmlCode))
+                {
+                    var decision = PromptXmlTargetChoice(selectedRow.Source, dlg.FileName, guessedXmlCode);
+                    if (decision == XmlImportTargetDecision.Cancel)
+                    {
+                        return;
+                    }
+
+                    if (decision == XmlImportTargetDecision.AddAsNewBuilding)
+                    {
+                        AddBuildingFromXmlPath(dlg.FileName, guessedXmlCode);
+                        RefreshAggregatedDataset(autoPopulateOverviewIfEmpty: false);
+                        return;
+                    }
+                }
+
+                selectedRow.Source.ClashXmlPath = dlg.FileName;
+                RefreshAggregatedDataset(autoPopulateOverviewIfEmpty: false);
+            }
+        }
+
+        private void RefreshActiveClashButton_Click(object sender, EventArgs e)
+        {
+            foreach (var row in _buildingRows)
+            {
+                if (row.Source.IsActiveDocument && !string.IsNullOrWhiteSpace(row.Source.ClashXmlPath))
+                {
+                    row.Source.ClashXmlPath = string.Empty;
+                }
+            }
+
+            RefreshAggregatedDataset(autoPopulateOverviewIfEmpty: false);
+        }
+
+        private XmlImportTargetDecision PromptXmlTargetChoice(
+            MeetingBuildingSource selected,
+            string xmlFilePath,
+            string guessedXmlCode)
+        {
+            var newCodeDisplay = string.IsNullOrWhiteSpace(guessedXmlCode)
+                ? Path.GetFileNameWithoutExtension(xmlFilePath)
+                : guessedXmlCode;
+            var currentDisplay = string.IsNullOrWhiteSpace(selected.BuildingCode)
+                ? Loc.Text("Selected Building", "อาคารที่เลือกอยู่")
+                : selected.BuildingCode;
+            if (selected.IsActiveDocument)
+            {
+                currentDisplay += Loc.Text(" (Active Model)", " (โมเดลที่เปิดอยู่)");
+            }
+
+            using (var prompt = new Form
+            {
+                Text = Loc.Text("Clash XML Target Building", "เลือกตำแหน่งสำหรับนำเข้าไฟล์ Clash XML"),
+                StartPosition = FormStartPosition.CenterParent,
+                ClientSize = new Size(540, 195),
+                FormBorderStyle = FormBorderStyle.FixedDialog,
+                MinimizeBox = false,
+                MaximizeBox = false,
+                ShowInTaskbar = false
+            })
+            {
+                UiTheme.ApplyForm(prompt);
+                var decision = XmlImportTargetDecision.Cancel;
+
+                var msgLabel = new Label
+                {
+                    Dock = DockStyle.Fill,
+                    Padding = new Padding(16, 16, 16, 10),
+                    Font = UiTheme.BodyFont,
+                    ForeColor = UiTheme.Ink,
+                    Text = Loc.TextFormat(
+                        "You currently have \"{0}\" selected, and chose XML file \"{1}\" (Building: {2}).{3}{3}Do you want to add it as a new building or overwrite the selected row's Clash source?",
+                        "คุณกำลังเลือกแถว \"{0}\" อยู่ แต่เลือกไฟล์ XML \"{1}\" (ชื่ออาคารที่ตรวจพบ: {2}){3}{3}ต้องการเพิ่มไฟล์นี้เป็นอาคารใหม่ หรือแนบทับแถวเดิมครับ?",
+                        currentDisplay,
+                        Path.GetFileName(xmlFilePath),
+                        newCodeDisplay,
+                        Environment.NewLine)
+                };
+
+                var addNewBtn = new Button
+                {
+                    Text = Loc.TextFormat("+ Add New \"{0}\" (Recommended)", "+ เพิ่มเป็นอาคารใหม่ \"{0}\" (แนะนำ)", newCodeDisplay),
+                    Margin = new Padding(0, 0, 6, 0)
+                };
+                var overwriteBtn = new Button
+                {
+                    Text = Loc.TextFormat("Overwrite \"{0}\"", "แนบทับ \"{0}\"", selected.BuildingCode ?? string.Empty),
+                    Margin = new Padding(0, 0, 6, 0)
+                };
+                var cancelBtn = new Button
+                {
+                    Text = Loc.Get("Common.Cancel"),
+                    DialogResult = DialogResult.Cancel,
+                    Margin = Padding.Empty
+                };
+
+                UiTheme.StylePrimaryButton(addNewBtn);
+                UiTheme.StyleActionButton(overwriteBtn);
+                UiTheme.StyleActionButton(cancelBtn);
+                UiTheme.AlignButtonRow(addNewBtn, overwriteBtn, cancelBtn);
+
+                addNewBtn.Click += (s, e) => { decision = XmlImportTargetDecision.AddAsNewBuilding; prompt.Close(); };
+                overwriteBtn.Click += (s, e) => { decision = XmlImportTargetDecision.AttachToSelected; prompt.Close(); };
+                cancelBtn.Click += (s, e) => { decision = XmlImportTargetDecision.Cancel; prompt.Close(); };
+
+                var bot = new Panel { Dock = DockStyle.Bottom, Height = 52, BackColor = UiTheme.Surface, Padding = new Padding(12, 10, 12, 10) };
+                bot.Paint += (s, e) =>
+                {
+                    using (var p = new Pen(UiTheme.Line))
+                    {
+                        e.Graphics.DrawLine(p, 0, 0, bot.ClientSize.Width, 0);
+                    }
+                };
+                var btnFlow = new FlowLayoutPanel { Dock = DockStyle.Right, AutoSize = true, FlowDirection = FlowDirection.LeftToRight, WrapContents = false, BackColor = UiTheme.Surface };
+                btnFlow.Controls.AddRange(new Control[] { addNewBtn, overwriteBtn, cancelBtn });
+                bot.Controls.Add(btnFlow);
+
+                prompt.Controls.Add(msgLabel);
+                prompt.Controls.Add(bot);
+                prompt.AcceptButton = addNewBtn;
+                prompt.CancelButton = cancelBtn;
+                prompt.ShowDialog(this);
+                return decision;
             }
         }
 

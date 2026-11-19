@@ -299,7 +299,8 @@ namespace BIMIssueManager.AddIn.Infrastructure.Excel
                 var detailText = item.Details ?? string.Empty;
                 if (p.InjectLiveStatsIntoAgenda)
                 {
-                    if (item.Order == 3)
+                    var statsKind = MeetingStandardDirectory.ResolveLiveStatsKind(item);
+                    if (string.Equals(statsKind, "Clash", StringComparison.OrdinalIgnoreCase))
                     {
                         detailText = string.Format(
                             CultureInfo.InvariantCulture,
@@ -312,7 +313,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.Excel
                             ds.TotalClashResolved,
                             ds.TotalClashRemaining);
                     }
-                    else if (item.Order == 4)
+                    else if (string.Equals(statsKind, "Issue", StringComparison.OrdinalIgnoreCase))
                     {
                         detailText = string.Format(
                             CultureInfo.InvariantCulture,
@@ -324,7 +325,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.Excel
                             ds.ClosedCount,
                             ds.TotalIssues);
                     }
-                    else if (item.Order == 5)
+                    else if (string.Equals(statsKind, "Action", StringComparison.OrdinalIgnoreCase))
                     {
                         detailText = string.Format(
                             CultureInfo.InvariantCulture,
@@ -336,7 +337,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.Excel
                     }
                 }
 
-                s.SetNumber(row, 1, item.Order, ctrStyle);
+                s.SetNumber(row, 1, i + 1, ctrStyle);
                 s.SetText(row, 2, item.Topic, txtStyle);
                 s.SetText(row, 3, detailText, txtStyle);
                 s.SetText(row, 4, item.Presenter, txtStyle);

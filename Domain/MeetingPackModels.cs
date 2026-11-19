@@ -11,6 +11,7 @@ namespace BIMIssueManager.AddIn.Domain
         public string Details { get; set; } = string.Empty;
         public string Presenter { get; set; } = string.Empty;
         public int DurationMinutes { get; set; } = 10;
+        public string LiveStatsKind { get; set; } = string.Empty;
     }
 
     public sealed class MeetingAttendee
@@ -150,7 +151,8 @@ namespace BIMIssueManager.AddIn.Domain
                     Topic = "สรุปสถานะ Clash Detection",
                     Details = "(อัปเดตตัวเลขอัตโนมัติจากข้อมูล Clash ทุกอาคาร)",
                     Presenter = "BIM Coordinator",
-                    DurationMinutes = 10
+                    DurationMinutes = 10,
+                    LiveStatsKind = "Clash"
                 },
                 new MeetingAgendaItem
                 {
@@ -158,7 +160,8 @@ namespace BIMIssueManager.AddIn.Domain
                     Topic = "สรุปสถานะ Issue Log",
                     Details = "(อัปเดตตัวเลขอัตโนมัติจากข้อมูล Issue 5 สถานะ)",
                     Presenter = "BIM Coordinator",
-                    DurationMinutes = 10
+                    DurationMinutes = 10,
+                    LiveStatsKind = "Issue"
                 },
                 new MeetingAgendaItem
                 {
@@ -166,7 +169,8 @@ namespace BIMIssueManager.AddIn.Domain
                     Topic = "Issue ค้าง / เกินกำหนด / ยังไม่มีผู้รับผิดชอบ",
                     Details = "(อัปเดตตัวเลขอัตโนมัติและรายการค้างด้านล่าง)",
                     Presenter = "BIM Manager / ผู้รับผิดชอบแต่ละ Issue",
-                    DurationMinutes = 15
+                    DurationMinutes = 15,
+                    LiveStatsKind = "Action"
                 },
                 new MeetingAgendaItem
                 {
@@ -185,6 +189,38 @@ namespace BIMIssueManager.AddIn.Domain
                     DurationMinutes = 2
                 }
             };
+        }
+
+        internal static string ResolveLiveStatsKind(MeetingAgendaItem item)
+        {
+            if (item == null)
+            {
+                return string.Empty;
+            }
+
+            if (!string.IsNullOrWhiteSpace(item.LiveStatsKind))
+            {
+                return item.LiveStatsKind.Trim();
+            }
+
+            var topic = (item.Topic ?? string.Empty).Trim();
+            if (topic.IndexOf("สรุปสถานะ Clash", StringComparison.OrdinalIgnoreCase) >= 0)
+            {
+                return "Clash";
+            }
+
+            if (topic.IndexOf("สรุปสถานะ Issue Log", StringComparison.OrdinalIgnoreCase) >= 0)
+            {
+                return "Issue";
+            }
+
+            if (topic.IndexOf("เกินกำหนด", StringComparison.OrdinalIgnoreCase) >= 0
+                || topic.IndexOf("Issue ค้าง", StringComparison.OrdinalIgnoreCase) >= 0)
+            {
+                return "Action";
+            }
+
+            return string.Empty;
         }
 
         internal static List<RoleDirectoryEntry> CreateDefaultRolesDirectory()

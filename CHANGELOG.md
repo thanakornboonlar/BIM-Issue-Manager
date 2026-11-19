@@ -1,6 +1,6 @@
 # BIM Issue Manager — ประวัติการพัฒนาและฟีเจอร์ใหม่แต่ละเวอร์ชัน (Release Notes)
 
-เอกสารสรุปรายละเอียดฟีเจอร์ใหม่และการอัปเกรดโครงสร้างฐานข้อมูล SQLite ของปลั๊กอิน **BIM Issue Manager** สำหรับ **Autodesk Navisworks Manage 2027** ตั้งแต่เวอร์ชัน `1.0.0.0` จนถึงเวอร์ชันล่าสุด `2.4.4.0`
+เอกสารสรุปรายละเอียดฟีเจอร์ใหม่และการอัปเกรดโครงสร้างฐานข้อมูล SQLite ของปลั๊กอิน **BIM Issue Manager** สำหรับ **Autodesk Navisworks Manage 2027** ตั้งแต่เวอร์ชัน `1.0.0.0` จนถึงเวอร์ชันล่าสุด `2.4.5.0`
 
 ---
 
@@ -8,6 +8,7 @@
 
 | Version | ไฮไลต์หลัก | Schema | ตัวติดตั้ง (Installer) |
 |---|---|---:|---|
+| **v2.4.5.0** | ยกระดับ **BIM Meeting Pack (`.xlsx`)**: ดีไซน์รายงาน Navy Corporate & รูปแบบ `Place in cell`, เพิ่มอาคารจาก **Clash `.xml` โดยตรง** พร้อมป้องกันทับแถว Active, จัดการ/เลือกหลายบทบาทจาก **Roles Directory**, กู้คืนบรรทัด Purpose และเพิ่ม/ย้าย ↑↓/ลบวาระประชุมพร้อมรันเลขใหม่อัตโนมัติ | v18 | `BIMIssueManager-Setup-2.4.5.0.exe` |
 | **v2.4.4.0** | เพิ่มเมนู **Filter ด้วยสาเหตุหลัก (`สาเหตุหลัก ▾` / `Root cause ▾`)** แบบ Multi-select (ค่ามาตรฐาน, ค่าพิมพ์เอง และไม่ระบุ), รองรับ Responsive Overflow เข้า `เพิ่มเติม ▾` และบันทึกใน `SavedFilterViews` | v18 | `BIMIssueManager-Setup-2.4.4.0.exe` |
 | **v2.4.3.0** | แผงรายละเอียดแสดง Root cause เป็นข้อความ แก้สาเหตุจาก Edit รายตัว + ปรับ Responsive Priority+ Overflow (กางครบเมื่อกว้าง / ยุบเข้า More ทีละปุ่มเมื่อแคบ) ทั้งแถบ Toolbar, Saved Views, Filters (8 ตัว) และปุ่ม Details ด้านล่าง | v18 | `BIMIssueManager-Setup-2.4.3.0.exe` |
 | **v2.4.2.0** | คลิกขวาที่การ์ดหรือตาราง Issue เพื่อแก้ไข ดูประวัติ จัดการรูป บันทึกหรือไปที่ Viewpoint และลบ Issue | v18 | `BIMIssueManager-Setup-2.4.2.0.exe` |
@@ -32,6 +33,18 @@
 ---
 
 ## รายละเอียดแต่ละเวอร์ชัน
+
+### **v2.4.5.0** (2026-11-19) — BIM Meeting Pack Overhaul (Excel Design, XML Buildings, Roles & Agenda Control)
+- **รายงาน Excel ดีไซน์ Executive Corporate Navy (`MeetingPackExcelService`)**:
+  - ปรับโทนสี หัวตาราง KPI Cards เส้นตาราง การตัดบรรทัด และการใส่รูปภาพในเซลล์ (`Place in cell` RichData และ `Floating in cell`) ให้สวยงามอ่านง่ายทั้ง 5 ชีต
+- **เพิ่มอาคารจากไฟล์ Clash `.xml` โดยตรงและป้องกันการทับแถว Active (`MeetingPackForm` Tab 1)**:
+  - รองรับการเลือก `.xml` ผ่าน **`+ เพิ่มอาคาร (.nwf / .db / .xml)...`** เพื่อสร้างแถวอาคารใหม่จากรายงาน Clash XML โดยตรงโดยไม่ต้องมี `.nwf` หรือ `.db` และแยกแถวอาคารใหม่อัตโนมัติ
+  - เพิ่ม Guard ป้องกันและยืนยันก่อนทับแถวที่เปิดอยู่ (`Active`) ในปุ่ม **`+ นำเข้า Clash XML ให้แถวที่เลือก...`** และให้ปุ่ม **`รีเฟรช Snapshot Clash จากโมเดล Active`** เคลียร์สถานะ XML Override ได้
+- **ระบบ Roles Directory และ Purpose Multiline (`MeetingPackForm` Tab 3)**:
+  - เพิ่มปุ่มจัดการ **Roles Directory** (เพิ่ม/ลบบทบาทมาตรฐานพร้อม Persistence), ปุ่มเลือกหลายบทบาทพร้อมกันแบบ Responsive Multi-select Dropdown และกู้คืนการขึ้นบรรทัดใหม่ของช่อง `วัตถุประสงค์ (Purpose)` จาก Profile ที่บันทึกไว้
+- **เพิ่ม ย้ายลำดับ และลบวาระการประชุมได้อย่างอิสระ (`MeetingPackForm` Tab 2)**:
+  - เพิ่มปุ่ม **`+ เพิ่มวาระ`**, **`↑`**, **`↓`**, **`ลบรายการที่เลือก`** รวมถึงคีย์ **`Delete`** และเมนูคลิกขวา พร้อม **รันเลข `1, 2, 3...` ใหม่อัตโนมัติ** และแจ้งเตือนป้องกันไม่ให้ลบจนวาระว่างทั้งหมด
+  - รองรับการแทรกสถิติ Clash / Issue Log / Action Items อัตโนมัติตามชนิดหัวข้อ (`LiveStatsKind`) แม้ลำดับแถวถูกย้ายหรือลบไปบางข้อ
 
 ### **v2.4.4.0** (2026-11-19) — Root Cause Filter & Saved View Persistence
 - **เพิ่มเมนู Filter ตามสาเหตุหลัก (`สาเหตุหลัก ▾` / `Root cause ▾`)** บนแถบตัวกรอง:
