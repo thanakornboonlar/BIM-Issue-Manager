@@ -16,6 +16,7 @@ namespace BIMIssueManager.AddIn.Domain
 
     public sealed class MeetingAttendee
     {
+        public int Order { get; set; }
         public string FullName { get; set; } = string.Empty;
         public string Role { get; set; } = string.Empty;
         public string Department { get; set; } = string.Empty;

@@ -248,12 +248,54 @@ namespace BIMIssueManager.AddIn.Presentation
             topCard.Controls.Add(flow);
 
             _buildingsGrid = CreateStyledGrid(_buildingRows);
-            _buildingsGrid.Columns.Add(new DataGridViewCheckBoxColumn { DataPropertyName = nameof(BuildingGridRow.Included), HeaderText = Loc.Text("Use", "รวม"), Width = 46 });
-            _buildingsGrid.Columns.Add(new DataGridViewTextBoxColumn { DataPropertyName = nameof(BuildingGridRow.BuildingCode), HeaderText = Loc.Text("Building Code (Editable)", "ชื่อย่ออาคาร (แก้ไขได้)"), Width = 155 });
-            _buildingsGrid.Columns.Add(new DataGridViewTextBoxColumn { DataPropertyName = nameof(BuildingGridRow.ModelDisplay), HeaderText = Loc.Text("Model (.nwf) / Database / XML", "ไฟล์โมเดล (.nwf) / ฐานข้อมูล / XML"), Width = 310, ReadOnly = true });
-            _buildingsGrid.Columns.Add(new DataGridViewTextBoxColumn { DataPropertyName = nameof(BuildingGridRow.IssueSummary), HeaderText = Loc.Text("Issue Log", "ประเด็น"), Width = 95, ReadOnly = true });
-            _buildingsGrid.Columns.Add(new DataGridViewTextBoxColumn { DataPropertyName = nameof(BuildingGridRow.ClashSummary), HeaderText = Loc.Text("Clash Tests", "ผล Clash"), Width = 145, ReadOnly = true });
-            _buildingsGrid.Columns.Add(new DataGridViewTextBoxColumn { DataPropertyName = nameof(BuildingGridRow.ClashOrigin), HeaderText = Loc.Text("Clash Source", "แหล่งข้อมูล Clash"), Width = 185, ReadOnly = true });
+            _buildingsGrid.Columns.Add(new DataGridViewCheckBoxColumn
+            {
+                DataPropertyName = nameof(BuildingGridRow.Included),
+                HeaderText = Loc.Text("Use", "รวม"),
+                Width = 46,
+                MinimumWidth = 46,
+                AutoSizeMode = DataGridViewAutoSizeColumnMode.None,
+                Resizable = DataGridViewTriState.False
+            });
+            _buildingsGrid.Columns.Add(new DataGridViewTextBoxColumn
+            {
+                DataPropertyName = nameof(BuildingGridRow.BuildingCode),
+                HeaderText = Loc.Text("Building Code (Editable)", "ชื่อย่ออาคาร (แก้ไขได้)"),
+                FillWeight = 16F,
+                MinimumWidth = 110
+            });
+            _buildingsGrid.Columns.Add(new DataGridViewTextBoxColumn
+            {
+                DataPropertyName = nameof(BuildingGridRow.ModelDisplay),
+                HeaderText = Loc.Text("Model (.nwf) / Database / XML", "ไฟล์โมเดล (.nwf) / ฐานข้อมูล / XML"),
+                FillWeight = 34F,
+                MinimumWidth = 200,
+                ReadOnly = true
+            });
+            _buildingsGrid.Columns.Add(new DataGridViewTextBoxColumn
+            {
+                DataPropertyName = nameof(BuildingGridRow.IssueSummary),
+                HeaderText = Loc.Text("Issue Log", "ประเด็น"),
+                FillWeight = 11F,
+                MinimumWidth = 80,
+                ReadOnly = true
+            });
+            _buildingsGrid.Columns.Add(new DataGridViewTextBoxColumn
+            {
+                DataPropertyName = nameof(BuildingGridRow.ClashSummary),
+                HeaderText = Loc.Text("Clash Tests", "ผล Clash"),
+                FillWeight = 16F,
+                MinimumWidth = 120,
+                ReadOnly = true
+            });
+            _buildingsGrid.Columns.Add(new DataGridViewTextBoxColumn
+            {
+                DataPropertyName = nameof(BuildingGridRow.ClashOrigin),
+                HeaderText = Loc.Text("Clash Source", "แหล่งข้อมูล Clash"),
+                FillWeight = 23F,
+                MinimumWidth = 140,
+                ReadOnly = true
+            });
 
             var buildingContextMenu = new ContextMenuStrip { Font = UiTheme.SmallFont };
             var clearXmlMenuItem = new ToolStripMenuItem(Loc.Text("Clear Clash XML Override", "ล้างไฟล์ XML ของแถวนี้"));
@@ -411,13 +453,40 @@ namespace BIMIssueManager.AddIn.Presentation
             {
                 DataPropertyName = nameof(MeetingAgendaItem.Order),
                 HeaderText = Loc.Text("#", "ลำดับ"),
-                Width = 54,
+                Width = 50,
+                MinimumWidth = 46,
+                AutoSizeMode = DataGridViewAutoSizeColumnMode.None,
                 ReadOnly = true
             });
-            _agendaGrid.Columns.Add(new DataGridViewTextBoxColumn { DataPropertyName = nameof(MeetingAgendaItem.Topic), HeaderText = Loc.Text("Agenda Topic", "วาระ"), Width = 240 });
-            _agendaGrid.Columns.Add(new DataGridViewTextBoxColumn { DataPropertyName = nameof(MeetingAgendaItem.Details), HeaderText = Loc.Text("Details", "รายละเอียด"), Width = 330 });
-            _agendaGrid.Columns.Add(new DataGridViewTextBoxColumn { DataPropertyName = nameof(MeetingAgendaItem.Presenter), HeaderText = Loc.Text("Presenter", "ผู้นำเสนอ"), Width = 190 });
-            _agendaGrid.Columns.Add(new DataGridViewTextBoxColumn { DataPropertyName = nameof(MeetingAgendaItem.DurationMinutes), HeaderText = Loc.Text("Minutes", "เวลา (นาที)"), Width = 85 });
+            _agendaGrid.Columns.Add(new DataGridViewTextBoxColumn
+            {
+                DataPropertyName = nameof(MeetingAgendaItem.Topic),
+                HeaderText = Loc.Text("Agenda Topic", "วาระ"),
+                FillWeight = 28F,
+                MinimumWidth = 160
+            });
+            _agendaGrid.Columns.Add(new DataGridViewTextBoxColumn
+            {
+                DataPropertyName = nameof(MeetingAgendaItem.Details),
+                HeaderText = Loc.Text("Details", "รายละเอียด"),
+                FillWeight = 42F,
+                MinimumWidth = 200
+            });
+            _agendaGrid.Columns.Add(new DataGridViewTextBoxColumn
+            {
+                DataPropertyName = nameof(MeetingAgendaItem.Presenter),
+                HeaderText = Loc.Text("Presenter", "ผู้นำเสนอ"),
+                FillWeight = 20F,
+                MinimumWidth = 130
+            });
+            _agendaGrid.Columns.Add(new DataGridViewTextBoxColumn
+            {
+                DataPropertyName = nameof(MeetingAgendaItem.DurationMinutes),
+                HeaderText = Loc.Text("Minutes", "เวลา (นาที)"),
+                Width = 80,
+                MinimumWidth = 70,
+                AutoSizeMode = DataGridViewAutoSizeColumnMode.None
+            });
 
             var agendaMenu = new ContextMenuStrip();
             agendaMenu.Items.Add(Loc.Text("+ Add Item", "+ เพิ่มวาระ"), null, (s, e) => AddAgendaItemButton_Click());
@@ -522,57 +591,128 @@ namespace BIMIssueManager.AddIn.Presentation
             _recorderRoleBox = AddLabeledBox(nextGrid, 1, 4, Loc.Text("Role:", "ตำแหน่ง:"));
             nextPanel.Controls.Add(nextGrid);
 
-            var attToolbar = new Panel { Dock = DockStyle.Top, Height = 44, BackColor = UiTheme.Canvas, Padding = new Padding(12, 6, 12, 6) };
-            attToolbar.Controls.Add(new Label
+            var attToolbar = new Panel
             {
-                Text = Loc.Text("Attendees (edit directly or pick from Roles Directory):", "รายชื่อผู้เข้าร่วมการประชุม (พิมพ์เพิ่ม, เลือกจากทำเนียบ หรือคลิกเลือกลบ):"),
-                Font = UiTheme.SmallBoldFont,
-                ForeColor = UiTheme.Ink2,
-                Dock = DockStyle.Left,
-                AutoSize = true,
-                TextAlign = ContentAlignment.MiddleLeft
-            });
-
-            var attBtnFlow = new FlowLayoutPanel
+                Dock = DockStyle.Top,
+                Height = 44,
+                BackColor = UiTheme.Canvas,
+                Padding = new Padding(12, 6, 12, 6)
+            };
+            var attToolbarLayout = new TableLayoutPanel
             {
-                Dock = DockStyle.Right,
-                AutoSize = true,
-                FlowDirection = FlowDirection.LeftToRight,
-                WrapContents = false,
+                Dock = DockStyle.Fill,
+                ColumnCount = 2,
+                RowCount = 1,
                 BackColor = UiTheme.Canvas,
                 Margin = Padding.Empty,
                 Padding = Padding.Empty
             };
+            attToolbarLayout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100F));
+            attToolbarLayout.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+
+            attToolbarLayout.Controls.Add(new Label
+            {
+                Text = Loc.Text("Attendees (edit directly, reorder, or pick from Roles Directory):", "รายชื่อผู้เข้าร่วมการประชุม (เพิ่ม, ปรับลำดับ, หรือเลือกจากทำเนียบ):"),
+                Font = UiTheme.SmallBoldFont,
+                ForeColor = UiTheme.Ink2,
+                Dock = DockStyle.Fill,
+                AutoEllipsis = true,
+                TextAlign = ContentAlignment.MiddleLeft
+            }, 0, 0);
+
+            var attBtnFlow = new FlowLayoutPanel
+            {
+                Dock = DockStyle.Fill,
+                AutoSize = true,
+                FlowDirection = FlowDirection.LeftToRight,
+                WrapContents = false,
+                BackColor = UiTheme.Canvas,
+                Margin = new Padding(8, 0, 0, 0),
+                Padding = Padding.Empty
+            };
+            var addAttBtn = new Button
+            {
+                Text = Loc.Text("+ Add Attendee", "+ เพิ่มรายชื่อ")
+            };
+            UiTheme.StyleFilterButton(addAttBtn, true);
+            addAttBtn.Click += (s, e) => AddAttendeeButton_Click();
+
+            var moveAttUpBtn = new Button { Text = "↑" };
+            UiTheme.StyleActionButton(moveAttUpBtn);
+            moveAttUpBtn.Click += (s, e) => MoveSelectedAttendeeItem(-1);
+
+            var moveAttDownBtn = new Button { Text = "↓" };
+            UiTheme.StyleActionButton(moveAttDownBtn);
+            moveAttDownBtn.Click += (s, e) => MoveSelectedAttendeeItem(1);
+
             var pickRoleBtn = new Button
             {
-                Text = Loc.Text("+ Pick / Manage Roles...", "+ เลือก / จัดการตำแหน่ง (Roles)..."),
-                Margin = new Padding(0, 0, 6, 0)
+                Text = Loc.Text("+ Pick / Manage Roles...", "+ เลือก / จัดการตำแหน่ง...")
             };
             UiTheme.StyleActionButton(pickRoleBtn);
             pickRoleBtn.Click += PickRoleButton_Click;
 
             var removeAttBtn = new Button
             {
-                Text = Loc.Text("Remove Selected", "ลบรายการที่เลือก"),
-                Margin = Padding.Empty
+                Text = Loc.Text("Remove Selected", "ลบรายการที่เลือก")
             };
             UiTheme.StyleDangerButton(removeAttBtn);
             removeAttBtn.Click += (s, e) => RemoveSelectedAttendeeRows();
 
-            UiTheme.AlignButtonRow(pickRoleBtn, removeAttBtn);
-            attBtnFlow.Controls.AddRange(new Control[] { pickRoleBtn, removeAttBtn });
-            attToolbar.Controls.Add(attBtnFlow);
+            UiTheme.AlignButtonRow(addAttBtn, moveAttUpBtn, moveAttDownBtn, pickRoleBtn, removeAttBtn);
+            moveAttUpBtn.Width = 34;
+            moveAttDownBtn.Width = 34;
+            attBtnFlow.Controls.AddRange(new Control[] { addAttBtn, moveAttUpBtn, moveAttDownBtn, pickRoleBtn, removeAttBtn });
+            attToolbarLayout.Controls.Add(attBtnFlow, 1, 0);
+            attToolbar.Controls.Add(attToolbarLayout);
 
             _attendeesGrid = CreateStyledGrid(_attendeeRows);
             _attendeesGrid.MultiSelect = true;
-            _attendeesGrid.AllowUserToAddRows = true;
-            _attendeesGrid.AllowUserToDeleteRows = true;
-            _attendeesGrid.Columns.Add(new DataGridViewTextBoxColumn { DataPropertyName = nameof(MeetingAttendee.FullName), HeaderText = Loc.Text("Full Name", "ชื่อ-นามสกุล"), Width = 220 });
-            _attendeesGrid.Columns.Add(new DataGridViewTextBoxColumn { DataPropertyName = nameof(MeetingAttendee.Role), HeaderText = Loc.Text("Role", "ตำแหน่ง"), Width = 230 });
-            _attendeesGrid.Columns.Add(new DataGridViewTextBoxColumn { DataPropertyName = nameof(MeetingAttendee.Department), HeaderText = Loc.Text("Department", "หน่วยงาน / ฝ่าย"), Width = 240 });
-            _attendeesGrid.Columns.Add(new DataGridViewTextBoxColumn { DataPropertyName = nameof(MeetingAttendee.Status), HeaderText = Loc.Text("Attendance", "สถานะ (เข้าร่วม / ลาประชุม)"), Width = 160 });
+            _attendeesGrid.AllowUserToAddRows = false;
+            _attendeesGrid.AllowUserToDeleteRows = false;
+            _attendeesGrid.Columns.Add(new DataGridViewTextBoxColumn
+            {
+                DataPropertyName = nameof(MeetingAttendee.Order),
+                HeaderText = Loc.Text("#", "ลำดับ"),
+                Width = 50,
+                MinimumWidth = 46,
+                AutoSizeMode = DataGridViewAutoSizeColumnMode.None,
+                ReadOnly = true
+            });
+            _attendeesGrid.Columns.Add(new DataGridViewTextBoxColumn
+            {
+                DataPropertyName = nameof(MeetingAttendee.FullName),
+                HeaderText = Loc.Text("Full Name", "ชื่อ-นามสกุล"),
+                FillWeight = 26F,
+                MinimumWidth = 140
+            });
+            _attendeesGrid.Columns.Add(new DataGridViewTextBoxColumn
+            {
+                DataPropertyName = nameof(MeetingAttendee.Role),
+                HeaderText = Loc.Text("Role", "ตำแหน่ง"),
+                FillWeight = 27F,
+                MinimumWidth = 140
+            });
+            _attendeesGrid.Columns.Add(new DataGridViewTextBoxColumn
+            {
+                DataPropertyName = nameof(MeetingAttendee.Department),
+                HeaderText = Loc.Text("Department", "หน่วยงาน / ฝ่าย"),
+                FillWeight = 27F,
+                MinimumWidth = 140
+            });
+            _attendeesGrid.Columns.Add(new DataGridViewTextBoxColumn
+            {
+                DataPropertyName = nameof(MeetingAttendee.Status),
+                HeaderText = Loc.Text("Attendance", "สถานะ (เข้าร่วม / ลาประชุม)"),
+                FillWeight = 20F,
+                MinimumWidth = 120
+            });
 
             var attContextMenu = new ContextMenuStrip { Font = UiTheme.SmallFont };
+            attContextMenu.Items.Add(Loc.Text("+ Add Attendee", "+ เพิ่มรายชื่อ"), null, (s, e) => AddAttendeeButton_Click());
+            attContextMenu.Items.Add(Loc.Text("Move Up (↑)", "เลื่อนขึ้น (↑)"), null, (s, e) => MoveSelectedAttendeeItem(-1));
+            attContextMenu.Items.Add(Loc.Text("Move Down (↓)", "เลื่อนลง (↓)"), null, (s, e) => MoveSelectedAttendeeItem(1));
+            attContextMenu.Items.Add(new ToolStripSeparator());
             var deleteRowMenuItem = new ToolStripMenuItem(Loc.Text("Delete Selected Row(s)", "ลบแถวที่เลือก"));
             deleteRowMenuItem.Click += (s, e) => RemoveSelectedAttendeeRows();
             attContextMenu.Items.Add(deleteRowMenuItem);
@@ -586,6 +726,7 @@ namespace BIMIssueManager.AddIn.Presentation
                     {
                         _attendeesGrid.ClearSelection();
                         _attendeesGrid.Rows[hit.RowIndex].Selected = true;
+                        _attendeesGrid.CurrentCell = _attendeesGrid.Rows[hit.RowIndex].Cells[1];
                     }
                 }
             };
@@ -692,6 +833,7 @@ namespace BIMIssueManager.AddIn.Presentation
                 AllowUserToAddRows = false,
                 AllowUserToDeleteRows = false,
                 AutoGenerateColumns = false,
+                AutoSizeColumnsMode = DataGridViewAutoSizeColumnsMode.Fill,
                 BackgroundColor = UiTheme.Surface,
                 BorderStyle = BorderStyle.None,
                 CellBorderStyle = DataGridViewCellBorderStyle.SingleHorizontal,
@@ -765,6 +907,7 @@ namespace BIMIssueManager.AddIn.Presentation
             {
                 _attendeeRows.Add(att);
             }
+            RenumberAttendeeItems();
         }
 
         private void SyncControlsToProfile()
@@ -798,7 +941,12 @@ namespace BIMIssueManager.AddIn.Presentation
             {
                 _profile.AgendaItems[i].Order = i + 1;
             }
+            RenumberAttendeeItems();
             _profile.Attendees = _attendeeRows.Where(a => !string.IsNullOrWhiteSpace(a.FullName) || !string.IsNullOrWhiteSpace(a.Role)).ToList();
+            for (int i = 0; i < _profile.Attendees.Count; i++)
+            {
+                _profile.Attendees[i].Order = i + 1;
+            }
         }
 
         internal void RenumberAgendaItems()
@@ -850,41 +998,102 @@ namespace BIMIssueManager.AddIn.Presentation
 
         internal bool MoveSelectedAgendaItem(int delta)
         {
-            if (_agendaGrid == null || _agendaRows.Count <= 1 || delta == 0)
+            return MoveSelectedGridRow(_agendaGrid, _agendaRows, delta, RenumberAgendaItems);
+        }
+
+        internal void RenumberAttendeeItems()
+        {
+            for (int i = 0; i < _attendeeRows.Count; i++)
+            {
+                if (_attendeeRows[i].Order != i + 1)
+                {
+                    _attendeeRows[i].Order = i + 1;
+                }
+            }
+            _attendeesGrid?.Refresh();
+        }
+
+        internal void AddAttendeeButton_Click()
+        {
+            if (_attendeesGrid != null && _attendeesGrid.IsCurrentCellInEditMode)
+            {
+                _attendeesGrid.EndEdit();
+            }
+
+            int insertIndex = _attendeeRows.Count;
+            if (_attendeesGrid != null && _attendeesGrid.CurrentRow != null &&
+                _attendeesGrid.CurrentRow.Index >= 0 && _attendeesGrid.CurrentRow.Index < _attendeeRows.Count)
+            {
+                insertIndex = _attendeesGrid.CurrentRow.Index + 1;
+            }
+
+            var item = new MeetingAttendee
+            {
+                Order = insertIndex + 1,
+                FullName = Loc.Text("New Attendee", "ผู้เข้าร่วมเพิ่มเติม"),
+                Role = string.Empty,
+                Department = string.Empty,
+                Status = "เข้าร่วม"
+            };
+
+            _attendeeRows.Insert(insertIndex, item);
+            RenumberAttendeeItems();
+
+            if (_attendeesGrid != null && insertIndex < _attendeesGrid.Rows.Count)
+            {
+                _attendeesGrid.ClearSelection();
+                _attendeesGrid.Rows[insertIndex].Selected = true;
+                _attendeesGrid.CurrentCell = _attendeesGrid.Rows[insertIndex].Cells[1];
+                _attendeesGrid.BeginEdit(true);
+            }
+        }
+
+        internal bool MoveSelectedAttendeeItem(int delta)
+        {
+            return MoveSelectedGridRow(_attendeesGrid, _attendeeRows, delta, RenumberAttendeeItems);
+        }
+
+        private static bool MoveSelectedGridRow<T>(
+            DataGridView grid,
+            BindingList<T> rows,
+            int delta,
+            Action renumber)
+        {
+            if (grid == null || rows.Count <= 1 || delta == 0)
             {
                 return false;
             }
-            if (_agendaGrid.IsCurrentCellInEditMode)
+            if (grid.IsCurrentCellInEditMode)
             {
-                _agendaGrid.EndEdit();
+                grid.EndEdit();
             }
 
-            int currentIndex = _agendaGrid.CurrentRow?.Index ?? -1;
-            if (currentIndex < 0 && _agendaGrid.SelectedRows.Count > 0)
+            int currentIndex = grid.CurrentRow?.Index ?? -1;
+            if (currentIndex < 0 && grid.SelectedRows.Count > 0)
             {
-                currentIndex = _agendaGrid.SelectedRows[0].Index;
+                currentIndex = grid.SelectedRows[0].Index;
             }
-            if (currentIndex < 0 || currentIndex >= _agendaRows.Count)
+            if (currentIndex < 0 || currentIndex >= rows.Count)
             {
                 return false;
             }
 
             int targetIndex = currentIndex + delta;
-            if (targetIndex < 0 || targetIndex >= _agendaRows.Count)
+            if (targetIndex < 0 || targetIndex >= rows.Count)
             {
                 return false;
             }
 
-            var item = _agendaRows[currentIndex];
-            _agendaRows.RemoveAt(currentIndex);
-            _agendaRows.Insert(targetIndex, item);
-            RenumberAgendaItems();
+            var item = rows[currentIndex];
+            rows.RemoveAt(currentIndex);
+            rows.Insert(targetIndex, item);
+            renumber();
 
-            if (targetIndex < _agendaGrid.Rows.Count)
+            if (targetIndex < grid.Rows.Count)
             {
-                _agendaGrid.ClearSelection();
-                _agendaGrid.Rows[targetIndex].Selected = true;
-                _agendaGrid.CurrentCell = _agendaGrid.Rows[targetIndex].Cells[1];
+                grid.ClearSelection();
+                grid.Rows[targetIndex].Selected = true;
+                grid.CurrentCell = grid.Rows[targetIndex].Cells[1];
             }
             return true;
         }
@@ -1335,6 +1544,16 @@ namespace BIMIssueManager.AddIn.Presentation
             {
                 _attendeeRows.Remove(item);
             }
+
+            RenumberAttendeeItems();
+
+            if (_attendeesGrid.Rows.Count > 0)
+            {
+                int nextIndex = Math.Min(Math.Max(0, _attendeesGrid.CurrentRow?.Index ?? 0), _attendeesGrid.Rows.Count - 1);
+                _attendeesGrid.ClearSelection();
+                _attendeesGrid.Rows[nextIndex].Selected = true;
+                _attendeesGrid.CurrentCell = _attendeesGrid.Rows[nextIndex].Cells[1];
+            }
         }
 
         private sealed class RolePickerRow
@@ -1700,6 +1919,7 @@ namespace BIMIssueManager.AddIn.Presentation
                                 Status = "เข้าร่วม"
                             });
                         }
+                        RenumberAttendeeItems();
                     }
 
                     return true;
