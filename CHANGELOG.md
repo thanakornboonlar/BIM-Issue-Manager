@@ -1,6 +1,6 @@
 # BIM Issue Manager — ประวัติการพัฒนาและฟีเจอร์ใหม่แต่ละเวอร์ชัน (Release Notes)
 
-เอกสารสรุปรายละเอียดฟีเจอร์ใหม่และการอัปเกรดโครงสร้างฐานข้อมูล SQLite ของปลั๊กอิน **BIM Issue Manager** สำหรับ **Autodesk Navisworks Manage 2027** ตั้งแต่เวอร์ชัน `1.0.0.0` จนถึงเวอร์ชันล่าสุด `2.4.5.0`
+เอกสารสรุปรายละเอียดฟีเจอร์ใหม่และการอัปเกรดโครงสร้างฐานข้อมูล SQLite ของปลั๊กอิน **BIM Issue Manager** สำหรับ **Autodesk Navisworks Manage 2027** ตั้งแต่เวอร์ชัน `1.0.0.0` จนถึงเวอร์ชันล่าสุด `2.4.5.1`
 
 ---
 
@@ -8,6 +8,7 @@
 
 | Version | ไฮไลต์หลัก | Schema | ตัวติดตั้ง (Installer) |
 |---|---|---:|---|
+| **v2.4.5.1** | ปรับสถานะ **Issue `Open`** ให้เปลี่ยนสถานะ Clash ใน Navisworks เป็น **`Active` เท่านั้น** (`New` → `Active` อัตโนมัติเมื่อ Push/สร้าง/Import/Sync โดยยัง Pull `New`/`Active` → `Open` ได้ตามเดิม) | v18 | `BIMIssueManager-Setup-2.4.5.1.exe` |
 | **v2.4.5.0** | ยกระดับ **BIM Meeting Pack (`.xlsx`)**: ดีไซน์รายงาน Navy Corporate & รูปแบบ `Place in cell`, เพิ่มอาคารจาก **Clash `.xml` โดยตรง** พร้อมป้องกันทับแถว Active, จัดการ/เลือกหลายบทบาทจาก **Roles Directory**, กู้คืนบรรทัด Purpose และเพิ่ม/ย้าย ↑↓/ลบวาระประชุมพร้อมรันเลขใหม่อัตโนมัติ | v18 | `BIMIssueManager-Setup-2.4.5.0.exe` |
 | **v2.4.4.0** | เพิ่มเมนู **Filter ด้วยสาเหตุหลัก (`สาเหตุหลัก ▾` / `Root cause ▾`)** แบบ Multi-select (ค่ามาตรฐาน, ค่าพิมพ์เอง และไม่ระบุ), รองรับ Responsive Overflow เข้า `เพิ่มเติม ▾` และบันทึกใน `SavedFilterViews` | v18 | `BIMIssueManager-Setup-2.4.4.0.exe` |
 | **v2.4.3.0** | แผงรายละเอียดแสดง Root cause เป็นข้อความ แก้สาเหตุจาก Edit รายตัว + ปรับ Responsive Priority+ Overflow (กางครบเมื่อกว้าง / ยุบเข้า More ทีละปุ่มเมื่อแคบ) ทั้งแถบ Toolbar, Saved Views, Filters (8 ตัว) และปุ่ม Details ด้านล่าง | v18 | `BIMIssueManager-Setup-2.4.3.0.exe` |
@@ -33,6 +34,11 @@
 ---
 
 ## รายละเอียดแต่ละเวอร์ชัน
+
+### **v2.4.5.1** (2026-11-20) — Clash Sync `Open` → `Active` Only Mapping
+- **ปรับการเทียบเท่าของ `IssueStatus.Open` (`ClashIntegrationService.AreStatusesEquivalent`)**:
+  - กำหนดให้ Issue สถานะ **`Open`** ตรงกับ Clash สถานะ **`Active` เท่านั้น** (แยกจาก `New`) เพื่อให้งาน Clash ที่ยังเป็น `New` ถูกเปลี่ยนเป็น **`Active`** ทันทีเมื่อสร้าง Issue, Batch Import, Auto-Push หรือกด **Push** ในหน้าต่าง Sync Clash
+  - คงการทำงานขา **Pull** (`New` / `Active` → `Open`) และสถานะเตือน **`Clash ยังชนอยู่ (Re-opened)`** เมื่อ Issue `Closed` แต่ Clash กลับมาเป็น `New` หรือ `Active` ตามเดิม พร้อมอัปเดตข้อความคำอธิบาย Mapping ในหน้า Sync Clash และชุดทดสอบ `TestStatusMapping`
 
 ### **v2.4.5.0** (2026-11-19) — BIM Meeting Pack Overhaul (Excel Design, XML Buildings, Roles & Agenda Control)
 - **รายงาน Excel ดีไซน์ Executive Corporate Navy (`MeetingPackExcelService`)**:

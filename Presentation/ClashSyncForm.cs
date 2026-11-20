@@ -294,8 +294,8 @@ namespace BIMIssueManager.AddIn.Presentation
 
             var mappingHint = UiTheme.CreateHintLabel(
                 Loc.Text(
-                    "Mapping: Open \u2194 New/Active \u00B7 In Progress / Pending / In Review \u2194 Reviewed \u00B7 Closed \u2194 Approved (Pull Resolved \u2192 Closed)",
-                    "จับคู่: เปิด \u2194 New/Active \u00B7 กำลังดำเนินการ / รอดำเนินการ / รอตรวจสอบ \u2194 Reviewed \u00B7 ปิดแล้ว \u2194 Approved (Pull Resolved \u2192 ปิดแล้ว)"));
+                    "Mapping: Open \u2194 Active (Pull New/Active \u2192 Open) \u00B7 In Progress / Pending / In Review \u2194 Reviewed \u00B7 Closed \u2194 Approved (Pull Resolved \u2192 Closed)",
+                    "จับคู่: เปิด \u2194 Active (ดึง New/Active \u2192 เปิด) \u00B7 กำลังดำเนินการ / รอดำเนินการ / รอตรวจสอบ \u2194 Reviewed \u00B7 ปิดแล้ว \u2194 Approved (ดึง Resolved \u2192 ปิดแล้ว)"));
 
             var buttonsFlow = new FlowLayoutPanel
             {

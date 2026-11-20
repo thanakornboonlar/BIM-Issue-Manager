@@ -229,8 +229,8 @@ namespace BIMIssueManager.RegressionTests
             var pushTargets = new[] { ClashResultStatus.Active, ClashResultStatus.Reviewed,
                 ClashResultStatus.Reviewed, ClashResultStatus.Reviewed, ClashResultStatus.Approved };
             // Rows follow issueStatuses, columns follow clashStatuses.
-            var equivalent = new[] { "11000", "00100", "00100", "00100", "00011" };
-            var protectedPush = new[] { "00100", "11000", "11000", "11000", "11100" };
+            var equivalent = new[] { "01000", "00100", "00100", "00100", "00011" };
+            var protectedPush = new[] { "10100", "11000", "11000", "11000", "11100" };
             for (var i = 0; i < issueStatuses.Length; i++)
             {
                 Equal(pushTargets[i], ClashIntegrationService.MapIssueStatusToClashStatus(issueStatuses[i]));

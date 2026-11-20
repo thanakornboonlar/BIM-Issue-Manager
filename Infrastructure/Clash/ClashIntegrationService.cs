@@ -918,8 +918,8 @@ namespace BIMIssueManager.AddIn.Infrastructure.Clash
         {
             if (issueStatus == IssueStatus.Open)
             {
-                return clashStatus == ClashResultStatus.New
-                    || clashStatus == ClashResultStatus.Active;
+                // Open matches Active only so New clashes transition to Active when pushed.
+                return clashStatus == ClashResultStatus.Active;
             }
 
             if (issueStatus == IssueStatus.Closed)
