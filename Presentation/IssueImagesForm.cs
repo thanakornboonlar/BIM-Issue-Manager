@@ -20,14 +20,25 @@ namespace BIMIssueManager.AddIn.Presentation
         private readonly Issue _issue;
         private readonly string _modelKey;
         private readonly IssueImageService _imageService;
-        private readonly bool _viewOnly;
+        private bool _viewOnly;
+        private readonly bool _canSwitchToManage;
         private readonly FlowLayoutPanel _imagesGallery;
         private readonly PictureBox _preview;
         private readonly Button _removeButton;
         private readonly Label _statusLabel;
         private readonly Label _previewCaption;
+        private readonly ToolTip _buttonToolTip = new ToolTip();
+        private Label _headingLabel;
+        private Label _galleryHintLabel;
+        private Panel _leftActionHost;
+        private Button _manageButton;
+        private Button _captureButton;
         private Button _editImageButton;
         private Button _paintButton;
+        private Button _moreButton;
+        private Button _closeButton;
+        private ContextMenuStrip _overflowMenu;
+        private readonly List<Button> _overflowButtons = new List<Button>();
         private System.Windows.Forms.Timer _paintWatchTimer;
         private string _paintWatchPath;
         private Guid _paintEditId;
@@ -41,17 +52,21 @@ namespace BIMIssueManager.AddIn.Presentation
         private Point _dragStartLocation;
         private int _selectedImageIndex = -1;
 
+        public bool EnteredManageMode { get; private set; }
+
         public IssueImagesForm(
             Issue issue,
             string modelKey,
             IssueImageService imageService,
-            bool viewOnly = false)
+            bool viewOnly = false,
+            bool canSwitchToManage = true)
         {
             _issue = issue ?? throw new ArgumentNullException(nameof(issue));
             _modelKey = modelKey ?? throw new ArgumentNullException(nameof(modelKey));
             _imageService = imageService
                 ?? throw new ArgumentNullException(nameof(imageService));
             _viewOnly = viewOnly;
+            _canSwitchToManage = canSwitchToManage;
 
             _imagesGallery = new FlowLayoutPanel
             {
@@ -77,13 +92,15 @@ namespace BIMIssueManager.AddIn.Presentation
             };
             _removeButton = new Button
             {
-                Text = Loc.Text("Remove selected", "ลบรูปที่เลือก"),
+                Text = Loc.Text("Remove", "ลบ"),
                 AutoSize = true,
                 Enabled = false
             };
             _statusLabel = new Label
             {
-                AutoSize = true,
+                AutoSize = false,
+                Font = UiTheme.SmallFont,
+                ForeColor = UiTheme.Ink2,
                 TextAlign = ContentAlignment.MiddleLeft
             };
             _previewCaption = new Label
@@ -96,14 +113,11 @@ namespace BIMIssueManager.AddIn.Presentation
                 TextAlign = ContentAlignment.MiddleLeft
             };
 
-            Text = Loc.Text(
-                _viewOnly ? "View Issue Images - " : "Issue Images - ",
-                _viewOnly ? "ดูรูปภาพประเด็น - " : "จัดการรูปภาพประเด็น - ")
-                + issue.Title;
+            UpdateFormTitle();
             StartPosition = FormStartPosition.CenterParent;
             Width = 980;
             Height = 640;
-            MinimumSize = new Size(760, 480);
+            MinimumSize = new Size(560, 440);
             UiTheme.ApplyForm(this);
 
             BuildLayout();
@@ -114,8 +128,11 @@ namespace BIMIssueManager.AddIn.Presentation
                 CompletePaintWatchIfChanged();
                 ClearPreview();
                 ClearImageGallery();
+                _buttonToolTip.Dispose();
+                _overflowMenu?.Dispose();
             };
             LoadImages();
+            ApplyModeUi();
         }
 
         private void BuildLayout()
@@ -126,20 +143,17 @@ namespace BIMIssueManager.AddIn.Presentation
                 Dock = DockStyle.Fill,
                 ColumnCount = 1,
                 RowCount = 3,
-                Padding = new Padding(10, 8, 10, 8)
+                Padding = new Padding(10, 6, 10, 8)
             };
-            layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 26));
+            layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 22));
             layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-            layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 84));
+            layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 42));
 
-            var heading = new Label
+            _headingLabel = new Label
             {
                 Dock = DockStyle.Fill,
                 Font = UiTheme.SmallFont,
                 ForeColor = UiTheme.Ink2,
-                Text = _viewOnly
-                    ? Loc.Text("Select a snapshot to view it.", "เลือกรูปภาพเพื่อดูตัวอย่างขนาดใหญ่")
-                    : Loc.Text("Snapshots of the current Navisworks view for this issue", "รูปภาพมุมมอง Navisworks สำหรับประเด็นนี้"),
                 TextAlign = ContentAlignment.MiddleLeft
             };
 
@@ -147,80 +161,320 @@ namespace BIMIssueManager.AddIn.Presentation
             {
                 BackColor = UiTheme.Line,
                 Dock = DockStyle.Fill,
-                Orientation = Orientation.Vertical,
-                Size = new Size(850, 520),
-                SplitterDistance = 270,
-                Panel1MinSize = 200,
-                Panel2MinSize = 280
+                Orientation = Orientation.Vertical
             };
             splitContainer.Panel1.BackColor = UiTheme.Surface;
             splitContainer.Panel2.BackColor = UiTheme.Surface;
             splitContainer.Panel1.Controls.Add(CreateGalleryHost());
             splitContainer.Panel2.Controls.Add(CreatePreviewHost());
-
-            var actions = new FlowLayoutPanel
+            Shown += (sender, args) =>
             {
-                AutoScroll = false,
-                BackColor = UiTheme.Canvas,
-                Dock = DockStyle.Fill,
-                FlowDirection = FlowDirection.LeftToRight,
-                Padding = new Padding(0, 2, 0, 0),
-                WrapContents = true
+                splitContainer.Panel1MinSize = 160;
+                splitContainer.Panel2MinSize = 220;
+                var maxLeft = Math.Max(160, splitContainer.Width - 220 - splitContainer.SplitterWidth);
+                splitContainer.SplitterDistance = Math.Min(245, maxLeft);
+                LayoutActionButtons();
             };
-            var captureButton = new Button { Text = Loc.Get("Images.CaptureSnapshot") };
-            UiTheme.StylePrimaryButton(captureButton);
-            _editImageButton = new Button
-            {
-                Text = Loc.Text("Edit selected image", "แก้ไข/วาดลงรูป"),
-                Enabled = false
-            };
-            UiTheme.StyleActionButton(_editImageButton);
-            _paintButton = new Button
-            {
-                Text = Loc.Text("Edit in Paint", "เปิดแก้ใน Paint"),
-                Enabled = false
-            };
-            UiTheme.StyleActionButton(_paintButton);
-            _removeButton.Text = Loc.Get("Editor.RemoveSnapshot");
-            UiTheme.StyleDangerButton(_removeButton);
-            var closeButton = new Button { Text = Loc.Get("Common.Close") };
-            UiTheme.StyleActionButton(closeButton);
-            _editImageButton.Visible = !_viewOnly;
-            _paintButton.Visible = !_viewOnly;
-            captureButton.Visible = !_viewOnly;
-            _removeButton.Visible = !_viewOnly;
-            captureButton.Click += CaptureButton_Click;
-            _editImageButton.Click += EditImageButton_Click;
-            _paintButton.Click += PaintButton_Click;
-            closeButton.Click += (sender, args) => Close();
-            actions.Controls.Add(captureButton);
-            actions.Controls.Add(_editImageButton);
-            actions.Controls.Add(_paintButton);
-            actions.Controls.Add(_removeButton);
-            actions.Controls.Add(closeButton);
-
-            _statusLabel.AutoSize = false;
-            _statusLabel.Dock = DockStyle.Fill;
-            _statusLabel.Font = UiTheme.SmallFont;
-            _statusLabel.ForeColor = UiTheme.Ink2;
-            _statusLabel.TextAlign = ContentAlignment.MiddleLeft;
 
             var bottom = new TableLayoutPanel
             {
                 BackColor = UiTheme.Canvas,
-                ColumnCount = 1,
+                ColumnCount = 2,
+                RowCount = 1,
                 Dock = DockStyle.Fill,
-                RowCount = 2
+                Margin = new Padding(0),
+                Padding = new Padding(0, 6, 0, 0)
             };
-            bottom.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-            bottom.RowStyles.Add(new RowStyle(SizeType.Absolute, 18));
-            bottom.Controls.Add(actions, 0, 0);
-            bottom.Controls.Add(_statusLabel, 0, 1);
+            bottom.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100F));
+            bottom.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+            bottom.RowStyles.Add(new RowStyle(SizeType.Percent, 100F));
+            bottom.Paint += (s, args) =>
+            {
+                using (var pen = new Pen(UiTheme.Line))
+                {
+                    args.Graphics.DrawLine(pen, 0, 0, bottom.ClientSize.Width, 0);
+                }
+            };
 
-            layout.Controls.Add(heading, 0, 0);
+            _leftActionHost = new Panel
+            {
+                BackColor = UiTheme.Canvas,
+                Dock = DockStyle.Fill,
+                Height = 34,
+                Margin = new Padding(0),
+                Padding = new Padding(0)
+            };
+
+            _manageButton = new Button
+            {
+                Text = Loc.Text("Manage Images", "จัดการรูปภาพ"),
+                Enabled = _canSwitchToManage
+            };
+            UiTheme.StyleFilterButton(_manageButton, true);
+            _manageButton.Click += (sender, args) => EnterManageMode();
+            _buttonToolTip.SetToolTip(
+                _manageButton,
+                _canSwitchToManage
+                    ? Loc.Text("Switch to Manage Images mode (capture, markup, reorder, remove)", "สลับเข้าโหมดจัดการรูปภาพ (จับภาพ วาดแก้ เรียงลำดับ ลบ)")
+                    : Loc.Text("Read-only database: image editing is disabled.", "ฐานข้อมูลแบบอ่านอย่างเดียว: ไม่สามารถแก้ไขรูปภาพได้"));
+
+            _captureButton = new Button { Text = Loc.Text("+ Capture", "+ จับภาพ") };
+            UiTheme.StylePrimaryButton(_captureButton);
+            _buttonToolTip.SetToolTip(_captureButton, Loc.Get("Images.CaptureSnapshot"));
+
+            _editImageButton = new Button
+            {
+                Text = Loc.Text("Markup", "วาดแก้รูป"),
+                Enabled = false
+            };
+            UiTheme.StyleActionButton(_editImageButton);
+            _buttonToolTip.SetToolTip(_editImageButton, Loc.Text("Edit selected image", "แก้ไข/วาดลงรูป"));
+
+            _paintButton = new Button
+            {
+                Text = "Paint",
+                Enabled = false
+            };
+            UiTheme.StyleActionButton(_paintButton);
+            _buttonToolTip.SetToolTip(_paintButton, Loc.Text("Edit in Paint", "เปิดแก้ใน Paint"));
+
+            _removeButton.Text = Loc.Text("Remove", "ลบ");
+            UiTheme.StyleDangerButton(_removeButton);
+            _buttonToolTip.SetToolTip(_removeButton, Loc.Get("Editor.RemoveSnapshot"));
+
+            _moreButton = new Button
+            {
+                Text = Loc.Text("More \u25BE", "เพิ่มเติม \u25BE"),
+                Visible = false
+            };
+            UiTheme.StyleActionButton(_moreButton);
+            _moreButton.Click += MoreButton_Click;
+
+            _overflowMenu = new ContextMenuStrip();
+
+            _closeButton = new Button { Text = Loc.Get("Common.Close") };
+            UiTheme.StyleActionButton(_closeButton);
+            _closeButton.Click += (sender, args) => Close();
+
+            ConfigureCompactButton(_manageButton);
+            ConfigureCompactButton(_captureButton);
+            ConfigureCompactButton(_editImageButton);
+            ConfigureCompactButton(_paintButton);
+            ConfigureCompactButton(_removeButton);
+            ConfigureCompactButton(_moreButton);
+            ConfigureCompactButton(_closeButton);
+            _closeButton.Margin = new Padding(8, 2, 0, 2);
+
+            _captureButton.Click += CaptureButton_Click;
+            _editImageButton.Click += EditImageButton_Click;
+            _paintButton.Click += PaintButton_Click;
+
+            _statusLabel.AutoSize = false;
+            _statusLabel.AutoEllipsis = true;
+            _statusLabel.Height = 28;
+            _statusLabel.Font = UiTheme.SmallFont;
+            _statusLabel.ForeColor = UiTheme.Ink2;
+            _statusLabel.TextAlign = ContentAlignment.MiddleLeft;
+            _statusLabel.TextChanged += (sender, args) => LayoutActionButtons();
+
+            _leftActionHost.Controls.Add(_manageButton);
+            _leftActionHost.Controls.Add(_captureButton);
+            _leftActionHost.Controls.Add(_editImageButton);
+            _leftActionHost.Controls.Add(_paintButton);
+            _leftActionHost.Controls.Add(_removeButton);
+            _leftActionHost.Controls.Add(_moreButton);
+            _leftActionHost.Controls.Add(_statusLabel);
+            _leftActionHost.SizeChanged += (sender, args) => LayoutActionButtons();
+
+            bottom.Controls.Add(_leftActionHost, 0, 0);
+            bottom.Controls.Add(_closeButton, 1, 0);
+
+            layout.Controls.Add(_headingLabel, 0, 0);
             layout.Controls.Add(splitContainer, 0, 1);
             layout.Controls.Add(bottom, 0, 2);
             Controls.Add(layout);
+        }
+
+        private static void ConfigureCompactButton(Button button)
+        {
+            button.AutoSize = true;
+            button.AutoSizeMode = AutoSizeMode.GrowAndShrink;
+            button.MinimumSize = new Size(0, 28);
+            button.MaximumSize = new Size(500, 28);
+            button.Height = 28;
+            button.Padding = new Padding(8, 0, 8, 0);
+            button.Margin = new Padding(0, 2, 0, 2);
+        }
+
+        private void UpdateFormTitle()
+        {
+            Text = Loc.Text(
+                _viewOnly ? "View Issue Images - " : "Issue Images - ",
+                _viewOnly ? "ดูรูปภาพประเด็น - " : "จัดการรูปภาพประเด็น - ")
+                + _issue.Title;
+        }
+
+        private void ApplyModeUi()
+        {
+            UpdateFormTitle();
+            if (_headingLabel != null)
+            {
+                _headingLabel.Text = _viewOnly
+                    ? Loc.Text("Select a snapshot to view it.", "เลือกรูปภาพเพื่อดูตัวอย่างขนาดใหญ่")
+                    : Loc.Text("Snapshots of the current Navisworks view for this issue", "รูปภาพมุมมอง Navisworks สำหรับประเด็นนี้");
+            }
+            if (_galleryHintLabel != null)
+            {
+                _galleryHintLabel.Text = _viewOnly
+                    ? Loc.Text("Select a snapshot to preview it.", "เลือกรูปภาพเพื่อดูตัวอย่างขนาดใหญ่")
+                    : Loc.Text("Drag cards to reorder. First image is primary.", "ลากการ์ดเพื่อเรียงลำดับ รูปแรกเป็นภาพหลัก");
+            }
+            if (_manageButton != null)
+            {
+                _manageButton.Enabled = _canSwitchToManage;
+                if (_viewOnly && !_canSwitchToManage)
+                {
+                    _statusLabel.Text = Loc.Text("Read-only database: image editing is disabled.", "ฐานข้อมูลแบบอ่านอย่างเดียว: ไม่สามารถแก้ไขรูปภาพได้");
+                }
+            }
+
+            LayoutActionButtons();
+        }
+
+        internal void EnterManageMode()
+        {
+            if (!_viewOnly || !_canSwitchToManage)
+            {
+                return;
+            }
+
+            _viewOnly = false;
+            EnteredManageMode = true;
+
+            _imagesGallery.AllowDrop = true;
+            _imagesGallery.DragEnter -= GalleryItem_DragEnter;
+            _imagesGallery.DragOver -= GalleryItem_DragOver;
+            _imagesGallery.DragDrop -= GalleryItem_DragDrop;
+            _imagesGallery.DragEnter += GalleryItem_DragEnter;
+            _imagesGallery.DragOver += GalleryItem_DragOver;
+            _imagesGallery.DragDrop += GalleryItem_DragDrop;
+
+            var currentSelectedId = _selectedImageIndex >= 0 && _selectedImageIndex < _images.Count
+                ? (Guid?)_images[_selectedImageIndex].Id
+                : null;
+            LoadImages(currentSelectedId);
+            ApplyModeUi();
+        }
+
+        private void LayoutActionButtons()
+        {
+            if (_leftActionHost == null)
+            {
+                return;
+            }
+
+            _overflowButtons.Clear();
+            var hostHeight = _leftActionHost.ClientSize.Height > 0 ? _leftActionHost.ClientSize.Height : 34;
+            var top = Math.Max(0, Math.Min(8, (hostHeight - 28) / 2));
+            const int gap = 6;
+            int avail = _leftActionHost.ClientSize.Width;
+
+            if (_viewOnly)
+            {
+                _captureButton.Visible = false;
+                _editImageButton.Visible = false;
+                _paintButton.Visible = false;
+                _removeButton.Visible = false;
+                _moreButton.Visible = false;
+
+                _manageButton.Visible = true;
+                var manageWidth = _manageButton.GetPreferredSize(new Size(400, 28)).Width;
+                _manageButton.SetBounds(0, top, manageWidth, 28);
+
+                int statusX = manageWidth + 10;
+                int statusWidth = Math.Max(0, avail - statusX);
+                _statusLabel.Visible = statusWidth >= 40 && !string.IsNullOrEmpty(_statusLabel.Text);
+                _statusLabel.SetBounds(statusX, top, statusWidth, 28);
+                return;
+            }
+
+            _manageButton.Visible = false;
+            var tools = new[] { _captureButton, _editImageButton, _paintButton, _removeButton };
+            int[] widths = new int[tools.Length];
+            int totalAll = 0;
+            for (int i = 0; i < tools.Length; i++)
+            {
+                widths[i] = tools[i].GetPreferredSize(new Size(400, 28)).Width;
+                totalAll += widths[i] + (i > 0 ? gap : 0);
+            }
+
+            int moreWidth = _moreButton.GetPreferredSize(new Size(200, 28)).Width;
+            bool fitsAll = avail <= 0 || totalAll <= avail;
+            int limit = fitsAll ? int.MaxValue : Math.Max(0, avail - moreWidth - gap);
+
+            int x = 0;
+            bool overflowStarted = false;
+            for (int i = 0; i < tools.Length; i++)
+            {
+                int w = widths[i];
+                bool show = !overflowStarted && (fitsAll || i == 0 || (x + w <= limit));
+                if (show)
+                {
+                    tools[i].Visible = true;
+                    tools[i].SetBounds(x, top, w, 28);
+                    x += w + gap;
+                }
+                else
+                {
+                    overflowStarted = true;
+                    tools[i].Visible = false;
+                    _overflowButtons.Add(tools[i]);
+                }
+            }
+
+            if (_overflowButtons.Count > 0)
+            {
+                _moreButton.Visible = true;
+                _moreButton.SetBounds(x, top, moreWidth, 28);
+                x += moreWidth + gap;
+            }
+            else
+            {
+                _moreButton.Visible = false;
+            }
+
+            int statusLeft = x + 4;
+            int statusAvail = Math.Max(0, avail - statusLeft);
+            _statusLabel.Visible = statusAvail >= 60 && !string.IsNullOrEmpty(_statusLabel.Text);
+            _statusLabel.SetBounds(statusLeft, top, statusAvail, 28);
+        }
+
+        private void MoreButton_Click(object sender, EventArgs e)
+        {
+            if (_overflowButtons.Count == 0 || _overflowMenu == null)
+            {
+                return;
+            }
+
+            _overflowMenu.Items.Clear();
+            foreach (var button in _overflowButtons)
+            {
+                var captured = button;
+                var tip = _buttonToolTip.GetToolTip(captured);
+                var label = string.IsNullOrWhiteSpace(tip) ? captured.Text : tip;
+                var item = new ToolStripMenuItem(label)
+                {
+                    Enabled = captured.Enabled
+                };
+                if (captured == _removeButton)
+                {
+                    item.ForeColor = UiTheme.Danger;
+                }
+                item.Click += (s, args) => captured.PerformClick();
+                _overflowMenu.Items.Add(item);
+            }
+
+            _overflowMenu.Show(_moreButton, new Point(0, -_overflowMenu.GetPreferredSize(Size.Empty).Height));
         }
 
         private Control CreateGalleryHost()
@@ -233,19 +487,20 @@ namespace BIMIssueManager.AddIn.Presentation
                 RowCount = 2
             };
             host.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-            host.RowStyles.Add(new RowStyle(SizeType.Absolute, 38));
+            host.RowStyles.Add(new RowStyle(SizeType.Absolute, 32));
             host.Controls.Add(_imagesGallery, 0, 0);
-            host.Controls.Add(new Label
+            _galleryHintLabel = new Label
             {
                 Dock = DockStyle.Fill,
                 Font = UiTheme.SmallFont,
                 ForeColor = UiTheme.Ink3,
-                Padding = new Padding(8, 4, 8, 0),
+                Padding = new Padding(8, 2, 8, 2),
                 Text = _viewOnly
-                    ? "Select a snapshot to preview it."
-                    : "Drag cards to reorder. The first image is the primary thumbnail and Excel image.",
-                TextAlign = ContentAlignment.TopLeft
-            }, 0, 1);
+                    ? Loc.Text("Select a snapshot to preview it.", "เลือกรูปภาพเพื่อดูตัวอย่างขนาดใหญ่")
+                    : Loc.Text("Drag cards to reorder. First image is primary.", "ลากการ์ดเพื่อเรียงลำดับ รูปแรกเป็นภาพหลัก"),
+                TextAlign = ContentAlignment.MiddleLeft
+            };
+            host.Controls.Add(_galleryHintLabel, 0, 1);
             return host;
         }
 
@@ -675,7 +930,9 @@ namespace BIMIssueManager.AddIn.Presentation
                     _preview.Image = new Bitmap(image);
                 }
 
-                _statusLabel.Text = string.Empty;
+                _statusLabel.Text = _viewOnly && !_canSwitchToManage
+                    ? Loc.Text("Read-only database: image editing is disabled.", "ฐานข้อมูลแบบอ่านอย่างเดียว: ไม่สามารถแก้ไขรูปภาพได้")
+                    : string.Empty;
             }
             catch (Exception exception) when (IsImageOperationError(exception))
             {

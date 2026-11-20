@@ -1,6 +1,6 @@
 # BIM Issue Manager — ประวัติการพัฒนาและฟีเจอร์ใหม่แต่ละเวอร์ชัน (Release Notes)
 
-เอกสารสรุปรายละเอียดฟีเจอร์ใหม่และการอัปเกรดโครงสร้างฐานข้อมูล SQLite ของปลั๊กอิน **BIM Issue Manager** สำหรับ **Autodesk Navisworks Manage 2027** ตั้งแต่เวอร์ชัน `1.0.0.0` จนถึงเวอร์ชันล่าสุด `2.4.5.1`
+เอกสารสรุปรายละเอียดฟีเจอร์ใหม่และการอัปเกรดโครงสร้างฐานข้อมูล SQLite ของปลั๊กอิน **BIM Issue Manager** สำหรับ **Autodesk Navisworks Manage 2027** ตั้งแต่เวอร์ชัน `1.0.0.0` จนถึงเวอร์ชันล่าสุด `2.4.5.2`
 
 ---
 
@@ -8,6 +8,7 @@
 
 | Version | ไฮไลต์หลัก | Schema | ตัวติดตั้ง (Installer) |
 |---|---|---:|---|
+| **v2.4.5.2** | หน้าต่างดูรูปภาพ (**Double Click ดูรูป**) เพิ่มปุ่ม **`Manage Images` ชิดซ้าย + `Close` ชิดขวาสุด**, แถบปุ่มกระชับ + Responsive **`More ▾`** และสลับเข้าโหมดจัดการรูปภาพได้ทันที | v18 | `BIMIssueManager-Setup-2.4.5.2.exe` |
 | **v2.4.5.1** | ปรับสถานะ **Issue `Open`** ให้เปลี่ยนสถานะ Clash ใน Navisworks เป็น **`Active` เท่านั้น** (`New` → `Active` อัตโนมัติเมื่อ Push/สร้าง/Import/Sync โดยยัง Pull `New`/`Active` → `Open` ได้ตามเดิม) | v18 | `BIMIssueManager-Setup-2.4.5.1.exe` |
 | **v2.4.5.0** | ยกระดับ **BIM Meeting Pack (`.xlsx`)**: ดีไซน์รายงาน Navy Corporate & รูปแบบ `Place in cell`, เพิ่มอาคารจาก **Clash `.xml` โดยตรง** พร้อมป้องกันทับแถว Active, จัดการ/เลือกหลายบทบาทจาก **Roles Directory**, กู้คืนบรรทัด Purpose และเพิ่ม/ย้าย ↑↓/ลบวาระประชุมพร้อมรันเลขใหม่อัตโนมัติ | v18 | `BIMIssueManager-Setup-2.4.5.0.exe` |
 | **v2.4.4.0** | เพิ่มเมนู **Filter ด้วยสาเหตุหลัก (`สาเหตุหลัก ▾` / `Root cause ▾`)** แบบ Multi-select (ค่ามาตรฐาน, ค่าพิมพ์เอง และไม่ระบุ), รองรับ Responsive Overflow เข้า `เพิ่มเติม ▾` และบันทึกใน `SavedFilterViews` | v18 | `BIMIssueManager-Setup-2.4.4.0.exe` |
@@ -34,6 +35,13 @@
 ---
 
 ## รายละเอียดแต่ละเวอร์ชัน
+
+### **v2.4.5.2** (2026-11-20) — Compact Responsive Image Viewer & In-Place Manage Mode Switch
+- **เพิ่มปุ่ม `Manage Images` / `จัดการรูปภาพ` ในหน้าต่างดูรูป (`IssueImagesForm`)**:
+  - เมื่อ **Double Click** รูปภาพจาก Card หรือ Table ใน DockPane แถบล่างจะมีปุ่ม **`Manage Images` (`จัดการรูปภาพ`) ชิดซ้ายสุด** และ **`Close` (`ปิด`) ชิดขวาสุด** พร้อมสลับเข้าโหมดจัดการรูปภาพได้ทันทีในหน้าต่างเดิม (`EnterManageMode`) และปิดการใช้งานอัตโนมัติในโหมด **Read-Only**
+  - เมื่อปิดหน้าต่างหลังจากสลับเข้าโหมด Manage แล้ว DockPane จะเรียก `ReloadIssues()` เพื่ออัปเดต Thumbnail ให้ตรงล่าสุดทันที (`IssueManagerControl.OpenIssueImages`)
+- **ออกแบบแถบปุ่มล่างแบบกระชับ + Responsive Priority+ Overflow**:
+  - ลดความสูงแถบล่างเหลือ `42 px` เพื่อเพิ่มพื้นที่แสดงภาพ 3D ปรับชื่อปุ่มโหมดจัดการให้สั้นกระชับ (`+ Capture`/`+ จับภาพ`, `Markup`/`วาดแก้รูป`, `Paint`, `Remove`/`ลบ` พร้อม Tooltip เต็ม) ลด `MinimumSize` เหลือ `560 × 440` และรองรับเมนู **`More ▾` / `เพิ่มเติม ▾`** อัตโนมัติเมื่อย่อหน้าต่างแคบ
 
 ### **v2.4.5.1** (2026-11-20) — Clash Sync `Open` → `Active` Only Mapping
 - **ปรับการเทียบเท่าของ `IssueStatus.Open` (`ClashIntegrationService.AreStatusesEquivalent`)**:

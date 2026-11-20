@@ -6684,16 +6684,20 @@ namespace BIMIssueManager.AddIn.Presentation
         {
             try
             {
+                var canSwitchToManage = _database != null && !_database.IsReadOnly;
+                var shouldReload = !viewOnly;
                 using (var dialog = new IssueImagesForm(
                     issue,
                     _modelKey,
                     _imageService,
-                    viewOnly))
+                    viewOnly,
+                    canSwitchToManage))
                 {
                     dialog.ShowDialog(this);
+                    shouldReload = shouldReload || dialog.EnteredManageMode;
                 }
 
-                if (!viewOnly)
+                if (shouldReload)
                 {
                     ReloadIssues();
                 }
