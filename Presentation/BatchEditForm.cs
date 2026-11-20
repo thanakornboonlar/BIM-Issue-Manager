@@ -508,7 +508,13 @@ namespace BIMIssueManager.AddIn.Presentation
                     orig.StartDate,
                     _enableVisibilityCheck.Checked ? nextPublished : orig.IsPublished,
                     watchers,
-                    orig.CustomFieldValues));
+                    orig.CustomFieldValues,
+                    orig.CoordinateMode,
+                    orig.PinMetersX,
+                    orig.PinMetersY,
+                    orig.PinMetersZ,
+                    orig.CameraPose,
+                    orig.ElementRefs));
             }
 
             return results;

@@ -1,7 +1,9 @@
 using System;
 using Autodesk.Navisworks.Api;
 using Autodesk.Navisworks.Api.Plugins;
+using BIMIssueManager.AddIn.Domain;
 using BIMIssueManager.AddIn.Infrastructure.Pushpins;
+using BIMIssueManager.AddIn.Infrastructure.Spatial;
 using BIMIssueManager.AddIn.Presentation.Localization;
 
 namespace BIMIssueManager.AddIn
@@ -193,7 +195,8 @@ namespace BIMIssueManager.AddIn
                     out double? px,
                     out double? py,
                     out double? pz,
-                    out string elementName)
+                    out string elementName,
+                    out ModelItem hitItem)
                     || !px.HasValue
                     || !py.HasValue
                     || !pz.HasValue)
@@ -202,12 +205,14 @@ namespace BIMIssueManager.AddIn
                     return true;
                 }
 
+                IssueElementRef pickedRef = NavisworksSpatialExtractor.ExtractFromModelItem(hitItem, "Primary");
                 PinPlacementResult result = IssuePinOverlayStore.CompletePinPlacement(
                     view.Document,
                     px.Value,
                     py.Value,
                     pz.Value,
-                    elementName);
+                    elementName,
+                    pickedRef != null ? new[] { pickedRef } : null);
                 if (result != null)
                 {
                     BIMIssueManagerDockPanePlugin.CompletePinPlacement(result);
@@ -271,10 +276,24 @@ namespace BIMIssueManager.AddIn
             out double? pz,
             out string elementName)
         {
+            return TryPickSurfacePoint(view, x, y, out px, out py, out pz, out elementName, out _);
+        }
+
+        private static bool TryPickSurfacePoint(
+            View view,
+            int x,
+            int y,
+            out double? px,
+            out double? py,
+            out double? pz,
+            out string elementName,
+            out ModelItem hitItem)
+        {
             px = null;
             py = null;
             pz = null;
             elementName = null;
+            hitItem = null;
 
             if (view == null || view.IsDisposed)
             {
@@ -292,6 +311,7 @@ namespace BIMIssueManager.AddIn
                 px = pick.Point.X;
                 py = pick.Point.Y;
                 pz = pick.Point.Z;
+                hitItem = pick.ModelItem;
 
                 string rawName = pick.ModelItem?.DisplayName;
                 if (string.IsNullOrWhiteSpace(rawName))

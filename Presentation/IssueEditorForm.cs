@@ -26,6 +26,12 @@ namespace BIMIssueManager.AddIn.Presentation
         private readonly double? _pinY;
         private readonly double? _pinZ;
         private readonly string _pickedPinElementName;
+        private CoordinateSystemMode _coordinateMode = CoordinateSystemMode.Shared;
+        private double? _pinMetersX;
+        private double? _pinMetersY;
+        private double? _pinMetersZ;
+        private IssueCameraPose _cameraPose;
+        private IReadOnlyList<IssueElementRef> _elementRefs = Array.Empty<IssueElementRef>();
         private readonly IssueTemplate _template;
         private readonly IList<string> _knownWatchers;
         private readonly IList<CustomFieldDefinition> _customFields;
@@ -81,6 +87,36 @@ namespace BIMIssueManager.AddIn.Presentation
                 }
 
                 return null;
+            }
+        }
+
+        internal void SetInitialSpatialMetadata(
+            CoordinateSystemMode coordinateMode,
+            double? pinMetersX,
+            double? pinMetersY,
+            double? pinMetersZ,
+            IssueCameraPose cameraPose,
+            IEnumerable<IssueElementRef> elementRefs)
+        {
+            _coordinateMode = Enum.IsDefined(typeof(CoordinateSystemMode), coordinateMode)
+                ? coordinateMode
+                : CoordinateSystemMode.Shared;
+            if (pinMetersX.HasValue && pinMetersY.HasValue && pinMetersZ.HasValue)
+            {
+                _pinMetersX = pinMetersX;
+                _pinMetersY = pinMetersY;
+                _pinMetersZ = pinMetersZ;
+            }
+
+            if (cameraPose != null && cameraPose.IsValid())
+            {
+                _cameraPose = cameraPose.Clone();
+            }
+
+            var normalized = SpatialMetadataSerializer.NormalizeElementRefs(elementRefs);
+            if (normalized.Count > 0)
+            {
+                _elementRefs = normalized;
             }
         }
 
@@ -176,6 +212,12 @@ namespace BIMIssueManager.AddIn.Presentation
             _pinY = initialPinY ?? issue?.PinY;
             _pinZ = initialPinZ ?? issue?.PinZ;
             _pickedPinElementName = pickedPinElementName;
+            _coordinateMode = issue?.CoordinateMode ?? CoordinateSystemMode.Shared;
+            _pinMetersX = issue?.PinMetersX;
+            _pinMetersY = issue?.PinMetersY;
+            _pinMetersZ = issue?.PinMetersZ;
+            _cameraPose = issue?.CameraPose?.Clone();
+            _elementRefs = SpatialMetadataSerializer.NormalizeElementRefs(issue?.ElementRefs);
             _titleTextBox = new TextBox();
             _saveAsDraftCheckBox = new CheckBox
             {
@@ -1700,7 +1742,13 @@ namespace BIMIssueManager.AddIn.Presentation
                         startDate,
                         isPublished,
                         watchers,
-                        customFieldValues)
+                        customFieldValues,
+                        _coordinateMode,
+                        _pinMetersX,
+                        _pinMetersY,
+                        _pinMetersZ,
+                        _cameraPose,
+                        _elementRefs)
                     : new Issue(
                         _originalIssue.Id,
                         title,
@@ -1726,7 +1774,13 @@ namespace BIMIssueManager.AddIn.Presentation
                         startDate,
                         isPublished,
                         watchers,
-                        customFieldValues);
+                        customFieldValues,
+                        _coordinateMode,
+                        _pinMetersX,
+                        _pinMetersY,
+                        _pinMetersZ,
+                        _cameraPose,
+                        _elementRefs);
 
                 DialogResult = DialogResult.OK;
                 Close();

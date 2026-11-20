@@ -9,6 +9,7 @@ using System.Xml.Linq;
 using Autodesk.Navisworks.Api;
 using BIMIssueManager.AddIn.Domain;
 using BIMIssueManager.AddIn.Infrastructure.Images;
+using BIMIssueManager.AddIn.Infrastructure.Spatial;
 
 namespace BIMIssueManager.AddIn.Infrastructure.Bcf
 {
@@ -448,6 +449,23 @@ namespace BIMIssueManager.AddIn.Infrastructure.Bcf
             }
 
             knownSources.Add(sourceKey);
+            if (camera != null)
+            {
+                issue.SetCameraPose(NavisworksSpatialExtractor.BuildCameraPoseFromBcf(
+                    camera.PositionX,
+                    camera.PositionY,
+                    camera.PositionZ,
+                    camera.DirectionX,
+                    camera.DirectionY,
+                    camera.DirectionZ,
+                    camera.UpX,
+                    camera.UpY,
+                    camera.UpZ,
+                    camera.IsPerspective,
+                    camera.FieldOfViewDegrees,
+                    camera.ViewToWorldScale));
+            }
+
             return new BcfImportRow(
                 rowNumber,
                 topicGuid,

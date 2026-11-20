@@ -439,7 +439,9 @@ namespace BIMIssueManager.AddIn.Infrastructure.Backup
                             "CreatedAtUtc", "UpdatedAtUtc", "SourceType", "SourceReference",
                             "ViewpointReference", "DueDate", "Level", "Location", "IssueNumber",
                             "RootCause", "PinX", "PinY", "PinZ",
-                            "IssueType", "IssueSubtype", "StartDate", "IsPublished"
+                            "IssueType", "IssueSubtype", "StartDate", "IsPublished",
+                            "CoordinateMode", "PinMetersX", "PinMetersY", "PinMetersZ",
+                            "CameraJson", "ElementRefsJson"
                         }
                     },
                     {
@@ -667,7 +669,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.Backup
                 ValidateDatabase(_database.DatabasePath, DatabaseSchemaVersion);
                 ValidateAttachmentReferences(_database.DatabasePath, currentAttachments);
                 _database.EnsureWritable();
-                StorageRecovery.Mark(restoreDirectory, "validated", "v18");
+                StorageRecovery.Mark(restoreDirectory, "validated", "v" + DatabaseSchemaVersion.ToString(CultureInfo.InvariantCulture));
                 StorageRecovery.TestCheckpoint?.Invoke("restore.validated");
             }
             catch (Exception exception) when (IsBackupOperationError(exception))

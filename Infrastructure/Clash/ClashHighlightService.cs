@@ -233,6 +233,22 @@ namespace BIMIssueManager.AddIn.Infrastructure.Clash
                 : fallback;
         }
 
+        internal static void CollectClashSides(
+            IClashResult clash,
+            out ModelItemCollection sideA,
+            out ModelItemCollection sideB)
+        {
+            sideA = new ModelItemCollection();
+            sideB = new ModelItemCollection();
+            if (clash == null)
+            {
+                return;
+            }
+
+            CollectSideItems(clash, isFirstSide: true, target: sideA);
+            CollectSideItems(clash, isFirstSide: false, target: sideB);
+        }
+
         private static void CollectSideItems(
             IClashResult clash,
             bool isFirstSide,

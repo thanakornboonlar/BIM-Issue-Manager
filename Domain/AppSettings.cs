@@ -1,5 +1,7 @@
 using System;
+using System.Collections.Generic;
 using System.Globalization;
+using System.Linq;
 
 namespace BIMIssueManager.AddIn.Domain
 {
@@ -81,6 +83,68 @@ namespace BIMIssueManager.AddIn.Domain
         public string ReportLogoPath { get; set; } = string.Empty;
         public DatabaseStorageMode StorageMode { get; set; } = DatabaseStorageMode.LocalAppData;
         public string SharedStorageRootPath { get; set; } = string.Empty;
+        public List<OneDriveSyncBinding> OneDriveSyncBindings { get; set; } = new List<OneDriveSyncBinding>();
+
+        public OneDriveSyncBinding FindOneDriveBinding(Guid databaseId, string modelKeyHash)
+        {
+            if (OneDriveSyncBindings == null || OneDriveSyncBindings.Count == 0)
+            {
+                return null;
+            }
+
+            var dbIdStr = databaseId == Guid.Empty ? string.Empty : databaseId.ToString("D");
+            if (!string.IsNullOrEmpty(dbIdStr))
+            {
+                var exactDb = OneDriveSyncBindings.FirstOrDefault(b =>
+                    b != null && string.Equals(b.DatabaseId, dbIdStr, StringComparison.OrdinalIgnoreCase));
+                if (exactDb != null)
+                {
+                    return exactDb;
+                }
+            }
+
+            if (!string.IsNullOrWhiteSpace(modelKeyHash))
+            {
+                return OneDriveSyncBindings.FirstOrDefault(b =>
+                    b != null && string.Equals(b.ModelKeyHash, modelKeyHash, StringComparison.OrdinalIgnoreCase));
+            }
+
+            return null;
+        }
+
+        public void UpsertOneDriveBinding(OneDriveSyncBinding binding)
+        {
+            if (binding == null)
+            {
+                throw new ArgumentNullException(nameof(binding));
+            }
+
+            if (OneDriveSyncBindings == null)
+            {
+                OneDriveSyncBindings = new List<OneDriveSyncBinding>();
+            }
+
+            OneDriveSyncBindings.RemoveAll(b =>
+                b == null
+                || (!string.IsNullOrWhiteSpace(binding.DatabaseId) && string.Equals(b.DatabaseId, binding.DatabaseId, StringComparison.OrdinalIgnoreCase))
+                || (!string.IsNullOrWhiteSpace(binding.ModelKeyHash) && string.Equals(b.ModelKeyHash, binding.ModelKeyHash, StringComparison.OrdinalIgnoreCase)));
+            OneDriveSyncBindings.Add(binding.Clone());
+        }
+
+        public bool RemoveOneDriveBinding(Guid databaseId, string modelKeyHash)
+        {
+            if (OneDriveSyncBindings == null || OneDriveSyncBindings.Count == 0)
+            {
+                return false;
+            }
+
+            var dbIdStr = databaseId == Guid.Empty ? string.Empty : databaseId.ToString("D");
+            var removed = OneDriveSyncBindings.RemoveAll(b =>
+                b == null
+                || (!string.IsNullOrEmpty(dbIdStr) && string.Equals(b.DatabaseId, dbIdStr, StringComparison.OrdinalIgnoreCase))
+                || (!string.IsNullOrWhiteSpace(modelKeyHash) && string.Equals(b.ModelKeyHash, modelKeyHash, StringComparison.OrdinalIgnoreCase)));
+            return removed > 0;
+        }
 
         public AppSettings Clone()
         {
@@ -99,7 +163,11 @@ namespace BIMIssueManager.AddIn.Domain
                 ReportPreparedBy = ReportPreparedBy ?? string.Empty,
                 ReportLogoPath = ReportLogoPath ?? string.Empty,
                 StorageMode = StorageMode,
-                SharedStorageRootPath = SharedStorageRootPath ?? string.Empty
+                SharedStorageRootPath = SharedStorageRootPath ?? string.Empty,
+                OneDriveSyncBindings = (OneDriveSyncBindings ?? new List<OneDriveSyncBinding>())
+                    .Where(b => b != null)
+                    .Select(b => b.Clone())
+                    .ToList()
             };
         }
 

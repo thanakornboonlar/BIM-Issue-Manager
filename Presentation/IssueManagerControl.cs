@@ -17,6 +17,7 @@ using BIMIssueManager.AddIn.Infrastructure.Clash;
 using BIMIssueManager.AddIn.Infrastructure.Excel;
 using BIMIssueManager.AddIn.Infrastructure.Images;
 using BIMIssueManager.AddIn.Infrastructure.Pushpins;
+using BIMIssueManager.AddIn.Infrastructure.Spatial;
 using BIMIssueManager.AddIn.Infrastructure.SQLite;
 using BIMIssueManager.AddIn.Infrastructure.Sync;
 using BIMIssueManager.AddIn.Infrastructure.Templates;
@@ -53,6 +54,7 @@ namespace BIMIssueManager.AddIn.Presentation
         private bool _detailsBodyArranged;
         private bool _isApplyingResponsiveLayout;
         private Control _headerStorageBadge;
+        private ToolStripStatusLabel _statusSyncLabel;
         private ToolStripStatusLabel _statusStorageLabel;
         private FlowLayoutPanel _toolbarBar;
         private FlowLayoutPanel _filterOptionsRow;
@@ -74,6 +76,7 @@ namespace BIMIssueManager.AddIn.Presentation
         private Control _startDateField;
         private Control _watchersField;
         private Control _customFieldsField;
+        private Control _revitElementsField;
         private Control _descriptionField;
         private Control _commentsField;
         private readonly Button _newButton;
@@ -134,6 +137,7 @@ namespace BIMIssueManager.AddIn.Presentation
         private readonly Label _startDateValue;
         private readonly Label _watchersValue;
         private readonly Label _customFieldsValue;
+        private readonly Label _revitElementsValue;
         private readonly PillLabel _draftPill;
         private readonly PillLabel _statusPill;
         private readonly PillLabel _priorityPill;
@@ -202,6 +206,8 @@ namespace BIMIssueManager.AddIn.Presentation
         private Font _gridViewFont;
         private Font _gridHeaderFont;
         private readonly ToolTip _toolTip = new ToolTip();
+        private OneDriveAutoSyncCoordinator _oneDriveSyncCoordinator;
+        private readonly object _oneDriveBindingSaveGate = new object();
         private string _sortColumnName = "Issue ID";
         private bool _sortDescending = true;
 
@@ -426,6 +432,9 @@ namespace BIMIssueManager.AddIn.Presentation
             _startDateValue = CreateValueLabel();
             _watchersValue = CreateValueLabel();
             _customFieldsValue = CreateValueLabel();
+            _revitElementsValue = CreateValueLabel();
+            _revitElementsValue.Cursor = System.Windows.Forms.Cursors.Hand;
+            _revitElementsValue.Click += (sender, args) => CopySelectedIssueRevitElementIds();
             _draftPill = new PillLabel();
             _statusPill = new PillLabel();
             _priorityPill = new PillLabel();
@@ -699,6 +708,8 @@ namespace BIMIssueManager.AddIn.Presentation
                     ? Loc.Format("Storage.ReadOnlyBanner", _database.ReadOnlyReason)
                     : Loc.Text("Connected", "เชื่อมต่อแล้ว");
             }
+
+            ConfigureOneDriveAutoSync();
         }
 
         internal IssueDatabase DatabaseFor(string key) =>
@@ -764,6 +775,7 @@ namespace BIMIssueManager.AddIn.Presentation
 
             _clashHighlightService.Clear();
             IssuePinOverlayStore.Clear();
+            DisposeOneDriveAutoSync();
             WatchDocumentSaves(null);
             _database?.Dispose();
             _database = null;
@@ -1087,6 +1099,7 @@ namespace BIMIssueManager.AddIn.Presentation
                 if (_startDateCaptionLabel != null) _startDateCaptionLabel.Text = Loc.Get("Detail.StartDate");
                 if (_watchersCaptionLabel != null) _watchersCaptionLabel.Text = Loc.Get("Detail.Watchers");
                 if (_customFieldsCaptionLabel != null) _customFieldsCaptionLabel.Text = Loc.Get("Detail.CustomFields");
+                if (_revitElementsCaptionLabel != null) _revitElementsCaptionLabel.Text = Loc.Get("Detail.RevitElements");
                 if (_descriptionCaptionLabel != null) _descriptionCaptionLabel.Text = Loc.Get("Detail.Description");
 
                 if (_issuesGrid != null)
@@ -1117,6 +1130,7 @@ namespace BIMIssueManager.AddIn.Presentation
 
                 UpdateIssueCountLabel();
                 ShowSelectedIssue();
+                UpdateSyncStatusBadge(_oneDriveSyncCoordinator?.CurrentSnapshot);
                 UpdateResponsiveLayout();
             }
             finally
@@ -1232,6 +1246,7 @@ namespace BIMIssueManager.AddIn.Presentation
 
                 _clashHighlightService.Clear();
                 IssuePinOverlayStore.Clear();
+                DisposeOneDriveAutoSync();
                 _database?.Dispose();
                 ClearIssueThumbnails();
                 DisposeGridViewFonts();
@@ -1262,6 +1277,15 @@ namespace BIMIssueManager.AddIn.Presentation
             {
                 AttachToActiveDocument();
                 ReloadIssues();
+                var coordinator = _oneDriveSyncCoordinator;
+                if (coordinator != null)
+                {
+                    System.Threading.Tasks.Task.Run(() =>
+                    {
+                        try { coordinator.SyncNow(false); }
+                        catch { }
+                    });
+                }
             };
             _importExcelButton.Click += ImportExcelButton_Click;
             _exportExcelButton.Click += ExportExcelButton_Click;
@@ -2970,7 +2994,19 @@ namespace BIMIssueManager.AddIn.Presentation
                 issue.RootCause,
                 issue.PinX,
                 issue.PinY,
-                issue.PinZ);
+                issue.PinZ,
+                issue.IssueType,
+                issue.IssueSubtype,
+                issue.StartDate,
+                issue.IsPublished,
+                issue.Watchers,
+                issue.CustomFieldValues,
+                issue.CoordinateMode,
+                issue.PinMetersX,
+                issue.PinMetersY,
+                issue.PinMetersZ,
+                issue.CameraPose,
+                issue.ElementRefs);
 
             BeginInvoke(new Action(() => SaveIssueGridChanges(updatedIssue)));
         }
@@ -3208,7 +3244,19 @@ namespace BIMIssueManager.AddIn.Presentation
                 issue.RootCause,
                 issue.PinX,
                 issue.PinY,
-                issue.PinZ);
+                issue.PinZ,
+                issue.IssueType,
+                issue.IssueSubtype,
+                issue.StartDate,
+                issue.IsPublished,
+                issue.Watchers,
+                issue.CustomFieldValues,
+                issue.CoordinateMode,
+                issue.PinMetersX,
+                issue.PinMetersY,
+                issue.PinMetersZ,
+                issue.CameraPose,
+                issue.ElementRefs);
             SaveIssueGridChanges(updatedIssue);
         }
 
@@ -4879,7 +4927,13 @@ namespace BIMIssueManager.AddIn.Presentation
                 orig.StartDate,
                 true,
                 orig.Watchers,
-                orig.CustomFieldValues)).ToList();
+                orig.CustomFieldValues,
+                orig.CoordinateMode,
+                orig.PinMetersX,
+                orig.PinMetersY,
+                orig.PinMetersZ,
+                orig.CameraPose,
+                orig.ElementRefs)).ToList();
 
             RunStorageAction(() =>
             {
@@ -4966,19 +5020,267 @@ namespace BIMIssueManager.AddIn.Presentation
                 _syncService,
                 _modelKey,
                 _modelDisplayName ?? _modelKey,
-                filtered))
+                filtered,
+                _oneDriveSyncCoordinator))
             {
                 dialog.ShowDialog(this);
                 if (dialog.StorageConfigChanged)
                 {
                     ReconnectCurrentDocument();
                 }
-                else if (dialog.DatabaseModified)
+                else
                 {
-                    UpdateStorageStatusBadge();
-                    SetDocumentControlsEnabled(true);
-                    ReloadIssues();
+                    if (dialog.ChannelConfigChanged)
+                    {
+                        ConfigureOneDriveAutoSync();
+                    }
+
+                    if (dialog.DatabaseModified)
+                    {
+                        UpdateStorageStatusBadge();
+                        SetDocumentControlsEnabled(true);
+                        ReloadIssues();
+                    }
                 }
+            }
+        }
+
+        private void ConfigureOneDriveAutoSync()
+        {
+            DisposeOneDriveAutoSync();
+            if (_database == null)
+            {
+                UpdateSyncStatusBadge(null);
+                return;
+            }
+
+            var binding = Loc.GetCurrentSettings().FindOneDriveBinding(_database.Owner.DatabaseId, _database.ModelKeyHash);
+            if (binding == null || binding.ChannelId == Guid.Empty || string.IsNullOrWhiteSpace(binding.FolderPath))
+            {
+                UpdateSyncStatusBadge(null);
+                return;
+            }
+
+            var coordinator = new OneDriveAutoSyncCoordinator(
+                _database,
+                _syncService,
+                binding,
+                _modelKey,
+                _modelDisplayName ?? _modelKey,
+                updated =>
+                {
+                    lock (_oneDriveBindingSaveGate)
+                    {
+                        var settings = Loc.GetCurrentSettings();
+                        settings.UpsertOneDriveBinding(updated);
+                        Loc.ApplySettings(settings, true);
+                    }
+                },
+                enableBackgroundTimers: true);
+
+            coordinator.StatusChanged += OnOneDriveSyncStatusChanged;
+            coordinator.RemoteChangesApplied += OnOneDriveRemoteChangesApplied;
+            _oneDriveSyncCoordinator = coordinator;
+            UpdateSyncStatusBadge(coordinator.CurrentSnapshot);
+        }
+
+        private void DisposeOneDriveAutoSync()
+        {
+            var coordinator = _oneDriveSyncCoordinator;
+            _oneDriveSyncCoordinator = null;
+            if (coordinator != null)
+            {
+                coordinator.StatusChanged -= OnOneDriveSyncStatusChanged;
+                coordinator.RemoteChangesApplied -= OnOneDriveRemoteChangesApplied;
+                coordinator.Dispose();
+            }
+
+            UpdateSyncStatusBadge(null);
+        }
+
+        private void OnOneDriveSyncStatusChanged(object sender, ChannelSyncSnapshot snapshot)
+        {
+            if (IsDisposed)
+            {
+                return;
+            }
+
+            if (InvokeRequired)
+            {
+                if (!IsHandleCreated)
+                {
+                    return;
+                }
+
+                try
+                {
+                    BeginInvoke(new Action(() =>
+                    {
+                        if (!IsDisposed)
+                        {
+                            UpdateSyncStatusBadge(snapshot);
+                        }
+                    }));
+                }
+                catch
+                {
+                }
+                return;
+            }
+
+            UpdateSyncStatusBadge(snapshot);
+        }
+
+        private void OnOneDriveRemoteChangesApplied(object sender, ChannelSyncRunResult runResult)
+        {
+            if (IsDisposed)
+            {
+                return;
+            }
+
+            Action applyOnUi = () =>
+            {
+                if (IsDisposed || _database == null)
+                {
+                    return;
+                }
+
+                ReloadIssues();
+                if (_statusInfoLabel != null && runResult != null)
+                {
+                    var conflictSuffix = runResult.ConflictsDeferred > 0
+                        ? " · " + Loc.Format("Channel.StatusConflicts", runResult.PendingConflictFiles.Count)
+                        : string.Empty;
+                    _statusInfoLabel.Text = Loc.Format(
+                        "Channel.SyncedNotice",
+                        runResult.AddedCount,
+                        runResult.UpdatedCount,
+                        runResult.DeletedCount,
+                        conflictSuffix);
+                }
+            };
+
+            if (InvokeRequired)
+            {
+                if (!IsHandleCreated)
+                {
+                    return;
+                }
+
+                try { BeginInvoke(applyOnUi); }
+                catch { }
+                return;
+            }
+
+            applyOnUi();
+        }
+
+        private void UpdateSyncStatusBadge(ChannelSyncSnapshot snapshot)
+        {
+            if (_statusSyncLabel == null)
+            {
+                return;
+            }
+
+            if (_database == null || _oneDriveSyncCoordinator == null || snapshot == null)
+            {
+                _statusSyncLabel.Visible = false;
+                _statusSyncLabel.Text = string.Empty;
+                _statusSyncLabel.ToolTipText = string.Empty;
+                return;
+            }
+
+            _statusSyncLabel.Visible = true;
+            var timeText = snapshot.LastSyncedAtUtc.HasValue
+                ? snapshot.LastSyncedAtUtc.Value.ToLocalTime().ToString("HH:mm", CultureInfo.CurrentCulture)
+                : string.Empty;
+
+            switch (snapshot.Status)
+            {
+                case ChannelAutoSyncStatus.Syncing:
+                    _statusSyncLabel.Text = Loc.Get("Channel.StatusSyncing");
+                    _statusSyncLabel.LinkColor = UiTheme.BrandDark;
+                    _statusSyncLabel.ForeColor = UiTheme.BrandDark;
+                    break;
+                case ChannelAutoSyncStatus.Conflict:
+                    _statusSyncLabel.Text = Loc.Format("Channel.StatusConflicts", Math.Max(1, snapshot.PendingConflictFiles.Count));
+                    _statusSyncLabel.LinkColor = UiTheme.Warn;
+                    _statusSyncLabel.ForeColor = UiTheme.Warn;
+                    break;
+                case ChannelAutoSyncStatus.Offline:
+                    _statusSyncLabel.Text = Loc.Get("Channel.StatusOffline");
+                    _statusSyncLabel.LinkColor = UiTheme.Ink3;
+                    _statusSyncLabel.ForeColor = UiTheme.Ink3;
+                    break;
+                case ChannelAutoSyncStatus.Error:
+                    _statusSyncLabel.Text = Loc.Get("Channel.StatusError");
+                    _statusSyncLabel.LinkColor = UiTheme.Danger;
+                    _statusSyncLabel.ForeColor = UiTheme.Danger;
+                    break;
+                default:
+                    _statusSyncLabel.Text = Loc.Format("Channel.StatusSynced", timeText).Trim();
+                    _statusSyncLabel.LinkColor = UiTheme.Success;
+                    _statusSyncLabel.ForeColor = UiTheme.Success;
+                    break;
+            }
+
+            _statusSyncLabel.ToolTipText = string.IsNullOrWhiteSpace(snapshot.LastError)
+                ? (_oneDriveSyncCoordinator.Binding.FolderPath ?? string.Empty)
+                : snapshot.LastError;
+        }
+
+        private void StatusSyncLabel_Click(object sender, EventArgs e)
+        {
+            var coordinator = _oneDriveSyncCoordinator;
+            var snapshot = coordinator?.CurrentSnapshot;
+            if (coordinator != null && snapshot != null && snapshot.PendingConflictFiles.Count > 0)
+            {
+                ResolveNextChannelConflict(coordinator, snapshot.PendingConflictFiles[0]);
+                return;
+            }
+
+            OpenTeamSyncDialog();
+        }
+
+        private void ResolveNextChannelConflict(OneDriveAutoSyncCoordinator coordinator, string conflictFilePath)
+        {
+            if (coordinator == null || string.IsNullOrWhiteSpace(conflictFilePath) || !File.Exists(conflictFilePath) || _syncService == null || _database == null)
+            {
+                OpenTeamSyncDialog();
+                return;
+            }
+
+            SyncPackageAnalysis analysis = null;
+            try
+            {
+                analysis = _syncService.AnalyzePackage(
+                    conflictFilePath,
+                    _modelKey,
+                    _modelDisplayName ?? _modelKey,
+                    coordinator.Binding.ChannelId,
+                    coordinator.Binding.LastPushWatermarkUtc);
+                if (analysis.IsSameChannelPeer)
+                {
+                    analysis.CrossModelApproved = true;
+                }
+
+                using (var mergeDialog = new SyncMergePreviewForm(_syncService, analysis, () =>
+                    DocumentRecovery.Key(_database, Autodesk.Navisworks.Api.Application.ActiveDocument)))
+                {
+                    if (mergeDialog.ShowDialog(this) == DialogResult.OK && mergeDialog.MergeResult != null)
+                    {
+                        coordinator.PullPendingNow();
+                        ReloadIssues();
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show(this, ex.Message, Loc.Get("Common.AppTitle"), MessageBoxButtons.OK, MessageBoxIcon.Error);
+            }
+            finally
+            {
+                IssueSyncService.CleanupAnalysis(analysis);
             }
         }
 
@@ -5658,6 +5960,9 @@ namespace BIMIssueManager.AddIn.Presentation
                 _startDateValue.Text = string.Empty;
                 _watchersValue.Text = string.Empty;
                 _customFieldsValue.Text = string.Empty;
+                _revitElementsValue.Text = string.Empty;
+                _revitElementsValue.ForeColor = UiTheme.Ink2;
+                _toolTip.SetToolTip(_revitElementsValue, string.Empty);
                 _descriptionValue.Text = string.Empty;
                 _draftPill.Visible = false;
                 _statusPill.SetPill(string.Empty, UiTheme.Ink2, UiTheme.NeutralSoft);
@@ -5740,6 +6045,21 @@ namespace BIMIssueManager.AddIn.Presentation
                 ? string.Join(", ", issue.Watchers)
                 : Loc.Get("Common.None");
             _customFieldsValue.Text = BuildCustomFieldsSummary(issue);
+            var elementSummary = SpatialMetadataSerializer.FormatElementRefsSummary(issue.ElementRefs);
+            var hasElementRefs = !string.IsNullOrWhiteSpace(elementSummary);
+            var revitDisplay = hasElementRefs
+                ? elementSummary
+                : Loc.Get("Detail.RevitElementsNone");
+            if (issue.CameraPose != null && issue.CameraPose.IsValid())
+            {
+                revitDisplay += " · 📷";
+            }
+
+            _revitElementsValue.Text = revitDisplay;
+            _revitElementsValue.ForeColor = hasElementRefs ? UiTheme.BrandDark : UiTheme.Ink2;
+            _toolTip.SetToolTip(
+                _revitElementsValue,
+                SpatialMetadataSerializer.FormatSpatialTooltip(issue) + Environment.NewLine + Loc.Get("Tip.RevitElements"));
             _sourceValue.Text = issue.SourceType == IssueSourceType.Manual
                 ? Loc.Source(IssueSourceType.Manual)
                 : string.Format(
@@ -5776,6 +6096,34 @@ namespace BIMIssueManager.AddIn.Presentation
             }
 
             _commentsHistoryBox.Text = FormatCommentsThread(comments);
+        }
+
+        private void CopySelectedIssueRevitElementIds()
+        {
+            var issue = _bindingSource.Current as Issue;
+            if (issue == null || issue.ElementRefs == null || issue.ElementRefs.Count == 0)
+            {
+                return;
+            }
+
+            var copyText = SpatialMetadataSerializer.FormatCopyableElementIds(issue.ElementRefs);
+            if (string.IsNullOrWhiteSpace(copyText))
+            {
+                return;
+            }
+
+            try
+            {
+                Clipboard.SetText(copyText);
+                if (_statusInfoLabel != null)
+                {
+                    _statusInfoLabel.Text = Loc.Get("Detail.RevitElementsCopied") + " (" + copyText + ")";
+                }
+            }
+            catch (ExternalException)
+            {
+                // Ignore transient clipboard lock errors from other desktop utilities.
+            }
         }
 
         private static string FormatCommentsThread(IList<IssueComment> comments)
@@ -5847,6 +6195,7 @@ namespace BIMIssueManager.AddIn.Presentation
             {
                 var saved = DocumentRecovery.Save(_database, document, issue, null, true, ViewpointLibrary.CreateIssueName(issue));
                 TryAutoSetIssuePinFromViewpoint(document, issue, saved.Viewpoint);
+                CaptureAndPersistIssueSpatialMetadata(document, issue, saved.Viewpoint, touchUpdatedAt: true);
             }
             catch (Exception exception) when (IsViewpointOperationError(exception))
             {
@@ -5894,6 +6243,7 @@ namespace BIMIssueManager.AddIn.Presentation
             {
                 var saved = DocumentRecovery.Save(_database, document, issue, viewpoint, replaceExisting, ViewpointLibrary.CreateIssueName(issue));
                 TryAutoSetIssuePinFromViewpoint(document, issue, saved.Viewpoint ?? viewpoint);
+                CaptureAndPersistIssueSpatialMetadata(document, issue, saved.Viewpoint ?? viewpoint, touchUpdatedAt: true);
             }
             catch (Exception exception) when (IsViewpointOperationError(exception))
             {
@@ -5934,6 +6284,32 @@ namespace BIMIssueManager.AddIn.Presentation
                         "Clash ที่เลือกเปลี่ยนไปหรือไม่มีอยู่แล้ว กรุณาเลือกอีกครั้ง"));
 
                 db.RelinkClash(issue, testId, itemId, item is Autodesk.Navisworks.Api.Clash.ClashResultGroup, deleted?.IssueId);
+                if (item is Autodesk.Navisworks.Api.Clash.IClashResult relinkedClash)
+                {
+                    var relinkedRefs = NavisworksSpatialExtractor.ExtractFromClashResult(relinkedClash);
+                    ClashHighlightService.TryGetClashCenter(relinkedClash, out var cx, out var cy, out var cz);
+                    NavisworksSpatialExtractor.TryConvertPointToMeters(document, cx, cy, cz, out var mx, out var my, out var mz);
+                    var clashVp = ClashIntegrationService.GetClashViewpoint(document, relinkedClash);
+                    var clashPose = NavisworksSpatialExtractor.ExtractCameraPose(
+                        document,
+                        clashVp,
+                        mx,
+                        my,
+                        mz,
+                        relinkedClash.BoundingBox);
+                    db.UpdateSpatialMetadata(
+                        issue.Id,
+                        NavisworksSpatialExtractor.ResolveCoordinateMode(db),
+                        mx,
+                        my,
+                        mz,
+                        mx.HasValue,
+                        clashPose,
+                        clashPose != null,
+                        relinkedRefs,
+                        true,
+                        touchUpdatedAt: true);
+                }
                 var highlight = _clashHighlightService.ActiveIssueId == issue.Id && _clashHighlightService.IsHighlighted;
                 var isolate = _clashHighlightService.ActiveIssueId == issue.Id && _clashHighlightService.IsIsolated;
                 var mode = _clashHighlightService.IsolateMode;
@@ -6200,7 +6576,8 @@ namespace BIMIssueManager.AddIn.Presentation
             double x,
             double y,
             double z,
-            string sourceLabel)
+            string sourceLabel,
+            IEnumerable<IssueElementRef> pickedElementRefs = null)
         {
             if (issue == null || _database == null)
             {
@@ -6210,6 +6587,32 @@ namespace BIMIssueManager.AddIn.Presentation
             try
             {
                 issue.SetPinPosition(x, y, z);
+                var doc = GetActiveDocumentForModel(false);
+                if (doc != null)
+                {
+                    if (NavisworksSpatialExtractor.TryConvertPointToMeters(doc, x, y, z, out var mx, out var my, out var mz))
+                    {
+                        issue.SetPinMeters(mx, my, mz);
+                    }
+
+                    var pose = NavisworksSpatialExtractor.ExtractCameraPose(doc, null, issue.PinMetersX, issue.PinMetersY, issue.PinMetersZ);
+                    if (pose != null)
+                    {
+                        issue.SetCameraPose(pose);
+                    }
+                }
+
+                issue.SetCoordinateMode(NavisworksSpatialExtractor.ResolveCoordinateMode(_database));
+                if (pickedElementRefs != null)
+                {
+                    var normalizedPicked = SpatialMetadataSerializer.NormalizeElementRefs(pickedElementRefs);
+                    if (normalizedPicked.Count > 0
+                        && !(issue.SourceType == IssueSourceType.Clash && issue.ElementRefs != null && issue.ElementRefs.Count > 0))
+                    {
+                        issue.SetElementRefs(normalizedPicked);
+                    }
+                }
+
                 _database.Update(issue);
                 IssuePinOverlayStore.IsEnabled = true;
                 ReloadIssues(issue.Id);
@@ -6233,6 +6636,96 @@ namespace BIMIssueManager.AddIn.Presentation
                     Loc.Get("Common.AppTitle"),
                     MessageBoxButtons.OK,
                     MessageBoxIcon.Error);
+            }
+        }
+
+        private void CaptureAndPersistIssueSpatialMetadata(
+            Document document,
+            Issue issue,
+            Viewpoint viewpoint,
+            bool touchUpdatedAt)
+        {
+            if (_database == null || _database.IsReadOnly || document == null || issue == null)
+            {
+                return;
+            }
+
+            try
+            {
+                double? pinMetersX = issue.PinMetersX;
+                double? pinMetersY = issue.PinMetersY;
+                double? pinMetersZ = issue.PinMetersZ;
+                bool updatePinMeters = false;
+                if (issue.HasPinPosition
+                    && (!pinMetersX.HasValue || !pinMetersY.HasValue || !pinMetersZ.HasValue)
+                    && NavisworksSpatialExtractor.TryConvertPointToMeters(
+                        document,
+                        issue.PinX,
+                        issue.PinY,
+                        issue.PinZ,
+                        out var mx,
+                        out var my,
+                        out var mz))
+                {
+                    pinMetersX = mx;
+                    pinMetersY = my;
+                    pinMetersZ = mz;
+                    updatePinMeters = true;
+                    issue.SetPinMeters(mx, my, mz);
+                }
+
+                BoundingBox3D preferredBounds = null;
+                IReadOnlyList<IssueElementRef> backfilledRefs = null;
+                if (issue.SourceType == IssueSourceType.Clash
+                    && !string.IsNullOrWhiteSpace(issue.SourceReference))
+                {
+                    var clash = ClashIntegrationService.FindClashResultByReference(document, issue.SourceReference);
+                    if (clash != null)
+                    {
+                        preferredBounds = clash.BoundingBox;
+                        if (issue.ElementRefs == null || issue.ElementRefs.Count == 0)
+                        {
+                            var extractedRefs = NavisworksSpatialExtractor.ExtractFromClashResult(clash);
+                            if (extractedRefs.Count > 0)
+                            {
+                                backfilledRefs = extractedRefs;
+                                issue.SetElementRefs(extractedRefs);
+                            }
+                        }
+                    }
+                }
+
+                var coordMode = NavisworksSpatialExtractor.ResolveCoordinateMode(_database);
+                issue.SetCoordinateMode(coordMode);
+
+                var cameraPose = NavisworksSpatialExtractor.ExtractCameraPose(
+                    document,
+                    viewpoint,
+                    pinMetersX,
+                    pinMetersY,
+                    pinMetersZ,
+                    preferredBounds);
+                if (cameraPose != null)
+                {
+                    issue.SetCameraPose(cameraPose);
+                }
+
+                _database.UpdateSpatialMetadata(
+                    issue.Id,
+                    coordMode,
+                    pinMetersX,
+                    pinMetersY,
+                    pinMetersZ,
+                    updatePinMeters,
+                    cameraPose,
+                    cameraPose != null,
+                    backfilledRefs,
+                    backfilledRefs != null && backfilledRefs.Count > 0,
+                    touchUpdatedAt);
+            }
+            catch
+            {
+                // Spatial metadata capture must not block saving or viewing issues.
             }
         }
 
@@ -6272,6 +6765,11 @@ namespace BIMIssueManager.AddIn.Presentation
             try
             {
                 issue.SetPinPosition(px, py, pz);
+                if (NavisworksSpatialExtractor.TryConvertPointToMeters(document, px, py, pz, out var mx, out var my, out var mz))
+                {
+                    issue.SetPinMeters(mx, my, mz);
+                }
+                issue.SetCoordinateMode(NavisworksSpatialExtractor.ResolveCoordinateMode(_database));
                 _database.Update(issue);
                 SyncPushpinOverlayStore(_bindingSource.DataSource as IEnumerable<Issue> ?? _allIssues);
             }
@@ -6847,6 +7345,16 @@ namespace BIMIssueManager.AddIn.Presentation
             }
 
             _pendingNewIssueTemplate = null;
+            var doc = GetActiveDocumentForModel(false);
+            var coordMode = NavisworksSpatialExtractor.ResolveCoordinateMode(_database);
+            IReadOnlyList<IssueElementRef> selectedRefs = Array.Empty<IssueElementRef>();
+            IssueCameraPose directCamera = null;
+            if (doc != null)
+            {
+                selectedRefs = NavisworksSpatialExtractor.ExtractFromModelItems(doc.CurrentSelection?.SelectedItems, "Primary", 16);
+                directCamera = NavisworksSpatialExtractor.ExtractCameraPose(doc, null);
+            }
+
             using (var dialog = new IssueEditorForm(
                 null,
                 true,
@@ -6856,6 +7364,7 @@ namespace BIMIssueManager.AddIn.Presentation
                 _customFieldDefinitions,
                 _attachmentService))
             {
+                dialog.SetInitialSpatialMetadata(coordMode, null, null, null, directCamera, selectedRefs);
                 if (dialog.ShowDialog(this) != DialogResult.OK)
                 {
                     return;
@@ -6960,7 +7469,8 @@ namespace BIMIssueManager.AddIn.Presentation
                         result.X,
                         result.Y,
                         result.Z,
-                        result.ElementName);
+                        result.ElementName,
+                        result.ElementRefs);
                 }
 
                 return;
@@ -7007,6 +7517,25 @@ namespace BIMIssueManager.AddIn.Presentation
                     }
                 }
 
+                double? pinMetersX = null;
+                double? pinMetersY = null;
+                double? pinMetersZ = null;
+                NavisworksSpatialExtractor.TryConvertPointToMeters(
+                    document,
+                    result.X,
+                    result.Y,
+                    result.Z,
+                    out pinMetersX,
+                    out pinMetersY,
+                    out pinMetersZ);
+                var pinCameraPose = NavisworksSpatialExtractor.ExtractCameraPose(
+                    document,
+                    initialViewpoint,
+                    pinMetersX,
+                    pinMetersY,
+                    pinMetersZ);
+                var pinCoordMode = NavisworksSpatialExtractor.ResolveCoordinateMode(_database);
+
                 var template = _pendingNewIssueTemplate;
                 _pendingNewIssueTemplate = null;
                 using (var dialog = new IssueEditorForm(
@@ -7024,6 +7553,13 @@ namespace BIMIssueManager.AddIn.Presentation
                     _customFieldDefinitions,
                     _attachmentService))
                 {
+                    dialog.SetInitialSpatialMetadata(
+                        pinCoordMode,
+                        pinMetersX,
+                        pinMetersY,
+                        pinMetersZ,
+                        pinCameraPose,
+                        result.ElementRefs);
                     if (dialog.ShowDialog(this) != DialogResult.OK)
                     {
                         return;

@@ -14,6 +14,23 @@ using BIMIssueManager.AddIn.Presentation.Localization;
 
 namespace BIMIssueManager.AddIn.Infrastructure.Sync
 {
+    internal enum ChannelPackageApplyStatus
+    {
+        SkippedOwnPackage = 0,
+        AlreadyApplied = 1,
+        Applied = 2,
+        ConflictDeferred = 3,
+        WrongChannel = 4
+    }
+
+    internal sealed class ChannelPackageApplyResult
+    {
+        public ChannelPackageApplyStatus Status { get; set; }
+        public SyncMergeResult MergeResult { get; set; }
+        public int ConflictCount { get; set; }
+        public Guid PackageId { get; set; }
+    }
+
     internal sealed class IssueSyncService
     {
         private const string PendingFile = ".pending-sync";
@@ -43,7 +60,9 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
             bool includeAttachments,
             bool includeTombstones,
             string modelDisplayName,
-            string modelKey)
+            string modelKey,
+            Guid? channelId = null,
+            CoordinateSystemMode coordinateMode = CoordinateSystemMode.Shared)
         {
             if (IssueDatabase.GetModelKeyHash(modelKey) != _database.ModelKeyHash)
                 throw new InvalidDataException("Wrong model for sync export.");
@@ -79,6 +98,9 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
                 SourceModelName = Path.GetFileName(modelDisplayName ?? modelKey ?? string.Empty),
                 SourceModelPath = Path.GetFileName(modelKey) ?? string.Empty,
                 ModelKeyHash = string.IsNullOrWhiteSpace(modelKey) ? string.Empty : IssueDatabase.GetModelKeyHash(modelKey),
+                ChannelId = channelId.HasValue && channelId.Value != Guid.Empty ? channelId : null,
+                CoordinateMode = coordinateMode,
+                SourceHostApp = "Navisworks",
                 SinceUtc = scope == SyncExportScope.IncrementalDelta ? sinceUtc : null,
                 CustomFields = _database.GetCustomFieldDefinitions(activeOnly: false)
             };
@@ -144,13 +166,16 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
             bool includeAttachments,
             bool includeTombstones,
             string modelDisplayName,
-            string modelKey)
+            string modelKey,
+            Guid? channelId = null,
+            CoordinateSystemMode coordinateMode = CoordinateSystemMode.Shared)
         {
             if (string.IsNullOrWhiteSpace(outputFilePath))
             {
                 throw new ArgumentException("Output file path is required.", nameof(outputFilePath));
             }
 
+            using var suppressMutations = _database.SuppressLocalMutationNotifications();
             using var operation = _database.BeginWrite();
             var manifest = BuildExportManifest(
                 scope,
@@ -160,7 +185,9 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
                 includeAttachments,
                 includeTombstones,
                 modelDisplayName,
-                modelKey);
+                modelKey,
+                channelId,
+                coordinateMode);
 
             var stagingDir = Path.Combine(
                 Path.GetTempPath(),
@@ -246,7 +273,9 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
         public SyncPackageAnalysis AnalyzePackage(
             string packageFilePath,
             string currentModelKey,
-            string currentModelDisplayName)
+            string currentModelDisplayName,
+            Guid? expectedChannelId = null,
+            DateTime? lastChannelSyncUtc = null)
         {
             if (string.IsNullOrWhiteSpace(packageFilePath) || !File.Exists(packageFilePath))
             {
@@ -278,6 +307,10 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
                 if (currentHash != _database.ModelKeyHash) throw new InvalidDataException("Wrong model for sync preview.");
                 var exactHashMatch = manifest.DatabaseId == _database.Owner.DatabaseId.ToString("D") && manifest.ModelId == _database.Owner.ModelId.ToString("D") && currentHash == _database.ModelKeyHash
                     && string.Equals(manifest.ModelKeyHash, currentHash, StringComparison.OrdinalIgnoreCase);
+                var sameChannelPeer = expectedChannelId.HasValue
+                    && expectedChannelId.Value != Guid.Empty
+                    && manifest.ChannelId.HasValue
+                    && manifest.ChannelId.Value == expectedChannelId.Value;
 
                 var currentFileName = Path.GetFileName(currentModelKey ?? string.Empty);
                 var sourceFileName = Path.GetFileName(manifest.SourceModelPath ?? string.Empty);
@@ -288,6 +321,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
 
                 var nextIssueNum = _database.PeekNextIssueNumber();
                 var localIssues = _database.GetAll().ToDictionary(i => i.Id);
+                var localUsedNumbers = new HashSet<long>(localIssues.Values.Select(i => i.IssueNumber).Where(n => n > 0));
                 var localCustomFieldsById = _database.GetCustomFieldDefinitions(false).ToDictionary(f => f.Id);
 
                 var remoteCfNames = manifest.CustomFields.ToDictionary(f => f.Id, f => f.Name);
@@ -299,6 +333,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
                     Manifest = manifest,
                     IsExactModelHashMatch = exactHashMatch,
                     IsFileNameMatch = fileNameMatch,
+                    IsSameChannelPeer = sameChannelPeer,
                     NextSequentialDisplayId = Issue.FormatDisplayId(nextIssueNum)
                 };
 
@@ -323,7 +358,22 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
                     VerifyRecordMedia(extractDir, rec);
                     if (!localIssues.TryGetValue(rec.Issue.Id, out var local))
                     {
-                        var assignedId = Issue.FormatDisplayId(nextIssueNum++);
+                        long assignedNumber;
+                        if (sameChannelPeer && rec.Issue.IssueNumber > 0 && localUsedNumbers.Add(rec.Issue.IssueNumber))
+                        {
+                            assignedNumber = rec.Issue.IssueNumber;
+                        }
+                        else
+                        {
+                            while (localUsedNumbers.Contains(nextIssueNum))
+                            {
+                                nextIssueNum++;
+                            }
+                            assignedNumber = nextIssueNum++;
+                            localUsedNumbers.Add(assignedNumber);
+                        }
+
+                        var assignedId = Issue.FormatDisplayId(assignedNumber);
                         analysis.Items.Add(new SyncAnalysisItem
                         {
                             Kind = SyncItemActionKind.NewIssue,
@@ -383,6 +433,27 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
                         continue;
                     }
 
+                    var localUntouchedSinceSenderBase = manifest.SinceUtc.HasValue
+                        ? local.UpdatedAtUtc <= manifest.SinceUtc.Value
+                        : (!lastChannelSyncUtc.HasValue || local.UpdatedAtUtc <= lastChannelSyncUtc.Value);
+                    if (sameChannelPeer && rec.Issue.UpdatedAtUtc > local.UpdatedAtUtc && localUntouchedSinceSenderBase)
+                    {
+                        analysis.Items.Add(new SyncAnalysisItem
+                        {
+                            Kind = SyncItemActionKind.FastForwardUpdate,
+                            Decision = SyncResolutionDecision.ApplyIncoming,
+                            Included = true,
+                            IncomingRecord = rec,
+                            LocalIssue = local,
+                            PlannedAssignedDisplayId = local.DisplayId,
+                            NewCommentsCount = newComments,
+                            NewImagesCount = newImgs,
+                            NewAttachmentsCount = newAtts,
+                            FieldDiffs = diffs
+                        });
+                        continue;
+                    }
+
                     analysis.Items.Add(new SyncAnalysisItem
                     {
                         Kind = SyncItemActionKind.Conflict,
@@ -409,11 +480,12 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
 
                         if (localIssues.TryGetValue(tomb.IssueId, out var localVictim))
                         {
+                            var safePeerDelete = sameChannelPeer && localVictim.UpdatedAtUtc <= tomb.DeletedAtUtc;
                             analysis.Items.Add(new SyncAnalysisItem
                             {
                                 Kind = SyncItemActionKind.DeletedTombstone,
-                                Decision = SyncResolutionDecision.Skip,
-                                Included = false,
+                                Decision = safePeerDelete ? SyncResolutionDecision.DeleteLocal : SyncResolutionDecision.Skip,
+                                Included = safePeerDelete,
                                 LocalIssue = localVictim,
                                 Tombstone = tomb,
                                 PlannedAssignedDisplayId = localVictim.DisplayId
@@ -431,8 +503,68 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
             }
         }
 
+        public ChannelPackageApplyResult TryAutoApplyChannelPackage(
+            string packageFilePath,
+            string currentModelKey,
+            string currentModelDisplayName,
+            Guid expectedChannelId,
+            DateTime? lastChannelSyncUtc)
+        {
+            var analysis = AnalyzePackage(
+                packageFilePath,
+                currentModelKey,
+                currentModelDisplayName,
+                expectedChannelId,
+                lastChannelSyncUtc);
+            try
+            {
+                var result = new ChannelPackageApplyResult
+                {
+                    PackageId = analysis.Manifest.PackageId
+                };
+
+                if (!analysis.IsSameChannelPeer)
+                {
+                    result.Status = ChannelPackageApplyStatus.WrongChannel;
+                    return result;
+                }
+
+                if (string.Equals(analysis.Manifest.DatabaseId, _database.Owner.DatabaseId.ToString("D"), StringComparison.OrdinalIgnoreCase))
+                {
+                    result.Status = ChannelPackageApplyStatus.SkippedOwnPackage;
+                    return result;
+                }
+
+                if (_database.TryGetSyncPackageDigest(analysis.Manifest.PackageId, out var existingDigest)
+                    && string.Equals(existingDigest, analysis.ContentDigest, StringComparison.Ordinal))
+                {
+                    result.Status = ChannelPackageApplyStatus.AlreadyApplied;
+                    return result;
+                }
+
+                var conflictCount = analysis.Items.Count(item =>
+                    item.Kind == SyncItemActionKind.Conflict
+                    || (item.Kind == SyncItemActionKind.DeletedTombstone && !item.Included));
+                if (conflictCount > 0)
+                {
+                    result.Status = ChannelPackageApplyStatus.ConflictDeferred;
+                    result.ConflictCount = conflictCount;
+                    return result;
+                }
+
+                result.MergeResult = ApplyMerge(analysis);
+                result.Status = ChannelPackageApplyStatus.Applied;
+                return result;
+            }
+            finally
+            {
+                CleanupAnalysis(analysis);
+            }
+        }
+
         public SyncMergeResult ApplyMerge(SyncPackageAnalysis analysis)
         {
+            using var suppressMutations = _database.SuppressLocalMutationNotifications();
             using var operation = _database.BeginWrite();
             if (analysis == null)
             {
@@ -454,8 +586,10 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
         {
             if (analysis.Manifest == null || analysis.Manifest.PackageId == Guid.Empty)
                 throw new InvalidDataException("Missing package identity.");
-            bool foreign = analysis.Manifest.DatabaseId != _database.Owner.DatabaseId.ToString("D") ||
-                analysis.Manifest.ModelId != _database.Owner.ModelId.ToString("D") || analysis.Manifest.ModelKeyHash != _database.ModelKeyHash;
+            bool foreign = !analysis.IsSameChannelPeer && (
+                analysis.Manifest.DatabaseId != _database.Owner.DatabaseId.ToString("D") ||
+                analysis.Manifest.ModelId != _database.Owner.ModelId.ToString("D") ||
+                analysis.Manifest.ModelKeyHash != _database.ModelKeyHash);
             if (foreign && !analysis.CrossModelApproved) throw new InvalidDataException("Cross-model import requires confirmation.");
             var retry = _database.VerifySyncPackage(analysis.Manifest.PackageId, analysis.ContentDigest, false);
             var selected = analysis.Items.Where(x => x.Included && x.Decision != SyncResolutionDecision.Skip).ToList();
@@ -563,9 +697,18 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
                         rec.Issue.StartDate,
                         rec.Issue.IsPublished,
                         rec.Issue.Watchers,
-                        remappedCfValues);
+                        remappedCfValues,
+                        rec.Issue.CoordinateMode,
+                        rec.Issue.PinMetersX,
+                        rec.Issue.PinMetersY,
+                        rec.Issue.PinMetersZ,
+                        rec.Issue.CameraPose,
+                        rec.Issue.ElementRefs);
 
-                    _database.AddFromSync(newIssue, item.RemoteDisplayId, receipt);
+                    var preferredIssueNumber = analysis.IsSameChannelPeer && rec.Issue.IssueNumber > 0
+                        ? rec.Issue.IssueNumber
+                        : (long?)null;
+                    _database.AddFromSync(newIssue, item.RemoteDisplayId, receipt, preferredIssueNumber);
                     result.AddedCount++;
                     AppendMediaAndComments(rec, analysis.ExtractedDirectory, result);
                 }
@@ -586,6 +729,21 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
                             mergedCfs[kv.Key] = kv.Value;
                         }
 
+                        var updatedAtUtc = analysis.IsSameChannelPeer && item.Kind == SyncItemActionKind.FastForwardUpdate
+                            ? (rec.Issue.UpdatedAtUtc > local.UpdatedAtUtc ? rec.Issue.UpdatedAtUtc : local.UpdatedAtUtc)
+                            : DateTime.UtcNow;
+
+                        var mergedCoordMode = (rec.Issue.HasPinMeters || rec.Issue.CameraPose != null)
+                            ? rec.Issue.CoordinateMode
+                            : local.CoordinateMode;
+                        double? mergedPinMetersX = rec.Issue.HasPinMeters ? rec.Issue.PinMetersX : local.PinMetersX;
+                        double? mergedPinMetersY = rec.Issue.HasPinMeters ? rec.Issue.PinMetersY : local.PinMetersY;
+                        double? mergedPinMetersZ = rec.Issue.HasPinMeters ? rec.Issue.PinMetersZ : local.PinMetersZ;
+                        var mergedCamera = rec.Issue.CameraPose ?? local.CameraPose;
+                        var mergedElementRefs = (rec.Issue.ElementRefs != null && rec.Issue.ElementRefs.Count > 0)
+                            ? rec.Issue.ElementRefs
+                            : local.ElementRefs;
+
                         var updated = new Issue(
                             local.Id,
                             rec.Issue.Title,
@@ -594,7 +752,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
                             rec.Issue.Priority,
                             rec.Issue.Assignee,
                             local.CreatedAtUtc,
-                            DateTime.UtcNow,
+                            updatedAtUtc,
                             local.SourceType,
                             !string.IsNullOrWhiteSpace(rec.Issue.SourceReference) ? rec.Issue.SourceReference : local.SourceReference,
                             !string.IsNullOrWhiteSpace(local.ViewpointReference) ? local.ViewpointReference : rec.Issue.ViewpointReference,
@@ -611,7 +769,13 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
                             rec.Issue.StartDate,
                             rec.Issue.IsPublished,
                             mergedWatchers,
-                            mergedCfs);
+                            mergedCfs,
+                            mergedCoordMode,
+                            mergedPinMetersX,
+                            mergedPinMetersY,
+                            mergedPinMetersZ,
+                            mergedCamera,
+                            mergedElementRefs);
                         _database.Update(updated, receipt);
                         result.UpdatedCount++;
                     }
@@ -878,6 +1042,33 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
                 new SyncFieldDiff(Loc.Get("Detail.Description"), local.Description, incoming.Description)
             };
 
+            if (incoming.CameraPose != null && !SpatialMetadataSerializer.CameraEquals(local.CameraPose, incoming.CameraPose))
+            {
+                diffs.Add(new SyncFieldDiff("3D Camera", local.CameraPose != null ? "Set" : string.Empty, "Updated"));
+            }
+
+            if (incoming.ElementRefs.Count > 0 && !SpatialMetadataSerializer.ElementRefsEqual(local.ElementRefs, incoming.ElementRefs))
+            {
+                diffs.Add(new SyncFieldDiff(
+                    "Revit Elements",
+                    SpatialMetadataSerializer.FormatElementRefsSummary(local.ElementRefs),
+                    SpatialMetadataSerializer.FormatElementRefsSummary(incoming.ElementRefs)));
+            }
+
+            if (incoming.HasPinMeters
+                && (!local.HasPinMeters
+                    || Math.Abs(local.PinMetersX.Value - incoming.PinMetersX.Value) > 1e-4
+                    || Math.Abs(local.PinMetersY.Value - incoming.PinMetersY.Value) > 1e-4
+                    || Math.Abs(local.PinMetersZ.Value - incoming.PinMetersZ.Value) > 1e-4))
+            {
+                diffs.Add(new SyncFieldDiff(
+                    "Pin (m)",
+                    local.HasPinMeters
+                        ? string.Format(CultureInfo.InvariantCulture, "{0:F2}, {1:F2}, {2:F2}", local.PinMetersX.Value, local.PinMetersY.Value, local.PinMetersZ.Value)
+                        : string.Empty,
+                    string.Format(CultureInfo.InvariantCulture, "{0:F2}, {1:F2}, {2:F2}", incoming.PinMetersX.Value, incoming.PinMetersY.Value, incoming.PinMetersZ.Value)));
+            }
+
             foreach (var kv in incoming.CustomFieldValues)
             {
                 var localVal = local.GetCustomFieldValue(kv.Key);
@@ -962,6 +1153,12 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
                 w.WriteElementString("SourceModelName", manifest.SourceModelName ?? string.Empty);
                 w.WriteElementString("SourceModelPath", manifest.SourceModelPath ?? string.Empty);
                 w.WriteElementString("ModelKeyHash", manifest.ModelKeyHash ?? string.Empty);
+                if (manifest.ChannelId.HasValue && manifest.ChannelId.Value != Guid.Empty)
+                {
+                    w.WriteElementString("ChannelId", manifest.ChannelId.Value.ToString("D"));
+                    w.WriteElementString("CoordinateMode", manifest.CoordinateMode.ToString());
+                    w.WriteElementString("SourceHostApp", manifest.SourceHostApp ?? "Navisworks");
+                }
                 w.WriteElementString("SinceUtc", manifest.SinceUtc.HasValue ? manifest.SinceUtc.Value.ToString("o", CultureInfo.InvariantCulture) : string.Empty);
 
                 w.WriteStartElement("CustomFields");
@@ -1007,6 +1204,56 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
                     w.WriteElementString("PinX", iss.PinX.HasValue ? iss.PinX.Value.ToString("R", CultureInfo.InvariantCulture) : string.Empty);
                     w.WriteElementString("PinY", iss.PinY.HasValue ? iss.PinY.Value.ToString("R", CultureInfo.InvariantCulture) : string.Empty);
                     w.WriteElementString("PinZ", iss.PinZ.HasValue ? iss.PinZ.Value.ToString("R", CultureInfo.InvariantCulture) : string.Empty);
+                    w.WriteElementString("CoordinateMode", iss.CoordinateMode.ToString());
+                    if (iss.HasPinMeters)
+                    {
+                        w.WriteElementString("PinUnit", "Meters");
+                        w.WriteElementString("PinMetersX", iss.PinMetersX.Value.ToString("R", CultureInfo.InvariantCulture));
+                        w.WriteElementString("PinMetersY", iss.PinMetersY.Value.ToString("R", CultureInfo.InvariantCulture));
+                        w.WriteElementString("PinMetersZ", iss.PinMetersZ.Value.ToString("R", CultureInfo.InvariantCulture));
+                    }
+
+                    if (iss.CameraPose != null && iss.CameraPose.IsValid())
+                    {
+                        WriteCameraXml(w, iss.CameraPose);
+                    }
+
+                    if (iss.ElementRefs != null && iss.ElementRefs.Count > 0)
+                    {
+                        w.WriteStartElement("ElementRefs");
+                        foreach (var r in iss.ElementRefs)
+                        {
+                            if (r == null || !r.HasIdentity)
+                            {
+                                continue;
+                            }
+
+                            w.WriteStartElement("Ref");
+                            w.WriteAttributeString("role", string.IsNullOrWhiteSpace(r.Role) ? "Primary" : r.Role);
+                            if (!string.IsNullOrWhiteSpace(r.SourceModelFile))
+                            {
+                                w.WriteAttributeString("model", r.SourceModelFile);
+                            }
+                            if (!string.IsNullOrWhiteSpace(r.RevitUniqueId))
+                            {
+                                w.WriteAttributeString("uniqueId", r.RevitUniqueId);
+                            }
+                            if (r.RevitElementId.HasValue && r.RevitElementId.Value > 0)
+                            {
+                                w.WriteAttributeString("elementId", r.RevitElementId.Value.ToString(CultureInfo.InvariantCulture));
+                            }
+                            if (!string.IsNullOrWhiteSpace(r.CategoryName))
+                            {
+                                w.WriteAttributeString("category", r.CategoryName);
+                            }
+                            if (!string.IsNullOrWhiteSpace(r.ElementName))
+                            {
+                                w.WriteAttributeString("name", r.ElementName);
+                            }
+                            w.WriteEndElement();
+                        }
+                        w.WriteEndElement();
+                    }
 
                     w.WriteStartElement("Watchers");
                     foreach (var watcher in iss.Watchers)
@@ -1123,6 +1370,9 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
                 SourceModelName = root["SourceModelName"]?.InnerText ?? string.Empty,
                 SourceModelPath = root["SourceModelPath"]?.InnerText ?? string.Empty,
                 ModelKeyHash = root["ModelKeyHash"]?.InnerText ?? string.Empty,
+                ChannelId = Guid.TryParse(root["ChannelId"]?.InnerText, out var chId) && chId != Guid.Empty ? chId : (Guid?)null,
+                CoordinateMode = Enum.TryParse<CoordinateSystemMode>(root["CoordinateMode"]?.InnerText, true, out var parsedCoordMode) ? parsedCoordMode : CoordinateSystemMode.Shared,
+                SourceHostApp = root["SourceHostApp"]?.InnerText ?? string.Empty,
                 SinceUtc = string.IsNullOrWhiteSpace(root["SinceUtc"]?.InnerText) ? (DateTime?)null : ParseUtcOrNow(root["SinceUtc"]?.InnerText)
             };
 
@@ -1170,9 +1420,20 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
                     DateTime? dueDate = DateTime.TryParseExact(el["DueDate"]?.InnerText, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var dDue) ? dDue : (DateTime?)null;
                     DateTime? startDate = DateTime.TryParseExact(el["StartDate"]?.InnerText, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var dStart) ? dStart : (DateTime?)null;
                     var isPub = !bool.TryParse(el["IsPublished"]?.InnerText, out var parsedPub) || parsedPub;
-                    double? pinX = double.TryParse(el["PinX"]?.InnerText, NumberStyles.Float, CultureInfo.InvariantCulture, out var px) ? px : (double?)null;
-                    double? pinY = double.TryParse(el["PinY"]?.InnerText, NumberStyles.Float, CultureInfo.InvariantCulture, out var py) ? py : (double?)null;
-                    double? pinZ = double.TryParse(el["PinZ"]?.InnerText, NumberStyles.Float, CultureInfo.InvariantCulture, out var pz) ? pz : (double?)null;
+                    double? pinX = TryParseFiniteDouble(el["PinX"]?.InnerText);
+                    double? pinY = TryParseFiniteDouble(el["PinY"]?.InnerText);
+                    double? pinZ = TryParseFiniteDouble(el["PinZ"]?.InnerText);
+                    var coordMode = CoordinateSystemMode.Shared;
+                    if (Enum.TryParse<CoordinateSystemMode>(el["CoordinateMode"]?.InnerText, true, out var parsedIssCoord)
+                        && Enum.IsDefined(typeof(CoordinateSystemMode), parsedIssCoord))
+                    {
+                        coordMode = parsedIssCoord;
+                    }
+                    double? pinMetersX = TryParseFiniteDouble(el["PinMetersX"]?.InnerText);
+                    double? pinMetersY = TryParseFiniteDouble(el["PinMetersY"]?.InnerText);
+                    double? pinMetersZ = TryParseFiniteDouble(el["PinMetersZ"]?.InnerText);
+                    var cameraPose = ReadCameraXml(el["Camera"]);
+                    var elementRefs = ReadElementRefsXml(el["ElementRefs"]);
 
                     var watchers = new List<string>();
                     if (el["Watchers"] != null)
@@ -1217,7 +1478,13 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
                         startDate,
                         isPub,
                         watchers,
-                        cfVals);
+                        cfVals,
+                        coordMode,
+                        pinMetersX,
+                        pinMetersY,
+                        pinMetersZ,
+                        cameraPose,
+                        elementRefs);
 
                     var rec = new SyncIssueRecord { Issue = issue };
                     if (el["Comments"] != null)
@@ -1290,6 +1557,167 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
             }
 
             return manifest;
+        }
+
+        private static void WriteCameraXml(XmlWriter w, IssueCameraPose cam)
+        {
+            w.WriteStartElement("Camera");
+            w.WriteAttributeString("isPerspective", cam.IsPerspective ? "true" : "false");
+            w.WriteAttributeString("fov", cam.FieldOfViewDegrees.ToString("R", CultureInfo.InvariantCulture));
+            w.WriteAttributeString("viewToWorldScale", cam.ViewToWorldScale.ToString("R", CultureInfo.InvariantCulture));
+
+            WriteVectorAttrs(w, "Position", cam.PosX, cam.PosY, cam.PosZ);
+            WriteVectorAttrs(w, "Direction", cam.DirX, cam.DirY, cam.DirZ);
+            WriteVectorAttrs(w, "Up", cam.UpX, cam.UpY, cam.UpZ);
+
+            if (cam.HasSectionBox)
+            {
+                var c = cam.Clone();
+                w.WriteStartElement("SectionBox");
+                w.WriteAttributeString("minX", c.SectionBoxMinX.Value.ToString("R", CultureInfo.InvariantCulture));
+                w.WriteAttributeString("minY", c.SectionBoxMinY.Value.ToString("R", CultureInfo.InvariantCulture));
+                w.WriteAttributeString("minZ", c.SectionBoxMinZ.Value.ToString("R", CultureInfo.InvariantCulture));
+                w.WriteAttributeString("maxX", c.SectionBoxMaxX.Value.ToString("R", CultureInfo.InvariantCulture));
+                w.WriteAttributeString("maxY", c.SectionBoxMaxY.Value.ToString("R", CultureInfo.InvariantCulture));
+                w.WriteAttributeString("maxZ", c.SectionBoxMaxZ.Value.ToString("R", CultureInfo.InvariantCulture));
+                w.WriteEndElement();
+            }
+
+            w.WriteEndElement();
+        }
+
+        private static void WriteVectorAttrs(XmlWriter w, string elementName, double x, double y, double z)
+        {
+            w.WriteStartElement(elementName);
+            w.WriteAttributeString("x", x.ToString("R", CultureInfo.InvariantCulture));
+            w.WriteAttributeString("y", y.ToString("R", CultureInfo.InvariantCulture));
+            w.WriteAttributeString("z", z.ToString("R", CultureInfo.InvariantCulture));
+            w.WriteEndElement();
+        }
+
+        private static IssueCameraPose ReadCameraXml(XmlElement camEl)
+        {
+            if (camEl == null)
+            {
+                return null;
+            }
+
+            if (!TryReadVectorAttrs(camEl["Position"], out var px, out var py, out var pz)
+                || !TryReadVectorAttrs(camEl["Direction"], out var dx, out var dy, out var dz)
+                || !TryReadVectorAttrs(camEl["Up"], out var ux, out var uy, out var uz))
+            {
+                return null;
+            }
+
+            var isPersp = !bool.TryParse(camEl.GetAttribute("isPerspective"), out var parsedPersp) || parsedPersp;
+            var fov = TryParseFiniteDouble(camEl.GetAttribute("fov")) ?? 45.0;
+            var scale = TryParseFiniteDouble(camEl.GetAttribute("viewToWorldScale")) ?? 1.0;
+
+            var pose = new IssueCameraPose
+            {
+                IsPerspective = isPersp,
+                PosX = px,
+                PosY = py,
+                PosZ = pz,
+                DirX = dx,
+                DirY = dy,
+                DirZ = dz,
+                UpX = ux,
+                UpY = uy,
+                UpZ = uz,
+                FieldOfViewDegrees = fov,
+                ViewToWorldScale = scale
+            };
+
+            var sbEl = camEl["SectionBox"];
+            if (sbEl != null)
+            {
+                var minX = TryParseFiniteDouble(sbEl.GetAttribute("minX"));
+                var minY = TryParseFiniteDouble(sbEl.GetAttribute("minY"));
+                var minZ = TryParseFiniteDouble(sbEl.GetAttribute("minZ"));
+                var maxX = TryParseFiniteDouble(sbEl.GetAttribute("maxX"));
+                var maxY = TryParseFiniteDouble(sbEl.GetAttribute("maxY"));
+                var maxZ = TryParseFiniteDouble(sbEl.GetAttribute("maxZ"));
+                if (minX.HasValue && minY.HasValue && minZ.HasValue && maxX.HasValue && maxY.HasValue && maxZ.HasValue)
+                {
+                    pose.SectionBoxMinX = minX.Value;
+                    pose.SectionBoxMinY = minY.Value;
+                    pose.SectionBoxMinZ = minZ.Value;
+                    pose.SectionBoxMaxX = maxX.Value;
+                    pose.SectionBoxMaxY = maxY.Value;
+                    pose.SectionBoxMaxZ = maxZ.Value;
+                }
+            }
+
+            return pose.IsValid() ? pose.Clone() : null;
+        }
+
+        private static IReadOnlyList<IssueElementRef> ReadElementRefsXml(XmlElement refsEl)
+        {
+            if (refsEl == null)
+            {
+                return Array.Empty<IssueElementRef>();
+            }
+
+            var list = new List<IssueElementRef>();
+            foreach (XmlElement rEl in refsEl.ChildNodes.OfType<XmlElement>())
+            {
+                if (!string.Equals(rEl.Name, "Ref", StringComparison.Ordinal))
+                {
+                    continue;
+                }
+
+                long? elementId = long.TryParse(rEl.GetAttribute("elementId"), NumberStyles.Integer, CultureInfo.InvariantCulture, out var eid) && eid > 0
+                    ? eid
+                    : (long?)null;
+
+                list.Add(new IssueElementRef
+                {
+                    Role = rEl.GetAttribute("role"),
+                    SourceModelFile = rEl.GetAttribute("model"),
+                    RevitUniqueId = rEl.GetAttribute("uniqueId"),
+                    RevitElementId = elementId,
+                    CategoryName = rEl.GetAttribute("category"),
+                    ElementName = rEl.GetAttribute("name")
+                });
+            }
+
+            return SpatialMetadataSerializer.NormalizeElementRefs(list);
+        }
+
+        private static bool TryReadVectorAttrs(XmlElement el, out double x, out double y, out double z)
+        {
+            x = y = z = 0;
+            if (el == null)
+            {
+                return false;
+            }
+
+            var vx = TryParseFiniteDouble(el.GetAttribute("x"));
+            var vy = TryParseFiniteDouble(el.GetAttribute("y"));
+            var vz = TryParseFiniteDouble(el.GetAttribute("z"));
+            if (!vx.HasValue || !vy.HasValue || !vz.HasValue)
+            {
+                return false;
+            }
+
+            x = vx.Value;
+            y = vy.Value;
+            z = vz.Value;
+            return true;
+        }
+
+        private static double? TryParseFiniteDouble(string text)
+        {
+            if (string.IsNullOrWhiteSpace(text))
+            {
+                return null;
+            }
+
+            return double.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out var parsed)
+                && IssueCameraPose.IsFinite(parsed)
+                ? parsed
+                : (double?)null;
         }
 
         private static DateTime ParseUtcOrNow(string text)

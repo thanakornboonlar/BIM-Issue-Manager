@@ -11,6 +11,7 @@ using Autodesk.Navisworks.Api.Plugins;
 using BIMIssueManager.AddIn.Domain;
 using BIMIssueManager.AddIn.Infrastructure.Clash;
 using BIMIssueManager.AddIn.Infrastructure.Images;
+using BIMIssueManager.AddIn.Infrastructure.Spatial;
 using BIMIssueManager.AddIn.Presentation;
 using BIMIssueManager.AddIn.Presentation.Localization;
 
@@ -147,6 +148,24 @@ namespace BIMIssueManager.AddIn
                     out double? pinX,
                     out double? pinY,
                     out double? pinZ);
+                NavisworksSpatialExtractor.TryConvertPointToMeters(
+                    document,
+                    pinX,
+                    pinY,
+                    pinZ,
+                    out double? pinMetersX,
+                    out double? pinMetersY,
+                    out double? pinMetersZ);
+                var clashCoordMode = NavisworksSpatialExtractor.ResolveCoordinateMode(database);
+                var clashViewpoint = ClashIntegrationService.GetClashViewpoint(document, clashItem);
+                var clashCamera = NavisworksSpatialExtractor.ExtractCameraPose(
+                    document,
+                    clashViewpoint,
+                    pinMetersX,
+                    pinMetersY,
+                    pinMetersZ,
+                    clashItem.BoundingBox);
+                var clashElementRefs = NavisworksSpatialExtractor.ExtractFromClashResult(clashItem);
 
                 ClashIntegrationService.ResolveIssueTypeAndSubtype(
                     test,
@@ -167,7 +186,13 @@ namespace BIMIssueManager.AddIn
                     pinY: pinY,
                     pinZ: pinZ,
                     issueType: clashIssueType,
-                    issueSubtype: clashIssueSubtype);
+                    issueSubtype: clashIssueSubtype,
+                    coordinateMode: clashCoordMode,
+                    pinMetersX: pinMetersX,
+                    pinMetersY: pinMetersY,
+                    pinMetersZ: pinMetersZ,
+                    cameraPose: clashCamera,
+                    elementRefs: clashElementRefs);
 
                 using (var dialog = new IssueEditorForm(
                     pending ?? draft,

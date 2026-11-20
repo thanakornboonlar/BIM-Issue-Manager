@@ -39,29 +39,41 @@ namespace BIMIssueManager.AddIn.Presentation
         private readonly Label _storageAlertLabel;
         private readonly Button _tryUnlockButton;
         private readonly Button _forceUnlockButton;
+        private readonly OneDriveAutoSyncCoordinator _activeCoordinator;
         private readonly Button _applyStorageButton;
         private readonly Button _exportButton;
         private readonly Button _importButton;
         private readonly Button _closeButton;
         private readonly ToolTip _toolTip = new ToolTip();
+        private TextBox _channelFolderTextBox;
+        private Button _channelBrowseButton;
+        private CheckBox _channelAutoSyncCheck;
+        private Label _channelStatusLabel;
+        private Button _channelConnectButton;
+        private Button _channelSyncNowButton;
+        private Button _channelCompactButton;
+        private Button _channelDisconnectButton;
 
         private DateTime? _lastExportUtc;
 
         public bool DatabaseModified { get; private set; }
         public bool StorageConfigChanged { get; private set; }
+        public bool ChannelConfigChanged { get; private set; }
 
         public SyncHubForm(
             IssueDatabase database,
             IssueSyncService syncService,
             string modelKey,
             string modelDisplayName,
-            IList<Issue> filteredIssues)
+            IList<Issue> filteredIssues,
+            OneDriveAutoSyncCoordinator activeCoordinator = null)
         {
             _database = database ?? throw new ArgumentNullException(nameof(database));
             _syncService = syncService ?? throw new ArgumentNullException(nameof(syncService));
             _modelKey = modelKey ?? string.Empty;
             _modelDisplayName = modelDisplayName ?? string.Empty;
             _filteredIssues = filteredIssues ?? new List<Issue>();
+            _activeCoordinator = activeCoordinator;
             _lastExportUtc = _database.GetLastSyncWatermarkUtc("Export");
 
             Text = Loc.Get("Sync.WindowTitle");
@@ -69,8 +81,8 @@ namespace BIMIssueManager.AddIn.Presentation
             FormBorderStyle = FormBorderStyle.Sizable;
             MinimizeBox = false;
             MaximizeBox = true;
-            MinimumSize = new Size(940, 700);
-            ClientSize = new Size(1040, 760);
+            MinimumSize = new Size(940, 720);
+            ClientSize = new Size(1060, 790);
             Icon = UiTheme.GetAppIcon();
 
             var publishedAll = _database.GetAll().Count(i => i.IsPublished);
@@ -231,9 +243,73 @@ namespace BIMIssueManager.AddIn.Presentation
                 Height = 32
             };
 
+            var existingBinding = Loc.GetCurrentSettings().FindOneDriveBinding(_database.Owner.DatabaseId, _database.ModelKeyHash);
+            _channelFolderTextBox = new TextBox
+            {
+                Font = UiTheme.SmallFont,
+                Text = existingBinding?.FolderPath ?? string.Empty
+            };
+            _channelBrowseButton = new Button
+            {
+                Text = Loc.Get("Storage.Browse"),
+                AutoSize = true,
+                Height = 25
+            };
+            _channelBrowseButton.Click += BrowseChannelButton_Click;
+
+            _channelAutoSyncCheck = CreateCheck(Loc.Get("Channel.AutoSyncCheck"), existingBinding == null || existingBinding.AutoSyncEnabled);
+            _channelAutoSyncCheck.Font = UiTheme.SmallFont;
+
+            _channelStatusLabel = new Label
+            {
+                AutoSize = true,
+                MaximumSize = new Size(445, 0),
+                Font = UiTheme.SmallFont,
+                ForeColor = UiTheme.Ink2,
+                Margin = Padding.Empty,
+                UseMnemonic = false
+            };
+
+            _channelConnectButton = new Button
+            {
+                Text = Loc.Get("Channel.ConnectButton"),
+                AutoSize = true,
+                Height = 28
+            };
+            _channelConnectButton.Click += ConnectChannelButton_Click;
+
+            _channelSyncNowButton = new Button
+            {
+                Text = Loc.Get("Channel.SyncNowButton"),
+                AutoSize = true,
+                Height = 28
+            };
+            _channelSyncNowButton.Click += SyncNowChannelButton_Click;
+
+            _channelCompactButton = new Button
+            {
+                Text = Loc.Get("Channel.CompactButton"),
+                AutoSize = true,
+                Height = 28
+            };
+            _channelCompactButton.Click += CompactChannelButton_Click;
+
+            _channelDisconnectButton = new Button
+            {
+                Text = Loc.Get("Channel.DisconnectButton"),
+                AutoSize = true,
+                Height = 28
+            };
+            _channelDisconnectButton.Click += DisconnectChannelButton_Click;
+
             UiTheme.ApplyForm(this);
             UiTheme.StylePrimaryButton(_exportButton);
             UiTheme.StylePrimaryButton(_importButton);
+            UiTheme.StylePrimaryButton(_channelConnectButton);
+            UiTheme.StyleActionButton(_channelBrowseButton);
+            UiTheme.StyleActionButton(_channelSyncNowButton);
+            UiTheme.StyleActionButton(_channelCompactButton);
+            UiTheme.StyleActionButton(_channelDisconnectButton);
             UiTheme.StyleActionButton(_applyStorageButton);
             UiTheme.StyleActionButton(_browseRootButton);
             UiTheme.StyleActionButton(_tryUnlockButton);
@@ -242,6 +318,7 @@ namespace BIMIssueManager.AddIn.Presentation
 
             BuildLayout();
             WireEvents();
+            RefreshChannelState();
             RefreshManifestPreview();
             RefreshStoragePreview();
             RefreshHistoryList();
@@ -348,14 +425,125 @@ namespace BIMIssueManager.AddIn.Presentation
             body.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50F));
             body.RowStyles.Add(new RowStyle(SizeType.Percent, 100F));
 
-            // Left Card: Export
+            // Left Pane: 1. OneDrive Auto-Sync Channel + 2. Manual Export
+            var leftPane = new TableLayoutPanel
+            {
+                Dock = DockStyle.Fill,
+                ColumnCount = 1,
+                RowCount = 2,
+                Margin = new Padding(0, 0, 8, 0)
+            };
+            leftPane.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+            leftPane.RowStyles.Add(new RowStyle(SizeType.Percent, 100F));
+
+            var channelCard = new Panel
+            {
+                Dock = DockStyle.Top,
+                AutoSize = true,
+                AutoSizeMode = AutoSizeMode.GrowAndShrink,
+                BackColor = UiTheme.Surface,
+                BorderStyle = BorderStyle.FixedSingle,
+                Padding = new Padding(12),
+                Margin = new Padding(0, 0, 0, 8)
+            };
+            var channelLayout = new TableLayoutPanel
+            {
+                Dock = DockStyle.Top,
+                AutoSize = true,
+                AutoSizeMode = AutoSizeMode.GrowAndShrink,
+                ColumnCount = 1,
+                RowCount = 6,
+                Margin = Padding.Empty,
+                Padding = Padding.Empty
+            };
+            channelLayout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100F));
+            for (int r = 0; r < 6; r++)
+            {
+                channelLayout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+            }
+
+            var channelCap = UiTheme.CreateFieldCaption(Loc.Get("Channel.SectionTitle"));
+            channelCap.AutoSize = true;
+            channelCap.Margin = new Padding(0, 0, 0, 4);
+
+            var channelFolderLbl = new Label
+            {
+                AutoSize = true,
+                Font = UiTheme.SmallFont,
+                ForeColor = UiTheme.Ink2,
+                Text = Loc.Get("Channel.FolderLabel"),
+                Margin = new Padding(0, 0, 0, 2),
+                UseMnemonic = false
+            };
+
+            var channelFolderRow = new TableLayoutPanel
+            {
+                Dock = DockStyle.Fill,
+                AutoSize = true,
+                ColumnCount = 2,
+                RowCount = 1,
+                Margin = new Padding(0, 0, 0, 4),
+                Padding = Padding.Empty
+            };
+            channelFolderRow.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100F));
+            channelFolderRow.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+            _channelFolderTextBox.Dock = DockStyle.Fill;
+            _channelFolderTextBox.Margin = new Padding(0, 1, 6, 1);
+            _channelBrowseButton.Margin = Padding.Empty;
+            channelFolderRow.Controls.Add(_channelFolderTextBox, 0, 0);
+            channelFolderRow.Controls.Add(_channelBrowseButton, 1, 0);
+
+            var channelInfoBox = new Panel
+            {
+                Dock = DockStyle.Fill,
+                AutoSize = true,
+                BackColor = UiTheme.SurfaceAlt,
+                BorderStyle = BorderStyle.FixedSingle,
+                Padding = new Padding(8, 5, 8, 5),
+                Margin = new Padding(0, 2, 0, 6)
+            };
+            _channelStatusLabel.Dock = DockStyle.Fill;
+            channelInfoBox.Controls.Add(_channelStatusLabel);
+
+            var channelBtnFlow = new FlowLayoutPanel
+            {
+                Dock = DockStyle.Fill,
+                AutoSize = true,
+                FlowDirection = FlowDirection.LeftToRight,
+                WrapContents = true,
+                Margin = Padding.Empty,
+                Padding = Padding.Empty
+            };
+            _channelConnectButton.Margin = new Padding(0, 0, 6, 2);
+            _channelSyncNowButton.Margin = new Padding(0, 0, 6, 2);
+            _channelCompactButton.Margin = new Padding(0, 0, 6, 2);
+            _channelDisconnectButton.Margin = new Padding(0, 0, 0, 2);
+            channelBtnFlow.Controls.Add(_channelConnectButton);
+            channelBtnFlow.Controls.Add(_channelSyncNowButton);
+            channelBtnFlow.Controls.Add(_channelCompactButton);
+            channelBtnFlow.Controls.Add(_channelDisconnectButton);
+
+            channelLayout.Controls.Add(channelCap, 0, 0);
+            channelLayout.Controls.Add(channelFolderLbl, 0, 1);
+            channelLayout.Controls.Add(channelFolderRow, 0, 2);
+            channelLayout.Controls.Add(_channelAutoSyncCheck, 0, 3);
+            channelLayout.Controls.Add(channelInfoBox, 0, 4);
+            channelLayout.Controls.Add(channelBtnFlow, 0, 5);
+            channelCard.Controls.Add(channelLayout);
+            channelCard.SizeChanged += (s, e) =>
+            {
+                var maxChannelWidth = Math.Max(260, channelCard.ClientSize.Width - 46);
+                _channelStatusLabel.MaximumSize = new Size(maxChannelWidth, 0);
+            };
+            leftPane.Controls.Add(channelCard, 0, 0);
+
             var exportCard = new Panel
             {
                 Dock = DockStyle.Fill,
                 BackColor = UiTheme.Surface,
                 BorderStyle = BorderStyle.FixedSingle,
-                Padding = new Padding(14),
-                Margin = new Padding(0, 0, 8, 0)
+                Padding = new Padding(12),
+                Margin = Padding.Empty
             };
             var exportLayout = new TableLayoutPanel
             {
@@ -363,14 +551,14 @@ namespace BIMIssueManager.AddIn.Presentation
                 ColumnCount = 1,
                 RowCount = 5
             };
-            exportLayout.RowStyles.Add(new RowStyle(SizeType.Absolute, 24));
+            exportLayout.RowStyles.Add(new RowStyle(SizeType.Absolute, 22));
             exportLayout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
             exportLayout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
             exportLayout.RowStyles.Add(new RowStyle(SizeType.Percent, 100F));
             exportLayout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
 
-            var expCap = UiTheme.CreateFieldCaption(Loc.Get("Sync.ExportSection"));
-            expCap.Height = 22;
+            var expCap = UiTheme.CreateFieldCaption(Loc.Get("Channel.ManualExportSection"));
+            expCap.Height = 20;
             exportLayout.Controls.Add(expCap, 0, 0);
 
             var scopeFlow = new FlowLayoutPanel
@@ -379,7 +567,7 @@ namespace BIMIssueManager.AddIn.Presentation
                 AutoSize = true,
                 FlowDirection = FlowDirection.TopDown,
                 WrapContents = false,
-                Padding = new Padding(0, 0, 0, 6)
+                Padding = new Padding(0, 0, 0, 4)
             };
             var deltaDesc = _lastExportUtc.HasValue
                 ? Loc.Format("Sync.ScopeDeltaDesc", Loc.FormatLocalDateTime(_lastExportUtc.Value))
@@ -398,13 +586,14 @@ namespace BIMIssueManager.AddIn.Presentation
                 AutoSize = true,
                 FlowDirection = FlowDirection.TopDown,
                 WrapContents = false,
-                Padding = new Padding(0, 4, 0, 8)
+                Padding = new Padding(0, 2, 0, 4)
             };
             chkFlow.Controls.Add(_includeImagesCheck);
             chkFlow.Controls.Add(_includeAttachmentsCheck);
             chkFlow.Controls.Add(_includeTombstonesCheck);
             exportLayout.Controls.Add(chkFlow, 0, 2);
 
+            _manifestSummaryBox.MinimumSize = new Size(0, 72);
             _manifestSummaryBox.Dock = DockStyle.Fill;
             exportLayout.Controls.Add(_manifestSummaryBox, 0, 3);
 
@@ -413,13 +602,14 @@ namespace BIMIssueManager.AddIn.Presentation
                 Dock = DockStyle.Fill,
                 AutoSize = true,
                 FlowDirection = FlowDirection.RightToLeft,
-                Padding = new Padding(0, 10, 0, 0)
+                Padding = new Padding(0, 8, 0, 0)
             };
             expBtnRow.Controls.Add(_exportButton);
             exportLayout.Controls.Add(expBtnRow, 0, 4);
 
             exportCard.Controls.Add(exportLayout);
-            body.Controls.Add(exportCard, 0, 0);
+            leftPane.Controls.Add(exportCard, 0, 1);
+            body.Controls.Add(leftPane, 0, 0);
 
             // Right Pane: Storage guidance + Import + History
             var rightPane = new TableLayoutPanel
@@ -1094,6 +1284,328 @@ namespace BIMIssueManager.AddIn.Presentation
             catch (Exception ex)
             {
                 MessageBox.Show(this, ex.Message, Text, MessageBoxButtons.OK, MessageBoxIcon.Error);
+            }
+        }
+
+        private OneDriveSyncBinding GetCurrentChannelBinding()
+        {
+            return Loc.GetCurrentSettings().FindOneDriveBinding(_database.Owner.DatabaseId, _database.ModelKeyHash);
+        }
+
+        private void RefreshChannelState()
+        {
+            var binding = GetCurrentChannelBinding();
+            var isConnected = binding != null && binding.ChannelId != Guid.Empty && !string.IsNullOrWhiteSpace(binding.FolderPath);
+            var canWrite = !_database.IsReadOnly;
+
+            _channelConnectButton.Enabled = canWrite;
+            _channelBrowseButton.Enabled = canWrite;
+            _channelSyncNowButton.Enabled = isConnected && canWrite;
+            _channelCompactButton.Enabled = isConnected && canWrite;
+            _channelDisconnectButton.Enabled = isConnected;
+
+            var statusLines = new List<string>();
+            if (isConnected)
+            {
+                var shortChannel = binding.ChannelId.ToString("N").Substring(0, 8);
+                statusLines.Add(Loc.Format("Channel.ConnectedInfo", shortChannel, binding.CoordinateMode.ToString()));
+                if (_activeCoordinator != null && _activeCoordinator.Binding.ChannelId == binding.ChannelId)
+                {
+                    var snap = _activeCoordinator.CurrentSnapshot;
+                    if (snap.PendingConflictFiles.Count > 0)
+                    {
+                        statusLines.Add(Loc.Format("Channel.StatusConflicts", snap.PendingConflictFiles.Count));
+                    }
+                    else if (!string.IsNullOrWhiteSpace(snap.LastError))
+                    {
+                        statusLines.Add(snap.LastError);
+                    }
+                }
+            }
+            else
+            {
+                statusLines.Add(Loc.Get("Channel.NotConnected"));
+            }
+
+            if (_database.EffectiveStorageMode != DatabaseStorageMode.LocalAppData)
+            {
+                statusLines.Add(Loc.Get("Channel.LocalRecommendedNote"));
+            }
+
+            _channelStatusLabel.Text = string.Join(Environment.NewLine, statusLines);
+        }
+
+        private void BrowseChannelButton_Click(object sender, EventArgs e)
+        {
+            using (var folderDialog = new FolderBrowserDialog
+            {
+                Description = Loc.Get("Channel.BrowseTitle"),
+                SelectedPath = Directory.Exists(_channelFolderTextBox.Text) ? _channelFolderTextBox.Text : string.Empty
+            })
+            {
+                if (folderDialog.ShowDialog(this) == DialogResult.OK)
+                {
+                    _channelFolderTextBox.Text = folderDialog.SelectedPath;
+                }
+            }
+        }
+
+        private void ConnectChannelButton_Click(object sender, EventArgs e)
+        {
+            var folder = (_channelFolderTextBox.Text ?? string.Empty).Trim();
+            if (string.IsNullOrWhiteSpace(folder) || !Path.IsPathRooted(folder))
+            {
+                MessageBox.Show(this, Loc.Get("Channel.FolderRequired"), Text, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                return;
+            }
+
+            try
+            {
+                var projectName = string.IsNullOrWhiteSpace(_modelDisplayName)
+                    ? Path.GetFileName(folder)
+                    : Path.GetFileNameWithoutExtension(_modelDisplayName);
+                var metadata = OneDriveSyncChannelStore.CreateOrOpenChannel(
+                    folder,
+                    projectName,
+                    CoordinateSystemMode.Shared,
+                    Environment.UserName);
+
+                var existingPackages = OneDriveSyncChannelStore.EnumerateOrderedPackageFiles(folder);
+                var isBrandNewEmpty = existingPackages.Count == 0;
+
+                var existingBinding = GetCurrentChannelBinding();
+                var binding = new OneDriveSyncBinding
+                {
+                    DatabaseId = _database.Owner.DatabaseId.ToString("D"),
+                    ModelKeyHash = _database.ModelKeyHash,
+                    ChannelId = metadata.ChannelId,
+                    FolderPath = folder,
+                    AutoSyncEnabled = _channelAutoSyncCheck.Checked,
+                    CoordinateMode = metadata.CoordinateMode,
+                    LastPushWatermarkUtc = existingBinding != null && existingBinding.ChannelId == metadata.ChannelId
+                        ? existingBinding.LastPushWatermarkUtc
+                        : null
+                };
+
+                ChannelSyncRunResult runResult;
+                using (var coordinator = new OneDriveAutoSyncCoordinator(
+                    _database,
+                    _syncService,
+                    binding,
+                    _modelKey,
+                    _modelDisplayName,
+                    updated => binding.LastPushWatermarkUtc = updated.LastPushWatermarkUtc,
+                    enableBackgroundTimers: false))
+                {
+                    runResult = coordinator.PullPendingNow();
+                    if (coordinator.PushPendingNow(isBrandNewEmpty))
+                    {
+                        runResult.PushedDelta = true;
+                    }
+                    binding.LastPushWatermarkUtc = coordinator.Binding.LastPushWatermarkUtc;
+                }
+
+                var settings = Loc.GetCurrentSettings();
+                settings.UpsertOneDriveBinding(binding);
+                Loc.ApplySettings(settings, true);
+
+                ChannelConfigChanged = true;
+                if (runResult.AddedCount + runResult.UpdatedCount + runResult.DeletedCount + runResult.CommentsAppended + runResult.ImagesAdded + runResult.AttachmentsAdded > 0
+                    || runResult.PushedDelta)
+                {
+                    DatabaseModified = true;
+                }
+
+                RefreshChannelState();
+                RefreshHistoryList();
+                RefreshManifestPreview();
+
+                MessageBox.Show(
+                    this,
+                    Loc.Format(
+                        "Channel.ConnectedNotice",
+                        metadata.ProjectName,
+                        runResult.AddedCount,
+                        runResult.UpdatedCount,
+                        runResult.DeletedCount),
+                    Text,
+                    MessageBoxButtons.OK,
+                    MessageBoxIcon.Information);
+
+                if (runResult.PendingConflictFiles.Count > 0)
+                {
+                    OpenChannelConflictPreview(runResult.PendingConflictFiles[0], binding);
+                }
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show(this, ex.Message, Text, MessageBoxButtons.OK, MessageBoxIcon.Error);
+            }
+        }
+
+        private void SyncNowChannelButton_Click(object sender, EventArgs e)
+        {
+            var binding = GetCurrentChannelBinding();
+            if (binding == null)
+            {
+                return;
+            }
+
+            try
+            {
+                ChannelSyncRunResult runResult;
+                if (_activeCoordinator != null
+                    && _activeCoordinator.Binding.ChannelId == binding.ChannelId
+                    && string.Equals(_activeCoordinator.Binding.FolderPath, binding.FolderPath, StringComparison.OrdinalIgnoreCase))
+                {
+                    runResult = _activeCoordinator.SyncNow(false);
+                }
+                else
+                {
+                    using (var coordinator = new OneDriveAutoSyncCoordinator(
+                        _database,
+                        _syncService,
+                        binding,
+                        _modelKey,
+                        _modelDisplayName,
+                        updated =>
+                        {
+                            var s = Loc.GetCurrentSettings();
+                            s.UpsertOneDriveBinding(updated);
+                            Loc.ApplySettings(s, true);
+                        },
+                        enableBackgroundTimers: false))
+                    {
+                        runResult = coordinator.SyncNow(false);
+                    }
+                }
+
+                if (!string.IsNullOrWhiteSpace(runResult.ErrorMessage))
+                {
+                    MessageBox.Show(this, runResult.ErrorMessage, Text, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                    return;
+                }
+
+                if (runResult.AddedCount + runResult.UpdatedCount + runResult.DeletedCount
+                    + runResult.CommentsAppended + runResult.ImagesAdded + runResult.AttachmentsAdded > 0)
+                {
+                    DatabaseModified = true;
+                }
+
+                RefreshChannelState();
+                RefreshHistoryList();
+                RefreshManifestPreview();
+
+                var conflictSuffix = runResult.ConflictsDeferred > 0
+                    ? " · " + Loc.Format("Channel.StatusConflicts", runResult.PendingConflictFiles.Count)
+                    : string.Empty;
+                MessageBox.Show(
+                    this,
+                    Loc.Format(
+                        "Channel.SyncedNotice",
+                        runResult.AddedCount,
+                        runResult.UpdatedCount,
+                        runResult.DeletedCount,
+                        conflictSuffix),
+                    Text,
+                    MessageBoxButtons.OK,
+                    MessageBoxIcon.Information);
+
+                if (runResult.PendingConflictFiles.Count > 0)
+                {
+                    OpenChannelConflictPreview(runResult.PendingConflictFiles[0], GetCurrentChannelBinding() ?? binding);
+                }
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show(this, ex.Message, Text, MessageBoxButtons.OK, MessageBoxIcon.Error);
+            }
+        }
+
+        private void CompactChannelButton_Click(object sender, EventArgs e)
+        {
+            var binding = GetCurrentChannelBinding();
+            if (binding == null)
+            {
+                return;
+            }
+
+            if (MessageBox.Show(this, Loc.Get("Channel.CompactConfirm"), Text, MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes)
+            {
+                return;
+            }
+
+            try
+            {
+                var archivedCount = OneDriveSyncChannelStore.CompactChannel(
+                    binding.FolderPath,
+                    _syncService,
+                    _modelDisplayName,
+                    _modelKey,
+                    binding.ChannelId,
+                    binding.CoordinateMode);
+                RefreshHistoryList();
+                RefreshManifestPreview();
+                MessageBox.Show(this, Loc.Format("Channel.CompactDone", archivedCount), Text, MessageBoxButtons.OK, MessageBoxIcon.Information);
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show(this, ex.Message, Text, MessageBoxButtons.OK, MessageBoxIcon.Error);
+            }
+        }
+
+        private void DisconnectChannelButton_Click(object sender, EventArgs e)
+        {
+            var settings = Loc.GetCurrentSettings();
+            if (settings.RemoveOneDriveBinding(_database.Owner.DatabaseId, _database.ModelKeyHash))
+            {
+                Loc.ApplySettings(settings, true);
+                ChannelConfigChanged = true;
+            }
+
+            RefreshChannelState();
+        }
+
+        private void OpenChannelConflictPreview(string conflictFilePath, OneDriveSyncBinding binding)
+        {
+            if (string.IsNullOrWhiteSpace(conflictFilePath) || !File.Exists(conflictFilePath) || binding == null)
+            {
+                return;
+            }
+
+            SyncPackageAnalysis analysis = null;
+            try
+            {
+                analysis = _syncService.AnalyzePackage(
+                    conflictFilePath,
+                    _modelKey,
+                    _modelDisplayName,
+                    binding.ChannelId,
+                    binding.LastPushWatermarkUtc);
+                if (analysis.IsSameChannelPeer)
+                {
+                    analysis.CrossModelApproved = true;
+                }
+
+                using (var mergeDialog = new SyncMergePreviewForm(_syncService, analysis, () =>
+                    BIMIssueManager.AddIn.Infrastructure.Viewpoints.DocumentRecovery.Key(_database, Autodesk.Navisworks.Api.Application.ActiveDocument)))
+                {
+                    if (mergeDialog.ShowDialog(this) == DialogResult.OK && mergeDialog.MergeResult != null)
+                    {
+                        DatabaseModified = true;
+                        RefreshHistoryList();
+                        RefreshManifestPreview();
+                        RefreshChannelState();
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show(this, ex.Message, Text, MessageBoxButtons.OK, MessageBoxIcon.Error);
+            }
+            finally
+            {
+                IssueSyncService.CleanupAnalysis(analysis);
             }
         }
     }

@@ -11,6 +11,7 @@ using Autodesk.Navisworks.Api.Clash;
 using BIMIssueManager.AddIn.Domain;
 using BIMIssueManager.AddIn.Infrastructure.Clash;
 using BIMIssueManager.AddIn.Infrastructure.Images;
+using BIMIssueManager.AddIn.Infrastructure.Spatial;
 using BIMIssueManager.AddIn.Infrastructure.SQLite;
 using BIMIssueManager.AddIn.Presentation.Localization;
 
@@ -875,6 +876,7 @@ namespace BIMIssueManager.AddIn.Presentation
 
             try
             {
+                var batchCoordMode = NavisworksSpatialExtractor.ResolveCoordinateMode(_database);
                 for (var index = 0; index < selected.Count; index++)
                 {
                     var candidate = selected[index];
@@ -896,6 +898,23 @@ namespace BIMIssueManager.AddIn.Presentation
                         out double? pinX,
                         out double? pinY,
                         out double? pinZ);
+                    NavisworksSpatialExtractor.TryConvertPointToMeters(
+                        _document,
+                        pinX,
+                        pinY,
+                        pinZ,
+                        out double? pinMetersX,
+                        out double? pinMetersY,
+                        out double? pinMetersZ);
+                    var clashViewpoint = ClashIntegrationService.GetClashViewpoint(_document, candidate.ClashItem);
+                    var clashCamera = NavisworksSpatialExtractor.ExtractCameraPose(
+                        _document,
+                        clashViewpoint,
+                        pinMetersX,
+                        pinMetersY,
+                        pinMetersZ,
+                        candidate.ClashItem?.BoundingBox);
+                    var clashElementRefs = NavisworksSpatialExtractor.ExtractFromClashResult(candidate.ClashItem);
 
                     var issue = new Issue(
                         candidate.Title,
@@ -912,7 +931,13 @@ namespace BIMIssueManager.AddIn.Presentation
                         pinY: pinY,
                         pinZ: pinZ,
                         issueType: candidate.IssueType,
-                        issueSubtype: candidate.IssueSubtype);
+                        issueSubtype: candidate.IssueSubtype,
+                        coordinateMode: batchCoordMode,
+                        pinMetersX: pinMetersX,
+                        pinMetersY: pinMetersY,
+                        pinMetersZ: pinMetersZ,
+                        cameraPose: clashCamera,
+                        elementRefs: clashElementRefs);
 
                     if (_database.AddFromSource(
                         issue,

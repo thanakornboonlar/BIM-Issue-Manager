@@ -11,6 +11,7 @@ using BIMIssueManager.AddIn.Domain;
 using BIMIssueManager.AddIn.Infrastructure.Clash;
 using BIMIssueManager.AddIn.Infrastructure.Images;
 using BIMIssueManager.AddIn.Infrastructure.Pushpins;
+using BIMIssueManager.AddIn.Infrastructure.Spatial;
 using BIMIssueManager.AddIn.Infrastructure.SQLite;
 using BIMIssueManager.AddIn.Infrastructure.Viewpoints;
 using BIMIssueManager.AddIn.Presentation.Localization;
@@ -756,6 +757,7 @@ namespace BIMIssueManager.AddIn.Presentation
 
             try
             {
+                var batchCoordMode = NavisworksSpatialExtractor.ResolveCoordinateMode(_database);
                 for (var index = 0; index < selected.Count; index++)
                 {
                     var candidate = selected[index];
@@ -787,6 +789,21 @@ namespace BIMIssueManager.AddIn.Presentation
                         pinZ = computedZ;
                     }
 
+                    NavisworksSpatialExtractor.TryConvertPointToMeters(
+                        _document,
+                        pinX,
+                        pinY,
+                        pinZ,
+                        out double? pinMetersX,
+                        out double? pinMetersY,
+                        out double? pinMetersZ);
+                    var vpCamera = NavisworksSpatialExtractor.ExtractCameraPose(
+                        _document,
+                        candidate.SavedViewpoint?.Viewpoint,
+                        pinMetersX,
+                        pinMetersY,
+                        pinMetersZ);
+
                     var issue = new Issue(
                         candidate.Title,
                         candidate.Description,
@@ -800,7 +817,12 @@ namespace BIMIssueManager.AddIn.Presentation
                         location: candidate.Location,
                         pinX: pinX,
                         pinY: pinY,
-                        pinZ: pinZ);
+                        pinZ: pinZ,
+                        coordinateMode: batchCoordMode,
+                        pinMetersX: pinMetersX,
+                        pinMetersY: pinMetersY,
+                        pinMetersZ: pinMetersZ,
+                        cameraPose: vpCamera);
 
                     if (!_database.AddFromSource(issue, null, allowDeletedReuse))
                     {

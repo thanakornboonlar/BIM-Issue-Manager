@@ -198,6 +198,13 @@ namespace BIMIssueManager.AddIn.Domain
         public double? PinY { get; private set; }
         public double? PinZ { get; private set; }
         public bool HasPinPosition => PinX.HasValue && PinY.HasValue && PinZ.HasValue;
+        public CoordinateSystemMode CoordinateMode { get; private set; } = CoordinateSystemMode.Shared;
+        public double? PinMetersX { get; private set; }
+        public double? PinMetersY { get; private set; }
+        public double? PinMetersZ { get; private set; }
+        public bool HasPinMeters => PinMetersX.HasValue && PinMetersY.HasValue && PinMetersZ.HasValue;
+        public IssueCameraPose CameraPose { get; private set; }
+        public IReadOnlyList<IssueElementRef> ElementRefs { get; private set; } = Array.Empty<IssueElementRef>();
 
         public Issue(
             string title,
@@ -220,7 +227,13 @@ namespace BIMIssueManager.AddIn.Domain
             DateTime? startDate = null,
             bool isPublished = true,
             IEnumerable<string> watchers = null,
-            IEnumerable<KeyValuePair<Guid, string>> customFieldValues = null)
+            IEnumerable<KeyValuePair<Guid, string>> customFieldValues = null,
+            CoordinateSystemMode coordinateMode = CoordinateSystemMode.Shared,
+            double? pinMetersX = null,
+            double? pinMetersY = null,
+            double? pinMetersZ = null,
+            IssueCameraPose cameraPose = null,
+            IEnumerable<IssueElementRef> elementRefs = null)
         {
             Id = Guid.NewGuid();
             CreatedAtUtc = DateTime.UtcNow;
@@ -237,6 +250,10 @@ namespace BIMIssueManager.AddIn.Domain
             SetWatchers(watchers);
             SetCustomFieldValues(customFieldValues);
             SetPinPosition(pinX, pinY, pinZ);
+            SetCoordinateMode(coordinateMode);
+            SetPinMeters(pinMetersX, pinMetersY, pinMetersZ);
+            SetCameraPose(cameraPose);
+            SetElementRefs(elementRefs);
         }
 
         internal Issue(
@@ -264,7 +281,13 @@ namespace BIMIssueManager.AddIn.Domain
             DateTime? startDate = null,
             bool isPublished = true,
             IEnumerable<string> watchers = null,
-            IEnumerable<KeyValuePair<Guid, string>> customFieldValues = null)
+            IEnumerable<KeyValuePair<Guid, string>> customFieldValues = null,
+            CoordinateSystemMode coordinateMode = CoordinateSystemMode.Shared,
+            double? pinMetersX = null,
+            double? pinMetersY = null,
+            double? pinMetersZ = null,
+            IssueCameraPose cameraPose = null,
+            IEnumerable<IssueElementRef> elementRefs = null)
         {
             if (id == Guid.Empty)
             {
@@ -297,6 +320,10 @@ namespace BIMIssueManager.AddIn.Domain
             SetWatchers(watchers);
             SetCustomFieldValues(customFieldValues);
             SetPinPosition(pinX, pinY, pinZ);
+            SetCoordinateMode(coordinateMode);
+            SetPinMeters(pinMetersX, pinMetersY, pinMetersZ);
+            SetCameraPose(cameraPose);
+            SetElementRefs(elementRefs);
         }
 
         internal void AssignIssueNumber(long issueNumber)
@@ -460,6 +487,56 @@ namespace BIMIssueManager.AddIn.Domain
             PinX = null;
             PinY = null;
             PinZ = null;
+        }
+
+        public void SetCoordinateMode(CoordinateSystemMode mode)
+        {
+            CoordinateMode = Enum.IsDefined(typeof(CoordinateSystemMode), mode)
+                ? mode
+                : CoordinateSystemMode.Shared;
+        }
+
+        public void SetPinMeters(double? pinMetersX, double? pinMetersY, double? pinMetersZ)
+        {
+            if (pinMetersX.HasValue && pinMetersY.HasValue && pinMetersZ.HasValue
+                && IssueCameraPose.IsFinite(pinMetersX.Value)
+                && IssueCameraPose.IsFinite(pinMetersY.Value)
+                && IssueCameraPose.IsFinite(pinMetersZ.Value))
+            {
+                PinMetersX = pinMetersX;
+                PinMetersY = pinMetersY;
+                PinMetersZ = pinMetersZ;
+                return;
+            }
+
+            PinMetersX = null;
+            PinMetersY = null;
+            PinMetersZ = null;
+        }
+
+        public void SetCameraPose(IssueCameraPose cameraPose)
+        {
+            CameraPose = cameraPose != null && cameraPose.IsValid()
+                ? cameraPose.Clone()
+                : null;
+        }
+
+        public void SetElementRefs(IEnumerable<IssueElementRef> elementRefs)
+        {
+            ElementRefs = SpatialMetadataSerializer.NormalizeElementRefs(elementRefs);
+        }
+
+        public void CopySpatialMetadataFrom(Issue source)
+        {
+            if (source == null)
+            {
+                return;
+            }
+
+            SetCoordinateMode(source.CoordinateMode);
+            SetPinMeters(source.PinMetersX, source.PinMetersY, source.PinMetersZ);
+            SetCameraPose(source.CameraPose);
+            SetElementRefs(source.ElementRefs);
         }
 
         private static DateTime? NormalizeDueDate(DateTime? dueDate)

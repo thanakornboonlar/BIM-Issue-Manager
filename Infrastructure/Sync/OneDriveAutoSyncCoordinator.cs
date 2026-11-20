@@ -1,0 +1,534 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Threading;
+using BIMIssueManager.AddIn.Domain;
+using BIMIssueManager.AddIn.Infrastructure.SQLite;
+
+namespace BIMIssueManager.AddIn.Infrastructure.Sync
+{
+    internal sealed class OneDriveAutoSyncCoordinator : IDisposable
+    {
+        private const int PushDebounceMs = 4000;
+        private const int PullWatcherDebounceMs = 1500;
+        private const int PullPollIntervalMs = 15000;
+        private const int PullInitialDelayMs = 2000;
+
+        private readonly IssueDatabase _database;
+        private readonly IssueSyncService _syncService;
+        private readonly OneDriveSyncBinding _binding;
+        private readonly string _modelKey;
+        private readonly string _modelDisplayName;
+        private readonly Action<OneDriveSyncBinding> _persistBinding;
+        private readonly object _syncGate = new object();
+        private readonly HashSet<string> _processedFiles = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        private FileSystemWatcher _watcher;
+        private Timer _pushDebounceTimer;
+        private Timer _pullWatcherDebounceTimer;
+        private Timer _pullPollTimer;
+        private volatile bool _hasPendingLocalPush;
+        private bool _disposed;
+        private ChannelSyncSnapshot _snapshot;
+
+        public event EventHandler<ChannelSyncSnapshot> StatusChanged;
+        public event EventHandler<ChannelSyncRunResult> RemoteChangesApplied;
+
+        public OneDriveSyncBinding Binding => _binding;
+
+        public ChannelSyncSnapshot CurrentSnapshot
+        {
+            get
+            {
+                lock (_syncGate)
+                {
+                    return new ChannelSyncSnapshot
+                    {
+                        Status = _snapshot.Status,
+                        LastSyncedAtUtc = _snapshot.LastSyncedAtUtc,
+                        SummaryText = _snapshot.SummaryText,
+                        LastError = _snapshot.LastError,
+                        PendingConflictFiles = _snapshot.PendingConflictFiles.ToList()
+                    };
+                }
+            }
+        }
+
+        public OneDriveAutoSyncCoordinator(
+            IssueDatabase database,
+            IssueSyncService syncService,
+            OneDriveSyncBinding binding,
+            string modelKey,
+            string modelDisplayName,
+            Action<OneDriveSyncBinding> persistBinding,
+            bool enableBackgroundTimers = true)
+        {
+            _database = database ?? throw new ArgumentNullException(nameof(database));
+            _syncService = syncService ?? throw new ArgumentNullException(nameof(syncService));
+            _binding = (binding ?? throw new ArgumentNullException(nameof(binding))).Clone();
+            _modelKey = modelKey ?? string.Empty;
+            _modelDisplayName = modelDisplayName ?? string.Empty;
+            _persistBinding = persistBinding;
+
+            _snapshot = new ChannelSyncSnapshot
+            {
+                Status = _binding.AutoSyncEnabled ? ChannelAutoSyncStatus.Synced : ChannelAutoSyncStatus.Disabled
+            };
+
+            _database.LocalDataMutated += OnLocalDataMutated;
+
+            if (enableBackgroundTimers && _binding.AutoSyncEnabled)
+            {
+                _pushDebounceTimer = new Timer(_ => TryBackgroundPush(), null, Timeout.Infinite, Timeout.Infinite);
+                _pullWatcherDebounceTimer = new Timer(_ => TryBackgroundPull(), null, Timeout.Infinite, Timeout.Infinite);
+                _pullPollTimer = new Timer(_ => TryBackgroundPull(), null, PullInitialDelayMs, PullPollIntervalMs);
+                StartFileWatcher();
+            }
+        }
+
+        public ChannelSyncRunResult SyncNow(bool forceFullBaselinePush = false)
+        {
+            var pullResult = PullPendingNow();
+            if (!forceFullBaselinePush && !string.IsNullOrWhiteSpace(pullResult.ErrorMessage))
+            {
+                return pullResult;
+            }
+
+            if (PushPendingNow(forceFullBaselinePush))
+            {
+                pullResult.PushedDelta = true;
+            }
+
+            return pullResult;
+        }
+
+        public ChannelSyncRunResult PullPendingNow()
+        {
+            var runResult = new ChannelSyncRunResult();
+            var raiseRemote = false;
+
+            lock (_syncGate)
+            {
+                if (_disposed)
+                {
+                    return runResult;
+                }
+
+                if (!Directory.Exists(_binding.FolderPath))
+                {
+                    UpdateSnapshotLocked(ChannelAutoSyncStatus.Offline, null, null, Array.Empty<string>());
+                    runResult.ErrorMessage = "OneDrive sync folder is currently unreachable.";
+                    return runResult;
+                }
+
+                if (_database.IsReadOnly)
+                {
+                    UpdateSnapshotLocked(ChannelAutoSyncStatus.Error, null, "Database is read-only.", Array.Empty<string>());
+                    runResult.ErrorMessage = _database.ReadOnlyReason;
+                    return runResult;
+                }
+
+                UpdateSnapshotLocked(ChannelAutoSyncStatus.Syncing, null, null, _snapshot.PendingConflictFiles);
+                DateTime? maxSeenUpdatedUtc = null;
+                var hadUnpushedLocalBeforePull = _database.GetAll().Any(i =>
+                    i.IsPublished
+                    && (!_binding.LastPushWatermarkUtc.HasValue || i.UpdatedAtUtc > _binding.LastPushWatermarkUtc.Value));
+
+                try
+                {
+                    var packageFiles = OneDriveSyncChannelStore.EnumerateOrderedPackageFiles(_binding.FolderPath);
+                    foreach (var file in packageFiles)
+                    {
+                        if (_processedFiles.Contains(file))
+                        {
+                            continue;
+                        }
+
+                        if (!TryCanOpenRead(file))
+                        {
+                            continue;
+                        }
+
+                        try
+                        {
+                            var applyResult = _syncService.TryAutoApplyChannelPackage(
+                                file,
+                                _modelKey,
+                                _modelDisplayName,
+                                _binding.ChannelId,
+                                _binding.LastPushWatermarkUtc);
+
+                            switch (applyResult.Status)
+                            {
+                                case ChannelPackageApplyStatus.SkippedOwnPackage:
+                                case ChannelPackageApplyStatus.AlreadyApplied:
+                                    _processedFiles.Add(file);
+                                    break;
+
+                                case ChannelPackageApplyStatus.WrongChannel:
+                                    _processedFiles.Add(file);
+                                    break;
+
+                                case ChannelPackageApplyStatus.ConflictDeferred:
+                                    runResult.ConflictsDeferred += applyResult.ConflictCount;
+                                    runResult.PendingConflictFiles.Add(file);
+                                    break;
+
+                                case ChannelPackageApplyStatus.Applied:
+                                    _processedFiles.Add(file);
+                                    runResult.PackagesApplied++;
+                                    if (applyResult.MergeResult != null)
+                                    {
+                                        runResult.AddedCount += applyResult.MergeResult.AddedCount;
+                                        runResult.UpdatedCount += applyResult.MergeResult.UpdatedCount;
+                                        runResult.DeletedCount += applyResult.MergeResult.DeletedCount;
+                                        runResult.CommentsAppended += applyResult.MergeResult.CommentsAppended;
+                                        runResult.ImagesAdded += applyResult.MergeResult.ImagesAdded;
+                                        runResult.AttachmentsAdded += applyResult.MergeResult.AttachmentsAdded;
+                                    }
+                                    break;
+                            }
+                        }
+                        catch (IOException)
+                        {
+                            // OneDrive client may still be downloading or finalizing this package.
+                        }
+                        catch (UnauthorizedAccessException)
+                        {
+                        }
+                    }
+
+                    if (runResult.PackagesApplied > 0 && !_hasPendingLocalPush && !hadUnpushedLocalBeforePull)
+                    {
+                        var allLocal = _database.GetAll();
+                        foreach (var issue in allLocal)
+                        {
+                            if (!maxSeenUpdatedUtc.HasValue || issue.UpdatedAtUtc > maxSeenUpdatedUtc.Value)
+                            {
+                                maxSeenUpdatedUtc = issue.UpdatedAtUtc;
+                            }
+                        }
+
+                        var candidateWatermark = DateTime.UtcNow;
+                        if (maxSeenUpdatedUtc.HasValue && maxSeenUpdatedUtc.Value > candidateWatermark)
+                        {
+                            candidateWatermark = maxSeenUpdatedUtc.Value;
+                        }
+
+                        if (!_binding.LastPushWatermarkUtc.HasValue || candidateWatermark > _binding.LastPushWatermarkUtc.Value)
+                        {
+                            _binding.LastPushWatermarkUtc = candidateWatermark;
+                            PersistBindingSafe();
+                        }
+                    }
+
+                    raiseRemote = runResult.AddedCount + runResult.UpdatedCount + runResult.DeletedCount
+                        + runResult.CommentsAppended + runResult.ImagesAdded + runResult.AttachmentsAdded > 0;
+
+                    var status = runResult.PendingConflictFiles.Count > 0
+                        ? ChannelAutoSyncStatus.Conflict
+                        : (_binding.AutoSyncEnabled ? ChannelAutoSyncStatus.Synced : ChannelAutoSyncStatus.Disabled);
+
+                    UpdateSnapshotLocked(status, DateTime.UtcNow, null, runResult.PendingConflictFiles);
+                }
+                catch (Exception ex)
+                {
+                    runResult.ErrorMessage = ex.Message;
+                    UpdateSnapshotLocked(ChannelAutoSyncStatus.Error, null, ex.Message, runResult.PendingConflictFiles);
+                }
+            }
+
+            if (raiseRemote)
+            {
+                try { RemoteChangesApplied?.Invoke(this, runResult); }
+                catch { }
+            }
+
+            return runResult;
+        }
+
+        public bool PushPendingNow(bool forceFullBaseline = false)
+        {
+            lock (_syncGate)
+            {
+                if (_disposed || _database.IsReadOnly)
+                {
+                    return false;
+                }
+
+                if (!Directory.Exists(_binding.FolderPath))
+                {
+                    UpdateSnapshotLocked(ChannelAutoSyncStatus.Offline, null, null, _snapshot.PendingConflictFiles);
+                    return false;
+                }
+
+                try
+                {
+                    var scope = forceFullBaseline ? SyncExportScope.AllPublished : SyncExportScope.IncrementalDelta;
+                    var sinceUtc = forceFullBaseline ? (DateTime?)null : _binding.LastPushWatermarkUtc;
+                    var preview = _syncService.BuildExportManifest(
+                        scope,
+                        null,
+                        sinceUtc,
+                        false,
+                        false,
+                        true,
+                        _modelDisplayName,
+                        _modelKey,
+                        _binding.ChannelId,
+                        _binding.CoordinateMode);
+
+                    if (preview.Issues.Count == 0 && preview.Tombstones.Count == 0)
+                    {
+                        _hasPendingLocalPush = false;
+                        UpdateSnapshotLocked(
+                            _snapshot.PendingConflictFiles.Count > 0 ? ChannelAutoSyncStatus.Conflict : ChannelAutoSyncStatus.Synced,
+                            DateTime.UtcNow,
+                            null,
+                            _snapshot.PendingConflictFiles);
+                        return false;
+                    }
+
+                    UpdateSnapshotLocked(ChannelAutoSyncStatus.Syncing, null, null, _snapshot.PendingConflictFiles);
+                    var outputPath = OneDriveSyncChannelStore.BuildDeltaPackagePath(
+                        _binding.FolderPath,
+                        Environment.UserName,
+                        preview.PackageId,
+                        DateTime.UtcNow);
+
+                    var exported = _syncService.ExportPackage(
+                        outputPath,
+                        scope,
+                        null,
+                        sinceUtc,
+                        true,
+                        true,
+                        true,
+                        _modelDisplayName,
+                        _modelKey,
+                        _binding.ChannelId,
+                        _binding.CoordinateMode);
+
+                    _processedFiles.Add(outputPath);
+                    var nextWatermark = exported.CreatedAtUtc;
+                    foreach (var rec in exported.Issues)
+                    {
+                        if (rec?.Issue != null && rec.Issue.UpdatedAtUtc > nextWatermark)
+                        {
+                            nextWatermark = rec.Issue.UpdatedAtUtc;
+                        }
+                    }
+
+                    _binding.LastPushWatermarkUtc = nextWatermark;
+                    _hasPendingLocalPush = false;
+                    PersistBindingSafe();
+
+                    UpdateSnapshotLocked(
+                        _snapshot.PendingConflictFiles.Count > 0 ? ChannelAutoSyncStatus.Conflict : ChannelAutoSyncStatus.Synced,
+                        DateTime.UtcNow,
+                        null,
+                        _snapshot.PendingConflictFiles);
+                    return true;
+                }
+                catch (IOException ex)
+                {
+                    UpdateSnapshotLocked(ChannelAutoSyncStatus.Offline, null, ex.Message, _snapshot.PendingConflictFiles);
+                    return false;
+                }
+                catch (UnauthorizedAccessException ex)
+                {
+                    UpdateSnapshotLocked(ChannelAutoSyncStatus.Error, null, ex.Message, _snapshot.PendingConflictFiles);
+                    return false;
+                }
+                catch (Exception ex)
+                {
+                    UpdateSnapshotLocked(ChannelAutoSyncStatus.Error, null, ex.Message, _snapshot.PendingConflictFiles);
+                    return false;
+                }
+            }
+        }
+
+        public void MarkLocalDirtyAndSchedulePush()
+        {
+            if (_disposed || !_binding.AutoSyncEnabled)
+            {
+                return;
+            }
+
+            _hasPendingLocalPush = true;
+            try
+            {
+                _pushDebounceTimer?.Change(PushDebounceMs, Timeout.Infinite);
+            }
+            catch (ObjectDisposedException)
+            {
+            }
+        }
+
+        private void OnLocalDataMutated(object sender, EventArgs e)
+        {
+            MarkLocalDirtyAndSchedulePush();
+        }
+
+        private void StartFileWatcher()
+        {
+            try
+            {
+                var packagesDir = Path.Combine(_binding.FolderPath, OneDriveSyncChannelStore.PackagesDirectoryName);
+                if (!Directory.Exists(packagesDir))
+                {
+                    return;
+                }
+
+                _watcher = new FileSystemWatcher(packagesDir, "*.bimsync")
+                {
+                    NotifyFilter = NotifyFilters.FileName | NotifyFilters.LastWrite | NotifyFilters.Size,
+                    IncludeSubdirectories = false,
+                    EnableRaisingEvents = true
+                };
+                _watcher.Created += OnPackageFileEvent;
+                _watcher.Changed += OnPackageFileEvent;
+                _watcher.Renamed += OnPackageFileEvent;
+            }
+            catch
+            {
+                DisposeWatcher();
+            }
+        }
+
+        private void OnPackageFileEvent(object sender, FileSystemEventArgs e)
+        {
+            if (_disposed || !_binding.AutoSyncEnabled)
+            {
+                return;
+            }
+
+            try
+            {
+                _pullWatcherDebounceTimer?.Change(PullWatcherDebounceMs, Timeout.Infinite);
+            }
+            catch (ObjectDisposedException)
+            {
+            }
+        }
+
+        private void TryBackgroundPull()
+        {
+            if (_disposed || !_binding.AutoSyncEnabled)
+            {
+                return;
+            }
+
+            try
+            {
+                PullPendingNow();
+            }
+            catch
+            {
+            }
+        }
+
+        private void TryBackgroundPush()
+        {
+            if (_disposed || !_binding.AutoSyncEnabled || !_hasPendingLocalPush)
+            {
+                return;
+            }
+
+            try
+            {
+                PushPendingNow(false);
+            }
+            catch
+            {
+            }
+        }
+
+        private void PersistBindingSafe()
+        {
+            try
+            {
+                _persistBinding?.Invoke(_binding.Clone());
+            }
+            catch
+            {
+            }
+        }
+
+        private void UpdateSnapshotLocked(
+            ChannelAutoSyncStatus status,
+            DateTime? syncedAtUtc,
+            string error,
+            IEnumerable<string> conflictFiles)
+        {
+            _snapshot = new ChannelSyncSnapshot
+            {
+                Status = status,
+                LastSyncedAtUtc = syncedAtUtc ?? _snapshot?.LastSyncedAtUtc,
+                LastError = error ?? string.Empty,
+                PendingConflictFiles = (conflictFiles ?? Array.Empty<string>()).ToList()
+            };
+
+            var copy = new ChannelSyncSnapshot
+            {
+                Status = _snapshot.Status,
+                LastSyncedAtUtc = _snapshot.LastSyncedAtUtc,
+                LastError = _snapshot.LastError,
+                PendingConflictFiles = _snapshot.PendingConflictFiles.ToList()
+            };
+
+            try { StatusChanged?.Invoke(this, copy); }
+            catch { }
+        }
+
+        private static bool TryCanOpenRead(string path)
+        {
+            try
+            {
+                using (var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read))
+                {
+                    return stream.Length > 0;
+                }
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
+        private void DisposeWatcher()
+        {
+            if (_watcher != null)
+            {
+                _watcher.EnableRaisingEvents = false;
+                _watcher.Created -= OnPackageFileEvent;
+                _watcher.Changed -= OnPackageFileEvent;
+                _watcher.Renamed -= OnPackageFileEvent;
+                _watcher.Dispose();
+                _watcher = null;
+            }
+        }
+
+        public void Dispose()
+        {
+            lock (_syncGate)
+            {
+                if (_disposed)
+                {
+                    return;
+                }
+
+                _disposed = true;
+                _database.LocalDataMutated -= OnLocalDataMutated;
+                DisposeWatcher();
+                _pushDebounceTimer?.Dispose();
+                _pushDebounceTimer = null;
+                _pullWatcherDebounceTimer?.Dispose();
+                _pullWatcherDebounceTimer = null;
+                _pullPollTimer?.Dispose();
+                _pullPollTimer = null;
+            }
+        }
+    }
+}

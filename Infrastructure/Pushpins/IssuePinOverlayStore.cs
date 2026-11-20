@@ -122,7 +122,8 @@ namespace BIMIssueManager.AddIn.Infrastructure.Pushpins
             double x,
             double y,
             double z,
-            string elementName)
+            string elementName,
+            IEnumerable<IssueElementRef> elementRefs = null)
         {
             Mode = mode;
             TargetIssueId = targetIssueId;
@@ -130,6 +131,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.Pushpins
             Y = y;
             Z = z;
             ElementName = elementName ?? string.Empty;
+            ElementRefs = SpatialMetadataSerializer.NormalizeElementRefs(elementRefs);
         }
 
         public PinPlacementMode Mode { get; }
@@ -138,6 +140,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.Pushpins
         public double Y { get; }
         public double Z { get; }
         public string ElementName { get; }
+        public IReadOnlyList<IssueElementRef> ElementRefs { get; }
     }
 
     internal static class IssuePinOverlayStore
@@ -484,7 +487,8 @@ namespace BIMIssueManager.AddIn.Infrastructure.Pushpins
             double x,
             double y,
             double z,
-            string elementName)
+            string elementName,
+            IEnumerable<IssueElementRef> elementRefs = null)
         {
             if (!IsFinitePoint(x, y, z))
             {
@@ -522,7 +526,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.Pushpins
                 return null;
             }
 
-            return new PinPlacementResult(mode, targetIssueId, x, y, z, elementName);
+            return new PinPlacementResult(mode, targetIssueId, x, y, z, elementName, elementRefs);
         }
 
         private static Document TryGetPlacementDocument()

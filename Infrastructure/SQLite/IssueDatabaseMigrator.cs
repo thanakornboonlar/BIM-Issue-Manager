@@ -41,6 +41,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
                         case 15: MigrateVersion15To16(connection, transaction); break;
                         case 16: MigrateVersion16To17(connection, transaction); break;
                         case 17: MigrateVersion17To18(connection, transaction, owner); break;
+                        case 18: MigrateVersion18To19(connection, transaction); break;
                         default:
                             throw new InvalidDataException("No migration exists for schema version " + version + ".");
                     }
@@ -95,6 +96,27 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
                 origins.Transaction = transaction;
                 origins.CommandText = "UPDATE DeletedIssueTombstones SET OriginDatabase=(SELECT DatabaseId FROM DatabaseOwner), OriginModel=(SELECT ModelId FROM DatabaseOwner)";
                 origins.ExecuteNonQuery();
+            }
+        }
+
+        /// <summary>
+        /// Schema v19: Adds cross-application spatial metadata columns on Issues
+        /// (CoordinateMode, normalized PinMetersX/Y/Z, CameraJson, ElementRefsJson).
+        /// </summary>
+        private static void MigrateVersion18To19(SQLiteConnection connection, SQLiteTransaction transaction)
+        {
+            using (var cmd = connection.CreateCommand())
+            {
+                cmd.Transaction = transaction;
+                cmd.CommandText =
+                    @"ALTER TABLE Issues ADD COLUMN CoordinateMode TEXT NOT NULL DEFAULT 'Shared';
+                      ALTER TABLE Issues ADD COLUMN PinMetersX REAL NULL;
+                      ALTER TABLE Issues ADD COLUMN PinMetersY REAL NULL;
+                      ALTER TABLE Issues ADD COLUMN PinMetersZ REAL NULL;
+                      ALTER TABLE Issues ADD COLUMN CameraJson TEXT NULL;
+                      ALTER TABLE Issues ADD COLUMN ElementRefsJson TEXT NULL;
+                      UPDATE SchemaInfo SET Version = 19 WHERE Id = 1;";
+                cmd.ExecuteNonQuery();
             }
         }
 

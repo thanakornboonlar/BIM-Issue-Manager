@@ -8,12 +8,12 @@
 
 | Version | ไฮไลต์หลัก | Schema | ตัวติดตั้ง (Installer) |
 |---|---|---:|---|
-| **v2.4.5.3** | ปรับคอลัมน์ตาราง **BIM Meeting Pack** ทั้ง 3 แท็บให้ขยาย **ชิดขอบขวาเต็มพื้นที่ (`Fill`)** และเพิ่มคอลัมน์ **ลำดับ (`#`) + ปุ่ม `+ เพิ่มรายชื่อ` / `↑` / `↓`** รันเลขใหม่อัตโนมัติในหน้า **Minutes & Attendees** | v18 | `BIMIssueManager-Setup-2.4.5.3.exe` |
+| **v2.4.5.3** | ปรับคอลัมน์ตาราง **BIM Meeting Pack** + **Phase A: OneDrive Auto-Sync Channel (`.bimsync`)** + **Phase B: CameraPose (Meters), Revit Element Refs, Schema v19 & แถบ Revit Element IDs** | v19 | `BIMIssueManager-Setup-2.4.5.3.exe` |
 | **v2.4.5.2** | หน้าต่างดูรูปภาพ (**Double Click ดูรูป**) เพิ่มปุ่ม **`Manage Images` ชิดซ้าย + `Close` ชิดขวาสุด**, แถบปุ่มกระชับ + Responsive **`More ▾`** และสลับเข้าโหมดจัดการรูปภาพได้ทันที | v18 | `BIMIssueManager-Setup-2.4.5.2.exe` |
 | **v2.4.5.1** | ปรับสถานะ **Issue `Open`** ให้เปลี่ยนสถานะ Clash ใน Navisworks เป็น **`Active` เท่านั้น** (`New` → `Active` อัตโนมัติเมื่อ Push/สร้าง/Import/Sync โดยยัง Pull `New`/`Active` → `Open` ได้ตามเดิม) | v18 | `BIMIssueManager-Setup-2.4.5.1.exe` |
 | **v2.4.5.0** | ยกระดับ **BIM Meeting Pack (`.xlsx`)**: ดีไซน์รายงาน Navy Corporate & รูปแบบ `Place in cell`, เพิ่มอาคารจาก **Clash `.xml` โดยตรง** พร้อมป้องกันทับแถว Active, จัดการ/เลือกหลายบทบาทจาก **Roles Directory**, กู้คืนบรรทัด Purpose และเพิ่ม/ย้าย ↑↓/ลบวาระประชุมพร้อมรันเลขใหม่อัตโนมัติ | v18 | `BIMIssueManager-Setup-2.4.5.0.exe` |
 | **v2.4.4.0** | เพิ่มเมนู **Filter ด้วยสาเหตุหลัก (`สาเหตุหลัก ▾` / `Root cause ▾`)** แบบ Multi-select (ค่ามาตรฐาน, ค่าพิมพ์เอง และไม่ระบุ), รองรับ Responsive Overflow เข้า `เพิ่มเติม ▾` และบันทึกใน `SavedFilterViews` | v18 | `BIMIssueManager-Setup-2.4.4.0.exe` |
-| **v2.4.3.0** | แผงรายละเอียดแสดง Root cause เป็นข้อความ แก้สาเหตุจาก Edit รายตัว + ปรับ Responsive Priority+ Overflow (กางครบเมื่อกว้าง / ยุบเข้า More ทีละปุ่มเมื่อแคบ) ทั้งแถบ Toolbar, Saved Views, Filters (8 ตัว) และปุ่ม Details ด้านล่าง | v18 | `BIMIssueManager-Setup-2.4.3.0.exe` |
+| **v2.4.3.0** | แผงรายละเอียดแสดง Root cause เป็นข้อความ แก้สาเหตุจาก Edit รายตัว + ปรับ Responsive Priority+ Overflow ทั้ง 4 แถบ | v18 | `BIMIssueManager-Setup-2.4.3.0.exe` |
 | **v2.4.2.0** | คลิกขวาที่การ์ดหรือตาราง Issue เพื่อแก้ไข ดูประวัติ จัดการรูป บันทึกหรือไปที่ Viewpoint และลบ Issue | v18 | `BIMIssueManager-Setup-2.4.2.0.exe` |
 | **v2.4.1.0** | ปุ่ม ↗ เลือกแถว Clash หรือ Group ในหน้า Results และไปยัง Saved Viewpoint ของ Issue | v18 | `BIMIssueManager-Setup-2.4.1.0.exe` |
 | **v2.4.0.0** | **Schema v18 Reliability, Deterministic Ownership & Operation Recovery**: กู้คืนไฟล์/เอกสารหลังแครช (`MediaJournal`, `StorageRecovery`, `DocumentRecovery`), ระบบเจ้าของโมเดล/ฐานข้อมูล (Move/Reconnect/Clone), Backup v2 & Sync v2 | v18 | `BIMIssueManager-Setup-2.4.0.0.exe` |
@@ -42,6 +42,13 @@
   - เปิดใช้ `AutoSizeColumnsMode = DataGridViewAutoSizeColumnsMode.Fill` พร้อมสัดส่วน `FillWeight` + `MinimumWidth` และคงคอลัมน์แคบ (`Use`, `#`, `Minutes`) เป็นความกว้างตายตัว ทำให้ตารางทั้ง 3 แท็บ (`Buildings`, `Agenda`, `Attendees`) ขยายเต็มชิดขอบขวาโดยไม่มีช่องว่างขาวเหลือแม้ขยายหน้าต่าง
 - **เพิ่มระบบจัดลำดับหน้า `3. Minutes & Attendees`**:
   - เพิ่ม `Order` ใน `MeetingAttendee` และคอลัมน์ **`ลำดับ (#)`** (อ่านอย่างเดียว) บน `_attendeesGrid` พร้อมปุ่ม **`+ เพิ่มรายชื่อ` (`+ Add Attendee`)**, **`↑`**, **`↓`** และเมนูคลิกขวาสำหรับ เพิ่ม / ย้ายขึ้น-ลง / ลบ โดยรันเลข `1, 2, 3...` ใหม่อัตโนมัติทุกการเปลี่ยนแปลง (ทั้งเพิ่มจากปุ่มและจาก `Roles Directory`)
+- **Phase A: OneDrive Auto-Sync Channel (`.bimsync`)**:
+  - เพิ่มช่องทางซิงก์ผ่านโฟลเดอร์ OneDrive / SharePoint ใน `SyncHubForm` + `OneDriveSyncChannelStore` / `OneDriveAutoSyncCoordinator` พร้อม Auto-Push (Debounce 4 วินาที), Auto-Pull (FileSystemWatcher + Poll 15 วินาที), Auto Re-number เลข `ISSUE-001` เมื่อเลขชน, Compact Channel และStatus Badge คลิกได้บน DockPane
+- **Phase B: Camera Pose (Meters) + Revit Element Refs + SQLite Schema v19 + แถบ Revit Element IDs**:
+  - **Domain & SQLite Schema v19**: เพิ่ม `IssueCameraPose` (ตำแหน่ง ทิศทาง กล้อง FOV/Scale และ `SectionBox` หน่วยเมตร), `IssueElementRef` (`Role`, `SourceModelFile`, `RevitUniqueId`, `RevitElementId`, `CategoryName`, `ElementName`), `PinMetersX/Y/Z` และ `CoordinateMode` (`Shared` เริ่มต้น) พร้อมตัวแปลง JSON แบบ Zero-dependency และ Migration v18 → v19 + Backup validation
+  - **Navisworks Spatial & Revit Element Extractor (`NavisworksSpatialExtractor`)**: ดึงมุมกล้อง (แปลงเป็นเมตร), Section Box (~2.5 ม. รอบจุดชน/Pin) และ Revit Element ID / UniqueId / ชื่อไฟล์ต้นทาง `.nwc` จาก Clash Detective, Pin Picker, Batch Clash/Viewpoint Import, BCF Import และการบันทึก Viewpoint
+  - **`.bimsync` Manifest Extensions**: ส่ง/รับ `<CoordinateMode>`, `<PinMeters*>`, `<Camera>`, `<ElementRefs>` ใน `sync-manifest.xml` พร้อม Merging ที่ไม่ลบข้อมูล 3D เดิมหากแพ็กเกจปลายทางไม่ได้แนบมา
+  - **แถบ `ชิ้นงาน Revit (Element IDs)` ใน Navisworks Details Panel**: แสดงสรุป Element IDs + ไอคอน 📷, Tooltip รายละเอียด UniqueId/Camera/SectionBox และคลิกเพื่อคัดลอก IDs สำหรับ `Select by ID` ใน Revit ได้ทันที
 
 ### **v2.4.5.2** (2026-11-20) — Compact Responsive Image Viewer & In-Place Manage Mode Switch
 - **เพิ่มปุ่ม `Manage Images` / `จัดการรูปภาพ` ในหน้าต่างดูรูป (`IssueImagesForm`)**:

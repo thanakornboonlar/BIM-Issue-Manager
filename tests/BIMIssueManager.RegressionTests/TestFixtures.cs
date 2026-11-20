@@ -17,7 +17,7 @@ namespace BIMIssueManager.RegressionTests
             var path = Path.Combine(scope.Root, Guid.NewGuid().ToString("N") + ".db");
             var scripts = Directory.GetFiles(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "Fixtures"), "*.sql")
                 .OrderBy(file => file, StringComparer.Ordinal).ToArray();
-            Equal(18, scripts.Length);
+            Equal(19, scripts.Length);
             for (var schema = 1; schema <= version; schema++)
             {
                 Execute(path, File.ReadAllText(scripts[schema - 1]));
@@ -48,7 +48,7 @@ namespace BIMIssueManager.RegressionTests
                     + "INSERT INTO SyncHistoryLog (Id,Direction,OccurredAtUtc) VALUES ('" + ImageId + "','Export','" + Stamp + "');"
                     + "INSERT INTO DeletedIssueTombstones (IssueId,DeletedAtUtc) VALUES ('" + ImageId + "','" + Stamp + "');");
             }
-            if (version == 18)
+            if (version >= 18)
             {
                 using var connection = Open(path);
                 using var transaction = connection.BeginTransaction();
@@ -85,10 +85,27 @@ namespace BIMIssueManager.RegressionTests
 
         private static void AssertCurrent(string path)
         {
-            Equal(18, IssueDatabase.CurrentSchemaVersion);
-            Equal(18L, Scalar(path, "SELECT Version FROM SchemaInfo"));
+            Equal(19, IssueDatabase.CurrentSchemaVersion);
+            Equal(19L, Scalar(path, "SELECT Version FROM SchemaInfo"));
             Equal("ok", Scalar(path, "PRAGMA integrity_check;"));
             Equal(1L, Scalar(path, "SELECT COUNT(*) FROM sqlite_master WHERE name='ClashTestSnapshots'"));
+            var columns = new System.Collections.Generic.HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            using (var connection = Open(path))
+            using (var cmd = connection.CreateCommand())
+            {
+                cmd.CommandText = "PRAGMA table_info(Issues);";
+                using (var reader = cmd.ExecuteReader())
+                {
+                    while (reader.Read())
+                    {
+                        columns.Add(reader.GetString(1));
+                    }
+                }
+            }
+            foreach (var col in new[] { "CoordinateMode", "PinMetersX", "PinMetersY", "PinMetersZ", "CameraJson", "ElementRefsJson" })
+            {
+                True(columns.Contains(col), "Missing v19 column: " + col);
+            }
         }
 
         private static string ImageRelativePath() => "images/" + IssueId + "/" + ImageId + ".png";

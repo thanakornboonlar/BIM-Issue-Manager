@@ -13,7 +13,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
 {
     public sealed class IssueDatabase : IDisposable
     {
-        internal const int CurrentSchemaVersion = 18;
+        internal const int CurrentSchemaVersion = 19;
         private readonly string _connectionString;
         private readonly string _readOnlyConnectionString;
         private readonly object _gate = new object();
@@ -22,7 +22,10 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
         private bool _disposed;
         private bool _initialized;
         private int _writeDepth;
+        private int _suppressMutationDepth;
+        private bool _localWriteOccurredInScope;
         private FileStream _localOperationLock;
+        internal event EventHandler LocalDataMutated;
         internal string RecoverySession { get; } = Guid.NewGuid().ToString("N");
 
         internal DatabaseOwner Owner { get; private set; }
@@ -292,6 +295,26 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
             }
         }
 
+        internal IDisposable SuppressLocalMutationNotifications()
+        {
+            System.Threading.Interlocked.Increment(ref _suppressMutationDepth);
+            return new MutationSuppressionScope(this);
+        }
+
+        private sealed class MutationSuppressionScope : IDisposable
+        {
+            private IssueDatabase _db;
+            internal MutationSuppressionScope(IssueDatabase database) { _db = database; }
+            public void Dispose()
+            {
+                var db = System.Threading.Interlocked.Exchange(ref _db, null);
+                if (db != null)
+                {
+                    System.Threading.Interlocked.Decrement(ref db._suppressMutationDepth);
+                }
+            }
+        }
+
         private sealed class Operation : IDisposable
         {
             private IssueDatabase db;
@@ -299,11 +322,29 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
             public void Dispose()
             {
                 if (db == null) return;
+                var database = db;
+                var raiseMutated = false;
                 try
                 {
-                    if (--db._writeDepth == 0) { db._localOperationLock?.Dispose(); db._localOperationLock = null; }
+                    if (--database._writeDepth == 0)
+                    {
+                        database._localOperationLock?.Dispose();
+                        database._localOperationLock = null;
+                        raiseMutated = database._localWriteOccurredInScope && !database._disposed;
+                        database._localWriteOccurredInScope = false;
+                    }
                 }
-                finally { System.Threading.Monitor.Exit(db._gate); db = null; }
+                finally
+                {
+                    System.Threading.Monitor.Exit(database._gate);
+                    db = null;
+                }
+
+                if (raiseMutated)
+                {
+                    try { database.LocalDataMutated?.Invoke(database, EventArgs.Empty); }
+                    catch { }
+                }
             }
         }
 
@@ -624,6 +665,22 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
         internal bool VerifySyncPackage(Guid package, string digest, bool register) =>
             VerifyDigest("SyncPackages", package, digest, register, "Package ID already belongs to different content.");
 
+        internal bool TryGetSyncPackageDigest(Guid package, out string digest)
+        {
+            digest = null;
+            if (package == Guid.Empty)
+            {
+                return false;
+            }
+
+            using var connection = OpenConnection();
+            using var command = connection.CreateCommand();
+            command.CommandText = "SELECT Digest FROM SyncPackages WHERE Id = @id LIMIT 1;";
+            command.Parameters.AddWithValue("@id", package.ToString("D"));
+            digest = command.ExecuteScalar() as string;
+            return digest != null;
+        }
+
         internal void VerifyBcfTopic(Guid topic, string digest, bool register) =>
             VerifyDigest("BcfTopics", topic, digest, register, "BCF topic identity conflict for " + topic);
 
@@ -904,7 +961,13 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
                           IssueType = @IssueType,
                           IssueSubtype = @IssueSubtype,
                           StartDate = @StartDate,
-                          IsPublished = @IsPublished
+                          IsPublished = @IsPublished,
+                          CoordinateMode = @CoordinateMode,
+                          PinMetersX = @PinMetersX,
+                          PinMetersY = @PinMetersY,
+                          PinMetersZ = @PinMetersZ,
+                          CameraJson = @CameraJson,
+                          ElementRefsJson = @ElementRefsJson
                       WHERE Id = @Id;";
                 AddIssueParameters(command, issue, false);
 
@@ -1327,6 +1390,111 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
                                 previousReference,
                                 newReference)
                         });
+                }
+
+                transaction.Commit();
+            }
+        }
+
+        public void UpdateSpatialMetadata(
+            Guid issueId,
+            CoordinateSystemMode? coordinateMode = null,
+            double? pinMetersX = null,
+            double? pinMetersY = null,
+            double? pinMetersZ = null,
+            bool updatePinMeters = false,
+            IssueCameraPose cameraPose = null,
+            bool updateCameraPose = false,
+            IEnumerable<IssueElementRef> elementRefs = null,
+            bool updateElementRefs = false,
+            bool touchUpdatedAt = true)
+        {
+            if (issueId == Guid.Empty)
+            {
+                throw new ArgumentException("Issue ID is required.", nameof(issueId));
+            }
+
+            if (!coordinateMode.HasValue && !updatePinMeters && !updateCameraPose && !updateElementRefs)
+            {
+                return;
+            }
+
+            var clauses = new List<string>();
+            if (coordinateMode.HasValue)
+            {
+                clauses.Add("CoordinateMode = @CoordinateMode");
+            }
+
+            if (updatePinMeters)
+            {
+                clauses.Add("PinMetersX = @PinMetersX");
+                clauses.Add("PinMetersY = @PinMetersY");
+                clauses.Add("PinMetersZ = @PinMetersZ");
+            }
+
+            if (updateCameraPose)
+            {
+                clauses.Add("CameraJson = @CameraJson");
+            }
+
+            if (updateElementRefs)
+            {
+                clauses.Add("ElementRefsJson = @ElementRefsJson");
+            }
+
+            if (touchUpdatedAt)
+            {
+                clauses.Add("UpdatedAtUtc = @UpdatedAtUtc");
+            }
+
+            using (var connection = OpenWriteConnection())
+            using (var transaction = connection.BeginTransaction())
+            {
+                using (var command = connection.CreateCommand())
+                {
+                    command.Transaction = transaction;
+                    command.CommandText =
+                        "UPDATE Issues SET " + string.Join(", ", clauses) + " WHERE Id = @Id;";
+                    command.Parameters.AddWithValue("@Id", issueId.ToString("D"));
+
+                    if (coordinateMode.HasValue)
+                    {
+                        var mode = Enum.IsDefined(typeof(CoordinateSystemMode), coordinateMode.Value)
+                            ? coordinateMode.Value
+                            : CoordinateSystemMode.Shared;
+                        command.Parameters.AddWithValue("@CoordinateMode", mode.ToString());
+                    }
+
+                    if (updatePinMeters)
+                    {
+                        var validPin = pinMetersX.HasValue && pinMetersY.HasValue && pinMetersZ.HasValue
+                            && IssueCameraPose.IsFinite(pinMetersX.Value)
+                            && IssueCameraPose.IsFinite(pinMetersY.Value)
+                            && IssueCameraPose.IsFinite(pinMetersZ.Value);
+                        command.Parameters.AddWithValue("@PinMetersX", validPin ? (object)pinMetersX.Value : DBNull.Value);
+                        command.Parameters.AddWithValue("@PinMetersY", validPin ? (object)pinMetersY.Value : DBNull.Value);
+                        command.Parameters.AddWithValue("@PinMetersZ", validPin ? (object)pinMetersZ.Value : DBNull.Value);
+                    }
+
+                    if (updateCameraPose)
+                    {
+                        var camJson = SpatialMetadataSerializer.SerializeCamera(cameraPose);
+                        command.Parameters.AddWithValue("@CameraJson", string.IsNullOrEmpty(camJson) ? (object)DBNull.Value : camJson);
+                    }
+
+                    if (updateElementRefs)
+                    {
+                        var normalizedRefs = SpatialMetadataSerializer.NormalizeElementRefs(elementRefs);
+                        var refsJson = SpatialMetadataSerializer.SerializeElementRefs(normalizedRefs);
+                        command.Parameters.AddWithValue("@ElementRefsJson", string.IsNullOrEmpty(refsJson) ? (object)DBNull.Value : refsJson);
+                    }
+
+                    if (touchUpdatedAt)
+                    {
+                        command.Parameters.AddWithValue("@UpdatedAtUtc", FormatUtc(DateTime.UtcNow));
+                    }
+
+                    command.ExecuteNonQuery();
                 }
 
                 transaction.Commit();
@@ -2473,7 +2641,8 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
                         @"SELECT Id, Title, Description, Status, Priority, Assignee, CreatedAtUtc, UpdatedAtUtc,
                                  SourceType, SourceReference, ViewpointReference, DueDate, Level, Location,
                                  IssueNumber, RootCause, PinX, PinY, PinZ,
-                                 IssueType, IssueSubtype, StartDate, IsPublished
+                                 IssueType, IssueSubtype, StartDate, IsPublished,
+                                 CoordinateMode, PinMetersX, PinMetersY, PinMetersZ, CameraJson, ElementRefsJson
                           FROM Issues
                           ORDER BY IssueNumber DESC;";
 
@@ -2628,9 +2797,9 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
             }
         }
 
-        public void AddFromSync(Issue issue, string remoteDisplayId) => AddFromSync(issue, remoteDisplayId, null);
+        public void AddFromSync(Issue issue, string remoteDisplayId) => AddFromSync(issue, remoteDisplayId, null, null);
 
-        internal void AddFromSync(Issue issue, string remoteDisplayId, Guid? receipt)
+        internal void AddFromSync(Issue issue, string remoteDisplayId, Guid? receipt, long? preferredIssueNumber = null)
         {
             if (issue == null)
             {
@@ -2640,7 +2809,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
             using (var connection = OpenWriteConnection())
             using (var transaction = connection.BeginTransaction())
             {
-                var issueNumber = InsertIssue(connection, transaction, issue);
+                var issueNumber = InsertIssueWithOptionalNumber(connection, transaction, issue, preferredIssueNumber);
                 var fieldNames = issue.CustomFieldValues != null && issue.CustomFieldValues.Count > 0
                     ? LoadCustomFieldNamesById(connection, transaction)
                     : null;
@@ -3068,10 +3237,28 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
             }
         }
 
+        private static long InsertIssueWithOptionalNumber(
+            SQLiteConnection connection,
+            SQLiteTransaction transaction,
+            Issue issue,
+            long? preferredIssueNumber)
+        {
+            return InsertIssueCore(connection, transaction, issue, preferredIssueNumber);
+        }
+
         private static long InsertIssue(
             SQLiteConnection connection,
             SQLiteTransaction transaction,
             Issue issue)
+        {
+            return InsertIssueCore(connection, transaction, issue, null);
+        }
+
+        private static long InsertIssueCore(
+            SQLiteConnection connection,
+            SQLiteTransaction transaction,
+            Issue issue,
+            long? preferredIssueNumber)
         {
             if (issue.IssueNumber != 0)
             {
@@ -3079,7 +3266,36 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
                     "An issue number is assigned only when a new issue is saved.");
             }
 
-            var issueNumber = AllocateIssueNumber(connection, transaction);
+            long issueNumber = 0;
+            if (preferredIssueNumber.HasValue && preferredIssueNumber.Value > 0)
+            {
+                using (var existsCmd = connection.CreateCommand())
+                {
+                    existsCmd.Transaction = transaction;
+                    existsCmd.CommandText = "SELECT 1 FROM Issues WHERE IssueNumber = @IssueNumber LIMIT 1;";
+                    existsCmd.Parameters.AddWithValue("@IssueNumber", preferredIssueNumber.Value);
+                    if (existsCmd.ExecuteScalar() == null)
+                    {
+                        issueNumber = preferredIssueNumber.Value;
+                        using (var advanceCmd = connection.CreateCommand())
+                        {
+                            advanceCmd.Transaction = transaction;
+                            advanceCmd.CommandText =
+                                @"UPDATE IssueNumberSequence
+                                  SET NextNumber = CASE WHEN NextNumber <= @MinNext THEN @MinNext ELSE NextNumber END
+                                  WHERE Id = 1;";
+                            advanceCmd.Parameters.AddWithValue("@MinNext", issueNumber + 1);
+                            advanceCmd.ExecuteNonQuery();
+                        }
+                    }
+                }
+            }
+
+            if (issueNumber <= 0)
+            {
+                issueNumber = AllocateIssueNumber(connection, transaction);
+            }
+
             using (var command = connection.CreateCommand())
             {
                 command.Transaction = transaction;
@@ -3087,11 +3303,13 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
                     @"INSERT INTO Issues
                       (Id, Title, Description, Status, Priority, Assignee, CreatedAtUtc, UpdatedAtUtc,
                        SourceType, SourceReference, ViewpointReference, DueDate, Level, Location, IssueNumber,
-                       RootCause, PinX, PinY, PinZ, IssueType, IssueSubtype, StartDate, IsPublished)
+                       RootCause, PinX, PinY, PinZ, IssueType, IssueSubtype, StartDate, IsPublished,
+                       CoordinateMode, PinMetersX, PinMetersY, PinMetersZ, CameraJson, ElementRefsJson)
                       VALUES
                       (@Id, @Title, @Description, @Status, @Priority, @Assignee, @CreatedAtUtc, @UpdatedAtUtc,
                        @SourceType, @SourceReference, @ViewpointReference, @DueDate, @Level, @Location,
-                       @IssueNumber, @RootCause, @PinX, @PinY, @PinZ, @IssueType, @IssueSubtype, @StartDate, @IsPublished);";
+                       @IssueNumber, @RootCause, @PinX, @PinY, @PinZ, @IssueType, @IssueSubtype, @StartDate, @IsPublished,
+                       @CoordinateMode, @PinMetersX, @PinMetersY, @PinMetersZ, @CameraJson, @ElementRefsJson);";
                 AddIssueParameters(command, issue, true);
                 command.Parameters.AddWithValue("@IssueNumber", issueNumber);
                 command.ExecuteNonQuery();
@@ -3148,7 +3366,8 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
                     @"SELECT Id, Title, Description, Status, Priority, Assignee, CreatedAtUtc, UpdatedAtUtc,
                              SourceType, SourceReference, ViewpointReference, DueDate, Level, Location,
                              IssueNumber, RootCause, PinX, PinY, PinZ,
-                             IssueType, IssueSubtype, StartDate, IsPublished
+                             IssueType, IssueSubtype, StartDate, IsPublished,
+                             CoordinateMode, PinMetersX, PinMetersY, PinMetersZ, CameraJson, ElementRefsJson
                       FROM Issues
                       WHERE Id = @Id;";
                 command.Parameters.AddWithValue("@Id", issueId.ToString("D"));
@@ -3192,6 +3411,32 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
             IEnumerable<string> watchers = null,
             IEnumerable<KeyValuePair<Guid, string>> customFieldValues = null)
         {
+            var coordMode = CoordinateSystemMode.Shared;
+            double? pinMetersX = null;
+            double? pinMetersY = null;
+            double? pinMetersZ = null;
+            IssueCameraPose cameraPose = null;
+            IReadOnlyList<IssueElementRef> elementRefs = null;
+
+            if (reader.FieldCount >= 29)
+            {
+                if (!reader.IsDBNull(23))
+                {
+                    var modeText = reader.GetString(23);
+                    if (Enum.TryParse<CoordinateSystemMode>(modeText, true, out var parsedMode)
+                        && Enum.IsDefined(typeof(CoordinateSystemMode), parsedMode))
+                    {
+                        coordMode = parsedMode;
+                    }
+                }
+
+                pinMetersX = reader.IsDBNull(24) ? (double?)null : Convert.ToDouble(reader.GetValue(24), CultureInfo.InvariantCulture);
+                pinMetersY = reader.IsDBNull(25) ? (double?)null : Convert.ToDouble(reader.GetValue(25), CultureInfo.InvariantCulture);
+                pinMetersZ = reader.IsDBNull(26) ? (double?)null : Convert.ToDouble(reader.GetValue(26), CultureInfo.InvariantCulture);
+                cameraPose = reader.IsDBNull(27) ? null : SpatialMetadataSerializer.DeserializeCamera(reader.GetString(27));
+                elementRefs = reader.IsDBNull(28) ? null : SpatialMetadataSerializer.DeserializeElementRefs(reader.GetString(28));
+            }
+
             return new Issue(
                 Guid.Parse(reader.GetString(0)),
                 reader.GetString(1),
@@ -3217,7 +3462,13 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
                 reader.IsDBNull(21) ? (DateTime?)null : ParseDueDate(reader.GetString(21)),
                 reader.IsDBNull(22) || Convert.ToInt64(reader.GetValue(22), CultureInfo.InvariantCulture) != 0,
                 watchers,
-                customFieldValues);
+                customFieldValues,
+                coordMode,
+                pinMetersX,
+                pinMetersY,
+                pinMetersZ,
+                cameraPose,
+                elementRefs);
         }
 
         private static Dictionary<Guid, Dictionary<Guid, string>> LoadAllCustomFieldValues(
@@ -3680,6 +3931,10 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
             {
                 var connection = new SQLiteConnection(_connectionString);
                 connection.Open();
+                if (System.Threading.Volatile.Read(ref _suppressMutationDepth) == 0)
+                {
+                    _localWriteOccurredInScope = true;
+                }
                 connection.Disposed += (sender, args) => operation.Dispose();
                 return connection;
             }
@@ -3738,6 +3993,24 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
                     ? (object)FormatDueDate(issue.StartDate.Value)
                     : DBNull.Value);
             command.Parameters.AddWithValue("@IsPublished", issue.IsPublished ? 1 : 0);
+            command.Parameters.AddWithValue("@CoordinateMode", issue.CoordinateMode.ToString());
+            command.Parameters.AddWithValue(
+                "@PinMetersX",
+                issue.HasPinMeters ? (object)issue.PinMetersX.Value : DBNull.Value);
+            command.Parameters.AddWithValue(
+                "@PinMetersY",
+                issue.HasPinMeters ? (object)issue.PinMetersY.Value : DBNull.Value);
+            command.Parameters.AddWithValue(
+                "@PinMetersZ",
+                issue.HasPinMeters ? (object)issue.PinMetersZ.Value : DBNull.Value);
+            var cameraJson = SpatialMetadataSerializer.SerializeCamera(issue.CameraPose);
+            command.Parameters.AddWithValue(
+                "@CameraJson",
+                string.IsNullOrEmpty(cameraJson) ? (object)DBNull.Value : cameraJson);
+            var elementRefsJson = SpatialMetadataSerializer.SerializeElementRefs(issue.ElementRefs);
+            command.Parameters.AddWithValue(
+                "@ElementRefsJson",
+                string.IsNullOrEmpty(elementRefsJson) ? (object)DBNull.Value : elementRefsJson);
 
             if (includeCreatedAt)
             {
@@ -3844,15 +4117,23 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
             var issues = new List<Issue>();
             using (var connection = OpenExternalReadOnlyConnection(databasePath))
             {
+                var hasSpatialColumns = HasColumn(connection, "Issues", "CoordinateMode");
                 using (var cmd = connection.CreateCommand())
                 {
-                    cmd.CommandText =
-                        @"SELECT Id, Title, Description, Status, Priority, Assignee, CreatedAtUtc, UpdatedAtUtc,
-                                 SourceType, SourceReference, ViewpointReference, DueDate, Level, Location,
-                                 IssueNumber, RootCause, PinX, PinY, PinZ,
-                                 IssueType, IssueSubtype, StartDate, IsPublished
-                          FROM Issues
-                          ORDER BY IssueNumber ASC;";
+                    cmd.CommandText = hasSpatialColumns
+                        ? @"SELECT Id, Title, Description, Status, Priority, Assignee, CreatedAtUtc, UpdatedAtUtc,
+                                   SourceType, SourceReference, ViewpointReference, DueDate, Level, Location,
+                                   IssueNumber, RootCause, PinX, PinY, PinZ,
+                                   IssueType, IssueSubtype, StartDate, IsPublished,
+                                   CoordinateMode, PinMetersX, PinMetersY, PinMetersZ, CameraJson, ElementRefsJson
+                            FROM Issues
+                            ORDER BY IssueNumber ASC;"
+                        : @"SELECT Id, Title, Description, Status, Priority, Assignee, CreatedAtUtc, UpdatedAtUtc,
+                                   SourceType, SourceReference, ViewpointReference, DueDate, Level, Location,
+                                   IssueNumber, RootCause, PinX, PinY, PinZ,
+                                   IssueType, IssueSubtype, StartDate, IsPublished
+                            FROM Issues
+                            ORDER BY IssueNumber ASC;";
                     using (var reader = cmd.ExecuteReader())
                     {
                         while (reader.Read())
@@ -3931,6 +4212,26 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
                 cmd.Parameters.AddWithValue("@Name", tableName);
                 return cmd.ExecuteScalar() != null;
             }
+        }
+
+        private static bool HasColumn(SQLiteConnection connection, string tableName, string columnName)
+        {
+            using (var cmd = connection.CreateCommand())
+            {
+                cmd.CommandText = "PRAGMA table_info(" + tableName + ");";
+                using (var reader = cmd.ExecuteReader())
+                {
+                    while (reader.Read())
+                    {
+                        if (string.Equals(reader.GetString(1), columnName, StringComparison.OrdinalIgnoreCase))
+                        {
+                            return true;
+                        }
+                    }
+                }
+            }
+
+            return false;
         }
 
         private static IList<ClashTestSnapshot> ReadClashSnapshotsFromConnection(SQLiteConnection connection)

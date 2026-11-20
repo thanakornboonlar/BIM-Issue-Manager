@@ -28,6 +28,80 @@ namespace BIMIssueManager.AddIn.Domain
         DeleteLocal = 4
     }
 
+    public enum CoordinateSystemMode
+    {
+        Shared = 0,
+        ProjectInternal = 1
+    }
+
+    public enum ChannelAutoSyncStatus
+    {
+        Disabled = 0,
+        Synced = 1,
+        Syncing = 2,
+        Conflict = 3,
+        Offline = 4,
+        Error = 5
+    }
+
+    public sealed class OneDriveSyncChannelMetadata
+    {
+        public Guid ChannelId { get; set; }
+        public string ProjectName { get; set; } = string.Empty;
+        public CoordinateSystemMode CoordinateMode { get; set; } = CoordinateSystemMode.Shared;
+        public DateTime CreatedAtUtc { get; set; } = DateTime.UtcNow;
+        public string CreatedBy { get; set; } = string.Empty;
+    }
+
+    public sealed class OneDriveSyncBinding
+    {
+        public string DatabaseId { get; set; } = string.Empty;
+        public string ModelKeyHash { get; set; } = string.Empty;
+        public Guid ChannelId { get; set; }
+        public string FolderPath { get; set; } = string.Empty;
+        public bool AutoSyncEnabled { get; set; } = true;
+        public CoordinateSystemMode CoordinateMode { get; set; } = CoordinateSystemMode.Shared;
+        public DateTime? LastPushWatermarkUtc { get; set; }
+
+        public OneDriveSyncBinding Clone()
+        {
+            return new OneDriveSyncBinding
+            {
+                DatabaseId = DatabaseId ?? string.Empty,
+                ModelKeyHash = ModelKeyHash ?? string.Empty,
+                ChannelId = ChannelId,
+                FolderPath = FolderPath ?? string.Empty,
+                AutoSyncEnabled = AutoSyncEnabled,
+                CoordinateMode = CoordinateMode,
+                LastPushWatermarkUtc = LastPushWatermarkUtc
+            };
+        }
+    }
+
+    public sealed class ChannelSyncSnapshot
+    {
+        public ChannelAutoSyncStatus Status { get; set; }
+        public DateTime? LastSyncedAtUtc { get; set; }
+        public string SummaryText { get; set; } = string.Empty;
+        public string LastError { get; set; } = string.Empty;
+        public IList<string> PendingConflictFiles { get; set; } = new List<string>();
+    }
+
+    internal sealed class ChannelSyncRunResult
+    {
+        public int PackagesApplied { get; set; }
+        public int AddedCount { get; set; }
+        public int UpdatedCount { get; set; }
+        public int DeletedCount { get; set; }
+        public int CommentsAppended { get; set; }
+        public int ImagesAdded { get; set; }
+        public int AttachmentsAdded { get; set; }
+        public int ConflictsDeferred { get; set; }
+        public bool PushedDelta { get; set; }
+        public IList<string> PendingConflictFiles { get; } = new List<string>();
+        public string ErrorMessage { get; set; } = string.Empty;
+    }
+
     public sealed class SyncHistoryEntry
     {
         public Guid Id { get; set; } = Guid.NewGuid();
@@ -84,6 +158,9 @@ namespace BIMIssueManager.AddIn.Domain
         public string SourceModelName { get; set; } = string.Empty;
         public string SourceModelPath { get; set; } = string.Empty;
         public string ModelKeyHash { get; set; } = string.Empty;
+        public Guid? ChannelId { get; set; }
+        public CoordinateSystemMode CoordinateMode { get; set; } = CoordinateSystemMode.Shared;
+        public string SourceHostApp { get; set; } = "Navisworks";
         public DateTime? SinceUtc { get; set; }
         public IList<CustomFieldDefinition> CustomFields { get; set; } = new List<CustomFieldDefinition>();
         public IList<SyncIssueRecord> Issues { get; set; } = new List<SyncIssueRecord>();
@@ -131,6 +208,7 @@ namespace BIMIssueManager.AddIn.Domain
         internal bool HasPendingWrites { get; set; }
         internal IDictionary<string,string> FileDigests { get; } = new Dictionary<string,string>(StringComparer.Ordinal);
         internal bool CrossModelApproved { get; set; }
+        internal bool IsSameChannelPeer { get; set; }
         internal string ContentDigest { get; set; }
         public string PackageFilePath { get; set; } = string.Empty;
         public string ExtractedDirectory { get; set; } = string.Empty;

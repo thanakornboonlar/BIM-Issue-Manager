@@ -15,6 +15,7 @@ using Autodesk.Navisworks.Api.Clash;
 using Autodesk.Navisworks.Api.Interop;
 using Autodesk.Navisworks.Api.Plugins;
 using BIMIssueManager.AddIn.Domain;
+using BIMIssueManager.AddIn.Infrastructure.Spatial;
 using BIMIssueManager.AddIn.Infrastructure.SQLite;
 using BIMIssueManager.AddIn.Infrastructure.Viewpoints;
 using BIMIssueManager.AddIn.Presentation.Localization;
@@ -510,7 +511,28 @@ namespace BIMIssueManager.AddIn.Infrastructure.Clash
             try
             {
                 var target = preferredViewpoint ?? GetClashViewpoint(document, clashItem);
-                DocumentRecovery.Save(database, document, issue, target, false, ViewpointLibrary.CreateIssueName(issue));
+                var saved = DocumentRecovery.Save(database, document, issue, target, false, ViewpointLibrary.CreateIssueName(issue));
+                double? pinMetersX = issue.PinMetersX;
+                double? pinMetersY = issue.PinMetersY;
+                double? pinMetersZ = issue.PinMetersZ;
+                if (!pinMetersX.HasValue && clashItem != null
+                    && ClashHighlightService.TryGetClashCenter(clashItem, out var cx, out var cy, out var cz))
+                {
+                    NavisworksSpatialExtractor.TryConvertPointToMeters(document, cx, cy, cz, out pinMetersX, out pinMetersY, out pinMetersZ);
+                }
+
+                var pose = NavisworksSpatialExtractor.ExtractCameraPose(
+                    document,
+                    saved?.Viewpoint ?? target,
+                    pinMetersX,
+                    pinMetersY,
+                    pinMetersZ,
+                    clashItem?.BoundingBox);
+                if (pose != null)
+                {
+                    issue.SetCameraPose(pose);
+                    database.UpdateSpatialMetadata(issue.Id, cameraPose: pose, updateCameraPose: true, touchUpdatedAt: false);
+                }
                 return true;
             }
             catch (Exception exception) when (IsViewpointOperationError(exception))

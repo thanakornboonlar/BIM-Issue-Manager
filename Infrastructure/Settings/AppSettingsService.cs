@@ -123,6 +123,55 @@ namespace BIMIssueManager.AddIn.Infrastructure.Settings
                 }
 
                 settings.SharedStorageRootPath = root["SharedStorageRootPath"]?.InnerText ?? string.Empty;
+
+                var bindingsEl = root["OneDriveSyncBindings"];
+                if (bindingsEl != null)
+                {
+                    foreach (XmlElement bEl in bindingsEl.ChildNodes)
+                    {
+                        if (!string.Equals(bEl.Name, "Binding", StringComparison.OrdinalIgnoreCase))
+                        {
+                            continue;
+                        }
+
+                        var channelIdText = bEl.GetAttribute("ChannelId");
+                        if (!Guid.TryParse(channelIdText, out var channelId) || channelId == Guid.Empty)
+                        {
+                            continue;
+                        }
+
+                        var folderPath = bEl.GetAttribute("FolderPath") ?? string.Empty;
+                        if (string.IsNullOrWhiteSpace(folderPath))
+                        {
+                            continue;
+                        }
+
+                        var autoSync = !bool.TryParse(bEl.GetAttribute("AutoSyncEnabled"), out var parsedAuto) || parsedAuto;
+                        if (!Enum.TryParse<CoordinateSystemMode>(bEl.GetAttribute("CoordinateMode"), true, out var parsedCoord))
+                        {
+                            parsedCoord = CoordinateSystemMode.Shared;
+                        }
+
+                        DateTime? lastPushUtc = null;
+                        var wmText = bEl.GetAttribute("LastPushWatermarkUtc");
+                        if (!string.IsNullOrWhiteSpace(wmText)
+                            && DateTime.TryParse(wmText, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out var parsedWm))
+                        {
+                            lastPushUtc = parsedWm.Kind == DateTimeKind.Utc ? parsedWm : parsedWm.ToUniversalTime();
+                        }
+
+                        settings.OneDriveSyncBindings.Add(new OneDriveSyncBinding
+                        {
+                            DatabaseId = bEl.GetAttribute("DatabaseId") ?? string.Empty,
+                            ModelKeyHash = bEl.GetAttribute("ModelKeyHash") ?? string.Empty,
+                            ChannelId = channelId,
+                            FolderPath = folderPath,
+                            AutoSyncEnabled = autoSync,
+                            CoordinateMode = parsedCoord,
+                            LastPushWatermarkUtc = lastPushUtc
+                        });
+                    }
+                }
             }
             catch
             {
@@ -182,6 +231,32 @@ namespace BIMIssueManager.AddIn.Infrastructure.Settings
                     writer.WriteElementString("ReportLogoPath", settings.ReportLogoPath ?? string.Empty);
                     writer.WriteElementString("StorageMode", settings.StorageMode.ToString());
                     writer.WriteElementString("SharedStorageRootPath", settings.SharedStorageRootPath ?? string.Empty);
+                    writer.WriteStartElement("OneDriveSyncBindings");
+                    if (settings.OneDriveSyncBindings != null)
+                    {
+                        foreach (var binding in settings.OneDriveSyncBindings)
+                        {
+                            if (binding == null || binding.ChannelId == Guid.Empty || string.IsNullOrWhiteSpace(binding.FolderPath))
+                            {
+                                continue;
+                            }
+
+                            writer.WriteStartElement("Binding");
+                            writer.WriteAttributeString("DatabaseId", binding.DatabaseId ?? string.Empty);
+                            writer.WriteAttributeString("ModelKeyHash", binding.ModelKeyHash ?? string.Empty);
+                            writer.WriteAttributeString("ChannelId", binding.ChannelId.ToString("D"));
+                            writer.WriteAttributeString("FolderPath", binding.FolderPath);
+                            writer.WriteAttributeString("AutoSyncEnabled", binding.AutoSyncEnabled ? "true" : "false");
+                            writer.WriteAttributeString("CoordinateMode", binding.CoordinateMode.ToString());
+                            writer.WriteAttributeString(
+                                "LastPushWatermarkUtc",
+                                binding.LastPushWatermarkUtc.HasValue
+                                    ? binding.LastPushWatermarkUtc.Value.ToUniversalTime().ToString("o", CultureInfo.InvariantCulture)
+                                    : string.Empty);
+                            writer.WriteEndElement();
+                        }
+                    }
+                    writer.WriteEndElement();
                     writer.WriteEndElement();
                     writer.WriteEndDocument();
                 }
