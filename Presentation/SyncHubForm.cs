@@ -43,6 +43,7 @@ namespace BIMIssueManager.AddIn.Presentation
         private readonly Button _exportButton;
         private readonly Button _importButton;
         private readonly Button _closeButton;
+        private readonly ToolTip _toolTip = new ToolTip();
 
         private DateTime? _lastExportUtc;
 
@@ -68,8 +69,8 @@ namespace BIMIssueManager.AddIn.Presentation
             FormBorderStyle = FormBorderStyle.Sizable;
             MinimizeBox = false;
             MaximizeBox = true;
-            MinimumSize = new Size(920, 680);
-            ClientSize = new Size(1020, 730);
+            MinimumSize = new Size(940, 700);
+            ClientSize = new Size(1040, 760);
             Icon = UiTheme.GetAppIcon();
 
             var publishedAll = _database.GetAll().Count(i => i.IsPublished);
@@ -107,10 +108,11 @@ namespace BIMIssueManager.AddIn.Presentation
                 BorderStyle = BorderStyle.FixedSingle,
                 Font = UiTheme.SmallFont
             };
-            _historyListView.Columns.Add(Loc.Get("Sync.ColWhen"), 102);
-            _historyListView.Columns.Add(Loc.Get("Sync.ColDirection"), 56);
-            _historyListView.Columns.Add(Loc.Get("Sync.ColPartner"), 128);
+            _historyListView.Columns.Add(Loc.Get("Sync.ColWhen"), 108);
+            _historyListView.Columns.Add(Loc.Get("Sync.ColDirection"), 76);
+            _historyListView.Columns.Add(Loc.Get("Sync.ColPartner"), 130);
             _historyListView.Columns.Add(Loc.Get("Sync.ColSummary"), 142);
+            _historyListView.SizeChanged += (s, e) => ResizeHistoryColumns();
 
             var currentSettings = Loc.GetCurrentSettings();
             _localModeRadio = CreateRadio(Loc.Get("Storage.ModeLocal"), currentSettings.StorageMode == DatabaseStorageMode.LocalAppData);
@@ -216,8 +218,8 @@ namespace BIMIssueManager.AddIn.Presentation
             {
                 Text = Loc.Get("Sync.ImportButton"),
                 AutoSize = true,
-                MinimumSize = new Size(175, 32),
-                Height = 32
+                MinimumSize = new Size(165, 30),
+                Height = 30
             };
             _importButton.Click += ImportButton_Click;
 
@@ -243,6 +245,8 @@ namespace BIMIssueManager.AddIn.Presentation
             RefreshManifestPreview();
             RefreshStoragePreview();
             RefreshHistoryList();
+            ResizeHistoryColumns();
+            FormClosed += (s, e) => _toolTip.Dispose();
             CancelButton = _closeButton;
         }
 
@@ -432,42 +436,134 @@ namespace BIMIssueManager.AddIn.Presentation
             {
                 Dock = DockStyle.Top,
                 AutoSize = true,
+                AutoSizeMode = AutoSizeMode.GrowAndShrink,
                 BackColor = UiTheme.Surface,
                 BorderStyle = BorderStyle.FixedSingle,
                 Padding = new Padding(14),
                 Margin = new Padding(0, 0, 0, 10)
             };
-            var storeStack = new FlowLayoutPanel
+            var storeLayout = new TableLayoutPanel
             {
                 Dock = DockStyle.Top,
                 AutoSize = true,
-                FlowDirection = FlowDirection.TopDown,
-                WrapContents = false
+                AutoSizeMode = AutoSizeMode.GrowAndShrink,
+                ColumnCount = 1,
+                RowCount = 9,
+                BackColor = UiTheme.Surface,
+                Margin = Padding.Empty,
+                Padding = Padding.Empty
             };
+            storeLayout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100F));
+            for (int r = 0; r < 9; r++)
+            {
+                storeLayout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+            }
+
             var storeCap = UiTheme.CreateFieldCaption(Loc.Get("Storage.SectionTitle"));
             storeCap.AutoSize = true;
+            storeCap.Margin = new Padding(0, 0, 0, 2);
 
-            var customRow = new FlowLayoutPanel
+            var customRow = new TableLayoutPanel
             {
+                Dock = DockStyle.Fill,
                 AutoSize = true,
-                FlowDirection = FlowDirection.LeftToRight,
+                ColumnCount = 2,
+                RowCount = 1,
+                Margin = new Padding(18, 3, 0, 4),
+                Padding = Padding.Empty
+            };
+            customRow.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100F));
+            customRow.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+            _customRootTextBox.Dock = DockStyle.Fill;
+            _customRootTextBox.Margin = new Padding(0, 1, 6, 1);
+            _browseRootButton.Margin = Padding.Empty;
+            customRow.Controls.Add(_customRootTextBox, 0, 0);
+            customRow.Controls.Add(_browseRootButton, 1, 0);
+
+            var previewBox = new Panel
+            {
+                Dock = DockStyle.Fill,
+                AutoSize = true,
+                BackColor = UiTheme.SurfaceAlt,
+                BorderStyle = BorderStyle.FixedSingle,
+                Padding = new Padding(8, 6, 8, 6),
+                Margin = new Padding(0, 2, 0, 6)
+            };
+            _storagePreviewLabel.Dock = DockStyle.Fill;
+            _storagePreviewLabel.Margin = Padding.Empty;
+            _storagePreviewLabel.ForeColor = UiTheme.Ink2;
+            previewBox.Controls.Add(_storagePreviewLabel);
+
+            _storageAlertPanel.Dock = DockStyle.Fill;
+
+            // Row 1 of buttons: Apply Storage Mode (left) + Import .bimsync Package... (right)
+            var primaryActionRow = new TableLayoutPanel
+            {
+                Dock = DockStyle.Fill,
+                AutoSize = true,
+                ColumnCount = 2,
+                RowCount = 1,
+                BackColor = UiTheme.Surface,
+                Margin = new Padding(0, 2, 0, 0),
+                Padding = Padding.Empty
+            };
+            primaryActionRow.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100F));
+            primaryActionRow.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+            _applyStorageButton.Margin = Padding.Empty;
+            _applyStorageButton.Height = 30;
+            _importButton.Margin = Padding.Empty;
+            _importButton.Height = 30;
+            primaryActionRow.Controls.Add(_applyStorageButton, 0, 0);
+            primaryActionRow.Controls.Add(_importButton, 1, 0);
+
+            // Row 2 of buttons: Compact Model / DB Maintenance Tools with clear separator
+            var toolsRow = new TableLayoutPanel
+            {
+                Dock = DockStyle.Fill,
+                Height = 36,
+                ColumnCount = 2,
+                RowCount = 1,
+                BackColor = UiTheme.Surface,
+                Margin = new Padding(0, 8, 0, 0),
+                Padding = new Padding(0, 8, 0, 0)
+            };
+            toolsRow.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+            toolsRow.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100F));
+            toolsRow.RowStyles.Add(new RowStyle(SizeType.Absolute, 28));
+            toolsRow.Paint += (s, e) =>
+            {
+                using (var pen = new Pen(UiTheme.Line))
+                {
+                    e.Graphics.DrawLine(pen, 0, 0, toolsRow.ClientSize.Width, 0);
+                }
+            };
+
+            var toolsLabel = new Label
+            {
+                Text = Loc.Text("Model / DB:", "จัดการโมเดล:"),
+                Font = UiTheme.SmallFont,
+                ForeColor = UiTheme.Ink3,
+                AutoSize = true,
+                Dock = DockStyle.Fill,
+                TextAlign = ContentAlignment.MiddleLeft,
+                Margin = new Padding(0, 0, 6, 0),
+                UseMnemonic = false
+            };
+
+            var toolsFlow = new FlowLayoutPanel
+            {
+                Dock = DockStyle.Fill,
+                Height = 28,
+                FlowDirection = FlowDirection.RightToLeft,
                 WrapContents = false,
-                Margin = new Padding(18, 2, 0, 4)
+                BackColor = UiTheme.Surface,
+                Margin = Padding.Empty,
+                Padding = new Padding(0, 1, 0, 0)
             };
-            customRow.Controls.Add(_customRootTextBox);
-            customRow.Controls.Add(_browseRootButton);
 
-            var actionRow = new FlowLayoutPanel
-            {
-                AutoSize = true,
-                FlowDirection = FlowDirection.LeftToRight,
-                WrapContents = true,
-                Margin = new Padding(0, 6, 0, 0)
-            };
-            _applyStorageButton.Margin = new Padding(0, 0, 8, 0);
-            actionRow.Controls.Add(_applyStorageButton);
-            actionRow.Controls.Add(_importButton);
-            var clone = new Button { Text = "Clone for another model…", AutoSize = true, Enabled = !_database.IsReadOnly };
+            var clone = CreateCompactToolButton(
+                Loc.Text("Clone Model…", "โคลนให้โมเดลอื่น…"),
+                Loc.Text("Clone this issue database for another Navisworks model", "โคลนฐานข้อมูลประเด็นนี้ไปยังไฟล์โมเดล Navisworks อื่น"));
             clone.Click += (sender, args) =>
             {
                 using var picker = new OpenFileDialog { Filter = "Navisworks model|*.nwf;*.nwd", Title = "Select the model that will own the cloned database" };
@@ -481,8 +577,10 @@ namespace BIMIssueManager.AddIn.Presentation
                 }
                 catch (Exception error) { MessageBox.Show(this, error.Message, Text, MessageBoxButtons.OK, MessageBoxIcon.Warning); }
             };
-            actionRow.Controls.Add(clone);
-            var rebind = new Button { Text = "Move to renamed model…", AutoSize = true, Enabled = !_database.IsReadOnly };
+
+            var rebind = CreateCompactToolButton(
+                Loc.Text("Move / Rename…", "ย้ายไปโมเดลใหม่…"),
+                Loc.Text("Transfer ownership when this model file is moved or renamed", "ย้ายความเป็นเจ้าของฐานข้อมูลเมื่อไฟล์โมเดลถูกย้ายหรือเปลี่ยนชื่อ"));
             rebind.Click += (sender, args) =>
             {
                 using var picker = new OpenFileDialog { Filter = "Navisworks model|*.nwf;*.nwd", Title = "Select the same model at its new location" };
@@ -499,20 +597,37 @@ namespace BIMIssueManager.AddIn.Presentation
                 }
                 catch (Exception error) { MessageBox.Show(this, error.Message, Text, MessageBoxButtons.OK, MessageBoxIcon.Warning); }
             };
-            actionRow.Controls.Add(rebind);
-            var recoverMove = new Button { Text = Loc.Text("Reconnect a moved model…", "เชื่อมฐานจากตำแหน่งโมเดลเดิม…"), AutoSize = true, Enabled = !_database.IsReadOnly };
-            recoverMove.Click += ReconnectMovedModel;
-            actionRow.Controls.Add(recoverMove);
 
-            storeStack.Controls.Add(storeCap);
-            storeStack.Controls.Add(_localModeRadio);
-            storeStack.Controls.Add(_siblingModeRadio);
-            storeStack.Controls.Add(_customModeRadio);
-            storeStack.Controls.Add(customRow);
-            storeStack.Controls.Add(_storagePreviewLabel);
-            storeStack.Controls.Add(_storageAlertPanel);
-            storeStack.Controls.Add(actionRow);
-            storageCard.Controls.Add(storeStack);
+            var recoverMove = CreateCompactToolButton(
+                Loc.Text("Reconnect Moved…", "เชื่อมโมเดลที่ย้าย…"),
+                Loc.Text("Reconnect an existing database from a previous model location", "เชื่อมฐานข้อมูลเดิมจากตำแหน่งไฟล์โมเดลเก่าเข้ากับโมเดลนี้"));
+            recoverMove.Click += ReconnectMovedModel;
+
+            // RightToLeft FlowLayoutPanel adds right-most first -> visual left-to-right order: Clone | Move | Reconnect
+            toolsFlow.Controls.Add(recoverMove);
+            toolsFlow.Controls.Add(rebind);
+            toolsFlow.Controls.Add(clone);
+            toolsRow.Controls.Add(toolsLabel, 0, 0);
+            toolsRow.Controls.Add(toolsFlow, 1, 0);
+
+            storeLayout.Controls.Add(storeCap, 0, 0);
+            storeLayout.Controls.Add(_localModeRadio, 0, 1);
+            storeLayout.Controls.Add(_siblingModeRadio, 0, 2);
+            storeLayout.Controls.Add(_customModeRadio, 0, 3);
+            storeLayout.Controls.Add(customRow, 0, 4);
+            storeLayout.Controls.Add(previewBox, 0, 5);
+            storeLayout.Controls.Add(_storageAlertPanel, 0, 6);
+            storeLayout.Controls.Add(primaryActionRow, 0, 7);
+            storeLayout.Controls.Add(toolsRow, 0, 8);
+            storageCard.Controls.Add(storeLayout);
+
+            storageCard.SizeChanged += (s, e) =>
+            {
+                var maxTextWidth = Math.Max(260, storageCard.ClientSize.Width - 52);
+                _storagePreviewLabel.MaximumSize = new Size(maxTextWidth, 0);
+                _storageAlertPanel.MaximumSize = new Size(maxTextWidth + 16, 0);
+                _storageAlertLabel.MaximumSize = new Size(maxTextWidth, 0);
+            };
             rightPane.Controls.Add(storageCard, 0, 0);
 
             var historyCard = new Panel
@@ -574,6 +689,47 @@ namespace BIMIssueManager.AddIn.Presentation
                 Margin = new Padding(18, 0, 0, 5),
                 UseMnemonic = false
             };
+        }
+
+        private Button CreateCompactToolButton(string text, string tooltipText)
+        {
+            var button = new Button
+            {
+                Text = text,
+                Enabled = !_database.IsReadOnly
+            };
+            UiTheme.StyleActionButton(button);
+            button.Font = UiTheme.SmallFont;
+            button.MinimumSize = new Size(0, 26);
+            button.MaximumSize = new Size(220, 26);
+            button.Height = 26;
+            button.Padding = new Padding(7, 0, 7, 0);
+            button.Margin = new Padding(6, 0, 0, 0);
+            _toolTip.SetToolTip(button, tooltipText);
+            return button;
+        }
+
+        private void ResizeHistoryColumns()
+        {
+            if (_historyListView == null || _historyListView.Columns.Count < 4)
+            {
+                return;
+            }
+
+            var avail = _historyListView.ClientSize.Width;
+            if (avail <= 240)
+            {
+                return;
+            }
+
+            int col0 = Math.Max(95, (int)Math.Round(avail * 0.25));
+            int col1 = Math.Max(74, (int)Math.Round(avail * 0.17));
+            int col2 = Math.Max(110, (int)Math.Round(avail * 0.27));
+            int col3 = Math.Max(100, avail - col0 - col1 - col2);
+            _historyListView.Columns[0].Width = col0;
+            _historyListView.Columns[1].Width = col1;
+            _historyListView.Columns[2].Width = col2;
+            _historyListView.Columns[3].Width = col3;
         }
 
         private SyncExportScope GetSelectedScope()
