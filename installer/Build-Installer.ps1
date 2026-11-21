@@ -14,7 +14,8 @@
 param(
     [string]$Configuration = 'Release',
     [switch]$SkipBuild,
-    [switch]$KeepStaging
+    [switch]$KeepStaging,
+    [switch]$IncludeRevit
 )
 
 $ErrorActionPreference = 'Stop'
@@ -123,3 +124,12 @@ Write-Host '  BIMIssueManager-Setup.exe                     (interactive)'
 Write-Host '  BIMIssueManager-Setup.exe --silent            (install quietly)'
 Write-Host '  BIMIssueManager-Setup.exe --uninstall         (uninstall quietly)'
 Write-Host '  BIMIssueManager-Setup.exe --extract=<folder>  (payload only)'
+
+if ($IncludeRevit) {
+    Write-Host ''
+    & (Join-Path $installerRoot 'Build-RevitInstaller.ps1') `
+        -Configuration $Configuration `
+        -SkipBuild:$SkipBuild `
+        -KeepStaging:$KeepStaging
+    if ($LASTEXITCODE -ne 0) { throw "Revit installer build failed with exit code $LASTEXITCODE." }
+}
