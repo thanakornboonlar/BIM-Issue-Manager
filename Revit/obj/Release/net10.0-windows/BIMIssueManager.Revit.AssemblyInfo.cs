@@ -13,7 +13,7 @@ using System.Reflection;
 [assembly: System.Reflection.AssemblyCompanyAttribute("BIMIssueManager.Revit")]
 [assembly: System.Reflection.AssemblyConfigurationAttribute("Release")]
 [assembly: System.Reflection.AssemblyFileVersionAttribute("2.4.5.3")]
-[assembly: System.Reflection.AssemblyInformationalVersionAttribute("2.4.5.3+39c154bc235ddfdd041bf29d6e4f1f3fa56b7db0")]
+[assembly: System.Reflection.AssemblyInformationalVersionAttribute("2.4.5.3+3a84ac846a8c4d1fe381ee6c20991b596c115d79")]
 [assembly: System.Reflection.AssemblyProductAttribute("BIMIssueManager.Revit")]
 [assembly: System.Reflection.AssemblyTitleAttribute("BIMIssueManager.Revit")]
 [assembly: System.Reflection.AssemblyVersionAttribute("2.4.5.3")]

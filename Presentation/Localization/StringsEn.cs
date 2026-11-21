@@ -705,7 +705,21 @@ namespace BIMIssueManager.AddIn.Presentation.Localization
                 ["Revit.ImagesAttachPhoto"] = "Attach Photo (.png/.jpg)...",
                 ["Revit.ImagesOpenExternal"] = "Open Image",
                 ["Revit.ImagesEmpty"] = "No snapshots or photos attached to this issue yet.",
-                ["Revit.ImagesAddedNotice"] = "Photo attached and queued for OneDrive sync."
+                ["Revit.ImagesAddedNotice"] = "Photo attached and queued for OneDrive sync.",
+                ["Revit.PushpinsOnButton"] = "3D Pins: ON",
+                ["Revit.PushpinsOffButton"] = "3D Pins: OFF",
+                ["Revit.PickPinButton"] = "Pick Pin",
+                ["Revit.PickPinStatusPrompt"] = "Click near a 3D pushpin in the Revit viewport (Esc to cancel).",
+                ["Revit.PinPickedNotice"] = "Selected {0} from 3D viewport pushpin.",
+                ["Revit.PinPickNoneNotice"] = "No 3D pushpin found near clicked point.",
+                ["Revit.Capture3DButton"] = "Capture 3D",
+                ["Revit.Capture3DSuccess"] = "Captured active 3D view snapshot and queued for OneDrive sync.",
+                ["Revit.RibbonPushpins"] = "3D Pins",
+                ["Revit.RibbonPushpinsTip"] = "Show or hide 3D issue pushpin markers in Revit 3D views.",
+                ["Revit.RibbonPickPin"] = "Pick Pin",
+                ["Revit.RibbonPickPinTip"] = "Click a 3D pushpin in the active Revit 3D view to select the corresponding issue.",
+                ["Revit.RibbonCapture3D"] = "Capture\n3D View",
+                ["Revit.RibbonCapture3DTip"] = "Capture the active Revit 3D view as a snapshot attachment on the selected issue."
             };
     }
 }

@@ -19,13 +19,15 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
         private readonly PictureBox _previewBox;
         private readonly Label _emptyLabel;
         private readonly Button _attachPhotoButton;
+        private readonly Button _capture3dButton;
         private readonly Button _openExternalButton;
         private readonly Button _closeButton;
         private IList<IssueImage> _images = new List<IssueImage>();
 
         public bool ImagesAdded { get; private set; }
+        public bool Capture3DRequested { get; private set; }
 
-        public RevitImageGalleryForm(Issue issue, IssueImageService imageService)
+        public RevitImageGalleryForm(Issue issue, IssueImageService imageService, bool allowCapture3D = false)
         {
             _issue = issue ?? throw new ArgumentNullException(nameof(issue));
             _imageService = imageService ?? throw new ArgumentNullException(nameof(imageService));
@@ -161,8 +163,25 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
             UiTheme.StylePrimaryButton(_attachPhotoButton);
             _attachPhotoButton.Click += AttachPhotoButton_Click;
 
+            _capture3dButton = new Button
+            {
+                Text = Loc.Get("Revit.Capture3DButton"),
+                AutoSize = true,
+                Padding = new Padding(10, 4, 10, 4),
+                Margin = new Padding(0, 0, 8, 0),
+                Visible = allowCapture3D
+            };
+            UiTheme.StyleActionButton(_capture3dButton);
+            _capture3dButton.Click += (s, e) =>
+            {
+                Capture3DRequested = true;
+                DialogResult = DialogResult.OK;
+                Close();
+            };
+
             footer.Controls.Add(_closeButton);
             footer.Controls.Add(_openExternalButton);
+            footer.Controls.Add(_capture3dButton);
             footer.Controls.Add(_attachPhotoButton);
 
             root.Controls.Add(headerPanel, 0, 0);

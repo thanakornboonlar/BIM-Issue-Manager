@@ -18,6 +18,8 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
         private Panel _toolbarPanel;
         private Button _syncNowButton;
         private Button _oneDriveButton;
+        private Button _pushpinsButton;
+        private Button _pickPinButton;
         private Button _settingsButton;
         private Button _toolbarMoreButton;
         private ContextMenuStrip _toolbarOverflowMenu;
@@ -59,6 +61,7 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
         private Panel _actionBarPanel;
         private Button _zoom3dButton;
         private Button _selectElementsButton;
+        private Button _capture3dButton;
         private Button _photosButton;
         private Button _attachmentsButton;
         private Button _copyIdsButton;
@@ -87,6 +90,7 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
             SuspendLayout();
             BackColor = UiTheme.Canvas;
             Font = UiTheme.BodyFont;
+            Size = new Size(420, 680);
             MinimumSize = new Size(280, 320);
 
             BuildHeaderBar();
@@ -189,6 +193,14 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
             UiTheme.StyleActionButton(_oneDriveButton);
             _oneDriveButton.Click += (s, e) => ShowOneDriveChannelDialog();
 
+            _pushpinsButton = new Button { Text = Loc.Get("Revit.PushpinsOnButton") };
+            UiTheme.StyleFilterButton(_pushpinsButton, _bridge.PushpinsVisible);
+            _pushpinsButton.Click += (s, e) => TogglePushpins();
+
+            _pickPinButton = new Button { Text = Loc.Get("Revit.PickPinButton") };
+            UiTheme.StyleActionButton(_pickPinButton);
+            _pickPinButton.Click += (s, e) => PickPushpinFromViewport();
+
             _settingsButton = new Button { Text = Loc.Get("Revit.SettingsButton") };
             UiTheme.StyleActionButton(_settingsButton);
             _settingsButton.Click += (s, e) => OpenSettingsDialog();
@@ -201,6 +213,8 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
 
             _toolbarPanel.Controls.Add(_syncNowButton);
             _toolbarPanel.Controls.Add(_oneDriveButton);
+            _toolbarPanel.Controls.Add(_pushpinsButton);
+            _toolbarPanel.Controls.Add(_pickPinButton);
             _toolbarPanel.Controls.Add(_settingsButton);
             _toolbarPanel.Controls.Add(_toolbarMoreButton);
         }
@@ -229,7 +243,7 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
             var btnHost = new Panel
             {
                 Dock = DockStyle.Right,
-                Width = 172,
+                Width = 204,
                 BackColor = Color.Transparent,
                 Padding = new Padding(6, 8, 0, 8)
             };
@@ -387,13 +401,21 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
         {
             _splitContainer = new SplitContainer
             {
-                Dock = DockStyle.Fill,
+                Size = new Size(420, 500),
                 Orientation = Orientation.Horizontal,
+                Dock = DockStyle.Fill,
                 SplitterWidth = 5,
-                BackColor = UiTheme.Line,
-                Panel1MinSize = 110,
-                Panel2MinSize = 180
+                BackColor = UiTheme.Line
             };
+            try
+            {
+                _splitContainer.Panel1MinSize = 60;
+                _splitContainer.Panel2MinSize = 80;
+                _splitContainer.SplitterDistance = 210;
+            }
+            catch
+            {
+            }
 
             _issueCardList = new IssueCardListBox(GetIssueThumbnail, GetIssueCommentCount)
             {
@@ -501,6 +523,10 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
             UiTheme.StyleActionButton(_selectElementsButton);
             _selectElementsButton.Click += (s, e) => SelectAllIssueElements();
 
+            _capture3dButton = new Button { Text = Loc.Get("Revit.Capture3DButton") };
+            UiTheme.StyleActionButton(_capture3dButton);
+            _capture3dButton.Click += (s, e) => CaptureSnapshotForSelectedIssue();
+
             _photosButton = new Button { Text = Loc.Format("Revit.ActionSnapshots", 0) };
             UiTheme.StyleActionButton(_photosButton);
             _photosButton.Click += (s, e) => OpenIssuePhotosDialog();
@@ -521,6 +547,7 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
 
             _actionBarPanel.Controls.Add(_zoom3dButton);
             _actionBarPanel.Controls.Add(_selectElementsButton);
+            _actionBarPanel.Controls.Add(_capture3dButton);
             _actionBarPanel.Controls.Add(_photosButton);
             _actionBarPanel.Controls.Add(_attachmentsButton);
             _actionBarPanel.Controls.Add(_copyIdsButton);

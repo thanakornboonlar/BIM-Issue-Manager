@@ -450,5 +450,96 @@ namespace BIMIssueManager.AddIn.Infrastructure.Spatial
 
             set.Add(raw.Trim());
         }
+
+        public static bool TryComputeIssuePinInternalFeet(
+            Issue issue,
+            AffineTransform3D sharedToInternalFeet,
+            bool applyTransform,
+            out SpatialPoint3D positionFeet)
+        {
+            if (!TryComputeIssueTargetCenterMeters(issue, out var centerMeters))
+            {
+                positionFeet = default;
+                return false;
+            }
+
+            var feet = MetersToFeet(centerMeters.X, centerMeters.Y, centerMeters.Z);
+            var mapped = applyTransform ? TransformPoint3D(sharedToInternalFeet, feet) : feet;
+            if (!mapped.IsFinite)
+            {
+                positionFeet = default;
+                return false;
+            }
+
+            positionFeet = mapped;
+            return true;
+        }
+
+        public static Guid? FindNearestPushpin(
+            IReadOnlyList<PushpinMarker3D> pins,
+            SpatialPoint3D pickedPointFeet,
+            double maxSnapDistanceFeet = 25.0)
+        {
+            if (pins == null || pins.Count == 0 || !pickedPointFeet.IsFinite)
+            {
+                return null;
+            }
+
+            Guid? bestId = null;
+            var bestDistSq = maxSnapDistanceFeet * maxSnapDistanceFeet;
+
+            foreach (var pin in pins)
+            {
+                if (pin.IssueId == Guid.Empty || !pin.PositionFeet.IsFinite)
+                {
+                    continue;
+                }
+
+                var baseDelta = pickedPointFeet.Subtract(pin.PositionFeet);
+                var baseDistSq = baseDelta.Dot(baseDelta);
+
+                var headCenter = new SpatialPoint3D(
+                    pin.PositionFeet.X,
+                    pin.PositionFeet.Y,
+                    pin.PositionFeet.Z + 3.5);
+                var headDelta = pickedPointFeet.Subtract(headCenter);
+                var headDistSq = headDelta.Dot(headDelta);
+
+                var minDistSq = Math.Min(baseDistSq, headDistSq);
+                if (minDistSq <= bestDistSq)
+                {
+                    bestDistSq = minDistSq;
+                    bestId = pin.IssueId;
+                }
+            }
+
+            return bestId;
+        }
+    }
+
+    public readonly struct PushpinMarker3D
+    {
+        public PushpinMarker3D(
+            Guid issueId,
+            string displayId,
+            IssueStatus status,
+            IssuePriority priority,
+            SpatialPoint3D positionFeet,
+            bool isSelected)
+        {
+            IssueId = issueId;
+            DisplayId = displayId ?? string.Empty;
+            Status = status;
+            Priority = priority;
+            PositionFeet = positionFeet;
+            IsSelected = isSelected;
+        }
+
+        public Guid IssueId { get; }
+        public string DisplayId { get; }
+        public IssueStatus Status { get; }
+        public IssuePriority Priority { get; }
+        public SpatialPoint3D PositionFeet { get; }
+        public bool IsSelected { get; }
     }
 }

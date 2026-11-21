@@ -44,8 +44,13 @@ namespace BIMIssueManager.AddIn.Domain
         string ActiveDocumentKey { get; }
         string ActiveDocumentName { get; }
         CoordinateSystemMode ActiveCoordinateMode { get; set; }
+        bool PushpinsVisible { get; set; }
 
         void JumpToIssue(Issue issue, JumpToIssueOptions options = null, Action<HostJumpResult> onCompleted = null);
         void SelectElementIds(IReadOnlyList<IssueElementRef> elementRefs, Action<int> onCompleted = null);
+        void UpdatePushpins(IReadOnlyList<Issue> visibleIssues, Guid? selectedIssueId);
+        void SetPushpinsEnabled(bool enabled, Action<bool> onCompleted = null);
+        void PickPushpinInViewport(Action<Guid?> onIssuePicked);
+        void CaptureActiveViewSnapshot(Action<string, string> onCapturedTempPngPath);
     }
 }

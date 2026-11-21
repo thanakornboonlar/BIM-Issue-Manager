@@ -1,11 +1,11 @@
 <#
 .SYNOPSIS
-    Builds the BIM Issue Manager add-in and packages it into a single setup executable.
+    Builds the unified BIM Issue Manager add-in installer (Navisworks + Revit) and packages setup executables.
 
 .DESCRIPTION
-    Stages the add-in output, embeds it as payload.zip into the setup program and
-    compiles installer/BIMIssueManagerSetup.cs with the .NET Framework C# compiler.
-    The resulting setup can install, upgrade and uninstall the Navisworks add-in.
+    Stages Navisworks add-in output (payload.zip) and Revit add-in output (revit-payload.zip),
+    embeds both payloads into the unified setup executable (BIMIssueManager-Setup-{version}.exe),
+    and optionally builds the standalone Revit-only setup executable when -IncludeRevit is specified.
 
 .EXAMPLE
     powershell -ExecutionPolicy Bypass -File .\installer\Build-Installer.ps1
@@ -13,6 +13,7 @@
 [CmdletBinding()]
 param(
     [string]$Configuration = 'Release',
+    [string]$RevitTargetFramework = 'net10.0-windows',
     [switch]$SkipBuild,
     [switch]$KeepStaging,
     [switch]$IncludeRevit
@@ -23,24 +24,40 @@ $installerRoot = Split-Path -Parent $MyInvocation.MyCommand.Path
 $repoRoot = Split-Path -Parent $installerRoot
 $stagingRoot = Join-Path $installerRoot 'staging'
 $appDir = Join-Path $stagingRoot 'app'
+$revitBuildDir = Join-Path $stagingRoot 'revit'
+$revitPackageDir = Join-Path $stagingRoot 'revit-package'
 $objDir = Join-Path $installerRoot 'obj'
 $outputDir = Join-Path $installerRoot 'output'
 $payloadPath = Join-Path $stagingRoot 'payload.zip'
+$revitPayloadPath = Join-Path $stagingRoot 'revit-payload.zip'
 
 Write-Host "BIM Issue Manager - build installer" -ForegroundColor Cyan
 
 if (-not $SkipBuild) {
     if (Test-Path $appDir) { Remove-Item $appDir -Recurse -Force }
     New-Item -ItemType Directory -Path $appDir -Force | Out-Null
-    Write-Host "Building add-in ($Configuration)..." -ForegroundColor DarkGray
+    Write-Host "Building Navisworks add-in ($Configuration)..." -ForegroundColor DarkGray
     & dotnet build (Join-Path $repoRoot 'BIMIssueManager.AddIn.csproj') `
         --configuration $Configuration `
+        --no-restore `
+        -p:NuGetAudit=false `
         --output $appDir
-    if ($LASTEXITCODE -ne 0) { throw "dotnet build failed with exit code $LASTEXITCODE." }
+    if ($LASTEXITCODE -ne 0) { throw "Navisworks dotnet build failed with exit code $LASTEXITCODE." }
+
+    if (Test-Path $revitBuildDir) { Remove-Item $revitBuildDir -Recurse -Force }
+    New-Item -ItemType Directory -Path $revitBuildDir -Force | Out-Null
+    Write-Host "Building Revit add-in ($Configuration, $RevitTargetFramework)..." -ForegroundColor DarkGray
+    & dotnet build (Join-Path $repoRoot 'Revit\BIMIssueManager.Revit.csproj') `
+        --configuration $Configuration `
+        --no-restore `
+        -p:NuGetAudit=false `
+        -p:RevitTargetFramework=$RevitTargetFramework `
+        --output $revitBuildDir
+    if ($LASTEXITCODE -ne 0) { throw "Revit dotnet build failed with exit code $LASTEXITCODE." }
 }
 
 $addInDll = Join-Path $appDir 'BIMIssueManager.AddIn.dll'
-if (-not (Test-Path $addInDll)) { throw "Add-in output was not found at $addInDll." }
+if (-not (Test-Path $addInDll)) { throw "Navisworks add-in output was not found at $addInDll." }
 $version = (Get-Item $addInDll).VersionInfo.FileVersion
 if ([string]::IsNullOrWhiteSpace($version)) { $version = '1.0.0.0' }
 $assemblyVersion = $version
@@ -49,13 +66,39 @@ if ($version.Split('.').Count -lt 4) {
 }
 Write-Host "Add-in version: $version" -ForegroundColor DarkGray
 
-New-Item -ItemType Directory -Path $stagingRoot, $objDir, $outputDir -Force | Out-Null
+$revitDll = Join-Path $revitBuildDir 'BIMIssueManager.Revit.dll'
+if (-not (Test-Path $revitDll)) { throw "Revit add-in output was not found at $revitDll. Run without -SkipBuild first." }
+
+New-Item -ItemType Directory -Path $stagingRoot, $revitPackageDir, (Join-Path $revitPackageDir 'x64'), $objDir, $outputDir -Force | Out-Null
 if (Test-Path $payloadPath) { Remove-Item $payloadPath -Force }
+if (Test-Path $revitPayloadPath) { Remove-Item $revitPayloadPath -Force }
+
+if (Test-Path $revitPackageDir) { Remove-Item $revitPackageDir -Recurse -Force }
+New-Item -ItemType Directory -Path $revitPackageDir, (Join-Path $revitPackageDir 'x64') -Force | Out-Null
+foreach ($fileName in @('BIMIssueManager.Revit.addin', 'BIMIssueManager.Revit.dll', 'System.Data.SQLite.dll', 'SQLite.Interop.dll')) {
+    $src = Join-Path $revitBuildDir $fileName
+    if (-not (Test-Path $src)) { throw "Required Revit add-in file missing: $src" }
+    Copy-Item $src (Join-Path $revitPackageDir $fileName) -Force
+}
+$revitPdb = Join-Path $revitBuildDir 'BIMIssueManager.Revit.pdb'
+if (Test-Path $revitPdb) { Copy-Item $revitPdb (Join-Path $revitPackageDir 'BIMIssueManager.Revit.pdb') -Force }
+$x64Interop = Join-Path $revitBuildDir 'x64\SQLite.Interop.dll'
+if (Test-Path $x64Interop) {
+    Copy-Item $x64Interop (Join-Path $revitPackageDir 'x64\SQLite.Interop.dll') -Force
+}
+else {
+    Copy-Item (Join-Path $revitBuildDir 'SQLite.Interop.dll') (Join-Path $revitPackageDir 'x64\SQLite.Interop.dll') -Force
+}
 
 Add-Type -AssemblyName System.IO.Compression.FileSystem
 [System.IO.Compression.ZipFile]::CreateFromDirectory(
     $appDir,
     $payloadPath,
+    [System.IO.Compression.CompressionLevel]::Optimal,
+    $false)
+[System.IO.Compression.ZipFile]::CreateFromDirectory(
+    $revitPackageDir,
+    $revitPayloadPath,
     [System.IO.Compression.CompressionLevel]::Optimal,
     $false)
 
@@ -84,7 +127,7 @@ $references = @(
     (Join-Path $frameworkDir 'System.IO.Compression.FileSystem.dll')
 ) | ForEach-Object { '/reference:' + $_ }
 
-Write-Host "Compiling setup executable..." -ForegroundColor DarkGray
+Write-Host "Compiling unified setup executable..." -ForegroundColor DarkGray
 $arguments = @(
     '/nologo',
     '/target:winexe',
@@ -92,6 +135,7 @@ $arguments = @(
     '/optimize+',
     ('/out:' + $setupExe),
     ('/resource:' + $payloadPath + ',payload.zip'),
+    ('/resource:' + $revitPayloadPath + ',revit-payload.zip'),
     ('/win32icon:' + (Join-Path $repoRoot 'installer\BIMIssueManager.ico')),
     ('/win32manifest:' + (Join-Path $installerRoot 'app.manifest'))
 ) + $references + @(
@@ -109,27 +153,32 @@ Copy-Item $setupExe $setupLatest -Force
 
 if (-not $KeepStaging) {
     Remove-Item $payloadPath -Force -ErrorAction SilentlyContinue
+    Remove-Item $revitPayloadPath -Force -ErrorAction SilentlyContinue
+    Remove-Item $revitPackageDir -Recurse -Force -ErrorAction SilentlyContinue
 }
 
 $hash = (Get-FileHash $setupExe -Algorithm SHA256).Hash
 $sizeMb = [math]::Round((Get-Item $setupExe).Length / 1MB, 2)
 Write-Host ''
-Write-Host "Setup created: $setupExe" -ForegroundColor Green
+Write-Host "Unified Setup created: $setupExe" -ForegroundColor Green
 Write-Host "  Version : $version"
 Write-Host "  Size    : $sizeMb MB"
 Write-Host "  SHA256  : $hash"
 Write-Host ''
 Write-Host 'Usage:' -ForegroundColor Cyan
-Write-Host '  BIMIssueManager-Setup.exe                     (interactive)'
-Write-Host '  BIMIssueManager-Setup.exe --silent            (install quietly)'
-Write-Host '  BIMIssueManager-Setup.exe --uninstall         (uninstall quietly)'
-Write-Host '  BIMIssueManager-Setup.exe --extract=<folder>  (payload only)'
+Write-Host '  BIMIssueManager-Setup.exe                       (interactive: Navisworks & Revit)'
+Write-Host '  BIMIssueManager-Setup.exe --silent              (install Navisworks quietly)'
+Write-Host '  BIMIssueManager-Setup.exe --silent --with-revit (install Navisworks + Revit)'
+Write-Host '  BIMIssueManager-Setup.exe --silent --revit-only (install Revit only)'
+Write-Host '  BIMIssueManager-Setup.exe --uninstall           (uninstall quietly)'
+Write-Host '  BIMIssueManager-Setup.exe --extract=<folder>    (extract payloads only)'
 
 if ($IncludeRevit) {
     Write-Host ''
     & (Join-Path $installerRoot 'Build-RevitInstaller.ps1') `
         -Configuration $Configuration `
-        -SkipBuild:$SkipBuild `
+        -RevitTargetFramework $RevitTargetFramework `
+        -SkipBuild:$true `
         -KeepStaging:$KeepStaging
-    if ($LASTEXITCODE -ne 0) { throw "Revit installer build failed with exit code $LASTEXITCODE." }
+    if ($LASTEXITCODE -ne 0) { throw "Standalone Revit installer build failed with exit code $LASTEXITCODE." }
 }

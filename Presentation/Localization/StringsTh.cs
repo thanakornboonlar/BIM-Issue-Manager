@@ -705,7 +705,21 @@ namespace BIMIssueManager.AddIn.Presentation.Localization
                 ["Revit.ImagesAttachPhoto"] = "แนบรูปภาพ (.png/.jpg)...",
                 ["Revit.ImagesOpenExternal"] = "เปิดรูปขนาดเต็ม",
                 ["Revit.ImagesEmpty"] = "ยังไม่มีรูปภาพหรือสแนปช็อตในประเด็นนี้",
-                ["Revit.ImagesAddedNotice"] = "แนบรูปภาพเรียบร้อยแล้ว (รอส่งซิงก์ OneDrive)"
+                ["Revit.ImagesAddedNotice"] = "แนบรูปภาพเรียบร้อยแล้ว (รอส่งซิงก์ OneDrive)",
+                ["Revit.PushpinsOnButton"] = "หมุด 3D: เปิด",
+                ["Revit.PushpinsOffButton"] = "หมุด 3D: ปิด",
+                ["Revit.PickPinButton"] = "จิ้มหมุด 3D",
+                ["Revit.PickPinStatusPrompt"] = "คลิกใกล้หมุด 3D ในหน้าจอ Revit เพื่อเลือกประเด็น (กด Esc เพื่อยกเลิก)",
+                ["Revit.PinPickedNotice"] = "เลือกประเด็น {0} จากหมุด 3D ในหน้าจอแล้ว",
+                ["Revit.PinPickNoneNotice"] = "ไม่พบหมุด 3D ใกล้จุดที่คลิก",
+                ["Revit.Capture3DButton"] = "ถ่ายมุมมอง 3D",
+                ["Revit.Capture3DSuccess"] = "ถ่ายภาพหน้าจอ 3D แนบประเด็นแล้ว (รอส่งซิงก์ OneDrive)",
+                ["Revit.RibbonPushpins"] = "หมุด 3D",
+                ["Revit.RibbonPushpinsTip"] = "เปิด/ปิดการแสดงหมุดประเด็น 3D ในหน้าจอ 3D View ของ Revit",
+                ["Revit.RibbonPickPin"] = "จิ้มหมุด 3D",
+                ["Revit.RibbonPickPinTip"] = "คลิกเลือกหมุด 3D บนหน้าจอ Revit เพื่อเปิดดูรายละเอียดประเด็นนั้น",
+                ["Revit.RibbonCapture3D"] = "ถ่ายภาพ\n3D View",
+                ["Revit.RibbonCapture3DTip"] = "ถ่ายภาพมุมมอง 3D ปัจจุบันของ Revit แนบเข้าประเด็นที่เลือกไว้ทันที"
             };
     }
 }

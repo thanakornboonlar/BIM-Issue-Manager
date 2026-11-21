@@ -26,32 +26,65 @@ namespace BIMIssueManager.AddIn.Revit
 
         public Result OnStartup(UIControlledApplication application)
         {
-            RevitSqliteLoader.EnsureInitialized();
-            Loc.EnsureInitialized();
-
-            CommandQueue = new RevitAsyncCommandQueue();
-            Bridge = new RevitCoordinateBridge(CommandQueue);
-            DockableControl = new RevitIssueManagerControl(Bridge);
-            _paneHost = new RevitDockablePaneHost(DockableControl);
-
             try
             {
-                CommandQueue.Initialize();
+                RevitSqliteLoader.EnsureInitialized();
+                Loc.EnsureInitialized();
+
+                CommandQueue = new RevitAsyncCommandQueue();
+                Bridge = new RevitCoordinateBridge(CommandQueue);
+                DockableControl = new RevitIssueManagerControl(Bridge);
+                _paneHost = new RevitDockablePaneHost(DockableControl);
+
+                try
+                {
+                    CommandQueue.Initialize();
+                }
+                catch
+                {
+                    // ExternalEvent.Create succeeds when ApplicationInitialized / ViewActivated / Command runs.
+                }
+
+                application.RegisterDockablePane(PaneId, Loc.Get("Revit.PaneTitle"), _paneHost);
+                Bridge.RegisterPushpinServer();
+                BuildRibbon(application);
+
+                application.ControlledApplication.ApplicationInitialized += OnApplicationInitialized;
+                application.ControlledApplication.DocumentOpened += OnDocumentOpened;
+                application.ControlledApplication.DocumentClosing += OnDocumentClosing;
+                application.ViewActivated += OnViewActivated;
+
+                return Result.Succeeded;
+            }
+            catch (Exception ex)
+            {
+                LogStartupError(ex);
+                try
+                {
+                    Autodesk.Revit.UI.TaskDialog.Show(
+                        "BIM Issue Manager Startup Error",
+                        ex.Message + Environment.NewLine + Environment.NewLine + ex);
+                }
+                catch
+                {
+                }
+
+                return Result.Failed;
+            }
+        }
+
+        private static void LogStartupError(Exception ex)
+        {
+            try
+            {
+                var logPath = Path.Combine(Path.GetTempPath(), "BIMIssueManagerRevit.log");
+                File.AppendAllText(
+                    logPath,
+                    DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss ") + ex + Environment.NewLine);
             }
             catch
             {
-                // ExternalEvent.Create succeeds when ApplicationInitialized / ViewActivated / Command runs.
             }
-
-            application.RegisterDockablePane(PaneId, Loc.Get("Revit.PaneTitle"), _paneHost);
-            BuildRibbon(application);
-
-            application.ControlledApplication.ApplicationInitialized += OnApplicationInitialized;
-            application.ControlledApplication.DocumentOpened += OnDocumentOpened;
-            application.ControlledApplication.DocumentClosing += OnDocumentClosing;
-            application.ViewActivated += OnViewActivated;
-
-            return Result.Succeeded;
         }
 
         public Result OnShutdown(UIControlledApplication application)
@@ -61,6 +94,7 @@ namespace BIMIssueManager.AddIn.Revit
             application.ControlledApplication.DocumentClosing -= OnDocumentClosing;
             application.ViewActivated -= OnViewActivated;
 
+            Bridge?.UnregisterPushpinServer();
             DockableControl?.Dispose();
             DockableControl = null;
             Bridge = null;
@@ -93,7 +127,35 @@ namespace BIMIssueManager.AddIn.Revit
                 return;
             }
 
-            var key = string.IsNullOrWhiteSpace(doc.PathName) ? string.Empty : doc.PathName;
+            var key = doc.PathName;
+            if (string.IsNullOrWhiteSpace(key))
+            {
+                var safeTitle = string.IsNullOrWhiteSpace(doc.Title) ? "DetachedModel" : doc.Title.Trim();
+                foreach (var ch in Path.GetInvalidFileNameChars())
+                {
+                    safeTitle = safeTitle.Replace(ch, '_');
+                }
+
+                if (!safeTitle.EndsWith(".rvt", StringComparison.OrdinalIgnoreCase))
+                {
+                    safeTitle += ".rvt";
+                }
+
+                var detachedDir = Path.Combine(
+                    Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                    "BIMIssueManager",
+                    "DetachedModels");
+                try
+                {
+                    Directory.CreateDirectory(detachedDir);
+                }
+                catch
+                {
+                }
+
+                key = Path.Combine(detachedDir, safeTitle);
+            }
+
             var displayName = string.IsNullOrWhiteSpace(doc.PathName)
                 ? (doc.Title ?? string.Empty)
                 : Path.GetFileName(doc.PathName);
@@ -172,6 +234,42 @@ namespace BIMIssueManager.AddIn.Revit
             };
             panel.AddItem(zoomData);
 
+            var pushpinsData = new PushButtonData(
+                "BIMIssueManager_Revit_Pushpins",
+                Loc.Get("Revit.RibbonPushpins"),
+                assemblyPath,
+                typeof(ToggleRevitPushpinsCommand).FullName)
+            {
+                ToolTip = Loc.Get("Revit.RibbonPushpinsTip"),
+                Image = LoadEmbeddedBitmap("BIMIssueManager.AddIn.Resources.RibbonLogo16.png"),
+                LargeImage = LoadEmbeddedBitmap("BIMIssueManager.AddIn.Resources.RibbonLogo32.png")
+            };
+            panel.AddItem(pushpinsData);
+
+            var pickPinData = new PushButtonData(
+                "BIMIssueManager_Revit_PickPin",
+                Loc.Get("Revit.RibbonPickPin"),
+                assemblyPath,
+                typeof(PickRevitPushpinCommand).FullName)
+            {
+                ToolTip = Loc.Get("Revit.RibbonPickPinTip"),
+                Image = LoadEmbeddedBitmap("BIMIssueManager.AddIn.Resources.RibbonLogo16.png"),
+                LargeImage = LoadEmbeddedBitmap("BIMIssueManager.AddIn.Resources.RibbonLogo32.png")
+            };
+            panel.AddItem(pickPinData);
+
+            var capture3dData = new PushButtonData(
+                "BIMIssueManager_Revit_Capture3D",
+                Loc.Get("Revit.RibbonCapture3D"),
+                assemblyPath,
+                typeof(CaptureRevitViewSnapshotCommand).FullName)
+            {
+                ToolTip = Loc.Get("Revit.RibbonCapture3DTip"),
+                Image = LoadEmbeddedBitmap("BIMIssueManager.AddIn.Resources.RibbonLogo16.png"),
+                LargeImage = LoadEmbeddedBitmap("BIMIssueManager.AddIn.Resources.RibbonLogo32.png")
+            };
+            panel.AddItem(capture3dData);
+
             panel.AddSeparator();
 
             var syncData = new PushButtonData(
@@ -207,7 +305,9 @@ namespace BIMIssueManager.AddIn.Revit
                 LargeImage = LoadEmbeddedBitmap("BIMIssueManager.AddIn.Resources.BIMIssueManagerLogo32.png")
             };
 
-            panel.AddStackedItems(syncData, oneDriveData, settingsData);
+            panel.AddItem(syncData);
+            panel.AddItem(oneDriveData);
+            panel.AddItem(settingsData);
         }
 
         private static BitmapImage LoadEmbeddedBitmap(string resourceName)

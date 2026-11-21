@@ -593,6 +593,7 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
 
             UpdateCountStatusLabel();
             RenderSelectedIssueDetails();
+            _bridge.UpdatePushpins(_filteredIssues, _selectedIssueId);
         }
 
         private bool MatchesQuickView(Issue issue)
@@ -673,6 +674,7 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
             var selected = _issueCardList.SelectedItem as Issue;
             _selectedIssueId = selected?.Id;
             RenderSelectedIssueDetails();
+            _bridge.UpdatePushpins(_filteredIssues, _selectedIssueId);
         }
 
         private void RenderSelectedIssueDetails()
@@ -970,9 +972,11 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
                 return;
             }
 
-            using (var form = new RevitImageGalleryForm(issue, _imageService))
+            var captureRequested = false;
+            using (var form = new RevitImageGalleryForm(issue, _imageService, allowCapture3D: true))
             {
                 form.ShowDialog(FindForm());
+                captureRequested = form.Capture3DRequested;
                 if (form.ImagesAdded)
                 {
                     _syncCoordinator?.MarkLocalDirtyAndSchedulePush();
@@ -980,6 +984,145 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
                     ShowToast(Loc.Get("Revit.ImagesAddedNotice"));
                 }
             }
+
+            if (captureRequested)
+            {
+                CaptureSnapshotForSelectedIssue();
+            }
+        }
+
+        public void TogglePushpins()
+        {
+            var next = !_bridge.PushpinsVisible;
+            _bridge.SetPushpinsEnabled(next, enabled =>
+            {
+                InvokeIfRequired(() =>
+                {
+                    UpdatePushpinsButtonVisual();
+                    if (enabled)
+                    {
+                        _bridge.UpdatePushpins(_filteredIssues, _selectedIssueId);
+                    }
+                });
+            });
+        }
+
+        public void PickPushpinFromViewport()
+        {
+            _bridge.UpdatePushpins(_filteredIssues, _selectedIssueId);
+            _bridge.PickPushpinInViewport(pickedId =>
+            {
+                InvokeIfRequired(() =>
+                {
+                    UpdatePushpinsButtonVisual();
+                    if (!pickedId.HasValue || pickedId.Value == Guid.Empty)
+                    {
+                        ShowToast(Loc.Get("Revit.PinPickNoneNotice"), isWarning: true);
+                        return;
+                    }
+
+                    SelectIssueById(pickedId.Value);
+                });
+            });
+        }
+
+        public void CaptureSnapshotForSelectedIssue()
+        {
+            var issue = SelectedIssue;
+            if (issue == null || _imageService == null)
+            {
+                ShowToast(Loc.Get("Revit.NoSelectionHint"), isWarning: true);
+                return;
+            }
+
+            var issueId = issue.Id;
+            _bridge.CaptureActiveViewSnapshot((tempPngPath, error) =>
+            {
+                InvokeIfRequired(() =>
+                {
+                    if (string.IsNullOrWhiteSpace(tempPngPath) || !File.Exists(tempPngPath))
+                    {
+                        ShowToast(string.IsNullOrWhiteSpace(error) ? "Could not capture Revit view." : error, isWarning: true);
+                        return;
+                    }
+
+                    try
+                    {
+                        using (var loaded = Image.FromFile(tempPngPath))
+                        using (var bitmap = new Bitmap(loaded))
+                        {
+                            _imageService.AddSnapshot(issueId, bitmap);
+                        }
+
+                        _syncCoordinator?.MarkLocalDirtyAndSchedulePush();
+                        RefreshIssuesFromDatabase();
+                        ShowToast(Loc.Get("Revit.Capture3DSuccess"));
+                    }
+                    catch (Exception ex)
+                    {
+                        ShowToast(ex.Message, isWarning: true);
+                    }
+                    finally
+                    {
+                        try
+                        {
+                            var dir = Path.GetDirectoryName(tempPngPath);
+                            if (!string.IsNullOrWhiteSpace(dir) && dir.IndexOf("BIMIssueSnap_", StringComparison.OrdinalIgnoreCase) >= 0)
+                            {
+                                Directory.Delete(dir, true);
+                            }
+                            else if (File.Exists(tempPngPath))
+                            {
+                                File.Delete(tempPngPath);
+                            }
+                        }
+                        catch
+                        {
+                        }
+                    }
+                });
+            });
+        }
+
+        private void SelectIssueById(Guid issueId)
+        {
+            var index = _filteredIssues.FindIndex(i => i.Id == issueId);
+            if (index < 0)
+            {
+                var target = _allIssues.FirstOrDefault(i => i.Id == issueId);
+                if (target != null)
+                {
+                    SetQuickView(QuickViewMode.All);
+                    _searchBox.Text = string.Empty;
+                    index = _filteredIssues.FindIndex(i => i.Id == issueId);
+                }
+            }
+
+            if (index >= 0 && index < _issueCardList.Items.Count)
+            {
+                _issueCardList.SelectedIndex = index;
+                _selectedIssueId = issueId;
+                RenderSelectedIssueDetails();
+                _bridge.UpdatePushpins(_filteredIssues, _selectedIssueId);
+                ShowToast(Loc.Format("Revit.PinPickedNotice", _filteredIssues[index].DisplayId));
+            }
+            else
+            {
+                ShowToast(Loc.Get("Revit.PinPickNoneNotice"), isWarning: true);
+            }
+        }
+
+        private void UpdatePushpinsButtonVisual()
+        {
+            if (_pushpinsButton == null)
+            {
+                return;
+            }
+
+            var visible = _bridge.PushpinsVisible;
+            _pushpinsButton.Text = Loc.Get(visible ? "Revit.PushpinsOnButton" : "Revit.PushpinsOffButton");
+            UiTheme.StyleFilterButton(_pushpinsButton, visible);
+            ArrangeToolbarOverflow();
         }
 
         private void OpenIssueAttachmentsDialog()
@@ -1127,6 +1270,9 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
         {
             _syncNowButton.Enabled = enabled;
             _oneDriveButton.Enabled = enabled;
+            _pushpinsButton.Enabled = enabled;
+            _pickPinButton.Enabled = enabled;
+            _capture3dButton.Enabled = enabled;
             _quickAllButton.Enabled = enabled;
             _quickMineButton.Enabled = enabled;
             _quickOpenButton.Enabled = enabled;
@@ -1273,6 +1419,8 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
         {
             _syncNowButton.Text = Loc.Get("Revit.SyncNowButton");
             _oneDriveButton.Text = Loc.Get("Revit.OneDriveFolderButton");
+            _pushpinsButton.Text = Loc.Get(_bridge.PushpinsVisible ? "Revit.PushpinsOnButton" : "Revit.PushpinsOffButton");
+            _pickPinButton.Text = Loc.Get("Revit.PickPinButton");
             _settingsButton.Text = Loc.Get("Revit.SettingsButton");
             _toolbarMoreButton.Text = Loc.Get("Revit.MoreButton");
             _connectBannerButton.Text = Loc.Get("Revit.ConnectBannerButton");
@@ -1280,6 +1428,7 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
             ApplyPlaceholder(_replyBox, Loc.Get("Revit.ReplyPlaceholder"));
             _zoom3dButton.Text = Loc.Get("Revit.ActionZoom3D");
             _selectElementsButton.Text = Loc.Get("Revit.ActionSelect");
+            _capture3dButton.Text = Loc.Get("Revit.Capture3DButton");
             _copyIdsButton.Text = Loc.Get("Revit.ActionCopyIds");
             _attachPhotoButton.Text = Loc.Get("Revit.AttachPhotoButton");
             _sendReplyButton.Text = Loc.Get("Revit.SendReplyButton");
@@ -1309,7 +1458,7 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
                 return;
             }
 
-            var buttons = new[] { _syncNowButton, _oneDriveButton, _settingsButton };
+            var buttons = new[] { _syncNowButton, _oneDriveButton, _pushpinsButton, _pickPinButton, _settingsButton };
             ArrangePriorityPlusBar(_toolbarPanel, buttons, _toolbarMoreButton, alwaysKeepMoreVisible: true);
         }
 
@@ -1331,7 +1480,7 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
                 return;
             }
 
-            var buttons = new[] { _zoom3dButton, _selectElementsButton, _photosButton, _attachmentsButton, _copyIdsButton };
+            var buttons = new[] { _zoom3dButton, _selectElementsButton, _capture3dButton, _photosButton, _attachmentsButton, _copyIdsButton };
             ArrangePriorityPlusBar(_actionBarPanel, buttons, _actionMoreButton, alwaysKeepMoreVisible: false);
         }
 
@@ -1347,6 +1496,7 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
             }
 
             const int gap = 4;
+            const int widthBuffer = 10;
             var leftPad = host.Padding.Left;
             var rightPad = host.Padding.Right;
             var barWidth = host.ClientSize.Width;
@@ -1356,11 +1506,11 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
             }
 
             moreButton.AutoSize = true;
-            var moreWidth = Math.Max(30, moreButton.PreferredSize.Width);
+            var moreWidth = Math.Max(34, moreButton.PreferredSize.Width + 6);
             var y = Math.Max(2, (host.ClientSize.Height - 26) / 2);
 
             // Calculate which secondary buttons fit when reserving space for More button.
-            var totalAllWidth = orderedButtons.Sum(b => b.PreferredSize.Width) + (gap * (orderedButtons.Length - 1));
+            var totalAllWidth = orderedButtons.Sum(b => b.PreferredSize.Width + widthBuffer) + (gap * (orderedButtons.Length - 1));
             var needMore = alwaysKeepMoreVisible || (leftPad + totalAllWidth + rightPad > barWidth);
             var maxRight = barWidth - rightPad - (needMore ? moreWidth + gap : 0);
 
@@ -1369,7 +1519,7 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
             for (var i = 0; i < orderedButtons.Length; i++)
             {
                 var btn = orderedButtons[i];
-                var btnWidth = btn.PreferredSize.Width;
+                var btnWidth = btn.PreferredSize.Width + widthBuffer;
                 if (i == 0 || x + btnWidth <= maxRight)
                 {
                     btn.Visible = true;
@@ -1400,6 +1550,16 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
             if (!_oneDriveButton.Visible)
             {
                 _toolbarOverflowMenu.Items.Add(_oneDriveButton.Text, null, (s, e) => ShowOneDriveChannelDialog());
+            }
+
+            if (!_pushpinsButton.Visible)
+            {
+                _toolbarOverflowMenu.Items.Add(_pushpinsButton.Text, null, (s, e) => TogglePushpins());
+            }
+
+            if (!_pickPinButton.Visible)
+            {
+                _toolbarOverflowMenu.Items.Add(_pickPinButton.Text, null, (s, e) => PickPushpinFromViewport());
             }
 
             if (!_settingsButton.Visible)
@@ -1473,7 +1633,7 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
         private void ShowActionOverflowMenu()
         {
             _actionOverflowMenu.Items.Clear();
-            var candidates = new[] { _selectElementsButton, _photosButton, _attachmentsButton, _copyIdsButton };
+            var candidates = new[] { _selectElementsButton, _capture3dButton, _photosButton, _attachmentsButton, _copyIdsButton };
             foreach (var btn in candidates)
             {
                 if (btn.Visible)

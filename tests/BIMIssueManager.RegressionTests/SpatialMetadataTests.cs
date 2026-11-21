@@ -451,6 +451,19 @@ namespace BIMIssueManager.RegressionTests
                 True(RevitCoordinateMath.IsAssigneeMatchForUser("Architect; best.ball", "best.ball"), "Exact assignee token match");
                 True(RevitCoordinateMath.IsAssigneeMatchForUser("best.ball@company.com, MEP", "best.ball"), "Email local part match");
                 True(!RevitCoordinateMath.IsAssigneeMatchForUser("Structural Lead", "best.ball"), "Unmatched assignee rejected");
+
+                // Phase D: Pushpin internal feet computation & viewport nearest-pin snap
+                True(RevitCoordinateMath.TryComputeIssuePinInternalFeet(pinIssue, sharedToInternal, true, out var mappedPinFeet), "Pin mapped to internal feet");
+                var pinMarkers = new[]
+                {
+                    new PushpinMarker3D(pinIssue.Id, "ISSUE-001", IssueStatus.Open, IssuePriority.High, mappedPinFeet, false),
+                    new PushpinMarker3D(Guid.NewGuid(), "ISSUE-002", IssueStatus.Closed, IssuePriority.Low, new SpatialPoint3D(500.0, 500.0, 0.0), false)
+                };
+                var nearHead = new SpatialPoint3D(mappedPinFeet.X + 1.0, mappedPinFeet.Y - 1.0, mappedPinFeet.Z + 3.5);
+                var snapped = RevitCoordinateMath.FindNearestPushpin(pinMarkers, nearHead, 10.0);
+                True(snapped.HasValue && snapped.Value == pinIssue.Id, "Clicked point near pin head snaps to ISSUE-001");
+                var miss = RevitCoordinateMath.FindNearestPushpin(pinMarkers, new SpatialPoint3D(1000.0, 1000.0, 0.0), 10.0);
+                True(!miss.HasValue, "Distant click returns null");
             });
         }
 

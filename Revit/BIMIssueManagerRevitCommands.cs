@@ -112,4 +112,66 @@ namespace BIMIssueManager.AddIn.Revit
             return Result.Succeeded;
         }
     }
+
+    [Transaction(TransactionMode.Manual)]
+    public sealed class ToggleRevitPushpinsCommand : IExternalCommand
+    {
+        public Result Execute(ExternalCommandData commandData, ref string message, ElementSet elements)
+        {
+            RevitSqliteLoader.EnsureInitialized();
+            BIMIssueManagerRevitApp.EnsureCommandQueueInitialized();
+            BIMIssueManagerRevitApp.SyncActiveDocument(commandData?.Application?.ActiveUIDocument?.Document);
+
+            var control = BIMIssueManagerRevitApp.DockableControl;
+            if (control != null)
+            {
+                control.TogglePushpins();
+            }
+            else if (BIMIssueManagerRevitApp.Bridge != null)
+            {
+                BIMIssueManagerRevitApp.Bridge.SetPushpinsEnabled(!BIMIssueManagerRevitApp.Bridge.PushpinsVisible);
+            }
+
+            return Result.Succeeded;
+        }
+    }
+
+    [Transaction(TransactionMode.Manual)]
+    public sealed class PickRevitPushpinCommand : IExternalCommand
+    {
+        public Result Execute(ExternalCommandData commandData, ref string message, ElementSet elements)
+        {
+            RevitSqliteLoader.EnsureInitialized();
+            BIMIssueManagerRevitApp.EnsureCommandQueueInitialized();
+            BIMIssueManagerRevitApp.SyncActiveDocument(commandData?.Application?.ActiveUIDocument?.Document);
+
+            var pane = commandData?.Application?.GetDockablePane(BIMIssueManagerRevitApp.PaneId);
+            pane?.Show();
+            BIMIssueManagerRevitApp.DockableControl?.PickPushpinFromViewport();
+            return Result.Succeeded;
+        }
+    }
+
+    [Transaction(TransactionMode.Manual)]
+    public sealed class CaptureRevitViewSnapshotCommand : IExternalCommand
+    {
+        public Result Execute(ExternalCommandData commandData, ref string message, ElementSet elements)
+        {
+            RevitSqliteLoader.EnsureInitialized();
+            BIMIssueManagerRevitApp.EnsureCommandQueueInitialized();
+            BIMIssueManagerRevitApp.SyncActiveDocument(commandData?.Application?.ActiveUIDocument?.Document);
+
+            var control = BIMIssueManagerRevitApp.DockableControl;
+            if (control?.SelectedIssue == null)
+            {
+                var pane = commandData?.Application?.GetDockablePane(BIMIssueManagerRevitApp.PaneId);
+                pane?.Show();
+                Autodesk.Revit.UI.TaskDialog.Show("BIM Issue Manager", Loc.Get("Revit.NoSelectionHint"));
+                return Result.Succeeded;
+            }
+
+            control.CaptureSnapshotForSelectedIssue();
+            return Result.Succeeded;
+        }
+    }
 }
