@@ -1,6 +1,6 @@
 is_global = true
 build_property.RootNamespace = BIMIssueManager.AddIn
-build_property.ProjectDir = d:\BIMIssueMangement\
+build_property.ProjectDir = D:\BIMIssueMangement\
 build_property.EnableComHosting = 
 build_property.EnableGeneratedComInterfaceComImportInterop = 
 build_property.CsWinRTUseWindowsUIXamlProjections = false

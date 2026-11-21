@@ -13,3 +13,6 @@ D:\BIMIssueMangement\bin\Debug\net48\en-US\BIMIssueManagerRibbon.xaml
 D:\BIMIssueMangement\bin\Debug\net48\Images\BIMIssueManager.ico
 D:\BIMIssueMangement\bin\Debug\net48\Images\BIMIssueManager16.png
 D:\BIMIssueMangement\bin\Debug\net48\Images\BIMIssueManager32.png
+D:\BIMIssueMangement\bin\Debug\net48\CHANGELOG.md
+D:\BIMIssueMangement\bin\Debug\net48\docs\BIMIssueManager-UserManual-EN.pdf
+D:\BIMIssueMangement\bin\Debug\net48\docs\BIMIssueManager-UserManual-TH.pdf

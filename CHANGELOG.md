@@ -1,6 +1,6 @@
 # BIM Issue Manager — ประวัติการพัฒนาและฟีเจอร์ใหม่แต่ละเวอร์ชัน (Release Notes)
 
-เอกสารสรุปรายละเอียดฟีเจอร์ใหม่และการอัปเกรดโครงสร้างฐานข้อมูล SQLite ของปลั๊กอิน **BIM Issue Manager** สำหรับ **Autodesk Navisworks Manage 2027** ตั้งแต่เวอร์ชัน `1.0.0.0` จนถึงเวอร์ชันล่าสุด `2.4.5.3`
+เอกสารสรุปรายละเอียดฟีเจอร์ใหม่และการอัปเกรดโครงสร้างฐานข้อมูล SQLite ของปลั๊กอิน **BIM Issue Manager** สำหรับ **Autodesk Navisworks Manage 2027 & Autodesk Revit 2025–2027** ตั้งแต่เวอร์ชัน `1.0.0.0` จนถึงเวอร์ชันล่าสุด `3.0.0.0`
 
 ---
 
@@ -8,7 +8,8 @@
 
 | Version | ไฮไลต์หลัก | Schema | ตัวติดตั้ง (Installer) |
 |---|---|---:|---|
-| **v2.4.5.3** | ปรับคอลัมน์ตาราง **BIM Meeting Pack** + **Phase A: OneDrive Auto-Sync Channel (`.bimsync`)** + **Phase B: CameraPose (Meters), Revit Element Refs, Schema v19 & แถบ Revit Element IDs Row 0** + **Phase C–D: Revit Add-in (`BIMIssueManager.Revit`), 3D Pushpins (`IDirectContext3DServer`), Capture 3D View & Unified Installer** | v19 | `BIMIssueManager-Setup-2.4.5.3.exe` / `BIMIssueManager-Revit-Setup-2.4.5.3.exe` |
+| **v3.0.0.0** | **Major Navisworks ↔ Revit Cross-Discipline Workflow**: **Phase A: OneDrive Auto-Sync Channel (`.bimsync`)** + **Phase B: CameraPose (Meters), Revit Element Refs, Schema v19 & แถบ Revit Element IDs Row 0** + **Phase C–D: Revit Add-in (`BIMIssueManager.Revit` — Resolve & Reply), 3D Section Box Zoom, Host/Link Element Highlight, 3D Pushpins (`IDirectContext3DServer`), 1-Click Capture 3D View & Unified + Standalone Installers** | v19 | `BIMIssueManager-Setup-3.0.0.0.exe` / `BIMIssueManager-Revit-Setup-3.0.0.0.exe` |
+| **v2.4.5.3** | ปรับคอลัมน์ตาราง **BIM Meeting Pack** (Tabs 1–3) เต็มชิดขอบขวา + เพิ่มคอลัมน์ลำดับ (`#`) ปุ่ม `+ Add Attendee` และปุ่ม `↑`/`↓` เลื่อนลำดับรันเลขใหม่อัตโนมัติ | v18 | `BIMIssueManager-Setup-2.4.5.3.exe` |
 | **v2.4.5.2** | หน้าต่างดูรูปภาพ (**Double Click ดูรูป**) เพิ่มปุ่ม **`Manage Images` ชิดซ้าย + `Close` ชิดขวาสุด**, แถบปุ่มกระชับ + Responsive **`More ▾`** และสลับเข้าโหมดจัดการรูปภาพได้ทันที | v18 | `BIMIssueManager-Setup-2.4.5.2.exe` |
 | **v2.4.5.1** | ปรับสถานะ **Issue `Open`** ให้เปลี่ยนสถานะ Clash ใน Navisworks เป็น **`Active` เท่านั้น** (`New` → `Active` อัตโนมัติเมื่อ Push/สร้าง/Import/Sync โดยยัง Pull `New`/`Active` → `Open` ได้ตามเดิม) | v18 | `BIMIssueManager-Setup-2.4.5.1.exe` |
 | **v2.4.5.0** | ยกระดับ **BIM Meeting Pack (`.xlsx`)**: ดีไซน์รายงาน Navy Corporate & รูปแบบ `Place in cell`, เพิ่มอาคารจาก **Clash `.xml` โดยตรง** พร้อมป้องกันทับแถว Active, จัดการ/เลือกหลายบทบาทจาก **Roles Directory**, กู้คืนบรรทัด Purpose และเพิ่ม/ย้าย ↑↓/ลบวาระประชุมพร้อมรันเลขใหม่อัตโนมัติ | v18 | `BIMIssueManager-Setup-2.4.5.0.exe` |
@@ -37,11 +38,7 @@
 
 ## รายละเอียดแต่ละเวอร์ชัน
 
-### **v2.4.5.3** (2026-11-20) — Meeting Pack Flush Columns & Attendees Ordering
-- **ปรับคอลัมน์ตารางชิดขอบขวาเต็มพื้นที่ (`MeetingPackForm`)**:
-  - เปิดใช้ `AutoSizeColumnsMode = DataGridViewAutoSizeColumnsMode.Fill` พร้อมสัดส่วน `FillWeight` + `MinimumWidth` และคงคอลัมน์แคบ (`Use`, `#`, `Minutes`) เป็นความกว้างตายตัว ทำให้ตารางทั้ง 3 แท็บ (`Buildings`, `Agenda`, `Attendees`) ขยายเต็มชิดขอบขวาโดยไม่มีช่องว่างขาวเหลือแม้ขยายหน้าต่าง
-- **เพิ่มระบบจัดลำดับหน้า `3. Minutes & Attendees`**:
-  - เพิ่ม `Order` ใน `MeetingAttendee` และคอลัมน์ **`ลำดับ (#)`** (อ่านอย่างเดียว) บน `_attendeesGrid` พร้อมปุ่ม **`+ เพิ่มรายชื่อ` (`+ Add Attendee`)**, **`↑`**, **`↓`** และเมนูคลิกขวาสำหรับ เพิ่ม / ย้ายขึ้น-ลง / ลบ โดยรันเลข `1, 2, 3...` ใหม่อัตโนมัติทุกการเปลี่ยนแปลง (ทั้งเพิ่มจากปุ่มและจาก `Roles Directory`)
+### **v3.0.0.0** (2026-11-21) — Revit 2025–2027 Add-in, 3D Pushpins, Capture 3D View, OneDrive Auto-Sync (`.bimsync`), Schema v19 & Unified Installer
 - **Phase A: OneDrive Auto-Sync Channel (`.bimsync`)**:
   - เพิ่มช่องทางซิงก์ผ่านโฟลเดอร์ OneDrive / SharePoint ใน `SyncHubForm` + `OneDriveSyncChannelStore` / `OneDriveAutoSyncCoordinator` พร้อม Auto-Push (Debounce 4 วินาที), Auto-Pull (FileSystemWatcher + Poll 15 วินาที), Auto Re-number เลข `ISSUE-001` เมื่อเลขชน, Compact Channel และStatus Badge คลิกได้บน DockPane
 - **Phase B: Camera Pose (Meters) + Revit Element Refs + SQLite Schema v19 + แถบ Revit Element IDs**:
@@ -49,16 +46,22 @@
   - **Navisworks Spatial & Revit Element Extractor (`NavisworksSpatialExtractor`)**: ดึงมุมกล้อง (แปลงเป็นเมตร), Section Box (~2.5 ม. รอบจุดชน/Pin) และ Revit Element ID / UniqueId / ชื่อไฟล์ต้นทาง `.nwc` จาก Clash Detective, Pin Picker, Batch Clash/Viewpoint Import, BCF Import และการบันทึก Viewpoint
   - **`.bimsync` Manifest Extensions**: ส่ง/รับ `<CoordinateMode>`, `<PinMeters*>`, `<Camera>`, `<ElementRefs>` ใน `sync-manifest.xml` พร้อม Merging ที่ไม่ลบข้อมูล 3D เดิมหากแพ็กเกจปลายทางไม่ได้แนบมา
   - **แถบ `Revit Elements` ตำแหน่งบนสุด (Row 0)**: ย้ายแถบแสดง Revit Element IDs ใน Navisworks Details ขึ้นมาอยู่ **Row 0** เพื่อให้มองเห็นและคัดลอก IDs ได้ทันทีโดยไม่ต้องเลื่อน Scrollbar
+  - **แถบ `ชิ้นงาน Revit (Element IDs)` ใน Navisworks Details Panel**: แสดงสรุป Element IDs + ไอคอน 📷, Tooltip รายละเอียด UniqueId/Camera/SectionBox และคลิกเพื่อคัดลอก IDs สำหรับ `Select by ID` ใน Revit ได้ทันที
 - **Phase C: Revit Add-in (`BIMIssueManager.Revit` — Revit 2025–2027 Resolve & Reply Only)**:
   - **Revit Add-in (`.NET 8 / .NET 10`, built `net10.0-windows` สำหรับ Revit 2026.5)**: สร้างโปรเจกต์ `Revit/BIMIssueManager.Revit.csproj` (รองรับปรับ `RevitTargetFramework` สำหรับ Revit 2025/2026/2027) แชร์ Domain, SQLite v19, Sync engine, และ UI Theme ร่วมกับ Navisworks พร้อม `RevitSqliteLoader` สำหรับโหลด `System.Data.SQLite` / `SQLite.Interop.dll` และ `RevitAsyncCommandQueue` (`IExternalEventHandler`)
   - **3D Zoom, Section Box & Host/Link Highlight (`RevitCoordinateBridge`, `RevitElementLocator`)**: แปลงพิกัด `Shared Coordinates` (`GetTotalTransform().Inverse` เมตร ↔ ฟุต) และ `Project Internal`, สร้าง/เปิดมุมมอง 3D `{BIM Issue View}`, ตัด Section Box รอบ Element หรือ Pin (~2.5 ม.), เลือกชิ้นงาน + Override สีไฮไลท์ทั้ง Host และ `RevitLinkInstance`
   - **Modeler DockablePane (`RevitIssueManagerControl`, `RevitOneDriveChannelDialog`, `RevitImageGalleryForm`)**: หน้าต่าง DockablePane สำหรับ **ดู ซูม ชี้เป้า แก้สถานะ ตอบกลับ และแนบรูป/ไฟล์เท่านั้น** (ไม่สร้าง/ลบ Issue ใน Revit), ค้นหาด้วย `#ElementId`, Quick Views (`All`, `My Issues`, `Open`, `In Review`), แถบ Responsive Priority+ (`More ▾`) และการเชื่อมโฟลเดอร์ OneDrive Sync ผ่าน Ribbon & Header Badge
-  - **Revit Standalone Installer (`BIMIssueManagerRevitSetup.cs`, `Build-RevitInstaller.ps1`)**: สร้างตัวติดตั้ง `BIMIssueManager-Revit-Setup-2.4.5.3.exe` รองรับ Revit 2025–2027 (ติดตั้งทั้ง All Users `ProgramData` และ Current User `AppData` ไม่ต้องใช้สิทธิ์ Admin), อัปเกรดอัตโนมัติ และ Uninstall สะอาดครบถ้วน
+  - **Revit Standalone Installer (`BIMIssueManagerRevitSetup.cs`, `Build-RevitInstaller.ps1`)**: สร้างตัวติดตั้ง `BIMIssueManager-Revit-Setup-3.0.0.0.exe` รองรับ Revit 2025–2027 (ติดตั้งทั้ง All Users `ProgramData` และ Current User `AppData` ไม่ต้องใช้สิทธิ์ Admin), อัปเกรดอัตโนมัติ และ Uninstall สะอาดครบถ้วน
 - **Phase D: 3D Pushpins, Capture 3D View & Unified Installer**:
   - **Revit 3D Pushpins (`RevitPushpinContextServer`, `IDirectContext3DServer`)**: วาดหมุด 3D แยกสีตาม Status ลงบน 3D View โดยไม่สร้าง Geometry/Family ลงไฟล์ `.rvt`, ปุ่มเปิด/ปิดหมุด `3D Pins` และเครื่องมือ **`Pick Pin`** คลิกเลือกหมุดใน Viewport เพื่อสลับการ์ด Issue ทันที
   - **ถ่ายภาพ 3D View ตอบกลับในคลิกเดียว (`Capture 3D Snapshot`)**: สั่ง `doc.ExportImage` มุมมอง 3D ปัจจุบันแล้วแนบเป็น Snapshot + Push `.bimsync` กลับ OneDrive ทันที (ทั้งจาก Action Bar, Ribbon และหน้าต่าง `RevitImageGalleryForm`) พร้อมรองรับโมเดล Detached และขยายปุ่ม Toolbar/Banner ไม่ให้ถูกตัดขอบ
-  - **Unified Installer (`BIMIssueManager-Setup-2.4.5.3.exe`)**: รวม Checkbox เลือกติดตั้งทั้ง **Navisworks Manage 2027** และ **Autodesk Revit (2025–2027)** ในไฟล์ติดตั้งตัวเดียว (และยังแยก `BIMIssueManager-Revit-Setup.exe` ไว้สำหรับทีม Modeler)
-  - **แถบ `ชิ้นงาน Revit (Element IDs)` ใน Navisworks Details Panel**: แสดงสรุป Element IDs + ไอคอน 📷, Tooltip รายละเอียด UniqueId/Camera/SectionBox และคลิกเพื่อคัดลอก IDs สำหรับ `Select by ID` ใน Revit ได้ทันที
+  - **Unified Installer (`BIMIssueManager-Setup-3.0.0.0.exe`)**: รวม Checkbox เลือกติดตั้งทั้ง **Navisworks Manage 2027** และ **Autodesk Revit (2025–2027)** ในไฟล์ติดตั้งตัวเดียว (และยังแยก `BIMIssueManager-Revit-Setup-3.0.0.0.exe` ไว้สำหรับทีม Modeler)
+
+### **v2.4.5.3** (2026-11-20) — Meeting Pack Flush Columns & Attendees Ordering
+- **ปรับคอลัมน์ตารางชิดขอบขวาเต็มพื้นที่ (`MeetingPackForm`)**:
+  - เปิดใช้ `AutoSizeColumnsMode = DataGridViewAutoSizeColumnsMode.Fill` พร้อมสัดส่วน `FillWeight` + `MinimumWidth` และคงคอลัมน์แคบ (`Use`, `#`, `Minutes`) เป็นความกว้างตายตัว ทำให้ตารางทั้ง 3 แท็บ (`Buildings`, `Agenda`, `Attendees`) ขยายเต็มชิดขอบขวาโดยไม่มีช่องว่างขาวเหลือแม้ขยายหน้าต่าง
+- **เพิ่มระบบจัดลำดับหน้า `3. Minutes & Attendees`**:
+  - เพิ่ม `Order` ใน `MeetingAttendee` และคอลัมน์ **`ลำดับ (#)`** (อ่านอย่างเดียว) บน `_attendeesGrid` พร้อมปุ่ม **`+ เพิ่มรายชื่อ` (`+ Add Attendee`)**, **`↑`**, **`↓`** และเมนูคลิกขวาสำหรับ เพิ่ม / ย้ายขึ้น-ลง / ลบ โดยรันเลข `1, 2, 3...` ใหม่อัตโนมัติทุกการเปลี่ยนแปลง (ทั้งเพิ่มจากปุ่มและจาก `Roles Directory`)
 
 ### **v2.4.5.2** (2026-11-20) — Compact Responsive Image Viewer & In-Place Manage Mode Switch
 - **เพิ่มปุ่ม `Manage Images` / `จัดการรูปภาพ` ในหน้าต่างดูรูป (`IssueImagesForm`)**:
