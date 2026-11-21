@@ -1,0 +1,731 @@
+using System;
+using System.Collections.Generic;
+using System.Drawing;
+using System.Windows.Forms;
+using BIMIssueManager.AddIn.Presentation;
+using BIMIssueManager.AddIn.Presentation.Localization;
+
+namespace BIMIssueManager.AddIn.Revit.Presentation
+{
+    internal sealed partial class RevitIssueManagerControl
+    {
+        private Panel _headerPanel;
+        private Label _brandLabel;
+        private Label _docNameLabel;
+        private PillLabel _coordBadge;
+        private PillLabel _syncBadge;
+
+        private Panel _toolbarPanel;
+        private Button _syncNowButton;
+        private Button _oneDriveButton;
+        private Button _settingsButton;
+        private Button _toolbarMoreButton;
+        private ContextMenuStrip _toolbarOverflowMenu;
+
+        private Panel _connectBannerPanel;
+        private Label _connectBannerLabel;
+        private Button _connectBannerButton;
+
+        private Panel _quickViewPanel;
+        private Button _quickAllButton;
+        private Button _quickMineButton;
+        private Button _quickOpenButton;
+        private Button _quickReviewButton;
+        private Button _quickMoreButton;
+        private ContextMenuStrip _quickOverflowMenu;
+
+        private Panel _filterPanel;
+        private TextBox _searchBox;
+        private Button _clearSearchButton;
+        private ComboBox _statusFilterCombo;
+        private ComboBox _priorityFilterCombo;
+        private ComboBox _sourceFilterCombo;
+        private Label _countStatusLabel;
+
+        private SplitContainer _splitContainer;
+        private IssueCardListBox _issueCardList;
+
+        private Panel _detailHostPanel;
+        private Panel _detailEmptyPanel;
+        private Label _detailEmptyLabel;
+        private Panel _detailContentPanel;
+
+        private Label _detailIdLabel;
+        private Label _detailTitleLabel;
+        private PillLabel _detailStatusPill;
+        private PillLabel _detailPriorityPill;
+        private ContextMenuStrip _statusChangeMenu;
+
+        private Panel _actionBarPanel;
+        private Button _zoom3dButton;
+        private Button _selectElementsButton;
+        private Button _photosButton;
+        private Button _attachmentsButton;
+        private Button _copyIdsButton;
+        private Button _actionMoreButton;
+        private ContextMenuStrip _actionOverflowMenu;
+
+        private Panel _elementsPanel;
+        private Label _elementsCaptionLabel;
+        private FlowLayoutPanel _elementChipsFlow;
+        private Label _noElementsLabel;
+
+        private Label _detailMetaLabel;
+        private TextBox _detailDescriptionBox;
+
+        private Panel _commentsPanel;
+        private Label _commentsCaptionLabel;
+        private TextBox _commentsFeedBox;
+        private TextBox _replyBox;
+        private Button _attachPhotoButton;
+        private Button _sendReplyButton;
+
+        private Label _toastLabel;
+
+        private void BuildLayout()
+        {
+            SuspendLayout();
+            BackColor = UiTheme.Canvas;
+            Font = UiTheme.BodyFont;
+            MinimumSize = new Size(280, 320);
+
+            BuildHeaderBar();
+            BuildToolbar();
+            BuildConnectBanner();
+            BuildQuickViewBar();
+            BuildFilterBar();
+            BuildSplitContent();
+
+            // Dock Top controls in reverse bottom-to-top add order so top docking stacks cleanly.
+            Controls.Add(_splitContainer);
+            Controls.Add(_filterPanel);
+            Controls.Add(_quickViewPanel);
+            Controls.Add(_connectBannerPanel);
+            Controls.Add(_toolbarPanel);
+            Controls.Add(_headerPanel);
+
+            Resize += (s, e) => ApplyResponsiveLayouts();
+            ResumeLayout(false);
+            PerformLayout();
+        }
+
+        private void BuildHeaderBar()
+        {
+            _headerPanel = new Panel
+            {
+                Dock = DockStyle.Top,
+                Height = 32,
+                BackColor = UiTheme.Ink,
+                Padding = new Padding(10, 4, 10, 4)
+            };
+
+            _brandLabel = new Label
+            {
+                Text = "BIM Issues",
+                Font = UiTheme.SmallBoldFont,
+                ForeColor = Color.White,
+                AutoSize = true,
+                Location = new Point(10, 8)
+            };
+
+            _docNameLabel = new Label
+            {
+                Text = "—",
+                Font = UiTheme.SmallFont,
+                ForeColor = Color.FromArgb(0xCB, 0xD5, 0xE1),
+                AutoEllipsis = true,
+                Height = 18,
+                Location = new Point(84, 8),
+                UseMnemonic = false
+            };
+
+            _coordBadge = new PillLabel
+            {
+                Height = 20,
+                Cursor = Cursors.Hand
+            };
+            _coordBadge.Click += (s, e) => ShowOneDriveChannelDialog();
+
+            _syncBadge = new PillLabel
+            {
+                Height = 20,
+                Cursor = Cursors.Hand
+            };
+            _syncBadge.Click += (s, e) =>
+            {
+                if (_syncCoordinator == null)
+                {
+                    ShowOneDriveChannelDialog();
+                }
+                else
+                {
+                    TriggerSyncNow(showFeedbackDialog: false);
+                }
+            };
+
+            _headerPanel.Controls.Add(_brandLabel);
+            _headerPanel.Controls.Add(_docNameLabel);
+            _headerPanel.Controls.Add(_coordBadge);
+            _headerPanel.Controls.Add(_syncBadge);
+            _headerPanel.Resize += (s, e) => ArrangeHeaderBadges();
+        }
+
+        private void BuildToolbar()
+        {
+            _toolbarPanel = new Panel
+            {
+                Dock = DockStyle.Top,
+                Height = 36,
+                BackColor = UiTheme.Surface,
+                Padding = new Padding(8, 4, 8, 4)
+            };
+            _toolbarPanel.Paint += (s, e) => UiTheme.DrawBottomBorder(e.Graphics, _toolbarPanel.ClientSize);
+
+            _syncNowButton = new Button { Text = Loc.Get("Revit.SyncNowButton") };
+            UiTheme.StylePrimaryButton(_syncNowButton);
+            _syncNowButton.Click += (s, e) => TriggerSyncNow(showFeedbackDialog: false);
+
+            _oneDriveButton = new Button { Text = Loc.Get("Revit.OneDriveFolderButton") };
+            UiTheme.StyleActionButton(_oneDriveButton);
+            _oneDriveButton.Click += (s, e) => ShowOneDriveChannelDialog();
+
+            _settingsButton = new Button { Text = Loc.Get("Revit.SettingsButton") };
+            UiTheme.StyleActionButton(_settingsButton);
+            _settingsButton.Click += (s, e) => OpenSettingsDialog();
+
+            _toolbarMoreButton = new Button { Text = Loc.Get("Revit.MoreButton") };
+            UiTheme.StyleActionButton(_toolbarMoreButton);
+            _toolbarMoreButton.Click += (s, e) => ShowToolbarOverflowMenu();
+
+            _toolbarOverflowMenu = new ContextMenuStrip();
+
+            _toolbarPanel.Controls.Add(_syncNowButton);
+            _toolbarPanel.Controls.Add(_oneDriveButton);
+            _toolbarPanel.Controls.Add(_settingsButton);
+            _toolbarPanel.Controls.Add(_toolbarMoreButton);
+        }
+
+        private void BuildConnectBanner()
+        {
+            _connectBannerPanel = new Panel
+            {
+                Dock = DockStyle.Top,
+                Height = 58,
+                BackColor = UiTheme.WarnSoft,
+                Padding = new Padding(10, 6, 10, 6),
+                Visible = false
+            };
+            _connectBannerPanel.Paint += (s, e) => UiTheme.DrawBottomBorder(e.Graphics, _connectBannerPanel.ClientSize);
+
+            _connectBannerLabel = new Label
+            {
+                Dock = DockStyle.Fill,
+                Font = UiTheme.SmallFont,
+                ForeColor = UiTheme.Warn,
+                Text = Loc.Get("Revit.ConnectBannerText"),
+                UseMnemonic = false
+            };
+
+            var btnHost = new Panel
+            {
+                Dock = DockStyle.Right,
+                Width = 172,
+                BackColor = Color.Transparent,
+                Padding = new Padding(6, 8, 0, 8)
+            };
+
+            _connectBannerButton = new Button
+            {
+                Text = Loc.Get("Revit.ConnectBannerButton"),
+                Dock = DockStyle.Fill
+            };
+            UiTheme.StylePrimaryButton(_connectBannerButton);
+            _connectBannerButton.AutoSize = false;
+            _connectBannerButton.Click += (s, e) => ShowOneDriveChannelDialog();
+            btnHost.Controls.Add(_connectBannerButton);
+
+            _connectBannerPanel.Controls.Add(_connectBannerLabel);
+            _connectBannerPanel.Controls.Add(btnHost);
+        }
+
+        private void BuildQuickViewBar()
+        {
+            _quickViewPanel = new Panel
+            {
+                Dock = DockStyle.Top,
+                Height = 34,
+                BackColor = UiTheme.SurfaceAlt,
+                Padding = new Padding(8, 3, 8, 3)
+            };
+            _quickViewPanel.Paint += (s, e) => UiTheme.DrawBottomBorder(e.Graphics, _quickViewPanel.ClientSize);
+
+            _quickAllButton = CreateQuickPill(QuickViewMode.All);
+            _quickMineButton = CreateQuickPill(QuickViewMode.MyIssues);
+            _quickOpenButton = CreateQuickPill(QuickViewMode.Open);
+            _quickReviewButton = CreateQuickPill(QuickViewMode.InReview);
+
+            _quickMoreButton = new Button { Text = "▾" };
+            UiTheme.StyleFilterButton(_quickMoreButton, false);
+            _quickMoreButton.MinimumSize = new Size(30, 26);
+            _quickMoreButton.Visible = false;
+            _quickMoreButton.Click += (s, e) => ShowQuickOverflowMenu();
+            _quickOverflowMenu = new ContextMenuStrip();
+
+            _quickViewPanel.Controls.Add(_quickAllButton);
+            _quickViewPanel.Controls.Add(_quickMineButton);
+            _quickViewPanel.Controls.Add(_quickOpenButton);
+            _quickViewPanel.Controls.Add(_quickReviewButton);
+            _quickViewPanel.Controls.Add(_quickMoreButton);
+        }
+
+        private Button CreateQuickPill(QuickViewMode mode)
+        {
+            var btn = new Button { Tag = mode };
+            UiTheme.StyleFilterButton(btn, mode == _activeQuickView);
+            btn.Click += (s, e) => SetQuickView(mode);
+            return btn;
+        }
+
+        private void BuildFilterBar()
+        {
+            _filterPanel = new Panel
+            {
+                Dock = DockStyle.Top,
+                Height = 82,
+                BackColor = UiTheme.Surface,
+                Padding = new Padding(8, 6, 8, 4)
+            };
+            _filterPanel.Paint += (s, e) => UiTheme.DrawBottomBorder(e.Graphics, _filterPanel.ClientSize);
+
+            var searchRow = new TableLayoutPanel
+            {
+                Dock = DockStyle.Top,
+                Height = 26,
+                ColumnCount = 2,
+                RowCount = 1
+            };
+            searchRow.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+            searchRow.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 26));
+
+            _searchBox = new TextBox
+            {
+                Dock = DockStyle.Fill,
+                Margin = new Padding(0, 1, 4, 0)
+            };
+            UiTheme.StyleInput(_searchBox);
+            ApplyPlaceholder(_searchBox, Loc.Get("Revit.SearchPlaceholder"));
+            _searchBox.TextChanged += (s, e) => RefreshFilteredList();
+
+            _clearSearchButton = new Button
+            {
+                Text = "×",
+                Dock = DockStyle.Fill,
+                Margin = new Padding(0, 1, 0, 0)
+            };
+            UiTheme.StyleActionButton(_clearSearchButton);
+            _clearSearchButton.AutoSize = false;
+            _clearSearchButton.Click += (s, e) => _searchBox.Text = string.Empty;
+
+            searchRow.Controls.Add(_searchBox, 0, 0);
+            searchRow.Controls.Add(_clearSearchButton, 1, 0);
+
+            var dropdownRow = new TableLayoutPanel
+            {
+                Dock = DockStyle.Top,
+                Height = 26,
+                ColumnCount = 3,
+                RowCount = 1,
+                Margin = new Padding(0, 4, 0, 0)
+            };
+            dropdownRow.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 34));
+            dropdownRow.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 33));
+            dropdownRow.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 33));
+
+            _statusFilterCombo = CreateFilterCombo(0);
+            _priorityFilterCombo = CreateFilterCombo(4);
+            _sourceFilterCombo = CreateFilterCombo(0);
+
+            dropdownRow.Controls.Add(_statusFilterCombo, 0, 0);
+            dropdownRow.Controls.Add(_priorityFilterCombo, 1, 0);
+            dropdownRow.Controls.Add(_sourceFilterCombo, 2, 0);
+
+            _countStatusLabel = new Label
+            {
+                Dock = DockStyle.Bottom,
+                Height = 16,
+                Font = UiTheme.SmallFont,
+                ForeColor = UiTheme.Ink3,
+                TextAlign = ContentAlignment.MiddleLeft,
+                UseMnemonic = false
+            };
+
+            _filterPanel.Controls.Add(_countStatusLabel);
+            _filterPanel.Controls.Add(dropdownRow);
+            _filterPanel.Controls.Add(searchRow);
+        }
+
+        private ComboBox CreateFilterCombo(int rightMargin)
+        {
+            var combo = new ComboBox
+            {
+                Dock = DockStyle.Fill,
+                DropDownStyle = ComboBoxStyle.DropDownList,
+                Margin = new Padding(0, 2, rightMargin, 0)
+            };
+            UiTheme.StyleInput(combo);
+            combo.SelectedIndexChanged += (s, e) =>
+            {
+                if (!_suppressFilterEvents)
+                {
+                    RefreshFilteredList();
+                }
+            };
+            return combo;
+        }
+
+        private void BuildSplitContent()
+        {
+            _splitContainer = new SplitContainer
+            {
+                Dock = DockStyle.Fill,
+                Orientation = Orientation.Horizontal,
+                SplitterWidth = 5,
+                BackColor = UiTheme.Line,
+                Panel1MinSize = 110,
+                Panel2MinSize = 180
+            };
+
+            _issueCardList = new IssueCardListBox(GetIssueThumbnail, GetIssueCommentCount)
+            {
+                Dock = DockStyle.Fill
+            };
+            _issueCardList.SelectedIndexChanged += (s, e) => OnSelectedIssueChanged();
+            _issueCardList.DoubleClick += (s, e) => JumpToSelectedIssue();
+
+            _splitContainer.Panel1.BackColor = UiTheme.Canvas;
+            _splitContainer.Panel1.Controls.Add(_issueCardList);
+
+            BuildDetailPanel();
+            _splitContainer.Panel2.BackColor = UiTheme.Surface;
+            _splitContainer.Panel2.Controls.Add(_detailHostPanel);
+        }
+
+        private void BuildDetailPanel()
+        {
+            _detailHostPanel = new Panel
+            {
+                Dock = DockStyle.Fill,
+                BackColor = UiTheme.Surface,
+                Padding = new Padding(8, 6, 8, 6)
+            };
+
+            _detailEmptyPanel = new Panel
+            {
+                Dock = DockStyle.Fill,
+                BackColor = UiTheme.Surface
+            };
+            _detailEmptyLabel = new Label
+            {
+                Dock = DockStyle.Fill,
+                Text = Loc.Get("Revit.NoSelectionHint"),
+                Font = UiTheme.BodyFont,
+                ForeColor = UiTheme.Ink3,
+                TextAlign = ContentAlignment.MiddleCenter
+            };
+            _detailEmptyPanel.Controls.Add(_detailEmptyLabel);
+
+            _detailContentPanel = new Panel
+            {
+                Dock = DockStyle.Fill,
+                BackColor = UiTheme.Surface,
+                Visible = false
+            };
+
+            // Title & Status Pill Header
+            var titleHeader = new Panel
+            {
+                Dock = DockStyle.Top,
+                Height = 46,
+                BackColor = UiTheme.Surface
+            };
+
+            _detailIdLabel = new Label
+            {
+                AutoSize = true,
+                Font = UiTheme.SmallBoldFont,
+                ForeColor = UiTheme.BrandDark,
+                Location = new Point(0, 2)
+            };
+
+            _detailStatusPill = new PillLabel { Height = 20 };
+            _detailStatusPill.Click += (s, e) => ShowStatusChangeMenu();
+
+            _detailPriorityPill = new PillLabel { Height = 20, Cursor = Cursors.Default };
+
+            _statusChangeMenu = new ContextMenuStrip();
+
+            _detailTitleLabel = new Label
+            {
+                AutoEllipsis = true,
+                Font = UiTheme.TitleFont,
+                ForeColor = UiTheme.Ink,
+                Location = new Point(0, 22),
+                Height = 22,
+                UseMnemonic = false
+            };
+            titleHeader.Controls.Add(_detailIdLabel);
+            titleHeader.Controls.Add(_detailStatusPill);
+            titleHeader.Controls.Add(_detailPriorityPill);
+            titleHeader.Controls.Add(_detailTitleLabel);
+            titleHeader.Resize += (s, e) =>
+            {
+                _detailTitleLabel.Width = Math.Max(120, titleHeader.ClientSize.Width);
+                PositionTitlePills(titleHeader.ClientSize.Width);
+            };
+
+            // 3D Action Bar (Priority+ Auto-Overflow)
+            _actionBarPanel = new Panel
+            {
+                Dock = DockStyle.Top,
+                Height = 32,
+                BackColor = UiTheme.SurfaceAlt,
+                Padding = new Padding(0, 3, 0, 3)
+            };
+            _actionBarPanel.Paint += (s, e) => UiTheme.DrawBottomBorder(e.Graphics, _actionBarPanel.ClientSize);
+
+            _zoom3dButton = new Button { Text = Loc.Get("Revit.ActionZoom3D") };
+            UiTheme.StylePrimaryButton(_zoom3dButton);
+            _zoom3dButton.Click += (s, e) => JumpToSelectedIssue();
+
+            _selectElementsButton = new Button { Text = Loc.Get("Revit.ActionSelect") };
+            UiTheme.StyleActionButton(_selectElementsButton);
+            _selectElementsButton.Click += (s, e) => SelectAllIssueElements();
+
+            _photosButton = new Button { Text = Loc.Format("Revit.ActionSnapshots", 0) };
+            UiTheme.StyleActionButton(_photosButton);
+            _photosButton.Click += (s, e) => OpenIssuePhotosDialog();
+
+            _attachmentsButton = new Button { Text = Loc.Format("Revit.ActionAttachments", 0) };
+            UiTheme.StyleActionButton(_attachmentsButton);
+            _attachmentsButton.Click += (s, e) => OpenIssueAttachmentsDialog();
+
+            _copyIdsButton = new Button { Text = Loc.Get("Revit.ActionCopyIds") };
+            UiTheme.StyleActionButton(_copyIdsButton);
+            _copyIdsButton.Click += (s, e) => CopySelectedElementIds();
+
+            _actionMoreButton = new Button { Text = "▾" };
+            UiTheme.StyleActionButton(_actionMoreButton);
+            _actionMoreButton.Visible = false;
+            _actionMoreButton.Click += (s, e) => ShowActionOverflowMenu();
+            _actionOverflowMenu = new ContextMenuStrip();
+
+            _actionBarPanel.Controls.Add(_zoom3dButton);
+            _actionBarPanel.Controls.Add(_selectElementsButton);
+            _actionBarPanel.Controls.Add(_photosButton);
+            _actionBarPanel.Controls.Add(_attachmentsButton);
+            _actionBarPanel.Controls.Add(_copyIdsButton);
+            _actionBarPanel.Controls.Add(_actionMoreButton);
+
+            // Clickable Revit Elements Chip Strip
+            _elementsPanel = new Panel
+            {
+                Dock = DockStyle.Top,
+                Height = 56,
+                BackColor = UiTheme.Surface,
+                Padding = new Padding(0, 4, 0, 4)
+            };
+            _elementsPanel.Paint += (s, e) => UiTheme.DrawBottomBorder(e.Graphics, _elementsPanel.ClientSize);
+
+            _elementsCaptionLabel = UiTheme.CreateFieldCaption(Loc.Format("Revit.ElementsSectionTitle", 0));
+            _elementsCaptionLabel.Dock = DockStyle.Top;
+            _elementsCaptionLabel.Height = 14;
+
+            _elementChipsFlow = new FlowLayoutPanel
+            {
+                Dock = DockStyle.Fill,
+                AutoScroll = true,
+                WrapContents = false,
+                BackColor = UiTheme.Surface,
+                Padding = new Padding(0, 2, 0, 0)
+            };
+
+            _noElementsLabel = new Label
+            {
+                Dock = DockStyle.Fill,
+                Text = Loc.Get("Revit.NoElementsRecorded"),
+                Font = UiTheme.SmallFont,
+                ForeColor = UiTheme.Ink3,
+                TextAlign = ContentAlignment.MiddleLeft,
+                Visible = false
+            };
+
+            _elementsPanel.Controls.Add(_noElementsLabel);
+            _elementsPanel.Controls.Add(_elementChipsFlow);
+            _elementsPanel.Controls.Add(_elementsCaptionLabel);
+
+            // Metadata & Read-Only Description Summary
+            var metaPanel = new Panel
+            {
+                Dock = DockStyle.Top,
+                Height = 62,
+                BackColor = UiTheme.Surface,
+                Padding = new Padding(0, 4, 0, 4)
+            };
+            metaPanel.Paint += (s, e) => UiTheme.DrawBottomBorder(e.Graphics, metaPanel.ClientSize);
+
+            _detailMetaLabel = new Label
+            {
+                Dock = DockStyle.Top,
+                Height = 18,
+                AutoEllipsis = true,
+                Font = UiTheme.SmallFont,
+                ForeColor = UiTheme.Ink2,
+                UseMnemonic = false
+            };
+
+            _detailDescriptionBox = new TextBox
+            {
+                Dock = DockStyle.Fill,
+                Multiline = true,
+                ReadOnly = true,
+                BorderStyle = BorderStyle.None,
+                BackColor = UiTheme.Surface,
+                ForeColor = UiTheme.Ink,
+                Font = UiTheme.SmallFont,
+                ScrollBars = ScrollBars.Vertical
+            };
+
+            metaPanel.Controls.Add(_detailDescriptionBox);
+            metaPanel.Controls.Add(_detailMetaLabel);
+
+            // Comments Feed + Quick Reply Strip
+            _commentsPanel = new Panel
+            {
+                Dock = DockStyle.Fill,
+                BackColor = UiTheme.Surface,
+                Padding = new Padding(0, 4, 0, 0)
+            };
+
+            _commentsCaptionLabel = UiTheme.CreateFieldCaption(Loc.Format("Revit.CommentsHeader", 0));
+            _commentsCaptionLabel.Dock = DockStyle.Top;
+            _commentsCaptionLabel.Height = 16;
+
+            _commentsFeedBox = new TextBox
+            {
+                Dock = DockStyle.Fill,
+                Multiline = true,
+                ReadOnly = true,
+                BorderStyle = BorderStyle.FixedSingle,
+                BackColor = UiTheme.SurfaceAlt,
+                ForeColor = UiTheme.Ink,
+                Font = UiTheme.SmallFont,
+                ScrollBars = ScrollBars.Vertical
+            };
+
+            var replyHost = new Panel
+            {
+                Dock = DockStyle.Bottom,
+                Height = 52,
+                BackColor = UiTheme.Surface,
+                Padding = new Padding(0, 5, 0, 0)
+            };
+
+            _replyBox = new TextBox
+            {
+                Dock = DockStyle.Fill,
+                Multiline = true,
+                ScrollBars = ScrollBars.Vertical
+            };
+            UiTheme.StyleInput(_replyBox);
+            ApplyPlaceholder(_replyBox, Loc.Get("Revit.ReplyPlaceholder"));
+            _replyBox.KeyDown += ReplyBox_KeyDown;
+
+            var replyButtonsPanel = new Panel
+            {
+                Dock = DockStyle.Right,
+                Width = 148,
+                Padding = new Padding(6, 0, 0, 0)
+            };
+
+            _attachPhotoButton = new Button
+            {
+                Text = Loc.Get("Revit.AttachPhotoButton"),
+                Dock = DockStyle.Top,
+                Height = 22
+            };
+            UiTheme.StyleActionButton(_attachPhotoButton);
+            _attachPhotoButton.AutoSize = false;
+            _attachPhotoButton.Click += (s, e) => OpenIssuePhotosDialog();
+
+            _sendReplyButton = new Button
+            {
+                Text = Loc.Get("Revit.SendReplyButton"),
+                Dock = DockStyle.Bottom,
+                Height = 23
+            };
+            UiTheme.StylePrimaryButton(_sendReplyButton);
+            _sendReplyButton.AutoSize = false;
+            _sendReplyButton.Click += (s, e) => SubmitReply();
+
+            replyButtonsPanel.Controls.Add(_attachPhotoButton);
+            replyButtonsPanel.Controls.Add(_sendReplyButton);
+
+            replyHost.Controls.Add(_replyBox);
+            replyHost.Controls.Add(replyButtonsPanel);
+
+            _toastLabel = new Label
+            {
+                Dock = DockStyle.Bottom,
+                Height = 18,
+                Font = UiTheme.SmallFont,
+                ForeColor = UiTheme.Success,
+                Visible = false,
+                UseMnemonic = false
+            };
+
+            _commentsPanel.Controls.Add(_commentsFeedBox);
+            _commentsPanel.Controls.Add(_commentsCaptionLabel);
+            _commentsPanel.Controls.Add(replyHost);
+            _commentsPanel.Controls.Add(_toastLabel);
+
+            _detailContentPanel.Controls.Add(_commentsPanel);
+            _detailContentPanel.Controls.Add(metaPanel);
+            _detailContentPanel.Controls.Add(_elementsPanel);
+            _detailContentPanel.Controls.Add(_actionBarPanel);
+            _detailContentPanel.Controls.Add(titleHeader);
+
+            _detailHostPanel.Controls.Add(_detailContentPanel);
+            _detailHostPanel.Controls.Add(_detailEmptyPanel);
+        }
+
+        private void ArrangeHeaderBadges()
+        {
+            if (_headerPanel == null)
+            {
+                return;
+            }
+
+            var width = _headerPanel.ClientSize.Width;
+            var rightEdge = width - 8;
+
+            _syncBadge.Location = new Point(Math.Max(140, rightEdge - _syncBadge.Width), 6);
+            rightEdge = _syncBadge.Left - 6;
+
+            _coordBadge.Location = new Point(Math.Max(90, rightEdge - _coordBadge.Width), 6);
+            var docLeft = _brandLabel.Right + 6;
+            _docNameLabel.Location = new Point(docLeft, 8);
+            _docNameLabel.Width = Math.Max(40, _coordBadge.Left - docLeft - 6);
+        }
+
+        private void PositionTitlePills(int headerWidth)
+        {
+            var x = _detailIdLabel.Right + 8;
+            _detailStatusPill.Location = new Point(x, 1);
+            x = _detailStatusPill.Right + 6;
+            if (x + _detailPriorityPill.Width <= headerWidth)
+            {
+                _detailPriorityPill.Location = new Point(x, 1);
+            }
+        }
+    }
+}

@@ -1,0 +1,15 @@
+D:\BIMIssueMangement\Revit\obj\Release\net10.0-windows\BIMIssueManager.Revit.csproj.AssemblyReference.cache
+D:\BIMIssueMangement\Revit\obj\Release\net10.0-windows\BIMIssueManager.Revit.GeneratedMSBuildEditorConfig.editorconfig
+D:\BIMIssueMangement\Revit\obj\Release\net10.0-windows\BIMIssueManager.Revit.AssemblyInfoInputs.cache
+D:\BIMIssueMangement\Revit\obj\Release\net10.0-windows\BIMIssueManager.Revit.AssemblyInfo.cs
+D:\BIMIssueMangement\Revit\obj\Release\net10.0-windows\BIMIssueManager.Revit.csproj.CoreCompileInputs.cache
+D:\BIMIssueMangement\installer\staging\revit\SQLite.Interop.dll
+D:\BIMIssueMangement\installer\staging\revit\x64\SQLite.Interop.dll
+D:\BIMIssueMangement\installer\staging\revit\BIMIssueManager.Revit.addin
+D:\BIMIssueMangement\installer\staging\revit\BIMIssueManager.Revit.dll
+D:\BIMIssueMangement\installer\staging\revit\BIMIssueManager.Revit.pdb
+D:\BIMIssueMangement\Revit\obj\Release\net10.0-windows\BIMIssue.3488890C.Up2Date
+D:\BIMIssueMangement\Revit\obj\Release\net10.0-windows\BIMIssueManager.Revit.dll
+D:\BIMIssueMangement\Revit\obj\Release\net10.0-windows\refint\BIMIssueManager.Revit.dll
+D:\BIMIssueMangement\Revit\obj\Release\net10.0-windows\BIMIssueManager.Revit.pdb
+D:\BIMIssueMangement\Revit\obj\Release\net10.0-windows\ref\BIMIssueManager.Revit.dll

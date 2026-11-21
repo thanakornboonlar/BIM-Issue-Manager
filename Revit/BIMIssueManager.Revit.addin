@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<RevitAddIns>
+  <AddIn Type="Application">
+    <Name>BIM Issue Manager</Name>
+    <Assembly>BIMIssueManager\BIMIssueManager.Revit.dll</Assembly>
+    <AddInId>E7C4B9A2-31D8-4F62-9A15-8C304E2B7109</AddInId>
+    <FullClassName>BIMIssueManager.AddIn.Revit.BIMIssueManagerRevitApp</FullClassName>
+    <VendorId>BIMM</VendorId>
+    <VendorDescription>BIM Issue Manager (Revit Modeler Resolve &amp; Reply)</VendorDescription>
+  </AddIn>
+</RevitAddIns>

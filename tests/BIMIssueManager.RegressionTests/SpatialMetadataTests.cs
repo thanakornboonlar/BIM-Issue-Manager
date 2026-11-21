@@ -391,6 +391,67 @@ namespace BIMIssueManager.RegressionTests
                 True(SpatialMetadataSerializer.CameraEquals(movedPose, afterLegacy.CameraPose), "Legacy sync did not wipe CameraPose");
                 True(SpatialMetadataSerializer.ElementRefsEqual(refsA, afterLegacy.ElementRefs), "Legacy sync did not wipe ElementRefs");
             });
+
+            RunPure("RevitCoordinateMath converts meters/feet, transforms shared AABB, orthogonalizes cameras, and matches models/assignees", () =>
+            {
+                True(Math.Abs(0.3048 - RevitCoordinateMath.FeetToMeters(1.0)) < 1e-9, "FeetToMeters conversion");
+                True(Math.Abs((1.0 / 0.3048) - RevitCoordinateMath.MetersToFeet(1.0)) < 1e-9, "MetersToFeet conversion");
+
+                // 90-degree yaw rotation around Z plus origin shift in internal feet
+                var sharedToInternal = new AffineTransform3D(
+                    new SpatialPoint3D(10.0, 20.0, 5.0),
+                    new SpatialPoint3D(0.0, 1.0, 0.0),
+                    new SpatialPoint3D(-1.0, 0.0, 0.0),
+                    new SpatialPoint3D(0.0, 0.0, 1.0));
+
+                var pFeet = RevitCoordinateMath.MetersToFeet(0.3048, 0.6096, 0.9144); // (1, 2, 3) ft
+                var mapped = RevitCoordinateMath.TransformPoint3D(sharedToInternal, pFeet);
+                True(Math.Abs(8.0 - mapped.X) < 1e-6, "Transformed X");   // 10 + 0*1 + (-1)*2
+                True(Math.Abs(21.0 - mapped.Y) < 1e-6, "Transformed Y");  // 20 + 1*1 + 0*2
+                True(Math.Abs(8.0 - mapped.Z) < 1e-6, "Transformed Z");   // 5 + 3
+
+                // Box around zero-thickness point expands to >= MinimumBoxSpanFeet
+                True(RevitCoordinateMath.TryTransformMetersBoxToInternalFeetAabb(
+                    1.0, 2.0, 3.0, 1.0, 2.0, 3.0, sharedToInternal, true, out var zeroBox), "Zero-thickness AABB padded");
+                True((zeroBox.Max.X - zeroBox.Min.X) >= RevitCoordinateMath.MinimumBoxSpanFeet - 1e-9, "X padded");
+                True((zeroBox.Max.Y - zeroBox.Min.Y) >= RevitCoordinateMath.MinimumBoxSpanFeet - 1e-9, "Y padded");
+                True((zeroBox.Max.Z - zeroBox.Min.Z) >= RevitCoordinateMath.MinimumBoxSpanFeet - 1e-9, "Z padded");
+
+                // Camera axes slightly non-orthogonalized must produce strictly orthogonal unit Forward/Up
+                var skewedPose = new IssueCameraPose
+                {
+                    PosX = 3.048,
+                    PosY = 0.0,
+                    PosZ = 1.524,
+                    DirX = 1.0,
+                    DirY = 0.0,
+                    DirZ = 0.0,
+                    UpX = 0.2,
+                    UpY = 0.0,
+                    UpZ = 0.98
+                };
+                True(RevitCoordinateMath.TryOrthogonalizeCameraAxes(skewedPose, AffineTransform3D.Identity, false, out var cam), "Skewed camera orthogonalized");
+                True(Math.Abs(cam.Forward.Dot(cam.Up)) < 1e-9, "Camera forward/up orthogonal");
+                True(Math.Abs(1.0 - cam.Forward.Length) < 1e-9, "Camera forward unit length");
+                True(Math.Abs(1.0 - cam.Up.Length) < 1e-9, "Camera up unit length");
+
+                // Pin center fallback
+                var pinIssue = new Issue("Pin Issue", "", IssueStatus.Open, IssuePriority.Normal, "ball", IssueSourceType.Manual,
+                    pinMetersX: 12.0, pinMetersY: 24.0, pinMetersZ: 4.5);
+                True(RevitCoordinateMath.TryComputeIssueTargetCenterMeters(pinIssue, out var center), "Pin center computed");
+                True(Math.Abs(12.0 - center.X) < 1e-9, "Pin X");
+                True(Math.Abs(24.0 - center.Y) < 1e-9, "Pin Y");
+                True(Math.Abs(4.5 - center.Z) < 1e-9, "Pin Z");
+
+                // Filename & user matching
+                True(RevitCoordinateMath.MatchesModelFileName(@"C:\Share\MEP_L04.nwc", "MEP_L04"), "NWC matches RVT stem");
+                True(RevitCoordinateMath.MatchesModelFileName("PROJ_ARCH.rvt", "PROJ_ARCH_Detached.rvt"), "Detached suffix matches");
+                True(!RevitCoordinateMath.MatchesModelFileName("PROJ_STR.rvt", "PROJ_MEP.rvt"), "Distinct models do not match");
+
+                True(RevitCoordinateMath.IsAssigneeMatchForUser("Architect; best.ball", "best.ball"), "Exact assignee token match");
+                True(RevitCoordinateMath.IsAssigneeMatchForUser("best.ball@company.com, MEP", "best.ball"), "Email local part match");
+                True(!RevitCoordinateMath.IsAssigneeMatchForUser("Structural Lead", "best.ball"), "Unmatched assignee rejected");
+            });
         }
 
         private static void StripSpatialNodesFromBimsync(string bimsyncPath)

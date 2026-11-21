@@ -1,0 +1,363 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using Autodesk.Revit.DB;
+using Autodesk.Revit.UI;
+using BIMIssueManager.AddIn.Domain;
+using BIMIssueManager.AddIn.Infrastructure.Spatial;
+using BIMIssueManager.AddIn.Revit.Events;
+
+namespace BIMIssueManager.AddIn.Revit.Spatial
+{
+    /// <summary>
+    /// Bridges Issue spatial coordinates, Element IDs, and camera views into Revit's 3D viewport and Selection APIs.
+    /// </summary>
+    internal sealed class RevitCoordinateBridge : IHostViewerBridge
+    {
+        public const string IssueViewName = "{BIM Issue View}";
+
+        private readonly RevitAsyncCommandQueue _queue;
+        private readonly Dictionary<string, List<ElementId>> _lastHighlightedByDoc = new Dictionary<string, List<ElementId>>(StringComparer.OrdinalIgnoreCase);
+
+        private volatile bool _hasActiveDocument;
+        private volatile string _activeDocKey = string.Empty;
+        private volatile string _activeDocName = string.Empty;
+        private CoordinateSystemMode _activeCoordinateMode = CoordinateSystemMode.Shared;
+
+        public RevitCoordinateBridge(RevitAsyncCommandQueue queue)
+        {
+            _queue = queue ?? throw new ArgumentNullException(nameof(queue));
+        }
+
+        public bool IsHostAvailable => _hasActiveDocument;
+        public string ActiveDocumentKey => _activeDocKey;
+        public string ActiveDocumentName => _activeDocName;
+        public CoordinateSystemMode ActiveCoordinateMode
+        {
+            get => _activeCoordinateMode;
+            set => _activeCoordinateMode = value;
+        }
+
+        public void UpdateActiveDocument(Document doc)
+        {
+            if (doc == null || doc.IsFamilyDocument)
+            {
+                _hasActiveDocument = false;
+                _activeDocKey = string.Empty;
+                _activeDocName = doc?.Title ?? string.Empty;
+                return;
+            }
+
+            _hasActiveDocument = true;
+            _activeDocKey = string.IsNullOrWhiteSpace(doc.PathName) ? (doc.Title ?? string.Empty) : doc.PathName;
+            _activeDocName = string.IsNullOrWhiteSpace(doc.PathName)
+                ? (doc.Title ?? string.Empty)
+                : System.IO.Path.GetFileName(doc.PathName);
+        }
+
+        public void JumpToIssue(Issue issue, JumpToIssueOptions options = null, Action<HostJumpResult> onCompleted = null)
+        {
+            if (issue == null)
+            {
+                onCompleted?.Invoke(new HostJumpResult(false, 0, 0, false, "No issue selected."));
+                return;
+            }
+
+            var opts = options ?? new JumpToIssueOptions();
+            _queue.Enqueue(uiApp =>
+            {
+                var result = ExecuteJumpToIssue(uiApp, issue, opts);
+                onCompleted?.Invoke(result);
+            });
+        }
+
+        public void SelectElementIds(IReadOnlyList<IssueElementRef> elementRefs, Action<int> onCompleted = null)
+        {
+            if (elementRefs == null || elementRefs.Count == 0)
+            {
+                onCompleted?.Invoke(0);
+                return;
+            }
+
+            _queue.Enqueue(uiApp =>
+            {
+                var uidoc = uiApp?.ActiveUIDocument;
+                if (uidoc?.Document == null)
+                {
+                    onCompleted?.Invoke(0);
+                    return;
+                }
+
+                var located = RevitElementLocator.LocateElements(uidoc.Document, elementRefs);
+                var hostIds = located
+                    .Where(x => !x.IsLinked && x.Element != null)
+                    .Select(x => x.Element.Id)
+                    .Distinct()
+                    .ToList();
+
+                if (hostIds.Count > 0)
+                {
+                    uidoc.Selection.SetElementIds(hostIds);
+                    try
+                    {
+                        uidoc.ShowElements(hostIds);
+                    }
+                    catch
+                    {
+                    }
+                }
+
+                onCompleted?.Invoke(located.Count);
+            });
+        }
+
+        private HostJumpResult ExecuteJumpToIssue(UIApplication uiApp, Issue issue, JumpToIssueOptions opts)
+        {
+            var uidoc = uiApp?.ActiveUIDocument;
+            var doc = uidoc?.Document;
+            if (doc == null)
+            {
+                return new HostJumpResult(false, 0, 0, false, "Open a Revit project model before jumping to an issue.");
+            }
+
+            if (doc.IsFamilyDocument)
+            {
+                return new HostJumpResult(false, 0, 0, false, "Switch from a Family document to a Revit Project (.rvt) view.");
+            }
+
+            if (doc.IsReadOnly)
+            {
+                return new HostJumpResult(false, 0, 0, false, "Active Revit document is read-only.");
+            }
+
+            var located = RevitElementLocator.LocateElements(doc, issue.ElementRefs);
+            var hostIds = located.Where(x => !x.IsLinked && x.Element != null).Select(x => x.Element.Id).Distinct().ToList();
+            var linkCount = located.Count(x => x.IsLinked);
+            var elementBounds = RevitElementLocator.CombineWorldBoundingBoxes(located);
+
+            var coordMode = DetermineCoordinateMode(issue);
+            var applySharedTransform = coordMode == CoordinateSystemMode.Shared;
+            var affine = GetSharedToInternalAffine(doc);
+
+            BoundingBoxXYZ targetSectionBox = null;
+            var usedPinFallback = false;
+
+            if (elementBounds != null)
+            {
+                var padFeet = Math.Max(3.0, RevitCoordinateMath.MetersToFeet(1.0));
+                targetSectionBox = new BoundingBoxXYZ
+                {
+                    Min = new XYZ(elementBounds.Min.X - padFeet, elementBounds.Min.Y - padFeet, elementBounds.Min.Z - padFeet),
+                    Max = new XYZ(elementBounds.Max.X + padFeet, elementBounds.Max.Y + padFeet, elementBounds.Max.Z + padFeet)
+                };
+            }
+            else if (issue.CameraPose != null
+                && issue.CameraPose.HasSectionBox
+                && RevitCoordinateMath.TryTransformMetersBoxToInternalFeetAabb(
+                    issue.CameraPose.SectionBoxMinX.Value,
+                    issue.CameraPose.SectionBoxMinY.Value,
+                    issue.CameraPose.SectionBoxMinZ.Value,
+                    issue.CameraPose.SectionBoxMaxX.Value,
+                    issue.CameraPose.SectionBoxMaxY.Value,
+                    issue.CameraPose.SectionBoxMaxZ.Value,
+                    affine,
+                    applySharedTransform,
+                    out var camSectionBox))
+            {
+                usedPinFallback = true;
+                targetSectionBox = new BoundingBoxXYZ
+                {
+                    Min = new XYZ(camSectionBox.Min.X, camSectionBox.Min.Y, camSectionBox.Min.Z),
+                    Max = new XYZ(camSectionBox.Max.X, camSectionBox.Max.Y, camSectionBox.Max.Z)
+                };
+            }
+            else if (RevitCoordinateMath.TryComputeIssueTargetCenterMeters(issue, out var centerMeters))
+            {
+                var halfExtent = opts.SectionBoxPaddingMeters > 0.25 ? opts.SectionBoxPaddingMeters : 2.5;
+                if (RevitCoordinateMath.TryTransformMetersBoxToInternalFeetAabb(
+                    centerMeters.X - halfExtent,
+                    centerMeters.Y - halfExtent,
+                    centerMeters.Z - halfExtent,
+                    centerMeters.X + halfExtent,
+                    centerMeters.Y + halfExtent,
+                    centerMeters.Z + halfExtent,
+                    affine,
+                    applySharedTransform,
+                    out var internalBox))
+                {
+                    usedPinFallback = true;
+                    targetSectionBox = new BoundingBoxXYZ
+                    {
+                        Min = new XYZ(internalBox.Min.X, internalBox.Min.Y, internalBox.Min.Z),
+                        Max = new XYZ(internalBox.Max.X, internalBox.Max.Y, internalBox.Max.Z)
+                    };
+                }
+            }
+
+            View3D issueView = null;
+            try
+            {
+                using (var tx = new Transaction(doc, "BIM Issue Manager: Zoom to Issue"))
+                {
+                    tx.Start();
+
+                    issueView = EnsureOrGetIssue3DView(doc);
+                    if (issueView == null)
+                    {
+                        tx.RollBack();
+                        return new HostJumpResult(false, hostIds.Count, linkCount, usedPinFallback, "Could not create or find a Revit 3D view.");
+                    }
+
+                    if (targetSectionBox != null)
+                    {
+                        issueView.IsSectionBoxActive = true;
+                        issueView.SetSectionBox(targetSectionBox);
+                    }
+
+                    if (opts.ApplyHighlightOverrides)
+                    {
+                        var docKey = GetDocCacheKey(doc);
+                        _lastHighlightedByDoc.TryGetValue(docKey, out var previousIds);
+                        RevitElementLocator.ApplyViewHighlightOverrides(doc, issueView, previousIds, hostIds);
+                        _lastHighlightedByDoc[docKey] = hostIds;
+                    }
+
+                    if (issue.CameraPose != null
+                        && RevitCoordinateMath.TryOrthogonalizeCameraAxes(issue.CameraPose, affine, applySharedTransform, out var camBasis))
+                    {
+                        try
+                        {
+                            var orientation = new ViewOrientation3D(
+                                new XYZ(camBasis.EyeFeet.X, camBasis.EyeFeet.Y, camBasis.EyeFeet.Z),
+                                new XYZ(camBasis.Up.X, camBasis.Up.Y, camBasis.Up.Z),
+                                new XYZ(camBasis.Forward.X, camBasis.Forward.Y, camBasis.Forward.Z));
+                            issueView.SetOrientation(orientation);
+                        }
+                        catch
+                        {
+                            // Keep default isometric orientation if perspective constraints reject the imported vector.
+                        }
+                    }
+
+                    tx.Commit();
+                }
+
+                if (opts.SwitchToIssue3DView && issueView != null && uidoc.ActiveView?.Id != issueView.Id)
+                {
+                    uidoc.ActiveView = issueView;
+                }
+
+                if (opts.SelectMatchedElements && hostIds.Count > 0)
+                {
+                    uidoc.Selection.SetElementIds(hostIds);
+                }
+                else
+                {
+                    uidoc.Selection.SetElementIds(Array.Empty<ElementId>());
+                }
+
+                if (targetSectionBox != null && issueView != null)
+                {
+                    var activeUiView = uidoc.GetOpenUIViews().FirstOrDefault(v => v.ViewId == issueView.Id);
+                    activeUiView?.ZoomAndCenterRectangle(targetSectionBox.Min, targetSectionBox.Max);
+                }
+                else if (opts.SelectMatchedElements && hostIds.Count > 0)
+                {
+                    uidoc.ShowElements(hostIds);
+                }
+
+                if (targetSectionBox == null && hostIds.Count == 0 && linkCount == 0)
+                {
+                    return new HostJumpResult(
+                        false,
+                        0,
+                        0,
+                        false,
+                        "Issue has no Element IDs, 3D Pin, or Camera coordinates yet.");
+                }
+
+                var msg = hostIds.Count > 0 || linkCount > 0
+                    ? $"Matched {hostIds.Count} host + {linkCount} link element(s)."
+                    : $"Zoomed to 3D Section Box ({coordMode}).";
+                return new HostJumpResult(true, hostIds.Count, linkCount, usedPinFallback, msg);
+            }
+            catch (Exception ex)
+            {
+                return new HostJumpResult(false, hostIds.Count, linkCount, usedPinFallback, ex.Message);
+            }
+        }
+
+        private CoordinateSystemMode DetermineCoordinateMode(Issue issue)
+        {
+            if (issue == null)
+            {
+                return _activeCoordinateMode;
+            }
+
+            return issue.CoordinateMode;
+        }
+
+        private static AffineTransform3D GetSharedToInternalAffine(Document doc)
+        {
+            try
+            {
+                var location = doc.ActiveProjectLocation;
+                if (location == null)
+                {
+                    return AffineTransform3D.Identity;
+                }
+
+                var sharedToInternal = location.GetTotalTransform().Inverse;
+                return new AffineTransform3D(
+                    new SpatialPoint3D(sharedToInternal.Origin.X, sharedToInternal.Origin.Y, sharedToInternal.Origin.Z),
+                    new SpatialPoint3D(sharedToInternal.BasisX.X, sharedToInternal.BasisX.Y, sharedToInternal.BasisX.Z),
+                    new SpatialPoint3D(sharedToInternal.BasisY.X, sharedToInternal.BasisY.Y, sharedToInternal.BasisY.Z),
+                    new SpatialPoint3D(sharedToInternal.BasisZ.X, sharedToInternal.BasisZ.Y, sharedToInternal.BasisZ.Z));
+            }
+            catch
+            {
+                return AffineTransform3D.Identity;
+            }
+        }
+
+        private static View3D EnsureOrGetIssue3DView(Document doc)
+        {
+            var existing = new FilteredElementCollector(doc)
+                .OfClass(typeof(View3D))
+                .Cast<View3D>()
+                .FirstOrDefault(v => !v.IsTemplate && string.Equals(v.Name, IssueViewName, StringComparison.OrdinalIgnoreCase));
+            if (existing != null)
+            {
+                return existing;
+            }
+
+            var viewType = new FilteredElementCollector(doc)
+                .OfClass(typeof(ViewFamilyType))
+                .Cast<ViewFamilyType>()
+                .FirstOrDefault(t => t.ViewFamily == ViewFamily.ThreeDimensional);
+            if (viewType == null)
+            {
+                return null;
+            }
+
+            var created = View3D.CreateIsometric(doc, viewType.Id);
+            if (created != null)
+            {
+                try
+                {
+                    created.Name = IssueViewName;
+                }
+                catch
+                {
+                }
+            }
+
+            return created;
+        }
+
+        private static string GetDocCacheKey(Document doc)
+        {
+            return !string.IsNullOrWhiteSpace(doc.PathName) ? doc.PathName : (doc.Title ?? "untitled");
+        }
+    }
+}

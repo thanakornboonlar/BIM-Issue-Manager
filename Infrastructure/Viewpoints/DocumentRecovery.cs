@@ -5,7 +5,9 @@ using System.IO;
 using System.Linq;
 using System.Xml;
 using System.Xml.Linq;
+#if !BIM_REVIT_ADDIN
 using Autodesk.Navisworks.Api;
+#endif
 using BIMIssueManager.AddIn.Domain;
 using BIMIssueManager.AddIn.Infrastructure.SQLite;
 
@@ -31,6 +33,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.Viewpoints
             }
         }
 
+#if !BIM_REVIT_ADDIN
         internal static void CheckActive(Document doc)
         {
             if (doc == null || doc != Application.ActiveDocument)
@@ -44,6 +47,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.Viewpoints
             if (string.IsNullOrWhiteSpace(key)) key = doc.CurrentFileName;
             return ValidateDocumentKey(db, key);
         }
+#endif
 
         internal static string ValidateDocumentKey(IssueDatabase db, string key)
         {
@@ -101,6 +105,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.Viewpoints
             return record;
         }
 
+#if !BIM_REVIT_ADDIN
         internal static SavedViewpoint Save(IssueDatabase db, Document doc, Issue issue, Viewpoint view,
             bool replace, string name)
         {
@@ -143,12 +148,14 @@ namespace BIMIssueManager.AddIn.Infrastructure.Viewpoints
 
         private static bool ReferencedByAnother(IssueDatabase db, Guid issue, Guid view) =>
             db.GetAll().Any(i => i.Id != issue && Guid.TryParse(i.ViewpointReference, out var other) && other == view);
+#endif
 
         internal static void PrepareDelete(IssueDatabase db, Issue issue)
         {
             if (Guid.TryParse(issue.ViewpointReference, out var view) && db.OwnsViewpoint(issue.Id, view)) Start(db, issue, "delete");
         }
 
+#if !BIM_REVIT_ADDIN
         internal static string Recover(IssueDatabase db, Document doc, bool afterModelSave = false)
         {
             var folder = Folder(db);
@@ -247,6 +254,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.Viewpoints
                     foreach (var item in Find(group, token)) yield return item;
             }
         }
+#endif
 
         internal static void RequireTerminal(IssueDatabase db)
         {

@@ -1,0 +1,240 @@
+using System;
+using System.IO;
+using System.Reflection;
+using System.Windows.Media.Imaging;
+using Autodesk.Revit.DB;
+using Autodesk.Revit.DB.Events;
+using Autodesk.Revit.UI;
+using Autodesk.Revit.UI.Events;
+using BIMIssueManager.AddIn.Presentation.Localization;
+using BIMIssueManager.AddIn.Revit.Events;
+using BIMIssueManager.AddIn.Revit.Infrastructure;
+using BIMIssueManager.AddIn.Revit.Presentation;
+using BIMIssueManager.AddIn.Revit.Spatial;
+
+namespace BIMIssueManager.AddIn.Revit
+{
+    public sealed class BIMIssueManagerRevitApp : IExternalApplication
+    {
+        public static readonly DockablePaneId PaneId =
+            new DockablePaneId(new Guid("D8A4B3C1-7E2F-49D1-B4A2-91F5D6E0A217"));
+
+        internal static RevitAsyncCommandQueue CommandQueue { get; private set; }
+        internal static RevitCoordinateBridge Bridge { get; private set; }
+        internal static RevitIssueManagerControl DockableControl { get; private set; }
+        private static RevitDockablePaneHost _paneHost;
+
+        public Result OnStartup(UIControlledApplication application)
+        {
+            RevitSqliteLoader.EnsureInitialized();
+            Loc.EnsureInitialized();
+
+            CommandQueue = new RevitAsyncCommandQueue();
+            Bridge = new RevitCoordinateBridge(CommandQueue);
+            DockableControl = new RevitIssueManagerControl(Bridge);
+            _paneHost = new RevitDockablePaneHost(DockableControl);
+
+            try
+            {
+                CommandQueue.Initialize();
+            }
+            catch
+            {
+                // ExternalEvent.Create succeeds when ApplicationInitialized / ViewActivated / Command runs.
+            }
+
+            application.RegisterDockablePane(PaneId, Loc.Get("Revit.PaneTitle"), _paneHost);
+            BuildRibbon(application);
+
+            application.ControlledApplication.ApplicationInitialized += OnApplicationInitialized;
+            application.ControlledApplication.DocumentOpened += OnDocumentOpened;
+            application.ControlledApplication.DocumentClosing += OnDocumentClosing;
+            application.ViewActivated += OnViewActivated;
+
+            return Result.Succeeded;
+        }
+
+        public Result OnShutdown(UIControlledApplication application)
+        {
+            application.ControlledApplication.ApplicationInitialized -= OnApplicationInitialized;
+            application.ControlledApplication.DocumentOpened -= OnDocumentOpened;
+            application.ControlledApplication.DocumentClosing -= OnDocumentClosing;
+            application.ViewActivated -= OnViewActivated;
+
+            DockableControl?.Dispose();
+            DockableControl = null;
+            Bridge = null;
+            _paneHost = null;
+            return Result.Succeeded;
+        }
+
+        internal static void EnsureCommandQueueInitialized()
+        {
+            try
+            {
+                CommandQueue?.Initialize();
+            }
+            catch
+            {
+            }
+        }
+
+        internal static void SyncActiveDocument(Document doc)
+        {
+            Bridge?.UpdateActiveDocument(doc);
+            if (DockableControl == null)
+            {
+                return;
+            }
+
+            if (doc == null || doc.IsFamilyDocument)
+            {
+                DockableControl.AttachToDocument(string.Empty, doc?.Title ?? string.Empty);
+                return;
+            }
+
+            var key = string.IsNullOrWhiteSpace(doc.PathName) ? string.Empty : doc.PathName;
+            var displayName = string.IsNullOrWhiteSpace(doc.PathName)
+                ? (doc.Title ?? string.Empty)
+                : Path.GetFileName(doc.PathName);
+            DockableControl.AttachToDocument(key, displayName);
+        }
+
+        private static void OnApplicationInitialized(object sender, ApplicationInitializedEventArgs e)
+        {
+            EnsureCommandQueueInitialized();
+        }
+
+        private static void OnDocumentOpened(object sender, DocumentOpenedEventArgs e)
+        {
+            EnsureCommandQueueInitialized();
+            SyncActiveDocument(e?.Document);
+        }
+
+        private static void OnViewActivated(object sender, ViewActivatedEventArgs e)
+        {
+            EnsureCommandQueueInitialized();
+            SyncActiveDocument(e?.CurrentActiveView?.Document);
+        }
+
+        private static void OnDocumentClosing(object sender, DocumentClosingEventArgs e)
+        {
+            if (DockableControl == null)
+            {
+                return;
+            }
+
+            var closingPath = e?.Document?.PathName ?? string.Empty;
+            if (!string.IsNullOrWhiteSpace(closingPath)
+                && string.Equals(closingPath, Bridge?.ActiveDocumentKey, StringComparison.OrdinalIgnoreCase))
+            {
+                Bridge?.UpdateActiveDocument(null);
+                DockableControl.AttachToDocument(string.Empty, string.Empty);
+            }
+        }
+
+        private static void BuildRibbon(UIControlledApplication application)
+        {
+            var tabName = Loc.Get("Revit.TabName");
+            try
+            {
+                application.CreateRibbonTab(tabName);
+            }
+            catch
+            {
+                // Tab may already exist across reloads.
+            }
+
+            var panel = application.CreateRibbonPanel(tabName, Loc.Get("Revit.PanelName"));
+            var assemblyPath = Assembly.GetExecutingAssembly().Location;
+
+            var toggleData = new PushButtonData(
+                "BIMIssueManager_Revit_TogglePane",
+                Loc.Get("Revit.RibbonTogglePane"),
+                assemblyPath,
+                typeof(ToggleIssuesPaneCommand).FullName)
+            {
+                ToolTip = Loc.Get("Revit.RibbonTogglePaneTip"),
+                Image = LoadEmbeddedBitmap("BIMIssueManager.AddIn.Resources.BIMIssueManagerLogo16.png"),
+                LargeImage = LoadEmbeddedBitmap("BIMIssueManager.AddIn.Resources.BIMIssueManagerLogo32.png")
+            };
+            panel.AddItem(toggleData);
+
+            var zoomData = new PushButtonData(
+                "BIMIssueManager_Revit_ZoomIssue",
+                Loc.Get("Revit.RibbonZoomSelected"),
+                assemblyPath,
+                typeof(ZoomSelectedIssueCommand).FullName)
+            {
+                ToolTip = Loc.Get("Revit.RibbonZoomSelectedTip"),
+                Image = LoadEmbeddedBitmap("BIMIssueManager.AddIn.Resources.RibbonLogo16.png"),
+                LargeImage = LoadEmbeddedBitmap("BIMIssueManager.AddIn.Resources.RibbonLogo32.png")
+            };
+            panel.AddItem(zoomData);
+
+            panel.AddSeparator();
+
+            var syncData = new PushButtonData(
+                "BIMIssueManager_Revit_SyncNow",
+                Loc.Get("Revit.RibbonSyncNow"),
+                assemblyPath,
+                typeof(SyncOneDriveNowCommand).FullName)
+            {
+                ToolTip = Loc.Get("Revit.RibbonSyncNowTip"),
+                Image = LoadEmbeddedBitmap("BIMIssueManager.AddIn.Resources.RibbonLogo16.png"),
+                LargeImage = LoadEmbeddedBitmap("BIMIssueManager.AddIn.Resources.RibbonLogo32.png")
+            };
+
+            var oneDriveData = new PushButtonData(
+                "BIMIssueManager_Revit_OneDrive",
+                Loc.Get("Revit.RibbonOneDrive"),
+                assemblyPath,
+                typeof(ConfigureOneDriveFolderCommand).FullName)
+            {
+                ToolTip = Loc.Get("Revit.RibbonOneDriveTip"),
+                Image = LoadEmbeddedBitmap("BIMIssueManager.AddIn.Resources.BIMIssueManagerLogo16.png"),
+                LargeImage = LoadEmbeddedBitmap("BIMIssueManager.AddIn.Resources.BIMIssueManagerLogo32.png")
+            };
+
+            var settingsData = new PushButtonData(
+                "BIMIssueManager_Revit_Settings",
+                Loc.Get("Revit.RibbonSettings"),
+                assemblyPath,
+                typeof(OpenRevitSettingsCommand).FullName)
+            {
+                ToolTip = Loc.Get("Revit.RibbonSettingsTip"),
+                Image = LoadEmbeddedBitmap("BIMIssueManager.AddIn.Resources.BIMIssueManagerLogo16.png"),
+                LargeImage = LoadEmbeddedBitmap("BIMIssueManager.AddIn.Resources.BIMIssueManagerLogo32.png")
+            };
+
+            panel.AddStackedItems(syncData, oneDriveData, settingsData);
+        }
+
+        private static BitmapImage LoadEmbeddedBitmap(string resourceName)
+        {
+            try
+            {
+                var assembly = Assembly.GetExecutingAssembly();
+                using (var stream = assembly.GetManifestResourceStream(resourceName))
+                {
+                    if (stream == null)
+                    {
+                        return null;
+                    }
+
+                    var image = new BitmapImage();
+                    image.BeginInit();
+                    image.StreamSource = stream;
+                    image.CacheOption = BitmapCacheOption.OnLoad;
+                    image.EndInit();
+                    image.Freeze();
+                    return image;
+                }
+            }
+            catch
+            {
+                return null;
+            }
+        }
+    }
+}

@@ -1,0 +1,289 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <RevitTargetFramework Condition="'$(RevitTargetFramework)' == ''">net10.0-windows</RevitTargetFramework>
+    <TargetFramework>$(RevitTargetFramework)</TargetFramework>
+    <UseWPF>true</UseWPF>
+    <UseWindowsForms>true</UseWindowsForms>
+    <RootNamespace>BIMIssueManager.AddIn</RootNamespace>
+    <AssemblyName>BIMIssueManager.Revit</AssemblyName>
+    <LangVersion>latest</LangVersion>
+    <Platforms>x64</Platforms>
+    <PlatformTarget>x64</PlatformTarget>
+    <Version>2.4.5.3</Version>
+    <AssemblyVersion>2.4.5.3</AssemblyVersion>
+    <FileVersion>2.4.5.3</FileVersion>
+    <EnableDefaultCompileItems>true</EnableDefaultCompileItems>
+    <DisableImplicitFrameworkReferences>true</DisableImplicitFrameworkReferences>
+    <SkipResolvePackageAssets>true</SkipResolvePackageAssets>
+    <GenerateDependencyFile>false</GenerateDependencyFile>
+    <AssemblySearchPaths>{HintPathFromItem};{RawFileName}</AssemblySearchPaths>
+    <DefineConstants>$(DefineConstants);BIM_REVIT_ADDIN</DefineConstants>
+    <NoWarn>$(NoWarn);MSB3277;CA1416</NoWarn>
+    <NetCoreDir Condition="'$(NetCoreDir)' == ''">C:\Program Files\dotnet\shared\Microsoft.NETCore.App\10.0.15</NetCoreDir>
+    <NetDesktopDir Condition="'$(NetDesktopDir)' == ''">C:\Program Files\dotnet\shared\Microsoft.WindowsDesktop.App\10.0.15</NetDesktopDir>
+    <RevitApiDir Condition="'$(RevitApiDir)' == ''">C:\Program Files\Autodesk\Revit 2026</RevitApiDir>
+    <SqliteNet46Dir Condition="'$(SqliteNet46Dir)' == ''">C:\Users\bol12\.nuget\packages\stub.system.data.sqlite.core.netframework\1.0.119</SqliteNet46Dir>
+  </PropertyGroup>
+
+  <!-- Shared Core Domain, SQLite, Sync, Spatial Math, and WinForms UI Helpers -->
+  <ItemGroup>
+    <Compile Include="..\Domain\AppSettings.cs" Link="Core\Domain\AppSettings.cs" />
+    <Compile Include="..\Domain\ClashTestSnapshot.cs" Link="Core\Domain\ClashTestSnapshot.cs" />
+    <Compile Include="..\Domain\ContentIdentity.cs" Link="Core\Domain\ContentIdentity.cs" />
+    <Compile Include="..\Domain\CustomFieldDefinition.cs" Link="Core\Domain\CustomFieldDefinition.cs" />
+    <Compile Include="..\Domain\IHostViewerBridge.cs" Link="Core\Domain\IHostViewerBridge.cs" />
+    <Compile Include="..\Domain\ImportIdentity.cs" Link="Core\Domain\ImportIdentity.cs" />
+    <Compile Include="..\Domain\Issue.cs" Link="Core\Domain\Issue.cs" />
+    <Compile Include="..\Domain\IssueAttachment.cs" Link="Core\Domain\IssueAttachment.cs" />
+    <Compile Include="..\Domain\IssueComment.cs" Link="Core\Domain\IssueComment.cs" />
+    <Compile Include="..\Domain\IssueHistoryEntry.cs" Link="Core\Domain\IssueHistoryEntry.cs" />
+    <Compile Include="..\Domain\IssueImage.cs" Link="Core\Domain\IssueImage.cs" />
+    <Compile Include="..\Domain\IssueTemplate.cs" Link="Core\Domain\IssueTemplate.cs" />
+    <Compile Include="..\Domain\SavedFilterView.cs" Link="Core\Domain\SavedFilterView.cs" />
+    <Compile Include="..\Domain\SourceIdentity.cs" Link="Core\Domain\SourceIdentity.cs" />
+    <Compile Include="..\Domain\SpatialMetadata.cs" Link="Core\Domain\SpatialMetadata.cs" />
+    <Compile Include="..\Domain\SyncModels.cs" Link="Core\Domain\SyncModels.cs" />
+
+    <Compile Include="..\Infrastructure\Attachments\IssueAttachmentService.cs" Link="Core\Infrastructure\Attachments\IssueAttachmentService.cs" />
+    <Compile Include="..\Infrastructure\Backup\IssueBackupService.cs" Link="Core\Infrastructure\Backup\IssueBackupService.cs" />
+    <Compile Include="..\Infrastructure\CustomFields\CustomFieldXmlService.cs" Link="Core\Infrastructure\CustomFields\CustomFieldXmlService.cs" />
+    <Compile Include="..\Infrastructure\Images\IssueImageService.cs" Link="Core\Infrastructure\Images\IssueImageService.cs" />
+    <Compile Include="..\Infrastructure\Settings\AppSettingsService.cs" Link="Core\Infrastructure\Settings\AppSettingsService.cs" />
+    <Compile Include="..\Infrastructure\Spatial\RevitCoordinateMath.cs" Link="Core\Infrastructure\Spatial\RevitCoordinateMath.cs" />
+    <Compile Include="..\Infrastructure\SQLite\DatabaseOwner.cs" Link="Core\Infrastructure\SQLite\DatabaseOwner.cs" />
+    <Compile Include="..\Infrastructure\SQLite\DatabaseStorageResolver.cs" Link="Core\Infrastructure\SQLite\DatabaseStorageResolver.cs" />
+    <Compile Include="..\Infrastructure\SQLite\IssueDatabase.cs" Link="Core\Infrastructure\SQLite\IssueDatabase.cs" />
+    <Compile Include="..\Infrastructure\SQLite\IssueDatabaseMigrator.cs" Link="Core\Infrastructure\SQLite\IssueDatabaseMigrator.cs" />
+    <Compile Include="..\Infrastructure\SQLite\ManagedMediaFiles.cs" Link="Core\Infrastructure\SQLite\ManagedMediaFiles.cs" />
+    <Compile Include="..\Infrastructure\SQLite\MediaJournal.cs" Link="Core\Infrastructure\SQLite\MediaJournal.cs" />
+    <Compile Include="..\Infrastructure\SQLite\SharedWriterLock.cs" Link="Core\Infrastructure\SQLite\SharedWriterLock.cs" />
+    <Compile Include="..\Infrastructure\SQLite\StorageRecovery.cs" Link="Core\Infrastructure\SQLite\StorageRecovery.cs" />
+    <Compile Include="..\Infrastructure\Sync\IssueSyncService.cs" Link="Core\Infrastructure\Sync\IssueSyncService.cs" />
+    <Compile Include="..\Infrastructure\Sync\OneDriveAutoSyncCoordinator.cs" Link="Core\Infrastructure\Sync\OneDriveAutoSyncCoordinator.cs" />
+    <Compile Include="..\Infrastructure\Sync\OneDriveSyncChannelStore.cs" Link="Core\Infrastructure\Sync\OneDriveSyncChannelStore.cs" />
+    <Compile Include="..\Infrastructure\Viewpoints\DocumentRecovery.cs" Link="Core\Infrastructure\Viewpoints\DocumentRecovery.cs" />
+
+    <Compile Include="..\Presentation\Localization\Loc.cs" Link="Core\Presentation\Localization\Loc.cs" />
+    <Compile Include="..\Presentation\Localization\StringsEn.cs" Link="Core\Presentation\Localization\StringsEn.cs" />
+    <Compile Include="..\Presentation\Localization\StringsTh.cs" Link="Core\Presentation\Localization\StringsTh.cs" />
+    <Compile Include="..\Presentation\DashboardCharts.cs" Link="Core\Presentation\DashboardCharts.cs" />
+    <Compile Include="..\Presentation\IssueAttachmentsForm.cs" Link="Core\Presentation\IssueAttachmentsForm.cs" />
+    <Compile Include="..\Presentation\IssueCardListBox.cs" Link="Core\Presentation\IssueCardListBox.cs" />
+    <Compile Include="..\Presentation\SettingsForm.cs" Link="Core\Presentation\SettingsForm.cs" />
+    <Compile Include="..\Presentation\SyncMergePreviewForm.cs" Link="Core\Presentation\SyncMergePreviewForm.cs" />
+    <Compile Include="..\Presentation\UiTheme.cs" Link="Core\Presentation\UiTheme.cs" />
+  </ItemGroup>
+
+  <!-- Embedded Icons matching BIMIssueManager.AddIn.Resources.* -->
+  <ItemGroup>
+    <EmbeddedResource Include="..\Resources\BIMIssueManagerLogo.ico">
+      <LogicalName>BIMIssueManager.AddIn.Resources.BIMIssueManagerLogo.ico</LogicalName>
+    </EmbeddedResource>
+    <EmbeddedResource Include="..\Resources\BIMIssueManagerLogo16.png">
+      <LogicalName>BIMIssueManager.AddIn.Resources.BIMIssueManagerLogo16.png</LogicalName>
+    </EmbeddedResource>
+    <EmbeddedResource Include="..\Resources\BIMIssueManagerLogo32.png">
+      <LogicalName>BIMIssueManager.AddIn.Resources.BIMIssueManagerLogo32.png</LogicalName>
+    </EmbeddedResource>
+    <EmbeddedResource Include="..\Resources\BIMIssueManagerLogo48.png">
+      <LogicalName>BIMIssueManager.AddIn.Resources.BIMIssueManagerLogo48.png</LogicalName>
+    </EmbeddedResource>
+    <EmbeddedResource Include="..\Resources\RibbonLogo16.png">
+      <LogicalName>BIMIssueManager.AddIn.Resources.RibbonLogo16.png</LogicalName>
+    </EmbeddedResource>
+    <EmbeddedResource Include="..\Resources\RibbonLogo32.png">
+      <LogicalName>BIMIssueManager.AddIn.Resources.RibbonLogo32.png</LogicalName>
+    </EmbeddedResource>
+  </ItemGroup>
+
+  <!-- Offline .NET 8 Shared Runtime References -->
+  <ItemGroup>
+    <Reference Include="$(NetCoreDir)\Microsoft.CSharp.dll"><Private>false</Private></Reference>
+    <Reference Include="$(NetCoreDir)\Microsoft.VisualBasic.Core.dll"><Private>false</Private></Reference>
+    <Reference Include="$(NetCoreDir)\Microsoft.VisualBasic.dll"><Private>false</Private></Reference>
+    <Reference Include="$(NetCoreDir)\Microsoft.Win32.Primitives.dll"><Private>false</Private></Reference>
+    <Reference Include="$(NetCoreDir)\Microsoft.Win32.Registry.dll"><Private>false</Private></Reference>
+    <Reference Include="$(NetCoreDir)\mscorlib.dll"><Private>false</Private></Reference>
+    <Reference Include="$(NetCoreDir)\netstandard.dll"><Private>false</Private></Reference>
+    <Reference Include="$(NetCoreDir)\System.Buffers.dll"><Private>false</Private></Reference>
+    <Reference Include="$(NetCoreDir)\System.Collections.Concurrent.dll"><Private>false</Private></Reference>
+    <Reference Include="$(NetCoreDir)\System.Collections.dll"><Private>false</Private></Reference>
+    <Reference Include="$(NetCoreDir)\System.Collections.Immutable.dll"><Private>false</Private></Reference>
+    <Reference Include="$(NetCoreDir)\System.Collections.NonGeneric.dll"><Private>false</Private></Reference>
+    <Reference Include="$(NetCoreDir)\System.Collections.Specialized.dll"><Private>false</Private></Reference>
+    <Reference Include="$(NetCoreDir)\System.ComponentModel.Annotations.dll"><Private>false</Private></Reference>
+    <Reference Include="$(NetCoreDir)\System.ComponentModel.DataAnnotations.dll"><Private>false</Private></Reference>
+    <Reference Include="$(NetCoreDir)\System.ComponentModel.dll"><Private>false</Private></Reference>
+    <Reference Include="$(NetCoreDir)\System.ComponentModel.EventBasedAsync.dll"><Private>false</Private></Reference>
+    <Reference Include="$(NetCoreDir)\System.ComponentModel.Primitives.dll"><Private>false</Private></Reference>
+    <Reference Include="$(NetCoreDir)\System.ComponentModel.TypeConverter.dll"><Private>false</Private></Reference>
+    <Reference Include="$(NetCoreDir)\System.Console.dll"><Private>false</Private></Reference>
+    <Reference Include="$(NetCoreDir)\System.Core.dll"><Private>false</Private></Reference>
+    <Reference Include="$(NetCoreDir)\System.Data.Common.dll"><Private>false</Private></Reference>
+    <Reference Include="$(NetCoreDir)\System.Data.DataSetExtensions.dll"><Private>false</Private></Reference>
+    <Reference Include="$(NetCoreDir)\System.Data.dll"><Private>false</Private></Reference>
+    <Reference Include="$(NetCoreDir)\System.Diagnostics.Debug.dll"><Private>false</Private></Reference>
+    <Reference Include="$(NetCoreDir)\System.Diagnostics.DiagnosticSource.dll"><Private>false</Private></Reference>
+    <Reference Include="$(NetCoreDir)\System.Diagnostics.FileVersionInfo.dll"><Private>false</Private></Reference>
+    <Reference Include="$(NetCoreDir)\System.Diagnostics.Process.dll"><Private>false</Private></Reference>
+    <Reference Include="$(NetCoreDir)\System.Diagnostics.StackTrace.dll"><Private>false</Private></Reference>
+    <Reference Include="$(NetCoreDir)\System.Diagnostics.TextWriterTraceListener.dll"><Private>false</Private></Reference>
+    <Reference Include="$(NetCoreDir)\System.Diagnostics.Tools.dll"><Private>false</Private></Reference>
+    <Reference Include="$(NetCoreDir)\System.Diagnostics.TraceSource.dll"><Private>false</Private></Reference>
+    <Reference Include="$(NetCoreDir)\System.Diagnostics.Tracing.dll"><Private>false</Private></Reference>
+    <Reference Include="$(NetCoreDir)\System.dll"><Private>false</Private></Reference>
+    <Reference Include="$(NetCoreDir)\System.Drawing.dll"><Private>false</Private></Reference>
+    <Reference Include="$(NetCoreDir)\System.Drawing.Primitives.dll"><Private>false</Private></Reference>
+    <Reference Include="$(NetCoreDir)\System.Dynamic.Runtime.dll"><Private>false</Private></Reference>
+    <Reference Include="$(NetCoreDir)\System.Globalization.Calendars.dll"><Private>false</Private></Reference>
+    <Reference Include="$(NetCoreDir)\System.Globalization.dll"><Private>false</Private></Reference>
+    <Reference Include="$(NetCoreDir)\System.Globalization.Extensions.dll"><Private>false</Private></Reference>
+    <Reference Include="$(NetCoreDir)\System.IO.Compression.Brotli.dll"><Private>false</Private></Reference>
+    <Reference Include="$(NetCoreDir)\System.IO.Compression.dll"><Private>false</Private></Reference>
+    <Reference Include="$(NetCoreDir)\System.IO.Compression.FileSystem.dll"><Private>false</Private></Reference>
+    <Reference Include="$(NetCoreDir)\System.IO.Compression.ZipFile.dll"><Private>false</Private></Reference>
+    <Reference Include="$(NetCoreDir)\System.IO.dll"><Private>false</Private></Reference>
+    <Reference Include="$(NetCoreDir)\System.IO.FileSystem.AccessControl.dll"><Private>false</Private></Reference>
+    <Reference Include="$(NetCoreDir)\System.IO.FileSystem.dll"><Private>false</Private></Reference>
+    <Reference Include="$(NetCoreDir)\System.IO.FileSystem.DriveInfo.dll"><Private>false</Private></Reference>
+    <Reference Include="$(NetCoreDir)\System.IO.FileSystem.Primitives.dll"><Private>false</Private></Reference>
+    <Reference Include="$(NetCoreDir)\System.IO.FileSystem.Watcher.dll"><Private>false</Private></Reference>
+    <Reference Include="$(NetCoreDir)\System.IO.MemoryMappedFiles.dll"><Private>false</Private></Reference>
+    <Reference Include="$(NetCoreDir)\System.IO.UnmanagedMemoryStream.dll"><Private>false</Private></Reference>
+    <Reference Include="$(NetCoreDir)\System.Linq.dll"><Private>false</Private></Reference>
+    <Reference Include="$(NetCoreDir)\System.Linq.Expressions.dll"><Private>false</Private></Reference>
+    <Reference Include="$(NetCoreDir)\System.Linq.Parallel.dll"><Private>false</Private></Reference>
+    <Reference Include="$(NetCoreDir)\System.Linq.Queryable.dll"><Private>false</Private></Reference>
+    <Reference Include="$(NetCoreDir)\System.Memory.dll"><Private>false</Private></Reference>
+    <Reference Include="$(NetCoreDir)\System.Net.dll"><Private>false</Private></Reference>
+    <Reference Include="$(NetCoreDir)\System.Net.Primitives.dll"><Private>false</Private></Reference>
+    <Reference Include="$(NetCoreDir)\System.Numerics.Vectors.dll"><Private>false</Private></Reference>
+    <Reference Include="$(NetCoreDir)\System.ObjectModel.dll"><Private>false</Private></Reference>
+    <Reference Include="$(NetCoreDir)\System.Private.CoreLib.dll"><Private>false</Private></Reference>
+    <Reference Include="$(NetCoreDir)\System.Private.DataContractSerialization.dll"><Private>false</Private></Reference>
+    <Reference Include="$(NetCoreDir)\System.Private.Uri.dll"><Private>false</Private></Reference>
+    <Reference Include="$(NetCoreDir)\System.Private.Xml.dll"><Private>false</Private></Reference>
+    <Reference Include="$(NetCoreDir)\System.Private.Xml.Linq.dll"><Private>false</Private></Reference>
+    <Reference Include="$(NetCoreDir)\System.Reflection.dll"><Private>false</Private></Reference>
+    <Reference Include="$(NetCoreDir)\System.Reflection.Emit.dll"><Private>false</Private></Reference>
+    <Reference Include="$(NetCoreDir)\System.Reflection.Emit.ILGeneration.dll"><Private>false</Private></Reference>
+    <Reference Include="$(NetCoreDir)\System.Reflection.Emit.Lightweight.dll"><Private>false</Private></Reference>
+    <Reference Include="$(NetCoreDir)\System.Reflection.Extensions.dll"><Private>false</Private></Reference>
+    <Reference Include="$(NetCoreDir)\System.Reflection.Metadata.dll"><Private>false</Private></Reference>
+    <Reference Include="$(NetCoreDir)\System.Reflection.Primitives.dll"><Private>false</Private></Reference>
+    <Reference Include="$(NetCoreDir)\System.Reflection.TypeExtensions.dll"><Private>false</Private></Reference>
+    <Reference Include="$(NetCoreDir)\System.Resources.Reader.dll"><Private>false</Private></Reference>
+    <Reference Include="$(NetCoreDir)\System.Resources.ResourceManager.dll"><Private>false</Private></Reference>
+    <Reference Include="$(NetCoreDir)\System.Resources.Writer.dll"><Private>false</Private></Reference>
+    <Reference Include="$(NetCoreDir)\System.Runtime.CompilerServices.Unsafe.dll"><Private>false</Private></Reference>
+    <Reference Include="$(NetCoreDir)\System.Runtime.dll"><Private>false</Private></Reference>
+    <Reference Include="$(NetCoreDir)\System.Runtime.Extensions.dll"><Private>false</Private></Reference>
+    <Reference Include="$(NetCoreDir)\System.Runtime.Handles.dll"><Private>false</Private></Reference>
+    <Reference Include="$(NetCoreDir)\System.Runtime.InteropServices.dll"><Private>false</Private></Reference>
+    <Reference Include="$(NetCoreDir)\System.Runtime.InteropServices.RuntimeInformation.dll"><Private>false</Private></Reference>
+    <Reference Include="$(NetCoreDir)\System.Runtime.Loader.dll"><Private>false</Private></Reference>
+    <Reference Include="$(NetCoreDir)\System.Runtime.Numerics.dll"><Private>false</Private></Reference>
+    <Reference Include="$(NetCoreDir)\System.Runtime.Serialization.dll"><Private>false</Private></Reference>
+    <Reference Include="$(NetCoreDir)\System.Runtime.Serialization.Formatters.dll"><Private>false</Private></Reference>
+    <Reference Include="$(NetCoreDir)\System.Runtime.Serialization.Json.dll"><Private>false</Private></Reference>
+    <Reference Include="$(NetCoreDir)\System.Runtime.Serialization.Primitives.dll"><Private>false</Private></Reference>
+    <Reference Include="$(NetCoreDir)\System.Runtime.Serialization.Xml.dll"><Private>false</Private></Reference>
+    <Reference Include="$(NetCoreDir)\System.Security.AccessControl.dll"><Private>false</Private></Reference>
+    <Reference Include="$(NetCoreDir)\System.Security.Claims.dll"><Private>false</Private></Reference>
+    <Reference Include="$(NetCoreDir)\System.Security.Cryptography.Algorithms.dll"><Private>false</Private></Reference>
+    <Reference Include="$(NetCoreDir)\System.Security.Cryptography.Cng.dll"><Private>false</Private></Reference>
+    <Reference Include="$(NetCoreDir)\System.Security.Cryptography.Csp.dll"><Private>false</Private></Reference>
+    <Reference Include="$(NetCoreDir)\System.Security.Cryptography.dll"><Private>false</Private></Reference>
+    <Reference Include="$(NetCoreDir)\System.Security.Cryptography.Encoding.dll"><Private>false</Private></Reference>
+    <Reference Include="$(NetCoreDir)\System.Security.Cryptography.Primitives.dll"><Private>false</Private></Reference>
+    <Reference Include="$(NetCoreDir)\System.Security.Cryptography.X509Certificates.dll"><Private>false</Private></Reference>
+    <Reference Include="$(NetCoreDir)\System.Security.dll"><Private>false</Private></Reference>
+    <Reference Include="$(NetCoreDir)\System.Security.Principal.dll"><Private>false</Private></Reference>
+    <Reference Include="$(NetCoreDir)\System.Security.Principal.Windows.dll"><Private>false</Private></Reference>
+    <Reference Include="$(NetCoreDir)\System.Text.Encoding.CodePages.dll"><Private>false</Private></Reference>
+    <Reference Include="$(NetCoreDir)\System.Text.Encoding.dll"><Private>false</Private></Reference>
+    <Reference Include="$(NetCoreDir)\System.Text.Encoding.Extensions.dll"><Private>false</Private></Reference>
+    <Reference Include="$(NetCoreDir)\System.Text.Encodings.Web.dll"><Private>false</Private></Reference>
+    <Reference Include="$(NetCoreDir)\System.Text.Json.dll"><Private>false</Private></Reference>
+    <Reference Include="$(NetCoreDir)\System.Text.RegularExpressions.dll"><Private>false</Private></Reference>
+    <Reference Include="$(NetCoreDir)\System.Threading.Channels.dll"><Private>false</Private></Reference>
+    <Reference Include="$(NetCoreDir)\System.Threading.dll"><Private>false</Private></Reference>
+    <Reference Include="$(NetCoreDir)\System.Threading.Overlapped.dll"><Private>false</Private></Reference>
+    <Reference Include="$(NetCoreDir)\System.Threading.Tasks.dll"><Private>false</Private></Reference>
+    <Reference Include="$(NetCoreDir)\System.Threading.Tasks.Extensions.dll"><Private>false</Private></Reference>
+    <Reference Include="$(NetCoreDir)\System.Threading.Tasks.Parallel.dll"><Private>false</Private></Reference>
+    <Reference Include="$(NetCoreDir)\System.Threading.Thread.dll"><Private>false</Private></Reference>
+    <Reference Include="$(NetCoreDir)\System.Threading.ThreadPool.dll"><Private>false</Private></Reference>
+    <Reference Include="$(NetCoreDir)\System.Threading.Timer.dll"><Private>false</Private></Reference>
+    <Reference Include="$(NetCoreDir)\System.Transactions.dll"><Private>false</Private></Reference>
+    <Reference Include="$(NetCoreDir)\System.Transactions.Local.dll"><Private>false</Private></Reference>
+    <Reference Include="$(NetCoreDir)\System.ValueTuple.dll"><Private>false</Private></Reference>
+    <Reference Include="$(NetCoreDir)\System.Web.HttpUtility.dll"><Private>false</Private></Reference>
+    <Reference Include="$(NetCoreDir)\System.Xml.dll"><Private>false</Private></Reference>
+    <Reference Include="$(NetCoreDir)\System.Xml.Linq.dll"><Private>false</Private></Reference>
+    <Reference Include="$(NetCoreDir)\System.Xml.ReaderWriter.dll"><Private>false</Private></Reference>
+    <Reference Include="$(NetCoreDir)\System.Xml.Serialization.dll"><Private>false</Private></Reference>
+    <Reference Include="$(NetCoreDir)\System.Xml.XDocument.dll"><Private>false</Private></Reference>
+    <Reference Include="$(NetCoreDir)\System.Xml.XmlDocument.dll"><Private>false</Private></Reference>
+    <Reference Include="$(NetCoreDir)\System.Xml.XmlSerializer.dll"><Private>false</Private></Reference>
+    <Reference Include="$(NetCoreDir)\System.Xml.XPath.dll"><Private>false</Private></Reference>
+    <Reference Include="$(NetCoreDir)\System.Xml.XPath.XDocument.dll"><Private>false</Private></Reference>
+
+    <Reference Include="$(NetDesktopDir)\Accessibility.dll"><Private>false</Private></Reference>
+    <Reference Include="$(NetDesktopDir)\Microsoft.Win32.Registry.AccessControl.dll"><Private>false</Private></Reference>
+    <Reference Include="$(NetDesktopDir)\Microsoft.Win32.SystemEvents.dll"><Private>false</Private></Reference>
+    <Reference Include="$(NetDesktopDir)\PresentationCore.dll"><Private>false</Private></Reference>
+    <Reference Include="$(NetDesktopDir)\PresentationFramework.dll"><Private>false</Private></Reference>
+    <Reference Include="$(NetDesktopDir)\System.CodeDom.dll"><Private>false</Private></Reference>
+    <Reference Include="$(NetDesktopDir)\System.Configuration.ConfigurationManager.dll"><Private>false</Private></Reference>
+    <Reference Include="$(NetDesktopDir)\System.Design.dll"><Private>false</Private></Reference>
+    <Reference Include="$(NetDesktopDir)\System.Drawing.Common.dll"><Private>false</Private></Reference>
+    <Reference Include="$(NetDesktopDir)\System.IO.Packaging.dll"><Private>false</Private></Reference>
+    <Reference Include="$(NetDesktopDir)\System.Private.Windows.Core.dll" Condition="Exists('$(NetDesktopDir)\System.Private.Windows.Core.dll')"><Private>false</Private></Reference>
+    <Reference Include="$(NetDesktopDir)\System.Private.Windows.GdiPlus.dll" Condition="Exists('$(NetDesktopDir)\System.Private.Windows.GdiPlus.dll')"><Private>false</Private></Reference>
+    <Reference Include="$(NetDesktopDir)\System.Resources.Extensions.dll"><Private>false</Private></Reference>
+    <Reference Include="$(NetDesktopDir)\System.Security.Cryptography.ProtectedData.dll"><Private>false</Private></Reference>
+    <Reference Include="$(NetDesktopDir)\System.Security.Cryptography.Xml.dll"><Private>false</Private></Reference>
+    <Reference Include="$(NetDesktopDir)\System.Security.Permissions.dll"><Private>false</Private></Reference>
+    <Reference Include="$(NetDesktopDir)\System.Threading.AccessControl.dll" Condition="Exists('$(NetDesktopDir)\System.Threading.AccessControl.dll')"><Private>false</Private></Reference>
+    <Reference Include="$(NetDesktopDir)\System.Windows.Extensions.dll"><Private>false</Private></Reference>
+    <Reference Include="$(NetDesktopDir)\System.Windows.Forms.Design.dll"><Private>false</Private></Reference>
+    <Reference Include="$(NetDesktopDir)\System.Windows.Forms.dll"><Private>false</Private></Reference>
+    <Reference Include="$(NetDesktopDir)\System.Windows.Forms.Primitives.dll"><Private>false</Private></Reference>
+    <Reference Include="$(NetDesktopDir)\System.Windows.Primitives.dll" Condition="Exists('$(NetDesktopDir)\System.Windows.Primitives.dll')"><Private>false</Private></Reference>
+    <Reference Include="$(NetDesktopDir)\System.Xaml.dll"><Private>false</Private></Reference>
+    <Reference Include="$(NetDesktopDir)\UIAutomationClient.dll"><Private>false</Private></Reference>
+    <Reference Include="$(NetDesktopDir)\UIAutomationProvider.dll"><Private>false</Private></Reference>
+    <Reference Include="$(NetDesktopDir)\UIAutomationTypes.dll"><Private>false</Private></Reference>
+    <Reference Include="$(NetDesktopDir)\WindowsBase.dll"><Private>false</Private></Reference>
+    <Reference Include="$(NetDesktopDir)\WindowsFormsIntegration.dll"><Private>false</Private></Reference>
+
+    <!-- SQLite & Revit API -->
+    <Reference Include="System.Data.SQLite">
+      <HintPath>$(SqliteNet46Dir)\lib\net46\System.Data.SQLite.dll</HintPath>
+      <Private>true</Private>
+    </Reference>
+    <Reference Include="RevitAPI">
+      <HintPath>$(RevitApiDir)\RevitAPI.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="RevitAPIUI">
+      <HintPath>$(RevitApiDir)\RevitAPIUI.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+  </ItemGroup>
+
+  <ItemGroup>
+    <Content Include="$(SqliteNet46Dir)\build\net46\x64\SQLite.Interop.dll" Condition="Exists('$(SqliteNet46Dir)\build\net46\x64\SQLite.Interop.dll')">
+      <Link>SQLite.Interop.dll</Link>
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </Content>
+    <Content Include="$(SqliteNet46Dir)\build\net46\x64\SQLite.Interop.dll" Condition="Exists('$(SqliteNet46Dir)\build\net46\x64\SQLite.Interop.dll')">
+      <Link>x64\SQLite.Interop.dll</Link>
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </Content>
+    <None Include="BIMIssueManager.Revit.addin">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </None>
+  </ItemGroup>
+</Project>

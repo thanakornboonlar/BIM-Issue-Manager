@@ -1,0 +1,1571 @@
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Drawing;
+using System.IO;
+using System.Linq;
+using System.Runtime.InteropServices;
+using System.Threading;
+using System.Windows.Forms;
+using BIMIssueManager.AddIn.Domain;
+using BIMIssueManager.AddIn.Infrastructure.Attachments;
+using BIMIssueManager.AddIn.Infrastructure.Images;
+using BIMIssueManager.AddIn.Infrastructure.Spatial;
+using BIMIssueManager.AddIn.Infrastructure.SQLite;
+using BIMIssueManager.AddIn.Infrastructure.Sync;
+using BIMIssueManager.AddIn.Presentation;
+using BIMIssueManager.AddIn.Presentation.Localization;
+
+namespace BIMIssueManager.AddIn.Revit.Presentation
+{
+    internal sealed partial class RevitIssueManagerControl : UserControl
+    {
+        private enum QuickViewMode
+        {
+            All = 0,
+            MyIssues = 1,
+            Open = 2,
+            InReview = 3
+        }
+
+        private const int EM_SETCUEBANNER = 0x1501;
+
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+        private static extern IntPtr SendMessage(IntPtr hWnd, int msg, IntPtr wParam, string lParam);
+
+        private readonly IHostViewerBridge _bridge;
+        private readonly SynchronizationContext _uiSyncContext;
+        private readonly Dictionary<Guid, Image> _thumbnailCache = new Dictionary<Guid, Image>();
+        private readonly List<Issue> _allIssues = new List<Issue>();
+        private readonly List<Issue> _filteredIssues = new List<Issue>();
+        private Dictionary<Guid, int> _commentCounts = new Dictionary<Guid, int>();
+
+        private string _modelKey = string.Empty;
+        private string _modelDisplayName = string.Empty;
+        private IssueDatabase _database;
+        private IssueImageService _imageService;
+        private IssueAttachmentService _attachmentService;
+        private IssueSyncService _syncService;
+        private OneDriveAutoSyncCoordinator _syncCoordinator;
+
+        private QuickViewMode _activeQuickView = QuickViewMode.All;
+        private bool _suppressFilterEvents;
+        private bool _suppressSelectionEvents;
+        private Guid? _selectedIssueId;
+        private System.Windows.Forms.Timer _toastClearTimer;
+
+        public Issue SelectedIssue
+        {
+            get
+            {
+                if (!_selectedIssueId.HasValue)
+                {
+                    return null;
+                }
+
+                return _filteredIssues.FirstOrDefault(i => i.Id == _selectedIssueId.Value)
+                    ?? _allIssues.FirstOrDefault(i => i.Id == _selectedIssueId.Value);
+            }
+        }
+
+        public RevitIssueManagerControl(IHostViewerBridge bridge)
+        {
+            _bridge = bridge ?? throw new ArgumentNullException(nameof(bridge));
+            _uiSyncContext = SynchronizationContext.Current;
+            Loc.EnsureInitialized();
+
+            BuildLayout();
+            PopulateFilterCombos();
+            ApplyLocalizedTexts();
+            ApplyResponsiveLayouts();
+
+            Loc.LanguageChanged += OnLanguageChanged;
+
+            _toastClearTimer = new System.Windows.Forms.Timer { Interval = 4500 };
+            _toastClearTimer.Tick += (s, e) =>
+            {
+                _toastClearTimer.Stop();
+                if (_toastLabel != null)
+                {
+                    _toastLabel.Visible = false;
+                }
+            };
+
+            AttachToDocument(string.Empty, string.Empty);
+        }
+
+        public void AttachToDocument(string modelKey, string modelDisplayName)
+        {
+            var normalizedKey = modelKey ?? string.Empty;
+            var normalizedName = modelDisplayName ?? string.Empty;
+
+            if (_database != null
+                && string.Equals(_modelKey, normalizedKey, StringComparison.OrdinalIgnoreCase)
+                && string.Equals(_modelDisplayName, normalizedName, StringComparison.OrdinalIgnoreCase))
+            {
+                return;
+            }
+
+            DetachCurrentDatabase();
+
+            _modelKey = normalizedKey;
+            _modelDisplayName = normalizedName;
+
+            if (string.IsNullOrWhiteSpace(_modelKey))
+            {
+                _docNameLabel.Text = string.IsNullOrWhiteSpace(_modelDisplayName) ? "—" : _modelDisplayName;
+                _connectBannerLabel.Text = Loc.Get("Revit.SaveModelHint");
+                _connectBannerButton.Visible = false;
+                _connectBannerPanel.Visible = true;
+                SetInteractiveEnabled(false);
+                UpdateSyncBadges(null, null);
+                RefreshIssuesFromDatabase();
+                return;
+            }
+
+            try
+            {
+                _docNameLabel.Text = string.IsNullOrWhiteSpace(_modelDisplayName)
+                    ? Path.GetFileName(_modelKey)
+                    : _modelDisplayName;
+
+                _database = new IssueDatabase(_modelKey, DatabaseStorageMode.LocalAppData, null, true);
+                _imageService = new IssueImageService(_database);
+                _attachmentService = new IssueAttachmentService(_database);
+                _syncService = new IssueSyncService(_database, _imageService, _attachmentService);
+
+                SetInteractiveEnabled(true);
+                InitializeSyncCoordinator();
+                RefreshIssuesFromDatabase();
+            }
+            catch (Exception ex)
+            {
+                DetachCurrentDatabase();
+                SetInteractiveEnabled(false);
+                _connectBannerLabel.Text = ex.Message;
+                _connectBannerButton.Visible = false;
+                _connectBannerPanel.Visible = true;
+                UpdateSyncBadges(null, null);
+                RefreshIssuesFromDatabase();
+            }
+        }
+
+        public void TriggerSyncNow(bool showFeedbackDialog)
+        {
+            if (_database == null)
+            {
+                if (showFeedbackDialog)
+                {
+                    MessageBox.Show(this, Loc.Get("Revit.SaveModelHint"), Loc.Get("Revit.PaneTitle"), MessageBoxButtons.OK, MessageBoxIcon.Information);
+                }
+
+                return;
+            }
+
+            if (_syncCoordinator == null)
+            {
+                ShowOneDriveChannelDialog();
+                return;
+            }
+
+            try
+            {
+                var result = _syncCoordinator.SyncNow(false);
+                if (!string.IsNullOrWhiteSpace(result.ErrorMessage))
+                {
+                    ShowToast(result.ErrorMessage, isWarning: true);
+                    if (showFeedbackDialog)
+                    {
+                        MessageBox.Show(this, result.ErrorMessage, Loc.Get("Revit.PaneTitle"), MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                    }
+
+                    return;
+                }
+
+                if (result.AddedCount + result.UpdatedCount + result.DeletedCount + result.CommentsAppended + result.ImagesAdded + result.AttachmentsAdded > 0)
+                {
+                    RefreshIssuesFromDatabase();
+                }
+                else
+                {
+                    UpdateSyncBadges(_syncCoordinator.Binding, _syncCoordinator.CurrentSnapshot);
+                }
+
+                var conflictSuffix = result.ConflictsDeferred > 0
+                    ? " · " + Loc.Format("Channel.StatusConflicts", result.PendingConflictFiles.Count)
+                    : string.Empty;
+                var msg = Loc.Format("Channel.SyncedNotice", result.AddedCount, result.UpdatedCount, result.DeletedCount, conflictSuffix);
+                ShowToast(msg, isWarning: result.ConflictsDeferred > 0);
+
+                if (showFeedbackDialog)
+                {
+                    MessageBox.Show(this, msg, Loc.Get("Revit.PaneTitle"), MessageBoxButtons.OK, MessageBoxIcon.Information);
+                }
+
+                if (result.PendingConflictFiles.Count > 0)
+                {
+                    OpenConflictReview(result.PendingConflictFiles[0]);
+                }
+            }
+            catch (Exception ex)
+            {
+                ShowToast(ex.Message, isWarning: true);
+                if (showFeedbackDialog)
+                {
+                    MessageBox.Show(this, ex.Message, Loc.Get("Revit.PaneTitle"), MessageBoxButtons.OK, MessageBoxIcon.Error);
+                }
+            }
+        }
+
+        public void ShowOneDriveChannelDialog()
+        {
+            if (_database == null)
+            {
+                MessageBox.Show(this, Loc.Get("Revit.SaveModelHint"), Loc.Get("Revit.PaneTitle"), MessageBoxButtons.OK, MessageBoxIcon.Information);
+                return;
+            }
+
+            var currentBinding = Loc.GetCurrentSettings().FindOneDriveBinding(_database.Owner.DatabaseId, _database.ModelKeyHash);
+            using (var dialog = new RevitOneDriveChannelDialog(currentBinding))
+            {
+                if (dialog.ShowDialog(FindForm()) != DialogResult.OK)
+                {
+                    return;
+                }
+
+                if (dialog.DisconnectRequested)
+                {
+                    DisconnectChannelBinding();
+                    return;
+                }
+
+                ConnectChannelFolder(
+                    dialog.ResultFolderPath,
+                    dialog.ResultCoordinateMode,
+                    dialog.ResultAutoSyncEnabled);
+            }
+        }
+
+        public void NotifyExternalJumpResult(HostJumpResult result)
+        {
+            if (result == null)
+            {
+                return;
+            }
+
+            InvokeIfRequired(() =>
+            {
+                ShowToast(result.Message, isWarning: !result.Succeeded);
+            });
+        }
+
+        private void ConnectChannelFolder(string folderPath, CoordinateSystemMode coordMode, bool autoSync)
+        {
+            try
+            {
+                var projectName = string.IsNullOrWhiteSpace(_modelDisplayName)
+                    ? Path.GetFileName(folderPath)
+                    : Path.GetFileNameWithoutExtension(_modelDisplayName);
+
+                var metadata = OneDriveSyncChannelStore.CreateOrOpenChannel(
+                    folderPath,
+                    projectName,
+                    coordMode,
+                    Environment.UserName);
+
+                var existingPackages = OneDriveSyncChannelStore.EnumerateOrderedPackageFiles(folderPath);
+                var existingBinding = Loc.GetCurrentSettings().FindOneDriveBinding(_database.Owner.DatabaseId, _database.ModelKeyHash);
+
+                var binding = new OneDriveSyncBinding
+                {
+                    DatabaseId = _database.Owner.DatabaseId.ToString("D"),
+                    ModelKeyHash = _database.ModelKeyHash,
+                    ChannelId = metadata.ChannelId,
+                    FolderPath = folderPath,
+                    AutoSyncEnabled = autoSync,
+                    CoordinateMode = coordMode,
+                    LastPushWatermarkUtc = existingBinding != null && existingBinding.ChannelId == metadata.ChannelId
+                        ? existingBinding.LastPushWatermarkUtc
+                        : null
+                };
+
+                var settings = Loc.GetCurrentSettings();
+                settings.UpsertOneDriveBinding(binding);
+                Loc.ApplySettings(settings, true);
+
+                InitializeSyncCoordinator();
+
+                ChannelSyncRunResult initialRun = null;
+                if (_syncCoordinator != null)
+                {
+                    initialRun = _syncCoordinator.PullPendingNow();
+                    if (existingPackages.Count == 0 && _database.GetAll().Any(i => i.IsPublished))
+                    {
+                        if (_syncCoordinator.PushPendingNow(forceFullBaseline: true))
+                        {
+                            initialRun.PushedDelta = true;
+                        }
+                    }
+                }
+
+                RefreshIssuesFromDatabase();
+
+                if (initialRun != null)
+                {
+                    var notice = Loc.Format(
+                        "Channel.ConnectedNotice",
+                        metadata.ProjectName,
+                        initialRun.AddedCount,
+                        initialRun.UpdatedCount,
+                        initialRun.DeletedCount);
+                    ShowToast(notice, isWarning: initialRun.PendingConflictFiles.Count > 0);
+                    if (initialRun.PendingConflictFiles.Count > 0)
+                    {
+                        OpenConflictReview(initialRun.PendingConflictFiles[0]);
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show(this, ex.Message, Loc.Get("Revit.PaneTitle"), MessageBoxButtons.OK, MessageBoxIcon.Error);
+            }
+        }
+
+        private void DisconnectChannelBinding()
+        {
+            if (_database == null)
+            {
+                return;
+            }
+
+            DisposeSyncCoordinator();
+            var settings = Loc.GetCurrentSettings();
+            settings.RemoveOneDriveBinding(_database.Owner.DatabaseId, _database.ModelKeyHash);
+            Loc.ApplySettings(settings, true);
+
+            UpdateSyncBadges(null, null);
+            ApplyConnectBannerVisibility();
+        }
+
+        private void InitializeSyncCoordinator()
+        {
+            DisposeSyncCoordinator();
+            if (_database == null || _syncService == null)
+            {
+                UpdateSyncBadges(null, null);
+                ApplyConnectBannerVisibility();
+                return;
+            }
+
+            var binding = Loc.GetCurrentSettings().FindOneDriveBinding(_database.Owner.DatabaseId, _database.ModelKeyHash);
+            if (binding == null || binding.ChannelId == Guid.Empty || string.IsNullOrWhiteSpace(binding.FolderPath))
+            {
+                UpdateSyncBadges(null, null);
+                ApplyConnectBannerVisibility();
+                return;
+            }
+
+            _bridge.ActiveCoordinateMode = binding.CoordinateMode;
+
+            _syncCoordinator = new OneDriveAutoSyncCoordinator(
+                _database,
+                _syncService,
+                binding,
+                _modelKey,
+                _modelDisplayName,
+                updated =>
+                {
+                    try
+                    {
+                        var s = Loc.GetCurrentSettings();
+                        s.UpsertOneDriveBinding(updated);
+                        Loc.ApplySettings(s, true);
+                    }
+                    catch
+                    {
+                    }
+                },
+                enableBackgroundTimers: true);
+
+            _syncCoordinator.StatusChanged += SyncCoordinator_StatusChanged;
+            _syncCoordinator.RemoteChangesApplied += SyncCoordinator_RemoteChangesApplied;
+            UpdateSyncBadges(binding, _syncCoordinator.CurrentSnapshot);
+            ApplyConnectBannerVisibility();
+        }
+
+        private void SyncCoordinator_StatusChanged(object sender, ChannelSyncSnapshot snapshot)
+        {
+            InvokeIfRequired(() =>
+            {
+                UpdateSyncBadges(_syncCoordinator?.Binding, snapshot);
+            });
+        }
+
+        private void SyncCoordinator_RemoteChangesApplied(object sender, ChannelSyncRunResult result)
+        {
+            InvokeIfRequired(() =>
+            {
+                RefreshIssuesFromDatabase();
+                if (result != null && result.AddedCount + result.UpdatedCount + result.DeletedCount > 0)
+                {
+                    ShowToast(Loc.Format(
+                        "Channel.SyncedNotice",
+                        result.AddedCount,
+                        result.UpdatedCount,
+                        result.DeletedCount,
+                        string.Empty));
+                }
+            });
+        }
+
+        private void DetachCurrentDatabase()
+        {
+            DisposeSyncCoordinator();
+            ClearThumbnailCache();
+            _syncService = null;
+            _attachmentService = null;
+            _imageService = null;
+            if (_database != null)
+            {
+                try
+                {
+                    _database.Dispose();
+                }
+                catch
+                {
+                }
+
+                _database = null;
+            }
+        }
+
+        private void DisposeSyncCoordinator()
+        {
+            if (_syncCoordinator == null)
+            {
+                return;
+            }
+
+            _syncCoordinator.StatusChanged -= SyncCoordinator_StatusChanged;
+            _syncCoordinator.RemoteChangesApplied -= SyncCoordinator_RemoteChangesApplied;
+            try
+            {
+                _syncCoordinator.Dispose();
+            }
+            catch
+            {
+            }
+
+            _syncCoordinator = null;
+        }
+
+        private void RefreshIssuesFromDatabase()
+        {
+            ClearThumbnailCache();
+            _allIssues.Clear();
+            _commentCounts.Clear();
+
+            if (_database != null)
+            {
+                try
+                {
+                    var items = _database.GetAll() ?? new List<Issue>();
+                    foreach (var issue in items.OrderByDescending(i => i.UpdatedAtUtc))
+                    {
+                        _allIssues.Add(issue);
+                    }
+
+                    var counts = _database.GetCommentCounts();
+                    if (counts != null)
+                    {
+                        _commentCounts = new Dictionary<Guid, int>(counts);
+                    }
+                }
+                catch
+                {
+                }
+            }
+
+            UpdateQuickPillCounts();
+            RefreshFilteredList();
+        }
+
+        private void UpdateQuickPillCounts()
+        {
+            var allCount = _allIssues.Count;
+            var myCount = _allIssues.Count(i => RevitCoordinateMath.IsAssigneeMatchForUser(i.Assignee, Environment.UserName));
+            var openCount = _allIssues.Count(i => i.Status == IssueStatus.Open || i.Status == IssueStatus.InProgress);
+            var reviewCount = _allIssues.Count(i => i.Status == IssueStatus.InReview);
+
+            _quickAllButton.Text = $"{Loc.Get("Revit.QuickAll")} ({allCount})";
+            _quickMineButton.Text = $"{Loc.Get("Revit.QuickMyIssues")} ({myCount})";
+            _quickOpenButton.Text = $"{Loc.Get("Revit.QuickOpen")} ({openCount})";
+            _quickReviewButton.Text = $"{Loc.Get("Revit.QuickInReview")} ({reviewCount})";
+            ArrangeQuickViewOverflow();
+        }
+
+        private void SetQuickView(QuickViewMode mode)
+        {
+            _activeQuickView = mode;
+            UiTheme.StyleFilterButton(_quickAllButton, mode == QuickViewMode.All);
+            UiTheme.StyleFilterButton(_quickMineButton, mode == QuickViewMode.MyIssues);
+            UiTheme.StyleFilterButton(_quickOpenButton, mode == QuickViewMode.Open);
+            UiTheme.StyleFilterButton(_quickReviewButton, mode == QuickViewMode.InReview);
+            RefreshFilteredList();
+        }
+
+        private void RefreshFilteredList()
+        {
+            var previousId = _selectedIssueId;
+            _filteredIssues.Clear();
+
+            var query = (_searchBox.Text ?? string.Empty).Trim();
+            var cleanIdQuery = query.StartsWith("#", StringComparison.Ordinal) ? query.Substring(1).Trim() : query;
+            var statusIndex = _statusFilterCombo.SelectedIndex;
+            var priorityIndex = _priorityFilterCombo.SelectedIndex;
+            var sourceIndex = _sourceFilterCombo.SelectedIndex;
+
+            foreach (var issue in _allIssues)
+            {
+                if (!MatchesQuickView(issue))
+                {
+                    continue;
+                }
+
+                if (statusIndex > 0 && issue.Status != (IssueStatus)(statusIndex - 1))
+                {
+                    continue;
+                }
+
+                if (priorityIndex > 0 && issue.Priority != (IssuePriority)(priorityIndex - 1))
+                {
+                    continue;
+                }
+
+                if (sourceIndex > 0 && issue.SourceType != (IssueSourceType)(sourceIndex - 1))
+                {
+                    continue;
+                }
+
+                if (!string.IsNullOrEmpty(query) && !MatchesSearch(issue, query, cleanIdQuery))
+                {
+                    continue;
+                }
+
+                _filteredIssues.Add(issue);
+            }
+
+            _suppressSelectionEvents = true;
+            try
+            {
+                _issueCardList.BeginUpdate();
+                _issueCardList.Items.Clear();
+                var restoreIndex = -1;
+                for (var i = 0; i < _filteredIssues.Count; i++)
+                {
+                    _issueCardList.Items.Add(_filteredIssues[i]);
+                    if (previousId.HasValue && _filteredIssues[i].Id == previousId.Value)
+                    {
+                        restoreIndex = i;
+                    }
+                }
+
+                if (restoreIndex >= 0)
+                {
+                    _issueCardList.SelectedIndex = restoreIndex;
+                }
+                else if (_filteredIssues.Count > 0)
+                {
+                    _issueCardList.SelectedIndex = 0;
+                    _selectedIssueId = _filteredIssues[0].Id;
+                }
+                else
+                {
+                    _selectedIssueId = null;
+                }
+
+                _issueCardList.EndUpdate();
+            }
+            finally
+            {
+                _suppressSelectionEvents = false;
+            }
+
+            UpdateCountStatusLabel();
+            RenderSelectedIssueDetails();
+        }
+
+        private bool MatchesQuickView(Issue issue)
+        {
+            switch (_activeQuickView)
+            {
+                case QuickViewMode.MyIssues:
+                    return RevitCoordinateMath.IsAssigneeMatchForUser(issue.Assignee, Environment.UserName);
+                case QuickViewMode.Open:
+                    return issue.Status == IssueStatus.Open || issue.Status == IssueStatus.InProgress;
+                case QuickViewMode.InReview:
+                    return issue.Status == IssueStatus.InReview;
+                default:
+                    return true;
+            }
+        }
+
+        private static bool MatchesSearch(Issue issue, string query, string cleanIdQuery)
+        {
+            if (issue == null)
+            {
+                return false;
+            }
+
+            var comp = StringComparison.OrdinalIgnoreCase;
+            if ((!string.IsNullOrEmpty(issue.DisplayId) && issue.DisplayId.IndexOf(query, comp) >= 0)
+                || (!string.IsNullOrEmpty(issue.Title) && issue.Title.IndexOf(query, comp) >= 0)
+                || (!string.IsNullOrEmpty(issue.Description) && issue.Description.IndexOf(query, comp) >= 0)
+                || (!string.IsNullOrEmpty(issue.Assignee) && issue.Assignee.IndexOf(query, comp) >= 0)
+                || (!string.IsNullOrEmpty(issue.Level) && issue.Level.IndexOf(query, comp) >= 0)
+                || (!string.IsNullOrEmpty(issue.Location) && issue.Location.IndexOf(query, comp) >= 0)
+                || (!string.IsNullOrEmpty(issue.RootCause) && issue.RootCause.IndexOf(query, comp) >= 0))
+            {
+                return true;
+            }
+
+            if (issue.ElementRefs != null)
+            {
+                foreach (var elemRef in issue.ElementRefs)
+                {
+                    if (elemRef == null)
+                    {
+                        continue;
+                    }
+
+                    if (elemRef.RevitElementId.HasValue
+                        && !string.IsNullOrEmpty(cleanIdQuery)
+                        && elemRef.RevitElementId.Value.ToString(System.Globalization.CultureInfo.InvariantCulture)
+                            .IndexOf(cleanIdQuery, StringComparison.OrdinalIgnoreCase) >= 0)
+                    {
+                        return true;
+                    }
+
+                    if (!string.IsNullOrEmpty(elemRef.RevitUniqueId)
+                        && elemRef.RevitUniqueId.IndexOf(query, comp) >= 0)
+                    {
+                        return true;
+                    }
+
+                    if (!string.IsNullOrEmpty(elemRef.SourceModelFile)
+                        && elemRef.SourceModelFile.IndexOf(query, comp) >= 0)
+                    {
+                        return true;
+                    }
+                }
+            }
+
+            return false;
+        }
+
+        private void OnSelectedIssueChanged()
+        {
+            if (_suppressSelectionEvents)
+            {
+                return;
+            }
+
+            var selected = _issueCardList.SelectedItem as Issue;
+            _selectedIssueId = selected?.Id;
+            RenderSelectedIssueDetails();
+        }
+
+        private void RenderSelectedIssueDetails()
+        {
+            var issue = SelectedIssue;
+            if (issue == null)
+            {
+                _detailContentPanel.Visible = false;
+                _detailEmptyPanel.Visible = true;
+                return;
+            }
+
+            _detailEmptyPanel.Visible = false;
+            _detailContentPanel.Visible = true;
+
+            _detailIdLabel.Text = string.IsNullOrWhiteSpace(issue.DisplayId) ? "ISSUE" : issue.DisplayId;
+            _detailTitleLabel.Text = issue.Title ?? string.Empty;
+
+            _detailStatusPill.SetPill(
+                Loc.Status(issue.Status) + " ▾",
+                UiTheme.GetStatusForeColor(issue.Status),
+                UiTheme.GetStatusBackColor(issue.Status));
+            _detailPriorityPill.SetPill(
+                Loc.Priority(issue.Priority),
+                UiTheme.GetPriorityForeColor(issue.Priority),
+                UiTheme.GetPriorityBackColor(issue.Priority));
+            PositionTitlePills(_detailContentPanel.ClientSize.Width);
+
+            var imageCount = 0;
+            var attachmentCount = 0;
+            IList<IssueComment> comments = new List<IssueComment>();
+            if (_database != null)
+            {
+                try
+                {
+                    imageCount = _database.GetIssueImages(issue.Id).Count;
+                    attachmentCount = _database.GetIssueAttachments(issue.Id).Count;
+                    comments = _database.GetComments(issue.Id);
+                }
+                catch
+                {
+                }
+            }
+
+            _photosButton.Text = Loc.Format("Revit.ActionSnapshots", imageCount);
+            _attachmentsButton.Text = Loc.Format("Revit.ActionAttachments", attachmentCount);
+            var hasElementRefs = issue.ElementRefs != null && issue.ElementRefs.Count > 0;
+            _selectElementsButton.Enabled = hasElementRefs;
+            _copyIdsButton.Enabled = hasElementRefs;
+            ArrangeDetailActionOverflow();
+
+            RenderElementChips(issue);
+            RenderMetaAndComments(issue, comments);
+        }
+
+        private void RenderElementChips(Issue issue)
+        {
+            var refs = issue.ElementRefs;
+            var count = refs?.Count ?? 0;
+            _elementsCaptionLabel.Text = Loc.Format("Revit.ElementsSectionTitle", count);
+
+            _elementChipsFlow.SuspendLayout();
+            while (_elementChipsFlow.Controls.Count > 0)
+            {
+                var ctrl = _elementChipsFlow.Controls[0];
+                _elementChipsFlow.Controls.RemoveAt(0);
+                ctrl.Dispose();
+            }
+
+            if (count == 0)
+            {
+                _elementChipsFlow.Visible = false;
+                _noElementsLabel.Visible = true;
+                _elementChipsFlow.ResumeLayout(true);
+                return;
+            }
+
+            _noElementsLabel.Visible = false;
+            _elementChipsFlow.Visible = true;
+
+            foreach (var elemRef in refs)
+            {
+                if (elemRef == null || !elemRef.HasIdentity)
+                {
+                    continue;
+                }
+
+                var chipText = elemRef.RevitElementId.HasValue
+                    ? $"#{elemRef.RevitElementId.Value}"
+                    : elemRef.RevitUniqueId;
+                if (!string.IsNullOrWhiteSpace(elemRef.CategoryName))
+                {
+                    chipText += $" · {elemRef.CategoryName}";
+                }
+
+                if (!string.IsNullOrWhiteSpace(elemRef.SourceModelFile))
+                {
+                    chipText += $" ({Path.GetFileNameWithoutExtension(elemRef.SourceModelFile)})";
+                }
+
+                var chipBtn = new Button
+                {
+                    Text = chipText,
+                    Tag = elemRef,
+                    Margin = new Padding(0, 1, 5, 1)
+                };
+                UiTheme.StyleActionButton(chipBtn);
+                chipBtn.Font = UiTheme.SmallBoldFont;
+                chipBtn.Click += (s, e) =>
+                {
+                    var clickedRef = (s as Button)?.Tag as IssueElementRef;
+                    if (clickedRef != null)
+                    {
+                        _bridge.SelectElementIds(new[] { clickedRef }, matched =>
+                        {
+                            InvokeIfRequired(() => ShowToast(
+                                matched > 0
+                                    ? $"Selected {clickedRef.RevitElementId?.ToString() ?? clickedRef.RevitUniqueId}"
+                                    : "Element could not be selected in the active host view (may reside in a link or be hidden).",
+                                isWarning: matched == 0));
+                        });
+                    }
+                };
+                _elementChipsFlow.Controls.Add(chipBtn);
+            }
+
+            _elementChipsFlow.ResumeLayout(true);
+        }
+
+        private void RenderMetaAndComments(Issue issue, IList<IssueComment> comments)
+        {
+            var metaParts = new List<string>();
+            if (!string.IsNullOrWhiteSpace(issue.Level)) metaParts.Add($"Lvl: {issue.Level}");
+            if (!string.IsNullOrWhiteSpace(issue.Location)) metaParts.Add($"Loc: {issue.Location}");
+            if (!string.IsNullOrWhiteSpace(issue.Assignee)) metaParts.Add($"@{issue.Assignee}");
+            if (issue.DueDate.HasValue) metaParts.Add($"Due: {Loc.FormatShortDate(issue.DueDate.Value)}");
+            metaParts.Add(Loc.Format("Revit.CoordsLabel", issue.CoordinateMode == CoordinateSystemMode.ProjectInternal ? "Internal" : "Shared"));
+            _detailMetaLabel.Text = string.Join(" · ", metaParts);
+
+            _detailDescriptionBox.Text = string.IsNullOrWhiteSpace(issue.Description)
+                ? "—"
+                : issue.Description;
+
+            var commentList = comments ?? new List<IssueComment>();
+            _commentsCaptionLabel.Text = Loc.Format("Revit.CommentsHeader", commentList.Count);
+            if (commentList.Count == 0)
+            {
+                _commentsFeedBox.Text = Loc.Get("Revit.NoComments");
+                _commentsFeedBox.ForeColor = UiTheme.Ink3;
+            }
+            else
+            {
+                _commentsFeedBox.ForeColor = UiTheme.Ink;
+                var lines = commentList.Select(c =>
+                    $"[{Loc.FormatLocalDateTime(c.CreatedAtUtc)}] {c.Author}: {c.Body}");
+                _commentsFeedBox.Text = string.Join(Environment.NewLine + Environment.NewLine, lines);
+                _commentsFeedBox.SelectionStart = _commentsFeedBox.TextLength;
+                _commentsFeedBox.ScrollToCaret();
+            }
+        }
+
+        private void ShowStatusChangeMenu()
+        {
+            var issue = SelectedIssue;
+            if (issue == null || _database == null)
+            {
+                return;
+            }
+
+            _statusChangeMenu.Items.Clear();
+            foreach (IssueStatus st in Enum.GetValues(typeof(IssueStatus)))
+            {
+                var item = new ToolStripMenuItem(Loc.Status(st))
+                {
+                    Checked = issue.Status == st,
+                    Tag = st
+                };
+                item.Click += (s, e) =>
+                {
+                    if ((s as ToolStripMenuItem)?.Tag is IssueStatus nextStatus)
+                    {
+                        ApplyStatusChange(issue, nextStatus);
+                    }
+                };
+                _statusChangeMenu.Items.Add(item);
+            }
+
+            _statusChangeMenu.Show(_detailStatusPill, new Point(0, _detailStatusPill.Height + 2));
+        }
+
+        private void ApplyStatusChange(Issue issue, IssueStatus nextStatus)
+        {
+            if (issue == null || _database == null || issue.Status == nextStatus)
+            {
+                return;
+            }
+
+            try
+            {
+                issue.Update(
+                    issue.Title,
+                    issue.Description,
+                    nextStatus,
+                    issue.Priority,
+                    issue.Assignee,
+                    issue.DueDate,
+                    issue.Level,
+                    issue.Location,
+                    issue.RootCause);
+                _database.Update(issue);
+                _syncCoordinator?.MarkLocalDirtyAndSchedulePush();
+                RefreshIssuesFromDatabase();
+                ShowToast(Loc.Format("Revit.StatusUpdatedNotice", issue.DisplayId, Loc.Status(nextStatus)));
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show(this, ex.Message, Loc.Get("Revit.PaneTitle"), MessageBoxButtons.OK, MessageBoxIcon.Error);
+            }
+        }
+
+        private void ReplyBox_KeyDown(object sender, KeyEventArgs e)
+        {
+            if (e.Control && e.KeyCode == Keys.Enter)
+            {
+                e.SuppressKeyPress = true;
+                SubmitReply();
+            }
+        }
+
+        private void SubmitReply()
+        {
+            var issue = SelectedIssue;
+            if (issue == null || _database == null)
+            {
+                return;
+            }
+
+            var body = (_replyBox.Text ?? string.Empty).Trim();
+            if (string.IsNullOrWhiteSpace(body))
+            {
+                return;
+            }
+
+            try
+            {
+                _database.AddComment(issue.Id, body, Environment.UserName);
+                _replyBox.Text = string.Empty;
+                _syncCoordinator?.MarkLocalDirtyAndSchedulePush();
+                RefreshIssuesFromDatabase();
+                ShowToast(Loc.Format("Revit.ReplyPostedNotice", issue.DisplayId));
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show(this, ex.Message, Loc.Get("Revit.PaneTitle"), MessageBoxButtons.OK, MessageBoxIcon.Error);
+            }
+        }
+
+        private void JumpToSelectedIssue()
+        {
+            var issue = SelectedIssue;
+            if (issue == null)
+            {
+                return;
+            }
+
+            _bridge.JumpToIssue(issue, new JumpToIssueOptions(), result =>
+            {
+                NotifyExternalJumpResult(result);
+            });
+        }
+
+        private void SelectAllIssueElements()
+        {
+            var issue = SelectedIssue;
+            if (issue == null || issue.ElementRefs == null || issue.ElementRefs.Count == 0)
+            {
+                return;
+            }
+
+            _bridge.SelectElementIds(issue.ElementRefs, matched =>
+            {
+                InvokeIfRequired(() => ShowToast(
+                    matched > 0
+                        ? $"Selected {matched} element reference(s)."
+                        : "No matching elements found in active Revit host/link documents.",
+                    isWarning: matched == 0));
+            });
+        }
+
+        private void OpenIssuePhotosDialog()
+        {
+            var issue = SelectedIssue;
+            if (issue == null || _imageService == null)
+            {
+                return;
+            }
+
+            using (var form = new RevitImageGalleryForm(issue, _imageService))
+            {
+                form.ShowDialog(FindForm());
+                if (form.ImagesAdded)
+                {
+                    _syncCoordinator?.MarkLocalDirtyAndSchedulePush();
+                    RefreshIssuesFromDatabase();
+                    ShowToast(Loc.Get("Revit.ImagesAddedNotice"));
+                }
+            }
+        }
+
+        private void OpenIssueAttachmentsDialog()
+        {
+            var issue = SelectedIssue;
+            if (issue == null || _attachmentService == null)
+            {
+                return;
+            }
+
+            using (var form = new IssueAttachmentsForm(issue, _attachmentService, viewOnly: false))
+            {
+                form.ShowDialog(FindForm());
+                _syncCoordinator?.MarkLocalDirtyAndSchedulePush();
+                RefreshIssuesFromDatabase();
+            }
+        }
+
+        private void CopySelectedElementIds()
+        {
+            var issue = SelectedIssue;
+            if (issue?.ElementRefs == null || issue.ElementRefs.Count == 0)
+            {
+                return;
+            }
+
+            var ids = issue.ElementRefs
+                .Where(r => r != null && r.RevitElementId.HasValue && r.RevitElementId.Value > 0)
+                .Select(r => r.RevitElementId.Value.ToString(System.Globalization.CultureInfo.InvariantCulture))
+                .Distinct()
+                .ToList();
+            if (ids.Count == 0)
+            {
+                return;
+            }
+
+            Clipboard.SetText(string.Join(",", ids));
+            ShowToast(Loc.Format("Revit.CopiedIdsNotice", ids.Count));
+        }
+
+        private void OpenSettingsDialog()
+        {
+            using (var form = new SettingsForm())
+            {
+                if (form.ShowDialog(FindForm()) == DialogResult.OK && form.ResultSettings != null)
+                {
+                    Loc.ApplySettings(form.ResultSettings, true);
+                }
+            }
+        }
+
+        private void OpenConflictReview(string packageFile)
+        {
+            if (_database == null || _syncService == null || string.IsNullOrWhiteSpace(packageFile) || !File.Exists(packageFile))
+            {
+                return;
+            }
+
+            try
+            {
+                var binding = _syncCoordinator?.Binding;
+                var analysis = _syncService.AnalyzePackage(
+                    packageFile,
+                    _modelKey,
+                    _modelDisplayName,
+                    binding?.ChannelId,
+                    binding?.LastPushWatermarkUtc);
+                using (var form = new SyncMergePreviewForm(_syncService, analysis))
+                {
+                    if (form.ShowDialog(FindForm()) == DialogResult.OK && form.MergeResult != null)
+                    {
+                        _syncCoordinator?.MarkLocalDirtyAndSchedulePush();
+                        RefreshIssuesFromDatabase();
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show(this, ex.Message, Loc.Get("Revit.PaneTitle"), MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            }
+        }
+
+        private Image GetIssueThumbnail(Guid issueId)
+        {
+            if (_imageService == null || issueId == Guid.Empty)
+            {
+                return null;
+            }
+
+            if (_thumbnailCache.TryGetValue(issueId, out var cached))
+            {
+                return cached;
+            }
+
+            try
+            {
+                var first = _imageService.GetIssueImages(issueId).FirstOrDefault();
+                if (first == null)
+                {
+                    return null;
+                }
+
+                var path = _imageService.GetImagePath(first);
+                if (string.IsNullOrWhiteSpace(path) || !File.Exists(path))
+                {
+                    return null;
+                }
+
+                using (var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
+                using (var img = Image.FromStream(fs))
+                {
+                    var thumb = new Bitmap(img, new Size(64, 48));
+                    _thumbnailCache[issueId] = thumb;
+                    return thumb;
+                }
+            }
+            catch
+            {
+                return null;
+            }
+        }
+
+        private int GetIssueCommentCount(Guid issueId)
+        {
+            return _commentCounts.TryGetValue(issueId, out var count) ? count : 0;
+        }
+
+        private void ClearThumbnailCache()
+        {
+            foreach (var img in _thumbnailCache.Values)
+            {
+                try
+                {
+                    img?.Dispose();
+                }
+                catch
+                {
+                }
+            }
+
+            _thumbnailCache.Clear();
+        }
+
+        private void SetInteractiveEnabled(bool enabled)
+        {
+            _syncNowButton.Enabled = enabled;
+            _oneDriveButton.Enabled = enabled;
+            _quickAllButton.Enabled = enabled;
+            _quickMineButton.Enabled = enabled;
+            _quickOpenButton.Enabled = enabled;
+            _quickReviewButton.Enabled = enabled;
+            _searchBox.Enabled = enabled;
+            _statusFilterCombo.Enabled = enabled;
+            _priorityFilterCombo.Enabled = enabled;
+            _sourceFilterCombo.Enabled = enabled;
+            _issueCardList.Enabled = enabled;
+            _sendReplyButton.Enabled = enabled;
+            _attachPhotoButton.Enabled = enabled;
+            _replyBox.Enabled = enabled;
+        }
+
+        private void UpdateSyncBadges(OneDriveSyncBinding binding, ChannelSyncSnapshot snapshot)
+        {
+            if (binding == null)
+            {
+                _coordBadge.SetPill(Loc.Get("Revit.CoordSharedShort"), UiTheme.Ink2, UiTheme.NeutralSoft);
+                _syncBadge.SetPill(Loc.Get("Channel.StatusOffline"), UiTheme.Warn, UiTheme.WarnSoft);
+                ArrangeHeaderBadges();
+                return;
+            }
+
+            var coordText = binding.CoordinateMode == CoordinateSystemMode.ProjectInternal
+                ? Loc.Get("Revit.CoordInternalShort")
+                : Loc.Get("Revit.CoordSharedShort");
+            _coordBadge.SetPill(coordText, UiTheme.BrandDark, UiTheme.BrandSoft);
+
+            var status = snapshot?.Status ?? ChannelAutoSyncStatus.Disabled;
+            switch (status)
+            {
+                case ChannelAutoSyncStatus.Syncing:
+                    _syncBadge.SetPill(Loc.Get("Channel.StatusSyncing"), UiTheme.BrandDark, UiTheme.BrandSoft);
+                    break;
+                case ChannelAutoSyncStatus.Synced:
+                    var stamp = snapshot?.LastSyncedAtUtc.HasValue == true
+                        ? snapshot.LastSyncedAtUtc.Value.ToLocalTime().ToString("HH:mm")
+                        : "OK";
+                    _syncBadge.SetPill(Loc.Format("Channel.StatusSynced", stamp), UiTheme.Success, UiTheme.SuccessSoft);
+                    break;
+                case ChannelAutoSyncStatus.Conflict:
+                    _syncBadge.SetPill(
+                        Loc.Format("Channel.StatusConflicts", snapshot?.PendingConflictFiles?.Count ?? 1),
+                        UiTheme.Danger,
+                        UiTheme.DangerSoft);
+                    break;
+                case ChannelAutoSyncStatus.Error:
+                    _syncBadge.SetPill(Loc.Get("Channel.StatusError"), UiTheme.Danger, UiTheme.DangerSoft);
+                    break;
+                default:
+                    _syncBadge.SetPill(Loc.Get("Channel.StatusOffline"), UiTheme.Warn, UiTheme.WarnSoft);
+                    break;
+            }
+
+            ArrangeHeaderBadges();
+        }
+
+        private void ApplyConnectBannerVisibility()
+        {
+            if (_database == null)
+            {
+                return;
+            }
+
+            if (_syncCoordinator == null)
+            {
+                _connectBannerLabel.Text = Loc.Get("Revit.ConnectBannerText");
+                _connectBannerButton.Text = Loc.Get("Revit.ConnectBannerButton");
+                _connectBannerButton.Visible = true;
+                _connectBannerPanel.Visible = true;
+            }
+            else
+            {
+                _connectBannerPanel.Visible = false;
+            }
+        }
+
+        private void UpdateCountStatusLabel()
+        {
+            var coordLabel = Loc.Format(
+                "Revit.CoordsLabel",
+                _bridge.ActiveCoordinateMode == CoordinateSystemMode.ProjectInternal
+                    ? Loc.Get("Revit.CoordInternalShort")
+                    : Loc.Get("Revit.CoordSharedShort"));
+            _countStatusLabel.Text = $"{_filteredIssues.Count} / {_allIssues.Count} issues · {coordLabel}";
+        }
+
+        private void ShowToast(string message, bool isWarning = false)
+        {
+            if (string.IsNullOrWhiteSpace(message))
+            {
+                return;
+            }
+
+            _toastLabel.Text = message;
+            _toastLabel.ForeColor = isWarning ? UiTheme.Warn : UiTheme.Success;
+            _toastLabel.Visible = true;
+            _toastClearTimer.Stop();
+            _toastClearTimer.Start();
+        }
+
+        private void PopulateFilterCombos()
+        {
+            _suppressFilterEvents = true;
+            try
+            {
+                var stIndex = Math.Max(0, _statusFilterCombo.SelectedIndex);
+                var prIndex = Math.Max(0, _priorityFilterCombo.SelectedIndex);
+                var srIndex = Math.Max(0, _sourceFilterCombo.SelectedIndex);
+
+                _statusFilterCombo.Items.Clear();
+                _statusFilterCombo.Items.Add(Loc.Get("Revit.FilterAllStatuses"));
+                foreach (IssueStatus st in Enum.GetValues(typeof(IssueStatus)))
+                {
+                    _statusFilterCombo.Items.Add(Loc.Status(st));
+                }
+
+                _priorityFilterCombo.Items.Clear();
+                _priorityFilterCombo.Items.Add(Loc.Get("Revit.FilterAllPriorities"));
+                foreach (IssuePriority pr in Enum.GetValues(typeof(IssuePriority)))
+                {
+                    _priorityFilterCombo.Items.Add(Loc.Priority(pr));
+                }
+
+                _sourceFilterCombo.Items.Clear();
+                _sourceFilterCombo.Items.Add(Loc.Get("Revit.FilterAllSources"));
+                foreach (IssueSourceType src in Enum.GetValues(typeof(IssueSourceType)))
+                {
+                    _sourceFilterCombo.Items.Add(src.ToString());
+                }
+
+                _statusFilterCombo.SelectedIndex = Math.Min(stIndex, _statusFilterCombo.Items.Count - 1);
+                _priorityFilterCombo.SelectedIndex = Math.Min(prIndex, _priorityFilterCombo.Items.Count - 1);
+                _sourceFilterCombo.SelectedIndex = Math.Min(srIndex, _sourceFilterCombo.Items.Count - 1);
+            }
+            finally
+            {
+                _suppressFilterEvents = false;
+            }
+        }
+
+        private void ApplyLocalizedTexts()
+        {
+            _syncNowButton.Text = Loc.Get("Revit.SyncNowButton");
+            _oneDriveButton.Text = Loc.Get("Revit.OneDriveFolderButton");
+            _settingsButton.Text = Loc.Get("Revit.SettingsButton");
+            _toolbarMoreButton.Text = Loc.Get("Revit.MoreButton");
+            _connectBannerButton.Text = Loc.Get("Revit.ConnectBannerButton");
+            ApplyPlaceholder(_searchBox, Loc.Get("Revit.SearchPlaceholder"));
+            ApplyPlaceholder(_replyBox, Loc.Get("Revit.ReplyPlaceholder"));
+            _zoom3dButton.Text = Loc.Get("Revit.ActionZoom3D");
+            _selectElementsButton.Text = Loc.Get("Revit.ActionSelect");
+            _copyIdsButton.Text = Loc.Get("Revit.ActionCopyIds");
+            _attachPhotoButton.Text = Loc.Get("Revit.AttachPhotoButton");
+            _sendReplyButton.Text = Loc.Get("Revit.SendReplyButton");
+            _detailEmptyLabel.Text = Loc.Get("Revit.NoSelectionHint");
+            _noElementsLabel.Text = Loc.Get("Revit.NoElementsRecorded");
+
+            PopulateFilterCombos();
+            UpdateQuickPillCounts();
+            UpdateCountStatusLabel();
+            UpdateSyncBadges(_syncCoordinator?.Binding, _syncCoordinator?.CurrentSnapshot);
+            RenderSelectedIssueDetails();
+            ApplyResponsiveLayouts();
+        }
+
+        private void ApplyResponsiveLayouts()
+        {
+            ArrangeHeaderBadges();
+            ArrangeToolbarOverflow();
+            ArrangeQuickViewOverflow();
+            ArrangeDetailActionOverflow();
+        }
+
+        private void ArrangeToolbarOverflow()
+        {
+            if (_toolbarPanel == null)
+            {
+                return;
+            }
+
+            var buttons = new[] { _syncNowButton, _oneDriveButton, _settingsButton };
+            ArrangePriorityPlusBar(_toolbarPanel, buttons, _toolbarMoreButton, alwaysKeepMoreVisible: true);
+        }
+
+        private void ArrangeQuickViewOverflow()
+        {
+            if (_quickViewPanel == null)
+            {
+                return;
+            }
+
+            var buttons = new[] { _quickAllButton, _quickMineButton, _quickOpenButton, _quickReviewButton };
+            ArrangePriorityPlusBar(_quickViewPanel, buttons, _quickMoreButton, alwaysKeepMoreVisible: false);
+        }
+
+        private void ArrangeDetailActionOverflow()
+        {
+            if (_actionBarPanel == null)
+            {
+                return;
+            }
+
+            var buttons = new[] { _zoom3dButton, _selectElementsButton, _photosButton, _attachmentsButton, _copyIdsButton };
+            ArrangePriorityPlusBar(_actionBarPanel, buttons, _actionMoreButton, alwaysKeepMoreVisible: false);
+        }
+
+        private static void ArrangePriorityPlusBar(
+            Panel host,
+            Button[] orderedButtons,
+            Button moreButton,
+            bool alwaysKeepMoreVisible)
+        {
+            if (host == null || orderedButtons == null || orderedButtons.Length == 0 || moreButton == null)
+            {
+                return;
+            }
+
+            const int gap = 4;
+            var leftPad = host.Padding.Left;
+            var rightPad = host.Padding.Right;
+            var barWidth = host.ClientSize.Width;
+            if (barWidth <= 20)
+            {
+                return;
+            }
+
+            moreButton.AutoSize = true;
+            var moreWidth = Math.Max(30, moreButton.PreferredSize.Width);
+            var y = Math.Max(2, (host.ClientSize.Height - 26) / 2);
+
+            // Calculate which secondary buttons fit when reserving space for More button.
+            var totalAllWidth = orderedButtons.Sum(b => b.PreferredSize.Width) + (gap * (orderedButtons.Length - 1));
+            var needMore = alwaysKeepMoreVisible || (leftPad + totalAllWidth + rightPad > barWidth);
+            var maxRight = barWidth - rightPad - (needMore ? moreWidth + gap : 0);
+
+            var x = leftPad;
+            var anyHidden = false;
+            for (var i = 0; i < orderedButtons.Length; i++)
+            {
+                var btn = orderedButtons[i];
+                var btnWidth = btn.PreferredSize.Width;
+                if (i == 0 || x + btnWidth <= maxRight)
+                {
+                    btn.Visible = true;
+                    btn.SetBounds(x, y, btnWidth, 26);
+                    x += btnWidth + gap;
+                }
+                else
+                {
+                    btn.Visible = false;
+                    anyHidden = true;
+                }
+            }
+
+            if (anyHidden || alwaysKeepMoreVisible)
+            {
+                moreButton.Visible = true;
+                moreButton.SetBounds(Math.Max(leftPad + orderedButtons[0].Width + gap, barWidth - rightPad - moreWidth), y, moreWidth, 26);
+            }
+            else
+            {
+                moreButton.Visible = false;
+            }
+        }
+
+        private void ShowToolbarOverflowMenu()
+        {
+            _toolbarOverflowMenu.Items.Clear();
+            if (!_oneDriveButton.Visible)
+            {
+                _toolbarOverflowMenu.Items.Add(_oneDriveButton.Text, null, (s, e) => ShowOneDriveChannelDialog());
+            }
+
+            if (!_settingsButton.Visible)
+            {
+                _toolbarOverflowMenu.Items.Add(_settingsButton.Text, null, (s, e) => OpenSettingsDialog());
+            }
+
+            if (_toolbarOverflowMenu.Items.Count > 0)
+            {
+                _toolbarOverflowMenu.Items.Add(new ToolStripSeparator());
+            }
+
+            var folderPath = _syncCoordinator?.Binding?.FolderPath;
+            var openFolderItem = new ToolStripMenuItem(Loc.Get("Revit.OpenSyncFolderMenu"))
+            {
+                Enabled = !string.IsNullOrWhiteSpace(folderPath) && Directory.Exists(folderPath)
+            };
+            openFolderItem.Click += (s, e) =>
+            {
+                try
+                {
+                    Process.Start(new ProcessStartInfo(folderPath) { UseShellExecute = true });
+                }
+                catch
+                {
+                }
+            };
+            _toolbarOverflowMenu.Items.Add(openFolderItem);
+
+            var conflictFiles = _syncCoordinator?.CurrentSnapshot?.PendingConflictFiles;
+            var conflictItem = new ToolStripMenuItem(Loc.Get("Revit.ReviewConflictsMenu"))
+            {
+                Enabled = conflictFiles != null && conflictFiles.Count > 0
+            };
+            conflictItem.Click += (s, e) =>
+            {
+                if (conflictFiles != null && conflictFiles.Count > 0)
+                {
+                    OpenConflictReview(conflictFiles[0]);
+                }
+            };
+            _toolbarOverflowMenu.Items.Add(conflictItem);
+
+            _toolbarOverflowMenu.Show(_toolbarMoreButton, new Point(0, _toolbarMoreButton.Height + 2));
+        }
+
+        private void ShowQuickOverflowMenu()
+        {
+            _quickOverflowMenu.Items.Clear();
+            foreach (var btn in new[] { _quickAllButton, _quickMineButton, _quickOpenButton, _quickReviewButton })
+            {
+                if (btn.Visible || !(btn.Tag is QuickViewMode mode))
+                {
+                    continue;
+                }
+
+                var item = new ToolStripMenuItem(btn.Text)
+                {
+                    Checked = _activeQuickView == mode
+                };
+                item.Click += (s, e) => SetQuickView(mode);
+                _quickOverflowMenu.Items.Add(item);
+            }
+
+            if (_quickOverflowMenu.Items.Count > 0)
+            {
+                _quickOverflowMenu.Show(_quickMoreButton, new Point(0, _quickMoreButton.Height + 2));
+            }
+        }
+
+        private void ShowActionOverflowMenu()
+        {
+            _actionOverflowMenu.Items.Clear();
+            var candidates = new[] { _selectElementsButton, _photosButton, _attachmentsButton, _copyIdsButton };
+            foreach (var btn in candidates)
+            {
+                if (btn.Visible)
+                {
+                    continue;
+                }
+
+                var captured = btn;
+                var item = new ToolStripMenuItem(btn.Text) { Enabled = btn.Enabled };
+                item.Click += (s, e) => captured.PerformClick();
+                _actionOverflowMenu.Items.Add(item);
+            }
+
+            if (_actionOverflowMenu.Items.Count > 0)
+            {
+                _actionOverflowMenu.Show(_actionMoreButton, new Point(0, _actionMoreButton.Height + 2));
+            }
+        }
+
+        private void OnLanguageChanged(object sender, EventArgs e)
+        {
+            InvokeIfRequired(ApplyLocalizedTexts);
+        }
+
+        private void InvokeIfRequired(Action action)
+        {
+            if (IsDisposed || Disposing)
+            {
+                return;
+            }
+
+            if (IsHandleCreated)
+            {
+                if (InvokeRequired)
+                {
+                    BeginInvoke(action);
+                }
+                else
+                {
+                    action();
+                }
+            }
+            else if (_uiSyncContext != null)
+            {
+                _uiSyncContext.Post(_ =>
+                {
+                    if (!IsDisposed && !Disposing)
+                    {
+                        action();
+                    }
+                }, null);
+            }
+        }
+
+        private static void ApplyPlaceholder(TextBox textBox, string placeholder)
+        {
+            if (textBox == null)
+            {
+                return;
+            }
+
+            if (textBox.IsHandleCreated)
+            {
+                SendMessage(textBox.Handle, EM_SETCUEBANNER, IntPtr.Zero, placeholder ?? string.Empty);
+            }
+            else
+            {
+                EventHandler onCreated = null;
+                onCreated = (s, e) =>
+                {
+                    textBox.HandleCreated -= onCreated;
+                    if (!textBox.IsDisposed)
+                    {
+                        SendMessage(textBox.Handle, EM_SETCUEBANNER, IntPtr.Zero, placeholder ?? string.Empty);
+                    }
+                };
+                textBox.HandleCreated += onCreated;
+            }
+        }
+
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing)
+            {
+                Loc.LanguageChanged -= OnLanguageChanged;
+                _toastClearTimer?.Stop();
+                _toastClearTimer?.Dispose();
+                _toastClearTimer = null;
+                DetachCurrentDatabase();
+            }
+
+            base.Dispose(disposing);
+        }
+    }
+}

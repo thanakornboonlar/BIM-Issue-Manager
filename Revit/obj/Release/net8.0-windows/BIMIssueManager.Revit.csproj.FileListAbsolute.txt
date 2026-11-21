@@ -1,0 +1,17 @@
+D:\BIMIssueMangement\Revit\obj\Release\net8.0-windows\BIMIssueManager.Revit.csproj.AssemblyReference.cache
+D:\BIMIssueMangement\Revit\obj\Release\net8.0-windows\BIMIssueManager.Revit.GeneratedMSBuildEditorConfig.editorconfig
+D:\BIMIssueMangement\Revit\obj\Release\net8.0-windows\BIMIssueManager.Revit.AssemblyInfoInputs.cache
+D:\BIMIssueMangement\Revit\obj\Release\net8.0-windows\BIMIssueManager.Revit.AssemblyInfo.cs
+D:\BIMIssueMangement\Revit\obj\Release\net8.0-windows\BIMIssueManager.Revit.csproj.CoreCompileInputs.cache
+D:\BIMIssueMangement\Revit\bin\Release\net8.0-windows\SQLite.Interop.dll
+D:\BIMIssueMangement\Revit\bin\Release\net8.0-windows\x64\SQLite.Interop.dll
+D:\BIMIssueMangement\Revit\bin\Release\net8.0-windows\BIMIssueManager.Revit.addin
+D:\BIMIssueMangement\Revit\bin\Release\net8.0-windows\BIMIssueManager.Revit.dll
+D:\BIMIssueMangement\Revit\bin\Release\net8.0-windows\BIMIssueManager.Revit.pdb
+D:\BIMIssueMangement\Revit\bin\Release\net8.0-windows\System.Data.SQLite.dll
+D:\BIMIssueMangement\Revit\bin\Release\net8.0-windows\System.Data.SQLite.xml
+D:\BIMIssueMangement\Revit\obj\Release\net8.0-windows\BIMIssue.3488890C.Up2Date
+D:\BIMIssueMangement\Revit\obj\Release\net8.0-windows\BIMIssueManager.Revit.dll
+D:\BIMIssueMangement\Revit\obj\Release\net8.0-windows\refint\BIMIssueManager.Revit.dll
+D:\BIMIssueMangement\Revit\obj\Release\net8.0-windows\BIMIssueManager.Revit.pdb
+D:\BIMIssueMangement\Revit\obj\Release\net8.0-windows\ref\BIMIssueManager.Revit.dll
