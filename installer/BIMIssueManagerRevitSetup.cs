@@ -382,8 +382,9 @@ namespace BIMIssueManagerRevitSetup
             if (RequiresElevationForInstall(options, addinsRoot) && !IsAdministrator() && !options.Elevated)
             {
                 options.TargetPath = addinsRoot;
-                Elevate(options);
-                return false;
+                options.Uninstall = false;
+                Elevate(options, log);
+                return true;
             }
 
             Directory.CreateDirectory(addinsRoot);
@@ -536,8 +537,9 @@ namespace BIMIssueManagerRevitSetup
             var needsElevation = (!options.NoRegistry || RevitLocator.IsProgramDataPath(installFolder));
             if (needsElevation && !IsAdministrator() && !options.Elevated)
             {
-                Elevate(options);
-                return false;
+                options.Uninstall = true;
+                Elevate(options, log);
+                return true;
             }
 
             if (!options.FromTemp
@@ -741,11 +743,11 @@ namespace BIMIssueManagerRevitSetup
             });
         }
 
-        private static void Elevate(SetupOptions options)
+        private static void Elevate(SetupOptions options, Action<string> log)
         {
-            var arguments = "--elevated"
+            log("Requesting administrator permission...");
+            var arguments = "--elevated --silent"
                 + (options.Uninstall ? " --uninstall" : string.Empty)
-                + (options.Silent ? " --silent" : string.Empty)
                 + (options.Force ? " --force" : string.Empty)
                 + (options.NoRegistry ? " --no-registry" : string.Empty)
                 + (options.PerUser ? " --per-user" : string.Empty)
@@ -753,13 +755,26 @@ namespace BIMIssueManagerRevitSetup
                 + (string.IsNullOrWhiteSpace(options.Year) ? string.Empty : " --year=\"" + options.Year + "\"")
                 + (string.IsNullOrWhiteSpace(options.InstallPath) ? string.Empty : " --install-path=\"" + options.InstallPath + "\"")
                 + (string.IsNullOrWhiteSpace(options.TargetPath) ? string.Empty : " --target=\"" + options.TargetPath + "\"");
-            Process.Start(new ProcessStartInfo
+            using (var process = Process.Start(new ProcessStartInfo
             {
                 FileName = Assembly.GetExecutingAssembly().Location,
                 Arguments = arguments,
                 UseShellExecute = true,
                 Verb = "runas"
-            });
+            }))
+            {
+                if (process == null)
+                {
+                    throw new InvalidOperationException("Could not start elevated setup process.");
+                }
+
+                process.WaitForExit();
+                if (process.ExitCode != 0)
+                {
+                    throw new InvalidOperationException(
+                        "Elevated setup process failed (exit code " + process.ExitCode + ").");
+                }
+            }
         }
 
         private static void EnsureRevitClosed(SetupOptions options, Action<string> log)
