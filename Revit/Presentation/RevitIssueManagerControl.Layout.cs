@@ -31,6 +31,7 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
         private Panel _quickViewPanel;
         private Button _quickAllButton;
         private Button _quickMineButton;
+        private Button _quickWatchingButton;
         private Button _quickOpenButton;
         private Button _quickReviewButton;
         private Button _quickMoreButton;
@@ -276,6 +277,7 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
 
             _quickAllButton = CreateQuickPill(QuickViewMode.All);
             _quickMineButton = CreateQuickPill(QuickViewMode.MyIssues);
+            _quickWatchingButton = CreateQuickPill(QuickViewMode.Watching);
             _quickOpenButton = CreateQuickPill(QuickViewMode.Open);
             _quickReviewButton = CreateQuickPill(QuickViewMode.InReview);
 
@@ -288,6 +290,7 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
 
             _quickViewPanel.Controls.Add(_quickAllButton);
             _quickViewPanel.Controls.Add(_quickMineButton);
+            _quickViewPanel.Controls.Add(_quickWatchingButton);
             _quickViewPanel.Controls.Add(_quickOpenButton);
             _quickViewPanel.Controls.Add(_quickReviewButton);
             _quickViewPanel.Controls.Add(_quickMoreButton);

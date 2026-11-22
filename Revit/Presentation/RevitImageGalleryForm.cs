@@ -27,7 +27,7 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
         public bool ImagesAdded { get; private set; }
         public bool Capture3DRequested { get; private set; }
 
-        public RevitImageGalleryForm(Issue issue, IssueImageService imageService, bool allowCapture3D = false)
+        public RevitImageGalleryForm(Issue issue, IssueImageService imageService, bool allowCapture3D = false, bool allowAttachPhoto = true)
         {
             _issue = issue ?? throw new ArgumentNullException(nameof(issue));
             _imageService = imageService ?? throw new ArgumentNullException(nameof(imageService));
@@ -158,7 +158,8 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
                 Text = Loc.Get("Revit.ImagesAttachPhoto"),
                 AutoSize = true,
                 Padding = new Padding(12, 4, 12, 4),
-                Margin = new Padding(0, 0, 8, 0)
+                Margin = new Padding(0, 0, 8, 0),
+                Visible = allowAttachPhoto
             };
             UiTheme.StylePrimaryButton(_attachPhotoButton);
             _attachPhotoButton.Click += AttachPhotoButton_Click;
@@ -169,7 +170,7 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
                 AutoSize = true,
                 Padding = new Padding(10, 4, 10, 4),
                 Margin = new Padding(0, 0, 8, 0),
-                Visible = allowCapture3D
+                Visible = allowCapture3D && allowAttachPhoto
             };
             UiTheme.StyleActionButton(_capture3dButton);
             _capture3dButton.Click += (s, e) =>

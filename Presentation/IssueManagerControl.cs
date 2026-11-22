@@ -1924,8 +1924,13 @@ namespace BIMIssueManager.AddIn.Presentation
 
         private IReadOnlyList<string> GetKnownTeamMembers()
         {
+            var dirNames = TeamDirectoryService.Load().Members
+                .Select(m => m.DisplayName)
+                .Where(n => !string.IsNullOrWhiteSpace(n));
             return Issue.NormalizeWatchers(
-                _availableAssignees.Concat(_allIssues.SelectMany(i => i.Watchers ?? Array.Empty<string>())));
+                _availableAssignees
+                    .Concat(_allIssues.SelectMany(i => i.Watchers ?? Array.Empty<string>()))
+                    .Concat(dirNames));
         }
 
         private void QuickPublishIssue(Issue issue)
@@ -3302,8 +3307,12 @@ namespace BIMIssueManager.AddIn.Presentation
 
         private void RefreshAssigneeFilter()
         {
+            var dirNames = TeamDirectoryService.Load().Members
+                .Select(m => m.DisplayName)
+                .Where(n => !string.IsNullOrWhiteSpace(n));
             var assignees = _allIssues
                 .Select(issue => issue.Assignee)
+                .Concat(dirNames)
                 .Where(assignee => !string.IsNullOrWhiteSpace(assignee))
                 .Distinct(StringComparer.OrdinalIgnoreCase)
                 .OrderBy(assignee => assignee, StringComparer.OrdinalIgnoreCase)

@@ -18,6 +18,7 @@ namespace BIMIssueManager.AddIn.Domain
     {
         public int Order { get; set; }
         public string FullName { get; set; } = string.Empty;
+        public string Email { get; set; } = string.Empty;
         public string Role { get; set; } = string.Empty;
         public string Department { get; set; } = string.Empty;
         public string Status { get; set; } = "เข้าร่วม";
@@ -68,64 +69,8 @@ namespace BIMIssueManager.AddIn.Domain
         public List<RoleDirectoryEntry> RolesDirectory { get; set; } = new List<RoleDirectoryEntry>();
     }
 
-    public sealed class RoleDirectoryEntry
+    internal static partial class MeetingStandardDirectory
     {
-        public RoleDirectoryEntry()
-        {
-        }
-
-        public RoleDirectoryEntry(string groupTitle, string roleName, string departmentName, bool? isCore = null)
-        {
-            GroupTitle = groupTitle ?? string.Empty;
-            RoleName = roleName ?? string.Empty;
-            DepartmentName = departmentName ?? string.Empty;
-            IsCore = isCore ?? GroupTitle.TrimStart().StartsWith("1.", StringComparison.Ordinal);
-        }
-
-        public string GroupTitle { get; set; } = string.Empty;
-        public string RoleName { get; set; } = string.Empty;
-        public string DepartmentName { get; set; } = string.Empty;
-        public bool IsCore { get; set; } = true;
-
-        public RoleDirectoryEntry Clone()
-        {
-            return new RoleDirectoryEntry(GroupTitle, RoleName, DepartmentName, IsCore);
-        }
-    }
-
-    internal static class MeetingStandardDirectory
-    {
-        internal static readonly RoleDirectoryEntry[] CoreRoles =
-        {
-            new RoleDirectoryEntry("1. ตำแหน่งหลักในการประสานงาน", "BIM Coordinator", "ทีมบริหารงาน BIM Central"),
-            new RoleDirectoryEntry("1. ตำแหน่งหลักในการประสานงาน", "BIM Manager", "ทีมบริหารงาน BIM Central"),
-            new RoleDirectoryEntry("1. ตำแหน่งหลักในการประสานงาน", "Structural Engineer", "ฝ่ายออกแบบโครงสร้าง (ST)"),
-            new RoleDirectoryEntry("1. ตำแหน่งหลักในการประสานงาน", "MEP Coordinator", "ฝ่ายระบบประกอบอาคาร (MEP)"),
-            new RoleDirectoryEntry("1. ตำแหน่งหลักในการประสานงาน", "Mechanical Engineer", "ฝ่ายเครื่องกลและปรับอากาศ (ME)"),
-            new RoleDirectoryEntry("1. ตำแหน่งหลักในการประสานงาน", "Electrical Engineer", "ฝ่ายไฟฟ้า (EE)"),
-            new RoleDirectoryEntry("1. ตำแหน่งหลักในการประสานงาน", "Plumbing / Sanitary Engineer", "ฝ่ายสุขาภิบาลและประปา (PL)"),
-            new RoleDirectoryEntry("1. ตำแหน่งหลักในการประสานงาน", "Fire Protection Engineer", "ฝ่ายระบบป้องกันอัคคีภัย (FP)"),
-            new RoleDirectoryEntry("1. ตำแหน่งหลักในการประสานงาน", "Senior Architect", "ฝ่ายสถาปัตยกรรม (AR)"),
-            new RoleDirectoryEntry("1. ตำแหน่งหลักในการประสานงาน", "Design Manager / Lead Designer", "ทีมบริหารงานออกแบบ"),
-            new RoleDirectoryEntry("1. ตำแหน่งหลักในการประสานงาน", "Project Engineer", "ฝ่ายคุมงานก่อสร้าง (Site Team)"),
-            new RoleDirectoryEntry("1. ตำแหน่งหลักในการประสานงาน", "Construction Manager / Main Contractor Coordinator", "ผู้รับเหมาหลัก / ทีมก่อสร้าง (GC)")
-        };
-
-        internal static readonly RoleDirectoryEntry[] SpecialistRoles =
-        {
-            new RoleDirectoryEntry("2. ผู้เชี่ยวชาญเพิ่มเติมตามวาระและขอบเขตโครงการ", "Project Director", "ทีมบริหารโครงการ (PD)"),
-            new RoleDirectoryEntry("2. ผู้เชี่ยวชาญเพิ่มเติมตามวาระและขอบเขตโครงการ", "Project Manager", "ทีมบริหารโครงการ (PM)"),
-            new RoleDirectoryEntry("2. ผู้เชี่ยวชาญเพิ่มเติมตามวาระและขอบเขตโครงการ", "Client / Owner Representative", "เจ้าของโครงการ / ผู้แทนเจ้าของงาน"),
-            new RoleDirectoryEntry("2. ผู้เชี่ยวชาญเพิ่มเติมตามวาระและขอบเขตโครงการ", "Civil / Infrastructure Engineer", "ฝ่ายวิศวกรรมโยธาและสาธารณูปโภค (CV)"),
-            new RoleDirectoryEntry("2. ผู้เชี่ยวชาญเพิ่มเติมตามวาระและขอบเขตโครงการ", "ELV / ICT Engineer", "ฝ่ายระบบสื่อสารและแรงดันต่ำ (ELV/ICT)"),
-            new RoleDirectoryEntry("2. ผู้เชี่ยวชาญเพิ่มเติมตามวาระและขอบเขตโครงการ", "Facade Engineer", "ผู้เชี่ยวชาญงานเปลือกอาคาร (Facade)"),
-            new RoleDirectoryEntry("2. ผู้เชี่ยวชาญเพิ่มเติมตามวาระและขอบเขตโครงการ", "Vertical Transportation / Lift Engineer", "ผู้เชี่ยวชาญระบบลิฟต์และบันไดเลื่อน"),
-            new RoleDirectoryEntry("2. ผู้เชี่ยวชาญเพิ่มเติมตามวาระและขอบเขตโครงการ", "Interior Designer", "ฝ่ายออกแบบตกแต่งภายใน (ID)"),
-            new RoleDirectoryEntry("2. ผู้เชี่ยวชาญเพิ่มเติมตามวาระและขอบเขตโครงการ", "Landscape Architect", "ฝ่ายภูมิสถาปัตยกรรม (LA)"),
-            new RoleDirectoryEntry("2. ผู้เชี่ยวชาญเพิ่มเติมตามวาระและขอบเขตโครงการ", "QS / Cost Control Engineer", "ฝ่ายประมาณราคาและควบคุมต้นทุน (QS)"),
-            new RoleDirectoryEntry("2. ผู้เชี่ยวชาญเพิ่มเติมตามวาระและขอบเขตโครงการ", "QA/QC Engineer", "ฝ่ายควบคุมและประกันคุณภาพ (QA/QC)")
-        };
-
         internal static List<MeetingAgendaItem> CreateDefaultAgendaItems()
         {
             return new List<MeetingAgendaItem>
@@ -222,20 +167,6 @@ namespace BIMIssueManager.AddIn.Domain
             }
 
             return string.Empty;
-        }
-
-        internal static List<RoleDirectoryEntry> CreateDefaultRolesDirectory()
-        {
-            var result = new List<RoleDirectoryEntry>(CoreRoles.Length + SpecialistRoles.Length);
-            foreach (var r in CoreRoles)
-            {
-                result.Add(new RoleDirectoryEntry(r.GroupTitle, r.RoleName, r.DepartmentName, true));
-            }
-            foreach (var r in SpecialistRoles)
-            {
-                result.Add(new RoleDirectoryEntry(r.GroupTitle, r.RoleName, r.DepartmentName, false));
-            }
-            return result;
         }
 
         internal static IList<RoleDirectoryEntry> ResolveEffectiveRoles(MeetingPackProfile profile)

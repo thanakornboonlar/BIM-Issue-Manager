@@ -113,6 +113,13 @@ namespace BIMIssueManager.AddIn.Infrastructure.Spatial
         public SpatialPoint3D Up { get; }
     }
 
+    public enum IssueParticipantRole
+    {
+        None = 0,
+        Watcher = 1,
+        Assignee = 2
+    }
+
     public static class RevitCoordinateMath
     {
         public const double MetersPerFoot = 0.3048;
@@ -449,6 +456,75 @@ namespace BIMIssueManager.AddIn.Infrastructure.Spatial
             }
 
             set.Add(raw.Trim());
+        }
+
+        public static IssueParticipantRole GetUserIssueRole(Issue issue, params string[] userIdentityTokens)
+        {
+            if (issue == null || userIdentityTokens == null || userIdentityTokens.Length == 0)
+            {
+                return IssueParticipantRole.None;
+            }
+
+            var cleanTokens = new List<string>();
+            foreach (var tok in userIdentityTokens)
+            {
+                if (!string.IsNullOrWhiteSpace(tok))
+                {
+                    cleanTokens.Add(tok.Trim());
+                }
+            }
+
+            if (cleanTokens.Count == 0)
+            {
+                return IssueParticipantRole.None;
+            }
+
+            if (MatchesAnyToken(issue.Assignee, cleanTokens))
+            {
+                return IssueParticipantRole.Assignee;
+            }
+
+            if (issue.Watchers != null)
+            {
+                foreach (var watcher in issue.Watchers)
+                {
+                    if (MatchesAnyToken(watcher, cleanTokens))
+                    {
+                        return IssueParticipantRole.Watcher;
+                    }
+                }
+            }
+
+            return IssueParticipantRole.None;
+        }
+
+        public static bool CanChangeStatusInRevit(IssueParticipantRole role)
+        {
+            return role == IssueParticipantRole.Assignee;
+        }
+
+        public static bool CanAttachMediaInRevit(IssueParticipantRole role)
+        {
+            return role == IssueParticipantRole.Assignee || role == IssueParticipantRole.Watcher;
+        }
+
+        private static bool MatchesAnyToken(string field, IList<string> tokens)
+        {
+            if (string.IsNullOrWhiteSpace(field))
+            {
+                return false;
+            }
+
+            foreach (var tok in tokens)
+            {
+                var isEmail = tok.IndexOf('@') >= 0;
+                if (IsAssigneeMatchForUser(field, isEmail ? null : tok, isEmail ? tok : null))
+                {
+                    return true;
+                }
+            }
+
+            return false;
         }
 
         public static bool TryComputeIssuePinInternalFeet(

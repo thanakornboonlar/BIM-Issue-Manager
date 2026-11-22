@@ -25,7 +25,8 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
             All = 0,
             MyIssues = 1,
             Open = 2,
-            InReview = 3
+            InReview = 3,
+            Watching = 4
         }
 
         private const int EM_SETCUEBANNER = 0x1501;
@@ -293,6 +294,14 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
                 settings.UpsertOneDriveBinding(binding);
                 Loc.ApplySettings(settings, true);
 
+                try
+                {
+                    TeamDirectoryService.SyncWithChannelFolder(folderPath, applyMatchedSelfToSettings: true);
+                }
+                catch
+                {
+                }
+
                 InitializeSyncCoordinator();
 
                 ChannelSyncRunResult initialRun = null;
@@ -490,18 +499,57 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
             RefreshFilteredList();
         }
 
+        private string[] ResolveCurrentUserIdentityTokens()
+        {
+            var settings = Loc.GetCurrentSettings();
+            var tokens = new List<string>
+            {
+                Environment.UserName,
+                Loc.ResolveActorName(),
+                settings?.UserDisplayName,
+                settings?.UserEmail
+            };
+
+            try
+            {
+                var doc = TeamDirectoryService.Load();
+                var self = TeamDirectoryService.FindSelfMember(doc);
+                if (self != null)
+                {
+                    tokens.Add(self.DisplayName);
+                    tokens.Add(self.Email);
+                    tokens.Add(TeamDirectoryService.GetShortWindowsUser(self.WindowsUser));
+                }
+            }
+            catch
+            {
+            }
+
+            return tokens
+                .Where(t => !string.IsNullOrWhiteSpace(t))
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .ToArray();
+        }
+
+        private IssueParticipantRole ResolveCurrentUserRoleForIssue(Issue issue)
+        {
+            return RevitCoordinateMath.GetUserIssueRole(issue, ResolveCurrentUserIdentityTokens());
+        }
+
         private void UpdateQuickPillCounts()
         {
             var allCount = _allIssues.Count;
-            var actorName = Loc.ResolveActorName();
+            var userTokens = ResolveCurrentUserIdentityTokens();
             var myCount = _allIssues.Count(i =>
-                RevitCoordinateMath.IsAssigneeMatchForUser(i.Assignee, Environment.UserName)
-                || RevitCoordinateMath.IsAssigneeMatchForUser(i.Assignee, actorName));
+                RevitCoordinateMath.GetUserIssueRole(i, userTokens) == IssueParticipantRole.Assignee);
+            var watchingCount = _allIssues.Count(i =>
+                RevitCoordinateMath.GetUserIssueRole(i, userTokens) == IssueParticipantRole.Watcher);
             var openCount = _allIssues.Count(i => i.Status == IssueStatus.Open || i.Status == IssueStatus.InProgress);
             var reviewCount = _allIssues.Count(i => i.Status == IssueStatus.InReview);
 
             _quickAllButton.Text = $"{Loc.Get("Revit.QuickAll")} ({allCount})";
             _quickMineButton.Text = $"{Loc.Get("Revit.QuickMyIssues")} ({myCount})";
+            _quickWatchingButton.Text = $"{Loc.Get("Revit.QuickWatching")} ({watchingCount})";
             _quickOpenButton.Text = $"{Loc.Get("Revit.QuickOpen")} ({openCount})";
             _quickReviewButton.Text = $"{Loc.Get("Revit.QuickInReview")} ({reviewCount})";
             ArrangeQuickViewOverflow();
@@ -512,6 +560,7 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
             _activeQuickView = mode;
             UiTheme.StyleFilterButton(_quickAllButton, mode == QuickViewMode.All);
             UiTheme.StyleFilterButton(_quickMineButton, mode == QuickViewMode.MyIssues);
+            UiTheme.StyleFilterButton(_quickWatchingButton, mode == QuickViewMode.Watching);
             UiTheme.StyleFilterButton(_quickOpenButton, mode == QuickViewMode.Open);
             UiTheme.StyleFilterButton(_quickReviewButton, mode == QuickViewMode.InReview);
             RefreshFilteredList();
@@ -604,9 +653,9 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
             switch (_activeQuickView)
             {
                 case QuickViewMode.MyIssues:
-                    var actorName = Loc.ResolveActorName();
-                    return RevitCoordinateMath.IsAssigneeMatchForUser(issue.Assignee, Environment.UserName)
-                        || RevitCoordinateMath.IsAssigneeMatchForUser(issue.Assignee, actorName);
+                    return ResolveCurrentUserRoleForIssue(issue) == IssueParticipantRole.Assignee;
+                case QuickViewMode.Watching:
+                    return ResolveCurrentUserRoleForIssue(issue) == IssueParticipantRole.Watcher;
                 case QuickViewMode.Open:
                     return issue.Status == IssueStatus.Open || issue.Status == IssueStatus.InProgress;
                 case QuickViewMode.InReview:
@@ -701,10 +750,17 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
             _detailIdLabel.Text = string.IsNullOrWhiteSpace(issue.DisplayId) ? "ISSUE" : issue.DisplayId;
             _detailTitleLabel.Text = issue.Title ?? string.Empty;
 
+            var participantRole = ResolveCurrentUserRoleForIssue(issue);
+            var canChangeStatus = RevitCoordinateMath.CanChangeStatusInRevit(participantRole);
+            var canAttachMedia = RevitCoordinateMath.CanAttachMediaInRevit(participantRole);
+
             _detailStatusPill.SetPill(
-                Loc.Status(issue.Status) + " ▾",
+                canChangeStatus
+                    ? Loc.Status(issue.Status) + " ▾"
+                    : "🔒 " + Loc.Status(issue.Status),
                 UiTheme.GetStatusForeColor(issue.Status),
                 UiTheme.GetStatusBackColor(issue.Status));
+            _detailStatusPill.Cursor = canChangeStatus ? Cursors.Hand : Cursors.No;
             _detailPriorityPill.SetPill(
                 Loc.Priority(issue.Priority),
                 UiTheme.GetPriorityForeColor(issue.Priority),
@@ -728,15 +784,20 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
             }
 
             _photosButton.Text = Loc.Format("Revit.ActionSnapshots", imageCount);
+            _photosButton.Enabled = _database != null;
             _attachmentsButton.Text = Loc.Format("Revit.ActionAttachments", attachmentCount);
             var hasElementRefs = issue.ElementRefs != null && issue.ElementRefs.Count > 0;
             _selectElementsButton.Enabled = hasElementRefs;
             _copyIdsButton.Enabled = hasElementRefs;
             _historyButton.Enabled = _database != null;
+            _capture3dButton.Enabled = _database != null && canAttachMedia;
+            _attachPhotoButton.Enabled = _database != null && canAttachMedia;
+            _replyBox.Enabled = _database != null && canAttachMedia;
+            _sendReplyButton.Enabled = _database != null && canAttachMedia;
             ArrangeDetailActionOverflow();
 
             RenderElementChips(issue);
-            RenderMetaAndComments(issue, comments);
+            RenderMetaAndComments(issue, comments, participantRole);
         }
 
         private void RenderElementChips(Issue issue)
@@ -813,12 +874,13 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
             _elementChipsFlow.ResumeLayout(true);
         }
 
-        private void RenderMetaAndComments(Issue issue, IList<IssueComment> comments)
+        private void RenderMetaAndComments(Issue issue, IList<IssueComment> comments, IssueParticipantRole participantRole)
         {
             var metaParts = new List<string>();
             if (!string.IsNullOrWhiteSpace(issue.Level)) metaParts.Add($"Lvl: {issue.Level}");
             if (!string.IsNullOrWhiteSpace(issue.Location)) metaParts.Add($"Loc: {issue.Location}");
             if (!string.IsNullOrWhiteSpace(issue.Assignee)) metaParts.Add($"@{issue.Assignee}");
+            if (!string.IsNullOrWhiteSpace(issue.WatchersDisplay)) metaParts.Add($"Watchers: {issue.WatchersDisplay}");
             if (!string.IsNullOrWhiteSpace(issue.CreatedBy)) metaParts.Add(Loc.Format("Revit.CreatedByShort", issue.CreatedBy));
             if (issue.Status == IssueStatus.Closed)
             {
@@ -831,6 +893,10 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
             }
             if (issue.DueDate.HasValue) metaParts.Add($"Due: {Loc.FormatShortDate(issue.DueDate.Value)}");
             metaParts.Add(Loc.Format("Revit.CoordsLabel", issue.CoordinateMode == CoordinateSystemMode.ProjectInternal ? "Internal" : "Shared"));
+            var roleKey = participantRole == IssueParticipantRole.Assignee
+                ? "Revit.RoleBadgeAssignee"
+                : (participantRole == IssueParticipantRole.Watcher ? "Revit.RoleBadgeWatcher" : "Revit.RoleBadgeViewer");
+            metaParts.Add(Loc.Get(roleKey));
             _detailMetaLabel.Text = string.Join(" · ", metaParts);
 
             _detailDescriptionBox.Text = string.IsNullOrWhiteSpace(issue.Description)
@@ -863,6 +929,17 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
                 return;
             }
 
+            var role = ResolveCurrentUserRoleForIssue(issue);
+            if (!RevitCoordinateMath.CanChangeStatusInRevit(role))
+            {
+                ShowToast(
+                    Loc.Get(role == IssueParticipantRole.Watcher
+                        ? "Revit.WatcherStatusLockedNotice"
+                        : "Revit.NonAssigneeStatusLockedNotice"),
+                    isWarning: true);
+                return;
+            }
+
             _statusChangeMenu.Items.Clear();
             foreach (IssueStatus st in Enum.GetValues(typeof(IssueStatus)))
             {
@@ -888,6 +965,17 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
         {
             if (issue == null || _database == null || issue.Status == nextStatus)
             {
+                return;
+            }
+
+            var role = ResolveCurrentUserRoleForIssue(issue);
+            if (!RevitCoordinateMath.CanChangeStatusInRevit(role))
+            {
+                ShowToast(
+                    Loc.Get(role == IssueParticipantRole.Watcher
+                        ? "Revit.WatcherStatusLockedNotice"
+                        : "Revit.NonAssigneeStatusLockedNotice"),
+                    isWarning: true);
                 return;
             }
 
@@ -928,6 +1016,12 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
             var issue = SelectedIssue;
             if (issue == null || _database == null)
             {
+                return;
+            }
+
+            if (!RevitCoordinateMath.CanAttachMediaInRevit(ResolveCurrentUserRoleForIssue(issue)))
+            {
+                ShowToast(Loc.Get("Revit.ReadOnlyAttachNotice"), isWarning: true);
                 return;
             }
 
@@ -991,8 +1085,10 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
                 return;
             }
 
+            var role = ResolveCurrentUserRoleForIssue(issue);
+            var canAttachMedia = RevitCoordinateMath.CanAttachMediaInRevit(role);
             var captureRequested = false;
-            using (var form = new RevitImageGalleryForm(issue, _imageService, allowCapture3D: true))
+            using (var form = new RevitImageGalleryForm(issue, _imageService, allowCapture3D: true, allowAttachPhoto: canAttachMedia))
             {
                 form.ShowDialog(FindForm());
                 captureRequested = form.Capture3DRequested;
@@ -1051,6 +1147,12 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
             if (issue == null || _imageService == null)
             {
                 ShowToast(Loc.Get("Revit.NoSelectionHint"), isWarning: true);
+                return;
+            }
+
+            if (!RevitCoordinateMath.CanAttachMediaInRevit(ResolveCurrentUserRoleForIssue(issue)))
+            {
+                ShowToast(Loc.Get("Revit.ReadOnlyAttachNotice"), isWarning: true);
                 return;
             }
 
@@ -1152,11 +1254,15 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
                 return;
             }
 
-            using (var form = new IssueAttachmentsForm(issue, _attachmentService, viewOnly: false))
+            var canAttach = RevitCoordinateMath.CanAttachMediaInRevit(ResolveCurrentUserRoleForIssue(issue));
+            using (var form = new IssueAttachmentsForm(issue, _attachmentService, viewOnly: !canAttach))
             {
                 form.ShowDialog(FindForm());
-                _syncCoordinator?.MarkLocalDirtyAndSchedulePush();
-                RefreshIssuesFromDatabase();
+                if (canAttach)
+                {
+                    _syncCoordinator?.MarkLocalDirtyAndSchedulePush();
+                    RefreshIssuesFromDatabase();
+                }
             }
         }
 
@@ -1211,6 +1317,7 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
                 if (form.ShowDialog(FindForm()) == DialogResult.OK && form.ResultSettings != null)
                 {
                     Loc.ApplySettings(form.ResultSettings, true);
+                    RefreshIssuesFromDatabase();
                 }
             }
         }
@@ -1313,10 +1420,13 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
             _oneDriveButton.Enabled = enabled;
             _pushpinsButton.Enabled = enabled;
             _pickPinButton.Enabled = enabled;
-            _capture3dButton.Enabled = enabled;
-            _historyButton.Enabled = enabled && SelectedIssue != null;
+            var selectedIssue = SelectedIssue;
+            var canAttach = selectedIssue != null && RevitCoordinateMath.CanAttachMediaInRevit(ResolveCurrentUserRoleForIssue(selectedIssue));
+            _capture3dButton.Enabled = enabled && canAttach;
+            _historyButton.Enabled = enabled && selectedIssue != null;
             _quickAllButton.Enabled = enabled;
             _quickMineButton.Enabled = enabled;
+            _quickWatchingButton.Enabled = enabled;
             _quickOpenButton.Enabled = enabled;
             _quickReviewButton.Enabled = enabled;
             _searchBox.Enabled = enabled;
@@ -1324,9 +1434,9 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
             _priorityFilterCombo.Enabled = enabled;
             _sourceFilterCombo.Enabled = enabled;
             _issueCardList.Enabled = enabled;
-            _sendReplyButton.Enabled = enabled;
-            _attachPhotoButton.Enabled = enabled;
-            _replyBox.Enabled = enabled;
+            _sendReplyButton.Enabled = enabled && canAttach;
+            _attachPhotoButton.Enabled = enabled && canAttach;
+            _replyBox.Enabled = enabled && canAttach;
         }
 
         private void UpdateSyncBadges(OneDriveSyncBinding binding, ChannelSyncSnapshot snapshot)
@@ -1512,7 +1622,7 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
                 return;
             }
 
-            var buttons = new[] { _quickAllButton, _quickMineButton, _quickOpenButton, _quickReviewButton };
+            var buttons = new[] { _quickAllButton, _quickMineButton, _quickWatchingButton, _quickOpenButton, _quickReviewButton };
             ArrangePriorityPlusBar(_quickViewPanel, buttons, _quickMoreButton, alwaysKeepMoreVisible: false);
         }
 
@@ -1652,7 +1762,7 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
         private void ShowQuickOverflowMenu()
         {
             _quickOverflowMenu.Items.Clear();
-            foreach (var btn in new[] { _quickAllButton, _quickMineButton, _quickOpenButton, _quickReviewButton })
+            foreach (var btn in new[] { _quickAllButton, _quickMineButton, _quickWatchingButton, _quickOpenButton, _quickReviewButton })
             {
                 if (btn.Visible || !(btn.Tag is QuickViewMode mode))
                 {

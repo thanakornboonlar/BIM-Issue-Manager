@@ -137,6 +137,9 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
 
                 try
                 {
+                    try { TeamDirectoryService.SyncWithChannelFolder(_binding.FolderPath); }
+                    catch { }
+
                     var packageFiles = OneDriveSyncChannelStore.EnumerateOrderedPackageFiles(_binding.FolderPath);
                     foreach (var file in packageFiles)
                     {
@@ -265,6 +268,9 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
 
                 try
                 {
+                    try { TeamDirectoryService.SyncWithChannelFolder(_binding.FolderPath); }
+                    catch { }
+
                     var scope = forceFullBaseline ? SyncExportScope.AllPublished : SyncExportScope.IncrementalDelta;
                     var sinceUtc = forceFullBaseline ? (DateTime?)null : _binding.LastPushWatermarkUtc;
                     var preview = _syncService.BuildExportManifest(

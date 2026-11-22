@@ -115,6 +115,10 @@ namespace BIMIssueManager.AddIn.Infrastructure.Settings
                 settings.ReportPreparedBy = root["ReportPreparedBy"]?.InnerText ?? string.Empty;
                 settings.ReportLogoPath = root["ReportLogoPath"]?.InnerText ?? string.Empty;
                 settings.UserDisplayName = root["UserDisplayName"]?.InnerText?.Trim() ?? string.Empty;
+                settings.UserEmail = root["UserEmail"]?.InnerText?.Trim() ?? string.Empty;
+                settings.UserRole = root["UserRole"]?.InnerText?.Trim() ?? string.Empty;
+                settings.UserDepartment = root["UserDepartment"]?.InnerText?.Trim() ?? string.Empty;
+                settings.UserDisciplineCode = root["UserDisciplineCode"]?.InnerText?.Trim() ?? string.Empty;
 
                 var storageModeText = root["StorageMode"]?.InnerText?.Trim();
                 if (!string.IsNullOrWhiteSpace(storageModeText)
@@ -231,6 +235,10 @@ namespace BIMIssueManager.AddIn.Infrastructure.Settings
                     writer.WriteElementString("ReportPreparedBy", settings.ReportPreparedBy ?? string.Empty);
                     writer.WriteElementString("ReportLogoPath", settings.ReportLogoPath ?? string.Empty);
                     writer.WriteElementString("UserDisplayName", settings.UserDisplayName ?? string.Empty);
+                    writer.WriteElementString("UserEmail", settings.UserEmail ?? string.Empty);
+                    writer.WriteElementString("UserRole", settings.UserRole ?? string.Empty);
+                    writer.WriteElementString("UserDepartment", settings.UserDepartment ?? string.Empty);
+                    writer.WriteElementString("UserDisciplineCode", settings.UserDisciplineCode ?? string.Empty);
                     writer.WriteElementString("StorageMode", settings.StorageMode.ToString());
                     writer.WriteElementString("SharedStorageRootPath", settings.SharedStorageRootPath ?? string.Empty);
                     writer.WriteStartElement("OneDriveSyncBindings");

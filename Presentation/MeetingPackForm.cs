@@ -14,6 +14,7 @@ using BIMIssueManager.AddIn.Infrastructure.Clash;
 using BIMIssueManager.AddIn.Infrastructure.Excel;
 using BIMIssueManager.AddIn.Infrastructure.Reporting;
 using BIMIssueManager.AddIn.Infrastructure.SQLite;
+using BIMIssueManager.AddIn.Infrastructure.Sync;
 using BIMIssueManager.AddIn.Presentation.Localization;
 
 namespace BIMIssueManager.AddIn.Presentation
@@ -652,6 +653,13 @@ namespace BIMIssueManager.AddIn.Presentation
             UiTheme.StyleActionButton(pickRoleBtn);
             pickRoleBtn.Click += PickRoleButton_Click;
 
+            var teamDirectoryBtn = new Button
+            {
+                Text = Loc.Text("Team Directory...", "ทำเนียบทีมกลาง...")
+            };
+            UiTheme.StyleActionButton(teamDirectoryBtn);
+            teamDirectoryBtn.Click += OpenTeamDirectoryButton_Click;
+
             var removeAttBtn = new Button
             {
                 Text = Loc.Text("Remove Selected", "ลบรายการที่เลือก")
@@ -659,10 +667,10 @@ namespace BIMIssueManager.AddIn.Presentation
             UiTheme.StyleDangerButton(removeAttBtn);
             removeAttBtn.Click += (s, e) => RemoveSelectedAttendeeRows();
 
-            UiTheme.AlignButtonRow(addAttBtn, moveAttUpBtn, moveAttDownBtn, pickRoleBtn, removeAttBtn);
+            UiTheme.AlignButtonRow(addAttBtn, moveAttUpBtn, moveAttDownBtn, pickRoleBtn, teamDirectoryBtn, removeAttBtn);
             moveAttUpBtn.Width = 34;
             moveAttDownBtn.Width = 34;
-            attBtnFlow.Controls.AddRange(new Control[] { addAttBtn, moveAttUpBtn, moveAttDownBtn, pickRoleBtn, removeAttBtn });
+            attBtnFlow.Controls.AddRange(new Control[] { addAttBtn, moveAttUpBtn, moveAttDownBtn, pickRoleBtn, teamDirectoryBtn, removeAttBtn });
             attToolbarLayout.Controls.Add(attBtnFlow, 1, 0);
             attToolbar.Controls.Add(attToolbarLayout);
 
@@ -683,29 +691,36 @@ namespace BIMIssueManager.AddIn.Presentation
             {
                 DataPropertyName = nameof(MeetingAttendee.FullName),
                 HeaderText = Loc.Text("Full Name", "ชื่อ-นามสกุล"),
-                FillWeight = 26F,
-                MinimumWidth = 140
+                FillWeight = 22F,
+                MinimumWidth = 125
             });
             _attendeesGrid.Columns.Add(new DataGridViewTextBoxColumn
             {
                 DataPropertyName = nameof(MeetingAttendee.Role),
                 HeaderText = Loc.Text("Role", "ตำแหน่ง"),
-                FillWeight = 27F,
-                MinimumWidth = 140
+                FillWeight = 22F,
+                MinimumWidth = 125
             });
             _attendeesGrid.Columns.Add(new DataGridViewTextBoxColumn
             {
                 DataPropertyName = nameof(MeetingAttendee.Department),
                 HeaderText = Loc.Text("Department", "หน่วยงาน / ฝ่าย"),
-                FillWeight = 27F,
-                MinimumWidth = 140
+                FillWeight = 22F,
+                MinimumWidth = 125
+            });
+            _attendeesGrid.Columns.Add(new DataGridViewTextBoxColumn
+            {
+                DataPropertyName = nameof(MeetingAttendee.Email),
+                HeaderText = "Email",
+                FillWeight = 20F,
+                MinimumWidth = 120
             });
             _attendeesGrid.Columns.Add(new DataGridViewTextBoxColumn
             {
                 DataPropertyName = nameof(MeetingAttendee.Status),
                 HeaderText = Loc.Text("Attendance", "สถานะ (เข้าร่วม / ลาประชุม)"),
-                FillWeight = 20F,
-                MinimumWidth = 120
+                FillWeight = 14F,
+                MinimumWidth = 100
             });
 
             var attContextMenu = new ContextMenuStrip { Font = UiTheme.SmallFont };
@@ -942,7 +957,7 @@ namespace BIMIssueManager.AddIn.Presentation
                 _profile.AgendaItems[i].Order = i + 1;
             }
             RenumberAttendeeItems();
-            _profile.Attendees = _attendeeRows.Where(a => !string.IsNullOrWhiteSpace(a.FullName) || !string.IsNullOrWhiteSpace(a.Role)).ToList();
+            _profile.Attendees = _attendeeRows.Where(a => !string.IsNullOrWhiteSpace(a.FullName) || !string.IsNullOrWhiteSpace(a.Role) || !string.IsNullOrWhiteSpace(a.Email)).ToList();
             for (int i = 0; i < _profile.Attendees.Count; i++)
             {
                 _profile.Attendees[i].Order = i + 1;
@@ -1567,6 +1582,57 @@ namespace BIMIssueManager.AddIn.Presentation
             public string DepartmentName => Entry == null ? string.Empty : Entry.DepartmentName;
         }
 
+        private void OpenTeamDirectoryButton_Click(object sender, EventArgs e)
+        {
+            using (var form = new TeamDirectoryManagerForm(allowPick: true, initialTabIndex: 0))
+            {
+                if (form.ShowDialog(this) != DialogResult.OK)
+                {
+                    return;
+                }
+
+                if (form.PickedMembers != null && form.PickedMembers.Count > 0)
+                {
+                    foreach (var member in form.PickedMembers)
+                    {
+                        var existing = _attendeeRows.FirstOrDefault(a =>
+                            (!string.IsNullOrWhiteSpace(a.Email) && !string.IsNullOrWhiteSpace(member.Email)
+                                && string.Equals(a.Email.Trim(), member.Email.Trim(), StringComparison.OrdinalIgnoreCase))
+                            || (!string.IsNullOrWhiteSpace(a.FullName)
+                                && string.Equals(a.FullName.Trim(), member.DisplayName.Trim(), StringComparison.OrdinalIgnoreCase)));
+                        if (existing != null)
+                        {
+                            existing.FullName = member.DisplayName;
+                            existing.Email = member.Email;
+                            existing.Role = member.Role;
+                            existing.Department = member.Department;
+                        }
+                        else
+                        {
+                            _attendeeRows.Add(new MeetingAttendee
+                            {
+                                FullName = member.DisplayName,
+                                Email = member.Email,
+                                Role = member.Role,
+                                Department = member.Department,
+                                Status = "เข้าร่วม"
+                            });
+                        }
+                    }
+
+                    RenumberAttendeeItems();
+                }
+
+                var updatedDoc = TeamDirectoryService.Load();
+                if (updatedDoc.RolePresets != null && updatedDoc.RolePresets.Count > 0)
+                {
+                    _profile.HasCustomRolesDirectory = true;
+                    _profile.RolesDirectory = updatedDoc.RolePresets.Select(r => r.Clone()).ToList();
+                    MeetingPackDataBuilder.SaveProfile(_modelKey, _profile);
+                }
+            }
+        }
+
         private void PickRoleButton_Click(object sender, EventArgs e)
         {
             Func<DialogResult, bool> applyPickerResult;
@@ -1579,7 +1645,10 @@ namespace BIMIssueManager.AddIn.Presentation
 
         internal Form CreateRolesPickerDialog(out Func<DialogResult, bool> applyPickerResult)
         {
-            var workingEntries = MeetingStandardDirectory.ResolveEffectiveRoles(_profile)
+            var effectiveRoles = _profile.HasCustomRolesDirectory
+                ? MeetingStandardDirectory.ResolveEffectiveRoles(_profile)
+                : TeamDirectoryService.Load().RolePresets;
+            var workingEntries = effectiveRoles
                 .Select(r => r.Clone())
                 .ToList();
             var allRows = workingEntries.Select(entry => new RolePickerRow { Entry = entry, Selected = false }).ToList();
@@ -1902,9 +1971,15 @@ namespace BIMIssueManager.AddIn.Presentation
                 {
                     if (directoryModified)
                     {
+                        var updatedPresets = allRows.Select(r => r.Entry.Clone()).ToList();
                         _profile.HasCustomRolesDirectory = true;
-                        _profile.RolesDirectory = allRows.Select(r => r.Entry).ToList();
+                        _profile.RolesDirectory = updatedPresets;
                         MeetingPackDataBuilder.SaveProfile(_modelKey, _profile);
+
+                        var dirDoc = TeamDirectoryService.Load();
+                        dirDoc.HasCustomRolePresets = true;
+                        dirDoc.RolePresets = updatedPresets.Select(r => r.Clone()).ToList();
+                        TeamDirectoryService.SaveFullDirectoryFromNavisworks(dirDoc);
                     }
 
                     if (result == DialogResult.OK)

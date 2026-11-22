@@ -9,10 +9,10 @@
     <LangVersion>latest</LangVersion>
     <Platforms>x64</Platforms>
     <PlatformTarget>x64</PlatformTarget>
-    <Version>3.1.0.0</Version>
-    <AssemblyVersion>3.1.0.0</AssemblyVersion>
-    <FileVersion>3.1.0.0</FileVersion>
-    <InformationalVersion>3.1.0.0</InformationalVersion>
+    <Version>3.2.0.0</Version>
+    <AssemblyVersion>3.2.0.0</AssemblyVersion>
+    <FileVersion>3.2.0.0</FileVersion>
+    <InformationalVersion>3.2.0.0</InformationalVersion>
     <EnableDefaultCompileItems>true</EnableDefaultCompileItems>
     <DisableImplicitFrameworkReferences>true</DisableImplicitFrameworkReferences>
     <SkipResolvePackageAssets>true</SkipResolvePackageAssets>
@@ -44,6 +44,7 @@
     <Compile Include="..\Domain\SourceIdentity.cs" Link="Core\Domain\SourceIdentity.cs" />
     <Compile Include="..\Domain\SpatialMetadata.cs" Link="Core\Domain\SpatialMetadata.cs" />
     <Compile Include="..\Domain\SyncModels.cs" Link="Core\Domain\SyncModels.cs" />
+    <Compile Include="..\Domain\TeamDirectoryModels.cs" Link="Core\Domain\TeamDirectoryModels.cs" />
 
     <Compile Include="..\Infrastructure\Attachments\IssueAttachmentService.cs" Link="Core\Infrastructure\Attachments\IssueAttachmentService.cs" />
     <Compile Include="..\Infrastructure\Backup\IssueBackupService.cs" Link="Core\Infrastructure\Backup\IssueBackupService.cs" />
@@ -62,6 +63,7 @@
     <Compile Include="..\Infrastructure\Sync\IssueSyncService.cs" Link="Core\Infrastructure\Sync\IssueSyncService.cs" />
     <Compile Include="..\Infrastructure\Sync\OneDriveAutoSyncCoordinator.cs" Link="Core\Infrastructure\Sync\OneDriveAutoSyncCoordinator.cs" />
     <Compile Include="..\Infrastructure\Sync\OneDriveSyncChannelStore.cs" Link="Core\Infrastructure\Sync\OneDriveSyncChannelStore.cs" />
+    <Compile Include="..\Infrastructure\Sync\TeamDirectoryService.cs" Link="Core\Infrastructure\Sync\TeamDirectoryService.cs" />
     <Compile Include="..\Infrastructure\Viewpoints\DocumentRecovery.cs" Link="Core\Infrastructure\Viewpoints\DocumentRecovery.cs" />
 
     <Compile Include="..\Presentation\Localization\Loc.cs" Link="Core\Presentation\Localization\Loc.cs" />

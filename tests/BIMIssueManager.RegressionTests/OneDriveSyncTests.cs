@@ -5,6 +5,8 @@ using System.Linq;
 using System.Threading;
 using BIMIssueManager.AddIn.Domain;
 using BIMIssueManager.AddIn.Infrastructure.Images;
+using BIMIssueManager.AddIn.Infrastructure.Settings;
+using BIMIssueManager.AddIn.Infrastructure.Spatial;
 using BIMIssueManager.AddIn.Infrastructure.SQLite;
 using BIMIssueManager.AddIn.Infrastructure.Sync;
 using BIMIssueManager.AddIn.Presentation.Localization;
@@ -355,6 +357,124 @@ namespace BIMIssueManager.RegressionTests
                 }
                 finally
                 {
+                    Loc.ApplySettings(originalSettings, false);
+                }
+            });
+
+            RunPure("MeetingStandardDirectory has 24 default roles including BIM Modeler and BIM Modelor alias + Revit permission matrix", () =>
+            {
+                var defaults = MeetingStandardDirectory.CreateDefaultRolesDirectory();
+                Equal(24, defaults.Count);
+                True(defaults.Any(r => string.Equals(r.RoleName, "BIM Modeler", StringComparison.Ordinal)), "Contains BIM Modeler");
+
+                True(MeetingStandardDirectory.TryFindPresetByRole("BIM Modelor", defaults, out var matchedAlias), "Matches BIM Modelor alias");
+                Equal("BIM Modeler", matchedAlias.RoleName);
+                Equal("ทีมบริหารงาน BIM Central", matchedAlias.DepartmentName);
+                Equal("BIM", matchedAlias.DisciplineCode);
+
+                var issue = new Issue(
+                    "Duct vs Slab",
+                    assignee: "Somchai S.",
+                    watchers: new[] { "Wipawee P.", "anan@bimm.co.th" });
+
+                var asgRole = RevitCoordinateMath.GetUserIssueRole(issue, "somchai", "Somchai S.");
+                Equal(IssueParticipantRole.Assignee, asgRole);
+                True(RevitCoordinateMath.CanChangeStatusInRevit(asgRole), "Assignee can change status in Revit");
+                True(RevitCoordinateMath.CanAttachMediaInRevit(asgRole), "Assignee can attach photos/3D in Revit");
+
+                var watRole = RevitCoordinateMath.GetUserIssueRole(issue, "wipawee", "Wipawee P.");
+                Equal(IssueParticipantRole.Watcher, watRole);
+                True(!RevitCoordinateMath.CanChangeStatusInRevit(watRole), "Watcher status is locked in Revit");
+                True(RevitCoordinateMath.CanAttachMediaInRevit(watRole), "Watcher can attach photos and capture 3D in Revit");
+
+                var watEmailRole = RevitCoordinateMath.GetUserIssueRole(issue, "anan@bimm.co.th");
+                Equal(IssueParticipantRole.Watcher, watEmailRole);
+
+                var otherRole = RevitCoordinateMath.GetUserIssueRole(issue, "stranger", "Stranger T.");
+                Equal(IssueParticipantRole.None, otherRole);
+                True(!RevitCoordinateMath.CanChangeStatusInRevit(otherRole), "Other cannot change status in Revit");
+                True(!RevitCoordinateMath.CanAttachMediaInRevit(otherRole), "Other cannot attach media in Revit");
+            });
+
+            RunSqlite("TeamDirectoryService syncs Navisworks full directory & custom presets while Revit only upserts self", scope =>
+            {
+                var prevSettingsPath = AppSettingsService.CustomSettingsFilePath;
+                var originalSettings = Loc.GetCurrentSettings();
+                try
+                {
+                    var peerADir = Path.Combine(scope.Root, "PeerA");
+                    var peerBDir = Path.Combine(scope.Root, "PeerB");
+                    var channelDir = Path.Combine(scope.Root, "OneDrive", "TeamDirProj");
+                    Directory.CreateDirectory(peerADir);
+                    Directory.CreateDirectory(peerBDir);
+                    Directory.CreateDirectory(channelDir);
+
+                    AppSettingsService.CustomSettingsFilePath = Path.Combine(peerADir, "settings.xml");
+                    Loc.ApplySettings(new AppSettings { UserDisplayName = "Somchai S." }, true);
+
+                    // Navisworks adds custom preset & saves full team directory
+                    var presets = MeetingStandardDirectory.CreateDefaultRolesDirectory();
+                    presets.Add(new RoleDirectoryEntry(MeetingStandardDirectory.SpecialistGroupTitle, "Acoustic Consultant", "Acoustics (AC)", false, "AC"));
+
+                    var nwDoc = new TeamDirectoryDocument
+                    {
+                        HasCustomRolePresets = true,
+                        RolePresets = presets,
+                        Members = new System.Collections.Generic.List<TeamMemberEntry>
+                        {
+                            new TeamMemberEntry
+                            {
+                                DisplayName = "Somchai S.",
+                                Email = "somchai@bimm.co.th",
+                                Role = "BIM Coordinator",
+                                Department = "ทีมบริหารงาน BIM Central",
+                                DisciplineCode = "BIM",
+                                WindowsUser = "BIM-01\\somchai"
+                            }
+                        }
+                    };
+                    var savedNw = TeamDirectoryService.SaveFullDirectoryFromNavisworks(nwDoc, channelDir, "Somchai S.");
+                    Equal(1, savedNw.Members.Count);
+                    Equal(25, savedNw.RolePresets.Count);
+                    True(File.Exists(Path.Combine(channelDir, TeamDirectoryService.DirectoryFileName)), "team_directory.json written to OneDrive folder");
+
+                    // Peer B (Revit workstation REVIT-09\suda) pulls channel and adds ONLY herself
+                    AppSettingsService.CustomSettingsFilePath = Path.Combine(peerBDir, "settings.xml");
+                    Loc.ApplySettings(new AppSettings(), true);
+                    var syncedOnB = TeamDirectoryService.SyncWithChannelFolder(channelDir, applyMatchedSelfToSettings: false);
+                    Equal(1, syncedOnB.Members.Count);
+                    Equal(25, syncedOnB.RolePresets.Count);
+
+                    var afterRevitAdd = TeamDirectoryService.UpsertSelfFromRevit(
+                        new TeamMemberEntry
+                        {
+                            DisplayName = "Suda M.",
+                            Email = "suda@bimm.co.th",
+                            Role = "BIM Modeler",
+                            Department = "ทีมบริหารงาน BIM Central",
+                            DisciplineCode = "BIM"
+                        },
+                        channelDir,
+                        "REVIT-09\\suda",
+                        applyToSettings: true);
+
+                    Equal(2, afterRevitAdd.Members.Count);
+                    Equal(25, afterRevitAdd.RolePresets.Count);
+                    Equal("Suda M.", Loc.GetCurrentSettings().UserDisplayName);
+                    Equal("suda@bimm.co.th", Loc.GetCurrentSettings().UserEmail);
+                    True(afterRevitAdd.Members.Any(m => m.DisplayName == "Somchai S."), "Navisworks member preserved");
+                    var suda = afterRevitAdd.Members.Single(m => m.WindowsUser == "REVIT-09\\suda");
+                    Equal("Revit", suda.RegisteredVia);
+
+                    // Peer A syncs and receives Suda + her Email/Role cleanly
+                    AppSettingsService.CustomSettingsFilePath = Path.Combine(peerADir, "settings.xml");
+                    var refreshedOnA = TeamDirectoryService.SyncWithChannelFolder(channelDir, applyMatchedSelfToSettings: false);
+                    Equal(2, refreshedOnA.Members.Count);
+                    True(refreshedOnA.Members.Any(m => m.DisplayName == "Suda M." && m.Email == "suda@bimm.co.th"), "Navisworks sees Revit self-registered teammate");
+                }
+                finally
+                {
+                    AppSettingsService.CustomSettingsFilePath = prevSettingsPath;
                     Loc.ApplySettings(originalSettings, false);
                 }
             });

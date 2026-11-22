@@ -1,0 +1,994 @@
+using System;
+using System.Collections.Generic;
+using System.ComponentModel;
+using System.Drawing;
+using System.Linq;
+using System.Windows.Forms;
+using BIMIssueManager.AddIn.Domain;
+using BIMIssueManager.AddIn.Infrastructure.Sync;
+using BIMIssueManager.AddIn.Presentation.Localization;
+
+namespace BIMIssueManager.AddIn.Presentation
+{
+    /// <summary>
+    /// Navisworks-only manager for the Shared Team Directory and Master Role Presets.
+    /// Allows adding, editing, deleting, and syncing all project team members as well as
+    /// customizing the initial Role &amp; Department presets (synced via team_directory.json).
+    /// </summary>
+    internal sealed class TeamDirectoryManagerForm : Form
+    {
+        private sealed class MemberGridRow
+        {
+            public TeamMemberEntry Entry { get; }
+            public bool Selected { get; set; }
+
+            public MemberGridRow(TeamMemberEntry entry, bool selected = false)
+            {
+                Entry = entry ?? new TeamMemberEntry();
+                Selected = selected;
+            }
+
+            public string DisplayName
+            {
+                get => Entry.DisplayName;
+                set => Entry.DisplayName = (value ?? string.Empty).Trim();
+            }
+
+            public string Email
+            {
+                get => Entry.Email;
+                set => Entry.Email = (value ?? string.Empty).Trim();
+            }
+
+            public string Role
+            {
+                get => Entry.Role;
+                set => Entry.Role = (value ?? string.Empty).Trim();
+            }
+
+            public string Department
+            {
+                get => Entry.Department;
+                set => Entry.Department = (value ?? string.Empty).Trim();
+            }
+
+            public string DisciplineCode
+            {
+                get => Entry.DisciplineCode;
+                set => Entry.DisciplineCode = (value ?? string.Empty).Trim().ToUpperInvariant();
+            }
+
+            public string WindowsUser
+            {
+                get => Entry.WindowsUser;
+                set => Entry.WindowsUser = (value ?? string.Empty).Trim();
+            }
+
+            public string RegisteredVia => string.IsNullOrWhiteSpace(Entry.RegisteredVia) ? "Navisworks" : Entry.RegisteredVia;
+        }
+
+        private sealed class PresetGridRow
+        {
+            public RoleDirectoryEntry Entry { get; }
+
+            public PresetGridRow(RoleDirectoryEntry entry)
+            {
+                Entry = entry ?? new RoleDirectoryEntry();
+            }
+
+            public string GroupTitle
+            {
+                get => Entry.GroupTitle;
+                set
+                {
+                    Entry.GroupTitle = (value ?? string.Empty).Trim();
+                    Entry.IsCore = Entry.GroupTitle.TrimStart().StartsWith("1.", StringComparison.Ordinal);
+                }
+            }
+
+            public string RoleName
+            {
+                get => Entry.RoleName;
+                set => Entry.RoleName = (value ?? string.Empty).Trim();
+            }
+
+            public string DepartmentName
+            {
+                get => Entry.DepartmentName;
+                set => Entry.DepartmentName = (value ?? string.Empty).Trim();
+            }
+
+            public string DisciplineCode
+            {
+                get => Entry.DisciplineCode;
+                set => Entry.DisciplineCode = (value ?? string.Empty).Trim().ToUpperInvariant();
+            }
+        }
+
+        private readonly bool _allowPick;
+        private readonly string _explicitSyncFolder;
+        private readonly BindingList<MemberGridRow> _memberRows = new BindingList<MemberGridRow>();
+        private readonly BindingList<PresetGridRow> _presetRows = new BindingList<PresetGridRow>();
+
+        private TabControl _tabs;
+        private DataGridView _membersGrid;
+        private DataGridView _presetsGrid;
+
+        // Tab 1 Quick Add controls
+        private ComboBox _memberPresetCombo;
+        private TextBox _addNameBox;
+        private TextBox _addEmailBox;
+        private ComboBox _addRoleBox;
+        private ComboBox _addDeptBox;
+        private TextBox _addCodeBox;
+        private TextBox _addWinUserBox;
+
+        // Tab 2 Quick Add Preset controls
+        private ComboBox _addPresetGroupCombo;
+        private TextBox _addPresetRoleBox;
+        private TextBox _addPresetDeptBox;
+        private TextBox _addPresetCodeBox;
+
+        private Label _statusLabel;
+        private bool _suppressPresetAutoFill;
+
+        public bool DirectorySaved { get; private set; }
+        public IList<TeamMemberEntry> PickedMembers { get; private set; } = new List<TeamMemberEntry>();
+
+        public TeamDirectoryManagerForm(bool allowPick = false, int initialTabIndex = 0, string explicitSyncFolder = null)
+        {
+            _allowPick = allowPick;
+            _explicitSyncFolder = explicitSyncFolder;
+
+            Text = Loc.Text(
+                "Shared Team Directory & Role Presets (Navisworks)",
+                "จัดการทำเนียบทีมกลาง & รายการ Role ตั้งต้น (เฉพาะ Navisworks)");
+            StartPosition = FormStartPosition.CenterParent;
+            FormBorderStyle = FormBorderStyle.Sizable;
+            MinimumSize = new Size(880, 560);
+            ClientSize = new Size(1060, 650);
+            UiTheme.ApplyForm(this);
+
+            LoadFromDirectory();
+            BuildLayout(initialTabIndex);
+            RefreshPresetLookups();
+            UpdateStatusBar();
+        }
+
+        private void LoadFromDirectory()
+        {
+            var doc = TeamDirectoryService.Load(_explicitSyncFolder);
+            _memberRows.Clear();
+            foreach (var m in doc.Members ?? new List<TeamMemberEntry>())
+            {
+                _memberRows.Add(new MemberGridRow(m.Clone()));
+            }
+
+            _presetRows.Clear();
+            var presets = (doc.RolePresets != null && doc.RolePresets.Count > 0) || doc.HasCustomRolePresets
+                ? doc.RolePresets
+                : MeetingStandardDirectory.CreateDefaultRolesDirectory();
+            foreach (var p in presets)
+            {
+                _presetRows.Add(new PresetGridRow(p.Clone()));
+            }
+        }
+
+        private void BuildLayout(int initialTabIndex)
+        {
+            var root = new TableLayoutPanel
+            {
+                Dock = DockStyle.Fill,
+                ColumnCount = 1,
+                RowCount = 3,
+                BackColor = UiTheme.Canvas
+            };
+            root.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+            root.RowStyles.Add(new RowStyle(SizeType.Percent, 100F));
+            root.RowStyles.Add(new RowStyle(SizeType.Absolute, 52F));
+
+            // Header Banner
+            var banner = new Panel
+            {
+                Dock = DockStyle.Fill,
+                AutoSize = true,
+                BackColor = UiTheme.Surface,
+                Padding = new Padding(14, 10, 14, 10)
+            };
+            banner.Paint += (s, e) => UiTheme.DrawBottomBorder(e.Graphics, banner.ClientSize);
+
+            var titleLabel = new Label
+            {
+                Dock = DockStyle.Top,
+                AutoSize = true,
+                Font = UiTheme.TitleFont,
+                ForeColor = UiTheme.Ink,
+                Text = Loc.Text(
+                    "Shared Project Team Directory & Role Presets",
+                    "ทำเนียบทีมกลางโครงการ & รายการตำแหน่งมาตรฐาน (ซิงก์ร่วมกันทั้งทีมอัตโนมัติ)"),
+                UseMnemonic = false
+            };
+            var subLabel = new Label
+            {
+                Dock = DockStyle.Top,
+                AutoSize = true,
+                Font = UiTheme.SmallFont,
+                ForeColor = UiTheme.Ink2,
+                Padding = new Padding(0, 3, 0, 0),
+                Text = Loc.Text(
+                    "Full team management is exclusive to Navisworks. Changes sync via OneDrive (.bimsync) to Revit and BIM Meeting Pack Excel.",
+                    "จัดการสมาชิกทั้งทีมและ Role ตั้งต้นได้เฉพาะฝั่ง Navisworks เท่านั้น (ฝั่ง Revit แก้ไขได้เฉพาะโปรไฟล์ของตัวเอง และจะซิงก์มารวมที่นี่อัตโนมัติ)"),
+                UseMnemonic = false
+            };
+            banner.Controls.Add(subLabel);
+            banner.Controls.Add(titleLabel);
+
+            // Tabs
+            _tabs = new TabControl
+            {
+                Dock = DockStyle.Fill,
+                Padding = new Point(12, 6),
+                Font = UiTheme.SmallBoldFont
+            };
+            var membersTab = new TabPage(Loc.Text("1. Team Directory (Members)", "1. รายชื่อสมาชิกทีมกลาง (Team Members)"))
+            {
+                BackColor = UiTheme.Canvas,
+                Padding = new Padding(8)
+            };
+            var presetsTab = new TabPage(Loc.Text("2. Master Role Presets (Add/Edit/Reset)", "2. จัดการ Role & หน่วยงานตั้งต้น (เพิ่ม/ลด/แก้/Reset)"))
+            {
+                BackColor = UiTheme.Canvas,
+                Padding = new Padding(8)
+            };
+
+            BuildMembersTab(membersTab);
+            BuildPresetsTab(presetsTab);
+
+            _tabs.TabPages.Add(membersTab);
+            _tabs.TabPages.Add(presetsTab);
+            if (initialTabIndex >= 0 && initialTabIndex < _tabs.TabPages.Count)
+            {
+                _tabs.SelectedIndex = initialTabIndex;
+            }
+
+            // Footer
+            var footer = new Panel
+            {
+                Dock = DockStyle.Fill,
+                BackColor = UiTheme.Surface,
+                Padding = new Padding(14, 10, 14, 10)
+            };
+            footer.Paint += (s, e) =>
+            {
+                using (var pen = new Pen(UiTheme.Line))
+                {
+                    e.Graphics.DrawLine(pen, 0, 0, footer.ClientSize.Width, 0);
+                }
+            };
+
+            _statusLabel = new Label
+            {
+                Dock = DockStyle.Fill,
+                Font = UiTheme.SmallFont,
+                ForeColor = UiTheme.Ink2,
+                TextAlign = ContentAlignment.MiddleLeft,
+                AutoEllipsis = true,
+                UseMnemonic = false
+            };
+
+            var saveBtnText = _allowPick
+                ? Loc.Text("Save Directory & Add Checked", "บันทึกทำเนียบ & นำรายชื่อที่ติ๊กไปใช้")
+                : Loc.Text("Save & Sync Directory", "บันทึก & ซิงก์ทำเนียบทีมกลาง");
+            var saveBtn = new Button { Text = saveBtnText, Margin = new Padding(0, 0, 6, 0) };
+            var cancelBtn = new Button { Text = Loc.Get("Common.Cancel"), DialogResult = DialogResult.Cancel, Margin = Padding.Empty };
+            UiTheme.StylePrimaryButton(saveBtn);
+            UiTheme.StyleActionButton(cancelBtn);
+            UiTheme.AlignButtonRow(saveBtn, cancelBtn);
+            saveBtn.Click += SaveButton_Click;
+
+            var btnFlow = new FlowLayoutPanel
+            {
+                Dock = DockStyle.Right,
+                AutoSize = true,
+                FlowDirection = FlowDirection.LeftToRight,
+                WrapContents = false,
+                BackColor = UiTheme.Surface
+            };
+            btnFlow.Controls.Add(saveBtn);
+            btnFlow.Controls.Add(cancelBtn);
+
+            footer.Controls.Add(_statusLabel);
+            footer.Controls.Add(btnFlow);
+
+            root.Controls.Add(banner, 0, 0);
+            root.Controls.Add(_tabs, 0, 1);
+            root.Controls.Add(footer, 0, 2);
+            Controls.Add(root);
+            CancelButton = cancelBtn;
+        }
+
+        private void BuildMembersTab(TabPage tab)
+        {
+            // Quick Add Card
+            var addCard = new Panel
+            {
+                Dock = DockStyle.Top,
+                AutoSize = true,
+                BackColor = UiTheme.Surface,
+                Padding = new Padding(10, 8, 10, 10),
+                Margin = new Padding(0, 0, 0, 8)
+            };
+            addCard.Paint += (s, e) => UiTheme.DrawBottomBorder(e.Graphics, addCard.ClientSize);
+
+            var addGrid = new TableLayoutPanel
+            {
+                Dock = DockStyle.Top,
+                AutoSize = true,
+                ColumnCount = 6,
+                RowCount = 4,
+                BackColor = UiTheme.Surface
+            };
+            for (var c = 0; c < 5; c++)
+            {
+                addGrid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 20F));
+            }
+            addGrid.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+
+            _memberPresetCombo = new ComboBox
+            {
+                Dock = DockStyle.Fill,
+                DropDownStyle = ComboBoxStyle.DropDownList,
+                Margin = new Padding(0, 2, 8, 6)
+            };
+            UiTheme.StyleInput(_memberPresetCombo);
+            _memberPresetCombo.SelectedIndexChanged += MemberPresetCombo_SelectedIndexChanged;
+
+            addGrid.Controls.Add(CreateFieldCaption(Loc.Text("Quick Preset (from Tab 2):", "ตัวช่วยเลือก Role มาตรฐาน (ดึงจากแท็บ 2):")), 0, 0);
+            addGrid.SetColumnSpan(addGrid.GetControlFromPosition(0, 0), 6);
+            addGrid.Controls.Add(_memberPresetCombo, 0, 1);
+            addGrid.SetColumnSpan(_memberPresetCombo, 6);
+
+            addGrid.Controls.Add(CreateFieldCaption(Loc.Text("Display Name *", "ชื่อ-สกุล (Display Name) *")), 0, 2);
+            addGrid.Controls.Add(CreateFieldCaption(Loc.Text("Email *", "อีเมล (Email) *")), 1, 2);
+            addGrid.Controls.Add(CreateFieldCaption(Loc.Text("Role (pick or type)", "ตำแหน่ง (เลือกหรือพิมพ์เพิ่ม)")), 2, 2);
+            addGrid.Controls.Add(CreateFieldCaption(Loc.Text("Department (pick or type)", "หน่วยงาน / ฝ่าย (เลือกหรือพิมพ์)")), 3, 2);
+            addGrid.Controls.Add(CreateFieldCaption(Loc.Text("Code / Win User", "Code และ Windows Account")), 4, 2);
+            addGrid.SetColumnSpan(addGrid.GetControlFromPosition(4, 2), 2);
+
+            _addNameBox = new TextBox { Dock = DockStyle.Fill, Margin = new Padding(0, 2, 6, 2) };
+            _addEmailBox = new TextBox { Dock = DockStyle.Fill, Margin = new Padding(0, 2, 6, 2) };
+            _addRoleBox = new ComboBox { Dock = DockStyle.Fill, DropDownStyle = ComboBoxStyle.DropDown, Margin = new Padding(0, 2, 6, 2) };
+            _addDeptBox = new ComboBox { Dock = DockStyle.Fill, DropDownStyle = ComboBoxStyle.DropDown, Margin = new Padding(0, 2, 6, 2) };
+            UiTheme.StyleInput(_addNameBox);
+            UiTheme.StyleInput(_addEmailBox);
+            UiTheme.StyleInput(_addRoleBox);
+            UiTheme.StyleInput(_addDeptBox);
+
+            _addRoleBox.TextChanged += (s, e) => AutoFillQuickAddFromRole();
+
+            var codeAndWinPanel = new TableLayoutPanel
+            {
+                Dock = DockStyle.Fill,
+                ColumnCount = 2,
+                RowCount = 1,
+                Margin = new Padding(0, 2, 6, 2)
+            };
+            codeAndWinPanel.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 56F));
+            codeAndWinPanel.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100F));
+
+            _addCodeBox = new TextBox { Dock = DockStyle.Fill, Margin = new Padding(0, 0, 4, 0) };
+            _addWinUserBox = new TextBox { Dock = DockStyle.Fill, Margin = Padding.Empty };
+            UiTheme.StyleInput(_addCodeBox);
+            UiTheme.StyleInput(_addWinUserBox);
+            codeAndWinPanel.Controls.Add(_addCodeBox, 0, 0);
+            codeAndWinPanel.Controls.Add(_addWinUserBox, 1, 0);
+
+            var addMemberBtn = new Button
+            {
+                Text = Loc.Text("+ Add Member", "+ เพิ่มสมาชิก"),
+                Margin = new Padding(0, 1, 0, 1)
+            };
+            UiTheme.StylePrimaryButton(addMemberBtn);
+            UiTheme.AlignButtonRow(addMemberBtn);
+            addMemberBtn.Click += AddMemberBtn_Click;
+
+            addGrid.Controls.Add(_addNameBox, 0, 3);
+            addGrid.Controls.Add(_addEmailBox, 1, 3);
+            addGrid.Controls.Add(_addRoleBox, 2, 3);
+            addGrid.Controls.Add(_addDeptBox, 3, 3);
+            addGrid.Controls.Add(codeAndWinPanel, 4, 3);
+            addGrid.Controls.Add(addMemberBtn, 5, 3);
+            addCard.Controls.Add(addGrid);
+
+            // Members Action Strip
+            var toolbar = new FlowLayoutPanel
+            {
+                Dock = DockStyle.Top,
+                AutoSize = true,
+                FlowDirection = FlowDirection.LeftToRight,
+                WrapContents = false,
+                Padding = new Padding(2, 6, 2, 6),
+                BackColor = UiTheme.Canvas
+            };
+
+            if (_allowPick)
+            {
+                var checkAllBtn = new Button { Text = Loc.Text("Check All", "ติ๊กทั้งหมด"), Margin = new Padding(0, 0, 6, 0) };
+                var uncheckAllBtn = new Button { Text = Loc.Text("Uncheck All", "ล้างที่ติ๊ก"), Margin = new Padding(0, 0, 10, 0) };
+                UiTheme.StyleActionButton(checkAllBtn);
+                UiTheme.StyleActionButton(uncheckAllBtn);
+                UiTheme.AlignButtonRow(checkAllBtn, uncheckAllBtn);
+                checkAllBtn.Click += (s, e) => { foreach (var r in _memberRows) r.Selected = true; _membersGrid.Refresh(); UpdateStatusBar(); };
+                uncheckAllBtn.Click += (s, e) => { foreach (var r in _memberRows) r.Selected = false; _membersGrid.Refresh(); UpdateStatusBar(); };
+                toolbar.Controls.Add(checkAllBtn);
+                toolbar.Controls.Add(uncheckAllBtn);
+            }
+
+            var deleteMemberBtn = new Button { Text = Loc.Text("Remove Selected Row(s)", "ลบสมาชิกที่เลือก") };
+            UiTheme.StyleDangerButton(deleteMemberBtn);
+            UiTheme.AlignButtonRow(deleteMemberBtn);
+            deleteMemberBtn.Click += (s, e) => RemoveSelectedMembers();
+            toolbar.Controls.Add(deleteMemberBtn);
+
+            // Members Grid
+            _membersGrid = CreateGrid(_memberRows);
+            if (_allowPick)
+            {
+                _membersGrid.Columns.Add(new DataGridViewCheckBoxColumn
+                {
+                    DataPropertyName = nameof(MemberGridRow.Selected),
+                    HeaderText = Loc.Text("Pick", "เลือก"),
+                    Width = 48,
+                    AutoSizeMode = DataGridViewAutoSizeColumnMode.None
+                });
+            }
+
+            _membersGrid.Columns.Add(new DataGridViewTextBoxColumn
+            {
+                DataPropertyName = nameof(MemberGridRow.DisplayName),
+                HeaderText = Loc.Text("Display Name", "ชื่อ-สกุล"),
+                FillWeight = 18F,
+                MinimumWidth = 110
+            });
+            _membersGrid.Columns.Add(new DataGridViewTextBoxColumn
+            {
+                DataPropertyName = nameof(MemberGridRow.Email),
+                HeaderText = "Email",
+                FillWeight = 20F,
+                MinimumWidth = 130
+            });
+            _membersGrid.Columns.Add(new DataGridViewTextBoxColumn
+            {
+                DataPropertyName = nameof(MemberGridRow.Role),
+                HeaderText = Loc.Text("Role", "ตำแหน่ง (Role)"),
+                FillWeight = 19F,
+                MinimumWidth = 120
+            });
+            _membersGrid.Columns.Add(new DataGridViewTextBoxColumn
+            {
+                DataPropertyName = nameof(MemberGridRow.Department),
+                HeaderText = Loc.Text("Department", "หน่วยงาน / ฝ่าย"),
+                FillWeight = 21F,
+                MinimumWidth = 130
+            });
+            _membersGrid.Columns.Add(new DataGridViewTextBoxColumn
+            {
+                DataPropertyName = nameof(MemberGridRow.DisciplineCode),
+                HeaderText = "Code",
+                Width = 68,
+                AutoSizeMode = DataGridViewAutoSizeColumnMode.None
+            });
+            _membersGrid.Columns.Add(new DataGridViewTextBoxColumn
+            {
+                DataPropertyName = nameof(MemberGridRow.WindowsUser),
+                HeaderText = "Windows Account",
+                FillWeight = 15F,
+                MinimumWidth = 110
+            });
+            _membersGrid.Columns.Add(new DataGridViewTextBoxColumn
+            {
+                DataPropertyName = nameof(MemberGridRow.RegisteredVia),
+                HeaderText = Loc.Text("Source", "ที่มา"),
+                Width = 90,
+                ReadOnly = true,
+                AutoSizeMode = DataGridViewAutoSizeColumnMode.None
+            });
+
+            _membersGrid.CurrentCellDirtyStateChanged += (s, e) =>
+            {
+                if (_membersGrid.IsCurrentCellDirty && _membersGrid.CurrentCell is DataGridViewCheckBoxCell)
+                {
+                    _membersGrid.CommitEdit(DataGridViewDataErrorContexts.Commit);
+                }
+            };
+            _membersGrid.CellValueChanged += (s, e) =>
+            {
+                if (e.RowIndex >= 0 && e.RowIndex < _memberRows.Count)
+                {
+                    var row = _memberRows[e.RowIndex];
+                    if (MeetingStandardDirectory.TryFindPresetByRole(
+                            row.Role,
+                            _presetRows.Select(p => p.Entry),
+                            out var matched))
+                    {
+                        if (string.IsNullOrWhiteSpace(row.Department))
+                        {
+                            row.Department = matched.DepartmentName;
+                        }
+                        if (string.IsNullOrWhiteSpace(row.DisciplineCode) || row.DisciplineCode == "GEN")
+                        {
+                            row.DisciplineCode = matched.DisciplineCode;
+                        }
+                        _membersGrid.Refresh();
+                    }
+                    UpdateStatusBar();
+                }
+            };
+
+            tab.Controls.Add(_membersGrid);
+            tab.Controls.Add(toolbar);
+            tab.Controls.Add(addCard);
+        }
+
+        private void BuildPresetsTab(TabPage tab)
+        {
+            var addCard = new Panel
+            {
+                Dock = DockStyle.Top,
+                AutoSize = true,
+                BackColor = UiTheme.Surface,
+                Padding = new Padding(10, 8, 10, 10)
+            };
+            addCard.Paint += (s, e) => UiTheme.DrawBottomBorder(e.Graphics, addCard.ClientSize);
+
+            var addGrid = new TableLayoutPanel
+            {
+                Dock = DockStyle.Top,
+                AutoSize = true,
+                ColumnCount = 5,
+                RowCount = 2,
+                BackColor = UiTheme.Surface
+            };
+            addGrid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 24F));
+            addGrid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 26F));
+            addGrid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 30F));
+            addGrid.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 76F));
+            addGrid.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+
+            addGrid.Controls.Add(CreateFieldCaption(Loc.Text("Group", "หมวดหมู่")), 0, 0);
+            addGrid.Controls.Add(CreateFieldCaption(Loc.Text("Preset Role Name *", "ตำแหน่งตั้งต้น (Role) *")), 1, 0);
+            addGrid.Controls.Add(CreateFieldCaption(Loc.Text("Department / Team", "หน่วยงาน / ฝ่าย")), 2, 0);
+            addGrid.Controls.Add(CreateFieldCaption("Code"), 3, 0);
+
+            _addPresetGroupCombo = new ComboBox { Dock = DockStyle.Fill, DropDownStyle = ComboBoxStyle.DropDownList, Margin = new Padding(0, 2, 6, 2) };
+            _addPresetGroupCombo.Items.Add(MeetingStandardDirectory.CoreGroupTitle);
+            _addPresetGroupCombo.Items.Add(MeetingStandardDirectory.SpecialistGroupTitle);
+            _addPresetGroupCombo.SelectedIndex = 0;
+            _addPresetRoleBox = new TextBox { Dock = DockStyle.Fill, Margin = new Padding(0, 2, 6, 2) };
+            _addPresetDeptBox = new TextBox { Dock = DockStyle.Fill, Margin = new Padding(0, 2, 6, 2) };
+            _addPresetCodeBox = new TextBox { Dock = DockStyle.Fill, Margin = new Padding(0, 2, 6, 2) };
+            UiTheme.StyleInput(_addPresetGroupCombo);
+            UiTheme.StyleInput(_addPresetRoleBox);
+            UiTheme.StyleInput(_addPresetDeptBox);
+            UiTheme.StyleInput(_addPresetCodeBox);
+
+            var addPresetBtn = new Button { Text = Loc.Text("+ Add Preset", "+ เพิ่ม Role ตั้งต้น"), Margin = new Padding(0, 1, 0, 1) };
+            UiTheme.StylePrimaryButton(addPresetBtn);
+            UiTheme.AlignButtonRow(addPresetBtn);
+            addPresetBtn.Click += AddPresetBtn_Click;
+
+            addGrid.Controls.Add(_addPresetGroupCombo, 0, 1);
+            addGrid.Controls.Add(_addPresetRoleBox, 1, 1);
+            addGrid.Controls.Add(_addPresetDeptBox, 2, 1);
+            addGrid.Controls.Add(_addPresetCodeBox, 3, 1);
+            addGrid.Controls.Add(addPresetBtn, 4, 1);
+            addCard.Controls.Add(addGrid);
+
+            var toolbar = new FlowLayoutPanel
+            {
+                Dock = DockStyle.Top,
+                AutoSize = true,
+                FlowDirection = FlowDirection.LeftToRight,
+                WrapContents = false,
+                Padding = new Padding(2, 6, 2, 6),
+                BackColor = UiTheme.Canvas
+            };
+
+            var deletePresetBtn = new Button { Text = Loc.Text("Remove Selected Preset", "ลบตำแหน่งที่เลือก"), Margin = new Padding(0, 0, 6, 0) };
+            var resetPresetsBtn = new Button { Text = Loc.Text("Reset Default (24 Roles)", "คืนค่าเริ่มต้น (24 ตำแหน่งรวม BIM Modeler)") };
+            UiTheme.StyleDangerButton(deletePresetBtn);
+            UiTheme.StyleActionButton(resetPresetsBtn);
+            UiTheme.AlignButtonRow(deletePresetBtn, resetPresetsBtn);
+            deletePresetBtn.Click += (s, e) => RemoveSelectedPresets();
+            resetPresetsBtn.Click += (s, e) => ResetPresetsToDefault();
+            toolbar.Controls.Add(deletePresetBtn);
+            toolbar.Controls.Add(resetPresetsBtn);
+
+            _presetsGrid = CreateGrid(_presetRows);
+            var groupCol = new DataGridViewComboBoxColumn
+            {
+                DataPropertyName = nameof(PresetGridRow.GroupTitle),
+                HeaderText = Loc.Text("Group", "หมวดหมู่"),
+                FillWeight = 26F,
+                MinimumWidth = 170,
+                FlatStyle = FlatStyle.Flat
+            };
+            groupCol.Items.Add(MeetingStandardDirectory.CoreGroupTitle);
+            groupCol.Items.Add(MeetingStandardDirectory.SpecialistGroupTitle);
+            _presetsGrid.Columns.Add(groupCol);
+
+            _presetsGrid.Columns.Add(new DataGridViewTextBoxColumn
+            {
+                DataPropertyName = nameof(PresetGridRow.RoleName),
+                HeaderText = Loc.Text("Role Name", "ตำแหน่งตั้งต้น (Role)"),
+                FillWeight = 28F,
+                MinimumWidth = 160
+            });
+            _presetsGrid.Columns.Add(new DataGridViewTextBoxColumn
+            {
+                DataPropertyName = nameof(PresetGridRow.DepartmentName),
+                HeaderText = Loc.Text("Department", "หน่วยงาน / ฝ่าย"),
+                FillWeight = 34F,
+                MinimumWidth = 180
+            });
+            _presetsGrid.Columns.Add(new DataGridViewTextBoxColumn
+            {
+                DataPropertyName = nameof(PresetGridRow.DisciplineCode),
+                HeaderText = "Code",
+                Width = 76,
+                AutoSizeMode = DataGridViewAutoSizeColumnMode.None
+            });
+
+            _presetsGrid.CellValueChanged += (s, e) =>
+            {
+                if (e.RowIndex >= 0)
+                {
+                    RefreshPresetLookups();
+                    UpdateStatusBar();
+                }
+            };
+
+            tab.Controls.Add(_presetsGrid);
+            tab.Controls.Add(toolbar);
+            tab.Controls.Add(addCard);
+        }
+
+        private void RefreshPresetLookups()
+        {
+            _suppressPresetAutoFill = true;
+            try
+            {
+                var presets = _presetRows.Select(r => r.Entry).Where(e => !string.IsNullOrWhiteSpace(e.RoleName)).ToList();
+
+                _memberPresetCombo.Items.Clear();
+                _memberPresetCombo.Items.Add(Loc.Text(
+                    "-- Pick Master Role Preset (" + presets.Count + ") or type manually --",
+                    "-- เลือกตำแหน่งมาตรฐาน (" + presets.Count + " ตำแหน่ง) หรือพิมพ์เพิ่มเอง --"));
+                foreach (var p in presets)
+                {
+                    _memberPresetCombo.Items.Add(p.RoleName + " — " + p.DepartmentName + " [" + p.DisciplineCode + "]");
+                }
+                _memberPresetCombo.SelectedIndex = 0;
+
+                var roleText = _addRoleBox.Text;
+                _addRoleBox.Items.Clear();
+                foreach (var p in presets)
+                {
+                    _addRoleBox.Items.Add(p.RoleName);
+                }
+                _addRoleBox.Text = roleText;
+
+                var deptText = _addDeptBox.Text;
+                _addDeptBox.Items.Clear();
+                foreach (var d in presets
+                    .Select(p => p.DepartmentName)
+                    .Where(d => !string.IsNullOrWhiteSpace(d))
+                    .Distinct(StringComparer.OrdinalIgnoreCase))
+                {
+                    _addDeptBox.Items.Add(d);
+                }
+                _addDeptBox.Text = deptText;
+            }
+            finally
+            {
+                _suppressPresetAutoFill = false;
+            }
+        }
+
+        private void MemberPresetCombo_SelectedIndexChanged(object sender, EventArgs e)
+        {
+            if (_suppressPresetAutoFill || _memberPresetCombo.SelectedIndex <= 0)
+            {
+                return;
+            }
+
+            var presets = _presetRows.Select(r => r.Entry).Where(p => !string.IsNullOrWhiteSpace(p.RoleName)).ToList();
+            var idx = _memberPresetCombo.SelectedIndex - 1;
+            if (idx < 0 || idx >= presets.Count)
+            {
+                return;
+            }
+
+            var chosen = presets[idx];
+            _suppressPresetAutoFill = true;
+            try
+            {
+                _addRoleBox.Text = chosen.RoleName;
+                _addDeptBox.Text = chosen.DepartmentName;
+                _addCodeBox.Text = chosen.DisciplineCode;
+            }
+            finally
+            {
+                _suppressPresetAutoFill = false;
+            }
+        }
+
+        private void AutoFillQuickAddFromRole()
+        {
+            if (_suppressPresetAutoFill)
+            {
+                return;
+            }
+
+            if (MeetingStandardDirectory.TryFindPresetByRole(
+                    _addRoleBox.Text,
+                    _presetRows.Select(r => r.Entry),
+                    out var matched))
+            {
+                _addDeptBox.Text = matched.DepartmentName;
+                _addCodeBox.Text = matched.DisciplineCode;
+            }
+        }
+
+        private void AddMemberBtn_Click(object sender, EventArgs e)
+        {
+            var name = (_addNameBox.Text ?? string.Empty).Trim();
+            var email = (_addEmailBox.Text ?? string.Empty).Trim();
+            if (name.Length == 0)
+            {
+                MessageBox.Show(
+                    this,
+                    Loc.Text("Please enter Display Name.", "กรุณากรอกชื่อ-สกุล (Display Name)"),
+                    Text,
+                    MessageBoxButtons.OK,
+                    MessageBoxIcon.Warning);
+                _addNameBox.Focus();
+                return;
+            }
+
+            var role = (_addRoleBox.Text ?? string.Empty).Trim();
+            var dept = (_addDeptBox.Text ?? string.Empty).Trim();
+            var code = (_addCodeBox.Text ?? string.Empty).Trim().ToUpperInvariant();
+            if (code.Length == 0)
+            {
+                code = MeetingStandardDirectory.InferDisciplineCode(role, dept);
+            }
+
+            var winUser = (_addWinUserBox.Text ?? string.Empty).Trim();
+            var entry = new TeamMemberEntry
+            {
+                Id = "u_" + Guid.NewGuid().ToString("N").Substring(0, 12),
+                DisplayName = name,
+                Email = email,
+                Role = role,
+                Department = dept,
+                DisciplineCode = code,
+                WindowsUser = winUser,
+                RegisteredVia = "Navisworks",
+                UpdatedAtUtc = DateTime.UtcNow
+            };
+
+            _memberRows.Add(new MemberGridRow(entry, selected: _allowPick));
+            _addNameBox.Clear();
+            _addEmailBox.Clear();
+            _addRoleBox.Text = string.Empty;
+            _addDeptBox.Text = string.Empty;
+            _addCodeBox.Clear();
+            _addWinUserBox.Clear();
+            _memberPresetCombo.SelectedIndex = 0;
+            _addNameBox.Focus();
+            UpdateStatusBar();
+        }
+
+        private void RemoveSelectedMembers()
+        {
+            if (_membersGrid.IsCurrentCellInEditMode)
+            {
+                _membersGrid.EndEdit();
+            }
+
+            var targets = new HashSet<MemberGridRow>();
+            foreach (DataGridViewRow row in _membersGrid.SelectedRows)
+            {
+                if (!row.IsNewRow && row.DataBoundItem is MemberGridRow item)
+                {
+                    targets.Add(item);
+                }
+            }
+
+            if (targets.Count == 0 && _membersGrid.CurrentRow?.DataBoundItem is MemberGridRow cur)
+            {
+                targets.Add(cur);
+            }
+
+            foreach (var item in targets)
+            {
+                _memberRows.Remove(item);
+            }
+
+            UpdateStatusBar();
+        }
+
+        private void AddPresetBtn_Click(object sender, EventArgs e)
+        {
+            var role = (_addPresetRoleBox.Text ?? string.Empty).Trim();
+            if (role.Length == 0)
+            {
+                MessageBox.Show(
+                    this,
+                    Loc.Text("Please enter Preset Role Name.", "กรุณากรอกชื่อตำแหน่งตั้งต้น (Role)"),
+                    Text,
+                    MessageBoxButtons.OK,
+                    MessageBoxIcon.Warning);
+                _addPresetRoleBox.Focus();
+                return;
+            }
+
+            if (_presetRows.Any(p => string.Equals(p.RoleName, role, StringComparison.OrdinalIgnoreCase)))
+            {
+                MessageBox.Show(
+                    this,
+                    Loc.Text("This role already exists in the preset list.", "มีตำแหน่งนี้อยู่ในรายการตั้งต้นแล้ว"),
+                    Text,
+                    MessageBoxButtons.OK,
+                    MessageBoxIcon.Information);
+                return;
+            }
+
+            var groupTitle = _addPresetGroupCombo.SelectedItem as string ?? MeetingStandardDirectory.CoreGroupTitle;
+            var dept = (_addPresetDeptBox.Text ?? string.Empty).Trim();
+            var code = (_addPresetCodeBox.Text ?? string.Empty).Trim().ToUpperInvariant();
+            _presetRows.Add(new PresetGridRow(new RoleDirectoryEntry(groupTitle, role, dept, null, code)));
+
+            _addPresetRoleBox.Clear();
+            _addPresetDeptBox.Clear();
+            _addPresetCodeBox.Clear();
+            RefreshPresetLookups();
+            UpdateStatusBar();
+        }
+
+        private void RemoveSelectedPresets()
+        {
+            if (_presetsGrid.IsCurrentCellInEditMode)
+            {
+                _presetsGrid.EndEdit();
+            }
+
+            var targets = new HashSet<PresetGridRow>();
+            foreach (DataGridViewRow row in _presetsGrid.SelectedRows)
+            {
+                if (!row.IsNewRow && row.DataBoundItem is PresetGridRow item)
+                {
+                    targets.Add(item);
+                }
+            }
+
+            if (targets.Count == 0 && _presetsGrid.CurrentRow?.DataBoundItem is PresetGridRow cur)
+            {
+                targets.Add(cur);
+            }
+
+            foreach (var item in targets)
+            {
+                _presetRows.Remove(item);
+            }
+
+            RefreshPresetLookups();
+            UpdateStatusBar();
+        }
+
+        private void ResetPresetsToDefault()
+        {
+            _presetRows.Clear();
+            foreach (var def in MeetingStandardDirectory.CreateDefaultRolesDirectory())
+            {
+                _presetRows.Add(new PresetGridRow(def));
+            }
+
+            RefreshPresetLookups();
+            UpdateStatusBar();
+        }
+
+        private void SaveButton_Click(object sender, EventArgs e)
+        {
+            _membersGrid?.EndEdit();
+            _presetsGrid?.EndEdit();
+
+            var doc = new TeamDirectoryDocument
+            {
+                Members = _memberRows
+                    .Select(r => r.Entry.Clone())
+                    .Where(m => !string.IsNullOrWhiteSpace(m.DisplayName)
+                        || !string.IsNullOrWhiteSpace(m.Email)
+                        || !string.IsNullOrWhiteSpace(m.WindowsUser))
+                    .ToList(),
+                RolePresets = _presetRows
+                    .Select(r => r.Entry.Clone())
+                    .Where(p => !string.IsNullOrWhiteSpace(p.RoleName))
+                    .ToList(),
+                HasCustomRolePresets = true
+            };
+
+            TeamDirectoryService.SaveFullDirectoryFromNavisworks(doc, _explicitSyncFolder);
+            DirectorySaved = true;
+            PickedMembers = _allowPick
+                ? _memberRows.Where(r => r.Selected).Select(r => r.Entry.Clone()).ToList()
+                : new List<TeamMemberEntry>();
+
+            DialogResult = DialogResult.OK;
+            Close();
+        }
+
+        private void UpdateStatusBar()
+        {
+            var pickedPart = _allowPick
+                ? Loc.TextFormat(" · {0} checked", " · ติ๊กเลือก {0} คน", _memberRows.Count(r => r.Selected))
+                : string.Empty;
+            _statusLabel.Text = Loc.TextFormat(
+                "{0} team member(s) · {1} role preset(s){2}",
+                "สมาชิกในทำเนียบ {0} คน · ตำแหน่งตั้งต้น {1} รายการ{2}",
+                _memberRows.Count,
+                _presetRows.Count,
+                pickedPart);
+        }
+
+        private static Label CreateFieldCaption(string text)
+        {
+            var lbl = UiTheme.CreateFieldCaption(text);
+            lbl.Height = 16;
+            lbl.UseMnemonic = false;
+            return lbl;
+        }
+
+        private static DataGridView CreateGrid(object dataSource)
+        {
+            var grid = new DataGridView
+            {
+                Dock = DockStyle.Fill,
+                AllowUserToAddRows = false,
+                AllowUserToDeleteRows = false,
+                AutoGenerateColumns = false,
+                AutoSizeColumnsMode = DataGridViewAutoSizeColumnsMode.Fill,
+                BackgroundColor = UiTheme.Surface,
+                BorderStyle = BorderStyle.FixedSingle,
+                CellBorderStyle = DataGridViewCellBorderStyle.SingleHorizontal,
+                ColumnHeadersBorderStyle = DataGridViewHeaderBorderStyle.None,
+                ColumnHeadersHeight = 30,
+                ColumnHeadersHeightSizeMode = DataGridViewColumnHeadersHeightSizeMode.DisableResizing,
+                EnableHeadersVisualStyles = false,
+                GridColor = UiTheme.Line,
+                RowHeadersVisible = false,
+                SelectionMode = DataGridViewSelectionMode.FullRowSelect,
+                RowTemplate = { Height = 26 },
+                DataSource = dataSource
+            };
+            grid.ColumnHeadersDefaultCellStyle = new DataGridViewCellStyle
+            {
+                BackColor = UiTheme.SurfaceAlt,
+                ForeColor = UiTheme.Ink3,
+                Font = UiTheme.SmallBoldFont,
+                Padding = new Padding(6, 0, 0, 0)
+            };
+            grid.DefaultCellStyle = new DataGridViewCellStyle
+            {
+                BackColor = UiTheme.Surface,
+                ForeColor = UiTheme.Ink,
+                Font = UiTheme.SmallFont,
+                Padding = new Padding(6, 0, 0, 0),
+                SelectionBackColor = UiTheme.BrandSoft,
+                SelectionForeColor = UiTheme.Ink
+            };
+            return grid;
+        }
+    }
+}

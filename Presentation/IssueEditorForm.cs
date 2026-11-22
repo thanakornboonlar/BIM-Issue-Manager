@@ -10,6 +10,7 @@ using System.Windows.Forms;
 using Autodesk.Navisworks.Api;
 using BIMIssueManager.AddIn.Domain;
 using BIMIssueManager.AddIn.Infrastructure.Attachments;
+using BIMIssueManager.AddIn.Infrastructure.Sync;
 using BIMIssueManager.AddIn.Presentation.Localization;
 
 namespace BIMIssueManager.AddIn.Presentation
@@ -44,6 +45,7 @@ namespace BIMIssueManager.AddIn.Presentation
         private readonly ComboBox _statusComboBox;
         private readonly ComboBox _priorityComboBox;
         private readonly TextBox _assigneeTextBox;
+        private readonly Button _pickAssigneeButton;
         private readonly DateTimePicker _startDatePicker;
         private readonly DateTimePicker _dueDatePicker;
         private readonly TextBox _levelTextBox;
@@ -281,6 +283,13 @@ namespace BIMIssueManager.AddIn.Presentation
                 }
             };
             _assigneeTextBox = new TextBox();
+            _pickAssigneeButton = new Button
+            {
+                AutoSize = true,
+                Text = Loc.Get("Editor.WatchersPick")
+            };
+            UiTheme.StyleActionButton(_pickAssigneeButton);
+            _pickAssigneeButton.Click += PickAssigneeButton_Click;
             _levelTextBox = new TextBox();
             _locationTextBox = new TextBox();
             _rootCauseComboBox = new ComboBox
@@ -761,7 +770,7 @@ namespace BIMIssueManager.AddIn.Presentation
                 3);
             body.Controls.Add(
                 CreateFieldRow(
-                    CreateFieldBlock(Loc.Get("Editor.FieldAssignee"), _assigneeTextBox, new Padding(0, 2, 8, 2)),
+                    CreateAssigneeBlock(),
                     CreateFieldBlock(Loc.Get("Editor.FieldRootCause"), _rootCauseComboBox, new Padding(8, 2, 0, 2))),
                 0,
                 4);
@@ -857,12 +866,117 @@ namespace BIMIssueManager.AddIn.Presentation
             _subtypeComboBox.Text = keepSubtypeText ?? string.Empty;
         }
 
+        private Control CreateAssigneeBlock()
+        {
+            UiTheme.StyleInput(_assigneeTextBox);
+            _assigneeTextBox.Dock = DockStyle.Fill;
+            _assigneeTextBox.Margin = new Padding(0, 2, 6, 0);
+
+            var inputRow = new TableLayoutPanel
+            {
+                BackColor = UiTheme.Canvas,
+                ColumnCount = 2,
+                Dock = DockStyle.Fill,
+                Margin = new Padding(0),
+                RowCount = 1
+            };
+            inputRow.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+            inputRow.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+            inputRow.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+            _pickAssigneeButton.Margin = new Padding(0, 1, 0, 0);
+            inputRow.Controls.Add(_assigneeTextBox, 0, 0);
+            inputRow.Controls.Add(_pickAssigneeButton, 1, 0);
+
+            var block = new TableLayoutPanel
+            {
+                BackColor = UiTheme.Canvas,
+                ColumnCount = 1,
+                Dock = DockStyle.Fill,
+                Margin = new Padding(0, 2, 8, 2),
+                RowCount = 2
+            };
+            block.RowStyles.Add(new RowStyle(SizeType.Absolute, 16));
+            block.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+            block.Controls.Add(UiTheme.CreateFieldCaption(Loc.Get("Editor.FieldAssignee")), 0, 0);
+            block.Controls.Add(inputRow, 0, 1);
+            return block;
+        }
+
+        private void PickAssigneeButton_Click(object sender, EventArgs e)
+        {
+            var members = TeamDirectoryService.Load().Members ?? new List<TeamMemberEntry>();
+            var names = Issue.NormalizeWatchers(
+                members.Select(m => m.DisplayName).Concat(_knownWatchers))
+                .OrderBy(n => n, StringComparer.OrdinalIgnoreCase)
+                .ToList();
+
+            var menu = new ContextMenuStrip { Font = UiTheme.BodyFont, ShowImageMargin = true };
+            if (names.Count == 0)
+            {
+                menu.Items.Add(new ToolStripMenuItem(Loc.Text("No team members yet — type name directly.", "ยังไม่มีรายชื่อในทำเนียบทีม — พิมพ์ชื่อได้โดยตรง"))
+                {
+                    Enabled = false
+                });
+            }
+            else
+            {
+                var currentAssignee = (_assigneeTextBox.Text ?? string.Empty).Trim();
+                foreach (var candidate in names)
+                {
+                    var name = candidate;
+                    var matchedMember = members.FirstOrDefault(m =>
+                        m != null && string.Equals((m.DisplayName ?? string.Empty).Trim(), name, StringComparison.OrdinalIgnoreCase));
+                    var label = matchedMember != null
+                        ? FormatMemberPickerLabel(matchedMember)
+                        : name;
+
+                    var item = new ToolStripMenuItem(label)
+                    {
+                        Checked = string.Equals(currentAssignee, name, StringComparison.OrdinalIgnoreCase)
+                    };
+                    item.Click += (s, args) => _assigneeTextBox.Text = name;
+                    menu.Items.Add(item);
+                }
+            }
+
+            menu.Closed += (s, args) => menu.Dispose();
+            menu.Show(_pickAssigneeButton, new Point(0, _pickAssigneeButton.Height));
+        }
+
+        private static string FormatMemberPickerLabel(TeamMemberEntry member)
+        {
+            if (member == null)
+            {
+                return string.Empty;
+            }
+
+            var suffixParts = new List<string>();
+            if (!string.IsNullOrWhiteSpace(member.DisciplineCode))
+            {
+                suffixParts.Add("[" + member.DisciplineCode + "]");
+            }
+            if (!string.IsNullOrWhiteSpace(member.Role))
+            {
+                suffixParts.Add(member.Role);
+            }
+            if (!string.IsNullOrWhiteSpace(member.Email))
+            {
+                suffixParts.Add(member.Email);
+            }
+
+            return suffixParts.Count == 0
+                ? member.DisplayName
+                : member.DisplayName + " — " + string.Join(" · ", suffixParts);
+        }
+
         private void PickWatchersButton_Click(object sender, EventArgs e)
         {
+            var members = TeamDirectoryService.Load().Members ?? new List<TeamMemberEntry>();
             var currentWatchers = new HashSet<string>(
                 Issue.ParseWatchersText(_watchersTextBox.Text),
                 StringComparer.OrdinalIgnoreCase);
-            var candidates = Issue.NormalizeWatchers(_knownWatchers.Concat(currentWatchers))
+            var candidates = Issue.NormalizeWatchers(
+                members.Select(m => m.DisplayName).Concat(_knownWatchers).Concat(currentWatchers))
                 .OrderBy(name => name, StringComparer.OrdinalIgnoreCase)
                 .ToList();
 
@@ -880,7 +994,13 @@ namespace BIMIssueManager.AddIn.Presentation
                 foreach (var candidate in candidates)
                 {
                     var name = candidate;
-                    var item = new ToolStripMenuItem(name)
+                    var matchedMember = members.FirstOrDefault(m =>
+                        m != null && string.Equals((m.DisplayName ?? string.Empty).Trim(), name, StringComparison.OrdinalIgnoreCase));
+                    var label = matchedMember != null
+                        ? FormatMemberPickerLabel(matchedMember)
+                        : name;
+
+                    var item = new ToolStripMenuItem(label)
                     {
                         Checked = currentWatchers.Contains(name),
                         CheckOnClick = true

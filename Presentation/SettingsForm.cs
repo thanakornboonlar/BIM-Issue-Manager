@@ -1,8 +1,11 @@
 using System;
+using System.Collections.Generic;
 using System.Drawing;
 using System.Globalization;
+using System.Linq;
 using System.Windows.Forms;
 using BIMIssueManager.AddIn.Domain;
+using BIMIssueManager.AddIn.Infrastructure.Sync;
 using BIMIssueManager.AddIn.Presentation.Localization;
 
 namespace BIMIssueManager.AddIn.Presentation
@@ -21,6 +24,10 @@ namespace BIMIssueManager.AddIn.Presentation
         private AppLanguage _selectedLanguage;
         private DateCalendarMode _selectedDateMode;
         private string _selectedUserDisplayName;
+        private string _selectedUserEmail;
+        private string _selectedUserRole;
+        private string _selectedUserDepartment;
+        private string _selectedUserDisciplineCode;
         private string _selectedSideAColorHex;
         private string _selectedSideBColorHex;
         private ClashIsolateMode _selectedIsolateMode;
@@ -29,10 +36,12 @@ namespace BIMIssueManager.AddIn.Presentation
         private double? _selectedPushpinDistance;
         private bool _updatingLanguageSelection;
         private bool _updatingDisplayControls;
+        private bool _updatingTeamControls;
 
         private TabControl _tabControl;
         private TabPage _generalTab;
         private TabPage _displayTab;
+        private TabPage _teamTab;
 
         private Panel _englishCard;
         private Panel _thaiCard;
@@ -78,6 +87,25 @@ namespace BIMIssueManager.AddIn.Presentation
         private Button _saveButton;
         private Button _cancelButton;
 
+        private Label _selfSectionLabel;
+        private Label _winUserLabel;
+        private TextBox _winUserTextBox;
+        private Label _teamDisplayNameLabel;
+        private TextBox _teamDisplayNameTextBox;
+        private Label _selfEmailLabel;
+        private TextBox _selfEmailTextBox;
+        private Label _selfRoleLabel;
+        private ComboBox _selfRoleComboBox;
+        private Label _selfDeptLabel;
+        private ComboBox _selfDeptComboBox;
+        private Label _selfCodeLabel;
+        private TextBox _selfCodeTextBox;
+        private Label _teamDirectoryCaptionLabel;
+        private Label _teamGovernanceHintLabel;
+        private Button _manageTeamButton;
+        private DataGridView _teamReadOnlyGrid;
+        private IList<RoleDirectoryEntry> _cachedRolePresets = new List<RoleDirectoryEntry>();
+
         public AppSettings ResultSettings { get; private set; }
 
         public SettingsForm()
@@ -86,6 +114,10 @@ namespace BIMIssueManager.AddIn.Presentation
             _selectedLanguage = current.Language;
             _selectedDateMode = current.DateCalendarMode;
             _selectedUserDisplayName = current.UserDisplayName ?? string.Empty;
+            _selectedUserEmail = current.UserEmail ?? string.Empty;
+            _selectedUserRole = current.UserRole ?? string.Empty;
+            _selectedUserDepartment = current.UserDepartment ?? string.Empty;
+            _selectedUserDisciplineCode = current.UserDisciplineCode ?? string.Empty;
             _selectedSideAColorHex = current.ClashSideAColorHex;
             _selectedSideBColorHex = current.ClashSideBColorHex;
             _selectedIsolateMode = current.DefaultClashIsolateMode;
@@ -103,6 +135,7 @@ namespace BIMIssueManager.AddIn.Presentation
             UiTheme.ApplyForm(this);
 
             BuildLayout();
+            LoadTeamDirectoryTabData();
             SyncDisplayControlsFromState();
             UpdatePreviewAndLabels();
         }
@@ -166,12 +199,15 @@ namespace BIMIssueManager.AddIn.Presentation
 
             _generalTab = new TabPage { BackColor = UiTheme.Canvas, Padding = new Padding(8) };
             _displayTab = new TabPage { BackColor = UiTheme.Canvas, Padding = new Padding(8) };
+            _teamTab = new TabPage { BackColor = UiTheme.Canvas, Padding = new Padding(8) };
 
             BuildGeneralTab(_generalTab);
             BuildDisplayTab(_displayTab);
+            BuildTeamTab(_teamTab);
 
             _tabControl.TabPages.Add(_generalTab);
             _tabControl.TabPages.Add(_displayTab);
+            _tabControl.TabPages.Add(_teamTab);
             _tabControl.SelectedIndexChanged += (sender, args) =>
             {
                 if (_resetDisplayButton != null)
@@ -254,7 +290,15 @@ namespace BIMIssueManager.AddIn.Presentation
                 var next = Loc.GetCurrentSettings().Clone();
                 next.Language = _selectedLanguage;
                 next.DateCalendarMode = _selectedDateMode;
-                next.UserDisplayName = (_userDisplayNameTextBox?.Text ?? _selectedUserDisplayName ?? string.Empty).Trim();
+                next.UserDisplayName = (_teamDisplayNameTextBox?.Text ?? _userDisplayNameTextBox?.Text ?? _selectedUserDisplayName ?? string.Empty).Trim();
+                next.UserEmail = (_selfEmailTextBox?.Text ?? _selectedUserEmail ?? string.Empty).Trim();
+                next.UserRole = (_selfRoleComboBox?.Text ?? _selectedUserRole ?? string.Empty).Trim();
+                next.UserDepartment = (_selfDeptComboBox?.Text ?? _selectedUserDepartment ?? string.Empty).Trim();
+                next.UserDisciplineCode = (_selfCodeTextBox?.Text ?? _selectedUserDisciplineCode ?? string.Empty).Trim().ToUpperInvariant();
+                if (string.IsNullOrWhiteSpace(next.UserDisciplineCode) && !string.IsNullOrWhiteSpace(next.UserRole))
+                {
+                    next.UserDisciplineCode = MeetingStandardDirectory.InferDisciplineCode(next.UserRole, next.UserDepartment);
+                }
                 next.ClashSideAColorHex = _selectedSideAColorHex;
                 next.ClashSideBColorHex = _selectedSideBColorHex;
                 next.DefaultClashIsolateMode = _selectedIsolateMode;
@@ -263,6 +307,7 @@ namespace BIMIssueManager.AddIn.Presentation
                 next.DefaultPushpinDistanceMeters = _selectedPushpinDistance;
                 ResultSettings = next;
                 Loc.ApplySettings(ResultSettings, persist: true);
+                PersistSelfProfileToTeamDirectory(ResultSettings);
                 DialogResult = DialogResult.OK;
                 Close();
             };
@@ -451,7 +496,24 @@ namespace BIMIssueManager.AddIn.Presentation
             UiTheme.StyleInput(_userDisplayNameTextBox);
             _userDisplayNameTextBox.TextChanged += (sender, args) =>
             {
+                if (_updatingTeamControls)
+                {
+                    return;
+                }
+
                 _selectedUserDisplayName = _userDisplayNameTextBox.Text ?? string.Empty;
+                _updatingTeamControls = true;
+                try
+                {
+                    if (_teamDisplayNameTextBox != null && _teamDisplayNameTextBox.Text != _selectedUserDisplayName)
+                    {
+                        _teamDisplayNameTextBox.Text = _selectedUserDisplayName;
+                    }
+                }
+                finally
+                {
+                    _updatingTeamControls = false;
+                }
                 UpdateUserIdentityHint();
             };
 
@@ -725,6 +787,401 @@ namespace BIMIssueManager.AddIn.Presentation
             layout.Controls.Add(clashCard, 0, 0);
             layout.Controls.Add(pushpinCard, 0, 1);
             page.Controls.Add(layout);
+        }
+
+        private void BuildTeamTab(TabPage page)
+        {
+            var layout = new TableLayoutPanel
+            {
+                BackColor = UiTheme.Canvas,
+                ColumnCount = 1,
+                Dock = DockStyle.Fill,
+                RowCount = 2
+            };
+            layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100F));
+            layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 168F));
+            layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100F));
+
+            // 1. Self Profile Card (editable in both Revit and Navisworks)
+            var selfCard = CreateSectionCard(out _selfSectionLabel, out TableLayoutPanel selfContainer);
+            var selfGrid = new TableLayoutPanel
+            {
+                BackColor = UiTheme.Surface,
+                ColumnCount = 4,
+                Dock = DockStyle.Fill,
+                Margin = new Padding(0, 4, 0, 0),
+                RowCount = 3
+            };
+            selfGrid.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 112F));
+            selfGrid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50F));
+            selfGrid.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 120F));
+            selfGrid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50F));
+            for (var r = 0; r < 3; r++)
+            {
+                selfGrid.RowStyles.Add(new RowStyle(SizeType.Absolute, 36F));
+            }
+
+            _winUserLabel = CreateTeamFormLabel();
+            _winUserTextBox = new TextBox
+            {
+                Dock = DockStyle.Fill,
+                ReadOnly = true,
+                BackColor = UiTheme.SurfaceAlt,
+                Margin = new Padding(0, 4, 10, 4),
+                Text = TeamDirectoryService.GetCurrentWindowsUser()
+            };
+            UiTheme.StyleInput(_winUserTextBox);
+
+            _teamDisplayNameLabel = CreateTeamFormLabel();
+            _teamDisplayNameTextBox = new TextBox
+            {
+                Dock = DockStyle.Fill,
+                MaxLength = 80,
+                Margin = new Padding(0, 4, 0, 4),
+                Text = _selectedUserDisplayName ?? string.Empty
+            };
+            UiTheme.StyleInput(_teamDisplayNameTextBox);
+            _teamDisplayNameTextBox.TextChanged += (s, e) =>
+            {
+                if (_updatingTeamControls)
+                {
+                    return;
+                }
+
+                _selectedUserDisplayName = _teamDisplayNameTextBox.Text ?? string.Empty;
+                _updatingTeamControls = true;
+                try
+                {
+                    if (_userDisplayNameTextBox != null && _userDisplayNameTextBox.Text != _selectedUserDisplayName)
+                    {
+                        _userDisplayNameTextBox.Text = _selectedUserDisplayName;
+                    }
+                }
+                finally
+                {
+                    _updatingTeamControls = false;
+                }
+                UpdateUserIdentityHint();
+            };
+
+            _selfEmailLabel = CreateTeamFormLabel();
+            _selfEmailTextBox = new TextBox
+            {
+                Dock = DockStyle.Fill,
+                MaxLength = 120,
+                Margin = new Padding(0, 4, 10, 4),
+                Text = _selectedUserEmail ?? string.Empty
+            };
+            UiTheme.StyleInput(_selfEmailTextBox);
+
+            _selfCodeLabel = CreateTeamFormLabel();
+            _selfCodeTextBox = new TextBox
+            {
+                Dock = DockStyle.Fill,
+                MaxLength = 16,
+                Margin = new Padding(0, 4, 0, 4),
+                Text = _selectedUserDisciplineCode ?? string.Empty
+            };
+            UiTheme.StyleInput(_selfCodeTextBox);
+
+            _selfRoleLabel = CreateTeamFormLabel();
+            _selfRoleComboBox = new ComboBox
+            {
+                Dock = DockStyle.Fill,
+                DropDownStyle = ComboBoxStyle.DropDown,
+                Margin = new Padding(0, 4, 10, 4),
+                Text = _selectedUserRole ?? string.Empty
+            };
+            UiTheme.StyleInput(_selfRoleComboBox);
+            _selfRoleComboBox.SelectedIndexChanged += (s, e) => AutoFillSelfRoleFromPreset();
+            _selfRoleComboBox.TextChanged += (s, e) => AutoFillSelfRoleFromPreset();
+
+            _selfDeptLabel = CreateTeamFormLabel();
+            _selfDeptComboBox = new ComboBox
+            {
+                Dock = DockStyle.Fill,
+                DropDownStyle = ComboBoxStyle.DropDown,
+                Margin = new Padding(0, 4, 0, 4),
+                Text = _selectedUserDepartment ?? string.Empty
+            };
+            UiTheme.StyleInput(_selfDeptComboBox);
+
+            selfGrid.Controls.Add(_winUserLabel, 0, 0);
+            selfGrid.Controls.Add(_winUserTextBox, 1, 0);
+            selfGrid.Controls.Add(_teamDisplayNameLabel, 2, 0);
+            selfGrid.Controls.Add(_teamDisplayNameTextBox, 3, 0);
+            selfGrid.Controls.Add(_selfEmailLabel, 0, 1);
+            selfGrid.Controls.Add(_selfEmailTextBox, 1, 1);
+            selfGrid.Controls.Add(_selfCodeLabel, 2, 1);
+            selfGrid.Controls.Add(_selfCodeTextBox, 3, 1);
+            selfGrid.Controls.Add(_selfRoleLabel, 0, 2);
+            selfGrid.Controls.Add(_selfRoleComboBox, 1, 2);
+            selfGrid.Controls.Add(_selfDeptLabel, 2, 2);
+            selfGrid.Controls.Add(_selfDeptComboBox, 3, 2);
+
+            selfContainer.Controls.Add(selfGrid, 0, 1);
+
+            // 2. Shared Team Directory Card (Full manager in Navisworks vs Read-Only teammate table in Revit)
+            var dirCard = CreateSectionCard(out _teamDirectoryCaptionLabel, out TableLayoutPanel dirContainer);
+            var dirLayout = new TableLayoutPanel
+            {
+                BackColor = UiTheme.Surface,
+                ColumnCount = 1,
+                Dock = DockStyle.Fill,
+                Margin = new Padding(0, 4, 0, 0),
+                RowCount = 2
+            };
+            dirLayout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+            dirLayout.RowStyles.Add(new RowStyle(SizeType.Percent, 100F));
+
+            var dirTopBar = new TableLayoutPanel
+            {
+                BackColor = UiTheme.Surface,
+                ColumnCount = 2,
+                Dock = DockStyle.Top,
+                AutoSize = true,
+                Margin = new Padding(0, 0, 0, 6),
+                RowCount = 1
+            };
+            dirTopBar.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100F));
+            dirTopBar.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+
+            _teamGovernanceHintLabel = new Label
+            {
+                Dock = DockStyle.Fill,
+                AutoSize = true,
+                MaximumSize = new Size(420, 0),
+                Font = UiTheme.SmallFont,
+                ForeColor = UiTheme.Ink2,
+                TextAlign = ContentAlignment.MiddleLeft,
+                UseMnemonic = false
+            };
+
+            _manageTeamButton = new Button
+            {
+                AutoSize = true,
+                Margin = new Padding(8, 0, 0, 0),
+                Visible = false
+            };
+            UiTheme.StylePrimaryButton(_manageTeamButton);
+            UiTheme.AlignButtonRow(_manageTeamButton);
+
+#if !BIM_REVIT_ADDIN
+            _manageTeamButton.Visible = true;
+            _manageTeamButton.Click += (s, e) =>
+            {
+                using (var mgr = new TeamDirectoryManagerForm(allowPick: false, initialTabIndex: 0))
+                {
+                    if (mgr.ShowDialog(this) == DialogResult.OK)
+                    {
+                        LoadTeamDirectoryTabData();
+                    }
+                }
+            };
+#endif
+
+            dirTopBar.Controls.Add(_teamGovernanceHintLabel, 0, 0);
+            dirTopBar.Controls.Add(_manageTeamButton, 1, 0);
+
+            _teamReadOnlyGrid = new DataGridView
+            {
+                Dock = DockStyle.Fill,
+                AllowUserToAddRows = false,
+                AllowUserToDeleteRows = false,
+                ReadOnly = true,
+                AutoGenerateColumns = true,
+                AutoSizeColumnsMode = DataGridViewAutoSizeColumnsMode.Fill,
+                BackgroundColor = UiTheme.Surface,
+                BorderStyle = BorderStyle.FixedSingle,
+                CellBorderStyle = DataGridViewCellBorderStyle.SingleHorizontal,
+                ColumnHeadersBorderStyle = DataGridViewHeaderBorderStyle.None,
+                ColumnHeadersHeight = 26,
+                EnableHeadersVisualStyles = false,
+                GridColor = UiTheme.Line,
+                RowHeadersVisible = false,
+                SelectionMode = DataGridViewSelectionMode.FullRowSelect
+            };
+            _teamReadOnlyGrid.ColumnHeadersDefaultCellStyle = new DataGridViewCellStyle
+            {
+                BackColor = UiTheme.SurfaceAlt,
+                ForeColor = UiTheme.Ink3,
+                Font = UiTheme.SmallBoldFont
+            };
+            _teamReadOnlyGrid.DefaultCellStyle = new DataGridViewCellStyle
+            {
+                BackColor = UiTheme.Surface,
+                ForeColor = UiTheme.Ink,
+                Font = UiTheme.SmallFont,
+                SelectionBackColor = UiTheme.BrandSoft,
+                SelectionForeColor = UiTheme.Ink
+            };
+
+            dirLayout.Controls.Add(dirTopBar, 0, 0);
+            dirLayout.Controls.Add(_teamReadOnlyGrid, 0, 1);
+            dirContainer.Controls.Add(dirLayout, 0, 1);
+
+            layout.Controls.Add(selfCard, 0, 0);
+            layout.Controls.Add(dirCard, 0, 1);
+            page.Controls.Add(layout);
+        }
+
+        private static Label CreateTeamFormLabel()
+        {
+            return new Label
+            {
+                AutoEllipsis = true,
+                Dock = DockStyle.Fill,
+                Font = UiTheme.SmallBoldFont,
+                ForeColor = UiTheme.Ink2,
+                TextAlign = ContentAlignment.MiddleLeft,
+                UseMnemonic = false
+            };
+        }
+
+        private void LoadTeamDirectoryTabData()
+        {
+            var doc = TeamDirectoryService.Load();
+            _cachedRolePresets = (doc.RolePresets != null && doc.RolePresets.Count > 0)
+                ? doc.RolePresets
+                : MeetingStandardDirectory.CreateDefaultRolesDirectory();
+
+            _updatingTeamControls = true;
+            try
+            {
+                _selfRoleComboBox.Items.Clear();
+                foreach (var p in _cachedRolePresets)
+                {
+                    if (p != null && !string.IsNullOrWhiteSpace(p.RoleName))
+                    {
+                        _selfRoleComboBox.Items.Add(p.RoleName);
+                    }
+                }
+
+                _selfDeptComboBox.Items.Clear();
+                foreach (var d in _cachedRolePresets
+                    .Select(p => p?.DepartmentName)
+                    .Where(d => !string.IsNullOrWhiteSpace(d))
+                    .Distinct(StringComparer.OrdinalIgnoreCase))
+                {
+                    _selfDeptComboBox.Items.Add(d);
+                }
+
+                var self = TeamDirectoryService.FindSelfMember(doc);
+                if (self != null)
+                {
+                    if (string.IsNullOrWhiteSpace(_teamDisplayNameTextBox.Text))
+                    {
+                        _teamDisplayNameTextBox.Text = self.DisplayName;
+                        _selectedUserDisplayName = self.DisplayName;
+                        if (_userDisplayNameTextBox != null)
+                        {
+                            _userDisplayNameTextBox.Text = self.DisplayName;
+                        }
+                    }
+                    if (string.IsNullOrWhiteSpace(_selfEmailTextBox.Text)) _selfEmailTextBox.Text = self.Email;
+                    if (string.IsNullOrWhiteSpace(_selfRoleComboBox.Text)) _selfRoleComboBox.Text = self.Role;
+                    if (string.IsNullOrWhiteSpace(_selfDeptComboBox.Text)) _selfDeptComboBox.Text = self.Department;
+                    if (string.IsNullOrWhiteSpace(_selfCodeTextBox.Text)) _selfCodeTextBox.Text = self.DisciplineCode;
+                }
+
+                if (_teamReadOnlyGrid != null)
+                {
+                    _teamReadOnlyGrid.DataSource = (doc.Members ?? new List<TeamMemberEntry>())
+                        .Select(m => new
+                        {
+                            Name = m.DisplayName,
+                            Role = m.Role,
+                            Department = m.Department,
+                            Email = m.Email,
+                            Code = m.DisciplineCode,
+                            WinUser = m.WindowsUser
+                        })
+                        .ToList();
+                }
+            }
+            finally
+            {
+                _updatingTeamControls = false;
+            }
+        }
+
+        private void AutoFillSelfRoleFromPreset()
+        {
+            if (_updatingTeamControls)
+            {
+                return;
+            }
+
+            if (MeetingStandardDirectory.TryFindPresetByRole(
+                    _selfRoleComboBox?.Text,
+                    _cachedRolePresets,
+                    out var matched))
+            {
+                _updatingTeamControls = true;
+                try
+                {
+                    if (_selfDeptComboBox != null) _selfDeptComboBox.Text = matched.DepartmentName;
+                    if (_selfCodeTextBox != null) _selfCodeTextBox.Text = matched.DisciplineCode;
+                }
+                finally
+                {
+                    _updatingTeamControls = false;
+                }
+            }
+        }
+
+        private static void PersistSelfProfileToTeamDirectory(AppSettings savedSettings)
+        {
+            if (savedSettings == null)
+            {
+                return;
+            }
+
+            if (string.IsNullOrWhiteSpace(savedSettings.UserDisplayName)
+                && string.IsNullOrWhiteSpace(savedSettings.UserEmail)
+                && string.IsNullOrWhiteSpace(savedSettings.UserRole)
+                && string.IsNullOrWhiteSpace(savedSettings.UserDepartment))
+            {
+                return;
+            }
+
+            var selfEntry = new TeamMemberEntry
+            {
+                DisplayName = string.IsNullOrWhiteSpace(savedSettings.UserDisplayName)
+                    ? Environment.UserName
+                    : savedSettings.UserDisplayName.Trim(),
+                Email = savedSettings.UserEmail ?? string.Empty,
+                Role = savedSettings.UserRole ?? string.Empty,
+                Department = savedSettings.UserDepartment ?? string.Empty,
+                DisciplineCode = savedSettings.UserDisciplineCode ?? string.Empty,
+                WindowsUser = TeamDirectoryService.GetCurrentWindowsUser()
+            };
+
+#if BIM_REVIT_ADDIN
+            TeamDirectoryService.UpsertSelfFromRevit(selfEntry);
+#else
+            var doc = TeamDirectoryService.Load();
+            var existing = TeamDirectoryService.FindSelfMember(doc, selfEntry.WindowsUser);
+            if (existing != null)
+            {
+                existing.DisplayName = selfEntry.DisplayName;
+                existing.Email = selfEntry.Email;
+                existing.Role = selfEntry.Role;
+                existing.Department = selfEntry.Department;
+                existing.DisciplineCode = selfEntry.DisciplineCode;
+                existing.RegisteredVia = string.IsNullOrWhiteSpace(existing.RegisteredVia) ? "Navisworks" : existing.RegisteredVia;
+                existing.UpdatedAtUtc = DateTime.UtcNow;
+            }
+            else
+            {
+                selfEntry.Id = "u_" + Guid.NewGuid().ToString("N").Substring(0, 12);
+                selfEntry.RegisteredVia = "Navisworks";
+                selfEntry.UpdatedAtUtc = DateTime.UtcNow;
+                doc.Members.Add(selfEntry);
+            }
+
+            TeamDirectoryService.SaveFullDirectoryFromNavisworks(doc);
+#endif
         }
 
         private Panel CreateColorPickerTile(
@@ -1040,6 +1497,25 @@ namespace BIMIssueManager.AddIn.Presentation
             _subheadingLabel.Text = dict["Settings.Subheading"];
             _generalTab.Text = dict["Settings.TabGeneral"];
             _displayTab.Text = dict["Settings.TabDisplay"];
+            if (_teamTab != null) _teamTab.Text = dict["Settings.TabTeam"];
+
+            if (_selfSectionLabel != null) _selfSectionLabel.Text = dict["Settings.UserSection"];
+            if (_winUserLabel != null) _winUserLabel.Text = dict["Settings.WinUserLabel"];
+            if (_teamDisplayNameLabel != null) _teamDisplayNameLabel.Text = dict["Settings.UserDisplayNameLabel"];
+            if (_selfEmailLabel != null) _selfEmailLabel.Text = dict["Settings.UserEmailLabel"];
+            if (_selfRoleLabel != null) _selfRoleLabel.Text = dict["Settings.UserRoleLabel"];
+            if (_selfDeptLabel != null) _selfDeptLabel.Text = dict["Settings.UserDeptLabel"];
+            if (_selfCodeLabel != null) _selfCodeLabel.Text = dict["Settings.UserCodeLabel"];
+            if (_teamDirectoryCaptionLabel != null) _teamDirectoryCaptionLabel.Text = dict["Settings.TabTeam"];
+            if (_manageTeamButton != null) _manageTeamButton.Text = dict["Settings.ManageTeamButton"];
+            if (_teamGovernanceHintLabel != null)
+            {
+#if BIM_REVIT_ADDIN
+                _teamGovernanceHintLabel.Text = dict["Settings.RevitTeamLockHint"];
+#else
+                _teamGovernanceHintLabel.Text = dict["Settings.NavisTeamManageHint"];
+#endif
+            }
 
             _langSectionLabel.Text = dict["Settings.LanguageSection"];
             _dateSectionLabel.Text = dict["Settings.DateSection"];

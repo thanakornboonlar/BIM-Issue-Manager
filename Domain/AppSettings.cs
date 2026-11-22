@@ -82,6 +82,10 @@ namespace BIMIssueManager.AddIn.Domain
         public string ReportPreparedBy { get; set; } = string.Empty;
         public string ReportLogoPath { get; set; } = string.Empty;
         public string UserDisplayName { get; set; } = string.Empty;
+        public string UserEmail { get; set; } = string.Empty;
+        public string UserRole { get; set; } = string.Empty;
+        public string UserDepartment { get; set; } = string.Empty;
+        public string UserDisciplineCode { get; set; } = string.Empty;
         public DatabaseStorageMode StorageMode { get; set; } = DatabaseStorageMode.LocalAppData;
         public string SharedStorageRootPath { get; set; } = string.Empty;
         public List<OneDriveSyncBinding> OneDriveSyncBindings { get; set; } = new List<OneDriveSyncBinding>();
@@ -164,6 +168,10 @@ namespace BIMIssueManager.AddIn.Domain
                 ReportPreparedBy = ReportPreparedBy ?? string.Empty,
                 ReportLogoPath = ReportLogoPath ?? string.Empty,
                 UserDisplayName = UserDisplayName ?? string.Empty,
+                UserEmail = UserEmail ?? string.Empty,
+                UserRole = UserRole ?? string.Empty,
+                UserDepartment = UserDepartment ?? string.Empty,
+                UserDisciplineCode = UserDisciplineCode ?? string.Empty,
                 StorageMode = StorageMode,
                 SharedStorageRootPath = SharedStorageRootPath ?? string.Empty,
                 OneDriveSyncBindings = (OneDriveSyncBindings ?? new List<OneDriveSyncBinding>())
