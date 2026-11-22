@@ -441,7 +441,8 @@ namespace BIMIssueManager.AddIn.Infrastructure.Backup
                             "RootCause", "PinX", "PinY", "PinZ",
                             "IssueType", "IssueSubtype", "StartDate", "IsPublished",
                             "CoordinateMode", "PinMetersX", "PinMetersY", "PinMetersZ",
-                            "CameraJson", "ElementRefsJson"
+                            "CameraJson", "ElementRefsJson",
+                            "CreatedBy", "UpdatedBy", "ClosedBy", "ClosedAtUtc"
                         }
                     },
                     {

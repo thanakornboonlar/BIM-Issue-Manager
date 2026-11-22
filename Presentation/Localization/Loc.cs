@@ -33,6 +33,14 @@ namespace BIMIssueManager.AddIn.Presentation.Localization
 
         public static bool IsThai => CurrentLanguage == AppLanguage.Thai;
 
+        public static string ResolveActorName()
+        {
+            EnsureInitialized();
+            return _current != null
+                ? _current.ResolveActorName()
+                : (string.IsNullOrWhiteSpace(Environment.UserName) ? "User" : Environment.UserName.Trim());
+        }
+
         public static AppSettings GetCurrentSettings()
         {
             EnsureInitialized();

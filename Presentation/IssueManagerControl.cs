@@ -3284,7 +3284,7 @@ namespace BIMIssueManager.AddIn.Presentation
             {
                 try
                 {
-                    _database.AddComment(issue.Id, body, Environment.UserName);
+                    _database.AddComment(issue.Id, body, Loc.ResolveActorName());
                     _commentInputTextBox.Clear();
                 }
                 finally
@@ -4643,6 +4643,9 @@ namespace BIMIssueManager.AddIn.Presentation
                 || ContainsText(issue.IssueSubtype, searchText)
                 || ContainsText(Loc.IssueSubtypeLabel(issue.IssueSubtype), searchText)
                 || ContainsText(issue.WatchersDisplay, searchText)
+                || ContainsText(issue.CreatedBy, searchText)
+                || ContainsText(issue.UpdatedBy, searchText)
+                || ContainsText(issue.ClosedBy, searchText)
                 || MatchesCustomFieldSearch(issue, searchText);
         }
 
@@ -6012,8 +6015,36 @@ namespace BIMIssueManager.AddIn.Presentation
             _locationValue.Text = string.IsNullOrWhiteSpace(issue.Location)
                 ? Loc.Get("Common.NotSet")
                 : issue.Location;
-            _createdValue.Text = Loc.FormatLocalDateTime(issue.CreatedAtUtc);
-            _updatedValue.Text = Loc.FormatLocalDateTime(issue.UpdatedAtUtc);
+            var createdStamp = Loc.FormatLocalDateTime(issue.CreatedAtUtc);
+            _createdValue.Text = string.IsNullOrWhiteSpace(issue.CreatedBy)
+                ? createdStamp
+                : string.Format(CultureInfo.CurrentCulture, "{0} · {1}", createdStamp, issue.CreatedBy);
+
+            if (issue.Status == IssueStatus.Closed)
+            {
+                if (_updatedCaptionLabel != null)
+                {
+                    _updatedCaptionLabel.Text = Loc.Get("Detail.Closed");
+                }
+
+                var closedStamp = Loc.FormatLocalDateTime(issue.ClosedAtUtc ?? issue.UpdatedAtUtc);
+                var closedActor = !string.IsNullOrWhiteSpace(issue.ClosedBy) ? issue.ClosedBy : issue.UpdatedBy;
+                _updatedValue.Text = string.IsNullOrWhiteSpace(closedActor)
+                    ? closedStamp
+                    : string.Format(CultureInfo.CurrentCulture, "{0} · {1}", closedStamp, closedActor);
+            }
+            else
+            {
+                if (_updatedCaptionLabel != null)
+                {
+                    _updatedCaptionLabel.Text = Loc.Get("Detail.Updated");
+                }
+
+                var updatedStamp = Loc.FormatLocalDateTime(issue.UpdatedAtUtc);
+                _updatedValue.Text = string.IsNullOrWhiteSpace(issue.UpdatedBy)
+                    ? updatedStamp
+                    : string.Format(CultureInfo.CurrentCulture, "{0} · {1}", updatedStamp, issue.UpdatedBy);
+            }
             _dueDateValue.Text = issue.DueDate.HasValue
                 ? Loc.FormatShortDate(issue.DueDate.Value)
                 : Loc.Get("Common.NotSet");

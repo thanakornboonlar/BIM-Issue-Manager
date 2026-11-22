@@ -114,6 +114,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.Settings
                 settings.ReportDocumentCode = root["ReportDocumentCode"]?.InnerText ?? string.Empty;
                 settings.ReportPreparedBy = root["ReportPreparedBy"]?.InnerText ?? string.Empty;
                 settings.ReportLogoPath = root["ReportLogoPath"]?.InnerText ?? string.Empty;
+                settings.UserDisplayName = root["UserDisplayName"]?.InnerText?.Trim() ?? string.Empty;
 
                 var storageModeText = root["StorageMode"]?.InnerText?.Trim();
                 if (!string.IsNullOrWhiteSpace(storageModeText)
@@ -229,6 +230,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.Settings
                     writer.WriteElementString("ReportDocumentCode", settings.ReportDocumentCode ?? string.Empty);
                     writer.WriteElementString("ReportPreparedBy", settings.ReportPreparedBy ?? string.Empty);
                     writer.WriteElementString("ReportLogoPath", settings.ReportLogoPath ?? string.Empty);
+                    writer.WriteElementString("UserDisplayName", settings.UserDisplayName ?? string.Empty);
                     writer.WriteElementString("StorageMode", settings.StorageMode.ToString());
                     writer.WriteElementString("SharedStorageRootPath", settings.SharedStorageRootPath ?? string.Empty);
                     writer.WriteStartElement("OneDriveSyncBindings");

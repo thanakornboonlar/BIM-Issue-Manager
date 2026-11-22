@@ -17,7 +17,7 @@ namespace BIMIssueManager.RegressionTests
             var path = Path.Combine(scope.Root, Guid.NewGuid().ToString("N") + ".db");
             var scripts = Directory.GetFiles(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "Fixtures"), "*.sql")
                 .OrderBy(file => file, StringComparer.Ordinal).ToArray();
-            Equal(19, scripts.Length);
+            Equal(20, scripts.Length);
             for (var schema = 1; schema <= version; schema++)
             {
                 Execute(path, File.ReadAllText(scripts[schema - 1]));
@@ -85,8 +85,8 @@ namespace BIMIssueManager.RegressionTests
 
         private static void AssertCurrent(string path)
         {
-            Equal(19, IssueDatabase.CurrentSchemaVersion);
-            Equal(19L, Scalar(path, "SELECT Version FROM SchemaInfo"));
+            Equal(20, IssueDatabase.CurrentSchemaVersion);
+            Equal(20L, Scalar(path, "SELECT Version FROM SchemaInfo"));
             Equal("ok", Scalar(path, "PRAGMA integrity_check;"));
             Equal(1L, Scalar(path, "SELECT COUNT(*) FROM sqlite_master WHERE name='ClashTestSnapshots'"));
             var columns = new System.Collections.Generic.HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -102,9 +102,9 @@ namespace BIMIssueManager.RegressionTests
                     }
                 }
             }
-            foreach (var col in new[] { "CoordinateMode", "PinMetersX", "PinMetersY", "PinMetersZ", "CameraJson", "ElementRefsJson" })
+            foreach (var col in new[] { "CoordinateMode", "PinMetersX", "PinMetersY", "PinMetersZ", "CameraJson", "ElementRefsJson", "CreatedBy", "UpdatedBy", "ClosedBy", "ClosedAtUtc" })
             {
-                True(columns.Contains(col), "Missing v19 column: " + col);
+                True(columns.Contains(col), "Missing v20 column: " + col);
             }
         }
 

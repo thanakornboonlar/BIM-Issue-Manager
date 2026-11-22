@@ -271,7 +271,7 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
                     folderPath,
                     projectName,
                     coordMode,
-                    Environment.UserName);
+                    Loc.ResolveActorName());
 
                 var existingPackages = OneDriveSyncChannelStore.EnumerateOrderedPackageFiles(folderPath);
                 var existingBinding = Loc.GetCurrentSettings().FindOneDriveBinding(_database.Owner.DatabaseId, _database.ModelKeyHash);
@@ -493,7 +493,10 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
         private void UpdateQuickPillCounts()
         {
             var allCount = _allIssues.Count;
-            var myCount = _allIssues.Count(i => RevitCoordinateMath.IsAssigneeMatchForUser(i.Assignee, Environment.UserName));
+            var actorName = Loc.ResolveActorName();
+            var myCount = _allIssues.Count(i =>
+                RevitCoordinateMath.IsAssigneeMatchForUser(i.Assignee, Environment.UserName)
+                || RevitCoordinateMath.IsAssigneeMatchForUser(i.Assignee, actorName));
             var openCount = _allIssues.Count(i => i.Status == IssueStatus.Open || i.Status == IssueStatus.InProgress);
             var reviewCount = _allIssues.Count(i => i.Status == IssueStatus.InReview);
 
@@ -601,7 +604,9 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
             switch (_activeQuickView)
             {
                 case QuickViewMode.MyIssues:
-                    return RevitCoordinateMath.IsAssigneeMatchForUser(issue.Assignee, Environment.UserName);
+                    var actorName = Loc.ResolveActorName();
+                    return RevitCoordinateMath.IsAssigneeMatchForUser(issue.Assignee, Environment.UserName)
+                        || RevitCoordinateMath.IsAssigneeMatchForUser(issue.Assignee, actorName);
                 case QuickViewMode.Open:
                     return issue.Status == IssueStatus.Open || issue.Status == IssueStatus.InProgress;
                 case QuickViewMode.InReview:
@@ -625,7 +630,10 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
                 || (!string.IsNullOrEmpty(issue.Assignee) && issue.Assignee.IndexOf(query, comp) >= 0)
                 || (!string.IsNullOrEmpty(issue.Level) && issue.Level.IndexOf(query, comp) >= 0)
                 || (!string.IsNullOrEmpty(issue.Location) && issue.Location.IndexOf(query, comp) >= 0)
-                || (!string.IsNullOrEmpty(issue.RootCause) && issue.RootCause.IndexOf(query, comp) >= 0))
+                || (!string.IsNullOrEmpty(issue.RootCause) && issue.RootCause.IndexOf(query, comp) >= 0)
+                || (!string.IsNullOrEmpty(issue.CreatedBy) && issue.CreatedBy.IndexOf(query, comp) >= 0)
+                || (!string.IsNullOrEmpty(issue.UpdatedBy) && issue.UpdatedBy.IndexOf(query, comp) >= 0)
+                || (!string.IsNullOrEmpty(issue.ClosedBy) && issue.ClosedBy.IndexOf(query, comp) >= 0))
             {
                 return true;
             }
@@ -724,6 +732,7 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
             var hasElementRefs = issue.ElementRefs != null && issue.ElementRefs.Count > 0;
             _selectElementsButton.Enabled = hasElementRefs;
             _copyIdsButton.Enabled = hasElementRefs;
+            _historyButton.Enabled = _database != null;
             ArrangeDetailActionOverflow();
 
             RenderElementChips(issue);
@@ -810,6 +819,16 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
             if (!string.IsNullOrWhiteSpace(issue.Level)) metaParts.Add($"Lvl: {issue.Level}");
             if (!string.IsNullOrWhiteSpace(issue.Location)) metaParts.Add($"Loc: {issue.Location}");
             if (!string.IsNullOrWhiteSpace(issue.Assignee)) metaParts.Add($"@{issue.Assignee}");
+            if (!string.IsNullOrWhiteSpace(issue.CreatedBy)) metaParts.Add(Loc.Format("Revit.CreatedByShort", issue.CreatedBy));
+            if (issue.Status == IssueStatus.Closed)
+            {
+                var closedBy = !string.IsNullOrWhiteSpace(issue.ClosedBy) ? issue.ClosedBy : issue.UpdatedBy;
+                if (!string.IsNullOrWhiteSpace(closedBy)) metaParts.Add(Loc.Format("Revit.ClosedByShort", closedBy));
+            }
+            else if (!string.IsNullOrWhiteSpace(issue.UpdatedBy) && !string.Equals(issue.UpdatedBy, issue.CreatedBy, StringComparison.Ordinal))
+            {
+                metaParts.Add(Loc.Format("Revit.UpdatedByShort", issue.UpdatedBy));
+            }
             if (issue.DueDate.HasValue) metaParts.Add($"Due: {Loc.FormatShortDate(issue.DueDate.Value)}");
             metaParts.Add(Loc.Format("Revit.CoordsLabel", issue.CoordinateMode == CoordinateSystemMode.ProjectInternal ? "Internal" : "Shared"));
             _detailMetaLabel.Text = string.Join(" · ", metaParts);
@@ -920,7 +939,7 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
 
             try
             {
-                _database.AddComment(issue.Id, body, Environment.UserName);
+                _database.AddComment(issue.Id, body, Loc.ResolveActorName());
                 _replyBox.Text = string.Empty;
                 _syncCoordinator?.MarkLocalDirtyAndSchedulePush();
                 RefreshIssuesFromDatabase();
@@ -1141,6 +1160,28 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
             }
         }
 
+        private void OpenIssueHistoryDialog()
+        {
+            var issue = SelectedIssue;
+            if (issue == null || _database == null)
+            {
+                return;
+            }
+
+            try
+            {
+                var history = _database.GetHistory(issue.Id);
+                using (var dialog = new IssueHistoryForm(issue.Title, history))
+                {
+                    dialog.ShowDialog(FindForm());
+                }
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show(this, ex.Message, Loc.Get("Revit.PaneTitle"), MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            }
+        }
+
         private void CopySelectedElementIds()
         {
             var issue = SelectedIssue;
@@ -1273,6 +1314,7 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
             _pushpinsButton.Enabled = enabled;
             _pickPinButton.Enabled = enabled;
             _capture3dButton.Enabled = enabled;
+            _historyButton.Enabled = enabled && SelectedIssue != null;
             _quickAllButton.Enabled = enabled;
             _quickMineButton.Enabled = enabled;
             _quickOpenButton.Enabled = enabled;
@@ -1430,6 +1472,7 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
             _selectElementsButton.Text = Loc.Get("Revit.ActionSelect");
             _capture3dButton.Text = Loc.Get("Revit.Capture3DButton");
             _copyIdsButton.Text = Loc.Get("Revit.ActionCopyIds");
+            _historyButton.Text = Loc.Get("Revit.ActionHistory");
             _attachPhotoButton.Text = Loc.Get("Revit.AttachPhotoButton");
             _sendReplyButton.Text = Loc.Get("Revit.SendReplyButton");
             _detailEmptyLabel.Text = Loc.Get("Revit.NoSelectionHint");
@@ -1480,7 +1523,7 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
                 return;
             }
 
-            var buttons = new[] { _zoom3dButton, _selectElementsButton, _capture3dButton, _photosButton, _attachmentsButton, _copyIdsButton };
+            var buttons = new[] { _zoom3dButton, _selectElementsButton, _capture3dButton, _photosButton, _attachmentsButton, _copyIdsButton, _historyButton };
             ArrangePriorityPlusBar(_actionBarPanel, buttons, _actionMoreButton, alwaysKeepMoreVisible: false);
         }
 
@@ -1633,7 +1676,7 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
         private void ShowActionOverflowMenu()
         {
             _actionOverflowMenu.Items.Clear();
-            var candidates = new[] { _selectElementsButton, _capture3dButton, _photosButton, _attachmentsButton, _copyIdsButton };
+            var candidates = new[] { _selectElementsButton, _capture3dButton, _photosButton, _attachmentsButton, _copyIdsButton, _historyButton };
             foreach (var btn in candidates)
             {
                 if (btn.Visible)

@@ -146,6 +146,7 @@ namespace BIMIssueManager.AddIn.Domain
         public IList<IssueComment> Comments { get; set; } = new List<IssueComment>();
         public IList<SyncImageEntry> Images { get; set; } = new List<SyncImageEntry>();
         public IList<SyncAttachmentEntry> Attachments { get; set; } = new List<SyncAttachmentEntry>();
+        public IList<IssueHistoryEntry> History { get; set; } = new List<IssueHistoryEntry>();
     }
 
     internal sealed class SyncPackageManifest
@@ -154,7 +155,7 @@ namespace BIMIssueManager.AddIn.Domain
         public string ModelId { get; set; }
         public Guid PackageId { get; set; } = Guid.NewGuid();
         public DateTime CreatedAtUtc { get; set; } = DateTime.UtcNow;
-        public string CreatedBy { get; set; } = Environment.UserName;
+        public string CreatedBy { get; set; } = BIMIssueManager.AddIn.Presentation.Localization.Loc.ResolveActorName();
         public string SourceModelName { get; set; } = string.Empty;
         public string SourceModelPath { get; set; } = string.Empty;
         public string ModelKeyHash { get; set; } = string.Empty;

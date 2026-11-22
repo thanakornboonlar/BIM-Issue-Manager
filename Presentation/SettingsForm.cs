@@ -20,6 +20,7 @@ namespace BIMIssueManager.AddIn.Presentation
 
         private AppLanguage _selectedLanguage;
         private DateCalendarMode _selectedDateMode;
+        private string _selectedUserDisplayName;
         private string _selectedSideAColorHex;
         private string _selectedSideBColorHex;
         private ClashIsolateMode _selectedIsolateMode;
@@ -43,6 +44,10 @@ namespace BIMIssueManager.AddIn.Presentation
         private Label _subheadingLabel;
         private Label _langSectionLabel;
         private Label _dateSectionLabel;
+        private Label _userSectionLabel;
+        private Label _userDisplayNameLabel;
+        private TextBox _userDisplayNameTextBox;
+        private Label _userDisplayNameHintLabel;
         private Label _previewSectionLabel;
         private PillLabel _previewStatusPill;
         private PillLabel _previewPriorityPill;
@@ -80,6 +85,7 @@ namespace BIMIssueManager.AddIn.Presentation
             AppSettings current = Loc.GetCurrentSettings();
             _selectedLanguage = current.Language;
             _selectedDateMode = current.DateCalendarMode;
+            _selectedUserDisplayName = current.UserDisplayName ?? string.Empty;
             _selectedSideAColorHex = current.ClashSideAColorHex;
             _selectedSideBColorHex = current.ClashSideBColorHex;
             _selectedIsolateMode = current.DefaultClashIsolateMode;
@@ -92,7 +98,7 @@ namespace BIMIssueManager.AddIn.Presentation
             MaximizeBox = false;
             MinimizeBox = false;
             Width = 650;
-            Height = 570;
+            Height = 650;
             DoubleBuffered = true;
             UiTheme.ApplyForm(this);
 
@@ -245,17 +251,17 @@ namespace BIMIssueManager.AddIn.Presentation
             UiTheme.StylePrimaryButton(_saveButton);
             _saveButton.Click += (sender, args) =>
             {
-                ResultSettings = new AppSettings
-                {
-                    Language = _selectedLanguage,
-                    DateCalendarMode = _selectedDateMode,
-                    ClashSideAColorHex = _selectedSideAColorHex,
-                    ClashSideBColorHex = _selectedSideBColorHex,
-                    DefaultClashIsolateMode = _selectedIsolateMode,
-                    ClashDimTransparencyPercent = _selectedDimPercent,
-                    DefaultShowPushpins = _selectedShowPushpins,
-                    DefaultPushpinDistanceMeters = _selectedPushpinDistance
-                };
+                var next = Loc.GetCurrentSettings().Clone();
+                next.Language = _selectedLanguage;
+                next.DateCalendarMode = _selectedDateMode;
+                next.UserDisplayName = (_userDisplayNameTextBox?.Text ?? _selectedUserDisplayName ?? string.Empty).Trim();
+                next.ClashSideAColorHex = _selectedSideAColorHex;
+                next.ClashSideBColorHex = _selectedSideBColorHex;
+                next.DefaultClashIsolateMode = _selectedIsolateMode;
+                next.ClashDimTransparencyPercent = _selectedDimPercent;
+                next.DefaultShowPushpins = _selectedShowPushpins;
+                next.DefaultPushpinDistanceMeters = _selectedPushpinDistance;
+                ResultSettings = next;
                 Loc.ApplySettings(ResultSettings, persist: true);
                 DialogResult = DialogResult.OK;
                 Close();
@@ -294,11 +300,12 @@ namespace BIMIssueManager.AddIn.Presentation
                 BackColor = UiTheme.Canvas,
                 ColumnCount = 1,
                 Dock = DockStyle.Fill,
-                RowCount = 3
+                RowCount = 4
             };
             layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
             layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 128f));
             layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 94f));
+            layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 96f));
             layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100f));
 
             // 1. Language section
@@ -409,7 +416,63 @@ namespace BIMIssueManager.AddIn.Presentation
             dateStack.Controls.Add(_thaiBeRadio, 0, 1);
             dateContainer.Controls.Add(dateStack, 0, 1);
 
-            // 3. Live preview section
+            // 3. User identity section
+            var userCard = CreateSectionCard(out _userSectionLabel, out TableLayoutPanel userContainer);
+            var userStack = new TableLayoutPanel
+            {
+                BackColor = UiTheme.Surface,
+                ColumnCount = 2,
+                Dock = DockStyle.Fill,
+                Margin = new Padding(0, 2, 0, 0),
+                RowCount = 2
+            };
+            userStack.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+            userStack.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
+            userStack.RowStyles.Add(new RowStyle(SizeType.Absolute, 28f));
+            userStack.RowStyles.Add(new RowStyle(SizeType.Percent, 100f));
+
+            _userDisplayNameLabel = new Label
+            {
+                AutoSize = true,
+                Dock = DockStyle.Fill,
+                Font = UiTheme.BodyFont,
+                ForeColor = UiTheme.Ink,
+                Margin = new Padding(0, 4, 8, 0),
+                TextAlign = ContentAlignment.MiddleLeft,
+                UseMnemonic = false
+            };
+            _userDisplayNameTextBox = new TextBox
+            {
+                Dock = DockStyle.Fill,
+                Margin = new Padding(0, 2, 0, 2),
+                MaxLength = 80,
+                Text = _selectedUserDisplayName ?? string.Empty
+            };
+            UiTheme.StyleInput(_userDisplayNameTextBox);
+            _userDisplayNameTextBox.TextChanged += (sender, args) =>
+            {
+                _selectedUserDisplayName = _userDisplayNameTextBox.Text ?? string.Empty;
+                UpdateUserIdentityHint();
+            };
+
+            _userDisplayNameHintLabel = new Label
+            {
+                AutoEllipsis = true,
+                Dock = DockStyle.Fill,
+                Font = UiTheme.SmallFont,
+                ForeColor = UiTheme.Ink3,
+                Margin = new Padding(0, 3, 0, 0),
+                TextAlign = ContentAlignment.TopLeft,
+                UseMnemonic = false
+            };
+
+            userStack.Controls.Add(_userDisplayNameLabel, 0, 0);
+            userStack.Controls.Add(_userDisplayNameTextBox, 1, 0);
+            userStack.Controls.Add(_userDisplayNameHintLabel, 0, 1);
+            userStack.SetColumnSpan(_userDisplayNameHintLabel, 2);
+            userContainer.Controls.Add(userStack, 0, 1);
+
+            // 4. Live preview section
             var previewCard = CreateSectionCard(out _previewSectionLabel, out TableLayoutPanel previewContainer);
             var previewFlow = new FlowLayoutPanel
             {
@@ -438,7 +501,8 @@ namespace BIMIssueManager.AddIn.Presentation
 
             layout.Controls.Add(langCard, 0, 0);
             layout.Controls.Add(dateCard, 0, 1);
-            layout.Controls.Add(previewCard, 0, 2);
+            layout.Controls.Add(userCard, 0, 2);
+            layout.Controls.Add(previewCard, 0, 3);
             page.Controls.Add(layout);
         }
 
@@ -979,9 +1043,12 @@ namespace BIMIssueManager.AddIn.Presentation
 
             _langSectionLabel.Text = dict["Settings.LanguageSection"];
             _dateSectionLabel.Text = dict["Settings.DateSection"];
+            _userSectionLabel.Text = dict["Settings.UserSection"];
+            _userDisplayNameLabel.Text = dict["Settings.UserDisplayNameLabel"];
             _previewSectionLabel.Text = dict["Settings.PreviewSection"];
             _gregorianRadio.Text = dict["Settings.DateGregorian"];
             _thaiBeRadio.Text = dict["Settings.DateThaiBE"];
+            UpdateUserIdentityHint();
 
             _clashSectionLabel.Text = dict["Settings.ClashSection"];
             _sideALabel.Text = dict["Settings.ClashSideAColor"];
@@ -1053,6 +1120,25 @@ namespace BIMIssueManager.AddIn.Presentation
                 dateStr);
 
             Invalidate(true);
+        }
+
+        private void UpdateUserIdentityHint()
+        {
+            if (_userDisplayNameHintLabel == null)
+            {
+                return;
+            }
+
+            bool thai = _selectedLanguage == AppLanguage.Thai;
+            var dict = thai ? StringsTh.All : StringsEn.All;
+            var typed = (_userDisplayNameTextBox?.Text ?? _selectedUserDisplayName ?? string.Empty).Trim();
+            var winUser = string.IsNullOrWhiteSpace(Environment.UserName) ? "User" : Environment.UserName.Trim();
+            var effective = string.IsNullOrWhiteSpace(typed) ? winUser : typed;
+            _userDisplayNameHintLabel.Text = string.Format(
+                CultureInfo.CurrentCulture,
+                dict["Settings.UserDisplayNameHint"],
+                effective,
+                winUser);
         }
     }
 }

@@ -94,7 +94,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
                 DatabaseId = _database.Owner.DatabaseId.ToString("D"),
                 ModelId = _database.Owner.ModelId.ToString("D"),
                 CreatedAtUtc = DateTime.UtcNow,
-                CreatedBy = string.IsNullOrWhiteSpace(Environment.UserName) ? "User" : Environment.UserName,
+                CreatedBy = Loc.ResolveActorName(),
                 SourceModelName = Path.GetFileName(modelDisplayName ?? modelKey ?? string.Empty),
                 SourceModelPath = Path.GetFileName(modelKey) ?? string.Empty,
                 ModelKeyHash = string.IsNullOrWhiteSpace(modelKey) ? string.Empty : IssueDatabase.GetModelKeyHash(modelKey),
@@ -110,7 +110,8 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
                 var rec = new SyncIssueRecord
                 {
                     Issue = issue,
-                    Comments = _database.GetComments(issue.Id)
+                    Comments = _database.GetComments(issue.Id),
+                    History = _database.GetHistory(issue.Id)
                 };
 
                 if (includeImages)
@@ -672,6 +673,19 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
 
                 if (item.Kind == SyncItemActionKind.NewIssue)
                 {
+                    var remoteCreatedBy = !string.IsNullOrWhiteSpace(rec.Issue.CreatedBy)
+                        ? rec.Issue.CreatedBy
+                        : analysis.Manifest.CreatedBy;
+                    var remoteUpdatedBy = !string.IsNullOrWhiteSpace(rec.Issue.UpdatedBy)
+                        ? rec.Issue.UpdatedBy
+                        : remoteCreatedBy;
+                    var remoteClosedBy = rec.Issue.Status == IssueStatus.Closed
+                        ? (!string.IsNullOrWhiteSpace(rec.Issue.ClosedBy) ? rec.Issue.ClosedBy : remoteUpdatedBy)
+                        : string.Empty;
+                    DateTime? remoteClosedAtUtc = rec.Issue.Status == IssueStatus.Closed
+                        ? (rec.Issue.ClosedAtUtc ?? rec.Issue.UpdatedAtUtc)
+                        : (DateTime?)null;
+
                     var newIssue = new Issue(
                         rec.Issue.Id,
                         rec.Issue.Title,
@@ -703,12 +717,16 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
                         rec.Issue.PinMetersY,
                         rec.Issue.PinMetersZ,
                         rec.Issue.CameraPose,
-                        rec.Issue.ElementRefs);
+                        rec.Issue.ElementRefs,
+                        remoteCreatedBy,
+                        remoteUpdatedBy,
+                        remoteClosedBy,
+                        remoteClosedAtUtc);
 
                     var preferredIssueNumber = analysis.IsSameChannelPeer && rec.Issue.IssueNumber > 0
                         ? rec.Issue.IssueNumber
                         : (long?)null;
-                    _database.AddFromSync(newIssue, item.RemoteDisplayId, receipt, preferredIssueNumber);
+                    _database.AddFromSync(newIssue, item.RemoteDisplayId, receipt, preferredIssueNumber, remoteCreatedBy);
                     result.AddedCount++;
                     AppendMediaAndComments(rec, analysis.ExtractedDirectory, result);
                 }
@@ -744,6 +762,23 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
                             ? rec.Issue.ElementRefs
                             : local.ElementRefs;
 
+                        var mergedCreatedBy = !string.IsNullOrWhiteSpace(local.CreatedBy)
+                            ? local.CreatedBy
+                            : (!string.IsNullOrWhiteSpace(rec.Issue.CreatedBy) ? rec.Issue.CreatedBy : analysis.Manifest.CreatedBy);
+                        var mergedUpdatedBy = !string.IsNullOrWhiteSpace(rec.Issue.UpdatedBy)
+                            ? rec.Issue.UpdatedBy
+                            : (!string.IsNullOrWhiteSpace(analysis.Manifest.CreatedBy) ? analysis.Manifest.CreatedBy : local.UpdatedBy);
+                        var mergedClosedBy = rec.Issue.Status == IssueStatus.Closed
+                            ? (!string.IsNullOrWhiteSpace(rec.Issue.ClosedBy)
+                                ? rec.Issue.ClosedBy
+                                : (local.Status == IssueStatus.Closed && !string.IsNullOrWhiteSpace(local.ClosedBy)
+                                    ? local.ClosedBy
+                                    : mergedUpdatedBy))
+                            : string.Empty;
+                        DateTime? mergedClosedAtUtc = rec.Issue.Status == IssueStatus.Closed
+                            ? (rec.Issue.ClosedAtUtc ?? (local.Status == IssueStatus.Closed ? local.ClosedAtUtc : null) ?? updatedAtUtc)
+                            : (DateTime?)null;
+
                         var updated = new Issue(
                             local.Id,
                             rec.Issue.Title,
@@ -775,8 +810,12 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
                             mergedPinMetersY,
                             mergedPinMetersZ,
                             mergedCamera,
-                            mergedElementRefs);
-                        _database.Update(updated, receipt);
+                            mergedElementRefs,
+                            mergedCreatedBy,
+                            mergedUpdatedBy,
+                            mergedClosedBy,
+                            mergedClosedAtUtc);
+                        _database.Update(updated, receipt, mergedUpdatedBy);
                         result.UpdatedCount++;
                     }
 
@@ -842,6 +881,11 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
             string extractedDirectory,
             SyncMergeResult result)
         {
+            if (rec.History != null && rec.History.Count > 0)
+            {
+                _database.ImportHistoryFromSync(rec.Issue.Id, rec.History);
+            }
+
             foreach (var cmt in rec.Comments)
             {
                 if (_database.ImportCommentFromSync(cmt))
@@ -1190,6 +1234,14 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
                     w.WriteElementString("Assignee", iss.Assignee ?? string.Empty);
                     w.WriteElementString("CreatedAtUtc", iss.CreatedAtUtc.ToString("o", CultureInfo.InvariantCulture));
                     w.WriteElementString("UpdatedAtUtc", iss.UpdatedAtUtc.ToString("o", CultureInfo.InvariantCulture));
+                    w.WriteElementString("CreatedBy", iss.CreatedBy ?? string.Empty);
+                    w.WriteElementString("UpdatedBy", iss.UpdatedBy ?? string.Empty);
+                    w.WriteElementString("ClosedBy", iss.ClosedBy ?? string.Empty);
+                    w.WriteElementString(
+                        "ClosedAtUtc",
+                        iss.ClosedAtUtc.HasValue
+                            ? iss.ClosedAtUtc.Value.ToString("o", CultureInfo.InvariantCulture)
+                            : string.Empty);
                     w.WriteElementString("SourceType", iss.SourceType.ToString());
                     w.WriteElementString("SourceReference", iss.SourceReference ?? string.Empty);
                     w.WriteElementString("ViewpointReference", iss.ViewpointReference ?? string.Empty);
@@ -1307,6 +1359,48 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
                         w.WriteEndElement();
                     }
                     w.WriteEndElement();
+
+                    if (rec.History != null && rec.History.Count > 0)
+                    {
+                        w.WriteStartElement("History");
+                        foreach (var h in rec.History)
+                        {
+                            if (h == null)
+                            {
+                                continue;
+                            }
+
+                            w.WriteStartElement("Entry");
+                            w.WriteAttributeString("id", h.Id.ToString("D"));
+                            w.WriteAttributeString("action", h.Action.ToString());
+                            w.WriteAttributeString("actor", h.Actor ?? string.Empty);
+                            w.WriteAttributeString("occurredAtUtc", h.OccurredAtUtc.ToString("o", CultureInfo.InvariantCulture));
+                            if (h.Changes != null)
+                            {
+                                foreach (var ch in h.Changes)
+                                {
+                                    if (ch == null)
+                                    {
+                                        continue;
+                                    }
+
+                                    w.WriteStartElement("Change");
+                                    w.WriteAttributeString("field", ch.FieldName ?? string.Empty);
+                                    if (ch.PreviousValue != null)
+                                    {
+                                        w.WriteAttributeString("old", ch.PreviousValue);
+                                    }
+                                    if (ch.NewValue != null)
+                                    {
+                                        w.WriteAttributeString("new", ch.NewValue);
+                                    }
+                                    w.WriteEndElement();
+                                }
+                            }
+                            w.WriteEndElement();
+                        }
+                        w.WriteEndElement();
+                    }
 
                     w.WriteEndElement();
                 }
@@ -1453,6 +1547,28 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
                         }
                     }
 
+                    var remoteCreatedBy = el["CreatedBy"]?.InnerText?.Trim();
+                    if (string.IsNullOrWhiteSpace(remoteCreatedBy))
+                    {
+                        remoteCreatedBy = manifest.CreatedBy ?? string.Empty;
+                    }
+
+                    var remoteUpdatedBy = el["UpdatedBy"]?.InnerText?.Trim();
+                    if (string.IsNullOrWhiteSpace(remoteUpdatedBy))
+                    {
+                        remoteUpdatedBy = !string.IsNullOrWhiteSpace(manifest.CreatedBy)
+                            ? manifest.CreatedBy
+                            : remoteCreatedBy;
+                    }
+
+                    var remoteClosedBy = el["ClosedBy"]?.InnerText?.Trim() ?? string.Empty;
+                    DateTime? remoteClosedAtUtc = null;
+                    var closedAtText = el["ClosedAtUtc"]?.InnerText;
+                    if (!string.IsNullOrWhiteSpace(closedAtText))
+                    {
+                        remoteClosedAtUtc = ParseUtcOrNow(closedAtText);
+                    }
+
                     var issue = new Issue(
                         id,
                         el["Title"]?.InnerText ?? string.Empty,
@@ -1484,9 +1600,59 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
                         pinMetersY,
                         pinMetersZ,
                         cameraPose,
-                        elementRefs);
+                        elementRefs,
+                        remoteCreatedBy,
+                        remoteUpdatedBy,
+                        remoteClosedBy,
+                        remoteClosedAtUtc);
 
                     var rec = new SyncIssueRecord { Issue = issue };
+                    if (el["History"] != null)
+                    {
+                        foreach (XmlElement hEl in el["History"].ChildNodes.OfType<XmlElement>())
+                        {
+                            var hid = RequiredId(hEl, "id");
+                            if (!Enum.TryParse<IssueHistoryAction>(hEl.GetAttribute("action"), true, out var hAction)
+                                || !Enum.IsDefined(typeof(IssueHistoryAction), hAction))
+                            {
+                                continue;
+                            }
+
+                            var hActor = hEl.GetAttribute("actor");
+                            if (string.IsNullOrWhiteSpace(hActor))
+                            {
+                                hActor = remoteCreatedBy;
+                            }
+
+                            if (string.IsNullOrWhiteSpace(hActor))
+                            {
+                                hActor = "User";
+                            }
+
+                            var entry = new IssueHistoryEntry(
+                                hid,
+                                id,
+                                hAction,
+                                hActor.Trim(),
+                                ParseUtcOrNow(hEl.GetAttribute("occurredAtUtc")));
+                            foreach (XmlElement chEl in hEl.ChildNodes.OfType<XmlElement>())
+                            {
+                                var field = chEl.GetAttribute("field");
+                                if (string.IsNullOrWhiteSpace(field))
+                                {
+                                    continue;
+                                }
+
+                                entry.AddChange(new IssueHistoryChange(
+                                    field,
+                                    chEl.HasAttribute("old") ? chEl.GetAttribute("old") : null,
+                                    chEl.HasAttribute("new") ? chEl.GetAttribute("new") : null));
+                            }
+
+                            rec.History.Add(entry);
+                        }
+                    }
+
                     if (el["Comments"] != null)
                     {
                         foreach (XmlElement cEl in el["Comments"].ChildNodes.OfType<XmlElement>())

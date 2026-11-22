@@ -65,6 +65,7 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
         private Button _photosButton;
         private Button _attachmentsButton;
         private Button _copyIdsButton;
+        private Button _historyButton;
         private Button _actionMoreButton;
         private ContextMenuStrip _actionOverflowMenu;
 
@@ -539,6 +540,10 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
             UiTheme.StyleActionButton(_copyIdsButton);
             _copyIdsButton.Click += (s, e) => CopySelectedElementIds();
 
+            _historyButton = new Button { Text = Loc.Get("Revit.ActionHistory") };
+            UiTheme.StyleActionButton(_historyButton);
+            _historyButton.Click += (s, e) => OpenIssueHistoryDialog();
+
             _actionMoreButton = new Button { Text = "▾" };
             UiTheme.StyleActionButton(_actionMoreButton);
             _actionMoreButton.Visible = false;
@@ -551,6 +556,7 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
             _actionBarPanel.Controls.Add(_photosButton);
             _actionBarPanel.Controls.Add(_attachmentsButton);
             _actionBarPanel.Controls.Add(_copyIdsButton);
+            _actionBarPanel.Controls.Add(_historyButton);
             _actionBarPanel.Controls.Add(_actionMoreButton);
 
             // Clickable Revit Elements Chip Strip

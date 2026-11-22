@@ -81,6 +81,7 @@ namespace BIMIssueManager.AddIn.Domain
         public string ReportDocumentCode { get; set; } = string.Empty;
         public string ReportPreparedBy { get; set; } = string.Empty;
         public string ReportLogoPath { get; set; } = string.Empty;
+        public string UserDisplayName { get; set; } = string.Empty;
         public DatabaseStorageMode StorageMode { get; set; } = DatabaseStorageMode.LocalAppData;
         public string SharedStorageRootPath { get; set; } = string.Empty;
         public List<OneDriveSyncBinding> OneDriveSyncBindings { get; set; } = new List<OneDriveSyncBinding>();
@@ -162,6 +163,7 @@ namespace BIMIssueManager.AddIn.Domain
                 ReportDocumentCode = ReportDocumentCode ?? string.Empty,
                 ReportPreparedBy = ReportPreparedBy ?? string.Empty,
                 ReportLogoPath = ReportLogoPath ?? string.Empty,
+                UserDisplayName = UserDisplayName ?? string.Empty,
                 StorageMode = StorageMode,
                 SharedStorageRootPath = SharedStorageRootPath ?? string.Empty,
                 OneDriveSyncBindings = (OneDriveSyncBindings ?? new List<OneDriveSyncBinding>())
@@ -169,6 +171,17 @@ namespace BIMIssueManager.AddIn.Domain
                     .Select(b => b.Clone())
                     .ToList()
             };
+        }
+
+        public string ResolveActorName()
+        {
+            if (!string.IsNullOrWhiteSpace(UserDisplayName))
+            {
+                return UserDisplayName.Trim();
+            }
+
+            var sysUser = Environment.UserName;
+            return string.IsNullOrWhiteSpace(sysUser) ? "User" : sysUser.Trim();
         }
 
         public void ResetDisplayDefaults()

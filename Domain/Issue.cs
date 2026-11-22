@@ -205,6 +205,10 @@ namespace BIMIssueManager.AddIn.Domain
         public bool HasPinMeters => PinMetersX.HasValue && PinMetersY.HasValue && PinMetersZ.HasValue;
         public IssueCameraPose CameraPose { get; private set; }
         public IReadOnlyList<IssueElementRef> ElementRefs { get; private set; } = Array.Empty<IssueElementRef>();
+        public string CreatedBy { get; private set; } = string.Empty;
+        public string UpdatedBy { get; private set; } = string.Empty;
+        public string ClosedBy { get; private set; } = string.Empty;
+        public DateTime? ClosedAtUtc { get; private set; }
 
         public Issue(
             string title,
@@ -233,7 +237,11 @@ namespace BIMIssueManager.AddIn.Domain
             double? pinMetersY = null,
             double? pinMetersZ = null,
             IssueCameraPose cameraPose = null,
-            IEnumerable<IssueElementRef> elementRefs = null)
+            IEnumerable<IssueElementRef> elementRefs = null,
+            string createdBy = null,
+            string updatedBy = null,
+            string closedBy = null,
+            DateTime? closedAtUtc = null)
         {
             Id = Guid.NewGuid();
             CreatedAtUtc = DateTime.UtcNow;
@@ -254,6 +262,7 @@ namespace BIMIssueManager.AddIn.Domain
             SetPinMeters(pinMetersX, pinMetersY, pinMetersZ);
             SetCameraPose(cameraPose);
             SetElementRefs(elementRefs);
+            SetActorMetadata(createdBy, updatedBy, closedBy, closedAtUtc);
         }
 
         internal Issue(
@@ -287,7 +296,11 @@ namespace BIMIssueManager.AddIn.Domain
             double? pinMetersY = null,
             double? pinMetersZ = null,
             IssueCameraPose cameraPose = null,
-            IEnumerable<IssueElementRef> elementRefs = null)
+            IEnumerable<IssueElementRef> elementRefs = null,
+            string createdBy = null,
+            string updatedBy = null,
+            string closedBy = null,
+            DateTime? closedAtUtc = null)
         {
             if (id == Guid.Empty)
             {
@@ -324,6 +337,7 @@ namespace BIMIssueManager.AddIn.Domain
             SetPinMeters(pinMetersX, pinMetersY, pinMetersZ);
             SetCameraPose(cameraPose);
             SetElementRefs(elementRefs);
+            SetActorMetadata(createdBy, updatedBy, closedBy, closedAtUtc);
         }
 
         internal void AssignIssueNumber(long issueNumber)
@@ -363,11 +377,111 @@ namespace BIMIssueManager.AddIn.Domain
             string location = null,
             string rootCause = null)
         {
+            var wasClosed = Status == IssueStatus.Closed;
             SetValues(title, description, status, priority, assignee);
             DueDate = NormalizeDueDate(dueDate);
             SetLocationAndLevel(level ?? Level, location ?? Location);
             SetRootCause(rootCause ?? RootCause);
             UpdatedAtUtc = DateTime.UtcNow;
+            if (Status != IssueStatus.Closed)
+            {
+                ClosedBy = string.Empty;
+                ClosedAtUtc = null;
+            }
+            else if (!wasClosed && !ClosedAtUtc.HasValue)
+            {
+                ClosedAtUtc = UpdatedAtUtc;
+            }
+        }
+
+        public void SetActorMetadata(
+            string createdBy,
+            string updatedBy,
+            string closedBy,
+            DateTime? closedAtUtc)
+        {
+            CreatedBy = string.IsNullOrWhiteSpace(createdBy) ? string.Empty : createdBy.Trim();
+            UpdatedBy = string.IsNullOrWhiteSpace(updatedBy) ? CreatedBy : updatedBy.Trim();
+            if (Status == IssueStatus.Closed)
+            {
+                ClosedBy = string.IsNullOrWhiteSpace(closedBy) ? string.Empty : closedBy.Trim();
+                ClosedAtUtc = closedAtUtc.HasValue
+                    ? (closedAtUtc.Value.Kind == DateTimeKind.Utc
+                        ? closedAtUtc.Value
+                        : closedAtUtc.Value.ToUniversalTime())
+                    : (DateTime?)null;
+            }
+            else
+            {
+                ClosedBy = string.Empty;
+                ClosedAtUtc = null;
+            }
+        }
+
+        internal void StampActorsForCreate(string actor)
+        {
+            var resolved = string.IsNullOrWhiteSpace(actor) ? "User" : actor.Trim();
+            if (string.IsNullOrWhiteSpace(CreatedBy))
+            {
+                CreatedBy = resolved;
+            }
+
+            if (string.IsNullOrWhiteSpace(UpdatedBy))
+            {
+                UpdatedBy = CreatedBy;
+            }
+
+            if (Status == IssueStatus.Closed)
+            {
+                if (string.IsNullOrWhiteSpace(ClosedBy))
+                {
+                    ClosedBy = UpdatedBy;
+                }
+
+                if (!ClosedAtUtc.HasValue)
+                {
+                    ClosedAtUtc = UpdatedAtUtc;
+                }
+            }
+            else
+            {
+                ClosedBy = string.Empty;
+                ClosedAtUtc = null;
+            }
+        }
+
+        internal void StampActorsForUpdate(Issue previousIssue, string actor)
+        {
+            var resolved = string.IsNullOrWhiteSpace(actor) ? "User" : actor.Trim();
+            if (string.IsNullOrWhiteSpace(CreatedBy))
+            {
+                CreatedBy = previousIssue != null && !string.IsNullOrWhiteSpace(previousIssue.CreatedBy)
+                    ? previousIssue.CreatedBy
+                    : string.Empty;
+            }
+
+            UpdatedBy = resolved;
+            if (Status != IssueStatus.Closed)
+            {
+                ClosedBy = string.Empty;
+                ClosedAtUtc = null;
+            }
+            else if (previousIssue == null || previousIssue.Status != IssueStatus.Closed)
+            {
+                ClosedBy = string.IsNullOrWhiteSpace(ClosedBy) ? resolved : ClosedBy.Trim();
+                ClosedAtUtc = ClosedAtUtc ?? UpdatedAtUtc;
+            }
+            else
+            {
+                if (string.IsNullOrWhiteSpace(ClosedBy))
+                {
+                    ClosedBy = !string.IsNullOrWhiteSpace(previousIssue.ClosedBy)
+                        ? previousIssue.ClosedBy
+                        : resolved;
+                }
+
+                ClosedAtUtc = ClosedAtUtc ?? previousIssue.ClosedAtUtc ?? UpdatedAtUtc;
+            }
         }
 
         public void SetTypeAndSubtype(string issueType, string issueSubtype)

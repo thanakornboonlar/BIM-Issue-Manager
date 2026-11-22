@@ -45,9 +45,9 @@ namespace BIMIssueManager.RegressionTests
             RunSharedStorageTests();
             RunOneDriveSyncTests();
             RunSpatialMetadataTests();
-            RunSqlite("Fresh database initializes at v19", scope =>
-                Equal(19L, Scalar(scope.Database.DatabasePath, "SELECT Version FROM SchemaInfo")));
-            for (var version = 1; version <= 19; version++)
+            RunSqlite("Fresh database initializes at v20", scope =>
+                Equal(20L, Scalar(scope.Database.DatabasePath, "SELECT Version FROM SchemaInfo")));
+            for (var version = 1; version <= 20; version++)
             {
                 var captured = version;
                 RunSqlite("Initialization upgrades v" + captured, scope => TestInitialization(scope, captured));
@@ -69,7 +69,7 @@ namespace BIMIssueManager.RegressionTests
             }
             RunFiles("Reject manifest/schema mismatch", scope => TestRejectedRestore(scope, 16, "", 17));
             RunFiles("Reject future schema", scope => TestRejectedRestore(scope, 17,
-                "UPDATE SchemaInfo SET Version=20;", 20));
+                "UPDATE SchemaInfo SET Version=21;", 21));
             RunFiles("Reject v17 missing snapshots", scope => TestRejectedRestore(scope, 17,
                 "DROP TABLE ClashTestSnapshots;", 17));
             RunFiles("Reject v17 missing comments", scope => TestRejectedRestore(scope, 17,

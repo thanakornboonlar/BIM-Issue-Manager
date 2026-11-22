@@ -7,6 +7,7 @@ using BIMIssueManager.AddIn.Domain;
 using BIMIssueManager.AddIn.Infrastructure.Images;
 using BIMIssueManager.AddIn.Infrastructure.SQLite;
 using BIMIssueManager.AddIn.Infrastructure.Sync;
+using BIMIssueManager.AddIn.Presentation.Localization;
 
 namespace BIMIssueManager.RegressionTests
 {
@@ -263,6 +264,99 @@ namespace BIMIssueManager.RegressionTests
                 Equal(1, pullC.PackagesApplied);
                 Equal(2, pullC.AddedCount);
                 Equal(2, dbC.GetAll().Count);
+            });
+
+            RunSqlite("OneDrive channel preserves CreatedBy, UpdatedBy, ClosedBy, ClosedAtUtc, UserDisplayName, and IssueHistory across peers", scope =>
+            {
+                var channelDir = Path.Combine(scope.Root, "OneDrive", "ActorTrackingProject");
+                var keyA = @"C:\Users\Alice\Models\Coord.nwf";
+                var keyB = @"C:\Users\Bob\Models\Arch.rvt";
+                var originalSettings = Loc.GetCurrentSettings();
+
+                try
+                {
+                    using var dbA = CreatePeerDatabase(scope.Root, "actorA", keyA);
+                    using var dbB = CreatePeerDatabase(scope.Root, "actorB", keyB);
+
+                    Loc.ApplySettings(new AppSettings { UserDisplayName = "Coordinator Alice" }, false);
+                    var issue = new Issue("Check beam penetration", "Pipe hits beam", IssueStatus.Open, IssuePriority.High, "Bob");
+                    dbA.Add(issue);
+                    var createdA = dbA.GetAll().Single();
+                    Equal("Coordinator Alice", createdA.CreatedBy);
+                    Equal("Coordinator Alice", createdA.UpdatedBy);
+                    Equal(string.Empty, createdA.ClosedBy);
+                    True(!createdA.ClosedAtUtc.HasValue, "Open issue has no ClosedAtUtc");
+
+                    var meta = OneDriveSyncChannelStore.CreateOrOpenChannel(channelDir, "Actors", CoordinateSystemMode.Shared, "Coordinator Alice");
+                    var bindingA = new OneDriveSyncBinding { DatabaseId = dbA.Owner.DatabaseId.ToString("D"), ModelKeyHash = dbA.ModelKeyHash, ChannelId = meta.ChannelId, FolderPath = channelDir, AutoSyncEnabled = false };
+                    var bindingB = new OneDriveSyncBinding { DatabaseId = dbB.Owner.DatabaseId.ToString("D"), ModelKeyHash = dbB.ModelKeyHash, ChannelId = meta.ChannelId, FolderPath = channelDir, AutoSyncEnabled = false };
+
+                    using var coordA = new OneDriveAutoSyncCoordinator(dbA, Sync(dbA), bindingA, keyA, "Coord.nwf", null, false);
+                    using var coordB = new OneDriveAutoSyncCoordinator(dbB, Sync(dbB), bindingB, keyB, "Arch.rvt", null, false);
+
+                    Thread.Sleep(25);
+                    True(coordA.PushPendingNow(true), "Peer A baseline pushed");
+
+                    // Peer B pulls as Modeler Bob; CreatedBy must remain Coordinator Alice
+                    Loc.ApplySettings(new AppSettings { UserDisplayName = "Modeler Bob" }, false);
+                    var pullB1 = coordB.PullPendingNow();
+                    Equal(1, pullB1.AddedCount);
+                    var onB1 = dbB.GetAll().Single();
+                    Equal("Coordinator Alice", onB1.CreatedBy);
+                    Equal("Coordinator Alice", onB1.UpdatedBy);
+                    Equal("Coordinator Alice", dbB.GetHistory(issue.Id).Single().Actor);
+
+                    // Peer B moves to InReview and posts a comment
+                    Thread.Sleep(25);
+                    onB1.Update(onB1.Title, onB1.Description, IssueStatus.InReview, onB1.Priority, onB1.Assignee);
+                    dbB.Update(onB1);
+                    dbB.AddComment(onB1.Id, "Lowered pipe 150mm", Loc.ResolveActorName());
+                    True(coordB.PushPendingNow(false), "Peer B update pushed");
+
+                    // Peer A pulls update, verifies history shows Modeler Bob, then closes the issue as Coordinator Alice
+                    Loc.ApplySettings(new AppSettings { UserDisplayName = "Coordinator Alice" }, false);
+                    var pullA1 = coordA.PullPendingNow();
+                    Equal(1, pullA1.UpdatedCount);
+                    var onA1 = dbA.GetAll().Single();
+                    Equal("Coordinator Alice", onA1.CreatedBy);
+                    Equal("Modeler Bob", onA1.UpdatedBy);
+                    Equal("Modeler Bob", dbA.GetComments(issue.Id).Single().Author);
+
+                    Thread.Sleep(25);
+                    onA1.Update(onA1.Title, onA1.Description, IssueStatus.Closed, onA1.Priority, onA1.Assignee);
+                    dbA.Update(onA1);
+                    var closedA = dbA.GetAll().Single();
+                    Equal("Coordinator Alice", closedA.ClosedBy);
+                    True(closedA.ClosedAtUtc.HasValue, "ClosedAtUtc recorded");
+                    True(coordA.PushPendingNow(false), "Peer A close pushed");
+
+                    // Peer B pulls closure and sees ClosedBy = Coordinator Alice + full cross-peer history
+                    Loc.ApplySettings(new AppSettings { UserDisplayName = "Modeler Bob" }, false);
+                    var pullB2 = coordB.PullPendingNow();
+                    Equal(1, pullB2.UpdatedCount);
+                    var onB2 = dbB.GetAll().Single();
+                    Equal("Coordinator Alice", onB2.CreatedBy);
+                    Equal("Coordinator Alice", onB2.UpdatedBy);
+                    Equal("Coordinator Alice", onB2.ClosedBy);
+                    True(onB2.ClosedAtUtc.HasValue, "Peer B received ClosedAtUtc");
+
+                    var historyActorsB = dbB.GetHistory(issue.Id).Select(h => h.Actor).ToList();
+                    True(historyActorsB.Contains("Coordinator Alice"), "History retains Coordinator Alice");
+                    True(historyActorsB.Contains("Modeler Bob"), "History retains Modeler Bob");
+
+                    // Reopening clears ClosedBy & ClosedAtUtc and preserves CreatedBy
+                    onB2.Update(onB2.Title, onB2.Description, IssueStatus.Open, onB2.Priority, onB2.Assignee);
+                    dbB.Update(onB2);
+                    var reopenedB = dbB.GetAll().Single();
+                    Equal("Coordinator Alice", reopenedB.CreatedBy);
+                    Equal("Modeler Bob", reopenedB.UpdatedBy);
+                    Equal(string.Empty, reopenedB.ClosedBy);
+                    True(!reopenedB.ClosedAtUtc.HasValue, "Reopening clears ClosedAtUtc");
+                }
+                finally
+                {
+                    Loc.ApplySettings(originalSettings, false);
+                }
             });
         }
 

@@ -13,7 +13,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
 {
     public sealed class IssueDatabase : IDisposable
     {
-        internal const int CurrentSchemaVersion = 19;
+        internal const int CurrentSchemaVersion = 20;
         private readonly string _connectionString;
         private readonly string _readOnlyConnectionString;
         private readonly object _gate = new object();
@@ -566,6 +566,8 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
             using (var connection = OpenWriteConnection())
             using (var transaction = connection.BeginTransaction())
             {
+                var actor = GetActorName();
+                issue.StampActorsForCreate(actor);
                 var issueNumber = InsertIssue(connection, transaction, issue);
                 var fieldNames = issue.CustomFieldValues != null && issue.CustomFieldValues.Count > 0
                     ? LoadCustomFieldNamesById(connection, transaction)
@@ -575,7 +577,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
                     transaction,
                     issue.Id,
                     IssueHistoryAction.Created,
-                    GetActorName(),
+                    issue.CreatedBy,
                     issue.CreatedAtUtc,
                     CreateCreationChanges(issue, fieldNames));
                 transaction.Commit();
@@ -621,6 +623,8 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
                         issue.SourceReference);
                 }
 
+                var actor = GetActorName();
+                issue.StampActorsForCreate(actor);
                 var issueNumber = InsertIssue(connection, transaction, issue);
                 var fieldNames = issue.CustomFieldValues != null && issue.CustomFieldValues.Count > 0
                     ? LoadCustomFieldNamesById(connection, transaction)
@@ -632,7 +636,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
                     transaction,
                     issue.Id,
                     IssueHistoryAction.Created,
-                    GetActorName(),
+                    issue.CreatedBy,
                     issue.CreatedAtUtc,
                     creation);
 
@@ -793,6 +797,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
                         }
                     }
 
+                    issue.StampActorsForCreate(GetActorName());
                     var issueNumber = InsertIssue(connection, transaction, issue);
                     var fieldNames = issue.CustomFieldValues != null && issue.CustomFieldValues.Count > 0
                         ? LoadCustomFieldNamesById(connection, transaction)
@@ -802,7 +807,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
                         transaction,
                         issue.Id,
                         IssueHistoryAction.Created,
-                        GetActorName(),
+                        issue.CreatedBy,
                         issue.CreatedAtUtc,
                         CreateCreationChanges(issue, fieldNames));
                     insertedIssueNumbers.Add(
@@ -841,7 +846,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
             return ContainsSourceReference(connection, null, sourceType, sourceReference);
         }
 
-        public void Update(Issue issue) => Update(issue, null);
+        public void Update(Issue issue) => Update(issue, null, null);
 
         internal void RelinkClash(Issue expected, Guid test, Guid item, bool group, Guid? confirmedDeletedIssue = null)
         {
@@ -874,15 +879,17 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
             }
 
             var now = DateTime.UtcNow;
-            command.CommandText = "UPDATE Issues SET SourceReference=@SourceReference, UpdatedAtUtc=@now WHERE Id=@id";
+            var actor = GetActorName();
+            command.CommandText = "UPDATE Issues SET SourceReference=@SourceReference, UpdatedAtUtc=@now, UpdatedBy=@UpdatedBy WHERE Id=@id";
             command.Parameters.AddWithValue("@now", FormatUtc(now));
+            command.Parameters.AddWithValue("@UpdatedBy", actor);
             command.ExecuteNonQuery();
-            InsertHistory(connection, transaction, current.Id, IssueHistoryAction.Updated, GetActorName(), now,
+            InsertHistory(connection, transaction, current.Id, IssueHistoryAction.Updated, actor, now,
                 new[] { new IssueHistoryChange("SourceReference", current.SourceReference, target) });
             transaction.Commit();
         }
 
-        internal void Update(Issue issue, Guid? receipt)
+        internal void Update(Issue issue, Guid? receipt, string actorOverride = null)
         {
             if (issue == null)
             {
@@ -893,7 +900,8 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
             using (var transaction = connection.BeginTransaction())
             {
                 var fieldNames = LoadCustomFieldNamesById(connection, transaction);
-                UpdateIssueInTransaction(connection, transaction, issue, fieldNames, GetActorName(), receipt);
+                var effectiveActor = string.IsNullOrWhiteSpace(actorOverride) ? GetActorName() : actorOverride.Trim();
+                UpdateIssueInTransaction(connection, transaction, issue, fieldNames, effectiveActor, receipt);
                 transaction.Commit();
             }
         }
@@ -935,6 +943,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
             string actor, Guid? receipt = null)
         {
             var previousIssue = GetIssue(connection, transaction, issue.Id);
+            issue.StampActorsForUpdate(previousIssue, actor);
             var changes = CreateUpdateChanges(previousIssue, issue, fieldNames);
 
             using (var command = connection.CreateCommand())
@@ -967,7 +976,11 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
                           PinMetersY = @PinMetersY,
                           PinMetersZ = @PinMetersZ,
                           CameraJson = @CameraJson,
-                          ElementRefsJson = @ElementRefsJson
+                          ElementRefsJson = @ElementRefsJson,
+                          CreatedBy = @CreatedBy,
+                          UpdatedBy = @UpdatedBy,
+                          ClosedBy = @ClosedBy,
+                          ClosedAtUtc = @ClosedAtUtc
                       WHERE Id = @Id;";
                 AddIssueParameters(command, issue, false);
 
@@ -2642,7 +2655,8 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
                                  SourceType, SourceReference, ViewpointReference, DueDate, Level, Location,
                                  IssueNumber, RootCause, PinX, PinY, PinZ,
                                  IssueType, IssueSubtype, StartDate, IsPublished,
-                                 CoordinateMode, PinMetersX, PinMetersY, PinMetersZ, CameraJson, ElementRefsJson
+                                 CoordinateMode, PinMetersX, PinMetersY, PinMetersZ, CameraJson, ElementRefsJson,
+                                 CreatedBy, UpdatedBy, ClosedBy, ClosedAtUtc
                           FROM Issues
                           ORDER BY IssueNumber DESC;";
 
@@ -2797,9 +2811,9 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
             }
         }
 
-        public void AddFromSync(Issue issue, string remoteDisplayId) => AddFromSync(issue, remoteDisplayId, null, null);
+        public void AddFromSync(Issue issue, string remoteDisplayId) => AddFromSync(issue, remoteDisplayId, null, null, null);
 
-        internal void AddFromSync(Issue issue, string remoteDisplayId, Guid? receipt, long? preferredIssueNumber = null)
+        internal void AddFromSync(Issue issue, string remoteDisplayId, Guid? receipt, long? preferredIssueNumber = null, string actorOverride = null)
         {
             if (issue == null)
             {
@@ -2809,6 +2823,10 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
             using (var connection = OpenWriteConnection())
             using (var transaction = connection.BeginTransaction())
             {
+                var effectiveActor = !string.IsNullOrWhiteSpace(actorOverride)
+                    ? actorOverride.Trim()
+                    : (!string.IsNullOrWhiteSpace(issue.CreatedBy) ? issue.CreatedBy.Trim() : GetActorName());
+                issue.StampActorsForCreate(effectiveActor);
                 var issueNumber = InsertIssueWithOptionalNumber(connection, transaction, issue, preferredIssueNumber);
                 var fieldNames = issue.CustomFieldValues != null && issue.CustomFieldValues.Count > 0
                     ? LoadCustomFieldNamesById(connection, transaction)
@@ -2827,12 +2845,84 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
                     transaction,
                     issue.Id,
                     IssueHistoryAction.Created,
-                    GetActorName(),
-                    DateTime.UtcNow,
+                    issue.CreatedBy,
+                    issue.CreatedAtUtc,
                     changes, receipt);
                 transaction.Commit();
                 issue.AssignIssueNumber(issueNumber);
             }
+        }
+
+        internal int ImportHistoryFromSync(Guid issueId, IEnumerable<IssueHistoryEntry> entries)
+        {
+            if (issueId == Guid.Empty || entries == null)
+            {
+                return 0;
+            }
+
+            var ordered = entries
+                .Where(e => e != null && e.IssueId == issueId && e.Action != IssueHistoryAction.Created)
+                .OrderBy(e => e.OccurredAtUtc)
+                .ToList();
+            if (ordered.Count == 0)
+            {
+                return 0;
+            }
+
+            int importedCount = 0;
+            using (var connection = OpenWriteConnection())
+            using (var transaction = connection.BeginTransaction())
+            {
+                using (var issueExistsCmd = connection.CreateCommand())
+                {
+                    issueExistsCmd.Transaction = transaction;
+                    issueExistsCmd.CommandText = "SELECT 1 FROM Issues WHERE Id = @IssueId LIMIT 1;";
+                    issueExistsCmd.Parameters.AddWithValue("@IssueId", issueId.ToString("D"));
+                    if (issueExistsCmd.ExecuteScalar() == null)
+                    {
+                        transaction.Commit();
+                        return 0;
+                    }
+                }
+
+                foreach (var entry in ordered)
+                {
+                    var stamp = FormatUtc(entry.OccurredAtUtc);
+                    using (var existsCmd = connection.CreateCommand())
+                    {
+                        existsCmd.Transaction = transaction;
+                        existsCmd.CommandText =
+                            @"SELECT 1 FROM IssueHistory
+                              WHERE Id = @Id
+                                 OR (IssueId = @IssueId AND Action = @Action AND Actor = @Actor AND OccurredAtUtc = @OccurredAtUtc)
+                              LIMIT 1;";
+                        existsCmd.Parameters.AddWithValue("@Id", entry.Id.ToString("D"));
+                        existsCmd.Parameters.AddWithValue("@IssueId", issueId.ToString("D"));
+                        existsCmd.Parameters.AddWithValue("@Action", entry.Action.ToString());
+                        existsCmd.Parameters.AddWithValue("@Actor", entry.Actor);
+                        existsCmd.Parameters.AddWithValue("@OccurredAtUtc", stamp);
+                        if (existsCmd.ExecuteScalar() != null)
+                        {
+                            continue;
+                        }
+                    }
+
+                    InsertHistory(
+                        connection,
+                        transaction,
+                        issueId,
+                        entry.Action,
+                        entry.Actor,
+                        entry.OccurredAtUtc,
+                        entry.Changes ?? Array.Empty<IssueHistoryChange>(),
+                        entry.Id);
+                    importedCount++;
+                }
+
+                transaction.Commit();
+            }
+
+            return importedCount;
         }
 
         public bool ImportCommentFromSync(IssueComment comment)
@@ -3304,12 +3394,14 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
                       (Id, Title, Description, Status, Priority, Assignee, CreatedAtUtc, UpdatedAtUtc,
                        SourceType, SourceReference, ViewpointReference, DueDate, Level, Location, IssueNumber,
                        RootCause, PinX, PinY, PinZ, IssueType, IssueSubtype, StartDate, IsPublished,
-                       CoordinateMode, PinMetersX, PinMetersY, PinMetersZ, CameraJson, ElementRefsJson)
+                       CoordinateMode, PinMetersX, PinMetersY, PinMetersZ, CameraJson, ElementRefsJson,
+                       CreatedBy, UpdatedBy, ClosedBy, ClosedAtUtc)
                       VALUES
                       (@Id, @Title, @Description, @Status, @Priority, @Assignee, @CreatedAtUtc, @UpdatedAtUtc,
                        @SourceType, @SourceReference, @ViewpointReference, @DueDate, @Level, @Location,
                        @IssueNumber, @RootCause, @PinX, @PinY, @PinZ, @IssueType, @IssueSubtype, @StartDate, @IsPublished,
-                       @CoordinateMode, @PinMetersX, @PinMetersY, @PinMetersZ, @CameraJson, @ElementRefsJson);";
+                       @CoordinateMode, @PinMetersX, @PinMetersY, @PinMetersZ, @CameraJson, @ElementRefsJson,
+                       @CreatedBy, @UpdatedBy, @ClosedBy, @ClosedAtUtc);";
                 AddIssueParameters(command, issue, true);
                 command.Parameters.AddWithValue("@IssueNumber", issueNumber);
                 command.ExecuteNonQuery();
@@ -3367,7 +3459,8 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
                              SourceType, SourceReference, ViewpointReference, DueDate, Level, Location,
                              IssueNumber, RootCause, PinX, PinY, PinZ,
                              IssueType, IssueSubtype, StartDate, IsPublished,
-                             CoordinateMode, PinMetersX, PinMetersY, PinMetersZ, CameraJson, ElementRefsJson
+                             CoordinateMode, PinMetersX, PinMetersY, PinMetersZ, CameraJson, ElementRefsJson,
+                             CreatedBy, UpdatedBy, ClosedBy, ClosedAtUtc
                       FROM Issues
                       WHERE Id = @Id;";
                 command.Parameters.AddWithValue("@Id", issueId.ToString("D"));
@@ -3417,6 +3510,10 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
             double? pinMetersZ = null;
             IssueCameraPose cameraPose = null;
             IReadOnlyList<IssueElementRef> elementRefs = null;
+            string createdBy = string.Empty;
+            string updatedBy = string.Empty;
+            string closedBy = string.Empty;
+            DateTime? closedAtUtc = null;
 
             if (reader.FieldCount >= 29)
             {
@@ -3435,6 +3532,21 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
                 pinMetersZ = reader.IsDBNull(26) ? (double?)null : Convert.ToDouble(reader.GetValue(26), CultureInfo.InvariantCulture);
                 cameraPose = reader.IsDBNull(27) ? null : SpatialMetadataSerializer.DeserializeCamera(reader.GetString(27));
                 elementRefs = reader.IsDBNull(28) ? null : SpatialMetadataSerializer.DeserializeElementRefs(reader.GetString(28));
+            }
+
+            if (reader.FieldCount >= 33)
+            {
+                createdBy = reader.IsDBNull(29) ? string.Empty : reader.GetString(29);
+                updatedBy = reader.IsDBNull(30) ? string.Empty : reader.GetString(30);
+                closedBy = reader.IsDBNull(31) ? string.Empty : reader.GetString(31);
+                if (!reader.IsDBNull(32))
+                {
+                    var closedText = reader.GetString(32);
+                    if (!string.IsNullOrWhiteSpace(closedText))
+                    {
+                        closedAtUtc = ParseUtc(closedText);
+                    }
+                }
             }
 
             return new Issue(
@@ -3468,7 +3580,11 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
                 pinMetersY,
                 pinMetersZ,
                 cameraPose,
-                elementRefs);
+                elementRefs,
+                createdBy,
+                updatedBy,
+                closedBy,
+                closedAtUtc);
         }
 
         private static Dictionary<Guid, Dictionary<Guid, string>> LoadAllCustomFieldValues(
@@ -3907,14 +4023,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
 
         private static string GetActorName()
         {
-            var actor = Environment.UserName;
-            if (string.IsNullOrWhiteSpace(actor))
-            {
-                throw new InvalidOperationException(
-                    "The current Windows user name could not be determined.");
-            }
-
-            return actor;
+            return BIMIssueManager.AddIn.Presentation.Localization.Loc.ResolveActorName();
         }
 
         private SQLiteConnection OpenConnection()
@@ -4011,6 +4120,14 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
             command.Parameters.AddWithValue(
                 "@ElementRefsJson",
                 string.IsNullOrEmpty(elementRefsJson) ? (object)DBNull.Value : elementRefsJson);
+            command.Parameters.AddWithValue("@CreatedBy", issue.CreatedBy ?? string.Empty);
+            command.Parameters.AddWithValue("@UpdatedBy", issue.UpdatedBy ?? string.Empty);
+            command.Parameters.AddWithValue(
+                "@ClosedBy",
+                string.IsNullOrWhiteSpace(issue.ClosedBy) ? (object)DBNull.Value : issue.ClosedBy);
+            command.Parameters.AddWithValue(
+                "@ClosedAtUtc",
+                issue.ClosedAtUtc.HasValue ? (object)FormatUtc(issue.ClosedAtUtc.Value) : DBNull.Value);
 
             if (includeCreatedAt)
             {
@@ -4117,10 +4234,20 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
             var issues = new List<Issue>();
             using (var connection = OpenExternalReadOnlyConnection(databasePath))
             {
-                var hasSpatialColumns = HasColumn(connection, "Issues", "CoordinateMode");
+                var hasActorColumns = HasColumn(connection, "Issues", "CreatedBy");
+                var hasSpatialColumns = hasActorColumns || HasColumn(connection, "Issues", "CoordinateMode");
                 using (var cmd = connection.CreateCommand())
                 {
-                    cmd.CommandText = hasSpatialColumns
+                    cmd.CommandText = hasActorColumns
+                        ? @"SELECT Id, Title, Description, Status, Priority, Assignee, CreatedAtUtc, UpdatedAtUtc,
+                                   SourceType, SourceReference, ViewpointReference, DueDate, Level, Location,
+                                   IssueNumber, RootCause, PinX, PinY, PinZ,
+                                   IssueType, IssueSubtype, StartDate, IsPublished,
+                                   CoordinateMode, PinMetersX, PinMetersY, PinMetersZ, CameraJson, ElementRefsJson,
+                                   CreatedBy, UpdatedBy, ClosedBy, ClosedAtUtc
+                            FROM Issues
+                            ORDER BY IssueNumber ASC;"
+                        : (hasSpatialColumns
                         ? @"SELECT Id, Title, Description, Status, Priority, Assignee, CreatedAtUtc, UpdatedAtUtc,
                                    SourceType, SourceReference, ViewpointReference, DueDate, Level, Location,
                                    IssueNumber, RootCause, PinX, PinY, PinZ,
@@ -4133,7 +4260,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
                                    IssueNumber, RootCause, PinX, PinY, PinZ,
                                    IssueType, IssueSubtype, StartDate, IsPublished
                             FROM Issues
-                            ORDER BY IssueNumber ASC;";
+                            ORDER BY IssueNumber ASC;");
                     using (var reader = cmd.ExecuteReader())
                     {
                         while (reader.Read())
