@@ -164,7 +164,7 @@ namespace BIMIssueManager.AddIn
                     pinMetersX,
                     pinMetersY,
                     pinMetersZ,
-                    clashItem.BoundingBox);
+                    ClashHighlightService.GetPreferredBounds(clashItem));
                 var clashElementRefs = NavisworksSpatialExtractor.ExtractFromClashResult(clashItem);
 
                 ClashIntegrationService.ResolveIssueTypeAndSubtype(

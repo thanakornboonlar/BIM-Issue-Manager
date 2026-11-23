@@ -340,6 +340,49 @@ namespace BIMIssueManager.AddIn.Infrastructure.Clash
             return false;
         }
 
+        internal static BoundingBox3D GetPreferredBounds(IClashResult clash)
+        {
+            if (clash == null)
+            {
+                return null;
+            }
+
+            var bounds = clash.BoundingBox;
+            if (bounds != null && !bounds.IsEmpty)
+            {
+                return bounds;
+            }
+
+            if (clash is ClashResultGroup group)
+            {
+                if (group.RepresentativeResult != null)
+                {
+                    var repBounds = GetPreferredBounds(group.RepresentativeResult);
+                    if (repBounds != null)
+                    {
+                        return repBounds;
+                    }
+                }
+
+                if (group.Children != null)
+                {
+                    foreach (SavedItem child in group.Children)
+                    {
+                        if (child is IClashResult childResult)
+                        {
+                            var childBounds = GetPreferredBounds(childResult);
+                            if (childBounds != null)
+                            {
+                                return childBounds;
+                            }
+                        }
+                    }
+                }
+            }
+
+            return null;
+        }
+
         private static Point3D TryExtractCenter(IClashResult clash)
         {
             if (clash == null)
@@ -356,6 +399,33 @@ namespace BIMIssueManager.AddIn.Infrastructure.Clash
             if (bounds != null && !bounds.IsEmpty && IsFinitePoint(bounds.Center))
             {
                 return bounds.Center;
+            }
+
+            if (clash is ClashResultGroup group)
+            {
+                if (group.RepresentativeResult != null)
+                {
+                    var repCenter = TryExtractCenter(group.RepresentativeResult);
+                    if (repCenter != null)
+                    {
+                        return repCenter;
+                    }
+                }
+
+                if (group.Children != null)
+                {
+                    foreach (SavedItem child in group.Children)
+                    {
+                        if (child is IClashResult childResult)
+                        {
+                            var childCenter = TryExtractCenter(childResult);
+                            if (childCenter != null)
+                            {
+                                return childCenter;
+                            }
+                        }
+                    }
+                }
             }
 
             return null;

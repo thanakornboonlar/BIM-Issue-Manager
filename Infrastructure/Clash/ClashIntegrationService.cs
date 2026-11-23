@@ -527,7 +527,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.Clash
                     pinMetersX,
                     pinMetersY,
                     pinMetersZ,
-                    clashItem?.BoundingBox);
+                    ClashHighlightService.GetPreferredBounds(clashItem));
                 if (pose != null)
                 {
                     issue.SetCameraPose(pose);
@@ -566,7 +566,12 @@ namespace BIMIssueManager.AddIn.Infrastructure.Clash
                     return;
                 }
 
-                var intersection = gridSystem.ClosestIntersection(result.Center);
+                if (!ClashHighlightService.TryGetClashCenter(result, out var cx, out var cy, out var cz))
+                {
+                    return;
+                }
+
+                var intersection = gridSystem.ClosestIntersection(new Point3D(cx.Value, cy.Value, cz.Value));
                 if (intersection == null)
                 {
                     propertyReadErrors.Add(

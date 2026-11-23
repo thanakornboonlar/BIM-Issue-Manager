@@ -58,6 +58,7 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
         private bool _suppressSelectionEvents;
         private Guid? _selectedIssueId;
         private System.Windows.Forms.Timer _toastClearTimer;
+        private volatile bool _needsRefreshOnShow;
 
         public Issue SelectedIssue
         {
@@ -85,6 +86,14 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
             ApplyResponsiveLayouts();
 
             Loc.LanguageChanged += OnLanguageChanged;
+            HandleCreated += (s, e) => FlushDeferredRefreshOnShow();
+            VisibleChanged += (s, e) =>
+            {
+                if (Visible)
+                {
+                    FlushDeferredRefreshOnShow();
+                }
+            };
 
             _toastClearTimer = new System.Windows.Forms.Timer { Interval = 4500 };
             _toastClearTimer.Tick += (s, e) =>
@@ -419,8 +428,15 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
 
         private void SyncCoordinator_RemoteChangesApplied(object sender, ChannelSyncRunResult result)
         {
+            if (!IsHandleCreated && _uiSyncContext == null)
+            {
+                _needsRefreshOnShow = true;
+                return;
+            }
+
             InvokeIfRequired(() =>
             {
+                _needsRefreshOnShow = false;
                 RefreshIssuesFromDatabase();
                 if (result != null && result.AddedCount + result.UpdatedCount + result.DeletedCount + result.CommentsAppended > 0)
                 {
@@ -435,6 +451,17 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
                         string.Empty) + highlightSuffix);
                 }
             });
+        }
+
+        private void FlushDeferredRefreshOnShow()
+        {
+            if (!_needsRefreshOnShow || IsDisposed || Disposing)
+            {
+                return;
+            }
+
+            _needsRefreshOnShow = false;
+            RefreshIssuesFromDatabase();
         }
 
         private void DetachCurrentDatabase()

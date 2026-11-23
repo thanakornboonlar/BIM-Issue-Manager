@@ -80,10 +80,57 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
 
             if (enableBackgroundTimers && _binding.AutoSyncEnabled)
             {
-                _pushDebounceTimer = new Timer(_ => TryBackgroundPush(), null, Timeout.Infinite, Timeout.Infinite);
+                var hasUnpushed = HasPendingLocalChanges();
+                if (hasUnpushed)
+                {
+                    _hasPendingLocalPush = true;
+                }
+
+                _pushDebounceTimer = new Timer(
+                    _ => TryBackgroundPush(),
+                    null,
+                    hasUnpushed ? PullInitialDelayMs : Timeout.Infinite,
+                    Timeout.Infinite);
                 _pullWatcherDebounceTimer = new Timer(_ => TryBackgroundPull(), null, Timeout.Infinite, Timeout.Infinite);
                 _pullPollTimer = new Timer(_ => TryBackgroundPull(), null, PullInitialDelayMs, PullPollIntervalMs);
                 StartFileWatcher();
+            }
+        }
+
+        internal bool HasPendingLocalChanges()
+        {
+            if (_disposed || _database.IsReadOnly)
+            {
+                return false;
+            }
+
+            try
+            {
+                var all = _database.GetAll();
+                if (!_binding.LastPushWatermarkUtc.HasValue)
+                {
+                    if (all.Any(i => i.IsPublished))
+                    {
+                        return true;
+                    }
+                }
+                else
+                {
+                    var wm = _binding.LastPushWatermarkUtc.Value;
+                    if (all.Any(i => i.IsPublished && i.UpdatedAtUtc > wm))
+                    {
+                        return true;
+                    }
+                }
+
+                var modelId = _database.Owner?.ModelId.ToString("D") ?? string.Empty;
+                var dbId = _database.Owner?.DatabaseId.ToString("D") ?? string.Empty;
+                var tombstones = _database.GetDeletedIssueTombstones(_binding.LastPushWatermarkUtc);
+                return tombstones.Any(t => t != null && t.OriginDatabase == dbId && t.OriginModel == modelId);
+            }
+            catch
+            {
+                return false;
             }
         }
 
@@ -447,6 +494,11 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
             catch
             {
             }
+
+            if (_hasPendingLocalPush && !_disposed && _binding.AutoSyncEnabled)
+            {
+                TryBackgroundPush();
+            }
         }
 
         private void TryBackgroundPush()
@@ -537,17 +589,6 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
                 return;
             }
 
-            _disposed = true;
-            StatusChanged = null;
-            RemoteChangesApplied = null;
-            try
-            {
-                _database.LocalDataMutated -= OnLocalDataMutated;
-            }
-            catch
-            {
-            }
-
             try
             {
                 DisposeWatcher();
@@ -562,6 +603,23 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
             _pullWatcherDebounceTimer = null;
             try { _pullPollTimer?.Dispose(); } catch { }
             _pullPollTimer = null;
+
+            if (_hasPendingLocalPush && _binding.AutoSyncEnabled && Directory.Exists(_binding.FolderPath))
+            {
+                try { PushPendingNow(false); }
+                catch { }
+            }
+
+            _disposed = true;
+            StatusChanged = null;
+            RemoteChangesApplied = null;
+            try
+            {
+                _database.LocalDataMutated -= OnLocalDataMutated;
+            }
+            catch
+            {
+            }
 
             if (Monitor.TryEnter(_syncGate, 1500))
             {

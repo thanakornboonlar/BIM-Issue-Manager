@@ -528,6 +528,77 @@ namespace BIMIssueManager.RegressionTests
                     Loc.ApplySettings(originalSettings, false);
                 }
             });
+
+            RunSqlite("OneDrive channel syncs ClashGroup issues (including startup unpushed detection and XML control-char sanitization)", scope =>
+            {
+                var channelDir = Path.Combine(scope.Root, "OneDrive", "ClashGroupProject");
+                var keyNw = @"C:\Projects\Coord.nwf";
+                var keyRvt = @"C:\Projects\MEP.rvt";
+
+                using var dbNw = CreatePeerDatabase(scope.Root, "nw_cg", keyNw);
+                using var dbRvt = CreatePeerDatabase(scope.Root, "rvt_cg", keyRvt);
+
+                var meta = OneDriveSyncChannelStore.CreateOrOpenChannel(channelDir, "Clash Group Project", CoordinateSystemMode.Shared, "Coord");
+                var bindingNw = new OneDriveSyncBinding
+                {
+                    DatabaseId = dbNw.Owner.DatabaseId.ToString("D"),
+                    ModelKeyHash = dbNw.ModelKeyHash,
+                    ChannelId = meta.ChannelId,
+                    FolderPath = channelDir,
+                    AutoSyncEnabled = true,
+                    CoordinateMode = CoordinateSystemMode.Shared,
+                    LastPushWatermarkUtc = DateTime.UtcNow.AddMinutes(-5)
+                };
+                var bindingRvt = new OneDriveSyncBinding
+                {
+                    DatabaseId = dbRvt.Owner.DatabaseId.ToString("D"),
+                    ModelKeyHash = dbRvt.ModelKeyHash,
+                    ChannelId = meta.ChannelId,
+                    FolderPath = channelDir,
+                    AutoSyncEnabled = false,
+                    CoordinateMode = CoordinateSystemMode.Shared
+                };
+
+                var testGuid = Guid.NewGuid();
+                var groupGuid = Guid.NewGuid();
+                var groupRef = SourceIdentity.Clash(testGuid, groupGuid, group: true);
+                var groupIssue = new Issue(
+                    "Clash\u0001 Group Pipes",
+                    "Clash Test: MEP vs STR (Group · 3 clashes)\r\nDetail\u0007Info",
+                    IssueStatus.Open,
+                    IssuePriority.High,
+                    assignee: "Somchai",
+                    sourceType: IssueSourceType.Clash,
+                    sourceReference: groupRef,
+                    coordinateMode: CoordinateSystemMode.Shared,
+                    pinMetersX: 12.5,
+                    pinMetersY: -4.2,
+                    pinMetersZ: 3.8,
+                    elementRefs: new[]
+                    {
+                        new IssueElementRef { Role = "ClashA", SourceModelFile = "MEP.rvt", RevitElementId = 1001, CategoryName = "Pipes", ElementName = "Pipe\u0002Segment" },
+                        new IssueElementRef { Role = "ClashB", SourceModelFile = "STR.rvt", RevitElementId = 2002, CategoryName = "Structural Framing", ElementName = "Beam" }
+                    });
+
+                // Simulate issue saved before OneDriveAutoSyncCoordinator attached (e.g. closed DockPane)
+                True(dbNw.AddFromSource(groupIssue), "Group clash added to Navisworks DB");
+
+                using var coordNw = new OneDriveAutoSyncCoordinator(dbNw, Sync(dbNw), bindingNw, keyNw, "Coord.nwf", null, false);
+                True(coordNw.HasPendingLocalChanges(), "Detects unpushed Group Clash created before coordinator init");
+                True(coordNw.PushPendingNow(false), "Group Clash with sanitized control chars pushed cleanly");
+
+                using var coordRvt = new OneDriveAutoSyncCoordinator(dbRvt, Sync(dbRvt), bindingRvt, keyRvt, "MEP.rvt", null, false);
+                var pullRvt = coordRvt.PullPendingNow();
+                Equal(1, pullRvt.PackagesApplied);
+                Equal(1, pullRvt.AddedCount);
+
+                var received = dbRvt.GetAll().Single();
+                Equal(IssueSourceType.Clash, received.SourceType);
+                Equal(groupRef, received.SourceReference);
+                Equal(2, received.ElementRefs.Count);
+                True(received.HasPinMeters, "Revit received Group Clash 3D pin meters");
+                Equal("Clash Group Pipes", received.Title);
+            });
         }
 
         private static IssueDatabase CreatePeerDatabase(string root, string folderName, string modelKey)

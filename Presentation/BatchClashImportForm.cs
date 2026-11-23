@@ -913,7 +913,7 @@ namespace BIMIssueManager.AddIn.Presentation
                         pinMetersX,
                         pinMetersY,
                         pinMetersZ,
-                        candidate.ClashItem?.BoundingBox);
+                        ClashHighlightService.GetPreferredBounds(candidate.ClashItem));
                     var clashElementRefs = NavisworksSpatialExtractor.ExtractFromClashResult(candidate.ClashItem);
 
                     var issue = new Issue(

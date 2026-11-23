@@ -1201,6 +1201,58 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
             return candidate.StartsWith(fullBase, StringComparison.OrdinalIgnoreCase) ? candidate : null;
         }
 
+        private static string CleanXml(string value)
+        {
+            if (string.IsNullOrEmpty(value))
+            {
+                return string.Empty;
+            }
+
+            StringBuilder cleaned = null;
+            for (var i = 0; i < value.Length; i++)
+            {
+                var ch = value[i];
+                bool valid;
+                if (char.IsHighSurrogate(ch))
+                {
+                    if (i + 1 < value.Length && char.IsLowSurrogate(value[i + 1]))
+                    {
+                        if (cleaned != null)
+                        {
+                            cleaned.Append(ch);
+                            cleaned.Append(value[i + 1]);
+                        }
+                        i++;
+                        continue;
+                    }
+                    valid = false;
+                }
+                else if (char.IsLowSurrogate(ch))
+                {
+                    valid = false;
+                }
+                else
+                {
+                    valid = XmlConvert.IsXmlChar(ch);
+                }
+
+                if (!valid)
+                {
+                    if (cleaned == null)
+                    {
+                        cleaned = new StringBuilder(value.Length);
+                        cleaned.Append(value, 0, i);
+                    }
+                }
+                else if (cleaned != null)
+                {
+                    cleaned.Append(ch);
+                }
+            }
+
+            return cleaned == null ? value : cleaned.ToString();
+        }
+
         private static void WriteManifestXml(SyncPackageManifest manifest, string filePath)
         {
             var settings = new XmlWriterSettings { Encoding = new UTF8Encoding(false), Indent = true };
@@ -1215,15 +1267,15 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
                 w.WriteElementString("ModelId", manifest.ModelId);
                 w.WriteElementString("PackageId", manifest.PackageId.ToString("D"));
                 w.WriteElementString("CreatedAtUtc", manifest.CreatedAtUtc.ToString("o", CultureInfo.InvariantCulture));
-                w.WriteElementString("CreatedBy", manifest.CreatedBy ?? string.Empty);
-                w.WriteElementString("SourceModelName", manifest.SourceModelName ?? string.Empty);
-                w.WriteElementString("SourceModelPath", manifest.SourceModelPath ?? string.Empty);
+                w.WriteElementString("CreatedBy", CleanXml(manifest.CreatedBy));
+                w.WriteElementString("SourceModelName", CleanXml(manifest.SourceModelName));
+                w.WriteElementString("SourceModelPath", CleanXml(manifest.SourceModelPath));
                 w.WriteElementString("ModelKeyHash", manifest.ModelKeyHash ?? string.Empty);
                 if (manifest.ChannelId.HasValue && manifest.ChannelId.Value != Guid.Empty)
                 {
                     w.WriteElementString("ChannelId", manifest.ChannelId.Value.ToString("D"));
                     w.WriteElementString("CoordinateMode", manifest.CoordinateMode.ToString());
-                    w.WriteElementString("SourceHostApp", manifest.SourceHostApp ?? "Navisworks");
+                    w.WriteElementString("SourceHostApp", CleanXml(manifest.SourceHostApp ?? "Navisworks"));
                 }
                 w.WriteElementString("SinceUtc", manifest.SinceUtc.HasValue ? manifest.SinceUtc.Value.ToString("o", CultureInfo.InvariantCulture) : string.Empty);
 
@@ -1236,8 +1288,8 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
                     w.WriteAttributeString("order", cf.DisplayOrder.ToString(CultureInfo.InvariantCulture));
                     w.WriteAttributeString("required", cf.IsRequired ? "true" : "false");
                     w.WriteAttributeString("active", cf.IsActive ? "true" : "false");
-                    w.WriteElementString("Name", cf.Name ?? string.Empty);
-                    w.WriteElementString("OptionsText", cf.OptionsText ?? string.Empty);
+                    w.WriteElementString("Name", CleanXml(cf.Name));
+                    w.WriteElementString("OptionsText", CleanXml(cf.OptionsText));
                     w.WriteEndElement();
                 }
                 w.WriteEndElement();
@@ -1248,32 +1300,32 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
                     var iss = rec.Issue;
                     w.WriteStartElement("Issue");
                     w.WriteAttributeString("id", iss.Id.ToString("D"));
-                    w.WriteAttributeString("displayId", iss.DisplayId ?? string.Empty);
-                    w.WriteElementString("Title", iss.Title ?? string.Empty);
-                    w.WriteElementString("Description", iss.Description ?? string.Empty);
+                    w.WriteAttributeString("displayId", CleanXml(iss.DisplayId));
+                    w.WriteElementString("Title", CleanXml(iss.Title));
+                    w.WriteElementString("Description", CleanXml(iss.Description));
                     w.WriteElementString("Status", iss.Status.ToString());
                     w.WriteElementString("Priority", iss.Priority.ToString());
-                    w.WriteElementString("Assignee", iss.Assignee ?? string.Empty);
+                    w.WriteElementString("Assignee", CleanXml(iss.Assignee));
                     w.WriteElementString("CreatedAtUtc", iss.CreatedAtUtc.ToString("o", CultureInfo.InvariantCulture));
                     w.WriteElementString("UpdatedAtUtc", iss.UpdatedAtUtc.ToString("o", CultureInfo.InvariantCulture));
-                    w.WriteElementString("CreatedBy", iss.CreatedBy ?? string.Empty);
-                    w.WriteElementString("UpdatedBy", iss.UpdatedBy ?? string.Empty);
-                    w.WriteElementString("ClosedBy", iss.ClosedBy ?? string.Empty);
+                    w.WriteElementString("CreatedBy", CleanXml(iss.CreatedBy));
+                    w.WriteElementString("UpdatedBy", CleanXml(iss.UpdatedBy));
+                    w.WriteElementString("ClosedBy", CleanXml(iss.ClosedBy));
                     w.WriteElementString(
                         "ClosedAtUtc",
                         iss.ClosedAtUtc.HasValue
                             ? iss.ClosedAtUtc.Value.ToString("o", CultureInfo.InvariantCulture)
                             : string.Empty);
                     w.WriteElementString("SourceType", iss.SourceType.ToString());
-                    w.WriteElementString("SourceReference", iss.SourceReference ?? string.Empty);
-                    w.WriteElementString("ViewpointReference", iss.ViewpointReference ?? string.Empty);
+                    w.WriteElementString("SourceReference", CleanXml(iss.SourceReference));
+                    w.WriteElementString("ViewpointReference", CleanXml(iss.ViewpointReference));
                     w.WriteElementString("DueDate", iss.DueDate.HasValue ? iss.DueDate.Value.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) : string.Empty);
                     w.WriteElementString("StartDate", iss.StartDate.HasValue ? iss.StartDate.Value.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) : string.Empty);
-                    w.WriteElementString("Level", iss.Level ?? string.Empty);
-                    w.WriteElementString("Location", iss.Location ?? string.Empty);
-                    w.WriteElementString("RootCause", iss.RootCause ?? string.Empty);
-                    w.WriteElementString("IssueType", iss.IssueType ?? string.Empty);
-                    w.WriteElementString("IssueSubtype", iss.IssueSubtype ?? string.Empty);
+                    w.WriteElementString("Level", CleanXml(iss.Level));
+                    w.WriteElementString("Location", CleanXml(iss.Location));
+                    w.WriteElementString("RootCause", CleanXml(iss.RootCause));
+                    w.WriteElementString("IssueType", CleanXml(iss.IssueType));
+                    w.WriteElementString("IssueSubtype", CleanXml(iss.IssueSubtype));
                     w.WriteElementString("IsPublished", iss.IsPublished ? "true" : "false");
                     w.WriteElementString("PinX", iss.PinX.HasValue ? iss.PinX.Value.ToString("R", CultureInfo.InvariantCulture) : string.Empty);
                     w.WriteElementString("PinY", iss.PinY.HasValue ? iss.PinY.Value.ToString("R", CultureInfo.InvariantCulture) : string.Empty);
@@ -1303,14 +1355,14 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
                             }
 
                             w.WriteStartElement("Ref");
-                            w.WriteAttributeString("role", string.IsNullOrWhiteSpace(r.Role) ? "Primary" : r.Role);
+                            w.WriteAttributeString("role", CleanXml(string.IsNullOrWhiteSpace(r.Role) ? "Primary" : r.Role));
                             if (!string.IsNullOrWhiteSpace(r.SourceModelFile))
                             {
-                                w.WriteAttributeString("model", r.SourceModelFile);
+                                w.WriteAttributeString("model", CleanXml(r.SourceModelFile));
                             }
                             if (!string.IsNullOrWhiteSpace(r.RevitUniqueId))
                             {
-                                w.WriteAttributeString("uniqueId", r.RevitUniqueId);
+                                w.WriteAttributeString("uniqueId", CleanXml(r.RevitUniqueId));
                             }
                             if (r.RevitElementId.HasValue && r.RevitElementId.Value > 0)
                             {
@@ -1318,11 +1370,11 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
                             }
                             if (!string.IsNullOrWhiteSpace(r.CategoryName))
                             {
-                                w.WriteAttributeString("category", r.CategoryName);
+                                w.WriteAttributeString("category", CleanXml(r.CategoryName));
                             }
                             if (!string.IsNullOrWhiteSpace(r.ElementName))
                             {
-                                w.WriteAttributeString("name", r.ElementName);
+                                w.WriteAttributeString("name", CleanXml(r.ElementName));
                             }
                             w.WriteEndElement();
                         }
@@ -1332,7 +1384,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
                     w.WriteStartElement("Watchers");
                     foreach (var watcher in iss.Watchers)
                     {
-                        w.WriteElementString("Watcher", watcher);
+                        w.WriteElementString("Watcher", CleanXml(watcher));
                     }
                     w.WriteEndElement();
 
@@ -1341,7 +1393,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
                     {
                         w.WriteStartElement("Value");
                         w.WriteAttributeString("fieldId", kv.Key.ToString("D"));
-                        w.WriteString(kv.Value ?? string.Empty);
+                        w.WriteString(CleanXml(kv.Value));
                         w.WriteEndElement();
                     }
                     w.WriteEndElement();
@@ -1351,9 +1403,9 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
                     {
                         w.WriteStartElement("Comment");
                         w.WriteAttributeString("id", c.Id.ToString("D"));
-                        w.WriteAttributeString("author", c.Author ?? string.Empty);
+                        w.WriteAttributeString("author", CleanXml(c.Author));
                         w.WriteAttributeString("createdAtUtc", c.CreatedAtUtc.ToString("o", CultureInfo.InvariantCulture));
-                        w.WriteString(c.Body ?? string.Empty);
+                        w.WriteString(CleanXml(c.Body));
                         w.WriteEndElement();
                     }
                     w.WriteEndElement();
@@ -1374,7 +1426,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
                     {
                         w.WriteStartElement("Attachment");
                         w.WriteAttributeString("id", att.Id.ToString("D"));
-                        w.WriteAttributeString("name", att.OriginalFileName);
+                        w.WriteAttributeString("name", CleanXml(att.OriginalFileName));
                         w.WriteAttributeString("path", att.ArchivePath);
                         w.WriteAttributeString("size", att.FileSizeBytes.ToString(CultureInfo.InvariantCulture));
                         w.WriteAttributeString("createdAtUtc", att.CreatedAtUtc.ToString("o", CultureInfo.InvariantCulture));
@@ -1395,7 +1447,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
                             w.WriteStartElement("Entry");
                             w.WriteAttributeString("id", h.Id.ToString("D"));
                             w.WriteAttributeString("action", h.Action.ToString());
-                            w.WriteAttributeString("actor", h.Actor ?? string.Empty);
+                            w.WriteAttributeString("actor", CleanXml(h.Actor));
                             w.WriteAttributeString("occurredAtUtc", h.OccurredAtUtc.ToString("o", CultureInfo.InvariantCulture));
                             if (h.Changes != null)
                             {
@@ -1407,14 +1459,14 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
                                     }
 
                                     w.WriteStartElement("Change");
-                                    w.WriteAttributeString("field", ch.FieldName ?? string.Empty);
+                                    w.WriteAttributeString("field", CleanXml(ch.FieldName));
                                     if (ch.PreviousValue != null)
                                     {
-                                        w.WriteAttributeString("old", ch.PreviousValue);
+                                        w.WriteAttributeString("old", CleanXml(ch.PreviousValue));
                                     }
                                     if (ch.NewValue != null)
                                     {
-                                        w.WriteAttributeString("new", ch.NewValue);
+                                        w.WriteAttributeString("new", CleanXml(ch.NewValue));
                                     }
                                     w.WriteEndElement();
                                 }
@@ -1435,10 +1487,10 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
                     w.WriteAttributeString("id", t.IssueId.ToString("D"));
                     w.WriteAttributeString("originDatabase", t.OriginDatabase);
                     w.WriteAttributeString("originModel", t.OriginModel);
-                    w.WriteAttributeString("displayId", t.DisplayId ?? string.Empty);
-                    w.WriteAttributeString("deletedBy", t.DeletedBy ?? string.Empty);
+                    w.WriteAttributeString("displayId", CleanXml(t.DisplayId));
+                    w.WriteAttributeString("deletedBy", CleanXml(t.DeletedBy));
                     w.WriteAttributeString("deletedAtUtc", t.DeletedAtUtc.ToString("o", CultureInfo.InvariantCulture));
-                    w.WriteString(t.Title ?? string.Empty);
+                    w.WriteString(CleanXml(t.Title));
                     w.WriteEndElement();
                 }
                 w.WriteEndElement();
