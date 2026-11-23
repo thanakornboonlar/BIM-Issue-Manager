@@ -65,6 +65,7 @@ namespace BIMIssueManager.AddIn.Revit.Spatial
                 var hasModelFilter = !string.IsNullOrWhiteSpace(itemRef.SourceModelFile);
                 var matchesHost = !hasModelFilter
                     || hostNames.Any(name => RevitCoordinateMath.MatchesModelFileName(itemRef.SourceModelFile, name));
+                var matchedStrict = false;
 
                 if (matchesHost)
                 {
@@ -81,6 +82,7 @@ namespace BIMIssueManager.AddIn.Revit.Spatial
                                 hostElem.get_BoundingBox(null)));
                         }
 
+                        matchedStrict = true;
                         continue;
                     }
                 }
@@ -111,7 +113,43 @@ namespace BIMIssueManager.AddIn.Revit.Spatial
                                 worldBox));
                         }
 
+                        matchedStrict = true;
                         break;
+                    }
+                }
+
+                // Fallback when NWC filename differs from the Revit host/link filename (e.g. "ITG_T5C_ST_ALL_V26.nwc" vs "02-ST_For Shop Drawing...rvt").
+                if (!matchedStrict && hasModelFilter)
+                {
+                    LocatedRevitElement bestFallback = null;
+                    string bestKey = null;
+                    int bestScore = int.MinValue;
+
+                    if (TryResolveModelFallbackElement(hostDoc, itemRef, out var fbHostElem, out var fbHostBox, out var fbHostScore))
+                    {
+                        bestFallback = new LocatedRevitElement(fbHostElem, hostDoc, null, fbHostBox);
+                        bestKey = "HOST:" + fbHostElem.Id.Value;
+                        bestScore = fbHostScore + 2; // Slight host preference when score ties
+                    }
+
+                    foreach (var link in linkInstances)
+                    {
+                        if (TryResolveModelFallbackElement(link.Doc, itemRef, out var fbLinkElem, out var fbLinkBox, out var fbLinkScore)
+                            && fbLinkScore > bestScore)
+                        {
+                            bestFallback = new LocatedRevitElement(
+                                fbLinkElem,
+                                link.Doc,
+                                link.Instance,
+                                TransformBoundingBox(fbLinkBox, link.Transform));
+                            bestKey = "LINK:" + link.Instance.Id.Value + ":" + fbLinkElem.Id.Value;
+                            bestScore = fbLinkScore;
+                        }
+                    }
+
+                    if (bestFallback != null && !string.IsNullOrEmpty(bestKey) && seenKeys.Add(bestKey))
+                    {
+                        results.Add(bestFallback);
                     }
                 }
             }
@@ -226,6 +264,52 @@ namespace BIMIssueManager.AddIn.Revit.Spatial
                 {
                 }
             }
+        }
+
+        private static bool TryResolveModelFallbackElement(
+            Document doc,
+            IssueElementRef itemRef,
+            out Element element,
+            out BoundingBoxXYZ box,
+            out int score)
+        {
+            element = null;
+            box = null;
+            score = 0;
+
+            var candidate = ResolveElement(doc, itemRef);
+            if (candidate == null || candidate is ElementType || candidate is Autodesk.Revit.DB.View)
+            {
+                return false;
+            }
+
+            var matchedByUniqueId = !string.IsNullOrWhiteSpace(itemRef.RevitUniqueId)
+                && string.Equals(candidate.UniqueId, itemRef.RevitUniqueId, StringComparison.OrdinalIgnoreCase);
+            var candidateBox = candidate.get_BoundingBox(null);
+            if (candidateBox == null && !matchedByUniqueId)
+            {
+                return false;
+            }
+
+            var candidateScore = matchedByUniqueId ? 100 : 10;
+            if (!string.IsNullOrWhiteSpace(itemRef.CategoryName) && candidate.Category != null)
+            {
+                var catName = candidate.Category.Name ?? string.Empty;
+                if (string.Equals(catName, itemRef.CategoryName, StringComparison.OrdinalIgnoreCase))
+                {
+                    candidateScore += 20;
+                }
+                else if (catName.IndexOf(itemRef.CategoryName, StringComparison.OrdinalIgnoreCase) >= 0
+                    || itemRef.CategoryName.IndexOf(catName, StringComparison.OrdinalIgnoreCase) >= 0)
+                {
+                    candidateScore += 10;
+                }
+            }
+
+            element = candidate;
+            box = candidateBox;
+            score = candidateScore;
+            return true;
         }
 
         private static Element ResolveElement(Document doc, IssueElementRef itemRef)

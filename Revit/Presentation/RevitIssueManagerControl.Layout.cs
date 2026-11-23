@@ -9,6 +9,7 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
 {
     internal sealed partial class RevitIssueManagerControl
     {
+        private ToolTip _toolTip = new ToolTip();
         private Panel _headerPanel;
         private Label _brandLabel;
         private Label _docNameLabel;
@@ -573,7 +574,7 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
             _elementsPanel = new Panel
             {
                 Dock = DockStyle.Top,
-                Height = 56,
+                Height = 70,
                 BackColor = UiTheme.Surface,
                 Padding = new Padding(0, 4, 0, 4)
             };

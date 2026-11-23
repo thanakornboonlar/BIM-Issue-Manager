@@ -171,8 +171,24 @@ namespace BIMIssueManager.RegressionTests
 
                 True(NavisworksSpatialExtractor.TryParseElementIdText("#482191", out var eid1) && eid1 == 482191L, "Parses #482191");
                 True(NavisworksSpatialExtractor.TryParseElementIdText(" 9000000482191 ", out var eid2) && eid2 == 9000000482191L, "Parses 64-bit ID");
+                True(NavisworksSpatialExtractor.TryParseElementIdText("989,430", out var eid3) && eid3 == 989430L, "Parses comma-formatted ID");
                 True(!NavisworksSpatialExtractor.TryParseElementIdText("-5", out _), "Rejects negative ID");
                 True(!NavisworksSpatialExtractor.TryParseElementIdText("abc", out _), "Rejects non-numeric ID");
+
+                var preferredRefs = NavisworksSpatialExtractor.PreferNumericElementRefs(new[]
+                {
+                    new IssueElementRef { Role = "ClashA", RevitUniqueId = "808b45f8-5bcd-4685-99cf-35ea9fda18a5" },
+                    new IssueElementRef { Role = "ClashA", SourceModelFile = "ITG_T5C_ST_ALL_V26.nwc", RevitElementId = 989430L }
+                });
+                Equal(1, preferredRefs.Count);
+                Equal(989430L, preferredRefs[0].RevitElementId.Value);
+
+                var guidOnlyRefs = NavisworksSpatialExtractor.PreferNumericElementRefs(new[]
+                {
+                    new IssueElementRef { Role = "ClashA", RevitUniqueId = "808b45f8-5bcd-4685-99cf-35ea9fda18a5" }
+                });
+                Equal(1, guidOnlyRefs.Count);
+                Equal("808b45f8-5bcd-4685-99cf-35ea9fda18a5", guidOnlyRefs[0].RevitUniqueId);
             });
 
             RunSqlite("SQLite v19 persists and updates spatial metadata including 64-bit Revit IDs", scope =>

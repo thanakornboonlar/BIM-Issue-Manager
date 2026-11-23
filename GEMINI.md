@@ -25,3 +25,14 @@ When creating, updating, or prototyping **any UI mockup** (HTML artifact, genera
   - Status, priority, and activity states must always pair color with clear pill/text labels (never color alone); overdue dates use `Danger` (`#B42318`) bold.
   - Maintain consistent WinForms-compatible control proportions (`30px` filter/toolbar controls, `1px` flat borders, rounded pills, right-aligned primary action + Cancel).
 - Before building a new mockup, verify exact design rules and component patterns in [BIMIssueManager-Design.md](./BIMIssueManager-Design.md) and [Presentation/UiTheme.cs](./Presentation/UiTheme.cs).
+
+## Mandatory Versioning & About Release Notes Rule (All Models)
+
+Follow this versioning and `About` changelog policy across all builds in this workspace:
+
+- **4th Digit (`vX.Y.Z.N` where `N > 0`, e.g. `v3.2.3.1`, `v3.2.3.13`) — Bug-Fix / Sub-Version Builds**:
+  - Use the 4th (last) version number strictly to track incremental bug-fix iterations and test builds (in `BIMIssueManager.AddIn.csproj`, `Revit/BIMIssueManager.Revit.csproj`, and installer filenames) so each sub-version clearly identifies which defect was fixed during testing.
+  - **Do NOT add per-sub-version bullet points to [Presentation/AboutForm.cs](./Presentation/AboutForm.cs) (`BuildHighlightsText()`)** for intermediate `vX.Y.Z.N` (`N > 0`) builds unless explicitly requested by the user.
+- **Completed / Finalized Release (`vX.Y.Z.0`, e.g. `v3.2.4.0`, `v3.3.0.0`) — Update `About`**:
+  - Update [Presentation/AboutForm.cs](./Presentation/AboutForm.cs) (`BuildHighlightsText()`, both English and Thai) **only when finalizing a completed, verified release version ending in `.0`** (such as `v3.2.4.0`).
+  - Consolidate all verified features and fixes from the preceding `.1`..`.N` bug-fix iterations into one concise release highlight entry for that `.0` version.

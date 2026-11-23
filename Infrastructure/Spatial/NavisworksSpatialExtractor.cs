@@ -19,7 +19,8 @@ namespace BIMIssueManager.AddIn.Infrastructure.Spatial
     /// </summary>
     internal static class NavisworksSpatialExtractor
     {
-        private const int MaxAncestorHops = 12;
+        private const int MaxAncestorHops = 20;
+        private const int MaxDescendantInspectCount = 64;
         private const int MaxElementNameLength = 80;
 
         internal static IssueCameraPose BuildCameraPoseFromVectors(
@@ -242,6 +243,11 @@ namespace BIMIssueManager.AddIn.Infrastructure.Spatial
                 cleaned = cleaned.Substring(1).Trim();
             }
 
+            if (cleaned.IndexOf(',') >= 0)
+            {
+                cleaned = cleaned.Replace(",", string.Empty);
+            }
+
             return long.TryParse(cleaned, NumberStyles.Integer, CultureInfo.InvariantCulture, out elementId)
                 && elementId > 0;
         }
@@ -415,16 +421,17 @@ namespace BIMIssueManager.AddIn.Infrastructure.Spatial
 
             try
             {
+                var liveItem = ResolveLiveDocumentItem(GetActiveDocumentSafe(), item) ?? item;
                 ModelItem elementNode = null;
                 ModelItem guidFallbackNode = null;
                 long? resolvedElementId = null;
                 string resolvedUniqueId = string.Empty;
 
-                var current = item;
+                var current = liveItem;
                 for (int hop = 0; hop < MaxAncestorHops && current != null; hop++, current = current.Parent)
                 {
-                    // Stop walking before crossing into another file's root if it is strictly a file wrapper without Revit ID.
-                    if (TryReadRevitElementIdFromItem(current, out var candidateId))
+                    // Skip Level/Layer nodes so we never substitute a Revit Level's Element ID for a clashing element.
+                    if (!current.IsLayer && TryReadRevitElementIdFromItem(current, out var candidateId))
                     {
                         elementNode = current;
                         resolvedElementId = candidateId;
@@ -443,6 +450,18 @@ namespace BIMIssueManager.AddIn.Infrastructure.Spatial
                     }
                 }
 
+                // Some NWC hierarchies place the Element ID tab on a child beneath a composite/group node.
+                if (elementNode == null && TryFindDescendantRevitElementId(liveItem, out var descendantNode, out var descendantId))
+                {
+                    elementNode = descendantNode;
+                    resolvedElementId = descendantId;
+                    var descendantUid = ReadUniqueIdOrGuidFromItem(descendantNode);
+                    if (!string.IsNullOrWhiteSpace(descendantUid))
+                    {
+                        resolvedUniqueId = descendantUid;
+                    }
+                }
+
                 var targetNode = elementNode ?? guidFallbackNode;
                 if (targetNode == null)
                 {
@@ -455,7 +474,17 @@ namespace BIMIssueManager.AddIn.Infrastructure.Spatial
                     resolvedUniqueId = targetNode.InstanceGuid.ToString("D");
                 }
 
-                var sourceModelFile = FindSourceModelFile(item);
+                var sourceModelFile = FindSourceModelFile(targetNode);
+                if (string.IsNullOrEmpty(sourceModelFile) && !ReferenceEquals(targetNode, liveItem))
+                {
+                    sourceModelFile = FindSourceModelFile(liveItem);
+                }
+
+                if (string.IsNullOrEmpty(sourceModelFile) && !ReferenceEquals(liveItem, item))
+                {
+                    sourceModelFile = FindSourceModelFile(item);
+                }
+
                 var categoryName = FindCategoryName(targetNode);
                 var elementName = FindElementName(targetNode);
 
@@ -475,6 +504,281 @@ namespace BIMIssueManager.AddIn.Infrastructure.Spatial
             {
                 return null;
             }
+        }
+
+        private static Document GetActiveDocumentSafe()
+        {
+            try
+            {
+                var doc = Autodesk.Navisworks.Api.Application.ActiveDocument;
+                return doc != null && !doc.IsClear ? doc : null;
+            }
+            catch
+            {
+                return null;
+            }
+        }
+
+        private static bool IsLiveDocumentItem(ModelItem item)
+        {
+            if (item == null)
+            {
+                return false;
+            }
+
+            try
+            {
+                foreach (var _ in item.PropertyCategories)
+                {
+                    break;
+                }
+                return true;
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
+        /// <summary>
+        /// ClashResult items in Navisworks 2026/2027 can be detached snapshots whose PropertyCategories
+        /// throw "Only valid for ModelItem in a document". Resolves them back to the live ModelItem
+        /// inside document.Models so Element ID and Revit properties can be read cleanly.
+        /// </summary>
+        private static ModelItem ResolveLiveDocumentItem(Document document, ModelItem item)
+        {
+            if (item == null)
+            {
+                return null;
+            }
+
+            if (IsLiveDocumentItem(item))
+            {
+                return item;
+            }
+
+            if (document == null || document.IsClear)
+            {
+                return item;
+            }
+
+            // 1. Direct index path resolution
+            try
+            {
+                var indexPath = document.Models.CreateIndexPath(item);
+                if (indexPath != null && indexPath.Count > 0)
+                {
+                    var resolved = document.Models.ResolveIndexPath(indexPath);
+                    if (IsLiveDocumentItem(resolved))
+                    {
+                        return resolved;
+                    }
+                }
+            }
+            catch
+            {
+            }
+
+            // 2. Direct path-id resolution
+            try
+            {
+                var pathId = document.Models.CreatePathId(item);
+                if (pathId != null)
+                {
+                    var resolved = document.Models.ResolvePathId(pathId);
+                    if (IsLiveDocumentItem(resolved))
+                    {
+                        return resolved;
+                    }
+                }
+            }
+            catch
+            {
+            }
+
+            // 3. Fast ancestor-chain tree walk from document.Models.RootItems (matches DisplayName/ClassName + InstanceGuid)
+            try
+            {
+                var chain = new List<ModelItem>();
+                for (var cur = item; cur != null && chain.Count < MaxAncestorHops; cur = cur.Parent)
+                {
+                    chain.Add(cur);
+                    if (cur.HasModel && !string.IsNullOrWhiteSpace(cur.DisplayName))
+                    {
+                        break;
+                    }
+                }
+
+                if (chain.Count > 0)
+                {
+                    chain.Reverse();
+                    var rootModel = chain[0];
+                    var candidateRoots = new List<ModelItem>();
+                    foreach (ModelItem docRoot in document.Models.RootItems)
+                    {
+                        if (docRoot == null) continue;
+                        if (string.Equals(docRoot.DisplayName, rootModel.DisplayName, StringComparison.OrdinalIgnoreCase))
+                        {
+                            candidateRoots.Insert(0, docRoot);
+                        }
+                        else
+                        {
+                            candidateRoots.Add(docRoot);
+                        }
+                    }
+
+                    foreach (var liveRoot in candidateRoots)
+                    {
+                        var walked = WalkChainFromLiveNode(liveRoot, chain, 1);
+                        if (IsLiveDocumentItem(walked))
+                        {
+                            return walked;
+                        }
+                    }
+                }
+            }
+            catch
+            {
+            }
+
+            // 4. Fallback: Search by InstanceGuid (LcOaNodeGuid) on the item or nearest composite parent
+            try
+            {
+                Guid targetGuid = Guid.Empty;
+                for (var cur = item; cur != null; cur = cur.Parent)
+                {
+                    if (cur.IsLayer || cur.HasModel)
+                    {
+                        break;
+                    }
+
+                    if (cur.InstanceGuid != Guid.Empty)
+                    {
+                        targetGuid = cur.InstanceGuid;
+                        break;
+                    }
+                }
+
+                if (targetGuid != Guid.Empty)
+                {
+                    var search = new Search();
+                    search.Selection.SelectAll();
+                    search.SearchConditions.Add(
+                        SearchCondition.HasPropertyByName("LcOaNode", "LcOaNodeGuid")
+                            .EqualValue(VariantData.FromDisplayString(targetGuid.ToString("D"))));
+                    var found = search.FindFirst(document, false);
+                    if (IsLiveDocumentItem(found))
+                    {
+                        return found;
+                    }
+                }
+            }
+            catch
+            {
+            }
+
+            return item;
+        }
+
+        private static ModelItem WalkChainFromLiveNode(ModelItem liveNode, List<ModelItem> chain, int stepIndex)
+        {
+            if (liveNode == null)
+            {
+                return null;
+            }
+
+            if (stepIndex >= chain.Count)
+            {
+                return liveNode;
+            }
+
+            var target = chain[stepIndex];
+            var targetGuid = Guid.Empty;
+            try { targetGuid = target.InstanceGuid; } catch { }
+            var targetName = string.Empty;
+            var targetClass = string.Empty;
+            try { targetName = target.DisplayName ?? string.Empty; } catch { }
+            try { targetClass = target.ClassName ?? string.Empty; } catch { }
+
+            var nameAndClassMatches = new List<ModelItem>();
+            var nameOnlyMatches = new List<ModelItem>();
+
+            try
+            {
+                foreach (ModelItem child in liveNode.Children)
+                {
+                    if (child == null) continue;
+
+                    if (targetGuid != Guid.Empty)
+                    {
+                        try
+                        {
+                            if (child.InstanceGuid == targetGuid)
+                            {
+                                var exact = WalkChainFromLiveNode(child, chain, stepIndex + 1);
+                                if (exact != null)
+                                {
+                                    return exact;
+                                }
+                            }
+                        }
+                        catch
+                        {
+                        }
+                    }
+
+                    var cName = string.Empty;
+                    var cClass = string.Empty;
+                    try { cName = child.DisplayName ?? string.Empty; } catch { }
+                    try { cClass = child.ClassName ?? string.Empty; } catch { }
+
+                    if (string.Equals(cName, targetName, StringComparison.OrdinalIgnoreCase))
+                    {
+                        if (string.Equals(cClass, targetClass, StringComparison.OrdinalIgnoreCase))
+                        {
+                            nameAndClassMatches.Add(child);
+                        }
+                        else
+                        {
+                            nameOnlyMatches.Add(child);
+                        }
+                    }
+                }
+            }
+            catch
+            {
+                return null;
+            }
+
+            // If target had a non-empty InstanceGuid and wasn't found among direct children, don't return a wrong sibling.
+            if (targetGuid != Guid.Empty)
+            {
+                return null;
+            }
+
+            // Cap branching to avoid slow scans on huge sibling lists when walking without a GUID.
+            var checkedCount = 0;
+            foreach (var match in nameAndClassMatches)
+            {
+                if (++checkedCount > 8) break;
+                var next = WalkChainFromLiveNode(match, chain, stepIndex + 1);
+                if (next != null)
+                {
+                    return next;
+                }
+            }
+
+            foreach (var match in nameOnlyMatches)
+            {
+                if (++checkedCount > 12) break;
+                var next = WalkChainFromLiveNode(match, chain, stepIndex + 1);
+                if (next != null)
+                {
+                    return next;
+                }
+            }
+
+            return null;
         }
 
         internal static IReadOnlyList<IssueElementRef> ExtractFromModelItems(
@@ -523,24 +827,251 @@ namespace BIMIssueManager.AddIn.Infrastructure.Spatial
 
             try
             {
-                ClashHighlightService.CollectClashSides(clash, out var sideA, out var sideB);
+                var sideA = new ModelItemCollection();
+                var sideB = new ModelItemCollection();
+                CollectClashSideCandidates(clash, isFirstSide: true, sideA);
+                CollectClashSideCandidates(clash, isFirstSide: false, sideB);
+
+                if (sideA.Count == 0 && sideB.Count == 0)
+                {
+                    ClashHighlightService.CollectClashSides(clash, out sideA, out sideB);
+                }
+
                 var refs = new List<IssueElementRef>();
                 if (sideA != null && sideA.Count > 0)
                 {
-                    refs.AddRange(ExtractFromModelItems(sideA, "ClashA", 16));
+                    refs.AddRange(PreferNumericElementRefs(ExtractFromModelItems(sideA, "ClashA", 16)));
                 }
 
                 if (sideB != null && sideB.Count > 0)
                 {
-                    refs.AddRange(ExtractFromModelItems(sideB, "ClashB", 16));
+                    refs.AddRange(PreferNumericElementRefs(ExtractFromModelItems(sideB, "ClashB", 16)));
                 }
 
-                return SpatialMetadataSerializer.NormalizeElementRefs(refs, 32);
+                var normalized = SpatialMetadataSerializer.NormalizeElementRefs(refs, 32);
+                if (!normalized.Any(r => r != null && r.RevitElementId.HasValue && r.RevitElementId.Value > 0))
+                {
+                    TryWriteClashElementDiagnostics(clash, sideA, sideB, normalized);
+                }
+
+                return normalized;
             }
             catch
             {
                 return Array.Empty<IssueElementRef>();
             }
+        }
+
+        private static void TryWriteClashElementDiagnostics(
+            IClashResult clash,
+            ModelItemCollection sideA,
+            ModelItemCollection sideB,
+            IReadOnlyList<IssueElementRef> extracted)
+        {
+            try
+            {
+                var dir = Path.Combine(
+                    Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                    "BIMIssueManager");
+                Directory.CreateDirectory(dir);
+                var logPath = Path.Combine(dir, "spatial-extract-diag.log");
+                var sb = new System.Text.StringBuilder();
+                sb.AppendLine($"[{DateTime.Now:yyyy-MM-dd HH:mm:ss}] Clash='{clash?.DisplayName}' Extracted={extracted?.Count ?? 0}");
+                DumpSideDiagnostics(sb, "SideA", sideA);
+                DumpSideDiagnostics(sb, "SideB", sideB);
+                File.WriteAllText(logPath, sb.ToString());
+            }
+            catch
+            {
+            }
+        }
+
+        private static void DumpSideDiagnostics(System.Text.StringBuilder sb, string label, ModelItemCollection items)
+        {
+            sb.AppendLine($"  {label}: count={items?.Count ?? 0}");
+            if (items == null) return;
+            int idx = 0;
+            foreach (ModelItem item in items)
+            {
+                if (item == null || idx >= 3) break;
+                sb.AppendLine($"    Item[{idx}]: Display='{item.DisplayName}' Class='{item.ClassName}/{item.ClassDisplayName}' IsLayer={item.IsLayer} IsComp={item.IsComposite} HasModel={item.HasModel} Guid={item.InstanceGuid}");
+                var cur = item;
+                for (int hop = 0; hop < 8 && cur != null; hop++, cur = cur.Parent)
+                {
+                    sb.Append($"      Hop[{hop}] '{cur.DisplayName}' (Class='{cur.ClassName}', IsLayer={cur.IsLayer}, HasModel={cur.HasModel}): ");
+                    try
+                    {
+                        var catSummaries = new List<string>();
+                        foreach (var cat in cur.PropertyCategories)
+                        {
+                            if (cat == null) continue;
+                            var propSummaries = new List<string>();
+                            try
+                            {
+                                foreach (var p in cat.Properties)
+                                {
+                                    if (p == null) continue;
+                                    var valStr = p.Value == null ? "null" : $"{p.Value.DataType}:'{p.Value}'";
+                                    if (propSummaries.Count < 6)
+                                    {
+                                        propSummaries.Add($"{p.Name}/{p.DisplayName}={valStr}");
+                                    }
+                                }
+                            }
+                            catch { }
+                            catSummaries.Add($"[{cat.Name}/{cat.DisplayName}: {string.Join(", ", propSummaries)}]");
+                        }
+                        sb.AppendLine(string.Join(" ; ", catSummaries));
+                    }
+                    catch (Exception ex)
+                    {
+                        sb.AppendLine("ERR:" + ex.Message);
+                    }
+                }
+                idx++;
+            }
+        }
+
+        internal static IReadOnlyList<IssueElementRef> PreferNumericElementRefs(IReadOnlyList<IssueElementRef> refs)
+        {
+            if (refs == null || refs.Count == 0)
+            {
+                return Array.Empty<IssueElementRef>();
+            }
+
+            var withElementIds = refs
+                .Where(r => r != null && r.RevitElementId.HasValue && r.RevitElementId.Value > 0)
+                .ToList();
+            return withElementIds.Count > 0 ? withElementIds : refs;
+        }
+
+        private static void CollectClashSideCandidates(
+            IClashResult clash,
+            bool isFirstSide,
+            ModelItemCollection target)
+        {
+            if (clash == null || target == null)
+            {
+                return;
+            }
+
+            var seen = new HashSet<ModelItem>(target);
+
+            void TryAdd(ModelItem item)
+            {
+                if (item != null && seen.Add(item))
+                {
+                    target.Add(item);
+                }
+            }
+
+            void TryAddRange(ModelItemCollection col)
+            {
+                if (col == null)
+                {
+                    return;
+                }
+
+                foreach (ModelItem item in col)
+                {
+                    TryAdd(item);
+                }
+            }
+
+            // Collect raw selection items first (closest to the exact clashing Revit element),
+            // then composite selections and explicit Item1/Item2 properties.
+            try { TryAddRange(isFirstSide ? clash.Selection1 : clash.Selection2); } catch { }
+            try { TryAddRange(isFirstSide ? clash.CompositeItemSelection1 : clash.CompositeItemSelection2); } catch { }
+
+            if (clash is ClashResult single)
+            {
+                try { TryAdd(isFirstSide ? single.Item1 : single.Item2); } catch { }
+                try { TryAdd(isFirstSide ? single.CompositeItem1 : single.CompositeItem2); } catch { }
+                return;
+            }
+
+            if (clash is ClashResultGroup group)
+            {
+                try
+                {
+                    if (group.RepresentativeResult != null)
+                    {
+                        CollectClashSideCandidates(group.RepresentativeResult, isFirstSide, target);
+                    }
+                }
+                catch
+                {
+                }
+
+                if (group.Children != null)
+                {
+                    foreach (SavedItem child in group.Children)
+                    {
+                        if (child is IClashResult childClash)
+                        {
+                            CollectClashSideCandidates(childClash, isFirstSide, target);
+                        }
+                    }
+                }
+            }
+        }
+
+        private static bool TryFindDescendantRevitElementId(
+            ModelItem root,
+            out ModelItem matchedNode,
+            out long elementId)
+        {
+            matchedNode = null;
+            elementId = 0;
+            if (root == null)
+            {
+                return false;
+            }
+
+            try
+            {
+                var queue = new Queue<ModelItem>();
+                foreach (ModelItem child in root.Children)
+                {
+                    if (child != null)
+                    {
+                        queue.Enqueue(child);
+                    }
+                }
+
+                var inspected = 0;
+                while (queue.Count > 0 && inspected < MaxDescendantInspectCount)
+                {
+                    var node = queue.Dequeue();
+                    inspected++;
+
+                    if (TryReadRevitElementIdFromItem(node, out var candidateId))
+                    {
+                        matchedNode = node;
+                        elementId = candidateId;
+                        return true;
+                    }
+
+                    try
+                    {
+                        foreach (ModelItem grandChild in node.Children)
+                        {
+                            if (grandChild != null && inspected + queue.Count < MaxDescendantInspectCount)
+                            {
+                                queue.Enqueue(grandChild);
+                            }
+                        }
+                    }
+                    catch
+                    {
+                    }
+                }
+            }
+            catch
+            {
+            }
+
+            return false;
         }
 
         private static bool TryReadRevitElementIdFromItem(ModelItem item, out long elementId)
@@ -560,8 +1091,21 @@ namespace BIMIssueManager.AddIn.Infrastructure.Spatial
                         continue;
                     }
 
-                    var catName = cat.Name ?? string.Empty;
-                    var catDisplay = cat.DisplayName ?? string.Empty;
+                    string catName;
+                    string catDisplay;
+                    string catCombinedName = string.Empty;
+                    string catCombinedDisplay = string.Empty;
+                    try
+                    {
+                        catName = cat.Name ?? string.Empty;
+                        catDisplay = cat.DisplayName ?? string.Empty;
+                        catCombinedName = cat.CombinedName?.Name ?? string.Empty;
+                        catCombinedDisplay = cat.CombinedName?.DisplayName ?? string.Empty;
+                    }
+                    catch
+                    {
+                        continue;
+                    }
 
                     // Critical guard: LcRevitData_Type ("Type") carries the Family Type Id, NOT the Element Id.
                     if (string.Equals(catName, "LcRevitData_Type", StringComparison.OrdinalIgnoreCase)
@@ -572,7 +1116,12 @@ namespace BIMIssueManager.AddIn.Infrastructure.Spatial
 
                     bool isRevitIdCategory =
                         string.Equals(catName, "LcRevitId", StringComparison.OrdinalIgnoreCase)
-                        || string.Equals(catDisplay, "Element ID", StringComparison.OrdinalIgnoreCase);
+                        || string.Equals(catDisplay, "Element ID", StringComparison.OrdinalIgnoreCase)
+                        || string.Equals(catCombinedName, "LcRevitId", StringComparison.OrdinalIgnoreCase)
+                        || string.Equals(catCombinedDisplay, "Element ID", StringComparison.OrdinalIgnoreCase)
+                        || catName.IndexOf("ElementId", StringComparison.OrdinalIgnoreCase) >= 0
+                        || catName.IndexOf("LcOaNat64Attribute", StringComparison.OrdinalIgnoreCase) >= 0
+                        || catDisplay.IndexOf("Element ID", StringComparison.OrdinalIgnoreCase) >= 0;
 
                     bool isRevitElementCategory =
                         string.Equals(catName, "LcRevitData_Element", StringComparison.OrdinalIgnoreCase)
@@ -586,43 +1135,65 @@ namespace BIMIssueManager.AddIn.Infrastructure.Spatial
                         && catName.IndexOf("Type", StringComparison.OrdinalIgnoreCase) < 0
                         && catDisplay.IndexOf("Type", StringComparison.OrdinalIgnoreCase) < 0;
 
-                    if (!isRevitIdCategory && !isRevitElementCategory && !isOtherRevitCategory)
+                    DataPropertyCollection props;
+                    try
+                    {
+                        props = cat.Properties;
+                    }
+                    catch
                     {
                         continue;
                     }
 
-                    foreach (var prop in cat.Properties)
+                    foreach (var prop in props)
                     {
-                        if (prop == null || prop.Value == null || prop.Value.IsNone)
+                        if (prop == null)
                         {
                             continue;
                         }
 
-                        var pName = prop.Name ?? string.Empty;
-                        var pDisplay = prop.DisplayName ?? string.Empty;
+                        try
+                        {
+                            if (prop.Value == null || prop.Value.IsNone)
+                            {
+                                continue;
+                            }
 
-                        bool nameMatches;
-                        if (isRevitIdCategory)
-                        {
-                            nameMatches =
-                                MatchesAny(pName, "Value", "Id", "Element ID", "LcOaNat64AttributeValue", "LcRevitPropertyElementId")
-                                || MatchesAny(pDisplay, "Value", "Id", "Element ID");
-                        }
-                        else
-                        {
-                            nameMatches =
-                                MatchesAny(pName, "Id", "Element ID", "ElementId", "LcRevitPropertyElementId")
-                                || MatchesAny(pDisplay, "Id", "Element ID", "ElementId");
-                        }
+                            var pName = prop.Name ?? string.Empty;
+                            var pDisplay = prop.DisplayName ?? string.Empty;
 
-                        if (!nameMatches)
-                        {
-                            continue;
-                        }
+                            bool nameMatches;
+                            if (isRevitIdCategory)
+                            {
+                                // Inside the dedicated Element ID tab, accept any property that parses as a positive integer ID.
+                                nameMatches = true;
+                            }
+                            else if (isRevitElementCategory || isOtherRevitCategory)
+                            {
+                                nameMatches =
+                                    MatchesAny(pName, "Id", "Element ID", "ElementId", "LcRevitPropertyElementId", "LcOaNat64AttributeValue")
+                                    || MatchesAny(pDisplay, "Id", "Element ID", "ElementId");
+                            }
+                            else
+                            {
+                                // Even on custom/unknown tabs, recognize explicit Revit Element ID properties.
+                                nameMatches =
+                                    MatchesAny(pName, "Element ID", "ElementId", "LcRevitPropertyElementId", "LcOaNat64AttributeValue")
+                                    || MatchesAny(pDisplay, "Element ID", "ElementId");
+                            }
 
-                        if (TryReadPositiveLongVariant(prop.Value, out elementId))
+                            if (!nameMatches)
+                            {
+                                continue;
+                            }
+
+                            if (TryReadPositiveLongVariant(prop.Value, out elementId))
+                            {
+                                return true;
+                            }
+                        }
+                        catch
                         {
-                            return true;
                         }
                     }
                 }
@@ -726,9 +1297,9 @@ namespace BIMIssueManager.AddIn.Infrastructure.Spatial
 
         private static string FindSourceModelFile(ModelItem item)
         {
-            try
+            for (var current = item; current != null;)
             {
-                for (var current = item; current != null; current = current.Parent)
+                try
                 {
                     if (current.HasModel && current.Model != null)
                     {
@@ -741,7 +1312,13 @@ namespace BIMIssueManager.AddIn.Infrastructure.Spatial
                             return fileName;
                         }
                     }
+                }
+                catch
+                {
+                }
 
+                try
+                {
                     foreach (var cat in current.PropertyCategories)
                     {
                         if (cat == null)
@@ -774,10 +1351,18 @@ namespace BIMIssueManager.AddIn.Infrastructure.Spatial
                         }
                     }
                 }
-            }
-            catch
-            {
-                // Ignore source file lookup failure.
+                catch
+                {
+                }
+
+                try
+                {
+                    current = current.Parent;
+                }
+                catch
+                {
+                    break;
+                }
             }
 
             return string.Empty;
@@ -932,6 +1517,10 @@ namespace BIMIssueManager.AddIn.Infrastructure.Spatial
                         return TryParseElementIdText(value.ToDisplayString(), out result);
                     case VariantDataType.IdentifierString:
                         return TryParseElementIdText(value.ToIdentifierString(), out result);
+                    case VariantDataType.NamedConstant:
+                        var nc = value.ToNamedConstant();
+                        return TryParseElementIdText(nc.DisplayName, out result)
+                            || TryParseElementIdText(nc.Name, out result);
                     case VariantDataType.Double:
                     case VariantDataType.DoubleLength:
                     case VariantDataType.DoubleArea:
@@ -945,7 +1534,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.Spatial
                         }
                         return false;
                     default:
-                        return false;
+                        return TryParseElementIdText(value.ToString(), out result);
                 }
             }
             catch

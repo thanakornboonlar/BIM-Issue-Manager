@@ -212,6 +212,7 @@ namespace BIMIssueManager.AddIn.Presentation
         private bool _toolTipDisposed;
         private string _lastToolsButtonTooltip;
         private OneDriveAutoSyncCoordinator _oneDriveSyncCoordinator;
+        private readonly HashSet<Guid> _attemptedElementIdBackfillIds = new HashSet<Guid>();
         private readonly object _oneDriveBindingSaveGate = new object();
         private string _sortColumnName = "Issue ID";
         private bool _sortDescending = true;
@@ -1383,7 +1384,9 @@ namespace BIMIssueManager.AddIn.Presentation
             _refreshButton.Click += (sender, args) =>
             {
                 AttachToActiveDocument();
+                _attemptedElementIdBackfillIds.Clear();
                 ReloadIssues();
+                TryBackfillMissingClashElementIdsOnUiThread();
                 var coordinator = _oneDriveSyncCoordinator;
                 if (coordinator != null)
                 {
@@ -5577,6 +5580,8 @@ namespace BIMIssueManager.AddIn.Presentation
                 return;
             }
 
+            TryBackfillMissingClashElementIdsOnUiThread();
+
             var coordinator = new OneDriveAutoSyncCoordinator(
                 _database,
                 _syncService,
@@ -5602,6 +5607,7 @@ namespace BIMIssueManager.AddIn.Presentation
 
         private void DisposeOneDriveAutoSync()
         {
+            _attemptedElementIdBackfillIds.Clear();
             var coordinator = _oneDriveSyncCoordinator;
             _oneDriveSyncCoordinator = null;
             if (coordinator != null)
@@ -7344,8 +7350,12 @@ namespace BIMIssueManager.AddIn.Presentation
                 if (pickedElementRefs != null)
                 {
                     var normalizedPicked = SpatialMetadataSerializer.NormalizeElementRefs(pickedElementRefs);
+                    var existingHasNumeric = issue.ElementRefs != null
+                        && issue.ElementRefs.Any(r => r != null && r.RevitElementId.HasValue && r.RevitElementId.Value > 0);
+                    var pickedHasNumeric = normalizedPicked.Any(r => r != null && r.RevitElementId.HasValue && r.RevitElementId.Value > 0);
                     if (normalizedPicked.Count > 0
-                        && !(issue.SourceType == IssueSourceType.Clash && issue.ElementRefs != null && issue.ElementRefs.Count > 0))
+                        && (!(issue.SourceType == IssueSourceType.Clash && issue.ElementRefs != null && issue.ElementRefs.Count > 0)
+                            || (!existingHasNumeric && pickedHasNumeric)))
                     {
                         issue.SetElementRefs(normalizedPicked);
                     }
@@ -7374,6 +7384,106 @@ namespace BIMIssueManager.AddIn.Presentation
                     Loc.Get("Common.AppTitle"),
                     MessageBoxButtons.OK,
                     MessageBoxIcon.Error);
+            }
+        }
+
+        private void TryBackfillMissingClashElementIdsOnUiThread()
+        {
+            if (_database == null || _database.IsReadOnly)
+            {
+                return;
+            }
+
+            Document document = null;
+            try
+            {
+                document = Autodesk.Navisworks.Api.Application.ActiveDocument;
+            }
+            catch
+            {
+                return;
+            }
+
+            if (document == null || document.IsClear)
+            {
+                return;
+            }
+
+            try
+            {
+                var candidates = _database.GetAll()
+                    .Where(i => i != null
+                        && i.SourceType == IssueSourceType.Clash
+                        && !string.IsNullOrWhiteSpace(i.SourceReference)
+                        && !_attemptedElementIdBackfillIds.Contains(i.Id)
+                        && (i.ElementRefs == null
+                            || i.ElementRefs.Count == 0
+                            || !i.ElementRefs.Any(r => r != null && r.RevitElementId.HasValue && r.RevitElementId.Value > 0)))
+                    .ToList();
+
+                if (candidates.Count == 0)
+                {
+                    return;
+                }
+
+                var updatedCount = 0;
+                foreach (var issue in candidates)
+                {
+                    _attemptedElementIdBackfillIds.Add(issue.Id);
+                    try
+                    {
+                        var clash = ClashIntegrationService.FindClashResultByReference(document, issue.SourceReference);
+                        if (clash == null)
+                        {
+                            continue;
+                        }
+
+                        var extractedRefs = NavisworksSpatialExtractor.ExtractFromClashResult(clash);
+                        var hasNumeric = extractedRefs.Any(r => r != null && r.RevitElementId.HasValue && r.RevitElementId.Value > 0);
+                        if (!hasNumeric)
+                        {
+                            continue;
+                        }
+
+                        _database.UpdateSpatialMetadata(
+                            issue.Id,
+                            issue.CoordinateMode,
+                            null,
+                            null,
+                            null,
+                            false,
+                            null,
+                            false,
+                            extractedRefs,
+                            true,
+                            touchUpdatedAt: true);
+                        updatedCount++;
+                    }
+                    catch
+                    {
+                    }
+                }
+
+                if (updatedCount > 0)
+                {
+                    var inMemory = _allIssues;
+                    if (inMemory != null && inMemory.Count > 0)
+                    {
+                        var refreshedById = _database.GetAll().ToDictionary(i => i.Id);
+                        foreach (var item in inMemory)
+                        {
+                            if (refreshedById.TryGetValue(item.Id, out var latest))
+                            {
+                                item.SetElementRefs(latest.ElementRefs);
+                            }
+                        }
+                    }
+
+                    _oneDriveSyncCoordinator?.MarkLocalDirtyAndSchedulePush();
+                }
+            }
+            catch
+            {
             }
         }
 
@@ -7421,10 +7531,14 @@ namespace BIMIssueManager.AddIn.Presentation
                     if (clash != null)
                     {
                         preferredBounds = ClashHighlightService.GetPreferredBounds(clash);
-                        if (issue.ElementRefs == null || issue.ElementRefs.Count == 0)
+                        var missingNumericElementIds = issue.ElementRefs == null
+                            || issue.ElementRefs.Count == 0
+                            || !issue.ElementRefs.Any(r => r != null && r.RevitElementId.HasValue && r.RevitElementId.Value > 0);
+                        if (missingNumericElementIds)
                         {
                             var extractedRefs = NavisworksSpatialExtractor.ExtractFromClashResult(clash);
-                            if (extractedRefs.Count > 0)
+                            var hasNumeric = extractedRefs.Any(r => r != null && r.RevitElementId.HasValue && r.RevitElementId.Value > 0);
+                            if (extractedRefs.Count > 0 && (hasNumeric || issue.ElementRefs == null || issue.ElementRefs.Count == 0))
                             {
                                 backfilledRefs = extractedRefs;
                                 issue.SetElementRefs(extractedRefs);

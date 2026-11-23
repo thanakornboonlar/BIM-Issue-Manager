@@ -18,7 +18,8 @@ namespace BIMIssueManager.AddIn.Revit.Spatial
     /// </summary>
     internal sealed class RevitCoordinateBridge : IHostViewerBridge
     {
-        public const string IssueViewName = "{BIM Issue View}";
+        public const string IssueViewName = "BIM Issue View";
+        private const string LegacyIssueViewName = "{BIM Issue View}";
 
         private readonly RevitAsyncCommandQueue _queue;
         private readonly RevitPushpinContextServer _pushpinServer = new RevitPushpinContextServer();
@@ -255,8 +256,31 @@ namespace BIMIssueManager.AddIn.Revit.Spatial
                     {
                         try
                         {
+                            XYZ eyePoint;
+                            if (elementBounds != null)
+                            {
+                                // Anchor the camera onto the real matched Revit element so viewing direction matches
+                                // Navisworks even when NWC/Revit origins are offset.
+                                var midX = 0.5 * (elementBounds.Min.X + elementBounds.Max.X);
+                                var midY = 0.5 * (elementBounds.Min.Y + elementBounds.Max.Y);
+                                var midZ = 0.5 * (elementBounds.Min.Z + elementBounds.Max.Z);
+                                var diag = Math.Sqrt(
+                                    Math.Pow(elementBounds.Max.X - elementBounds.Min.X, 2)
+                                    + Math.Pow(elementBounds.Max.Y - elementBounds.Min.Y, 2)
+                                    + Math.Pow(elementBounds.Max.Z - elementBounds.Min.Z, 2));
+                                var dist = Math.Max(12.0, diag * 1.5);
+                                eyePoint = new XYZ(
+                                    midX - (camBasis.Forward.X * dist),
+                                    midY - (camBasis.Forward.Y * dist),
+                                    midZ - (camBasis.Forward.Z * dist));
+                            }
+                            else
+                            {
+                                eyePoint = new XYZ(camBasis.EyeFeet.X, camBasis.EyeFeet.Y, camBasis.EyeFeet.Z);
+                            }
+
                             var orientation = new ViewOrientation3D(
-                                new XYZ(camBasis.EyeFeet.X, camBasis.EyeFeet.Y, camBasis.EyeFeet.Z),
+                                eyePoint,
                                 new XYZ(camBasis.Up.X, camBasis.Up.Y, camBasis.Up.Z),
                                 new XYZ(camBasis.Forward.X, camBasis.Forward.Y, camBasis.Forward.Z));
                             issueView.SetOrientation(orientation);
@@ -317,12 +341,9 @@ namespace BIMIssueManager.AddIn.Revit.Spatial
 
         private CoordinateSystemMode DetermineCoordinateMode(Issue issue)
         {
-            if (issue == null)
-            {
-                return _activeCoordinateMode;
-            }
-
-            return issue.CoordinateMode;
+            // Always honor the active Revit model's configured coordinate mode (Shared vs Project Internal)
+            // so switching mode in OneDrive Folder... immediately affects Zoom 3D and 3D pushpins for all issues.
+            return _activeCoordinateMode;
         }
 
         private static AffineTransform3D GetSharedToInternalAffine(Document doc)
@@ -353,7 +374,9 @@ namespace BIMIssueManager.AddIn.Revit.Spatial
             var existing = new FilteredElementCollector(doc)
                 .OfClass(typeof(View3D))
                 .Cast<View3D>()
-                .FirstOrDefault(v => !v.IsTemplate && string.Equals(v.Name, IssueViewName, StringComparison.OrdinalIgnoreCase));
+                .FirstOrDefault(v => !v.IsTemplate
+                    && (string.Equals(v.Name, IssueViewName, StringComparison.OrdinalIgnoreCase)
+                        || string.Equals(v.Name, LegacyIssueViewName, StringComparison.OrdinalIgnoreCase)));
             if (existing != null)
             {
                 return existing;
@@ -415,19 +438,32 @@ namespace BIMIssueManager.AddIn.Revit.Spatial
                     var applyShared = mode == CoordinateSystemMode.Shared;
 
                     SpatialPoint3D pinFeet;
-                    if (!RevitCoordinateMath.TryComputeIssuePinInternalFeet(issue, affine, applyShared, out pinFeet))
-                    {
-                        var located = RevitElementLocator.LocateElements(doc, issue.ElementRefs);
-                        var bounds = RevitElementLocator.CombineWorldBoundingBoxes(located);
-                        if (bounds == null)
-                        {
-                            continue;
-                        }
+                    var hasPinFromCoords = RevitCoordinateMath.TryComputeIssuePinInternalFeet(issue, affine, applyShared, out pinFeet);
+                    var located = RevitElementLocator.LocateElements(doc, issue.ElementRefs);
+                    var bounds = RevitElementLocator.CombineWorldBoundingBoxes(located);
 
-                        pinFeet = new SpatialPoint3D(
-                            0.5 * (bounds.Min.X + bounds.Max.X),
-                            0.5 * (bounds.Min.Y + bounds.Max.Y),
-                            bounds.Max.Z);
+                    if (bounds != null)
+                    {
+                        // If Navisworks pin coordinates are far from the matched Revit element (e.g. coordinate offset),
+                        // snap the 3D pushpin onto the matched element so it stays visible right on the clash.
+                        const double snapToleranceFeet = 30.0;
+                        var pinFarFromBounds = !hasPinFromCoords
+                            || pinFeet.X < bounds.Min.X - snapToleranceFeet || pinFeet.X > bounds.Max.X + snapToleranceFeet
+                            || pinFeet.Y < bounds.Min.Y - snapToleranceFeet || pinFeet.Y > bounds.Max.Y + snapToleranceFeet
+                            || pinFeet.Z < bounds.Min.Z - snapToleranceFeet || pinFeet.Z > bounds.Max.Z + snapToleranceFeet;
+                        if (pinFarFromBounds)
+                        {
+                            pinFeet = new SpatialPoint3D(
+                                0.5 * (bounds.Min.X + bounds.Max.X),
+                                0.5 * (bounds.Min.Y + bounds.Max.Y),
+                                bounds.Max.Z);
+                            hasPinFromCoords = true;
+                        }
+                    }
+
+                    if (!hasPinFromCoords)
+                    {
+                        continue;
                     }
 
                     markers.Add(new PushpinMarker3D(

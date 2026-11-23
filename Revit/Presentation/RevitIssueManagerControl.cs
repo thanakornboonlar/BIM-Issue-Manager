@@ -1001,9 +1001,15 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
                     chipText += $" · {elemRef.CategoryName}";
                 }
 
-                if (!string.IsNullOrWhiteSpace(elemRef.SourceModelFile))
+                var modelShort = string.IsNullOrWhiteSpace(elemRef.SourceModelFile)
+                    ? string.Empty
+                    : Path.GetFileNameWithoutExtension(elemRef.SourceModelFile);
+                if (!string.IsNullOrWhiteSpace(modelShort))
                 {
-                    chipText += $" ({Path.GetFileNameWithoutExtension(elemRef.SourceModelFile)})";
+                    var compactModel = modelShort.Length > 20
+                        ? modelShort.Substring(0, 19) + "…"
+                        : modelShort;
+                    chipText += $" ({compactModel})";
                 }
 
                 var chipBtn = new Button
@@ -1014,6 +1020,19 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
                 };
                 UiTheme.StyleActionButton(chipBtn);
                 chipBtn.Font = UiTheme.SmallBoldFont;
+                chipBtn.Padding = new Padding(6, 1, 6, 1);
+                chipBtn.MaximumSize = new Size(340, 24);
+                chipBtn.Height = 24;
+                var fullTipParts = new List<string>();
+                if (elemRef.RevitElementId.HasValue) fullTipParts.Add($"Element ID: #{elemRef.RevitElementId.Value}");
+                if (!string.IsNullOrWhiteSpace(elemRef.RevitUniqueId)) fullTipParts.Add($"GUID: {elemRef.RevitUniqueId}");
+                if (!string.IsNullOrWhiteSpace(elemRef.CategoryName)) fullTipParts.Add($"Category: {elemRef.CategoryName}");
+                if (!string.IsNullOrWhiteSpace(elemRef.ElementName)) fullTipParts.Add($"Name: {elemRef.ElementName}");
+                if (!string.IsNullOrWhiteSpace(elemRef.SourceModelFile)) fullTipParts.Add($"Model: {elemRef.SourceModelFile}");
+                if (_toolTip != null && fullTipParts.Count > 0)
+                {
+                    _toolTip.SetToolTip(chipBtn, string.Join(Environment.NewLine, fullTipParts));
+                }
                 chipBtn.Click += (s, e) =>
                 {
                     var clickedRef = (s as Button)?.Tag as IssueElementRef;
@@ -1053,7 +1072,7 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
                 metaParts.Add(Loc.Format("Revit.UpdatedByShort", issue.UpdatedBy));
             }
             if (issue.DueDate.HasValue) metaParts.Add($"Due: {Loc.FormatShortDate(issue.DueDate.Value)}");
-            metaParts.Add(Loc.Format("Revit.CoordsLabel", issue.CoordinateMode == CoordinateSystemMode.ProjectInternal ? "Internal" : "Shared"));
+            metaParts.Add(Loc.Format("Revit.CoordsLabel", _bridge.ActiveCoordinateMode == CoordinateSystemMode.ProjectInternal ? "Internal" : "Shared"));
             var roleKey = participantRole == IssueParticipantRole.Assignee
                 ? "Revit.RoleBadgeAssignee"
                 : (participantRole == IssueParticipantRole.Watcher ? "Revit.RoleBadgeWatcher" : "Revit.RoleBadgeViewer");
@@ -2068,6 +2087,8 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
                 _toastClearTimer?.Dispose();
                 _toastClearTimer = null;
                 DetachCurrentDatabase();
+                _toolTip?.Dispose();
+                _toolTip = null;
             }
 
             base.Dispose(disposing);
