@@ -394,6 +394,29 @@ namespace BIMIssueManager.RegressionTests
                 Equal(IssueParticipantRole.None, otherRole);
                 True(!RevitCoordinateMath.CanChangeStatusInRevit(otherRole), "Other cannot change status in Revit");
                 True(!RevitCoordinateMath.CanAttachMediaInRevit(otherRole), "Other cannot attach media in Revit");
+
+                // Navisworks Level-1 Admin vs Non-Admin permissions
+                True(RevitCoordinateMath.CanChangeStatusInNavisworks(true, issue, "stranger", "Stranger T."), "Admin can change status on any issue in Navisworks");
+                True(RevitCoordinateMath.CanChangeStatusInNavisworks(false, issue, "somchai", "Somchai S."), "Non-Admin Assignee can change status in Navisworks");
+                True(!RevitCoordinateMath.CanChangeStatusInNavisworks(false, issue, "wipawee", "Wipawee P."), "Non-Admin Watcher cannot change status in Navisworks");
+                True(!RevitCoordinateMath.CanChangeStatusInNavisworks(false, issue, "stranger", "Stranger T."), "Non-Admin Other cannot change status in Navisworks");
+
+                var somchaiPublished = new Issue(
+                    "Published MEP Issue",
+                    assignee: "Wipawee P.",
+                    isPublished: true,
+                    createdBy: "Somchai S.");
+                var somchaiDraft = new Issue(
+                    "Somchai Personal Draft",
+                    assignee: "Wipawee P.",
+                    isPublished: false,
+                    createdBy: "Somchai S.");
+
+                True(RevitCoordinateMath.CanDeleteIssueInNavisworks(true, somchaiPublished, "boss", "Admin B."), "Admin can delete any published issue in Navisworks");
+                True(RevitCoordinateMath.CanDeleteIssueInNavisworks(true, somchaiDraft, "boss", "Admin B."), "Admin can delete any draft in Navisworks");
+                True(!RevitCoordinateMath.CanDeleteIssueInNavisworks(false, somchaiPublished, "somchai", "Somchai S."), "Non-Admin cannot delete published issue even if creator");
+                True(RevitCoordinateMath.CanDeleteIssueInNavisworks(false, somchaiDraft, "somchai", "Somchai S."), "Non-Admin can delete own draft in Navisworks");
+                True(!RevitCoordinateMath.CanDeleteIssueInNavisworks(false, somchaiDraft, "wipawee", "Wipawee P."), "Non-Admin cannot delete another user's draft");
             });
 
             RunSqlite("TeamDirectoryService syncs Navisworks full directory & custom presets while Revit only upserts self", scope =>
@@ -466,11 +489,38 @@ namespace BIMIssueManager.RegressionTests
                     var suda = afterRevitAdd.Members.Single(m => m.WindowsUser == "REVIT-09\\suda");
                     Equal("Revit", suda.RegisteredVia);
 
-                    // Peer A syncs and receives Suda + her Email/Role cleanly
+                    // Peer A (BIM-01\somchai) was auto-bootstrapped as first Admin; Revit peer (REVIT-09\suda) cannot become Admin on self-upsert
+                    True(savedNw.Members.Single(m => m.WindowsUser == "BIM-01\\somchai").IsAdmin, "First Navisworks member auto-promoted to Admin");
+                    True(!suda.IsAdmin, "Revit self-registered user is not Admin");
+                    True(TeamDirectoryService.IsCurrentUserAdmin(afterRevitAdd, null, "BIM-01\\somchai"), "Somchai recognized as Team Admin");
+                    True(!TeamDirectoryService.IsCurrentUserAdmin(afterRevitAdd, null, "REVIT-09\\suda", "Suda M.", "suda@bimm.co.th"), "Suda recognized as Non-Admin");
+
+                    // Peer C (Navisworks non-admin NAVIS-02\kanya) self-upserts via Navisworks; stays Non-Admin and preserves Admin + presets
+                    var afterNwSelfAdd = TeamDirectoryService.UpsertSelfFromNavisworks(
+                        new TeamMemberEntry
+                        {
+                            DisplayName = "Kanya R.",
+                            Email = "kanya@bimm.co.th",
+                            Role = "Senior Architect",
+                            Department = "ฝ่ายสถาปัตยกรรม (AR)",
+                            DisciplineCode = "AR",
+                            IsAdmin = true
+                        },
+                        channelDir,
+                        "NAVIS-02\\kanya",
+                        applyToSettings: false);
+                    Equal(3, afterNwSelfAdd.Members.Count);
+                    var kanya = afterNwSelfAdd.Members.Single(m => m.WindowsUser == "NAVIS-02\\kanya");
+                    True(!kanya.IsAdmin, "Non-Admin self-upsert in Navisworks cannot self-promote to Admin once an Admin exists");
+                    True(TeamDirectoryService.IsCurrentUserAdmin(afterNwSelfAdd, null, "BIM-01\\somchai"), "Existing Admin preserved");
+                    True(!TeamDirectoryService.IsCurrentUserAdmin(afterNwSelfAdd, null, "NAVIS-02\\kanya", "Kanya R.", "kanya@bimm.co.th"), "Kanya recognized as Non-Admin in Navisworks");
+
+                    // Peer A syncs and receives Suda & Kanya cleanly
                     AppSettingsService.CustomSettingsFilePath = Path.Combine(peerADir, "settings.xml");
                     var refreshedOnA = TeamDirectoryService.SyncWithChannelFolder(channelDir, applyMatchedSelfToSettings: false);
-                    Equal(2, refreshedOnA.Members.Count);
+                    Equal(3, refreshedOnA.Members.Count);
                     True(refreshedOnA.Members.Any(m => m.DisplayName == "Suda M." && m.Email == "suda@bimm.co.th"), "Navisworks sees Revit self-registered teammate");
+                    True(refreshedOnA.Members.Any(m => m.DisplayName == "Kanya R." && !m.IsAdmin), "Navisworks sees Kanya as Non-Admin");
                 }
                 finally
                 {

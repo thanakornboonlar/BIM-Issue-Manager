@@ -13,6 +13,7 @@ namespace BIMIssueManager.AddIn.Presentation
     {
         private readonly IList<Issue> _selectedIssues;
         private readonly IList<string> _knownTeamMembers;
+        private readonly Func<Issue, bool> _canChangeStatusPredicate;
 
         private readonly CheckBox _enableStatusCheck;
         private readonly ComboBox _statusCombo;
@@ -35,7 +36,8 @@ namespace BIMIssueManager.AddIn.Presentation
 
         public BatchEditForm(
             IList<Issue> selectedIssues,
-            IEnumerable<string> knownTeamMembers = null)
+            IEnumerable<string> knownTeamMembers = null,
+            Func<Issue, bool> canChangeStatusPredicate = null)
         {
             if (selectedIssues == null || selectedIssues.Count == 0)
             {
@@ -43,6 +45,7 @@ namespace BIMIssueManager.AddIn.Presentation
             }
 
             _selectedIssues = selectedIssues.ToList();
+            _canChangeStatusPredicate = canChangeStatusPredicate;
             _knownTeamMembers = Issue.NormalizeWatchers(knownTeamMembers)
                 .OrderBy(name => name, StringComparer.OrdinalIgnoreCase)
                 .ToList();
@@ -176,6 +179,12 @@ namespace BIMIssueManager.AddIn.Presentation
             UiTheme.StyleInput(_addWatchersTextBox);
 
             WireToggleEvents();
+            if (_canChangeStatusPredicate != null && !_selectedIssues.Any(_canChangeStatusPredicate))
+            {
+                _enableStatusCheck.Checked = false;
+                _enableStatusCheck.Enabled = false;
+                _enableStatusCheck.Text += " 🔒";
+            }
             BuildLayout();
             AcceptButton = _applyButton;
             CancelButton = _cancelButton;
@@ -483,11 +492,12 @@ namespace BIMIssueManager.AddIn.Presentation
                     }
                 }
 
+                var canChangeStatus = _canChangeStatusPredicate == null || _canChangeStatusPredicate(orig);
                 results.Add(new Issue(
                     orig.Id,
                     orig.Title,
                     orig.Description,
-                    _enableStatusCheck.Checked ? nextStatus : orig.Status,
+                    _enableStatusCheck.Checked && canChangeStatus ? nextStatus : orig.Status,
                     _enablePriorityCheck.Checked ? nextPriority : orig.Priority,
                     _enableAssigneeCheck.Checked ? nextAssignee : orig.Assignee,
                     orig.CreatedAtUtc,

@@ -48,6 +48,7 @@ namespace BIMIssueManager.AddIn.Domain
         public string DisciplineCode { get; set; } = string.Empty;
         public string WindowsUser { get; set; } = string.Empty;
         public string RegisteredVia { get; set; } = "Navisworks";
+        public bool IsAdmin { get; set; }
         public DateTime UpdatedAtUtc { get; set; } = DateTime.UtcNow;
 
         public TeamMemberEntry Clone()
@@ -62,6 +63,7 @@ namespace BIMIssueManager.AddIn.Domain
                 DisciplineCode = DisciplineCode ?? string.Empty,
                 WindowsUser = WindowsUser ?? string.Empty,
                 RegisteredVia = string.IsNullOrWhiteSpace(RegisteredVia) ? "Navisworks" : RegisteredVia,
+                IsAdmin = IsAdmin,
                 UpdatedAtUtc = UpdatedAtUtc == default ? DateTime.UtcNow : UpdatedAtUtc
             };
         }

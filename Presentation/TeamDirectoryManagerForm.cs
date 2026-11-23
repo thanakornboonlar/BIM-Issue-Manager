@@ -64,6 +64,12 @@ namespace BIMIssueManager.AddIn.Presentation
                 set => Entry.WindowsUser = (value ?? string.Empty).Trim();
             }
 
+            public bool IsAdmin
+            {
+                get => Entry.IsAdmin;
+                set => Entry.IsAdmin = value;
+            }
+
             public string RegisteredVia => string.IsNullOrWhiteSpace(Entry.RegisteredVia) ? "Navisworks" : Entry.RegisteredVia;
         }
 
@@ -109,12 +115,17 @@ namespace BIMIssueManager.AddIn.Presentation
         private readonly string _explicitSyncFolder;
         private readonly BindingList<MemberGridRow> _memberRows = new BindingList<MemberGridRow>();
         private readonly BindingList<PresetGridRow> _presetRows = new BindingList<PresetGridRow>();
+        private bool _isCurrentUserAdmin;
+        private string _currentWindowsUser;
 
+        private Label _bannerSubtitleLabel;
         private TabControl _tabs;
         private DataGridView _membersGrid;
         private DataGridView _presetsGrid;
 
-        // Tab 1 Quick Add controls
+        // Tab 1 Quick Add & Action controls
+        private Panel _membersAddCard;
+        private Button _deleteMemberBtn;
         private ComboBox _memberPresetCombo;
         private TextBox _addNameBox;
         private TextBox _addEmailBox;
@@ -123,7 +134,10 @@ namespace BIMIssueManager.AddIn.Presentation
         private TextBox _addCodeBox;
         private TextBox _addWinUserBox;
 
-        // Tab 2 Quick Add Preset controls
+        // Tab 2 Quick Add & Action controls
+        private Panel _presetsAddCard;
+        private Button _deletePresetBtn;
+        private Button _resetPresetsBtn;
         private ComboBox _addPresetGroupCombo;
         private TextBox _addPresetRoleBox;
         private TextBox _addPresetDeptBox;
@@ -157,11 +171,47 @@ namespace BIMIssueManager.AddIn.Presentation
 
         private void LoadFromDirectory()
         {
+            _currentWindowsUser = TeamDirectoryService.GetCurrentWindowsUser();
             var doc = TeamDirectoryService.Load(_explicitSyncFolder);
+            _isCurrentUserAdmin = TeamDirectoryService.IsCurrentUserAdmin(doc, _explicitSyncFolder);
+
             _memberRows.Clear();
             foreach (var m in doc.Members ?? new List<TeamMemberEntry>())
             {
                 _memberRows.Add(new MemberGridRow(m.Clone()));
+            }
+
+            if (_isCurrentUserAdmin && _memberRows.Count > 0 && !_memberRows.Any(r => r.IsAdmin))
+            {
+                var tempDoc = new TeamDirectoryDocument
+                {
+                    Members = _memberRows.Select(r => r.Entry).ToList()
+                };
+                TeamDirectoryService.EnsureAtLeastOneAdmin(tempDoc, _currentWindowsUser);
+            }
+
+            if (!_isCurrentUserAdmin
+                && !_memberRows.Any(r => TeamDirectoryService.MatchesWindowsUser(r.WindowsUser, _currentWindowsUser)))
+            {
+                var current = Loc.GetCurrentSettings();
+                var selfName = string.IsNullOrWhiteSpace(current.UserDisplayName)
+                    ? Environment.UserName
+                    : current.UserDisplayName.Trim();
+                _memberRows.Add(new MemberGridRow(new TeamMemberEntry
+                {
+                    Id = "u_" + Guid.NewGuid().ToString("N").Substring(0, 12),
+                    DisplayName = selfName,
+                    Email = current.UserEmail ?? string.Empty,
+                    Role = current.UserRole ?? string.Empty,
+                    Department = current.UserDepartment ?? string.Empty,
+                    DisciplineCode = string.IsNullOrWhiteSpace(current.UserDisciplineCode)
+                        ? MeetingStandardDirectory.InferDisciplineCode(current.UserRole, current.UserDepartment)
+                        : current.UserDisciplineCode,
+                    WindowsUser = _currentWindowsUser,
+                    RegisteredVia = "Navisworks",
+                    IsAdmin = false,
+                    UpdatedAtUtc = DateTime.UtcNow
+                }));
             }
 
             _presetRows.Clear();
@@ -208,19 +258,23 @@ namespace BIMIssueManager.AddIn.Presentation
                     "ทำเนียบทีมกลางโครงการ & รายการตำแหน่งมาตรฐาน (ซิงก์ร่วมกันทั้งทีมอัตโนมัติ)"),
                 UseMnemonic = false
             };
-            var subLabel = new Label
+            _bannerSubtitleLabel = new Label
             {
                 Dock = DockStyle.Top,
                 AutoSize = true,
                 Font = UiTheme.SmallFont,
                 ForeColor = UiTheme.Ink2,
                 Padding = new Padding(0, 3, 0, 0),
-                Text = Loc.Text(
-                    "Full team management is exclusive to Navisworks. Changes sync via OneDrive (.bimsync) to Revit and BIM Meeting Pack Excel.",
-                    "จัดการสมาชิกทั้งทีมและ Role ตั้งต้นได้เฉพาะฝั่ง Navisworks เท่านั้น (ฝั่ง Revit แก้ไขได้เฉพาะโปรไฟล์ของตัวเอง และจะซิงก์มารวมที่นี่อัตโนมัติ)"),
+                Text = _isCurrentUserAdmin
+                    ? Loc.Text(
+                        "You are a Team Admin. Manage all project members, Admin roles, and Master Role Presets (synced via team_directory.json).",
+                        "คุณเป็น Team Admin (ผู้คุมทีม) — จัดการสมาชิกทั้งทีม ตั้งสิทธิ์ Admin และ Role ตั้งต้นได้เต็มรูปแบบ (ซิงก์ร่วมกันผ่าน team_directory.json)")
+                    : Loc.Text(
+                        "Non-Admin mode: Team management & Role Presets are locked to Team Admins. You can edit only your own profile row.",
+                        "โหมดสมาชิกทั่วไป (Non-Admin): การจัดการทำเนียบทีมและ Role ตั้งต้นล็อกไว้เฉพาะ Team Admin คุณแก้ไขได้เฉพาะแถวโปรไฟล์ของตัวเอง"),
                 UseMnemonic = false
             };
-            banner.Controls.Add(subLabel);
+            banner.Controls.Add(_bannerSubtitleLabel);
             banner.Controls.Add(titleLabel);
 
             // Tabs
@@ -277,8 +331,12 @@ namespace BIMIssueManager.AddIn.Presentation
             };
 
             var saveBtnText = _allowPick
-                ? Loc.Text("Save Directory & Add Checked", "บันทึกทำเนียบ & นำรายชื่อที่ติ๊กไปใช้")
-                : Loc.Text("Save & Sync Directory", "บันทึก & ซิงก์ทำเนียบทีมกลาง");
+                ? (_isCurrentUserAdmin
+                    ? Loc.Text("Save Directory & Add Checked", "บันทึกทำเนียบ & นำรายชื่อที่ติ๊กไปใช้")
+                    : Loc.Text("Save My Profile & Add Checked", "บันทึกโปรไฟล์ตัวเอง & นำรายชื่อที่ติ๊กไปใช้"))
+                : (_isCurrentUserAdmin
+                    ? Loc.Text("Save & Sync Directory", "บันทึก & ซิงก์ทำเนียบทีมกลาง")
+                    : Loc.Text("Save My Profile", "บันทึกโปรไฟล์ของตัวเอง"));
             var saveBtn = new Button { Text = saveBtnText, Margin = new Padding(0, 0, 6, 0) };
             var cancelBtn = new Button { Text = Loc.Get("Common.Cancel"), DialogResult = DialogResult.Cancel, Margin = Padding.Empty };
             UiTheme.StylePrimaryButton(saveBtn);
@@ -304,13 +362,14 @@ namespace BIMIssueManager.AddIn.Presentation
             root.Controls.Add(_tabs, 0, 1);
             root.Controls.Add(footer, 0, 2);
             Controls.Add(root);
+            ApplyPermissionMode();
             CancelButton = cancelBtn;
         }
 
         private void BuildMembersTab(TabPage tab)
         {
             // Quick Add Card
-            var addCard = new Panel
+            _membersAddCard = new Panel
             {
                 Dock = DockStyle.Top,
                 AutoSize = true,
@@ -318,7 +377,7 @@ namespace BIMIssueManager.AddIn.Presentation
                 Padding = new Padding(10, 8, 10, 10),
                 Margin = new Padding(0, 0, 0, 8)
             };
-            addCard.Paint += (s, e) => UiTheme.DrawBottomBorder(e.Graphics, addCard.ClientSize);
+            _membersAddCard.Paint += (s, e) => UiTheme.DrawBottomBorder(e.Graphics, _membersAddCard.ClientSize);
 
             var addGrid = new TableLayoutPanel
             {
@@ -398,7 +457,7 @@ namespace BIMIssueManager.AddIn.Presentation
             addGrid.Controls.Add(_addDeptBox, 3, 3);
             addGrid.Controls.Add(codeAndWinPanel, 4, 3);
             addGrid.Controls.Add(addMemberBtn, 5, 3);
-            addCard.Controls.Add(addGrid);
+            _membersAddCard.Controls.Add(addGrid);
 
             // Members Action Strip
             var toolbar = new FlowLayoutPanel
@@ -424,11 +483,11 @@ namespace BIMIssueManager.AddIn.Presentation
                 toolbar.Controls.Add(uncheckAllBtn);
             }
 
-            var deleteMemberBtn = new Button { Text = Loc.Text("Remove Selected Row(s)", "ลบสมาชิกที่เลือก") };
-            UiTheme.StyleDangerButton(deleteMemberBtn);
-            UiTheme.AlignButtonRow(deleteMemberBtn);
-            deleteMemberBtn.Click += (s, e) => RemoveSelectedMembers();
-            toolbar.Controls.Add(deleteMemberBtn);
+            _deleteMemberBtn = new Button { Text = Loc.Text("Remove Selected Row(s)", "ลบสมาชิกที่เลือก") };
+            UiTheme.StyleDangerButton(_deleteMemberBtn);
+            UiTheme.AlignButtonRow(_deleteMemberBtn);
+            _deleteMemberBtn.Click += (s, e) => RemoveSelectedMembers();
+            toolbar.Controls.Add(_deleteMemberBtn);
 
             // Members Grid
             _membersGrid = CreateGrid(_memberRows);
@@ -478,6 +537,13 @@ namespace BIMIssueManager.AddIn.Presentation
                 Width = 68,
                 AutoSizeMode = DataGridViewAutoSizeColumnMode.None
             });
+            _membersGrid.Columns.Add(new DataGridViewCheckBoxColumn
+            {
+                DataPropertyName = nameof(MemberGridRow.IsAdmin),
+                HeaderText = Loc.Text("Admin", "Admin"),
+                Width = 64,
+                AutoSizeMode = DataGridViewAutoSizeColumnMode.None
+            });
             _membersGrid.Columns.Add(new DataGridViewTextBoxColumn
             {
                 DataPropertyName = nameof(MemberGridRow.WindowsUser),
@@ -494,6 +560,59 @@ namespace BIMIssueManager.AddIn.Presentation
                 AutoSizeMode = DataGridViewAutoSizeColumnMode.None
             });
 
+            _membersGrid.RowPrePaint += (s, e) =>
+            {
+                if (e.RowIndex >= 0 && e.RowIndex < _memberRows.Count)
+                {
+                    var row = _memberRows[e.RowIndex];
+                    var isSelf = !string.IsNullOrWhiteSpace(row.WindowsUser)
+                        && TeamDirectoryService.MatchesWindowsUser(row.WindowsUser, _currentWindowsUser);
+                    _membersGrid.Rows[e.RowIndex].DefaultCellStyle.BackColor = isSelf
+                        ? Color.FromArgb(0xF0, 0xFD, 0xF4)
+                        : UiTheme.Surface;
+                }
+            };
+            _membersGrid.CellBeginEdit += (s, e) =>
+            {
+                if (e.RowIndex < 0 || e.RowIndex >= _memberRows.Count || e.ColumnIndex < 0)
+                {
+                    return;
+                }
+
+                var prop = _membersGrid.Columns[e.ColumnIndex].DataPropertyName;
+                var row = _memberRows[e.RowIndex];
+                if (prop == nameof(MemberGridRow.Selected))
+                {
+                    return;
+                }
+
+                if (!_isCurrentUserAdmin)
+                {
+                    var isSelf = !string.IsNullOrWhiteSpace(row.WindowsUser)
+                        && TeamDirectoryService.MatchesWindowsUser(row.WindowsUser, _currentWindowsUser);
+                    if (!isSelf
+                        || prop == nameof(MemberGridRow.IsAdmin)
+                        || prop == nameof(MemberGridRow.WindowsUser)
+                        || prop == nameof(MemberGridRow.RegisteredVia))
+                    {
+                        e.Cancel = true;
+                    }
+                    return;
+                }
+
+                if (prop == nameof(MemberGridRow.IsAdmin)
+                    && row.IsAdmin
+                    && _memberRows.Count(r => r.IsAdmin) <= 1)
+                {
+                    e.Cancel = true;
+                    MessageBox.Show(
+                        this,
+                        Loc.Text("At least one Team Admin is required.", "ต้องมีผู้คุมทีม (Team Admin) อย่างน้อย 1 คนเสมอ"),
+                        Text,
+                        MessageBoxButtons.OK,
+                        MessageBoxIcon.Warning);
+                }
+            };
             _membersGrid.CurrentCellDirtyStateChanged += (s, e) =>
             {
                 if (_membersGrid.IsCurrentCellDirty && _membersGrid.CurrentCell is DataGridViewCheckBoxCell)
@@ -506,6 +625,12 @@ namespace BIMIssueManager.AddIn.Presentation
                 if (e.RowIndex >= 0 && e.RowIndex < _memberRows.Count)
                 {
                     var row = _memberRows[e.RowIndex];
+                    var prop = e.ColumnIndex >= 0 ? _membersGrid.Columns[e.ColumnIndex].DataPropertyName : string.Empty;
+                    if (prop == nameof(MemberGridRow.IsAdmin) && !row.IsAdmin && _memberRows.Count(r => r.IsAdmin) == 0)
+                    {
+                        row.IsAdmin = true;
+                        _membersGrid.Refresh();
+                    }
                     if (MeetingStandardDirectory.TryFindPresetByRole(
                             row.Role,
                             _presetRows.Select(p => p.Entry),
@@ -527,19 +652,19 @@ namespace BIMIssueManager.AddIn.Presentation
 
             tab.Controls.Add(_membersGrid);
             tab.Controls.Add(toolbar);
-            tab.Controls.Add(addCard);
+            tab.Controls.Add(_membersAddCard);
         }
 
         private void BuildPresetsTab(TabPage tab)
         {
-            var addCard = new Panel
+            _presetsAddCard = new Panel
             {
                 Dock = DockStyle.Top,
                 AutoSize = true,
                 BackColor = UiTheme.Surface,
                 Padding = new Padding(10, 8, 10, 10)
             };
-            addCard.Paint += (s, e) => UiTheme.DrawBottomBorder(e.Graphics, addCard.ClientSize);
+            _presetsAddCard.Paint += (s, e) => UiTheme.DrawBottomBorder(e.Graphics, _presetsAddCard.ClientSize);
 
             var addGrid = new TableLayoutPanel
             {
@@ -582,7 +707,7 @@ namespace BIMIssueManager.AddIn.Presentation
             addGrid.Controls.Add(_addPresetDeptBox, 2, 1);
             addGrid.Controls.Add(_addPresetCodeBox, 3, 1);
             addGrid.Controls.Add(addPresetBtn, 4, 1);
-            addCard.Controls.Add(addGrid);
+            _presetsAddCard.Controls.Add(addGrid);
 
             var toolbar = new FlowLayoutPanel
             {
@@ -594,15 +719,15 @@ namespace BIMIssueManager.AddIn.Presentation
                 BackColor = UiTheme.Canvas
             };
 
-            var deletePresetBtn = new Button { Text = Loc.Text("Remove Selected Preset", "ลบตำแหน่งที่เลือก"), Margin = new Padding(0, 0, 6, 0) };
-            var resetPresetsBtn = new Button { Text = Loc.Text("Reset Default (24 Roles)", "คืนค่าเริ่มต้น (24 ตำแหน่งรวม BIM Modeler)") };
-            UiTheme.StyleDangerButton(deletePresetBtn);
-            UiTheme.StyleActionButton(resetPresetsBtn);
-            UiTheme.AlignButtonRow(deletePresetBtn, resetPresetsBtn);
-            deletePresetBtn.Click += (s, e) => RemoveSelectedPresets();
-            resetPresetsBtn.Click += (s, e) => ResetPresetsToDefault();
-            toolbar.Controls.Add(deletePresetBtn);
-            toolbar.Controls.Add(resetPresetsBtn);
+            _deletePresetBtn = new Button { Text = Loc.Text("Remove Selected Preset", "ลบตำแหน่งที่เลือก"), Margin = new Padding(0, 0, 6, 0) };
+            _resetPresetsBtn = new Button { Text = Loc.Text("Reset Default (24 Roles)", "คืนค่าเริ่มต้น (24 ตำแหน่งรวม BIM Modeler)") };
+            UiTheme.StyleDangerButton(_deletePresetBtn);
+            UiTheme.StyleActionButton(_resetPresetsBtn);
+            UiTheme.AlignButtonRow(_deletePresetBtn, _resetPresetsBtn);
+            _deletePresetBtn.Click += (s, e) => RemoveSelectedPresets();
+            _resetPresetsBtn.Click += (s, e) => ResetPresetsToDefault();
+            toolbar.Controls.Add(_deletePresetBtn);
+            toolbar.Controls.Add(_resetPresetsBtn);
 
             _presetsGrid = CreateGrid(_presetRows);
             var groupCol = new DataGridViewComboBoxColumn
@@ -650,7 +775,45 @@ namespace BIMIssueManager.AddIn.Presentation
 
             tab.Controls.Add(_presetsGrid);
             tab.Controls.Add(toolbar);
-            tab.Controls.Add(addCard);
+            tab.Controls.Add(_presetsAddCard);
+        }
+
+        private void ApplyPermissionMode()
+        {
+            if (_isCurrentUserAdmin)
+            {
+                return;
+            }
+
+            if (_membersAddCard != null)
+            {
+                _membersAddCard.Enabled = false;
+            }
+
+            if (_deleteMemberBtn != null)
+            {
+                _deleteMemberBtn.Enabled = false;
+            }
+
+            if (_presetsAddCard != null)
+            {
+                _presetsAddCard.Enabled = false;
+            }
+
+            if (_deletePresetBtn != null)
+            {
+                _deletePresetBtn.Enabled = false;
+            }
+
+            if (_resetPresetsBtn != null)
+            {
+                _resetPresetsBtn.Enabled = false;
+            }
+
+            if (_presetsGrid != null)
+            {
+                _presetsGrid.ReadOnly = true;
+            }
         }
 
         private void RefreshPresetLookups()
@@ -792,6 +955,11 @@ namespace BIMIssueManager.AddIn.Presentation
 
         private void RemoveSelectedMembers()
         {
+            if (!_isCurrentUserAdmin)
+            {
+                return;
+            }
+
             if (_membersGrid.IsCurrentCellInEditMode)
             {
                 _membersGrid.EndEdit();
@@ -809,6 +977,23 @@ namespace BIMIssueManager.AddIn.Presentation
             if (targets.Count == 0 && _membersGrid.CurrentRow?.DataBoundItem is MemberGridRow cur)
             {
                 targets.Add(cur);
+            }
+
+            if (targets.Count == 0)
+            {
+                return;
+            }
+
+            var remainingAdmins = _memberRows.Count(r => r.IsAdmin && !targets.Contains(r));
+            if (_memberRows.Any(r => r.IsAdmin) && remainingAdmins == 0 && _memberRows.Count > targets.Count)
+            {
+                MessageBox.Show(
+                    this,
+                    Loc.Text("At least one Team Admin must remain in the directory.", "ต้องเหลือผู้คุมทีม (Team Admin) อย่างน้อย 1 คนในทำเนียบ"),
+                    Text,
+                    MessageBoxButtons.OK,
+                    MessageBoxIcon.Warning);
+                return;
             }
 
             foreach (var item in targets)
@@ -904,6 +1089,25 @@ namespace BIMIssueManager.AddIn.Presentation
             _membersGrid?.EndEdit();
             _presetsGrid?.EndEdit();
 
+            if (!_isCurrentUserAdmin)
+            {
+                var selfRow = _memberRows.FirstOrDefault(r =>
+                    !string.IsNullOrWhiteSpace(r.WindowsUser)
+                    && TeamDirectoryService.MatchesWindowsUser(r.WindowsUser, _currentWindowsUser));
+                if (selfRow != null)
+                {
+                    TeamDirectoryService.UpsertSelfFromNavisworks(selfRow.Entry.Clone(), _explicitSyncFolder);
+                    DirectorySaved = true;
+                }
+
+                PickedMembers = _allowPick
+                    ? _memberRows.Where(r => r.Selected).Select(r => r.Entry.Clone()).ToList()
+                    : new List<TeamMemberEntry>();
+                DialogResult = DialogResult.OK;
+                Close();
+                return;
+            }
+
             var doc = new TeamDirectoryDocument
             {
                 Members = _memberRows
@@ -934,12 +1138,16 @@ namespace BIMIssueManager.AddIn.Presentation
             var pickedPart = _allowPick
                 ? Loc.TextFormat(" · {0} checked", " · ติ๊กเลือก {0} คน", _memberRows.Count(r => r.Selected))
                 : string.Empty;
+            var modePart = _isCurrentUserAdmin
+                ? Loc.Text(" · Admin Full Manage", " · Admin เต็มสิทธิ์")
+                : Loc.Text(" · Non-Admin (Self-Edit Only)", " · Non-Admin (แก้เฉพาะตัวเอง)");
             _statusLabel.Text = Loc.TextFormat(
-                "{0} team member(s) · {1} role preset(s){2}",
-                "สมาชิกในทำเนียบ {0} คน · ตำแหน่งตั้งต้น {1} รายการ{2}",
+                "{0} team member(s) · {1} role preset(s){2}{3}",
+                "สมาชิกในทำเนียบ {0} คน · ตำแหน่งตั้งต้น {1} รายการ{2}{3}",
                 _memberRows.Count,
                 _presetRows.Count,
-                pickedPart);
+                pickedPart,
+                modePart);
         }
 
         private static Label CreateFieldCaption(string text)

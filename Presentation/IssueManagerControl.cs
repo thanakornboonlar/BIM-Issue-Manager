@@ -261,6 +261,7 @@ namespace BIMIssueManager.AddIn.Presentation
             };
             _issuesGrid.CellPainting += IssuesGrid_CellPainting;
             _issuesGrid.DataBindingComplete += IssuesGrid_DataBindingComplete;
+            _issuesGrid.CellBeginEdit += IssuesGrid_CellBeginEdit;
             _issuesGrid.CurrentCellDirtyStateChanged +=
                 IssuesGrid_CurrentCellDirtyStateChanged;
             _issuesGrid.CellEndEdit += IssuesGrid_CellEndEdit;
@@ -1480,18 +1481,22 @@ namespace BIMIssueManager.AddIn.Presentation
                 }
 
                 var canMutate = _database != null && !_database.IsReadOnly;
+                var isTeamAdmin = IsCurrentUserTeamAdmin();
+                var userTokens = GetCurrentUserIdentityTokens();
+                var canChangeStatus = canMutate && RevitCoordinateMath.CanChangeStatusInNavisworks(isTeamAdmin, currentIssue, userTokens);
+                var canDeleteIssue = canMutate && RevitCoordinateMath.CanDeleteIssueInNavisworks(isTeamAdmin, currentIssue, userTokens);
                 editItem.Enabled = canMutate;
                 historyItem.Enabled = _database != null;
                 imagesItem.Enabled = _database != null && _imageService != null;
                 saveViewpointItem.Enabled = canMutate;
-                deleteItem.Enabled = canMutate;
+                deleteItem.Enabled = canDeleteIssue;
                 publishItem.Visible = !currentIssue.IsPublished;
                 publishItem.Enabled = canMutate && !currentIssue.IsPublished;
                 goToViewpointItem.Enabled = !string.IsNullOrWhiteSpace(currentIssue.ViewpointReference);
                 locateInClashItem.Enabled = ClashHighlightService.CanHighlightIssue(currentIssue);
                 relinkItem.Visible = currentIssue.SourceType == IssueSourceType.Clash;
                 relinkItem.Enabled = canMutate;
-                setStatusItem.Enabled = canMutate;
+                setStatusItem.Enabled = canChangeStatus;
                 setPriorityItem.Enabled = canMutate;
                 foreach (ToolStripItem item in setStatusItem.DropDownItems)
                 {
@@ -2953,6 +2958,28 @@ namespace BIMIssueManager.AddIn.Presentation
             }
         }
 
+        private void IssuesGrid_CellBeginEdit(object sender, DataGridViewCellCancelEventArgs e)
+        {
+            if (e.RowIndex < 0
+                || e.ColumnIndex < 0
+                || _issuesGrid.Columns[e.ColumnIndex].Name != "Status")
+            {
+                return;
+            }
+
+            var issue = _issuesGrid.Rows[e.RowIndex].DataBoundItem as Issue;
+            if (!CanCurrentUserChangeIssueStatus(issue))
+            {
+                e.Cancel = true;
+                if (_statusInfoLabel != null)
+                {
+                    _statusInfoLabel.Text = Loc.Text(
+                        "Status locked: only Team Admins or the assigned Assignee can change Status.",
+                        "ล็อกการเปลี่ยนสถานะ: เฉพาะ Team Admin หรือผู้รับผิดชอบ (Assignee) เท่านั้นที่แก้ได้");
+                }
+            }
+        }
+
         private void IssuesGrid_CellEndEdit(object sender, DataGridViewCellEventArgs e)
         {
             if (e.RowIndex < 0
@@ -2986,6 +3013,11 @@ namespace BIMIssueManager.AddIn.Presentation
             }
 
             var status = (IssueStatus)statusValue;
+            if (issue.Status != status && !CanCurrentUserChangeIssueStatus(issue))
+            {
+                row.Cells["Status"].Value = issue.Status;
+                return;
+            }
             var priority = (IssuePriority)priorityValue;
             var dueDate = dueDateValue is DateTime
                 ? (DateTime?)((DateTime)dueDateValue).Date
@@ -3194,6 +3226,19 @@ namespace BIMIssueManager.AddIn.Presentation
                 return;
             }
 
+            if (isStatusPill && !CanCurrentUserChangeIssueStatus(issue))
+            {
+                MessageBox.Show(
+                    this,
+                    Loc.Text(
+                        "Only Team Admins or the assigned Assignee can change this issue's Status.",
+                        "เฉพาะ Team Admin หรือผู้รับผิดชอบ (Assignee) ของประเด็นนี้เท่านั้นที่สามารถเปลี่ยนสถานะได้"),
+                    Loc.Get("Common.AppTitle"),
+                    MessageBoxButtons.OK,
+                    MessageBoxIcon.Information);
+                return;
+            }
+
             DisposeQuickFieldMenu();
             _quickFieldMenu = new ContextMenuStrip
             {
@@ -3247,6 +3292,19 @@ namespace BIMIssueManager.AddIn.Presentation
             var targetPriority = newPriority ?? issue.Priority;
             if (issue.Status == targetStatus && issue.Priority == targetPriority)
             {
+                return;
+            }
+
+            if (newStatus.HasValue && newStatus.Value != issue.Status && !CanCurrentUserChangeIssueStatus(issue))
+            {
+                MessageBox.Show(
+                    this,
+                    Loc.Text(
+                        "Only Team Admins or the assigned Assignee can change this issue's Status.",
+                        "เฉพาะ Team Admin หรือผู้รับผิดชอบ (Assignee) ของประเด็นนี้เท่านั้นที่สามารถเปลี่ยนสถานะได้"),
+                    Loc.Get("Common.AppTitle"),
+                    MessageBoxButtons.OK,
+                    MessageBoxIcon.Warning);
                 return;
             }
 
@@ -4854,6 +4912,9 @@ namespace BIMIssueManager.AddIn.Presentation
             }
 
             var canWrite = _database != null && !_database.IsReadOnly;
+            var checkedIssues = _checkedIssueIds.Count > 0 ? GetCheckedIssues() : new List<Issue>();
+            var isTeamAdmin = checkedIssues.Count > 0 && IsCurrentUserTeamAdmin();
+            var userTokens = checkedIssues.Count > 0 ? GetCurrentUserIdentityTokens() : Array.Empty<string>();
             if (_batchEditButton != null)
             {
                 _batchEditButton.Enabled = canWrite;
@@ -4861,12 +4922,13 @@ namespace BIMIssueManager.AddIn.Presentation
 
             if (_batchDeleteButton != null)
             {
-                _batchDeleteButton.Enabled = canWrite;
+                _batchDeleteButton.Enabled = canWrite
+                    && checkedIssues.Any(issue => RevitCoordinateMath.CanDeleteIssueInNavisworks(isTeamAdmin, issue, userTokens));
             }
 
             if (_batchPublishButton != null)
             {
-                var hasDrafts = GetCheckedIssues().Any(issue => !issue.IsPublished);
+                var hasDrafts = checkedIssues.Any(issue => !issue.IsPublished);
                 _batchPublishButton.Enabled = canWrite && hasDrafts;
             }
 
@@ -4899,7 +4961,12 @@ namespace BIMIssueManager.AddIn.Presentation
                 return;
             }
 
-            using (var dialog = new BatchEditForm(targets, GetKnownTeamMembers()))
+            var isTeamAdmin = IsCurrentUserTeamAdmin();
+            var userTokens = GetCurrentUserIdentityTokens();
+            using (var dialog = new BatchEditForm(
+                targets,
+                GetKnownTeamMembers(),
+                issue => RevitCoordinateMath.CanChangeStatusInNavisworks(isTeamAdmin, issue, userTokens)))
             {
                 if (dialog.ShowDialog(this) != DialogResult.OK || dialog.UpdatedIssues == null)
                 {
@@ -5000,9 +5067,36 @@ namespace BIMIssueManager.AddIn.Presentation
                 return;
             }
 
+            var isTeamAdmin = IsCurrentUserTeamAdmin();
+            var userTokens = GetCurrentUserIdentityTokens();
+            var deletableTargets = targets
+                .Where(issue => RevitCoordinateMath.CanDeleteIssueInNavisworks(isTeamAdmin, issue, userTokens))
+                .ToList();
+            if (deletableTargets.Count == 0)
+            {
+                MessageBox.Show(
+                    this,
+                    Loc.Text(
+                        "Only Team Admins can delete published issues. Non-Admins can delete only their own Draft issues.",
+                        "เฉพาะ Team Admin เท่านั้นที่ลบ Issue จริงได้ (สมาชิกทั่วไปลบได้เฉพาะ Draft ของตัวเอง)"),
+                    Loc.Get("Batch.DeleteSelected"),
+                    MessageBoxButtons.OK,
+                    MessageBoxIcon.Warning);
+                return;
+            }
+
+            var skippedCount = targets.Count - deletableTargets.Count;
+            var confirmText = skippedCount > 0
+                ? Loc.TextFormat(
+                    "Delete your {0} own Draft issue(s)? ({1} published or other-user issue(s) are locked to Team Admins and will be skipped.)",
+                    "ต้องการลบฉบับร่าง (Draft) ของคุณ {0} รายการหรือไม่? (อีก {1} รายการเป็น Issue จริงหรือของผู้อื่น จึงถูกล็อกเฉพาะ Team Admin และจะถูกข้ามไป)",
+                    deletableTargets.Count,
+                    skippedCount)
+                : Loc.Format("Batch.DeleteConfirm", deletableTargets.Count);
+
             var confirmation = MessageBox.Show(
                 this,
-                Loc.Format("Batch.DeleteConfirm", targets.Count),
+                confirmText,
                 Loc.Get("Batch.DeleteSelected"),
                 MessageBoxButtons.YesNo,
                 MessageBoxIcon.Warning);
@@ -5013,7 +5107,7 @@ namespace BIMIssueManager.AddIn.Presentation
 
             RunStorageAction(() =>
             {
-                DeleteIssuesWithViewpoints(targets);
+                DeleteIssuesWithViewpoints(deletableTargets);
             });
         }
 
@@ -5096,8 +5190,58 @@ namespace BIMIssueManager.AddIn.Presentation
                 {
                     RefreshAssigneeFilter();
                     UpdateAllFilterButtonTexts();
+                    UpdateBatchBarState();
+                    ShowSelectedIssue();
                 }
             }
+        }
+
+        private string[] GetCurrentUserIdentityTokens()
+        {
+            var settings = Loc.GetCurrentSettings();
+            var winUser = TeamDirectoryService.GetCurrentWindowsUser();
+            var shortWin = TeamDirectoryService.GetShortWindowsUser(winUser);
+            return new[]
+            {
+                Loc.ResolveActorName(),
+                settings?.UserDisplayName,
+                settings?.UserEmail,
+                winUser,
+                shortWin,
+                Environment.UserName
+            };
+        }
+
+        private bool IsCurrentUserTeamAdmin()
+        {
+            var syncFolder = _oneDriveSyncCoordinator?.Binding?.FolderPath;
+            return TeamDirectoryService.IsCurrentUserAdmin(null, syncFolder);
+        }
+
+        private bool CanCurrentUserChangeIssueStatus(Issue issue)
+        {
+            if (issue == null)
+            {
+                return false;
+            }
+
+            return RevitCoordinateMath.CanChangeStatusInNavisworks(
+                IsCurrentUserTeamAdmin(),
+                issue,
+                GetCurrentUserIdentityTokens());
+        }
+
+        private bool CanCurrentUserDeleteIssue(Issue issue)
+        {
+            if (issue == null)
+            {
+                return false;
+            }
+
+            return RevitCoordinateMath.CanDeleteIssueInNavisworks(
+                IsCurrentUserTeamAdmin(),
+                issue,
+                GetCurrentUserIdentityTokens());
         }
 
         private void ConfigureOneDriveAutoSync()
@@ -6208,10 +6352,19 @@ namespace BIMIssueManager.AddIn.Presentation
 
             _statusValue.Text = IssueStatusDisplay.GetDisplayName(issue.Status);
             _priorityValue.Text = Loc.Priority(issue.Priority);
+            var canChangeStatus = CanCurrentUserChangeIssueStatus(issue);
             _statusPill.SetPill(
-                _statusValue.Text + " ▾",
+                _statusValue.Text + (canChangeStatus ? " ▾" : " 🔒"),
                 UiTheme.GetStatusForeColor(issue.Status),
                 UiTheme.GetStatusBackColor(issue.Status));
+            _statusPill.Cursor = canChangeStatus ? System.Windows.Forms.Cursors.Hand : System.Windows.Forms.Cursors.Default;
+            _toolTip.SetToolTip(
+                _statusPill,
+                canChangeStatus
+                    ? Loc.Get("Tip.StatusPill")
+                    : Loc.Text(
+                        "Status locked: only Team Admins or the assigned Assignee can change Status.",
+                        "ล็อกการเปลี่ยนสถานะ: เฉพาะ Team Admin หรือผู้รับผิดชอบ (Assignee) เท่านั้นที่แก้ได้"));
             _priorityPill.SetPill(
                 _priorityValue.Text + " ▾",
                 UiTheme.GetPriorityForeColor(issue.Priority),
@@ -7854,6 +8007,7 @@ namespace BIMIssueManager.AddIn.Presentation
                 _customFieldDefinitions,
                 _attachmentService))
             {
+                dialog.SetCanChangeStatus(CanCurrentUserChangeIssueStatus(issue));
                 if (dialog.ShowDialog(this) != DialogResult.OK)
                 {
                     return;
@@ -7958,6 +8112,19 @@ namespace BIMIssueManager.AddIn.Presentation
             var issue = _bindingSource.Current as Issue;
             if (issue == null)
             {
+                return;
+            }
+
+            if (!CanCurrentUserDeleteIssue(issue))
+            {
+                MessageBox.Show(
+                    this,
+                    Loc.Text(
+                        "Only Team Admins can delete published issues. Non-Admins can delete only their own Draft issues.",
+                        "เฉพาะ Team Admin เท่านั้นที่ลบ Issue จริงได้ (สมาชิกทั่วไปลบได้เฉพาะ Draft ของตัวเอง)"),
+                    Loc.Text("Delete issue", "ลบประเด็น"),
+                    MessageBoxButtons.OK,
+                    MessageBoxIcon.Warning);
                 return;
             }
 

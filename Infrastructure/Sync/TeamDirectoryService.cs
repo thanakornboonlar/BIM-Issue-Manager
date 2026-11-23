@@ -192,6 +192,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
                 }
 
                 EnsureNormalizedPresetsAndMembers(next);
+                EnsureAtLeastOneAdmin(next, GetCurrentWindowsUser());
                 PersistDocumentToTargets(next, explicitSyncFolder);
                 ApplyMatchedSelfToSettings(next, GetCurrentWindowsUser());
                 return next;
@@ -202,11 +203,31 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
             TeamMemberEntry selfEntry,
             string explicitSyncFolder = null)
         {
-            return UpsertSelfFromRevit(selfEntry, explicitSyncFolder, null, applyToSettings: true);
+            return UpsertSelfInternal(selfEntry, "Revit", allowBootstrapAdmin: false, explicitSyncFolder, null, applyToSettings: true);
         }
 
         internal static TeamDirectoryDocument UpsertSelfFromRevit(
             TeamMemberEntry selfEntry,
+            string explicitSyncFolder,
+            string currentWindowsUserOverride,
+            bool applyToSettings)
+        {
+            return UpsertSelfInternal(selfEntry, "Revit", allowBootstrapAdmin: false, explicitSyncFolder, currentWindowsUserOverride, applyToSettings);
+        }
+
+        public static TeamDirectoryDocument UpsertSelfFromNavisworks(
+            TeamMemberEntry selfEntry,
+            string explicitSyncFolder = null,
+            string currentWindowsUserOverride = null,
+            bool applyToSettings = true)
+        {
+            return UpsertSelfInternal(selfEntry, "Navisworks", allowBootstrapAdmin: true, explicitSyncFolder, currentWindowsUserOverride, applyToSettings);
+        }
+
+        private static TeamDirectoryDocument UpsertSelfInternal(
+            TeamMemberEntry selfEntry,
+            string registeredVia,
+            bool allowBootstrapAdmin,
             string explicitSyncFolder,
             string currentWindowsUserOverride,
             bool applyToSettings)
@@ -232,18 +253,22 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
                     ? MeetingStandardDirectory.InferDisciplineCode(cleanRole, cleanDept)
                     : selfEntry.DisciplineCode.Trim().ToUpperInvariant();
 
+                var hasExistingAdmin = doc.Members != null && doc.Members.Any(m => m != null && m.IsAdmin);
                 var existing = doc.Members.FirstOrDefault(m =>
                     m != null && MatchesWindowsUser(m.WindowsUser, targetWinUser));
                 if (existing != null)
                 {
-                    // Revit self-edit modifies ONLY the caller's matched row; all other members & RolePresets stay untouched.
                     existing.DisplayName = cleanName;
                     existing.Email = cleanEmail;
                     existing.Role = cleanRole;
                     existing.Department = cleanDept;
                     existing.DisciplineCode = cleanCode;
                     existing.WindowsUser = targetWinUser;
-                    existing.RegisteredVia = "Revit";
+                    existing.RegisteredVia = registeredVia;
+                    if (allowBootstrapAdmin && !hasExistingAdmin)
+                    {
+                        existing.IsAdmin = true;
+                    }
                     existing.UpdatedAtUtc = now;
                 }
                 else
@@ -257,7 +282,8 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
                         Department = cleanDept,
                         DisciplineCode = cleanCode,
                         WindowsUser = targetWinUser,
-                        RegisteredVia = "Revit",
+                        RegisteredVia = registeredVia,
+                        IsAdmin = allowBootstrapAdmin && !hasExistingAdmin,
                         UpdatedAtUtc = now
                     });
                 }
@@ -275,6 +301,99 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
                 }
 
                 return doc;
+            }
+        }
+
+        public static bool IsCurrentUserAdmin(
+            TeamDirectoryDocument document = null,
+            string explicitSyncFolder = null,
+            string currentWindowsUserOverride = null,
+            string displayNameOverride = null,
+            string emailOverride = null)
+        {
+            var doc = document ?? Load(explicitSyncFolder);
+            if (doc?.Members == null || doc.Members.Count == 0)
+            {
+                return true;
+            }
+
+            var admins = doc.Members.Where(m => m != null && m.IsAdmin).ToList();
+            if (admins.Count == 0)
+            {
+                return true;
+            }
+
+            var winUser = string.IsNullOrWhiteSpace(currentWindowsUserOverride)
+                ? GetCurrentWindowsUser()
+                : currentWindowsUserOverride.Trim();
+            var useSettingsFallback = currentWindowsUserOverride == null
+                && displayNameOverride == null
+                && emailOverride == null;
+            var settings = useSettingsFallback ? Loc.GetCurrentSettings() : null;
+            var displayName = (displayNameOverride ?? settings?.UserDisplayName ?? string.Empty).Trim();
+            var email = (emailOverride ?? settings?.UserEmail ?? string.Empty).Trim();
+
+            foreach (var admin in admins)
+            {
+                if (!string.IsNullOrWhiteSpace(admin.WindowsUser))
+                {
+                    if (MatchesWindowsUser(admin.WindowsUser, winUser))
+                    {
+                        return true;
+                    }
+
+                    continue;
+                }
+
+                if (!string.IsNullOrWhiteSpace(email)
+                    && !string.IsNullOrWhiteSpace(admin.Email)
+                    && string.Equals(admin.Email.Trim(), email, StringComparison.OrdinalIgnoreCase))
+                {
+                    return true;
+                }
+
+                if (!string.IsNullOrWhiteSpace(displayName)
+                    && !string.IsNullOrWhiteSpace(admin.DisplayName)
+                    && string.Equals(admin.DisplayName.Trim(), displayName, StringComparison.OrdinalIgnoreCase))
+                {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
+        public static void EnsureAtLeastOneAdmin(TeamDirectoryDocument doc, string preferredWindowsUser = null)
+        {
+            if (doc?.Members == null || doc.Members.Count == 0)
+            {
+                return;
+            }
+
+            if (doc.Members.Any(m => m != null && m.IsAdmin))
+            {
+                return;
+            }
+
+            var preferred = !string.IsNullOrWhiteSpace(preferredWindowsUser)
+                ? doc.Members.FirstOrDefault(m =>
+                    m != null
+                    && !string.IsNullOrWhiteSpace(m.WindowsUser)
+                    && MatchesWindowsUser(m.WindowsUser, preferredWindowsUser))
+                : null;
+            var candidate = preferred
+                ?? doc.Members.FirstOrDefault(m =>
+                    m != null
+                    && !string.Equals(m.RegisteredVia, "Revit", StringComparison.OrdinalIgnoreCase)
+                    && ((m.Role ?? string.Empty).IndexOf("Manager", StringComparison.OrdinalIgnoreCase) >= 0
+                        || (m.Role ?? string.Empty).IndexOf("Coordinator", StringComparison.OrdinalIgnoreCase) >= 0))
+                ?? doc.Members.FirstOrDefault(m =>
+                    m != null && !string.Equals(m.RegisteredVia, "Revit", StringComparison.OrdinalIgnoreCase))
+                ?? doc.Members.FirstOrDefault(m => m != null);
+
+            if (candidate != null)
+            {
+                candidate.IsAdmin = true;
             }
         }
 
@@ -444,13 +563,19 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
                             existing.DisciplineCode = candidate.DisciplineCode;
                             existing.WindowsUser = candidate.WindowsUser;
                             existing.RegisteredVia = candidate.RegisteredVia;
+                            if (!string.Equals(candidate.RegisteredVia, "Revit", StringComparison.OrdinalIgnoreCase))
+                            {
+                                existing.IsAdmin = candidate.IsAdmin;
+                            }
                             existing.UpdatedAtUtc = candidate.UpdatedAtUtc;
                         }
                     }
                     else if (candidate.UpdatedAtUtc > winner.UpdatedAtUtc
                         && string.Equals(candidate.RegisteredVia, "Revit", StringComparison.OrdinalIgnoreCase))
                     {
-                        winner.Members.Add(candidate.Clone());
+                        var added = candidate.Clone();
+                        added.IsAdmin = false;
+                        winner.Members.Add(added);
                     }
                 }
             }
@@ -695,6 +820,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
                 sb.Append("      \"disciplineCode\": \"").Append(EscapeJson(m.DisciplineCode ?? string.Empty)).AppendLine("\",");
                 sb.Append("      \"winUser\": \"").Append(EscapeJson(m.WindowsUser ?? string.Empty)).AppendLine("\",");
                 sb.Append("      \"registeredVia\": \"").Append(EscapeJson(m.RegisteredVia ?? "Navisworks")).AppendLine("\",");
+                sb.Append("      \"isAdmin\": ").Append(m.IsAdmin ? "true" : "false").AppendLine(",");
                 sb.Append("      \"updatedAtUtc\": \"").Append(EscapeJson(m.UpdatedAtUtc.ToUniversalTime().ToString("o", CultureInfo.InvariantCulture))).AppendLine("\"");
                 sb.Append("    }").AppendLine(i < members.Count - 1 ? "," : string.Empty);
             }
@@ -753,6 +879,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
                         DisciplineCode = ReadString(dict, "disciplineCode"),
                         WindowsUser = ReadString(dict, "winUser"),
                         RegisteredVia = ReadString(dict, "registeredVia"),
+                        IsAdmin = ReadBool(dict, "isAdmin", false),
                         UpdatedAtUtc = ReadUtcDate(dict, "updatedAtUtc")
                     });
                 }

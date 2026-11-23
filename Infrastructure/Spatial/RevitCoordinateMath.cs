@@ -508,6 +508,64 @@ namespace BIMIssueManager.AddIn.Infrastructure.Spatial
             return role == IssueParticipantRole.Assignee || role == IssueParticipantRole.Watcher;
         }
 
+        public static bool CanChangeStatusInNavisworks(
+            bool isTeamAdmin,
+            Issue issue,
+            params string[] userIdentityTokens)
+        {
+            if (issue == null)
+            {
+                return false;
+            }
+
+            if (isTeamAdmin)
+            {
+                return true;
+            }
+
+            return GetUserIssueRole(issue, userIdentityTokens) == IssueParticipantRole.Assignee;
+        }
+
+        public static bool CanDeleteIssueInNavisworks(
+            bool isTeamAdmin,
+            Issue issue,
+            params string[] userIdentityTokens)
+        {
+            if (issue == null)
+            {
+                return false;
+            }
+
+            if (isTeamAdmin)
+            {
+                return true;
+            }
+
+            if (issue.IsPublished)
+            {
+                return false;
+            }
+
+            if (string.IsNullOrWhiteSpace(issue.CreatedBy))
+            {
+                return true;
+            }
+
+            var cleanTokens = new List<string>();
+            if (userIdentityTokens != null)
+            {
+                foreach (var tok in userIdentityTokens)
+                {
+                    if (!string.IsNullOrWhiteSpace(tok))
+                    {
+                        cleanTokens.Add(tok.Trim());
+                    }
+                }
+            }
+
+            return cleanTokens.Count > 0 && MatchesAnyToken(issue.CreatedBy, cleanTokens);
+        }
+
         private static bool MatchesAnyToken(string field, IList<string> tokens)
         {
             if (string.IsNullOrWhiteSpace(field))

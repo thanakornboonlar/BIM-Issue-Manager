@@ -1094,6 +1094,7 @@ namespace BIMIssueManager.AddIn.Presentation
                             Department = m.Department,
                             Email = m.Email,
                             Code = m.DisciplineCode,
+                            Admin = m.IsAdmin ? "Admin" : string.Empty,
                             WinUser = m.WindowsUser
                         })
                         .ToList();
@@ -1160,27 +1161,7 @@ namespace BIMIssueManager.AddIn.Presentation
 #if BIM_REVIT_ADDIN
             TeamDirectoryService.UpsertSelfFromRevit(selfEntry);
 #else
-            var doc = TeamDirectoryService.Load();
-            var existing = TeamDirectoryService.FindSelfMember(doc, selfEntry.WindowsUser);
-            if (existing != null)
-            {
-                existing.DisplayName = selfEntry.DisplayName;
-                existing.Email = selfEntry.Email;
-                existing.Role = selfEntry.Role;
-                existing.Department = selfEntry.Department;
-                existing.DisciplineCode = selfEntry.DisciplineCode;
-                existing.RegisteredVia = string.IsNullOrWhiteSpace(existing.RegisteredVia) ? "Navisworks" : existing.RegisteredVia;
-                existing.UpdatedAtUtc = DateTime.UtcNow;
-            }
-            else
-            {
-                selfEntry.Id = "u_" + Guid.NewGuid().ToString("N").Substring(0, 12);
-                selfEntry.RegisteredVia = "Navisworks";
-                selfEntry.UpdatedAtUtc = DateTime.UtcNow;
-                doc.Members.Add(selfEntry);
-            }
-
-            TeamDirectoryService.SaveFullDirectoryFromNavisworks(doc);
+            TeamDirectoryService.UpsertSelfFromNavisworks(selfEntry);
 #endif
         }
 
@@ -1513,7 +1494,11 @@ namespace BIMIssueManager.AddIn.Presentation
 #if BIM_REVIT_ADDIN
                 _teamGovernanceHintLabel.Text = dict["Settings.RevitTeamLockHint"];
 #else
-                _teamGovernanceHintLabel.Text = dict["Settings.NavisTeamManageHint"];
+                _teamGovernanceHintLabel.Text = TeamDirectoryService.IsCurrentUserAdmin()
+                    ? dict["Settings.NavisTeamManageHint"]
+                    : Loc.Text(
+                        "Non-Admin mode: Full team management is locked to Team Admins. You can view the directory and edit only your own profile above.",
+                        "โหมดสมาชิกทั่วไป (Non-Admin): การจัดการทำเนียบทีมและ Role ตั้งต้นล็อกไว้เฉพาะ Team Admin คุณสามารถดูรายชื่อและแก้ไขได้เฉพาะโปรไฟล์ของตัวเองด้านบน");
 #endif
             }
 

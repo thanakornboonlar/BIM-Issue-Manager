@@ -1692,11 +1692,12 @@ namespace BIMIssueManager.AddIn.Presentation
                 };
                 UiTheme.StyleInput(searchBox);
 
+                var isTeamAdmin = TeamDirectoryService.IsCurrentUserAdmin();
                 var selectAllBtn = new Button { Text = Loc.Text("Check All", "ติ๊กทั้งหมด"), AutoSize = true };
                 var clearBtn = new Button { Text = Loc.Text("Uncheck All", "ล้างที่ติ๊ก"), AutoSize = true };
-                var showAddBtn = new Button { Text = Loc.Text("+ Add Role", "+ เพิ่มตำแหน่ง"), AutoSize = true };
-                var deleteRoleBtn = new Button { Text = Loc.Text("Delete Checked", "ลบตำแหน่งที่ติ๊ก"), AutoSize = true };
-                var resetDirBtn = new Button { Text = Loc.Text("Reset", "คืนค่าเริ่มต้น"), AutoSize = true };
+                var showAddBtn = new Button { Text = Loc.Text("+ Add Role", "+ เพิ่มตำแหน่ง"), AutoSize = true, Enabled = isTeamAdmin };
+                var deleteRoleBtn = new Button { Text = Loc.Text("Delete Checked", "ลบตำแหน่งที่ติ๊ก"), AutoSize = true, Enabled = isTeamAdmin };
+                var resetDirBtn = new Button { Text = Loc.Text("Reset", "คืนค่าเริ่มต้น"), AutoSize = true, Enabled = isTeamAdmin };
                 var moreBtn = new Button { Text = "⋯ ▾", AutoSize = true, Visible = false };
 
                 UiTheme.StyleActionButton(selectAllBtn);
@@ -1903,11 +1904,11 @@ namespace BIMIssueManager.AddIn.Presentation
                         allRows.Count,
                         checkedCount);
                     okBtn.Enabled = checkedCount > 0;
-                    deleteRoleBtn.Enabled = checkedCount > 0 || grid.CurrentRow != null;
+                    deleteRoleBtn.Enabled = isTeamAdmin && (checkedCount > 0 || grid.CurrentRow != null);
                 }
 
                 grid.CellValueChanged += (s, args) => { if (args.RowIndex >= 0) RefreshVisibleRows(); };
-                grid.SelectionChanged += (s, args) => deleteRoleBtn.Enabled = allRows.Any(x => x.Selected) || grid.CurrentRow != null;
+                grid.SelectionChanged += (s, args) => deleteRoleBtn.Enabled = isTeamAdmin && (allRows.Any(x => x.Selected) || grid.CurrentRow != null);
                 searchBox.TextChanged += (s, args) => RefreshVisibleRows();
                 selectAllBtn.Click += (s, args) => { foreach (var r in visibleRows) r.Selected = true; grid.Refresh(); RefreshVisibleRows(); };
                 clearBtn.Click += (s, args) => { foreach (var r in allRows) r.Selected = false; grid.Refresh(); RefreshVisibleRows(); };
@@ -1969,7 +1970,7 @@ namespace BIMIssueManager.AddIn.Presentation
                 RefreshVisibleRows();
                 applyPickerResult = result =>
                 {
-                    if (directoryModified)
+                    if (directoryModified && isTeamAdmin)
                     {
                         var updatedPresets = allRows.Select(r => r.Entry.Clone()).ToList();
                         _profile.HasCustomRolesDirectory = true;

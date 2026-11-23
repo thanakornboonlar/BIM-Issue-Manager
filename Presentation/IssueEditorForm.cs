@@ -68,6 +68,16 @@ namespace BIMIssueManager.AddIn.Presentation
         private IssueStatus _selectedStatus = IssueStatus.Open;
         private IssuePriority _selectedPriority = IssuePriority.Normal;
         private bool _suppressTypeEvents;
+        private bool _canChangeStatus = true;
+
+        internal void SetCanChangeStatus(bool canChangeStatus)
+        {
+            _canChangeStatus = _isNewIssue || canChangeStatus;
+            if (_statusComboBox != null)
+            {
+                _statusComboBox.Enabled = _canChangeStatus;
+            }
+        }
 
         public Issue ResultIssue { get; private set; }
         public IReadOnlyList<string> PendingAttachmentPaths => _pendingAttachmentPaths.AsReadOnly();
@@ -1737,9 +1747,9 @@ namespace BIMIssueManager.AddIn.Presentation
         {
             var title = _titleTextBox.Text;
             var description = _descriptionTextBox.Text;
-            var status = _statusComboBox.SelectedItem is IssueStatus
+            var status = _canChangeStatus && _statusComboBox.SelectedItem is IssueStatus
                 ? (IssueStatus)_statusComboBox.SelectedItem
-                : _selectedStatus;
+                : (_originalIssue != null ? _originalIssue.Status : _selectedStatus);
             var priority = _priorityComboBox.SelectedItem is IssuePriority
                 ? (IssuePriority)_priorityComboBox.SelectedItem
                 : _selectedPriority;
