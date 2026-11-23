@@ -171,6 +171,65 @@ namespace BIMIssueManager.AddIn.Presentation
             return initials.Length == 0 ? "?" : initials;
         }
 
+        private static readonly Color[] ActorAvatarPalette =
+        {
+            Color.FromArgb(0x0F, 0x6C, 0xBD), // Brand Blue
+            Color.FromArgb(0x15, 0x80, 0x3D), // Emerald Green
+            Color.FromArgb(0x7E, 0x22, 0xCE), // Deep Violet
+            Color.FromArgb(0xB4, 0x53, 0x09), // Amber
+            Color.FromArgb(0x0E, 0x74, 0x90), // Teal Info
+            Color.FromArgb(0xB4, 0x23, 0x18)  // Crimson
+        };
+
+        internal static Color GetActorAvatarColor(string actorName)
+        {
+            if (string.IsNullOrWhiteSpace(actorName))
+            {
+                return Ink3;
+            }
+
+            var normalized = actorName.Trim().ToUpperInvariant();
+            unchecked
+            {
+                uint hash = 2166136261u;
+                for (var i = 0; i < normalized.Length; i++)
+                {
+                    hash ^= normalized[i];
+                    hash *= 16777619u;
+                }
+
+                return ActorAvatarPalette[hash % (uint)ActorAvatarPalette.Length];
+            }
+        }
+
+        internal static void DrawActorAvatar(Graphics graphics, Rectangle bounds, string actorName, Font font = null)
+        {
+            if (graphics == null || bounds.Width <= 0 || bounds.Height <= 0)
+            {
+                return;
+            }
+
+            var previousMode = graphics.SmoothingMode;
+            graphics.SmoothingMode = SmoothingMode.AntiAlias;
+            using (var fill = new SolidBrush(GetActorAvatarColor(actorName)))
+            {
+                graphics.FillEllipse(fill, bounds);
+            }
+
+            var initials = GetInitials(actorName);
+            TextRenderer.DrawText(
+                graphics,
+                initials,
+                font ?? MicroBoldFont,
+                bounds,
+                Color.White,
+                TextFormatFlags.HorizontalCenter
+                    | TextFormatFlags.VerticalCenter
+                    | TextFormatFlags.NoPadding
+                    | TextFormatFlags.NoPrefix);
+            graphics.SmoothingMode = previousMode;
+        }
+
         internal static GraphicsPath CreateRoundedRectangle(Rectangle bounds, int radius)
         {
             var path = new GraphicsPath();

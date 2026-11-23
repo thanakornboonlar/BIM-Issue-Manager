@@ -194,6 +194,15 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
                                         runResult.CommentsAppended += applyResult.MergeResult.CommentsAppended;
                                         runResult.ImagesAdded += applyResult.MergeResult.ImagesAdded;
                                         runResult.AttachmentsAdded += applyResult.MergeResult.AttachmentsAdded;
+                                        foreach (var highlight in applyResult.MergeResult.ActorHighlights)
+                                        {
+                                            if (runResult.ActorHighlights.Count < 4
+                                                && !string.IsNullOrWhiteSpace(highlight)
+                                                && !runResult.ActorHighlights.Contains(highlight))
+                                            {
+                                                runResult.ActorHighlights.Add(highlight);
+                                            }
+                                        }
                                     }
                                     break;
                             }

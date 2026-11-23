@@ -72,19 +72,15 @@ namespace BIMIssueManager.AddIn.Presentation
             var grid = CreateReadOnlyGrid();
             grid.Columns.Add(new DataGridViewTextBoxColumn
             {
-                HeaderText = Loc.Get("History.ColWhenUtc"),
+                HeaderText = Loc.Get("History.ColWhenLocal"),
                 DataPropertyName = "OccurredAtUtc",
-                Width = 190,
-                DefaultCellStyle = new DataGridViewCellStyle
-                {
-                    Format = "yyyy-MM-dd HH:mm:ss 'UTC'"
-                }
+                Width = 175
             });
             grid.Columns.Add(new DataGridViewTextBoxColumn
             {
                 HeaderText = Loc.Get("History.ColActor"),
                 DataPropertyName = "Actor",
-                Width = 140
+                Width = 150
             });
             grid.Columns.Add(new DataGridViewTextBoxColumn
             {
@@ -144,12 +140,19 @@ namespace BIMIssueManager.AddIn.Presentation
             object sender,
             DataGridViewCellFormattingEventArgs args)
         {
-            if (args.RowIndex < 0 || args.ColumnIndex != 2)
+            if (args.RowIndex < 0)
             {
                 return;
             }
 
-            if (args.Value is string action)
+            if (args.ColumnIndex == 0 && args.Value is DateTime occurredUtc)
+            {
+                args.Value = Loc.FormatLocalDateTime(occurredUtc);
+                args.FormattingApplied = true;
+                return;
+            }
+
+            if (args.ColumnIndex == 2 && args.Value is string action)
             {
                 args.Value = Loc.HistoryAction(action);
                 args.FormattingApplied = true;

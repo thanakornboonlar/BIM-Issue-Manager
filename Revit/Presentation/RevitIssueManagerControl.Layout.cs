@@ -20,6 +20,7 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
         private Button _oneDriveButton;
         private Button _pushpinsButton;
         private Button _pickPinButton;
+        private Button _activityButton;
         private Button _settingsButton;
         private Button _toolbarMoreButton;
         private ContextMenuStrip _toolbarOverflowMenu;
@@ -203,6 +204,10 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
             UiTheme.StyleActionButton(_pickPinButton);
             _pickPinButton.Click += (s, e) => PickPushpinFromViewport();
 
+            _activityButton = new Button { Text = Loc.Get("Toolbar.Activity") };
+            UiTheme.StyleActionButton(_activityButton);
+            _activityButton.Click += (s, e) => OpenTeamActivityDialog();
+
             _settingsButton = new Button { Text = Loc.Get("Revit.SettingsButton") };
             UiTheme.StyleActionButton(_settingsButton);
             _settingsButton.Click += (s, e) => OpenSettingsDialog();
@@ -215,6 +220,7 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
 
             _toolbarPanel.Controls.Add(_syncNowButton);
             _toolbarPanel.Controls.Add(_oneDriveButton);
+            _toolbarPanel.Controls.Add(_activityButton);
             _toolbarPanel.Controls.Add(_pushpinsButton);
             _toolbarPanel.Controls.Add(_pickPinButton);
             _toolbarPanel.Controls.Add(_settingsButton);
@@ -425,6 +431,7 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
             {
                 Dock = DockStyle.Fill
             };
+            _issueCardList.SetActivityProviders(GetIssueLatestActivity, GetIssueUnreadBadge);
             _issueCardList.SelectedIndexChanged += (s, e) => OnSelectedIssueChanged();
             _issueCardList.DoubleClick += (s, e) => JumpToSelectedIssue();
 

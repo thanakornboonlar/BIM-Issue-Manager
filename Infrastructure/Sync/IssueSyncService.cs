@@ -728,7 +728,11 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
                         : (long?)null;
                     _database.AddFromSync(newIssue, item.RemoteDisplayId, receipt, preferredIssueNumber, remoteCreatedBy);
                     result.AddedCount++;
-                    AppendMediaAndComments(rec, analysis.ExtractedDirectory, result);
+                    var assignedId = !string.IsNullOrWhiteSpace(item.PlannedAssignedDisplayId)
+                        ? item.PlannedAssignedDisplayId
+                        : (!string.IsNullOrWhiteSpace(item.RemoteDisplayId) ? item.RemoteDisplayId : newIssue.DisplayId);
+                    AddActorHighlight(result, FormatCreatedHighlight(remoteCreatedBy, assignedId));
+                    AppendMediaAndComments(rec, analysis.ExtractedDirectory, result, assignedId);
                 }
                 else if (item.LocalIssue != null)
                 {
@@ -817,9 +821,15 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
                             mergedClosedAtUtc);
                         _database.Update(updated, receipt, mergedUpdatedBy);
                         result.UpdatedCount++;
+                        if (local.Status != updated.Status)
+                        {
+                            AddActorHighlight(
+                                result,
+                                FormatStatusHighlight(mergedUpdatedBy, local.DisplayId, updated.Status));
+                        }
                     }
 
-                    AppendMediaAndComments(rec, analysis.ExtractedDirectory, result);
+                    AppendMediaAndComments(rec, analysis.ExtractedDirectory, result, item.LocalIssue.DisplayId);
                 }
             }
 
@@ -879,19 +889,31 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
         private void AppendMediaAndComments(
             SyncIssueRecord rec,
             string extractedDirectory,
-            SyncMergeResult result)
+            SyncMergeResult result,
+            string displayId = null)
         {
             if (rec.History != null && rec.History.Count > 0)
             {
                 _database.ImportHistoryFromSync(rec.Issue.Id, rec.History);
             }
 
+            string latestCommentAuthor = null;
             foreach (var cmt in rec.Comments)
             {
                 if (_database.ImportCommentFromSync(cmt))
                 {
                     result.CommentsAppended++;
+                    if (!string.IsNullOrWhiteSpace(cmt.Author))
+                    {
+                        latestCommentAuthor = cmt.Author;
+                    }
                 }
+            }
+
+            if (!string.IsNullOrWhiteSpace(latestCommentAuthor))
+            {
+                var targetDisplayId = !string.IsNullOrWhiteSpace(displayId) ? displayId : rec.Issue?.DisplayId;
+                AddActorHighlight(result, FormatCommentHighlight(latestCommentAuthor, targetDisplayId));
             }
 
             foreach (var imgEntry in rec.Images)
@@ -1901,6 +1923,45 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
         {
             var tokens = suffix.Split('_');
             return tokens.Length == (import ? 2 : 1) && tokens.All(t => Guid.TryParseExact(t, "N", out _));
+        }
+
+        private static void AddActorHighlight(SyncMergeResult result, string text)
+        {
+            if (result == null || string.IsNullOrWhiteSpace(text) || result.ActorHighlights.Count >= 4)
+            {
+                return;
+            }
+
+            if (!result.ActorHighlights.Contains(text))
+            {
+                result.ActorHighlights.Add(text);
+            }
+        }
+
+        private static string FormatCreatedHighlight(string actor, string displayId)
+        {
+            var who = string.IsNullOrWhiteSpace(actor) ? "Teammate" : actor.Trim();
+            var id = string.IsNullOrWhiteSpace(displayId) ? "Issue" : displayId.Trim();
+            return Loc.TextFormat("{0} created {1}", "{0} สร้าง {1}", who, id);
+        }
+
+        private static string FormatStatusHighlight(string actor, string displayId, IssueStatus nextStatus)
+        {
+            var who = string.IsNullOrWhiteSpace(actor) ? "Teammate" : actor.Trim();
+            var id = string.IsNullOrWhiteSpace(displayId) ? "Issue" : displayId.Trim();
+            return Loc.TextFormat(
+                "{0} set {1} → {2}",
+                "{0} เปลี่ยน {1} → {2}",
+                who,
+                id,
+                IssueStatusDisplay.GetDisplayName(nextStatus));
+        }
+
+        private static string FormatCommentHighlight(string actor, string displayId)
+        {
+            var who = string.IsNullOrWhiteSpace(actor) ? "Teammate" : actor.Trim();
+            var id = string.IsNullOrWhiteSpace(displayId) ? "Issue" : displayId.Trim();
+            return Loc.TextFormat("{0} commented on {1}", "{0} คอมเมนต์ {1}", who, id);
         }
 
         private static void TryDeleteDirectory(string path)

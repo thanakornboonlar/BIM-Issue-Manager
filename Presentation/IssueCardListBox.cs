@@ -24,10 +24,13 @@ namespace BIMIssueManager.AddIn.Presentation
         private const int ViewpointOverlayHeight = 19;
         private const int CheckBoxSize = 15;
         private const int CheckBoxSlotWidth = 22;
+        private const int SpotlightHeight = 19;
 
         private readonly Func<Guid, Image> _thumbnailProvider;
         private readonly Func<Guid, int> _commentCountProvider;
         private readonly Func<Guid, bool> _checkedProvider;
+        private Func<Guid, IssueLatestActivitySummary> _latestActivityProvider;
+        private Func<Guid, IssueUnreadBadgeKind> _unreadBadgeProvider;
         private bool _contextMenuBlocked;
         private int _hoveredViewpointIndex = -1;
         private readonly BufferedGraphicsContext _itemBuffer = new BufferedGraphicsContext();
@@ -44,15 +47,24 @@ namespace BIMIssueManager.AddIn.Presentation
             BorderStyle = BorderStyle.None;
             IntegralHeight = false;
             BackColor = UiTheme.Canvas;
-            ItemHeight = 92;
+            ItemHeight = 108;
             SelectionMode = SelectionMode.One;
             SetStyle(ControlStyles.ResizeRedraw, true);
+        }
+
+        internal void SetActivityProviders(
+            Func<Guid, IssueLatestActivitySummary> latestActivityProvider,
+            Func<Guid, IssueUnreadBadgeKind> unreadBadgeProvider)
+        {
+            _latestActivityProvider = latestActivityProvider;
+            _unreadBadgeProvider = unreadBadgeProvider;
+            Invalidate();
         }
 
         /// <summary>Card height for Compact / Normal / Relaxed row density.</summary>
         public void SetDensity(int densityIndex)
         {
-            var heights = new[] { 80, 92, 108 };
+            var heights = new[] { 92, 108, 122 };
             var height = heights[Math.Max(0, Math.Min(2, densityIndex))];
             if (ItemHeight != height)
             {
@@ -537,26 +549,32 @@ namespace BIMIssueManager.AddIn.Presentation
             }
 
             var idAreaWidth = Math.Max(1, pillsRight - line1.X);
+            var unreadBadge = _unreadBadgeProvider == null ? IssueUnreadBadgeKind.None : _unreadBadgeProvider(issue.Id);
+            var cursorX = line1.X;
+            var remainingLine1Width = idAreaWidth;
+
             if (!issue.IsPublished)
             {
                 var idMeasured = TextRenderer.MeasureText(graphics, idText, UiTheme.SmallBoldFont).Width + 4;
                 var draftText = Loc.Get("Card.DraftBadge");
                 var draftPillWidth = MeasurePill(graphics, draftText);
-                if (idAreaWidth > idMeasured + draftPillWidth + 6)
+                if (remainingLine1Width > idMeasured + draftPillWidth + 6)
                 {
                     DrawText(
                         graphics,
                         idText,
                         UiTheme.SmallBoldFont,
                         UiTheme.Ink3,
-                        new Rectangle(line1.X, line1.Y, idMeasured, line1.Height));
+                        new Rectangle(cursorX, line1.Y, idMeasured, line1.Height));
                     UiTheme.DrawPill(
                         graphics,
-                        new Rectangle(line1.X + idMeasured + 2, line1.Y, draftPillWidth, PillHeight),
+                        new Rectangle(cursorX + idMeasured + 2, line1.Y, draftPillWidth, PillHeight),
                         draftText,
                         UiTheme.Warn,
                         UiTheme.WarnSoft,
                         UiTheme.MicroBoldFont);
+                    cursorX += idMeasured + 2 + draftPillWidth + 4;
+                    remainingLine1Width = Math.Max(0, pillsRight - cursorX);
                 }
                 else
                 {
@@ -565,17 +583,59 @@ namespace BIMIssueManager.AddIn.Presentation
                         idText + " · " + draftText,
                         UiTheme.SmallBoldFont,
                         UiTheme.Warn,
-                        new Rectangle(line1.X, line1.Y, idAreaWidth, line1.Height));
+                        new Rectangle(cursorX, line1.Y, remainingLine1Width, line1.Height));
+                    remainingLine1Width = 0;
                 }
             }
             else
             {
+                var idMeasured = TextRenderer.MeasureText(graphics, idText, UiTheme.SmallBoldFont).Width + 4;
+                var drawWidth = unreadBadge != IssueUnreadBadgeKind.None
+                    ? Math.Min(idMeasured, remainingLine1Width)
+                    : remainingLine1Width;
                 DrawText(
                     graphics,
                     idText,
                     UiTheme.SmallBoldFont,
                     UiTheme.Ink3,
-                    new Rectangle(line1.X, line1.Y, idAreaWidth, line1.Height));
+                    new Rectangle(cursorX, line1.Y, drawWidth, line1.Height));
+                cursorX += drawWidth + 3;
+                remainingLine1Width = Math.Max(0, pillsRight - cursorX);
+            }
+
+            if (unreadBadge != IssueUnreadBadgeKind.None && remainingLine1Width >= 34)
+            {
+                string badgeLabel;
+                Color badgeFore;
+                Color badgeBack;
+                switch (unreadBadge)
+                {
+                    case IssueUnreadBadgeKind.NewIssue:
+                        badgeLabel = Loc.Get("Card.BadgeNew");
+                        badgeFore = UiTheme.Success;
+                        badgeBack = UiTheme.SuccessSoft;
+                        break;
+                    case IssueUnreadBadgeKind.StatusUpdated:
+                        badgeLabel = Loc.Get("Card.BadgeStatus");
+                        badgeFore = UiTheme.BrandDark;
+                        badgeBack = UiTheme.BrandSoft;
+                        break;
+                    default:
+                        badgeLabel = Loc.Get("Card.BadgeComment");
+                        badgeFore = UiTheme.Gold;
+                        badgeBack = UiTheme.GoldSoft;
+                        break;
+                }
+
+                var badgeWidth = Math.Min(remainingLine1Width, MeasurePill(graphics, badgeLabel));
+                UiTheme.DrawPill(
+                    graphics,
+                    new Rectangle(cursorX, line1.Y, badgeWidth, PillHeight),
+                    badgeLabel,
+                    badgeFore,
+                    badgeBack,
+                    UiTheme.MicroBoldFont);
+                graphics.SmoothingMode = SmoothingMode.None;
             }
 
             // Line 2: title.
@@ -608,13 +668,14 @@ namespace BIMIssueManager.AddIn.Presentation
                 ? Loc.Format("Card.DuePrefix", Loc.FormatShortDate(issue.DueDate.Value))
                 : string.Empty;
             var overdue = IsOverdue(issue);
-            var remaining = card.Bottom - InnerPadding - y;
+            var spotlightStripHeight = SpotlightHeight + 3;
+            var remaining = card.Bottom - InnerPadding - spotlightStripHeight - y;
 
             var metaWidth = (!vpButtonRect.IsEmpty && !showThumbnail)
                 ? Math.Max(1, vpButtonRect.X - textLeft - 8)
                 : textWidth;
 
-            if (remaining >= 34)
+            if (remaining >= 32)
             {
                 // Two meta lines: location, then assignee (+ comment count) + due date.
                 DrawText(
@@ -623,7 +684,7 @@ namespace BIMIssueManager.AddIn.Presentation
                     UiTheme.SmallFont,
                     UiTheme.Ink2,
                     new Rectangle(textLeft, y, metaWidth, 16));
-                y += 17;
+                y += 16;
                 DrawMetaLine(graphics, textLeft, y, metaWidth, assigneeText + commentSuffix, dueText, overdue);
             }
             else if (remaining >= 14)
@@ -637,6 +698,8 @@ namespace BIMIssueManager.AddIn.Presentation
                     dueText,
                     overdue);
             }
+
+            DrawActorSpotlightStrip(graphics, card, issue, checkBoxLeft, unreadBadge);
 
             if (!vpButtonRect.IsEmpty)
             {
@@ -867,7 +930,7 @@ namespace BIMIssueManager.AddIn.Presentation
                 Math.Max(1, itemBounds.Height - (CardMarginY * 2)));
 
             var contentTop = card.Y + InnerPadding;
-            var contentHeight = Math.Max(1, card.Height - (InnerPadding * 2));
+            var contentHeight = Math.Max(1, card.Height - (InnerPadding * 2) - SpotlightHeight - 4);
             var thumbHeight = Math.Max(24, contentHeight);
             var thumbWidth = Math.Min(96, (thumbHeight * 4) / 3);
             thumbRect = new Rectangle(
@@ -940,12 +1003,139 @@ namespace BIMIssueManager.AddIn.Presentation
                 return Rectangle.Empty;
             }
 
-            var btnY = card.Bottom - InnerPadding - ViewpointButtonHeight;
+            var btnY = card.Bottom - InnerPadding - SpotlightHeight - 4 - ViewpointButtonHeight;
             return new Rectangle(
                 textRight - fallbackWidth,
                 btnY,
                 fallbackWidth,
                 ViewpointButtonHeight);
+        }
+
+        private void DrawActorSpotlightStrip(
+            Graphics graphics,
+            Rectangle card,
+            Issue issue,
+            int checkBoxLeft,
+            IssueUnreadBadgeKind unreadBadge)
+        {
+            var summary = _latestActivityProvider?.Invoke(issue.Id);
+            if (summary == null)
+            {
+                var hasUpdated = !string.IsNullOrWhiteSpace(issue.UpdatedBy) && issue.UpdatedAtUtc > issue.CreatedAtUtc.AddSeconds(5);
+                summary = new IssueLatestActivitySummary
+                {
+                    IssueId = issue.Id,
+                    Kind = hasUpdated ? TeamActivityKind.Updated : TeamActivityKind.Created,
+                    Actor = hasUpdated ? issue.UpdatedBy : issue.CreatedBy,
+                    OccurredAtUtc = hasUpdated ? issue.UpdatedAtUtc : issue.CreatedAtUtc,
+                    NewStatus = issue.Status.ToString()
+                };
+            }
+
+            if (string.IsNullOrWhiteSpace(summary.Actor))
+            {
+                return;
+            }
+
+            var stripLeft = checkBoxLeft + (_checkedProvider != null ? CheckBoxSlotWidth : 0);
+            var stripWidth = Math.Max(1, card.Right - InnerPadding - stripLeft);
+            var stripRect = new Rectangle(stripLeft, card.Bottom - InnerPadding - SpotlightHeight, stripWidth, SpotlightHeight);
+            if (stripRect.Width < 90)
+            {
+                return;
+            }
+
+            Color backColor;
+            Color borderColor;
+            Color actionColor;
+            if (unreadBadge == IssueUnreadBadgeKind.NewIssue || (unreadBadge == IssueUnreadBadgeKind.None && summary.Kind == TeamActivityKind.Created))
+            {
+                backColor = unreadBadge != IssueUnreadBadgeKind.None ? UiTheme.SuccessSoft : UiTheme.SurfaceAlt;
+                borderColor = unreadBadge != IssueUnreadBadgeKind.None ? Color.FromArgb(0x86, 0xEF, 0xAC) : UiTheme.Line;
+                actionColor = UiTheme.Success;
+            }
+            else if (unreadBadge == IssueUnreadBadgeKind.StatusUpdated || summary.Kind == TeamActivityKind.StatusChanged)
+            {
+                backColor = unreadBadge != IssueUnreadBadgeKind.None ? UiTheme.BrandSoft : UiTheme.SurfaceAlt;
+                borderColor = unreadBadge != IssueUnreadBadgeKind.None ? Color.FromArgb(0x93, 0xC5, 0xFD) : UiTheme.Line;
+                actionColor = UiTheme.BrandDark;
+            }
+            else if (unreadBadge == IssueUnreadBadgeKind.CommentAdded || summary.Kind == TeamActivityKind.CommentAdded)
+            {
+                backColor = unreadBadge != IssueUnreadBadgeKind.None ? UiTheme.GoldSoft : UiTheme.SurfaceAlt;
+                borderColor = unreadBadge != IssueUnreadBadgeKind.None ? Color.FromArgb(0xFD, 0xE0, 0x47) : UiTheme.Line;
+                actionColor = UiTheme.Gold;
+            }
+            else
+            {
+                backColor = UiTheme.SurfaceAlt;
+                borderColor = UiTheme.Line;
+                actionColor = UiTheme.Ink2;
+            }
+
+            var prevSmoothing = graphics.SmoothingMode;
+            graphics.SmoothingMode = SmoothingMode.AntiAlias;
+            using (var path = UiTheme.CreateRoundedRectangle(stripRect, 4))
+            using (var fill = new SolidBrush(backColor))
+            using (var pen = new Pen(borderColor))
+            {
+                graphics.FillPath(fill, path);
+                graphics.DrawPath(pen, path);
+            }
+
+            var avatarRect = new Rectangle(stripRect.X + 4, stripRect.Y + 2, 15, 15);
+            UiTheme.DrawActorAvatar(graphics, avatarRect, summary.Actor, UiTheme.MicroBoldFont);
+            graphics.SmoothingMode = prevSmoothing;
+
+            var timeText = Loc.FormatRelativeTime(summary.OccurredAtUtc);
+            var timeWidth = Math.Min(stripRect.Width / 3, TextRenderer.MeasureText(graphics, timeText, UiTheme.SmallFont).Width + 4);
+            var timeRect = new Rectangle(stripRect.Right - 4 - timeWidth, stripRect.Y, timeWidth, stripRect.Height);
+            DrawText(graphics, timeText, UiTheme.SmallFont, UiTheme.Ink3, timeRect, TextFormatFlags.Right);
+
+            string actionLabel;
+            if (summary.Kind == TeamActivityKind.Created)
+            {
+                actionLabel = " · " + Loc.Get("Card.CreatedShort");
+            }
+            else if (summary.Kind == TeamActivityKind.StatusChanged)
+            {
+                var statusLabel = IssueStatusDisplay.TryParseFlexible(summary.NewStatus, out var parsed)
+                    ? IssueStatusDisplay.GetDisplayName(parsed)
+                    : (summary.NewStatus ?? string.Empty);
+                actionLabel = " · " + Loc.Format("Card.StatusToShort", statusLabel);
+            }
+            else if (summary.Kind == TeamActivityKind.CommentAdded)
+            {
+                var body = (summary.CommentBody ?? string.Empty).Replace("\r", " ").Replace("\n", " ").Trim();
+                actionLabel = string.IsNullOrEmpty(body) ? " · 💬" : " · 💬 " + body;
+            }
+            else
+            {
+                actionLabel = " · " + Loc.Get("Card.UpdatedShort");
+            }
+
+            var textX = avatarRect.Right + 5;
+            var textAvail = Math.Max(1, timeRect.X - textX - 4);
+            var actorWidth = Math.Min(
+                textAvail,
+                TextRenderer.MeasureText(graphics, summary.Actor, UiTheme.SmallBoldFont).Width + 2);
+            DrawText(
+                graphics,
+                summary.Actor,
+                UiTheme.SmallBoldFont,
+                UiTheme.Ink,
+                new Rectangle(textX, stripRect.Y, actorWidth, stripRect.Height));
+
+            var actionWidth = Math.Max(0, textAvail - actorWidth);
+            if (actionWidth > 12)
+            {
+                DrawText(
+                    graphics,
+                    actionLabel,
+                    UiTheme.SmallFont,
+                    actionColor,
+                    new Rectangle(textX + actorWidth, stripRect.Y, actionWidth, stripRect.Height));
+            }
         }
 
         private static bool IsOverdue(Issue issue)

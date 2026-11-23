@@ -10,6 +10,7 @@ using System.Threading.Tasks;
 using System.Windows.Forms;
 using Autodesk.Navisworks.Api;
 using BIMIssueManager.AddIn.Domain;
+using BIMIssueManager.AddIn.Infrastructure.Activity;
 using BIMIssueManager.AddIn.Infrastructure.Attachments;
 using BIMIssueManager.AddIn.Infrastructure.Backup;
 using BIMIssueManager.AddIn.Infrastructure.Bcf;
@@ -92,6 +93,7 @@ namespace BIMIssueManager.AddIn.Presentation
         private readonly Button _exportButton;
         private ContextMenuStrip _exportMenu;
         private readonly Button _dashboardButton;
+        private readonly Button _activityButton;
         private readonly Button _toolsButton;
         private ContextMenuStrip _toolsMenu;
         private readonly Button _viewMenuButton;
@@ -213,6 +215,10 @@ namespace BIMIssueManager.AddIn.Presentation
         private readonly object _oneDriveBindingSaveGate = new object();
         private string _sortColumnName = "Issue ID";
         private bool _sortDescending = true;
+        private bool _isReloadingIssues;
+        private IList<TeamActivityItem> _recentActivities = new List<TeamActivityItem>();
+        private IDictionary<Guid, IssueLatestActivitySummary> _latestActivityByIssue = new Dictionary<Guid, IssueLatestActivitySummary>();
+        private ActivityReadStateStore _activityReadStore;
 
         public IssueManagerControl()
         {
@@ -227,6 +233,7 @@ namespace BIMIssueManager.AddIn.Presentation
                 Dock = DockStyle.Fill,
                 Visible = false
             };
+            _issueCardList.SetActivityProviders(GetIssueLatestActivity, GetIssueUnreadBadge);
             _issueCardList.MouseDoubleClick += IssueCardList_DoubleClick;
             _issueCardList.MouseDown += ViewpointBadge_MouseDown;
             _issuesGrid.MouseDown += ViewpointBadge_MouseDown;
@@ -347,6 +354,11 @@ namespace BIMIssueManager.AddIn.Presentation
             _dashboardButton = new Button
             {
                 Text = Loc.Get("Toolbar.Dashboard"),
+                AutoSize = true
+            };
+            _activityButton = new Button
+            {
+                Text = Loc.Get("Toolbar.Activity"),
                 AutoSize = true
             };
             _toolsButton = new Button
@@ -853,6 +865,10 @@ namespace BIMIssueManager.AddIn.Presentation
             }
 
             UpdateStorageStatusBadge();
+            _recentActivities = new List<TeamActivityItem>();
+            _latestActivityByIssue = new Dictionary<Guid, IssueLatestActivitySummary>();
+            _activityReadStore = null;
+            UpdateActivityButtonBadge();
             _customFieldDefinitions = new List<CustomFieldDefinition>();
             _attachmentCounts = new Dictionary<Guid, int>();
             _checkedIssueIds.Clear();
@@ -914,6 +930,7 @@ namespace BIMIssueManager.AddIn.Presentation
             if (_importButton != null) _importButton.Enabled = canWrite;
             if (_exportButton != null) _exportButton.Enabled = true;
             if (_dashboardButton != null) _dashboardButton.Enabled = true;
+            if (_activityButton != null) _activityButton.Enabled = true;
             if (_toolsButton != null) _toolsButton.Enabled = true;
             if (_refreshButton != null) _refreshButton.Enabled = true;
             if (_viewMenuButton != null) _viewMenuButton.Enabled = true;
@@ -1152,6 +1169,7 @@ namespace BIMIssueManager.AddIn.Presentation
                 if (_detailsMoreButton != null) _toolTip.SetToolTip(_detailsMoreButton, Loc.Get("Tip.DetailsMore"));
                 _toolTip.SetToolTip(_newButton, Loc.Get("Tip.NewIssue"));
                 _toolTip.SetToolTip(_newDropdownButton, Loc.Get("Tip.NewIssue"));
+                if (_activityButton != null) _toolTip.SetToolTip(_activityButton, Loc.Get("Tip.ToolbarActivity"));
                 _toolTip.SetToolTip(_highlightClashButton, Loc.Get("Tip.HighlightClash"));
                 _toolTip.SetToolTip(_isolateClashButton, Loc.Get("Tip.IsolateClash"));
                 _toolTip.SetToolTip(_setPinButton, Loc.Get("Tip.SetPin"));
@@ -1222,6 +1240,7 @@ namespace BIMIssueManager.AddIn.Presentation
             _importButton.Text = Loc.Get("Toolbar.Import");
             _exportButton.Text = Loc.Get("Toolbar.Export");
             _dashboardButton.Text = Loc.Get("Toolbar.Dashboard");
+            UpdateActivityButtonBadge();
             if (_toolsButton != null)
             {
                 _toolsButton.Text = string.Empty;
@@ -1383,6 +1402,7 @@ namespace BIMIssueManager.AddIn.Presentation
             _importButton.Click += ImportButton_Click;
             _exportButton.Click += ExportButton_Click;
             _dashboardButton.Click += DashboardButton_Click;
+            _activityButton.Click += ActivityButton_Click;
             _toolsButton.Click += ToolsButton_Click;
             _viewMenuButton.Click += ViewMenuButton_Click;
             _resetFiltersButton.Click += ClearFiltersButton_Click;
@@ -1419,6 +1439,7 @@ namespace BIMIssueManager.AddIn.Presentation
             UiTheme.StyleActionButton(_importButton);
             UiTheme.StyleActionButton(_exportButton);
             UiTheme.StyleActionButton(_dashboardButton);
+            UiTheme.StyleActionButton(_activityButton);
             UiTheme.StyleActionButton(_toolsButton);
             _toolsButton.AutoSize = false;
             _toolsButton.Size = new Size(34, 28);
@@ -2546,6 +2567,10 @@ namespace BIMIssueManager.AddIn.Presentation
                     return Loc.Get("Grid.DueDate");
                 case "Source":
                     return Loc.Get("Grid.Source");
+                case "Updated":
+                    return Loc.Get("Menu.View.SortUpdated");
+                case "Created":
+                    return Loc.Get("Menu.View.SortCreated");
                 default:
                     return canonicalName;
             }
@@ -3195,6 +3220,10 @@ namespace BIMIssueManager.AddIn.Presentation
 
                 _allIssues = new List<Issue>();
                 _commentCounts = new Dictionary<Guid, int>();
+                _recentActivities = new List<TeamActivityItem>();
+                _latestActivityByIssue = new Dictionary<Guid, IssueLatestActivitySummary>();
+                _activityReadStore = null;
+                UpdateActivityButtonBadge();
                 _customFieldDefinitions = new List<CustomFieldDefinition>();
                 _attachmentCounts = new Dictionary<Guid, int>();
                 _savedFilterViews = new List<SavedFilterView>();
@@ -3212,25 +3241,37 @@ namespace BIMIssueManager.AddIn.Presentation
 
             RunStorageAction(() =>
             {
-                var issues = _database.GetAll();
-                _commentCounts = _database.GetCommentCounts();
-                _customFieldDefinitions = _database.GetCustomFieldDefinitions(activeOnly: true);
-                _attachmentCounts = _database.GetAttachmentCounts();
-                _savedFilterViews = _database.GetSavedFilterViews();
-                var validIds = new HashSet<Guid>(issues.Select(item => item.Id));
-                _checkedIssueIds.RemoveWhere(id => !validIds.Contains(id));
-                _allIssues = issues;
-                LoadIssueThumbnails(_allIssues);
-                RefreshAssigneeFilter();
-                if (preferredIssueId.HasValue
-                    && validIds.Contains(preferredIssueId.Value)
-                    && !GetFilteredIssues().Any(item => item.Id == preferredIssueId.Value))
+                _isReloadingIssues = true;
+                try
                 {
-                    ResetFiltersSilently();
-                }
+                    var issues = _database.GetAll();
+                    _commentCounts = _database.GetCommentCounts();
+                    _customFieldDefinitions = _database.GetCustomFieldDefinitions(activeOnly: true);
+                    _attachmentCounts = _database.GetAttachmentCounts();
+                    _savedFilterViews = _database.GetSavedFilterViews();
+                    EnsureActivityReadStore();
+                    _recentActivities = _database.GetRecentTeamActivity(300);
+                    _latestActivityByIssue = _database.GetLatestActivityByIssue(_recentActivities);
+                    var validIds = new HashSet<Guid>(issues.Select(item => item.Id));
+                    _checkedIssueIds.RemoveWhere(id => !validIds.Contains(id));
+                    _allIssues = issues;
+                    LoadIssueThumbnails(_allIssues);
+                    RefreshAssigneeFilter();
+                    if (preferredIssueId.HasValue
+                        && validIds.Contains(preferredIssueId.Value)
+                        && !GetFilteredIssues().Any(item => item.Id == preferredIssueId.Value))
+                    {
+                        ResetFiltersSilently();
+                    }
 
-                ApplyFilters(selectedIssueId);
-                RefreshSavedViewsBar();
+                    ApplyFilters(selectedIssueId);
+                    RefreshSavedViewsBar();
+                    UpdateActivityButtonBadge();
+                }
+                finally
+                {
+                    _isReloadingIssues = false;
+                }
             });
         }
 
@@ -3524,6 +3565,158 @@ namespace BIMIssueManager.AddIn.Presentation
             }
         }
 
+        private void ActivityButton_Click(object sender, EventArgs e)
+        {
+            if (_database == null)
+            {
+                AttachToActiveDocument();
+                if (_database == null)
+                {
+                    MessageBox.Show(
+                        this,
+                        Loc.Text(
+                            "Please open a Navisworks model before opening Team Activity Center.",
+                            "กรุณาเปิดไฟล์โมเดล Navisworks ก่อนเปิดดูความเคลื่อนไหวของทีม"),
+                        Loc.Get("Common.AppTitle"),
+                        MessageBoxButtons.OK,
+                        MessageBoxIcon.Information);
+                    return;
+                }
+            }
+
+            IList<TeamActivityItem> activities = null;
+            IList<Issue> allIssues = null;
+            RunStorageAction(() =>
+            {
+                EnsureActivityReadStore();
+                activities = _database.GetRecentTeamActivity(300);
+                allIssues = _database.GetAll();
+                _recentActivities = activities;
+                _latestActivityByIssue = _database.GetLatestActivityByIssue(activities);
+            });
+
+            if (activities == null)
+            {
+                return;
+            }
+
+            Guid? jumpIssueId = null;
+            bool readChanged = false;
+            using (var form = new TeamActivityForm(
+                activities,
+                allIssues ?? _allIssues,
+                _activityReadStore,
+                GetCurrentUserIdentityTokens(),
+                GetIssueThumbnail))
+            {
+                var dialogResult = form.ShowDialog(this);
+                readChanged = form.AnyReadStateChanged;
+                if (dialogResult == DialogResult.OK && form.SelectedJumpIssueId.HasValue)
+                {
+                    jumpIssueId = form.SelectedJumpIssueId.Value;
+                }
+            }
+
+            if (readChanged)
+            {
+                UpdateActivityButtonBadge();
+                _issueCardList?.Invalidate();
+            }
+
+            if (jumpIssueId.HasValue)
+            {
+                SelectIssueFromPin(jumpIssueId.Value);
+                if (_bindingSource.Current is Issue target)
+                {
+                    GoToIssueViewpoint(target);
+                }
+            }
+        }
+
+        private void EnsureActivityReadStore()
+        {
+            if (_database == null)
+            {
+                _activityReadStore = null;
+                return;
+            }
+
+            if (_activityReadStore == null)
+            {
+                _activityReadStore = new ActivityReadStateStore(_database.ModelKeyHash);
+            }
+        }
+
+        private IssueLatestActivitySummary GetIssueLatestActivity(Guid issueId)
+        {
+            if (_latestActivityByIssue != null && _latestActivityByIssue.TryGetValue(issueId, out var summary))
+            {
+                return summary;
+            }
+
+            return null;
+        }
+
+        private IssueUnreadBadgeKind GetIssueUnreadBadge(Guid issueId)
+        {
+            if (_activityReadStore == null || _recentActivities == null)
+            {
+                return IssueUnreadBadgeKind.None;
+            }
+
+            return _activityReadStore.GetIssueBadge(issueId, _recentActivities, GetCurrentUserIdentityTokens());
+        }
+
+        private void UpdateActivityButtonBadge()
+        {
+            if (_activityButton == null || IsControlDisposingOrDisposed())
+            {
+                return;
+            }
+
+            var unreadCount = (_database != null && _activityReadStore != null && _recentActivities != null)
+                ? _activityReadStore.CountUnread(_recentActivities, GetCurrentUserIdentityTokens())
+                : 0;
+            _activityButton.Text = unreadCount > 0
+                ? Loc.Format("Toolbar.ActivityCount", unreadCount)
+                : Loc.Get("Toolbar.Activity");
+
+            if (unreadCount > 0)
+            {
+                _activityButton.BackColor = UiTheme.BrandSoft;
+                _activityButton.ForeColor = UiTheme.BrandDark;
+                _activityButton.FlatAppearance.BorderColor = UiTheme.Brand;
+                _activityButton.Font = UiTheme.SmallBoldFont;
+            }
+            else
+            {
+                _activityButton.BackColor = UiTheme.Surface;
+                _activityButton.ForeColor = UiTheme.Ink;
+                _activityButton.FlatAppearance.BorderColor = UiTheme.Line;
+                _activityButton.Font = UiTheme.BodyFont;
+            }
+        }
+
+        private void MarkIssueReadFromUserSelection()
+        {
+            if (_suppressSelectionUpdates || _isReloadingIssues || _activityReadStore == null)
+            {
+                return;
+            }
+
+            var issue = _bindingSource.Current as Issue;
+            if (issue == null)
+            {
+                return;
+            }
+
+            if (_activityReadStore.MarkIssueRead(issue.Id))
+            {
+                UpdateActivityButtonBadge();
+                _issueCardList?.Invalidate();
+            }
+        }
+
         private void ConfigureToolsMenu()
         {
             _toolsMenu = new ContextMenuStrip
@@ -3772,6 +3965,8 @@ namespace BIMIssueManager.AddIn.Presentation
             var sortFields = new[]
             {
                 "Issue ID",
+                "Updated",
+                "Created",
                 "Title",
                 "Status",
                 "Priority",
@@ -3796,7 +3991,9 @@ namespace BIMIssueManager.AddIn.Presentation
                     else
                     {
                         _sortColumnName = columnName;
-                        _sortDescending = false;
+                        _sortDescending = string.Equals(columnName, "Issue ID", StringComparison.Ordinal)
+                            || string.Equals(columnName, "Updated", StringComparison.Ordinal)
+                            || string.Equals(columnName, "Created", StringComparison.Ordinal);
                     }
 
                     UpdateSortGlyph();
@@ -4633,6 +4830,10 @@ namespace BIMIssueManager.AddIn.Presentation
                         issues,
                         issue => Loc.Source(issue.SourceType),
                         StringComparer.CurrentCultureIgnoreCase);
+                case "Updated":
+                    return OrderIssues(issues, issue => issue.UpdatedAtUtc);
+                case "Created":
+                    return OrderIssues(issues, issue => issue.CreatedAtUtc);
                 default:
                     return issues;
             }
@@ -5424,12 +5625,15 @@ namespace BIMIssueManager.AddIn.Presentation
                     var conflictSuffix = runResult.ConflictsDeferred > 0
                         ? " · " + Loc.Format("Channel.StatusConflicts", runResult.PendingConflictFiles.Count)
                         : string.Empty;
+                    var highlightSuffix = runResult.ActorHighlights != null && runResult.ActorHighlights.Count > 0
+                        ? " · " + string.Join(", ", runResult.ActorHighlights.Take(3))
+                        : string.Empty;
                     _statusInfoLabel.Text = Loc.Format(
                         "Channel.SyncedNotice",
                         runResult.AddedCount,
                         runResult.UpdatedCount,
                         runResult.DeletedCount,
-                        conflictSuffix);
+                        conflictSuffix) + highlightSuffix;
                 }
             };
 

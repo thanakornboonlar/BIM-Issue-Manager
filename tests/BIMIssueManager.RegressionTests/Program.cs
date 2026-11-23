@@ -5,6 +5,7 @@ using System.Linq;
 using System.Reflection;
 using Autodesk.Navisworks.Api.Clash;
 using BIMIssueManager.AddIn.Domain;
+using BIMIssueManager.AddIn.Infrastructure.Activity;
 using BIMIssueManager.AddIn.Infrastructure.Backup;
 using BIMIssueManager.AddIn.Infrastructure.Clash;
 using BIMIssueManager.AddIn.Infrastructure.SQLite;
@@ -88,6 +89,8 @@ namespace BIMIssueManager.RegressionTests
                     Equal(IssueStatus.Closed, status);
                 }
             });
+            RunPure("ActivityReadStateStore tracks peer unread badges and self actors", TestActivityReadStateStore);
+            RunSqlite("Team activity feed queries creation, status, local comments, and synced comments", TestTeamActivityQueries);
             Console.WriteLine("RESULT: " + _passed + " passed, " + _failed + " failed");
             return _failed == 0 && _passed > 0 ? 0 : 1;
         }
@@ -249,6 +252,91 @@ namespace BIMIssueManager.RegressionTests
                     Equal(pulled, ClashIntegrationService.MapClashStatusToIssueStatus(clashStatuses[c], issueStatuses[i]));
                 }
             }
+        }
+
+        private static void TestActivityReadStateStore()
+        {
+            var tempFile = Path.Combine(Path.GetTempPath(), "bim_act_" + Guid.NewGuid().ToString("N") + ".xml");
+            try
+            {
+                var baseline = DateTime.UtcNow.AddDays(-2);
+                var store = new ActivityReadStateStore("test_hash", tempFile, baseline);
+                var issueA = Guid.NewGuid();
+                var issueB = Guid.NewGuid();
+                var now = DateTime.UtcNow;
+                var selfTokens = new[] { "Thanakorn Boonlar", "Best_Ball-ROG" };
+
+                var items = new[]
+                {
+                    new TeamActivityItem { ActivityId = Guid.NewGuid(), IssueId = issueA, Kind = TeamActivityKind.Created, Actor = "Somchai", OccurredAtUtc = now.AddMinutes(-10) },
+                    new TeamActivityItem { ActivityId = Guid.NewGuid(), IssueId = issueA, Kind = TeamActivityKind.StatusChanged, Actor = "Wichai", OccurredAtUtc = now.AddMinutes(-5) },
+                    new TeamActivityItem { ActivityId = Guid.NewGuid(), IssueId = issueB, Kind = TeamActivityKind.CommentAdded, Actor = "Suda", OccurredAtUtc = now.AddMinutes(-4) },
+                    new TeamActivityItem { ActivityId = Guid.NewGuid(), IssueId = issueB, Kind = TeamActivityKind.StatusChanged, Actor = "Thanakorn Boonlar", OccurredAtUtc = now.AddMinutes(-2) }
+                };
+
+                Equal(3, store.CountUnread(items, selfTokens));
+                Equal(IssueUnreadBadgeKind.NewIssue, store.GetIssueBadge(issueA, items, selfTokens));
+                Equal(IssueUnreadBadgeKind.CommentAdded, store.GetIssueBadge(issueB, items, selfTokens));
+
+                True(store.MarkActivityRead(items[0]), "Marking Created read changes state");
+                Equal(IssueUnreadBadgeKind.StatusUpdated, store.GetIssueBadge(issueA, items, selfTokens));
+                Equal(2, store.CountUnread(items, selfTokens));
+
+                True(store.MarkIssueRead(issueA), "Marking issueA read clears remaining unread on issueA");
+                Equal(IssueUnreadBadgeKind.None, store.GetIssueBadge(issueA, items, selfTokens));
+                Equal(1, store.CountUnread(items, selfTokens));
+
+                var reloaded = new ActivityReadStateStore("test_hash", tempFile, baseline);
+                Equal(1, reloaded.CountUnread(items, selfTokens));
+
+                reloaded.MarkAllRead(items, null);
+                Equal(0, reloaded.CountUnread(items, selfTokens));
+            }
+            finally
+            {
+                if (File.Exists(tempFile)) File.Delete(tempFile);
+            }
+        }
+
+        private static void TestTeamActivityQueries(Scope scope)
+        {
+            var db = scope.Database;
+            var issue = new Issue(
+                Guid.NewGuid(),
+                "MEP Clash L02",
+                "Pipe hits beam",
+                IssueStatus.Open,
+                IssuePriority.High,
+                "Wichai",
+                DateTime.UtcNow.AddMinutes(-30),
+                DateTime.UtcNow.AddMinutes(-30),
+                createdBy: "Somchai",
+                updatedBy: "Somchai");
+            db.Add(issue);
+
+            issue.Update("MEP Clash L02", "Pipe hits beam", IssueStatus.InReview, IssuePriority.High, "Wichai", null, "L02", "Grid B", "");
+            db.Update(issue, null, "Wichai");
+
+            db.AddComment(issue.Id, "Adjusted pipe elevation -150mm", "Wichai");
+
+            var syncedComment = new IssueComment(
+                Guid.NewGuid(),
+                issue.Id,
+                "Suda",
+                "Reviewed in Revit",
+                DateTime.UtcNow);
+            True(db.ImportCommentFromSync(syncedComment), "Synced comment imported");
+
+            var feed = db.GetRecentTeamActivity(50);
+            True(feed.Any(a => a.IssueId == issue.Id && a.Kind == TeamActivityKind.Created && a.Actor == "Somchai"), "Created entry found");
+            True(feed.Any(a => a.IssueId == issue.Id && a.Kind == TeamActivityKind.StatusChanged && a.Actor == "Wichai" && a.NewStatus == "InReview"), "StatusChanged entry found");
+            Equal(1, feed.Count(a => a.IssueId == issue.Id && a.Kind == TeamActivityKind.CommentAdded && a.CommentBody == "Adjusted pipe elevation -150mm"));
+            Equal(1, feed.Count(a => a.IssueId == issue.Id && a.Kind == TeamActivityKind.CommentAdded && a.Actor == "Suda" && a.CommentBody == "Reviewed in Revit"));
+
+            var latestMap = db.GetLatestActivityByIssue(feed);
+            True(latestMap.TryGetValue(issue.Id, out var latest), "Latest summary exists");
+            Equal(TeamActivityKind.CommentAdded, latest.Kind);
+            Equal("Suda", latest.Actor);
         }
 
         private static void RunPure(string name, Action test) => RunCase(Suite.Pure, name, test);

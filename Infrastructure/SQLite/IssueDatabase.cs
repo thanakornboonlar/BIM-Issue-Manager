@@ -2735,6 +2735,293 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
             return history;
         }
 
+        public IList<TeamActivityItem> GetRecentTeamActivity(int maxItems = 300)
+        {
+            var limit = Math.Max(1, maxItems);
+            var issuesById = GetAll()
+                .ToDictionary(i => i.Id, i => i);
+
+            var items = new List<TeamActivityItem>();
+            if (issuesById.Count == 0)
+            {
+                return items;
+            }
+
+            using (var connection = OpenConnection())
+            {
+                using (var command = connection.CreateCommand())
+                {
+                    command.CommandText =
+                        @"SELECT h.Id, h.IssueId, h.Action, h.Actor, h.OccurredAtUtc,
+                                 c.FieldName, c.PreviousValue, c.NewValue
+                          FROM IssueHistory h
+                          LEFT JOIN IssueHistoryChanges c ON c.HistoryId = h.Id
+                          ORDER BY h.OccurredAtUtc DESC, h.rowid DESC, c.FieldName;";
+
+                    Guid currentEntryId = Guid.Empty;
+                    Guid currentIssueId = Guid.Empty;
+                    IssueHistoryAction currentAction = IssueHistoryAction.Updated;
+                    string currentActor = string.Empty;
+                    DateTime currentUtc = DateTime.MinValue;
+                    var currentChanges = new List<IssueHistoryChange>();
+
+                    Action flushEntry = () =>
+                    {
+                        if (currentEntryId == Guid.Empty || !issuesById.TryGetValue(currentIssueId, out var issue))
+                        {
+                            return;
+                        }
+
+                        var actor = string.IsNullOrWhiteSpace(currentActor)
+                            ? (!string.IsNullOrWhiteSpace(issue.UpdatedBy) ? issue.UpdatedBy : issue.CreatedBy)
+                            : currentActor;
+
+                        if (currentAction == IssueHistoryAction.Created)
+                        {
+                            items.Add(new TeamActivityItem
+                            {
+                                ActivityId = currentEntryId,
+                                IssueId = issue.Id,
+                                IssueNumber = issue.IssueNumber,
+                                IssueDisplayId = issue.DisplayId,
+                                IssueTitle = issue.Title,
+                                CurrentStatus = issue.Status,
+                                CurrentPriority = issue.Priority,
+                                Kind = TeamActivityKind.Created,
+                                Actor = string.IsNullOrWhiteSpace(issue.CreatedBy) ? actor : actor,
+                                OccurredAtUtc = currentUtc,
+                                NewStatus = issue.Status.ToString()
+                            });
+                            return;
+                        }
+
+                        var emitted = 0;
+                        var statusChange = currentChanges.FirstOrDefault(
+                            c => string.Equals(c.FieldName, "Status", StringComparison.OrdinalIgnoreCase));
+                        if (statusChange != null)
+                        {
+                            items.Add(new TeamActivityItem
+                            {
+                                ActivityId = emitted == 0 ? currentEntryId : CreateDerivedGuid(currentEntryId, "Status"),
+                                IssueId = issue.Id,
+                                IssueNumber = issue.IssueNumber,
+                                IssueDisplayId = issue.DisplayId,
+                                IssueTitle = issue.Title,
+                                CurrentStatus = issue.Status,
+                                CurrentPriority = issue.Priority,
+                                Kind = TeamActivityKind.StatusChanged,
+                                Actor = actor,
+                                OccurredAtUtc = currentUtc,
+                                PreviousStatus = statusChange.PreviousValue ?? string.Empty,
+                                NewStatus = statusChange.NewValue ?? string.Empty
+                            });
+                            emitted++;
+                        }
+
+                        var commentChange = currentChanges.FirstOrDefault(
+                            c => string.Equals(c.FieldName, "Comment", StringComparison.OrdinalIgnoreCase)
+                                && !string.IsNullOrWhiteSpace(c.NewValue));
+                        if (commentChange != null)
+                        {
+                            items.Add(new TeamActivityItem
+                            {
+                                ActivityId = emitted == 0 ? currentEntryId : CreateDerivedGuid(currentEntryId, "Comment"),
+                                IssueId = issue.Id,
+                                IssueNumber = issue.IssueNumber,
+                                IssueDisplayId = issue.DisplayId,
+                                IssueTitle = issue.Title,
+                                CurrentStatus = issue.Status,
+                                CurrentPriority = issue.Priority,
+                                Kind = TeamActivityKind.CommentAdded,
+                                Actor = actor,
+                                OccurredAtUtc = currentUtc,
+                                CommentBody = commentChange.NewValue ?? string.Empty
+                            });
+                            emitted++;
+                        }
+
+                        if (emitted == 0 && (currentChanges.Count > 0 || currentAction == IssueHistoryAction.ViewpointSaved))
+                        {
+                            var summary = currentChanges.Count > 0
+                                ? string.Join(", ", currentChanges.Select(c => c.FieldName).Distinct(StringComparer.Ordinal))
+                                : "Viewpoint";
+                            items.Add(new TeamActivityItem
+                            {
+                                ActivityId = currentEntryId,
+                                IssueId = issue.Id,
+                                IssueNumber = issue.IssueNumber,
+                                IssueDisplayId = issue.DisplayId,
+                                IssueTitle = issue.Title,
+                                CurrentStatus = issue.Status,
+                                CurrentPriority = issue.Priority,
+                                Kind = TeamActivityKind.Updated,
+                                Actor = actor,
+                                OccurredAtUtc = currentUtc,
+                                ChangedFieldsSummary = summary
+                            });
+                        }
+                    };
+
+                    using (var reader = command.ExecuteReader())
+                    {
+                        while (reader.Read())
+                        {
+                            var entryId = Guid.Parse(reader.GetString(0));
+                            if (entryId != currentEntryId)
+                            {
+                                flushEntry();
+                                currentEntryId = entryId;
+                                currentIssueId = Guid.Parse(reader.GetString(1));
+                                currentAction = ParseEnum<IssueHistoryAction>(reader.GetString(2));
+                                currentActor = reader.IsDBNull(3) ? string.Empty : reader.GetString(3);
+                                currentUtc = ParseUtc(reader.GetString(4));
+                                currentChanges = new List<IssueHistoryChange>();
+                            }
+
+                            if (!reader.IsDBNull(5))
+                            {
+                                currentChanges.Add(new IssueHistoryChange(
+                                    reader.GetString(5),
+                                    reader.IsDBNull(6) ? null : reader.GetString(6),
+                                    reader.IsDBNull(7) ? null : reader.GetString(7)));
+                            }
+                        }
+                    }
+
+                    flushEntry();
+                }
+
+                // Supplement with IssueComments rows (covers comments imported via sync that lack a separate IssueHistory row).
+                using (var commentCommand = connection.CreateCommand())
+                {
+                    commentCommand.CommandText =
+                        @"SELECT Id, IssueId, Author, Body, CreatedAtUtc
+                          FROM IssueComments
+                          ORDER BY CreatedAtUtc DESC, rowid DESC
+                          LIMIT @Limit;";
+                    commentCommand.Parameters.AddWithValue("@Limit", Math.Max(limit * 2, 400));
+
+                    using (var reader = commentCommand.ExecuteReader())
+                    {
+                        while (reader.Read())
+                        {
+                            var commentId = Guid.Parse(reader.GetString(0));
+                            var issueId = Guid.Parse(reader.GetString(1));
+                            if (!issuesById.TryGetValue(issueId, out var issue))
+                            {
+                                continue;
+                            }
+
+                            var author = reader.IsDBNull(2) ? string.Empty : reader.GetString(2);
+                            var body = reader.IsDBNull(3) ? string.Empty : reader.GetString(3);
+                            var createdUtc = ParseUtc(reader.GetString(4));
+
+                            var trimmedBody = (body ?? string.Empty).Trim();
+                            var alreadyFromHistory = items.Any(existing =>
+                                existing.IssueId == issueId
+                                && existing.Kind == TeamActivityKind.CommentAdded
+                                && string.Equals((existing.CommentBody ?? string.Empty).Trim(), trimmedBody, StringComparison.Ordinal)
+                                && Math.Abs((existing.OccurredAtUtc - createdUtc).TotalSeconds) <= 5.0);
+
+                            if (!alreadyFromHistory)
+                            {
+                                items.Add(new TeamActivityItem
+                                {
+                                    ActivityId = commentId,
+                                    IssueId = issue.Id,
+                                    IssueNumber = issue.IssueNumber,
+                                    IssueDisplayId = issue.DisplayId,
+                                    IssueTitle = issue.Title,
+                                    CurrentStatus = issue.Status,
+                                    CurrentPriority = issue.Priority,
+                                    Kind = TeamActivityKind.CommentAdded,
+                                    Actor = author,
+                                    OccurredAtUtc = createdUtc,
+                                    CommentBody = body ?? string.Empty
+                                });
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Ensure every issue has a Created entry even if imported/seeded without IssueHistory.
+            var issuesWithCreated = new HashSet<Guid>(
+                items.Where(i => i.Kind == TeamActivityKind.Created).Select(i => i.IssueId));
+            foreach (var issue in issuesById.Values)
+            {
+                if (!issuesWithCreated.Contains(issue.Id))
+                {
+                    items.Add(new TeamActivityItem
+                    {
+                        ActivityId = issue.Id,
+                        IssueId = issue.Id,
+                        IssueNumber = issue.IssueNumber,
+                        IssueDisplayId = issue.DisplayId,
+                        IssueTitle = issue.Title,
+                        CurrentStatus = issue.Status,
+                        CurrentPriority = issue.Priority,
+                        Kind = TeamActivityKind.Created,
+                        Actor = issue.CreatedBy,
+                        OccurredAtUtc = issue.CreatedAtUtc,
+                        NewStatus = issue.Status.ToString()
+                    });
+                }
+            }
+
+            return items
+                .OrderByDescending(i => i.OccurredAtUtc)
+                .ThenBy(i => (int)i.Kind)
+                .ThenByDescending(i => i.IssueNumber)
+                .Take(limit)
+                .ToList();
+        }
+
+        public IDictionary<Guid, IssueLatestActivitySummary> GetLatestActivityByIssue(
+            IList<TeamActivityItem> preloadedActivities = null)
+        {
+            var activities = preloadedActivities ?? GetRecentTeamActivity(400);
+            var map = new Dictionary<Guid, IssueLatestActivitySummary>();
+            if (activities == null)
+            {
+                return map;
+            }
+
+            foreach (var group in activities.GroupBy(a => a.IssueId))
+            {
+                var best = group
+                    .OrderByDescending(a => a.OccurredAtUtc)
+                    .ThenBy(a => (int)a.Kind)
+                    .FirstOrDefault();
+                if (best != null)
+                {
+                    map[group.Key] = new IssueLatestActivitySummary
+                    {
+                        IssueId = best.IssueId,
+                        Kind = best.Kind,
+                        Actor = best.Actor,
+                        OccurredAtUtc = best.OccurredAtUtc,
+                        PreviousStatus = best.PreviousStatus,
+                        NewStatus = best.NewStatus,
+                        CommentBody = best.CommentBody
+                    };
+                }
+            }
+
+            return map;
+        }
+
+        private static Guid CreateDerivedGuid(Guid baseGuid, string salt)
+        {
+            using (var sha = SHA256.Create())
+            {
+                var bytes = sha.ComputeHash(Encoding.UTF8.GetBytes(baseGuid.ToString("N") + ":" + salt));
+                var guidBytes = new byte[16];
+                Array.Copy(bytes, 0, guidBytes, 0, 16);
+                return new Guid(guidBytes);
+            }
+        }
+
         private void Initialize()
         {
             if (IsReadOnly)

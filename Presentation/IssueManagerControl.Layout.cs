@@ -171,6 +171,7 @@ namespace BIMIssueManager.AddIn.Presentation
             {
                 if (!_suppressSelectionUpdates)
                 {
+                    MarkIssueReadFromUserSelection();
                     ShowSelectedIssue();
                 }
             };
@@ -178,6 +179,7 @@ namespace BIMIssueManager.AddIn.Presentation
             {
                 if (!_suppressSelectionUpdates)
                 {
+                    MarkIssueReadFromUserSelection();
                     ShowSelectedIssue();
                 }
             };
@@ -316,6 +318,10 @@ namespace BIMIssueManager.AddIn.Presentation
             _exportButton.Margin = new Padding(0, 1, 3, 1);
             _toolbarSeparator = CreateToolbarSeparator();
             _dashboardButton.Margin = new Padding(0, 1, 3, 1);
+            if (_activityButton != null)
+            {
+                _activityButton.Margin = new Padding(0, 1, 3, 1);
+            }
 
             _toolbarMoreButton = new Button
             {
@@ -333,6 +339,10 @@ namespace BIMIssueManager.AddIn.Presentation
             _toolbarLeftFlow.Controls.Add(_exportButton);
             _toolbarLeftFlow.Controls.Add(_toolbarSeparator);
             _toolbarLeftFlow.Controls.Add(_dashboardButton);
+            if (_activityButton != null)
+            {
+                _toolbarLeftFlow.Controls.Add(_activityButton);
+            }
             _toolbarLeftFlow.Controls.Add(_toolbarMoreButton);
 
             _toolsButton.Margin = new Padding(4, 1, 0, 1);
@@ -1167,7 +1177,8 @@ namespace BIMIssueManager.AddIn.Presentation
             {
                 ("import", _importButton),
                 ("export", _exportButton),
-                ("dashboard", _dashboardButton)
+                ("dashboard", _dashboardButton),
+                ("activity", _activityButton)
             };
 
             var newGroupWidth = MeasureOverflowItemWidth(_newIssueGroup);
@@ -1278,6 +1289,19 @@ namespace BIMIssueManager.AddIn.Presentation
                         };
                         item.Click += DashboardButton_Click;
                         _toolbarMoreMenu.Items.Add(item);
+                        break;
+                    }
+                    case "activity":
+                    {
+                        if (_activityButton != null)
+                        {
+                            var item = new ToolStripMenuItem(_activityButton.Text)
+                            {
+                                Enabled = _activityButton.Enabled
+                            };
+                            item.Click += ActivityButton_Click;
+                            _toolbarMoreMenu.Items.Add(item);
+                        }
                         break;
                     }
                 }

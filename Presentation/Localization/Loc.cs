@@ -510,6 +510,35 @@ namespace BIMIssueManager.AddIn.Presentation.Localization
                 local.Minute);
         }
 
+        public static string FormatRelativeTime(DateTime utcOrLocal)
+        {
+            var utc = utcOrLocal.Kind == DateTimeKind.Utc
+                ? utcOrLocal
+                : (utcOrLocal.Kind == DateTimeKind.Local ? utcOrLocal.ToUniversalTime() : DateTime.SpecifyKind(utcOrLocal, DateTimeKind.Utc));
+            var diff = DateTime.UtcNow - utc;
+            if (diff.TotalSeconds < 60)
+            {
+                return Get("Time.JustNow");
+            }
+
+            if (diff.TotalMinutes < 60)
+            {
+                return Format("Time.MinutesAgo", Math.Max(1, (int)Math.Floor(diff.TotalMinutes)));
+            }
+
+            if (diff.TotalHours < 24)
+            {
+                return Format("Time.HoursAgo", Math.Max(1, (int)Math.Floor(diff.TotalHours)));
+            }
+
+            if (diff.TotalDays < 14)
+            {
+                return Format("Time.DaysAgo", Math.Max(1, (int)Math.Floor(diff.TotalDays)));
+            }
+
+            return FormatShortDate(utc.ToLocalTime());
+        }
+
         private static void RaiseLanguageChanged()
         {
             try

@@ -1,0 +1,1092 @@
+using System;
+using System.Collections.Generic;
+using System.Drawing;
+using System.Drawing.Drawing2D;
+using System.Linq;
+using System.Windows.Forms;
+using BIMIssueManager.AddIn.Domain;
+using BIMIssueManager.AddIn.Infrastructure.Activity;
+using BIMIssueManager.AddIn.Presentation.Localization;
+
+namespace BIMIssueManager.AddIn.Presentation
+{
+    internal sealed class TeamActivityForm : Form
+    {
+        private enum ActivityFilterKind
+        {
+            All = 0,
+            Created = 1,
+            StatusChanged = 2,
+            CommentAdded = 3,
+            Unread = 4
+        }
+
+        private enum ActivityPeriodKind
+        {
+            Today = 0,
+            Last7Days = 1,
+            All = 2
+        }
+
+        private readonly IList<TeamActivityItem> _allActivities;
+        private readonly Dictionary<Guid, Issue> _issuesById;
+        private readonly ActivityReadStateStore _readStore;
+        private readonly IList<string> _selfTokens;
+        private readonly Func<Guid, Image> _thumbnailProvider;
+        private readonly BufferedGraphicsContext _itemBuffer = new BufferedGraphicsContext();
+
+        private readonly List<TeamActivityItem> _filteredActivities = new List<TeamActivityItem>();
+        private ActivityFilterKind _filterKind = ActivityFilterKind.All;
+        private ActivityPeriodKind _periodKind = ActivityPeriodKind.All;
+        private string _actorFilter = string.Empty;
+        private string _searchQuery = string.Empty;
+
+        private Panel _kpiCreatedPanel;
+        private Label _kpiCreatedValueLabel;
+        private Label _kpiCreatedWhoLabel;
+        private Panel _kpiStatusPanel;
+        private Label _kpiStatusValueLabel;
+        private Label _kpiStatusWhoLabel;
+        private Panel _kpiUnreadPanel;
+        private Label _kpiUnreadValueLabel;
+
+        private Button _filterAllBtn;
+        private Button _filterCreatedBtn;
+        private Button _filterStatusBtn;
+        private Button _filterCommentsBtn;
+        private Button _filterUnreadBtn;
+        private ComboBox _actorCombo;
+        private ComboBox _periodCombo;
+        private TextBox _searchBox;
+
+        private ListBox _feedListBox;
+        private Label _emptyFeedLabel;
+
+        // Right preview pane controls
+        private Label _previewHeaderLabel;
+        private Label _previewTitleLabel;
+        private PillLabel _previewStatusPill;
+        private PillLabel _previewPriorityPill;
+        private PictureBox _previewPictureBox;
+        private Label _previewNoImageLabel;
+        private Panel _previewSpotlightPanel;
+        private Panel _previewAvatarBox;
+        private Label _previewSpotlightTitle;
+        private Label _previewSpotlightDetail;
+        private TextBox _previewDescBox;
+        private Label _previewMetaLabel;
+
+        private Label _countSummaryLabel;
+        private Button _markAllReadButton;
+        private Button _jumpButton;
+        private Button _closeButton;
+
+        public Guid? SelectedJumpIssueId { get; private set; }
+        public bool AnyReadStateChanged { get; private set; }
+
+        public TeamActivityForm(
+            IList<TeamActivityItem> activities,
+            IList<Issue> allIssues,
+            ActivityReadStateStore readStore,
+            IEnumerable<string> selfTokens,
+            Func<Guid, Image> thumbnailProvider)
+        {
+            _allActivities = activities ?? new List<TeamActivityItem>();
+            _issuesById = (allIssues ?? new List<Issue>())
+                .Where(i => i != null && i.Id != Guid.Empty)
+                .GroupBy(i => i.Id)
+                .ToDictionary(g => g.Key, g => g.First());
+            _readStore = readStore;
+            _selfTokens = (selfTokens ?? Array.Empty<string>())
+                .Where(t => !string.IsNullOrWhiteSpace(t))
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .ToList();
+            _thumbnailProvider = thumbnailProvider;
+
+            Text = Loc.Get("Activity.WindowTitle");
+            StartPosition = FormStartPosition.CenterParent;
+            Width = 960;
+            Height = 640;
+            MinimumSize = new Size(780, 500);
+            KeyPreview = true;
+            UiTheme.ApplyForm(this);
+
+            BuildLayout();
+            PopulateActorAndPeriodCombos();
+            RefreshKpis();
+            ApplyFilters();
+
+            KeyDown += (s, e) =>
+            {
+                if (e.KeyCode == Keys.Escape)
+                {
+                    Close();
+                }
+            };
+        }
+
+        private void BuildLayout()
+        {
+            var headerPanel = new Panel
+            {
+                Dock = DockStyle.Top,
+                Height = 52,
+                BackColor = UiTheme.Surface,
+                Padding = new Padding(14, 8, 14, 6)
+            };
+            headerPanel.Paint += (s, e) => UiTheme.DrawBottomBorder(e.Graphics, headerPanel.ClientSize);
+
+            var titleLabel = new Label
+            {
+                Dock = DockStyle.Top,
+                Height = 20,
+                Text = Loc.Get("Activity.Heading"),
+                Font = UiTheme.TitleFont,
+                ForeColor = UiTheme.Ink,
+                UseMnemonic = false
+            };
+            var subLabel = new Label
+            {
+                Dock = DockStyle.Fill,
+                Text = Loc.Get("Activity.Subheading"),
+                Font = UiTheme.SmallFont,
+                ForeColor = UiTheme.Ink2,
+                UseMnemonic = false
+            };
+            headerPanel.Controls.Add(subLabel);
+            headerPanel.Controls.Add(titleLabel);
+
+            // Top KPI Strip (3 cards)
+            var kpiHost = new TableLayoutPanel
+            {
+                Dock = DockStyle.Top,
+                Height = 68,
+                ColumnCount = 3,
+                RowCount = 1,
+                BackColor = UiTheme.Canvas,
+                Padding = new Padding(10, 8, 10, 4)
+            };
+            kpiHost.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 33.33f));
+            kpiHost.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 33.33f));
+            kpiHost.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 33.34f));
+
+            _kpiCreatedPanel = CreateKpiCard(
+                Loc.Get("Activity.KpiCreatedToday"),
+                UiTheme.Success,
+                ActivityFilterKind.Created,
+                out _kpiCreatedValueLabel,
+                out _kpiCreatedWhoLabel);
+            _kpiStatusPanel = CreateKpiCard(
+                Loc.Get("Activity.KpiStatusToday"),
+                UiTheme.Brand,
+                ActivityFilterKind.StatusChanged,
+                out _kpiStatusValueLabel,
+                out _kpiStatusWhoLabel);
+            _kpiUnreadPanel = CreateKpiCard(
+                Loc.Get("Activity.KpiUnread"),
+                UiTheme.Danger,
+                ActivityFilterKind.Unread,
+                out _kpiUnreadValueLabel,
+                out _);
+
+            kpiHost.Controls.Add(_kpiCreatedPanel, 0, 0);
+            kpiHost.Controls.Add(_kpiStatusPanel, 1, 0);
+            kpiHost.Controls.Add(_kpiUnreadPanel, 2, 0);
+
+            // Filter Bar
+            var filterPanel = new Panel
+            {
+                Dock = DockStyle.Top,
+                Height = 68,
+                BackColor = UiTheme.Surface,
+                Padding = new Padding(10, 6, 10, 6)
+            };
+            filterPanel.Paint += (s, e) => UiTheme.DrawBottomBorder(e.Graphics, filterPanel.ClientSize);
+
+            var pillsFlow = new FlowLayoutPanel
+            {
+                Dock = DockStyle.Top,
+                Height = 30,
+                WrapContents = false,
+                BackColor = UiTheme.Surface,
+                Margin = new Padding(0)
+            };
+            _filterAllBtn = CreateKindButton(Loc.Get("Activity.FilterAll"), ActivityFilterKind.All);
+            _filterCreatedBtn = CreateKindButton(Loc.Get("Activity.FilterCreated"), ActivityFilterKind.Created);
+            _filterStatusBtn = CreateKindButton(Loc.Get("Activity.FilterStatus"), ActivityFilterKind.StatusChanged);
+            _filterCommentsBtn = CreateKindButton(Loc.Get("Activity.FilterComments"), ActivityFilterKind.CommentAdded);
+            _filterUnreadBtn = CreateKindButton(Loc.Get("Activity.FilterUnread"), ActivityFilterKind.Unread);
+
+            pillsFlow.Controls.Add(_filterAllBtn);
+            pillsFlow.Controls.Add(_filterCreatedBtn);
+            pillsFlow.Controls.Add(_filterStatusBtn);
+            pillsFlow.Controls.Add(_filterCommentsBtn);
+            pillsFlow.Controls.Add(_filterUnreadBtn);
+
+            var searchRow = new TableLayoutPanel
+            {
+                Dock = DockStyle.Bottom,
+                Height = 26,
+                ColumnCount = 3,
+                RowCount = 1,
+                BackColor = UiTheme.Surface
+            };
+            searchRow.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
+            searchRow.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 185f));
+            searchRow.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 130f));
+
+            _searchBox = new TextBox { Dock = DockStyle.Fill, Margin = new Padding(0, 1, 6, 0) };
+            UiTheme.StyleInput(_searchBox);
+            _searchBox.TextChanged += (s, e) =>
+            {
+                _searchQuery = (_searchBox.Text ?? string.Empty).Trim();
+                ApplyFilters();
+            };
+
+            _actorCombo = new ComboBox
+            {
+                Dock = DockStyle.Fill,
+                DropDownStyle = ComboBoxStyle.DropDownList,
+                Margin = new Padding(0, 1, 6, 0)
+            };
+            UiTheme.StyleInput(_actorCombo);
+            _actorCombo.SelectedIndexChanged += (s, e) =>
+            {
+                _actorFilter = _actorCombo.SelectedIndex <= 0
+                    ? string.Empty
+                    : (_actorCombo.SelectedItem as string ?? string.Empty);
+                ApplyFilters();
+            };
+
+            _periodCombo = new ComboBox
+            {
+                Dock = DockStyle.Fill,
+                DropDownStyle = ComboBoxStyle.DropDownList,
+                Margin = new Padding(0, 1, 0, 0)
+            };
+            UiTheme.StyleInput(_periodCombo);
+            _periodCombo.SelectedIndexChanged += (s, e) =>
+            {
+                if (_periodCombo.SelectedIndex == 0) _periodKind = ActivityPeriodKind.Today;
+                else if (_periodCombo.SelectedIndex == 1) _periodKind = ActivityPeriodKind.Last7Days;
+                else _periodKind = ActivityPeriodKind.All;
+                ApplyFilters();
+            };
+
+            searchRow.Controls.Add(_searchBox, 0, 0);
+            searchRow.Controls.Add(_actorCombo, 1, 0);
+            searchRow.Controls.Add(_periodCombo, 2, 0);
+
+            filterPanel.Controls.Add(searchRow);
+            filterPanel.Controls.Add(pillsFlow);
+
+            // Center 2-Pane SplitContainer
+            var split = new SplitContainer
+            {
+                Dock = DockStyle.Fill,
+                Orientation = Orientation.Vertical,
+                SplitterDistance = 525,
+                Panel1MinSize = 320,
+                Panel2MinSize = 260,
+                BackColor = UiTheme.Line
+            };
+            split.Panel1.BackColor = UiTheme.Canvas;
+            split.Panel2.BackColor = UiTheme.Surface;
+
+            _feedListBox = new ListBox
+            {
+                Dock = DockStyle.Fill,
+                DrawMode = DrawMode.OwnerDrawFixed,
+                ItemHeight = 76,
+                BorderStyle = BorderStyle.None,
+                IntegralHeight = false,
+                BackColor = UiTheme.Canvas
+            };
+            _feedListBox.DrawItem += FeedListBox_DrawItem;
+            _feedListBox.SelectedIndexChanged += (s, e) => OnFeedSelectionChanged();
+            _feedListBox.DoubleClick += (s, e) => RequestJumpSelected();
+
+            _emptyFeedLabel = new Label
+            {
+                Dock = DockStyle.Fill,
+                Text = Loc.Get("Activity.EmptyList"),
+                TextAlign = ContentAlignment.MiddleCenter,
+                Font = UiTheme.BodyFont,
+                ForeColor = UiTheme.Ink3,
+                Visible = false
+            };
+
+            split.Panel1.Controls.Add(_feedListBox);
+            split.Panel1.Controls.Add(_emptyFeedLabel);
+            BuildPreviewPane(split.Panel2);
+
+            // Bottom Footer
+            var footer = new Panel
+            {
+                Dock = DockStyle.Bottom,
+                Height = 46,
+                BackColor = UiTheme.SurfaceAlt,
+                Padding = new Padding(12, 8, 12, 8)
+            };
+            footer.Paint += (s, e) =>
+            {
+                using (var pen = new Pen(UiTheme.Line))
+                {
+                    e.Graphics.DrawLine(pen, 0, 0, footer.ClientSize.Width, 0);
+                }
+            };
+
+            _markAllReadButton = new Button
+            {
+                Text = Loc.Get("Activity.MarkAllRead"),
+                AutoSize = true,
+                Dock = DockStyle.Left
+            };
+            UiTheme.StyleActionButton(_markAllReadButton);
+            _markAllReadButton.Click += (s, e) => MarkAllAsRead();
+
+            _countSummaryLabel = new Label
+            {
+                AutoSize = false,
+                Dock = DockStyle.Fill,
+                TextAlign = ContentAlignment.MiddleLeft,
+                Padding = new Padding(10, 0, 10, 0),
+                Font = UiTheme.SmallFont,
+                ForeColor = UiTheme.Ink2
+            };
+
+            var rightBtns = new FlowLayoutPanel
+            {
+                Dock = DockStyle.Right,
+                AutoSize = true,
+                AutoSizeMode = AutoSizeMode.GrowAndShrink,
+                FlowDirection = FlowDirection.RightToLeft,
+                WrapContents = false,
+                BackColor = Color.Transparent
+            };
+
+            _closeButton = new Button { Text = Loc.Get("Activity.CloseButton") };
+            UiTheme.StyleActionButton(_closeButton);
+            _closeButton.Click += (s, e) => Close();
+
+            _jumpButton = new Button { Text = Loc.Format("Activity.JumpButton", "Issue"), Enabled = false };
+            UiTheme.StylePrimaryButton(_jumpButton);
+            _jumpButton.Click += (s, e) => RequestJumpSelected();
+
+            UiTheme.AlignButtonRow(_markAllReadButton, _jumpButton, _closeButton);
+            rightBtns.Controls.Add(_closeButton);
+            rightBtns.Controls.Add(_jumpButton);
+
+            footer.Controls.Add(_countSummaryLabel);
+            footer.Controls.Add(_markAllReadButton);
+            footer.Controls.Add(rightBtns);
+
+            Controls.Add(split);
+            Controls.Add(filterPanel);
+            Controls.Add(kpiHost);
+            Controls.Add(headerPanel);
+            Controls.Add(footer);
+        }
+
+        private Panel CreateKpiCard(
+            string caption,
+            Color accentColor,
+            ActivityFilterKind clickFilter,
+            out Label valueLabel,
+            out Label subLabel)
+        {
+            var card = new Panel
+            {
+                Dock = DockStyle.Fill,
+                BackColor = UiTheme.Surface,
+                Margin = new Padding(3, 0, 3, 0),
+                Padding = new Padding(10, 6, 10, 6),
+                Cursor = Cursors.Hand
+            };
+            card.Paint += (s, e) =>
+            {
+                var isActive = _filterKind == clickFilter;
+                using (var border = new Pen(isActive ? UiTheme.Brand : UiTheme.Line, isActive ? 2f : 1f))
+                {
+                    e.Graphics.DrawRectangle(border, 0, 0, card.Width - 1, card.Height - 1);
+                }
+
+                using (var bar = new SolidBrush(accentColor))
+                {
+                    e.Graphics.FillRectangle(bar, 0, 0, 4, card.Height);
+                }
+            };
+
+            var capLbl = new Label
+            {
+                Dock = DockStyle.Top,
+                Height = 14,
+                Text = caption,
+                Font = UiTheme.MicroBoldFont,
+                ForeColor = accentColor,
+                Cursor = Cursors.Hand
+            };
+            valueLabel = new Label
+            {
+                Dock = DockStyle.Left,
+                Width = 44,
+                Text = "0",
+                Font = UiTheme.HeadingFont,
+                ForeColor = UiTheme.Ink,
+                TextAlign = ContentAlignment.MiddleLeft,
+                Cursor = Cursors.Hand
+            };
+            subLabel = new Label
+            {
+                Dock = DockStyle.Fill,
+                Text = Loc.Get("Activity.NoneYet"),
+                Font = UiTheme.SmallFont,
+                ForeColor = UiTheme.Ink2,
+                AutoEllipsis = true,
+                TextAlign = ContentAlignment.MiddleLeft,
+                Cursor = Cursors.Hand,
+                UseMnemonic = false
+            };
+
+            var bottomRow = new Panel { Dock = DockStyle.Fill, BackColor = Color.Transparent, Cursor = Cursors.Hand };
+            bottomRow.Controls.Add(subLabel);
+            bottomRow.Controls.Add(valueLabel);
+
+            EventHandler toggle = (s, e) =>
+            {
+                SetFilterKind(_filterKind == clickFilter ? ActivityFilterKind.All : clickFilter);
+            };
+            card.Click += toggle;
+            capLbl.Click += toggle;
+            bottomRow.Click += toggle;
+            valueLabel.Click += toggle;
+            subLabel.Click += toggle;
+
+            card.Controls.Add(bottomRow);
+            card.Controls.Add(capLbl);
+            return card;
+        }
+
+        private Button CreateKindButton(string text, ActivityFilterKind kind)
+        {
+            var btn = new Button { Text = text };
+            UiTheme.StyleFilterButton(btn, kind == _filterKind);
+            btn.Click += (s, e) => SetFilterKind(kind);
+            return btn;
+        }
+
+        private void BuildPreviewPane(Control host)
+        {
+            var container = new Panel
+            {
+                Dock = DockStyle.Fill,
+                Padding = new Padding(12),
+                BackColor = UiTheme.Surface,
+                AutoScroll = true
+            };
+
+            var topBar = new Panel { Dock = DockStyle.Top, Height = 24, BackColor = UiTheme.Surface };
+            _previewHeaderLabel = new Label
+            {
+                Dock = DockStyle.Left,
+                AutoSize = true,
+                Font = UiTheme.SmallBoldFont,
+                ForeColor = UiTheme.Ink3,
+                Text = "PREVIEW"
+            };
+            var pillsFlow = new FlowLayoutPanel
+            {
+                Dock = DockStyle.Right,
+                AutoSize = true,
+                WrapContents = false,
+                BackColor = Color.Transparent
+            };
+            _previewStatusPill = new PillLabel();
+            _previewPriorityPill = new PillLabel();
+            pillsFlow.Controls.Add(_previewStatusPill);
+            pillsFlow.Controls.Add(_previewPriorityPill);
+            topBar.Controls.Add(pillsFlow);
+            topBar.Controls.Add(_previewHeaderLabel);
+
+            _previewTitleLabel = new Label
+            {
+                Dock = DockStyle.Top,
+                Height = 36,
+                Font = UiTheme.TitleFont,
+                ForeColor = UiTheme.Ink,
+                AutoEllipsis = true,
+                UseMnemonic = false
+            };
+
+            var imgHost = new Panel
+            {
+                Dock = DockStyle.Top,
+                Height = 148,
+                BackColor = UiTheme.NeutralSoft,
+                Margin = new Padding(0, 4, 0, 8)
+            };
+            _previewPictureBox = new PictureBox
+            {
+                Dock = DockStyle.Fill,
+                SizeMode = PictureBoxSizeMode.Zoom,
+                BackColor = UiTheme.NeutralSoft
+            };
+            _previewNoImageLabel = new Label
+            {
+                Dock = DockStyle.Fill,
+                Text = Loc.Get("Grid.NoImage"),
+                TextAlign = ContentAlignment.MiddleCenter,
+                Font = UiTheme.SmallBoldFont,
+                ForeColor = UiTheme.Ink3
+            };
+            imgHost.Controls.Add(_previewNoImageLabel);
+            imgHost.Controls.Add(_previewPictureBox);
+
+            _previewSpotlightPanel = new Panel
+            {
+                Dock = DockStyle.Top,
+                Height = 58,
+                BackColor = UiTheme.BrandSoft,
+                Padding = new Padding(10, 6, 10, 6),
+                Margin = new Padding(0, 8, 0, 8)
+            };
+            _previewAvatarBox = new Panel
+            {
+                Dock = DockStyle.Left,
+                Width = 36,
+                BackColor = Color.Transparent
+            };
+            _previewAvatarBox.Paint += (s, e) =>
+            {
+                var current = GetSelectedItem();
+                if (current != null)
+                {
+                    var size = 30;
+                    var rect = new Rectangle(2, ( _previewAvatarBox.Height - size) / 2, size, size);
+                    UiTheme.DrawActorAvatar(e.Graphics, rect, current.Actor, UiTheme.EmphasizedFont);
+                }
+            };
+            var spotlightTexts = new Panel { Dock = DockStyle.Fill, Padding = new Padding(6, 0, 0, 0), BackColor = Color.Transparent };
+            _previewSpotlightTitle = new Label
+            {
+                Dock = DockStyle.Top,
+                Height = 16,
+                Font = UiTheme.MicroBoldFont,
+                ForeColor = UiTheme.BrandDark
+            };
+            _previewSpotlightDetail = new Label
+            {
+                Dock = DockStyle.Fill,
+                Font = UiTheme.SmallBoldFont,
+                ForeColor = UiTheme.Ink,
+                AutoEllipsis = true,
+                UseMnemonic = false
+            };
+            spotlightTexts.Controls.Add(_previewSpotlightDetail);
+            spotlightTexts.Controls.Add(_previewSpotlightTitle);
+            _previewSpotlightPanel.Controls.Add(spotlightTexts);
+            _previewSpotlightPanel.Controls.Add(_previewAvatarBox);
+
+            _previewMetaLabel = new Label
+            {
+                Dock = DockStyle.Top,
+                Height = 42,
+                Font = UiTheme.SmallFont,
+                ForeColor = UiTheme.Ink2,
+                UseMnemonic = false,
+                Padding = new Padding(0, 6, 0, 4)
+            };
+
+            _previewDescBox = new TextBox
+            {
+                Dock = DockStyle.Fill,
+                Multiline = true,
+                ReadOnly = true,
+                ScrollBars = ScrollBars.Vertical,
+                BackColor = UiTheme.SurfaceAlt,
+                ForeColor = UiTheme.Ink,
+                BorderStyle = BorderStyle.FixedSingle,
+                Font = UiTheme.SmallFont
+            };
+
+            container.Controls.Add(_previewDescBox);
+            container.Controls.Add(_previewMetaLabel);
+            container.Controls.Add(_previewSpotlightPanel);
+            container.Controls.Add(imgHost);
+            container.Controls.Add(_previewTitleLabel);
+            container.Controls.Add(topBar);
+            host.Controls.Add(container);
+        }
+
+        private void PopulateActorAndPeriodCombos()
+        {
+            _actorCombo.Items.Clear();
+            _actorCombo.Items.Add(Loc.Get("Activity.ActorAll"));
+            var distinctActors = _allActivities
+                .Select(a => a.Actor)
+                .Where(a => !string.IsNullOrWhiteSpace(a))
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .OrderBy(a => a, StringComparer.CurrentCultureIgnoreCase);
+            foreach (var actor in distinctActors)
+            {
+                _actorCombo.Items.Add(actor);
+            }
+            _actorCombo.SelectedIndex = 0;
+
+            _periodCombo.Items.Clear();
+            _periodCombo.Items.Add(Loc.Get("Activity.PeriodToday"));
+            _periodCombo.Items.Add(Loc.Get("Activity.Period7Days"));
+            _periodCombo.Items.Add(Loc.Get("Activity.PeriodAll"));
+            _periodCombo.SelectedIndex = 2; // All time by default so team never sees blank screen on Monday morning
+        }
+
+        private void SetFilterKind(ActivityFilterKind kind)
+        {
+            _filterKind = kind;
+            UiTheme.StyleFilterButton(_filterAllBtn, kind == ActivityFilterKind.All);
+            UiTheme.StyleFilterButton(_filterCreatedBtn, kind == ActivityFilterKind.Created);
+            UiTheme.StyleFilterButton(_filterStatusBtn, kind == ActivityFilterKind.StatusChanged);
+            UiTheme.StyleFilterButton(_filterCommentsBtn, kind == ActivityFilterKind.CommentAdded);
+            UiTheme.StyleFilterButton(_filterUnreadBtn, kind == ActivityFilterKind.Unread);
+            _kpiCreatedPanel.Invalidate();
+            _kpiStatusPanel.Invalidate();
+            _kpiUnreadPanel.Invalidate();
+            ApplyFilters();
+        }
+
+        private void RefreshKpis()
+        {
+            var localToday = DateTime.Now.Date;
+            var createdToday = _allActivities
+                .Where(a => a.Kind == TeamActivityKind.Created && a.OccurredAtUtc.ToLocalTime().Date == localToday)
+                .ToList();
+            var statusToday = _allActivities
+                .Where(a => a.Kind == TeamActivityKind.StatusChanged && a.OccurredAtUtc.ToLocalTime().Date == localToday)
+                .ToList();
+            var unreadCount = _readStore == null ? 0 : _readStore.CountUnread(_allActivities, _selfTokens);
+
+            _kpiCreatedValueLabel.Text = createdToday.Count.ToString();
+            _kpiCreatedWhoLabel.Text = createdToday.Count > 0
+                ? Loc.Format("Activity.LatestPrefix", createdToday[0].Actor)
+                : Loc.Get("Activity.NoneYet");
+
+            _kpiStatusValueLabel.Text = statusToday.Count.ToString();
+            _kpiStatusWhoLabel.Text = statusToday.Count > 0
+                ? Loc.Format("Activity.LatestPrefix", statusToday[0].Actor)
+                : Loc.Get("Activity.NoneYet");
+
+            _kpiUnreadValueLabel.Text = unreadCount.ToString();
+        }
+
+        private void ApplyFilters()
+        {
+            _filteredActivities.Clear();
+            var localToday = DateTime.Now.Date;
+            var cutoff7DaysUtc = DateTime.UtcNow.AddDays(-7);
+
+            foreach (var item in _allActivities)
+            {
+                if (_filterKind == ActivityFilterKind.Created && item.Kind != TeamActivityKind.Created) continue;
+                if (_filterKind == ActivityFilterKind.StatusChanged && item.Kind != TeamActivityKind.StatusChanged) continue;
+                if (_filterKind == ActivityFilterKind.CommentAdded && item.Kind != TeamActivityKind.CommentAdded) continue;
+                if (_filterKind == ActivityFilterKind.Unread && (_readStore == null || !_readStore.IsUnread(item, _selfTokens))) continue;
+
+                if (_periodKind == ActivityPeriodKind.Today && item.OccurredAtUtc.ToLocalTime().Date != localToday) continue;
+                if (_periodKind == ActivityPeriodKind.Last7Days && item.OccurredAtUtc < cutoff7DaysUtc) continue;
+
+                if (!string.IsNullOrEmpty(_actorFilter)
+                    && !string.Equals(item.Actor, _actorFilter, StringComparison.OrdinalIgnoreCase))
+                {
+                    continue;
+                }
+
+                if (!string.IsNullOrEmpty(_searchQuery))
+                {
+                    var match = ContainsText(item.IssueDisplayId, _searchQuery)
+                        || ContainsText(item.IssueTitle, _searchQuery)
+                        || ContainsText(item.Actor, _searchQuery)
+                        || ContainsText(item.PreviousStatus, _searchQuery)
+                        || ContainsText(item.NewStatus, _searchQuery)
+                        || ContainsText(item.CommentBody, _searchQuery);
+                    if (!match)
+                    {
+                        continue;
+                    }
+                }
+
+                _filteredActivities.Add(item);
+            }
+
+            _feedListBox.BeginUpdate();
+            _feedListBox.Items.Clear();
+            foreach (var item in _filteredActivities)
+            {
+                _feedListBox.Items.Add(item);
+            }
+
+            if (_filteredActivities.Count > 0)
+            {
+                _feedListBox.SelectedIndex = 0;
+            }
+            _feedListBox.EndUpdate();
+
+            _emptyFeedLabel.Visible = _filteredActivities.Count == 0;
+            _feedListBox.Visible = _filteredActivities.Count > 0;
+            _countSummaryLabel.Text = Loc.Format("Activity.CountSummary", _filteredActivities.Count);
+
+            UpdatePreviewPane();
+        }
+
+        private static bool ContainsText(string source, string query)
+        {
+            return !string.IsNullOrWhiteSpace(source)
+                && source.IndexOf(query, StringComparison.OrdinalIgnoreCase) >= 0;
+        }
+
+        private TeamActivityItem GetSelectedItem()
+        {
+            return _feedListBox?.SelectedItem as TeamActivityItem;
+        }
+
+        private void OnFeedSelectionChanged()
+        {
+            var selected = GetSelectedItem();
+            if (selected != null && _readStore != null && _readStore.IsUnread(selected, _selfTokens))
+            {
+                if (_readStore.MarkActivityRead(selected))
+                {
+                    AnyReadStateChanged = true;
+                    RefreshKpis();
+                    _feedListBox.Invalidate();
+                }
+            }
+
+            UpdatePreviewPane();
+        }
+
+        private void UpdatePreviewPane()
+        {
+            var item = GetSelectedItem();
+            if (item == null)
+            {
+                _jumpButton.Enabled = false;
+                _previewHeaderLabel.Text = "PREVIEW";
+                _previewTitleLabel.Text = string.Empty;
+                _previewStatusPill.SetPill(string.Empty, UiTheme.Ink2, UiTheme.NeutralSoft);
+                _previewPriorityPill.SetPill(string.Empty, UiTheme.Ink2, UiTheme.NeutralSoft);
+                _previewPictureBox.Image = null;
+                _previewNoImageLabel.Visible = true;
+                _previewDescBox.Text = string.Empty;
+                _previewMetaLabel.Text = string.Empty;
+                return;
+            }
+
+            _issuesById.TryGetValue(item.IssueId, out var issue);
+            var displayId = !string.IsNullOrWhiteSpace(item.IssueDisplayId)
+                ? item.IssueDisplayId
+                : (issue?.DisplayId ?? "ISSUE");
+
+            _jumpButton.Enabled = true;
+            _jumpButton.Text = Loc.Format("Activity.JumpButton", displayId);
+            _previewHeaderLabel.Text = "PREVIEW · " + displayId;
+            _previewTitleLabel.Text = issue?.Title ?? item.IssueTitle ?? string.Empty;
+
+            var status = issue?.Status ?? item.CurrentStatus;
+            var priority = issue?.Priority ?? item.CurrentPriority;
+            _previewStatusPill.SetPill(
+                IssueStatusDisplay.GetDisplayName(status),
+                UiTheme.GetStatusForeColor(status),
+                UiTheme.GetStatusBackColor(status));
+            _previewPriorityPill.SetPill(
+                Loc.Priority(priority),
+                UiTheme.GetPriorityForeColor(priority),
+                UiTheme.GetPriorityBackColor(priority));
+
+            Image thumb = null;
+            try
+            {
+                thumb = _thumbnailProvider?.Invoke(item.IssueId);
+            }
+            catch
+            {
+            }
+
+            _previewPictureBox.Image = thumb;
+            _previewNoImageLabel.Visible = thumb == null;
+
+            string spotCaption;
+            Color spotBg;
+            Color spotFg;
+            string detailText;
+            var localTime = Loc.FormatLocalDateTime(item.OccurredAtUtc);
+            switch (item.Kind)
+            {
+                case TeamActivityKind.Created:
+                    spotCaption = Loc.Get("Activity.SpotlightCreated");
+                    spotBg = UiTheme.SuccessSoft;
+                    spotFg = UiTheme.Success;
+                    detailText = $"{item.Actor} · {Loc.Get("Activity.KindCreated")} · {localTime}";
+                    break;
+                case TeamActivityKind.StatusChanged:
+                    spotCaption = Loc.Get("Activity.SpotlightStatus");
+                    spotBg = UiTheme.BrandSoft;
+                    spotFg = UiTheme.BrandDark;
+                    detailText = $"{item.Actor} · {FormatStatusName(item.PreviousStatus)} → {FormatStatusName(item.NewStatus)} · {localTime}";
+                    break;
+                case TeamActivityKind.CommentAdded:
+                    spotCaption = Loc.Get("Activity.SpotlightComment");
+                    spotBg = UiTheme.GoldSoft;
+                    spotFg = UiTheme.Gold;
+                    detailText = $"{item.Actor} · {Loc.Get("Activity.KindComment")} · {localTime}";
+                    break;
+                default:
+                    spotCaption = Loc.Get("Activity.SpotlightUpdated");
+                    spotBg = UiTheme.SurfaceAlt;
+                    spotFg = UiTheme.Ink2;
+                    detailText = $"{item.Actor} · {item.ChangedFieldsSummary} · {localTime}";
+                    break;
+            }
+
+            _previewSpotlightPanel.BackColor = spotBg;
+            _previewSpotlightTitle.Text = spotCaption;
+            _previewSpotlightTitle.ForeColor = spotFg;
+            _previewSpotlightDetail.Text = detailText;
+            _previewAvatarBox.Invalidate();
+
+            var createdBy = !string.IsNullOrWhiteSpace(issue?.CreatedBy) ? issue.CreatedBy : item.Actor;
+            var assignee = string.IsNullOrWhiteSpace(issue?.Assignee) ? Loc.Get("Common.Unassigned") : issue.Assignee;
+            var level = string.IsNullOrWhiteSpace(issue?.Level) ? Loc.Get("Common.NotSet") : issue.Level;
+            var location = string.IsNullOrWhiteSpace(issue?.Location) ? Loc.Get("Common.NotSet") : issue.Location;
+            _previewMetaLabel.Text = string.Format(
+                "{0}: {1}  ·  {2}: {3}\r\n{4}: {5}  ·  {6}: {7}",
+                Loc.Get("Activity.PreviewCreatedBy"), createdBy,
+                Loc.Get("Activity.PreviewAssignee"), assignee,
+                Loc.Get("Activity.PreviewLevel"), level,
+                Loc.Get("Activity.PreviewLocation"), location);
+
+            if (item.Kind == TeamActivityKind.CommentAdded && !string.IsNullOrWhiteSpace(item.CommentBody))
+            {
+                _previewDescBox.Text = $"💬 {item.Actor}:\r\n\"{item.CommentBody}\"";
+            }
+            else
+            {
+                _previewDescBox.Text = string.IsNullOrWhiteSpace(issue?.Description) ? "—" : issue.Description;
+            }
+        }
+
+        private void MarkAllAsRead()
+        {
+            if (_readStore == null)
+            {
+                return;
+            }
+
+            _readStore.MarkAllRead(_allActivities, _issuesById.Values);
+            AnyReadStateChanged = true;
+            RefreshKpis();
+            if (_filterKind == ActivityFilterKind.Unread)
+            {
+                ApplyFilters();
+            }
+            else
+            {
+                _feedListBox.Invalidate();
+            }
+        }
+
+        private void RequestJumpSelected()
+        {
+            var item = GetSelectedItem();
+            if (item == null)
+            {
+                return;
+            }
+
+            if (_readStore != null && _readStore.MarkIssueRead(item.IssueId))
+            {
+                AnyReadStateChanged = true;
+            }
+
+            SelectedJumpIssueId = item.IssueId;
+            DialogResult = DialogResult.OK;
+            Close();
+        }
+
+        private void FeedListBox_DrawItem(object sender, DrawItemEventArgs e)
+        {
+            if (e.Index < 0 || e.Index >= _feedListBox.Items.Count || e.Bounds.Width <= 0 || e.Bounds.Height <= 0)
+            {
+                return;
+            }
+
+            var item = _feedListBox.Items[e.Index] as TeamActivityItem;
+            if (item == null)
+            {
+                return;
+            }
+
+            using (var buffered = _itemBuffer.Allocate(e.Graphics, e.Bounds))
+            {
+                var g = buffered.Graphics;
+                using (var bg = new SolidBrush(UiTheme.Canvas))
+                {
+                    g.FillRectangle(bg, e.Bounds);
+                }
+
+                var selected = (e.State & DrawItemState.Selected) == DrawItemState.Selected;
+                var card = new Rectangle(e.Bounds.X + 8, e.Bounds.Y + 3, Math.Max(1, e.Bounds.Width - 16), Math.Max(1, e.Bounds.Height - 6));
+
+                Color stripeColor;
+                Color pillFore;
+                Color pillBack;
+                string kindText;
+                switch (item.Kind)
+                {
+                    case TeamActivityKind.Created:
+                        stripeColor = UiTheme.Success;
+                        pillFore = UiTheme.Success;
+                        pillBack = UiTheme.SuccessSoft;
+                        kindText = Loc.Get("Activity.KindCreated");
+                        break;
+                    case TeamActivityKind.StatusChanged:
+                        stripeColor = UiTheme.Brand;
+                        pillFore = UiTheme.BrandDark;
+                        pillBack = UiTheme.BrandSoft;
+                        kindText = Loc.Get("Activity.KindStatus");
+                        break;
+                    case TeamActivityKind.CommentAdded:
+                        stripeColor = UiTheme.Gold;
+                        pillFore = UiTheme.Gold;
+                        pillBack = UiTheme.GoldSoft;
+                        kindText = Loc.Get("Activity.KindComment");
+                        break;
+                    default:
+                        stripeColor = UiTheme.Ink3;
+                        pillFore = UiTheme.Ink2;
+                        pillBack = UiTheme.NeutralSoft;
+                        kindText = Loc.Get("Activity.KindUpdated");
+                        break;
+                }
+
+                g.SmoothingMode = SmoothingMode.AntiAlias;
+                using (var path = UiTheme.CreateRoundedRectangle(card, 6))
+                {
+                    using (var fill = new SolidBrush(selected ? UiTheme.BrandSoft : UiTheme.Surface))
+                    {
+                        g.FillPath(fill, path);
+                    }
+
+                    using (var prevClip = g.Clip)
+                    {
+                        g.SetClip(path, CombineMode.Intersect);
+                        using (var accent = new SolidBrush(stripeColor))
+                        {
+                            g.FillRectangle(accent, new Rectangle(card.X, card.Y, 4, card.Height));
+                        }
+                        g.Clip = prevClip;
+                    }
+
+                    using (var border = new Pen(selected ? UiTheme.Brand : UiTheme.Line, selected ? 1.5f : 1f))
+                    {
+                        g.DrawPath(border, path);
+                    }
+                }
+
+                var isUnread = _readStore != null && _readStore.IsUnread(item, _selfTokens);
+                var leftX = card.X + 12;
+                if (isUnread)
+                {
+                    using (var dotBrush = new SolidBrush(stripeColor))
+                    {
+                        g.FillEllipse(dotBrush, leftX, card.Y + 18, 7, 7);
+                    }
+                    leftX += 11;
+                }
+
+                var avatarRect = new Rectangle(leftX, card.Y + 10, 26, 26);
+                UiTheme.DrawActorAvatar(g, avatarRect, item.Actor, UiTheme.SmallBoldFont);
+
+                var contentLeft = avatarRect.Right + 8;
+                var contentRight = card.Right - 10;
+                var relText = Loc.FormatRelativeTime(item.OccurredAtUtc);
+                var relWidth = Math.Min(110, TextRenderer.MeasureText(g, relText, UiTheme.SmallBoldFont).Width + 4);
+                var relRect = new Rectangle(contentRight - relWidth, card.Y + 8, relWidth, 18);
+                TextRenderer.DrawText(
+                    g,
+                    relText,
+                    UiTheme.SmallBoldFont,
+                    relRect,
+                    UiTheme.Ink2,
+                    TextFormatFlags.Right | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
+
+                var actorAreaRight = relRect.X - 6;
+                var actorName = string.IsNullOrWhiteSpace(item.Actor) ? "User" : item.Actor;
+                var actorWidth = Math.Min(Math.Max(40, actorAreaRight - contentLeft), TextRenderer.MeasureText(g, actorName, UiTheme.EmphasizedFont).Width + 4);
+                TextRenderer.DrawText(
+                    g,
+                    actorName,
+                    UiTheme.EmphasizedFont,
+                    new Rectangle(contentLeft, card.Y + 8, actorWidth, 18),
+                    UiTheme.Ink,
+                    TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
+
+                var kindWidth = TextRenderer.MeasureText(g, kindText, UiTheme.MicroBoldFont).Width + 14;
+                var kindX = contentLeft + actorWidth + 4;
+                if (kindX + kindWidth <= actorAreaRight)
+                {
+                    UiTheme.DrawPill(g, new Rectangle(kindX, card.Y + 8, kindWidth, 18), kindText, pillFore, pillBack, UiTheme.MicroBoldFont);
+                }
+
+                var line2Text = $"{item.IssueDisplayId} · {item.IssueTitle}";
+                TextRenderer.DrawText(
+                    g,
+                    line2Text,
+                    UiTheme.SmallFont,
+                    new Rectangle(contentLeft, card.Y + 28, Math.Max(1, contentRight - contentLeft), 16),
+                    UiTheme.Ink2,
+                    TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
+
+                string line3Text;
+                if (item.Kind == TeamActivityKind.StatusChanged)
+                {
+                    line3Text = $"{FormatStatusName(item.PreviousStatus)} → {FormatStatusName(item.NewStatus)}";
+                }
+                else if (item.Kind == TeamActivityKind.CommentAdded)
+                {
+                    line3Text = "💬 " + (item.CommentBody ?? string.Empty).Replace("\r", " ").Replace("\n", " ").Trim();
+                }
+                else
+                {
+                    line3Text = Loc.FormatLocalDateTime(item.OccurredAtUtc);
+                }
+
+                TextRenderer.DrawText(
+                    g,
+                    line3Text,
+                    UiTheme.SmallBoldFont,
+                    new Rectangle(contentLeft, card.Y + 46, Math.Max(1, contentRight - contentLeft), 16),
+                    item.Kind == TeamActivityKind.StatusChanged ? UiTheme.BrandDark : UiTheme.Ink3,
+                    TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
+
+                buffered.Render(e.Graphics);
+            }
+        }
+
+        private static string FormatStatusName(string raw)
+        {
+            return IssueStatusDisplay.TryParseFlexible(raw, out var parsed)
+                ? IssueStatusDisplay.GetDisplayName(parsed)
+                : (raw ?? string.Empty);
+        }
+
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing)
+            {
+                _itemBuffer.Dispose();
+            }
+
+            base.Dispose(disposing);
+        }
+    }
+}

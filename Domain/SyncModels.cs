@@ -99,6 +99,7 @@ namespace BIMIssueManager.AddIn.Domain
         public int ConflictsDeferred { get; set; }
         public bool PushedDelta { get; set; }
         public IList<string> PendingConflictFiles { get; } = new List<string>();
+        public IList<string> ActorHighlights { get; } = new List<string>();
         public string ErrorMessage { get; set; } = string.Empty;
     }
 
@@ -228,5 +229,6 @@ namespace BIMIssueManager.AddIn.Domain
         public int CommentsAppended { get; set; }
         public int ImagesAdded { get; set; }
         public int AttachmentsAdded { get; set; }
+        public IList<string> ActorHighlights { get; } = new List<string>();
     }
 }

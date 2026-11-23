@@ -8,6 +8,7 @@ using System.Runtime.InteropServices;
 using System.Threading;
 using System.Windows.Forms;
 using BIMIssueManager.AddIn.Domain;
+using BIMIssueManager.AddIn.Infrastructure.Activity;
 using BIMIssueManager.AddIn.Infrastructure.Attachments;
 using BIMIssueManager.AddIn.Infrastructure.Images;
 using BIMIssueManager.AddIn.Infrastructure.Spatial;
@@ -40,6 +41,9 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
         private readonly List<Issue> _allIssues = new List<Issue>();
         private readonly List<Issue> _filteredIssues = new List<Issue>();
         private Dictionary<Guid, int> _commentCounts = new Dictionary<Guid, int>();
+        private IList<TeamActivityItem> _recentActivities = new List<TeamActivityItem>();
+        private IDictionary<Guid, IssueLatestActivitySummary> _latestActivityByIssue = new Dictionary<Guid, IssueLatestActivitySummary>();
+        private ActivityReadStateStore _activityReadStore;
 
         private string _modelKey = string.Empty;
         private string _modelDisplayName = string.Empty;
@@ -195,7 +199,10 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
                 var conflictSuffix = result.ConflictsDeferred > 0
                     ? " · " + Loc.Format("Channel.StatusConflicts", result.PendingConflictFiles.Count)
                     : string.Empty;
-                var msg = Loc.Format("Channel.SyncedNotice", result.AddedCount, result.UpdatedCount, result.DeletedCount, conflictSuffix);
+                var highlightSuffix = result.ActorHighlights != null && result.ActorHighlights.Count > 0
+                    ? " · " + string.Join(", ", result.ActorHighlights.Take(3))
+                    : string.Empty;
+                var msg = Loc.Format("Channel.SyncedNotice", result.AddedCount, result.UpdatedCount, result.DeletedCount, conflictSuffix) + highlightSuffix;
                 ShowToast(msg, isWarning: result.ConflictsDeferred > 0);
 
                 if (showFeedbackDialog)
@@ -415,14 +422,17 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
             InvokeIfRequired(() =>
             {
                 RefreshIssuesFromDatabase();
-                if (result != null && result.AddedCount + result.UpdatedCount + result.DeletedCount > 0)
+                if (result != null && result.AddedCount + result.UpdatedCount + result.DeletedCount + result.CommentsAppended > 0)
                 {
+                    var highlightSuffix = result.ActorHighlights != null && result.ActorHighlights.Count > 0
+                        ? " · " + string.Join(", ", result.ActorHighlights.Take(3))
+                        : string.Empty;
                     ShowToast(Loc.Format(
                         "Channel.SyncedNotice",
                         result.AddedCount,
                         result.UpdatedCount,
                         result.DeletedCount,
-                        string.Empty));
+                        string.Empty) + highlightSuffix);
                 }
             });
         }
@@ -431,6 +441,10 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
         {
             DisposeSyncCoordinator();
             ClearThumbnailCache();
+            _recentActivities = new List<TeamActivityItem>();
+            _latestActivityByIssue = new Dictionary<Guid, IssueLatestActivitySummary>();
+            _activityReadStore = null;
+            UpdateActivityButtonBadge();
             _syncService = null;
             _attachmentService = null;
             _imageService = null;
@@ -479,7 +493,7 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
                 try
                 {
                     var items = _database.GetAll() ?? new List<Issue>();
-                    foreach (var issue in items.OrderByDescending(i => i.UpdatedAtUtc))
+                    foreach (var issue in items.OrderByDescending(i => i.IssueNumber).ThenByDescending(i => i.CreatedAtUtc))
                     {
                         _allIssues.Add(issue);
                     }
@@ -489,12 +503,17 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
                     {
                         _commentCounts = new Dictionary<Guid, int>(counts);
                     }
+
+                    EnsureActivityReadStore();
+                    _recentActivities = _database.GetRecentTeamActivity(300);
+                    _latestActivityByIssue = _database.GetLatestActivityByIssue(_recentActivities);
                 }
                 catch
                 {
                 }
             }
 
+            UpdateActivityButtonBadge();
             UpdateQuickPillCounts();
             RefreshFilteredList();
         }
@@ -730,8 +749,122 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
 
             var selected = _issueCardList.SelectedItem as Issue;
             _selectedIssueId = selected?.Id;
+            if (selected != null && _activityReadStore != null && _activityReadStore.MarkIssueRead(selected.Id))
+            {
+                UpdateActivityButtonBadge();
+                _issueCardList.Invalidate();
+            }
+
             RenderSelectedIssueDetails();
             _bridge.UpdatePushpins(_filteredIssues, _selectedIssueId);
+        }
+
+        private void OpenTeamActivityDialog()
+        {
+            if (_database == null)
+            {
+                MessageBox.Show(this, Loc.Get("Revit.SaveModelHint"), Loc.Get("Revit.PaneTitle"), MessageBoxButtons.OK, MessageBoxIcon.Information);
+                return;
+            }
+
+            try
+            {
+                EnsureActivityReadStore();
+                _recentActivities = _database.GetRecentTeamActivity(300);
+                _latestActivityByIssue = _database.GetLatestActivityByIssue(_recentActivities);
+                Guid? jumpIssueId = null;
+                var readChanged = false;
+
+                using (var form = new TeamActivityForm(
+                    _recentActivities,
+                    _allIssues,
+                    _activityReadStore,
+                    ResolveCurrentUserIdentityTokens(),
+                    GetIssueThumbnail))
+                {
+                    if (form.ShowDialog(FindForm()) == DialogResult.OK && form.SelectedJumpIssueId.HasValue)
+                    {
+                        jumpIssueId = form.SelectedJumpIssueId.Value;
+                    }
+
+                    readChanged = form.AnyReadStateChanged;
+                }
+
+                if (readChanged)
+                {
+                    UpdateActivityButtonBadge();
+                    _issueCardList.Invalidate();
+                }
+
+                if (jumpIssueId.HasValue)
+                {
+                    SelectIssueById(jumpIssueId.Value);
+                    JumpToSelectedIssue();
+                }
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show(this, ex.Message, Loc.Get("Revit.PaneTitle"), MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            }
+        }
+
+        private void EnsureActivityReadStore()
+        {
+            if (_database == null)
+            {
+                _activityReadStore = null;
+                return;
+            }
+
+            if (_activityReadStore == null)
+            {
+                _activityReadStore = new ActivityReadStateStore(_database.ModelKeyHash);
+            }
+        }
+
+        private IssueLatestActivitySummary GetIssueLatestActivity(Guid issueId)
+        {
+            return _latestActivityByIssue != null && _latestActivityByIssue.TryGetValue(issueId, out var summary)
+                ? summary
+                : null;
+        }
+
+        private IssueUnreadBadgeKind GetIssueUnreadBadge(Guid issueId)
+        {
+            if (_activityReadStore == null || _recentActivities == null)
+            {
+                return IssueUnreadBadgeKind.None;
+            }
+
+            return _activityReadStore.GetIssueBadge(issueId, _recentActivities, ResolveCurrentUserIdentityTokens());
+        }
+
+        private void UpdateActivityButtonBadge()
+        {
+            if (_activityButton == null || IsDisposed || Disposing)
+            {
+                return;
+            }
+
+            var unreadCount = (_database != null && _activityReadStore != null && _recentActivities != null)
+                ? _activityReadStore.CountUnread(_recentActivities, ResolveCurrentUserIdentityTokens())
+                : 0;
+
+            _activityButton.Text = unreadCount > 0
+                ? Loc.Format("Toolbar.ActivityCount", unreadCount)
+                : Loc.Get("Toolbar.Activity");
+            if (unreadCount > 0)
+            {
+                UiTheme.StyleFilterButton(_activityButton, true);
+                _activityButton.MinimumSize = new Size(0, 26);
+                _activityButton.Font = UiTheme.SmallBoldFont;
+            }
+            else
+            {
+                UiTheme.StyleActionButton(_activityButton);
+            }
+
+            ArrangeToolbarOverflow();
         }
 
         private void RenderSelectedIssueDetails()
@@ -1418,6 +1551,7 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
         {
             _syncNowButton.Enabled = enabled;
             _oneDriveButton.Enabled = enabled;
+            if (_activityButton != null) _activityButton.Enabled = enabled;
             _pushpinsButton.Enabled = enabled;
             _pickPinButton.Enabled = enabled;
             var selectedIssue = SelectedIssue;
@@ -1571,6 +1705,7 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
         {
             _syncNowButton.Text = Loc.Get("Revit.SyncNowButton");
             _oneDriveButton.Text = Loc.Get("Revit.OneDriveFolderButton");
+            UpdateActivityButtonBadge();
             _pushpinsButton.Text = Loc.Get(_bridge.PushpinsVisible ? "Revit.PushpinsOnButton" : "Revit.PushpinsOffButton");
             _pickPinButton.Text = Loc.Get("Revit.PickPinButton");
             _settingsButton.Text = Loc.Get("Revit.SettingsButton");
@@ -1611,7 +1746,7 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
                 return;
             }
 
-            var buttons = new[] { _syncNowButton, _oneDriveButton, _pushpinsButton, _pickPinButton, _settingsButton };
+            var buttons = new[] { _syncNowButton, _oneDriveButton, _activityButton, _pushpinsButton, _pickPinButton, _settingsButton };
             ArrangePriorityPlusBar(_toolbarPanel, buttons, _toolbarMoreButton, alwaysKeepMoreVisible: true);
         }
 
@@ -1703,6 +1838,11 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
             if (!_oneDriveButton.Visible)
             {
                 _toolbarOverflowMenu.Items.Add(_oneDriveButton.Text, null, (s, e) => ShowOneDriveChannelDialog());
+            }
+
+            if (_activityButton != null && !_activityButton.Visible)
+            {
+                _toolbarOverflowMenu.Items.Add(_activityButton.Text, null, (s, e) => OpenTeamActivityDialog());
             }
 
             if (!_pushpinsButton.Visible)
