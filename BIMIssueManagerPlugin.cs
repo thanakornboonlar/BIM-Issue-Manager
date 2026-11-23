@@ -124,6 +124,15 @@ namespace BIMIssueManager.AddIn
             _ribbonIconHooked = true;
             try
             {
+                AppDomain.CurrentDomain.ProcessExit -= OnAppDomainProcessExit;
+                AppDomain.CurrentDomain.ProcessExit += OnAppDomainProcessExit;
+            }
+            catch
+            {
+            }
+
+            try
+            {
                 Autodesk.Windows.ComponentManager.ItemInitialized +=
                     RibbonItemInitialized;
             }
@@ -167,6 +176,25 @@ namespace BIMIssueManager.AddIn
             }
         }
 
+        private static void OnAppDomainProcessExit(object sender, EventArgs e)
+        {
+            try
+            {
+                StopRibbonIconTimer();
+            }
+            catch
+            {
+            }
+
+            try
+            {
+                Autodesk.Windows.ComponentManager.ItemInitialized -= RibbonItemInitialized;
+            }
+            catch
+            {
+            }
+        }
+
         private static void StopRibbonIconTimer()
         {
             var timer = _ribbonIconTimer;
@@ -176,7 +204,14 @@ namespace BIMIssueManager.AddIn
                 return;
             }
 
-            timer.Stop();
+            try
+            {
+                timer.Stop();
+            }
+            catch
+            {
+            }
+
             timer.Tick -= RibbonIconTimerTick;
             timer.Dispose();
         }

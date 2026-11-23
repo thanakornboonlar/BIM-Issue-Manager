@@ -143,6 +143,11 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
                     var packageFiles = OneDriveSyncChannelStore.EnumerateOrderedPackageFiles(_binding.FolderPath);
                     foreach (var file in packageFiles)
                     {
+                        if (_disposed)
+                        {
+                            return runResult;
+                        }
+
                         if (_processedFiles.Contains(file))
                         {
                             continue;
@@ -518,22 +523,40 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
 
         public void Dispose()
         {
-            lock (_syncGate)
+            if (_disposed)
             {
-                if (_disposed)
-                {
-                    return;
-                }
+                return;
+            }
 
-                _disposed = true;
+            _disposed = true;
+            StatusChanged = null;
+            RemoteChangesApplied = null;
+            try
+            {
                 _database.LocalDataMutated -= OnLocalDataMutated;
+            }
+            catch
+            {
+            }
+
+            try
+            {
                 DisposeWatcher();
-                _pushDebounceTimer?.Dispose();
-                _pushDebounceTimer = null;
-                _pullWatcherDebounceTimer?.Dispose();
-                _pullWatcherDebounceTimer = null;
-                _pullPollTimer?.Dispose();
-                _pullPollTimer = null;
+            }
+            catch
+            {
+            }
+
+            try { _pushDebounceTimer?.Dispose(); } catch { }
+            _pushDebounceTimer = null;
+            try { _pullWatcherDebounceTimer?.Dispose(); } catch { }
+            _pullWatcherDebounceTimer = null;
+            try { _pullPollTimer?.Dispose(); } catch { }
+            _pullPollTimer = null;
+
+            if (Monitor.TryEnter(_syncGate, 1500))
+            {
+                Monitor.Exit(_syncGate);
             }
         }
     }

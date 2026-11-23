@@ -76,14 +76,22 @@ namespace BIMIssueManager.AddIn
                 Instance = null;
             }
 
-            if (_control != null)
+            var ctrl = _control;
+            _control = null;
+
+            try
             {
-                _control.Dispose();
-                _control = null;
+                if (ctrl != null && !ctrl.IsDisposed)
+                {
+                    ctrl.Dispose();
+                }
+                else if (pane != null && !pane.IsDisposed)
+                {
+                    pane.Dispose();
+                }
             }
-            else if (pane != null)
+            catch
             {
-                pane.Dispose();
             }
         }
 

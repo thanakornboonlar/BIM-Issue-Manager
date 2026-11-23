@@ -206,6 +206,8 @@ namespace BIMIssueManager.AddIn.Presentation
         private Font _gridViewFont;
         private Font _gridHeaderFont;
         private readonly ToolTip _toolTip = new ToolTip();
+        private bool _isDisposing;
+        private bool _toolTipDisposed;
         private string _lastToolsButtonTooltip;
         private OneDriveAutoSyncCoordinator _oneDriveSyncCoordinator;
         private readonly object _oneDriveBindingSaveGate = new object();
@@ -532,6 +534,11 @@ namespace BIMIssueManager.AddIn.Presentation
             }
         }
 
+        private bool IsControlDisposingOrDisposed()
+        {
+            return _isDisposing || Disposing || IsDisposed;
+        }
+
         public void AttachToActiveDocument()
         {
             AttachToActiveDocument(null);
@@ -539,9 +546,23 @@ namespace BIMIssueManager.AddIn.Presentation
 
         public void AttachToActiveDocument(Guid? preferredIssueId)
         {
+            if (IsControlDisposingOrDisposed() || Environment.HasShutdownStarted)
+            {
+                return;
+            }
+
             if (InvokeRequired)
             {
-                BeginInvoke(new Action(() => AttachToActiveDocument(preferredIssueId)));
+                try
+                {
+                    if (IsHandleCreated)
+                    {
+                        BeginInvoke(new Action(() => AttachToActiveDocument(preferredIssueId)));
+                    }
+                }
+                catch
+                {
+                }
                 return;
             }
 
@@ -727,14 +748,22 @@ namespace BIMIssueManager.AddIn.Presentation
         private void WatchDocumentSaves(Document document)
         {
             if (_recoveryDocument == document) return;
-            if (_recoveryDocument != null) _recoveryDocument.FileSaved -= OnRecoveryDocumentSaved;
+            if (_recoveryDocument != null)
+            {
+                try { _recoveryDocument.FileSaved -= OnRecoveryDocumentSaved; }
+                catch { }
+            }
             _recoveryDocument = document;
-            if (document != null) document.FileSaved += OnRecoveryDocumentSaved;
+            if (document != null && !IsControlDisposingOrDisposed())
+            {
+                try { document.FileSaved += OnRecoveryDocumentSaved; }
+                catch { }
+            }
         }
 
         private void OnRecoveryDocumentSaved(object sender, EventArgs args)
         {
-            if (_database == null || IsDisposed || _recoveryDocument != Autodesk.Navisworks.Api.Application.ActiveDocument) return;
+            if (_database == null || IsControlDisposingOrDisposed() || Environment.HasShutdownStarted || _recoveryDocument != Autodesk.Navisworks.Api.Application.ActiveDocument) return;
             try
             {
                 var key = ResolveDocumentKey(_recoveryDocument);
@@ -776,17 +805,40 @@ namespace BIMIssueManager.AddIn.Presentation
 
         public void DetachDocument()
         {
-            if (InvokeRequired)
+            if (IsControlDisposingOrDisposed())
             {
-                BeginInvoke(new Action(DetachDocument));
                 return;
             }
 
-            _clashHighlightService.Clear();
-            IssuePinOverlayStore.Clear();
+            if (InvokeRequired)
+            {
+                try
+                {
+                    if (IsHandleCreated)
+                    {
+                        BeginInvoke(new Action(DetachDocument));
+                    }
+                }
+                catch
+                {
+                }
+                return;
+            }
+
+            try
+            {
+                if (!Environment.HasShutdownStarted && _clashHighlightService.HasActiveOverride)
+                {
+                    _clashHighlightService.Clear();
+                }
+            }
+            catch
+            {
+            }
+            try { IssuePinOverlayStore.Clear(); } catch { }
             DisposeOneDriveAutoSync();
             WatchDocumentSaves(null);
-            _database?.Dispose();
+            try { _database?.Dispose(); } catch { }
             _database = null;
             _modelKey = null;
             _modelDisplayName = null;
@@ -794,6 +846,12 @@ namespace BIMIssueManager.AddIn.Presentation
             _attachmentService = null;
             _backupService = null;
             _syncService = null;
+
+            if (Environment.HasShutdownStarted || IsControlDisposingOrDisposed())
+            {
+                return;
+            }
+
             UpdateStorageStatusBadge();
             _customFieldDefinitions = new List<CustomFieldDefinition>();
             _attachmentCounts = new Dictionary<Guid, int>();
@@ -833,6 +891,11 @@ namespace BIMIssueManager.AddIn.Presentation
 
         private void OnActiveDocumentChanged(object sender, EventArgs e)
         {
+            if (IsControlDisposingOrDisposed() || Environment.HasShutdownStarted)
+            {
+                return;
+            }
+
             AttachToActiveDocument();
         }
 
@@ -1036,7 +1099,7 @@ namespace BIMIssueManager.AddIn.Presentation
 
         private void ApplyLocalization()
         {
-            if (IsDisposed || Disposing)
+            if (IsControlDisposingOrDisposed() || _toolTipDisposed)
             {
                 return;
             }
@@ -1248,9 +1311,9 @@ namespace BIMIssueManager.AddIn.Presentation
         {
             if (disposing)
             {
-                WatchDocumentSaves(null);
-                Loc.LanguageChanged -= OnLanguageChanged;
-                _toolTip.Dispose();
+                _isDisposing = true;
+                try { WatchDocumentSaves(null); } catch { }
+                try { Loc.LanguageChanged -= OnLanguageChanged; } catch { }
 
                 try
                 {
@@ -1258,10 +1321,18 @@ namespace BIMIssueManager.AddIn.Presentation
                 }
                 catch { }
 
-                _clashHighlightService.Clear();
-                IssuePinOverlayStore.Clear();
-                DisposeOneDriveAutoSync();
-                _database?.Dispose();
+                try { DisposeOneDriveAutoSync(); } catch { }
+                try
+                {
+                    if (!Environment.HasShutdownStarted && _clashHighlightService.HasActiveOverride)
+                    {
+                        _clashHighlightService.Clear();
+                    }
+                }
+                catch { }
+                try { IssuePinOverlayStore.Clear(); } catch { }
+                try { _database?.Dispose(); } catch { }
+                _database = null;
                 ClearIssueThumbnails();
                 DisposeGridViewFonts();
                 DisposeNewIssueMenu();
@@ -1277,6 +1348,9 @@ namespace BIMIssueManager.AddIn.Presentation
                 DisposeSavedViewsMoreMenu();
                 DisposeMoreFiltersMenu();
                 DisposeDetailsMoreMenu();
+
+                _toolTipDisposed = true;
+                try { _toolTip.Dispose(); } catch { }
             }
 
             base.Dispose(disposing);
@@ -5299,7 +5373,7 @@ namespace BIMIssueManager.AddIn.Presentation
 
         private void OnOneDriveSyncStatusChanged(object sender, ChannelSyncSnapshot snapshot)
         {
-            if (IsDisposed)
+            if (IsControlDisposingOrDisposed() || Environment.HasShutdownStarted)
             {
                 return;
             }
@@ -5315,7 +5389,7 @@ namespace BIMIssueManager.AddIn.Presentation
                 {
                     BeginInvoke(new Action(() =>
                     {
-                        if (!IsDisposed)
+                        if (!IsControlDisposingOrDisposed())
                         {
                             UpdateSyncStatusBadge(snapshot);
                         }
@@ -5332,14 +5406,14 @@ namespace BIMIssueManager.AddIn.Presentation
 
         private void OnOneDriveRemoteChangesApplied(object sender, ChannelSyncRunResult runResult)
         {
-            if (IsDisposed)
+            if (IsControlDisposingOrDisposed() || Environment.HasShutdownStarted)
             {
                 return;
             }
 
             Action applyOnUi = () =>
             {
-                if (IsDisposed || _database == null)
+                if (IsControlDisposingOrDisposed() || _database == null)
                 {
                     return;
                 }
@@ -5376,6 +5450,11 @@ namespace BIMIssueManager.AddIn.Presentation
 
         private void UpdateSyncStatusBadge(ChannelSyncSnapshot snapshot)
         {
+            if (IsControlDisposingOrDisposed())
+            {
+                return;
+            }
+
             if (_statusSyncLabel != null)
             {
                 if (_database == null || _oneDriveSyncCoordinator == null || snapshot == null)
@@ -5432,7 +5511,7 @@ namespace BIMIssueManager.AddIn.Presentation
 
         private void ToolsButton_Paint(object sender, PaintEventArgs e)
         {
-            if (_toolsButton == null || _toolsButton.IsDisposed)
+            if (IsControlDisposingOrDisposed() || _toolsButton == null || _toolsButton.IsDisposed)
             {
                 return;
             }
@@ -5476,7 +5555,7 @@ namespace BIMIssueManager.AddIn.Presentation
 
         private void UpdateToolsButtonVisualState()
         {
-            if (_toolsButton == null || _toolsButton.IsDisposed)
+            if (IsControlDisposingOrDisposed() || _toolsButton == null || _toolsButton.IsDisposed)
             {
                 return;
             }
@@ -5500,7 +5579,7 @@ namespace BIMIssueManager.AddIn.Presentation
 
         private void UpdateToolsButtonTooltip()
         {
-            if (_toolsButton == null || _toolsButton.IsDisposed)
+            if (_toolTipDisposed || IsControlDisposingOrDisposed() || _toolsButton == null || _toolsButton.IsDisposed)
             {
                 return;
             }
@@ -5731,12 +5810,20 @@ namespace BIMIssueManager.AddIn.Presentation
                 tipText = _database.DatabasePath;
             }
 
+            if (IsControlDisposingOrDisposed())
+            {
+                return;
+            }
+
             if (_headerStorageBadge != null)
             {
                 _headerStorageBadge.Text = badgeText;
                 _headerStorageBadge.ForeColor = foreColor;
                 _headerStorageBadge.BackColor = backColor;
-                _toolTip.SetToolTip(_headerStorageBadge, tipText);
+                if (!_toolTipDisposed)
+                {
+                    _toolTip.SetToolTip(_headerStorageBadge, tipText);
+                }
             }
 
             if (_statusStorageLabel != null)
@@ -6270,6 +6357,11 @@ namespace BIMIssueManager.AddIn.Presentation
 
         private void ShowSelectedIssue()
         {
+            if (IsControlDisposingOrDisposed() || Environment.HasShutdownStarted)
+            {
+                return;
+            }
+
             var issue = _bindingSource.Current as Issue;
             if (_clashHighlightService.HasActiveOverride &&
                 _clashHighlightService.ActiveIssueId != issue?.Id)
@@ -6319,7 +6411,10 @@ namespace BIMIssueManager.AddIn.Presentation
                 _customFieldsValue.Text = string.Empty;
                 _revitElementsValue.Text = string.Empty;
                 _revitElementsValue.ForeColor = UiTheme.Ink2;
-                _toolTip.SetToolTip(_revitElementsValue, string.Empty);
+                if (!_toolTipDisposed)
+                {
+                    _toolTip.SetToolTip(_revitElementsValue, string.Empty);
+                }
                 _descriptionValue.Text = string.Empty;
                 _draftPill.Visible = false;
                 _statusPill.SetPill(string.Empty, UiTheme.Ink2, UiTheme.NeutralSoft);
@@ -6358,13 +6453,16 @@ namespace BIMIssueManager.AddIn.Presentation
                 UiTheme.GetStatusForeColor(issue.Status),
                 UiTheme.GetStatusBackColor(issue.Status));
             _statusPill.Cursor = canChangeStatus ? System.Windows.Forms.Cursors.Hand : System.Windows.Forms.Cursors.Default;
-            _toolTip.SetToolTip(
-                _statusPill,
-                canChangeStatus
-                    ? Loc.Get("Tip.StatusPill")
-                    : Loc.Text(
-                        "Status locked: only Team Admins or the assigned Assignee can change Status.",
-                        "ล็อกการเปลี่ยนสถานะ: เฉพาะ Team Admin หรือผู้รับผิดชอบ (Assignee) เท่านั้นที่แก้ได้"));
+            if (!_toolTipDisposed)
+            {
+                _toolTip.SetToolTip(
+                    _statusPill,
+                    canChangeStatus
+                        ? Loc.Get("Tip.StatusPill")
+                        : Loc.Text(
+                            "Status locked: only Team Admins or the assigned Assignee can change Status.",
+                            "ล็อกการเปลี่ยนสถานะ: เฉพาะ Team Admin หรือผู้รับผิดชอบ (Assignee) เท่านั้นที่แก้ได้"));
+            }
             _priorityPill.SetPill(
                 _priorityValue.Text + " ▾",
                 UiTheme.GetPriorityForeColor(issue.Priority),

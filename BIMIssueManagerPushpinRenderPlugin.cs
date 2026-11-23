@@ -21,6 +21,17 @@ namespace BIMIssueManager.AddIn
 
         public override void OverlayRender(View view, Graphics graphics)
         {
+            try
+            {
+                OverlayRenderCore(view, graphics);
+            }
+            catch
+            {
+            }
+        }
+
+        private void OverlayRenderCore(View view, Graphics graphics)
+        {
             if (view == null || view.IsDisposed || graphics == null || graphics.IsReadOnly)
             {
                 return;

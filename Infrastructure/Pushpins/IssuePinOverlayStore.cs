@@ -302,11 +302,13 @@ namespace BIMIssueManager.AddIn.Infrastructure.Pushpins
 
         public static void Clear()
         {
-            Document doc = TryGetPlacementDocument();
-            DetachPlacementCancelHooks(doc);
-
+            Document doc = null;
+            bool shouldDetachHooks;
+            WeakReference<Document> docRef;
             lock (SyncRoot)
             {
+                shouldDetachHooks = _toolChangedHookAttached || _placementMode != PinPlacementMode.None;
+                docRef = _placementDocument;
                 _pins = Array.Empty<IssuePinEntry>();
                 _projectedPins = Array.Empty<ProjectedIssuePin>();
                 _selectedIssueId = null;
@@ -317,6 +319,16 @@ namespace BIMIssueManager.AddIn.Infrastructure.Pushpins
                 _restorePinToolAfterPlacement = false;
                 _hasPreviousTool = false;
                 _placementDocument = null;
+            }
+
+            if (shouldDetachHooks)
+            {
+                if (docRef != null && docRef.TryGetTarget(out Document trackedDoc))
+                {
+                    doc = trackedDoc;
+                }
+
+                DetachPlacementCancelHooks(doc);
             }
         }
 

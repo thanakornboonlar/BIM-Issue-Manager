@@ -234,6 +234,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
         public void Dispose()
         {
             lock (_gate) { _disposed = true; ReleaseWriteLock(); }
+            try { SQLiteConnection.ClearAllPools(); } catch { }
         }
 
         private void LoadOwner()
