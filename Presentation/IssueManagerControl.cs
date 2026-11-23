@@ -7395,7 +7395,7 @@ namespace BIMIssueManager.AddIn.Presentation
                     var clash = ClashIntegrationService.FindClashResultByReference(document, issue.SourceReference);
                     if (clash != null)
                     {
-                        preferredBounds = clash.BoundingBox;
+                        preferredBounds = ClashHighlightService.GetPreferredBounds(clash);
                         if (issue.ElementRefs == null || issue.ElementRefs.Count == 0)
                         {
                             var extractedRefs = NavisworksSpatialExtractor.ExtractFromClashResult(clash);

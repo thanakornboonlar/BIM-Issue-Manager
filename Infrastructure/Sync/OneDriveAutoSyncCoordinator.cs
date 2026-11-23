@@ -146,6 +146,14 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
             {
                 pullResult.PushedDelta = true;
             }
+            else if (string.IsNullOrWhiteSpace(pullResult.ErrorMessage))
+            {
+                var snap = CurrentSnapshot;
+                if (!string.IsNullOrWhiteSpace(snap.LastError))
+                {
+                    pullResult.ErrorMessage = snap.LastError;
+                }
+            }
 
             return pullResult;
         }
@@ -187,6 +195,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
                     try { TeamDirectoryService.SyncWithChannelFolder(_binding.FolderPath); }
                     catch { }
 
+                    string lastPackageError = null;
                     var packageFiles = OneDriveSyncChannelStore.EnumerateOrderedPackageFiles(_binding.FolderPath);
                     foreach (var file in packageFiles)
                     {
@@ -228,6 +237,20 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
                                 case ChannelPackageApplyStatus.ConflictDeferred:
                                     runResult.ConflictsDeferred += applyResult.ConflictCount;
                                     runResult.PendingConflictFiles.Add(file);
+                                    if (applyResult.MergeResult != null)
+                                    {
+                                        var partialChanges = applyResult.MergeResult.AddedCount
+                                            + applyResult.MergeResult.UpdatedCount
+                                            + applyResult.MergeResult.DeletedCount
+                                            + applyResult.MergeResult.CommentsAppended
+                                            + applyResult.MergeResult.ImagesAdded
+                                            + applyResult.MergeResult.AttachmentsAdded;
+                                        if (partialChanges > 0)
+                                        {
+                                            runResult.PackagesApplied++;
+                                            AccumulateMergeResult(runResult, applyResult.MergeResult);
+                                        }
+                                    }
                                     break;
 
                                 case ChannelPackageApplyStatus.Applied:
@@ -235,21 +258,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
                                     runResult.PackagesApplied++;
                                     if (applyResult.MergeResult != null)
                                     {
-                                        runResult.AddedCount += applyResult.MergeResult.AddedCount;
-                                        runResult.UpdatedCount += applyResult.MergeResult.UpdatedCount;
-                                        runResult.DeletedCount += applyResult.MergeResult.DeletedCount;
-                                        runResult.CommentsAppended += applyResult.MergeResult.CommentsAppended;
-                                        runResult.ImagesAdded += applyResult.MergeResult.ImagesAdded;
-                                        runResult.AttachmentsAdded += applyResult.MergeResult.AttachmentsAdded;
-                                        foreach (var highlight in applyResult.MergeResult.ActorHighlights)
-                                        {
-                                            if (runResult.ActorHighlights.Count < 4
-                                                && !string.IsNullOrWhiteSpace(highlight)
-                                                && !runResult.ActorHighlights.Contains(highlight))
-                                            {
-                                                runResult.ActorHighlights.Add(highlight);
-                                            }
-                                        }
+                                        AccumulateMergeResult(runResult, applyResult.MergeResult);
                                     }
                                     break;
                             }
@@ -260,6 +269,11 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
                         }
                         catch (UnauthorizedAccessException)
                         {
+                        }
+                        catch (Exception ex)
+                        {
+                            // Isolate per-package errors so one corrupt/invalid package never blocks newer packages.
+                            lastPackageError = ex.Message;
                         }
                     }
 
@@ -290,11 +304,18 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
                     raiseRemote = runResult.AddedCount + runResult.UpdatedCount + runResult.DeletedCount
                         + runResult.CommentsAppended + runResult.ImagesAdded + runResult.AttachmentsAdded > 0;
 
+                    if (!string.IsNullOrWhiteSpace(lastPackageError))
+                    {
+                        runResult.ErrorMessage = lastPackageError;
+                    }
+
                     var status = runResult.PendingConflictFiles.Count > 0
                         ? ChannelAutoSyncStatus.Conflict
-                        : (_binding.AutoSyncEnabled ? ChannelAutoSyncStatus.Synced : ChannelAutoSyncStatus.Disabled);
+                        : (!string.IsNullOrWhiteSpace(lastPackageError)
+                            ? ChannelAutoSyncStatus.Error
+                            : (_binding.AutoSyncEnabled ? ChannelAutoSyncStatus.Synced : ChannelAutoSyncStatus.Disabled));
 
-                    UpdateSnapshotLocked(status, DateTime.UtcNow, null, runResult.PendingConflictFiles);
+                    UpdateSnapshotLocked(status, DateTime.UtcNow, lastPackageError, runResult.PendingConflictFiles);
                 }
                 catch (Exception ex)
                 {
@@ -310,6 +331,25 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
             }
 
             return runResult;
+        }
+
+        private static void AccumulateMergeResult(ChannelSyncRunResult runResult, SyncMergeResult mergeResult)
+        {
+            runResult.AddedCount += mergeResult.AddedCount;
+            runResult.UpdatedCount += mergeResult.UpdatedCount;
+            runResult.DeletedCount += mergeResult.DeletedCount;
+            runResult.CommentsAppended += mergeResult.CommentsAppended;
+            runResult.ImagesAdded += mergeResult.ImagesAdded;
+            runResult.AttachmentsAdded += mergeResult.AttachmentsAdded;
+            foreach (var highlight in mergeResult.ActorHighlights)
+            {
+                if (runResult.ActorHighlights.Count < 4
+                    && !string.IsNullOrWhiteSpace(highlight)
+                    && !runResult.ActorHighlights.Contains(highlight))
+                {
+                    runResult.ActorHighlights.Add(highlight);
+                }
+            }
         }
 
         public bool PushPendingNow(bool forceFullBaseline = false)

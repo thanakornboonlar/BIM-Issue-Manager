@@ -405,21 +405,29 @@ namespace BIMIssueManager.AddIn.Infrastructure.Clash
                     "The Navisworks clash test data is unavailable.");
             }
 
-            var snapshot = tests.TestsImageForResult(
-                clashItem,
-                ImageGenerationStyle.ScenePlusOverlay,
-                1280,
-                720);
+            var snapshot = TryCaptureClashImage(tests, clashItem);
 
-            if (snapshot == null
-                && clashItem is ClashResultGroup group
-                && group.RepresentativeResult != null)
+            if (snapshot == null && clashItem is ClashResultGroup group)
             {
-                snapshot = tests.TestsImageForResult(
-                    group.RepresentativeResult,
-                    ImageGenerationStyle.ScenePlusOverlay,
-                    1280,
-                    720);
+                if (group.RepresentativeResult != null)
+                {
+                    snapshot = TryCaptureClashImage(tests, group.RepresentativeResult);
+                }
+
+                if (snapshot == null && group.Children != null)
+                {
+                    foreach (SavedItem child in group.Children)
+                    {
+                        if (child is IClashResult childClash)
+                        {
+                            snapshot = TryCaptureClashImage(tests, childClash);
+                            if (snapshot != null)
+                            {
+                                break;
+                            }
+                        }
+                    }
+                }
             }
 
             if (snapshot == null)
@@ -431,6 +439,31 @@ namespace BIMIssueManager.AddIn.Infrastructure.Clash
             return snapshot;
         }
 
+        private static Bitmap TryCaptureClashImage(DocumentClashTests tests, IClashResult clashItem)
+        {
+            if (tests == null || clashItem == null)
+            {
+                return null;
+            }
+
+            try
+            {
+                return tests.TestsImageForResult(
+                    clashItem,
+                    ImageGenerationStyle.ScenePlusOverlay,
+                    1280,
+                    720);
+            }
+            catch (ArgumentException)
+            {
+                return null;
+            }
+            catch (InvalidOperationException)
+            {
+                return null;
+            }
+        }
+
         internal static Viewpoint GetClashViewpoint(Document document, IClashResult clashItem)
         {
             if (document == null || clashItem == null)
@@ -438,24 +471,50 @@ namespace BIMIssueManager.AddIn.Infrastructure.Clash
                 return null;
             }
 
+            var clashDocument = document.Clash as DocumentClash;
+            var tests = clashDocument == null ? null : clashDocument.TestsData;
+            if (tests == null)
+            {
+                return null;
+            }
+
+            var viewpoint = TryGetViewpointForItem(tests, clashItem);
+            if (viewpoint == null && clashItem is ClashResultGroup group)
+            {
+                if (group.RepresentativeResult != null)
+                {
+                    viewpoint = TryGetViewpointForItem(tests, group.RepresentativeResult);
+                }
+
+                if (viewpoint == null && group.Children != null)
+                {
+                    foreach (SavedItem child in group.Children)
+                    {
+                        if (child is IClashResult childClash)
+                        {
+                            viewpoint = TryGetViewpointForItem(tests, childClash);
+                            if (viewpoint != null)
+                            {
+                                break;
+                            }
+                        }
+                    }
+                }
+            }
+
+            return viewpoint;
+        }
+
+        private static Viewpoint TryGetViewpointForItem(DocumentClashTests tests, IClashResult clashItem)
+        {
+            if (tests == null || clashItem == null)
+            {
+                return null;
+            }
+
             try
             {
-                var clashDocument = document.Clash as DocumentClash;
-                var tests = clashDocument == null ? null : clashDocument.TestsData;
-                if (tests == null)
-                {
-                    return null;
-                }
-
-                var viewpoint = tests.TestsViewpointForResult(clashItem);
-                if (viewpoint == null
-                    && clashItem is ClashResultGroup group
-                    && group.RepresentativeResult != null)
-                {
-                    viewpoint = tests.TestsViewpointForResult(group.RepresentativeResult);
-                }
-
-                return viewpoint;
+                return tests.TestsViewpointForResult(clashItem);
             }
             catch (ArgumentException)
             {

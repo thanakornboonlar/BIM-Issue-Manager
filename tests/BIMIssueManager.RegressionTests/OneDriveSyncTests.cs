@@ -599,6 +599,164 @@ namespace BIMIssueManager.RegressionTests
                 True(received.HasPinMeters, "Revit received Group Clash 3D pin meters");
                 Equal("Clash Group Pipes", received.Title);
             });
+
+            RunSqlite("OneDrive channel syncs deleted-then-recreated ClashGroup across separate packages and same package", scope =>
+            {
+                var channelDir = Path.Combine(scope.Root, "OneDrive", "RecreateClashProject");
+                var keyNw = @"C:\Projects\RecreateCoord.nwf";
+                var keyRvt = @"C:\Projects\RecreateMEP.rvt";
+
+                using var dbNw = CreatePeerDatabase(scope.Root, "nw_rc", keyNw);
+                using var dbRvt = CreatePeerDatabase(scope.Root, "rvt_rc", keyRvt);
+
+                var meta = OneDriveSyncChannelStore.CreateOrOpenChannel(channelDir, "Recreate Clash", CoordinateSystemMode.Shared, "Coord");
+                var bindingNw = new OneDriveSyncBinding
+                {
+                    DatabaseId = dbNw.Owner.DatabaseId.ToString("D"),
+                    ModelKeyHash = dbNw.ModelKeyHash,
+                    ChannelId = meta.ChannelId,
+                    FolderPath = channelDir,
+                    AutoSyncEnabled = false,
+                    CoordinateMode = CoordinateSystemMode.Shared
+                };
+                var bindingRvt = new OneDriveSyncBinding
+                {
+                    DatabaseId = dbRvt.Owner.DatabaseId.ToString("D"),
+                    ModelKeyHash = dbRvt.ModelKeyHash,
+                    ChannelId = meta.ChannelId,
+                    FolderPath = channelDir,
+                    AutoSyncEnabled = false,
+                    CoordinateMode = CoordinateSystemMode.Shared
+                };
+
+                using var coordNw = new OneDriveAutoSyncCoordinator(dbNw, Sync(dbNw), bindingNw, keyNw, "RecreateCoord.nwf", null, false);
+                using var coordRvt = new OneDriveAutoSyncCoordinator(dbRvt, Sync(dbRvt), bindingRvt, keyRvt, "RecreateMEP.rvt", null, false);
+
+                var testGuid = Guid.NewGuid();
+                var groupGuid = Guid.NewGuid();
+                var groupRef = SourceIdentity.Clash(testGuid, groupGuid, group: true);
+
+                // Step 1: Create initial Group Clash issue -> sync to Revit
+                var first = new Issue("Group Clash v1", "Initial", IssueStatus.Open, IssuePriority.Normal, "Somchai",
+                    sourceType: IssueSourceType.Clash, sourceReference: groupRef);
+                True(dbNw.AddFromSource(first), "Initial group clash created");
+                Thread.Sleep(25);
+                True(coordNw.PushPendingNow(true), "Initial baseline pushed");
+                Thread.Sleep(25);
+                Equal(1, coordRvt.PullPendingNow().AddedCount);
+                Equal(first.Id, dbRvt.GetAll().Single().Id);
+
+                // Step 2: Delete v1 and sync tombstone to Revit first (creates DeletedIssueTombstones with SourceReference on Revit)
+                Thread.Sleep(30);
+                dbNw.DeleteIssue(first.Id);
+                Thread.Sleep(25);
+                True(coordNw.PushPendingNow(false), "Delete tombstone pushed");
+                Thread.Sleep(25);
+                Equal(1, coordRvt.PullPendingNow().DeletedCount);
+                Equal(0, dbRvt.GetAll().Count);
+                Equal(1, dbRvt.GetDeletedIssueTombstones().Count);
+
+                // Step 3: Recreate v2 from the SAME Group Clash -> sync to Revit (previously crashed on PreventIssueResurrection!)
+                Thread.Sleep(30);
+                var second = new Issue("Group Clash v2", "Recreated after delete", IssueStatus.Open, IssuePriority.High, "Somchai",
+                    sourceType: IssueSourceType.Clash, sourceReference: groupRef);
+                True(dbNw.AddFromSource(second, null, allowDeletedSourceReuse: true), "Recreated group clash saved in Navisworks");
+                Thread.Sleep(25);
+                True(coordNw.PushPendingNow(false), "Recreated group clash pushed");
+                Thread.Sleep(25);
+                var pullSecond = coordRvt.PullPendingNow();
+                True(string.IsNullOrWhiteSpace(pullSecond.ErrorMessage), "No sync error on recreated clash pull: " + pullSecond.ErrorMessage);
+                Equal(1, pullSecond.AddedCount);
+                Equal(second.Id, dbRvt.GetAll().Single().Id);
+                Equal("Group Clash v2", dbRvt.GetAll().Single().Title);
+
+                // Old deleted GUID must still be protected against resurrection on Revit
+                Throws<System.Data.SQLite.SQLiteException>(() =>
+                    dbRvt.Add(new Issue(first.Id, "Resurrect v1", "", IssueStatus.Open, IssuePriority.Normal, "", DateTime.UtcNow, DateTime.UtcNow)));
+
+                // Step 4: Delete v2 AND recreate v3 in the SAME .bimsync delta package (delete must run before insert!)
+                Thread.Sleep(30);
+                dbNw.DeleteIssue(second.Id);
+                var third = new Issue("Group Clash v3", "Same-package delete+recreate", IssueStatus.Open, IssuePriority.Critical, "Somchai",
+                    sourceType: IssueSourceType.Clash, sourceReference: groupRef);
+                True(dbNw.AddFromSource(third, null, allowDeletedSourceReuse: true), "v3 created in same push window");
+                Thread.Sleep(25);
+                True(coordNw.PushPendingNow(false), "Combined delete+recreate delta pushed");
+                Thread.Sleep(25);
+                var pullThird = coordRvt.PullPendingNow();
+                True(string.IsNullOrWhiteSpace(pullThird.ErrorMessage), "No sync error on same-package delete+recreate pull: " + pullThird.ErrorMessage);
+                Equal(1, pullThird.DeletedCount);
+                Equal(1, pullThird.AddedCount);
+                Equal(third.Id, dbRvt.GetAll().Single().Id);
+                Equal("Group Clash v3", dbRvt.GetAll().Single().Title);
+            });
+
+            RunSqlite("OneDrive channel recovers previously failed SyncPackages entry, isolates corrupt packages, and auto-applies non-conflicting new issues", scope =>
+            {
+                var channelDir = Path.Combine(scope.Root, "OneDrive", "RecoveryAndPartialProject");
+                var keyNw = @"C:\Projects\RecovCoord.nwf";
+                var keyRvt = @"C:\Projects\RecovMEP.rvt";
+
+                using var dbNw = CreatePeerDatabase(scope.Root, "nw_rec", keyNw);
+                using var dbRvt = CreatePeerDatabase(scope.Root, "rvt_rec", keyRvt);
+
+                var meta = OneDriveSyncChannelStore.CreateOrOpenChannel(channelDir, "Recovery", CoordinateSystemMode.Shared, "Coord");
+                var bindingNw = new OneDriveSyncBinding { DatabaseId = dbNw.Owner.DatabaseId.ToString("D"), ModelKeyHash = dbNw.ModelKeyHash, ChannelId = meta.ChannelId, FolderPath = channelDir, AutoSyncEnabled = false };
+                var bindingRvt = new OneDriveSyncBinding { DatabaseId = dbRvt.Owner.DatabaseId.ToString("D"), ModelKeyHash = dbRvt.ModelKeyHash, ChannelId = meta.ChannelId, FolderPath = channelDir, AutoSyncEnabled = false };
+
+                using var coordNw = new OneDriveAutoSyncCoordinator(dbNw, Sync(dbNw), bindingNw, keyNw, "RecovCoord.nwf", null, false);
+                using var coordRvt = new OneDriveAutoSyncCoordinator(dbRvt, Sync(dbRvt), bindingRvt, keyRvt, "RecovMEP.rvt", null, false);
+
+                var shared = new Issue("Shared Issue");
+                dbNw.Add(shared);
+                Thread.Sleep(25);
+                True(coordNw.PushPendingNow(true), "Baseline pushed");
+                Thread.Sleep(25);
+                Equal(1, coordRvt.PullPendingNow().AddedCount);
+
+                // Drop a corrupt older .bimsync package into packages folder to ensure per-file isolation
+                var corruptPath = Path.Combine(channelDir, OneDriveSyncChannelStore.PackagesDirectoryName, "20200101_000000_corrupt_00000000.bimsync");
+                File.WriteAllText(corruptPath, "not-a-valid-zip");
+
+                // Simulate a package containing BOTH a conflict on `shared` AND a brand-new issue `brandNew`,
+                // and pre-register its PackageId+Digest in Revit's SyncPackages (simulating an interrupted v3.2.3.4 apply).
+                Thread.Sleep(30);
+                var editNw = dbNw.GetAll().Single(i => i.Id == shared.Id);
+                editNw.Update("Shared NW Edit", editNw.Description, editNw.Status, editNw.Priority, editNw.Assignee);
+                dbNw.Update(editNw);
+                var brandNew = new Issue("New Group Issue Alongside Conflict", "Must still appear in Revit");
+                dbNw.Add(brandNew);
+                Thread.Sleep(25);
+                True(coordNw.PushPendingNow(false), "Mixed conflict + new issue delta pushed");
+
+                // Edit `shared` locally on Revit to trigger a true conflict on `shared`
+                Thread.Sleep(30);
+                var editRvt = dbRvt.GetAll().Single(i => i.Id == shared.Id);
+                editRvt.Update("Shared Revit Edit", editRvt.Description, editRvt.Status, editRvt.Priority, editRvt.Assignee);
+                dbRvt.Update(editRvt);
+
+                // Pre-register the newest package's digest in Revit SyncPackages without SyncHistoryLog completion
+                var newestPkg = Directory.GetFiles(Path.Combine(channelDir, OneDriveSyncChannelStore.PackagesDirectoryName), "*.bimsync")
+                    .OrderByDescending(p => p, StringComparer.OrdinalIgnoreCase)
+                    .First();
+                var preAnalysis = Sync(dbRvt).AnalyzePackage(newestPkg, keyRvt, "RecovMEP.rvt", meta.ChannelId, null);
+                try
+                {
+                    dbRvt.VerifySyncPackage(preAnalysis.Manifest.PackageId, preAnalysis.ContentDigest, register: true);
+                }
+                finally
+                {
+                    IssueSyncService.CleanupAnalysis(preAnalysis);
+                }
+
+                // Pull on Revit: must skip corrupt file without aborting, retry the pre-registered package,
+                // apply `brandNew` immediately, and keep `shared` conflict deferred!
+                var pullMixed = coordRvt.PullPendingNow();
+                Equal(1, pullMixed.AddedCount);
+                Equal(1, pullMixed.ConflictsDeferred);
+                True(dbRvt.GetAll().Any(i => i.Id == brandNew.Id), "Non-conflicting new issue applied despite corrupt earlier file, pre-registered SyncPackages row, and sibling conflict");
+                Equal("Shared Revit Edit", dbRvt.GetAll().Single(i => i.Id == shared.Id).Title);
+            });
         }
 
         private static IssueDatabase CreatePeerDatabase(string root, string folderName, string modelKey)

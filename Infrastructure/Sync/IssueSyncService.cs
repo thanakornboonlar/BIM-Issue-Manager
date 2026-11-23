@@ -536,18 +536,28 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
                     return result;
                 }
 
+                var conflictCount = analysis.Items.Count(item =>
+                    item.Kind == SyncItemActionKind.Conflict
+                    || (item.Kind == SyncItemActionKind.DeletedTombstone && !item.Included));
+                var actionableCount = analysis.Items.Count(item =>
+                    item.Included && item.Decision != SyncResolutionDecision.Skip);
+
                 if (_database.TryGetSyncPackageDigest(analysis.Manifest.PackageId, out var existingDigest)
-                    && string.Equals(existingDigest, analysis.ContentDigest, StringComparison.Ordinal))
+                    && string.Equals(existingDigest, analysis.ContentDigest, StringComparison.Ordinal)
+                    && (_database.HasCompletedSyncImport(analysis.Manifest.PackageId)
+                        || (actionableCount == 0 && conflictCount == 0)))
                 {
                     result.Status = ChannelPackageApplyStatus.AlreadyApplied;
                     return result;
                 }
 
-                var conflictCount = analysis.Items.Count(item =>
-                    item.Kind == SyncItemActionKind.Conflict
-                    || (item.Kind == SyncItemActionKind.DeletedTombstone && !item.Included));
                 if (conflictCount > 0)
                 {
+                    if (actionableCount > 0)
+                    {
+                        result.MergeResult = ApplyMerge(analysis, isPartialAutoApply: true);
+                    }
+
                     result.Status = ChannelPackageApplyStatus.ConflictDeferred;
                     result.ConflictCount = conflictCount;
                     return result;
@@ -563,7 +573,9 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
             }
         }
 
-        public SyncMergeResult ApplyMerge(SyncPackageAnalysis analysis)
+        public SyncMergeResult ApplyMerge(SyncPackageAnalysis analysis) => ApplyMerge(analysis, false);
+
+        internal SyncMergeResult ApplyMerge(SyncPackageAnalysis analysis, bool isPartialAutoApply)
         {
             using var suppressMutations = _database.SuppressLocalMutationNotifications();
             using var operation = _database.BeginWrite();
@@ -573,7 +585,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
             }
 
             var result = new SyncMergeResult();
-            try { return ApplySelection(analysis, result); }
+            try { return ApplySelection(analysis, result, isPartialAutoApply); }
             catch (Exception e) when (e is IOException || e is UnauthorizedAccessException || e is System.Data.Common.DbException || e is InvalidOperationException || (analysis.HasPendingWrites && e is InvalidDataException))
             {
                 throw new InvalidOperationException(string.Format(CultureInfo.InvariantCulture,
@@ -583,7 +595,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
             }
         }
 
-        private SyncMergeResult ApplySelection(SyncPackageAnalysis analysis, SyncMergeResult result)
+        private SyncMergeResult ApplySelection(SyncPackageAnalysis analysis, SyncMergeResult result, bool isPartialAutoApply = false)
         {
             if (analysis.Manifest == null || analysis.Manifest.PackageId == Guid.Empty)
                 throw new InvalidDataException("Missing package identity.");
@@ -641,8 +653,11 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
             File.WriteAllText(Path.Combine(analysis.ExtractedDirectory, PendingFile), analysis.ScratchReceipt);
             analysis.HasPendingWrites = true;
             var cfIdMap = SyncCustomFieldDefinitions(analysis.Manifest.CustomFields);
-            var idsToDelete = new List<Guid>();
 
+            // Process tombstoned deletes BEFORE inserting recreated issues so that deleting
+            // and recreating an issue from the same Clash/Viewpoint in one sync package does
+            // not collide with UX_Issues_Source or UX_Issues_ViewpointReference.
+            var idsToDelete = new List<Guid>();
             foreach (var item in analysis.Items)
             {
                 if (!item.Included || item.Decision == SyncResolutionDecision.Skip)
@@ -654,6 +669,24 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
                     && item.Decision == SyncResolutionDecision.DeleteLocal)
                 {
                     idsToDelete.Add(item.IssueId);
+                }
+            }
+
+            if (idsToDelete.Count > 0)
+            {
+                _imageService.DeleteIssues(idsToDelete);
+                result.DeletedCount = idsToDelete.Count;
+            }
+
+            foreach (var item in analysis.Items)
+            {
+                if (!item.Included || item.Decision == SyncResolutionDecision.Skip)
+                {
+                    continue;
+                }
+
+                if (item.Kind == SyncItemActionKind.DeletedTombstone)
+                {
                     continue;
                 }
 
@@ -726,7 +759,13 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
                     var preferredIssueNumber = analysis.IsSameChannelPeer && rec.Issue.IssueNumber > 0
                         ? rec.Issue.IssueNumber
                         : (long?)null;
-                    _database.AddFromSync(newIssue, item.RemoteDisplayId, receipt, preferredIssueNumber, remoteCreatedBy);
+                    _database.AddFromSync(
+                        newIssue,
+                        item.RemoteDisplayId,
+                        receipt,
+                        preferredIssueNumber,
+                        remoteCreatedBy,
+                        allowDeletedSourceReuse: !foreign);
                     result.AddedCount++;
                     var assignedId = !string.IsNullOrWhiteSpace(item.PlannedAssignedDisplayId)
                         ? item.PlannedAssignedDisplayId
@@ -833,12 +872,6 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
                 }
             }
 
-            if (idsToDelete.Count > 0)
-            {
-                _imageService.DeleteIssues(idsToDelete);
-                result.DeletedCount = idsToDelete.Count;
-            }
-
             _database.RecordSyncLogEntry(new SyncHistoryEntry
             {
                 Id = selectionId,
@@ -846,7 +879,9 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
                 PartnerOrFile = string.IsNullOrWhiteSpace(analysis.Manifest.CreatedBy)
                     ? Path.GetFileName(analysis.PackageFilePath)
                     : analysis.Manifest.CreatedBy + " · " + Path.GetFileName(analysis.PackageFilePath),
-                PackageId = analysis.Manifest.PackageId.ToString("D"),
+                PackageId = isPartialAutoApply
+                    ? analysis.Manifest.PackageId.ToString("D") + ":partial"
+                    : analysis.Manifest.PackageId.ToString("D"),
                 OccurredAtUtc = DateTime.UtcNow,
                 WatermarkUtc = analysis.Manifest.CreatedAtUtc,
                 ItemSummary = string.Format(

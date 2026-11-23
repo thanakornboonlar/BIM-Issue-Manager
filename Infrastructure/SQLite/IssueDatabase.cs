@@ -686,6 +686,20 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
             return digest != null;
         }
 
+        internal bool HasCompletedSyncImport(Guid package)
+        {
+            if (package == Guid.Empty)
+            {
+                return false;
+            }
+
+            using var connection = OpenConnection();
+            using var command = connection.CreateCommand();
+            command.CommandText = "SELECT 1 FROM SyncHistoryLog WHERE Direction = 'Import' AND PackageId = @PackageId LIMIT 1;";
+            command.Parameters.AddWithValue("@PackageId", package.ToString("D"));
+            return command.ExecuteScalar() != null;
+        }
+
         internal void VerifyBcfTopic(Guid topic, string digest, bool register) =>
             VerifyDigest("BcfTopics", topic, digest, register, "BCF topic identity conflict for " + topic);
 
@@ -3112,9 +3126,15 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
             }
         }
 
-        public void AddFromSync(Issue issue, string remoteDisplayId) => AddFromSync(issue, remoteDisplayId, null, null, null);
+        public void AddFromSync(Issue issue, string remoteDisplayId) => AddFromSync(issue, remoteDisplayId, null, null, null, false);
 
-        internal void AddFromSync(Issue issue, string remoteDisplayId, Guid? receipt, long? preferredIssueNumber = null, string actorOverride = null)
+        internal void AddFromSync(
+            Issue issue,
+            string remoteDisplayId,
+            Guid? receipt,
+            long? preferredIssueNumber = null,
+            string actorOverride = null,
+            bool allowDeletedSourceReuse = false)
         {
             if (issue == null)
             {
@@ -3124,15 +3144,99 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
             using (var connection = OpenWriteConnection())
             using (var transaction = connection.BeginTransaction())
             {
+                if (allowDeletedSourceReuse
+                    && issue.SourceType != IssueSourceType.Manual
+                    && !string.IsNullOrWhiteSpace(issue.SourceReference))
+                {
+                    // Allow a peer's brand-new Issue GUID to reuse a Clash/Viewpoint source
+                    // whose prior issue was deleted, while keeping the old GUID tombstone intact.
+                    ReleaseDeletedSourceTombstone(
+                        connection,
+                        transaction,
+                        issue.SourceType,
+                        issue.SourceReference);
+
+                    // If a stale local issue (different GUID) still holds the same source link
+                    // because its tombstone was never received, detach its source link so the
+                    // recreated peer issue can be inserted cleanly without UX_Issues_Source failure.
+                    using (var detachCmd = connection.CreateCommand())
+                    {
+                        detachCmd.Transaction = transaction;
+                        detachCmd.CommandText =
+                            @"UPDATE Issues
+                              SET SourceType = 'Manual',
+                                  SourceReference = NULL
+                              WHERE Id <> @Id
+                                AND " + SourceMatchPredicate() + ";";
+                        detachCmd.Parameters.AddWithValue("@Id", issue.Id.ToString("D"));
+                        detachCmd.Parameters.AddWithValue("@SourceType", issue.SourceType.ToString());
+                        detachCmd.Parameters.AddWithValue(
+                            "@SourceReference",
+                            SourceIdentity.Normalize(issue.SourceType, issue.SourceReference));
+                        detachCmd.ExecuteNonQuery();
+                    }
+                }
+
+                var issueToInsert = issue;
+                if (allowDeletedSourceReuse && !string.IsNullOrWhiteSpace(issueToInsert.ViewpointReference))
+                {
+                    using (var vpCheck = connection.CreateCommand())
+                    {
+                        vpCheck.Transaction = transaction;
+                        vpCheck.CommandText = "SELECT 1 FROM Issues WHERE Id <> @Id AND ViewpointReference = @ViewpointReference LIMIT 1;";
+                        vpCheck.Parameters.AddWithValue("@Id", issueToInsert.Id.ToString("D"));
+                        vpCheck.Parameters.AddWithValue("@ViewpointReference", issueToInsert.ViewpointReference);
+                        if (vpCheck.ExecuteScalar() != null)
+                        {
+                            issueToInsert = new Issue(
+                                issueToInsert.Id,
+                                issueToInsert.Title,
+                                issueToInsert.Description,
+                                issueToInsert.Status,
+                                issueToInsert.Priority,
+                                issueToInsert.Assignee,
+                                issueToInsert.CreatedAtUtc,
+                                issueToInsert.UpdatedAtUtc,
+                                issueToInsert.SourceType,
+                                issueToInsert.SourceReference,
+                                null,
+                                issueToInsert.DueDate,
+                                issueToInsert.Level,
+                                issueToInsert.Location,
+                                issueToInsert.IssueNumber,
+                                issueToInsert.RootCause,
+                                issueToInsert.PinX,
+                                issueToInsert.PinY,
+                                issueToInsert.PinZ,
+                                issueToInsert.IssueType,
+                                issueToInsert.IssueSubtype,
+                                issueToInsert.StartDate,
+                                issueToInsert.IsPublished,
+                                issueToInsert.Watchers,
+                                issueToInsert.CustomFieldValues,
+                                issueToInsert.CoordinateMode,
+                                issueToInsert.PinMetersX,
+                                issueToInsert.PinMetersY,
+                                issueToInsert.PinMetersZ,
+                                issueToInsert.CameraPose,
+                                issueToInsert.ElementRefs,
+                                issueToInsert.CreatedBy,
+                                issueToInsert.UpdatedBy,
+                                issueToInsert.ClosedBy,
+                                issueToInsert.ClosedAtUtc);
+                        }
+                    }
+                }
+
                 var effectiveActor = !string.IsNullOrWhiteSpace(actorOverride)
                     ? actorOverride.Trim()
-                    : (!string.IsNullOrWhiteSpace(issue.CreatedBy) ? issue.CreatedBy.Trim() : GetActorName());
-                issue.StampActorsForCreate(effectiveActor);
-                var issueNumber = InsertIssueWithOptionalNumber(connection, transaction, issue, preferredIssueNumber);
-                var fieldNames = issue.CustomFieldValues != null && issue.CustomFieldValues.Count > 0
+                    : (!string.IsNullOrWhiteSpace(issueToInsert.CreatedBy) ? issueToInsert.CreatedBy.Trim() : GetActorName());
+                issueToInsert.StampActorsForCreate(effectiveActor);
+                var issueNumber = InsertIssueWithOptionalNumber(connection, transaction, issueToInsert, preferredIssueNumber);
+                var fieldNames = issueToInsert.CustomFieldValues != null && issueToInsert.CustomFieldValues.Count > 0
                     ? LoadCustomFieldNamesById(connection, transaction)
                     : null;
-                var changes = CreateCreationChanges(issue, fieldNames);
+                var changes = CreateCreationChanges(issueToInsert, fieldNames);
                 if (!string.IsNullOrWhiteSpace(remoteDisplayId))
                 {
                     changes.Add(new IssueHistoryChange(
@@ -3144,13 +3248,17 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
                 InsertHistory(
                     connection,
                     transaction,
-                    issue.Id,
+                    issueToInsert.Id,
                     IssueHistoryAction.Created,
-                    issue.CreatedBy,
-                    issue.CreatedAtUtc,
+                    issueToInsert.CreatedBy,
+                    issueToInsert.CreatedAtUtc,
                     changes, receipt);
                 transaction.Commit();
                 issue.AssignIssueNumber(issueNumber);
+                if (!ReferenceEquals(issueToInsert, issue))
+                {
+                    issueToInsert.AssignIssueNumber(issueNumber);
+                }
             }
         }
 
@@ -3595,7 +3703,10 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
                       AND (SourceReference = @SourceReference
                            OR (@SourceType = 'Clash'
                                AND @SourceReference LIKE 'ClashGroup/%'
-                               AND SourceReference = 'Clash/' || substr(@SourceReference, 12))))";
+                               AND SourceReference = 'Clash/' || substr(@SourceReference, 12))
+                           OR (@SourceType = 'Clash'
+                               AND @SourceReference LIKE 'Clash/%'
+                               AND SourceReference = 'ClashGroup/' || substr(@SourceReference, 7))))";
         }
 
         private static string FormatImageOrder(IEnumerable<Guid> imageIds)
