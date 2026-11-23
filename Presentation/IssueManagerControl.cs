@@ -3567,6 +3567,11 @@ namespace BIMIssueManager.AddIn.Presentation
 
         private void ActivityButton_Click(object sender, EventArgs e)
         {
+            if (IsControlDisposingOrDisposed())
+            {
+                return;
+            }
+
             if (_database == null)
             {
                 AttachToActiveDocument();
@@ -3584,52 +3589,64 @@ namespace BIMIssueManager.AddIn.Presentation
                 }
             }
 
-            IList<TeamActivityItem> activities = null;
-            IList<Issue> allIssues = null;
-            RunStorageAction(() =>
+            try
             {
-                EnsureActivityReadStore();
-                activities = _database.GetRecentTeamActivity(300);
-                allIssues = _database.GetAll();
-                _recentActivities = activities;
-                _latestActivityByIssue = _database.GetLatestActivityByIssue(activities);
-            });
-
-            if (activities == null)
-            {
-                return;
-            }
-
-            Guid? jumpIssueId = null;
-            bool readChanged = false;
-            using (var form = new TeamActivityForm(
-                activities,
-                allIssues ?? _allIssues,
-                _activityReadStore,
-                GetCurrentUserIdentityTokens(),
-                GetIssueThumbnail))
-            {
-                var dialogResult = form.ShowDialog(this);
-                readChanged = form.AnyReadStateChanged;
-                if (dialogResult == DialogResult.OK && form.SelectedJumpIssueId.HasValue)
+                IList<TeamActivityItem> activities = null;
+                IList<Issue> allIssues = null;
+                RunStorageAction(() =>
                 {
-                    jumpIssueId = form.SelectedJumpIssueId.Value;
+                    EnsureActivityReadStore();
+                    activities = _database.GetRecentTeamActivity(300);
+                    allIssues = _database.GetAll();
+                    _recentActivities = activities;
+                    _latestActivityByIssue = _database.GetLatestActivityByIssue(activities);
+                });
+
+                if (activities == null)
+                {
+                    return;
+                }
+
+                Guid? jumpIssueId = null;
+                bool readChanged = false;
+                using (var form = new TeamActivityForm(
+                    activities,
+                    allIssues ?? _allIssues,
+                    _activityReadStore,
+                    GetCurrentUserIdentityTokens(),
+                    GetIssueThumbnail))
+                {
+                    var dialogResult = form.ShowDialog(this);
+                    readChanged = form.AnyReadStateChanged;
+                    if (dialogResult == DialogResult.OK && form.SelectedJumpIssueId.HasValue)
+                    {
+                        jumpIssueId = form.SelectedJumpIssueId.Value;
+                    }
+                }
+
+                if (readChanged)
+                {
+                    UpdateActivityButtonBadge();
+                    _issueCardList?.Invalidate();
+                }
+
+                if (jumpIssueId.HasValue)
+                {
+                    SelectIssueFromPin(jumpIssueId.Value);
+                    if (_bindingSource.Current is Issue target)
+                    {
+                        GoToIssueViewpoint(target);
+                    }
                 }
             }
-
-            if (readChanged)
+            catch (Exception ex)
             {
-                UpdateActivityButtonBadge();
-                _issueCardList?.Invalidate();
-            }
-
-            if (jumpIssueId.HasValue)
-            {
-                SelectIssueFromPin(jumpIssueId.Value);
-                if (_bindingSource.Current is Issue target)
-                {
-                    GoToIssueViewpoint(target);
-                }
+                MessageBox.Show(
+                    this,
+                    ex.Message,
+                    Loc.Get("Common.AppTitle"),
+                    MessageBoxButtons.OK,
+                    MessageBoxIcon.Warning);
             }
         }
 

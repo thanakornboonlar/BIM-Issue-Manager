@@ -9,8 +9,10 @@
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="..\..\BIMIssueManager.AddIn.csproj" />
+    <Reference Include="System.Drawing" />
     <Reference Include="System.IO.Compression" />
     <Reference Include="System.IO.Compression.FileSystem" />
+    <Reference Include="System.Windows.Forms" />
     <Reference Include="Autodesk.Navisworks.Api">
       <HintPath>$(NavisworksDirectory)\Autodesk.Navisworks.Api.dll</HintPath>
       <Private>true</Private>

@@ -9,6 +9,7 @@ using BIMIssueManager.AddIn.Infrastructure.Activity;
 using BIMIssueManager.AddIn.Infrastructure.Backup;
 using BIMIssueManager.AddIn.Infrastructure.Clash;
 using BIMIssueManager.AddIn.Infrastructure.SQLite;
+using BIMIssueManager.AddIn.Presentation;
 using BIMIssueManager.AddIn.Presentation.Localization;
 
 namespace BIMIssueManager.RegressionTests
@@ -90,6 +91,7 @@ namespace BIMIssueManager.RegressionTests
                 }
             });
             RunPure("ActivityReadStateStore tracks peer unread badges and self actors", TestActivityReadStateStore);
+            RunPure("TeamActivityForm initializes, paints, and disposes cleanly", TestTeamActivityFormLifecycle);
             RunSqlite("Team activity feed queries creation, status, local comments, and synced comments", TestTeamActivityQueries);
             Console.WriteLine("RESULT: " + _passed + " passed, " + _failed + " failed");
             return _failed == 0 && _passed > 0 ? 0 : 1;
@@ -291,6 +293,93 @@ namespace BIMIssueManager.RegressionTests
 
                 reloaded.MarkAllRead(items, null);
                 Equal(0, reloaded.CountUnread(items, selfTokens));
+            }
+            finally
+            {
+                if (File.Exists(tempFile)) File.Delete(tempFile);
+            }
+        }
+
+        private static void TestTeamActivityFormLifecycle()
+        {
+            var tempFile = Path.Combine(Path.GetTempPath(), "bim_act_form_" + Guid.NewGuid().ToString("N") + ".xml");
+            try
+            {
+                var store = new ActivityReadStateStore("test_form", tempFile, DateTime.UtcNow.AddDays(-2));
+                var issue = new Issue(
+                    Guid.NewGuid(),
+                    "Test Pipe Clash",
+                    "Description",
+                    IssueStatus.InReview,
+                    IssuePriority.High,
+                    "Wichai",
+                    DateTime.UtcNow.AddHours(-1),
+                    DateTime.UtcNow.AddMinutes(-5),
+                    createdBy: "Somchai",
+                    updatedBy: "Wichai");
+                issue.AssignIssueNumber(42);
+
+                var activities = new[]
+                {
+                    new TeamActivityItem
+                    {
+                        ActivityId = Guid.NewGuid(),
+                        IssueId = issue.Id,
+                        IssueNumber = 42,
+                        IssueDisplayId = issue.DisplayId,
+                        IssueTitle = issue.Title,
+                        CurrentStatus = issue.Status,
+                        CurrentPriority = issue.Priority,
+                        Kind = TeamActivityKind.StatusChanged,
+                        Actor = "Wichai",
+                        OccurredAtUtc = DateTime.UtcNow.AddMinutes(-5),
+                        PreviousStatus = "Open",
+                        NewStatus = "InReview"
+                    },
+                    new TeamActivityItem
+                    {
+                        ActivityId = Guid.NewGuid(),
+                        IssueId = issue.Id,
+                        IssueNumber = 42,
+                        IssueDisplayId = issue.DisplayId,
+                        IssueTitle = issue.Title,
+                        CurrentStatus = issue.Status,
+                        CurrentPriority = issue.Priority,
+                        Kind = TeamActivityKind.Created,
+                        Actor = "Somchai",
+                        OccurredAtUtc = DateTime.UtcNow.AddHours(-1),
+                        NewStatus = "Open"
+                    }
+                };
+
+                Exception threadError = null;
+                var thread = new System.Threading.Thread(() =>
+                {
+                    try
+                    {
+                        using var form = new TeamActivityForm(
+                            activities,
+                            new[] { issue },
+                            store,
+                            new[] { "BestBall" },
+                            _ => null);
+                        form.Show();
+                        using var bmp = new System.Drawing.Bitmap(form.Width, form.Height);
+                        form.DrawToBitmap(bmp, new System.Drawing.Rectangle(0, 0, form.Width, form.Height));
+                        form.Close();
+                    }
+                    catch (Exception ex)
+                    {
+                        threadError = ex;
+                    }
+                });
+                thread.SetApartmentState(System.Threading.ApartmentState.STA);
+                thread.Start();
+                True(thread.Join(TimeSpan.FromSeconds(15)), "STA form render thread completed in time");
+                if (threadError != null)
+                {
+                    throw new Exception("TeamActivityForm failed: " + threadError, threadError);
+                }
             }
             finally
             {

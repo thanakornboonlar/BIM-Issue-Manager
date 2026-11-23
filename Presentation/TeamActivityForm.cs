@@ -40,6 +40,8 @@ namespace BIMIssueManager.AddIn.Presentation
         private ActivityPeriodKind _periodKind = ActivityPeriodKind.All;
         private string _actorFilter = string.Empty;
         private string _searchQuery = string.Empty;
+        private bool _suppressFilterEvents;
+        private SplitContainer _splitContainer;
 
         private Panel _kpiCreatedPanel;
         private Label _kpiCreatedValueLabel;
@@ -252,6 +254,7 @@ namespace BIMIssueManager.AddIn.Presentation
             UiTheme.StyleInput(_actorCombo);
             _actorCombo.SelectedIndexChanged += (s, e) =>
             {
+                if (_suppressFilterEvents) return;
                 _actorFilter = _actorCombo.SelectedIndex <= 0
                     ? string.Empty
                     : (_actorCombo.SelectedItem as string ?? string.Empty);
@@ -267,6 +270,7 @@ namespace BIMIssueManager.AddIn.Presentation
             UiTheme.StyleInput(_periodCombo);
             _periodCombo.SelectedIndexChanged += (s, e) =>
             {
+                if (_suppressFilterEvents) return;
                 if (_periodCombo.SelectedIndex == 0) _periodKind = ActivityPeriodKind.Today;
                 else if (_periodCombo.SelectedIndex == 1) _periodKind = ActivityPeriodKind.Last7Days;
                 else _periodKind = ActivityPeriodKind.All;
@@ -280,18 +284,19 @@ namespace BIMIssueManager.AddIn.Presentation
             filterPanel.Controls.Add(searchRow);
             filterPanel.Controls.Add(pillsFlow);
 
-            // Center 2-Pane SplitContainer
+            // Center 2-Pane SplitContainer (set Size before MinSize/SplitterDistance to avoid WinForms bounds exception)
             var split = new SplitContainer
             {
+                Size = new Size(940, 420),
                 Dock = DockStyle.Fill,
                 Orientation = Orientation.Vertical,
-                SplitterDistance = 525,
-                Panel1MinSize = 320,
-                Panel2MinSize = 260,
                 BackColor = UiTheme.Line
             };
+            _splitContainer = split;
+            ApplySafeSplitterDistance(split, 525, 320, 260);
             split.Panel1.BackColor = UiTheme.Canvas;
             split.Panel2.BackColor = UiTheme.Surface;
+            Shown += (s, e) => ApplySafeSplitterDistance(_splitContainer, 525, 320, 260);
 
             _feedListBox = new ListBox
             {
@@ -620,24 +625,58 @@ namespace BIMIssueManager.AddIn.Presentation
 
         private void PopulateActorAndPeriodCombos()
         {
-            _actorCombo.Items.Clear();
-            _actorCombo.Items.Add(Loc.Get("Activity.ActorAll"));
-            var distinctActors = _allActivities
-                .Select(a => a.Actor)
-                .Where(a => !string.IsNullOrWhiteSpace(a))
-                .Distinct(StringComparer.OrdinalIgnoreCase)
-                .OrderBy(a => a, StringComparer.CurrentCultureIgnoreCase);
-            foreach (var actor in distinctActors)
+            _suppressFilterEvents = true;
+            try
             {
-                _actorCombo.Items.Add(actor);
-            }
-            _actorCombo.SelectedIndex = 0;
+                _actorCombo.Items.Clear();
+                _actorCombo.Items.Add(Loc.Get("Activity.ActorAll"));
+                var distinctActors = _allActivities
+                    .Select(a => a.Actor)
+                    .Where(a => !string.IsNullOrWhiteSpace(a))
+                    .Distinct(StringComparer.OrdinalIgnoreCase)
+                    .OrderBy(a => a, StringComparer.CurrentCultureIgnoreCase);
+                foreach (var actor in distinctActors)
+                {
+                    _actorCombo.Items.Add(actor);
+                }
+                _actorCombo.SelectedIndex = 0;
 
-            _periodCombo.Items.Clear();
-            _periodCombo.Items.Add(Loc.Get("Activity.PeriodToday"));
-            _periodCombo.Items.Add(Loc.Get("Activity.Period7Days"));
-            _periodCombo.Items.Add(Loc.Get("Activity.PeriodAll"));
-            _periodCombo.SelectedIndex = 2; // All time by default so team never sees blank screen on Monday morning
+                _periodCombo.Items.Clear();
+                _periodCombo.Items.Add(Loc.Get("Activity.PeriodToday"));
+                _periodCombo.Items.Add(Loc.Get("Activity.Period7Days"));
+                _periodCombo.Items.Add(Loc.Get("Activity.PeriodAll"));
+                _periodCombo.SelectedIndex = 2; // All time by default so team never sees blank screen on Monday morning
+                _periodKind = ActivityPeriodKind.All;
+            }
+            finally
+            {
+                _suppressFilterEvents = false;
+            }
+        }
+
+        private static void ApplySafeSplitterDistance(
+            SplitContainer split,
+            int preferredDistance,
+            int preferredMin1,
+            int preferredMin2)
+        {
+            if (split == null || split.IsDisposed || split.Width <= 0)
+            {
+                return;
+            }
+
+            try
+            {
+                var min1 = Math.Min(preferredMin1, Math.Max(80, split.Width / 3));
+                var min2 = Math.Min(preferredMin2, Math.Max(80, split.Width / 3));
+                var maxDistance = Math.Max(min1, split.Width - min2 - split.SplitterWidth);
+                split.Panel1MinSize = min1;
+                split.Panel2MinSize = min2;
+                split.SplitterDistance = Math.Max(min1, Math.Min(preferredDistance, maxDistance));
+            }
+            catch
+            {
+            }
         }
 
         private void SetFilterKind(ActivityFilterKind kind)
@@ -976,15 +1015,13 @@ namespace BIMIssueManager.AddIn.Presentation
                         g.FillPath(fill, path);
                     }
 
-                    using (var prevClip = g.Clip)
+                    var clipState = g.Save();
+                    g.SetClip(path, CombineMode.Intersect);
+                    using (var accent = new SolidBrush(stripeColor))
                     {
-                        g.SetClip(path, CombineMode.Intersect);
-                        using (var accent = new SolidBrush(stripeColor))
-                        {
-                            g.FillRectangle(accent, new Rectangle(card.X, card.Y, 4, card.Height));
-                        }
-                        g.Clip = prevClip;
+                        g.FillRectangle(accent, new Rectangle(card.X, card.Y, 4, card.Height));
                     }
+                    g.Restore(clipState);
 
                     using (var border = new Pen(selected ? UiTheme.Brand : UiTheme.Line, selected ? 1.5f : 1f))
                     {
@@ -1010,7 +1047,7 @@ namespace BIMIssueManager.AddIn.Presentation
                 var contentRight = card.Right - 10;
                 var relText = Loc.FormatRelativeTime(item.OccurredAtUtc);
                 var relWidth = Math.Min(110, TextRenderer.MeasureText(g, relText, UiTheme.SmallBoldFont).Width + 4);
-                var relRect = new Rectangle(contentRight - relWidth, card.Y + 8, relWidth, 18);
+                var relRect = new Rectangle(Math.Max(contentLeft, contentRight - relWidth), card.Y + 8, Math.Max(1, relWidth), 18);
                 TextRenderer.DrawText(
                     g,
                     relText,
@@ -1020,8 +1057,9 @@ namespace BIMIssueManager.AddIn.Presentation
                     TextFormatFlags.Right | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
 
                 var actorAreaRight = relRect.X - 6;
+                var availActorWidth = Math.Max(1, actorAreaRight - contentLeft);
                 var actorName = string.IsNullOrWhiteSpace(item.Actor) ? "User" : item.Actor;
-                var actorWidth = Math.Min(Math.Max(40, actorAreaRight - contentLeft), TextRenderer.MeasureText(g, actorName, UiTheme.EmphasizedFont).Width + 4);
+                var actorWidth = Math.Max(1, Math.Min(availActorWidth, TextRenderer.MeasureText(g, actorName, UiTheme.EmphasizedFont).Width + 4));
                 TextRenderer.DrawText(
                     g,
                     actorName,
@@ -1083,6 +1121,11 @@ namespace BIMIssueManager.AddIn.Presentation
         {
             if (disposing)
             {
+                if (_previewPictureBox != null)
+                {
+                    _previewPictureBox.Image = null;
+                }
+
                 _itemBuffer.Dispose();
             }
 

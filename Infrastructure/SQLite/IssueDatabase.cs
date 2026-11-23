@@ -2866,19 +2866,32 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
                     {
                         while (reader.Read())
                         {
-                            var entryId = Guid.Parse(reader.GetString(0));
+                            if (!Guid.TryParse(reader.IsDBNull(0) ? string.Empty : reader.GetString(0), out var entryId))
+                            {
+                                continue;
+                            }
+
                             if (entryId != currentEntryId)
                             {
                                 flushEntry();
+                                if (!Guid.TryParse(reader.IsDBNull(1) ? string.Empty : reader.GetString(1), out var parsedIssueId))
+                                {
+                                    currentEntryId = Guid.Empty;
+                                    continue;
+                                }
+
                                 currentEntryId = entryId;
-                                currentIssueId = Guid.Parse(reader.GetString(1));
-                                currentAction = ParseEnum<IssueHistoryAction>(reader.GetString(2));
+                                currentIssueId = parsedIssueId;
+                                var rawAction = reader.IsDBNull(2) ? string.Empty : reader.GetString(2);
+                                currentAction = Enum.TryParse(rawAction, true, out IssueHistoryAction parsedAction)
+                                    ? parsedAction
+                                    : IssueHistoryAction.Updated;
                                 currentActor = reader.IsDBNull(3) ? string.Empty : reader.GetString(3);
-                                currentUtc = ParseUtc(reader.GetString(4));
+                                currentUtc = reader.IsDBNull(4) ? DateTime.UtcNow : ParseUtc(reader.GetString(4));
                                 currentChanges = new List<IssueHistoryChange>();
                             }
 
-                            if (!reader.IsDBNull(5))
+                            if (!reader.IsDBNull(5) && !string.IsNullOrWhiteSpace(reader.GetString(5)))
                             {
                                 currentChanges.Add(new IssueHistoryChange(
                                     reader.GetString(5),

@@ -43,3 +43,4 @@ d:\BIMIssueMangement\Revit\bin\Release\net10.0-windows\System.IO.Pipelines.dll
 d:\BIMIssueMangement\Revit\bin\Release\net10.0-windows\System.Formats.Nrbf.dll
 d:\BIMIssueMangement\Revit\bin\Release\net10.0-windows\System.Net.Quic.dll
 d:\BIMIssueMangement\Revit\bin\Release\net10.0-windows\System.Data.SQLite.xml
+D:\BIMIssueMangement\Revit\obj\Release\net10.0-windows\BIMIssueManager.Revit.sourcelink.json
