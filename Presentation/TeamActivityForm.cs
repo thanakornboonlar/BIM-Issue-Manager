@@ -69,6 +69,7 @@ namespace BIMIssueManager.AddIn.Presentation
         private Label _previewTitleLabel;
         private PillLabel _previewStatusPill;
         private PillLabel _previewPriorityPill;
+        private Panel _previewImgHost;
         private PictureBox _previewPictureBox;
         private Label _previewNoImageLabel;
         private Panel _previewSpotlightPanel;
@@ -77,6 +78,8 @@ namespace BIMIssueManager.AddIn.Presentation
         private Label _previewSpotlightDetail;
         private TextBox _previewDescBox;
         private Label _previewMetaLabel;
+        private Label _previewEmptyStateLabel;
+        private Panel _previewContentHost;
 
         private Label _countSummaryLabel;
         private Button _markAllReadButton;
@@ -107,9 +110,9 @@ namespace BIMIssueManager.AddIn.Presentation
 
             Text = Loc.Get("Activity.WindowTitle");
             StartPosition = FormStartPosition.CenterParent;
-            Width = 960;
-            Height = 640;
-            MinimumSize = new Size(780, 500);
+            Width = 980;
+            Height = 680;
+            MinimumSize = new Size(800, 540);
             KeyPreview = true;
             UiTheme.ApplyForm(this);
 
@@ -162,15 +165,16 @@ namespace BIMIssueManager.AddIn.Presentation
             var kpiHost = new TableLayoutPanel
             {
                 Dock = DockStyle.Top,
-                Height = 68,
+                Height = 90,
                 ColumnCount = 3,
                 RowCount = 1,
                 BackColor = UiTheme.Canvas,
-                Padding = new Padding(10, 8, 10, 4)
+                Padding = new Padding(10, 8, 10, 8)
             };
             kpiHost.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 33.33f));
             kpiHost.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 33.33f));
             kpiHost.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 33.34f));
+            kpiHost.RowStyles.Add(new RowStyle(SizeType.Percent, 100f));
 
             _kpiCreatedPanel = CreateKpiCard(
                 Loc.Get("Activity.KpiCreatedToday"),
@@ -199,16 +203,16 @@ namespace BIMIssueManager.AddIn.Presentation
             var filterPanel = new Panel
             {
                 Dock = DockStyle.Top,
-                Height = 68,
+                Height = 76,
                 BackColor = UiTheme.Surface,
-                Padding = new Padding(10, 6, 10, 6)
+                Padding = new Padding(10, 6, 10, 8)
             };
             filterPanel.Paint += (s, e) => UiTheme.DrawBottomBorder(e.Graphics, filterPanel.ClientSize);
 
             var pillsFlow = new FlowLayoutPanel
             {
                 Dock = DockStyle.Top,
-                Height = 30,
+                Height = 32,
                 WrapContents = false,
                 BackColor = UiTheme.Surface,
                 Margin = new Padding(0)
@@ -302,7 +306,7 @@ namespace BIMIssueManager.AddIn.Presentation
             {
                 Dock = DockStyle.Fill,
                 DrawMode = DrawMode.OwnerDrawFixed,
-                ItemHeight = 76,
+                ItemHeight = 82,
                 BorderStyle = BorderStyle.None,
                 IntegralHeight = false,
                 BackColor = UiTheme.Canvas
@@ -345,7 +349,8 @@ namespace BIMIssueManager.AddIn.Presentation
             {
                 Text = Loc.Get("Activity.MarkAllRead"),
                 AutoSize = true,
-                Dock = DockStyle.Left
+                Dock = DockStyle.Left,
+                UseMnemonic = false
             };
             UiTheme.StyleActionButton(_markAllReadButton);
             _markAllReadButton.Click += (s, e) => MarkAllAsRead();
@@ -357,7 +362,8 @@ namespace BIMIssueManager.AddIn.Presentation
                 TextAlign = ContentAlignment.MiddleLeft,
                 Padding = new Padding(10, 0, 10, 0),
                 Font = UiTheme.SmallFont,
-                ForeColor = UiTheme.Ink2
+                ForeColor = UiTheme.Ink2,
+                UseMnemonic = false
             };
 
             var rightBtns = new FlowLayoutPanel
@@ -370,11 +376,16 @@ namespace BIMIssueManager.AddIn.Presentation
                 BackColor = Color.Transparent
             };
 
-            _closeButton = new Button { Text = Loc.Get("Activity.CloseButton") };
+            _closeButton = new Button { Text = Loc.Get("Activity.CloseButton"), UseMnemonic = false };
             UiTheme.StyleActionButton(_closeButton);
             _closeButton.Click += (s, e) => Close();
 
-            _jumpButton = new Button { Text = Loc.Format("Activity.JumpButton", "Issue"), Enabled = false };
+            _jumpButton = new Button
+            {
+                Text = Loc.Format("Activity.JumpButton", "Issue"),
+                Enabled = false,
+                UseMnemonic = false
+            };
             UiTheme.StylePrimaryButton(_jumpButton);
             _jumpButton.Click += (s, e) => RequestJumpSelected();
 
@@ -404,8 +415,8 @@ namespace BIMIssueManager.AddIn.Presentation
             {
                 Dock = DockStyle.Fill,
                 BackColor = UiTheme.Surface,
-                Margin = new Padding(3, 0, 3, 0),
-                Padding = new Padding(10, 6, 10, 6),
+                Margin = new Padding(4, 0, 4, 0),
+                Padding = new Padding(12, 7, 10, 7),
                 Cursor = Cursors.Hand
             };
             card.Paint += (s, e) =>
@@ -422,24 +433,40 @@ namespace BIMIssueManager.AddIn.Presentation
                 }
             };
 
+            var layout = new TableLayoutPanel
+            {
+                Dock = DockStyle.Fill,
+                ColumnCount = 2,
+                RowCount = 2,
+                BackColor = Color.Transparent,
+                Cursor = Cursors.Hand
+            };
+            layout.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+            layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
+            layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 18f));
+            layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100f));
+
             var capLbl = new Label
             {
-                Dock = DockStyle.Top,
-                Height = 14,
+                Dock = DockStyle.Fill,
                 Text = caption,
                 Font = UiTheme.MicroBoldFont,
                 ForeColor = accentColor,
-                Cursor = Cursors.Hand
+                TextAlign = ContentAlignment.MiddleLeft,
+                Cursor = Cursors.Hand,
+                UseMnemonic = false
             };
             valueLabel = new Label
             {
-                Dock = DockStyle.Left,
-                Width = 44,
+                AutoSize = true,
+                Dock = DockStyle.Fill,
                 Text = "0",
-                Font = UiTheme.HeadingFont,
+                Font = UiTheme.TitleFont,
                 ForeColor = UiTheme.Ink,
                 TextAlign = ContentAlignment.MiddleLeft,
-                Cursor = Cursors.Hand
+                Margin = new Padding(0, 0, 8, 0),
+                Cursor = Cursors.Hand,
+                UseMnemonic = false
             };
             subLabel = new Label
             {
@@ -453,22 +480,22 @@ namespace BIMIssueManager.AddIn.Presentation
                 UseMnemonic = false
             };
 
-            var bottomRow = new Panel { Dock = DockStyle.Fill, BackColor = Color.Transparent, Cursor = Cursors.Hand };
-            bottomRow.Controls.Add(subLabel);
-            bottomRow.Controls.Add(valueLabel);
+            layout.Controls.Add(capLbl, 0, 0);
+            layout.SetColumnSpan(capLbl, 2);
+            layout.Controls.Add(valueLabel, 0, 1);
+            layout.Controls.Add(subLabel, 1, 1);
 
             EventHandler toggle = (s, e) =>
             {
                 SetFilterKind(_filterKind == clickFilter ? ActivityFilterKind.All : clickFilter);
             };
             card.Click += toggle;
+            layout.Click += toggle;
             capLbl.Click += toggle;
-            bottomRow.Click += toggle;
             valueLabel.Click += toggle;
             subLabel.Click += toggle;
 
-            card.Controls.Add(bottomRow);
-            card.Controls.Add(capLbl);
+            card.Controls.Add(layout);
             return card;
         }
 
@@ -482,7 +509,18 @@ namespace BIMIssueManager.AddIn.Presentation
 
         private void BuildPreviewPane(Control host)
         {
-            var container = new Panel
+            _previewEmptyStateLabel = new Label
+            {
+                Dock = DockStyle.Fill,
+                Text = Loc.Get("Activity.EmptyList"),
+                TextAlign = ContentAlignment.MiddleCenter,
+                Font = UiTheme.BodyFont,
+                ForeColor = UiTheme.Ink3,
+                BackColor = UiTheme.Surface,
+                Visible = false
+            };
+
+            _previewContentHost = new Panel
             {
                 Dock = DockStyle.Fill,
                 Padding = new Padding(12),
@@ -490,14 +528,15 @@ namespace BIMIssueManager.AddIn.Presentation
                 AutoScroll = true
             };
 
-            var topBar = new Panel { Dock = DockStyle.Top, Height = 24, BackColor = UiTheme.Surface };
+            var topBar = new Panel { Dock = DockStyle.Top, Height = 26, BackColor = UiTheme.Surface };
             _previewHeaderLabel = new Label
             {
                 Dock = DockStyle.Left,
                 AutoSize = true,
                 Font = UiTheme.SmallBoldFont,
                 ForeColor = UiTheme.Ink3,
-                Text = "PREVIEW"
+                Text = "PREVIEW",
+                UseMnemonic = false
             };
             var pillsFlow = new FlowLayoutPanel
             {
@@ -523,12 +562,17 @@ namespace BIMIssueManager.AddIn.Presentation
                 UseMnemonic = false
             };
 
-            var imgHost = new Panel
+            _previewImgHost = new Panel
             {
                 Dock = DockStyle.Top,
-                Height = 148,
-                BackColor = UiTheme.NeutralSoft,
-                Margin = new Padding(0, 4, 0, 8)
+                Height = 152,
+                BackColor = UiTheme.Surface,
+                Padding = new Padding(0, 4, 0, 8)
+            };
+            var imgBorder = new Panel
+            {
+                Dock = DockStyle.Fill,
+                BackColor = UiTheme.NeutralSoft
             };
             _previewPictureBox = new PictureBox
             {
@@ -544,16 +588,22 @@ namespace BIMIssueManager.AddIn.Presentation
                 Font = UiTheme.SmallBoldFont,
                 ForeColor = UiTheme.Ink3
             };
-            imgHost.Controls.Add(_previewNoImageLabel);
-            imgHost.Controls.Add(_previewPictureBox);
+            imgBorder.Controls.Add(_previewNoImageLabel);
+            imgBorder.Controls.Add(_previewPictureBox);
+            _previewImgHost.Controls.Add(imgBorder);
 
-            _previewSpotlightPanel = new Panel
+            var spotlightWrapper = new Panel
             {
                 Dock = DockStyle.Top,
-                Height = 58,
+                Height = 68,
+                BackColor = UiTheme.Surface,
+                Padding = new Padding(0, 0, 0, 8)
+            };
+            _previewSpotlightPanel = new Panel
+            {
+                Dock = DockStyle.Fill,
                 BackColor = UiTheme.BrandSoft,
-                Padding = new Padding(10, 6, 10, 6),
-                Margin = new Padding(0, 8, 0, 8)
+                Padding = new Padding(10, 6, 10, 6)
             };
             _previewAvatarBox = new Panel
             {
@@ -567,7 +617,7 @@ namespace BIMIssueManager.AddIn.Presentation
                 if (current != null)
                 {
                     var size = 30;
-                    var rect = new Rectangle(2, ( _previewAvatarBox.Height - size) / 2, size, size);
+                    var rect = new Rectangle(2, (_previewAvatarBox.Height - size) / 2, size, size);
                     UiTheme.DrawActorAvatar(e.Graphics, rect, current.Actor, UiTheme.EmphasizedFont);
                 }
             };
@@ -577,7 +627,8 @@ namespace BIMIssueManager.AddIn.Presentation
                 Dock = DockStyle.Top,
                 Height = 16,
                 Font = UiTheme.MicroBoldFont,
-                ForeColor = UiTheme.BrandDark
+                ForeColor = UiTheme.BrandDark,
+                UseMnemonic = false
             };
             _previewSpotlightDetail = new Label
             {
@@ -591,15 +642,16 @@ namespace BIMIssueManager.AddIn.Presentation
             spotlightTexts.Controls.Add(_previewSpotlightTitle);
             _previewSpotlightPanel.Controls.Add(spotlightTexts);
             _previewSpotlightPanel.Controls.Add(_previewAvatarBox);
+            spotlightWrapper.Controls.Add(_previewSpotlightPanel);
 
             _previewMetaLabel = new Label
             {
                 Dock = DockStyle.Top,
-                Height = 42,
+                Height = 40,
                 Font = UiTheme.SmallFont,
                 ForeColor = UiTheme.Ink2,
                 UseMnemonic = false,
-                Padding = new Padding(0, 6, 0, 4)
+                Padding = new Padding(0, 2, 0, 6)
             };
 
             _previewDescBox = new TextBox
@@ -614,13 +666,14 @@ namespace BIMIssueManager.AddIn.Presentation
                 Font = UiTheme.SmallFont
             };
 
-            container.Controls.Add(_previewDescBox);
-            container.Controls.Add(_previewMetaLabel);
-            container.Controls.Add(_previewSpotlightPanel);
-            container.Controls.Add(imgHost);
-            container.Controls.Add(_previewTitleLabel);
-            container.Controls.Add(topBar);
-            host.Controls.Add(container);
+            _previewContentHost.Controls.Add(_previewDescBox);
+            _previewContentHost.Controls.Add(_previewMetaLabel);
+            _previewContentHost.Controls.Add(spotlightWrapper);
+            _previewContentHost.Controls.Add(_previewImgHost);
+            _previewContentHost.Controls.Add(_previewTitleLabel);
+            _previewContentHost.Controls.Add(topBar);
+            host.Controls.Add(_previewContentHost);
+            host.Controls.Add(_previewEmptyStateLabel);
         }
 
         private void PopulateActorAndPeriodCombos()
@@ -809,16 +862,15 @@ namespace BIMIssueManager.AddIn.Presentation
             if (item == null)
             {
                 _jumpButton.Enabled = false;
-                _previewHeaderLabel.Text = "PREVIEW";
-                _previewTitleLabel.Text = string.Empty;
-                _previewStatusPill.SetPill(string.Empty, UiTheme.Ink2, UiTheme.NeutralSoft);
-                _previewPriorityPill.SetPill(string.Empty, UiTheme.Ink2, UiTheme.NeutralSoft);
+                _jumpButton.Text = Loc.Format("Activity.JumpButton", "Issue");
+                _previewContentHost.Visible = false;
+                _previewEmptyStateLabel.Visible = true;
                 _previewPictureBox.Image = null;
-                _previewNoImageLabel.Visible = true;
-                _previewDescBox.Text = string.Empty;
-                _previewMetaLabel.Text = string.Empty;
                 return;
             }
+
+            _previewEmptyStateLabel.Visible = false;
+            _previewContentHost.Visible = true;
 
             _issuesById.TryGetValue(item.IssueId, out var issue);
             var displayId = !string.IsNullOrWhiteSpace(item.IssueDisplayId)

@@ -47,7 +47,7 @@ namespace BIMIssueManager.AddIn.Presentation
             BorderStyle = BorderStyle.None;
             IntegralHeight = false;
             BackColor = UiTheme.Canvas;
-            ItemHeight = 108;
+            ItemHeight = 114;
             SelectionMode = SelectionMode.One;
             SetStyle(ControlStyles.ResizeRedraw, true);
         }
@@ -64,7 +64,7 @@ namespace BIMIssueManager.AddIn.Presentation
         /// <summary>Card height for Compact / Normal / Relaxed row density.</summary>
         public void SetDensity(int densityIndex)
         {
-            var heights = new[] { 92, 108, 122 };
+            var heights = new[] { 98, 114, 130 };
             var height = heights[Math.Max(0, Math.Min(2, densityIndex))];
             if (ItemHeight != height)
             {
