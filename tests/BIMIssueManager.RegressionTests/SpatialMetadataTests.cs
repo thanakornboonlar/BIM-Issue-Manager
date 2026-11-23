@@ -390,6 +390,39 @@ namespace BIMIssueManager.RegressionTests
                 Equal(1, pullB2.UpdatedCount);
                 Equal(31.25, dbB.GetAll().Single().CameraPose.PosX);
 
+                // Peer A moves pin onto a new Revit element via Update pin (SetPinPosition + SetElementRefs + TouchUpdatedAt)
+                Thread.Sleep(30);
+                var movedRefs = new[]
+                {
+                    new IssueElementRef
+                    {
+                        Role = "Primary",
+                        SourceModelFile = "02-ST_For Shop Drawing.rvt",
+                        RevitElementId = 3068584L,
+                        CategoryName = "Structural Framing",
+                        ElementName = "LC-150x50x20x3.2mm"
+                    }
+                };
+                var latestOnA = dbA.GetAll().Single();
+                latestOnA.SetPinPosition(40.5, 22.0, 9.5);
+                latestOnA.SetPinMeters(40.5, 22.0, 9.5);
+                latestOnA.SetElementRefs(movedRefs);
+                latestOnA.TouchUpdatedAt();
+                dbA.Update(latestOnA);
+                True(coordA.PushPendingNow(false), "Peer A pushed updated pin and ElementRefs");
+
+                Thread.Sleep(25);
+                var pullB3 = coordB.PullPendingNow();
+                Equal(1, pullB3.UpdatedCount);
+                var afterPinMoveOnB = dbB.GetAll().Single();
+                Equal(1, afterPinMoveOnB.ElementRefs.Count);
+                Equal(3068584L, afterPinMoveOnB.ElementRefs[0].RevitElementId.Value);
+                True(afterPinMoveOnB.PinX.HasValue && Math.Abs(afterPinMoveOnB.PinX.Value - 40.5) < 1e-6, "Peer B received moved PinX");
+                True(afterPinMoveOnB.HasPinMeters && Math.Abs(afterPinMoveOnB.PinMetersX.Value - 40.5) < 1e-6, "Peer B received moved PinMetersX");
+
+                // Restore refsA for legacy partial manifest check below
+                refsA = movedRefs;
+
                 // Legacy/partial manifest omitting Camera and ElementRefs does NOT wipe local spatial metadata
                 Thread.Sleep(30);
                 var refreshedOnB = dbB.GetAll().Single();

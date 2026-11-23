@@ -70,7 +70,7 @@ namespace BIMIssueManager.AddIn.Revit.Spatial
                 if (matchesHost)
                 {
                     var hostElem = ResolveElement(hostDoc, itemRef);
-                    if (hostElem != null)
+                    if (hostElem != null && IsPhysicalModelElement(hostElem))
                     {
                         var key = "HOST:" + hostElem.Id.Value;
                         if (seenKeys.Add(key))
@@ -100,7 +100,7 @@ namespace BIMIssueManager.AddIn.Revit.Spatial
                     }
 
                     var linkElem = ResolveElement(link.Doc, itemRef);
-                    if (linkElem != null)
+                    if (linkElem != null && IsPhysicalModelElement(linkElem))
                     {
                         var key = "LINK:" + link.Instance.Id.Value + ":" + linkElem.Id.Value;
                         if (seenKeys.Add(key))
@@ -266,6 +266,14 @@ namespace BIMIssueManager.AddIn.Revit.Spatial
             }
         }
 
+        private static bool IsPhysicalModelElement(Element candidate)
+        {
+            return candidate != null
+                && !(candidate is ElementType)
+                && !(candidate is Autodesk.Revit.DB.View)
+                && !(candidate is Autodesk.Revit.DB.Material);
+        }
+
         private static bool TryResolveModelFallbackElement(
             Document doc,
             IssueElementRef itemRef,
@@ -278,7 +286,7 @@ namespace BIMIssueManager.AddIn.Revit.Spatial
             score = 0;
 
             var candidate = ResolveElement(doc, itemRef);
-            if (candidate == null || candidate is ElementType || candidate is Autodesk.Revit.DB.View)
+            if (!IsPhysicalModelElement(candidate))
             {
                 return false;
             }

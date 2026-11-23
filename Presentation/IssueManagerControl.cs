@@ -4299,7 +4299,7 @@ namespace BIMIssueManager.AddIn.Presentation
                 ShowImageMargin = false
             };
 
-            var pickPinItem = new ToolStripMenuItem(Loc.Get("Menu.New.PickPin"));
+            var pickPinItem = new ToolStripMenuItem(Loc.Get("Menu.New.PickPin").Replace("&", "&&"));
             pickPinItem.Click += (sender, args) => StartNewIssuePinPlacement();
 
             var directFormItem = new ToolStripMenuItem(Loc.Get("Menu.New.DirectForm"));
@@ -4317,7 +4317,7 @@ namespace BIMIssueManager.AddIn.Presentation
                 {
                     var selectedTemplate = tpl.Clone();
                     var tplItem = new ToolStripMenuItem(selectedTemplate.Name);
-                    var pickItem = new ToolStripMenuItem(Loc.Get("Menu.New.PickPin"));
+                    var pickItem = new ToolStripMenuItem(Loc.Get("Menu.New.PickPin").Replace("&", "&&"));
                     pickItem.Click += (s, e) => StartNewIssuePinPlacement(selectedTemplate);
                     var formItem = new ToolStripMenuItem(Loc.Get("Menu.New.DirectForm"));
                     formItem.Click += (s, e) => OpenNewIssueEditorDirect(selectedTemplate);
@@ -7312,7 +7312,11 @@ namespace BIMIssueManager.AddIn.Presentation
                 return;
             }
 
-            SaveIssuePinCoordinate(issue, x, y, z, sourceLabel);
+            var selectedRefs = NavisworksSpatialExtractor.ExtractFromModelItems(
+                document.CurrentSelection?.SelectedItems,
+                "Primary",
+                16);
+            SaveIssuePinCoordinate(issue, x, y, z, sourceLabel, selectedRefs);
         }
 
         private void SaveIssuePinCoordinate(
@@ -7350,18 +7354,15 @@ namespace BIMIssueManager.AddIn.Presentation
                 if (pickedElementRefs != null)
                 {
                     var normalizedPicked = SpatialMetadataSerializer.NormalizeElementRefs(pickedElementRefs);
-                    var existingHasNumeric = issue.ElementRefs != null
-                        && issue.ElementRefs.Any(r => r != null && r.RevitElementId.HasValue && r.RevitElementId.Value > 0);
-                    var pickedHasNumeric = normalizedPicked.Any(r => r != null && r.RevitElementId.HasValue && r.RevitElementId.Value > 0);
-                    if (normalizedPicked.Count > 0
-                        && (!(issue.SourceType == IssueSourceType.Clash && issue.ElementRefs != null && issue.ElementRefs.Count > 0)
-                            || (!existingHasNumeric && pickedHasNumeric)))
+                    if (normalizedPicked.Count > 0)
                     {
                         issue.SetElementRefs(normalizedPicked);
                     }
                 }
 
+                issue.TouchUpdatedAt();
                 _database.Update(issue);
+                _oneDriveSyncCoordinator?.MarkLocalDirtyAndSchedulePush();
                 IssuePinOverlayStore.IsEnabled = true;
                 ReloadIssues(issue.Id);
                 if (_statusInfoLabel != null)

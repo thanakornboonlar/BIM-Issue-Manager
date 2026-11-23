@@ -640,6 +640,12 @@ namespace BIMIssueManager.AddIn.Domain
             ElementRefs = SpatialMetadataSerializer.NormalizeElementRefs(elementRefs);
         }
 
+        public void TouchUpdatedAt(DateTime? utcNow = null)
+        {
+            var next = (utcNow ?? DateTime.UtcNow).ToUniversalTime();
+            UpdatedAtUtc = next > UpdatedAtUtc ? next : UpdatedAtUtc.AddMilliseconds(1);
+        }
+
         public void CopySpatialMetadataFrom(Issue source)
         {
             if (source == null)

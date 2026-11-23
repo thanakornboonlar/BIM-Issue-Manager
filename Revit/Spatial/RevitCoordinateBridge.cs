@@ -310,8 +310,34 @@ namespace BIMIssueManager.AddIn.Revit.Spatial
 
                 if (targetSectionBox != null && issueView != null)
                 {
+                    if (opts.SelectMatchedElements && hostIds.Count > 0)
+                    {
+                        try
+                        {
+                            uidoc.ShowElements(hostIds);
+                        }
+                        catch
+                        {
+                        }
+                    }
+
                     var activeUiView = uidoc.GetOpenUIViews().FirstOrDefault(v => v.ViewId == issueView.Id);
-                    activeUiView?.ZoomAndCenterRectangle(targetSectionBox.Min, targetSectionBox.Max);
+                    try
+                    {
+                        activeUiView?.ZoomToFit();
+                    }
+                    catch
+                    {
+                        activeUiView?.ZoomAndCenterRectangle(targetSectionBox.Min, targetSectionBox.Max);
+                    }
+
+                    try
+                    {
+                        uidoc.RefreshActiveView();
+                    }
+                    catch
+                    {
+                    }
                 }
                 else if (opts.SelectMatchedElements && hostIds.Count > 0)
                 {
@@ -328,9 +354,20 @@ namespace BIMIssueManager.AddIn.Revit.Spatial
                         "Issue has no Element IDs, 3D Pin, or Camera coordinates yet.");
                 }
 
-                var msg = hostIds.Count > 0 || linkCount > 0
-                    ? $"Matched {hostIds.Count} host + {linkCount} link element(s)."
-                    : $"Zoomed to 3D Section Box ({coordMode}).";
+                string msg;
+                if (hostIds.Count > 0 || linkCount > 0)
+                {
+                    msg = $"Matched {hostIds.Count} host + {linkCount} link element(s).";
+                }
+                else if (issue.ElementRefs != null && issue.ElementRefs.Count > 0)
+                {
+                    msg = $"Element ID not found in active model — zoomed to 3D coordinates ({coordMode}).";
+                }
+                else
+                {
+                    msg = $"Zoomed to 3D Section Box ({coordMode}).";
+                }
+
                 return new HostJumpResult(true, hostIds.Count, linkCount, usedPinFallback, msg);
             }
             catch (Exception ex)

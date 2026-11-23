@@ -428,15 +428,47 @@ namespace BIMIssueManager.AddIn.Infrastructure.Spatial
                 string resolvedUniqueId = string.Empty;
 
                 var current = liveItem;
+                ModelItem leafFallbackNode = null;
+                long? leafFallbackId = null;
+                ModelItem collectionFallbackNode = null;
+                long? collectionFallbackId = null;
                 for (int hop = 0; hop < MaxAncestorHops && current != null; hop++, current = current.Parent)
                 {
-                    // Skip Level/Layer nodes so we never substitute a Revit Level's Element ID for a clashing element.
-                    if (!current.IsLayer && TryReadRevitElementIdFromItem(current, out var candidateId))
+                    if (current.IsLayer || current.HasModel)
+                    {
+                        break;
+                    }
+
+                    var isCollection = string.Equals(current.ClassName, "LcRevitCollection", StringComparison.OrdinalIgnoreCase);
+                    if (isCollection && elementNode != null)
+                    {
+                        // Reached Family Type / Family / Category container above the outermost element instance.
+                        break;
+                    }
+
+                    var isInstanceNode = !isCollection && IsRevitElementInstanceNode(current);
+
+                    // Priority 1: Outermost Revit Element Instance (LcRevitComposite / IsComposite / has Revit "Element" tab)
+                    // below LcRevitCollection. Keep climbing if a nested sub-component sits under a parent LcRevitComposite.
+                    if (isInstanceNode && TryReadRevitElementIdFromItem(current, out var instanceId))
                     {
                         elementNode = current;
-                        resolvedElementId = candidateId;
+                        resolvedElementId = instanceId;
                         resolvedUniqueId = ReadUniqueIdOrGuidFromItem(current);
-                        break;
+                    }
+
+                    if (!isCollection && leafFallbackNode == null
+                        && TryReadRevitElementIdFromItem(current, out var leafId))
+                    {
+                        leafFallbackNode = current;
+                        leafFallbackId = leafId;
+                    }
+
+                    if (isCollection && collectionFallbackNode == null
+                        && TryReadRevitElementIdFromItem(current, out var colId))
+                    {
+                        collectionFallbackNode = current;
+                        collectionFallbackId = colId;
                     }
 
                     if (guidFallbackNode == null)
@@ -459,6 +491,28 @@ namespace BIMIssueManager.AddIn.Infrastructure.Spatial
                     if (!string.IsNullOrWhiteSpace(descendantUid))
                     {
                         resolvedUniqueId = descendantUid;
+                    }
+                }
+
+                if (elementNode == null && leafFallbackNode != null)
+                {
+                    elementNode = leafFallbackNode;
+                    resolvedElementId = leafFallbackId;
+                    var leafUid = ReadUniqueIdOrGuidFromItem(leafFallbackNode);
+                    if (!string.IsNullOrWhiteSpace(leafUid))
+                    {
+                        resolvedUniqueId = leafUid;
+                    }
+                }
+
+                if (elementNode == null && collectionFallbackNode != null)
+                {
+                    elementNode = collectionFallbackNode;
+                    resolvedElementId = collectionFallbackId;
+                    var colUid = ReadUniqueIdOrGuidFromItem(collectionFallbackNode);
+                    if (!string.IsNullOrWhiteSpace(colUid))
+                    {
+                        resolvedUniqueId = colUid;
                     }
                 }
 
@@ -1074,6 +1128,46 @@ namespace BIMIssueManager.AddIn.Infrastructure.Spatial
             return false;
         }
 
+        private static bool IsRevitElementInstanceNode(ModelItem item)
+        {
+            if (item == null)
+            {
+                return false;
+            }
+
+            try
+            {
+                if (item.IsComposite
+                    || string.Equals(item.ClassName, "LcRevitComposite", StringComparison.OrdinalIgnoreCase))
+                {
+                    return true;
+                }
+            }
+            catch
+            {
+            }
+
+            try
+            {
+                foreach (var cat in item.PropertyCategories)
+                {
+                    if (cat == null) continue;
+                    var catName = cat.Name ?? string.Empty;
+                    var catDisplay = cat.DisplayName ?? string.Empty;
+                    if (string.Equals(catName, "LcRevitData_Element", StringComparison.OrdinalIgnoreCase)
+                        || string.Equals(catDisplay, "Element", StringComparison.OrdinalIgnoreCase))
+                    {
+                        return true;
+                    }
+                }
+            }
+            catch
+            {
+            }
+
+            return false;
+        }
+
         private static bool TryReadRevitElementIdFromItem(ModelItem item, out long elementId)
         {
             elementId = 0;
@@ -1081,6 +1175,9 @@ namespace BIMIssueManager.AddIn.Infrastructure.Spatial
             {
                 return false;
             }
+
+            long elementTabFallbackId = 0;
+            long otherTabFallbackId = 0;
 
             try
             {
@@ -1107,9 +1204,19 @@ namespace BIMIssueManager.AddIn.Infrastructure.Spatial
                         continue;
                     }
 
-                    // Critical guard: LcRevitData_Type ("Type") carries the Family Type Id, NOT the Element Id.
+                    // Critical guard: Exclude referenced-object Revit tabs (Type, Material, Level, Phase, Rebar Cover, Reference Plane)
+                    // because their "Id" property holds the Material/Type/Level/Phase ElementId (e.g. Structural Material #3239044),
+                    // NOT the host element's own Element ID (e.g. #3068584).
                     if (string.Equals(catName, "LcRevitData_Type", StringComparison.OrdinalIgnoreCase)
-                        || string.Equals(catDisplay, "Type", StringComparison.OrdinalIgnoreCase))
+                        || string.Equals(catDisplay, "Type", StringComparison.OrdinalIgnoreCase)
+                        || catName.IndexOf("Material", StringComparison.OrdinalIgnoreCase) >= 0
+                        || catDisplay.IndexOf("Material", StringComparison.OrdinalIgnoreCase) >= 0
+                        || catName.IndexOf("Level", StringComparison.OrdinalIgnoreCase) >= 0
+                        || catDisplay.IndexOf("Level", StringComparison.OrdinalIgnoreCase) >= 0
+                        || catName.IndexOf("Phase", StringComparison.OrdinalIgnoreCase) >= 0
+                        || catDisplay.IndexOf("Phase", StringComparison.OrdinalIgnoreCase) >= 0
+                        || catDisplay.IndexOf("Reference", StringComparison.OrdinalIgnoreCase) >= 0
+                        || catDisplay.IndexOf("Rebar Cover", StringComparison.OrdinalIgnoreCase) >= 0)
                     {
                         continue;
                     }
@@ -1126,14 +1233,6 @@ namespace BIMIssueManager.AddIn.Infrastructure.Spatial
                     bool isRevitElementCategory =
                         string.Equals(catName, "LcRevitData_Element", StringComparison.OrdinalIgnoreCase)
                         || string.Equals(catDisplay, "Element", StringComparison.OrdinalIgnoreCase);
-
-                    bool isOtherRevitCategory =
-                        !isRevitIdCategory
-                        && !isRevitElementCategory
-                        && (catName.IndexOf("Revit", StringComparison.OrdinalIgnoreCase) >= 0
-                            || catDisplay.IndexOf("Revit", StringComparison.OrdinalIgnoreCase) >= 0)
-                        && catName.IndexOf("Type", StringComparison.OrdinalIgnoreCase) < 0
-                        && catDisplay.IndexOf("Type", StringComparison.OrdinalIgnoreCase) < 0;
 
                     DataPropertyCollection props;
                     try
@@ -1162,34 +1261,32 @@ namespace BIMIssueManager.AddIn.Infrastructure.Spatial
                             var pName = prop.Name ?? string.Empty;
                             var pDisplay = prop.DisplayName ?? string.Empty;
 
-                            bool nameMatches;
                             if (isRevitIdCategory)
                             {
-                                // Inside the dedicated Element ID tab, accept any property that parses as a positive integer ID.
-                                nameMatches = true;
+                                // Tier 1 (authoritative): Dedicated "Element ID" (LcRevitId) tab -> return immediately.
+                                if (TryReadPositiveLongVariant(prop.Value, out elementId))
+                                {
+                                    return true;
+                                }
                             }
-                            else if (isRevitElementCategory || isOtherRevitCategory)
+                            else if (isRevitElementCategory)
                             {
-                                nameMatches =
-                                    MatchesAny(pName, "Id", "Element ID", "ElementId", "LcRevitPropertyElementId", "LcOaNat64AttributeValue")
-                                    || MatchesAny(pDisplay, "Id", "Element ID", "ElementId");
+                                // Tier 2: "Element" (LcRevitData_Element) tab -> keep as fallback until all tabs are scanned.
+                                if (elementTabFallbackId <= 0
+                                    && (MatchesAny(pName, "Id", "Element ID", "ElementId", "LcRevitPropertyElementId", "LcOaNat64AttributeValue")
+                                        || MatchesAny(pDisplay, "Id", "Element ID", "ElementId"))
+                                    && TryReadPositiveLongVariant(prop.Value, out var elTabId))
+                                {
+                                    elementTabFallbackId = elTabId;
+                                }
                             }
-                            else
+                            else if (otherTabFallbackId <= 0
+                                && (MatchesAny(pName, "Element ID", "ElementId", "LcRevitPropertyElementId", "LcOaNat64AttributeValue")
+                                    || MatchesAny(pDisplay, "Element ID", "ElementId"))
+                                && TryReadPositiveLongVariant(prop.Value, out var otherId))
                             {
-                                // Even on custom/unknown tabs, recognize explicit Revit Element ID properties.
-                                nameMatches =
-                                    MatchesAny(pName, "Element ID", "ElementId", "LcRevitPropertyElementId", "LcOaNat64AttributeValue")
-                                    || MatchesAny(pDisplay, "Element ID", "ElementId");
-                            }
-
-                            if (!nameMatches)
-                            {
-                                continue;
-                            }
-
-                            if (TryReadPositiveLongVariant(prop.Value, out elementId))
-                            {
-                                return true;
+                                // Tier 3: Explicit Element ID property on another tab -> lowest priority fallback.
+                                otherTabFallbackId = otherId;
                             }
                         }
                         catch
@@ -1200,9 +1297,21 @@ namespace BIMIssueManager.AddIn.Infrastructure.Spatial
             }
             catch
             {
-                elementId = 0;
             }
 
+            if (elementTabFallbackId > 0)
+            {
+                elementId = elementTabFallbackId;
+                return true;
+            }
+
+            if (otherTabFallbackId > 0)
+            {
+                elementId = otherTabFallbackId;
+                return true;
+            }
+
+            elementId = 0;
             return false;
         }
 
@@ -1336,13 +1445,13 @@ namespace BIMIssueManager.AddIn.Infrastructure.Spatial
                                     continue;
                                 }
 
-                                if (MatchesAny(prop.Name, "Source File", "LcOaSceneBaseUserName", "SourceFile")
+                                if (MatchesAny(prop.Name, "Source File", "SourceFile")
                                     || MatchesAny(prop.DisplayName, "Source File"))
                                 {
                                     var text = ReadVariantText(prop.Value);
                                     var fileName = ExtractFileNameSafe(text);
                                     if (!string.IsNullOrEmpty(fileName)
-                                        && fileName.IndexOf('.') >= 0)
+                                        && HasSupportedModelExtension(fileName))
                                     {
                                         return fileName;
                                     }
@@ -1366,6 +1475,24 @@ namespace BIMIssueManager.AddIn.Infrastructure.Spatial
             }
 
             return string.Empty;
+        }
+
+        private static bool HasSupportedModelExtension(string fileName)
+        {
+            if (string.IsNullOrWhiteSpace(fileName))
+            {
+                return false;
+            }
+
+            try
+            {
+                var ext = Path.GetExtension(fileName);
+                return MatchesAny(ext, ".rvt", ".rfa", ".nwc", ".nwd", ".nwf", ".ifc", ".dwg", ".dxf", ".dgn", ".skp", ".fbx");
+            }
+            catch
+            {
+                return false;
+            }
         }
 
         private static string FindCategoryName(ModelItem targetNode)
@@ -1402,16 +1529,39 @@ namespace BIMIssueManager.AddIn.Infrastructure.Spatial
                     }
                 }
 
+                ModelItem lastCollectionBelowLayer = null;
                 for (var ancestor = targetNode.Parent; ancestor != null; ancestor = ancestor.Parent)
                 {
-                    if (string.Equals(ancestor.ClassName, "LcRevitCategory", StringComparison.OrdinalIgnoreCase)
-                        || ancestor.IsLayer)
+                    if (string.Equals(ancestor.ClassName, "LcRevitCategory", StringComparison.OrdinalIgnoreCase))
                     {
                         var label = (ancestor.DisplayName ?? string.Empty).Trim();
                         if (!string.IsNullOrEmpty(label) && label.IndexOf('.') < 0)
                         {
                             return label;
                         }
+                    }
+
+                    if (ancestor.IsLayer)
+                    {
+                        if (lastCollectionBelowLayer != null)
+                        {
+                            var catLabel = (lastCollectionBelowLayer.DisplayName ?? string.Empty).Trim();
+                            if (!string.IsNullOrEmpty(catLabel) && catLabel.IndexOf('.') < 0)
+                            {
+                                return catLabel;
+                            }
+                        }
+
+                        var layerLabel = (ancestor.DisplayName ?? string.Empty).Trim();
+                        if (!string.IsNullOrEmpty(layerLabel) && layerLabel.IndexOf('.') < 0)
+                        {
+                            return layerLabel;
+                        }
+                    }
+
+                    if (string.Equals(ancestor.ClassName, "LcRevitCollection", StringComparison.OrdinalIgnoreCase))
+                    {
+                        lastCollectionBelowLayer = ancestor;
                     }
                 }
 
