@@ -139,6 +139,7 @@ namespace BIMIssueManager.AddIn.Presentation.Localization
                 ["Filter.ClearSecondary"] = "ล้างตัวกรองที่ซ่อนอยู่",
                 ["Tip.MoreFilters"] = "ตัวกรองเพิ่มเติม",
                 ["Tip.ToolbarMore"] = "เครื่องมือเพิ่มเติม",
+                ["Tip.ToolbarTools"] = "เครื่องมือและการตั้งค่า",
                 ["Tip.SavedViewsMore"] = "มุมมองเพิ่มเติม",
                 ["Tip.DetailsMore"] = "คำสั่งเพิ่มเติม",
                 ["Tip.RevitElements"] = "คลิกเพื่อคัดลอก Revit Element IDs · ชี้เมาส์เพื่อดู UniqueId และข้อมูลกล้อง/SectionBox",
@@ -440,6 +441,7 @@ namespace BIMIssueManager.AddIn.Presentation.Localization
 
                 // Team Sync & .bimsync Merge (Phase 4C-2)
                 ["Menu.Tools.TeamSync"] = "ซิงค์ทีม (.bimsync)...",
+                ["Menu.Tools.TeamDirectory"] = "ทำเนียบทีมกลาง & ตำแหน่งมาตรฐาน...",
                 ["Menu.Import.Bimsync"] = "นำเข้าแพ็กเกจ .bimsync...",
                 ["Menu.Export.Bimsync"] = "ส่งออกแพ็กเกจ .bimsync...",
                 ["Sync.WindowTitle"] = "BIM Issue Manager - ศูนย์กลางการซิงค์ทีม (.bimsync)",

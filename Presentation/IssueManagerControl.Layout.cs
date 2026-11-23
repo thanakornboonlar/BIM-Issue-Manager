@@ -44,6 +44,7 @@ namespace BIMIssueManager.AddIn.Presentation
 
         private Button _languageToggleButton;
         private Control _newIssueGroup;
+        private FlowLayoutPanel _toolbarLeftFlow;
         private Control _toolbarSeparator;
         private Button _toolbarMoreButton;
         private ContextMenuStrip _toolbarMoreMenu;
@@ -280,27 +281,41 @@ namespace BIMIssueManager.AddIn.Presentation
 
         private Control CreateToolbarBar()
         {
-            _toolbarBar = new FlowLayoutPanel
+            _toolbarBar = new TableLayoutPanel
             {
                 Dock = DockStyle.Top,
                 AutoSize = true,
                 AutoSizeMode = AutoSizeMode.GrowAndShrink,
                 BackColor = UiTheme.Surface,
-                FlowDirection = FlowDirection.LeftToRight,
+                ColumnCount = 2,
+                RowCount = 1,
                 Padding = new Padding(6, 4, 6, 4),
-                Margin = new Padding(0),
-                WrapContents = false
+                Margin = new Padding(0)
             };
+            _toolbarBar.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100F));
+            _toolbarBar.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+            _toolbarBar.RowStyles.Add(new RowStyle(SizeType.AutoSize));
             _toolbarBar.Paint += (sender, args) => DrawBottomBorder(
                 args.Graphics,
                 _toolbarBar.ClientSize);
+
+            _toolbarLeftFlow = new FlowLayoutPanel
+            {
+                Dock = DockStyle.Fill,
+                AutoSize = true,
+                AutoSizeMode = AutoSizeMode.GrowAndShrink,
+                BackColor = Color.Transparent,
+                FlowDirection = FlowDirection.LeftToRight,
+                Margin = new Padding(0),
+                Padding = new Padding(0),
+                WrapContents = false
+            };
 
             _newIssueGroup = CreateSplitButtonPair(_newButton, _newDropdownButton, new Padding(0, 1, 3, 1));
             _importButton.Margin = new Padding(0, 1, 3, 1);
             _exportButton.Margin = new Padding(0, 1, 3, 1);
             _toolbarSeparator = CreateToolbarSeparator();
             _dashboardButton.Margin = new Padding(0, 1, 3, 1);
-            _toolsButton.Margin = new Padding(0, 1, 3, 1);
 
             _toolbarMoreButton = new Button
             {
@@ -313,13 +328,18 @@ namespace BIMIssueManager.AddIn.Presentation
             _toolbarMoreButton.Click += ToolbarMoreButton_Click;
             _toolTip.SetToolTip(_toolbarMoreButton, Loc.Get("Tip.ToolbarMore"));
 
-            _toolbarBar.Controls.Add(_newIssueGroup);
-            _toolbarBar.Controls.Add(_importButton);
-            _toolbarBar.Controls.Add(_exportButton);
-            _toolbarBar.Controls.Add(_toolbarSeparator);
-            _toolbarBar.Controls.Add(_dashboardButton);
-            _toolbarBar.Controls.Add(_toolsButton);
-            _toolbarBar.Controls.Add(_toolbarMoreButton);
+            _toolbarLeftFlow.Controls.Add(_newIssueGroup);
+            _toolbarLeftFlow.Controls.Add(_importButton);
+            _toolbarLeftFlow.Controls.Add(_exportButton);
+            _toolbarLeftFlow.Controls.Add(_toolbarSeparator);
+            _toolbarLeftFlow.Controls.Add(_dashboardButton);
+            _toolbarLeftFlow.Controls.Add(_toolbarMoreButton);
+
+            _toolsButton.Margin = new Padding(4, 1, 0, 1);
+            _toolsButton.Anchor = AnchorStyles.Right | AnchorStyles.Top;
+
+            _toolbarBar.Controls.Add(_toolbarLeftFlow, 0, 0);
+            _toolbarBar.Controls.Add(_toolsButton, 1, 0);
             return _toolbarBar;
         }
 
@@ -1022,15 +1042,6 @@ namespace BIMIssueManager.AddIn.Presentation
                     return;
                 }
 
-                if (_toolbarBar != null)
-                {
-                    var maxToolbar = new Size(Math.Max(120, width), 0);
-                    if (_toolbarBar.MaximumSize != maxToolbar)
-                    {
-                        _toolbarBar.MaximumSize = maxToolbar;
-                    }
-                }
-
                 if (_filterOptionsRow != null)
                 {
                     var maxFilter = new Size(Math.Max(120, width - 12), 0);
@@ -1145,18 +1156,18 @@ namespace BIMIssueManager.AddIn.Presentation
 
         private void UpdateToolbarOverflowLayout(int availableWidth)
         {
-            if (_toolbarBar == null || _toolbarMoreButton == null || _newIssueGroup == null || availableWidth <= 0)
+            if (_toolbarBar == null || _toolbarLeftFlow == null || _toolbarMoreButton == null || _newIssueGroup == null || availableWidth <= 0)
             {
                 return;
             }
 
-            var budget = Math.Max(80, availableWidth - _toolbarBar.Padding.Horizontal - 4);
+            var toolsWidth = MeasureOverflowItemWidth(_toolsButton);
+            var budget = Math.Max(80, availableWidth - _toolbarBar.Padding.Horizontal - toolsWidth - 6);
             var overflowable = new (string Key, Control Control)[]
             {
                 ("import", _importButton),
                 ("export", _exportButton),
-                ("dashboard", _dashboardButton),
-                ("tools", _toolsButton)
+                ("dashboard", _dashboardButton)
             };
 
             var newGroupWidth = MeasureOverflowItemWidth(_newIssueGroup);
@@ -1167,7 +1178,7 @@ namespace BIMIssueManager.AddIn.Presentation
                 totalWithAll += MeasureOverflowItemWidth(item.Control);
             }
 
-            _toolbarBar.SuspendLayout();
+            _toolbarLeftFlow.SuspendLayout();
             try
             {
                 _hiddenToolbarKeys.Clear();
@@ -1207,11 +1218,11 @@ namespace BIMIssueManager.AddIn.Presentation
                 }
 
                 _toolbarMoreButton.Visible = _hiddenToolbarKeys.Count > 0;
-                _toolbarBar.Controls.SetChildIndex(_toolbarMoreButton, _toolbarBar.Controls.Count - 1);
+                _toolbarLeftFlow.Controls.SetChildIndex(_toolbarMoreButton, _toolbarLeftFlow.Controls.Count - 1);
             }
             finally
             {
-                _toolbarBar.ResumeLayout(true);
+                _toolbarLeftFlow.ResumeLayout(true);
             }
         }
 
@@ -1266,16 +1277,6 @@ namespace BIMIssueManager.AddIn.Presentation
                             Enabled = _dashboardButton.Enabled
                         };
                         item.Click += DashboardButton_Click;
-                        _toolbarMoreMenu.Items.Add(item);
-                        break;
-                    }
-                    case "tools":
-                    {
-                        var item = new ToolStripMenuItem(_toolsButton.Text.Replace(" ▾", string.Empty) + " ▸")
-                        {
-                            Enabled = _toolsButton.Enabled
-                        };
-                        item.Click += (s, args) => ShowSubmenuFromOverflow(_toolsMenu, _toolbarMoreButton);
                         _toolbarMoreMenu.Items.Add(item);
                         break;
                     }

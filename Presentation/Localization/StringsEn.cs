@@ -139,6 +139,7 @@ namespace BIMIssueManager.AddIn.Presentation.Localization
                 ["Filter.ClearSecondary"] = "Clear hidden filters",
                 ["Tip.MoreFilters"] = "More filters",
                 ["Tip.ToolbarMore"] = "More toolbar actions",
+                ["Tip.ToolbarTools"] = "Tools & Settings",
                 ["Tip.SavedViewsMore"] = "More saved views",
                 ["Tip.DetailsMore"] = "More issue actions",
                 ["Tip.RevitElements"] = "Click to copy Revit Element IDs · Hover for UniqueId & 3D Camera/SectionBox info",
@@ -440,6 +441,7 @@ namespace BIMIssueManager.AddIn.Presentation.Localization
 
                 // Team Sync & .bimsync Merge (Phase 4C-2)
                 ["Menu.Tools.TeamSync"] = "Team Sync (.bimsync)...",
+                ["Menu.Tools.TeamDirectory"] = "Team Directory & Role Presets...",
                 ["Menu.Import.Bimsync"] = "Import .bimsync package...",
                 ["Menu.Export.Bimsync"] = "Export .bimsync package...",
                 ["Sync.WindowTitle"] = "BIM Issue Manager - Team Sync Hub (.bimsync)",

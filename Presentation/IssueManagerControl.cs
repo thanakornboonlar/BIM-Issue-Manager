@@ -56,7 +56,7 @@ namespace BIMIssueManager.AddIn.Presentation
         private Control _headerStorageBadge;
         private ToolStripStatusLabel _statusSyncLabel;
         private ToolStripStatusLabel _statusStorageLabel;
-        private FlowLayoutPanel _toolbarBar;
+        private TableLayoutPanel _toolbarBar;
         private FlowLayoutPanel _filterOptionsRow;
         private SplitContainer _splitContainer;
         private Panel _detailsContainer;
@@ -206,6 +206,7 @@ namespace BIMIssueManager.AddIn.Presentation
         private Font _gridViewFont;
         private Font _gridHeaderFont;
         private readonly ToolTip _toolTip = new ToolTip();
+        private string _lastToolsButtonTooltip;
         private OneDriveAutoSyncCoordinator _oneDriveSyncCoordinator;
         private readonly object _oneDriveBindingSaveGate = new object();
         private string _sortColumnName = "Issue ID";
@@ -347,9 +348,14 @@ namespace BIMIssueManager.AddIn.Presentation
             };
             _toolsButton = new Button
             {
-                Text = Loc.Get("Toolbar.Tools"),
-                AutoSize = true
+                Text = string.Empty,
+                AutoSize = false,
+                Size = new Size(34, 28),
+                MinimumSize = new Size(34, 28),
+                MaximumSize = new Size(34, 28),
+                AccessibleName = Loc.Get("Tip.ToolbarTools")
             };
+            _toolsButton.Paint += ToolsButton_Paint;
             _issueAttachmentsButton = new Button
             {
                 Text = Loc.Get("Action.ManageAttachments"),
@@ -595,6 +601,8 @@ namespace BIMIssueManager.AddIn.Presentation
                         ? Loc.Format("Storage.ReadOnlyBanner", _database.ReadOnlyReason)
                         : Loc.Text("Connected", "เชื่อมต่อแล้ว"));
                 }
+
+                ConfigureOneDriveAutoSync();
             }
             catch (Exception ex)
             {
@@ -1150,7 +1158,12 @@ namespace BIMIssueManager.AddIn.Presentation
             _importButton.Text = Loc.Get("Toolbar.Import");
             _exportButton.Text = Loc.Get("Toolbar.Export");
             _dashboardButton.Text = Loc.Get("Toolbar.Dashboard");
-            _toolsButton.Text = Loc.Get("Toolbar.Tools");
+            if (_toolsButton != null)
+            {
+                _toolsButton.Text = string.Empty;
+                _toolsButton.AccessibleName = Loc.Get("Tip.ToolbarTools");
+                UpdateToolsButtonTooltip();
+            }
             if (_toolbarMoreButton != null) _toolbarMoreButton.Text = Loc.Get("Filter.More");
             UpdateAttachmentsButtonText(_bindingSource.Current as Issue);
             _viewMenuButton.Text = _isCompactSearchRow ? "⊞ ▾" : Loc.Get("Filter.View");
@@ -1332,6 +1345,13 @@ namespace BIMIssueManager.AddIn.Presentation
             UiTheme.StyleActionButton(_exportButton);
             UiTheme.StyleActionButton(_dashboardButton);
             UiTheme.StyleActionButton(_toolsButton);
+            _toolsButton.AutoSize = false;
+            _toolsButton.Size = new Size(34, 28);
+            _toolsButton.MinimumSize = new Size(34, 28);
+            _toolsButton.MaximumSize = new Size(34, 28);
+            _toolsButton.Padding = Padding.Empty;
+            _toolsButton.Text = string.Empty;
+            UpdateToolsButtonVisualState();
             UiTheme.StyleActionButton(_issueAttachmentsButton);
             UiTheme.StyleActionButton(_highlightClashButton);
             UiTheme.StyleActionButton(_isolateClashButton);
@@ -3386,6 +3406,9 @@ namespace BIMIssueManager.AddIn.Presentation
             var teamSyncItem = _toolsMenu.Items.Add(Loc.Get("Menu.Tools.TeamSync"));
             teamSyncItem.Click += (sender, args) => OpenTeamSyncDialog();
 
+            var teamDirectoryItem = _toolsMenu.Items.Add(Loc.Get("Menu.Tools.TeamDirectory"));
+            teamDirectoryItem.Click += (sender, args) => OpenTeamDirectoryDialog();
+
             _toolsMenu.Items.Add(new ToolStripSeparator());
 
             var backupItem = _toolsMenu.Items.Add(Loc.Get("Menu.Tools.Backup"));
@@ -3414,6 +3437,9 @@ namespace BIMIssueManager.AddIn.Presentation
 
             var aboutItem = _toolsMenu.Items.Add(Loc.Get("Menu.Tools.About"));
             aboutItem.Click += (sender, args) => OpenAboutDialog();
+
+            _toolsMenu.Opened += (sender, args) => UpdateToolsButtonVisualState();
+            _toolsMenu.Closed += (sender, args) => UpdateToolsButtonVisualState();
 
             if (_toolsButton != null)
             {
@@ -4151,7 +4177,10 @@ namespace BIMIssueManager.AddIn.Presentation
                     return;
                 }
 
-                _toolsMenu.Show(_toolsButton, new Point(0, _toolsButton.Height));
+                _toolsMenu.Show(
+                    _toolsButton,
+                    new Point(_toolsButton.Width, _toolsButton.Height),
+                    ToolStripDropDownDirection.BelowLeft);
             }
             catch (Exception exception)
             {
@@ -5057,6 +5086,20 @@ namespace BIMIssueManager.AddIn.Presentation
             }
         }
 
+        private void OpenTeamDirectoryDialog()
+        {
+            var syncFolder = _oneDriveSyncCoordinator?.Binding?.FolderPath;
+            using (var dialog = new TeamDirectoryManagerForm(allowPick: false, initialTabIndex: 0, explicitSyncFolder: syncFolder))
+            {
+                dialog.ShowDialog(this);
+                if (dialog.DirectorySaved)
+                {
+                    RefreshAssigneeFilter();
+                    UpdateAllFilterButtonTexts();
+                }
+            }
+        }
+
         private void ConfigureOneDriveAutoSync()
         {
             DisposeOneDriveAutoSync();
@@ -5189,56 +5232,211 @@ namespace BIMIssueManager.AddIn.Presentation
 
         private void UpdateSyncStatusBadge(ChannelSyncSnapshot snapshot)
         {
-            if (_statusSyncLabel == null)
+            if (_statusSyncLabel != null)
+            {
+                if (_database == null || _oneDriveSyncCoordinator == null || snapshot == null)
+                {
+                    _statusSyncLabel.Visible = false;
+                    _statusSyncLabel.Text = string.Empty;
+                    _statusSyncLabel.ToolTipText = string.Empty;
+                }
+                else
+                {
+                    _statusSyncLabel.Visible = true;
+                    var timeText = snapshot.LastSyncedAtUtc.HasValue
+                        ? snapshot.LastSyncedAtUtc.Value.ToLocalTime().ToString("HH:mm", CultureInfo.CurrentCulture)
+                        : string.Empty;
+
+                    switch (snapshot.Status)
+                    {
+                        case ChannelAutoSyncStatus.Syncing:
+                            _statusSyncLabel.Text = Loc.Get("Channel.StatusSyncing");
+                            _statusSyncLabel.LinkColor = UiTheme.BrandDark;
+                            _statusSyncLabel.ForeColor = UiTheme.BrandDark;
+                            break;
+                        case ChannelAutoSyncStatus.Conflict:
+                            _statusSyncLabel.Text = Loc.Format("Channel.StatusConflicts", Math.Max(1, snapshot.PendingConflictFiles.Count));
+                            _statusSyncLabel.LinkColor = UiTheme.Warn;
+                            _statusSyncLabel.ForeColor = UiTheme.Warn;
+                            break;
+                        case ChannelAutoSyncStatus.Offline:
+                            _statusSyncLabel.Text = Loc.Get("Channel.StatusOffline");
+                            _statusSyncLabel.LinkColor = UiTheme.Ink3;
+                            _statusSyncLabel.ForeColor = UiTheme.Ink3;
+                            break;
+                        case ChannelAutoSyncStatus.Error:
+                            _statusSyncLabel.Text = Loc.Get("Channel.StatusError");
+                            _statusSyncLabel.LinkColor = UiTheme.Danger;
+                            _statusSyncLabel.ForeColor = UiTheme.Danger;
+                            break;
+                        default:
+                            _statusSyncLabel.Text = Loc.Format("Channel.StatusSynced", timeText).Trim();
+                            _statusSyncLabel.LinkColor = UiTheme.Success;
+                            _statusSyncLabel.ForeColor = UiTheme.Success;
+                            break;
+                    }
+
+                    _statusSyncLabel.ToolTipText = string.IsNullOrWhiteSpace(snapshot.LastError)
+                        ? (_oneDriveSyncCoordinator.Binding.FolderPath ?? string.Empty)
+                        : snapshot.LastError;
+                }
+            }
+
+            UpdateToolsButtonVisualState();
+            UpdateToolsButtonTooltip();
+        }
+
+        private void ToolsButton_Paint(object sender, PaintEventArgs e)
+        {
+            if (_toolsButton == null || _toolsButton.IsDisposed)
             {
                 return;
             }
 
-            if (_database == null || _oneDriveSyncCoordinator == null || snapshot == null)
+            var g = e.Graphics;
+            g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+
+            var isMenuOpen = _toolsMenu != null && !_toolsMenu.IsDisposed && _toolsMenu.Visible;
+            var barColor = isMenuOpen
+                ? UiTheme.BrandDark
+                : (_toolsButton.Enabled ? UiTheme.Ink : UiTheme.Ink3);
+
+            var cx = _toolsButton.Width / 2f;
+            var cy = _toolsButton.Height / 2f;
+            using (var pen = new Pen(barColor, 1.7f)
             {
-                _statusSyncLabel.Visible = false;
-                _statusSyncLabel.Text = string.Empty;
-                _statusSyncLabel.ToolTipText = string.Empty;
+                StartCap = System.Drawing.Drawing2D.LineCap.Round,
+                EndCap = System.Drawing.Drawing2D.LineCap.Round
+            })
+            {
+                g.DrawLine(pen, cx - 5.5f, cy - 4.0f, cx + 5.5f, cy - 4.0f);
+                g.DrawLine(pen, cx - 5.5f, cy, cx + 5.5f, cy);
+                g.DrawLine(pen, cx - 5.5f, cy + 4.0f, cx + 5.5f, cy + 4.0f);
+            }
+
+            GetSyncIndicatorState(out var dotColor, out _);
+            const float dotSize = 6.0f;
+            var dotRect = new RectangleF(_toolsButton.Width - dotSize - 3.0f, 3.0f, dotSize, dotSize);
+            var haloRect = RectangleF.Inflate(dotRect, 1.1f, 1.1f);
+            var haloColor = isMenuOpen ? UiTheme.BrandSoft : UiTheme.Surface;
+            using (var haloBrush = new SolidBrush(haloColor))
+            {
+                g.FillEllipse(haloBrush, haloRect);
+            }
+
+            using (var dotBrush = new SolidBrush(dotColor))
+            {
+                g.FillEllipse(dotBrush, dotRect);
+            }
+        }
+
+        private void UpdateToolsButtonVisualState()
+        {
+            if (_toolsButton == null || _toolsButton.IsDisposed)
+            {
                 return;
             }
 
-            _statusSyncLabel.Visible = true;
-            var timeText = snapshot.LastSyncedAtUtc.HasValue
-                ? snapshot.LastSyncedAtUtc.Value.ToLocalTime().ToString("HH:mm", CultureInfo.CurrentCulture)
-                : string.Empty;
+            var isMenuOpen = _toolsMenu != null && !_toolsMenu.IsDisposed && _toolsMenu.Visible;
+            var targetBack = isMenuOpen ? UiTheme.BrandSoft : UiTheme.Surface;
+            var targetBorder = isMenuOpen ? UiTheme.Brand : UiTheme.Line;
 
-            switch (snapshot.Status)
+            if (_toolsButton.BackColor != targetBack)
             {
-                case ChannelAutoSyncStatus.Syncing:
-                    _statusSyncLabel.Text = Loc.Get("Channel.StatusSyncing");
-                    _statusSyncLabel.LinkColor = UiTheme.BrandDark;
-                    _statusSyncLabel.ForeColor = UiTheme.BrandDark;
-                    break;
-                case ChannelAutoSyncStatus.Conflict:
-                    _statusSyncLabel.Text = Loc.Format("Channel.StatusConflicts", Math.Max(1, snapshot.PendingConflictFiles.Count));
-                    _statusSyncLabel.LinkColor = UiTheme.Warn;
-                    _statusSyncLabel.ForeColor = UiTheme.Warn;
-                    break;
-                case ChannelAutoSyncStatus.Offline:
-                    _statusSyncLabel.Text = Loc.Get("Channel.StatusOffline");
-                    _statusSyncLabel.LinkColor = UiTheme.Ink3;
-                    _statusSyncLabel.ForeColor = UiTheme.Ink3;
-                    break;
-                case ChannelAutoSyncStatus.Error:
-                    _statusSyncLabel.Text = Loc.Get("Channel.StatusError");
-                    _statusSyncLabel.LinkColor = UiTheme.Danger;
-                    _statusSyncLabel.ForeColor = UiTheme.Danger;
-                    break;
-                default:
-                    _statusSyncLabel.Text = Loc.Format("Channel.StatusSynced", timeText).Trim();
-                    _statusSyncLabel.LinkColor = UiTheme.Success;
-                    _statusSyncLabel.ForeColor = UiTheme.Success;
-                    break;
+                _toolsButton.BackColor = targetBack;
             }
 
-            _statusSyncLabel.ToolTipText = string.IsNullOrWhiteSpace(snapshot.LastError)
-                ? (_oneDriveSyncCoordinator.Binding.FolderPath ?? string.Empty)
-                : snapshot.LastError;
+            if (_toolsButton.FlatAppearance.BorderColor != targetBorder)
+            {
+                _toolsButton.FlatAppearance.BorderColor = targetBorder;
+            }
+
+            _toolsButton.Invalidate();
+        }
+
+        private void UpdateToolsButtonTooltip()
+        {
+            if (_toolsButton == null || _toolsButton.IsDisposed)
+            {
+                return;
+            }
+
+            GetSyncIndicatorState(out _, out var statusLine);
+            var tip = string.IsNullOrWhiteSpace(statusLine)
+                ? Loc.Get("Tip.ToolbarTools")
+                : Loc.Get("Tip.ToolbarTools") + Environment.NewLine + statusLine;
+            if (!string.Equals(_lastToolsButtonTooltip, tip, StringComparison.Ordinal))
+            {
+                _lastToolsButtonTooltip = tip;
+                _toolTip.SetToolTip(_toolsButton, tip);
+            }
+        }
+
+        private void GetSyncIndicatorState(out System.Drawing.Color dotColor, out string statusLine)
+        {
+            var coordinator = _oneDriveSyncCoordinator;
+            var snapshot = coordinator?.CurrentSnapshot;
+            if (_database != null && coordinator != null && snapshot != null)
+            {
+                var timeText = snapshot.LastSyncedAtUtc.HasValue
+                    ? snapshot.LastSyncedAtUtc.Value.ToLocalTime().ToString("HH:mm", CultureInfo.CurrentCulture)
+                    : string.Empty;
+                switch (snapshot.Status)
+                {
+                    case ChannelAutoSyncStatus.Syncing:
+                        dotColor = UiTheme.Brand;
+                        statusLine = Loc.Get("Channel.StatusSyncing");
+                        return;
+                    case ChannelAutoSyncStatus.Conflict:
+                        dotColor = UiTheme.Warn;
+                        statusLine = Loc.Format("Channel.StatusConflicts", Math.Max(1, snapshot.PendingConflictFiles.Count));
+                        return;
+                    case ChannelAutoSyncStatus.Error:
+                        dotColor = UiTheme.Danger;
+                        statusLine = string.IsNullOrWhiteSpace(snapshot.LastError)
+                            ? Loc.Get("Channel.StatusError")
+                            : Loc.Get("Channel.StatusError") + ": " + snapshot.LastError;
+                        return;
+                    case ChannelAutoSyncStatus.Offline:
+                        dotColor = UiTheme.Ink3;
+                        statusLine = Loc.Get("Channel.StatusOffline");
+                        return;
+                    case ChannelAutoSyncStatus.Disabled:
+                        dotColor = UiTheme.Ink3;
+                        statusLine = Loc.Text("Team Sync: Auto-sync paused", "สถานะ Sync: พักการซิงค์อัตโนมัติ");
+                        return;
+                    default:
+                        dotColor = System.Drawing.Color.FromArgb(0x16, 0xA3, 0x4A);
+                        statusLine = Loc.Format("Channel.StatusSynced", timeText).Trim();
+                        return;
+                }
+            }
+
+            if (_database == null)
+            {
+                dotColor = UiTheme.Ink3;
+                statusLine = Loc.Text("Sync: No model open", "สถานะ Sync: ยังไม่ได้เปิดโมเดล");
+                return;
+            }
+
+            if (_database.IsReadOnly)
+            {
+                dotColor = UiTheme.Danger;
+                statusLine = Loc.Format("Storage.ReadOnlyBanner", _database.ReadOnlyReason);
+                return;
+            }
+
+            if (_database.EffectiveStorageMode != DatabaseStorageMode.LocalAppData)
+            {
+                dotColor = System.Drawing.Color.FromArgb(0x16, 0xA3, 0x4A);
+                statusLine = Loc.Text("Sync: Shared DB active", "สถานะ Sync: เชื่อมต่อ Shared DB แล้ว");
+                return;
+            }
+
+            dotColor = UiTheme.Ink3;
+            statusLine = Loc.Text(
+                "Sync: Local SQLite only (use ☰ > Team Sync to connect)",
+                "สถานะ Sync: Local เท่านั้น (กด ☰ > ซิงค์ทีม เพื่อเชื่อมต่อ)");
         }
 
         private void StatusSyncLabel_Click(object sender, EventArgs e)
@@ -5403,6 +5601,9 @@ namespace BIMIssueManager.AddIn.Presentation
                 _statusStorageLabel.ForeColor = foreColor;
                 _statusStorageLabel.ToolTipText = tipText;
             }
+
+            UpdateToolsButtonVisualState();
+            UpdateToolsButtonTooltip();
         }
 
         private void ImportBimsyncPackage()
