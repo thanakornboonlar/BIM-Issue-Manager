@@ -798,7 +798,16 @@ namespace BIMIssueManager.AddIn.Presentation.Localization
                 ["Activity.SpotlightCreated"] = "ผู้สร้างประเด็นใหม่ล่าสุด",
                 ["Activity.SpotlightStatus"] = "ผู้เปลี่ยนสถานะล่าสุด",
                 ["Activity.SpotlightComment"] = "ผู้แสดงความคิดเห็นล่าสุด",
-                ["Activity.SpotlightUpdated"] = "ผู้อัปเดตล่าสุด"
+                ["Activity.SpotlightUpdated"] = "ผู้อัปเดตล่าสุด",
+                ["Activity.CountIssuesSummary"] = "{0} Issue ที่มีความเคลื่อนไหว",
+                ["Activity.CreatedWithSetup"] = "สร้างใหม่ · พร้อม Snapshot & Viewpoint",
+                ["Activity.CreatedWithSnapshot"] = "สร้างใหม่ · พร้อม Snapshot",
+                ["Activity.CreatedWithViewpoint"] = "สร้างใหม่ · พร้อม Viewpoint",
+                ["Activity.PreviousUpdatesChip"] = "+{0} กิจกรรมก่อนหน้า",
+                ["Activity.TimelineHeading"] = "ไทม์ไลน์กิจกรรมทั้งหมดของ Issue นี้ ({0})",
+                ["Activity.StepClashImport"] = "เชื่อมข้อมูล Clash Detective แล้ว",
+                ["Activity.StepImageAdded"] = "แนบรูปภาพ Snapshot",
+                ["Activity.StepViewpointSaved"] = "บันทึกมุมมอง Viewpoint แล้ว"
             };
     }
 }

@@ -320,8 +320,29 @@ namespace BIMIssueManager.RegressionTests
                     updatedBy: "Wichai");
                 issue.AssignIssueNumber(42);
 
+                var clashIssue = new Issue(
+                    Guid.NewGuid(),
+                    "Clash83",
+                    "Clash Test: MEP vs STR",
+                    IssueStatus.Open,
+                    IssuePriority.Normal,
+                    "Thanakorn",
+                    DateTime.UtcNow.AddMinutes(-2),
+                    DateTime.UtcNow.AddMinutes(-2),
+                    sourceType: IssueSourceType.Clash,
+                    sourceReference: "ClashGroup/test/group",
+                    createdBy: "Thanakorn",
+                    updatedBy: "Thanakorn");
+                clashIssue.AssignIssueNumber(1);
+                var clashCreatedAt = DateTime.UtcNow.AddMinutes(-2);
+
                 var activities = new[]
                 {
+                    // 4 rapid setup steps from creating 1 Clash issue -> must collapse into 1 Created card!
+                    new TeamActivityItem { ActivityId = Guid.NewGuid(), IssueId = clashIssue.Id, IssueNumber = 1, IssueDisplayId = clashIssue.DisplayId, IssueTitle = clashIssue.Title, CurrentStatus = clashIssue.Status, CurrentPriority = clashIssue.Priority, Kind = TeamActivityKind.Updated, Actor = "Thanakorn", OccurredAtUtc = clashCreatedAt.AddSeconds(3), ChangedFieldsSummary = "Clash import" },
+                    new TeamActivityItem { ActivityId = Guid.NewGuid(), IssueId = clashIssue.Id, IssueNumber = 1, IssueDisplayId = clashIssue.DisplayId, IssueTitle = clashIssue.Title, CurrentStatus = clashIssue.Status, CurrentPriority = clashIssue.Priority, Kind = TeamActivityKind.Updated, Actor = "Thanakorn", OccurredAtUtc = clashCreatedAt.AddSeconds(2), ChangedFieldsSummary = "ViewpointReference" },
+                    new TeamActivityItem { ActivityId = Guid.NewGuid(), IssueId = clashIssue.Id, IssueNumber = 1, IssueDisplayId = clashIssue.DisplayId, IssueTitle = clashIssue.Title, CurrentStatus = clashIssue.Status, CurrentPriority = clashIssue.Priority, Kind = TeamActivityKind.Updated, Actor = "Thanakorn", OccurredAtUtc = clashCreatedAt.AddSeconds(1), ChangedFieldsSummary = "Images" },
+                    new TeamActivityItem { ActivityId = Guid.NewGuid(), IssueId = clashIssue.Id, IssueNumber = 1, IssueDisplayId = clashIssue.DisplayId, IssueTitle = clashIssue.Title, CurrentStatus = clashIssue.Status, CurrentPriority = clashIssue.Priority, Kind = TeamActivityKind.Created, Actor = "Thanakorn", OccurredAtUtc = clashCreatedAt, NewStatus = "Open" },
                     new TeamActivityItem
                     {
                         ActivityId = Guid.NewGuid(),
@@ -353,6 +374,8 @@ namespace BIMIssueManager.RegressionTests
                     }
                 };
 
+                Equal(2, store.CountUnreadIssues(activities, new[] { "BestBall" }));
+
                 Exception threadError = null;
                 var thread = new System.Threading.Thread(() =>
                 {
@@ -360,13 +383,42 @@ namespace BIMIssueManager.RegressionTests
                     {
                         using var form = new TeamActivityForm(
                             activities,
-                            new[] { issue },
+                            new[] { clashIssue, issue },
                             store,
                             new[] { "BestBall" },
                             _ => null);
+                        Equal(2, form.VisibleCardCount);
+                        Equal(TeamActivityKind.Created, form.GetVisibleCardPrimaryKind(0));
+                        Equal(4, form.GetVisibleCardTimelineCount(0));
+                        Equal(TeamActivityKind.StatusChanged, form.GetVisibleCardPrimaryKind(1));
+                        Equal(2, form.GetVisibleCardTimelineCount(1));
                         form.Show();
+                        System.Windows.Forms.Application.DoEvents();
                         using var bmp = new System.Drawing.Bitmap(form.Width, form.Height);
                         form.DrawToBitmap(bmp, new System.Drawing.Rectangle(0, 0, form.Width, form.Height));
+                        var secondCard = form.GetFeedCardBoundsOnForm(1);
+                        True(secondCard.Width > 100 && secondCard.Height > 40, "Second activity card has valid bounds");
+                        var darkInkPixels = 0;
+                        var xStart = Math.Max(0, secondCard.X + 60);
+                        var xEnd = Math.Min(bmp.Width, secondCard.X + 240);
+                        var yStart = Math.Max(0, secondCard.Y + 30);
+                        var yEnd = Math.Min(bmp.Height, secondCard.Y + 62);
+                        for (var py = yStart; py < yEnd; py++)
+                        {
+                            for (var px = xStart; px < xEnd; px++)
+                            {
+                                var c = bmp.GetPixel(px, py);
+                                if (c.R < 150 && c.G < 150 && c.B < 180)
+                                {
+                                    darkInkPixels++;
+                                }
+                            }
+                        }
+                        True(darkInkPixels > 0, "Second activity card renders dark text pixels (TextRenderer local coords)");
+                        form.Height = 460;
+                        System.Windows.Forms.Application.DoEvents();
+                        True(form.PreviewTimelineBoxHeight >= 56, "Timeline box preserves readable height instead of squishing");
+                        True(form.IsPreviewVerticalScrollVisible, "Preview pane activates vertical scroller when window height shrinks");
                         form.Close();
                     }
                     catch (Exception ex)

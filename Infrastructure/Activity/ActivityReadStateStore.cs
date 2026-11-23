@@ -112,6 +112,25 @@ namespace BIMIssueManager.AddIn.Infrastructure.Activity
             return count;
         }
 
+        public int CountUnreadIssues(IEnumerable<TeamActivityItem> activities, IEnumerable<string> selfTokens)
+        {
+            if (activities == null)
+            {
+                return 0;
+            }
+
+            var issueIds = new HashSet<Guid>();
+            foreach (var item in activities)
+            {
+                if (item != null && item.IssueId != Guid.Empty && IsUnread(item, selfTokens))
+                {
+                    issueIds.Add(item.IssueId);
+                }
+            }
+
+            return issueIds.Count;
+        }
+
         public IssueUnreadBadgeKind GetIssueBadge(
             Guid issueId,
             IEnumerable<TeamActivityItem> activities,

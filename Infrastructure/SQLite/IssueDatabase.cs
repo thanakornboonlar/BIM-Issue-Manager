@@ -3016,10 +3016,13 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
 
             foreach (var group in activities.GroupBy(a => a.IssueId))
             {
-                var best = group
+                var ordered = group
                     .OrderByDescending(a => a.OccurredAtUtc)
                     .ThenBy(a => (int)a.Kind)
-                    .FirstOrDefault();
+                    .ToList();
+                var createdEvent = ordered.FirstOrDefault(a => a.Kind == TeamActivityKind.Created);
+                var best = ordered.FirstOrDefault(a => !a.IsCreationSetupNoise(createdEvent))
+                    ?? ordered.FirstOrDefault();
                 if (best != null)
                 {
                     map[group.Key] = new IssueLatestActivitySummary

@@ -798,7 +798,16 @@ namespace BIMIssueManager.AddIn.Presentation.Localization
                 ["Activity.SpotlightCreated"] = "RECENTLY CREATED",
                 ["Activity.SpotlightStatus"] = "RECENT STATUS UPDATE",
                 ["Activity.SpotlightComment"] = "RECENT COMMENT",
-                ["Activity.SpotlightUpdated"] = "RECENT UPDATE"
+                ["Activity.SpotlightUpdated"] = "RECENT UPDATE",
+                ["Activity.CountIssuesSummary"] = "{0} active issue(s)",
+                ["Activity.CreatedWithSetup"] = "Created · with Snapshot & Viewpoint",
+                ["Activity.CreatedWithSnapshot"] = "Created · with Snapshot",
+                ["Activity.CreatedWithViewpoint"] = "Created · with Viewpoint",
+                ["Activity.PreviousUpdatesChip"] = "+{0} earlier",
+                ["Activity.TimelineHeading"] = "Activity Timeline ({0})",
+                ["Activity.StepClashImport"] = "Clash Detective import synced",
+                ["Activity.StepImageAdded"] = "Attached snapshot image",
+                ["Activity.StepViewpointSaved"] = "Saved Navisworks viewpoint"
             };
     }
 }

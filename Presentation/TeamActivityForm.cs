@@ -28,14 +28,27 @@ namespace BIMIssueManager.AddIn.Presentation
             All = 2
         }
 
+        private sealed class GroupedActivityCard
+        {
+            public Guid IssueId { get; set; }
+            public TeamActivityItem Primary { get; set; }
+            public IList<TeamActivityItem> AllIssueEvents { get; set; }
+            public bool HasUnread { get; set; }
+            public bool OnlyCreationSetup { get; set; }
+            public bool HasCreationSnapshot { get; set; }
+            public bool HasCreationViewpoint { get; set; }
+            public int MeaningfulEventCount { get; set; }
+        }
+
         private readonly IList<TeamActivityItem> _allActivities;
+        private readonly Dictionary<Guid, List<TeamActivityItem>> _eventsByIssue;
         private readonly Dictionary<Guid, Issue> _issuesById;
         private readonly ActivityReadStateStore _readStore;
         private readonly IList<string> _selfTokens;
         private readonly Func<Guid, Image> _thumbnailProvider;
         private readonly BufferedGraphicsContext _itemBuffer = new BufferedGraphicsContext();
 
-        private readonly List<TeamActivityItem> _filteredActivities = new List<TeamActivityItem>();
+        private readonly List<GroupedActivityCard> _filteredCards = new List<GroupedActivityCard>();
         private ActivityFilterKind _filterKind = ActivityFilterKind.All;
         private ActivityPeriodKind _periodKind = ActivityPeriodKind.All;
         private string _actorFilter = string.Empty;
@@ -76,6 +89,9 @@ namespace BIMIssueManager.AddIn.Presentation
         private Panel _previewAvatarBox;
         private Label _previewSpotlightTitle;
         private Label _previewSpotlightDetail;
+        private Label _previewTimelineHeaderLabel;
+        private TextBox _previewTimelineBox;
+        private Label _previewDescHeaderLabel;
         private TextBox _previewDescBox;
         private Label _previewMetaLabel;
         private Label _previewEmptyStateLabel;
@@ -88,6 +104,25 @@ namespace BIMIssueManager.AddIn.Presentation
 
         public Guid? SelectedJumpIssueId { get; private set; }
         public bool AnyReadStateChanged { get; private set; }
+        internal int VisibleCardCount => _filteredCards.Count;
+        internal bool IsPreviewVerticalScrollVisible => _previewContentHost != null && _previewContentHost.VerticalScroll.Visible;
+        internal int PreviewTimelineBoxHeight => _previewTimelineBox?.Height ?? 0;
+        internal TeamActivityKind? GetVisibleCardPrimaryKind(int index) =>
+            index >= 0 && index < _filteredCards.Count ? _filteredCards[index].Primary?.Kind : (TeamActivityKind?)null;
+        internal int GetVisibleCardTimelineCount(int index) =>
+            index >= 0 && index < _filteredCards.Count ? (_filteredCards[index].AllIssueEvents?.Count ?? 0) : 0;
+        internal Rectangle GetFeedCardBoundsOnForm(int index)
+        {
+            if (_feedListBox == null || index < 0 || index >= _feedListBox.Items.Count)
+            {
+                return Rectangle.Empty;
+            }
+
+            var itemRect = _feedListBox.GetItemRectangle(index);
+            var screenPt = _feedListBox.PointToScreen(itemRect.Location);
+            var formPt = PointToClient(screenPt);
+            return new Rectangle(formPt, itemRect.Size);
+        }
 
         public TeamActivityForm(
             IList<TeamActivityItem> activities,
@@ -96,7 +131,14 @@ namespace BIMIssueManager.AddIn.Presentation
             IEnumerable<string> selfTokens,
             Func<Guid, Image> thumbnailProvider)
         {
-            _allActivities = activities ?? new List<TeamActivityItem>();
+            _allActivities = (activities ?? new List<TeamActivityItem>())
+                .Where(a => a != null && a.IssueId != Guid.Empty)
+                .OrderByDescending(a => a.OccurredAtUtc)
+                .ThenBy(a => (int)a.Kind)
+                .ToList();
+            _eventsByIssue = _allActivities
+                .GroupBy(a => a.IssueId)
+                .ToDictionary(g => g.Key, g => g.ToList());
             _issuesById = (allIssues ?? new List<Issue>())
                 .Where(i => i != null && i.Id != Guid.Empty)
                 .GroupBy(i => i.Id)
@@ -112,7 +154,7 @@ namespace BIMIssueManager.AddIn.Presentation
             StartPosition = FormStartPosition.CenterParent;
             Width = 980;
             Height = 680;
-            MinimumSize = new Size(800, 540);
+            MinimumSize = new Size(760, 440);
             KeyPreview = true;
             UiTheme.ApplyForm(this);
 
@@ -525,8 +567,10 @@ namespace BIMIssueManager.AddIn.Presentation
                 Dock = DockStyle.Fill,
                 Padding = new Padding(12),
                 BackColor = UiTheme.Surface,
-                AutoScroll = true
+                AutoScroll = true,
+                AutoScrollMargin = new Size(0, 12)
             };
+            _previewContentHost.ClientSizeChanged += (s, e) => UpdatePreviewBlockHeights();
 
             var topBar = new Panel { Dock = DockStyle.Top, Height = 26, BackColor = UiTheme.Surface };
             _previewHeaderLabel = new Label
@@ -651,22 +695,71 @@ namespace BIMIssueManager.AddIn.Presentation
                 Font = UiTheme.SmallFont,
                 ForeColor = UiTheme.Ink2,
                 UseMnemonic = false,
-                Padding = new Padding(0, 2, 0, 6)
+                Padding = new Padding(0, 2, 0, 4)
+            };
+
+            _previewTimelineHeaderLabel = new Label
+            {
+                Dock = DockStyle.Top,
+                Height = 22,
+                Font = UiTheme.MicroBoldFont,
+                ForeColor = UiTheme.Ink2,
+                TextAlign = ContentAlignment.BottomLeft,
+                Padding = new Padding(0, 2, 0, 3),
+                UseMnemonic = false
+            };
+
+            _previewTimelineBox = new TextBox
+            {
+                Dock = DockStyle.Top,
+                Height = 56,
+                Multiline = true,
+                ReadOnly = true,
+                WordWrap = true,
+                ScrollBars = ScrollBars.None,
+                BackColor = UiTheme.SurfaceAlt,
+                ForeColor = UiTheme.Ink,
+                BorderStyle = BorderStyle.FixedSingle,
+                Font = UiTheme.SmallFont,
+                TabStop = false
+            };
+
+            _previewDescHeaderLabel = new Label
+            {
+                Dock = DockStyle.Top,
+                Height = 24,
+                Font = UiTheme.MicroBoldFont,
+                ForeColor = UiTheme.Ink2,
+                TextAlign = ContentAlignment.BottomLeft,
+                Text = Loc.Get("Detail.Description"),
+                Padding = new Padding(0, 6, 0, 3),
+                UseMnemonic = false
             };
 
             _previewDescBox = new TextBox
             {
-                Dock = DockStyle.Fill,
+                Dock = DockStyle.Top,
+                Height = 52,
                 Multiline = true,
                 ReadOnly = true,
-                ScrollBars = ScrollBars.Vertical,
+                WordWrap = true,
+                ScrollBars = ScrollBars.None,
                 BackColor = UiTheme.SurfaceAlt,
                 ForeColor = UiTheme.Ink,
                 BorderStyle = BorderStyle.FixedSingle,
-                Font = UiTheme.SmallFont
+                Font = UiTheme.SmallFont,
+                TabStop = false
             };
 
+            _previewTimelineBox.MouseWheel += ForwardPreviewMouseWheel;
+            _previewDescBox.MouseWheel += ForwardPreviewMouseWheel;
+            _previewPictureBox.MouseWheel += ForwardPreviewMouseWheel;
+
+            // Reverse order for DockStyle.Top so topBar appears at the very top and _previewDescBox at the bottom.
             _previewContentHost.Controls.Add(_previewDescBox);
+            _previewContentHost.Controls.Add(_previewDescHeaderLabel);
+            _previewContentHost.Controls.Add(_previewTimelineBox);
+            _previewContentHost.Controls.Add(_previewTimelineHeaderLabel);
             _previewContentHost.Controls.Add(_previewMetaLabel);
             _previewContentHost.Controls.Add(spotlightWrapper);
             _previewContentHost.Controls.Add(_previewImgHost);
@@ -751,11 +844,13 @@ namespace BIMIssueManager.AddIn.Presentation
             var localToday = DateTime.Now.Date;
             var createdToday = _allActivities
                 .Where(a => a.Kind == TeamActivityKind.Created && a.OccurredAtUtc.ToLocalTime().Date == localToday)
+                .GroupBy(a => a.IssueId)
+                .Select(g => g.First())
                 .ToList();
             var statusToday = _allActivities
                 .Where(a => a.Kind == TeamActivityKind.StatusChanged && a.OccurredAtUtc.ToLocalTime().Date == localToday)
                 .ToList();
-            var unreadCount = _readStore == null ? 0 : _readStore.CountUnread(_allActivities, _selfTokens);
+            var unreadCount = _readStore == null ? 0 : _readStore.CountUnreadIssues(_allActivities, _selfTokens);
 
             _kpiCreatedValueLabel.Text = createdToday.Count.ToString();
             _kpiCreatedWhoLabel.Text = createdToday.Count > 0
@@ -772,59 +867,110 @@ namespace BIMIssueManager.AddIn.Presentation
 
         private void ApplyFilters()
         {
-            _filteredActivities.Clear();
+            _filteredCards.Clear();
             var localToday = DateTime.Now.Date;
             var cutoff7DaysUtc = DateTime.UtcNow.AddDays(-7);
 
-            foreach (var item in _allActivities)
+            foreach (var pair in _eventsByIssue)
             {
-                if (_filterKind == ActivityFilterKind.Created && item.Kind != TeamActivityKind.Created) continue;
-                if (_filterKind == ActivityFilterKind.StatusChanged && item.Kind != TeamActivityKind.StatusChanged) continue;
-                if (_filterKind == ActivityFilterKind.CommentAdded && item.Kind != TeamActivityKind.CommentAdded) continue;
-                if (_filterKind == ActivityFilterKind.Unread && (_readStore == null || !_readStore.IsUnread(item, _selfTokens))) continue;
-
-                if (_periodKind == ActivityPeriodKind.Today && item.OccurredAtUtc.ToLocalTime().Date != localToday) continue;
-                if (_periodKind == ActivityPeriodKind.Last7Days && item.OccurredAtUtc < cutoff7DaysUtc) continue;
-
-                if (!string.IsNullOrEmpty(_actorFilter)
-                    && !string.Equals(item.Actor, _actorFilter, StringComparison.OrdinalIgnoreCase))
+                var issueEvents = pair.Value;
+                if (issueEvents == null || issueEvents.Count == 0)
                 {
                     continue;
                 }
 
-                if (!string.IsNullOrEmpty(_searchQuery))
+                var createdEvent = issueEvents.FirstOrDefault(e => e.Kind == TeamActivityKind.Created);
+                var matchedEvents = new List<TeamActivityItem>();
+
+                foreach (var item in issueEvents)
                 {
-                    var match = ContainsText(item.IssueDisplayId, _searchQuery)
-                        || ContainsText(item.IssueTitle, _searchQuery)
-                        || ContainsText(item.Actor, _searchQuery)
-                        || ContainsText(item.PreviousStatus, _searchQuery)
-                        || ContainsText(item.NewStatus, _searchQuery)
-                        || ContainsText(item.CommentBody, _searchQuery);
-                    if (!match)
+                    if (_filterKind == ActivityFilterKind.Created && item.Kind != TeamActivityKind.Created) continue;
+                    if (_filterKind == ActivityFilterKind.StatusChanged && item.Kind != TeamActivityKind.StatusChanged) continue;
+                    if (_filterKind == ActivityFilterKind.CommentAdded && item.Kind != TeamActivityKind.CommentAdded) continue;
+                    if (_filterKind == ActivityFilterKind.Unread && (_readStore == null || !_readStore.IsUnread(item, _selfTokens))) continue;
+
+                    if (_periodKind == ActivityPeriodKind.Today && item.OccurredAtUtc.ToLocalTime().Date != localToday) continue;
+                    if (_periodKind == ActivityPeriodKind.Last7Days && item.OccurredAtUtc < cutoff7DaysUtc) continue;
+
+                    if (!string.IsNullOrEmpty(_actorFilter)
+                        && !string.Equals(item.Actor, _actorFilter, StringComparison.OrdinalIgnoreCase))
                     {
                         continue;
                     }
+
+                    if (!string.IsNullOrEmpty(_searchQuery))
+                    {
+                        var match = ContainsText(item.IssueDisplayId, _searchQuery)
+                            || ContainsText(item.IssueTitle, _searchQuery)
+                            || ContainsText(item.Actor, _searchQuery)
+                            || ContainsText(item.PreviousStatus, _searchQuery)
+                            || ContainsText(item.NewStatus, _searchQuery)
+                            || ContainsText(item.CommentBody, _searchQuery)
+                            || ContainsText(item.ChangedFieldsSummary, _searchQuery);
+                        if (!match)
+                        {
+                            continue;
+                        }
+                    }
+
+                    matchedEvents.Add(item);
                 }
 
-                _filteredActivities.Add(item);
+                if (matchedEvents.Count == 0)
+                {
+                    continue;
+                }
+
+                // Prefer the newest meaningful (non-setup-noise) event so Clash creation
+                // shows cleanly as a single "Created" card instead of "Updated (Clash import)".
+                var primary = matchedEvents.FirstOrDefault(e => !e.IsCreationSetupNoise(createdEvent))
+                    ?? matchedEvents[0];
+
+                var meaningfulCount = issueEvents.Count(e => !e.IsCreationSetupNoise(createdEvent));
+                var onlyCreationSetup = createdEvent != null
+                    && issueEvents.All(e => e.Kind == TeamActivityKind.Created || e.IsCreationSetupNoise(createdEvent));
+                var hasSnapshot = issueEvents.Any(e => e.HasChangedFieldToken("Images"));
+                var hasViewpoint = issueEvents.Any(e => e.HasChangedFieldToken("ViewpointReference") || e.HasChangedFieldToken("Viewpoint"));
+                var hasUnread = _readStore != null && issueEvents.Any(e => _readStore.IsUnread(e, _selfTokens));
+
+                _filteredCards.Add(new GroupedActivityCard
+                {
+                    IssueId = pair.Key,
+                    Primary = primary,
+                    AllIssueEvents = issueEvents,
+                    HasUnread = hasUnread,
+                    OnlyCreationSetup = onlyCreationSetup,
+                    HasCreationSnapshot = hasSnapshot,
+                    HasCreationViewpoint = hasViewpoint,
+                    MeaningfulEventCount = Math.Max(1, meaningfulCount)
+                });
             }
+
+            _filteredCards.Sort((a, b) =>
+            {
+                var cmp = b.Primary.OccurredAtUtc.CompareTo(a.Primary.OccurredAtUtc);
+                if (cmp != 0) return cmp;
+                cmp = ((int)a.Primary.Kind).CompareTo((int)b.Primary.Kind);
+                if (cmp != 0) return cmp;
+                return b.Primary.IssueNumber.CompareTo(a.Primary.IssueNumber);
+            });
 
             _feedListBox.BeginUpdate();
             _feedListBox.Items.Clear();
-            foreach (var item in _filteredActivities)
+            foreach (var card in _filteredCards)
             {
-                _feedListBox.Items.Add(item);
+                _feedListBox.Items.Add(card);
             }
 
-            if (_filteredActivities.Count > 0)
+            if (_filteredCards.Count > 0)
             {
                 _feedListBox.SelectedIndex = 0;
             }
             _feedListBox.EndUpdate();
 
-            _emptyFeedLabel.Visible = _filteredActivities.Count == 0;
-            _feedListBox.Visible = _filteredActivities.Count > 0;
-            _countSummaryLabel.Text = Loc.Format("Activity.CountSummary", _filteredActivities.Count);
+            _emptyFeedLabel.Visible = _filteredCards.Count == 0;
+            _feedListBox.Visible = _filteredCards.Count > 0;
+            _countSummaryLabel.Text = Loc.Format("Activity.CountIssuesSummary", _filteredCards.Count);
 
             UpdatePreviewPane();
         }
@@ -835,18 +981,24 @@ namespace BIMIssueManager.AddIn.Presentation
                 && source.IndexOf(query, StringComparison.OrdinalIgnoreCase) >= 0;
         }
 
+        private GroupedActivityCard GetSelectedCard()
+        {
+            return _feedListBox?.SelectedItem as GroupedActivityCard;
+        }
+
         private TeamActivityItem GetSelectedItem()
         {
-            return _feedListBox?.SelectedItem as TeamActivityItem;
+            return GetSelectedCard()?.Primary;
         }
 
         private void OnFeedSelectionChanged()
         {
-            var selected = GetSelectedItem();
-            if (selected != null && _readStore != null && _readStore.IsUnread(selected, _selfTokens))
+            var selected = GetSelectedCard();
+            if (selected != null && selected.HasUnread && _readStore != null)
             {
-                if (_readStore.MarkActivityRead(selected))
+                if (_readStore.MarkIssueRead(selected.IssueId))
                 {
+                    selected.HasUnread = false;
                     AnyReadStateChanged = true;
                     RefreshKpis();
                     _feedListBox.Invalidate();
@@ -858,8 +1010,9 @@ namespace BIMIssueManager.AddIn.Presentation
 
         private void UpdatePreviewPane()
         {
-            var item = GetSelectedItem();
-            if (item == null)
+            var card = GetSelectedCard();
+            var item = card?.Primary;
+            if (card == null || item == null)
             {
                 _jumpButton.Enabled = false;
                 _jumpButton.Text = Loc.Format("Activity.JumpButton", "Issue");
@@ -934,7 +1087,7 @@ namespace BIMIssueManager.AddIn.Presentation
                     spotCaption = Loc.Get("Activity.SpotlightUpdated");
                     spotBg = UiTheme.SurfaceAlt;
                     spotFg = UiTheme.Ink2;
-                    detailText = $"{item.Actor} · {item.ChangedFieldsSummary} · {localTime}";
+                    detailText = $"{item.Actor} · {FormatStepSummary(item)} · {localTime}";
                     break;
             }
 
@@ -955,13 +1108,130 @@ namespace BIMIssueManager.AddIn.Presentation
                 Loc.Get("Activity.PreviewLevel"), level,
                 Loc.Get("Activity.PreviewLocation"), location);
 
-            if (item.Kind == TeamActivityKind.CommentAdded && !string.IsNullOrWhiteSpace(item.CommentBody))
+            var timelineEvents = card.AllIssueEvents ?? Array.Empty<TeamActivityItem>();
+            _previewTimelineHeaderLabel.Text = Loc.Format("Activity.TimelineHeading", timelineEvents.Count);
+            _previewTimelineBox.Text = BuildTimelineOnlyText(timelineEvents);
+            _previewDescHeaderLabel.Text = Loc.Get("Detail.Description");
+            _previewDescBox.Text = string.IsNullOrWhiteSpace(issue?.Description) ? "—" : issue.Description.Trim();
+            _previewContentHost.AutoScrollPosition = Point.Empty;
+            UpdatePreviewBlockHeights();
+        }
+
+        private void UpdatePreviewBlockHeights()
+        {
+            if (_previewContentHost == null || _previewTimelineBox == null || _previewDescBox == null)
             {
-                _previewDescBox.Text = $"💬 {item.Actor}:\r\n\"{item.CommentBody}\"";
+                return;
             }
-            else
+
+            var availWidth = Math.Max(
+                140,
+                _previewContentHost.ClientSize.Width
+                - _previewContentHost.Padding.Horizontal
+                - SystemInformation.VerticalScrollBarWidth
+                - 14);
+
+            const TextFormatFlags flags = TextFormatFlags.WordBreak | TextFormatFlags.TextBoxControl;
+            var tlSize = TextRenderer.MeasureText(
+                string.IsNullOrEmpty(_previewTimelineBox.Text) ? " " : _previewTimelineBox.Text,
+                _previewTimelineBox.Font,
+                new Size(availWidth, int.MaxValue),
+                flags);
+            var descSize = TextRenderer.MeasureText(
+                string.IsNullOrEmpty(_previewDescBox.Text) ? " " : _previewDescBox.Text,
+                _previewDescBox.Font,
+                new Size(availWidth, int.MaxValue),
+                flags);
+
+            var nextTlHeight = Math.Max(56, tlSize.Height + 16);
+            var nextDescHeight = Math.Max(52, descSize.Height + 16);
+            if (_previewTimelineBox.Height != nextTlHeight || _previewDescBox.Height != nextDescHeight)
             {
-                _previewDescBox.Text = string.IsNullOrWhiteSpace(issue?.Description) ? "—" : issue.Description;
+                _previewContentHost.SuspendLayout();
+                _previewTimelineBox.Height = nextTlHeight;
+                _previewDescBox.Height = nextDescHeight;
+                _previewContentHost.ResumeLayout(true);
+            }
+        }
+
+        private void ForwardPreviewMouseWheel(object sender, MouseEventArgs e)
+        {
+            if (_previewContentHost == null || e == null || e.Delta == 0)
+            {
+                return;
+            }
+
+            var cur = _previewContentHost.AutoScrollPosition;
+            var step = (int)Math.Round((e.Delta / 120.0) * 40.0);
+            if (step == 0)
+            {
+                step = e.Delta > 0 ? 20 : -20;
+            }
+
+            var nextY = Math.Max(0, -cur.Y - step);
+            _previewContentHost.AutoScrollPosition = new Point(-cur.X, nextY);
+            if (e is HandledMouseEventArgs handled)
+            {
+                handled.Handled = true;
+            }
+        }
+
+        private static string BuildTimelineOnlyText(IList<TeamActivityItem> events)
+        {
+            var lines = new List<string>();
+            if (events != null)
+            {
+                foreach (var ev in events)
+                {
+                    if (ev == null) continue;
+                    var bullet = ev.Kind == TeamActivityKind.Created ? "🟢"
+                        : ev.Kind == TeamActivityKind.StatusChanged ? "🔵"
+                        : ev.Kind == TeamActivityKind.CommentAdded ? "💬"
+                        : "⚪";
+                    var stamp = Loc.FormatLocalDateTime(ev.OccurredAtUtc);
+                    var actor = string.IsNullOrWhiteSpace(ev.Actor) ? "User" : ev.Actor;
+                    lines.Add($"{bullet} [{stamp}] {actor} — {FormatStepSummary(ev)}");
+                }
+            }
+
+            return lines.Count > 0 ? string.Join("\r\n", lines) : "—";
+        }
+
+        private static string FormatStepSummary(TeamActivityItem ev)
+        {
+            if (ev == null)
+            {
+                return string.Empty;
+            }
+
+            switch (ev.Kind)
+            {
+                case TeamActivityKind.Created:
+                    return Loc.Get("Activity.KindCreated");
+                case TeamActivityKind.StatusChanged:
+                    return $"{FormatStatusName(ev.PreviousStatus)} → {FormatStatusName(ev.NewStatus)}";
+                case TeamActivityKind.CommentAdded:
+                    var body = (ev.CommentBody ?? string.Empty).Replace("\r", " ").Replace("\n", " ").Trim();
+                    return $"\"{body}\"";
+                default:
+                    if (ev.HasChangedFieldToken("Clash import"))
+                    {
+                        return Loc.Get("Activity.StepClashImport");
+                    }
+
+                    if (ev.HasChangedFieldToken("ViewpointReference") || ev.HasChangedFieldToken("Viewpoint"))
+                    {
+                        return Loc.Get("Activity.StepViewpointSaved");
+                    }
+
+                    if (ev.HasChangedFieldToken("Images"))
+                    {
+                        return Loc.Get("Activity.StepImageAdded");
+                    }
+
+                    return string.IsNullOrWhiteSpace(ev.ChangedFieldsSummary)
+                        ? Loc.Get("Activity.KindUpdated")
+                        : ev.ChangedFieldsSummary;
             }
         }
 
@@ -973,6 +1243,11 @@ namespace BIMIssueManager.AddIn.Presentation
             }
 
             _readStore.MarkAllRead(_allActivities, _issuesById.Values);
+            foreach (var c in _filteredCards)
+            {
+                c.HasUnread = false;
+            }
+
             AnyReadStateChanged = true;
             RefreshKpis();
             if (_filterKind == ActivityFilterKind.Unread)
@@ -1010,22 +1285,33 @@ namespace BIMIssueManager.AddIn.Presentation
                 return;
             }
 
-            var item = _feedListBox.Items[e.Index] as TeamActivityItem;
-            if (item == null)
+            var groupedCard = _feedListBox.Items[e.Index] as GroupedActivityCard;
+            var item = groupedCard?.Primary;
+            if (groupedCard == null || item == null)
             {
                 return;
+            }
+
+            var capacity = _itemBuffer.MaximumBuffer;
+            if (e.Bounds.Width > capacity.Width || e.Bounds.Height > capacity.Height)
+            {
+                _itemBuffer.MaximumBuffer = new Size(
+                    Math.Max(e.Bounds.Width, capacity.Width),
+                    Math.Max(e.Bounds.Height, capacity.Height));
             }
 
             using (var buffered = _itemBuffer.Allocate(e.Graphics, e.Bounds))
             {
                 var g = buffered.Graphics;
+                g.ResetTransform();
+                var localBounds = new Rectangle(0, 0, e.Bounds.Width, e.Bounds.Height);
                 using (var bg = new SolidBrush(UiTheme.Canvas))
                 {
-                    g.FillRectangle(bg, e.Bounds);
+                    g.FillRectangle(bg, localBounds);
                 }
 
                 var selected = (e.State & DrawItemState.Selected) == DrawItemState.Selected;
-                var card = new Rectangle(e.Bounds.X + 8, e.Bounds.Y + 3, Math.Max(1, e.Bounds.Width - 16), Math.Max(1, e.Bounds.Height - 6));
+                var card = new Rectangle(8, 3, Math.Max(1, localBounds.Width - 16), Math.Max(1, localBounds.Height - 6));
 
                 Color stripeColor;
                 Color pillFore;
@@ -1081,7 +1367,7 @@ namespace BIMIssueManager.AddIn.Presentation
                     }
                 }
 
-                var isUnread = _readStore != null && _readStore.IsUnread(item, _selfTokens);
+                var isUnread = groupedCard.HasUnread;
                 var leftX = card.X + 12;
                 if (isUnread)
                 {
@@ -1125,6 +1411,17 @@ namespace BIMIssueManager.AddIn.Presentation
                 if (kindX + kindWidth <= actorAreaRight)
                 {
                     UiTheme.DrawPill(g, new Rectangle(kindX, card.Y + 8, kindWidth, 18), kindText, pillFore, pillBack, UiTheme.MicroBoldFont);
+
+                    if (!groupedCard.OnlyCreationSetup && groupedCard.MeaningfulEventCount > 1)
+                    {
+                        var chipText = Loc.Format("Activity.PreviousUpdatesChip", groupedCard.MeaningfulEventCount - 1);
+                        var chipWidth = TextRenderer.MeasureText(g, chipText, UiTheme.MicroBoldFont).Width + 12;
+                        var chipX = kindX + kindWidth + 4;
+                        if (chipX + chipWidth <= actorAreaRight)
+                        {
+                            UiTheme.DrawPill(g, new Rectangle(chipX, card.Y + 8, chipWidth, 18), chipText, UiTheme.Ink2, UiTheme.NeutralSoft, UiTheme.MicroBoldFont);
+                        }
+                    }
                 }
 
                 var line2Text = $"{item.IssueDisplayId} · {item.IssueTitle}";
@@ -1144,6 +1441,17 @@ namespace BIMIssueManager.AddIn.Presentation
                 else if (item.Kind == TeamActivityKind.CommentAdded)
                 {
                     line3Text = "💬 " + (item.CommentBody ?? string.Empty).Replace("\r", " ").Replace("\n", " ").Trim();
+                }
+                else if (item.Kind == TeamActivityKind.Created
+                    && groupedCard.OnlyCreationSetup
+                    && (groupedCard.HasCreationSnapshot || groupedCard.HasCreationViewpoint))
+                {
+                    var setupLabel = groupedCard.HasCreationSnapshot && groupedCard.HasCreationViewpoint
+                        ? Loc.Get("Activity.CreatedWithSetup")
+                        : (groupedCard.HasCreationSnapshot
+                            ? Loc.Get("Activity.CreatedWithSnapshot")
+                            : Loc.Get("Activity.CreatedWithViewpoint"));
+                    line3Text = $"{Loc.FormatLocalDateTime(item.OccurredAtUtc)} · {setupLabel}";
                 }
                 else
                 {

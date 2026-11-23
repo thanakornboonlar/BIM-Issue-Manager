@@ -874,7 +874,7 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
             }
 
             var unreadCount = (_database != null && _activityReadStore != null && _recentActivities != null)
-                ? _activityReadStore.CountUnread(_recentActivities, ResolveCurrentUserIdentityTokens())
+                ? _activityReadStore.CountUnreadIssues(_recentActivities, ResolveCurrentUserIdentityTokens())
                 : 0;
 
             _activityButton.Text = unreadCount > 0
