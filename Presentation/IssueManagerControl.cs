@@ -2918,6 +2918,30 @@ namespace BIMIssueManager.AddIn.Presentation
             EditButton_Click(sender, e);
         }
 
+        private string GetIssuePrimaryImagePath(Guid issueId)
+        {
+            if (_imageService == null || issueId == Guid.Empty)
+            {
+                return null;
+            }
+
+            try
+            {
+                var primaryImage = _imageService.GetIssueImages(issueId).FirstOrDefault();
+                if (primaryImage == null)
+                {
+                    return null;
+                }
+
+                var imagePath = _imageService.GetImagePath(primaryImage);
+                return !string.IsNullOrWhiteSpace(imagePath) && File.Exists(imagePath) ? imagePath : null;
+            }
+            catch (Exception exception) when (IsImageOperationError(exception))
+            {
+                return null;
+            }
+        }
+
         private Image GetIssueThumbnail(Guid issueId)
         {
             Image thumbnail;
@@ -3614,7 +3638,8 @@ namespace BIMIssueManager.AddIn.Presentation
                     allIssues ?? _allIssues,
                     _activityReadStore,
                     GetCurrentUserIdentityTokens(),
-                    GetIssueThumbnail))
+                    GetIssueThumbnail,
+                    GetIssuePrimaryImagePath))
                 {
                     var dialogResult = form.ShowDialog(this);
                     readChanged = form.AnyReadStateChanged;

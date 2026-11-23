@@ -807,7 +807,8 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
                     _allIssues,
                     _activityReadStore,
                     ResolveCurrentUserIdentityTokens(),
-                    GetIssueThumbnail))
+                    GetIssueThumbnail,
+                    GetIssuePrimaryImagePath))
                 {
                     if (form.ShowDialog(FindForm()) == DialogResult.OK && form.SelectedJumpIssueId.HasValue)
                     {
@@ -1510,6 +1511,30 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
             catch (Exception ex)
             {
                 MessageBox.Show(this, ex.Message, Loc.Get("Revit.PaneTitle"), MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            }
+        }
+
+        private string GetIssuePrimaryImagePath(Guid issueId)
+        {
+            if (_imageService == null || issueId == Guid.Empty)
+            {
+                return null;
+            }
+
+            try
+            {
+                var first = _imageService.GetIssueImages(issueId).FirstOrDefault();
+                if (first == null)
+                {
+                    return null;
+                }
+
+                var path = _imageService.GetImagePath(first);
+                return !string.IsNullOrWhiteSpace(path) && File.Exists(path) ? path : null;
+            }
+            catch
+            {
+                return null;
             }
         }
 

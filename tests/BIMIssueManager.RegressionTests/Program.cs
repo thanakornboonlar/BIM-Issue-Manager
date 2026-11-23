@@ -379,19 +379,29 @@ namespace BIMIssueManager.RegressionTests
                 Exception threadError = null;
                 var thread = new System.Threading.Thread(() =>
                 {
+                    var previewPngPath = Path.Combine(Path.GetTempPath(), $"bim-activity-preview-{Guid.NewGuid():N}.png");
                     try
                     {
+                        using (var hiRes = new System.Drawing.Bitmap(1280, 720))
+                        {
+                            hiRes.Save(previewPngPath, System.Drawing.Imaging.ImageFormat.Png);
+                        }
+
+                        using var tinyThumb = new System.Drawing.Bitmap(64, 48);
                         using var form = new TeamActivityForm(
                             activities,
                             new[] { clashIssue, issue },
                             store,
                             new[] { "BestBall" },
-                            _ => null);
+                            _ => tinyThumb,
+                            id => id == clashIssue.Id ? previewPngPath : null);
                         Equal(2, form.VisibleCardCount);
                         Equal(TeamActivityKind.Created, form.GetVisibleCardPrimaryKind(0));
                         Equal(4, form.GetVisibleCardTimelineCount(0));
                         Equal(TeamActivityKind.StatusChanged, form.GetVisibleCardPrimaryKind(1));
                         Equal(2, form.GetVisibleCardTimelineCount(1));
+                        Equal(960, form.PreviewImageSize.Width);
+                        Equal(540, form.PreviewImageSize.Height);
                         form.Show();
                         System.Windows.Forms.Application.DoEvents();
                         using var bmp = new System.Drawing.Bitmap(form.Width, form.Height);
@@ -424,6 +434,16 @@ namespace BIMIssueManager.RegressionTests
                     catch (Exception ex)
                     {
                         threadError = ex;
+                    }
+                    finally
+                    {
+                        try
+                        {
+                            if (File.Exists(previewPngPath)) File.Delete(previewPngPath);
+                        }
+                        catch
+                        {
+                        }
                     }
                 });
                 thread.SetApartmentState(System.Threading.ApartmentState.STA);

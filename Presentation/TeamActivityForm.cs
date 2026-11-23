@@ -2,6 +2,8 @@ using System;
 using System.Collections.Generic;
 using System.Drawing;
 using System.Drawing.Drawing2D;
+using System.Drawing.Imaging;
+using System.IO;
 using System.Linq;
 using System.Windows.Forms;
 using BIMIssueManager.AddIn.Domain;
@@ -43,9 +45,17 @@ namespace BIMIssueManager.AddIn.Presentation
         private readonly IList<TeamActivityItem> _allActivities;
         private readonly Dictionary<Guid, List<TeamActivityItem>> _eventsByIssue;
         private readonly Dictionary<Guid, Issue> _issuesById;
+        private const int MaxPreviewCacheCount = 24;
+        private const int MaxPreviewImageWidth = 960;
+        private const int MaxPreviewImageHeight = 540;
+
         private readonly ActivityReadStateStore _readStore;
         private readonly IList<string> _selfTokens;
         private readonly Func<Guid, Image> _thumbnailProvider;
+        private readonly Func<Guid, string> _previewImagePathProvider;
+        private readonly Dictionary<Guid, Image> _previewImageCache = new Dictionary<Guid, Image>();
+        private readonly Queue<Guid> _previewImageOrder = new Queue<Guid>();
+        private readonly HashSet<Guid> _missingPreviewImages = new HashSet<Guid>();
         private readonly BufferedGraphicsContext _itemBuffer = new BufferedGraphicsContext();
 
         private readonly List<GroupedActivityCard> _filteredCards = new List<GroupedActivityCard>();
@@ -107,6 +117,7 @@ namespace BIMIssueManager.AddIn.Presentation
         internal int VisibleCardCount => _filteredCards.Count;
         internal bool IsPreviewVerticalScrollVisible => _previewContentHost != null && _previewContentHost.VerticalScroll.Visible;
         internal int PreviewTimelineBoxHeight => _previewTimelineBox?.Height ?? 0;
+        internal Size PreviewImageSize => _previewPictureBox?.Image?.Size ?? Size.Empty;
         internal TeamActivityKind? GetVisibleCardPrimaryKind(int index) =>
             index >= 0 && index < _filteredCards.Count ? _filteredCards[index].Primary?.Kind : (TeamActivityKind?)null;
         internal int GetVisibleCardTimelineCount(int index) =>
@@ -129,7 +140,8 @@ namespace BIMIssueManager.AddIn.Presentation
             IList<Issue> allIssues,
             ActivityReadStateStore readStore,
             IEnumerable<string> selfTokens,
-            Func<Guid, Image> thumbnailProvider)
+            Func<Guid, Image> thumbnailProvider,
+            Func<Guid, string> previewImagePathProvider = null)
         {
             _allActivities = (activities ?? new List<TeamActivityItem>())
                 .Where(a => a != null && a.IssueId != Guid.Empty)
@@ -149,6 +161,7 @@ namespace BIMIssueManager.AddIn.Presentation
                 .Distinct(StringComparer.OrdinalIgnoreCase)
                 .ToList();
             _thumbnailProvider = thumbnailProvider;
+            _previewImagePathProvider = previewImagePathProvider;
 
             Text = Loc.Get("Activity.WindowTitle");
             StartPosition = FormStartPosition.CenterParent;
@@ -618,7 +631,7 @@ namespace BIMIssueManager.AddIn.Presentation
                 Dock = DockStyle.Fill,
                 BackColor = UiTheme.NeutralSoft
             };
-            _previewPictureBox = new PictureBox
+            _previewPictureBox = new HighQualityPictureBox
             {
                 Dock = DockStyle.Fill,
                 SizeMode = PictureBoxSizeMode.Zoom,
@@ -1046,17 +1059,10 @@ namespace BIMIssueManager.AddIn.Presentation
                 UiTheme.GetPriorityForeColor(priority),
                 UiTheme.GetPriorityBackColor(priority));
 
-            Image thumb = null;
-            try
-            {
-                thumb = _thumbnailProvider?.Invoke(item.IssueId);
-            }
-            catch
-            {
-            }
-
-            _previewPictureBox.Image = thumb;
-            _previewNoImageLabel.Visible = thumb == null;
+            var previewImage = ResolvePreviewImage(item.IssueId);
+            _previewPictureBox.Image = previewImage;
+            _previewPictureBox.Invalidate();
+            _previewNoImageLabel.Visible = previewImage == null;
 
             string spotCaption;
             Color spotBg;
@@ -1477,6 +1483,173 @@ namespace BIMIssueManager.AddIn.Presentation
                 : (raw ?? string.Empty);
         }
 
+        private Image ResolvePreviewImage(Guid issueId)
+        {
+            if (issueId == Guid.Empty)
+            {
+                return null;
+            }
+
+            if (_previewImageCache.TryGetValue(issueId, out var cached))
+            {
+                return cached;
+            }
+
+            if (_previewImagePathProvider != null && !_missingPreviewImages.Contains(issueId))
+            {
+                try
+                {
+                    var imagePath = _previewImagePathProvider(issueId);
+                    if (!string.IsNullOrWhiteSpace(imagePath) && File.Exists(imagePath))
+                    {
+                        var loaded = LoadHighResPreviewBitmap(imagePath);
+                        if (loaded != null)
+                        {
+                            while (_previewImageCache.Count >= MaxPreviewCacheCount && _previewImageOrder.Count > 0)
+                            {
+                                var oldestId = _previewImageOrder.Dequeue();
+                                if (_previewImageCache.TryGetValue(oldestId, out var oldestImg))
+                                {
+                                    _previewImageCache.Remove(oldestId);
+                                    if (ReferenceEquals(_previewPictureBox?.Image, oldestImg))
+                                    {
+                                        _previewPictureBox.Image = null;
+                                    }
+
+                                    oldestImg?.Dispose();
+                                }
+                            }
+
+                            _previewImageCache[issueId] = loaded;
+                            _previewImageOrder.Enqueue(issueId);
+                            return loaded;
+                        }
+                    }
+
+                    _missingPreviewImages.Add(issueId);
+                }
+                catch
+                {
+                    _missingPreviewImages.Add(issueId);
+                }
+            }
+
+            try
+            {
+                return _thumbnailProvider?.Invoke(issueId);
+            }
+            catch
+            {
+                return null;
+            }
+        }
+
+        private static Bitmap LoadHighResPreviewBitmap(string path)
+        {
+            using (var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
+            using (var source = Image.FromStream(fs))
+            {
+                if (source.Width <= 0 || source.Height <= 0)
+                {
+                    return null;
+                }
+
+                var scale = Math.Min(
+                    1.0,
+                    Math.Min(
+                        (double)MaxPreviewImageWidth / source.Width,
+                        (double)MaxPreviewImageHeight / source.Height));
+                var targetWidth = Math.Max(1, (int)Math.Round(source.Width * scale));
+                var targetHeight = Math.Max(1, (int)Math.Round(source.Height * scale));
+
+                var result = new Bitmap(targetWidth, targetHeight, PixelFormat.Format32bppArgb);
+                using (var g = Graphics.FromImage(result))
+                {
+                    g.InterpolationMode = InterpolationMode.HighQualityBicubic;
+                    g.SmoothingMode = SmoothingMode.HighQuality;
+                    g.PixelOffsetMode = PixelOffsetMode.HighQuality;
+                    g.CompositingQuality = CompositingQuality.HighQuality;
+                    using (var attrs = new ImageAttributes())
+                    {
+                        attrs.SetWrapMode(WrapMode.TileFlipXY);
+                        g.DrawImage(
+                            source,
+                            new Rectangle(0, 0, targetWidth, targetHeight),
+                            0,
+                            0,
+                            source.Width,
+                            source.Height,
+                            GraphicsUnit.Pixel,
+                            attrs);
+                    }
+                }
+
+                return result;
+            }
+        }
+
+        private sealed class HighQualityPictureBox : PictureBox
+        {
+            public HighQualityPictureBox()
+            {
+                DoubleBuffered = true;
+                ResizeRedraw = true;
+            }
+
+            protected override void OnPaint(PaintEventArgs pe)
+            {
+                pe.Graphics.Clear(BackColor);
+                var img = Image;
+                if (img == null || ClientSize.Width <= 0 || ClientSize.Height <= 0 || img.Width <= 0 || img.Height <= 0)
+                {
+                    return;
+                }
+
+                var scale = Math.Min(
+                    (double)ClientSize.Width / img.Width,
+                    (double)ClientSize.Height / img.Height);
+                var drawWidth = Math.Max(1, (int)Math.Round(img.Width * scale));
+                var drawHeight = Math.Max(1, (int)Math.Round(img.Height * scale));
+                var destRect = new Rectangle(
+                    (ClientSize.Width - drawWidth) / 2,
+                    (ClientSize.Height - drawHeight) / 2,
+                    drawWidth,
+                    drawHeight);
+
+                var prevInterpolation = pe.Graphics.InterpolationMode;
+                var prevSmoothing = pe.Graphics.SmoothingMode;
+                var prevPixelOffset = pe.Graphics.PixelOffsetMode;
+                var prevCompositing = pe.Graphics.CompositingQuality;
+                try
+                {
+                    pe.Graphics.InterpolationMode = InterpolationMode.HighQualityBicubic;
+                    pe.Graphics.SmoothingMode = SmoothingMode.HighQuality;
+                    pe.Graphics.PixelOffsetMode = PixelOffsetMode.HighQuality;
+                    pe.Graphics.CompositingQuality = CompositingQuality.HighQuality;
+                    using (var attrs = new ImageAttributes())
+                    {
+                        attrs.SetWrapMode(WrapMode.TileFlipXY);
+                        pe.Graphics.DrawImage(
+                            img,
+                            destRect,
+                            0,
+                            0,
+                            img.Width,
+                            img.Height,
+                            GraphicsUnit.Pixel,
+                            attrs);
+                    }
+                }
+                finally
+                {
+                    pe.Graphics.InterpolationMode = prevInterpolation;
+                    pe.Graphics.SmoothingMode = prevSmoothing;
+                    pe.Graphics.PixelOffsetMode = prevPixelOffset;
+                    pe.Graphics.CompositingQuality = prevCompositing;
+                }
+            }
+        }
+
         protected override void Dispose(bool disposing)
         {
             if (disposing)
@@ -1486,6 +1659,20 @@ namespace BIMIssueManager.AddIn.Presentation
                     _previewPictureBox.Image = null;
                 }
 
+                foreach (var img in _previewImageCache.Values)
+                {
+                    try
+                    {
+                        img?.Dispose();
+                    }
+                    catch
+                    {
+                    }
+                }
+
+                _previewImageCache.Clear();
+                _previewImageOrder.Clear();
+                _missingPreviewImages.Clear();
                 _itemBuffer.Dispose();
             }
 
