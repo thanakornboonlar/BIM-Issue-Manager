@@ -92,6 +92,7 @@ namespace BIMIssueManager.RegressionTests
             });
             RunPure("ActivityReadStateStore tracks peer unread badges and self actors", TestActivityReadStateStore);
             RunPure("TeamActivityForm initializes, paints, and disposes cleanly", TestTeamActivityFormLifecycle);
+            RunPure("IssueEditorForm assignee and watchers picker menus survive selection without ObjectDisposedException", TestIssueEditorFormPickerMenus);
             RunSqlite("Team activity feed queries creation, status, local comments, and synced comments", TestTeamActivityQueries);
             Console.WriteLine("RESULT: " + _passed + " passed, " + _failed + " failed");
             return _failed == 0 && _passed > 0 ? 0 : 1;
@@ -384,6 +385,84 @@ namespace BIMIssueManager.RegressionTests
             finally
             {
                 if (File.Exists(tempFile)) File.Delete(tempFile);
+            }
+        }
+
+        private static void TestIssueEditorFormPickerMenus()
+        {
+            var draft = new Issue(
+                "Clash Test L02",
+                "Pipe hits beam",
+                IssueStatus.Open,
+                IssuePriority.Normal,
+                assignee: null,
+                sourceType: IssueSourceType.Clash,
+                sourceReference: "clash:test:item");
+
+            Exception threadError = null;
+            var thread = new System.Threading.Thread(() =>
+            {
+                try
+                {
+                    using var form = new IssueEditorForm(
+                        draft,
+                        true,
+                        "test_clash_model.nwd",
+                        null,
+                        null,
+                        null,
+                        null,
+                        null,
+                        null,
+                        null,
+                        new[] { "BestBall", "Wichai" });
+                    form.Show();
+                    System.Windows.Forms.Application.DoEvents();
+
+                    var flags = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic;
+                    var pickAssigneeBtn = (System.Windows.Forms.Button)typeof(IssueEditorForm).GetField("_pickAssigneeButton", flags).GetValue(form);
+                    var assigneeBox = (System.Windows.Forms.TextBox)typeof(IssueEditorForm).GetField("_assigneeTextBox", flags).GetValue(form);
+                    var pickWatchersBtn = (System.Windows.Forms.Button)typeof(IssueEditorForm).GetField("_pickWatchersButton", flags).GetValue(form);
+                    var watchersBox = (System.Windows.Forms.TextBox)typeof(IssueEditorForm).GetField("_watchersTextBox", flags).GetValue(form);
+
+                    pickAssigneeBtn.PerformClick();
+                    System.Windows.Forms.Application.DoEvents();
+                    var assigneeMenu = (System.Windows.Forms.ContextMenuStrip)typeof(IssueEditorForm).GetField("_assigneePickerMenu", flags).GetValue(form);
+                    True(assigneeMenu != null && !assigneeMenu.IsDisposed, "Assignee picker menu created");
+                    assigneeMenu.Items[0].PerformClick();
+                    System.Windows.Forms.Application.DoEvents();
+                    True(!assigneeMenu.IsDisposed, "Assignee picker menu must stay undisposed after item click/close");
+                    True(!string.IsNullOrWhiteSpace(assigneeBox.Text), "Assignee selected");
+
+                    // Reopen second time to ensure reuse works cleanly
+                    pickAssigneeBtn.PerformClick();
+                    System.Windows.Forms.Application.DoEvents();
+                    assigneeMenu.Close();
+                    System.Windows.Forms.Application.DoEvents();
+                    True(!assigneeMenu.IsDisposed, "Assignee picker menu remains valid after manual close");
+
+                    pickWatchersBtn.PerformClick();
+                    System.Windows.Forms.Application.DoEvents();
+                    var watchersMenu = (System.Windows.Forms.ContextMenuStrip)typeof(IssueEditorForm).GetField("_watchersPickerMenu", flags).GetValue(form);
+                    True(watchersMenu != null && !watchersMenu.IsDisposed, "Watchers picker menu created");
+                    watchersMenu.Items[0].PerformClick();
+                    System.Windows.Forms.Application.DoEvents();
+                    True(!watchersMenu.IsDisposed, "Watchers picker menu must stay undisposed after item click/close");
+                    True(!string.IsNullOrWhiteSpace(watchersBox.Text), "Watcher selected");
+
+                    form.Close();
+                }
+                catch (Exception ex)
+                {
+                    threadError = ex;
+                }
+            });
+            thread.SetApartmentState(System.Threading.ApartmentState.STA);
+            thread.Start();
+            True(thread.Join(TimeSpan.FromSeconds(15)), "STA IssueEditorForm picker test completed in time");
+            if (threadError != null)
+            {
+                throw new Exception("IssueEditorForm picker menu failed: " + threadError, threadError);
             }
         }
 

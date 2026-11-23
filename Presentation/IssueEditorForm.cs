@@ -69,6 +69,8 @@ namespace BIMIssueManager.AddIn.Presentation
         private IssuePriority _selectedPriority = IssuePriority.Normal;
         private bool _suppressTypeEvents;
         private bool _canChangeStatus = true;
+        private ContextMenuStrip _assigneePickerMenu;
+        private ContextMenuStrip _watchersPickerMenu;
 
         internal void SetCanChangeStatus(bool canChangeStatus)
         {
@@ -912,6 +914,29 @@ namespace BIMIssueManager.AddIn.Presentation
             return block;
         }
 
+        private static ContextMenuStrip PreparePickerMenu(ref ContextMenuStrip menu)
+        {
+            if (menu != null && !menu.IsDisposed)
+            {
+                if (menu.Visible)
+                {
+                    menu.Close();
+                }
+
+                for (var i = menu.Items.Count - 1; i >= 0; i--)
+                {
+                    var oldItem = menu.Items[i];
+                    menu.Items.RemoveAt(i);
+                    oldItem.Dispose();
+                }
+
+                return menu;
+            }
+
+            menu = new ContextMenuStrip { Font = UiTheme.BodyFont, ShowImageMargin = true };
+            return menu;
+        }
+
         private void PickAssigneeButton_Click(object sender, EventArgs e)
         {
             var members = TeamDirectoryService.Load().Members ?? new List<TeamMemberEntry>();
@@ -920,7 +945,7 @@ namespace BIMIssueManager.AddIn.Presentation
                 .OrderBy(n => n, StringComparer.OrdinalIgnoreCase)
                 .ToList();
 
-            var menu = new ContextMenuStrip { Font = UiTheme.BodyFont, ShowImageMargin = true };
+            var menu = PreparePickerMenu(ref _assigneePickerMenu);
             if (names.Count == 0)
             {
                 menu.Items.Add(new ToolStripMenuItem(Loc.Text("No team members yet — type name directly.", "ยังไม่มีรายชื่อในทำเนียบทีม — พิมพ์ชื่อได้โดยตรง"))
@@ -949,7 +974,6 @@ namespace BIMIssueManager.AddIn.Presentation
                 }
             }
 
-            menu.Closed += (s, args) => menu.Dispose();
             menu.Show(_pickAssigneeButton, new Point(0, _pickAssigneeButton.Height));
         }
 
@@ -990,7 +1014,7 @@ namespace BIMIssueManager.AddIn.Presentation
                 .OrderBy(name => name, StringComparer.OrdinalIgnoreCase)
                 .ToList();
 
-            var menu = new ContextMenuStrip { Font = UiTheme.BodyFont, ShowImageMargin = true };
+            var menu = PreparePickerMenu(ref _watchersPickerMenu);
             if (candidates.Count == 0)
             {
                 var emptyItem = new ToolStripMenuItem(Loc.Text("No team names found yet — type names above.", "ยังไม่มีรายชื่อในโปรเจกต์ — พิมพ์ชื่อในช่องด้านซ้ายได้โดยตรง"))
@@ -1039,7 +1063,6 @@ namespace BIMIssueManager.AddIn.Presentation
                 }
             }
 
-            menu.Closed += (s, args) => menu.Dispose();
             menu.Show(_pickWatchersButton, new Point(0, _pickWatchersButton.Height));
         }
 
@@ -1341,6 +1364,10 @@ namespace BIMIssueManager.AddIn.Presentation
                 }
 
                 _capturedEntries.Clear();
+                _assigneePickerMenu?.Dispose();
+                _assigneePickerMenu = null;
+                _watchersPickerMenu?.Dispose();
+                _watchersPickerMenu = null;
             }
 
             base.Dispose(disposing);
