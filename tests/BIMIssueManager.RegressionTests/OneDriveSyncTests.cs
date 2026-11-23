@@ -757,6 +757,52 @@ namespace BIMIssueManager.RegressionTests
                 True(dbRvt.GetAll().Any(i => i.Id == brandNew.Id), "Non-conflicting new issue applied despite corrupt earlier file, pre-registered SyncPackages row, and sibling conflict");
                 Equal("Shared Revit Edit", dbRvt.GetAll().Single(i => i.Id == shared.Id).Title);
             });
+
+            RunSqlite("OneDrive channel skips already-tombstoned issue GUIDs in older packages without Sync Error", scope =>
+            {
+                var channelDir = Path.Combine(scope.Root, "OneDrive", "StaleDeletedPkgProject");
+                var keyNw = @"C:\Projects\StaleDelCoord.nwf";
+                var keyRvt = @"C:\Projects\StaleDelMEP.rvt";
+
+                using var dbNw = CreatePeerDatabase(scope.Root, "nw_sdel", keyNw);
+                using var dbRvt = CreatePeerDatabase(scope.Root, "rvt_sdel", keyRvt);
+
+                var meta = OneDriveSyncChannelStore.CreateOrOpenChannel(channelDir, "Stale Deleted Pkg", CoordinateSystemMode.Shared, "Coord");
+                var bindingNw = new OneDriveSyncBinding { DatabaseId = dbNw.Owner.DatabaseId.ToString("D"), ModelKeyHash = dbNw.ModelKeyHash, ChannelId = meta.ChannelId, FolderPath = channelDir, AutoSyncEnabled = true };
+                var bindingRvt = new OneDriveSyncBinding { DatabaseId = dbRvt.Owner.DatabaseId.ToString("D"), ModelKeyHash = dbRvt.ModelKeyHash, ChannelId = meta.ChannelId, FolderPath = channelDir, AutoSyncEnabled = true };
+
+                using var coordNw = new OneDriveAutoSyncCoordinator(dbNw, Sync(dbNw), bindingNw, keyNw, "StaleDelCoord.nwf", null, false);
+
+                // Package 1 (older): contains both oldDeleted and liveSibling
+                var oldDeleted = new Issue("Old Issue That Gets Deleted", "Will be deleted");
+                var liveSibling = new Issue("Live Sibling Issue", "Must still import cleanly");
+                dbNw.Add(oldDeleted);
+                dbNw.Add(liveSibling);
+                Thread.Sleep(25);
+                True(coordNw.PushPendingNow(true), "Older package containing oldDeleted + liveSibling pushed");
+
+                // Simulate Revit already having oldDeleted in its DeletedIssueTombstones (e.g. deleted in a later cycle
+                // before re-reading an older un-archived package from OneDrive).
+                dbRvt.Add(new Issue(oldDeleted.Id, oldDeleted.Title, oldDeleted.Description, oldDeleted.Status, oldDeleted.Priority, oldDeleted.Assignee, oldDeleted.CreatedAtUtc, oldDeleted.UpdatedAtUtc));
+                dbRvt.DeleteIssue(oldDeleted.Id);
+                Equal(0, dbRvt.GetAll().Count);
+                Equal(1, dbRvt.GetDeletedIssueTombstones().Count);
+
+                using var coordRvt = new OneDriveAutoSyncCoordinator(dbRvt, Sync(dbRvt), bindingRvt, keyRvt, "StaleDelMEP.rvt", null, false);
+                var pull1 = coordRvt.PullPendingNow();
+                True(string.IsNullOrWhiteSpace(pull1.ErrorMessage), "No 'Issue was deleted' Sync Error: " + pull1.ErrorMessage);
+                Equal(ChannelAutoSyncStatus.Synced, coordRvt.CurrentSnapshot.Status);
+                Equal(1, pull1.AddedCount);
+                Equal(liveSibling.Id, dbRvt.GetAll().Single().Id);
+
+                // Re-running sync on a fresh coordinator instance must stay Synced and never resurrect oldDeleted
+                using var coordRvt2 = new OneDriveAutoSyncCoordinator(dbRvt, Sync(dbRvt), bindingRvt, keyRvt, "StaleDelMEP.rvt", null, false);
+                var pull2 = coordRvt2.PullPendingNow();
+                True(string.IsNullOrWhiteSpace(pull2.ErrorMessage), "Second sync stays error-free: " + pull2.ErrorMessage);
+                Equal(ChannelAutoSyncStatus.Synced, coordRvt2.CurrentSnapshot.Status);
+                Equal(1, dbRvt.GetAll().Count);
+                Equal(liveSibling.Id, dbRvt.GetAll().Single().Id);
+            });
         }
 
         private static IssueDatabase CreatePeerDatabase(string root, string folderName, string modelKey)

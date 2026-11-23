@@ -322,6 +322,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
 
                 var nextIssueNum = _database.PeekNextIssueNumber();
                 var localIssues = _database.GetAll().ToDictionary(i => i.Id);
+                var localDeletedIds = new HashSet<Guid>(_database.GetDeletedIssueTombstones().Select(t => t.IssueId));
                 var localUsedNumbers = new HashSet<long>(localIssues.Values.Select(i => i.IssueNumber).Where(n => n > 0));
                 var localCustomFieldsById = _database.GetCustomFieldDefinitions(false).ToDictionary(f => f.Id);
 
@@ -359,6 +360,22 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
                     VerifyRecordMedia(extractDir, rec);
                     if (!localIssues.TryGetValue(rec.Issue.Id, out var local))
                     {
+                        if (localDeletedIds.Contains(rec.Issue.Id))
+                        {
+                            // This issue GUID was already deleted locally (tombstoned). Skip it
+                            // so older un-archived .bimsync packages neither resurrect it nor fail
+                            // auto-sync with "Issue was deleted. Reopen sync preview.".
+                            analysis.Items.Add(new SyncAnalysisItem
+                            {
+                                Kind = SyncItemActionKind.Unchanged,
+                                Decision = SyncResolutionDecision.Skip,
+                                Included = false,
+                                IncomingRecord = rec,
+                                PlannedAssignedDisplayId = rec.Issue.DisplayId
+                            });
+                            continue;
+                        }
+
                         long assignedNumber;
                         if (sameChannelPeer && rec.Issue.IssueNumber > 0 && localUsedNumbers.Add(rec.Issue.IssueNumber))
                         {

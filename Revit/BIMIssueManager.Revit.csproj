@@ -9,10 +9,10 @@
     <LangVersion>latest</LangVersion>
     <Platforms>x64</Platforms>
     <PlatformTarget>x64</PlatformTarget>
-    <Version>3.2.3.8</Version>
-    <AssemblyVersion>3.2.3.8</AssemblyVersion>
-    <FileVersion>3.2.3.8</FileVersion>
-    <InformationalVersion>3.2.3.8</InformationalVersion>
+    <Version>3.2.3.9</Version>
+    <AssemblyVersion>3.2.3.9</AssemblyVersion>
+    <FileVersion>3.2.3.9</FileVersion>
+    <InformationalVersion>3.2.3.9</InformationalVersion>
     <EnableDefaultCompileItems>true</EnableDefaultCompileItems>
     <DisableImplicitFrameworkReferences>true</DisableImplicitFrameworkReferences>
     <SkipResolvePackageAssets>true</SkipResolvePackageAssets>
