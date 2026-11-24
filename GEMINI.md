@@ -28,11 +28,22 @@ When creating, updating, or prototyping **any UI mockup** (HTML artifact, genera
 
 ## Mandatory Versioning & About Release Notes Rule (All Models)
 
-Follow this versioning and `About` changelog policy across all builds in this workspace:
+Follow this 4-digit versioning (`vX.Y.Z.N` = `Major.Minor.Patch.Build`) and `About` changelog policy across all builds in this workspace, keeping `BIMIssueManager.AddIn.csproj`, `Revit/BIMIssueManager.Revit.csproj`, and installer filenames synchronized:
 
-- **4th Digit (`vX.Y.Z.N` where `N > 0`, e.g. `v3.2.3.1`, `v3.2.3.13`) — Bug-Fix / Sub-Version Builds**:
-  - Use the 4th (last) version number strictly to track incremental bug-fix iterations and test builds (in `BIMIssueManager.AddIn.csproj`, `Revit/BIMIssueManager.Revit.csproj`, and installer filenames) so each sub-version clearly identifies which defect was fixed during testing.
+### Version Increment Matrix (`vX.Y.Z.N`)
+
+| Position | Name | When to Bump | Reset Rule | Examples | Update `About`? |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| **`X`** (1st) | **Major** | Major architecture shift, new host platform/ecosystem, full UI/sync redesign, or breaking data/sync format change incompatible with prior major series | Reset `Y`, `Z`, `N` to `0` (`3.2.5.0` → `4.0.0.0`) | `v3.0.0.0` (Revit Add-in + OneDrive `.bimsync` + SQLite Schema v19) | Yes |
+| **`Y`** (2nd) | **Minor** | Significant new module, major end-to-end feature/workflow, or new SQLite schema migration while remaining backward-compatible within the major series | Reset `Z`, `N` to `0` (`3.2.5.0` → `3.3.0.0`) | `v3.1.0.0` (Actor Tracking + Schema v20), `v3.2.0.0` (Team Directory & Role Presets Sync) | Yes |
+| **`Z`** (3rd) | **Patch / Feature Update** | Meaningful enhancements to existing features, smaller standalone capabilities (e.g., toolbar/permissions/activity center), or **finalizing a verified release** that consolidates a cycle of `.1`–`.N` bug-fix builds | Reset `N` to `0` (`3.2.4.4` → `3.2.5.0`) | `v3.2.2.0` (Team Admin), `v3.2.3.0` (Team Activity Center), `v3.2.4.0`, `v3.2.5.0` | Yes (consolidate `.1`–`.N`) |
+| **`N`** (4th) | **Build / Bug-Fix Sub-Version** | Incremental bug-fix iterations, targeted defect fixes during testing, or interim test builds so each build clearly tracks which defect was addressed | Increment `N` by `+1` (`3.2.5.0` → `3.2.5.1` → `3.2.5.2`) | `v3.2.4.1`–`v3.2.4.4` (Pick 3D pin, Element ID, Zoom 3D, Update-pin sync fixes) | **No** (wait for `.0` release) |
+
+### About Release Notes Policy
+
+- **4th Digit (`vX.Y.Z.N` where `N > 0`, e.g. `v3.2.4.1`, `v3.2.5.1`) — Bug-Fix / Sub-Version Builds**:
+  - Update `<Version>`, `<AssemblyVersion>`, `<FileVersion>`, and `<InformationalVersion>` in `BIMIssueManager.AddIn.csproj` and `Revit/BIMIssueManager.Revit.csproj`, and build matching installers.
   - **Do NOT add per-sub-version bullet points to [Presentation/AboutForm.cs](./Presentation/AboutForm.cs) (`BuildHighlightsText()`)** for intermediate `vX.Y.Z.N` (`N > 0`) builds unless explicitly requested by the user.
-- **Completed / Finalized Release (`vX.Y.Z.0`, e.g. `v3.2.4.0`, `v3.3.0.0`) — Update `About`**:
-  - Update [Presentation/AboutForm.cs](./Presentation/AboutForm.cs) (`BuildHighlightsText()`, both English and Thai) **only when finalizing a completed, verified release version ending in `.0`** (such as `v3.2.4.0`).
+- **Completed / Finalized Release (`vX.Y.Z.0`, e.g. `v3.2.5.0`, `v3.3.0.0`, `v4.0.0.0`) — Update `About`**:
+  - Update [Presentation/AboutForm.cs](./Presentation/AboutForm.cs) (`BuildHighlightsText()`, both English and Thai) **only when finalizing a completed, verified release version ending in `.0`**.
   - Consolidate all verified features and fixes from the preceding `.1`..`.N` bug-fix iterations into one concise release highlight entry for that `.0` version.
