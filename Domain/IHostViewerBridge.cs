@@ -5,7 +5,7 @@ namespace BIMIssueManager.AddIn.Domain
 {
     public sealed class JumpToIssueOptions
     {
-        public double SectionBoxPaddingMeters { get; set; } = 2.5;
+        public double SectionBoxPaddingMeters { get; set; } = 3.0;
         public bool SelectMatchedElements { get; set; } = true;
         public bool ApplyHighlightOverrides { get; set; } = true;
         public bool SwitchToIssue3DView { get; set; } = true;

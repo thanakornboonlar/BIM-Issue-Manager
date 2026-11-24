@@ -30,6 +30,28 @@ namespace BIMIssueManager.AddIn.Domain
         CustomSharedFolder = 2
     }
 
+    public enum PushpinShapeStyle
+    {
+        Lollipop = 0,
+        Teardrop = 1,
+        Hexagon = 2,
+        Pill = 3
+    }
+
+    public enum PushpinSizePreset
+    {
+        Small = 0,
+        Medium = 1,
+        Large = 2
+    }
+
+    public enum PushpinLabelFormat
+    {
+        ShortNumber = 0,
+        PrefixCode = 1,
+        None = 2
+    }
+
     public sealed class AppSettings
     {
         public const string DefaultClashSideAColorHex = "#EB3838";
@@ -40,10 +62,26 @@ namespace BIMIssueManager.AddIn.Domain
         public const int MaxClashDimTransparencyPercent = 95;
         public const bool DefaultPushpinsEnabled = true;
 
+        public const PushpinShapeStyle DefaultPinShapeStyle = PushpinShapeStyle.Lollipop;
+        public const PushpinSizePreset DefaultPinSizePreset = PushpinSizePreset.Small;
+        public const PushpinLabelFormat DefaultPinLabelFormat = PushpinLabelFormat.ShortNumber;
+        public const bool DefaultPinShowCrosshairReticle = true;
+        public const bool DefaultPinBillboardFaceCamera = true;
+        public const string DefaultPinStatusOpenHex = "#DC2626";
+        public const string DefaultPinStatusInProgressHex = "#EA580C";
+        public const string DefaultPinStatusInReviewHex = "#CA8A04";
+        public const string DefaultPinStatusPendingHex = "#16A34A";
+        public const string DefaultPinStatusClosedHex = "#64748B";
+
         private string _clashSideAColorHex = DefaultClashSideAColorHex;
         private string _clashSideBColorHex = DefaultClashSideBColorHex;
         private int _clashDimTransparencyPercent = DefaultClashDimTransparencyPercent;
         private double? _defaultPushpinDistanceMeters;
+        private string _pinStatusOpenColorHex = DefaultPinStatusOpenHex;
+        private string _pinStatusInProgressColorHex = DefaultPinStatusInProgressHex;
+        private string _pinStatusInReviewColorHex = DefaultPinStatusInReviewHex;
+        private string _pinStatusPendingColorHex = DefaultPinStatusPendingHex;
+        private string _pinStatusClosedColorHex = DefaultPinStatusClosedHex;
 
         public AppLanguage Language { get; set; } = AppLanguage.English;
 
@@ -75,6 +113,46 @@ namespace BIMIssueManager.AddIn.Domain
         {
             get => _defaultPushpinDistanceMeters;
             set => _defaultPushpinDistanceMeters = NormalizePushpinDistanceMeters(value);
+        }
+
+        public PushpinShapeStyle PinShapeStyle { get; set; } = DefaultPinShapeStyle;
+
+        public PushpinSizePreset PinSizePreset { get; set; } = DefaultPinSizePreset;
+
+        public PushpinLabelFormat PinLabelFormat { get; set; } = DefaultPinLabelFormat;
+
+        public bool PinShowCrosshairReticle { get; set; } = DefaultPinShowCrosshairReticle;
+
+        public bool PinBillboardFaceCamera { get; set; } = DefaultPinBillboardFaceCamera;
+
+        public string PinStatusOpenColorHex
+        {
+            get => _pinStatusOpenColorHex;
+            set => _pinStatusOpenColorHex = NormalizeHexColor(value, DefaultPinStatusOpenHex);
+        }
+
+        public string PinStatusInProgressColorHex
+        {
+            get => _pinStatusInProgressColorHex;
+            set => _pinStatusInProgressColorHex = NormalizeHexColor(value, DefaultPinStatusInProgressHex);
+        }
+
+        public string PinStatusInReviewColorHex
+        {
+            get => _pinStatusInReviewColorHex;
+            set => _pinStatusInReviewColorHex = NormalizeHexColor(value, DefaultPinStatusInReviewHex);
+        }
+
+        public string PinStatusPendingColorHex
+        {
+            get => _pinStatusPendingColorHex;
+            set => _pinStatusPendingColorHex = NormalizeHexColor(value, DefaultPinStatusPendingHex);
+        }
+
+        public string PinStatusClosedColorHex
+        {
+            get => _pinStatusClosedColorHex;
+            set => _pinStatusClosedColorHex = NormalizeHexColor(value, DefaultPinStatusClosedHex);
         }
 
         public string ReportProjectName { get; set; } = string.Empty;
@@ -163,6 +241,16 @@ namespace BIMIssueManager.AddIn.Domain
                 ClashDimTransparencyPercent = ClashDimTransparencyPercent,
                 DefaultShowPushpins = DefaultShowPushpins,
                 DefaultPushpinDistanceMeters = DefaultPushpinDistanceMeters,
+                PinShapeStyle = PinShapeStyle,
+                PinSizePreset = PinSizePreset,
+                PinLabelFormat = PinLabelFormat,
+                PinShowCrosshairReticle = PinShowCrosshairReticle,
+                PinBillboardFaceCamera = PinBillboardFaceCamera,
+                PinStatusOpenColorHex = PinStatusOpenColorHex,
+                PinStatusInProgressColorHex = PinStatusInProgressColorHex,
+                PinStatusInReviewColorHex = PinStatusInReviewColorHex,
+                PinStatusPendingColorHex = PinStatusPendingColorHex,
+                PinStatusClosedColorHex = PinStatusClosedColorHex,
                 ReportProjectName = ReportProjectName ?? string.Empty,
                 ReportDocumentCode = ReportDocumentCode ?? string.Empty,
                 ReportPreparedBy = ReportPreparedBy ?? string.Empty,
@@ -192,14 +280,155 @@ namespace BIMIssueManager.AddIn.Domain
             return string.IsNullOrWhiteSpace(sysUser) ? "User" : sysUser.Trim();
         }
 
-        public void ResetDisplayDefaults()
+        public void ResetClashDefaults()
         {
             ClashSideAColorHex = DefaultClashSideAColorHex;
             ClashSideBColorHex = DefaultClashSideBColorHex;
             DefaultClashIsolateMode = DefaultIsolateMode;
             ClashDimTransparencyPercent = DefaultClashDimTransparencyPercent;
+        }
+
+        public void ResetPushpinDefaults()
+        {
             DefaultShowPushpins = DefaultPushpinsEnabled;
             DefaultPushpinDistanceMeters = null;
+            PinShapeStyle = DefaultPinShapeStyle;
+            PinSizePreset = DefaultPinSizePreset;
+            PinLabelFormat = DefaultPinLabelFormat;
+            PinShowCrosshairReticle = DefaultPinShowCrosshairReticle;
+            PinBillboardFaceCamera = DefaultPinBillboardFaceCamera;
+            PinStatusOpenColorHex = DefaultPinStatusOpenHex;
+            PinStatusInProgressColorHex = DefaultPinStatusInProgressHex;
+            PinStatusInReviewColorHex = DefaultPinStatusInReviewHex;
+            PinStatusPendingColorHex = DefaultPinStatusPendingHex;
+            PinStatusClosedColorHex = DefaultPinStatusClosedHex;
+        }
+
+        public void ResetDisplayDefaults()
+        {
+            ResetClashDefaults();
+            ResetPushpinDefaults();
+        }
+
+        public double GetPinScaleMultiplier()
+        {
+            switch (PinSizePreset)
+            {
+                case PushpinSizePreset.Medium:
+                    return 1.22;
+                case PushpinSizePreset.Large:
+                    return 1.44;
+                default:
+                    return 1.00;
+            }
+        }
+
+        public string GetPinStatusColorHex(IssueStatus status)
+        {
+            switch (status)
+            {
+                case IssueStatus.Open:
+                    return PinStatusOpenColorHex;
+                case IssueStatus.InProgress:
+                    return PinStatusInProgressColorHex;
+                case IssueStatus.InReview:
+                    return PinStatusInReviewColorHex;
+                case IssueStatus.Pending:
+                    return PinStatusPendingColorHex;
+                default:
+                    return PinStatusClosedColorHex;
+            }
+        }
+
+        public void GetPinStatusRgbBytes(IssueStatus status, out byte r, out byte g, out byte b)
+        {
+            string hex = GetPinStatusColorHex(status);
+            if (!TryParseHexColorBytes(hex, out r, out g, out b))
+            {
+                r = 100;
+                g = 116;
+                b = 139;
+            }
+        }
+
+        public string FormatPinBadgeLabel(long issueNumber)
+        {
+            return FormatPinBadgeLabel(issueNumber, PinLabelFormat);
+        }
+
+        public static string FormatPinBadgeLabel(long issueNumber, PushpinLabelFormat format)
+        {
+            if (format == PushpinLabelFormat.None)
+            {
+                return string.Empty;
+            }
+
+            long safeNum = Math.Max(0L, issueNumber);
+            if (format == PushpinLabelFormat.PrefixCode)
+            {
+                return safeNum < 100L
+                    ? string.Format(CultureInfo.InvariantCulture, "IS-{0:00}", safeNum)
+                    : string.Format(CultureInfo.InvariantCulture, "IS-{0}", safeNum);
+            }
+
+            string digits = safeNum.ToString(CultureInfo.InvariantCulture);
+            return digits.Length <= 2 ? ("#" + digits) : digits;
+        }
+
+        public static long ParseIssueNumberFromDisplayId(string displayId)
+        {
+            if (string.IsNullOrWhiteSpace(displayId))
+            {
+                return 0L;
+            }
+
+            int end = displayId.Length - 1;
+            while (end >= 0 && !char.IsDigit(displayId[end]))
+            {
+                end--;
+            }
+
+            if (end < 0)
+            {
+                return 0L;
+            }
+
+            int start = end;
+            while (start > 0 && char.IsDigit(displayId[start - 1]))
+            {
+                start--;
+            }
+
+            string numSlice = displayId.Substring(start, (end - start) + 1);
+            return long.TryParse(numSlice, NumberStyles.Integer, CultureInfo.InvariantCulture, out long parsed)
+                ? parsed
+                : 0L;
+        }
+
+        public bool HasSamePushpinAppearance(AppSettings other)
+        {
+            if (other == null)
+            {
+                return false;
+            }
+
+            bool sameDist = (!DefaultPushpinDistanceMeters.HasValue && !other.DefaultPushpinDistanceMeters.HasValue)
+                || (DefaultPushpinDistanceMeters.HasValue
+                    && other.DefaultPushpinDistanceMeters.HasValue
+                    && Math.Abs(DefaultPushpinDistanceMeters.Value - other.DefaultPushpinDistanceMeters.Value) < 1e-6);
+
+            return DefaultShowPushpins == other.DefaultShowPushpins
+                && sameDist
+                && PinShapeStyle == other.PinShapeStyle
+                && PinSizePreset == other.PinSizePreset
+                && PinLabelFormat == other.PinLabelFormat
+                && PinShowCrosshairReticle == other.PinShowCrosshairReticle
+                && PinBillboardFaceCamera == other.PinBillboardFaceCamera
+                && string.Equals(PinStatusOpenColorHex, other.PinStatusOpenColorHex, StringComparison.OrdinalIgnoreCase)
+                && string.Equals(PinStatusInProgressColorHex, other.PinStatusInProgressColorHex, StringComparison.OrdinalIgnoreCase)
+                && string.Equals(PinStatusInReviewColorHex, other.PinStatusInReviewColorHex, StringComparison.OrdinalIgnoreCase)
+                && string.Equals(PinStatusPendingColorHex, other.PinStatusPendingColorHex, StringComparison.OrdinalIgnoreCase)
+                && string.Equals(PinStatusClosedColorHex, other.PinStatusClosedColorHex, StringComparison.OrdinalIgnoreCase);
         }
 
         public static string NormalizeHexColor(string value, string fallback)

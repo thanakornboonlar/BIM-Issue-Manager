@@ -57,6 +57,7 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
         private bool _suppressFilterEvents;
         private bool _suppressSelectionEvents;
         private Guid? _selectedIssueId;
+        private Issue _pressedViewpointIssue;
         private System.Windows.Forms.Timer _toastClearTimer;
         private volatile bool _needsRefreshOnShow;
 
@@ -1225,6 +1226,60 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
             }
         }
 
+        private void IssueCardList_MouseDown(object sender, MouseEventArgs e)
+        {
+            _pressedViewpointIssue = null;
+            if (e.Button != MouseButtons.Left || e.Clicks != 1)
+            {
+                return;
+            }
+
+            _issueCardList.TryHitViewpointButton(e.Location, out _pressedViewpointIssue);
+        }
+
+        private void IssueCardList_MouseUp(object sender, MouseEventArgs e)
+        {
+            var pressed = _pressedViewpointIssue;
+            _pressedViewpointIssue = null;
+            if (e.Button != MouseButtons.Left || pressed == null)
+            {
+                return;
+            }
+
+            if (!_issueCardList.TryHitViewpointButton(e.Location, out var hitIssue)
+                || hitIssue == null
+                || hitIssue.Id != pressed.Id)
+            {
+                return;
+            }
+
+            if (!ReferenceEquals(_issueCardList.SelectedItem, hitIssue))
+            {
+                var idx = _filteredIssues.FindIndex(i => i.Id == hitIssue.Id);
+                if (idx >= 0 && idx < _issueCardList.Items.Count)
+                {
+                    _issueCardList.SelectedIndex = idx;
+                }
+            }
+
+            _bridge.JumpToIssue(hitIssue, new JumpToIssueOptions(), result =>
+            {
+                NotifyExternalJumpResult(result);
+            });
+        }
+
+        private void IssueCardList_MouseDoubleClick(object sender, MouseEventArgs e)
+        {
+            if (e.Button != MouseButtons.Left
+                || !_issueCardList.HasItemAt(e.Location)
+                || _issueCardList.TryHitViewpointButton(e.Location, out _))
+            {
+                return;
+            }
+
+            JumpToSelectedIssue();
+        }
+
         private void JumpToSelectedIssue()
         {
             var issue = SelectedIssue;
@@ -1297,6 +1352,15 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
                     if (enabled)
                     {
                         _bridge.UpdatePushpins(_filteredIssues, _selectedIssueId);
+                        if (_bridge is BIMIssueManager.AddIn.Revit.Spatial.RevitCoordinateBridge revitBridge
+                            && revitBridge.LastActiveViewWasRealistic)
+                        {
+                            ShowToast(
+                                Loc.Text(
+                                    "Revit Realistic mode hides 3D overlay pins — switch view to Shaded, Consistent Colors, Textures, Hidden Line, or Wireframe.",
+                                    "โหมด Realistic ของ Revit ซ่อนหมุด 3D Overlay — กรุณาสลับมุมมองเป็น Shaded, Consistent Colors, Textures, Hidden Line หรือ Wireframe"),
+                                isWarning: true);
+                        }
                     }
                 });
             });
@@ -1492,11 +1556,25 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
 
         private void OpenSettingsDialog()
         {
+            AppSettings before = Loc.GetCurrentSettings().Clone();
             using (var form = new SettingsForm())
             {
                 if (form.ShowDialog(FindForm()) == DialogResult.OK && form.ResultSettings != null)
                 {
                     Loc.ApplySettings(form.ResultSettings, true);
+                    if (before.DefaultShowPushpins != form.ResultSettings.DefaultShowPushpins)
+                    {
+                        _bridge.SetPushpinsEnabled(
+                            form.ResultSettings.DefaultShowPushpins,
+                            _ =>
+                            {
+                                if (!IsDisposed)
+                                {
+                                    BeginInvoke(new Action(UpdatePushpinsButtonVisual));
+                                }
+                            });
+                    }
+
                     RefreshIssuesFromDatabase();
                 }
             }

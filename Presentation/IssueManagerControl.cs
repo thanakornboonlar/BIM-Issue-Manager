@@ -1024,8 +1024,13 @@ namespace BIMIssueManager.AddIn.Presentation
 
         public void OpenSettingsDialog()
         {
-            AppSettings before = Loc.GetCurrentSettings();
-            using (var dialog = new SettingsForm())
+            OpenSettingsDialog(initialTabIndex: 0);
+        }
+
+        public void OpenSettingsDialog(int initialTabIndex)
+        {
+            AppSettings before = Loc.GetCurrentSettings().Clone();
+            using (var dialog = new SettingsForm(initialTabIndex))
             {
                 if (dialog.ShowDialog(this) != DialogResult.OK || dialog.ResultSettings == null)
                 {
@@ -1033,8 +1038,7 @@ namespace BIMIssueManager.AddIn.Presentation
                 }
 
                 AppSettings after = dialog.ResultSettings;
-                bool pushpinsChanged = before.DefaultShowPushpins != after.DefaultShowPushpins
-                    || !AreDistancesEqual(before.DefaultPushpinDistanceMeters, after.DefaultPushpinDistanceMeters);
+                bool pushpinsChanged = !before.HasSamePushpinAppearance(after);
                 if (pushpinsChanged)
                 {
                     IssuePinOverlayStore.IsEnabled = after.DefaultShowPushpins;
@@ -4228,6 +4232,12 @@ namespace BIMIssueManager.AddIn.Presentation
             {
                 pushpinsMenu.DropDownItems.Add(entry.Item);
             }
+
+            pushpinsMenu.DropDownItems.Add(new ToolStripSeparator());
+            var customizePinsItem = new ToolStripMenuItem(
+                Loc.Text("Customize 3D Pushpins...", "ปรับแต่งหมุด 3D..."));
+            customizePinsItem.Click += (sender, args) => OpenSettingsDialog(initialTabIndex: 2);
+            pushpinsMenu.DropDownItems.Add(customizePinsItem);
 
             return pushpinsMenu;
         }
@@ -7605,14 +7615,24 @@ namespace BIMIssueManager.AddIn.Presentation
             }
 
             Units units = !document.IsClear ? document.Units : Units.Meters;
-            if (!IssuePinOverlayStore.TryComputeViewpointFocusPoint(
-                viewpoint,
-                units,
+            ModelItem hitItem = null;
+            if (!IssuePinOverlayStore.TryPickViewportSurfaceItem(
+                document,
                 out double px,
                 out double py,
-                out double pz))
+                out double pz,
+                out hitItem,
+                out _))
             {
-                return;
+                if (!IssuePinOverlayStore.TryComputeViewpointFocusPoint(
+                    viewpoint,
+                    units,
+                    out px,
+                    out py,
+                    out pz))
+                {
+                    return;
+                }
             }
 
             try
@@ -7622,6 +7642,16 @@ namespace BIMIssueManager.AddIn.Presentation
                 {
                     issue.SetPinMeters(mx, my, mz);
                 }
+
+                if (hitItem != null && (issue.ElementRefs == null || issue.ElementRefs.Count == 0))
+                {
+                    var hitRef = NavisworksSpatialExtractor.ExtractFromModelItem(hitItem, "Primary");
+                    if (hitRef != null)
+                    {
+                        issue.SetElementRefs(new[] { hitRef });
+                    }
+                }
+
                 issue.SetCoordinateMode(NavisworksSpatialExtractor.ResolveCoordinateMode(_database));
                 _database.Update(issue);
                 SyncPushpinOverlayStore(_bindingSource.DataSource as IEnumerable<Issue> ?? _allIssues);
@@ -8202,22 +8232,68 @@ namespace BIMIssueManager.AddIn.Presentation
             var coordMode = NavisworksSpatialExtractor.ResolveCoordinateMode(_database);
             IReadOnlyList<IssueElementRef> selectedRefs = Array.Empty<IssueElementRef>();
             IssueCameraPose directCamera = null;
+            double? initPinX = null;
+            double? initPinY = null;
+            double? initPinZ = null;
+            double? pinMetersX = null;
+            double? pinMetersY = null;
+            double? pinMetersZ = null;
+            string pickedElementLabel = null;
             if (doc != null)
             {
                 selectedRefs = NavisworksSpatialExtractor.ExtractFromModelItems(doc.CurrentSelection?.SelectedItems, "Primary", 16);
-                directCamera = NavisworksSpatialExtractor.ExtractCameraPose(doc, null);
+                if (IssuePinOverlayStore.TryPickViewportSurfaceItem(
+                    doc,
+                    out double autoX,
+                    out double autoY,
+                    out double autoZ,
+                    out ModelItem autoHitItem,
+                    out string autoSourceLabel))
+                {
+                    initPinX = autoX;
+                    initPinY = autoY;
+                    initPinZ = autoZ;
+                    NavisworksSpatialExtractor.TryConvertPointToMeters(
+                        doc,
+                        autoX,
+                        autoY,
+                        autoZ,
+                        out pinMetersX,
+                        out pinMetersY,
+                        out pinMetersZ);
+                    if (selectedRefs.Count == 0 && autoHitItem != null)
+                    {
+                        var autoRef = NavisworksSpatialExtractor.ExtractFromModelItem(autoHitItem, "Primary");
+                        if (autoRef != null)
+                        {
+                            selectedRefs = new[] { autoRef };
+                        }
+                    }
+
+                    pickedElementLabel = !string.IsNullOrWhiteSpace(autoHitItem?.DisplayName)
+                        ? autoHitItem.DisplayName.Trim()
+                        : autoSourceLabel;
+                }
+
+                directCamera = NavisworksSpatialExtractor.ExtractCameraPose(doc, null, pinMetersX, pinMetersY, pinMetersZ);
             }
 
             using (var dialog = new IssueEditorForm(
                 null,
                 true,
                 _modelKey,
+                null,
+                null,
+                initPinX,
+                initPinY,
+                initPinZ,
+                pickedElementLabel,
                 template,
                 GetKnownTeamMembers(),
                 _customFieldDefinitions,
                 _attachmentService))
             {
-                dialog.SetInitialSpatialMetadata(coordMode, null, null, null, directCamera, selectedRefs);
+                dialog.SetInitialSpatialMetadata(coordMode, pinMetersX, pinMetersY, pinMetersZ, directCamera, selectedRefs);
                 if (dialog.ShowDialog(this) != DialogResult.OK)
                 {
                     return;

@@ -513,6 +513,100 @@ namespace BIMIssueManager.RegressionTests
                 True(snapped.HasValue && snapped.Value == pinIssue.Id, "Clicked point near pin head snaps to ISSUE-001");
                 var miss = RevitCoordinateMath.FindNearestPushpin(pinMarkers, new SpatialPoint3D(1000.0, 1000.0, 0.0), 10.0);
                 True(!miss.HasValue, "Distant click returns null");
+
+                // Smart coordinate-mode fallback when Shared transforms an Internal point outside active model extents
+                var modelExtents = new SpatialBoundingBox3D(
+                    new SpatialPoint3D(0.0, 0.0, -20.0),
+                    new SpatialPoint3D(200.0, 200.0, 80.0));
+                var shiftedAffine = new AffineTransform3D(
+                    new SpatialPoint3D(5000.0, 5000.0, 0.0),
+                    new SpatialPoint3D(1.0, 0.0, 0.0),
+                    new SpatialPoint3D(0.0, 1.0, 0.0),
+                    new SpatialPoint3D(0.0, 0.0, 1.0));
+                var internalPointIssue = new Issue(
+                    "Cross-Model Point",
+                    "",
+                    IssueStatus.Open,
+                    IssuePriority.High,
+                    "ball",
+                    IssueSourceType.Manual,
+                    pinMetersX: RevitCoordinateMath.FeetToMeters(50.0),
+                    pinMetersY: RevitCoordinateMath.FeetToMeters(60.0),
+                    pinMetersZ: RevitCoordinateMath.FeetToMeters(10.0));
+                var chosenForInternal = RevitCoordinateMath.SelectCoordinateModeForModelExtents(
+                    internalPointIssue,
+                    CoordinateSystemMode.Shared,
+                    shiftedAffine,
+                    modelExtents,
+                    out var usedOppositeFallback);
+                True(chosenForInternal == CoordinateSystemMode.ProjectInternal && usedOppositeFallback,
+                    "Falls back to ProjectInternal when Shared shifts point far outside model extents");
+
+                var chosenAlreadyInside = RevitCoordinateMath.SelectCoordinateModeForModelExtents(
+                    internalPointIssue,
+                    CoordinateSystemMode.Shared,
+                    AffineTransform3D.Identity,
+                    modelExtents,
+                    out var usedOppositeWhenInside);
+                True(chosenAlreadyInside == CoordinateSystemMode.Shared && !usedOppositeWhenInside,
+                    "Preserves Shared when Shared already lands inside model extents");
+                True(Math.Abs(3.0 - new JumpToIssueOptions().SectionBoxPaddingMeters) < 1e-9,
+                    "Default SectionBox padding is ±3.0 m");
+            });
+
+            RunPure("3D Pushpin customization model, badge formatter, and 4-shape vector glyph geometry", () =>
+            {
+                Equal(1L, AppSettings.ParseIssueNumberFromDisplayId("ISSUE-001"));
+                Equal(99L, AppSettings.ParseIssueNumberFromDisplayId("ISSUE-099"));
+                Equal(256L, AppSettings.ParseIssueNumberFromDisplayId("ISSUE-256"));
+                Equal(12L, AppSettings.ParseIssueNumberFromDisplayId("#12"));
+                Equal(0L, AppSettings.ParseIssueNumberFromDisplayId(""));
+
+                Equal("#1", AppSettings.FormatPinBadgeLabel(1, PushpinLabelFormat.ShortNumber));
+                Equal("#99", AppSettings.FormatPinBadgeLabel(99, PushpinLabelFormat.ShortNumber));
+                Equal("256", AppSettings.FormatPinBadgeLabel(256, PushpinLabelFormat.ShortNumber));
+                Equal("IS-01", AppSettings.FormatPinBadgeLabel(1, PushpinLabelFormat.PrefixCode));
+                Equal("IS-256", AppSettings.FormatPinBadgeLabel(256, PushpinLabelFormat.PrefixCode));
+                Equal(string.Empty, AppSettings.FormatPinBadgeLabel(1, PushpinLabelFormat.None));
+
+                var custom = new AppSettings
+                {
+                    ClashSideAColorHex = "#112233",
+                    PinShapeStyle = PushpinShapeStyle.Hexagon,
+                    PinSizePreset = PushpinSizePreset.Large,
+                    PinLabelFormat = PushpinLabelFormat.PrefixCode,
+                    PinShowCrosshairReticle = false,
+                    PinBillboardFaceCamera = false,
+                    PinStatusOpenColorHex = "#ef4444",
+                    PinStatusPendingColorHex = "#10b981"
+                };
+                Equal("#EF4444", custom.PinStatusOpenColorHex);
+                True(Math.Abs(1.44 - custom.GetPinScaleMultiplier()) < 1e-6, "Large pin scale multiplier is 1.44");
+
+                var cloned = custom.Clone();
+                True(custom.HasSamePushpinAppearance(cloned), "Cloned settings preserve pushpin appearance");
+
+                cloned.ResetPushpinDefaults();
+                Equal("#112233", cloned.ClashSideAColorHex);
+                Equal(PushpinShapeStyle.Lollipop, cloned.PinShapeStyle);
+                Equal(PushpinSizePreset.Small, cloned.PinSizePreset);
+                True(cloned.PinShowCrosshairReticle && cloned.PinBillboardFaceCamera, "ResetPushpinDefaults restores reticle & billboard");
+                True(!custom.HasSamePushpinAppearance(cloned), "Detects changed pushpin appearance");
+
+                foreach (PushpinShapeStyle shape in Enum.GetValues(typeof(PushpinShapeStyle)))
+                {
+                    var poly = PushpinVectorGeometry.BuildHeadPolygon(shape, 0.0, 27.0, 11.6, 6.0, 36);
+                    True(poly != null && poly.Length >= 6, "Polygon built for " + shape);
+                    for (int i = 0; i < poly.Length; i++)
+                    {
+                        True(!double.IsNaN(poly[i].X) && !double.IsInfinity(poly[i].X)
+                            && !double.IsNaN(poly[i].Y) && !double.IsInfinity(poly[i].Y),
+                            "Finite vertex in " + shape);
+                    }
+                }
+
+                var glyphTris = PushpinVectorGeometry.BuildBadgeLabelTriangles("IS-0123456789#", 0.0, 27.0, 8.5);
+                True(glyphTris.Count >= 90 && (glyphTris.Count % 3) == 0, "All glyph characters triangulate cleanly in multiples of 3");
             });
         }
 

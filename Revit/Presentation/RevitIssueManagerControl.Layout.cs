@@ -434,7 +434,9 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
             };
             _issueCardList.SetActivityProviders(GetIssueLatestActivity, GetIssueUnreadBadge);
             _issueCardList.SelectedIndexChanged += (s, e) => OnSelectedIssueChanged();
-            _issueCardList.DoubleClick += (s, e) => JumpToSelectedIssue();
+            _issueCardList.MouseDown += IssueCardList_MouseDown;
+            _issueCardList.MouseUp += IssueCardList_MouseUp;
+            _issueCardList.MouseDoubleClick += IssueCardList_MouseDoubleClick;
 
             _splitContainer.Panel1.BackColor = UiTheme.Canvas;
             _splitContainer.Panel1.Controls.Add(_issueCardList);

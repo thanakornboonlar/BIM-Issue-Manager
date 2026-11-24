@@ -371,11 +371,11 @@ namespace BIMIssueManager.AddIn.Infrastructure.Spatial
                 }
                 else if (pinMetersX.HasValue && pinMetersY.HasValue && pinMetersZ.HasValue)
                 {
-                    sectionBox = ComputePointSectionBoxMeters(pinMetersX.Value, pinMetersY.Value, pinMetersZ.Value);
+                    sectionBox = ComputePointSectionBoxMeters(pinMetersX.Value, pinMetersY.Value, pinMetersZ.Value, 3.0);
                 }
                 else if (IssuePinOverlayStore.TryComputeViewpointFocusPoint(vp, units, out var fx, out var fy, out var fz))
                 {
-                    sectionBox = ComputePointSectionBoxMeters(fx * metersPerUnit, fy * metersPerUnit, fz * metersPerUnit);
+                    sectionBox = ComputePointSectionBoxMeters(fx * metersPerUnit, fy * metersPerUnit, fz * metersPerUnit, 3.0);
                 }
 
                 bool isPersp = vp.Projection == ViewpointProjection.Perspective;

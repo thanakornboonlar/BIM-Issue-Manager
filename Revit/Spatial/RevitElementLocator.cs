@@ -300,18 +300,36 @@ namespace BIMIssueManager.AddIn.Revit.Spatial
             }
 
             var candidateScore = matchedByUniqueId ? 100 : 10;
+            var categoryMatched = false;
             if (!string.IsNullOrWhiteSpace(itemRef.CategoryName) && candidate.Category != null)
             {
                 var catName = candidate.Category.Name ?? string.Empty;
                 if (string.Equals(catName, itemRef.CategoryName, StringComparison.OrdinalIgnoreCase))
                 {
                     candidateScore += 20;
+                    categoryMatched = true;
                 }
                 else if (catName.IndexOf(itemRef.CategoryName, StringComparison.OrdinalIgnoreCase) >= 0
                     || itemRef.CategoryName.IndexOf(catName, StringComparison.OrdinalIgnoreCase) >= 0)
                 {
                     candidateScore += 10;
+                    categoryMatched = true;
                 }
+            }
+
+            var nameMatched = !string.IsNullOrWhiteSpace(itemRef.ElementName)
+                && !string.IsNullOrWhiteSpace(candidate.Name)
+                && (candidate.Name.IndexOf(itemRef.ElementName, StringComparison.OrdinalIgnoreCase) >= 0
+                    || itemRef.ElementName.IndexOf(candidate.Name, StringComparison.OrdinalIgnoreCase) >= 0);
+
+            if (!matchedByUniqueId
+                && !string.IsNullOrWhiteSpace(itemRef.CategoryName)
+                && candidate.Category != null
+                && !string.IsNullOrWhiteSpace(candidate.Category.Name)
+                && !categoryMatched
+                && !nameMatched)
+            {
+                return false;
             }
 
             element = candidate;

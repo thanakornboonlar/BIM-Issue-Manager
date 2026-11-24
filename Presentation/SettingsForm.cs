@@ -34,6 +34,19 @@ namespace BIMIssueManager.AddIn.Presentation
         private int _selectedDimPercent;
         private bool _selectedShowPushpins;
         private double? _selectedPushpinDistance;
+        private PushpinShapeStyle _selectedPinShapeStyle;
+        private PushpinSizePreset _selectedPinSizePreset;
+        private PushpinLabelFormat _selectedPinLabelFormat;
+        private bool _selectedPinShowCrosshair;
+        private bool _selectedPinBillboard;
+        private string _selectedPinStatusOpenHex;
+        private string _selectedPinStatusInProgressHex;
+        private string _selectedPinStatusInReviewHex;
+        private string _selectedPinStatusPendingHex;
+        private string _selectedPinStatusClosedHex;
+        private bool _pinPreviewSelectedState = true;
+        private IssueStatus _pinPreviewHeroStatus = IssueStatus.Open;
+        private int _initialTabIndex;
         private bool _updatingLanguageSelection;
         private bool _updatingDisplayControls;
         private bool _updatingTeamControls;
@@ -41,6 +54,7 @@ namespace BIMIssueManager.AddIn.Presentation
         private TabControl _tabControl;
         private TabPage _generalTab;
         private TabPage _displayTab;
+        private TabPage _pushpinsTab;
         private TabPage _teamTab;
 
         private Panel _englishCard;
@@ -76,11 +90,44 @@ namespace BIMIssueManager.AddIn.Presentation
         private RadioButton _dimOthersRadio;
         private Label _dimTransparencyLabel;
         private NumericUpDown _dimTransparencyNumeric;
+        private Label _clashPreviewSectionLabel;
+        private Label _clashPreviewReadoutLabel;
+        private Panel _clashPreviewCanvas;
+
+        private Label _pinStyleSectionLabel;
+        private Panel _shapeLollipopCard;
+        private Panel _shapeTeardropCard;
+        private Panel _shapeHexagonCard;
+        private Panel _shapePillCard;
+        private Label _shapeLollipopLabel;
+        private Label _shapeTeardropLabel;
+        private Label _shapeHexagonLabel;
+        private Label _shapePillLabel;
+        private Label _pinSizeCaptionLabel;
+        private Button _pinSizeSButton;
+        private Button _pinSizeMButton;
+        private Button _pinSizeLButton;
+        private Label _pinLabelFormatCaptionLabel;
+        private ComboBox _pinLabelFormatComboBox;
+        private CheckBox _pinCrosshairCheckBox;
+        private CheckBox _pinBillboardCheckBox;
 
         private Label _pushpinsSectionLabel;
         private CheckBox _defaultShowPushpinsCheckBox;
         private Label _defaultDistanceLabel;
         private ComboBox _defaultDistanceComboBox;
+        private Label _pinStatusColorsLabel;
+        private Panel _pinOpenSwatch;
+        private Panel _pinInProgressSwatch;
+        private Panel _pinInReviewSwatch;
+        private Panel _pinPendingSwatch;
+        private Panel _pinClosedSwatch;
+
+        private Label _pinLivePreviewSectionLabel;
+        private Button _pinPreviewSelectedButton;
+        private Button _pinPreviewNormalButton;
+        private Panel _pinPreviewCanvas;
+        private Label _pinPreviewHintLabel;
 
         private Label _noteLabel;
         private Button _resetDisplayButton;
@@ -108,8 +155,14 @@ namespace BIMIssueManager.AddIn.Presentation
 
         public AppSettings ResultSettings { get; private set; }
 
-        public SettingsForm()
+        internal TabControl MainTabControlForTest => _tabControl;
+        internal Button PinPreviewSelectedButtonForTest => _pinPreviewSelectedButton;
+        internal Button PinPreviewNormalButtonForTest => _pinPreviewNormalButton;
+        internal Button ManageTeamButtonForTest => _manageTeamButton;
+
+        public SettingsForm(int initialTabIndex = 0)
         {
+            _initialTabIndex = initialTabIndex;
             AppSettings current = Loc.GetCurrentSettings();
             _selectedLanguage = current.Language;
             _selectedDateMode = current.DateCalendarMode;
@@ -124,13 +177,23 @@ namespace BIMIssueManager.AddIn.Presentation
             _selectedDimPercent = current.ClashDimTransparencyPercent;
             _selectedShowPushpins = current.DefaultShowPushpins;
             _selectedPushpinDistance = current.DefaultPushpinDistanceMeters;
+            _selectedPinShapeStyle = current.PinShapeStyle;
+            _selectedPinSizePreset = current.PinSizePreset;
+            _selectedPinLabelFormat = current.PinLabelFormat;
+            _selectedPinShowCrosshair = current.PinShowCrosshairReticle;
+            _selectedPinBillboard = current.PinBillboardFaceCamera;
+            _selectedPinStatusOpenHex = current.PinStatusOpenColorHex;
+            _selectedPinStatusInProgressHex = current.PinStatusInProgressColorHex;
+            _selectedPinStatusInReviewHex = current.PinStatusInReviewColorHex;
+            _selectedPinStatusPendingHex = current.PinStatusPendingColorHex;
+            _selectedPinStatusClosedHex = current.PinStatusClosedColorHex;
 
             StartPosition = FormStartPosition.CenterParent;
             FormBorderStyle = FormBorderStyle.FixedDialog;
             MaximizeBox = false;
             MinimizeBox = false;
-            Width = 650;
-            Height = 650;
+            Width = 760;
+            Height = 672;
             DoubleBuffered = true;
             UiTheme.ApplyForm(this);
 
@@ -138,6 +201,12 @@ namespace BIMIssueManager.AddIn.Presentation
             LoadTeamDirectoryTabData();
             SyncDisplayControlsFromState();
             UpdatePreviewAndLabels();
+
+            if (_initialTabIndex >= 0 && _initialTabIndex < _tabControl.TabPages.Count)
+            {
+                _tabControl.SelectedIndex = _initialTabIndex;
+            }
+            UpdateResetButtonVisibilityAndText();
         }
 
         private void BuildLayout()
@@ -199,21 +268,23 @@ namespace BIMIssueManager.AddIn.Presentation
 
             _generalTab = new TabPage { BackColor = UiTheme.Canvas, Padding = new Padding(8) };
             _displayTab = new TabPage { BackColor = UiTheme.Canvas, Padding = new Padding(8) };
+            _pushpinsTab = new TabPage { BackColor = UiTheme.Canvas, Padding = new Padding(8) };
             _teamTab = new TabPage { BackColor = UiTheme.Canvas, Padding = new Padding(8) };
 
             BuildGeneralTab(_generalTab);
             BuildDisplayTab(_displayTab);
+            BuildPushpinsTab(_pushpinsTab);
             BuildTeamTab(_teamTab);
 
             _tabControl.TabPages.Add(_generalTab);
             _tabControl.TabPages.Add(_displayTab);
+            _tabControl.TabPages.Add(_pushpinsTab);
             _tabControl.TabPages.Add(_teamTab);
             _tabControl.SelectedIndexChanged += (sender, args) =>
             {
-                if (_resetDisplayButton != null)
-                {
-                    _resetDisplayButton.Visible = _tabControl.SelectedIndex == 1;
-                }
+                UpdateResetButtonVisibilityAndText();
+                _clashPreviewCanvas?.Invalidate();
+                _pinPreviewCanvas?.Invalidate();
             };
 
             // 2. Note
@@ -259,12 +330,31 @@ namespace BIMIssueManager.AddIn.Presentation
             _resetDisplayButton.Click += (sender, args) =>
             {
                 var defaults = new AppSettings();
-                _selectedSideAColorHex = defaults.ClashSideAColorHex;
-                _selectedSideBColorHex = defaults.ClashSideBColorHex;
-                _selectedIsolateMode = defaults.DefaultClashIsolateMode;
-                _selectedDimPercent = defaults.ClashDimTransparencyPercent;
-                _selectedShowPushpins = defaults.DefaultShowPushpins;
-                _selectedPushpinDistance = defaults.DefaultPushpinDistanceMeters;
+                if (_tabControl != null && _tabControl.SelectedTab == _pushpinsTab)
+                {
+                    _selectedShowPushpins = defaults.DefaultShowPushpins;
+                    _selectedPushpinDistance = defaults.DefaultPushpinDistanceMeters;
+                    _selectedPinShapeStyle = defaults.PinShapeStyle;
+                    _selectedPinSizePreset = defaults.PinSizePreset;
+                    _selectedPinLabelFormat = defaults.PinLabelFormat;
+                    _selectedPinShowCrosshair = defaults.PinShowCrosshairReticle;
+                    _selectedPinBillboard = defaults.PinBillboardFaceCamera;
+                    _selectedPinStatusOpenHex = defaults.PinStatusOpenColorHex;
+                    _selectedPinStatusInProgressHex = defaults.PinStatusInProgressColorHex;
+                    _selectedPinStatusInReviewHex = defaults.PinStatusInReviewColorHex;
+                    _selectedPinStatusPendingHex = defaults.PinStatusPendingColorHex;
+                    _selectedPinStatusClosedHex = defaults.PinStatusClosedColorHex;
+                    _pinPreviewSelectedState = true;
+                    _pinPreviewHeroStatus = IssueStatus.Open;
+                }
+                else
+                {
+                    _selectedSideAColorHex = defaults.ClashSideAColorHex;
+                    _selectedSideBColorHex = defaults.ClashSideBColorHex;
+                    _selectedIsolateMode = defaults.DefaultClashIsolateMode;
+                    _selectedDimPercent = defaults.ClashDimTransparencyPercent;
+                }
+
                 SyncDisplayControlsFromState();
             };
             leftButtonFlow.Controls.Add(_resetDisplayButton);
@@ -305,6 +395,16 @@ namespace BIMIssueManager.AddIn.Presentation
                 next.ClashDimTransparencyPercent = _selectedDimPercent;
                 next.DefaultShowPushpins = _selectedShowPushpins;
                 next.DefaultPushpinDistanceMeters = _selectedPushpinDistance;
+                next.PinShapeStyle = _selectedPinShapeStyle;
+                next.PinSizePreset = _selectedPinSizePreset;
+                next.PinLabelFormat = _selectedPinLabelFormat;
+                next.PinShowCrosshairReticle = _selectedPinShowCrosshair;
+                next.PinBillboardFaceCamera = _selectedPinBillboard;
+                next.PinStatusOpenColorHex = _selectedPinStatusOpenHex;
+                next.PinStatusInProgressColorHex = _selectedPinStatusInProgressHex;
+                next.PinStatusInReviewColorHex = _selectedPinStatusInReviewHex;
+                next.PinStatusPendingColorHex = _selectedPinStatusPendingHex;
+                next.PinStatusClosedColorHex = _selectedPinStatusClosedHex;
                 ResultSettings = next;
                 Loc.ApplySettings(ResultSettings, persist: true);
                 PersistSelfProfileToTeamDirectory(ResultSettings);
@@ -578,10 +678,10 @@ namespace BIMIssueManager.AddIn.Presentation
                 RowCount = 2
             };
             layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
-            layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 214f));
+            layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 204f));
             layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100f));
 
-            // 1. Clash Highlighting card
+            // 1. Clash Highlighting & Isolate card
             var clashCard = CreateSectionCard(out _clashSectionLabel, out TableLayoutPanel clashContainer);
             var clashBody = new TableLayoutPanel
             {
@@ -589,12 +689,11 @@ namespace BIMIssueManager.AddIn.Presentation
                 ColumnCount = 2,
                 Dock = DockStyle.Fill,
                 Margin = new Padding(0, 4, 0, 0),
-                RowCount = 3
+                RowCount = 2
             };
             clashBody.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50f));
             clashBody.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50f));
             clashBody.RowStyles.Add(new RowStyle(SizeType.Absolute, 70f));
-            clashBody.RowStyles.Add(new RowStyle(SizeType.Absolute, 52f));
             clashBody.RowStyles.Add(new RowStyle(SizeType.Percent, 100f));
 
             var sideACard = CreateColorPickerTile(
@@ -618,10 +717,10 @@ namespace BIMIssueManager.AddIn.Presentation
                 BackColor = UiTheme.Surface,
                 ColumnCount = 1,
                 Dock = DockStyle.Fill,
-                Margin = new Padding(0, 6, 8, 0),
+                Margin = new Padding(0, 8, 8, 0),
                 RowCount = 2
             };
-            isolatePanel.RowStyles.Add(new RowStyle(SizeType.Absolute, 18f));
+            isolatePanel.RowStyles.Add(new RowStyle(SizeType.Absolute, 20f));
             isolatePanel.RowStyles.Add(new RowStyle(SizeType.Percent, 100f));
             _isolateModeLabel = new Label
             {
@@ -645,7 +744,7 @@ namespace BIMIssueManager.AddIn.Presentation
                 AutoSize = true,
                 Font = UiTheme.BodyFont,
                 ForeColor = UiTheme.Ink,
-                Margin = new Padding(0, 3, 14, 0),
+                Margin = new Padding(0, 4, 16, 0),
                 UseMnemonic = false
             };
             _dimOthersRadio = new RadioButton
@@ -653,7 +752,7 @@ namespace BIMIssueManager.AddIn.Presentation
                 AutoSize = true,
                 Font = UiTheme.BodyFont,
                 ForeColor = UiTheme.Ink,
-                Margin = new Padding(0, 3, 0, 0),
+                Margin = new Padding(0, 4, 0, 0),
                 UseMnemonic = false
             };
             _hideOthersRadio.CheckedChanged += (sender, args) =>
@@ -683,10 +782,10 @@ namespace BIMIssueManager.AddIn.Presentation
                 BackColor = UiTheme.Surface,
                 ColumnCount = 1,
                 Dock = DockStyle.Fill,
-                Margin = new Padding(8, 6, 0, 0),
+                Margin = new Padding(8, 8, 0, 0),
                 RowCount = 2
             };
-            dimPanel.RowStyles.Add(new RowStyle(SizeType.Absolute, 18f));
+            dimPanel.RowStyles.Add(new RowStyle(SizeType.Absolute, 20f));
             dimPanel.RowStyles.Add(new RowStyle(SizeType.Percent, 100f));
             _dimTransparencyLabel = new Label
             {
@@ -701,16 +800,18 @@ namespace BIMIssueManager.AddIn.Presentation
             {
                 Font = UiTheme.BodyFont,
                 Increment = 5,
-                Margin = new Padding(0, 2, 0, 0),
+                Margin = new Padding(0, 3, 0, 0),
                 Maximum = AppSettings.MaxClashDimTransparencyPercent,
                 Minimum = AppSettings.MinClashDimTransparencyPercent,
-                Width = 84
+                Width = 90
             };
             _dimTransparencyNumeric.ValueChanged += (sender, args) =>
             {
                 if (!_updatingDisplayControls)
                 {
                     _selectedDimPercent = (int)_dimTransparencyNumeric.Value;
+                    UpdateClashPreviewReadout();
+                    _clashPreviewCanvas?.Invalidate();
                 }
             };
             dimPanel.Controls.Add(_dimTransparencyLabel, 0, 0);
@@ -722,9 +823,138 @@ namespace BIMIssueManager.AddIn.Presentation
             clashBody.Controls.Add(dimPanel, 1, 1);
             clashContainer.Controls.Add(clashBody, 0, 1);
 
-            // 2. 3D Pushpins startup defaults card
-            var pushpinCard = CreateSectionCard(out _pushpinsSectionLabel, out TableLayoutPanel pushpinContainer);
-            var pushpinBody = new TableLayoutPanel
+            // 2. Clash Isolate Live Preview card
+            var clashPreviewCard = new DashboardCardPanel
+            {
+                Dock = DockStyle.Fill,
+                Margin = new Padding(0, 6, 0, 0),
+                Padding = new Padding(12, 8, 12, 10)
+            };
+            var clashPreviewLayout = new TableLayoutPanel
+            {
+                BackColor = UiTheme.Surface,
+                ColumnCount = 2,
+                Dock = DockStyle.Fill,
+                RowCount = 2
+            };
+            clashPreviewLayout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50f));
+            clashPreviewLayout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50f));
+            clashPreviewLayout.RowStyles.Add(new RowStyle(SizeType.Absolute, 22f));
+            clashPreviewLayout.RowStyles.Add(new RowStyle(SizeType.Percent, 100f));
+
+            _clashPreviewSectionLabel = UiTheme.CreateFieldCaption(string.Empty);
+            _clashPreviewSectionLabel.UseMnemonic = false;
+            _clashPreviewReadoutLabel = new Label
+            {
+                AutoEllipsis = true,
+                Dock = DockStyle.Fill,
+                Font = UiTheme.SmallBoldFont,
+                ForeColor = UiTheme.BrandDark,
+                TextAlign = ContentAlignment.MiddleRight,
+                UseMnemonic = false
+            };
+
+            _clashPreviewCanvas = new BufferedPanel
+            {
+                BackColor = Color.FromArgb(0xF8, 0xFA, 0xFC),
+                Dock = DockStyle.Fill,
+                Margin = new Padding(0, 4, 0, 0)
+            };
+            _clashPreviewCanvas.Paint += (sender, args) =>
+            {
+                var dict = _selectedLanguage == AppLanguage.Thai ? StringsTh.All : StringsEn.All;
+                string othersCaption = _selectedIsolateMode == ClashIsolateMode.HideOthers
+                    ? dict["Settings.ClashPreviewOthersHidden"]
+                    : string.Format(CultureInfo.CurrentCulture, dict["Settings.ClashPreviewOthersDimmed"], _selectedDimPercent);
+                PushpinPreviewPainter.DrawClashIsolatePreview(
+                    args.Graphics,
+                    _clashPreviewCanvas.ClientRectangle,
+                    ParseDrawingColor(_selectedSideAColorHex, Color.FromArgb(0xEB, 0x38, 0x38)),
+                    ParseDrawingColor(_selectedSideBColorHex, Color.FromArgb(0x29, 0xB8, 0x57)),
+                    _selectedIsolateMode,
+                    _selectedDimPercent,
+                    othersCaption);
+            };
+            clashPreviewLayout.SetColumnSpan(_clashPreviewCanvas, 2);
+
+            clashPreviewLayout.Controls.Add(_clashPreviewSectionLabel, 0, 0);
+            clashPreviewLayout.Controls.Add(_clashPreviewReadoutLabel, 1, 0);
+            clashPreviewLayout.Controls.Add(_clashPreviewCanvas, 0, 1);
+            clashPreviewCard.Controls.Add(clashPreviewLayout);
+
+            layout.Controls.Add(clashCard, 0, 0);
+            layout.Controls.Add(clashPreviewCard, 0, 1);
+            page.Controls.Add(layout);
+        }
+
+        private void BuildPushpinsTab(TabPage page)
+        {
+            var rootSplit = new TableLayoutPanel
+            {
+                BackColor = UiTheme.Canvas,
+                ColumnCount = 2,
+                Dock = DockStyle.Fill,
+                RowCount = 1
+            };
+            rootSplit.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 58f));
+            rootSplit.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 42f));
+            rootSplit.RowStyles.Add(new RowStyle(SizeType.Percent, 100f));
+
+            // Left column: 1) Shape & Proportions + 2) Startup & Status Colors
+            var leftStack = new TableLayoutPanel
+            {
+                BackColor = UiTheme.Canvas,
+                ColumnCount = 1,
+                Dock = DockStyle.Fill,
+                Margin = new Padding(0, 0, 6, 0),
+                RowCount = 2
+            };
+            leftStack.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
+            leftStack.RowStyles.Add(new RowStyle(SizeType.Absolute, 240f));
+            leftStack.RowStyles.Add(new RowStyle(SizeType.Percent, 100f));
+
+            // Card 1: Pin Shape & Proportions
+            var shapeCard = CreateSectionCard(out _pinStyleSectionLabel, out TableLayoutPanel shapeContainer);
+            var shapeBody = new TableLayoutPanel
+            {
+                BackColor = UiTheme.Surface,
+                ColumnCount = 1,
+                Dock = DockStyle.Fill,
+                Margin = new Padding(0, 4, 0, 0),
+                RowCount = 3
+            };
+            shapeBody.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
+            shapeBody.RowStyles.Add(new RowStyle(SizeType.Absolute, 78f));
+            shapeBody.RowStyles.Add(new RowStyle(SizeType.Absolute, 58f));
+            shapeBody.RowStyles.Add(new RowStyle(SizeType.Percent, 100f));
+
+            // 4 Shape Cards Grid
+            var shapeGrid = new TableLayoutPanel
+            {
+                BackColor = UiTheme.Surface,
+                ColumnCount = 4,
+                Dock = DockStyle.Fill,
+                Margin = new Padding(0),
+                RowCount = 1
+            };
+            for (int c = 0; c < 4; c++)
+            {
+                shapeGrid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 25f));
+            }
+            shapeGrid.RowStyles.Add(new RowStyle(SizeType.Percent, 100f));
+
+            _shapeLollipopCard = CreatePinShapeSelectorTile(PushpinShapeStyle.Lollipop, 0, out _shapeLollipopLabel);
+            _shapeTeardropCard = CreatePinShapeSelectorTile(PushpinShapeStyle.Teardrop, 1, out _shapeTeardropLabel);
+            _shapeHexagonCard = CreatePinShapeSelectorTile(PushpinShapeStyle.Hexagon, 2, out _shapeHexagonLabel);
+            _shapePillCard = CreatePinShapeSelectorTile(PushpinShapeStyle.Pill, 3, out _shapePillLabel);
+
+            shapeGrid.Controls.Add(_shapeLollipopCard, 0, 0);
+            shapeGrid.Controls.Add(_shapeTeardropCard, 1, 0);
+            shapeGrid.Controls.Add(_shapeHexagonCard, 2, 0);
+            shapeGrid.Controls.Add(_shapePillCard, 3, 0);
+
+            // Row 1: Pin Size S/M/L + Number Label Format
+            var sizeAndLabelRow = new TableLayoutPanel
             {
                 BackColor = UiTheme.Surface,
                 ColumnCount = 2,
@@ -732,9 +962,137 @@ namespace BIMIssueManager.AddIn.Presentation
                 Margin = new Padding(0, 6, 0, 0),
                 RowCount = 2
             };
-            pushpinBody.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 55f));
-            pushpinBody.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 45f));
-            pushpinBody.RowStyles.Add(new RowStyle(SizeType.Absolute, 32f));
+            sizeAndLabelRow.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 46f));
+            sizeAndLabelRow.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 54f));
+            sizeAndLabelRow.RowStyles.Add(new RowStyle(SizeType.Absolute, 18f));
+            sizeAndLabelRow.RowStyles.Add(new RowStyle(SizeType.Percent, 100f));
+
+            _pinSizeCaptionLabel = new Label
+            {
+                AutoEllipsis = true,
+                Dock = DockStyle.Fill,
+                Font = UiTheme.SmallBoldFont,
+                ForeColor = UiTheme.Ink,
+                TextAlign = ContentAlignment.MiddleLeft,
+                UseMnemonic = false
+            };
+            _pinLabelFormatCaptionLabel = new Label
+            {
+                AutoEllipsis = true,
+                Dock = DockStyle.Fill,
+                Font = UiTheme.SmallBoldFont,
+                ForeColor = UiTheme.Ink,
+                Margin = new Padding(6, 0, 0, 0),
+                TextAlign = ContentAlignment.MiddleLeft,
+                UseMnemonic = false
+            };
+
+            var sizeBtnFlow = new FlowLayoutPanel
+            {
+                BackColor = UiTheme.Surface,
+                Dock = DockStyle.Fill,
+                FlowDirection = FlowDirection.LeftToRight,
+                Margin = new Padding(0, 2, 0, 0),
+                WrapContents = false
+            };
+            _pinSizeSButton = CreatePinSizeChipButton("S", PushpinSizePreset.Small);
+            _pinSizeMButton = CreatePinSizeChipButton("M", PushpinSizePreset.Medium);
+            _pinSizeLButton = CreatePinSizeChipButton("L", PushpinSizePreset.Large);
+            sizeBtnFlow.Controls.Add(_pinSizeSButton);
+            sizeBtnFlow.Controls.Add(_pinSizeMButton);
+            sizeBtnFlow.Controls.Add(_pinSizeLButton);
+
+            _pinLabelFormatComboBox = new ComboBox
+            {
+                Dock = DockStyle.Top,
+                DropDownStyle = ComboBoxStyle.DropDownList,
+                Font = UiTheme.BodyFont,
+                Margin = new Padding(6, 3, 0, 0)
+            };
+            _pinLabelFormatComboBox.SelectedIndexChanged += (sender, args) =>
+            {
+                if (!_updatingDisplayControls && _pinLabelFormatComboBox.SelectedIndex >= 0 && _pinLabelFormatComboBox.SelectedIndex <= 2)
+                {
+                    _selectedPinLabelFormat = (PushpinLabelFormat)_pinLabelFormatComboBox.SelectedIndex;
+                    RefreshPushpinPreviewSurfaces();
+                }
+            };
+
+            sizeAndLabelRow.Controls.Add(_pinSizeCaptionLabel, 0, 0);
+            sizeAndLabelRow.Controls.Add(_pinLabelFormatCaptionLabel, 1, 0);
+            sizeAndLabelRow.Controls.Add(sizeBtnFlow, 0, 1);
+            sizeAndLabelRow.Controls.Add(_pinLabelFormatComboBox, 1, 1);
+
+            // Row 2: Crosshair reticle (+) & Billboard (Face Camera)
+            var togglesRow = new TableLayoutPanel
+            {
+                BackColor = UiTheme.Surface,
+                ColumnCount = 2,
+                Dock = DockStyle.Fill,
+                Margin = new Padding(0, 4, 0, 0),
+                RowCount = 1
+            };
+            togglesRow.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50f));
+            togglesRow.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50f));
+            togglesRow.RowStyles.Add(new RowStyle(SizeType.Percent, 100f));
+
+            _pinCrosshairCheckBox = new CheckBox
+            {
+                AutoSize = true,
+                Dock = DockStyle.Fill,
+                Font = UiTheme.BodyFont,
+                ForeColor = UiTheme.Ink,
+                UseMnemonic = false
+            };
+            _pinCrosshairCheckBox.CheckedChanged += (sender, args) =>
+            {
+                if (!_updatingDisplayControls)
+                {
+                    _selectedPinShowCrosshair = _pinCrosshairCheckBox.Checked;
+                    RefreshPushpinPreviewSurfaces();
+                }
+            };
+
+            _pinBillboardCheckBox = new CheckBox
+            {
+                AutoSize = true,
+                Dock = DockStyle.Fill,
+                Font = UiTheme.BodyFont,
+                ForeColor = UiTheme.Ink,
+                Margin = new Padding(6, 0, 0, 0),
+                UseMnemonic = false
+            };
+            _pinBillboardCheckBox.CheckedChanged += (sender, args) =>
+            {
+                if (!_updatingDisplayControls)
+                {
+                    _selectedPinBillboard = _pinBillboardCheckBox.Checked;
+                    RefreshPushpinPreviewSurfaces();
+                }
+            };
+
+            togglesRow.Controls.Add(_pinCrosshairCheckBox, 0, 0);
+            togglesRow.Controls.Add(_pinBillboardCheckBox, 1, 0);
+
+            shapeBody.Controls.Add(shapeGrid, 0, 0);
+            shapeBody.Controls.Add(sizeAndLabelRow, 0, 1);
+            shapeBody.Controls.Add(togglesRow, 0, 2);
+            shapeContainer.Controls.Add(shapeBody, 0, 1);
+
+            // Card 2: Startup Visibility & Status Colors
+            var pushpinCard = CreateSectionCard(out _pushpinsSectionLabel, out TableLayoutPanel pushpinContainer);
+            var pushpinBody = new TableLayoutPanel
+            {
+                BackColor = UiTheme.Surface,
+                ColumnCount = 2,
+                Dock = DockStyle.Fill,
+                Margin = new Padding(0, 4, 0, 0),
+                RowCount = 3
+            };
+            pushpinBody.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 58f));
+            pushpinBody.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 42f));
+            pushpinBody.RowStyles.Add(new RowStyle(SizeType.Absolute, 28f));
+            pushpinBody.RowStyles.Add(new RowStyle(SizeType.Absolute, 34f));
             pushpinBody.RowStyles.Add(new RowStyle(SizeType.Percent, 100f));
 
             _defaultShowPushpinsCheckBox = new CheckBox
@@ -765,10 +1123,10 @@ namespace BIMIssueManager.AddIn.Presentation
             };
             _defaultDistanceComboBox = new ComboBox
             {
-                Dock = DockStyle.Top,
+                Anchor = AnchorStyles.Left | AnchorStyles.Right,
                 DropDownStyle = ComboBoxStyle.DropDownList,
                 Font = UiTheme.BodyFont,
-                Margin = new Padding(0, 4, 0, 0)
+                Margin = new Padding(0, 4, 0, 4)
             };
             _defaultDistanceComboBox.SelectedIndexChanged += (sender, args) =>
             {
@@ -779,14 +1137,221 @@ namespace BIMIssueManager.AddIn.Presentation
                 }
             };
 
+            // Status Colors Strip
+            var statusColorBar = new BufferedPanel
+            {
+                BackColor = UiTheme.Surface,
+                Dock = DockStyle.Fill,
+                Margin = new Padding(0, 4, 0, 0),
+                Padding = new Padding(0, 6, 0, 0)
+            };
+            statusColorBar.Paint += (sender, args) =>
+            {
+                using (var pen = new Pen(UiTheme.Line))
+                {
+                    args.Graphics.DrawLine(pen, 0, 0, statusColorBar.ClientSize.Width, 0);
+                }
+            };
+            var statusColorTable = new TableLayoutPanel
+            {
+                BackColor = UiTheme.Surface,
+                ColumnCount = 2,
+                Dock = DockStyle.Fill,
+                RowCount = 1
+            };
+            statusColorTable.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
+            statusColorTable.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+            statusColorTable.RowStyles.Add(new RowStyle(SizeType.Percent, 100f));
+
+            _pinStatusColorsLabel = new Label
+            {
+                AutoEllipsis = true,
+                Dock = DockStyle.Fill,
+                Font = UiTheme.SmallBoldFont,
+                ForeColor = UiTheme.Ink2,
+                TextAlign = ContentAlignment.MiddleLeft,
+                UseMnemonic = false
+            };
+
+            var swatchFlow = new FlowLayoutPanel
+            {
+                Anchor = AnchorStyles.Right,
+                AutoSize = true,
+                AutoSizeMode = AutoSizeMode.GrowAndShrink,
+                BackColor = UiTheme.Surface,
+                FlowDirection = FlowDirection.LeftToRight,
+                Margin = new Padding(6, 0, 0, 0),
+                Padding = new Padding(0),
+                WrapContents = false
+            };
+            _pinOpenSwatch = CreatePinStatusSwatch(IssueStatus.Open, () => PickPinStatusColor(IssueStatus.Open));
+            _pinInProgressSwatch = CreatePinStatusSwatch(IssueStatus.InProgress, () => PickPinStatusColor(IssueStatus.InProgress));
+            _pinInReviewSwatch = CreatePinStatusSwatch(IssueStatus.InReview, () => PickPinStatusColor(IssueStatus.InReview));
+            _pinPendingSwatch = CreatePinStatusSwatch(IssueStatus.Pending, () => PickPinStatusColor(IssueStatus.Pending));
+            _pinClosedSwatch = CreatePinStatusSwatch(IssueStatus.Closed, () => PickPinStatusColor(IssueStatus.Closed));
+
+            swatchFlow.Controls.Add(_pinOpenSwatch);
+            swatchFlow.Controls.Add(_pinInProgressSwatch);
+            swatchFlow.Controls.Add(_pinInReviewSwatch);
+            swatchFlow.Controls.Add(_pinPendingSwatch);
+            swatchFlow.Controls.Add(_pinClosedSwatch);
+
+            statusColorTable.Controls.Add(_pinStatusColorsLabel, 0, 0);
+            statusColorTable.Controls.Add(swatchFlow, 1, 0);
+            statusColorBar.Controls.Add(statusColorTable);
+            pushpinBody.SetColumnSpan(statusColorBar, 2);
+
             pushpinBody.Controls.Add(_defaultShowPushpinsCheckBox, 0, 0);
             pushpinBody.Controls.Add(_defaultDistanceLabel, 0, 1);
             pushpinBody.Controls.Add(_defaultDistanceComboBox, 1, 1);
+            pushpinBody.Controls.Add(statusColorBar, 0, 2);
             pushpinContainer.Controls.Add(pushpinBody, 0, 1);
 
-            layout.Controls.Add(clashCard, 0, 0);
-            layout.Controls.Add(pushpinCard, 0, 1);
-            page.Controls.Add(layout);
+            leftStack.Controls.Add(shapeCard, 0, 0);
+            leftStack.Controls.Add(pushpinCard, 0, 1);
+
+            // Right column: Live Pin Preview Card
+            var rightPreviewCard = new DashboardCardPanel
+            {
+                Dock = DockStyle.Fill,
+                Margin = new Padding(6, 6, 0, 0),
+                Padding = new Padding(12, 8, 12, 10)
+            };
+            var rightPreviewLayout = new TableLayoutPanel
+            {
+                BackColor = UiTheme.Surface,
+                ColumnCount = 2,
+                Dock = DockStyle.Fill,
+                RowCount = 3
+            };
+            rightPreviewLayout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
+            rightPreviewLayout.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+            rightPreviewLayout.RowStyles.Add(new RowStyle(SizeType.Absolute, 30f));
+            rightPreviewLayout.RowStyles.Add(new RowStyle(SizeType.Percent, 100f));
+            rightPreviewLayout.RowStyles.Add(new RowStyle(SizeType.Absolute, 54f));
+
+            _pinLivePreviewSectionLabel = UiTheme.CreateFieldCaption(string.Empty);
+            _pinLivePreviewSectionLabel.AutoEllipsis = true;
+            _pinLivePreviewSectionLabel.TextAlign = ContentAlignment.MiddleLeft;
+            _pinLivePreviewSectionLabel.UseMnemonic = false;
+
+            var pvToggleFlow = new FlowLayoutPanel
+            {
+                Anchor = AnchorStyles.Right,
+                AutoSize = true,
+                AutoSizeMode = AutoSizeMode.GrowAndShrink,
+                BackColor = UiTheme.Surface,
+                FlowDirection = FlowDirection.LeftToRight,
+                Margin = new Padding(6, 0, 0, 0),
+                Padding = new Padding(0),
+                WrapContents = false
+            };
+            _pinPreviewSelectedButton = new Button
+            {
+                AutoSize = true,
+                AutoSizeMode = AutoSizeMode.GrowAndShrink,
+                Height = 25,
+                Margin = new Padding(0, 1, 4, 1),
+                MinimumSize = new Size(64, 25),
+                UseMnemonic = false
+            };
+            _pinPreviewNormalButton = new Button
+            {
+                AutoSize = true,
+                AutoSizeMode = AutoSizeMode.GrowAndShrink,
+                Height = 25,
+                Margin = new Padding(0, 1, 0, 1),
+                MinimumSize = new Size(60, 25),
+                UseMnemonic = false
+            };
+            _pinPreviewSelectedButton.Click += (sender, args) =>
+            {
+                _pinPreviewSelectedState = true;
+                SyncPinPreviewStateButtons();
+                _pinPreviewCanvas?.Invalidate();
+            };
+            _pinPreviewNormalButton.Click += (sender, args) =>
+            {
+                _pinPreviewSelectedState = false;
+                SyncPinPreviewStateButtons();
+                _pinPreviewCanvas?.Invalidate();
+            };
+            pvToggleFlow.Controls.Add(_pinPreviewSelectedButton);
+            pvToggleFlow.Controls.Add(_pinPreviewNormalButton);
+
+            _pinPreviewCanvas = new BufferedPanel
+            {
+                BackColor = UiTheme.SurfaceAlt,
+                Dock = DockStyle.Fill,
+                Margin = new Padding(0, 4, 0, 6)
+            };
+            _pinPreviewCanvas.Paint += (sender, args) =>
+            {
+#if BIM_REVIT_ADDIN
+                const bool isRevit = true;
+#else
+                const bool isRevit = false;
+#endif
+                PushpinPreviewPainter.DrawScenePreview(
+                    args.Graphics,
+                    _pinPreviewCanvas.ClientRectangle,
+                    _selectedPinShapeStyle,
+                    _selectedPinSizePreset,
+                    _selectedPinLabelFormat,
+                    _selectedPinShowCrosshair,
+                    _selectedPinBillboard,
+                    _pinPreviewSelectedState,
+                    _pinPreviewHeroStatus,
+                    ParseDrawingColor(_selectedPinStatusOpenHex, Color.FromArgb(0xDC, 0x26, 0x26)),
+                    ParseDrawingColor(_selectedPinStatusInProgressHex, Color.FromArgb(0xEA, 0x58, 0x0C)),
+                    ParseDrawingColor(_selectedPinStatusInReviewHex, Color.FromArgb(0xCA, 0x8A, 0x04)),
+                    ParseDrawingColor(_selectedPinStatusPendingHex, Color.FromArgb(0x16, 0xA3, 0x4A)),
+                    ParseDrawingColor(_selectedPinStatusClosedHex, Color.FromArgb(0x64, 0x74, 0x8B)),
+                    isRevit);
+            };
+            rightPreviewLayout.SetColumnSpan(_pinPreviewCanvas, 2);
+
+            var hintBox = new BufferedPanel
+            {
+                BackColor = UiTheme.SurfaceAlt,
+                Dock = DockStyle.Fill,
+                Margin = new Padding(0),
+                Padding = new Padding(8, 6, 8, 4)
+            };
+            hintBox.Paint += (sender, args) =>
+            {
+                var rect = new Rectangle(0, 0, hintBox.ClientSize.Width - 1, hintBox.ClientSize.Height - 1);
+                if (rect.Width > 4 && rect.Height > 4)
+                {
+                    using (var path = UiTheme.CreateRoundedRectangle(rect, 5))
+                    using (var pen = new Pen(UiTheme.Line))
+                    {
+                        args.Graphics.DrawPath(pen, path);
+                    }
+                }
+            };
+            _pinPreviewHintLabel = new Label
+            {
+                AutoEllipsis = true,
+                BackColor = Color.Transparent,
+                Dock = DockStyle.Fill,
+                Font = UiTheme.SmallFont,
+                ForeColor = UiTheme.Ink2,
+                TextAlign = ContentAlignment.MiddleLeft,
+                UseMnemonic = false
+            };
+            hintBox.Controls.Add(_pinPreviewHintLabel);
+            rightPreviewLayout.SetColumnSpan(hintBox, 2);
+
+            rightPreviewLayout.Controls.Add(_pinLivePreviewSectionLabel, 0, 0);
+            rightPreviewLayout.Controls.Add(pvToggleFlow, 1, 0);
+            rightPreviewLayout.Controls.Add(_pinPreviewCanvas, 0, 1);
+            rightPreviewLayout.Controls.Add(hintBox, 0, 2);
+            rightPreviewCard.Controls.Add(rightPreviewLayout);
+
+            rootSplit.Controls.Add(leftStack, 0, 0);
+            rootSplit.Controls.Add(rightPreviewCard, 1, 0);
+            page.Controls.Add(rootSplit);
         }
 
         private void BuildTeamTab(TabPage page)
@@ -931,40 +1496,45 @@ namespace BIMIssueManager.AddIn.Presentation
                 Margin = new Padding(0, 4, 0, 0),
                 RowCount = 2
             };
-            dirLayout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+            dirLayout.RowStyles.Add(new RowStyle(SizeType.Absolute, 42F));
             dirLayout.RowStyles.Add(new RowStyle(SizeType.Percent, 100F));
 
             var dirTopBar = new TableLayoutPanel
             {
                 BackColor = UiTheme.Surface,
                 ColumnCount = 2,
-                Dock = DockStyle.Top,
-                AutoSize = true,
+                Dock = DockStyle.Fill,
                 Margin = new Padding(0, 0, 0, 6),
                 RowCount = 1
             };
             dirTopBar.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100F));
             dirTopBar.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+            dirTopBar.RowStyles.Add(new RowStyle(SizeType.Percent, 100F));
 
             _teamGovernanceHintLabel = new Label
             {
+                AutoEllipsis = true,
+                AutoSize = false,
                 Dock = DockStyle.Fill,
-                AutoSize = true,
-                MaximumSize = new Size(420, 0),
                 Font = UiTheme.SmallFont,
                 ForeColor = UiTheme.Ink2,
+                Margin = new Padding(0, 0, 8, 0),
                 TextAlign = ContentAlignment.MiddleLeft,
                 UseMnemonic = false
             };
 
             _manageTeamButton = new Button
             {
+                Anchor = AnchorStyles.Right,
                 AutoSize = true,
-                Margin = new Padding(8, 0, 0, 0),
+                AutoSizeMode = AutoSizeMode.GrowAndShrink,
+                Margin = new Padding(8, 2, 2, 2),
+                UseMnemonic = false,
                 Visible = false
             };
             UiTheme.StylePrimaryButton(_manageTeamButton);
             UiTheme.AlignButtonRow(_manageTeamButton);
+            _manageTeamButton.Padding = new Padding(10, 2, 10, 2);
 
 #if !BIM_REVIT_ADDIN
             _manageTeamButton.Visible = true;
@@ -1280,6 +1850,264 @@ namespace BIMIssueManager.AddIn.Presentation
             }
         }
 
+        private Panel CreatePinShapeSelectorTile(
+            PushpinShapeStyle shape,
+            int columnIndex,
+            out Label captionLabel)
+        {
+            var tile = new BufferedPanel
+            {
+                BackColor = UiTheme.SurfaceAlt,
+                Cursor = Cursors.Hand,
+                Dock = DockStyle.Fill,
+                Margin = new Padding(columnIndex == 0 ? 0 : 3, 0, columnIndex == 3 ? 0 : 3, 0),
+                Padding = new Padding(2, 2, 2, 2)
+            };
+
+            var lbl = new Label
+            {
+                AutoEllipsis = true,
+                BackColor = Color.Transparent,
+                Cursor = Cursors.Hand,
+                Dock = DockStyle.Bottom,
+                Font = UiTheme.SmallBoldFont,
+                ForeColor = UiTheme.Ink,
+                Height = 18,
+                TextAlign = ContentAlignment.MiddleCenter,
+                UseMnemonic = false
+            };
+
+            void SelectThisShape()
+            {
+                if (_selectedPinShapeStyle != shape)
+                {
+                    _selectedPinShapeStyle = shape;
+                    RefreshPushpinPreviewSurfaces();
+                }
+            }
+
+            tile.Click += (sender, args) => SelectThisShape();
+            lbl.Click += (sender, args) => SelectThisShape();
+
+            tile.Paint += (sender, args) =>
+            {
+                bool active = _selectedPinShapeStyle == shape;
+                var rect = new Rectangle(0, 0, tile.ClientSize.Width - 1, tile.ClientSize.Height - 1);
+                if (rect.Width > 4 && rect.Height > 4)
+                {
+                    args.Graphics.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+                    using (var path = UiTheme.CreateRoundedRectangle(rect, 6))
+                    using (var fill = new SolidBrush(active ? UiTheme.BrandSoft : UiTheme.SurfaceAlt))
+                    using (var pen = new Pen(active ? UiTheme.Brand : UiTheme.Line, active ? 1.5f : 1f))
+                    {
+                        args.Graphics.FillPath(fill, path);
+                        args.Graphics.DrawPath(pen, path);
+                    }
+                }
+
+                float cx = tile.ClientSize.Width * 0.5f;
+                float ay = Math.Max(34f, tile.ClientSize.Height - 23f);
+                PushpinPreviewPainter.DrawPinGdi(
+                    args.Graphics,
+                    cx,
+                    ay,
+                    shape,
+                    ParseDrawingColor(_selectedPinStatusOpenHex, Color.FromArgb(0xDC, 0x26, 0x26)),
+                    "#1",
+                    scale: 0.68f,
+                    isSelected: active,
+                    showCrosshair: true);
+            };
+
+            tile.Controls.Add(lbl);
+            captionLabel = lbl;
+            return tile;
+        }
+
+        private Button CreatePinSizeChipButton(string text, PushpinSizePreset preset)
+        {
+            var btn = new Button
+            {
+                Text = text,
+                MinimumSize = new Size(34, 26),
+                Height = 26,
+                Margin = new Padding(0, 0, 4, 0)
+            };
+            UiTheme.StyleFilterButton(btn, _selectedPinSizePreset == preset);
+            btn.MinimumSize = new Size(34, 26);
+            btn.Click += (sender, args) =>
+            {
+                _selectedPinSizePreset = preset;
+                SyncPinSizeChipButtons();
+                RefreshPushpinPreviewSurfaces();
+            };
+            return btn;
+        }
+
+        private Panel CreatePinStatusSwatch(IssueStatus status, Action onClick)
+        {
+            var swatch = new BufferedPanel
+            {
+                Cursor = Cursors.Hand,
+                Height = 20,
+                Margin = new Padding(5, 0, 0, 0),
+                Width = 20
+            };
+            swatch.Click += (sender, args) =>
+            {
+                _pinPreviewHeroStatus = status;
+                _pinPreviewCanvas?.Invalidate();
+                onClick?.Invoke();
+            };
+            swatch.MouseEnter += (sender, args) =>
+            {
+                if (_pinPreviewHeroStatus != status)
+                {
+                    _pinPreviewHeroStatus = status;
+                    _pinPreviewCanvas?.Invalidate();
+                }
+            };
+            swatch.Paint += (sender, args) =>
+            {
+                args.Graphics.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+                var rect = new Rectangle(0, 0, swatch.ClientSize.Width - 1, swatch.ClientSize.Height - 1);
+                using (var path = UiTheme.CreateRoundedRectangle(rect, 4))
+                using (var fill = new SolidBrush(swatch.BackColor))
+                using (var pen = new Pen(Color.FromArgb(70, 15, 23, 42), 1f))
+                {
+                    args.Graphics.FillPath(fill, path);
+                    args.Graphics.DrawPath(pen, path);
+                }
+            };
+            return swatch;
+        }
+
+        private void PickPinStatusColor(IssueStatus status)
+        {
+            switch (status)
+            {
+                case IssueStatus.Open:
+                    PickColor(ref _selectedPinStatusOpenHex);
+                    break;
+                case IssueStatus.InProgress:
+                    PickColor(ref _selectedPinStatusInProgressHex);
+                    break;
+                case IssueStatus.InReview:
+                    PickColor(ref _selectedPinStatusInReviewHex);
+                    break;
+                case IssueStatus.Pending:
+                    PickColor(ref _selectedPinStatusPendingHex);
+                    break;
+                default:
+                    PickColor(ref _selectedPinStatusClosedHex);
+                    break;
+            }
+        }
+
+        private void SyncPinSizeChipButtons()
+        {
+            if (_pinSizeSButton != null)
+            {
+                UiTheme.StyleFilterButton(_pinSizeSButton, _selectedPinSizePreset == PushpinSizePreset.Small);
+                _pinSizeSButton.MinimumSize = new Size(34, 26);
+            }
+            if (_pinSizeMButton != null)
+            {
+                UiTheme.StyleFilterButton(_pinSizeMButton, _selectedPinSizePreset == PushpinSizePreset.Medium);
+                _pinSizeMButton.MinimumSize = new Size(34, 26);
+            }
+            if (_pinSizeLButton != null)
+            {
+                UiTheme.StyleFilterButton(_pinSizeLButton, _selectedPinSizePreset == PushpinSizePreset.Large);
+                _pinSizeLButton.MinimumSize = new Size(34, 26);
+            }
+        }
+
+        private void SyncPinPreviewStateButtons()
+        {
+            if (_pinPreviewSelectedButton != null)
+            {
+                UiTheme.StyleFilterButton(_pinPreviewSelectedButton, _pinPreviewSelectedState);
+                _pinPreviewSelectedButton.UseMnemonic = false;
+                _pinPreviewSelectedButton.Height = 25;
+                _pinPreviewSelectedButton.MinimumSize = new Size(64, 25);
+                _pinPreviewSelectedButton.Margin = new Padding(0, 1, 4, 1);
+                _pinPreviewSelectedButton.Padding = new Padding(8, 0, 8, 0);
+            }
+            if (_pinPreviewNormalButton != null)
+            {
+                UiTheme.StyleFilterButton(_pinPreviewNormalButton, !_pinPreviewSelectedState);
+                _pinPreviewNormalButton.UseMnemonic = false;
+                _pinPreviewNormalButton.Height = 25;
+                _pinPreviewNormalButton.MinimumSize = new Size(60, 25);
+                _pinPreviewNormalButton.Margin = new Padding(0, 1, 0, 1);
+                _pinPreviewNormalButton.Padding = new Padding(8, 0, 8, 0);
+            }
+        }
+
+        private void RefreshPushpinPreviewSurfaces()
+        {
+            if (_shapeLollipopLabel != null)
+            {
+                _shapeLollipopLabel.ForeColor = _selectedPinShapeStyle == PushpinShapeStyle.Lollipop ? UiTheme.BrandDark : UiTheme.Ink;
+            }
+            if (_shapeTeardropLabel != null)
+            {
+                _shapeTeardropLabel.ForeColor = _selectedPinShapeStyle == PushpinShapeStyle.Teardrop ? UiTheme.BrandDark : UiTheme.Ink;
+            }
+            if (_shapeHexagonLabel != null)
+            {
+                _shapeHexagonLabel.ForeColor = _selectedPinShapeStyle == PushpinShapeStyle.Hexagon ? UiTheme.BrandDark : UiTheme.Ink;
+            }
+            if (_shapePillLabel != null)
+            {
+                _shapePillLabel.ForeColor = _selectedPinShapeStyle == PushpinShapeStyle.Pill ? UiTheme.BrandDark : UiTheme.Ink;
+            }
+
+            _shapeLollipopCard?.Invalidate();
+            _shapeTeardropCard?.Invalidate();
+            _shapeHexagonCard?.Invalidate();
+            _shapePillCard?.Invalidate();
+            _pinPreviewCanvas?.Invalidate();
+        }
+
+        private void UpdateClashPreviewReadout()
+        {
+            if (_clashPreviewReadoutLabel == null)
+            {
+                return;
+            }
+
+            var dict = _selectedLanguage == AppLanguage.Thai ? StringsTh.All : StringsEn.All;
+            _clashPreviewReadoutLabel.Text = _selectedIsolateMode == ClashIsolateMode.HideOthers
+                ? dict["Settings.ClashPreviewModeHide"]
+                : string.Format(CultureInfo.CurrentCulture, dict["Settings.ClashPreviewModeDim"], _selectedDimPercent);
+        }
+
+        private void UpdateResetButtonVisibilityAndText()
+        {
+            if (_resetDisplayButton == null || _tabControl == null)
+            {
+                return;
+            }
+
+            var dict = _selectedLanguage == AppLanguage.Thai ? StringsTh.All : StringsEn.All;
+            if (_tabControl.SelectedTab == _displayTab)
+            {
+                _resetDisplayButton.Visible = true;
+                _resetDisplayButton.Text = dict["Settings.ResetClashDefaults"];
+            }
+            else if (_tabControl.SelectedTab == _pushpinsTab)
+            {
+                _resetDisplayButton.Visible = true;
+                _resetDisplayButton.Text = dict["Settings.ResetPushpinDefaults"];
+            }
+            else
+            {
+                _resetDisplayButton.Visible = false;
+            }
+        }
+
         private void SyncDisplayControlsFromState()
         {
             _updatingDisplayControls = true;
@@ -1302,6 +2130,29 @@ namespace BIMIssueManager.AddIn.Presentation
 
                 _defaultShowPushpinsCheckBox.Checked = _selectedShowPushpins;
                 SelectDistanceComboItem(_selectedPushpinDistance);
+
+                if (_pinCrosshairCheckBox != null) _pinCrosshairCheckBox.Checked = _selectedPinShowCrosshair;
+                if (_pinBillboardCheckBox != null) _pinBillboardCheckBox.Checked = _selectedPinBillboard;
+                if (_pinLabelFormatComboBox != null && _pinLabelFormatComboBox.Items.Count == 3)
+                {
+                    int idx = (int)_selectedPinLabelFormat;
+                    if (idx >= 0 && idx < 3 && _pinLabelFormatComboBox.SelectedIndex != idx)
+                    {
+                        _pinLabelFormatComboBox.SelectedIndex = idx;
+                    }
+                }
+
+                if (_pinOpenSwatch != null) _pinOpenSwatch.BackColor = ParseDrawingColor(_selectedPinStatusOpenHex, Color.FromArgb(0xDC, 0x26, 0x26));
+                if (_pinInProgressSwatch != null) _pinInProgressSwatch.BackColor = ParseDrawingColor(_selectedPinStatusInProgressHex, Color.FromArgb(0xEA, 0x58, 0x0C));
+                if (_pinInReviewSwatch != null) _pinInReviewSwatch.BackColor = ParseDrawingColor(_selectedPinStatusInReviewHex, Color.FromArgb(0xCA, 0x8A, 0x04));
+                if (_pinPendingSwatch != null) _pinPendingSwatch.BackColor = ParseDrawingColor(_selectedPinStatusPendingHex, Color.FromArgb(0x16, 0xA3, 0x4A));
+                if (_pinClosedSwatch != null) _pinClosedSwatch.BackColor = ParseDrawingColor(_selectedPinStatusClosedHex, Color.FromArgb(0x64, 0x74, 0x8B));
+
+                SyncPinSizeChipButtons();
+                SyncPinPreviewStateButtons();
+                UpdateClashPreviewReadout();
+                _clashPreviewCanvas?.Invalidate();
+                RefreshPushpinPreviewSurfaces();
             }
             finally
             {
@@ -1478,6 +2329,7 @@ namespace BIMIssueManager.AddIn.Presentation
             _subheadingLabel.Text = dict["Settings.Subheading"];
             _generalTab.Text = dict["Settings.TabGeneral"];
             _displayTab.Text = dict["Settings.TabDisplay"];
+            if (_pushpinsTab != null) _pushpinsTab.Text = dict["Settings.TabPushpins"];
             if (_teamTab != null) _teamTab.Text = dict["Settings.TabTeam"];
 
             if (_selfSectionLabel != null) _selfSectionLabel.Text = dict["Settings.UserSection"];
@@ -1520,6 +2372,23 @@ namespace BIMIssueManager.AddIn.Presentation
             _hideOthersRadio.Text = dict["Settings.IsolateHide"];
             _dimOthersRadio.Text = dict["Settings.IsolateDim"];
             _dimTransparencyLabel.Text = dict["Settings.DimTransparency"];
+            if (_clashPreviewSectionLabel != null) _clashPreviewSectionLabel.Text = dict["Settings.ClashPreviewSection"];
+            UpdateClashPreviewReadout();
+
+            if (_pinStyleSectionLabel != null) _pinStyleSectionLabel.Text = dict["Settings.PinStyleSection"];
+            if (_shapeLollipopLabel != null) _shapeLollipopLabel.Text = dict["Settings.PinShapeLollipop"];
+            if (_shapeTeardropLabel != null) _shapeTeardropLabel.Text = dict["Settings.PinShapeTeardrop"];
+            if (_shapeHexagonLabel != null) _shapeHexagonLabel.Text = dict["Settings.PinShapeHexagon"];
+            if (_shapePillLabel != null) _shapePillLabel.Text = dict["Settings.PinShapePill"];
+            if (_pinSizeCaptionLabel != null) _pinSizeCaptionLabel.Text = dict["Settings.PinSizeLabel"];
+            if (_pinLabelFormatCaptionLabel != null) _pinLabelFormatCaptionLabel.Text = dict["Settings.PinLabelFormatLabel"];
+            if (_pinCrosshairCheckBox != null) _pinCrosshairCheckBox.Text = dict["Settings.PinCrosshairReticle"];
+            if (_pinBillboardCheckBox != null) _pinBillboardCheckBox.Text = dict["Settings.PinBillboardCamera"];
+            if (_pinStatusColorsLabel != null) _pinStatusColorsLabel.Text = dict["Settings.PinStatusColorsLabel"];
+            if (_pinLivePreviewSectionLabel != null) _pinLivePreviewSectionLabel.Text = dict["Settings.PinLivePreviewSection"];
+            if (_pinPreviewSelectedButton != null) _pinPreviewSelectedButton.Text = dict["Settings.PinPreviewSelected"];
+            if (_pinPreviewNormalButton != null) _pinPreviewNormalButton.Text = dict["Settings.PinPreviewNormal"];
+            if (_pinPreviewHintLabel != null) _pinPreviewHintLabel.Text = dict["Settings.PinPreviewHint"];
 
             _pushpinsSectionLabel.Text = dict["Settings.PushpinsSection"];
             _defaultShowPushpinsCheckBox.Text = dict["Settings.DefaultShowPushpins"];
@@ -1538,6 +2407,16 @@ namespace BIMIssueManager.AddIn.Presentation
                 }
 
                 SelectDistanceComboItem(_selectedPushpinDistance);
+
+                if (_pinLabelFormatComboBox != null)
+                {
+                    _pinLabelFormatComboBox.Items.Clear();
+                    _pinLabelFormatComboBox.Items.Add(dict["Settings.PinLabelShort"]);
+                    _pinLabelFormatComboBox.Items.Add(dict["Settings.PinLabelFull"]);
+                    _pinLabelFormatComboBox.Items.Add(dict["Settings.PinLabelNone"]);
+                    int fmtIdx = Math.Max(0, Math.Min(2, (int)_selectedPinLabelFormat));
+                    _pinLabelFormatComboBox.SelectedIndex = fmtIdx;
+                }
             }
             finally
             {
@@ -1545,7 +2424,8 @@ namespace BIMIssueManager.AddIn.Presentation
             }
 
             _noteLabel.Text = dict["Settings.CompatibilityNote"];
-            _resetDisplayButton.Text = dict["Settings.ResetDisplayDefaults"];
+            UpdateResetButtonVisibilityAndText();
+            SyncPinPreviewStateButtons();
             _saveButton.Text = dict["Common.Save"];
             _cancelButton.Text = dict["Common.Cancel"];
 

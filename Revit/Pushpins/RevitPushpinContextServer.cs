@@ -5,23 +5,125 @@ using Autodesk.Revit.DB.DirectContext3D;
 using Autodesk.Revit.DB.ExternalService;
 using BIMIssueManager.AddIn.Domain;
 using BIMIssueManager.AddIn.Infrastructure.Spatial;
+using BIMIssueManager.AddIn.Presentation.Localization;
 
 namespace BIMIssueManager.AddIn.Revit.Pushpins
 {
     /// <summary>
-    /// Renders non-intrusive 3D issue pushpins in Revit 3D views via IDirectContext3DServer
-    /// without adding any model geometry or families to the Revit document.
+    /// Renders customizable 3D issue pushpins in Revit 3D views matching Navisworks 100%
+    /// (4 shapes: Lollipop, Teardrop, Hexagon, Pill; Sizes S/M/L; centered #number / IS-xx labels;
+    /// Crosshair reticle (+); Camera-Facing Billboard or World-Z upright; custom Status colors)
+    /// using unlit VertexPositionColored geometry visible across Shaded, Consistent Colors,
+    /// Textures, Hidden Line, and Wireframe styles.
     /// </summary>
     internal sealed class RevitPushpinContextServer : IDirectContext3DServer
     {
         public static readonly Guid ServerGuid = new Guid("9E61C24F-58A4-4E19-83B7-42F10D6C8A53");
 
-        private const double StemHeightFeet = 3.5;
-        private const double HeadRadiusFeet = 0.85;
+        private const double PixelsToFeet = 0.0195;
+        private const double LayerStepFeet = 0.0024;
+        private const int CircleSegments = 44;
+        private const int ReticleSegments = 28;
 
         private readonly object _gate = new object();
         private List<PushpinMarker3D> _markers = new List<PushpinMarker3D>();
         private volatile bool _isEnabled = true;
+
+        private readonly struct RgbColor : IEquatable<RgbColor>
+        {
+            public readonly byte R;
+            public readonly byte G;
+            public readonly byte B;
+
+            public RgbColor(byte r, byte g, byte b)
+            {
+                R = r;
+                G = g;
+                B = b;
+            }
+
+            public bool Equals(RgbColor other) => R == other.R && G == other.G && B == other.B;
+            public override bool Equals(object obj) => obj is RgbColor other && Equals(other);
+            public override int GetHashCode() => (R << 16) | (G << 8) | B;
+        }
+
+        private readonly struct ColoredVertex3D
+        {
+            public readonly XYZ Position;
+            public readonly RgbColor Color;
+
+            public ColoredVertex3D(XYZ position, RgbColor color)
+            {
+                Position = position;
+                Color = color;
+            }
+        }
+
+        private sealed class BatchGeometryBuilder
+        {
+            public readonly List<ColoredVertex3D> Vertices = new List<ColoredVertex3D>(4096);
+            public readonly List<int> TriIndices = new List<int>(8192);
+            public readonly List<ColoredVertex3D> LineVertices = new List<ColoredVertex3D>(1024);
+            public readonly List<int> LineIndices = new List<int>(2048);
+
+            public void Clear()
+            {
+                Vertices.Clear();
+                TriIndices.Clear();
+                LineVertices.Clear();
+                LineIndices.Clear();
+            }
+
+            public void AddDoubleSidedTriangle(XYZ a, XYZ b, XYZ c, RgbColor color)
+            {
+                int baseIdx = Vertices.Count;
+                Vertices.Add(new ColoredVertex3D(a, color));
+                Vertices.Add(new ColoredVertex3D(b, color));
+                Vertices.Add(new ColoredVertex3D(c, color));
+
+                TriIndices.Add(baseIdx);
+                TriIndices.Add(baseIdx + 1);
+                TriIndices.Add(baseIdx + 2);
+
+                TriIndices.Add(baseIdx);
+                TriIndices.Add(baseIdx + 2);
+                TriIndices.Add(baseIdx + 1);
+            }
+
+            public void AddDoubleSidedQuad(XYZ a, XYZ b, XYZ c, XYZ d, RgbColor color)
+            {
+                int baseIdx = Vertices.Count;
+                Vertices.Add(new ColoredVertex3D(a, color));
+                Vertices.Add(new ColoredVertex3D(b, color));
+                Vertices.Add(new ColoredVertex3D(c, color));
+                Vertices.Add(new ColoredVertex3D(d, color));
+
+                TriIndices.Add(baseIdx);
+                TriIndices.Add(baseIdx + 1);
+                TriIndices.Add(baseIdx + 2);
+
+                TriIndices.Add(baseIdx);
+                TriIndices.Add(baseIdx + 2);
+                TriIndices.Add(baseIdx + 3);
+
+                TriIndices.Add(baseIdx);
+                TriIndices.Add(baseIdx + 2);
+                TriIndices.Add(baseIdx + 1);
+
+                TriIndices.Add(baseIdx);
+                TriIndices.Add(baseIdx + 3);
+                TriIndices.Add(baseIdx + 2);
+            }
+
+            public void AddLine(XYZ a, XYZ b, RgbColor color)
+            {
+                int baseIdx = LineVertices.Count;
+                LineVertices.Add(new ColoredVertex3D(a, color));
+                LineVertices.Add(new ColoredVertex3D(b, color));
+                LineIndices.Add(baseIdx);
+                LineIndices.Add(baseIdx + 1);
+            }
+        }
 
         public bool IsEnabled
         {
@@ -111,7 +213,7 @@ namespace BIMIssueManager.AddIn.Revit.Pushpins
         public ExternalServiceId GetServiceId() => ExternalServices.BuiltInExternalServices.DirectContext3DService;
         public string GetName() => "BIM Issue Manager 3D Pushpins";
         public string GetVendorId() => "BIMM";
-        public string GetDescription() => "Renders 3D issue markers in Revit 3D views without modifying project geometry.";
+        public string GetDescription() => "Renders customizable 3D issue pushpins in Revit 3D views synchronized with Navisworks.";
         public string GetApplicationId() => "BIMIssueManager.Revit";
         public string GetSourceId() => string.Empty;
         public bool UsesHandles() => false;
@@ -138,34 +240,155 @@ namespace BIMIssueManager.AddIn.Revit.Pushpins
                 snapshot = _markers.ToArray();
             }
 
-            var minX = double.PositiveInfinity;
-            var minY = double.PositiveInfinity;
-            var minZ = double.PositiveInfinity;
-            var maxX = double.NegativeInfinity;
-            var maxY = double.NegativeInfinity;
-            var maxZ = double.NegativeInfinity;
+            double padFeet = 2.0;
+            if (TryGetWorldSectionBoxBounds(dBView, out var sbWorld))
+            {
+                var minX = double.PositiveInfinity;
+                var minY = double.PositiveInfinity;
+                var minZ = double.PositiveInfinity;
+                var maxX = double.NegativeInfinity;
+                var maxY = double.NegativeInfinity;
+                var maxZ = double.NegativeInfinity;
+                var anyInSection = false;
+
+                foreach (var m in snapshot)
+                {
+                    var p = m.PositionFeet;
+                    if (!IsInsideBounds(p, sbWorld, 3.0))
+                    {
+                        continue;
+                    }
+
+                    anyInSection = true;
+                    if (p.X < minX) minX = p.X;
+                    if (p.Y < minY) minY = p.Y;
+                    if (p.Z < minZ) minZ = p.Z;
+                    if (p.X > maxX) maxX = p.X;
+                    if (p.Y > maxY) maxY = p.Y;
+                    if (p.Z + 1.5 > maxZ) maxZ = p.Z + 1.5;
+                }
+
+                if (!anyInSection)
+                {
+                    return sbWorld;
+                }
+
+                return new Outline(
+                    new XYZ(minX - padFeet, minY - padFeet, minZ - padFeet),
+                    new XYZ(maxX + padFeet, maxY + padFeet, maxZ + padFeet));
+            }
+
+            var allMinX = double.PositiveInfinity;
+            var allMinY = double.PositiveInfinity;
+            var allMinZ = double.PositiveInfinity;
+            var allMaxX = double.NegativeInfinity;
+            var allMaxY = double.NegativeInfinity;
+            var allMaxZ = double.NegativeInfinity;
 
             foreach (var m in snapshot)
             {
                 var p = m.PositionFeet;
-                if (p.X < minX) minX = p.X;
-                if (p.Y < minY) minY = p.Y;
-                if (p.Z < minZ) minZ = p.Z;
-                if (p.X > maxX) maxX = p.X;
-                if (p.Y > maxY) maxY = p.Y;
-                if (p.Z + StemHeightFeet + HeadRadiusFeet > maxZ) maxZ = p.Z + StemHeightFeet + HeadRadiusFeet;
+                if (p.X < allMinX) allMinX = p.X;
+                if (p.Y < allMinY) allMinY = p.Y;
+                if (p.Z < allMinZ) allMinZ = p.Z;
+                if (p.X > allMaxX) allMaxX = p.X;
+                if (p.Y > allMaxY) allMaxY = p.Y;
+                if (p.Z + 1.5 > allMaxZ) allMaxZ = p.Z + 1.5;
             }
 
             return new Outline(
-                new XYZ(minX - 10.0, minY - 10.0, minZ - 10.0),
-                new XYZ(maxX + 10.0, maxY + 10.0, maxZ + 10.0));
+                new XYZ(allMinX - 10.0, allMinY - 10.0, allMinZ - 10.0),
+                new XYZ(allMaxX + 10.0, allMaxY + 10.0, allMaxZ + 10.0));
+        }
+
+        private static bool TryGetWorldSectionBoxBounds(View dBView, out Outline worldBox)
+        {
+            worldBox = null;
+            if (!(dBView is View3D v3d) || !v3d.IsSectionBoxActive)
+            {
+                return false;
+            }
+
+            try
+            {
+                var sb = v3d.GetSectionBox();
+                if (sb == null)
+                {
+                    return false;
+                }
+
+                var t = sb.Transform ?? Transform.Identity;
+                var min = sb.Min;
+                var max = sb.Max;
+                var corners = new[]
+                {
+                    new XYZ(min.X, min.Y, min.Z),
+                    new XYZ(min.X, min.Y, max.Z),
+                    new XYZ(min.X, max.Y, min.Z),
+                    new XYZ(min.X, max.Y, max.Z),
+                    new XYZ(max.X, min.Y, min.Z),
+                    new XYZ(max.X, min.Y, max.Z),
+                    new XYZ(max.X, max.Y, min.Z),
+                    new XYZ(max.X, max.Y, max.Z)
+                };
+
+                var wMinX = double.PositiveInfinity;
+                var wMinY = double.PositiveInfinity;
+                var wMinZ = double.PositiveInfinity;
+                var wMaxX = double.NegativeInfinity;
+                var wMaxY = double.NegativeInfinity;
+                var wMaxZ = double.NegativeInfinity;
+                foreach (var c in corners)
+                {
+                    var w = t.OfPoint(c);
+                    if (w.X < wMinX) wMinX = w.X;
+                    if (w.Y < wMinY) wMinY = w.Y;
+                    if (w.Z < wMinZ) wMinZ = w.Z;
+                    if (w.X > wMaxX) wMaxX = w.X;
+                    if (w.Y > wMaxY) wMaxY = w.Y;
+                    if (w.Z > wMaxZ) wMaxZ = w.Z;
+                }
+
+                worldBox = new Outline(new XYZ(wMinX, wMinY, wMinZ), new XYZ(wMaxX, wMaxY, wMaxZ));
+                return true;
+            }
+            catch
+            {
+                worldBox = null;
+                return false;
+            }
+        }
+
+        private static bool IsInsideBounds(SpatialPoint3D p, Outline bounds, double marginFeet)
+        {
+            if (bounds == null || !p.IsFinite)
+            {
+                return false;
+            }
+
+            var min = bounds.MinimumPoint;
+            var max = bounds.MaximumPoint;
+            return p.X >= min.X - marginFeet && p.X <= max.X + marginFeet
+                && p.Y >= min.Y - marginFeet && p.Y <= max.Y + marginFeet
+                && p.Z >= min.Z - marginFeet && p.Z <= max.Z + marginFeet;
         }
 
         public void RenderScene(View dBView, DisplayStyle displayStyle)
         {
-            if (!_isEnabled)
+            if (!_isEnabled || dBView == null)
             {
                 return;
+            }
+
+            try
+            {
+                if (DrawContext.IsTransparentPass())
+                {
+                    return;
+                }
+            }
+            catch
+            {
             }
 
             var markers = GetMarkersSnapshot();
@@ -174,156 +397,635 @@ namespace BIMIssueManager.AddIn.Revit.Pushpins
                 return;
             }
 
-            // Cap batch per flush to keep DirectContext3D buffers compact and stable.
-            const int maxMarkersPerPass = 1500;
-            var count = Math.Min(markers.Count, maxMarkersPerPass);
+            AppSettings settings = Loc.GetCurrentSettings() ?? new AppSettings();
 
-            // Each marker has 6 octahedron head vertices + 2 stem vertices + optional 6 halo vertices (always allocate 14 vertices to index uniformly; non-selected skip halo lines)
-            const int vertsPerPin = 12;
-            const int trisPerPin = 8;
-            const int linesPerPinBase = 13; // 12 octahedron edges + 1 stem
-
-            var totalVerts = count * vertsPerPin;
-            var totalTris = count * trisPerPin;
-            var selectedCount = 0;
-            for (var i = 0; i < count; i++)
+            if (TryGetWorldSectionBoxBounds(dBView, out var activeSectionWorld))
             {
-                if (markers[i].IsSelected)
+                var filtered = new List<PushpinMarker3D>(markers.Count);
+                for (var i = 0; i < markers.Count; i++)
                 {
-                    selectedCount++;
-                }
-            }
-
-            var totalLines = (count * linesPerPinBase) + (selectedCount * 4);
-
-            var floatCount = totalVerts * VertexPositionColored.GetSizeInFloats();
-            var triIndexShorts = totalTris * IndexTriangle.GetSizeInShortInts();
-            var lineIndexShorts = totalLines * IndexLine.GetSizeInShortInts();
-
-            using (var fmt = new VertexFormat(VertexFormatBits.PositionColored))
-            using (var eff = new EffectInstance(VertexFormatBits.PositionColored))
-            using (var vb = new VertexBuffer(floatCount))
-            using (var triIb = new IndexBuffer(triIndexShorts))
-            using (var lineIb = new IndexBuffer(lineIndexShorts))
-            {
-                vb.Map(floatCount);
-                var vStream = vb.GetVertexStreamPositionColored();
-
-                triIb.Map(triIndexShorts);
-                var tStream = triIb.GetIndexStreamTriangle();
-
-                lineIb.Map(lineIndexShorts);
-                var lStream = lineIb.GetIndexStreamLine();
-
-                for (var i = 0; i < count; i++)
-                {
-                    var m = markers[i];
-                    var basePt = m.PositionFeet;
-                    var r = m.IsSelected ? HeadRadiusFeet * 1.25 : HeadRadiusFeet;
-                    var cz = basePt.Z + StemHeightFeet;
-
-                    var fillColor = GetStatusColor(m.Status);
-                    var accentColor = m.IsSelected
-                        ? new ColorWithTransparency(250, 204, 21, 0)
-                        : new ColorWithTransparency(15, 23, 42, 0);
-
-                    // 0..5: Octahedron vertices around (basePt.X, basePt.Y, cz)
-                    var vBase = i * vertsPerPin;
-                    vStream.AddVertex(new VertexPositionColored(new XYZ(basePt.X, basePt.Y, cz + r), fillColor)); // +Z top (0)
-                    vStream.AddVertex(new VertexPositionColored(new XYZ(basePt.X, basePt.Y, cz - r), fillColor)); // -Z bottom (1)
-                    vStream.AddVertex(new VertexPositionColored(new XYZ(basePt.X + r, basePt.Y, cz), fillColor)); // +X (2)
-                    vStream.AddVertex(new VertexPositionColored(new XYZ(basePt.X - r, basePt.Y, cz), fillColor)); // -X (3)
-                    vStream.AddVertex(new VertexPositionColored(new XYZ(basePt.X, basePt.Y + r, cz), fillColor)); // +Y (4)
-                    vStream.AddVertex(new VertexPositionColored(new XYZ(basePt.X, basePt.Y - r, cz), fillColor)); // -Y (5)
-
-                    // 6..7: Stem line
-                    vStream.AddVertex(new VertexPositionColored(new XYZ(basePt.X, basePt.Y, basePt.Z), accentColor)); // (6)
-                    vStream.AddVertex(new VertexPositionColored(new XYZ(basePt.X, basePt.Y, cz - r), accentColor));  // (7)
-
-                    // 8..11: Highlight ring around head equator
-                    var hr = r * 1.55;
-                    vStream.AddVertex(new VertexPositionColored(new XYZ(basePt.X + hr, basePt.Y, cz), accentColor)); // (8)
-                    vStream.AddVertex(new VertexPositionColored(new XYZ(basePt.X, basePt.Y + hr, cz), accentColor)); // (9)
-                    vStream.AddVertex(new VertexPositionColored(new XYZ(basePt.X - hr, basePt.Y, cz), accentColor)); // (10)
-                    vStream.AddVertex(new VertexPositionColored(new XYZ(basePt.X, basePt.Y - hr, cz), accentColor)); // (11)
-
-                    // 8 Triangles forming closed diamond head
-                    tStream.AddTriangle(new IndexTriangle(vBase + 0, vBase + 2, vBase + 4));
-                    tStream.AddTriangle(new IndexTriangle(vBase + 0, vBase + 4, vBase + 3));
-                    tStream.AddTriangle(new IndexTriangle(vBase + 0, vBase + 3, vBase + 5));
-                    tStream.AddTriangle(new IndexTriangle(vBase + 0, vBase + 5, vBase + 2));
-                    tStream.AddTriangle(new IndexTriangle(vBase + 1, vBase + 4, vBase + 2));
-                    tStream.AddTriangle(new IndexTriangle(vBase + 1, vBase + 3, vBase + 4));
-                    tStream.AddTriangle(new IndexTriangle(vBase + 1, vBase + 5, vBase + 3));
-                    tStream.AddTriangle(new IndexTriangle(vBase + 1, vBase + 2, vBase + 5));
-
-                    // Stem + crisp diamond wireframe edges
-                    lStream.AddLine(new IndexLine(vBase + 6, vBase + 7));
-                    lStream.AddLine(new IndexLine(vBase + 0, vBase + 2));
-                    lStream.AddLine(new IndexLine(vBase + 0, vBase + 3));
-                    lStream.AddLine(new IndexLine(vBase + 0, vBase + 4));
-                    lStream.AddLine(new IndexLine(vBase + 0, vBase + 5));
-                    lStream.AddLine(new IndexLine(vBase + 1, vBase + 2));
-                    lStream.AddLine(new IndexLine(vBase + 1, vBase + 3));
-                    lStream.AddLine(new IndexLine(vBase + 1, vBase + 4));
-                    lStream.AddLine(new IndexLine(vBase + 1, vBase + 5));
-                    lStream.AddLine(new IndexLine(vBase + 2, vBase + 4));
-                    lStream.AddLine(new IndexLine(vBase + 4, vBase + 3));
-                    lStream.AddLine(new IndexLine(vBase + 3, vBase + 5));
-                    lStream.AddLine(new IndexLine(vBase + 5, vBase + 2));
-
-                    if (m.IsSelected)
+                    if (IsInsideBounds(markers[i].PositionFeet, activeSectionWorld, 2.0))
                     {
-                        lStream.AddLine(new IndexLine(vBase + 8, vBase + 9));
-                        lStream.AddLine(new IndexLine(vBase + 9, vBase + 10));
-                        lStream.AddLine(new IndexLine(vBase + 10, vBase + 11));
-                        lStream.AddLine(new IndexLine(vBase + 11, vBase + 8));
+                        filtered.Add(markers[i]);
                     }
                 }
 
-                vb.Unmap();
-                triIb.Unmap();
-                lineIb.Unmap();
+                if (filtered.Count == 0)
+                {
+                    return;
+                }
 
-                DrawContext.FlushBuffer(
-                    vb,
-                    totalVerts,
-                    triIb,
-                    totalTris * 3,
-                    fmt,
-                    eff,
-                    PrimitiveType.TriangleList,
-                    0,
-                    totalTris);
+                markers = filtered;
+            }
 
-                DrawContext.FlushBuffer(
-                    vb,
-                    totalVerts,
-                    lineIb,
-                    totalLines * 2,
-                    fmt,
-                    eff,
-                    PrimitiveType.LineList,
-                    0,
-                    totalLines);
+            // Optional perspective camera distance culling when configured in Settings
+            XYZ perspectiveEye = null;
+            bool isPerspective = false;
+            if (dBView is View3D v3d && v3d.IsPerspective)
+            {
+                try
+                {
+                    isPerspective = true;
+                    perspectiveEye = v3d.GetOrientation()?.EyePosition;
+                }
+                catch
+                {
+                    perspectiveEye = null;
+                }
+            }
+
+            if (isPerspective && perspectiveEye != null && settings.DefaultPushpinDistanceMeters.HasValue)
+            {
+                double maxDistFeet = settings.DefaultPushpinDistanceMeters.Value / 0.3048;
+                double maxDistSq = maxDistFeet * maxDistFeet;
+                var nearList = new List<PushpinMarker3D>(markers.Count);
+                for (int i = 0; i < markers.Count; i++)
+                {
+                    var p = markers[i].PositionFeet;
+                    double dx = p.X - perspectiveEye.X;
+                    double dy = p.Y - perspectiveEye.Y;
+                    double dz = p.Z - perspectiveEye.Z;
+                    if (((dx * dx) + (dy * dy) + (dz * dz)) <= maxDistSq)
+                    {
+                        nearList.Add(markers[i]);
+                    }
+                }
+
+                if (nearList.Count == 0)
+                {
+                    return;
+                }
+
+                markers = nearList;
+            }
+
+            XYZ camRight = SafeNormalize(SafeGetDirection(() => dBView.RightDirection), XYZ.BasisX);
+            XYZ camUp = SafeNormalize(SafeGetDirection(() => dBView.UpDirection), XYZ.BasisZ);
+            XYZ camTowardsViewer = SafeNormalize(
+                SafeGetDirection(() => dBView.ViewDirection),
+                SafeNormalize(camRight.CrossProduct(camUp), new XYZ(0, -1, 0)));
+
+            const int maxMarkersTotal = 1500;
+            int totalCount = Math.Min(markers.Count, maxMarkersTotal);
+            bool isWireframe = displayStyle == DisplayStyle.Wireframe;
+
+            // Keep vertex count per FlushBuffer well below Int16.MaxValue (32,767).
+            const int maxPinsPerBatch = 12;
+            var batch = new BatchGeometryBuilder();
+
+            using (var fmt = new VertexFormat(VertexFormatBits.PositionColored))
+            using (var eff = new EffectInstance(VertexFormatBits.PositionColored))
+            {
+                for (int batchStart = 0; batchStart < totalCount; batchStart += maxPinsPerBatch)
+                {
+                    int batchEnd = Math.Min(totalCount, batchStart + maxPinsPerBatch);
+                    batch.Clear();
+
+                    for (int i = batchStart; i < batchEnd; i++)
+                    {
+                        AppendPinGeometry(
+                            batch,
+                            markers[i],
+                            settings,
+                            camRight,
+                            camUp,
+                            camTowardsViewer,
+                            isPerspective ? perspectiveEye : null,
+                            isWireframe);
+
+                        if (batch.Vertices.Count > 24000)
+                        {
+                            FlushBatch(batch, fmt, eff, isWireframe);
+                            batch.Clear();
+                        }
+                    }
+
+                    FlushBatch(batch, fmt, eff, isWireframe);
+                }
             }
         }
 
-        private static ColorWithTransparency GetStatusColor(IssueStatus status)
+        private static void AppendPinGeometry(
+            BatchGeometryBuilder batch,
+            PushpinMarker3D marker,
+            AppSettings settings,
+            XYZ camRight,
+            XYZ camUp,
+            XYZ camTowardsViewer,
+            XYZ perspectiveEye,
+            bool emitWireframe)
         {
-            switch (status)
+            SpatialPoint3D anchor = marker.PositionFeet;
+            if (!anchor.IsFinite)
             {
-                case IssueStatus.Open:
-                    return new ColorWithTransparency(220, 38, 38, 0);
-                case IssueStatus.InProgress:
-                    return new ColorWithTransparency(234, 88, 12, 0);
-                case IssueStatus.InReview:
-                    return new ColorWithTransparency(2, 132, 199, 0);
-                case IssueStatus.Pending:
-                    return new ColorWithTransparency(22, 163, 74, 0);
-                default:
-                    return new ColorWithTransparency(100, 116, 139, 0);
+                return;
             }
+
+            XYZ right;
+            XYZ up;
+            XYZ front;
+
+            XYZ rayToEye = camTowardsViewer;
+            if (perspectiveEye != null)
+            {
+                var toEye = new XYZ(
+                    perspectiveEye.X - anchor.X,
+                    perspectiveEye.Y - anchor.Y,
+                    perspectiveEye.Z - anchor.Z);
+                rayToEye = SafeNormalize(toEye, camTowardsViewer);
+            }
+
+            if (settings.PinBillboardFaceCamera)
+            {
+                right = camRight;
+                up = camUp;
+                front = rayToEye;
+            }
+            else
+            {
+                // World-Z upright sign plane (tilts naturally in 3D orbit while keeping text readable from front & back)
+                up = XYZ.BasisZ;
+                bool facingPositiveY = rayToEye.DotProduct(XYZ.BasisY) >= 0.0;
+                right = facingPositiveY ? new XYZ(-1, 0, 0) : XYZ.BasisX;
+                front = facingPositiveY ? XYZ.BasisY : new XYZ(0, -1, 0);
+            }
+
+            double s = settings.GetPinScaleMultiplier() * (marker.IsSelected ? 1.15 : 1.0);
+            PushpinShapeStyle shape = settings.PinShapeStyle;
+            long issueNum = AppSettings.ParseIssueNumberFromDisplayId(marker.DisplayId);
+            string badgeLabel = AppSettings.FormatPinBadgeLabel(issueNum, settings.PinLabelFormat);
+
+            settings.GetPinStatusRgbBytes(marker.Status, out byte sr, out byte sg, out byte sb);
+            var statusCol = new RgbColor(sr, sg, sb);
+            var whiteCol = new RgbColor(255, 255, 255);
+            var slateCol = new RgbColor(15, 23, 42);
+            var stemCoreCol = new RgbColor(30, 41, 59);
+            var subtleHairCol = new RgbColor(100, 116, 139);
+            var goldCol = new RgbColor(250, 204, 21);
+
+            const double z0 = 0.0 * LayerStepFeet;
+            const double z1 = 1.0 * LayerStepFeet;
+            const double z2 = 2.0 * LayerStepFeet;
+            const double z3 = 3.0 * LayerStepFeet;
+            const double z4 = 4.0 * LayerStepFeet;
+
+            // 1. Anchor Reticle + Crosshair (+) or minimal dot at (0, 0)
+            if (settings.PinShowCrosshairReticle)
+            {
+                double retR = 5.4 * s;
+                double tickIn = 5.6 * s;
+                double tickOut = 8.8 * s;
+
+                // White tick casing (z0) + Slate tick core (z1)
+                Add2DThickSegment(batch, anchor, right, up, front, -tickOut, 0, -tickIn, 0, 1.15 * s, z0, whiteCol);
+                Add2DThickSegment(batch, anchor, right, up, front, tickIn, 0, tickOut, 0, 1.15 * s, z0, whiteCol);
+                Add2DThickSegment(batch, anchor, right, up, front, 0, -tickOut, 0, -tickIn, 1.15 * s, z0, whiteCol);
+                Add2DThickSegment(batch, anchor, right, up, front, 0, tickIn, 0, tickOut, 1.15 * s, z0, whiteCol);
+
+                Add2DThickSegment(batch, anchor, right, up, front, -tickOut, 0, -tickIn, 0, 0.58 * s, z1, slateCol);
+                Add2DThickSegment(batch, anchor, right, up, front, tickIn, 0, tickOut, 0, 0.58 * s, z1, slateCol);
+                Add2DThickSegment(batch, anchor, right, up, front, 0, -tickOut, 0, -tickIn, 0.58 * s, z1, slateCol);
+                Add2DThickSegment(batch, anchor, right, up, front, 0, tickIn, 0, tickOut, 0.58 * s, z1, slateCol);
+
+                // White ring backing (z0) + Status/Gold inner ring (z1) + Precision center dot (z2)
+                AddCircleRingBand(batch, anchor, right, up, front, 0, 0, retR - (1.15 * s), retR + (1.15 * s), ReticleSegments, z0, whiteCol);
+                AddCircleRingBand(batch, anchor, right, up, front, 0, 0, retR - (0.68 * s), retR + (0.68 * s), ReticleSegments, z1, marker.IsSelected ? goldCol : statusCol);
+                AddFilledCircleFan(batch, anchor, right, up, front, 0, 0, 2.1 * s, 18, z2, statusCol);
+            }
+            else
+            {
+                AddFilledCircleFan(batch, anchor, right, up, front, 0, 0, 2.6 * s, 18, z0, whiteCol);
+                AddFilledCircleFan(batch, anchor, right, up, front, 0, 0, 1.8 * s, 18, z1, statusCol);
+            }
+
+            // 2. Trimmed Vertical Stem
+            double headCenterY = PushpinVectorGeometry.GetHeadCenterOffsetPixels(shape, s);
+            double headRadius = 11.6 * s;
+            double bezelPadding = 2.1 * s;
+            double bezelRadius = headRadius + bezelPadding;
+            double pillExtra = PushpinVectorGeometry.GetPillExtraHalfWidthPixels(badgeLabel, s);
+            double outerPad = marker.IsSelected ? (4.8 * s) : bezelPadding;
+            double bottomOffset = PushpinVectorGeometry.GetHeadBottomBoundaryOffsetPixels(shape, headRadius, outerPad);
+
+            double stemStartY = settings.PinShowCrosshairReticle ? (5.5 * s) : (2.0 * s);
+            double stemEndY = headCenterY - bottomOffset;
+            if (stemEndY > stemStartY)
+            {
+                Add2DThickSegment(batch, anchor, right, up, front, 0, stemStartY, 0, stemEndY, 1.75 * s, z0, whiteCol);
+                Add2DThickSegment(batch, anchor, right, up, front, 0, stemStartY, 0, stemEndY, 0.88 * s, z1, stemCoreCol);
+
+                if (emitWireframe)
+                {
+                    batch.AddLine(
+                        ToWorld(anchor, right, up, front, 0, stemStartY, z1),
+                        ToWorld(anchor, right, up, front, 0, stemEndY, z1),
+                        stemCoreCol);
+                }
+            }
+
+            // 3. Outer Gold Selection Ring or Unselected Contrast Hairline (z1)
+            PushpinVec2D[] bezelPoly = PushpinVectorGeometry.BuildHeadPolygon(
+                shape, 0, headCenterY, bezelRadius, pillExtra, CircleSegments);
+            PushpinVec2D[] bodyPoly = PushpinVectorGeometry.BuildHeadPolygon(
+                shape, 0, headCenterY, headRadius, pillExtra, CircleSegments);
+
+            if (marker.IsSelected)
+            {
+                PushpinVec2D[] goldOuterPoly = PushpinVectorGeometry.BuildHeadPolygon(
+                    shape, 0, headCenterY, headRadius + (4.9 * s), pillExtra, CircleSegments);
+                AddClosedPolygonBand(batch, anchor, right, up, front, bezelPoly, goldOuterPoly, z1, goldCol);
+
+                if (emitWireframe)
+                {
+                    AddContourLines(batch, anchor, right, up, front, goldOuterPoly, z1, goldCol);
+                }
+            }
+            else
+            {
+                PushpinVec2D[] hairOuterPoly = PushpinVectorGeometry.BuildHeadPolygon(
+                    shape, 0, headCenterY, bezelRadius + (0.7 * s), pillExtra, CircleSegments);
+                AddClosedPolygonBand(batch, anchor, right, up, front, bezelPoly, hairOuterPoly, z1, subtleHairCol);
+            }
+
+            // 4. Crisp White Bezel (z2) + Status Head Fill (z3)
+            AddStarPolygonFan(batch, anchor, right, up, front, 0, headCenterY, bezelPoly, z2, whiteCol);
+            AddStarPolygonFan(batch, anchor, right, up, front, 0, headCenterY, bodyPoly, z3, statusCol);
+
+            if (emitWireframe)
+            {
+                AddContourLines(batch, anchor, right, up, front, bezelPoly, z2, slateCol);
+                AddContourLines(batch, anchor, right, up, front, bodyPoly, z3, statusCol);
+            }
+
+            // 5. Centered Issue Number / Code inside Pin Head (z4)
+            if (!string.IsNullOrEmpty(badgeLabel))
+            {
+                double capH;
+                if (badgeLabel.Length <= 2)
+                {
+                    capH = 8.8 * s;
+                }
+                else if (badgeLabel.Length == 3)
+                {
+                    capH = 7.4 * s;
+                }
+                else if (badgeLabel.Length == 4)
+                {
+                    capH = 6.4 * s;
+                }
+                else
+                {
+                    capH = shape == PushpinShapeStyle.Pill ? (7.4 * s) : (5.5 * s);
+                }
+
+                double textCy = shape == PushpinShapeStyle.Teardrop
+                    ? (headCenterY + (headRadius * 0.08))
+                    : headCenterY;
+                List<PushpinVec2D> glyphTris = PushpinVectorGeometry.BuildBadgeLabelTriangles(
+                    badgeLabel,
+                    0.0,
+                    textCy,
+                    capH);
+
+                for (int t = 0; t + 2 < glyphTris.Count; t += 3)
+                {
+                    XYZ a = ToWorld(anchor, right, up, front, glyphTris[t].X, glyphTris[t].Y, z4);
+                    XYZ b = ToWorld(anchor, right, up, front, glyphTris[t + 1].X, glyphTris[t + 1].Y, z4);
+                    XYZ c = ToWorld(anchor, right, up, front, glyphTris[t + 2].X, glyphTris[t + 2].Y, z4);
+                    batch.AddDoubleSidedTriangle(a, b, c, whiteCol);
+                }
+            }
+        }
+
+        private static ColorWithTransparency GetOrCreateNativeColor(
+            Dictionary<RgbColor, ColorWithTransparency> cache,
+            RgbColor rgb)
+        {
+            if (!cache.TryGetValue(rgb, out var nativeColor))
+            {
+                nativeColor = new ColorWithTransparency(rgb.R, rgb.G, rgb.B, 0);
+                cache[rgb] = nativeColor;
+            }
+
+            return nativeColor;
+        }
+
+        private static void FlushBatch(
+            BatchGeometryBuilder batch,
+            VertexFormat fmt,
+            EffectInstance eff,
+            bool isWireframe)
+        {
+            var nativeColorCache = new Dictionary<RgbColor, ColorWithTransparency>(16);
+            try
+            {
+                int vertCount = batch.Vertices.Count;
+                int triCount = batch.TriIndices.Count / 3;
+                if (vertCount > 0 && triCount > 0 && vertCount < short.MaxValue)
+                {
+                    int floatCount = vertCount * VertexPositionColored.GetSizeInFloats();
+                    int shortCount = triCount * IndexTriangle.GetSizeInShortInts();
+
+                    using (var vb = new VertexBuffer(floatCount))
+                    using (var ib = new IndexBuffer(shortCount))
+                    {
+                        vb.Map(floatCount);
+                        var vStream = vb.GetVertexStreamPositionColored();
+                        for (int i = 0; i < vertCount; i++)
+                        {
+                            ColoredVertex3D v = batch.Vertices[i];
+                            vStream.AddVertex(new VertexPositionColored(
+                                v.Position,
+                                GetOrCreateNativeColor(nativeColorCache, v.Color)));
+                        }
+
+                        ib.Map(shortCount);
+                        var iStream = ib.GetIndexStreamTriangle();
+                        for (int t = 0; t < batch.TriIndices.Count; t += 3)
+                        {
+                            iStream.AddTriangle(new IndexTriangle(
+                                batch.TriIndices[t],
+                                batch.TriIndices[t + 1],
+                                batch.TriIndices[t + 2]));
+                        }
+
+                        vb.Unmap();
+                        ib.Unmap();
+
+                        DrawContext.FlushBuffer(
+                            vb,
+                            vertCount,
+                            ib,
+                            triCount * 3,
+                            fmt,
+                            eff,
+                            PrimitiveType.TriangleList,
+                            0,
+                            triCount);
+                    }
+                }
+
+                if (isWireframe && batch.LineVertices.Count > 0 && batch.LineIndices.Count >= 2 && batch.LineVertices.Count < short.MaxValue)
+                {
+                    int lineVertCount = batch.LineVertices.Count;
+                    int lineCount = batch.LineIndices.Count / 2;
+                    int lineFloats = lineVertCount * VertexPositionColored.GetSizeInFloats();
+                    int lineShorts = lineCount * IndexLine.GetSizeInShortInts();
+
+                    using (var lvb = new VertexBuffer(lineFloats))
+                    using (var lib = new IndexBuffer(lineShorts))
+                    {
+                        lvb.Map(lineFloats);
+                        var lvStream = lvb.GetVertexStreamPositionColored();
+                        for (int i = 0; i < lineVertCount; i++)
+                        {
+                            ColoredVertex3D v = batch.LineVertices[i];
+                            lvStream.AddVertex(new VertexPositionColored(
+                                v.Position,
+                                GetOrCreateNativeColor(nativeColorCache, v.Color)));
+                        }
+
+                        lib.Map(lineShorts);
+                        var liStream = lib.GetIndexStreamLine();
+                        for (int l = 0; l < batch.LineIndices.Count; l += 2)
+                        {
+                            liStream.AddLine(new IndexLine(batch.LineIndices[l], batch.LineIndices[l + 1]));
+                        }
+
+                        lvb.Unmap();
+                        lib.Unmap();
+
+                        DrawContext.FlushBuffer(
+                            lvb,
+                            lineVertCount,
+                            lib,
+                            lineCount * 2,
+                            fmt,
+                            eff,
+                            PrimitiveType.LineList,
+                            0,
+                            lineCount);
+                    }
+                }
+            }
+            finally
+            {
+                foreach (var nativeColor in nativeColorCache.Values)
+                {
+                    nativeColor?.Dispose();
+                }
+            }
+        }
+
+        private static void Add2DThickSegment(
+            BatchGeometryBuilder batch,
+            SpatialPoint3D anchor,
+            XYZ right,
+            XYZ up,
+            XYZ front,
+            double x0Px,
+            double y0Px,
+            double x1Px,
+            double y1Px,
+            double halfWidthPx,
+            double zFeet,
+            RgbColor color)
+        {
+            double dx = x1Px - x0Px;
+            double dy = y1Px - y0Px;
+            double len = Math.Sqrt((dx * dx) + (dy * dy));
+            if (len < 1e-6)
+            {
+                return;
+            }
+
+            double nx = (-dy / len) * halfWidthPx;
+            double ny = (dx / len) * halfWidthPx;
+
+            XYZ a = ToWorld(anchor, right, up, front, x0Px - nx, y0Px - ny, zFeet);
+            XYZ b = ToWorld(anchor, right, up, front, x1Px - nx, y1Px - ny, zFeet);
+            XYZ c = ToWorld(anchor, right, up, front, x1Px + nx, y1Px + ny, zFeet);
+            XYZ d = ToWorld(anchor, right, up, front, x0Px + nx, y0Px + ny, zFeet);
+            batch.AddDoubleSidedQuad(a, b, c, d, color);
+        }
+
+        private static void AddFilledCircleFan(
+            BatchGeometryBuilder batch,
+            SpatialPoint3D anchor,
+            XYZ right,
+            XYZ up,
+            XYZ front,
+            double cxPx,
+            double cyPx,
+            double radiusPx,
+            int segments,
+            double zFeet,
+            RgbColor color)
+        {
+            XYZ center = ToWorld(anchor, right, up, front, cxPx, cyPx, zFeet);
+            for (int i = 0; i < segments; i++)
+            {
+                double a0 = (2.0 * Math.PI * i) / segments;
+                double a1 = (2.0 * Math.PI * (i + 1)) / segments;
+                XYZ p0 = ToWorld(anchor, right, up, front, cxPx + (Math.Cos(a0) * radiusPx), cyPx + (Math.Sin(a0) * radiusPx), zFeet);
+                XYZ p1 = ToWorld(anchor, right, up, front, cxPx + (Math.Cos(a1) * radiusPx), cyPx + (Math.Sin(a1) * radiusPx), zFeet);
+                batch.AddDoubleSidedTriangle(center, p0, p1, color);
+            }
+        }
+
+        private static void AddCircleRingBand(
+            BatchGeometryBuilder batch,
+            SpatialPoint3D anchor,
+            XYZ right,
+            XYZ up,
+            XYZ front,
+            double cxPx,
+            double cyPx,
+            double innerRPx,
+            double outerRPx,
+            int segments,
+            double zFeet,
+            RgbColor color)
+        {
+            double inR = Math.Max(0.1, innerRPx);
+            for (int i = 0; i < segments; i++)
+            {
+                double a0 = (2.0 * Math.PI * i) / segments;
+                double a1 = (2.0 * Math.PI * (i + 1)) / segments;
+                double c0 = Math.Cos(a0), s0 = Math.Sin(a0);
+                double c1 = Math.Cos(a1), s1 = Math.Sin(a1);
+
+                XYZ i0 = ToWorld(anchor, right, up, front, cxPx + (c0 * inR), cyPx + (s0 * inR), zFeet);
+                XYZ o0 = ToWorld(anchor, right, up, front, cxPx + (c0 * outerRPx), cyPx + (s0 * outerRPx), zFeet);
+                XYZ o1 = ToWorld(anchor, right, up, front, cxPx + (c1 * outerRPx), cyPx + (s1 * outerRPx), zFeet);
+                XYZ i1 = ToWorld(anchor, right, up, front, cxPx + (c1 * inR), cyPx + (s1 * inR), zFeet);
+                batch.AddDoubleSidedQuad(i0, o0, o1, i1, color);
+            }
+        }
+
+        private static void AddStarPolygonFan(
+            BatchGeometryBuilder batch,
+            SpatialPoint3D anchor,
+            XYZ right,
+            XYZ up,
+            XYZ front,
+            double cxPx,
+            double cyPx,
+            PushpinVec2D[] poly,
+            double zFeet,
+            RgbColor color)
+        {
+            if (poly == null || poly.Length < 3)
+            {
+                return;
+            }
+
+            XYZ center = ToWorld(anchor, right, up, front, cxPx, cyPx, zFeet);
+            for (int i = 0; i < poly.Length; i++)
+            {
+                int next = (i + 1) % poly.Length;
+                XYZ p0 = ToWorld(anchor, right, up, front, poly[i].X, poly[i].Y, zFeet);
+                XYZ p1 = ToWorld(anchor, right, up, front, poly[next].X, poly[next].Y, zFeet);
+                batch.AddDoubleSidedTriangle(center, p0, p1, color);
+            }
+        }
+
+        private static void AddClosedPolygonBand(
+            BatchGeometryBuilder batch,
+            SpatialPoint3D anchor,
+            XYZ right,
+            XYZ up,
+            XYZ front,
+            PushpinVec2D[] innerPoly,
+            PushpinVec2D[] outerPoly,
+            double zFeet,
+            RgbColor color)
+        {
+            if (innerPoly == null || outerPoly == null || innerPoly.Length < 3 || innerPoly.Length != outerPoly.Length)
+            {
+                return;
+            }
+
+            int n = innerPoly.Length;
+            for (int i = 0; i < n; i++)
+            {
+                int next = (i + 1) % n;
+                XYZ i0 = ToWorld(anchor, right, up, front, innerPoly[i].X, innerPoly[i].Y, zFeet);
+                XYZ o0 = ToWorld(anchor, right, up, front, outerPoly[i].X, outerPoly[i].Y, zFeet);
+                XYZ o1 = ToWorld(anchor, right, up, front, outerPoly[next].X, outerPoly[next].Y, zFeet);
+                XYZ i1 = ToWorld(anchor, right, up, front, innerPoly[next].X, innerPoly[next].Y, zFeet);
+                batch.AddDoubleSidedQuad(i0, o0, o1, i1, color);
+            }
+        }
+
+        private static void AddContourLines(
+            BatchGeometryBuilder batch,
+            SpatialPoint3D anchor,
+            XYZ right,
+            XYZ up,
+            XYZ front,
+            PushpinVec2D[] poly,
+            double zFeet,
+            RgbColor color)
+        {
+            if (poly == null || poly.Length < 2)
+            {
+                return;
+            }
+
+            for (int i = 0; i < poly.Length; i++)
+            {
+                int next = (i + 1) % poly.Length;
+                batch.AddLine(
+                    ToWorld(anchor, right, up, front, poly[i].X, poly[i].Y, zFeet),
+                    ToWorld(anchor, right, up, front, poly[next].X, poly[next].Y, zFeet),
+                    color);
+            }
+        }
+
+        private static XYZ ToWorld(
+            SpatialPoint3D anchor,
+            XYZ right,
+            XYZ up,
+            XYZ front,
+            double xPx,
+            double yPx,
+            double zFeet)
+        {
+            double xFt = xPx * PixelsToFeet;
+            double yFt = yPx * PixelsToFeet;
+            return new XYZ(
+                anchor.X + (right.X * xFt) + (up.X * yFt) + (front.X * zFeet),
+                anchor.Y + (right.Y * xFt) + (up.Y * yFt) + (front.Y * zFeet),
+                anchor.Z + (right.Z * xFt) + (up.Z * yFt) + (front.Z * zFeet));
+        }
+
+        private static XYZ SafeGetDirection(Func<XYZ> getter)
+        {
+            try
+            {
+                return getter();
+            }
+            catch
+            {
+                return null;
+            }
+        }
+
+        private static XYZ SafeNormalize(XYZ vec, XYZ fallback)
+        {
+            if (vec == null)
+            {
+                return fallback;
+            }
+
+            double len = Math.Sqrt((vec.X * vec.X) + (vec.Y * vec.Y) + (vec.Z * vec.Z));
+            if (len < 1e-8 || double.IsNaN(len) || double.IsInfinity(len))
+            {
+                return fallback;
+            }
+
+            return new XYZ(vec.X / len, vec.Y / len, vec.Z / len);
         }
     }
 }

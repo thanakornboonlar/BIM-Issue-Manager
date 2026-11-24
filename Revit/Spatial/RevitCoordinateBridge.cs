@@ -24,6 +24,8 @@ namespace BIMIssueManager.AddIn.Revit.Spatial
         private readonly RevitAsyncCommandQueue _queue;
         private readonly RevitPushpinContextServer _pushpinServer = new RevitPushpinContextServer();
         private readonly Dictionary<string, List<ElementId>> _lastHighlightedByDoc = new Dictionary<string, List<ElementId>>(StringComparer.OrdinalIgnoreCase);
+        private readonly Dictionary<string, SpatialBoundingBox3D?> _cachedModelExtentsByDoc = new Dictionary<string, SpatialBoundingBox3D?>(StringComparer.OrdinalIgnoreCase);
+        private readonly Dictionary<string, SpatialPoint3D?> _calibratedRawToInternalDeltaByDoc = new Dictionary<string, SpatialPoint3D?>(StringComparer.OrdinalIgnoreCase);
 
         private volatile bool _hasActiveDocument;
         private volatile string _activeDocKey = string.Empty;
@@ -56,6 +58,7 @@ namespace BIMIssueManager.AddIn.Revit.Spatial
             get => _pushpinServer.IsEnabled;
             set => _pushpinServer.IsEnabled = value;
         }
+        public bool LastActiveViewWasRealistic { get; private set; }
 
         public void RegisterPushpinServer()
         {
@@ -164,63 +167,51 @@ namespace BIMIssueManager.AddIn.Revit.Spatial
             var linkCount = located.Count(x => x.IsLinked);
             var elementBounds = RevitElementLocator.CombineWorldBoundingBoxes(located);
 
-            var coordMode = DetermineCoordinateMode(issue);
-            var applySharedTransform = coordMode == CoordinateSystemMode.Shared;
-            var affine = GetSharedToInternalAffine(doc);
+            var modelExtents = GetModelExtentsInternalFeet(doc);
+            var hasResolvedPin = TryResolveBestPinInternalFeet(
+                doc,
+                issue,
+                elementBounds,
+                modelExtents,
+                out var resolvedPinFeet,
+                out var winningTransform,
+                out var applyWinningTransform,
+                out var coordLabel);
+
+            var halfMeters = opts.SectionBoxPaddingMeters > 0.25 ? opts.SectionBoxPaddingMeters : 3.0;
+            var halfFeet = RevitCoordinateMath.MetersToFeet(halfMeters);
 
             BoundingBoxXYZ targetSectionBox = null;
             var usedPinFallback = false;
 
-            if (elementBounds != null)
+            if (hasResolvedPin)
             {
-                var padFeet = Math.Max(3.0, RevitCoordinateMath.MetersToFeet(1.0));
+                usedPinFallback = hostIds.Count == 0 && linkCount == 0;
                 targetSectionBox = new BoundingBoxXYZ
                 {
-                    Min = new XYZ(elementBounds.Min.X - padFeet, elementBounds.Min.Y - padFeet, elementBounds.Min.Z - padFeet),
-                    Max = new XYZ(elementBounds.Max.X + padFeet, elementBounds.Max.Y + padFeet, elementBounds.Max.Z + padFeet)
+                    Min = new XYZ(
+                        resolvedPinFeet.X - halfFeet,
+                        resolvedPinFeet.Y - halfFeet,
+                        resolvedPinFeet.Z - halfFeet),
+                    Max = new XYZ(
+                        resolvedPinFeet.X + halfFeet,
+                        resolvedPinFeet.Y + halfFeet,
+                        resolvedPinFeet.Z + halfFeet)
                 };
             }
-            else if (issue.CameraPose != null
-                && issue.CameraPose.HasSectionBox
-                && RevitCoordinateMath.TryTransformMetersBoxToInternalFeetAabb(
-                    issue.CameraPose.SectionBoxMinX.Value,
-                    issue.CameraPose.SectionBoxMinY.Value,
-                    issue.CameraPose.SectionBoxMinZ.Value,
-                    issue.CameraPose.SectionBoxMaxX.Value,
-                    issue.CameraPose.SectionBoxMaxY.Value,
-                    issue.CameraPose.SectionBoxMaxZ.Value,
-                    affine,
-                    applySharedTransform,
-                    out var camSectionBox))
+            else if (elementBounds != null)
             {
-                usedPinFallback = true;
                 targetSectionBox = new BoundingBoxXYZ
                 {
-                    Min = new XYZ(camSectionBox.Min.X, camSectionBox.Min.Y, camSectionBox.Min.Z),
-                    Max = new XYZ(camSectionBox.Max.X, camSectionBox.Max.Y, camSectionBox.Max.Z)
+                    Min = new XYZ(
+                        elementBounds.Min.X - halfFeet,
+                        elementBounds.Min.Y - halfFeet,
+                        elementBounds.Min.Z - halfFeet),
+                    Max = new XYZ(
+                        elementBounds.Max.X + halfFeet,
+                        elementBounds.Max.Y + halfFeet,
+                        elementBounds.Max.Z + halfFeet)
                 };
-            }
-            else if (RevitCoordinateMath.TryComputeIssueTargetCenterMeters(issue, out var centerMeters))
-            {
-                var halfExtent = opts.SectionBoxPaddingMeters > 0.25 ? opts.SectionBoxPaddingMeters : 2.5;
-                if (RevitCoordinateMath.TryTransformMetersBoxToInternalFeetAabb(
-                    centerMeters.X - halfExtent,
-                    centerMeters.Y - halfExtent,
-                    centerMeters.Z - halfExtent,
-                    centerMeters.X + halfExtent,
-                    centerMeters.Y + halfExtent,
-                    centerMeters.Z + halfExtent,
-                    affine,
-                    applySharedTransform,
-                    out var internalBox))
-                {
-                    usedPinFallback = true;
-                    targetSectionBox = new BoundingBoxXYZ
-                    {
-                        Min = new XYZ(internalBox.Min.X, internalBox.Min.Y, internalBox.Min.Z),
-                        Max = new XYZ(internalBox.Max.X, internalBox.Max.Y, internalBox.Max.Z)
-                    };
-                }
             }
 
             View3D issueView = null;
@@ -237,6 +228,17 @@ namespace BIMIssueManager.AddIn.Revit.Spatial
                         return new HostJumpResult(false, hostIds.Count, linkCount, usedPinFallback, "Could not create or find a Revit 3D view.");
                     }
 
+                    try
+                    {
+                        if (issueView.DisplayStyle == DisplayStyle.Realistic)
+                        {
+                            issueView.DisplayStyle = DisplayStyle.ShadingWithEdges;
+                        }
+                    }
+                    catch
+                    {
+                    }
+
                     if (targetSectionBox != null)
                     {
                         issueView.IsSectionBoxActive = true;
@@ -251,33 +253,31 @@ namespace BIMIssueManager.AddIn.Revit.Spatial
                         _lastHighlightedByDoc[docKey] = hostIds;
                     }
 
+                    XYZ targetPt = null;
+                    if (hasResolvedPin)
+                    {
+                        targetPt = new XYZ(resolvedPinFeet.X, resolvedPinFeet.Y, resolvedPinFeet.Z);
+                    }
+                    else if (targetSectionBox != null)
+                    {
+                        targetPt = new XYZ(
+                            0.5 * (targetSectionBox.Min.X + targetSectionBox.Max.X),
+                            0.5 * (targetSectionBox.Min.Y + targetSectionBox.Max.Y),
+                            0.5 * (targetSectionBox.Min.Z + targetSectionBox.Max.Z));
+                    }
+
+                    var dist = Math.Max(16.0, halfFeet * 2.8);
                     if (issue.CameraPose != null
-                        && RevitCoordinateMath.TryOrthogonalizeCameraAxes(issue.CameraPose, affine, applySharedTransform, out var camBasis))
+                        && RevitCoordinateMath.TryOrthogonalizeCameraAxes(issue.CameraPose, winningTransform, applyWinningTransform, out var camBasis))
                     {
                         try
                         {
-                            XYZ eyePoint;
-                            if (elementBounds != null)
-                            {
-                                // Anchor the camera onto the real matched Revit element so viewing direction matches
-                                // Navisworks even when NWC/Revit origins are offset.
-                                var midX = 0.5 * (elementBounds.Min.X + elementBounds.Max.X);
-                                var midY = 0.5 * (elementBounds.Min.Y + elementBounds.Max.Y);
-                                var midZ = 0.5 * (elementBounds.Min.Z + elementBounds.Max.Z);
-                                var diag = Math.Sqrt(
-                                    Math.Pow(elementBounds.Max.X - elementBounds.Min.X, 2)
-                                    + Math.Pow(elementBounds.Max.Y - elementBounds.Min.Y, 2)
-                                    + Math.Pow(elementBounds.Max.Z - elementBounds.Min.Z, 2));
-                                var dist = Math.Max(12.0, diag * 1.5);
-                                eyePoint = new XYZ(
-                                    midX - (camBasis.Forward.X * dist),
-                                    midY - (camBasis.Forward.Y * dist),
-                                    midZ - (camBasis.Forward.Z * dist));
-                            }
-                            else
-                            {
-                                eyePoint = new XYZ(camBasis.EyeFeet.X, camBasis.EyeFeet.Y, camBasis.EyeFeet.Z);
-                            }
+                            var eyePoint = targetPt != null
+                                ? new XYZ(
+                                    targetPt.X - (camBasis.Forward.X * dist),
+                                    targetPt.Y - (camBasis.Forward.Y * dist),
+                                    targetPt.Z - (camBasis.Forward.Z * dist))
+                                : new XYZ(camBasis.EyeFeet.X, camBasis.EyeFeet.Y, camBasis.EyeFeet.Z);
 
                             var orientation = new ViewOrientation3D(
                                 eyePoint,
@@ -290,8 +290,30 @@ namespace BIMIssueManager.AddIn.Revit.Spatial
                             // Keep default isometric orientation if perspective constraints reject the imported vector.
                         }
                     }
+                    else if (targetPt != null)
+                    {
+                        try
+                        {
+                            const double fVal = 0.5773502691896258;
+                            var forward = new XYZ(-fVal, fVal, -fVal);
+                            var up = new XYZ(-0.4082482904638631, 0.4082482904638631, 0.8164965809277261);
+                            var eyePoint = new XYZ(
+                                targetPt.X - (forward.X * dist),
+                                targetPt.Y - (forward.Y * dist),
+                                targetPt.Z - (forward.Z * dist));
+                            issueView.SetOrientation(new ViewOrientation3D(eyePoint, up, forward));
+                        }
+                        catch
+                        {
+                        }
+                    }
 
                     tx.Commit();
+                }
+
+                if (hasResolvedPin && _pushpinServer.IsEnabled)
+                {
+                    EnsureSelectedMarkerPositionInServer(issue, resolvedPinFeet);
                 }
 
                 if (opts.SwitchToIssue3DView && issueView != null && uidoc.ActiveView?.Id != issueView.Id)
@@ -310,17 +332,8 @@ namespace BIMIssueManager.AddIn.Revit.Spatial
 
                 if (targetSectionBox != null && issueView != null)
                 {
-                    if (opts.SelectMatchedElements && hostIds.Count > 0)
-                    {
-                        try
-                        {
-                            uidoc.ShowElements(hostIds);
-                        }
-                        catch
-                        {
-                        }
-                    }
-
+                    // Do NOT call uidoc.ShowElements(hostIds) over a Pin-Centered Section Box
+                    // so large floors/beams/pipes never pull the zoom out past ±3.0 m.
                     var activeUiView = uidoc.GetOpenUIViews().FirstOrDefault(v => v.ViewId == issueView.Id);
                     try
                     {
@@ -357,15 +370,24 @@ namespace BIMIssueManager.AddIn.Revit.Spatial
                 string msg;
                 if (hostIds.Count > 0 || linkCount > 0)
                 {
-                    msg = $"Matched {hostIds.Count} host + {linkCount} link element(s).";
+                    msg = $"Zoomed to 3D Pin (±{halfMeters:0.#} m) · Matched {hostIds.Count} host + {linkCount} link element(s).";
                 }
                 else if (issue.ElementRefs != null && issue.ElementRefs.Count > 0)
                 {
-                    msg = $"Element ID not found in active model — zoomed to 3D coordinates ({coordMode}).";
+                    var distinctModels = issue.ElementRefs
+                        .Where(r => r != null && !string.IsNullOrWhiteSpace(r.SourceModelFile))
+                        .Select(r => Path.GetFileNameWithoutExtension(r.SourceModelFile))
+                        .Where(s => !string.IsNullOrWhiteSpace(s))
+                        .Distinct(StringComparer.OrdinalIgnoreCase)
+                        .Take(2)
+                        .ToList();
+                    msg = distinctModels.Count > 0
+                        ? $"Element is in '{string.Join(", ", distinctModels)}' (not in active model) — zoomed to 3D Pin ±{halfMeters:0.#} m ({coordLabel})."
+                        : $"Element ID not found in active model — zoomed to 3D Pin ±{halfMeters:0.#} m ({coordLabel}).";
                 }
                 else
                 {
-                    msg = $"Zoomed to 3D Section Box ({coordMode}).";
+                    msg = $"Zoomed to 3D Pin ±{halfMeters:0.#} m ({coordLabel}).";
                 }
 
                 return new HostJumpResult(true, hostIds.Count, linkCount, usedPinFallback, msg);
@@ -383,27 +405,252 @@ namespace BIMIssueManager.AddIn.Revit.Spatial
             return _activeCoordinateMode;
         }
 
-        private static AffineTransform3D GetSharedToInternalAffine(Document doc)
+        private static AffineTransform3D ToAffine(Transform t)
         {
-            try
-            {
-                var location = doc.ActiveProjectLocation;
-                if (location == null)
-                {
-                    return AffineTransform3D.Identity;
-                }
-
-                var sharedToInternal = location.GetTotalTransform().Inverse;
-                return new AffineTransform3D(
-                    new SpatialPoint3D(sharedToInternal.Origin.X, sharedToInternal.Origin.Y, sharedToInternal.Origin.Z),
-                    new SpatialPoint3D(sharedToInternal.BasisX.X, sharedToInternal.BasisX.Y, sharedToInternal.BasisX.Z),
-                    new SpatialPoint3D(sharedToInternal.BasisY.X, sharedToInternal.BasisY.Y, sharedToInternal.BasisY.Z),
-                    new SpatialPoint3D(sharedToInternal.BasisZ.X, sharedToInternal.BasisZ.Y, sharedToInternal.BasisZ.Z));
-            }
-            catch
+            if (t == null)
             {
                 return AffineTransform3D.Identity;
             }
+
+            return new AffineTransform3D(
+                new SpatialPoint3D(t.Origin.X, t.Origin.Y, t.Origin.Z),
+                new SpatialPoint3D(t.BasisX.X, t.BasisX.Y, t.BasisX.Z),
+                new SpatialPoint3D(t.BasisY.X, t.BasisY.Y, t.BasisY.Z),
+                new SpatialPoint3D(t.BasisZ.X, t.BasisZ.Y, t.BasisZ.Z));
+        }
+
+        private static void GetSharedTransforms(
+            Document doc,
+            out AffineTransform3D directSharedToInternal,
+            out AffineTransform3D inverseFallback)
+        {
+            directSharedToInternal = AffineTransform3D.Identity;
+            inverseFallback = AffineTransform3D.Identity;
+            try
+            {
+                var location = doc?.ActiveProjectLocation;
+                if (location == null)
+                {
+                    return;
+                }
+
+                var t = location.GetTotalTransform();
+                if (t == null)
+                {
+                    return;
+                }
+
+                // In Revit API, ProjectLocation.GetTotalTransform() converts Shared -> Internal directly.
+                directSharedToInternal = ToAffine(t);
+                inverseFallback = ToAffine(t.Inverse);
+            }
+            catch
+            {
+            }
+        }
+
+        private static bool IsPointNearBoundingBox(SpatialPoint3D pt, XYZ min, XYZ max, double marginFeet)
+        {
+            if (!pt.IsFinite || min == null || max == null)
+            {
+                return false;
+            }
+
+            return pt.X >= min.X - marginFeet && pt.X <= max.X + marginFeet
+                && pt.Y >= min.Y - marginFeet && pt.Y <= max.Y + marginFeet
+                && pt.Z >= min.Z - marginFeet && pt.Z <= max.Z + marginFeet;
+        }
+
+        private static bool IsPointNearExtents(SpatialPoint3D pt, SpatialBoundingBox3D extents)
+        {
+            if (!pt.IsFinite || !extents.Min.IsFinite || !extents.Max.IsFinite)
+            {
+                return false;
+            }
+
+            const double xyMarginFeet = 100.0;
+            const double zMarginFeet = 150.0;
+            return pt.X >= extents.Min.X - xyMarginFeet && pt.X <= extents.Max.X + xyMarginFeet
+                && pt.Y >= extents.Min.Y - xyMarginFeet && pt.Y <= extents.Max.Y + xyMarginFeet
+                && pt.Z >= extents.Min.Z - zMarginFeet && pt.Z <= extents.Max.Z + zMarginFeet;
+        }
+
+        private bool TryResolveBestPinInternalFeet(
+            Document doc,
+            Issue issue,
+            BoundingBoxXYZ matchedElementBounds,
+            SpatialBoundingBox3D? modelExtents,
+            out SpatialPoint3D resolvedPinFeet,
+            out AffineTransform3D winningTransform,
+            out bool applyWinningTransform,
+            out string coordLabel)
+        {
+            var mode = DetermineCoordinateMode(issue);
+            GetSharedTransforms(doc, out var directShared, out var inverseShared);
+
+            var candidates = mode == CoordinateSystemMode.Shared
+                ? new (AffineTransform3D Transform, bool Apply, string Label)[]
+                {
+                    (directShared, true, "Shared"),
+                    (AffineTransform3D.Identity, false, "Internal · auto-matched"),
+                    (inverseShared, true, "Shared-Inv · auto-matched")
+                }
+                : new (AffineTransform3D Transform, bool Apply, string Label)[]
+                {
+                    (AffineTransform3D.Identity, false, "Internal"),
+                    (directShared, true, "Shared · auto-matched"),
+                    (inverseShared, true, "Shared-Inv · auto-matched")
+                };
+
+            var hasCenterMeters = RevitCoordinateMath.TryComputeIssueTargetCenterMeters(issue, out var centerMeters);
+            var rawFeet = hasCenterMeters
+                ? RevitCoordinateMath.MetersToFeet(centerMeters.X, centerMeters.Y, centerMeters.Z)
+                : default;
+
+            if (matchedElementBounds != null)
+            {
+                if (hasCenterMeters && rawFeet.IsFinite)
+                {
+                    for (var i = 0; i < candidates.Length; i++)
+                    {
+                        var cand = candidates[i];
+                        var pt = cand.Apply ? RevitCoordinateMath.TransformPoint3D(cand.Transform, rawFeet) : rawFeet;
+                        if (IsPointNearBoundingBox(pt, matchedElementBounds.Min, matchedElementBounds.Max, 15.0))
+                        {
+                            resolvedPinFeet = pt;
+                            winningTransform = cand.Transform;
+                            applyWinningTransform = cand.Apply;
+                            coordLabel = cand.Label;
+                            return true;
+                        }
+                    }
+
+                    // Fallback when NWC was manually translated in Navisworks: anchor onto matched Revit element
+                    // and cache the translation delta so cross-discipline pins can calibrate from this model.
+                    resolvedPinFeet = new SpatialPoint3D(
+                        0.5 * (matchedElementBounds.Min.X + matchedElementBounds.Max.X),
+                        0.5 * (matchedElementBounds.Min.Y + matchedElementBounds.Max.Y),
+                        matchedElementBounds.Max.Z);
+                    _calibratedRawToInternalDeltaByDoc[GetDocCacheKey(doc)] = resolvedPinFeet.Subtract(rawFeet);
+                    winningTransform = candidates[0].Transform;
+                    applyWinningTransform = candidates[0].Apply;
+                    coordLabel = candidates[0].Label;
+                    return true;
+                }
+
+                resolvedPinFeet = new SpatialPoint3D(
+                    0.5 * (matchedElementBounds.Min.X + matchedElementBounds.Max.X),
+                    0.5 * (matchedElementBounds.Min.Y + matchedElementBounds.Max.Y),
+                    matchedElementBounds.Max.Z);
+                winningTransform = candidates[0].Transform;
+                applyWinningTransform = candidates[0].Apply;
+                coordLabel = candidates[0].Label;
+                return true;
+            }
+
+            if (!hasCenterMeters || !rawFeet.IsFinite)
+            {
+                resolvedPinFeet = default;
+                winningTransform = candidates[0].Transform;
+                applyWinningTransform = candidates[0].Apply;
+                coordLabel = candidates[0].Label;
+                return false;
+            }
+
+            if (modelExtents.HasValue)
+            {
+                for (var i = 0; i < candidates.Length; i++)
+                {
+                    var cand = candidates[i];
+                    var pt = cand.Apply ? RevitCoordinateMath.TransformPoint3D(cand.Transform, rawFeet) : rawFeet;
+                    if (IsPointNearExtents(pt, modelExtents.Value))
+                    {
+                        resolvedPinFeet = pt;
+                        winningTransform = cand.Transform;
+                        applyWinningTransform = cand.Apply;
+                        coordLabel = cand.Label;
+                        return true;
+                    }
+                }
+
+                if (_calibratedRawToInternalDeltaByDoc.TryGetValue(GetDocCacheKey(doc), out var calDelta)
+                    && calDelta.HasValue)
+                {
+                    var calPt = rawFeet.Add(calDelta.Value);
+                    if (IsPointNearExtents(calPt, modelExtents.Value))
+                    {
+                        resolvedPinFeet = calPt;
+                        winningTransform = new AffineTransform3D(
+                            calDelta.Value,
+                            new SpatialPoint3D(1.0, 0.0, 0.0),
+                            new SpatialPoint3D(0.0, 1.0, 0.0),
+                            new SpatialPoint3D(0.0, 0.0, 1.0));
+                        applyWinningTransform = true;
+                        coordLabel = "Calibrated";
+                        return true;
+                    }
+                }
+            }
+
+            var fallbackCand = candidates[0];
+            resolvedPinFeet = fallbackCand.Apply
+                ? RevitCoordinateMath.TransformPoint3D(fallbackCand.Transform, rawFeet)
+                : rawFeet;
+            winningTransform = fallbackCand.Transform;
+            applyWinningTransform = fallbackCand.Apply;
+            coordLabel = fallbackCand.Label;
+            return resolvedPinFeet.IsFinite;
+        }
+
+        private void EnsureSelectedMarkerPositionInServer(Issue issue, SpatialPoint3D resolvedPinFeet)
+        {
+            if (issue == null || !resolvedPinFeet.IsFinite)
+            {
+                return;
+            }
+
+            var current = _pushpinServer.GetMarkersSnapshot();
+            var updated = new List<PushpinMarker3D>(current.Count + 1);
+            var replaced = false;
+
+            for (var i = 0; i < current.Count; i++)
+            {
+                var m = current[i];
+                if (m.IssueId == issue.Id)
+                {
+                    updated.Add(new PushpinMarker3D(
+                        issue.Id,
+                        issue.DisplayId,
+                        issue.Status,
+                        issue.Priority,
+                        resolvedPinFeet,
+                        true));
+                    replaced = true;
+                }
+                else
+                {
+                    updated.Add(new PushpinMarker3D(
+                        m.IssueId,
+                        m.DisplayId,
+                        m.Status,
+                        m.Priority,
+                        m.PositionFeet,
+                        false));
+                }
+            }
+
+            if (!replaced)
+            {
+                updated.Add(new PushpinMarker3D(
+                    issue.Id,
+                    issue.DisplayId,
+                    issue.Status,
+                    issue.Priority,
+                    resolvedPinFeet,
+                    true));
+            }
+
+            _pushpinServer.SetMarkers(updated);
         }
 
         private static View3D EnsureOrGetIssue3DView(Document doc)
@@ -438,9 +685,127 @@ namespace BIMIssueManager.AddIn.Revit.Spatial
                 catch
                 {
                 }
+
+                try
+                {
+                    created.DisplayStyle = DisplayStyle.ShadingWithEdges;
+                }
+                catch
+                {
+                }
             }
 
             return created;
+        }
+
+        private static BoundingBoxXYZ ExpandContextSectionBox(SpatialBoundingBox3D rawBox, SpatialPoint3D? pinFeet)
+        {
+            const double minContextHalfXYFeet = 14.8; // ~4.5 m so surrounding columns/beams/slabs stay visible
+            const double minContextDownZFeet = 10.0;
+            const double minContextUpZFeet = 14.8;
+
+            var midX = 0.5 * (rawBox.Min.X + rawBox.Max.X);
+            var midY = 0.5 * (rawBox.Min.Y + rawBox.Max.Y);
+            var midZ = 0.5 * (rawBox.Min.Z + rawBox.Max.Z);
+
+            var minX = Math.Min(rawBox.Min.X, midX - minContextHalfXYFeet);
+            var maxX = Math.Max(rawBox.Max.X, midX + minContextHalfXYFeet);
+            var minY = Math.Min(rawBox.Min.Y, midY - minContextHalfXYFeet);
+            var maxY = Math.Max(rawBox.Max.Y, midY + minContextHalfXYFeet);
+            var minZ = Math.Min(rawBox.Min.Z, midZ - minContextDownZFeet);
+            var maxZ = Math.Max(rawBox.Max.Z, midZ + minContextUpZFeet);
+
+            if (pinFeet.HasValue && pinFeet.Value.IsFinite && Math.Abs(pinFeet.Value.Z - maxZ) < 40.0)
+            {
+                maxZ = Math.Max(maxZ, pinFeet.Value.Z + 4.5);
+            }
+
+            return new BoundingBoxXYZ
+            {
+                Min = new XYZ(minX, minY, minZ),
+                Max = new XYZ(maxX, maxY, maxZ)
+            };
+        }
+
+        private SpatialBoundingBox3D? GetModelExtentsInternalFeet(Document doc)
+        {
+            if (doc == null)
+            {
+                return null;
+            }
+
+            var docKey = GetDocCacheKey(doc);
+            if (_cachedModelExtentsByDoc.TryGetValue(docKey, out var cached) && cached.HasValue)
+            {
+                return cached;
+            }
+
+            try
+            {
+                var categories = new List<BuiltInCategory>
+                {
+                    BuiltInCategory.OST_StructuralColumns,
+                    BuiltInCategory.OST_StructuralFraming,
+                    BuiltInCategory.OST_StructuralFoundation,
+                    BuiltInCategory.OST_Floors,
+                    BuiltInCategory.OST_Walls,
+                    BuiltInCategory.OST_Roofs,
+                    BuiltInCategory.OST_Grids,
+                    BuiltInCategory.OST_RvtLinks,
+                    BuiltInCategory.OST_PipeCurves,
+                    BuiltInCategory.OST_DuctCurves,
+                    BuiltInCategory.OST_MechanicalEquipment,
+                    BuiltInCategory.OST_PlumbingFixtures
+                };
+
+                var filter = new ElementMulticategoryFilter(categories);
+                var minX = double.PositiveInfinity;
+                var minY = double.PositiveInfinity;
+                var minZ = double.PositiveInfinity;
+                var maxX = double.NegativeInfinity;
+                var maxY = double.NegativeInfinity;
+                var maxZ = double.NegativeInfinity;
+                var inspected = 0;
+                var foundAny = false;
+
+                foreach (var elem in new FilteredElementCollector(doc).WherePasses(filter).WhereElementIsNotElementType())
+                {
+                    var box = elem?.get_BoundingBox(null);
+                    if (box == null)
+                    {
+                        continue;
+                    }
+
+                    foundAny = true;
+                    if (box.Min.X < minX) minX = box.Min.X;
+                    if (box.Min.Y < minY) minY = box.Min.Y;
+                    if (box.Min.Z < minZ) minZ = box.Min.Z;
+                    if (box.Max.X > maxX) maxX = box.Max.X;
+                    if (box.Max.Y > maxY) maxY = box.Max.Y;
+                    if (box.Max.Z > maxZ) maxZ = box.Max.Z;
+
+                    inspected++;
+                    if (inspected >= 1200)
+                    {
+                        break;
+                    }
+                }
+
+                if (!foundAny)
+                {
+                    return null;
+                }
+
+                var result = new SpatialBoundingBox3D(
+                    new SpatialPoint3D(minX, minY, minZ),
+                    new SpatialPoint3D(maxX, maxY, maxZ));
+                _cachedModelExtentsByDoc[docKey] = result;
+                return result;
+            }
+            catch
+            {
+                return null;
+            }
         }
 
         private static string GetDocCacheKey(Document doc)
@@ -461,8 +826,9 @@ namespace BIMIssueManager.AddIn.Revit.Spatial
                     return;
                 }
 
-                var affine = GetSharedToInternalAffine(doc);
-                var markers = new List<PushpinMarker3D>(issuesCopy.Count);
+                var modelExtents = GetModelExtentsInternalFeet(doc);
+                var matchedPass = new List<(Issue Issue, BoundingBoxXYZ Bounds)>(issuesCopy.Count);
+                var unmatchedPass = new List<Issue>(issuesCopy.Count);
 
                 foreach (var issue in issuesCopy)
                 {
@@ -471,34 +837,57 @@ namespace BIMIssueManager.AddIn.Revit.Spatial
                         continue;
                     }
 
-                    var mode = DetermineCoordinateMode(issue);
-                    var applyShared = mode == CoordinateSystemMode.Shared;
-
-                    SpatialPoint3D pinFeet;
-                    var hasPinFromCoords = RevitCoordinateMath.TryComputeIssuePinInternalFeet(issue, affine, applyShared, out pinFeet);
                     var located = RevitElementLocator.LocateElements(doc, issue.ElementRefs);
                     var bounds = RevitElementLocator.CombineWorldBoundingBoxes(located);
-
                     if (bounds != null)
                     {
-                        // If Navisworks pin coordinates are far from the matched Revit element (e.g. coordinate offset),
-                        // snap the 3D pushpin onto the matched element so it stays visible right on the clash.
-                        const double snapToleranceFeet = 30.0;
-                        var pinFarFromBounds = !hasPinFromCoords
-                            || pinFeet.X < bounds.Min.X - snapToleranceFeet || pinFeet.X > bounds.Max.X + snapToleranceFeet
-                            || pinFeet.Y < bounds.Min.Y - snapToleranceFeet || pinFeet.Y > bounds.Max.Y + snapToleranceFeet
-                            || pinFeet.Z < bounds.Min.Z - snapToleranceFeet || pinFeet.Z > bounds.Max.Z + snapToleranceFeet;
-                        if (pinFarFromBounds)
-                        {
-                            pinFeet = new SpatialPoint3D(
-                                0.5 * (bounds.Min.X + bounds.Max.X),
-                                0.5 * (bounds.Min.Y + bounds.Max.Y),
-                                bounds.Max.Z);
-                            hasPinFromCoords = true;
-                        }
+                        matchedPass.Add((issue, bounds));
+                    }
+                    else
+                    {
+                        unmatchedPass.Add(issue);
+                    }
+                }
+
+                var markers = new List<PushpinMarker3D>(issuesCopy.Count);
+
+                // Pass 1: Issues matching active model elements (also populates calibration delta if needed)
+                foreach (var item in matchedPass)
+                {
+                    if (!TryResolveBestPinInternalFeet(
+                        doc,
+                        item.Issue,
+                        item.Bounds,
+                        modelExtents,
+                        out var pinFeet,
+                        out _,
+                        out _,
+                        out _))
+                    {
+                        continue;
                     }
 
-                    if (!hasPinFromCoords)
+                    markers.Add(new PushpinMarker3D(
+                        item.Issue.Id,
+                        item.Issue.DisplayId,
+                        item.Issue.Status,
+                        item.Issue.Priority,
+                        pinFeet,
+                        selectedIssueId.HasValue && item.Issue.Id == selectedIssueId.Value));
+                }
+
+                // Pass 2: Cross-discipline / pin-only issues
+                foreach (var issue in unmatchedPass)
+                {
+                    if (!TryResolveBestPinInternalFeet(
+                        doc,
+                        issue,
+                        null,
+                        modelExtents,
+                        out var pinFeet,
+                        out _,
+                        out _,
+                        out _))
                     {
                         continue;
                     }
@@ -513,6 +902,16 @@ namespace BIMIssueManager.AddIn.Revit.Spatial
                 }
 
                 _pushpinServer.SetMarkers(markers);
+                try
+                {
+                    LastActiveViewWasRealistic = uidoc.ActiveView is View3D activeV3d
+                        && activeV3d.DisplayStyle == DisplayStyle.Realistic;
+                }
+                catch
+                {
+                    LastActiveViewWasRealistic = false;
+                }
+
                 try
                 {
                     uidoc.RefreshActiveView();
@@ -530,7 +929,10 @@ namespace BIMIssueManager.AddIn.Revit.Spatial
             {
                 try
                 {
-                    uiApp?.ActiveUIDocument?.RefreshActiveView();
+                    var uidoc = uiApp?.ActiveUIDocument;
+                    LastActiveViewWasRealistic = uidoc?.ActiveView is View3D activeV3d
+                        && activeV3d.DisplayStyle == DisplayStyle.Realistic;
+                    uidoc?.RefreshActiveView();
                 }
                 catch
                 {

@@ -609,6 +609,69 @@ namespace BIMIssueManager.AddIn.Infrastructure.Spatial
             return true;
         }
 
+        public static CoordinateSystemMode SelectCoordinateModeForModelExtents(
+            Issue issue,
+            CoordinateSystemMode preferredMode,
+            AffineTransform3D sharedToInternalFeet,
+            SpatialBoundingBox3D? modelExtentsInternalFeet,
+            out bool usedOppositeFallback,
+            double marginFeet = 100.0)
+        {
+            usedOppositeFallback = false;
+            if (issue == null
+                || !modelExtentsInternalFeet.HasValue
+                || !TryComputeIssueTargetCenterMeters(issue, out var centerMeters))
+            {
+                return preferredMode;
+            }
+
+            var ext = modelExtentsInternalFeet.Value;
+            var rawFeet = MetersToFeet(centerMeters.X, centerMeters.Y, centerMeters.Z);
+            var preferredFeet = preferredMode == CoordinateSystemMode.Shared
+                ? TransformPoint3D(sharedToInternalFeet, rawFeet)
+                : rawFeet;
+
+            if (IsPointNearExtents(preferredFeet, ext, marginFeet))
+            {
+                return preferredMode;
+            }
+
+            var oppositeMode = preferredMode == CoordinateSystemMode.Shared
+                ? CoordinateSystemMode.ProjectInternal
+                : CoordinateSystemMode.Shared;
+            var oppositeFeet = oppositeMode == CoordinateSystemMode.Shared
+                ? TransformPoint3D(sharedToInternalFeet, rawFeet)
+                : rawFeet;
+
+            if (IsPointNearExtents(oppositeFeet, ext, marginFeet))
+            {
+                usedOppositeFallback = true;
+                return oppositeMode;
+            }
+
+            return preferredMode;
+        }
+
+        private static bool IsPointNearExtents(
+            SpatialPoint3D pointFeet,
+            SpatialBoundingBox3D extentsFeet,
+            double marginFeet)
+        {
+            if (!pointFeet.IsFinite || !extentsFeet.Min.IsFinite || !extentsFeet.Max.IsFinite)
+            {
+                return false;
+            }
+
+            var xyPad = Math.Max(10.0, marginFeet);
+            var zPad = xyPad * 1.5;
+            return pointFeet.X >= extentsFeet.Min.X - xyPad
+                && pointFeet.X <= extentsFeet.Max.X + xyPad
+                && pointFeet.Y >= extentsFeet.Min.Y - xyPad
+                && pointFeet.Y <= extentsFeet.Max.Y + xyPad
+                && pointFeet.Z >= extentsFeet.Min.Z - zPad
+                && pointFeet.Z <= extentsFeet.Max.Z + zPad;
+        }
+
         public static Guid? FindNearestPushpin(
             IReadOnlyList<PushpinMarker3D> pins,
             SpatialPoint3D pickedPointFeet,
@@ -629,17 +692,12 @@ namespace BIMIssueManager.AddIn.Infrastructure.Spatial
                     continue;
                 }
 
-                var baseDelta = pickedPointFeet.Subtract(pin.PositionFeet);
-                var baseDistSq = baseDelta.Dot(baseDelta);
+                var dx = pickedPointFeet.X - pin.PositionFeet.X;
+                var dy = pickedPointFeet.Y - pin.PositionFeet.Y;
+                var clampedZ = Math.Max(pin.PositionFeet.Z, Math.Min(pin.PositionFeet.Z + 0.85, pickedPointFeet.Z));
+                var dz = pickedPointFeet.Z - clampedZ;
 
-                var headCenter = new SpatialPoint3D(
-                    pin.PositionFeet.X,
-                    pin.PositionFeet.Y,
-                    pin.PositionFeet.Z + 3.5);
-                var headDelta = pickedPointFeet.Subtract(headCenter);
-                var headDistSq = headDelta.Dot(headDelta);
-
-                var minDistSq = Math.Min(baseDistSq, headDistSq);
+                var minDistSq = (dx * dx) + (dy * dy) + (dz * dz);
                 if (minDistSq <= bestDistSq)
                 {
                     bestDistSq = minDistSq;

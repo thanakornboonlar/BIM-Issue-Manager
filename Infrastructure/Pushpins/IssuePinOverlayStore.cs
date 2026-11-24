@@ -147,7 +147,8 @@ namespace BIMIssueManager.AddIn.Infrastructure.Pushpins
     {
         public const string RenderPluginId = "BIMIssueManagerPushpinRender.BIMI";
         public const string PinToolPluginId = "BIMIssueManagerPinTool.BIMI";
-        public const double DefaultPinHitRadiusPixels = 15.0;
+        public const double DefaultPinHitRadiusPixels = 16.0;
+        public const double PinHeadCenterOffsetY = 27.0;
 
         private static readonly object SyncRoot = new object();
         private static IReadOnlyList<IssuePinEntry> _pins = Array.Empty<IssuePinEntry>();
@@ -875,7 +876,19 @@ namespace BIMIssueManager.AddIn.Infrastructure.Pushpins
                 return false;
             }
 
-            double radiusSquared = hitRadius * hitRadius;
+            double scaleMult = 1.0;
+            try
+            {
+                scaleMult = (Loc.GetCurrentSettings()?.GetPinScaleMultiplier()) ?? 1.0;
+            }
+            catch
+            {
+                scaleMult = 1.0;
+            }
+
+            double effectiveHitRadius = hitRadius * scaleMult;
+            double headOffset = PinHeadCenterOffsetY * scaleMult;
+            double radiusSquared = effectiveHitRadius * effectiveHitRadius;
             double bestDepth = double.PositiveInfinity;
             double bestDistanceSquared = double.PositiveInfinity;
 
@@ -888,7 +901,10 @@ namespace BIMIssueManager.AddIn.Infrastructure.Pushpins
                 }
 
                 double dx = candidate.ScreenX - screenX;
-                double dy = candidate.ScreenY - screenY;
+                double minY = candidate.ScreenY;
+                double maxY = candidate.ScreenY + headOffset;
+                double clampedY = screenY < minY ? minY : (screenY > maxY ? maxY : screenY);
+                double dy = clampedY - screenY;
                 double distSq = (dx * dx) + (dy * dy);
                 if (distSq > radiusSquared)
                 {
@@ -1076,16 +1092,18 @@ namespace BIMIssueManager.AddIn.Infrastructure.Pushpins
                 out outZ);
         }
 
-        public static bool TryCaptureManualPinPoint(
+        public static bool TryPickViewportSurfaceItem(
             Document document,
             out double x,
             out double y,
             out double z,
+            out ModelItem hitItem,
             out string sourceLabel)
         {
             x = 0;
             y = 0;
             z = 0;
+            hitItem = null;
             sourceLabel = null;
 
             if (document == null || document.IsClear)
@@ -1105,6 +1123,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.Pushpins
                         x = bounds.Center.X;
                         y = bounds.Center.Y;
                         z = bounds.Center.Z;
+                        hitItem = selectedItems[0];
                         sourceLabel = Loc.Text("selected elements", "วัตถุที่เลือก");
                         return true;
                     }
@@ -1115,20 +1134,41 @@ namespace BIMIssueManager.AddIn.Infrastructure.Pushpins
                 // Fall back to viewport center raycast.
             }
 
-            // Priority 2: Raycast surface point at center of active view
+            // Priority 2: Raycast surface point at center of active view (with small spiral offsets)
             try
             {
                 View view = document.ActiveView;
                 if (view != null && !view.IsDisposed && view.Width > 0 && view.Height > 0)
                 {
-                    PickItemResult pick = view.PickItemFromPoint(view.Width / 2, view.Height / 2);
-                    if (pick?.Point != null && IsFinitePoint(pick.Point))
+                    int cx = view.Width / 2;
+                    int cy = view.Height / 2;
+                    int[,] offsets =
                     {
-                        x = pick.Point.X;
-                        y = pick.Point.Y;
-                        z = pick.Point.Z;
-                        sourceLabel = Loc.Text("viewport target", "จุดเป้าหมายกลางหน้าจอ");
-                        return true;
+                        { 0, 0 },
+                        { 0, -24 },
+                        { 0, 24 },
+                        { -24, 0 },
+                        { 24, 0 },
+                        { -48, -32 },
+                        { 48, -32 },
+                        { -48, 32 },
+                        { 48, 32 }
+                    };
+
+                    for (int i = 0; i < offsets.GetLength(0); i++)
+                    {
+                        int px = Math.Max(1, Math.Min(view.Width - 2, cx + offsets[i, 0]));
+                        int py = Math.Max(1, Math.Min(view.Height - 2, cy + offsets[i, 1]));
+                        PickItemResult pick = view.PickItemFromPoint(px, py);
+                        if (pick?.Point != null && IsFinitePoint(pick.Point))
+                        {
+                            x = pick.Point.X;
+                            y = pick.Point.Y;
+                            z = pick.Point.Z;
+                            hitItem = pick.ModelItem;
+                            sourceLabel = Loc.Text("viewport target", "จุดเป้าหมายกลางหน้าจอ");
+                            return true;
+                        }
                     }
                 }
             }
@@ -1155,6 +1195,16 @@ namespace BIMIssueManager.AddIn.Infrastructure.Pushpins
             }
 
             return false;
+        }
+
+        public static bool TryCaptureManualPinPoint(
+            Document document,
+            out double x,
+            out double y,
+            out double z,
+            out string sourceLabel)
+        {
+            return TryPickViewportSurfaceItem(document, out x, out y, out z, out _, out sourceLabel);
         }
 
         public static void RequestOverlayRedraw(Document document)

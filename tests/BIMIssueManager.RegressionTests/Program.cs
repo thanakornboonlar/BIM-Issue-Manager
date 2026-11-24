@@ -93,6 +93,7 @@ namespace BIMIssueManager.RegressionTests
             RunPure("ActivityReadStateStore tracks peer unread badges and self actors", TestActivityReadStateStore);
             RunPure("TeamActivityForm initializes, paints, and disposes cleanly", TestTeamActivityFormLifecycle);
             RunPure("IssueEditorForm assignee and watchers picker menus survive selection without ObjectDisposedException", TestIssueEditorFormPickerMenus);
+            RunPure("SettingsForm renders unclipped Selected, Normal, and Manage Team buttons in EN and TH", TestSettingsFormButtonBounds);
             RunSqlite("Team activity feed queries creation, status, local comments, and synced comments", TestTeamActivityQueries);
             Console.WriteLine("RESULT: " + _passed + " passed, " + _failed + " failed");
             return _failed == 0 && _passed > 0 ? 0 : 1;
@@ -577,6 +578,78 @@ namespace BIMIssueManager.RegressionTests
             True(latestMap.TryGetValue(issue.Id, out var latest), "Latest summary exists");
             Equal(TeamActivityKind.CommentAdded, latest.Kind);
             Equal("Suda", latest.Actor);
+        }
+
+        private static void TestSettingsFormButtonBounds()
+        {
+            Exception threadError = null;
+            var sta = new System.Threading.Thread(() =>
+            {
+                var savedSettings = BIMIssueManager.AddIn.Presentation.Localization.Loc.GetCurrentSettings().Clone();
+                try
+                {
+                    foreach (var lang in new[] { AppLanguage.English, AppLanguage.Thai })
+                    {
+                        var langSettings = savedSettings.Clone();
+                        langSettings.Language = lang;
+                        BIMIssueManager.AddIn.Presentation.Localization.Loc.ApplySettings(langSettings, persist: false);
+
+                        using var form = new SettingsForm(initialTabIndex: 2);
+                        form.Show();
+                        System.Windows.Forms.Application.DoEvents();
+
+                        var selBtn = form.PinPreviewSelectedButtonForTest;
+                        var normBtn = form.PinPreviewNormalButtonForTest;
+                        True(selBtn != null && selBtn.Parent != null, "Selected button exists (" + lang + ")");
+                        True(selBtn.Left >= 0 && selBtn.Right <= selBtn.Parent.ClientSize.Width,
+                            $"Selected button unclipped in parent ({lang}): Left={selBtn.Left}, Right={selBtn.Right}, ParentW={selBtn.Parent.ClientSize.Width}");
+                        True(normBtn.Left >= 0 && normBtn.Right <= normBtn.Parent.ClientSize.Width,
+                            $"Normal button unclipped in parent ({lang}): Left={normBtn.Left}, Right={normBtn.Right}, ParentW={normBtn.Parent.ClientSize.Width}");
+
+                        var selTextW = System.Windows.Forms.TextRenderer.MeasureText(
+                            selBtn.Text,
+                            selBtn.Font,
+                            new System.Drawing.Size(int.MaxValue, int.MaxValue),
+                            System.Windows.Forms.TextFormatFlags.NoPrefix).Width;
+                        True(selBtn.ClientSize.Width >= selTextW,
+                            $"Selected button text fits ({lang}): TextW={selTextW}, ClientW={selBtn.ClientSize.Width}");
+
+                        // Switch to Identity & Team tab (index 3)
+                        form.MainTabControlForTest.SelectedIndex = 3;
+                        System.Windows.Forms.Application.DoEvents();
+
+                        var mgrBtn = form.ManageTeamButtonForTest;
+                        True(mgrBtn != null && mgrBtn.Parent != null && !mgrBtn.UseMnemonic, "Manage Team button exists with UseMnemonic=false (" + lang + ")");
+                        True(mgrBtn.Left >= 0 && mgrBtn.Right <= mgrBtn.Parent.ClientSize.Width,
+                            $"Manage Team button unclipped in parent ({lang}): Left={mgrBtn.Left}, Right={mgrBtn.Right}, ParentW={mgrBtn.Parent.ClientSize.Width}");
+
+                        var mgrTextW = System.Windows.Forms.TextRenderer.MeasureText(
+                            mgrBtn.Text,
+                            mgrBtn.Font,
+                            new System.Drawing.Size(int.MaxValue, int.MaxValue),
+                            System.Windows.Forms.TextFormatFlags.NoPrefix).Width;
+                        True(mgrBtn.ClientSize.Width >= mgrTextW,
+                            $"Manage Team button text fits ({lang}): TextW={mgrTextW}, ClientW={mgrBtn.ClientSize.Width}");
+
+                        form.Close();
+                    }
+                }
+                catch (Exception ex)
+                {
+                    threadError = ex;
+                }
+                finally
+                {
+                    BIMIssueManager.AddIn.Presentation.Localization.Loc.ApplySettings(savedSettings, persist: false);
+                }
+            });
+            sta.SetApartmentState(System.Threading.ApartmentState.STA);
+            sta.Start();
+            sta.Join();
+            if (threadError != null)
+            {
+                throw new Exception("SettingsForm button bounds test failed: " + threadError.Message, threadError);
+            }
         }
 
         private static void RunPure(string name, Action test) => RunCase(Suite.Pure, name, test);

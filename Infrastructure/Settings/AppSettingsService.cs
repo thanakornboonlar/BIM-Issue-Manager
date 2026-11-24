@@ -110,6 +110,71 @@ namespace BIMIssueManager.AddIn.Infrastructure.Settings
                     settings.DefaultPushpinDistanceMeters = parsedDist;
                 }
 
+                var pinShapeText = root["PinShapeStyle"]?.InnerText?.Trim();
+                if (!string.IsNullOrWhiteSpace(pinShapeText)
+                    && Enum.TryParse(pinShapeText, true, out PushpinShapeStyle parsedShape))
+                {
+                    settings.PinShapeStyle = parsedShape;
+                }
+
+                var pinSizeText = root["PinSizePreset"]?.InnerText?.Trim();
+                if (!string.IsNullOrWhiteSpace(pinSizeText)
+                    && Enum.TryParse(pinSizeText, true, out PushpinSizePreset parsedSize))
+                {
+                    settings.PinSizePreset = parsedSize;
+                }
+
+                var pinLabelText = root["PinLabelFormat"]?.InnerText?.Trim();
+                if (!string.IsNullOrWhiteSpace(pinLabelText)
+                    && Enum.TryParse(pinLabelText, true, out PushpinLabelFormat parsedLabel))
+                {
+                    settings.PinLabelFormat = parsedLabel;
+                }
+
+                var pinReticleText = root["PinShowCrosshairReticle"]?.InnerText?.Trim();
+                if (!string.IsNullOrWhiteSpace(pinReticleText)
+                    && bool.TryParse(pinReticleText, out bool parsedReticle))
+                {
+                    settings.PinShowCrosshairReticle = parsedReticle;
+                }
+
+                var pinBillboardText = root["PinBillboardFaceCamera"]?.InnerText?.Trim();
+                if (!string.IsNullOrWhiteSpace(pinBillboardText)
+                    && bool.TryParse(pinBillboardText, out bool parsedBillboard))
+                {
+                    settings.PinBillboardFaceCamera = parsedBillboard;
+                }
+
+                var pinOpenHex = root["PinStatusOpenColorHex"]?.InnerText?.Trim();
+                if (!string.IsNullOrWhiteSpace(pinOpenHex))
+                {
+                    settings.PinStatusOpenColorHex = pinOpenHex;
+                }
+
+                var pinInProgHex = root["PinStatusInProgressColorHex"]?.InnerText?.Trim();
+                if (!string.IsNullOrWhiteSpace(pinInProgHex))
+                {
+                    settings.PinStatusInProgressColorHex = pinInProgHex;
+                }
+
+                var pinInReviewHex = root["PinStatusInReviewColorHex"]?.InnerText?.Trim();
+                if (!string.IsNullOrWhiteSpace(pinInReviewHex))
+                {
+                    settings.PinStatusInReviewColorHex = pinInReviewHex;
+                }
+
+                var pinPendingHex = root["PinStatusPendingColorHex"]?.InnerText?.Trim();
+                if (!string.IsNullOrWhiteSpace(pinPendingHex))
+                {
+                    settings.PinStatusPendingColorHex = pinPendingHex;
+                }
+
+                var pinClosedHex = root["PinStatusClosedColorHex"]?.InnerText?.Trim();
+                if (!string.IsNullOrWhiteSpace(pinClosedHex))
+                {
+                    settings.PinStatusClosedColorHex = pinClosedHex;
+                }
+
                 settings.ReportProjectName = root["ReportProjectName"]?.InnerText ?? string.Empty;
                 settings.ReportDocumentCode = root["ReportDocumentCode"]?.InnerText ?? string.Empty;
                 settings.ReportPreparedBy = root["ReportPreparedBy"]?.InnerText ?? string.Empty;
@@ -230,6 +295,16 @@ namespace BIMIssueManager.AddIn.Infrastructure.Settings
                         settings.DefaultPushpinDistanceMeters.HasValue
                             ? settings.DefaultPushpinDistanceMeters.Value.ToString("G", CultureInfo.InvariantCulture)
                             : string.Empty);
+                    writer.WriteElementString("PinShapeStyle", settings.PinShapeStyle.ToString());
+                    writer.WriteElementString("PinSizePreset", settings.PinSizePreset.ToString());
+                    writer.WriteElementString("PinLabelFormat", settings.PinLabelFormat.ToString());
+                    writer.WriteElementString("PinShowCrosshairReticle", settings.PinShowCrosshairReticle ? "true" : "false");
+                    writer.WriteElementString("PinBillboardFaceCamera", settings.PinBillboardFaceCamera ? "true" : "false");
+                    writer.WriteElementString("PinStatusOpenColorHex", settings.PinStatusOpenColorHex);
+                    writer.WriteElementString("PinStatusInProgressColorHex", settings.PinStatusInProgressColorHex);
+                    writer.WriteElementString("PinStatusInReviewColorHex", settings.PinStatusInReviewColorHex);
+                    writer.WriteElementString("PinStatusPendingColorHex", settings.PinStatusPendingColorHex);
+                    writer.WriteElementString("PinStatusClosedColorHex", settings.PinStatusClosedColorHex);
                     writer.WriteElementString("ReportProjectName", settings.ReportProjectName ?? string.Empty);
                     writer.WriteElementString("ReportDocumentCode", settings.ReportDocumentCode ?? string.Empty);
                     writer.WriteElementString("ReportPreparedBy", settings.ReportPreparedBy ?? string.Empty);
