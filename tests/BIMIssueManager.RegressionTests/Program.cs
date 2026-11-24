@@ -97,6 +97,7 @@ namespace BIMIssueManager.RegressionTests
             RunPure("TeamDirectoryService resolves canonical member names, badges, and picker labels", TestTeamDirectoryMemberResolution);
             RunPure("BatchEditForm and TemplateManagerForm Pick buttons render unclipped in EN and TH", TestBatchAndTemplatePickButtonBounds);
             RunSqlite("ReportBuilderForm PreparedBy Pick button renders unclipped in EN and TH", TestReportBuilderPickButtonBounds);
+            RunSqlite("IssueManagerControl Batch Action Bar keeps uniform 28px height and More overflow", TestBatchActionBarResponsiveOverflow);
             RunSqlite("Team activity feed queries creation, status, local comments, and synced comments", TestTeamActivityQueries);
             Console.WriteLine("RESULT: " + _passed + " passed, " + _failed + " failed");
             return _failed == 0 && _passed > 0 ? 0 : 1;
@@ -713,10 +714,13 @@ namespace BIMIssueManager.RegressionTests
                         {
                             batch.Show();
                             System.Windows.Forms.Application.DoEvents();
-                            var pickAssignee = (System.Windows.Forms.Button)typeof(BatchEditForm).GetField("_pickAssigneeButton", flags).GetValue(batch);
+                            True(typeof(BatchEditForm).GetField("_pickAssigneeButton", flags) == null, "BatchEdit has no redundant Assignee Pick button");
+                            var watchersBox = (System.Windows.Forms.TextBox)typeof(BatchEditForm).GetField("_addWatchersTextBox", flags).GetValue(batch);
                             var pickWatchers = (System.Windows.Forms.Button)typeof(BatchEditForm).GetField("_pickWatchersButton", flags).GetValue(batch);
-                            AssertButtonUnclipped(pickAssignee, "BatchEdit PickAssignee (" + lang + ")");
+                            Equal(lang == AppLanguage.Thai ? "เลือกผู้ติดตาม" : "Pick Watchers", pickWatchers.Text);
                             AssertButtonUnclipped(pickWatchers, "BatchEdit PickWatchers (" + lang + ")");
+                            Equal(watchersBox.Height, pickWatchers.Height);
+                            Equal(watchersBox.Top, pickWatchers.Top);
                             batch.Close();
                         }
 
@@ -724,10 +728,16 @@ namespace BIMIssueManager.RegressionTests
                         {
                             tpl.Show();
                             System.Windows.Forms.Application.DoEvents();
+                            var assigneeBox = (System.Windows.Forms.TextBox)typeof(TemplateManagerForm).GetField("_assigneeTextBox", flags).GetValue(tpl);
+                            var watchersBox = (System.Windows.Forms.TextBox)typeof(TemplateManagerForm).GetField("_watchersTextBox", flags).GetValue(tpl);
                             var pickAssignee = (System.Windows.Forms.Button)typeof(TemplateManagerForm).GetField("_pickAssigneeButton", flags).GetValue(tpl);
                             var pickWatchers = (System.Windows.Forms.Button)typeof(TemplateManagerForm).GetField("_pickWatchersButton", flags).GetValue(tpl);
+                            Equal(lang == AppLanguage.Thai ? "เลือก..." : "Pick...", pickAssignee.Text);
+                            Equal(lang == AppLanguage.Thai ? "เลือก..." : "Pick...", pickWatchers.Text);
                             AssertButtonUnclipped(pickAssignee, "Template PickAssignee (" + lang + ")");
                             AssertButtonUnclipped(pickWatchers, "Template PickWatchers (" + lang + ")");
+                            Equal(assigneeBox.Height, pickAssignee.Height);
+                            Equal(watchersBox.Height, pickWatchers.Height);
                             tpl.Close();
                         }
                     }
@@ -781,8 +791,11 @@ namespace BIMIssueManager.RegressionTests
                         reportForm.Show();
                         System.Windows.Forms.Application.DoEvents();
 
+                        var preparedByBox = (System.Windows.Forms.TextBox)typeof(ReportBuilderForm).GetField("_preparedByTextBox", flags).GetValue(reportForm);
                         var pickPreparedBy = (System.Windows.Forms.Button)typeof(ReportBuilderForm).GetField("_pickPreparedByButton", flags).GetValue(reportForm);
+                        Equal(lang == AppLanguage.Thai ? "เลือก..." : "Pick...", pickPreparedBy.Text);
                         AssertButtonUnclipped(pickPreparedBy, "ReportBuilder PickPreparedBy (" + lang + ")");
+                        Equal(preparedByBox.Height, pickPreparedBy.Height);
                         reportForm.Close();
                     }
                 }
@@ -801,6 +814,97 @@ namespace BIMIssueManager.RegressionTests
             if (threadError != null)
             {
                 throw new Exception("ReportBuilder Pick bounds test failed: " + threadError.Message, threadError);
+            }
+        }
+
+        private static void TestBatchActionBarResponsiveOverflow(Scope scope)
+        {
+            var i1 = new Issue("Issue 1", "Body", IssueStatus.Open, IssuePriority.Normal, "Wichai");
+            var i2 = new Issue("Issue 2", "Body", IssueStatus.Open, IssuePriority.High, "Suda");
+            scope.Database.Add(i1);
+            scope.Database.Add(i2);
+
+            Exception threadError = null;
+            var sta = new System.Threading.Thread(() =>
+            {
+                var savedSettings = BIMIssueManager.AddIn.Presentation.Localization.Loc.GetCurrentSettings().Clone();
+                try
+                {
+                    var flags = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic;
+                    foreach (var lang in new[] { AppLanguage.English, AppLanguage.Thai })
+                    {
+                        var langSettings = savedSettings.Clone();
+                        langSettings.Language = lang;
+                        BIMIssueManager.AddIn.Presentation.Localization.Loc.ApplySettings(langSettings, persist: false);
+
+                        using var host = new System.Windows.Forms.Form { ClientSize = new System.Drawing.Size(390, 620) };
+                        using var ctrl = new IssueManagerControl(scope.Database, "test-model.nwf", scope.ModelKey)
+                        {
+                            Dock = System.Windows.Forms.DockStyle.Fill
+                        };
+                        host.Controls.Add(ctrl);
+                        host.Show();
+                        System.Windows.Forms.Application.DoEvents();
+
+                        var checkedIds = (System.Collections.Generic.HashSet<Guid>)typeof(IssueManagerControl).GetField("_checkedIssueIds", flags).GetValue(ctrl);
+                        checkedIds.Add(i1.Id);
+                        checkedIds.Add(i2.Id);
+                        typeof(IssueManagerControl).GetMethod("UpdateBatchBarState", flags).Invoke(ctrl, null);
+                        System.Windows.Forms.Application.DoEvents();
+
+                        var batchBar = (System.Windows.Forms.Panel)typeof(IssueManagerControl).GetField("_batchActionBar", flags).GetValue(ctrl);
+                        var countBadge = (System.Windows.Forms.Label)typeof(IssueManagerControl).GetField("_batchCountBadge", flags).GetValue(ctrl);
+                        var editBtn = (System.Windows.Forms.Button)typeof(IssueManagerControl).GetField("_batchEditButton", flags).GetValue(ctrl);
+                        var publishBtn = (System.Windows.Forms.Button)typeof(IssueManagerControl).GetField("_batchPublishButton", flags).GetValue(ctrl);
+                        var reportBtn = (System.Windows.Forms.Button)typeof(IssueManagerControl).GetField("_batchReportButton", flags).GetValue(ctrl);
+                        var deleteBtn = (System.Windows.Forms.Button)typeof(IssueManagerControl).GetField("_batchDeleteButton", flags).GetValue(ctrl);
+                        var clearBtn = (System.Windows.Forms.Button)typeof(IssueManagerControl).GetField("_batchClearButton", flags).GetValue(ctrl);
+                        var moreBtn = (System.Windows.Forms.Button)typeof(IssueManagerControl).GetField("_batchMoreButton", flags).GetValue(ctrl);
+
+                        True(batchBar.Visible, "Batch bar visible when issues checked (" + lang + ")");
+                        Equal(28, countBadge.Height);
+                        Equal(28, editBtn.Height);
+                        Equal(countBadge.Top, editBtn.Top);
+                        True(moreBtn.Visible, "More button visible at narrow 390px width (" + lang + ")");
+                        Equal(28, moreBtn.Height);
+                        Equal(countBadge.Top, moreBtn.Top);
+                        True(batchBar.Height <= 46, $"Batch bar stays single-row at 390px ({lang}): Height={batchBar.Height}");
+
+                        moreBtn.PerformClick();
+                        System.Windows.Forms.Application.DoEvents();
+                        var moreMenu = (System.Windows.Forms.ContextMenuStrip)typeof(IssueManagerControl).GetField("_batchMoreMenu", flags).GetValue(ctrl);
+                        True(moreMenu != null && !moreMenu.IsDisposed && moreMenu.Items.Count > 0, "Batch More menu populated (" + lang + ")");
+                        moreMenu.Close();
+
+                        // Expand to wide 820px and verify all buttons fit with More hidden
+                        host.ClientSize = new System.Drawing.Size(820, 620);
+                        System.Windows.Forms.Application.DoEvents();
+                        True(!moreBtn.Visible, "More button hidden at wide 820px (" + lang + ")");
+                        foreach (var btn in new[] { editBtn, publishBtn, reportBtn, deleteBtn, clearBtn })
+                        {
+                            True(btn.Visible, btn.Text + " visible at 820px (" + lang + ")");
+                            Equal(28, btn.Height);
+                            Equal(countBadge.Top, btn.Top);
+                        }
+
+                        host.Close();
+                    }
+                }
+                catch (Exception ex)
+                {
+                    threadError = ex;
+                }
+                finally
+                {
+                    BIMIssueManager.AddIn.Presentation.Localization.Loc.ApplySettings(savedSettings, persist: false);
+                }
+            });
+            sta.SetApartmentState(System.Threading.ApartmentState.STA);
+            sta.Start();
+            True(sta.Join(TimeSpan.FromSeconds(25)), "Batch Action Bar STA test completed in time");
+            if (threadError != null)
+            {
+                throw new Exception("Batch Action Bar overflow test failed: " + threadError.Message, threadError);
             }
         }
 

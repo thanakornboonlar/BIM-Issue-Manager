@@ -394,6 +394,7 @@ namespace BIMIssueManager.AddIn.Presentation.Localization
                 ["Batch.ApplyRootCause"] = "Root cause",
                 ["Batch.ApplyVisibility"] = "Visibility",
                 ["Batch.AddWatcher"] = "Add watcher(s)",
+                ["Batch.PickWatchers"] = "Pick Watchers",
                 ["Batch.Published"] = "Published",
                 ["Batch.Draft"] = "Draft",
                 ["Batch.UpdatedNotice"] = "Updated {0} issue(s).",

@@ -1453,10 +1453,12 @@ namespace BIMIssueManager.AddIn.Presentation
             if (_batchReportButton != null) _batchReportButton.Text = Loc.Get("Batch.ReportSelected");
             if (_batchDeleteButton != null) _batchDeleteButton.Text = Loc.Get("Batch.DeleteSelected");
             if (_batchClearButton != null) _batchClearButton.Text = Loc.Get("Batch.Clear");
+            if (_batchMoreButton != null) _batchMoreButton.Text = Loc.Get("Filter.More");
             RefreshSavedViewsBar();
             UpdateBatchBarState();
             UpdateClashOverrideButtons(_bindingSource.Current as Issue);
             UpdateToolbarOverflowLayout(GetCurrentResponsiveWidth());
+            UpdateBatchOverflowLayout(GetCurrentResponsiveWidth());
         }
 
         private void UpdateAllFilterButtonTexts()
@@ -1568,6 +1570,7 @@ namespace BIMIssueManager.AddIn.Presentation
                 DisposeSavedViewsMoreMenu();
                 DisposeMoreFiltersMenu();
                 DisposeDetailsMoreMenu();
+                DisposeBatchMoreMenu();
 
                 _toolTipDisposed = true;
                 try { _toolTip.Dispose(); } catch { }
@@ -5461,6 +5464,8 @@ namespace BIMIssueManager.AddIn.Presentation
                 var hasDrafts = checkedIssues.Any(issue => !issue.IsPublished);
                 _batchPublishButton.Enabled = canWrite && hasDrafts;
             }
+
+            UpdateBatchOverflowLayout(GetCurrentResponsiveWidth());
 
             _issuesGrid?.Invalidate();
             _issueCardList?.Invalidate();

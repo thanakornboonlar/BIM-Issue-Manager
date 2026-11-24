@@ -22,7 +22,6 @@ namespace BIMIssueManager.AddIn.Presentation
         private readonly ComboBox _priorityCombo;
         private readonly CheckBox _enableAssigneeCheck;
         private readonly ComboBox _assigneeCombo;
-        private readonly Button _pickAssigneeButton;
         private readonly CheckBox _enableDueDateCheck;
         private readonly DateTimePicker _dueDatePicker;
         private readonly CheckBox _clearDueDateCheck;
@@ -34,7 +33,6 @@ namespace BIMIssueManager.AddIn.Presentation
         private readonly TextBox _auditPreviewBox;
         private readonly Button _applyButton;
         private readonly Button _cancelButton;
-        private ContextMenuStrip _assigneePickerMenu;
         private ContextMenuStrip _watchersPickerMenu;
 
         public IList<Issue> UpdatedIssues { get; private set; }
@@ -113,8 +111,6 @@ namespace BIMIssueManager.AddIn.Presentation
             {
                 _assigneeCombo.Items.Add(member);
             }
-            _pickAssigneeButton = TeamDirectoryPickerHelper.CreatePickButton();
-            _pickAssigneeButton.Enabled = false;
 
             _enableDueDateCheck = CreateFieldToggle("Batch.ApplyDueDate");
             _dueDatePicker = new DateTimePicker
@@ -150,7 +146,7 @@ namespace BIMIssueManager.AddIn.Presentation
                 Enabled = false,
                 Dock = DockStyle.Fill
             };
-            _pickWatchersButton = TeamDirectoryPickerHelper.CreatePickButton();
+            _pickWatchersButton = TeamDirectoryPickerHelper.CreatePickButton("Batch.PickWatchers");
             _pickWatchersButton.Enabled = false;
 
             _auditPreviewBox = new TextBox
@@ -238,7 +234,6 @@ namespace BIMIssueManager.AddIn.Presentation
             _enableAssigneeCheck.CheckedChanged += (s, e) =>
             {
                 _assigneeCombo.Enabled = _enableAssigneeCheck.Checked;
-                _pickAssigneeButton.Enabled = _enableAssigneeCheck.Checked;
                 UpdateAuditPreview();
             };
             _enableDueDateCheck.CheckedChanged += (s, e) =>
@@ -264,17 +259,6 @@ namespace BIMIssueManager.AddIn.Presentation
                 UpdateAuditPreview();
             };
 
-            _pickAssigneeButton.Click += (s, e) =>
-            {
-                TeamDirectoryPickerHelper.ShowSingleMemberPicker(
-                    ref _assigneePickerMenu,
-                    _pickAssigneeButton,
-                    _assigneeCombo.Text,
-                    _knownTeamMembers,
-                    (matched, name) => _assigneeCombo.Text = name,
-                    includeClearOption: true,
-                    clearLabel: Loc.Get("Common.Unassigned"));
-            };
             _pickWatchersButton.Click += (s, e) =>
             {
                 TeamDirectoryPickerHelper.ShowMultiMemberPicker(
@@ -425,10 +409,6 @@ namespace BIMIssueManager.AddIn.Presentation
             dueRow.Controls.Add(_dueDatePicker);
             dueRow.Controls.Add(_clearDueDateCheck);
 
-            var assigneeRow = TeamDirectoryPickerHelper.WrapInputWithPickButton(
-                _assigneeCombo,
-                _pickAssigneeButton,
-                UiTheme.Surface);
             var watchersRow = TeamDirectoryPickerHelper.WrapInputWithPickButton(
                 _addWatchersTextBox,
                 _pickWatchersButton,
@@ -436,7 +416,7 @@ namespace BIMIssueManager.AddIn.Presentation
 
             AddFieldRow(grid, 0, _enableStatusCheck, _statusCombo);
             AddFieldRow(grid, 1, _enablePriorityCheck, _priorityCombo);
-            AddFieldRow(grid, 2, _enableAssigneeCheck, assigneeRow);
+            AddFieldRow(grid, 2, _enableAssigneeCheck, _assigneeCombo);
             AddFieldRow(grid, 3, _enableDueDateCheck, dueRow);
             AddFieldRow(grid, 4, _enableVisibilityCheck, _visibilityCombo);
             AddFieldRow(grid, 5, _enableAddWatcherCheck, watchersRow);
@@ -648,8 +628,6 @@ namespace BIMIssueManager.AddIn.Presentation
         {
             if (disposing)
             {
-                _assigneePickerMenu?.Dispose();
-                _assigneePickerMenu = null;
                 _watchersPickerMenu?.Dispose();
                 _watchersPickerMenu = null;
             }

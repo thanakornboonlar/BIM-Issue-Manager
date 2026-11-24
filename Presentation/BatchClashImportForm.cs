@@ -444,7 +444,7 @@ namespace BIMIssueManager.AddIn.Presentation
             defaultsFlow.Controls.Add(CreateInlineLabel(Loc.Text("Default Assignee:", "ผู้รับผิดชอบเริ่มต้น:")));
             _assigneeTextBox.Margin = new Padding(0, 3, 4, 0);
             defaultsFlow.Controls.Add(_assigneeTextBox);
-            _pickAssigneeButton.Margin = new Padding(0, 2, 12, 0);
+            _pickAssigneeButton.Margin = new Padding(0, 3, 12, 0);
             defaultsFlow.Controls.Add(_pickAssigneeButton);
 
             var defaultsRow2Flow = new FlowLayoutPanel
@@ -458,7 +458,7 @@ namespace BIMIssueManager.AddIn.Presentation
             defaultsRow2Flow.Controls.Add(CreateInlineLabel(Loc.Get("Editor.FieldWatchers") + ":"));
             _watchersTextBox.Margin = new Padding(0, 3, 4, 0);
             defaultsRow2Flow.Controls.Add(_watchersTextBox);
-            _pickWatchersButton.Margin = new Padding(0, 2, 14, 0);
+            _pickWatchersButton.Margin = new Padding(0, 3, 14, 0);
             defaultsRow2Flow.Controls.Add(_pickWatchersButton);
 
             _dueDateCheckBox.Margin = new Padding(0, 6, 4, 0);

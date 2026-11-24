@@ -33,6 +33,15 @@ namespace BIMIssueManager.AddIn.Presentation
             Attachments
         }
 
+        private enum BatchActionKind
+        {
+            Edit,
+            Publish,
+            Report,
+            Delete,
+            Clear
+        }
+
         private sealed class SavedViewOverflowEntry
         {
             public Control Control { get; set; }
@@ -60,6 +69,10 @@ namespace BIMIssueManager.AddIn.Presentation
         private Button _detailsMoreButton;
         private ContextMenuStrip _detailsMoreMenu;
         private readonly List<DetailActionKind> _hiddenDetailActions = new List<DetailActionKind>();
+        private FlowLayoutPanel _batchActionFlow;
+        private Button _batchMoreButton;
+        private ContextMenuStrip _batchMoreMenu;
+        private readonly List<BatchActionKind> _hiddenBatchActions = new List<BatchActionKind>();
         private bool _isCompactSearchRow;
         private Label _levelCaptionLabel;
         private Label _locationCaptionLabel;
@@ -425,14 +438,14 @@ namespace BIMIssueManager.AddIn.Presentation
                 }
             };
 
-            var flow = new FlowLayoutPanel
+            _batchActionFlow = new FlowLayoutPanel
             {
                 Dock = DockStyle.Top,
                 AutoSize = true,
                 AutoSizeMode = AutoSizeMode.GrowAndShrink,
                 BackColor = UiTheme.BrandSoft,
                 FlowDirection = FlowDirection.LeftToRight,
-                WrapContents = true,
+                WrapContents = false,
                 Margin = new Padding(0),
                 Padding = new Padding(0)
             };
@@ -442,68 +455,253 @@ namespace BIMIssueManager.AddIn.Presentation
                 AutoSize = true,
                 BackColor = UiTheme.Brand,
                 ForeColor = Color.White,
-                Font = UiTheme.SmallBoldFont,
-                Padding = new Padding(8, 4, 8, 4),
-                Margin = new Padding(0, 2, 8, 2),
+                Font = UiTheme.EmphasizedFont,
+                TextAlign = ContentAlignment.MiddleCenter,
+                Padding = new Padding(10, 0, 10, 0),
+                MinimumSize = new Size(0, 28),
+                MaximumSize = new Size(500, 28),
+                Margin = new Padding(0, 1, 6, 1),
                 UseMnemonic = false
             };
 
             _batchEditButton = new Button
             {
-                Text = Localization.Loc.Get("Batch.Edit"),
-                AutoSize = true,
-                AutoSizeMode = AutoSizeMode.GrowAndShrink,
-                MinimumSize = new Size(124, 26),
-                Margin = new Padding(0, 1, 6, 1)
+                Text = Localization.Loc.Get("Batch.Edit")
             };
             _batchEditButton.Click += BatchEditButton_Click;
 
             _batchPublishButton = new Button
             {
-                Text = Localization.Loc.Get("Batch.PublishDrafts"),
-                AutoSize = true,
-                Margin = new Padding(0, 1, 6, 1)
+                Text = Localization.Loc.Get("Batch.PublishDrafts")
             };
             _batchPublishButton.Click += BatchPublishButton_Click;
 
             _batchReportButton = new Button
             {
-                Text = Localization.Loc.Get("Batch.ReportSelected"),
-                AutoSize = true,
-                Margin = new Padding(0, 1, 6, 1)
+                Text = Localization.Loc.Get("Batch.ReportSelected")
             };
             _batchReportButton.Click += (s, e) => OpenReportBuilderDialog(ReportScope.Selected);
 
             _batchDeleteButton = new Button
             {
-                Text = Localization.Loc.Get("Batch.DeleteSelected"),
-                AutoSize = true,
-                Margin = new Padding(0, 1, 6, 1)
+                Text = Localization.Loc.Get("Batch.DeleteSelected")
             };
             _batchDeleteButton.Click += BatchDeleteButton_Click;
 
             _batchClearButton = new Button
             {
-                Text = Localization.Loc.Get("Batch.Clear"),
-                AutoSize = true,
-                Margin = new Padding(0, 1, 0, 1)
+                Text = Localization.Loc.Get("Batch.Clear")
             };
             _batchClearButton.Click += (s, e) => ClearCheckedIssues();
+
+            _batchMoreButton = new Button
+            {
+                Text = Localization.Loc.Get("Filter.More"),
+                Visible = false
+            };
+            _batchMoreButton.Click += BatchMoreButton_Click;
 
             UiTheme.StylePrimaryButton(_batchEditButton);
             UiTheme.StyleActionButton(_batchPublishButton);
             UiTheme.StyleActionButton(_batchReportButton);
             UiTheme.StyleDangerButton(_batchDeleteButton);
             UiTheme.StyleActionButton(_batchClearButton);
+            UiTheme.StyleActionButton(_batchMoreButton);
 
-            flow.Controls.Add(_batchCountBadge);
-            flow.Controls.Add(_batchEditButton);
-            flow.Controls.Add(_batchPublishButton);
-            flow.Controls.Add(_batchReportButton);
-            flow.Controls.Add(_batchDeleteButton);
-            flow.Controls.Add(_batchClearButton);
-            _batchActionBar.Controls.Add(flow);
+            StyleUniformBatchButton(_batchEditButton);
+            StyleUniformBatchButton(_batchPublishButton);
+            StyleUniformBatchButton(_batchReportButton);
+            StyleUniformBatchButton(_batchDeleteButton);
+            StyleUniformBatchButton(_batchClearButton);
+            StyleUniformBatchButton(_batchMoreButton, rightMargin: 0);
+
+            _batchActionFlow.Controls.Add(_batchCountBadge);
+            _batchActionFlow.Controls.Add(_batchEditButton);
+            _batchActionFlow.Controls.Add(_batchPublishButton);
+            _batchActionFlow.Controls.Add(_batchReportButton);
+            _batchActionFlow.Controls.Add(_batchDeleteButton);
+            _batchActionFlow.Controls.Add(_batchClearButton);
+            _batchActionFlow.Controls.Add(_batchMoreButton);
+            _batchActionBar.Controls.Add(_batchActionFlow);
             return _batchActionBar;
+        }
+
+        private static void StyleUniformBatchButton(Button button, int height = 28, int rightMargin = 6)
+        {
+            if (button == null)
+            {
+                return;
+            }
+
+            button.UseMnemonic = false;
+            button.AutoSize = true;
+            button.AutoSizeMode = AutoSizeMode.GrowAndShrink;
+            button.Padding = new Padding(8, 0, 8, 0);
+            button.MinimumSize = new Size(44, height);
+            button.MaximumSize = new Size(500, height);
+            button.Height = height;
+            button.Margin = new Padding(0, 1, rightMargin, 1);
+        }
+
+        private void UpdateBatchOverflowLayout(int availableWidth)
+        {
+            if (_batchActionBar == null || _batchActionFlow == null || _batchMoreButton == null || _batchCountBadge == null || availableWidth <= 0)
+            {
+                return;
+            }
+
+            var budget = Math.Max(100, availableWidth - _batchActionBar.Padding.Horizontal - 2);
+            var ordered = new (BatchActionKind Kind, Button Button)[]
+            {
+                (BatchActionKind.Edit, _batchEditButton),
+                (BatchActionKind.Publish, _batchPublishButton),
+                (BatchActionKind.Report, _batchReportButton),
+                (BatchActionKind.Delete, _batchDeleteButton),
+                (BatchActionKind.Clear, _batchClearButton)
+            };
+
+            var badgeWidth = MeasureOverflowItemWidth(_batchCountBadge);
+            var totalAll = badgeWidth;
+            foreach (var item in ordered)
+            {
+                totalAll += MeasureOverflowItemWidth(item.Button);
+            }
+
+            _batchActionFlow.SuspendLayout();
+            try
+            {
+                _hiddenBatchActions.Clear();
+                _batchCountBadge.Visible = true;
+
+                if (totalAll <= budget)
+                {
+                    foreach (var item in ordered)
+                    {
+                        if (item.Button != null) item.Button.Visible = true;
+                    }
+                    _batchMoreButton.Visible = false;
+                    return;
+                }
+
+                _batchMoreButton.Text = Loc.Get("Filter.More");
+                var moreWidth = MeasureOverflowItemWidth(_batchMoreButton);
+                var used = badgeWidth;
+                var overflowStarted = false;
+
+                foreach (var item in ordered)
+                {
+                    var itemWidth = MeasureOverflowItemWidth(item.Button);
+                    if (!overflowStarted && used + itemWidth + moreWidth <= budget)
+                    {
+                        if (item.Button != null) item.Button.Visible = true;
+                        used += itemWidth;
+                    }
+                    else
+                    {
+                        overflowStarted = true;
+                        if (item.Button != null) item.Button.Visible = false;
+                        _hiddenBatchActions.Add(item.Kind);
+                    }
+                }
+
+                _batchMoreButton.Visible = _hiddenBatchActions.Count > 0;
+                _batchActionFlow.Controls.SetChildIndex(_batchMoreButton, _batchActionFlow.Controls.Count - 1);
+            }
+            finally
+            {
+                _batchActionFlow.ResumeLayout(true);
+            }
+        }
+
+        private void BatchMoreButton_Click(object sender, EventArgs e)
+        {
+            if (_hiddenBatchActions.Count == 0 || _batchMoreButton == null)
+            {
+                return;
+            }
+
+            if (_batchMoreMenu != null && !_batchMoreMenu.IsDisposed && _batchMoreMenu.Visible)
+            {
+                _batchMoreMenu.Close();
+                return;
+            }
+
+            DisposeBatchMoreMenu();
+            _batchMoreMenu = new ContextMenuStrip
+            {
+                Font = UiTheme.BodyFont,
+                ShowImageMargin = false
+            };
+
+            foreach (var kind in _hiddenBatchActions)
+            {
+                switch (kind)
+                {
+                    case BatchActionKind.Edit:
+                    {
+                        var item = new ToolStripMenuItem(_batchEditButton.Text)
+                        {
+                            Enabled = _batchEditButton != null && _batchEditButton.Enabled
+                        };
+                        item.Click += (s, args) => BatchEditButton_Click(this, EventArgs.Empty);
+                        _batchMoreMenu.Items.Add(item);
+                        break;
+                    }
+                    case BatchActionKind.Publish:
+                    {
+                        var item = new ToolStripMenuItem(_batchPublishButton.Text)
+                        {
+                            Enabled = _batchPublishButton != null && _batchPublishButton.Enabled
+                        };
+                        item.Click += (s, args) => BatchPublishButton_Click(this, EventArgs.Empty);
+                        _batchMoreMenu.Items.Add(item);
+                        break;
+                    }
+                    case BatchActionKind.Report:
+                    {
+                        var item = new ToolStripMenuItem(_batchReportButton.Text)
+                        {
+                            Enabled = _batchReportButton != null && _batchReportButton.Enabled
+                        };
+                        item.Click += (s, args) => OpenReportBuilderDialog(ReportScope.Selected);
+                        _batchMoreMenu.Items.Add(item);
+                        break;
+                    }
+                    case BatchActionKind.Delete:
+                    {
+                        var enabled = _batchDeleteButton != null && _batchDeleteButton.Enabled;
+                        var item = new ToolStripMenuItem(_batchDeleteButton.Text)
+                        {
+                            Enabled = enabled,
+                            ForeColor = enabled ? UiTheme.Danger : SystemColors.GrayText
+                        };
+                        item.Click += (s, args) => BatchDeleteButton_Click(this, EventArgs.Empty);
+                        _batchMoreMenu.Items.Add(item);
+                        break;
+                    }
+                    case BatchActionKind.Clear:
+                    {
+                        var item = new ToolStripMenuItem(_batchClearButton.Text)
+                        {
+                            Enabled = _batchClearButton != null && _batchClearButton.Enabled
+                        };
+                        item.Click += (s, args) => ClearCheckedIssues();
+                        _batchMoreMenu.Items.Add(item);
+                        break;
+                    }
+                }
+            }
+
+            _batchMoreMenu.Show(_batchMoreButton, new Point(0, _batchMoreButton.Height));
+        }
+
+        private void DisposeBatchMoreMenu()
+        {
+            if (_batchMoreMenu != null)
+            {
+                _batchMoreMenu.Dispose();
+                _batchMoreMenu = null;
+            }
         }
 
         private static Control CreateToolbarSeparator()
@@ -1065,6 +1263,7 @@ namespace BIMIssueManager.AddIn.Presentation
                 UpdateSavedViewsOverflowLayout(width);
                 UpdateSearchRowCompactLayout(width);
                 UpdateFiltersOverflowLayout(width);
+                UpdateBatchOverflowLayout(width);
 
                 var showStorageBadge = width >= CompactHeaderWidthThreshold;
                 if (_headerStorageBadge != null && _headerStorageBadge.Visible != showStorageBadge)

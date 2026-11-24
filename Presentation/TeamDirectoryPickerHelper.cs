@@ -19,16 +19,24 @@ namespace BIMIssueManager.AddIn.Presentation
             public bool StayOpen { get; set; }
         }
 
-        public static Button CreatePickButton()
+        public static Button CreatePickButton(string localizationKey = "Editor.WatchersPick", int height = 23)
         {
+            var resolvedKey = string.IsNullOrWhiteSpace(localizationKey)
+                ? "Editor.WatchersPick"
+                : localizationKey;
             var btn = new Button
             {
-                Text = Loc.Get("Editor.PickWatchers"),
-                AutoSize = true,
-                MinimumSize = new Size(64, 26),
+                Text = Loc.Get(resolvedKey),
                 UseMnemonic = false
             };
             UiTheme.StyleActionButton(btn);
+            btn.UseMnemonic = false;
+            btn.AutoSize = true;
+            btn.AutoSizeMode = AutoSizeMode.GrowAndShrink;
+            btn.Padding = new Padding(8, 0, 8, 0);
+            btn.MinimumSize = new Size(48, height);
+            btn.MaximumSize = new Size(500, height);
+            btn.Height = height;
             return btn;
         }
 
@@ -47,9 +55,29 @@ namespace BIMIssueManager.AddIn.Presentation
                 throw new ArgumentNullException(nameof(pickButton));
             }
 
-            input.Dock = DockStyle.Fill;
-            input.Margin = new Padding(0, 1, 6, 1);
+            var preferredH = input is TextBoxBase tb ? tb.PreferredHeight : input.PreferredSize.Height;
+            var targetHeight = preferredH > 0 ? preferredH : 23;
+            pickButton.MinimumSize = new Size(48, targetHeight);
+            pickButton.MaximumSize = new Size(500, targetHeight);
+            pickButton.Height = targetHeight;
+
+            input.Dock = DockStyle.None;
+            input.Anchor = AnchorStyles.Left | AnchorStyles.Right;
+            input.Margin = new Padding(0, 0, 6, 0);
+
+            pickButton.Dock = DockStyle.None;
+            pickButton.Anchor = AnchorStyles.Left;
             pickButton.Margin = Padding.Empty;
+
+            input.SizeChanged += (s, e) =>
+            {
+                if (input.Height > 0 && pickButton.Height != input.Height)
+                {
+                    pickButton.MinimumSize = new Size(48, input.Height);
+                    pickButton.MaximumSize = new Size(500, input.Height);
+                    pickButton.Height = input.Height;
+                }
+            };
 
             var row = new TableLayoutPanel
             {

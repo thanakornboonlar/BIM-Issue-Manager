@@ -394,6 +394,7 @@ namespace BIMIssueManager.AddIn.Presentation.Localization
                 ["Batch.ApplyRootCause"] = "สาเหตุหลัก",
                 ["Batch.ApplyVisibility"] = "การเผยแพร่",
                 ["Batch.AddWatcher"] = "เพิ่มผู้ติดตาม (คั่นด้วย , หรือ ;)",
+                ["Batch.PickWatchers"] = "เลือกผู้ติดตาม",
                 ["Batch.Published"] = "เผยแพร่ปกติ",
                 ["Batch.Draft"] = "ฉบับร่าง (Draft)",
                 ["Batch.UpdatedNotice"] = "อัปเดตประเด็นแล้ว {0} รายการ",

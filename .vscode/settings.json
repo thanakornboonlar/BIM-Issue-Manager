@@ -1,1 +1,5 @@
-{}
+{
+    "tfa.dashboard.viewMode": "models",
+    "tfa.dashboard.gaugeStyle": "semi-arc",
+    "tfa.dashboard.uiScale": 0.8
+}
