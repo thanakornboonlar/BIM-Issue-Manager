@@ -777,6 +777,7 @@ namespace BIMIssueManager.AddIn.Presentation.Localization
                 ["Toolbar.Activity"] = "Activity",
                 ["Toolbar.ActivityCount"] = "Activity ({0})",
                 ["Tip.ToolbarActivity"] = "Open Team Activity Center to see who created issues, updated status, or posted comments.",
+                ["Tip.ActivityBellUnread"] = "Team Activity — {0} unread update(s)",
                 ["Menu.View.SortUpdated"] = "Updated",
                 ["Menu.View.SortCreated"] = "Created",
                 ["Card.BadgeNew"] = "NEW",

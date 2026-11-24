@@ -96,6 +96,7 @@ namespace BIMIssueManager.RegressionTests
             RunPure("SettingsForm renders unclipped Selected, Normal, and Manage Team buttons in EN and TH", TestSettingsFormButtonBounds);
             RunPure("TeamDirectoryService resolves canonical member names, badges, and picker labels", TestTeamDirectoryMemberResolution);
             RunPure("BatchEditForm and TemplateManagerForm Pick buttons render unclipped in EN and TH", TestBatchAndTemplatePickButtonBounds);
+            RunPure("ActivityBellButton renders 0, 3, 16, and 99+ states cleanly", TestActivityBellButtonStates);
             RunSqlite("ReportBuilderForm PreparedBy Pick button renders unclipped in EN and TH", TestReportBuilderPickButtonBounds);
             RunSqlite("IssueManagerControl Batch Action Bar keeps uniform 28px height and More overflow", TestBatchActionBarResponsiveOverflow);
             RunSqlite("Team activity feed queries creation, status, local comments, and synced comments", TestTeamActivityQueries);
@@ -887,6 +888,13 @@ namespace BIMIssueManager.RegressionTests
                             Equal(countBadge.Top, btn.Top);
                         }
 
+                        var bellBtn = (ActivityBellButton)typeof(IssueManagerControl).GetField("_activityBellButton", flags).GetValue(ctrl);
+                        var langBtn = (System.Windows.Forms.Button)typeof(IssueManagerControl).GetField("_languageToggleButton", flags).GetValue(ctrl);
+                        True(typeof(IssueManagerControl).GetField("_activityButton", flags) == null, "Legacy toolbar _activityButton removed");
+                        True(bellBtn != null && bellBtn.Visible && bellBtn.Parent == langBtn.Parent, "Header activity bell shares header container with EN/TH button (" + lang + ")");
+                        True(bellBtn.Right <= langBtn.Left, $"Bell placed to left of language toggle ({lang}): BellRight={bellBtn.Right}, LangLeft={langBtn.Left}");
+                        True(bellBtn.Top >= 0 && bellBtn.Bottom <= bellBtn.Parent.ClientSize.Height, $"Bell fits vertically inside header ({lang})");
+
                         host.Close();
                     }
                 }
@@ -905,6 +913,54 @@ namespace BIMIssueManager.RegressionTests
             if (threadError != null)
             {
                 throw new Exception("Batch Action Bar overflow test failed: " + threadError.Message, threadError);
+            }
+        }
+
+        private static void TestActivityBellButtonStates()
+        {
+            Exception threadError = null;
+            var sta = new System.Threading.Thread(() =>
+            {
+                try
+                {
+                    using var host = new System.Windows.Forms.Form { ClientSize = new System.Drawing.Size(120, 50) };
+                    using var bell = new ActivityBellButton { Location = new System.Drawing.Point(10, 4) };
+                    host.Controls.Add(bell);
+                    host.Show();
+
+                    var cases = new[]
+                    {
+                        (Count: 0, Text: "", ExpectedWidth: 30),
+                        (Count: 3, Text: "3", ExpectedWidth: 34),
+                        (Count: 16, Text: "16", ExpectedWidth: 36),
+                        (Count: 120, Text: "99+", ExpectedWidth: 40)
+                    };
+
+                    foreach (var c in cases)
+                    {
+                        bell.SetUnreadCount(c.Count);
+                        System.Windows.Forms.Application.DoEvents();
+                        Equal(Math.Max(0, c.Count), bell.UnreadCount);
+                        Equal(c.Text, bell.BadgeText);
+                        Equal(c.ExpectedWidth, bell.Width);
+                        Equal(30, bell.Height);
+                        using var bmp = new System.Drawing.Bitmap(bell.Width, bell.Height);
+                        bell.DrawToBitmap(bmp, new System.Drawing.Rectangle(0, 0, bell.Width, bell.Height));
+                    }
+
+                    host.Close();
+                }
+                catch (Exception ex)
+                {
+                    threadError = ex;
+                }
+            });
+            sta.SetApartmentState(System.Threading.ApartmentState.STA);
+            sta.Start();
+            True(sta.Join(TimeSpan.FromSeconds(15)), "ActivityBellButton STA test completed in time");
+            if (threadError != null)
+            {
+                throw new Exception("ActivityBellButton states test failed: " + threadError.Message, threadError);
             }
         }
 

@@ -870,7 +870,7 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
 
         private void UpdateActivityButtonBadge()
         {
-            if (_activityButton == null || IsDisposed || Disposing)
+            if (_activityBellButton == null || IsDisposed || Disposing)
             {
                 return;
             }
@@ -879,21 +879,17 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
                 ? _activityReadStore.CountUnreadIssues(_recentActivities, ResolveCurrentUserIdentityTokens())
                 : 0;
 
-            _activityButton.Text = unreadCount > 0
-                ? Loc.Format("Toolbar.ActivityCount", unreadCount)
-                : Loc.Get("Toolbar.Activity");
-            if (unreadCount > 0)
+            _activityBellButton.SetUnreadCount(unreadCount);
+            if (_toolTip != null)
             {
-                UiTheme.StyleFilterButton(_activityButton, true);
-                _activityButton.MinimumSize = new Size(0, 26);
-                _activityButton.Font = UiTheme.SmallBoldFont;
-            }
-            else
-            {
-                UiTheme.StyleActionButton(_activityButton);
+                _toolTip.SetToolTip(
+                    _activityBellButton,
+                    unreadCount > 0
+                        ? Loc.Format("Tip.ActivityBellUnread", unreadCount)
+                        : Loc.Get("Tip.ToolbarActivity"));
             }
 
-            ArrangeToolbarOverflow();
+            ArrangeHeaderBadges();
         }
 
         private void RenderSelectedIssueDetails()
@@ -1700,7 +1696,7 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
         {
             _syncNowButton.Enabled = enabled;
             _oneDriveButton.Enabled = enabled;
-            if (_activityButton != null) _activityButton.Enabled = enabled;
+            if (_activityBellButton != null) _activityBellButton.Enabled = enabled;
             _pushpinsButton.Enabled = enabled;
             _pickPinButton.Enabled = enabled;
             var selectedIssue = SelectedIssue;
@@ -1895,7 +1891,7 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
                 return;
             }
 
-            var buttons = new[] { _syncNowButton, _oneDriveButton, _activityButton, _pushpinsButton, _pickPinButton, _settingsButton };
+            var buttons = new[] { _syncNowButton, _oneDriveButton, _pushpinsButton, _pickPinButton, _settingsButton };
             ArrangePriorityPlusBar(_toolbarPanel, buttons, _toolbarMoreButton, alwaysKeepMoreVisible: true);
         }
 
@@ -1987,11 +1983,6 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
             if (!_oneDriveButton.Visible)
             {
                 _toolbarOverflowMenu.Items.Add(_oneDriveButton.Text, null, (s, e) => ShowOneDriveChannelDialog());
-            }
-
-            if (_activityButton != null && !_activityButton.Visible)
-            {
-                _toolbarOverflowMenu.Items.Add(_activityButton.Text, null, (s, e) => OpenTeamActivityDialog());
             }
 
             if (!_pushpinsButton.Visible)

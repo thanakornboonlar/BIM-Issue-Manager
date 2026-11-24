@@ -21,7 +21,7 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
         private Button _oneDriveButton;
         private Button _pushpinsButton;
         private Button _pickPinButton;
-        private Button _activityButton;
+        private ActivityBellButton _activityBellButton;
         private Button _settingsButton;
         private Button _toolbarMoreButton;
         private ContextMenuStrip _toolbarOverflowMenu;
@@ -122,9 +122,9 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
             _headerPanel = new Panel
             {
                 Dock = DockStyle.Top,
-                Height = 32,
+                Height = 34,
                 BackColor = UiTheme.Ink,
-                Padding = new Padding(10, 4, 10, 4)
+                Padding = new Padding(10, 2, 10, 2)
             };
 
             _brandLabel = new Label
@@ -133,7 +133,7 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
                 Font = UiTheme.SmallBoldFont,
                 ForeColor = Color.White,
                 AutoSize = true,
-                Location = new Point(10, 8)
+                Location = new Point(10, 9)
             };
 
             _docNameLabel = new Label
@@ -143,7 +143,7 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
                 ForeColor = Color.FromArgb(0xCB, 0xD5, 0xE1),
                 AutoEllipsis = true,
                 Height = 18,
-                Location = new Point(84, 8),
+                Location = new Point(84, 9),
                 UseMnemonic = false
             };
 
@@ -171,10 +171,14 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
                 }
             };
 
+            _activityBellButton = new ActivityBellButton();
+            _activityBellButton.Click += (s, e) => OpenTeamActivityDialog();
+
             _headerPanel.Controls.Add(_brandLabel);
             _headerPanel.Controls.Add(_docNameLabel);
             _headerPanel.Controls.Add(_coordBadge);
             _headerPanel.Controls.Add(_syncBadge);
+            _headerPanel.Controls.Add(_activityBellButton);
             _headerPanel.Resize += (s, e) => ArrangeHeaderBadges();
         }
 
@@ -205,10 +209,6 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
             UiTheme.StyleActionButton(_pickPinButton);
             _pickPinButton.Click += (s, e) => PickPushpinFromViewport();
 
-            _activityButton = new Button { Text = Loc.Get("Toolbar.Activity") };
-            UiTheme.StyleActionButton(_activityButton);
-            _activityButton.Click += (s, e) => OpenTeamActivityDialog();
-
             _settingsButton = new Button { Text = Loc.Get("Revit.SettingsButton") };
             UiTheme.StyleActionButton(_settingsButton);
             _settingsButton.Click += (s, e) => OpenSettingsDialog();
@@ -221,7 +221,6 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
 
             _toolbarPanel.Controls.Add(_syncNowButton);
             _toolbarPanel.Controls.Add(_oneDriveButton);
-            _toolbarPanel.Controls.Add(_activityButton);
             _toolbarPanel.Controls.Add(_pushpinsButton);
             _toolbarPanel.Controls.Add(_pickPinButton);
             _toolbarPanel.Controls.Add(_settingsButton);
@@ -754,12 +753,18 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
             var width = _headerPanel.ClientSize.Width;
             var rightEdge = width - 8;
 
-            _syncBadge.Location = new Point(Math.Max(140, rightEdge - _syncBadge.Width), 6);
+            if (_activityBellButton != null)
+            {
+                _activityBellButton.Location = new Point(Math.Max(180, rightEdge - _activityBellButton.Width), 2);
+                rightEdge = _activityBellButton.Left - 8;
+            }
+
+            _syncBadge.Location = new Point(Math.Max(130, rightEdge - _syncBadge.Width), 7);
             rightEdge = _syncBadge.Left - 6;
 
-            _coordBadge.Location = new Point(Math.Max(90, rightEdge - _coordBadge.Width), 6);
+            _coordBadge.Location = new Point(Math.Max(84, rightEdge - _coordBadge.Width), 7);
             var docLeft = _brandLabel.Right + 6;
-            _docNameLabel.Location = new Point(docLeft, 8);
+            _docNameLabel.Location = new Point(docLeft, 9);
             _docNameLabel.Width = Math.Max(40, _coordBadge.Left - docLeft - 6);
         }
 

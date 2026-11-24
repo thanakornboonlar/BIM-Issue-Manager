@@ -98,7 +98,7 @@ namespace BIMIssueManager.AddIn.Presentation
         private readonly Button _exportButton;
         private ContextMenuStrip _exportMenu;
         private readonly Button _dashboardButton;
-        private readonly Button _activityButton;
+        private readonly ActivityBellButton _activityBellButton;
         private readonly Button _toolsButton;
         private ContextMenuStrip _toolsMenu;
         private readonly Button _viewMenuButton;
@@ -362,11 +362,7 @@ namespace BIMIssueManager.AddIn.Presentation
                 Text = Loc.Get("Toolbar.Dashboard"),
                 AutoSize = true
             };
-            _activityButton = new Button
-            {
-                Text = Loc.Get("Toolbar.Activity"),
-                AutoSize = true
-            };
+            _activityBellButton = new ActivityBellButton();
             _toolsButton = new Button
             {
                 Text = string.Empty,
@@ -1115,7 +1111,7 @@ namespace BIMIssueManager.AddIn.Presentation
             if (_importButton != null) _importButton.Enabled = canWrite;
             if (_exportButton != null) _exportButton.Enabled = true;
             if (_dashboardButton != null) _dashboardButton.Enabled = true;
-            if (_activityButton != null) _activityButton.Enabled = true;
+            if (_activityBellButton != null) _activityBellButton.Enabled = true;
             if (_toolsButton != null) _toolsButton.Enabled = true;
             if (_refreshButton != null) _refreshButton.Enabled = true;
             if (_viewMenuButton != null) _viewMenuButton.Enabled = true;
@@ -1365,7 +1361,6 @@ namespace BIMIssueManager.AddIn.Presentation
                 if (_detailsMoreButton != null) _toolTip.SetToolTip(_detailsMoreButton, Loc.Get("Tip.DetailsMore"));
                 _toolTip.SetToolTip(_newButton, Loc.Get("Tip.NewIssue"));
                 _toolTip.SetToolTip(_newDropdownButton, Loc.Get("Tip.NewIssue"));
-                if (_activityButton != null) _toolTip.SetToolTip(_activityButton, Loc.Get("Tip.ToolbarActivity"));
                 _toolTip.SetToolTip(_highlightClashButton, Loc.Get("Tip.HighlightClash"));
                 _toolTip.SetToolTip(_isolateClashButton, Loc.Get("Tip.IsolateClash"));
                 _toolTip.SetToolTip(_setPinButton, Loc.Get("Tip.SetPin"));
@@ -1608,7 +1603,7 @@ namespace BIMIssueManager.AddIn.Presentation
             _importButton.Click += ImportButton_Click;
             _exportButton.Click += ExportButton_Click;
             _dashboardButton.Click += DashboardButton_Click;
-            _activityButton.Click += ActivityButton_Click;
+            _activityBellButton.Click += ActivityButton_Click;
             _toolsButton.Click += ToolsButton_Click;
             _viewMenuButton.Click += ViewMenuButton_Click;
             _resetFiltersButton.Click += ClearFiltersButton_Click;
@@ -1645,7 +1640,6 @@ namespace BIMIssueManager.AddIn.Presentation
             UiTheme.StyleActionButton(_importButton);
             UiTheme.StyleActionButton(_exportButton);
             UiTheme.StyleActionButton(_dashboardButton);
-            UiTheme.StyleActionButton(_activityButton);
             UiTheme.StyleActionButton(_toolsButton);
             _toolsButton.AutoSize = false;
             _toolsButton.Size = new Size(34, 28);
@@ -3921,7 +3915,7 @@ namespace BIMIssueManager.AddIn.Presentation
 
         private void UpdateActivityButtonBadge()
         {
-            if (_activityButton == null || IsControlDisposingOrDisposed())
+            if (_activityBellButton == null || IsControlDisposingOrDisposed())
             {
                 return;
             }
@@ -3929,23 +3923,15 @@ namespace BIMIssueManager.AddIn.Presentation
             var unreadCount = (_database != null && _activityReadStore != null && _recentActivities != null)
                 ? _activityReadStore.CountUnreadIssues(_recentActivities, GetCurrentUserIdentityTokens())
                 : 0;
-            _activityButton.Text = unreadCount > 0
-                ? Loc.Format("Toolbar.ActivityCount", unreadCount)
-                : Loc.Get("Toolbar.Activity");
+            _activityBellButton.SetUnreadCount(unreadCount);
 
-            if (unreadCount > 0)
+            if (!_toolTipDisposed && _toolTip != null)
             {
-                _activityButton.BackColor = UiTheme.BrandSoft;
-                _activityButton.ForeColor = UiTheme.BrandDark;
-                _activityButton.FlatAppearance.BorderColor = UiTheme.Brand;
-                _activityButton.Font = UiTheme.SmallBoldFont;
-            }
-            else
-            {
-                _activityButton.BackColor = UiTheme.Surface;
-                _activityButton.ForeColor = UiTheme.Ink;
-                _activityButton.FlatAppearance.BorderColor = UiTheme.Line;
-                _activityButton.Font = UiTheme.BodyFont;
+                _toolTip.SetToolTip(
+                    _activityBellButton,
+                    unreadCount > 0
+                        ? Loc.Format("Tip.ActivityBellUnread", unreadCount)
+                        : Loc.Get("Tip.ToolbarActivity"));
             }
         }
 

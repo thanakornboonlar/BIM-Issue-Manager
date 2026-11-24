@@ -214,9 +214,9 @@ namespace BIMIssueManager.AddIn.Presentation
             var header = new Panel
             {
                 Dock = DockStyle.Top,
-                Height = 26,
+                Height = 34,
                 BackColor = UiTheme.SurfaceAlt,
-                Padding = new Padding(8, 0, 8, 0)
+                Padding = new Padding(8, 2, 8, 2)
             };
             header.Paint += (sender, args) => DrawBottomBorder(
                 args.Graphics,
@@ -252,21 +252,27 @@ namespace BIMIssueManager.AddIn.Presentation
                 Font = UiTheme.SmallBoldFont,
                 ForeColor = UiTheme.Ink3,
                 Padding = new Padding(6, 1, 6, 1),
-                Margin = new Padding(0, 2, 8, 2),
+                Margin = new Padding(0, 6, 8, 2),
                 Text = Localization.Loc.Get("Storage.BadgeLocal")
             };
+
+            if (_activityBellButton != null)
+            {
+                _activityBellButton.Margin = new Padding(0, 0, 6, 0);
+            }
 
             _languageToggleButton = new Button
             {
                 AutoSize = true,
                 AutoSizeMode = AutoSizeMode.GrowAndShrink,
+                MinimumSize = new Size(0, 24),
                 FlatStyle = FlatStyle.Flat,
                 Font = UiTheme.SmallFont,
                 ForeColor = UiTheme.Brand,
                 BackColor = UiTheme.Surface,
                 Cursor = Cursors.Hand,
                 TabStop = false,
-                Margin = new Padding(0),
+                Margin = new Padding(0, 3, 0, 3),
                 Padding = new Padding(7, 1, 7, 1),
                 Text = GetLanguageToggleButtonText()
             };
@@ -286,6 +292,10 @@ namespace BIMIssueManager.AddIn.Presentation
                 Padding = new Padding(0)
             };
             headerRightPanel.Controls.Add(_headerStorageBadge);
+            if (_activityBellButton != null)
+            {
+                headerRightPanel.Controls.Add(_activityBellButton);
+            }
             headerRightPanel.Controls.Add(_languageToggleButton);
 
             layout.Controls.Add(_modelLabel, 0, 0);
@@ -331,10 +341,6 @@ namespace BIMIssueManager.AddIn.Presentation
             _exportButton.Margin = new Padding(0, 1, 3, 1);
             _toolbarSeparator = CreateToolbarSeparator();
             _dashboardButton.Margin = new Padding(0, 1, 3, 1);
-            if (_activityButton != null)
-            {
-                _activityButton.Margin = new Padding(0, 1, 3, 1);
-            }
 
             _toolbarMoreButton = new Button
             {
@@ -352,10 +358,6 @@ namespace BIMIssueManager.AddIn.Presentation
             _toolbarLeftFlow.Controls.Add(_exportButton);
             _toolbarLeftFlow.Controls.Add(_toolbarSeparator);
             _toolbarLeftFlow.Controls.Add(_dashboardButton);
-            if (_activityButton != null)
-            {
-                _toolbarLeftFlow.Controls.Add(_activityButton);
-            }
             _toolbarLeftFlow.Controls.Add(_toolbarMoreButton);
 
             _toolsButton.Margin = new Padding(4, 1, 0, 1);
@@ -1376,8 +1378,7 @@ namespace BIMIssueManager.AddIn.Presentation
             {
                 ("import", _importButton),
                 ("export", _exportButton),
-                ("dashboard", _dashboardButton),
-                ("activity", _activityButton)
+                ("dashboard", _dashboardButton)
             };
 
             var newGroupWidth = MeasureOverflowItemWidth(_newIssueGroup);
@@ -1488,19 +1489,6 @@ namespace BIMIssueManager.AddIn.Presentation
                         };
                         item.Click += DashboardButton_Click;
                         _toolbarMoreMenu.Items.Add(item);
-                        break;
-                    }
-                    case "activity":
-                    {
-                        if (_activityButton != null)
-                        {
-                            var item = new ToolStripMenuItem(_activityButton.Text)
-                            {
-                                Enabled = _activityButton.Enabled
-                            };
-                            item.Click += ActivityButton_Click;
-                            _toolbarMoreMenu.Items.Add(item);
-                        }
                         break;
                     }
                 }

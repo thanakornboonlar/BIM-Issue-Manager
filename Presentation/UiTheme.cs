@@ -497,4 +497,233 @@ namespace BIMIssueManager.AddIn.Presentation
                 Font);
         }
     }
+
+    /// <summary>
+    /// Compact GDI+ Style-1 Activity notification bell (soft blue circle + vector bell + floating red unread counter).
+    /// </summary>
+    internal sealed class ActivityBellButton : Control
+    {
+        private bool _isHovered;
+        private bool _isPressed;
+
+        public int UnreadCount { get; private set; }
+
+        public string BadgeText => UnreadCount <= 0
+            ? string.Empty
+            : (UnreadCount > 99
+                ? "99+"
+                : UnreadCount.ToString(System.Globalization.CultureInfo.InvariantCulture));
+
+        public ActivityBellButton()
+        {
+            SetStyle(
+                ControlStyles.UserPaint
+                    | ControlStyles.AllPaintingInWmPaint
+                    | ControlStyles.OptimizedDoubleBuffer
+                    | ControlStyles.ResizeRedraw
+                    | ControlStyles.SupportsTransparentBackColor
+                    | ControlStyles.StandardClick,
+                true);
+            SetStyle(ControlStyles.StandardDoubleClick, false);
+            BackColor = Color.Transparent;
+            Cursor = Cursors.Hand;
+            TabStop = true;
+            Size = new Size(30, 30);
+        }
+
+        public void SetUnreadCount(int count)
+        {
+            var clamped = Math.Max(0, count);
+            var targetWidth = clamped == 0
+                ? 30
+                : (clamped < 10 ? 34 : (clamped <= 99 ? 36 : 40));
+
+            UnreadCount = clamped;
+            if (Width != targetWidth || Height != 30)
+            {
+                Size = new Size(targetWidth, 30);
+            }
+
+            Invalidate();
+        }
+
+        protected override void OnMouseEnter(EventArgs e)
+        {
+            base.OnMouseEnter(e);
+            _isHovered = true;
+            Invalidate();
+        }
+
+        protected override void OnMouseLeave(EventArgs e)
+        {
+            base.OnMouseLeave(e);
+            _isHovered = false;
+            _isPressed = false;
+            Invalidate();
+        }
+
+        protected override void OnMouseDown(MouseEventArgs e)
+        {
+            base.OnMouseDown(e);
+            if (e.Button == MouseButtons.Left)
+            {
+                _isPressed = true;
+                Invalidate();
+            }
+        }
+
+        protected override void OnMouseUp(MouseEventArgs e)
+        {
+            base.OnMouseUp(e);
+            _isPressed = false;
+            Invalidate();
+        }
+
+        protected override void OnKeyDown(KeyEventArgs e)
+        {
+            base.OnKeyDown(e);
+            if (e.KeyCode == Keys.Enter || e.KeyCode == Keys.Space)
+            {
+                OnClick(EventArgs.Empty);
+                e.Handled = true;
+            }
+        }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            var g = e.Graphics;
+            var prevSmoothing = g.SmoothingMode;
+            var prevOffset = g.PixelOffsetMode;
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            g.PixelOffsetMode = PixelOffsetMode.HighQuality;
+
+            try
+            {
+                var hasUnread = UnreadCount > 0;
+                var circleRect = new RectangleF(2.5f, 3.0f, 24.5f, 24.5f);
+
+                Color circleBack;
+                if (!Enabled)
+                {
+                    circleBack = UiTheme.NeutralSoft;
+                }
+                else if (hasUnread)
+                {
+                    circleBack = _isPressed
+                        ? Color.FromArgb(0xC6, 0xDF, 0xF8)
+                        : (_isHovered ? Color.FromArgb(0xD7, 0xE8, 0xFA) : UiTheme.BrandSoft);
+                }
+                else
+                {
+                    circleBack = _isPressed
+                        ? UiTheme.LineStrong
+                        : (_isHovered ? UiTheme.Line : UiTheme.NeutralSoft);
+                }
+
+                using (var circleBrush = new SolidBrush(circleBack))
+                {
+                    g.FillEllipse(circleBrush, circleRect);
+                }
+
+                if (_isHovered && Enabled)
+                {
+                    var borderCol = hasUnread ? Color.FromArgb(0x93, 0xC5, 0xFD) : UiTheme.LineStrong;
+                    using (var borderPen = new Pen(borderCol, 1.0f))
+                    {
+                        g.DrawEllipse(borderPen, circleRect);
+                    }
+                }
+
+                var bellColor = !Enabled
+                    ? UiTheme.Ink3
+                    : (hasUnread ? UiTheme.Brand : UiTheme.Ink2);
+
+                var cx = circleRect.X + (circleRect.Width * 0.5f);
+                var cy = circleRect.Y + (circleRect.Height * 0.5f) + 0.5f;
+
+                using (var bellBrush = new SolidBrush(bellColor))
+                {
+                    g.FillEllipse(bellBrush, cx - 1.1f, cy - 6.9f, 2.2f, 2.2f);
+                }
+
+                using (var path = new GraphicsPath())
+                {
+                    path.AddArc(cx - 4.3f, cy - 5.1f, 8.6f, 8.2f, 180f, 180f);
+                    path.AddBezier(
+                        new PointF(cx + 4.3f, cy - 1.0f),
+                        new PointF(cx + 4.3f, cy + 1.4f),
+                        new PointF(cx + 5.7f, cy + 2.8f),
+                        new PointF(cx + 6.1f, cy + 3.4f));
+                    path.AddLine(new PointF(cx + 6.1f, cy + 3.4f), new PointF(cx - 6.1f, cy + 3.4f));
+                    path.AddBezier(
+                        new PointF(cx - 6.1f, cy + 3.4f),
+                        new PointF(cx - 5.7f, cy + 2.8f),
+                        new PointF(cx - 4.3f, cy + 1.4f),
+                        new PointF(cx - 4.3f, cy - 1.0f));
+                    path.CloseFigure();
+
+                    if (hasUnread)
+                    {
+                        using (var fill = new SolidBrush(bellColor))
+                        using (var pen = new Pen(bellColor, 1.0f) { LineJoin = LineJoin.Round })
+                        {
+                            g.FillPath(fill, path);
+                            g.DrawPath(pen, path);
+                        }
+                    }
+                    else
+                    {
+                        using (var pen = new Pen(bellColor, 1.45f) { LineJoin = LineJoin.Round })
+                        {
+                            g.DrawPath(pen, path);
+                        }
+                    }
+                }
+
+                using (var clapperPen = new Pen(bellColor, 1.4f) { StartCap = LineCap.Round, EndCap = LineCap.Round })
+                {
+                    g.DrawArc(clapperPen, cx - 1.8f, cy + 3.2f, 3.6f, 2.8f, 12f, 156f);
+                }
+
+                if (hasUnread)
+                {
+                    var badgeText = BadgeText;
+                    var badgeW = badgeText.Length == 1 ? 15 : (badgeText.Length == 2 ? 20 : 25);
+                    const int badgeH = 15;
+                    var bx = Math.Max(0, Width - badgeW - 1);
+                    const int by = 1;
+
+                    var haloRect = new Rectangle(Math.Max(0, bx - 1), Math.Max(0, by - 1), badgeW + 2, badgeH + 2);
+                    using (var haloPath = UiTheme.CreateRoundedRectangle(haloRect, 8))
+                    using (var haloBrush = new SolidBrush(Color.White))
+                    {
+                        g.FillPath(haloBrush, haloPath);
+                    }
+
+                    var pillRect = new Rectangle(bx, by, badgeW, badgeH);
+                    using (var pillPath = UiTheme.CreateRoundedRectangle(pillRect, 7))
+                    using (var pillBrush = new SolidBrush(UiTheme.Danger))
+                    {
+                        g.FillPath(pillBrush, pillPath);
+                    }
+
+                    TextRenderer.DrawText(
+                        g,
+                        badgeText,
+                        UiTheme.MicroBoldFont,
+                        pillRect,
+                        Color.White,
+                        TextFormatFlags.HorizontalCenter
+                            | TextFormatFlags.VerticalCenter
+                            | TextFormatFlags.NoPadding
+                            | TextFormatFlags.NoPrefix);
+                }
+            }
+            finally
+            {
+                g.SmoothingMode = prevSmoothing;
+                g.PixelOffsetMode = prevOffset;
+            }
+        }
+    }
 }

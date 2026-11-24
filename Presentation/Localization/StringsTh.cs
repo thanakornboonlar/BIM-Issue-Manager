@@ -777,6 +777,7 @@ namespace BIMIssueManager.AddIn.Presentation.Localization
                 ["Toolbar.Activity"] = "ความเคลื่อนไหว",
                 ["Toolbar.ActivityCount"] = "ความเคลื่อนไหว ({0})",
                 ["Tip.ToolbarActivity"] = "เปิดดูว่าใครเพิ่งสร้าง Issue ใหม่ เปลี่ยน Status หรือคอมเมนต์ล่าสุด",
+                ["Tip.ActivityBellUnread"] = "ความเคลื่อนไหวทีม — {0} รายการยังไม่อ่าน",
                 ["Menu.View.SortUpdated"] = "อัปเดตล่าสุด",
                 ["Menu.View.SortCreated"] = "สร้างล่าสุด",
                 ["Card.BadgeNew"] = "ใหม่",
