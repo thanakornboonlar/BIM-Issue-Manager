@@ -11,6 +11,7 @@ using BIMIssueManager.AddIn.Domain;
 using BIMIssueManager.AddIn.Infrastructure.Clash;
 using BIMIssueManager.AddIn.Infrastructure.Settings;
 using BIMIssueManager.AddIn.Infrastructure.SQLite;
+using BIMIssueManager.AddIn.Infrastructure.Sync;
 
 namespace BIMIssueManager.AddIn.Infrastructure.Reporting
 {
@@ -444,13 +445,38 @@ namespace BIMIssueManager.AddIn.Infrastructure.Reporting
                 catch { }
             }
 
+            var dirDoc = TeamDirectoryService.Load();
+            var resolvedRecorderName = TeamDirectoryService.ResolveSelfDisplayNameOrFallback(dirDoc);
+            var resolvedRecorderRole = TeamDirectoryService.ResolveSelfRoleOrFallback(dirDoc, "BIM Coordinator");
+
             if (profile == null)
             {
                 profile = new MeetingPackProfile
                 {
                     ProjectName = Path.GetFileNameWithoutExtension(modelDisplayName ?? "BIM Project"),
+                    RecorderName = resolvedRecorderName,
+                    RecorderRole = resolvedRecorderRole,
                     AgendaItems = MeetingStandardDirectory.CreateDefaultAgendaItems()
                 };
+            }
+            else
+            {
+                var rawEnv = Environment.UserName ?? string.Empty;
+                if (string.IsNullOrWhiteSpace(profile.RecorderName)
+                    || (!string.IsNullOrWhiteSpace(resolvedRecorderName)
+                        && !string.Equals(resolvedRecorderName, rawEnv, StringComparison.OrdinalIgnoreCase)
+                        && string.Equals(profile.RecorderName.Trim(), rawEnv, StringComparison.OrdinalIgnoreCase)))
+                {
+                    profile.RecorderName = resolvedRecorderName;
+                }
+
+                if (string.IsNullOrWhiteSpace(profile.RecorderRole)
+                    || (!string.IsNullOrWhiteSpace(resolvedRecorderRole)
+                        && !string.Equals(resolvedRecorderRole, "BIM Coordinator", StringComparison.OrdinalIgnoreCase)
+                        && string.Equals(profile.RecorderRole.Trim(), "BIM Coordinator", StringComparison.OrdinalIgnoreCase)))
+                {
+                    profile.RecorderRole = resolvedRecorderRole;
+                }
             }
 
             if (profile.AgendaItems == null || profile.AgendaItems.Count == 0)

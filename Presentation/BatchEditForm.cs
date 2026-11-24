@@ -5,6 +5,7 @@ using System.Linq;
 using System.Text;
 using System.Windows.Forms;
 using BIMIssueManager.AddIn.Domain;
+using BIMIssueManager.AddIn.Infrastructure.Sync;
 using BIMIssueManager.AddIn.Presentation.Localization;
 
 namespace BIMIssueManager.AddIn.Presentation
@@ -21,6 +22,7 @@ namespace BIMIssueManager.AddIn.Presentation
         private readonly ComboBox _priorityCombo;
         private readonly CheckBox _enableAssigneeCheck;
         private readonly ComboBox _assigneeCombo;
+        private readonly Button _pickAssigneeButton;
         private readonly CheckBox _enableDueDateCheck;
         private readonly DateTimePicker _dueDatePicker;
         private readonly CheckBox _clearDueDateCheck;
@@ -28,9 +30,12 @@ namespace BIMIssueManager.AddIn.Presentation
         private readonly ComboBox _visibilityCombo;
         private readonly CheckBox _enableAddWatcherCheck;
         private readonly TextBox _addWatchersTextBox;
+        private readonly Button _pickWatchersButton;
         private readonly TextBox _auditPreviewBox;
         private readonly Button _applyButton;
         private readonly Button _cancelButton;
+        private ContextMenuStrip _assigneePickerMenu;
+        private ContextMenuStrip _watchersPickerMenu;
 
         public IList<Issue> UpdatedIssues { get; private set; }
 
@@ -46,7 +51,10 @@ namespace BIMIssueManager.AddIn.Presentation
 
             _selectedIssues = selectedIssues.ToList();
             _canChangeStatusPredicate = canChangeStatusPredicate;
-            _knownTeamMembers = Issue.NormalizeWatchers(knownTeamMembers)
+            var dirNames = (TeamDirectoryService.Load().Members ?? new List<TeamMemberEntry>())
+                .Select(m => m?.DisplayName);
+            _knownTeamMembers = Issue.NormalizeWatchers(
+                    (knownTeamMembers ?? Array.Empty<string>()).Concat(dirNames))
                 .OrderBy(name => name, StringComparer.OrdinalIgnoreCase)
                 .ToList();
 
@@ -105,6 +113,8 @@ namespace BIMIssueManager.AddIn.Presentation
             {
                 _assigneeCombo.Items.Add(member);
             }
+            _pickAssigneeButton = TeamDirectoryPickerHelper.CreatePickButton();
+            _pickAssigneeButton.Enabled = false;
 
             _enableDueDateCheck = CreateFieldToggle("Batch.ApplyDueDate");
             _dueDatePicker = new DateTimePicker
@@ -140,6 +150,8 @@ namespace BIMIssueManager.AddIn.Presentation
                 Enabled = false,
                 Dock = DockStyle.Fill
             };
+            _pickWatchersButton = TeamDirectoryPickerHelper.CreatePickButton();
+            _pickWatchersButton.Enabled = false;
 
             _auditPreviewBox = new TextBox
             {
@@ -226,6 +238,7 @@ namespace BIMIssueManager.AddIn.Presentation
             _enableAssigneeCheck.CheckedChanged += (s, e) =>
             {
                 _assigneeCombo.Enabled = _enableAssigneeCheck.Checked;
+                _pickAssigneeButton.Enabled = _enableAssigneeCheck.Checked;
                 UpdateAuditPreview();
             };
             _enableDueDateCheck.CheckedChanged += (s, e) =>
@@ -247,7 +260,29 @@ namespace BIMIssueManager.AddIn.Presentation
             _enableAddWatcherCheck.CheckedChanged += (s, e) =>
             {
                 _addWatchersTextBox.Enabled = _enableAddWatcherCheck.Checked;
+                _pickWatchersButton.Enabled = _enableAddWatcherCheck.Checked;
                 UpdateAuditPreview();
+            };
+
+            _pickAssigneeButton.Click += (s, e) =>
+            {
+                TeamDirectoryPickerHelper.ShowSingleMemberPicker(
+                    ref _assigneePickerMenu,
+                    _pickAssigneeButton,
+                    _assigneeCombo.Text,
+                    _knownTeamMembers,
+                    (matched, name) => _assigneeCombo.Text = name,
+                    includeClearOption: true,
+                    clearLabel: Loc.Get("Common.Unassigned"));
+            };
+            _pickWatchersButton.Click += (s, e) =>
+            {
+                TeamDirectoryPickerHelper.ShowMultiMemberPicker(
+                    ref _watchersPickerMenu,
+                    _pickWatchersButton,
+                    () => _addWatchersTextBox.Text,
+                    updated => _addWatchersTextBox.Text = updated,
+                    _knownTeamMembers);
             };
 
             _statusCombo.SelectedIndexChanged += (s, e) => UpdateAuditPreview();
@@ -390,12 +425,21 @@ namespace BIMIssueManager.AddIn.Presentation
             dueRow.Controls.Add(_dueDatePicker);
             dueRow.Controls.Add(_clearDueDateCheck);
 
+            var assigneeRow = TeamDirectoryPickerHelper.WrapInputWithPickButton(
+                _assigneeCombo,
+                _pickAssigneeButton,
+                UiTheme.Surface);
+            var watchersRow = TeamDirectoryPickerHelper.WrapInputWithPickButton(
+                _addWatchersTextBox,
+                _pickWatchersButton,
+                UiTheme.Surface);
+
             AddFieldRow(grid, 0, _enableStatusCheck, _statusCombo);
             AddFieldRow(grid, 1, _enablePriorityCheck, _priorityCombo);
-            AddFieldRow(grid, 2, _enableAssigneeCheck, _assigneeCombo);
+            AddFieldRow(grid, 2, _enableAssigneeCheck, assigneeRow);
             AddFieldRow(grid, 3, _enableDueDateCheck, dueRow);
             AddFieldRow(grid, 4, _enableVisibilityCheck, _visibilityCombo);
-            AddFieldRow(grid, 5, _enableAddWatcherCheck, _addWatchersTextBox);
+            AddFieldRow(grid, 5, _enableAddWatcherCheck, watchersRow);
 
             fieldsCard.Controls.Add(grid);
             fieldsCard.Controls.Add(fieldsCaption);
@@ -451,9 +495,9 @@ namespace BIMIssueManager.AddIn.Presentation
 
         private static void AddFieldRow(TableLayoutPanel grid, int rowIndex, Control toggle, Control editor)
         {
-            grid.RowStyles.Add(new RowStyle(SizeType.Absolute, 34));
+            grid.RowStyles.Add(new RowStyle(SizeType.Absolute, 36));
             toggle.Anchor = AnchorStyles.Left;
-            editor.Margin = new Padding(0, 4, 0, 4);
+            editor.Margin = new Padding(0, 3, 0, 3);
             grid.Controls.Add(toggle, 0, rowIndex);
             grid.Controls.Add(editor, 1, rowIndex);
         }
@@ -572,7 +616,7 @@ namespace BIMIssueManager.AddIn.Presentation
                 {
                     sb.AppendLine($"  {idLabel} · Visibility: {(before.IsPublished ? "Published" : "Draft")} -> {(after.IsPublished ? "Published" : "Draft")}");
                 }
-                if (before.Watchers.Count != after.Watchers.Count)
+                if (!before.Watchers.SequenceEqual(after.Watchers, StringComparer.OrdinalIgnoreCase))
                 {
                     sb.AppendLine($"  {idLabel} · Watchers: {before.WatchersDisplay} -> {after.WatchersDisplay}");
                 }
@@ -598,6 +642,19 @@ namespace BIMIssueManager.AddIn.Presentation
             UpdatedIssues = BuildUpdatedIssues(DateTime.UtcNow);
             DialogResult = DialogResult.OK;
             Close();
+        }
+
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing)
+            {
+                _assigneePickerMenu?.Dispose();
+                _assigneePickerMenu = null;
+                _watchersPickerMenu?.Dispose();
+                _watchersPickerMenu = null;
+            }
+
+            base.Dispose(disposing);
         }
     }
 }

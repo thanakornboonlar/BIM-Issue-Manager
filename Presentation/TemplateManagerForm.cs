@@ -4,6 +4,7 @@ using System.Drawing;
 using System.Linq;
 using System.Windows.Forms;
 using BIMIssueManager.AddIn.Domain;
+using BIMIssueManager.AddIn.Infrastructure.Sync;
 using BIMIssueManager.AddIn.Infrastructure.Templates;
 using BIMIssueManager.AddIn.Presentation.Localization;
 
@@ -12,6 +13,7 @@ namespace BIMIssueManager.AddIn.Presentation
     internal sealed class TemplateManagerForm : Form
     {
         private readonly List<IssueTemplate> _templates;
+        private readonly IList<string> _knownTeamMembers;
         private int _selectedIndex = -1;
         private bool _suppressUiEvents;
 
@@ -23,17 +25,24 @@ namespace BIMIssueManager.AddIn.Presentation
         private ComboBox _statusComboBox;
         private ComboBox _priorityComboBox;
         private TextBox _assigneeTextBox;
+        private Button _pickAssigneeButton;
         private TextBox _watchersTextBox;
+        private Button _pickWatchersButton;
         private ComboBox _rootCauseComboBox;
         private CheckBox _hasDueOffsetCheckBox;
         private NumericUpDown _dueOffsetNumeric;
         private CheckBox _saveAsDraftCheckBox;
         private TextBox _descriptionTextBox;
+        private ContextMenuStrip _assigneePickerMenu;
+        private ContextMenuStrip _watchersPickerMenu;
 
-        public TemplateManagerForm()
+        public TemplateManagerForm(IEnumerable<string> knownTeamMembers = null)
         {
             _templates = IssueTemplateService.LoadAll()
                 .Select(t => t.Clone())
+                .ToList();
+            _knownTeamMembers = Issue.NormalizeWatchers(knownTeamMembers)
+                .OrderBy(n => n, StringComparer.OrdinalIgnoreCase)
                 .ToList();
 
             Text = Loc.Get("Templates.WindowTitle");
@@ -42,7 +51,7 @@ namespace BIMIssueManager.AddIn.Presentation
             MinimizeBox = false;
             MaximizeBox = false;
             ShowInTaskbar = false;
-            ClientSize = new Size(820, 560);
+            ClientSize = new Size(820, 584);
             UiTheme.ApplyForm(this);
 
             BuildLayout();
@@ -223,11 +232,11 @@ namespace BIMIssueManager.AddIn.Presentation
             };
             form.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
             form.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
-            form.RowStyles.Add(new RowStyle(SizeType.Absolute, 48));
-            form.RowStyles.Add(new RowStyle(SizeType.Absolute, 48));
-            form.RowStyles.Add(new RowStyle(SizeType.Absolute, 48));
-            form.RowStyles.Add(new RowStyle(SizeType.Absolute, 48));
-            form.RowStyles.Add(new RowStyle(SizeType.Absolute, 48));
+            form.RowStyles.Add(new RowStyle(SizeType.Absolute, 50));
+            form.RowStyles.Add(new RowStyle(SizeType.Absolute, 50));
+            form.RowStyles.Add(new RowStyle(SizeType.Absolute, 50));
+            form.RowStyles.Add(new RowStyle(SizeType.Absolute, 52));
+            form.RowStyles.Add(new RowStyle(SizeType.Absolute, 50));
             form.RowStyles.Add(new RowStyle(SizeType.Absolute, 30));
             form.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
 
@@ -256,7 +265,41 @@ namespace BIMIssueManager.AddIn.Presentation
                 if (e.ListItem is IssuePriority pr) e.Value = Loc.Priority(pr);
             };
             _assigneeTextBox = new TextBox();
+            _pickAssigneeButton = TeamDirectoryPickerHelper.CreatePickButton();
+            _pickAssigneeButton.Click += (s, e) =>
+            {
+                TeamDirectoryPickerHelper.ShowSingleMemberPicker(
+                    ref _assigneePickerMenu,
+                    _pickAssigneeButton,
+                    _assigneeTextBox.Text,
+                    _knownTeamMembers,
+                    (matched, name) => _assigneeTextBox.Text = name,
+                    includeClearOption: true,
+                    clearLabel: Loc.Get("Common.Unassigned"));
+            };
+
             _watchersTextBox = new TextBox();
+            _pickWatchersButton = TeamDirectoryPickerHelper.CreatePickButton();
+            _pickWatchersButton.Click += (s, e) =>
+            {
+                TeamDirectoryPickerHelper.ShowMultiMemberPicker(
+                    ref _watchersPickerMenu,
+                    _pickWatchersButton,
+                    () => _watchersTextBox.Text,
+                    updated => _watchersTextBox.Text = updated,
+                    _knownTeamMembers);
+            };
+
+            UiTheme.StyleInput(_assigneeTextBox);
+            UiTheme.StyleInput(_watchersTextBox);
+            var assigneeInputRow = TeamDirectoryPickerHelper.WrapInputWithPickButton(
+                _assigneeTextBox,
+                _pickAssigneeButton,
+                UiTheme.Surface);
+            var watchersInputRow = TeamDirectoryPickerHelper.WrapInputWithPickButton(
+                _watchersTextBox,
+                _pickWatchersButton,
+                UiTheme.Surface);
             _rootCauseComboBox = new ComboBox { DropDownStyle = ComboBoxStyle.DropDown };
             _rootCauseComboBox.Items.Add(string.Empty);
             foreach (var rc in IssueRootCausePresets.All)
@@ -326,8 +369,8 @@ namespace BIMIssueManager.AddIn.Presentation
             form.Controls.Add(WrapField(Loc.Get("Editor.FieldSubtype"), _subtypeComboBox, true), 1, 1);
             form.Controls.Add(WrapField(Loc.Get("Editor.FieldStatus"), _statusComboBox, false), 0, 2);
             form.Controls.Add(WrapField(Loc.Get("Editor.FieldPriority"), _priorityComboBox, true), 1, 2);
-            form.Controls.Add(WrapField(Loc.Get("Editor.FieldAssignee"), _assigneeTextBox, false), 0, 3);
-            form.Controls.Add(WrapField(Loc.Get("Editor.FieldWatchers"), _watchersTextBox, true), 1, 3);
+            form.Controls.Add(WrapField(Loc.Get("Editor.FieldAssignee"), assigneeInputRow, false), 0, 3);
+            form.Controls.Add(WrapField(Loc.Get("Editor.FieldWatchers"), watchersInputRow, true), 1, 3);
             form.Controls.Add(WrapField(Loc.Get("Editor.FieldRootCause"), _rootCauseComboBox, false), 0, 4);
             form.Controls.Add(WrapField(Loc.Get("Templates.DueDaysOffset"), offsetPanel, true), 1, 4);
             form.Controls.Add(_saveAsDraftCheckBox, 0, 5);
@@ -349,7 +392,11 @@ namespace BIMIssueManager.AddIn.Presentation
 
         private static Control WrapField(string caption, Control input, bool isRight)
         {
-            UiTheme.StyleInput(input);
+            if (!(input is FlowLayoutPanel) && !(input is TableLayoutPanel))
+            {
+                UiTheme.StyleInput(input);
+            }
+
             if (!(input is FlowLayoutPanel))
             {
                 input.Dock = DockStyle.Fill;
@@ -554,9 +601,9 @@ namespace BIMIssueManager.AddIn.Presentation
             foreach (Control c in new Control[]
             {
                 _nameTextBox, _prefixTextBox, _typeComboBox, _subtypeComboBox,
-                _statusComboBox, _priorityComboBox, _assigneeTextBox, _watchersTextBox,
-                _rootCauseComboBox, _hasDueOffsetCheckBox, _dueOffsetNumeric,
-                _saveAsDraftCheckBox, _descriptionTextBox
+                _statusComboBox, _priorityComboBox, _assigneeTextBox, _pickAssigneeButton,
+                _watchersTextBox, _pickWatchersButton, _rootCauseComboBox,
+                _hasDueOffsetCheckBox, _dueOffsetNumeric, _saveAsDraftCheckBox, _descriptionTextBox
             })
             {
                 if (c != null) c.Enabled = enabled;
@@ -731,6 +778,19 @@ namespace BIMIssueManager.AddIn.Presentation
                         MessageBoxIcon.Error);
                 }
             }
+        }
+
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing)
+            {
+                _assigneePickerMenu?.Dispose();
+                _assigneePickerMenu = null;
+                _watchersPickerMenu?.Dispose();
+                _watchersPickerMenu = null;
+            }
+
+            base.Dispose(disposing);
         }
     }
 }

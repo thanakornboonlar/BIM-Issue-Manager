@@ -41,6 +41,11 @@ namespace BIMIssueManager.AddIn.Presentation
 
         private IssueDatabase _database;
         private Document _recoveryDocument;
+        private Document _watchedActiveDocument;
+        private bool _isDocumentSaving;
+        private bool _isGuiDestroying;
+        private bool _attachQueued;
+        private bool _hasExplicitDocumentBinding;
         private string _modelKey;
         private string _modelDisplayName;
         private readonly BindingSource _bindingSource;
@@ -521,17 +526,32 @@ namespace BIMIssueManager.AddIn.Presentation
             try
             {
                 Autodesk.Navisworks.Api.Application.ActiveDocumentChanged += OnActiveDocumentChanged;
+                Autodesk.Navisworks.Api.Application.MainDocumentChanged += OnActiveDocumentChanged;
+                Autodesk.Navisworks.Api.Application.GuiCreated += OnGuiCreated;
+                Autodesk.Navisworks.Api.Application.GuiDestroying += OnGuiDestroying;
+                Autodesk.Navisworks.Api.Application.ProgressEnded += OnApplicationProgressEnded;
             }
             catch { }
 
-            VisibleChanged += (s, e) =>
+            HandleCreated += (s, e) =>
             {
-                if (Visible && _database == null)
+                EnsureActiveDocumentSubscriptions();
+                if (_database == null && !_hasExplicitDocumentBinding)
                 {
-                    AttachToActiveDocument();
+                    QueueAttachOrSyncActiveDocument();
                 }
             };
 
+            VisibleChanged += (s, e) =>
+            {
+                EnsureActiveDocumentSubscriptions();
+                if (Visible && _database == null && !_hasExplicitDocumentBinding)
+                {
+                    QueueAttachOrSyncActiveDocument();
+                }
+            };
+
+            EnsureActiveDocumentSubscriptions();
             AttachToActiveDocument();
         }
 
@@ -610,6 +630,7 @@ namespace BIMIssueManager.AddIn.Presentation
                 var prevDb = _database;
                 _database = new IssueDatabase(modelKey);
                 prevDb?.Dispose();
+                _hasExplicitDocumentBinding = false;
                 _modelKey = modelKey;
                 _modelDisplayName = modelName;
                 _imageService = new IssueImageService(_database);
@@ -733,6 +754,7 @@ namespace BIMIssueManager.AddIn.Presentation
                 _database?.Dispose();
             }
             _database = database;
+            _hasExplicitDocumentBinding = true;
             _modelKey = modelKey;
             _modelDisplayName = string.IsNullOrWhiteSpace(modelName) ? modelKey : modelName;
             WatchDocumentSaves(GetActiveDocumentForModel(false));
@@ -776,6 +798,7 @@ namespace BIMIssueManager.AddIn.Presentation
 
         private void OnRecoveryDocumentSaved(object sender, EventArgs args)
         {
+            _isDocumentSaving = false;
             if (_database == null || IsControlDisposingOrDisposed() || Environment.HasShutdownStarted || _recoveryDocument != Autodesk.Navisworks.Api.Application.ActiveDocument) return;
             try
             {
@@ -853,6 +876,7 @@ namespace BIMIssueManager.AddIn.Presentation
             WatchDocumentSaves(null);
             try { _database?.Dispose(); } catch { }
             _database = null;
+            _hasExplicitDocumentBinding = false;
             _modelKey = null;
             _modelDisplayName = null;
             _imageService = null;
@@ -906,14 +930,174 @@ namespace BIMIssueManager.AddIn.Presentation
             }
         }
 
-        private void OnActiveDocumentChanged(object sender, EventArgs e)
+        private Document GetSafeActiveDocument()
         {
-            if (IsControlDisposingOrDisposed() || Environment.HasShutdownStarted)
+            if (_isGuiDestroying || Environment.HasShutdownStarted || IsControlDisposingOrDisposed())
+            {
+                return null;
+            }
+
+            try
+            {
+                return Autodesk.Navisworks.Api.Application.ActiveDocument;
+            }
+            catch
+            {
+                return null;
+            }
+        }
+
+        private void EnsureActiveDocumentSubscriptions()
+        {
+            var doc = GetSafeActiveDocument();
+            if (ReferenceEquals(_watchedActiveDocument, doc))
             {
                 return;
             }
 
-            AttachToActiveDocument();
+            UnwatchActiveDocument();
+            if (doc == null || IsControlDisposingOrDisposed() || _isGuiDestroying || Environment.HasShutdownStarted)
+            {
+                return;
+            }
+
+            _watchedActiveDocument = doc;
+            try { doc.FileNameChanged += OnWatchedDocumentFileNameChanged; } catch { }
+            try { doc.FilesUpdated += OnWatchedDocumentFilesUpdated; } catch { }
+            try { doc.FileSaving += OnWatchedDocumentFileSaving; } catch { }
+        }
+
+        private void UnwatchActiveDocument()
+        {
+            var prev = _watchedActiveDocument;
+            _watchedActiveDocument = null;
+            _isDocumentSaving = false;
+            if (prev == null || Environment.HasShutdownStarted)
+            {
+                return;
+            }
+
+            try { prev.FileNameChanged -= OnWatchedDocumentFileNameChanged; } catch { }
+            try { prev.FilesUpdated -= OnWatchedDocumentFilesUpdated; } catch { }
+            try { prev.FileSaving -= OnWatchedDocumentFileSaving; } catch { }
+        }
+
+        private void QueueAttachOrSyncActiveDocument()
+        {
+            if (IsControlDisposingOrDisposed() || _isGuiDestroying || Environment.HasShutdownStarted || _isDocumentSaving)
+            {
+                return;
+            }
+
+            EnsureActiveDocumentSubscriptions();
+
+            if (IsHandleCreated)
+            {
+                if (_attachQueued)
+                {
+                    return;
+                }
+
+                _attachQueued = true;
+                try
+                {
+                    BeginInvoke(new Action(() =>
+                    {
+                        _attachQueued = false;
+                        if (!IsControlDisposingOrDisposed()
+                            && !_isGuiDestroying
+                            && !Environment.HasShutdownStarted
+                            && !_isDocumentSaving)
+                        {
+                            AttachToActiveDocument();
+                        }
+                    }));
+                }
+                catch
+                {
+                    _attachQueued = false;
+                }
+            }
+            else if (!InvokeRequired)
+            {
+                AttachToActiveDocument();
+            }
+        }
+
+        private void OnWatchedDocumentFileSaving(object sender, FileSaveEventArgs e)
+        {
+            _isDocumentSaving = true;
+        }
+
+        private void OnWatchedDocumentFileNameChanged(object sender, EventArgs e)
+        {
+            if (_isDocumentSaving)
+            {
+                return;
+            }
+
+            _hasExplicitDocumentBinding = false;
+            QueueAttachOrSyncActiveDocument();
+        }
+
+        private void OnWatchedDocumentFilesUpdated(object sender, FileUpdateEventArgs e)
+        {
+            if (_isDocumentSaving)
+            {
+                return;
+            }
+
+            _hasExplicitDocumentBinding = false;
+            QueueAttachOrSyncActiveDocument();
+        }
+
+        private void OnGuiCreated(object sender, EventArgs e)
+        {
+            EnsureActiveDocumentSubscriptions();
+            if (!_hasExplicitDocumentBinding)
+            {
+                QueueAttachOrSyncActiveDocument();
+            }
+        }
+
+        private void OnGuiDestroying(object sender, EventArgs e)
+        {
+            _isGuiDestroying = true;
+            try { UnwatchActiveDocument(); } catch { }
+            try { WatchDocumentSaves(null); } catch { }
+        }
+
+        private void OnApplicationProgressEnded(object sender, ProgressEndedEventArgs e)
+        {
+            if (IsControlDisposingOrDisposed()
+                || _isGuiDestroying
+                || Environment.HasShutdownStarted
+                || _isDocumentSaving
+                || _hasExplicitDocumentBinding)
+            {
+                return;
+            }
+
+            EnsureActiveDocumentSubscriptions();
+            var doc = GetSafeActiveDocument();
+            var liveKey = ResolveDocumentKey(doc);
+            if (!string.IsNullOrWhiteSpace(liveKey)
+                && (_database == null || IssueDatabase.GetModelKeyHash(liveKey) != _database.ModelKeyHash))
+            {
+                QueueAttachOrSyncActiveDocument();
+            }
+        }
+
+        private void OnActiveDocumentChanged(object sender, EventArgs e)
+        {
+            if (IsControlDisposingOrDisposed() || _isGuiDestroying || Environment.HasShutdownStarted)
+            {
+                return;
+            }
+
+            _hasExplicitDocumentBinding = false;
+            EnsureActiveDocumentSubscriptions();
+            QueueAttachOrSyncActiveDocument();
         }
 
         private void SetDocumentControlsEnabled(bool enabled)
@@ -1083,6 +1267,13 @@ namespace BIMIssueManager.AddIn.Presentation
 
                     UpdateClashOverrideButtons(_bindingSource.Current as Issue);
                 }
+
+                RefreshAssigneeFilter();
+                UpdateAllFilterButtonTexts();
+                UpdateBatchBarState();
+                if (_issuesGrid != null) _issuesGrid.Invalidate();
+                if (_issueCardList != null) _issueCardList.Invalidate();
+                ShowSelectedIssue();
             }
         }
 
@@ -1336,12 +1527,17 @@ namespace BIMIssueManager.AddIn.Presentation
             if (disposing)
             {
                 _isDisposing = true;
+                try { UnwatchActiveDocument(); } catch { }
                 try { WatchDocumentSaves(null); } catch { }
                 try { Loc.LanguageChanged -= OnLanguageChanged; } catch { }
 
                 try
                 {
                     Autodesk.Navisworks.Api.Application.ActiveDocumentChanged -= OnActiveDocumentChanged;
+                    Autodesk.Navisworks.Api.Application.MainDocumentChanged -= OnActiveDocumentChanged;
+                    Autodesk.Navisworks.Api.Application.GuiCreated -= OnGuiCreated;
+                    Autodesk.Navisworks.Api.Application.GuiDestroying -= OnGuiDestroying;
+                    Autodesk.Navisworks.Api.Application.ProgressEnded -= OnApplicationProgressEnded;
                 }
                 catch { }
 
@@ -2031,8 +2227,12 @@ namespace BIMIssueManager.AddIn.Presentation
 
         private IList<FilterOption<string>> GetWatcherFilterOptions()
         {
+            var dirNames = (TeamDirectoryService.Load().Members ?? new List<TeamMemberEntry>())
+                .Select(m => m?.DisplayName)
+                .Where(n => !string.IsNullOrWhiteSpace(n));
             var watchers = _allIssues
                 .SelectMany(i => i.Watchers ?? Array.Empty<string>())
+                .Concat(dirNames)
                 .Where(w => !string.IsNullOrWhiteSpace(w))
                 .Distinct(StringComparer.OrdinalIgnoreCase)
                 .OrderBy(w => w, StringComparer.CurrentCultureIgnoreCase)
@@ -4353,7 +4553,7 @@ namespace BIMIssueManager.AddIn.Presentation
 
         private void OpenTemplateManagerDialog()
         {
-            using (var dialog = new TemplateManagerForm())
+            using (var dialog = new TemplateManagerForm(GetKnownTeamMembers()))
             {
                 dialog.ShowDialog(this);
             }
@@ -5531,15 +5731,26 @@ namespace BIMIssueManager.AddIn.Presentation
             var settings = Loc.GetCurrentSettings();
             var winUser = TeamDirectoryService.GetCurrentWindowsUser();
             var shortWin = TeamDirectoryService.GetShortWindowsUser(winUser);
+            var syncFolder = _oneDriveSyncCoordinator?.Binding?.FolderPath;
+            var dirDoc = TeamDirectoryService.Load(syncFolder);
+            var self = TeamDirectoryService.FindSelfMember(dirDoc, winUser);
             return new[]
             {
                 Loc.ResolveActorName(),
                 settings?.UserDisplayName,
                 settings?.UserEmail,
+                self?.DisplayName,
+                self?.Email,
+                self?.WindowsUser,
+                TeamDirectoryService.GetShortWindowsUser(self?.WindowsUser),
                 winUser,
                 shortWin,
                 Environment.UserName
-            };
+            }
+            .Where(token => !string.IsNullOrWhiteSpace(token))
+            .Select(token => token.Trim())
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToArray();
         }
 
         private bool IsCurrentUserTeamAdmin()

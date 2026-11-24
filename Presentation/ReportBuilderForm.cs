@@ -12,6 +12,7 @@ using BIMIssueManager.AddIn.Infrastructure.Attachments;
 using BIMIssueManager.AddIn.Infrastructure.Images;
 using BIMIssueManager.AddIn.Infrastructure.Reporting;
 using BIMIssueManager.AddIn.Infrastructure.SQLite;
+using BIMIssueManager.AddIn.Infrastructure.Sync;
 using BIMIssueManager.AddIn.Presentation.Localization;
 
 namespace BIMIssueManager.AddIn.Presentation
@@ -34,7 +35,9 @@ namespace BIMIssueManager.AddIn.Presentation
         private readonly TextBox _projectNameTextBox;
         private readonly TextBox _docCodeTextBox;
         private readonly TextBox _preparedByTextBox;
+        private readonly Button _pickPreparedByButton;
         private readonly Label _logoStatusLabel;
+        private ContextMenuStrip _preparedByPickerMenu;
         private readonly Button _logoChooseButton;
         private readonly Button _logoClearButton;
         private readonly CheckBox _includeImagesCheck;
@@ -126,12 +129,47 @@ namespace BIMIssueManager.AddIn.Presentation
                     ? settings.ReportDocumentCode
                     : "BIM-RPT-" + DateTime.Today.ToString("yyyyMMdd", CultureInfo.InvariantCulture)
             };
+            var defaultPreparedBy = settings.ReportPreparedBy;
+            if (string.IsNullOrWhiteSpace(defaultPreparedBy))
+            {
+                var dirDoc = TeamDirectoryService.Load();
+                var selfName = TeamDirectoryService.ResolveSelfDisplayNameOrFallback(dirDoc);
+                var selfRole = TeamDirectoryService.ResolveSelfRoleOrFallback(dirDoc, string.Empty);
+                defaultPreparedBy = !string.IsNullOrWhiteSpace(selfRole)
+                    ? selfName + " (" + selfRole + ")"
+                    : selfName;
+            }
+
             _preparedByTextBox = new TextBox
             {
-                Dock = DockStyle.Top,
-                Text = !string.IsNullOrWhiteSpace(settings.ReportPreparedBy)
-                    ? settings.ReportPreparedBy
-                    : Environment.UserName
+                Dock = DockStyle.Fill,
+                Text = defaultPreparedBy
+            };
+            _pickPreparedByButton = TeamDirectoryPickerHelper.CreatePickButton();
+            _pickPreparedByButton.Click += (s, e) =>
+            {
+                var extraNames = _allIssues
+                    .Select(i => i?.Assignee)
+                    .Where(a => !string.IsNullOrWhiteSpace(a));
+                TeamDirectoryPickerHelper.ShowSingleMemberPicker(
+                    ref _preparedByPickerMenu,
+                    _pickPreparedByButton,
+                    _preparedByTextBox.Text,
+                    extraNames,
+                    (matched, name) =>
+                    {
+                        if (matched != null && !string.IsNullOrWhiteSpace(matched.Role))
+                        {
+                            _preparedByTextBox.Text = matched.DisplayName + " (" + matched.Role + ")";
+                        }
+                        else
+                        {
+                            _preparedByTextBox.Text = name;
+                        }
+
+                        RebuildPrintPreview();
+                    },
+                    includeClearOption: false);
             };
             _logoPath = settings.ReportLogoPath ?? string.Empty;
 
@@ -457,7 +495,7 @@ namespace BIMIssueManager.AddIn.Presentation
             };
             AddLabeledInput(brandPanel, Loc.Get("Report.ProjectName"), _projectNameTextBox);
             AddLabeledInput(brandPanel, Loc.Get("Report.DocumentCode"), _docCodeTextBox);
-            AddLabeledInput(brandPanel, Loc.Get("Report.PreparedBy"), _preparedByTextBox);
+            AddLabeledInputWithPicker(brandPanel, Loc.Get("Report.PreparedBy"), _preparedByTextBox, _pickPreparedByButton);
             var logoRow = new FlowLayoutPanel
             {
                 AutoSize = true,
@@ -616,6 +654,32 @@ namespace BIMIssueManager.AddIn.Presentation
             textBox.Margin = new Padding(0, 0, 0, 4);
             stack.Controls.Add(lbl);
             stack.Controls.Add(textBox);
+        }
+
+        private static void AddLabeledInputWithPicker(
+            FlowLayoutPanel stack,
+            string labelText,
+            TextBox textBox,
+            Button pickButton)
+        {
+            var lbl = new Label
+            {
+                AutoSize = true,
+                Font = UiTheme.SmallFont,
+                ForeColor = UiTheme.Ink2,
+                Text = labelText,
+                Margin = new Padding(0, 3, 0, 2),
+                UseMnemonic = false
+            };
+            var row = TeamDirectoryPickerHelper.WrapInputWithPickButton(
+                textBox,
+                pickButton,
+                UiTheme.Surface);
+            row.Dock = DockStyle.None;
+            row.Size = new Size(295, 28);
+            row.Margin = new Padding(0, 0, 0, 4);
+            stack.Controls.Add(lbl);
+            stack.Controls.Add(row);
         }
 
         private ReportOptions ReadOptions()
@@ -911,6 +975,8 @@ namespace BIMIssueManager.AddIn.Presentation
             {
                 _suppressRefresh = true;
                 DisposePreviewPages();
+                _preparedByPickerMenu?.Dispose();
+                _preparedByPickerMenu = null;
             }
 
             base.Dispose(disposing);

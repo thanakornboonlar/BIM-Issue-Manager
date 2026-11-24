@@ -5,6 +5,7 @@ using System.Globalization;
 using System.Linq;
 using System.Windows.Forms;
 using BIMIssueManager.AddIn.Domain;
+using BIMIssueManager.AddIn.Infrastructure.Sync;
 using BIMIssueManager.AddIn.Presentation.Localization;
 
 namespace BIMIssueManager.AddIn.Presentation
@@ -33,6 +34,7 @@ namespace BIMIssueManager.AddIn.Presentation
 
         private readonly IList<Issue> _issues;
         private readonly string _modelDisplayName;
+        private readonly IList<TeamMemberEntry> _teamMembers;
         private readonly ToolTip _toolTip = new ToolTip();
 
         private IssueSourceType? _sourceFilter;
@@ -55,6 +57,7 @@ namespace BIMIssueManager.AddIn.Presentation
         {
             _issues = issues ?? throw new ArgumentNullException(nameof(issues));
             _modelDisplayName = modelDisplayName;
+            _teamMembers = TeamDirectoryService.Load().Members ?? new List<TeamMemberEntry>();
 
             Text = Loc.Get("Dash.WindowTitle");
             StartPosition = FormStartPosition.CenterParent;
@@ -188,7 +191,7 @@ namespace BIMIssueManager.AddIn.Presentation
                         .ToList();
                 case DrillFilterKind.Assignee:
                     return query
-                        .Where(issue => MatchesGroupedKey(issue.Assignee, "Unassigned", _drillValue, excludeDimension, query, i => i.Assignee))
+                        .Where(issue => MatchesGroupedKey(ResolveAssigneeGroupKey(issue.Assignee), "Unassigned", _drillValue, excludeDimension, query, i => ResolveAssigneeGroupKey(i.Assignee)))
                         .ToList();
                 case DrillFilterKind.Level:
                     return query
@@ -943,6 +946,31 @@ namespace BIMIssueManager.AddIn.Presentation
             return row;
         }
 
+        private string ResolveAssigneeGroupKey(string rawAssignee)
+        {
+            if (string.IsNullOrWhiteSpace(rawAssignee))
+            {
+                return "Unassigned";
+            }
+
+            var resolved = TeamDirectoryService.ResolveCanonicalMemberName(_teamMembers, rawAssignee, out _);
+            return NormalizeLabel(resolved, "Unassigned");
+        }
+
+        private string FormatAssigneeDisplayLabel(string rawAssignee)
+        {
+            var canonical = TeamDirectoryService.ResolveCanonicalMemberName(
+                _teamMembers,
+                rawAssignee,
+                out var member);
+            if (string.IsNullOrWhiteSpace(canonical))
+            {
+                return Loc.Get("Common.Unassigned");
+            }
+
+            return TeamDirectoryService.FormatMemberCompactBadge(member, canonical);
+        }
+
         private Control CreateAssigneeWorkloadCard()
         {
             IList<Issue> scope = GetFilteredIssues(DrillFilterKind.Assignee);
@@ -963,7 +991,7 @@ namespace BIMIssueManager.AddIn.Presentation
             var cardLayout = CreateAnalyticsCardShell(Loc.Get("Dash.AssigneeCardTitle"), legendFlow, isLastColumn: false, out Control card);
 
             var grouped = scope
-                .GroupBy(i => NormalizeLabel(i.Assignee, "Unassigned"), StringComparer.OrdinalIgnoreCase)
+                .GroupBy(i => ResolveAssigneeGroupKey(i.Assignee), StringComparer.OrdinalIgnoreCase)
                 .Select(g => new
                 {
                     Name = g.Key,
@@ -1011,7 +1039,9 @@ namespace BIMIssueManager.AddIn.Presentation
                         ? Loc.Get("Common.Unassigned")
                         : (string.Equals(entry.Name, "Other", StringComparison.OrdinalIgnoreCase)
                             ? Loc.Get("Common.Other")
-                            : entry.Name);
+                            : TeamDirectoryService.FormatMemberCompactBadge(
+                                TeamDirectoryService.FindMemberByToken(_teamMembers, entry.Name),
+                                entry.Name));
 
                     var segments = new[]
                     {
@@ -1172,7 +1202,7 @@ namespace BIMIssueManager.AddIn.Presentation
 
                 string levelText = string.IsNullOrWhiteSpace(issue.Level) ? Loc.Get("Dash.NoLevelLabel") : issue.Level;
                 string locText = string.IsNullOrWhiteSpace(issue.Location) ? string.Empty : " · " + issue.Location;
-                string ownerText = string.IsNullOrWhiteSpace(issue.Assignee) ? Loc.Get("Common.Unassigned") : issue.Assignee;
+                string ownerText = FormatAssigneeDisplayLabel(issue.Assignee);
                 string subtitle = string.Format(
                     CultureInfo.CurrentCulture,
                     "{0}{1} · {2} · {3}",
@@ -1278,7 +1308,7 @@ namespace BIMIssueManager.AddIn.Presentation
                 Loc.Get("Detail.Source"),
                 Loc.Source(issue.SourceType),
                 Loc.Get("Detail.Assignee"),
-                string.IsNullOrWhiteSpace(issue.Assignee) ? Loc.Get("Common.Unassigned") : issue.Assignee,
+                FormatAssigneeDisplayLabel(issue.Assignee),
                 Loc.Get("Detail.Level"),
                 Loc.Get("Detail.Location"),
                 string.IsNullOrWhiteSpace(issue.Level) ? Loc.Get("Common.NotSet") : issue.Level,

@@ -100,7 +100,9 @@ namespace BIMIssueManager.AddIn.Presentation
         private TextBox _nextLocationBox;
         private TextBox _nextTopicBox;
         private TextBox _recorderNameBox;
+        private Button _pickRecorderButton;
         private TextBox _recorderRoleBox;
+        private ContextMenuStrip _recorderPickerMenu;
 
         private CheckBox _injectLiveStatsCheck;
         private ComboBox _imageModeCombo;
@@ -588,7 +590,32 @@ namespace BIMIssueManager.AddIn.Presentation
             _nextTimeBox = AddLabeledBox(nextGrid, 0, 2, Loc.Text("Next Time:", "เวลา:"));
             _nextLocationBox = AddLabeledBox(nextGrid, 0, 4, Loc.Text("Next Room:", "สถานที่:"));
             _nextTopicBox = AddLabeledBox(nextGrid, 1, 0, Loc.Text("Next Topic:", "วาระสำคัญ:"));
-            _recorderNameBox = AddLabeledBox(nextGrid, 1, 2, Loc.Text("Recorder:", "ผู้บันทึก:"));
+            _recorderNameBox = AddLabeledBoxWithPicker(
+                nextGrid,
+                1,
+                2,
+                Loc.Text("Recorder:", "ผู้บันทึก:"),
+                out _pickRecorderButton);
+            _pickRecorderButton.Click += (s, e) =>
+            {
+                var attendeeNames = _attendeeRows
+                    .Select(a => a?.FullName)
+                    .Where(n => !string.IsNullOrWhiteSpace(n));
+                TeamDirectoryPickerHelper.ShowSingleMemberPicker(
+                    ref _recorderPickerMenu,
+                    _pickRecorderButton,
+                    _recorderNameBox.Text,
+                    attendeeNames,
+                    (matched, name) =>
+                    {
+                        _recorderNameBox.Text = name;
+                        if (matched != null && !string.IsNullOrWhiteSpace(matched.Role))
+                        {
+                            _recorderRoleBox.Text = matched.Role;
+                        }
+                    },
+                    includeClearOption: false);
+            };
             _recorderRoleBox = AddLabeledBox(nextGrid, 1, 4, Loc.Text("Role:", "ตำแหน่ง:"));
             nextPanel.Controls.Add(nextGrid);
 
@@ -837,6 +864,32 @@ namespace BIMIssueManager.AddIn.Presentation
             var tb = new TextBox { Dock = DockStyle.Fill, Margin = new Padding(0, 3, 12, 3), Font = UiTheme.SmallFont };
             UiTheme.StyleInput(tb);
             grid.Controls.Add(tb, col + 1, row);
+            return tb;
+        }
+
+        private static TextBox AddLabeledBoxWithPicker(
+            TableLayoutPanel grid,
+            int row,
+            int col,
+            string labelText,
+            out Button pickButton)
+        {
+            grid.Controls.Add(new Label
+            {
+                Text = labelText,
+                Font = UiTheme.SmallBoldFont,
+                ForeColor = UiTheme.Ink2,
+                Dock = DockStyle.Fill,
+                TextAlign = ContentAlignment.MiddleLeft,
+                UseMnemonic = false
+            }, col, row);
+
+            var tb = new TextBox { Font = UiTheme.SmallFont };
+            UiTheme.StyleInput(tb);
+            pickButton = TeamDirectoryPickerHelper.CreatePickButton();
+            var host = TeamDirectoryPickerHelper.WrapInputWithPickButton(tb, pickButton, UiTheme.Surface);
+            host.Margin = new Padding(0, 1, 12, 1);
+            grid.Controls.Add(host, col + 1, row);
             return tb;
         }
 
@@ -2069,6 +2122,17 @@ namespace BIMIssueManager.AddIn.Presentation
         {
             var invalid = Path.GetInvalidFileNameChars();
             return new string(name.Where(c => !invalid.Contains(c)).ToArray()).Replace(' ', '_');
+        }
+
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing)
+            {
+                _recorderPickerMenu?.Dispose();
+                _recorderPickerMenu = null;
+            }
+
+            base.Dispose(disposing);
         }
     }
 }

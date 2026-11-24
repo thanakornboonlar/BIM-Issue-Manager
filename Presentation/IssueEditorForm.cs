@@ -914,156 +914,25 @@ namespace BIMIssueManager.AddIn.Presentation
             return block;
         }
 
-        private static ContextMenuStrip PreparePickerMenu(ref ContextMenuStrip menu)
-        {
-            if (menu != null && !menu.IsDisposed)
-            {
-                if (menu.Visible)
-                {
-                    menu.Close();
-                }
-
-                for (var i = menu.Items.Count - 1; i >= 0; i--)
-                {
-                    var oldItem = menu.Items[i];
-                    menu.Items.RemoveAt(i);
-                    oldItem.Dispose();
-                }
-
-                return menu;
-            }
-
-            menu = new ContextMenuStrip { Font = UiTheme.BodyFont, ShowImageMargin = true };
-            return menu;
-        }
-
         private void PickAssigneeButton_Click(object sender, EventArgs e)
         {
-            var members = TeamDirectoryService.Load().Members ?? new List<TeamMemberEntry>();
-            var names = Issue.NormalizeWatchers(
-                members.Select(m => m.DisplayName).Concat(_knownWatchers))
-                .OrderBy(n => n, StringComparer.OrdinalIgnoreCase)
-                .ToList();
-
-            var menu = PreparePickerMenu(ref _assigneePickerMenu);
-            if (names.Count == 0)
-            {
-                menu.Items.Add(new ToolStripMenuItem(Loc.Text("No team members yet — type name directly.", "ยังไม่มีรายชื่อในทำเนียบทีม — พิมพ์ชื่อได้โดยตรง"))
-                {
-                    Enabled = false
-                });
-            }
-            else
-            {
-                var currentAssignee = (_assigneeTextBox.Text ?? string.Empty).Trim();
-                foreach (var candidate in names)
-                {
-                    var name = candidate;
-                    var matchedMember = members.FirstOrDefault(m =>
-                        m != null && string.Equals((m.DisplayName ?? string.Empty).Trim(), name, StringComparison.OrdinalIgnoreCase));
-                    var label = matchedMember != null
-                        ? FormatMemberPickerLabel(matchedMember)
-                        : name;
-
-                    var item = new ToolStripMenuItem(label)
-                    {
-                        Checked = string.Equals(currentAssignee, name, StringComparison.OrdinalIgnoreCase)
-                    };
-                    item.Click += (s, args) => _assigneeTextBox.Text = name;
-                    menu.Items.Add(item);
-                }
-            }
-
-            menu.Show(_pickAssigneeButton, new Point(0, _pickAssigneeButton.Height));
-        }
-
-        private static string FormatMemberPickerLabel(TeamMemberEntry member)
-        {
-            if (member == null)
-            {
-                return string.Empty;
-            }
-
-            var suffixParts = new List<string>();
-            if (!string.IsNullOrWhiteSpace(member.DisciplineCode))
-            {
-                suffixParts.Add("[" + member.DisciplineCode + "]");
-            }
-            if (!string.IsNullOrWhiteSpace(member.Role))
-            {
-                suffixParts.Add(member.Role);
-            }
-            if (!string.IsNullOrWhiteSpace(member.Email))
-            {
-                suffixParts.Add(member.Email);
-            }
-
-            return suffixParts.Count == 0
-                ? member.DisplayName
-                : member.DisplayName + " — " + string.Join(" · ", suffixParts);
+            TeamDirectoryPickerHelper.ShowSingleMemberPicker(
+                ref _assigneePickerMenu,
+                _pickAssigneeButton,
+                _assigneeTextBox.Text,
+                _knownWatchers,
+                (matched, name) => _assigneeTextBox.Text = name,
+                includeClearOption: false);
         }
 
         private void PickWatchersButton_Click(object sender, EventArgs e)
         {
-            var members = TeamDirectoryService.Load().Members ?? new List<TeamMemberEntry>();
-            var currentWatchers = new HashSet<string>(
-                Issue.ParseWatchersText(_watchersTextBox.Text),
-                StringComparer.OrdinalIgnoreCase);
-            var candidates = Issue.NormalizeWatchers(
-                members.Select(m => m.DisplayName).Concat(_knownWatchers).Concat(currentWatchers))
-                .OrderBy(name => name, StringComparer.OrdinalIgnoreCase)
-                .ToList();
-
-            var menu = PreparePickerMenu(ref _watchersPickerMenu);
-            if (candidates.Count == 0)
-            {
-                var emptyItem = new ToolStripMenuItem(Loc.Text("No team names found yet — type names above.", "ยังไม่มีรายชื่อในโปรเจกต์ — พิมพ์ชื่อในช่องด้านซ้ายได้โดยตรง"))
-                {
-                    Enabled = false
-                };
-                menu.Items.Add(emptyItem);
-            }
-            else
-            {
-                foreach (var candidate in candidates)
-                {
-                    var name = candidate;
-                    var matchedMember = members.FirstOrDefault(m =>
-                        m != null && string.Equals((m.DisplayName ?? string.Empty).Trim(), name, StringComparison.OrdinalIgnoreCase));
-                    var label = matchedMember != null
-                        ? FormatMemberPickerLabel(matchedMember)
-                        : name;
-
-                    var item = new ToolStripMenuItem(label)
-                    {
-                        Checked = currentWatchers.Contains(name),
-                        CheckOnClick = true
-                    };
-                    item.CheckedChanged += (s, args) =>
-                    {
-                        var updated = new HashSet<string>(
-                            Issue.ParseWatchersText(_watchersTextBox.Text),
-                            StringComparer.OrdinalIgnoreCase);
-                        if (item.Checked)
-                        {
-                            updated.Add(name);
-                        }
-                        else
-                        {
-                            updated.Remove(name);
-                        }
-
-                        var ordered = Issue.NormalizeWatchers(
-                            Issue.ParseWatchersText(_watchersTextBox.Text)
-                                .Where(updated.Contains)
-                                .Concat(updated));
-                        _watchersTextBox.Text = string.Join("; ", ordered);
-                    };
-                    menu.Items.Add(item);
-                }
-            }
-
-            menu.Show(_pickWatchersButton, new Point(0, _pickWatchersButton.Height));
+            TeamDirectoryPickerHelper.ShowMultiMemberPicker(
+                ref _watchersPickerMenu,
+                _pickWatchersButton,
+                () => _watchersTextBox.Text,
+                updated => _watchersTextBox.Text = updated,
+                _knownWatchers);
         }
 
         private static Control CreateFieldRow(Control left, Control right)

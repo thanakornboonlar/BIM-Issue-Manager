@@ -12,11 +12,11 @@ using System.Reflection;
 
 [assembly: System.Reflection.AssemblyCompanyAttribute("BIMIssueManager.Revit")]
 [assembly: System.Reflection.AssemblyConfigurationAttribute("Release")]
-[assembly: System.Reflection.AssemblyFileVersionAttribute("3.2.6.2")]
-[assembly: System.Reflection.AssemblyInformationalVersionAttribute("3.2.6.2+2db69d46f3403ec19e6f64784dc180cfbeb3ac2f")]
+[assembly: System.Reflection.AssemblyFileVersionAttribute("3.2.7.0")]
+[assembly: System.Reflection.AssemblyInformationalVersionAttribute("3.2.7.0+2fdc2a76d3fcf90e2415c470c01079b340484967")]
 [assembly: System.Reflection.AssemblyProductAttribute("BIMIssueManager.Revit")]
 [assembly: System.Reflection.AssemblyTitleAttribute("BIMIssueManager.Revit")]
-[assembly: System.Reflection.AssemblyVersionAttribute("3.2.6.2")]
+[assembly: System.Reflection.AssemblyVersionAttribute("3.2.7.0")]
 [assembly: System.Runtime.Versioning.TargetPlatformAttribute("Windows7.0")]
 [assembly: System.Runtime.Versioning.SupportedOSPlatformAttribute("Windows7.0")]
 

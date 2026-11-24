@@ -9,9 +9,11 @@ using Autodesk.Navisworks.Api;
 using Autodesk.Navisworks.Api.Clash;
 using Autodesk.Navisworks.Api.Plugins;
 using BIMIssueManager.AddIn.Domain;
+using BIMIssueManager.AddIn.Infrastructure.Attachments;
 using BIMIssueManager.AddIn.Infrastructure.Clash;
 using BIMIssueManager.AddIn.Infrastructure.Images;
 using BIMIssueManager.AddIn.Infrastructure.Spatial;
+using BIMIssueManager.AddIn.Infrastructure.Sync;
 using BIMIssueManager.AddIn.Presentation;
 using BIMIssueManager.AddIn.Presentation.Localization;
 
@@ -194,10 +196,25 @@ namespace BIMIssueManager.AddIn
                     cameraPose: clashCamera,
                     elementRefs: clashElementRefs);
 
+                var existingIssues = database.GetAll();
+                var dirMemberNames = (TeamDirectoryService.Load().Members ?? new List<TeamMemberEntry>())
+                    .Select(m => m?.DisplayName)
+                    .Where(n => !string.IsNullOrWhiteSpace(n));
+                var knownMembers = Issue.NormalizeWatchers(
+                    existingIssues.Select(i => i.Assignee)
+                        .Concat(existingIssues.SelectMany(i => i.Watchers ?? Array.Empty<string>()))
+                        .Concat(dirMemberNames));
+                var activeCustomFields = database.GetCustomFieldDefinitions(activeOnly: true);
+                var attachmentService = new IssueAttachmentService(database);
+
                 using (var dialog = new IssueEditorForm(
                     pending ?? draft,
                     true,
-                    document.FileName))
+                    document.FileName,
+                    template: null,
+                    knownWatchers: knownMembers,
+                    customFields: activeCustomFields,
+                    attachmentService: attachmentService))
                 {
                     if (dialog.ShowDialog() != DialogResult.OK)
                     {
@@ -255,6 +272,32 @@ namespace BIMIssueManager.AddIn
                         if (imageFailures.Count > 0)
                         {
                             ShowSelectedImageSaveError(imageFailures);
+                        }
+
+                        if (dialog.PendingAttachmentPaths != null && dialog.PendingAttachmentPaths.Count > 0)
+                        {
+                            var attachmentErrors = new List<string>();
+                            foreach (var attachPath in dialog.PendingAttachmentPaths)
+                            {
+                                try
+                                {
+                                    attachmentService.AddAttachment(issue.Id, attachPath);
+                                }
+                                catch (Exception ex) when (ClashIntegrationService.IsImageOperationError(ex)
+                                    || ex is InvalidDataException)
+                                {
+                                    attachmentErrors.Add(Path.GetFileName(attachPath) + ": " + ex.Message);
+                                }
+                            }
+
+                            if (attachmentErrors.Count > 0)
+                            {
+                                MessageBox.Show(
+                                    string.Join(Environment.NewLine, attachmentErrors),
+                                    Loc.Get("Common.AppTitle"),
+                                    MessageBoxButtons.OK,
+                                    MessageBoxIcon.Warning);
+                            }
                         }
 
                         var remaining = ClashImportRecovery.Resume(database, document, clashItem, issue, dialog.CapturedViewpoint, snapshot);

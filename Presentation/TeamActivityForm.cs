@@ -8,6 +8,7 @@ using System.Linq;
 using System.Windows.Forms;
 using BIMIssueManager.AddIn.Domain;
 using BIMIssueManager.AddIn.Infrastructure.Activity;
+using BIMIssueManager.AddIn.Infrastructure.Sync;
 using BIMIssueManager.AddIn.Presentation.Localization;
 
 namespace BIMIssueManager.AddIn.Presentation
@@ -42,9 +43,27 @@ namespace BIMIssueManager.AddIn.Presentation
             public int MeaningfulEventCount { get; set; }
         }
 
+        private sealed class ActorComboItem
+        {
+            public ActorComboItem(string canonicalName, string displayText)
+            {
+                CanonicalName = canonicalName ?? string.Empty;
+                DisplayText = displayText ?? string.Empty;
+            }
+
+            public string CanonicalName { get; }
+            public string DisplayText { get; }
+
+            public override string ToString()
+            {
+                return DisplayText;
+            }
+        }
+
         private readonly IList<TeamActivityItem> _allActivities;
         private readonly Dictionary<Guid, List<TeamActivityItem>> _eventsByIssue;
         private readonly Dictionary<Guid, Issue> _issuesById;
+        private readonly IList<TeamMemberEntry> _teamMembers;
         private const int MaxPreviewCacheCount = 24;
         private const int MaxPreviewImageWidth = 960;
         private const int MaxPreviewImageHeight = 540;
@@ -155,6 +174,7 @@ namespace BIMIssueManager.AddIn.Presentation
                 .Where(i => i != null && i.Id != Guid.Empty)
                 .GroupBy(i => i.Id)
                 .ToDictionary(g => g.Key, g => g.First());
+            _teamMembers = TeamDirectoryService.Load().Members ?? new List<TeamMemberEntry>();
             _readStore = readStore;
             _selfTokens = (selfTokens ?? Array.Empty<string>())
                 .Where(t => !string.IsNullOrWhiteSpace(t))
@@ -316,7 +336,7 @@ namespace BIMIssueManager.AddIn.Presentation
                 if (_suppressFilterEvents) return;
                 _actorFilter = _actorCombo.SelectedIndex <= 0
                     ? string.Empty
-                    : (_actorCombo.SelectedItem as string ?? string.Empty);
+                    : ((_actorCombo.SelectedItem as ActorComboItem)?.CanonicalName ?? string.Empty);
                 ApplyFilters();
             };
 
@@ -675,7 +695,7 @@ namespace BIMIssueManager.AddIn.Presentation
                 {
                     var size = 30;
                     var rect = new Rectangle(2, (_previewAvatarBox.Height - size) / 2, size, size);
-                    UiTheme.DrawActorAvatar(e.Graphics, rect, current.Actor, UiTheme.EmphasizedFont);
+                    UiTheme.DrawActorAvatar(e.Graphics, rect, ResolveActorDisplay(current.Actor), UiTheme.EmphasizedFont);
                 }
             };
             var spotlightTexts = new Panel { Dock = DockStyle.Fill, Padding = new Padding(6, 0, 0, 0), BackColor = Color.Transparent };
@@ -782,21 +802,45 @@ namespace BIMIssueManager.AddIn.Presentation
             host.Controls.Add(_previewEmptyStateLabel);
         }
 
+        private string ResolveActorDisplay(string rawActor)
+        {
+            if (string.IsNullOrWhiteSpace(rawActor))
+            {
+                return string.Empty;
+            }
+
+            return TeamDirectoryService.ResolveCanonicalMemberName(_teamMembers, rawActor, out _);
+        }
+
+        private string FormatActorBadgeOrName(string rawActor)
+        {
+            var resolved = ResolveActorDisplay(rawActor);
+            if (string.IsNullOrWhiteSpace(resolved))
+            {
+                return string.Empty;
+            }
+
+            var member = TeamDirectoryService.FindMemberByToken(_teamMembers, resolved);
+            return TeamDirectoryService.FormatMemberCompactBadge(member, resolved);
+        }
+
         private void PopulateActorAndPeriodCombos()
         {
             _suppressFilterEvents = true;
             try
             {
                 _actorCombo.Items.Clear();
-                _actorCombo.Items.Add(Loc.Get("Activity.ActorAll"));
+                _actorCombo.Items.Add(new ActorComboItem(string.Empty, Loc.Get("Activity.ActorAll")));
                 var distinctActors = _allActivities
-                    .Select(a => a.Actor)
+                    .Select(a => ResolveActorDisplay(a.Actor))
+                    .Concat((_teamMembers ?? Array.Empty<TeamMemberEntry>()).Select(m => m?.DisplayName))
                     .Where(a => !string.IsNullOrWhiteSpace(a))
+                    .Select(a => a.Trim())
                     .Distinct(StringComparer.OrdinalIgnoreCase)
                     .OrderBy(a => a, StringComparer.CurrentCultureIgnoreCase);
                 foreach (var actor in distinctActors)
                 {
-                    _actorCombo.Items.Add(actor);
+                    _actorCombo.Items.Add(new ActorComboItem(actor, FormatActorBadgeOrName(actor)));
                 }
                 _actorCombo.SelectedIndex = 0;
 
@@ -867,12 +911,12 @@ namespace BIMIssueManager.AddIn.Presentation
 
             _kpiCreatedValueLabel.Text = createdToday.Count.ToString();
             _kpiCreatedWhoLabel.Text = createdToday.Count > 0
-                ? Loc.Format("Activity.LatestPrefix", createdToday[0].Actor)
+                ? Loc.Format("Activity.LatestPrefix", ResolveActorDisplay(createdToday[0].Actor))
                 : Loc.Get("Activity.NoneYet");
 
             _kpiStatusValueLabel.Text = statusToday.Count.ToString();
             _kpiStatusWhoLabel.Text = statusToday.Count > 0
-                ? Loc.Format("Activity.LatestPrefix", statusToday[0].Actor)
+                ? Loc.Format("Activity.LatestPrefix", ResolveActorDisplay(statusToday[0].Actor))
                 : Loc.Get("Activity.NoneYet");
 
             _kpiUnreadValueLabel.Text = unreadCount.ToString();
@@ -905,8 +949,9 @@ namespace BIMIssueManager.AddIn.Presentation
                     if (_periodKind == ActivityPeriodKind.Today && item.OccurredAtUtc.ToLocalTime().Date != localToday) continue;
                     if (_periodKind == ActivityPeriodKind.Last7Days && item.OccurredAtUtc < cutoff7DaysUtc) continue;
 
+                    var canonicalActor = ResolveActorDisplay(item.Actor);
                     if (!string.IsNullOrEmpty(_actorFilter)
-                        && !string.Equals(item.Actor, _actorFilter, StringComparison.OrdinalIgnoreCase))
+                        && !string.Equals(canonicalActor, _actorFilter, StringComparison.OrdinalIgnoreCase))
                     {
                         continue;
                     }
@@ -916,6 +961,7 @@ namespace BIMIssueManager.AddIn.Presentation
                         var match = ContainsText(item.IssueDisplayId, _searchQuery)
                             || ContainsText(item.IssueTitle, _searchQuery)
                             || ContainsText(item.Actor, _searchQuery)
+                            || ContainsText(canonicalActor, _searchQuery)
                             || ContainsText(item.PreviousStatus, _searchQuery)
                             || ContainsText(item.NewStatus, _searchQuery)
                             || ContainsText(item.CommentBody, _searchQuery)
@@ -1069,31 +1115,37 @@ namespace BIMIssueManager.AddIn.Presentation
             Color spotFg;
             string detailText;
             var localTime = Loc.FormatLocalDateTime(item.OccurredAtUtc);
+            var actorDisplay = FormatActorBadgeOrName(item.Actor);
+            if (string.IsNullOrWhiteSpace(actorDisplay))
+            {
+                actorDisplay = "User";
+            }
+
             switch (item.Kind)
             {
                 case TeamActivityKind.Created:
                     spotCaption = Loc.Get("Activity.SpotlightCreated");
                     spotBg = UiTheme.SuccessSoft;
                     spotFg = UiTheme.Success;
-                    detailText = $"{item.Actor} · {Loc.Get("Activity.KindCreated")} · {localTime}";
+                    detailText = $"{actorDisplay} · {Loc.Get("Activity.KindCreated")} · {localTime}";
                     break;
                 case TeamActivityKind.StatusChanged:
                     spotCaption = Loc.Get("Activity.SpotlightStatus");
                     spotBg = UiTheme.BrandSoft;
                     spotFg = UiTheme.BrandDark;
-                    detailText = $"{item.Actor} · {FormatStatusName(item.PreviousStatus)} → {FormatStatusName(item.NewStatus)} · {localTime}";
+                    detailText = $"{actorDisplay} · {FormatStatusName(item.PreviousStatus)} → {FormatStatusName(item.NewStatus)} · {localTime}";
                     break;
                 case TeamActivityKind.CommentAdded:
                     spotCaption = Loc.Get("Activity.SpotlightComment");
                     spotBg = UiTheme.GoldSoft;
                     spotFg = UiTheme.Gold;
-                    detailText = $"{item.Actor} · {Loc.Get("Activity.KindComment")} · {localTime}";
+                    detailText = $"{actorDisplay} · {Loc.Get("Activity.KindComment")} · {localTime}";
                     break;
                 default:
                     spotCaption = Loc.Get("Activity.SpotlightUpdated");
                     spotBg = UiTheme.SurfaceAlt;
                     spotFg = UiTheme.Ink2;
-                    detailText = $"{item.Actor} · {FormatStepSummary(item)} · {localTime}";
+                    detailText = $"{actorDisplay} · {FormatStepSummary(item)} · {localTime}";
                     break;
             }
 
@@ -1103,8 +1155,16 @@ namespace BIMIssueManager.AddIn.Presentation
             _previewSpotlightDetail.Text = detailText;
             _previewAvatarBox.Invalidate();
 
-            var createdBy = !string.IsNullOrWhiteSpace(issue?.CreatedBy) ? issue.CreatedBy : item.Actor;
-            var assignee = string.IsNullOrWhiteSpace(issue?.Assignee) ? Loc.Get("Common.Unassigned") : issue.Assignee;
+            var rawCreatedBy = !string.IsNullOrWhiteSpace(issue?.CreatedBy) ? issue.CreatedBy : item.Actor;
+            var createdBy = FormatActorBadgeOrName(rawCreatedBy);
+            if (string.IsNullOrWhiteSpace(createdBy))
+            {
+                createdBy = rawCreatedBy;
+            }
+
+            var assignee = string.IsNullOrWhiteSpace(issue?.Assignee)
+                ? Loc.Get("Common.Unassigned")
+                : FormatActorBadgeOrName(issue.Assignee);
             var level = string.IsNullOrWhiteSpace(issue?.Level) ? Loc.Get("Common.NotSet") : issue.Level;
             var location = string.IsNullOrWhiteSpace(issue?.Location) ? Loc.Get("Common.NotSet") : issue.Location;
             _previewMetaLabel.Text = string.Format(
@@ -1182,7 +1242,7 @@ namespace BIMIssueManager.AddIn.Presentation
             }
         }
 
-        private static string BuildTimelineOnlyText(IList<TeamActivityItem> events)
+        private string BuildTimelineOnlyText(IList<TeamActivityItem> events)
         {
             var lines = new List<string>();
             if (events != null)
@@ -1195,7 +1255,8 @@ namespace BIMIssueManager.AddIn.Presentation
                         : ev.Kind == TeamActivityKind.CommentAdded ? "💬"
                         : "⚪";
                     var stamp = Loc.FormatLocalDateTime(ev.OccurredAtUtc);
-                    var actor = string.IsNullOrWhiteSpace(ev.Actor) ? "User" : ev.Actor;
+                    var resolved = FormatActorBadgeOrName(ev.Actor);
+                    var actor = string.IsNullOrWhiteSpace(resolved) ? "User" : resolved;
                     lines.Add($"{bullet} [{stamp}] {actor} — {FormatStepSummary(ev)}");
                 }
             }
@@ -1384,8 +1445,9 @@ namespace BIMIssueManager.AddIn.Presentation
                     leftX += 11;
                 }
 
+                var resolvedActor = ResolveActorDisplay(item.Actor);
                 var avatarRect = new Rectangle(leftX, card.Y + 10, 26, 26);
-                UiTheme.DrawActorAvatar(g, avatarRect, item.Actor, UiTheme.SmallBoldFont);
+                UiTheme.DrawActorAvatar(g, avatarRect, string.IsNullOrWhiteSpace(resolvedActor) ? item.Actor : resolvedActor, UiTheme.SmallBoldFont);
 
                 var contentLeft = avatarRect.Right + 8;
                 var contentRight = card.Right - 10;
@@ -1402,7 +1464,8 @@ namespace BIMIssueManager.AddIn.Presentation
 
                 var actorAreaRight = relRect.X - 6;
                 var availActorWidth = Math.Max(1, actorAreaRight - contentLeft);
-                var actorName = string.IsNullOrWhiteSpace(item.Actor) ? "User" : item.Actor;
+                var badgedActor = FormatActorBadgeOrName(item.Actor);
+                var actorName = string.IsNullOrWhiteSpace(badgedActor) ? "User" : badgedActor;
                 var actorWidth = Math.Max(1, Math.Min(availActorWidth, TextRenderer.MeasureText(g, actorName, UiTheme.EmphasizedFont).Width + 4));
                 TextRenderer.DrawText(
                     g,

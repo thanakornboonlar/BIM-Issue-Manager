@@ -94,6 +94,9 @@ namespace BIMIssueManager.RegressionTests
             RunPure("TeamActivityForm initializes, paints, and disposes cleanly", TestTeamActivityFormLifecycle);
             RunPure("IssueEditorForm assignee and watchers picker menus survive selection without ObjectDisposedException", TestIssueEditorFormPickerMenus);
             RunPure("SettingsForm renders unclipped Selected, Normal, and Manage Team buttons in EN and TH", TestSettingsFormButtonBounds);
+            RunPure("TeamDirectoryService resolves canonical member names, badges, and picker labels", TestTeamDirectoryMemberResolution);
+            RunPure("BatchEditForm and TemplateManagerForm Pick buttons render unclipped in EN and TH", TestBatchAndTemplatePickButtonBounds);
+            RunSqlite("ReportBuilderForm PreparedBy Pick button renders unclipped in EN and TH", TestReportBuilderPickButtonBounds);
             RunSqlite("Team activity feed queries creation, status, local comments, and synced comments", TestTeamActivityQueries);
             Console.WriteLine("RESULT: " + _passed + " passed, " + _failed + " failed");
             return _failed == 0 && _passed > 0 ? 0 : 1;
@@ -650,6 +653,171 @@ namespace BIMIssueManager.RegressionTests
             {
                 throw new Exception("SettingsForm button bounds test failed: " + threadError.Message, threadError);
             }
+        }
+
+        private static void TestTeamDirectoryMemberResolution()
+        {
+            var members = new[]
+            {
+                new TeamMemberEntry
+                {
+                    DisplayName = "Thanakorn Boonlar",
+                    Email = "thanakbo@cn-thai.co.th",
+                    Role = "BIM Coordinator",
+                    DisciplineCode = "BIM",
+                    WindowsUser = "BEST_BALL\\Best_Ball-ROG"
+                },
+                new TeamMemberEntry
+                {
+                    DisplayName = "Wichai MEP",
+                    Email = "wichai@cn-thai.co.th",
+                    Role = "MEP Engineer",
+                    DisciplineCode = "MEP",
+                    WindowsUser = "WORKSTATION\\wichai"
+                }
+            };
+
+            Equal("Thanakorn Boonlar", BIMIssueManager.AddIn.Infrastructure.Sync.TeamDirectoryService.ResolveCanonicalMemberName(members, "BEST_BALL\\Best_Ball-ROG", out var m1));
+            True(m1 != null && m1.DisciplineCode == "BIM", "Resolved by full Windows user");
+
+            Equal("Wichai MEP", BIMIssueManager.AddIn.Infrastructure.Sync.TeamDirectoryService.ResolveCanonicalMemberName(members, "wichai", out var m2));
+            True(m2 != null && m2.DisciplineCode == "MEP", "Resolved by short Windows user");
+
+            Equal("Wichai MEP", BIMIssueManager.AddIn.Infrastructure.Sync.TeamDirectoryService.ResolveCanonicalMemberName(members, "WICHAI@CN-THAI.CO.TH", out var m3));
+            True(m3 != null, "Resolved case-insensitively by email");
+
+            Equal("External Guest", BIMIssueManager.AddIn.Infrastructure.Sync.TeamDirectoryService.ResolveCanonicalMemberName(members, "External Guest", out var m4));
+            True(m4 == null, "Unknown token falls back cleanly");
+
+            Equal("Thanakorn Boonlar [BIM]", BIMIssueManager.AddIn.Infrastructure.Sync.TeamDirectoryService.FormatMemberCompactBadge(m1, "Thanakorn Boonlar"));
+            True(BIMIssueManager.AddIn.Infrastructure.Sync.TeamDirectoryService.FormatMemberPickerLabel(m1).Contains("[BIM]"), "Picker label includes code");
+        }
+
+        private static void TestBatchAndTemplatePickButtonBounds()
+        {
+            Exception threadError = null;
+            var sta = new System.Threading.Thread(() =>
+            {
+                var savedSettings = BIMIssueManager.AddIn.Presentation.Localization.Loc.GetCurrentSettings().Clone();
+                try
+                {
+                    var flags = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic;
+                    var sampleIssue = new Issue("Test Clash", "Desc", IssueStatus.Open, IssuePriority.Normal, "Wichai");
+                    foreach (var lang in new[] { AppLanguage.English, AppLanguage.Thai })
+                    {
+                        var langSettings = savedSettings.Clone();
+                        langSettings.Language = lang;
+                        BIMIssueManager.AddIn.Presentation.Localization.Loc.ApplySettings(langSettings, persist: false);
+
+                        using (var batch = new BatchEditForm(new[] { sampleIssue }, new[] { "Wichai", "Suda" }))
+                        {
+                            batch.Show();
+                            System.Windows.Forms.Application.DoEvents();
+                            var pickAssignee = (System.Windows.Forms.Button)typeof(BatchEditForm).GetField("_pickAssigneeButton", flags).GetValue(batch);
+                            var pickWatchers = (System.Windows.Forms.Button)typeof(BatchEditForm).GetField("_pickWatchersButton", flags).GetValue(batch);
+                            AssertButtonUnclipped(pickAssignee, "BatchEdit PickAssignee (" + lang + ")");
+                            AssertButtonUnclipped(pickWatchers, "BatchEdit PickWatchers (" + lang + ")");
+                            batch.Close();
+                        }
+
+                        using (var tpl = new TemplateManagerForm(new[] { "Wichai", "Suda" }))
+                        {
+                            tpl.Show();
+                            System.Windows.Forms.Application.DoEvents();
+                            var pickAssignee = (System.Windows.Forms.Button)typeof(TemplateManagerForm).GetField("_pickAssigneeButton", flags).GetValue(tpl);
+                            var pickWatchers = (System.Windows.Forms.Button)typeof(TemplateManagerForm).GetField("_pickWatchersButton", flags).GetValue(tpl);
+                            AssertButtonUnclipped(pickAssignee, "Template PickAssignee (" + lang + ")");
+                            AssertButtonUnclipped(pickWatchers, "Template PickWatchers (" + lang + ")");
+                            tpl.Close();
+                        }
+                    }
+                }
+                catch (Exception ex)
+                {
+                    threadError = ex;
+                }
+                finally
+                {
+                    BIMIssueManager.AddIn.Presentation.Localization.Loc.ApplySettings(savedSettings, persist: false);
+                }
+            });
+            sta.SetApartmentState(System.Threading.ApartmentState.STA);
+            sta.Start();
+            True(sta.Join(TimeSpan.FromSeconds(20)), "Batch & Template picker bounds STA thread completed in time");
+            if (threadError != null)
+            {
+                throw new Exception("Batch & Template Pick bounds test failed: " + threadError.Message, threadError);
+            }
+        }
+
+        private static void TestReportBuilderPickButtonBounds(Scope scope)
+        {
+            Exception threadError = null;
+            var sta = new System.Threading.Thread(() =>
+            {
+                var savedSettings = BIMIssueManager.AddIn.Presentation.Localization.Loc.GetCurrentSettings().Clone();
+                try
+                {
+                    var flags = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic;
+                    var issues = new System.Collections.Generic.List<Issue>
+                    {
+                        new Issue("Sample Report Issue", "Body", IssueStatus.Open, IssuePriority.High, "Wichai")
+                    };
+                    foreach (var lang in new[] { AppLanguage.English, AppLanguage.Thai })
+                    {
+                        var langSettings = savedSettings.Clone();
+                        langSettings.Language = lang;
+                        BIMIssueManager.AddIn.Presentation.Localization.Loc.ApplySettings(langSettings, persist: false);
+
+                        using var reportForm = new ReportBuilderForm(
+                            scope.Database,
+                            null,
+                            null,
+                            Array.Empty<CustomFieldDefinition>(),
+                            "Model.nwd",
+                            issues,
+                            Array.Empty<Issue>(),
+                            issues);
+                        reportForm.Show();
+                        System.Windows.Forms.Application.DoEvents();
+
+                        var pickPreparedBy = (System.Windows.Forms.Button)typeof(ReportBuilderForm).GetField("_pickPreparedByButton", flags).GetValue(reportForm);
+                        AssertButtonUnclipped(pickPreparedBy, "ReportBuilder PickPreparedBy (" + lang + ")");
+                        reportForm.Close();
+                    }
+                }
+                catch (Exception ex)
+                {
+                    threadError = ex;
+                }
+                finally
+                {
+                    BIMIssueManager.AddIn.Presentation.Localization.Loc.ApplySettings(savedSettings, persist: false);
+                }
+            });
+            sta.SetApartmentState(System.Threading.ApartmentState.STA);
+            sta.Start();
+            True(sta.Join(TimeSpan.FromSeconds(20)), "ReportBuilder picker bounds STA thread completed in time");
+            if (threadError != null)
+            {
+                throw new Exception("ReportBuilder Pick bounds test failed: " + threadError.Message, threadError);
+            }
+        }
+
+        private static void AssertButtonUnclipped(System.Windows.Forms.Button btn, string label)
+        {
+            True(btn != null && btn.Parent != null && !btn.UseMnemonic, label + " exists with UseMnemonic=false");
+            True(btn.Left >= 0 && btn.Right <= btn.Parent.ClientSize.Width,
+                $"{label} horizontally fits parent: Left={btn.Left}, Right={btn.Right}, ParentW={btn.Parent.ClientSize.Width}");
+            True(btn.Top >= 0 && btn.Bottom <= btn.Parent.ClientSize.Height,
+                $"{label} vertically fits parent: Top={btn.Top}, Bottom={btn.Bottom}, ParentH={btn.Parent.ClientSize.Height}");
+            var textWidth = System.Windows.Forms.TextRenderer.MeasureText(
+                btn.Text,
+                btn.Font,
+                new System.Drawing.Size(int.MaxValue, int.MaxValue),
+                System.Windows.Forms.TextFormatFlags.NoPrefix).Width;
+            True(btn.ClientSize.Width >= textWidth,
+                $"{label} text fits: TextW={textWidth}, ClientW={btn.ClientSize.Width}");
         }
 
         private static void RunPure(string name, Action test) => RunCase(Suite.Pure, name, test);

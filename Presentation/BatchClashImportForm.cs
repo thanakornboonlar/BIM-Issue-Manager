@@ -13,6 +13,7 @@ using BIMIssueManager.AddIn.Infrastructure.Clash;
 using BIMIssueManager.AddIn.Infrastructure.Images;
 using BIMIssueManager.AddIn.Infrastructure.Spatial;
 using BIMIssueManager.AddIn.Infrastructure.SQLite;
+using BIMIssueManager.AddIn.Infrastructure.Sync;
 using BIMIssueManager.AddIn.Presentation.Localization;
 
 namespace BIMIssueManager.AddIn.Presentation
@@ -82,9 +83,14 @@ namespace BIMIssueManager.AddIn.Presentation
         private readonly ComboBox _issueStatusSelector;
         private readonly ComboBox _prioritySelector;
         private readonly TextBox _assigneeTextBox;
+        private readonly Button _pickAssigneeButton;
+        private readonly TextBox _watchersTextBox;
+        private readonly Button _pickWatchersButton;
         private readonly CheckBox _dueDateCheckBox;
         private readonly DateTimePicker _dueDatePicker;
         private readonly CheckBox _captureViewpointCheckBox;
+        private ContextMenuStrip _assigneePickerMenu;
+        private ContextMenuStrip _watchersPickerMenu;
 
         private readonly ProgressBar _progressBar;
         private readonly Label _progressLabel;
@@ -191,7 +197,7 @@ namespace BIMIssueManager.AddIn.Presentation
             _prioritySelector.SelectedItem = IssuePriority.Normal;
             UiTheme.StyleInput(_prioritySelector);
 
-            _assigneeTextBox = new TextBox { Width = 180 };
+            _assigneeTextBox = new TextBox { Width = 155 };
             UiTheme.StyleInput(_assigneeTextBox);
             _assigneeTextBox.HandleCreated += (s, e) =>
                 SendMessage(
@@ -199,6 +205,37 @@ namespace BIMIssueManager.AddIn.Presentation
                     EmSetCueBanner,
                     new IntPtr(1),
                     Loc.Text("Keep clash assignee", "ใช้ผู้รับผิดชอบจาก Clash"));
+            _pickAssigneeButton = TeamDirectoryPickerHelper.CreatePickButton();
+            _pickAssigneeButton.Click += (s, e) =>
+            {
+                TeamDirectoryPickerHelper.ShowSingleMemberPicker(
+                    ref _assigneePickerMenu,
+                    _pickAssigneeButton,
+                    _assigneeTextBox.Text,
+                    GetKnownTeamNames(),
+                    (matched, name) => _assigneeTextBox.Text = name,
+                    includeClearOption: true,
+                    clearLabel: Loc.Text("Keep clash assignee", "ใช้ผู้รับผิดชอบจาก Clash"));
+            };
+
+            _watchersTextBox = new TextBox { Width = 155 };
+            UiTheme.StyleInput(_watchersTextBox);
+            _watchersTextBox.HandleCreated += (s, e) =>
+                SendMessage(
+                    _watchersTextBox.Handle,
+                    EmSetCueBanner,
+                    new IntPtr(1),
+                    Loc.Text("Optional watchers", "ผู้ติดตาม (ถ้ามี)"));
+            _pickWatchersButton = TeamDirectoryPickerHelper.CreatePickButton();
+            _pickWatchersButton.Click += (s, e) =>
+            {
+                TeamDirectoryPickerHelper.ShowMultiMemberPicker(
+                    ref _watchersPickerMenu,
+                    _pickWatchersButton,
+                    () => _watchersTextBox.Text,
+                    updated => _watchersTextBox.Text = updated,
+                    GetKnownTeamNames());
+            };
 
             _dueDateCheckBox = new CheckBox
             {
@@ -365,7 +402,7 @@ namespace BIMIssueManager.AddIn.Presentation
             var bottomPanel = new Panel
             {
                 Dock = DockStyle.Bottom,
-                Height = 104,
+                Height = 136,
                 BackColor = UiTheme.Surface,
                 Padding = new Padding(12, 8, 12, 10)
             };
@@ -381,10 +418,11 @@ namespace BIMIssueManager.AddIn.Presentation
             {
                 Dock = DockStyle.Fill,
                 ColumnCount = 1,
-                RowCount = 2,
+                RowCount = 3,
                 BackColor = UiTheme.Surface
             };
-            bottomTable.RowStyles.Add(new RowStyle(SizeType.Absolute, 40));
+            bottomTable.RowStyles.Add(new RowStyle(SizeType.Absolute, 38));
+            bottomTable.RowStyles.Add(new RowStyle(SizeType.Absolute, 38));
             bottomTable.RowStyles.Add(new RowStyle(SizeType.Absolute, 44));
 
             var defaultsFlow = new FlowLayoutPanel
@@ -404,16 +442,32 @@ namespace BIMIssueManager.AddIn.Presentation
             defaultsFlow.Controls.Add(_prioritySelector);
 
             defaultsFlow.Controls.Add(CreateInlineLabel(Loc.Text("Default Assignee:", "ผู้รับผิดชอบเริ่มต้น:")));
-            _assigneeTextBox.Margin = new Padding(0, 3, 12, 0);
+            _assigneeTextBox.Margin = new Padding(0, 3, 4, 0);
             defaultsFlow.Controls.Add(_assigneeTextBox);
+            _pickAssigneeButton.Margin = new Padding(0, 2, 12, 0);
+            defaultsFlow.Controls.Add(_pickAssigneeButton);
+
+            var defaultsRow2Flow = new FlowLayoutPanel
+            {
+                Dock = DockStyle.Fill,
+                FlowDirection = FlowDirection.LeftToRight,
+                WrapContents = false,
+                BackColor = UiTheme.Surface,
+                Margin = new Padding(0)
+            };
+            defaultsRow2Flow.Controls.Add(CreateInlineLabel(Loc.Get("Editor.FieldWatchers") + ":"));
+            _watchersTextBox.Margin = new Padding(0, 3, 4, 0);
+            defaultsRow2Flow.Controls.Add(_watchersTextBox);
+            _pickWatchersButton.Margin = new Padding(0, 2, 14, 0);
+            defaultsRow2Flow.Controls.Add(_pickWatchersButton);
 
             _dueDateCheckBox.Margin = new Padding(0, 6, 4, 0);
-            defaultsFlow.Controls.Add(_dueDateCheckBox);
+            defaultsRow2Flow.Controls.Add(_dueDateCheckBox);
             _dueDatePicker.Margin = new Padding(0, 3, 14, 0);
-            defaultsFlow.Controls.Add(_dueDatePicker);
+            defaultsRow2Flow.Controls.Add(_dueDatePicker);
 
             _captureViewpointCheckBox.Margin = new Padding(0, 6, 0, 0);
-            defaultsFlow.Controls.Add(_captureViewpointCheckBox);
+            defaultsRow2Flow.Controls.Add(_captureViewpointCheckBox);
 
             var actionsTable = new TableLayoutPanel
             {
@@ -458,7 +512,8 @@ namespace BIMIssueManager.AddIn.Presentation
             actionsTable.Controls.Add(buttonsFlow, 1, 0);
 
             bottomTable.Controls.Add(defaultsFlow, 0, 0);
-            bottomTable.Controls.Add(actionsTable, 0, 1);
+            bottomTable.Controls.Add(defaultsRow2Flow, 0, 1);
+            bottomTable.Controls.Add(actionsTable, 0, 2);
             bottomPanel.Controls.Add(bottomTable);
 
             var gridHost = new Panel
@@ -779,6 +834,15 @@ namespace BIMIssueManager.AddIn.Presentation
             _importButton.Enabled = selectedCount > 0;
         }
 
+        private IReadOnlyList<string> GetKnownTeamNames()
+        {
+            var issues = _database.GetAll();
+            return Issue.NormalizeWatchers(
+                issues.Select(i => i.Assignee)
+                    .Concat(issues.SelectMany(i => i.Watchers ?? Array.Empty<string>()))
+                    .Concat(_allCandidates.Select(c => c.ClashAssignee)));
+        }
+
         private void SetControlsBusy(bool busy)
         {
             _testSelector.Enabled = !busy;
@@ -795,6 +859,9 @@ namespace BIMIssueManager.AddIn.Presentation
             _issueStatusSelector.Enabled = !busy;
             _prioritySelector.Enabled = !busy;
             _assigneeTextBox.Enabled = !busy;
+            _pickAssigneeButton.Enabled = !busy;
+            _watchersTextBox.Enabled = !busy;
+            _pickWatchersButton.Enabled = !busy;
             _dueDateCheckBox.Enabled = !busy;
             _dueDatePicker.Enabled = !busy && _dueDateCheckBox.Checked;
             _captureViewpointCheckBox.Enabled = !busy;
@@ -916,6 +983,7 @@ namespace BIMIssueManager.AddIn.Presentation
                         ClashHighlightService.GetPreferredBounds(candidate.ClashItem));
                     var clashElementRefs = NavisworksSpatialExtractor.ExtractFromClashResult(candidate.ClashItem);
 
+                    var defaultWatchers = Issue.ParseWatchersText(_watchersTextBox.Text);
                     var issue = new Issue(
                         candidate.Title,
                         candidate.Description,
@@ -932,6 +1000,7 @@ namespace BIMIssueManager.AddIn.Presentation
                         pinZ: pinZ,
                         issueType: candidate.IssueType,
                         issueSubtype: candidate.IssueSubtype,
+                        watchers: defaultWatchers,
                         coordinateMode: batchCoordMode,
                         pinMetersX: pinMetersX,
                         pinMetersY: pinMetersY,
@@ -1004,6 +1073,19 @@ namespace BIMIssueManager.AddIn.Presentation
                 SetControlsBusy(false);
                 _progressLabel.Text = string.Empty;
             }
+        }
+
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing)
+            {
+                _assigneePickerMenu?.Dispose();
+                _assigneePickerMenu = null;
+                _watchersPickerMenu?.Dispose();
+                _watchersPickerMenu = null;
+            }
+
+            base.Dispose(disposing);
         }
     }
 }

@@ -464,6 +464,140 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
             return document.Members.FirstOrDefault(m => m != null && MatchesWindowsUser(m.WindowsUser, target));
         }
 
+        public static string FormatMemberPickerLabel(TeamMemberEntry member)
+        {
+            if (member == null)
+            {
+                return string.Empty;
+            }
+
+            var baseName = (member.DisplayName ?? string.Empty).Trim();
+            var suffixParts = new List<string>();
+            if (!string.IsNullOrWhiteSpace(member.DisciplineCode))
+            {
+                suffixParts.Add("[" + member.DisciplineCode.Trim() + "]");
+            }
+            if (!string.IsNullOrWhiteSpace(member.Role))
+            {
+                suffixParts.Add(member.Role.Trim());
+            }
+            if (!string.IsNullOrWhiteSpace(member.Email))
+            {
+                suffixParts.Add(member.Email.Trim());
+            }
+
+            return suffixParts.Count == 0
+                ? baseName
+                : baseName + " — " + string.Join(" · ", suffixParts);
+        }
+
+        public static TeamMemberEntry FindMemberByToken(IEnumerable<TeamMemberEntry> members, string rawToken)
+        {
+            if (members == null || string.IsNullOrWhiteSpace(rawToken))
+            {
+                return null;
+            }
+
+            var token = rawToken.Trim();
+            var list = members as IList<TeamMemberEntry> ?? members.ToList();
+
+            var byName = list.FirstOrDefault(m =>
+                m != null
+                && !string.IsNullOrWhiteSpace(m.DisplayName)
+                && string.Equals(m.DisplayName.Trim(), token, StringComparison.OrdinalIgnoreCase));
+            if (byName != null)
+            {
+                return byName;
+            }
+
+            var byWin = list.FirstOrDefault(m =>
+                m != null
+                && !string.IsNullOrWhiteSpace(m.WindowsUser)
+                && MatchesWindowsUser(m.WindowsUser, token));
+            if (byWin != null)
+            {
+                return byWin;
+            }
+
+            return list.FirstOrDefault(m =>
+                m != null
+                && !string.IsNullOrWhiteSpace(m.Email)
+                && string.Equals(m.Email.Trim(), token, StringComparison.OrdinalIgnoreCase));
+        }
+
+        public static string ResolveCanonicalMemberName(
+            IEnumerable<TeamMemberEntry> members,
+            string rawToken,
+            out TeamMemberEntry matchedMember)
+        {
+            matchedMember = FindMemberByToken(members, rawToken);
+            if (matchedMember != null && !string.IsNullOrWhiteSpace(matchedMember.DisplayName))
+            {
+                return matchedMember.DisplayName.Trim();
+            }
+
+            matchedMember = null;
+            return (rawToken ?? string.Empty).Trim();
+        }
+
+        public static string FormatMemberCompactBadge(TeamMemberEntry member, string fallbackName)
+        {
+            if (member == null)
+            {
+                return fallbackName ?? string.Empty;
+            }
+
+            var baseName = !string.IsNullOrWhiteSpace(member.DisplayName)
+                ? member.DisplayName.Trim()
+                : (fallbackName ?? string.Empty);
+
+            if (!string.IsNullOrWhiteSpace(member.DisciplineCode))
+            {
+                return baseName + " [" + member.DisciplineCode.Trim() + "]";
+            }
+
+            if (!string.IsNullOrWhiteSpace(member.Role))
+            {
+                return baseName + " · " + member.Role.Trim();
+            }
+
+            return baseName;
+        }
+
+        public static string ResolveSelfDisplayNameOrFallback(TeamDirectoryDocument doc = null)
+        {
+            var settingsName = (Loc.GetCurrentSettings()?.UserDisplayName ?? string.Empty).Trim();
+            if (!string.IsNullOrWhiteSpace(settingsName))
+            {
+                return settingsName;
+            }
+
+            var self = FindSelfMember(doc ?? Load());
+            if (self != null && !string.IsNullOrWhiteSpace(self.DisplayName))
+            {
+                return self.DisplayName.Trim();
+            }
+
+            return Loc.ResolveActorName();
+        }
+
+        public static string ResolveSelfRoleOrFallback(TeamDirectoryDocument doc = null, string defaultRole = "BIM Coordinator")
+        {
+            var settingsRole = (Loc.GetCurrentSettings()?.UserRole ?? string.Empty).Trim();
+            if (!string.IsNullOrWhiteSpace(settingsRole))
+            {
+                return settingsRole;
+            }
+
+            var self = FindSelfMember(doc ?? Load());
+            if (self != null && !string.IsNullOrWhiteSpace(self.Role))
+            {
+                return self.Role.Trim();
+            }
+
+            return defaultRole ?? string.Empty;
+        }
+
         internal static void ApplyMatchedSelfToSettings(TeamDirectoryDocument document, string windowsUser)
         {
             var self = FindSelfMember(document, windowsUser);
