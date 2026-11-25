@@ -54,6 +54,25 @@ Follow this 4-digit versioning (`vX.Y.Z.N` = `Major.Minor.Patch.Build`) and `Abo
   - `powershell -ExecutionPolicy Bypass -File .\installer\Build-Installer.ps1` (do **NOT** pass `-IncludeRevit` by default).
 - **Standalone Revit Installer (`Revit-Setup`) — Explicit Request Only**: Do **NOT** build `BIMIssueManager-Revit-Setup-{version}.exe` (do not pass `-IncludeRevit` and do not run `installer/Build-RevitInstaller.ps1`) **unless the user explicitly asks** to build the Revit-Setup installer as well.
 
+## Mandatory Cross-System Impact Checklist (All Models)
+
+Before writing code for **any new feature, new `Issue` / settings field, permission change, media/storage mutation, or SQLite schema change**, every AI agent MUST trace upstream/downstream consumers and verify every applicable touchpoint below (never implement in a single-file silo):
+
+1. **Map Impact First (`graphify`)**:
+   - Run `graphify affected "<symbol>"` / `graphify query` on shared core types (`Issue`, `IssueDatabase`, `IssueSyncService`, `OneDriveAutoSyncCoordinator`, `TeamDirectoryService`, `AppSettings`, `RevitCoordinateMath`) before editing to locate all callers and consumers.
+2. **Single Source of Truth (No Split Navisworks vs. Revit Logic)**:
+   - Place shared business rules (permissions, coordinate/unit math, media temp-preview safety, canonical identity matching, serialization) in `Domain/` or `Infrastructure/` instead of duplicating separate implementations in `Presentation/` and `Revit/`.
+   - Never hardcode schema versions, enum counts, or magic strings across separate files (always reference `IssueDatabase.CurrentSchemaVersion`, shared enums, and `Loc` keys).
+3. **Cross-System Touchpoint Matrix (Check Every Applicable Row)**:
+   - **SQLite & Recovery**: `IssueDatabase`, `IssueDatabaseMigrator`, `StorageRecovery` (schema marker), `DeletedIssueTombstones` / `PreventIssueResurrection` triggers, UTC normalization (`FormatUtc` / `ParseUtc`).
+   - **Backup & Restore**: `IssueBackupService` (manifest, media/attachment filtering, restore validation).
+   - **OneDrive Sync & `.bimsync`**: `IssueSyncService` (export, `AnalyzePackage`, `ApplyIncoming` including **clearing/deleting** values, conflict resolution `KeepLocal` / `AcceptIncoming` / `DeletedTombstone`, backward compatibility), `OneDriveAutoSyncCoordinator` (watermarks, `AutoSyncEnabled == false`, `CompactChannel`), and `TeamDirectoryService` (channel isolation & atomic writes).
+   - **Import / Export / Reporting**: Excel Import/Export, BCF Import/Export, HTML/PDF Print Reports, Meeting Pack, Batch Clash/Viewpoint Import, Custom Fields XML, Templates (verify full round-trip parity).
+   - **Navisworks & Revit UI Parity**: Both `Presentation/` and `Revit/Presentation/` (Grid/Card binding, `IssueEditorForm` **Cancel** rollback semantics, `BatchEditForm`, Filters / `"Select All"` / Saved Views, 3D Pushpins across model units `m` ↔ `mm`, `DashboardForm`, `TeamActivityForm` & `ActivityNotificationPopover`).
+   - **Governance, Edge Cases & Concurrency**: Role permissions (`TeamAdmin` / `Assignee` / `Watcher`) enforced consistently across Navisworks, Clash Sync, Batch Edit, and Revit; **Read-Only DB** safety; concurrent **Navisworks + Revit** atomic file writes (`settings.xml`, `team_directory.json`); live **EN/TH** switching (`StringsEn.cs` + `StringsTh.cs`, valid `Loc.Get` keys); WinForms GDI+ / native handle `Dispose()`.
+4. **Cross-System Regression Verification**:
+   - Add or update regression tests in `tests/BIMIssueManager.RegressionTests/` covering negative/edge cases (Cancel, Read-Only, Tombstone, Conflict, Permissions, Round-Trip) — not just the happy path — and run `dotnet build` for **both** `BIMIssueManager.AddIn.csproj` and `Revit/BIMIssueManager.Revit.csproj` plus the regression suites (`pure`, `sqlite`, `files`).
+
 ## graphify (Mandatory — All Projects)
 
 Always use the **graphify** knowledge graph (`graphify-out/graph.json`) for every code project:
