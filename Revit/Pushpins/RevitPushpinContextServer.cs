@@ -27,6 +27,7 @@ namespace BIMIssueManager.AddIn.Revit.Pushpins
 
         private readonly object _gate = new object();
         private List<PushpinMarker3D> _markers = new List<PushpinMarker3D>();
+        private SpatialBoundingBox3D? _modelExtentsFeet;
         private volatile bool _isEnabled = true;
 
         private readonly struct RgbColor : IEquatable<RgbColor>
@@ -138,6 +139,14 @@ namespace BIMIssueManager.AddIn.Revit.Pushpins
                 _markers = markers != null
                     ? new List<PushpinMarker3D>(markers)
                     : new List<PushpinMarker3D>();
+            }
+        }
+
+        public void SetModelExtents(SpatialBoundingBox3D? extentsFeet)
+        {
+            lock (_gate)
+            {
+                _modelExtentsFeet = extentsFeet;
             }
         }
 
@@ -294,6 +303,23 @@ namespace BIMIssueManager.AddIn.Revit.Pushpins
                 if (p.X > allMaxX) allMaxX = p.X;
                 if (p.Y > allMaxY) allMaxY = p.Y;
                 if (p.Z + 1.5 > allMaxZ) allMaxZ = p.Z + 1.5;
+            }
+
+            SpatialBoundingBox3D? modelExtents;
+            lock (_gate)
+            {
+                modelExtents = _modelExtentsFeet;
+            }
+
+            if (modelExtents.HasValue && modelExtents.Value.Min.IsFinite && modelExtents.Value.Max.IsFinite)
+            {
+                var ext = modelExtents.Value;
+                allMinX = Math.Min(allMinX, ext.Min.X);
+                allMinY = Math.Min(allMinY, ext.Min.Y);
+                allMinZ = Math.Min(allMinZ, ext.Min.Z);
+                allMaxX = Math.Max(allMaxX, ext.Max.X);
+                allMaxY = Math.Max(allMaxY, ext.Max.Y);
+                allMaxZ = Math.Max(allMaxZ, ext.Max.Z);
             }
 
             return new Outline(
@@ -465,6 +491,39 @@ namespace BIMIssueManager.AddIn.Revit.Pushpins
                 SafeGetDirection(() => dBView.ViewDirection),
                 SafeNormalize(camRight.CrossProduct(camUp), new XYZ(0, -1, 0)));
 
+            BoundingBoxXYZ activeSectionBox = null;
+            Transform invSectionTransform = Transform.Identity;
+            if (dBView is View3D v3dSb && v3dSb.IsSectionBoxActive)
+            {
+                try
+                {
+                    activeSectionBox = v3dSb.GetSectionBox();
+                    if (activeSectionBox?.Transform != null && !activeSectionBox.Transform.IsIdentity)
+                    {
+                        invSectionTransform = activeSectionBox.Transform.Inverse;
+                    }
+                }
+                catch
+                {
+                    activeSectionBox = null;
+                }
+            }
+
+            SpatialBoundingBox3D? modelExtentsSnapshot;
+            lock (_gate)
+            {
+                modelExtentsSnapshot = _modelExtentsFeet;
+            }
+
+            double maxAnchorDepth = double.NegativeInfinity;
+            for (int i = 0; i < markers.Count; i++)
+            {
+                var p = markers[i].PositionFeet;
+                if (!p.IsFinite) continue;
+                double d = (p.X * camTowardsViewer.X) + (p.Y * camTowardsViewer.Y) + (p.Z * camTowardsViewer.Z);
+                if (d > maxAnchorDepth) maxAnchorDepth = d;
+            }
+
             const int maxMarkersTotal = 1500;
             int totalCount = Math.Min(markers.Count, maxMarkersTotal);
             bool isWireframe = displayStyle == DisplayStyle.Wireframe;
@@ -483,15 +542,27 @@ namespace BIMIssueManager.AddIn.Revit.Pushpins
 
                     for (int i = batchStart; i < batchEnd; i++)
                     {
+                        var marker = markers[i];
+                        double anchorDepth = (marker.PositionFeet.X * camTowardsViewer.X)
+                            + (marker.PositionFeet.Y * camTowardsViewer.Y)
+                            + (marker.PositionFeet.Z * camTowardsViewer.Z);
+                        double depthBackoff = double.IsInfinity(maxAnchorDepth)
+                            ? 0.0
+                            : Math.Min(0.35, Math.Max(0.0, maxAnchorDepth - anchorDepth) * 0.002);
+
                         AppendPinGeometry(
                             batch,
-                            markers[i],
+                            marker,
                             settings,
                             camRight,
                             camUp,
                             camTowardsViewer,
                             isPerspective ? perspectiveEye : null,
-                            isWireframe);
+                            isWireframe,
+                            activeSectionBox,
+                            invSectionTransform,
+                            modelExtentsSnapshot,
+                            depthBackoff);
 
                         if (batch.Vertices.Count > 24000)
                         {
@@ -513,10 +584,14 @@ namespace BIMIssueManager.AddIn.Revit.Pushpins
             XYZ camUp,
             XYZ camTowardsViewer,
             XYZ perspectiveEye,
-            bool emitWireframe)
+            bool emitWireframe,
+            BoundingBoxXYZ activeSectionBox,
+            Transform invSectionTransform,
+            SpatialBoundingBox3D? modelExtentsSnapshot,
+            double depthBackoffFeet)
         {
-            SpatialPoint3D anchor = marker.PositionFeet;
-            if (!anchor.IsFinite)
+            SpatialPoint3D rawAnchor = marker.PositionFeet;
+            if (!rawAnchor.IsFinite)
             {
                 return;
             }
@@ -526,12 +601,14 @@ namespace BIMIssueManager.AddIn.Revit.Pushpins
             XYZ front;
 
             XYZ rayToEye = camTowardsViewer;
+            double distToEye = 0.0;
             if (perspectiveEye != null)
             {
                 var toEye = new XYZ(
-                    perspectiveEye.X - anchor.X,
-                    perspectiveEye.Y - anchor.Y,
-                    perspectiveEye.Z - anchor.Z);
+                    perspectiveEye.X - rawAnchor.X,
+                    perspectiveEye.Y - rawAnchor.Y,
+                    perspectiveEye.Z - rawAnchor.Z);
+                distToEye = toEye.GetLength();
                 rayToEye = SafeNormalize(toEye, camTowardsViewer);
             }
 
@@ -550,10 +627,50 @@ namespace BIMIssueManager.AddIn.Revit.Pushpins
                 front = facingPositiveY ? XYZ.BasisY : new XYZ(0, -1, 0);
             }
 
-            double s = settings.GetPinScaleMultiplier() * (marker.IsSelected ? 1.15 : 1.0);
+            double baseScale = settings.GetPinScaleMultiplier() * (marker.IsSelected ? 1.15 : 1.0);
             PushpinShapeStyle shape = settings.PinShapeStyle;
             long issueNum = AppSettings.ParseIssueNumberFromDisplayId(marker.DisplayId);
             string badgeLabel = AppSettings.FormatPinBadgeLabel(issueNum, settings.PinLabelFormat);
+            double headCenterY = PushpinVectorGeometry.GetHeadCenterOffsetPixels(shape, baseScale);
+            double headRadius = 11.6 * baseScale;
+            double bezelPadding = 2.1 * baseScale;
+            double outerPad = marker.IsSelected ? (4.8 * baseScale) : bezelPadding;
+            double pillExtra = PushpinVectorGeometry.GetPillExtraHalfWidthPixels(badgeLabel, baseScale);
+
+            double pullFeet = ComputeDepthPullFeet(
+                rawAnchor,
+                rayToEye,
+                right,
+                up,
+                headCenterY,
+                headRadius + outerPad,
+                pillExtra,
+                baseScale,
+                activeSectionBox,
+                invSectionTransform,
+                modelExtentsSnapshot,
+                depthBackoffFeet,
+                marker.IsSelected);
+
+            double s = baseScale;
+            double layerStep = LayerStepFeet;
+            if (perspectiveEye != null && distToEye > 1e-6)
+            {
+                pullFeet = Math.Min(pullFeet, Math.Max(0.0, distToEye - 1.5));
+                double perspScale = PushpinVectorGeometry.ComputePerspectiveCompensationScale(distToEye, pullFeet);
+                s *= perspScale;
+                layerStep *= perspScale;
+                headCenterY = PushpinVectorGeometry.GetHeadCenterOffsetPixels(shape, s);
+                headRadius = 11.6 * s;
+                bezelPadding = 2.1 * s;
+                outerPad = marker.IsSelected ? (4.8 * s) : bezelPadding;
+                pillExtra = PushpinVectorGeometry.GetPillExtraHalfWidthPixels(badgeLabel, s);
+            }
+
+            var anchor = new SpatialPoint3D(
+                rawAnchor.X + (rayToEye.X * pullFeet),
+                rawAnchor.Y + (rayToEye.Y * pullFeet),
+                rawAnchor.Z + (rayToEye.Z * pullFeet));
 
             settings.GetPinStatusRgbBytes(marker.Status, out byte sr, out byte sg, out byte sb);
             var statusCol = new RgbColor(sr, sg, sb);
@@ -563,11 +680,11 @@ namespace BIMIssueManager.AddIn.Revit.Pushpins
             var subtleHairCol = new RgbColor(100, 116, 139);
             var goldCol = new RgbColor(250, 204, 21);
 
-            const double z0 = 0.0 * LayerStepFeet;
-            const double z1 = 1.0 * LayerStepFeet;
-            const double z2 = 2.0 * LayerStepFeet;
-            const double z3 = 3.0 * LayerStepFeet;
-            const double z4 = 4.0 * LayerStepFeet;
+            double z0 = 0.0 * layerStep;
+            double z1 = 1.0 * layerStep;
+            double z2 = 2.0 * layerStep;
+            double z3 = 3.0 * layerStep;
+            double z4 = 4.0 * layerStep;
 
             // 1. Anchor Reticle + Crosshair (+) or minimal dot at (0, 0)
             if (settings.PinShowCrosshairReticle)
@@ -599,12 +716,7 @@ namespace BIMIssueManager.AddIn.Revit.Pushpins
             }
 
             // 2. Trimmed Vertical Stem
-            double headCenterY = PushpinVectorGeometry.GetHeadCenterOffsetPixels(shape, s);
-            double headRadius = 11.6 * s;
-            double bezelPadding = 2.1 * s;
             double bezelRadius = headRadius + bezelPadding;
-            double pillExtra = PushpinVectorGeometry.GetPillExtraHalfWidthPixels(badgeLabel, s);
-            double outerPad = marker.IsSelected ? (4.8 * s) : bezelPadding;
             double bottomOffset = PushpinVectorGeometry.GetHeadBottomBoundaryOffsetPixels(shape, headRadius, outerPad);
 
             double stemStartY = settings.PinShowCrosshairReticle ? (5.5 * s) : (2.0 * s);
@@ -981,6 +1093,96 @@ namespace BIMIssueManager.AddIn.Revit.Pushpins
                     ToWorld(anchor, right, up, front, poly[next].X, poly[next].Y, zFeet),
                     color);
             }
+        }
+
+        private static double ComputeDepthPullFeet(
+            SpatialPoint3D rawAnchor,
+            XYZ rayDir,
+            XYZ right,
+            XYZ up,
+            double headCenterYPx,
+            double outerHeadRadiusPx,
+            double pillExtraHalfPx,
+            double scale,
+            BoundingBoxXYZ activeSectionBox,
+            Transform invSectionTransform,
+            SpatialBoundingBox3D? modelExtentsSnapshot,
+            double depthBackoffFeet,
+            bool isSelected)
+        {
+            double selectedLead = isSelected ? 0.025 : 0.0;
+            if (activeSectionBox != null)
+            {
+                var sbMin = activeSectionBox.Min;
+                var sbMax = activeSectionBox.Max;
+                var localDir = invSectionTransform.OfVector(rayDir);
+                var originWorld = new XYZ(rawAnchor.X, rawAnchor.Y, rawAnchor.Z);
+                var localOrigin = invSectionTransform.OfPoint(originWorld);
+
+                if (!PushpinVectorGeometry.TryComputeRayAabbExitDistance(
+                    localOrigin.X, localOrigin.Y, localOrigin.Z,
+                    localDir.X, localDir.Y, localDir.Z,
+                    sbMin.X, sbMin.Y, sbMin.Z,
+                    sbMax.X, sbMax.Y, sbMax.Z,
+                    out double minExit))
+                {
+                    return 0.0;
+                }
+
+                double topFeet = (headCenterYPx + outerHeadRadiusPx) * PixelsToFeet;
+                double bottomFeet = (9.5 * scale) * PixelsToFeet;
+                double halfWidthFeet = Math.Max(9.5 * scale, outerHeadRadiusPx + pillExtraHalfPx) * PixelsToFeet;
+
+                XYZ[] footprintOffsets =
+                {
+                    up * topFeet,
+                    -up * bottomFeet,
+                    right * halfWidthFeet,
+                    -right * halfWidthFeet
+                };
+
+                for (int i = 0; i < footprintOffsets.Length; i++)
+                {
+                    var cornerLocal = invSectionTransform.OfPoint(originWorld + footprintOffsets[i]);
+                    if (PushpinVectorGeometry.TryComputeRayAabbExitDistance(
+                        cornerLocal.X, cornerLocal.Y, cornerLocal.Z,
+                        localDir.X, localDir.Y, localDir.Z,
+                        sbMin.X, sbMin.Y, sbMin.Z,
+                        sbMax.X, sbMax.Y, sbMax.Z,
+                        out double cornerExit))
+                    {
+                        if (cornerExit < minExit)
+                        {
+                            minExit = cornerExit;
+                        }
+                    }
+                }
+
+                double safeCap = Math.Max(0.0, minExit - 0.15);
+                double ordered = Math.Max(0.0, safeCap - depthBackoffFeet + selectedLead);
+                return Math.Min(safeCap, ordered);
+            }
+
+            if (modelExtentsSnapshot.HasValue
+                && modelExtentsSnapshot.Value.Min.IsFinite
+                && modelExtentsSnapshot.Value.Max.IsFinite)
+            {
+                var ext = modelExtentsSnapshot.Value;
+                if (PushpinVectorGeometry.TryComputeRayAabbExitDistance(
+                    rawAnchor.X, rawAnchor.Y, rawAnchor.Z,
+                    rayDir.X, rayDir.Y, rayDir.Z,
+                    ext.Min.X - 4.0, ext.Min.Y - 4.0, ext.Min.Z - 4.0,
+                    ext.Max.X + 4.0, ext.Max.Y + 4.0, ext.Max.Z + 4.0,
+                    out double modelExit))
+                {
+                    double safePull = Math.Max(0.0, modelExit - 0.5);
+                    return Math.Max(0.0, safePull - depthBackoffFeet + selectedLead);
+                }
+
+                return 0.0;
+            }
+
+            return Math.Max(0.0, 3.0 - depthBackoffFeet + selectedLead);
         }
 
         private static XYZ ToWorld(

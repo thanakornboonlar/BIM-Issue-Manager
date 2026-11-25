@@ -1391,7 +1391,7 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
                     SectionBoxMode = HostSectionBoxMode.Apply,
                     SectionBoxPaddingMeters = radiusMeters,
                     FitMatchedElementsBounds = fitElements,
-                    UseActive3DViewIfAvailable = true
+                    UseActive3DViewIfAvailable = false
                 },
                 result => NotifyExternalJumpResult(result));
         }

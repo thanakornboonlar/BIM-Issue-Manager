@@ -177,6 +177,7 @@ namespace BIMIssueManager.AddIn.Revit.Spatial
             var elementBounds = RevitElementLocator.CombineWorldBoundingBoxes(located);
 
             var modelExtents = GetModelExtentsInternalFeet(doc);
+            _pushpinServer.SetModelExtents(modelExtents);
             var hasResolvedPin = TryResolveBestPinInternalFeet(
                 doc,
                 issue,
@@ -270,7 +271,7 @@ namespace BIMIssueManager.AddIn.Revit.Spatial
                     {
                         try
                         {
-                            if (issueView.DisplayStyle == DisplayStyle.Realistic)
+                            if (IsRealisticDisplayStyle(issueView.DisplayStyle))
                             {
                                 issueView.DisplayStyle = DisplayStyle.ShadingWithEdges;
                             }
@@ -394,7 +395,7 @@ namespace BIMIssueManager.AddIn.Revit.Spatial
                 if (targetSectionBox != null && issueView != null)
                 {
                     var activeUiView = uidoc.GetOpenUIViews().FirstOrDefault(v => v.ViewId == issueView.Id);
-                    if (finalSectionBoxActive)
+                    if (opts.SectionBoxMode == HostSectionBoxMode.Apply && finalSectionBoxActive)
                     {
                         // Do NOT call uidoc.ShowElements(hostIds) over a Pin-Centered Section Box
                         // so large floors/beams/pipes never pull the zoom out past the cropped box.
@@ -409,7 +410,7 @@ namespace BIMIssueManager.AddIn.Revit.Spatial
                     }
                     else
                     {
-                        // Zoom 3D only (Section Box OFF): frame target zone directly while keeping full model visible.
+                        // Zoom 3D only (Keep or Clear Section Box): frame target zone directly.
                         try
                         {
                             if (activeUiView != null)
@@ -454,11 +455,21 @@ namespace BIMIssueManager.AddIn.Revit.Spatial
                         finalSectionBoxActive);
                 }
 
-                var actionVerb = opts.SectionBoxMode == HostSectionBoxMode.Apply && finalSectionBoxActive
-                    ? (opts.FitMatchedElementsBounds && elementBounds != null
+                string actionVerb;
+                if (opts.SectionBoxMode == HostSectionBoxMode.Apply && finalSectionBoxActive)
+                {
+                    actionVerb = opts.FitMatchedElementsBounds && elementBounds != null
                         ? $"Section Box (Fit Elements) on '{issueView.Name}'"
-                        : $"Section Box (±{halfMeters:0.#} m) on '{issueView.Name}'")
-                    : $"Zoomed in '{issueView.Name}'" + (finalSectionBoxActive ? "" : " (Section Box off)");
+                        : $"Section Box (±{halfMeters:0.#} m) on '{issueView.Name}'";
+                }
+                else if (opts.SectionBoxMode == HostSectionBoxMode.Keep)
+                {
+                    actionVerb = $"Zoomed in '{issueView.Name}'" + (finalSectionBoxActive ? " (kept Section Box)" : string.Empty);
+                }
+                else
+                {
+                    actionVerb = $"Zoomed in '{issueView.Name}'" + (finalSectionBoxActive ? string.Empty : " (Section Box off)");
+                }
 
                 string msg;
                 if (hostIds.Count > 0 || linkCount > 0)
@@ -507,15 +518,15 @@ namespace BIMIssueManager.AddIn.Revit.Spatial
 
             try
             {
-                View3D targetView = uidoc.ActiveView as View3D;
-                if (targetView == null || targetView.IsTemplate || targetView.IsPerspective)
+                View3D targetView = FindExistingIssue3DView(doc);
+                if (targetView == null && uidoc.ActiveView is View3D active3d && !active3d.IsTemplate && !active3d.IsPerspective)
                 {
-                    targetView = FindExistingIssue3DView(doc);
+                    targetView = active3d;
                 }
 
                 if (targetView == null)
                 {
-                    return new HostJumpResult(true, 0, 0, false, "No active Section Box in current view.", isSectionBoxActive: false);
+                    return new HostJumpResult(true, 0, 0, false, "No active Section Box in BIM Issue View.", isSectionBoxActive: false);
                 }
 
                 var wasActive = targetView.IsSectionBoxActive;
@@ -527,7 +538,21 @@ namespace BIMIssueManager.AddIn.Revit.Spatial
                         TrySetViewSectionBox(targetView, active: false, box: null);
                         tx.Commit();
                     }
+                }
 
+                if (uidoc.ActiveView?.Id != targetView.Id)
+                {
+                    try
+                    {
+                        uidoc.ActiveView = targetView;
+                    }
+                    catch
+                    {
+                    }
+                }
+
+                if (wasActive)
+                {
                     try
                     {
                         uidoc.RefreshActiveView();
@@ -1025,6 +1050,7 @@ namespace BIMIssueManager.AddIn.Revit.Spatial
                 }
 
                 var modelExtents = GetModelExtentsInternalFeet(doc);
+                _pushpinServer.SetModelExtents(modelExtents);
                 var matchedPass = new List<(Issue Issue, BoundingBoxXYZ Bounds)>(issuesCopy.Count);
                 var unmatchedPass = new List<Issue>(issuesCopy.Count);
 
@@ -1103,7 +1129,7 @@ namespace BIMIssueManager.AddIn.Revit.Spatial
                 try
                 {
                     LastActiveViewWasRealistic = uidoc.ActiveView is View3D activeV3d
-                        && activeV3d.DisplayStyle == DisplayStyle.Realistic;
+                        && IsRealisticDisplayStyle(activeV3d.DisplayStyle);
                 }
                 catch
                 {
@@ -1129,7 +1155,7 @@ namespace BIMIssueManager.AddIn.Revit.Spatial
                 {
                     var uidoc = uiApp?.ActiveUIDocument;
                     LastActiveViewWasRealistic = uidoc?.ActiveView is View3D activeV3d
-                        && activeV3d.DisplayStyle == DisplayStyle.Realistic;
+                        && IsRealisticDisplayStyle(activeV3d.DisplayStyle);
                     uidoc?.RefreshActiveView();
                 }
                 catch
@@ -1138,6 +1164,11 @@ namespace BIMIssueManager.AddIn.Revit.Spatial
 
                 onCompleted?.Invoke(_pushpinServer.IsEnabled);
             });
+        }
+
+        private static bool IsRealisticDisplayStyle(DisplayStyle style)
+        {
+            return style == DisplayStyle.Realistic || style == DisplayStyle.RealisticWithEdges;
         }
 
         public void PickPushpinInViewport(Action<Guid?> onIssuePicked)

@@ -553,10 +553,10 @@ namespace BIMIssueManager.RegressionTests
                 var jumpOpts = new JumpToIssueOptions();
                 True(Math.Abs(3.0 - jumpOpts.SectionBoxPaddingMeters) < 1e-9,
                     "Default SectionBox padding is ±3.0 m");
-                True(jumpOpts.SectionBoxMode == HostSectionBoxMode.Clear,
-                    "Default JumpToIssueOptions SectionBoxMode is Clear (Zoom 3D only)");
-                True(jumpOpts.UseActive3DViewIfAvailable,
-                    "Default JumpToIssueOptions uses active 3D view when available");
+                True(jumpOpts.SectionBoxMode == HostSectionBoxMode.Keep,
+                    "Default JumpToIssueOptions SectionBoxMode is Keep (Zoom Camera only)");
+                True(!jumpOpts.UseActive3DViewIfAvailable,
+                    "Default JumpToIssueOptions always targets BIM Issue View");
                 True(!jumpOpts.FitMatchedElementsBounds,
                     "Default JumpToIssueOptions FitMatchedElementsBounds is false");
                 var jumpRes = new HostJumpResult(true, 1, 0, false, "ok", isSectionBoxActive: true);
@@ -616,6 +616,25 @@ namespace BIMIssueManager.RegressionTests
 
                 var glyphTris = PushpinVectorGeometry.BuildBadgeLabelTriangles("IS-0123456789#", 0.0, 27.0, 8.5);
                 True(glyphTris.Count >= 90 && (glyphTris.Count % 3) == 0, "All glyph characters triangulate cleanly in multiples of 3");
+
+                // Camera-ray depth-pull projection math for always-visible Revit DirectContext3D pushpins
+                True(PushpinVectorGeometry.TryComputeRayAabbExitDistance(
+                        5, 5, 5, 1, 0, 0, 0, 0, 0, 10, 10, 10, out double axisExit)
+                    && Math.Abs(axisExit - 5.0) < 1e-6,
+                    "Axis-aligned ray from cube center exits at +5.0 ft");
+
+                double invSqrt3 = 1.0 / Math.Sqrt(3.0);
+                True(PushpinVectorGeometry.TryComputeRayAabbExitDistance(
+                        5, 5, 5, invSqrt3, invSqrt3, invSqrt3, 0, 0, 0, 10, 10, 10, out double diagExit)
+                    && Math.Abs(diagExit - (5.0 * Math.Sqrt(3.0))) < 1e-5,
+                    "Diagonal isometric ray from cube center exits at corner distance 5*sqrt(3)");
+
+                True(!PushpinVectorGeometry.TryComputeRayAabbExitDistance(
+                        12, 5, 5, 1, 0, 0, 0, 0, 0, 10, 10, 10, out _),
+                    "Point already past viewer side of box requires zero pull");
+
+                True(Math.Abs(0.75 - PushpinVectorGeometry.ComputePerspectiveCompensationScale(20.0, 5.0)) < 1e-6,
+                    "Perspective scale shrinks linearly with pull distance to maintain apparent screen size");
             });
         }
 

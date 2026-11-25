@@ -13,9 +13,9 @@ namespace BIMIssueManager.AddIn.Domain
     public sealed class JumpToIssueOptions
     {
         public double SectionBoxPaddingMeters { get; set; } = 3.0;
-        public HostSectionBoxMode SectionBoxMode { get; set; } = HostSectionBoxMode.Clear;
+        public HostSectionBoxMode SectionBoxMode { get; set; } = HostSectionBoxMode.Keep;
         public bool FitMatchedElementsBounds { get; set; } = false;
-        public bool UseActive3DViewIfAvailable { get; set; } = true;
+        public bool UseActive3DViewIfAvailable { get; set; } = false;
         public bool SelectMatchedElements { get; set; } = true;
         public bool ApplyHighlightOverrides { get; set; } = true;
         public bool SwitchToIssue3DView { get; set; } = true;

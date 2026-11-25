@@ -470,5 +470,81 @@ namespace BIMIssueManager.AddIn.Infrastructure.Spatial
                 (u * u * p0.X) + (2.0 * u * t * p1.X) + (t * t * p2.X),
                 (u * u * p0.Y) + (2.0 * u * t * p1.Y) + (t * t * p2.Y));
         }
+
+        /// <summary>
+        /// Computes the positive distance along unit/non-zero ray (dx, dy, dz) from origin (ox, oy, oz)
+        /// to exit an axis-aligned bounding box. Returns false when the origin is already on/past the viewer side.
+        /// </summary>
+        public static bool TryComputeRayAabbExitDistance(
+            double ox,
+            double oy,
+            double oz,
+            double dx,
+            double dy,
+            double dz,
+            double minX,
+            double minY,
+            double minZ,
+            double maxX,
+            double maxY,
+            double maxZ,
+            out double exitDistance)
+        {
+            exitDistance = 0.0;
+            double loX = Math.Min(minX, maxX);
+            double hiX = Math.Max(minX, maxX);
+            double loY = Math.Min(minY, maxY);
+            double hiY = Math.Max(minY, maxY);
+            double loZ = Math.Min(minZ, maxZ);
+            double hiZ = Math.Max(minZ, maxZ);
+
+            double tNear = double.NegativeInfinity;
+            double tFar = double.PositiveInfinity;
+
+            if (!ClipRaySlab(ox, dx, loX, hiX, ref tNear, ref tFar)
+                || !ClipRaySlab(oy, dy, loY, hiY, ref tNear, ref tFar)
+                || !ClipRaySlab(oz, dz, loZ, hiZ, ref tNear, ref tFar))
+            {
+                return false;
+            }
+
+            if (double.IsInfinity(tFar) || tFar < tNear || tFar <= 0.0)
+            {
+                return false;
+            }
+
+            exitDistance = Math.Max(0.0, tFar);
+            return true;
+        }
+
+        public static double ComputePerspectiveCompensationScale(double distanceToEyeFeet, double pullFeet)
+        {
+            if (distanceToEyeFeet <= 1e-6)
+            {
+                return 1.0;
+            }
+
+            double ratio = (distanceToEyeFeet - Math.Max(0.0, pullFeet)) / distanceToEyeFeet;
+            if (ratio < 0.05) return 0.05;
+            if (ratio > 1.0) return 1.0;
+            return ratio;
+        }
+
+        private static bool ClipRaySlab(double origin, double dir, double minVal, double maxVal, ref double tNear, ref double tFar)
+        {
+            if (Math.Abs(dir) < 1e-9)
+            {
+                return origin >= minVal - 1e-6 && origin <= maxVal + 1e-6;
+            }
+
+            double inv = 1.0 / dir;
+            double t1 = (minVal - origin) * inv;
+            double t2 = (maxVal - origin) * inv;
+            double slabMin = Math.Min(t1, t2);
+            double slabMax = Math.Max(t1, t2);
+            if (slabMin > tNear) tNear = slabMin;
+            if (slabMax < tFar) tFar = slabMax;
+            return tFar >= tNear;
+        }
     }
 }
