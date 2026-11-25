@@ -153,7 +153,7 @@ namespace BIMIssueManager.RegressionTests
                 using var migrated = scope.OpenDatabase();
                 Equal(key,migrated.GetAll().Single().SourceReference);
                 True(migrated.ContainsSourceReference(IssueSourceType.Clash,key.ToUpperInvariant()),"legacy lookup");
-                True(!migrated.ContainsSourceReference(IssueSourceType.Clash,group),"result and group differ");
+                True(migrated.ContainsSourceReference(IssueSourceType.Clash,group),"legacy result key is also recognized as a group alias");
                 Throws<InvalidDataException>(() => SourceIdentity.Clash(Guid.Empty,result,false));
             });
             RunFiles("Scoped workbook preserves local GUIDs and isolates foreign clash references", scope =>

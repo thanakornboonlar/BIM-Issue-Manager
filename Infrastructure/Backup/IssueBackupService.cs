@@ -707,6 +707,16 @@ namespace BIMIssueManager.AddIn.Infrastructure.Backup
                     _database.ImageStorageDirectory,
                     "*",
                     SearchOption.AllDirectories)
+                .Where(path =>
+                {
+                    var fileName = Path.GetFileName(path);
+                    return !fileName.StartsWith("~$", StringComparison.OrdinalIgnoreCase)
+                        && !fileName.Equals("Thumbs.db", StringComparison.OrdinalIgnoreCase)
+                        && !fileName.Equals("desktop.ini", StringComparison.OrdinalIgnoreCase)
+                        && !fileName.Equals(".DS_Store", StringComparison.OrdinalIgnoreCase)
+                        && (!fileName.EndsWith(".tmp", StringComparison.OrdinalIgnoreCase)
+                            || Guid.TryParse(Path.GetFileNameWithoutExtension(fileName), out _));
+                })
                 .OrderBy(path => path, StringComparer.OrdinalIgnoreCase)
                 .ToList();
         }

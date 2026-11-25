@@ -21,6 +21,8 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
         private readonly Button _connectButton;
         private readonly Button _disconnectButton;
         private readonly Button _cancelButton;
+        private readonly string _existingFolder;
+        private readonly int _existingCoordinateIndex;
 
         public string ResultFolderPath { get; private set; } = string.Empty;
         public CoordinateSystemMode ResultCoordinateMode { get; private set; } = CoordinateSystemMode.Shared;
@@ -29,6 +31,8 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
 
         public RevitOneDriveChannelDialog(OneDriveSyncBinding existingBinding)
         {
+            _existingFolder = NormalizeFolder(existingBinding?.FolderPath);
+            _existingCoordinateIndex = existingBinding?.CoordinateMode == CoordinateSystemMode.ProjectInternal ? 1 : 0;
             Text = Loc.Get("Revit.OneDriveDialogTitle");
             StartPosition = FormStartPosition.CenterParent;
             FormBorderStyle = FormBorderStyle.FixedDialog;
@@ -95,7 +99,7 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
                 Text = existingBinding?.FolderPath ?? string.Empty,
                 Margin = new Padding(0, 4, 6, 4)
             };
-            _folderTextBox.TextChanged += (s, e) => UpdateDetectedChannelPreview();
+            _folderTextBox.TextChanged += (s, e) => UpdateDetectedChannelPreview(folderChanged: true);
 
             _browseButton = new Button
             {
@@ -155,7 +159,7 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
             UiTheme.StyleInput(_coordComboBox);
             _coordComboBox.Items.Add(Loc.Get("Revit.OneDriveCoordShared"));
             _coordComboBox.Items.Add(Loc.Get("Revit.OneDriveCoordInternal"));
-            _coordComboBox.SelectedIndex = existingBinding?.CoordinateMode == CoordinateSystemMode.ProjectInternal ? 1 : 0;
+            _coordComboBox.SelectedIndex = _existingCoordinateIndex;
             optionsPanel.Controls.Add(_coordComboBox, 0, 1);
 
             _autoSyncCheckBox = new CheckBox
@@ -179,7 +183,7 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
 
             _cancelButton = new Button
             {
-                Text = Loc.Get("Cancel"),
+                Text = Loc.Get("Common.Cancel"),
                 AutoSize = true,
                 DialogResult = DialogResult.Cancel,
                 Padding = new Padding(12, 4, 12, 4)
@@ -262,7 +266,14 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
             }
         }
 
-        private void UpdateDetectedChannelPreview()
+        private static string NormalizeFolder(string folder)
+        {
+            var text = (folder ?? string.Empty).Trim().TrimEnd('\\', '/');
+            try { return Path.IsPathRooted(text) ? Path.GetFullPath(text) : text; }
+            catch (ArgumentException) { return text; }
+        }
+
+        private void UpdateDetectedChannelPreview(bool folderChanged = false)
         {
             var folder = (_folderTextBox.Text ?? string.Empty).Trim();
             _openFolderButton.Enabled = !string.IsNullOrWhiteSpace(folder) && Directory.Exists(folder);
@@ -282,7 +293,9 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
                     metadata.ChannelId.ToString("D").Substring(0, 8),
                     metadata.CoordinateMode);
                 _detectedChannelLabel.ForeColor = UiTheme.Success;
-                _coordComboBox.SelectedIndex = metadata.CoordinateMode == CoordinateSystemMode.ProjectInternal ? 1 : 0;
+                if (folderChanged)
+                    _coordComboBox.SelectedIndex = string.Equals(NormalizeFolder(folder), _existingFolder, StringComparison.OrdinalIgnoreCase)
+                        ? _existingCoordinateIndex : metadata.CoordinateMode == CoordinateSystemMode.ProjectInternal ? 1 : 0;
             }
             else
             {

@@ -28,6 +28,8 @@ namespace BIMIssueManager.AddIn.Presentation
 
         public int AttachmentCount => _attachments.Count;
 
+        internal bool AttachmentsChanged { get; private set; }
+
         public IssueAttachmentsForm(
             Issue issue,
             IssueAttachmentService attachmentService,
@@ -336,6 +338,7 @@ namespace BIMIssueManager.AddIn.Presentation
                 try
                 {
                     _attachmentService.AddAttachment(_issue.Id, path);
+                    AttachmentsChanged = true;
                 }
                 catch (Exception ex)
                 {
@@ -434,6 +437,7 @@ namespace BIMIssueManager.AddIn.Presentation
             try
             {
                 _attachmentService.RemoveAttachment(_issue.Id, attachment);
+                AttachmentsChanged = true;
                 ReloadAttachments();
             }
             catch (Exception ex)

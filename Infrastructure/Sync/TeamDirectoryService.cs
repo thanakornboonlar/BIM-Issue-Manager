@@ -5,6 +5,7 @@ using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Text;
+using System.Threading;
 using BIMIssueManager.AddIn.Domain;
 using BIMIssueManager.AddIn.Infrastructure.Settings;
 using BIMIssueManager.AddIn.Infrastructure.SQLite;
@@ -21,7 +22,9 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
         public static string GetCurrentWindowsUser()
         {
             var user = (Environment.UserName ?? string.Empty).Trim();
-            var machine = (Environment.MachineName ?? string.Empty).Trim();
+            var machine = (Environment.UserDomainName ?? string.Empty).Trim();
+            if (machine.Length == 0)
+                machine = (Environment.MachineName ?? string.Empty).Trim();
             if (user.Length == 0)
             {
                 return machine;
@@ -74,7 +77,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
             return false;
         }
 
-        internal static string GetLocalCachePath()
+        internal static string GetLocalCachePath(string explicitSyncFolder = null)
         {
             var settingsPath = AppSettingsService.GetSettingsFilePath();
             var dir = Path.GetDirectoryName(settingsPath);
@@ -83,6 +86,11 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
                 dir = Path.GetTempPath();
             }
 
+            if (!string.IsNullOrWhiteSpace(explicitSyncFolder) && Path.IsPathRooted(explicitSyncFolder))
+            {
+                var normalized = Path.GetFullPath(explicitSyncFolder.Trim()).TrimEnd('\\', '/').ToUpperInvariant();
+                dir = Path.Combine(dir, "team-directories", ContentIdentity.Id("team-directory", normalized).ToString("N"));
+            }
             return Path.Combine(dir, DirectoryFileName);
         }
 
@@ -112,25 +120,6 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
 
             AddCandidate(explicitSyncFolder);
 
-            var settings = AppSettingsService.Load();
-            if (settings.OneDriveSyncBindings != null)
-            {
-                foreach (var b in settings.OneDriveSyncBindings)
-                {
-                    if (b != null && !string.IsNullOrWhiteSpace(b.FolderPath))
-                    {
-                        AddCandidate(b.FolderPath);
-                    }
-                }
-            }
-
-            if (settings.StorageMode != DatabaseStorageMode.LocalAppData
-                && !string.IsNullOrWhiteSpace(settings.SharedStorageRootPath)
-                && Directory.Exists(settings.SharedStorageRootPath))
-            {
-                AddCandidate(settings.SharedStorageRootPath);
-            }
-
             return folders;
         }
 
@@ -139,7 +128,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
             lock (FileGate)
             {
                 var candidates = new List<TeamDirectoryDocument>();
-                var localPath = GetLocalCachePath();
+                var localPath = GetLocalCachePath(explicitSyncFolder);
                 if (TryReadFile(localPath, out var localDoc))
                 {
                     candidates.Add(localDoc);
@@ -172,6 +161,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
 
             lock (FileGate)
             {
+                using var writer = AcquireDirectoryWriter(explicitSyncFolder);
                 var current = Load(explicitSyncFolder);
                 var now = DateTime.UtcNow;
                 var next = document.Clone();
@@ -239,6 +229,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
 
             lock (FileGate)
             {
+                using var writer = AcquireDirectoryWriter(explicitSyncFolder);
                 var targetWinUser = string.IsNullOrWhiteSpace(currentWindowsUserOverride)
                     ? GetCurrentWindowsUser()
                     : currentWindowsUserOverride.Trim();
@@ -332,12 +323,13 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
             var settings = useSettingsFallback ? Loc.GetCurrentSettings() : null;
             var displayName = (displayNameOverride ?? settings?.UserDisplayName ?? string.Empty).Trim();
             var email = (emailOverride ?? settings?.UserEmail ?? string.Empty).Trim();
+            var legacyUser = useSettingsFallback ? Environment.MachineName + "\\" + Environment.UserName : null;
 
             foreach (var admin in admins)
             {
                 if (!string.IsNullOrWhiteSpace(admin.WindowsUser))
                 {
-                    if (MatchesWindowsUser(admin.WindowsUser, winUser))
+                    if (MatchesWindowsUser(admin.WindowsUser, winUser) || MatchesWindowsUser(admin.WindowsUser, legacyUser))
                     {
                         return true;
                     }
@@ -403,12 +395,13 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
         {
             if (string.IsNullOrWhiteSpace(channelFolderPath) || !Directory.Exists(channelFolderPath))
             {
-                return Load();
+                return Load(channelFolderPath);
             }
 
             lock (FileGate)
             {
-                var localPath = GetLocalCachePath();
+                using var writer = AcquireDirectoryWriter(channelFolderPath);
+                var localPath = GetLocalCachePath(channelFolderPath);
                 var remotePath = Path.Combine(channelFolderPath.Trim(), DirectoryFileName);
 
                 var hasLocal = TryReadFile(localPath, out var localDoc);
@@ -426,18 +419,13 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
                 var merged = MergeDocuments(candidates);
                 EnsureNormalizedPresetsAndMembers(merged);
 
-                if (!hasLocal
-                    || merged.Revision > localDoc.Revision
-                    || merged.UpdatedAtUtc > localDoc.UpdatedAtUtc
-                    || merged.Members.Count != localDoc.Members.Count)
+                var mergedContent = SerializeJson(merged);
+                if (!hasLocal || mergedContent != SerializeJson(localDoc))
                 {
                     TryWriteFile(localPath, merged);
                 }
 
-                if (!hasRemote
-                    || merged.Revision > remoteDoc.Revision
-                    || merged.UpdatedAtUtc > remoteDoc.UpdatedAtUtc
-                    || merged.Members.Count != remoteDoc.Members.Count)
+                if (!hasRemote || mergedContent != SerializeJson(remoteDoc))
                 {
                     TryWriteFile(remotePath, merged);
                 }
@@ -451,7 +439,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
             }
         }
 
-        public static TeamDirectoryDocument TryMergeFromFile(string externalDirectoryFilePath, bool persistLocal = true)
+        public static TeamDirectoryDocument TryMergeFromFile(string externalDirectoryFilePath, bool persistLocal = true, string explicitSyncFolder = null)
         {
             if (string.IsNullOrWhiteSpace(externalDirectoryFilePath) || !File.Exists(externalDirectoryFilePath))
             {
@@ -460,12 +448,13 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
 
             lock (FileGate)
             {
+                using var writer = AcquireDirectoryWriter(explicitSyncFolder);
                 if (!TryReadFile(externalDirectoryFilePath, out var externalDoc) || externalDoc == null)
                 {
                     return null;
                 }
 
-                var localPath = GetLocalCachePath();
+                var localPath = GetLocalCachePath(explicitSyncFolder);
                 var hasLocal = TryReadFile(localPath, out var localDoc);
 
                 var candidates = new List<TeamDirectoryDocument>();
@@ -475,11 +464,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
                 var merged = MergeDocuments(candidates);
                 EnsureNormalizedPresetsAndMembers(merged);
 
-                if (persistLocal
-                    && (!hasLocal
-                        || merged.Revision > localDoc.Revision
-                        || merged.UpdatedAtUtc > localDoc.UpdatedAtUtc
-                        || merged.Members.Count != localDoc.Members.Count))
+                if (persistLocal && (!hasLocal || SerializeJson(merged) != SerializeJson(localDoc)))
                 {
                     TryWriteFile(localPath, merged);
                 }
@@ -498,7 +483,26 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
             var target = string.IsNullOrWhiteSpace(windowsUser)
                 ? GetCurrentWindowsUser()
                 : windowsUser.Trim();
-            return document.Members.FirstOrDefault(m => m != null && MatchesWindowsUser(m.WindowsUser, target));
+            var member = document.Members.FirstOrDefault(m => m != null && MatchesWindowsUser(m.WindowsUser, target));
+            if (member != null)
+                return member;
+
+            if (MatchesWindowsUser(target, GetCurrentWindowsUser()))
+            {
+                var legacyAccount = Environment.MachineName + "\\" + Environment.UserName;
+                member = document.Members.FirstOrDefault(m => m != null && MatchesWindowsUser(m.WindowsUser, legacyAccount));
+                if (member != null)
+                    return member;
+
+                var settings = Loc.GetCurrentSettings();
+                var matches = document.Members.Where(m => m != null && string.IsNullOrWhiteSpace(m.WindowsUser) &&
+                    ((!string.IsNullOrWhiteSpace(settings.UserEmail) && string.Equals(m.Email, settings.UserEmail, StringComparison.OrdinalIgnoreCase)) ||
+                    (string.IsNullOrWhiteSpace(m.Email) && !string.IsNullOrWhiteSpace(settings.UserDisplayName) &&
+                        string.Equals(m.DisplayName, settings.UserDisplayName, StringComparison.OrdinalIgnoreCase)))).Take(2).ToList();
+                return matches.Count == 1 ? matches[0] : null;
+            }
+
+            return null;
         }
 
         public static string FormatMemberPickerLabel(TeamMemberEntry member)
@@ -741,11 +745,11 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
                             existing.UpdatedAtUtc = candidate.UpdatedAtUtc;
                         }
                     }
-                    else if (candidate.UpdatedAtUtc > winner.UpdatedAtUtc
-                        && string.Equals(candidate.RegisteredVia, "Revit", StringComparison.OrdinalIgnoreCase))
+                    else if (other.Revision == winner.Revision || candidate.UpdatedAtUtc >= winner.UpdatedAtUtc)
                     {
                         var added = candidate.Clone();
-                        added.IsAdmin = false;
+                        if (string.Equals(added.RegisteredVia, "Revit", StringComparison.OrdinalIgnoreCase))
+                            added.IsAdmin = false;
                         winner.Members.Add(added);
                     }
                 }
@@ -876,7 +880,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
 
         private static void PersistDocumentToTargets(TeamDirectoryDocument doc, string explicitSyncFolder)
         {
-            TryWriteFile(GetLocalCachePath(), doc);
+            TryWriteFile(GetLocalCachePath(explicitSyncFolder), doc);
             foreach (var folder in ResolveSyncFolders(explicitSyncFolder))
             {
                 if (!Directory.Exists(folder) && string.Equals(folder, explicitSyncFolder, StringComparison.OrdinalIgnoreCase))
@@ -909,7 +913,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
             try
             {
                 string json;
-                using (var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
+                using (var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
                 using (var reader = new StreamReader(stream, Encoding.UTF8))
                 {
                     json = reader.ReadToEnd();
@@ -921,6 +925,36 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
             catch
             {
                 return false;
+            }
+        }
+
+        private static DirectoryWriter AcquireDirectoryWriter(string folder)
+        {
+            var path = string.IsNullOrWhiteSpace(folder) || !Path.IsPathRooted(folder)
+                ? GetLocalCachePath() : Path.Combine(folder.Trim(), DirectoryFileName);
+            return new DirectoryWriter(ContentIdentity.Id("team-directory-writer", Path.GetFullPath(path).ToUpperInvariant()));
+        }
+
+        private sealed class DirectoryWriter : IDisposable
+        {
+            private readonly Mutex _mutex;
+
+            internal DirectoryWriter(Guid id)
+            {
+                _mutex = new Mutex(false, "Local\\BIMIssueManager.TeamDirectory." + id.ToString("N"));
+                try
+                {
+                    if (!_mutex.WaitOne(TimeSpan.FromSeconds(5)))
+                        throw new IOException("Timed out waiting for the team directory writer.");
+                }
+                catch (AbandonedMutexException) { }
+                catch { _mutex.Dispose(); throw; }
+            }
+
+            public void Dispose()
+            {
+                _mutex.ReleaseMutex();
+                _mutex.Dispose();
             }
         }
 
@@ -944,7 +978,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
                 File.WriteAllText(tempPath, json, new UTF8Encoding(false));
                 if (File.Exists(path))
                 {
-                    File.Copy(tempPath, path, true);
+                    File.Replace(tempPath, path, null);
                 }
                 else
                 {

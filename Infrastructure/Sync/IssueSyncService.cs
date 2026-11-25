@@ -33,6 +33,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
 
     internal sealed class IssueSyncService
     {
+        internal IssueDatabase Database => _database;
         private const string PendingFile = ".pending-sync";
         private const string ManifestFileName = "sync-manifest.xml";
         private const int MaxEntries = 25000;
@@ -105,6 +106,21 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
                 CustomFields = _database.GetCustomFieldDefinitions(activeOnly: false)
             };
 
+            if (manifest.ChannelId.HasValue && scope != SyncExportScope.FilteredSubset)
+            {
+                foreach (var pair in FindLocallyHiddenIssues(allLocal, manifest.SinceUtc))
+                    manifest.HiddenIssues.Add(pair.Key, pair.Value);
+                if (scope == SyncExportScope.AllPublished)
+                {
+                    var publishedIds = new HashSet<Guid>(allLocal.Where(i => i.IsPublished).Select(i => i.Id));
+                    foreach (var pair in _database.GetSyncedHiddenIssues(manifest.ChannelId.Value))
+                    {
+                        if (!publishedIds.Contains(pair.Key) && !manifest.HiddenIssues.ContainsKey(pair.Key))
+                            manifest.HiddenIssues.Add(pair.Key, pair.Value);
+                    }
+                }
+            }
+
             foreach (var issue in selected)
             {
                 var rec = new SyncIssueRecord
@@ -116,6 +132,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
 
                 if (includeImages)
                 {
+                    rec.DeletedImageIds.UnionWith(GetRetiredMediaIds(rec.History, images: true));
                     foreach (var img in _database.GetIssueImages(issue.Id))
                     {
                         var diskPath = _imageService.GetImagePath(img);
@@ -124,13 +141,16 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
                         {
                             Id = img.Id,
                             ArchivePath = "images/" + issue.Id.ToString("D") + "/" + img.Id.ToString("D") + ".png",
-                            CreatedAtUtc = img.CreatedAtUtc
+                            CreatedAtUtc = img.CreatedAtUtc,
+                            DisplayOrder = img.DisplayOrder
                         });
                     }
+                    rec.DeletedImageIds.ExceptWith(rec.Images.Select(image => image.Id));
                 }
 
                 if (includeAttachments)
                 {
+                    rec.DeletedAttachmentIds.UnionWith(GetRetiredMediaIds(rec.History, images: false));
                     foreach (var att in _database.GetIssueAttachments(issue.Id))
                     {
                         var diskPath = _attachmentService.GetAttachmentPath(att);
@@ -145,6 +165,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
                             CreatedAtUtc = att.CreatedAtUtc
                         });
                     }
+                    rec.DeletedAttachmentIds.ExceptWith(rec.Attachments.Select(attachment => attachment.Id));
                 }
 
                 manifest.Issues.Add(rec);
@@ -156,6 +177,19 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
             }
 
             return manifest;
+        }
+
+        internal IDictionary<Guid, DateTime> FindLocallyHiddenIssues(IEnumerable<Issue> issues, DateTime? sinceUtc)
+        {
+            var result = new Dictionary<Guid, DateTime>();
+            foreach (var issue in issues.Where(i => !i.IsPublished && (!sinceUtc.HasValue || i.UpdatedAtUtc > sinceUtc.Value)))
+            {
+                var transition = _database.GetHistory(issue.Id).FirstOrDefault(h => h.Changes.Any(c =>
+                    c.FieldName == "IsPublished" && c.PreviousValue == "Published" && c.NewValue == "Draft"));
+                if (transition != null && (!sinceUtc.HasValue || transition.OccurredAtUtc > sinceUtc.Value))
+                    result.Add(issue.Id, transition.OccurredAtUtc);
+            }
+            return result;
         }
 
         public SyncPackageManifest ExportPackage(
@@ -199,7 +233,8 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
             {
                 WriteManifestXml(manifest, Path.Combine(stagingDir, ManifestFileName));
 
-                var localTeamDir = TeamDirectoryService.GetLocalCachePath();
+                var teamFolder = ResolveTeamDirectoryFolder(outputFilePath, channelId);
+                var localTeamDir = TeamDirectoryService.GetLocalCachePath(teamFolder);
                 if (!string.IsNullOrWhiteSpace(localTeamDir) && File.Exists(localTeamDir))
                 {
                     File.Copy(localTeamDir, Path.Combine(stagingDir, TeamDirectoryService.DirectoryFileName), true);
@@ -330,6 +365,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
                 var localIssues = _database.GetAll().ToDictionary(i => i.Id);
                 var localDeletedIds = new HashSet<Guid>(_database.GetDeletedIssueTombstones().Select(t => t.IssueId));
                 var localUsedNumbers = new HashSet<long>(localIssues.Values.Select(i => i.IssueNumber).Where(n => n > 0));
+                var hiddenIssues = sameChannelPeer ? _database.GetSyncedHiddenIssues(expectedChannelId.Value) : new Dictionary<Guid, DateTime>();
                 var localCustomFieldsById = _database.GetCustomFieldDefinitions(false).ToDictionary(f => f.Id);
 
                 var remoteCfNames = manifest.CustomFields.ToDictionary(f => f.Id, f => f.Name);
@@ -364,6 +400,10 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
                         analysis.FileDigests.Add(path, ContentIdentity.DigestFile(extracted));
                     }
                     VerifyRecordMedia(extractDir, rec);
+                    if (_database.HistoryExists(rec.Issue.Id, LocalResolutionReceipt(manifest.PackageId, rec.Issue.Id)))
+                        continue;
+                    if (hiddenIssues.TryGetValue(rec.Issue.Id, out var hiddenUtc) && hiddenUtc >= rec.Issue.UpdatedAtUtc)
+                        continue;
                     if (!localIssues.TryGetValue(rec.Issue.Id, out var local))
                     {
                         if (localDeletedIds.Contains(rec.Issue.Id))
@@ -416,16 +456,26 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
                     if (rec.Comments.Any(c => localComments.TryGetValue(c.Id, out var prior) && (c.Author != prior.Author || c.Body != prior.Body)))
                         throw new InvalidDataException("Sync comment identity conflict for " + local.Id);
                     var localCommentIds = new HashSet<Guid>(localComments.Keys);
-                    var localImageIds = new HashSet<Guid>(_database.GetIssueImages(local.Id).Select(img => img.Id));
+                    var localImages = _database.GetIssueImages(local.Id).ToDictionary(img => img.Id);
                     var localAttIds = new HashSet<Guid>(_database.GetIssueAttachments(local.Id).Select(a => a.Id));
+                    var localHistory = _database.GetHistory(local.Id);
+                    var retiredImages = GetRetiredMediaIds(localHistory, images: true);
+                    var retiredAttachments = GetRetiredMediaIds(localHistory, images: false);
 
                     var newComments = rec.Comments.Count(c => !localCommentIds.Contains(c.Id));
-                    var newImgs = rec.Images.Count(img => !localImageIds.Contains(img.Id));
-                    var newAtts = rec.Attachments.Count(a => !localAttIds.Contains(a.Id));
-                    var diffs = BuildFieldDiffs(local, rec.Issue, localCustomFieldsById, remoteCfNames);
+                    var newImgs = rec.Images.Count(img => !localImages.ContainsKey(img.Id) && !retiredImages.Contains(img.Id));
+                    var newAtts = rec.Attachments.Count(a => !localAttIds.Contains(a.Id) && !retiredAttachments.Contains(a.Id));
+                    var hasMediaEdits = rec.DeletedImageIds.Any(id => !retiredImages.Contains(id) || localImages.ContainsKey(id)) ||
+                        rec.DeletedAttachmentIds.Any(id => !retiredAttachments.Contains(id) || localAttIds.Contains(id)) ||
+                        (rec.Issue.UpdatedAtUtc >= local.UpdatedAtUtc && rec.Images.Any(img => img.DisplayOrder.HasValue &&
+                            localImages.TryGetValue(img.Id, out var existing) && existing.DisplayOrder != img.DisplayOrder.Value));
+                    var diffs = BuildFieldDiffs(local, rec, localCustomFieldsById, remoteCfNames);
+                    if (sameChannelPeer && HasRenumberedIssue(rec) && local.IssueNumber != rec.Issue.IssueNumber &&
+                        rec.Issue.UpdatedAtUtc >= local.UpdatedAtUtc)
+                        diffs.Add(new SyncFieldDiff("Issue number", local.DisplayId, rec.Issue.DisplayId));
                     var hasMetadataDiff = diffs.Any(d => d.IsDifferent);
 
-                    if (!hasMetadataDiff && newComments == 0 && newImgs == 0 && newAtts == 0)
+                    if (!hasMetadataDiff && !hasMediaEdits && newComments == 0 && newImgs == 0 && newAtts == 0)
                     {
                         analysis.Items.Add(new SyncAnalysisItem
                         {
@@ -460,7 +510,8 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
                     var localUntouchedSinceSenderBase = manifest.SinceUtc.HasValue
                         ? local.UpdatedAtUtc <= manifest.SinceUtc.Value
                         : (!lastChannelSyncUtc.HasValue || local.UpdatedAtUtc <= lastChannelSyncUtc.Value);
-                    if (sameChannelPeer && rec.Issue.UpdatedAtUtc > local.UpdatedAtUtc && localUntouchedSinceSenderBase)
+                    if (sameChannelPeer && rec.Issue.UpdatedAtUtc > local.UpdatedAtUtc &&
+                        (localUntouchedSinceSenderBase || ResolutionReviewedLocalVersion(rec, local)))
                     {
                         analysis.Items.Add(new SyncAnalysisItem
                         {
@@ -502,9 +553,13 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
                             throw new InvalidDataException("Conflicting tombstone identity.");
                         }
 
-                        if (localIssues.TryGetValue(tomb.IssueId, out var localVictim))
+                        if (localDeletedIds.Contains(tomb.IssueId) ||
+                            _database.HistoryExists(tomb.IssueId, LocalResolutionReceipt(manifest.PackageId, tomb.IssueId)))
+                            continue;
+                        if (localIssues.TryGetValue(tomb.IssueId, out var localVictim) || sameChannelPeer || exactHashMatch)
                         {
-                            var safePeerDelete = sameChannelPeer && localVictim.UpdatedAtUtc <= tomb.DeletedAtUtc;
+                            var safePeerDelete = (sameChannelPeer || exactHashMatch) &&
+                                (localVictim == null || localVictim.UpdatedAtUtc <= tomb.DeletedAtUtc);
                             analysis.Items.Add(new SyncAnalysisItem
                             {
                                 Kind = SyncItemActionKind.DeletedTombstone,
@@ -512,7 +567,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
                                 Included = safePeerDelete,
                                 LocalIssue = localVictim,
                                 Tombstone = tomb,
-                                PlannedAssignedDisplayId = localVictim.DisplayId
+                                PlannedAssignedDisplayId = localVictim?.DisplayId ?? tomb.DisplayId
                             });
                         }
                     }
@@ -598,6 +653,9 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
 
         public SyncMergeResult ApplyMerge(SyncPackageAnalysis analysis) => ApplyMerge(analysis, false);
 
+        private static Guid LocalResolutionReceipt(Guid packageId, Guid issueId) =>
+            ContentIdentity.Id("sync-keep-local", packageId.ToString("D"), issueId.ToString("D"));
+
         internal SyncMergeResult ApplyMerge(SyncPackageAnalysis analysis, bool isPartialAutoApply)
         {
             using var suppressMutations = _database.SuppressLocalMutationNotifications();
@@ -635,6 +693,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
             if (selected.Count == 0)
             {
                 _database.VerifySyncPackage(analysis.Manifest.PackageId, analysis.ContentDigest, true);
+                ApplyHiddenIssues(analysis, result);
                 TryMergeBundledTeamDirectory(analysis);
                 return result;
             }
@@ -678,6 +737,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
                         throw new InvalidDataException("Invalid sync attachment for " + rec.Issue.Id);
             }
             _database.VerifySyncPackage(analysis.Manifest.PackageId, analysis.ContentDigest, true);
+            ApplyHiddenIssues(analysis, result);
             File.WriteAllText(Path.Combine(analysis.ExtractedDirectory, PendingFile), analysis.ScratchReceipt);
             analysis.HasPendingWrites = true;
             var cfIdMap = SyncCustomFieldDefinitions(analysis.Manifest.CustomFields);
@@ -685,7 +745,17 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
             // Process tombstoned deletes BEFORE inserting recreated issues so that deleting
             // and recreating an issue from the same Clash/Viewpoint in one sync package does
             // not collide with UX_Issues_Source or UX_Issues_ViewpointReference.
-            var idsToDelete = new List<Guid>();
+            foreach (var item in selected)
+            {
+                if (item.Kind == SyncItemActionKind.DeletedTombstone
+                    && item.Decision == SyncResolutionDecision.DeleteLocal)
+                {
+                    _imageService.ApplySyncTombstone(item.Tombstone, item.LocalIssue);
+                    if (item.LocalIssue != null)
+                        result.DeletedCount++;
+                }
+            }
+
             foreach (var item in analysis.Items)
             {
                 if (!item.Included || item.Decision == SyncResolutionDecision.Skip)
@@ -693,23 +763,15 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
                     continue;
                 }
 
-                if (item.Kind == SyncItemActionKind.DeletedTombstone
-                    && item.Decision == SyncResolutionDecision.DeleteLocal)
+                if (item.Decision == SyncResolutionDecision.KeepLocal && item.LocalIssue != null)
                 {
-                    idsToDelete.Add(item.IssueId);
-                }
-            }
-
-            if (idsToDelete.Count > 0)
-            {
-                _imageService.DeleteIssues(idsToDelete);
-                result.DeletedCount = idsToDelete.Count;
-            }
-
-            foreach (var item in analysis.Items)
-            {
-                if (!item.Included || item.Decision == SyncResolutionDecision.Skip)
-                {
+                    var localReceipt = LocalResolutionReceipt(analysis.Manifest.PackageId, item.IssueId);
+                    if (!_database.HistoryExists(item.IssueId, localReceipt))
+                    {
+                        _database.RecordLocalSyncResolution(item.IssueId, localReceipt, analysis.Manifest.DatabaseId,
+                            item.IncomingRecord?.Issue.UpdatedAtUtc ?? item.Tombstone.DeletedAtUtc);
+                        result.LocalResolutions++;
+                    }
                     continue;
                 }
 
@@ -727,7 +789,8 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
                 var receipt = ImportIdentity.For(package, rec.Issue.Id.ToString("D"));
                 if (_database.HistoryExists(rec.Issue.Id, receipt))
                 {
-                    AppendMediaAndComments(rec, analysis.ExtractedDirectory, result);
+                    AppendMediaAndComments(rec, analysis.ExtractedDirectory, result, applyMediaChanges: true,
+                        applyImageOrder: item.LocalIssue == null || rec.Issue.UpdatedAtUtc >= item.LocalIssue.UpdatedAtUtc);
                     continue;
                 }
                 var remappedCfValues = RemapCustomFieldValues(rec.Issue.CustomFieldValues, cfIdMap);
@@ -799,39 +862,20 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
                         ? item.PlannedAssignedDisplayId
                         : (!string.IsNullOrWhiteSpace(item.RemoteDisplayId) ? item.RemoteDisplayId : newIssue.DisplayId);
                     AddActorHighlight(result, FormatCreatedHighlight(remoteCreatedBy, assignedId));
-                    AppendMediaAndComments(rec, analysis.ExtractedDirectory, result, assignedId);
+                    AppendMediaAndComments(rec, analysis.ExtractedDirectory, result, assignedId, true, true);
                 }
                 else if (item.LocalIssue != null)
                 {
                     if (item.Decision == SyncResolutionDecision.ApplyIncoming)
                     {
                         var local = item.LocalIssue;
-                        var mergedWatchers = Issue.NormalizeWatchers(
-                            (local.Watchers ?? Array.Empty<string>()).Concat(rec.Issue.Watchers ?? Array.Empty<string>()));
-                        var mergedCfs = new Dictionary<Guid, string>();
-                        foreach (var kv in local.CustomFieldValues)
-                        {
-                            mergedCfs[kv.Key] = kv.Value;
-                        }
-                        foreach (var kv in remappedCfValues)
-                        {
-                            mergedCfs[kv.Key] = kv.Value;
-                        }
-
                         var updatedAtUtc = analysis.IsSameChannelPeer && item.Kind == SyncItemActionKind.FastForwardUpdate
                             ? (rec.Issue.UpdatedAtUtc > local.UpdatedAtUtc ? rec.Issue.UpdatedAtUtc : local.UpdatedAtUtc)
                             : DateTime.UtcNow;
 
-                        var mergedCoordMode = (rec.Issue.HasPinMeters || rec.Issue.CameraPose != null)
+                        var mergedCoordMode = (rec.HasCanonicalPin || rec.HasCamera)
                             ? rec.Issue.CoordinateMode
                             : local.CoordinateMode;
-                        double? mergedPinMetersX = rec.Issue.HasPinMeters ? rec.Issue.PinMetersX : local.PinMetersX;
-                        double? mergedPinMetersY = rec.Issue.HasPinMeters ? rec.Issue.PinMetersY : local.PinMetersY;
-                        double? mergedPinMetersZ = rec.Issue.HasPinMeters ? rec.Issue.PinMetersZ : local.PinMetersZ;
-                        var mergedCamera = rec.Issue.CameraPose ?? local.CameraPose;
-                        var mergedElementRefs = (rec.Issue.ElementRefs != null && rec.Issue.ElementRefs.Count > 0)
-                            ? rec.Issue.ElementRefs
-                            : local.ElementRefs;
 
                         var mergedCreatedBy = !string.IsNullOrWhiteSpace(local.CreatedBy)
                             ? local.CreatedBy
@@ -861,27 +905,27 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
                             updatedAtUtc,
                             local.SourceType,
                             !string.IsNullOrWhiteSpace(rec.Issue.SourceReference) ? rec.Issue.SourceReference : local.SourceReference,
-                            !string.IsNullOrWhiteSpace(local.ViewpointReference) ? local.ViewpointReference : rec.Issue.ViewpointReference,
+                            rec.HasViewpoint ? rec.Issue.ViewpointReference : local.ViewpointReference,
                             rec.Issue.DueDate,
                             rec.Issue.Level,
                             rec.Issue.Location,
                             local.IssueNumber,
                             rec.Issue.RootCause,
-                            rec.Issue.PinX ?? local.PinX,
-                            rec.Issue.PinY ?? local.PinY,
-                            rec.Issue.PinZ ?? local.PinZ,
+                            rec.HasRawPin ? rec.Issue.PinX : local.PinX,
+                            rec.HasRawPin ? rec.Issue.PinY : local.PinY,
+                            rec.HasRawPin ? rec.Issue.PinZ : local.PinZ,
                             rec.Issue.IssueType,
                             rec.Issue.IssueSubtype,
                             rec.Issue.StartDate,
                             rec.Issue.IsPublished,
-                            mergedWatchers,
-                            mergedCfs,
+                            rec.HasWatchers ? rec.Issue.Watchers : local.Watchers,
+                            rec.HasCustomFieldValues ? remappedCfValues : local.CustomFieldValues.ToDictionary(kv => kv.Key, kv => kv.Value),
                             mergedCoordMode,
-                            mergedPinMetersX,
-                            mergedPinMetersY,
-                            mergedPinMetersZ,
-                            mergedCamera,
-                            mergedElementRefs,
+                            rec.HasCanonicalPin ? rec.Issue.PinMetersX : local.PinMetersX,
+                            rec.HasCanonicalPin ? rec.Issue.PinMetersY : local.PinMetersY,
+                            rec.HasCanonicalPin ? rec.Issue.PinMetersZ : local.PinMetersZ,
+                            rec.HasCamera ? rec.Issue.CameraPose : local.CameraPose,
+                            rec.HasElementRefs ? rec.Issue.ElementRefs : local.ElementRefs,
                             mergedCreatedBy,
                             mergedUpdatedBy,
                             mergedClosedBy,
@@ -896,8 +940,19 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
                         }
                     }
 
-                    AppendMediaAndComments(rec, analysis.ExtractedDirectory, result, item.LocalIssue.DisplayId);
+                    var applyMedia = item.Decision == SyncResolutionDecision.ApplyIncoming || item.Kind == SyncItemActionKind.FastForwardUpdate;
+                    AppendMediaAndComments(rec, analysis.ExtractedDirectory, result, item.LocalIssue.DisplayId, applyMedia,
+                        applyMedia && (item.Decision == SyncResolutionDecision.ApplyIncoming || rec.Issue.UpdatedAtUtc >= item.LocalIssue.UpdatedAtUtc));
                 }
+            }
+
+            if (analysis.IsSameChannelPeer)
+            {
+                var numbers = selected.Where(item => item.LocalIssue != null && item.IncomingRecord != null &&
+                        item.Decision == SyncResolutionDecision.ApplyIncoming && HasRenumberedIssue(item.IncomingRecord))
+                    .ToDictionary(item => item.IssueId, item => item.IncomingRecord.Issue.IssueNumber);
+                if (numbers.Count > 0)
+                    _database.ApplyIssueNumbersFromSync(numbers);
             }
 
             _database.RecordSyncLogEntry(new SyncHistoryEntry
@@ -907,7 +962,9 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
                 PartnerOrFile = string.IsNullOrWhiteSpace(analysis.Manifest.CreatedBy)
                     ? Path.GetFileName(analysis.PackageFilePath)
                     : analysis.Manifest.CreatedBy + " · " + Path.GetFileName(analysis.PackageFilePath),
-                PackageId = isPartialAutoApply
+                PackageId = isPartialAutoApply || analysis.Items.Any(item =>
+                    (item.Kind == SyncItemActionKind.Conflict || item.Kind == SyncItemActionKind.DeletedTombstone) &&
+                    (!item.Included || item.Decision == SyncResolutionDecision.Skip))
                     ? analysis.Manifest.PackageId.ToString("D") + ":partial"
                     : analysis.Manifest.PackageId.ToString("D"),
                 OccurredAtUtc = DateTime.UtcNow,
@@ -927,7 +984,33 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
             return result;
         }
 
-        private static void TryMergeBundledTeamDirectory(SyncPackageAnalysis analysis)
+        private string ResolveTeamDirectoryFolder(string packagePath, Guid? channelId)
+        {
+            var binding = Loc.GetCurrentSettings().FindOneDriveBinding(_database.Owner.DatabaseId, _database.ModelKeyHash);
+            if (binding != null && (!channelId.HasValue || channelId == binding.ChannelId))
+                return binding.FolderPath;
+            if (!channelId.HasValue || string.IsNullOrWhiteSpace(packagePath))
+                return null;
+
+            var packageDirectory = Path.GetDirectoryName(Path.GetFullPath(packagePath));
+            var name = Path.GetFileName(packageDirectory);
+            return string.Equals(name, OneDriveSyncChannelStore.PackagesDirectoryName, StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(name, OneDriveSyncChannelStore.SnapshotsDirectoryName, StringComparison.OrdinalIgnoreCase)
+                ? Path.GetDirectoryName(packageDirectory) : null;
+        }
+
+        private void ApplyHiddenIssues(SyncPackageAnalysis analysis, SyncMergeResult result)
+        {
+            if (!analysis.IsSameChannelPeer || !analysis.Manifest.ChannelId.HasValue)
+                return;
+            foreach (var pair in analysis.Manifest.HiddenIssues)
+            {
+                if (_database.HideIssueFromSync(analysis.Manifest.ChannelId.Value, pair.Key, pair.Value))
+                    result.UpdatedCount++;
+            }
+        }
+
+        private void TryMergeBundledTeamDirectory(SyncPackageAnalysis analysis)
         {
             if (analysis == null || string.IsNullOrWhiteSpace(analysis.ExtractedDirectory))
             {
@@ -939,7 +1022,11 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
             {
                 try
                 {
-                    TeamDirectoryService.TryMergeFromFile(bundledTeamDir, persistLocal: true);
+                    var binding = Loc.GetCurrentSettings().FindOneDriveBinding(_database.Owner.DatabaseId, _database.ModelKeyHash);
+                    if (binding != null && !analysis.IsExactModelHashMatch && analysis.Manifest.ChannelId != binding.ChannelId)
+                        return;
+                    TeamDirectoryService.TryMergeFromFile(bundledTeamDir, persistLocal: true,
+                        explicitSyncFolder: ResolveTeamDirectoryFolder(analysis.PackageFilePath, analysis.Manifest.ChannelId));
                 }
                 catch
                 {
@@ -975,9 +1062,24 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
             SyncIssueRecord rec,
             string extractedDirectory,
             SyncMergeResult result,
-            string displayId = null)
+            string displayId = null,
+            bool applyMediaChanges = false,
+            bool applyImageOrder = false)
         {
-            if (rec.History != null && rec.History.Count > 0)
+            var localHistory = _database.GetHistory(rec.Issue.Id);
+            var retiredImages = GetRetiredMediaIds(localHistory, images: true);
+            var retiredAttachments = GetRetiredMediaIds(localHistory, images: false);
+            if (applyMediaChanges && (rec.DeletedImageIds.Count > 0 || rec.DeletedAttachmentIds.Count > 0))
+            {
+                var files = _database.GetIssueImages(rec.Issue.Id).Where(i => rec.DeletedImageIds.Contains(i.Id)).Select(_imageService.GetImagePath)
+                    .Concat(_database.GetIssueAttachments(rec.Issue.Id).Where(a => rec.DeletedAttachmentIds.Contains(a.Id)).Select(_attachmentService.GetAttachmentPath));
+                MediaJournal.Remove(_database, files.ToArray(), () => _database.ApplyMediaDeletionsFromSync(rec.Issue.Id,
+                    rec.DeletedImageIds, rec.DeletedAttachmentIds, rec.Issue.UpdatedBy, rec.Issue.UpdatedAtUtc));
+                retiredImages.UnionWith(rec.DeletedImageIds);
+                retiredAttachments.UnionWith(rec.DeletedAttachmentIds);
+            }
+
+            if (applyMediaChanges && rec.History != null && rec.History.Count > 0)
             {
                 _database.ImportHistoryFromSync(rec.Issue.Id, rec.History);
             }
@@ -1001,7 +1103,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
                 AddActorHighlight(result, FormatCommentHighlight(latestCommentAuthor, targetDisplayId));
             }
 
-            foreach (var imgEntry in rec.Images)
+            foreach (var imgEntry in rec.Images.Where(img => !retiredImages.Contains(img.Id)))
             {
                 var src = SafeResolveExtractedPath(extractedDirectory, imgEntry.ArchivePath);
                 if (string.IsNullOrEmpty(src) || !File.Exists(src))
@@ -1011,14 +1113,15 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
                     _database.ImageStorageDirectory,
                     IssueDatabase.GetRelativeImagePath(rec.Issue.Id, imgEntry.Id)
                         .Replace('/', Path.DirectorySeparatorChar));
-                if (ImportFile(src, dst, () => _database.ImportImageFromSync(rec.Issue.Id, imgEntry.Id, imgEntry.CreatedAtUtc),
+                if (ImportFile(src, dst, () => _database.ImportImageFromSync(rec.Issue.Id, imgEntry.Id, imgEntry.CreatedAtUtc,
+                        applyImageOrder ? imgEntry.DisplayOrder : null),
                     () => _database.GetIssueImages(rec.Issue.Id).Any(image => image.Id == imgEntry.Id)))
                 {
                     result.ImagesAdded++;
                 }
             }
 
-            foreach (var attEntry in rec.Attachments)
+            foreach (var attEntry in rec.Attachments.Where(att => !retiredAttachments.Contains(att.Id)))
             {
                 if (!IssueAttachmentService.IsExtensionAllowed(attEntry.OriginalFileName))
                 {
@@ -1050,6 +1153,40 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
                     result.AttachmentsAdded++;
                 }
             }
+
+            if (applyImageOrder)
+            {
+                var order = rec.Images.Where(img => img.DisplayOrder.HasValue && !retiredImages.Contains(img.Id))
+                    .ToDictionary(img => img.Id, img => img.DisplayOrder.Value);
+                if (order.Count > 0)
+                    _database.ApplyImageOrderFromSync(rec.Issue.Id, order, rec.Issue.UpdatedAtUtc);
+            }
+        }
+
+        private static HashSet<Guid> GetRetiredMediaIds(IEnumerable<IssueHistoryEntry> history, bool images)
+        {
+            var ids = new HashSet<Guid>();
+            foreach (var change in history.SelectMany(entry => entry.Changes))
+            {
+                var removed = images
+                    ? change.FieldName == "ImageEdited" || (change.FieldName == "Images" && string.IsNullOrEmpty(change.NewValue))
+                    : change.FieldName == "AttachmentRemovedId" && string.IsNullOrEmpty(change.NewValue);
+                if (removed && Guid.TryParse(change.PreviousValue, out var id) && id != Guid.Empty)
+                    ids.Add(id);
+            }
+            return ids;
+        }
+
+        private static bool HasRenumberedIssue(SyncIssueRecord record) => record.Issue.IssueNumber > 0 &&
+            record.History.Any(entry => entry.Changes.Any(change => change.FieldName == "IssueNumber" &&
+                change.NewValue == record.Issue.DisplayId));
+
+        private bool ResolutionReviewedLocalVersion(SyncIssueRecord record, Issue local)
+        {
+            var owner = _database.Owner.DatabaseId.ToString("D");
+            var stamp = local.UpdatedAtUtc.ToString("o", CultureInfo.InvariantCulture);
+            return record.History.Any(entry => entry.OccurredAtUtc == record.Issue.UpdatedAtUtc && entry.Changes.Any(change =>
+                change.FieldName == "SyncConflictResolution" && change.PreviousValue == owner && change.NewValue == stamp));
         }
 
         private void VerifyRecordMedia(string directory, SyncIssueRecord record)
@@ -1116,8 +1253,14 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
                 var byId = localFields.FirstOrDefault(f => f.Id == inc.Id);
                 if (byId != null)
                 {
-                    if (byId.FieldType != inc.FieldType || !string.Equals(byId.Name, inc.Name, StringComparison.OrdinalIgnoreCase))
+                    if (byId.FieldType != inc.FieldType)
                         throw new InvalidDataException("Sync custom field identity conflict for " + inc.Id);
+                    if (!string.Equals(byId.Name, inc.Name, StringComparison.Ordinal) &&
+                        !localFields.Any(f => f.Id != inc.Id && string.Equals(f.Name, inc.Name, StringComparison.OrdinalIgnoreCase)))
+                    {
+                        byId.Name = inc.Name;
+                        added = true;
+                    }
                     map[inc.Id] = byId.Id;
                     continue;
                 }
@@ -1169,10 +1312,11 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
 
         private static IList<SyncFieldDiff> BuildFieldDiffs(
             Issue local,
-            Issue incoming,
+            SyncIssueRecord record,
             IDictionary<Guid, CustomFieldDefinition> localCfs,
             IDictionary<Guid, string> remoteCfNames)
         {
+            var incoming = record.Issue;
             var diffs = new List<SyncFieldDiff>
             {
                 new SyncFieldDiff(Loc.Get("Grid.Title"), local.Title, incoming.Title),
@@ -1187,18 +1331,18 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
                 new SyncFieldDiff(Loc.Get("Detail.Type"), local.IssueType, incoming.IssueType),
                 new SyncFieldDiff("Subtype", local.IssueSubtype, incoming.IssueSubtype),
                 new SyncFieldDiff("Source", local.SourceType + "/" + local.SourceReference, incoming.SourceType + "/" + incoming.SourceReference),
-                new SyncFieldDiff("Viewpoint", local.ViewpointReference, incoming.ViewpointReference),
-                new SyncFieldDiff(Loc.Get("Detail.Watchers"), local.WatchersDisplay, incoming.WatchersDisplay),
+                new SyncFieldDiff("Viewpoint", local.ViewpointReference, record.HasViewpoint ? incoming.ViewpointReference : local.ViewpointReference),
+                new SyncFieldDiff(Loc.Get("Detail.Watchers"), local.WatchersDisplay, record.HasWatchers ? incoming.WatchersDisplay : local.WatchersDisplay),
                 new SyncFieldDiff(Loc.Get("Detail.Visibility"), local.IsPublished ? "Published" : "Draft", incoming.IsPublished ? "Published" : "Draft"),
                 new SyncFieldDiff(Loc.Get("Detail.Description"), local.Description, incoming.Description)
             };
 
-            if (incoming.CameraPose != null && !SpatialMetadataSerializer.CameraEquals(local.CameraPose, incoming.CameraPose))
+            if (record.HasCamera && !SpatialMetadataSerializer.CameraEquals(local.CameraPose, incoming.CameraPose))
             {
-                diffs.Add(new SyncFieldDiff("3D Camera", local.CameraPose != null ? "Set" : string.Empty, "Updated"));
+                diffs.Add(new SyncFieldDiff("3D Camera", local.CameraPose != null ? "Set" : string.Empty, incoming.CameraPose != null ? "Updated" : string.Empty));
             }
 
-            if (incoming.ElementRefs.Count > 0 && !SpatialMetadataSerializer.ElementRefsEqual(local.ElementRefs, incoming.ElementRefs))
+            if (record.HasElementRefs && !SpatialMetadataSerializer.ElementRefsEqual(local.ElementRefs, incoming.ElementRefs))
             {
                 diffs.Add(new SyncFieldDiff(
                     "Revit Elements",
@@ -1206,29 +1350,35 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
                     SpatialMetadataSerializer.FormatElementRefsSummary(incoming.ElementRefs)));
             }
 
-            if (incoming.HasPinMeters
-                && (!local.HasPinMeters
-                    || Math.Abs(local.PinMetersX.Value - incoming.PinMetersX.Value) > 1e-4
-                    || Math.Abs(local.PinMetersY.Value - incoming.PinMetersY.Value) > 1e-4
-                    || Math.Abs(local.PinMetersZ.Value - incoming.PinMetersZ.Value) > 1e-4))
+            if (record.HasCanonicalPin && (local.PinMetersX != incoming.PinMetersX || local.PinMetersY != incoming.PinMetersY ||
+                local.PinMetersZ != incoming.PinMetersZ || local.CoordinateMode != incoming.CoordinateMode))
             {
                 diffs.Add(new SyncFieldDiff(
                     "Pin (m)",
                     local.HasPinMeters
-                        ? string.Format(CultureInfo.InvariantCulture, "{0:F2}, {1:F2}, {2:F2}", local.PinMetersX.Value, local.PinMetersY.Value, local.PinMetersZ.Value)
-                        : string.Empty,
-                    string.Format(CultureInfo.InvariantCulture, "{0:F2}, {1:F2}, {2:F2}", incoming.PinMetersX.Value, incoming.PinMetersY.Value, incoming.PinMetersZ.Value)));
+                        ? FormattableString.Invariant($"{local.PinMetersX:R}, {local.PinMetersY:R}, {local.PinMetersZ:R} ({local.CoordinateMode})")
+                        : local.CoordinateMode.ToString(),
+                    incoming.HasPinMeters
+                        ? FormattableString.Invariant($"{incoming.PinMetersX:R}, {incoming.PinMetersY:R}, {incoming.PinMetersZ:R} ({incoming.CoordinateMode})")
+                        : incoming.CoordinateMode.ToString()));
             }
 
-            foreach (var kv in incoming.CustomFieldValues)
+            if (record.HasRawPin && (local.PinX != incoming.PinX || local.PinY != incoming.PinY || local.PinZ != incoming.PinZ))
+                diffs.Add(new SyncFieldDiff("Model pin", FormattableString.Invariant($"{local.PinX:R}, {local.PinY:R}, {local.PinZ:R}"),
+                    FormattableString.Invariant($"{incoming.PinX:R}, {incoming.PinY:R}, {incoming.PinZ:R}")));
+
+            foreach (var id in record.HasCustomFieldValues
+                ? local.CustomFieldValues.Keys.Union(incoming.CustomFieldValues.Keys)
+                : Enumerable.Empty<Guid>())
             {
-                var localVal = local.GetCustomFieldValue(kv.Key);
-                var label = localCfs.TryGetValue(kv.Key, out var cfDef)
+                var localVal = local.GetCustomFieldValue(id);
+                var incomingVal = incoming.GetCustomFieldValue(id);
+                var label = localCfs.TryGetValue(id, out var cfDef)
                     ? cfDef.Name
-                    : (remoteCfNames.TryGetValue(kv.Key, out var rName) ? rName : kv.Key.ToString("D"));
-                if (!string.Equals(localVal ?? string.Empty, kv.Value ?? string.Empty, StringComparison.Ordinal))
+                    : (remoteCfNames.TryGetValue(id, out var rName) ? rName : id.ToString("D"));
+                if (!string.Equals(localVal ?? string.Empty, incomingVal ?? string.Empty, StringComparison.Ordinal))
                 {
-                    diffs.Add(new SyncFieldDiff("CF: " + label, localVal, kv.Value));
+                    diffs.Add(new SyncFieldDiff("CF: " + label, localVal, incomingVal));
                 }
             }
 
@@ -1386,6 +1536,9 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
                     w.WriteStartElement("Issue");
                     w.WriteAttributeString("id", iss.Id.ToString("D"));
                     w.WriteAttributeString("displayId", CleanXml(iss.DisplayId));
+                    if (!iss.HasPinMeters) w.WriteAttributeString("clearCanonicalPin", "true");
+                    if (iss.CameraPose == null) w.WriteAttributeString("clearCamera", "true");
+                    if (iss.ElementRefs.Count == 0) w.WriteAttributeString("clearElementRefs", "true");
                     w.WriteElementString("Title", CleanXml(iss.Title));
                     w.WriteElementString("Description", CleanXml(iss.Description));
                     w.WriteElementString("Status", iss.Status.ToString());
@@ -1502,6 +1655,8 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
                         w.WriteAttributeString("id", img.Id.ToString("D"));
                         w.WriteAttributeString("path", img.ArchivePath);
                         w.WriteAttributeString("createdAtUtc", img.CreatedAtUtc.ToString("o", CultureInfo.InvariantCulture));
+                        if (img.DisplayOrder.HasValue)
+                            w.WriteAttributeString("order", img.DisplayOrder.Value.ToString(CultureInfo.InvariantCulture));
                         w.WriteEndElement();
                     }
                     w.WriteEndElement();
@@ -1518,6 +1673,9 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
                         w.WriteEndElement();
                     }
                     w.WriteEndElement();
+
+                    WriteMediaDeletions(w, "DeletedImages", rec.DeletedImageIds);
+                    WriteMediaDeletions(w, "DeletedAttachments", rec.DeletedAttachmentIds);
 
                     if (rec.History != null && rec.History.Count > 0)
                     {
@@ -1580,6 +1738,19 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
                 }
                 w.WriteEndElement();
 
+                if (manifest.HiddenIssues.Count > 0)
+                {
+                    w.WriteStartElement("HiddenIssues");
+                    foreach (var pair in manifest.HiddenIssues.OrderBy(pair => pair.Key))
+                    {
+                        w.WriteStartElement("Issue");
+                        w.WriteAttributeString("id", pair.Key.ToString("D"));
+                        w.WriteAttributeString("atUtc", pair.Value.ToString("o", CultureInfo.InvariantCulture));
+                        w.WriteEndElement();
+                    }
+                    w.WriteEndElement();
+                }
+
                 w.WriteEndElement();
                 w.WriteEndDocument();
             }
@@ -1594,8 +1765,27 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
 
         private static SyncPackageManifest ReadManifestXml(string filePath)
         {
+            using var stream = new FileStream(filePath, FileMode.Open, FileAccess.Read, FileShare.Read);
+            return ReadManifestXml(stream);
+        }
+
+        internal bool CanArchiveChannelPackage(string filePath, Guid channelId)
+        {
+            using var zip = ZipFile.OpenRead(filePath);
+            var entry = zip.GetEntry(ManifestFileName);
+            if (entry == null)
+                return false;
+            using var manifestStream = entry.Open();
+            var manifest = ReadManifestXml(manifestStream);
+            // This database's baseline can re-emit its own tombstones. Peer tombstones
+            // stay in their original packages so both existing and older clients can pull them.
+            return manifest.ChannelId == channelId && (manifest.Tombstones.Count == 0 ||
+                manifest.DatabaseId == _database.Owner.DatabaseId.ToString("D"));
+        }
+
+        private static SyncPackageManifest ReadManifestXml(Stream stream)
+        {
             var doc = new XmlDocument { XmlResolver = null };
-            using (var stream = new FileStream(filePath, FileMode.Open, FileAccess.Read, FileShare.Read))
             using (var reader = XmlReader.Create(stream, new XmlReaderSettings
             {
                 DtdProcessing = DtdProcessing.Prohibit,
@@ -1765,7 +1955,17 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
                         remoteClosedBy,
                         remoteClosedAtUtc);
 
-                    var rec = new SyncIssueRecord { Issue = issue };
+                    var rec = new SyncIssueRecord
+                    {
+                        Issue = issue,
+                        HasViewpoint = el["ViewpointReference"] != null,
+                        HasWatchers = el["Watchers"] != null,
+                        HasCustomFieldValues = el["CustomFieldValues"] != null,
+                        HasRawPin = el["PinX"] != null && el["PinY"] != null && el["PinZ"] != null,
+                        HasCanonicalPin = el.GetAttribute("clearCanonicalPin") == "true" || issue.HasPinMeters,
+                        HasCamera = el.GetAttribute("clearCamera") == "true" || cameraPose != null,
+                        HasElementRefs = el.GetAttribute("clearElementRefs") == "true" || el["ElementRefs"] != null
+                    };
                     if (el["History"] != null)
                     {
                         foreach (XmlElement hEl in el["History"].ChildNodes.OfType<XmlElement>())
@@ -1832,11 +2032,13 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
                         foreach (XmlElement iEl in el["Images"].ChildNodes.OfType<XmlElement>())
                         {
                             var imgId = RequiredId(iEl, "id");
+                            var hasOrder = int.TryParse(iEl.GetAttribute("order"), NumberStyles.None, CultureInfo.InvariantCulture, out var order);
                             rec.Images.Add(new SyncImageEntry
                             {
                                 Id = imgId,
                                 ArchivePath = iEl.GetAttribute("path"),
-                                CreatedAtUtc = ParseUtcOrNow(iEl.GetAttribute("createdAtUtc"))
+                                CreatedAtUtc = ParseUtcOrNow(iEl.GetAttribute("createdAtUtc")),
+                                DisplayOrder = hasOrder ? (int?)order : null
                             });
                         }
                     }
@@ -1858,6 +2060,8 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
                         }
                     }
 
+                    ReadMediaDeletions(el["DeletedImages"], rec.DeletedImageIds, rec.Images.Select(img => img.Id));
+                    ReadMediaDeletions(el["DeletedAttachments"], rec.DeletedAttachmentIds, rec.Attachments.Select(att => att.Id));
                     manifest.Issues.Add(rec);
                 }
             }
@@ -1875,13 +2079,56 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
                         IssueId = tid,
                         DisplayId = el.GetAttribute("displayId"),
                         DeletedBy = el.GetAttribute("deletedBy"),
+                        OriginDatabase = manifest.DatabaseId,
+                        OriginModel = manifest.ModelId,
                         DeletedAtUtc = ParseUtcOrNow(el.GetAttribute("deletedAtUtc")),
                         Title = el.InnerText ?? string.Empty
                     });
                 }
             }
 
+            var hidden = root["HiddenIssues"];
+            if (hidden != null)
+            {
+                foreach (var entry in hidden.ChildNodes.OfType<XmlElement>())
+                {
+                    var id = RequiredId(entry, "id");
+                    if (!DateTime.TryParseExact(entry.GetAttribute("atUtc"), "o", CultureInfo.InvariantCulture,
+                        DateTimeStyles.RoundtripKind, out var stamp) || stamp.Kind != DateTimeKind.Utc ||
+                        manifest.HiddenIssues.ContainsKey(id))
+                        throw new InvalidDataException("Invalid hidden sync issue.");
+                    manifest.HiddenIssues.Add(id, stamp);
+                }
+            }
+
             return manifest;
+        }
+
+        private static void WriteMediaDeletions(XmlWriter writer, string name, ISet<Guid> ids)
+        {
+            if (ids.Count == 0)
+                return;
+            writer.WriteStartElement(name);
+            foreach (var id in ids.OrderBy(id => id))
+            {
+                writer.WriteStartElement("Media");
+                writer.WriteAttributeString("id", id.ToString("D"));
+                writer.WriteEndElement();
+            }
+            writer.WriteEndElement();
+        }
+
+        private static void ReadMediaDeletions(XmlElement element, ISet<Guid> ids, IEnumerable<Guid> live)
+        {
+            if (element == null)
+                return;
+            var liveIds = new HashSet<Guid>(live);
+            foreach (var item in element.ChildNodes.OfType<XmlElement>())
+            {
+                var id = RequiredId(item, "id");
+                if (liveIds.Contains(id) || !ids.Add(id))
+                    throw new InvalidDataException("Conflicting deleted sync media identity.");
+            }
         }
 
         private static void WriteCameraXml(XmlWriter w, IssueCameraPose cam)

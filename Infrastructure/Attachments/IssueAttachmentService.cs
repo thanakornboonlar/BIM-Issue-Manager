@@ -147,7 +147,51 @@ namespace BIMIssueManager.AddIn.Infrastructure.Attachments
                     path);
             }
 
-            Process.Start(new ProcessStartInfo(path) { UseShellExecute = true });
+            Process.Start(new ProcessStartInfo(CreatePreviewCopy(path, attachment.Id, attachment.OriginalFileName)) { UseShellExecute = true })?.Dispose();
+        }
+
+        internal static string CreatePreviewCopy(string sourcePath, Guid mediaId, string fileName)
+        {
+            var root = Path.Combine(Path.GetTempPath(), "BIMIssueManager_Preview");
+            Directory.CreateDirectory(root);
+            foreach (var folder in Directory.EnumerateDirectories(root))
+            {
+                try
+                {
+                    var name = Path.GetFileName(folder);
+                    if (name.Length != 65 || name[32] != '-' ||
+                        !Guid.TryParseExact(name.Substring(0, 32), "N", out _) ||
+                        !Guid.TryParseExact(name.Substring(33), "N", out _) ||
+                        (File.GetAttributes(folder) & FileAttributes.ReparsePoint) != 0 ||
+                        Directory.GetLastWriteTimeUtc(folder) >= DateTime.UtcNow.AddDays(-2))
+                        continue;
+
+                    foreach (var file in Directory.EnumerateFiles(folder))
+                    {
+                        var attributes = File.GetAttributes(file);
+                        if ((attributes & FileAttributes.ReparsePoint) != 0)
+                            continue;
+                        File.SetAttributes(file, attributes & ~FileAttributes.ReadOnly);
+                        File.Delete(file);
+                    }
+
+                    Directory.Delete(folder);
+                }
+                catch (IOException) { }
+                catch (UnauthorizedAccessException) { }
+            }
+
+            var safeName = Path.GetFileName(fileName);
+            if (string.IsNullOrWhiteSpace(safeName) || safeName == "." || safeName == ".." ||
+                safeName.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0)
+                safeName = Path.GetFileName(sourcePath);
+
+            var destination = Path.Combine(root, mediaId.ToString("N") + "-" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(destination);
+            var preview = Path.Combine(destination, safeName);
+            File.Copy(sourcePath, preview);
+            File.SetAttributes(preview, File.GetAttributes(preview) | FileAttributes.ReadOnly);
+            return preview;
         }
 
         public void ExportAttachmentAs(IssueAttachment attachment, string destinationPath)

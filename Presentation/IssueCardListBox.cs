@@ -620,6 +620,11 @@ namespace BIMIssueManager.AddIn.Presentation
                         badgeFore = UiTheme.BrandDark;
                         badgeBack = UiTheme.BrandSoft;
                         break;
+                    case IssueUnreadBadgeKind.Updated:
+                        badgeLabel = Loc.Get("Activity.KindUpdated");
+                        badgeFore = UiTheme.Info;
+                        badgeBack = UiTheme.InfoSoft;
+                        break;
                     default:
                         badgeLabel = Loc.Get("Card.BadgeComment");
                         badgeFore = UiTheme.Gold;

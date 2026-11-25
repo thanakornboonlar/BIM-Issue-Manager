@@ -56,6 +56,7 @@ namespace BIMIssueManager.RegressionTests
             RunSharedStorageTests();
             RunOneDriveSyncTests();
             RunSpatialMetadataTests();
+            RunReleaseBugFixTests();
             RunSqlite("Fresh database initializes at v20", scope =>
                 Equal(20L, Scalar(scope.Database.DatabasePath, "SELECT Version FROM SchemaInfo")));
             for (var version = 1; version <= 20; version++)
@@ -264,7 +265,7 @@ namespace BIMIssueManager.RegressionTests
             var pushTargets = new[] { ClashResultStatus.Active, ClashResultStatus.Reviewed,
                 ClashResultStatus.Reviewed, ClashResultStatus.Reviewed, ClashResultStatus.Approved };
             // Rows follow issueStatuses, columns follow clashStatuses.
-            var equivalent = new[] { "01000", "00100", "00100", "00100", "00011" };
+            var equivalent = new[] { "11000", "00100", "00100", "00100", "00011" };
             var protectedPush = new[] { "10100", "11000", "11000", "11000", "11100" };
             for (var i = 0; i < issueStatuses.Length; i++)
             {
@@ -275,7 +276,7 @@ namespace BIMIssueManager.RegressionTests
                         ClashIntegrationService.AreStatusesEquivalent(issueStatuses[i], clashStatuses[c]));
                     Equal(protectedPush[i][c] == '1',
                         ClashIntegrationService.ShouldPushIssueStatus(issueStatuses[i], clashStatuses[c], true));
-                    Equal(equivalent[i][c] == '0',
+                    Equal((i == 0 && c == 0) || equivalent[i][c] == '0',
                         ClashIntegrationService.ShouldPushIssueStatus(issueStatuses[i], clashStatuses[c], false));
                     var pulled = c < 2 ? IssueStatus.Open : c > 2 ? IssueStatus.Closed
                         : (i >= 1 && i <= 3 ? issueStatuses[i] : IssueStatus.InProgress);

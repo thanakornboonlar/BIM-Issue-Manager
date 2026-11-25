@@ -272,17 +272,14 @@ namespace BIMIssueManager.AddIn.Infrastructure.Reporting
             if (source.IsActiveDocument && activeDocument != null && !activeDocument.IsClear)
             {
                 var live = ClashIntegrationService.CaptureLiveClashSnapshots(activeDocument);
-                if (live.Count > 0)
+                ds.ClashTests = live;
+                ds.ClashDataOrigin = "Live Clash Detective";
+                if (activeDatabase != null && !activeDatabase.IsReadOnly)
                 {
-                    ds.ClashTests = live;
-                    ds.ClashDataOrigin = "Live Clash Detective";
-                    if (activeDatabase != null && !activeDatabase.IsReadOnly)
-                    {
-                        try { activeDatabase.SaveClashTestSnapshots(live); }
-                        catch { }
-                    }
-                    return ds;
+                    try { activeDatabase.SaveClashTestSnapshots(live); }
+                    catch { }
                 }
+                return ds;
             }
 
             if (source.IsActiveDocument && activeDatabase != null)

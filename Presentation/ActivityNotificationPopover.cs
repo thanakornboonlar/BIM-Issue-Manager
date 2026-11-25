@@ -37,6 +37,9 @@ namespace BIMIssueManager.AddIn.Presentation
         private readonly BufferedGraphicsContext _itemBuffer = new BufferedGraphicsContext();
         private readonly List<PopoverCard> _allCards = new List<PopoverCard>();
         private readonly List<PopoverRow> _rows = new List<PopoverRow>();
+        private readonly Font _menuButtonFont = new Font("Segoe UI", 12F, FontStyle.Bold);
+        private readonly Font _markReadFont = new Font("Segoe UI", 11F, FontStyle.Bold);
+        private IList<TeamActivityItem> _recentActivities = Array.Empty<TeamActivityItem>();
 
         private Dictionary<Guid, Issue> _issuesById = new Dictionary<Guid, Issue>();
         private IList<TeamMemberEntry> _teamMembers = Array.Empty<TeamMemberEntry>();
@@ -93,6 +96,7 @@ namespace BIMIssueManager.AddIn.Presentation
             IEnumerable<string> selfTokens)
         {
             _readStore = readStore;
+            _recentActivities = (activities ?? Array.Empty<TeamActivityItem>()).Where(a => a != null).ToList();
             _selfTokens = (selfTokens ?? Array.Empty<string>())
                 .Where(t => !string.IsNullOrWhiteSpace(t))
                 .Distinct(StringComparer.OrdinalIgnoreCase)
@@ -104,7 +108,7 @@ namespace BIMIssueManager.AddIn.Presentation
                 .ToDictionary(g => g.Key, g => g.First());
 
             _allCards.Clear();
-            var grouped = (activities ?? Array.Empty<TeamActivityItem>())
+            var grouped = _recentActivities
                 .Where(a => a != null && a.IssueId != Guid.Empty)
                 .OrderByDescending(a => a.OccurredAtUtc)
                 .ThenBy(a => (int)a.Kind)
@@ -138,11 +142,6 @@ namespace BIMIssueManager.AddIn.Presentation
                 if (cmp != 0) return cmp;
                 return b.Primary.IssueNumber.CompareTo(a.Primary.IssueNumber);
             });
-
-            if (_allCards.Count > MaxDisplayCards)
-            {
-                _allCards.RemoveRange(MaxDisplayCards, _allCards.Count - MaxDisplayCards);
-            }
 
             HideMoreMenu();
             ApplyLocalization();
@@ -348,7 +347,7 @@ namespace BIMIssueManager.AddIn.Presentation
             _titleLabel = new Label
             {
                 Dock = DockStyle.Fill,
-                Font = new Font("Segoe UI", 12F, FontStyle.Bold),
+                Font = _menuButtonFont,
                 ForeColor = UiTheme.Ink,
                 TextAlign = ContentAlignment.MiddleLeft,
                 UseMnemonic = false
@@ -361,7 +360,7 @@ namespace BIMIssueManager.AddIn.Presentation
                 FlatStyle = FlatStyle.Flat,
                 BackColor = UiTheme.Surface,
                 ForeColor = UiTheme.Ink2,
-                Font = new Font("Segoe UI", 11F, FontStyle.Bold),
+                Font = _markReadFont,
                 Text = "⋯",
                 TextAlign = ContentAlignment.MiddleCenter,
                 Cursor = Cursors.Hand,
@@ -500,9 +499,8 @@ namespace BIMIssueManager.AddIn.Presentation
             _rows.Clear();
             ClearHover(invalidate: false);
 
-            var visibleCards = _unreadOnly
-                ? _allCards.Where(c => c.HasUnread).ToList()
-                : _allCards;
+            var visibleCards = (_unreadOnly ? _allCards.Where(c => c.HasUnread) : _allCards)
+                .Take(MaxDisplayCards).ToList();
 
             var newCards = visibleCards.Where(c => c.HasUnread).ToList();
             var earlierCards = visibleCards.Where(c => !c.HasUnread).ToList();
@@ -560,7 +558,7 @@ namespace BIMIssueManager.AddIn.Presentation
                 return;
             }
 
-            _readStore.MarkAllRead(issues: _issuesById.Values);
+            _readStore.MarkAllRead(_recentActivities, _issuesById.Values);
             foreach (var card in _allCards)
             {
                 card.HasUnread = false;
@@ -1095,6 +1093,8 @@ namespace BIMIssueManager.AddIn.Presentation
             if (disposing)
             {
                 _itemBuffer.Dispose();
+                _menuButtonFont.Dispose();
+                _markReadFont.Dispose();
             }
 
             base.Dispose(disposing);

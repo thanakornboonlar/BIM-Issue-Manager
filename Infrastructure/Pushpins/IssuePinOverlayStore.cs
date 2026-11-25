@@ -258,21 +258,22 @@ namespace BIMIssueManager.AddIn.Infrastructure.Pushpins
             }
         }
 
-        public static void SetPins(IEnumerable<Issue> issues)
+        public static void SetPins(IEnumerable<Issue> issues, Units units = Units.Meters)
         {
             var next = new List<IssuePinEntry>();
+            var unitsPerMeter = 1.0 / GetMetersPerUnit(units);
             if (issues != null)
             {
                 foreach (Issue issue in issues)
                 {
-                    if (issue == null || !issue.HasPinPosition)
+                    if (issue == null || (!issue.HasPinMeters && !issue.HasPinPosition))
                     {
                         continue;
                     }
 
-                    double x = issue.PinX.Value;
-                    double y = issue.PinY.Value;
-                    double z = issue.PinZ.Value;
+                    double x = issue.HasPinMeters ? issue.PinMetersX.Value * unitsPerMeter : issue.PinX.Value;
+                    double y = issue.HasPinMeters ? issue.PinMetersY.Value * unitsPerMeter : issue.PinY.Value;
+                    double z = issue.HasPinMeters ? issue.PinMetersZ.Value * unitsPerMeter : issue.PinZ.Value;
                     if (!IsFinitePoint(x, y, z))
                     {
                         continue;
@@ -845,7 +846,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.Pushpins
 
             try
             {
-                Viewpoint viewpoint = view.CreateViewpointCopy();
+                using var viewpoint = view.CreateViewpointCopy();
                 if (viewpoint == null || viewpoint.Position == null)
                 {
                     return pins;
@@ -1098,7 +1099,8 @@ namespace BIMIssueManager.AddIn.Infrastructure.Pushpins
             out double y,
             out double z,
             out ModelItem hitItem,
-            out string sourceLabel)
+            out string sourceLabel,
+            bool useCurrentSelection = true)
         {
             x = 0;
             y = 0;
@@ -1114,7 +1116,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.Pushpins
             // Priority 1: Center of currently selected model items
             try
             {
-                ModelItemCollection selectedItems = document.CurrentSelection?.SelectedItems;
+                ModelItemCollection selectedItems = useCurrentSelection ? document.CurrentSelection?.SelectedItems : null;
                 if (selectedItems != null && selectedItems.Count > 0)
                 {
                     BoundingBox3D bounds = selectedItems.BoundingBox();
@@ -1180,7 +1182,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.Pushpins
             // Priority 3: Active camera focus point
             try
             {
-                Viewpoint viewpoint = document.ActiveView != null && !document.ActiveView.IsDisposed
+                using var viewpoint = document.ActiveView != null && !document.ActiveView.IsDisposed
                     ? document.ActiveView.CreateViewpointCopy()
                     : document.CurrentViewpoint?.ToViewpoint();
                 if (TryComputeViewpointFocusPoint(viewpoint, document.Units, out x, out y, out z))

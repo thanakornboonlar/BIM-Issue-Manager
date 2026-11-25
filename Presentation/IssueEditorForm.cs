@@ -57,6 +57,7 @@ namespace BIMIssueManager.AddIn.Presentation
         private readonly List<CapturedViewEntry> _capturedEntries = new List<CapturedViewEntry>();
         private readonly List<CustomFieldBinding> _customFieldBindings = new List<CustomFieldBinding>();
         private readonly List<string> _pendingAttachmentPaths = new List<string>();
+        private readonly List<IssueAttachment> _pendingAttachmentRemovals = new List<IssueAttachment>();
         private readonly List<IssueAttachment> _existingAttachments = new List<IssueAttachment>();
         private TabControl _tabControl;
         private TabPage _generalTab;
@@ -83,6 +84,7 @@ namespace BIMIssueManager.AddIn.Presentation
 
         public Issue ResultIssue { get; private set; }
         public IReadOnlyList<string> PendingAttachmentPaths => _pendingAttachmentPaths.AsReadOnly();
+        public IReadOnlyList<IssueAttachment> PendingAttachmentRemovals => _pendingAttachmentRemovals.AsReadOnly();
         public IList<Bitmap> CapturedSnapshots
         {
             get { return _capturedEntries.ConvertAll(entry => entry.Snapshot).AsReadOnly(); }
@@ -1415,20 +1417,17 @@ namespace BIMIssueManager.AddIn.Presentation
             {
                 foreach (var att in _attachmentService.GetAttachments(_originalIssue.Id))
                 {
+                    if (_pendingAttachmentRemovals.Any(removed => removed.Id == att.Id))
+                        continue;
                     _existingAttachments.Add(att);
                     _attachmentsListBox.Items.Add(att.OriginalFileName + " (" + att.FormattedSize + ")");
                 }
             }
-            else if (_isNewIssue)
+            foreach (var path in _pendingAttachmentPaths)
             {
-                foreach (var path in _pendingAttachmentPaths)
-                {
-                    var info = new FileInfo(path);
-                    var sizeText = info.Exists
-                        ? IssueAttachment.FormatSize(info.Length)
-                        : string.Empty;
-                    _attachmentsListBox.Items.Add(info.Name + " (" + sizeText + ")");
-                }
+                var info = new FileInfo(path);
+                var sizeText = info.Exists ? IssueAttachment.FormatSize(info.Length) : string.Empty;
+                _attachmentsListBox.Items.Add(info.Name + " (" + sizeText + ")");
             }
 
             UpdateEditorAttachmentButtons();
@@ -1468,7 +1467,7 @@ namespace BIMIssueManager.AddIn.Presentation
                 }
             }
 
-            count += _isNewIssue ? _pendingAttachmentPaths.Count : _existingAttachments.Count;
+            count += _pendingAttachmentPaths.Count + _existingAttachments.Count;
             _customTab.Text = count > 0
                 ? Loc.Format("Editor.TabCustomFieldsCount", count)
                 : Loc.Get("Editor.TabCustomFields");
@@ -1533,17 +1532,13 @@ namespace BIMIssueManager.AddIn.Presentation
 
                 try
                 {
-                    if (_isNewIssue)
+                    if (_isNewIssue || (_originalIssue != null && _attachmentService != null))
                     {
                         IssueAttachmentService.ValidateSourceFile(path);
                         if (!_pendingAttachmentPaths.Contains(path, StringComparer.OrdinalIgnoreCase))
                         {
                             _pendingAttachmentPaths.Add(path);
                         }
-                    }
-                    else if (_originalIssue != null && _attachmentService != null)
-                    {
-                        _attachmentService.AddAttachment(_originalIssue.Id, path);
                     }
                 }
                 catch (Exception ex)
@@ -1574,16 +1569,14 @@ namespace BIMIssueManager.AddIn.Presentation
 
             try
             {
-                if (_isNewIssue)
-                {
-                    if (idx < _pendingAttachmentPaths.Count)
-                    {
-                        Process.Start(new ProcessStartInfo(_pendingAttachmentPaths[idx]) { UseShellExecute = true });
-                    }
-                }
-                else if (_attachmentService != null && idx < _existingAttachments.Count)
+                if (idx < _existingAttachments.Count)
                 {
                     _attachmentService.OpenAttachment(_existingAttachments[idx]);
+                }
+                else
+                {
+                    var path = _pendingAttachmentPaths[idx - _existingAttachments.Count];
+                    Process.Start(new ProcessStartInfo(path) { UseShellExecute = true })?.Dispose();
                 }
             }
             catch (Exception ex)
@@ -1600,21 +1593,11 @@ namespace BIMIssueManager.AddIn.Presentation
                 return;
             }
 
-            if (_isNewIssue)
-            {
-                if (idx < _pendingAttachmentPaths.Count)
-                {
-                    _pendingAttachmentPaths.RemoveAt(idx);
-                    ReloadEditorAttachments();
-                }
-                return;
-            }
-
-            if (_originalIssue != null && _attachmentService != null && idx < _existingAttachments.Count)
-            {
-                _attachmentService.RemoveAttachment(_originalIssue.Id, _existingAttachments[idx]);
-                ReloadEditorAttachments();
-            }
+            if (idx < _existingAttachments.Count)
+                _pendingAttachmentRemovals.Add(_existingAttachments[idx]);
+            else
+                _pendingAttachmentPaths.RemoveAt(idx - _existingAttachments.Count);
+            ReloadEditorAttachments();
         }
 
         private sealed class CustomFieldBinding

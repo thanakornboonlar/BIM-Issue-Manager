@@ -104,6 +104,7 @@ namespace BIMIssueManager.AddIn.Presentation
         private TextBox _searchBox;
 
         private ListBox _feedListBox;
+        private bool _suppressSelectionRead;
         private Label _emptyFeedLabel;
 
         // Right preview pane controls
@@ -202,7 +203,9 @@ namespace BIMIssueManager.AddIn.Presentation
                 var matchIndex = _filteredCards.FindIndex(c => c.IssueId == initialSelectedIssueId.Value);
                 if (matchIndex >= 0 && matchIndex < _feedListBox.Items.Count)
                 {
-                    _feedListBox.SelectedIndex = matchIndex;
+                    _suppressSelectionRead = true;
+                    try { _feedListBox.SelectedIndex = matchIndex; }
+                    finally { _suppressSelectionRead = false; }
                 }
             }
 
@@ -398,6 +401,11 @@ namespace BIMIssueManager.AddIn.Presentation
             };
             _feedListBox.DrawItem += FeedListBox_DrawItem;
             _feedListBox.SelectedIndexChanged += (s, e) => OnFeedSelectionChanged();
+            _feedListBox.MouseClick += (s, e) =>
+            {
+                if (e.Button == MouseButtons.Left && _feedListBox.IndexFromPoint(e.Location) >= 0)
+                    OnFeedSelectionChanged();
+            };
             _feedListBox.DoubleClick += (s, e) => RequestJumpSelected();
 
             _emptyFeedLabel = new Label
@@ -1025,17 +1033,20 @@ namespace BIMIssueManager.AddIn.Presentation
             });
 
             _feedListBox.BeginUpdate();
-            _feedListBox.Items.Clear();
-            foreach (var card in _filteredCards)
+            _suppressSelectionRead = true;
+            try
             {
-                _feedListBox.Items.Add(card);
+                _feedListBox.Items.Clear();
+                foreach (var card in _filteredCards)
+                    _feedListBox.Items.Add(card);
+                if (_filteredCards.Count > 0)
+                    _feedListBox.SelectedIndex = 0;
             }
-
-            if (_filteredCards.Count > 0)
+            finally
             {
-                _feedListBox.SelectedIndex = 0;
+                _suppressSelectionRead = false;
+                _feedListBox.EndUpdate();
             }
-            _feedListBox.EndUpdate();
 
             _emptyFeedLabel.Visible = _filteredCards.Count == 0;
             _feedListBox.Visible = _filteredCards.Count > 0;
@@ -1062,6 +1073,8 @@ namespace BIMIssueManager.AddIn.Presentation
 
         private void OnFeedSelectionChanged()
         {
+            if (_suppressSelectionRead)
+                return;
             var selected = GetSelectedCard();
             if (selected != null && selected.HasUnread && _readStore != null)
             {

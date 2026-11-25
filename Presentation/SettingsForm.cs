@@ -152,6 +152,7 @@ namespace BIMIssueManager.AddIn.Presentation
         private Button _manageTeamButton;
         private DataGridView _teamReadOnlyGrid;
         private IList<RoleDirectoryEntry> _cachedRolePresets = new List<RoleDirectoryEntry>();
+        private readonly string _teamSyncFolder;
 
         public AppSettings ResultSettings { get; private set; }
 
@@ -160,9 +161,10 @@ namespace BIMIssueManager.AddIn.Presentation
         internal Button PinPreviewNormalButtonForTest => _pinPreviewNormalButton;
         internal Button ManageTeamButtonForTest => _manageTeamButton;
 
-        public SettingsForm(int initialTabIndex = 0)
+        public SettingsForm(int initialTabIndex = 0, string teamSyncFolder = null)
         {
             _initialTabIndex = initialTabIndex;
+            _teamSyncFolder = teamSyncFolder;
             AppSettings current = Loc.GetCurrentSettings();
             _selectedLanguage = current.Language;
             _selectedDateMode = current.DateCalendarMode;
@@ -1540,7 +1542,7 @@ namespace BIMIssueManager.AddIn.Presentation
             _manageTeamButton.Visible = true;
             _manageTeamButton.Click += (s, e) =>
             {
-                using (var mgr = new TeamDirectoryManagerForm(allowPick: false, initialTabIndex: 0))
+                using (var mgr = new TeamDirectoryManagerForm(allowPick: false, initialTabIndex: 0, explicitSyncFolder: _teamSyncFolder))
                 {
                     if (mgr.ShowDialog(this) == DialogResult.OK)
                     {
@@ -1610,7 +1612,7 @@ namespace BIMIssueManager.AddIn.Presentation
 
         private void LoadTeamDirectoryTabData()
         {
-            var doc = TeamDirectoryService.Load();
+            var doc = TeamDirectoryService.Load(_teamSyncFolder);
             _cachedRolePresets = (doc.RolePresets != null && doc.RolePresets.Count > 0)
                 ? doc.RolePresets
                 : MeetingStandardDirectory.CreateDefaultRolesDirectory();
@@ -1701,7 +1703,7 @@ namespace BIMIssueManager.AddIn.Presentation
             }
         }
 
-        private static void PersistSelfProfileToTeamDirectory(AppSettings savedSettings)
+        private void PersistSelfProfileToTeamDirectory(AppSettings savedSettings)
         {
             if (savedSettings == null)
             {
@@ -1729,9 +1731,9 @@ namespace BIMIssueManager.AddIn.Presentation
             };
 
 #if BIM_REVIT_ADDIN
-            TeamDirectoryService.UpsertSelfFromRevit(selfEntry);
+            TeamDirectoryService.UpsertSelfFromRevit(selfEntry, _teamSyncFolder);
 #else
-            TeamDirectoryService.UpsertSelfFromNavisworks(selfEntry);
+            TeamDirectoryService.UpsertSelfFromNavisworks(selfEntry, _teamSyncFolder);
 #endif
         }
 
@@ -2346,7 +2348,7 @@ namespace BIMIssueManager.AddIn.Presentation
 #if BIM_REVIT_ADDIN
                 _teamGovernanceHintLabel.Text = dict["Settings.RevitTeamLockHint"];
 #else
-                _teamGovernanceHintLabel.Text = TeamDirectoryService.IsCurrentUserAdmin()
+                _teamGovernanceHintLabel.Text = TeamDirectoryService.IsCurrentUserAdmin(explicitSyncFolder: _teamSyncFolder)
                     ? dict["Settings.NavisTeamManageHint"]
                     : Loc.Text(
                         "Non-Admin mode: Full team management is locked to Team Admins. You can view the directory and edit only your own profile above.",

@@ -809,6 +809,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
                     {
                         var sourceKey = issue.SourceType + "\0" + issue.SourceReference;
                         if (!importedSources.Add(sourceKey)
+                            || FindDeletedSourceTombstone(connection, transaction, issue.SourceType, issue.SourceReference) != null
                             || ContainsSourceReference(
                                 connection,
                                 transaction,
@@ -958,6 +959,17 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
             return list.Count;
         }
 
+        internal void RecordLocalSyncResolution(Guid issueId, Guid receipt, string opposingDatabase, DateTime opposingUtc)
+        {
+            using var connection = OpenWriteConnection();
+            using var transaction = connection.BeginTransaction();
+            var now = DateTime.UtcNow;
+            UpdateIssueImageTimestamp(connection, transaction, issueId, now);
+            InsertHistory(connection, transaction, issueId, IssueHistoryAction.Updated,
+                GetActorName(), now, new[] { new IssueHistoryChange("SyncConflictResolution", opposingDatabase, FormatUtc(opposingUtc)) }, receipt);
+            transaction.Commit();
+        }
+
         private static void UpdateIssueInTransaction(
             SQLiteConnection connection,
             SQLiteTransaction transaction,
@@ -1069,11 +1081,48 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
             return images;
         }
 
+        internal void ApplySyncTombstone(DeletedIssueTombstone tombstone)
+        {
+            using var connection = OpenWriteConnection();
+            using var transaction = connection.BeginTransaction();
+            if (GetIssue(connection, transaction, tombstone.IssueId, required: false) != null)
+            {
+                DeleteIssueInTransaction(connection, transaction, tombstone.IssueId, new List<IssueImage>(), tombstone);
+                SyncIssueNumberSequenceAfterDelete(connection, transaction);
+            }
+            else
+            {
+                RecordSyncTombstone(connection, transaction, tombstone, null);
+            }
+            transaction.Commit();
+        }
+
+        private static void RecordSyncTombstone(SQLiteConnection connection, SQLiteTransaction transaction,
+            DeletedIssueTombstone tombstone, Issue victim)
+        {
+            using var command = connection.CreateCommand();
+            command.Transaction = transaction;
+            command.CommandText = @"INSERT OR IGNORE INTO DeletedIssueTombstones
+                (IssueId, Title, DisplayId, DeletedBy, DeletedAtUtc, SourceType, SourceReference, OriginDatabase, OriginModel)
+                VALUES (@Id, @Title, @Display, @Actor, @Utc, @SourceType, @SourceReference, @Database, @Model);";
+            command.Parameters.AddWithValue("@Id", tombstone.IssueId.ToString("D"));
+            command.Parameters.AddWithValue("@Title", tombstone.Title ?? string.Empty);
+            command.Parameters.AddWithValue("@Display", tombstone.DisplayId ?? string.Empty);
+            command.Parameters.AddWithValue("@Actor", tombstone.DeletedBy ?? string.Empty);
+            command.Parameters.AddWithValue("@Utc", FormatUtc(tombstone.DeletedAtUtc));
+            command.Parameters.AddWithValue("@SourceType", (object)victim?.SourceType.ToString() ?? DBNull.Value);
+            command.Parameters.AddWithValue("@SourceReference", (object)victim?.SourceReference ?? DBNull.Value);
+            command.Parameters.AddWithValue("@Database", (object)tombstone.OriginDatabase ?? DBNull.Value);
+            command.Parameters.AddWithValue("@Model", (object)tombstone.OriginModel ?? DBNull.Value);
+            command.ExecuteNonQuery();
+        }
+
         private static void DeleteIssueInTransaction(
             SQLiteConnection connection,
             SQLiteTransaction transaction,
             Guid issueId,
-            List<IssueImage> images)
+            List<IssueImage> images,
+            DeletedIssueTombstone incomingTombstone = null)
         {
             string deletedTitle = null;
             long deletedNumber = 0;
@@ -1097,7 +1146,9 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
                 }
             }
 
-            using (var tombCmd = connection.CreateCommand())
+            if (incomingTombstone != null)
+                RecordSyncTombstone(connection, transaction, incomingTombstone, GetIssue(connection, transaction, issueId));
+            else using (var tombCmd = connection.CreateCommand())
             {
                 tombCmd.Transaction = transaction;
                 tombCmd.CommandText =
@@ -1282,6 +1333,8 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
                             continue;
                         }
 
+                        UpdateIssueImageTimestamp(connection, transaction, issueIds[index], occurredAtUtc);
+
                         var changes = new List<IssueHistoryChange>
                         {
                             new IssueHistoryChange(
@@ -1327,6 +1380,48 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
             return issueNumber <= 0
                 ? string.Empty
                 : "ISSUE-" + issueNumber.ToString("D3", CultureInfo.InvariantCulture);
+        }
+
+        internal void ApplyIssueNumbersFromSync(IDictionary<Guid, long> requested)
+        {
+            var existing = GetAll().ToDictionary(issue => issue.IssueNumber, issue => issue.Id);
+            var numbers = requested.GroupBy(pair => pair.Value).Where(group => group.Count() == 1).SelectMany(group => group)
+                .Where(pair => !existing.TryGetValue(pair.Value, out var owner) || owner != pair.Key)
+                .ToDictionary(pair => pair.Key, pair => pair.Value);
+
+            while (true)
+            {
+                var blocked = numbers.Where(pair => existing.TryGetValue(pair.Value, out var owner) && !numbers.ContainsKey(owner))
+                    .Select(pair => pair.Key).ToList();
+                if (blocked.Count == 0)
+                    break;
+                foreach (var issueId in blocked)
+                    numbers.Remove(issueId);
+            }
+            if (numbers.Count == 0)
+                return;
+
+            using var connection = OpenWriteConnection();
+            using var transaction = connection.BeginTransaction();
+            using var command = connection.CreateCommand();
+            command.Transaction = transaction;
+            command.CommandText = "UPDATE Issues SET IssueNumber = -1 - rowid WHERE Id = @Id;";
+            var id = command.Parameters.AddWithValue("@Id", string.Empty);
+            foreach (var issueId in numbers.Keys)
+            {
+                id.Value = issueId.ToString("D");
+                command.ExecuteNonQuery();
+            }
+            command.CommandText = "UPDATE Issues SET IssueNumber = @Number WHERE Id = @Id;";
+            var number = command.Parameters.AddWithValue("@Number", 0L);
+            foreach (var pair in numbers)
+            {
+                id.Value = pair.Key.ToString("D");
+                number.Value = pair.Value;
+                command.ExecuteNonQuery();
+            }
+            SyncIssueNumberSequenceAfterDelete(connection, transaction);
+            transaction.Commit();
         }
 
         internal bool OwnsViewpoint(Guid issue, Guid viewpoint)
@@ -1617,7 +1712,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
             using (var command = connection.CreateCommand())
             {
                 command.CommandText =
-                    @"SELECT Id, IssueId, RelativePath, CreatedAtUtc
+                    @"SELECT Id, IssueId, RelativePath, CreatedAtUtc, DisplayOrder
                       FROM IssueImages
                       WHERE IssueId = @IssueId
                       ORDER BY DisplayOrder, CreatedAtUtc DESC, rowid DESC;";
@@ -1643,7 +1738,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
                             imageId,
                             storedIssueId,
                             relativePath,
-                            ParseUtc(reader.GetString(3))));
+                            ParseUtc(reader.GetString(3)), reader.GetInt32(4)));
                     }
                 }
             }
@@ -1765,6 +1860,29 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
         }
 
         public void UpdateIssueImage(Guid issueId, Guid imageId) => UpdateIssueImage(issueId, imageId, Guid.NewGuid());
+
+        internal void ReplaceIssueImageIdentity(Guid issueId, Guid previousId, Guid newId, Guid operationId)
+        {
+            using var connection = OpenWriteConnection();
+            using var transaction = connection.BeginTransaction();
+            using (var command = connection.CreateCommand())
+            {
+                command.Transaction = transaction;
+                command.CommandText = @"UPDATE IssueImages SET Id = @NewId, RelativePath = @Path
+                    WHERE IssueId = @Issue AND Id = @OldId;";
+                command.Parameters.AddWithValue("@Issue", issueId.ToString("D"));
+                command.Parameters.AddWithValue("@OldId", previousId.ToString("D"));
+                command.Parameters.AddWithValue("@NewId", newId.ToString("D"));
+                command.Parameters.AddWithValue("@Path", GetRelativeImagePath(issueId, newId));
+                if (command.ExecuteNonQuery() != 1)
+                    throw new InvalidOperationException("The image to replace no longer exists.");
+            }
+            var now = DateTime.UtcNow;
+            UpdateIssueImageTimestamp(connection, transaction, issueId, now);
+            InsertHistory(connection, transaction, issueId, IssueHistoryAction.Updated, GetActorName(), now,
+                new[] { new IssueHistoryChange("ImageEdited", previousId.ToString("D"), newId.ToString("D")) }, operationId);
+            transaction.Commit();
+        }
 
         internal void UpdateIssueImage(Guid issueId, Guid imageId, Guid operationId)
         {
@@ -2050,13 +2168,16 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
                 {
                     check.Transaction = transaction;
                     check.CommandText =
-                        "SELECT Id FROM SavedFilterViews WHERE LOWER(Name) = LOWER(@Name) AND Id <> @Id LIMIT 1;";
+                        "SELECT Id, DisplayOrder FROM SavedFilterViews WHERE LOWER(Name) = LOWER(@Name) OR Id = @Id ORDER BY Id <> @Id DESC LIMIT 1;";
                     check.Parameters.AddWithValue("@Name", name);
                     check.Parameters.AddWithValue("@Id", view.Id.ToString("D"));
-                    var existingId = check.ExecuteScalar() as string;
-                    if (!string.IsNullOrWhiteSpace(existingId) && Guid.TryParse(existingId, out var parsedId))
+                    using (var reader = check.ExecuteReader())
                     {
-                        view.Id = parsedId;
+                        if (reader.Read())
+                        {
+                            view.Id = Guid.Parse(reader.GetString(0));
+                            view.DisplayOrder = reader.GetInt32(1);
+                        }
                     }
                 }
 
@@ -2518,7 +2639,8 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
                     occurredAtUtc,
                     new List<IssueHistoryChange>
                     {
-                        new IssueHistoryChange("Attachments", attachment.OriginalFileName, null)
+                        new IssueHistoryChange("Attachments", attachment.OriginalFileName, null),
+                        new IssueHistoryChange("AttachmentRemovedId", attachment.Id.ToString("D"), null)
                     });
                 transaction.Commit();
                 return attachment;
@@ -2774,11 +2896,19 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
                 using (var command = connection.CreateCommand())
                 {
                     command.CommandText =
-                        @"SELECT h.Id, h.IssueId, h.Action, h.Actor, h.OccurredAtUtc,
+                        @"WITH RecentHistory AS (
+                              SELECT rowid AS SortId, Id, IssueId, Action, Actor, OccurredAtUtc
+                              FROM IssueHistory
+                              WHERE Action IN ('Created', 'ViewpointSaved') OR EXISTS (
+                                  SELECT 1 FROM IssueHistoryChanges WHERE HistoryId = IssueHistory.Id)
+                              ORDER BY OccurredAtUtc DESC, rowid DESC LIMIT @Limit
+                          )
+                          SELECT h.Id, h.IssueId, h.Action, h.Actor, h.OccurredAtUtc,
                                  c.FieldName, c.PreviousValue, c.NewValue
-                          FROM IssueHistory h
+                          FROM RecentHistory h
                           LEFT JOIN IssueHistoryChanges c ON c.HistoryId = h.Id
-                          ORDER BY h.OccurredAtUtc DESC, h.rowid DESC, c.FieldName;";
+                          ORDER BY h.OccurredAtUtc DESC, h.SortId DESC, c.FieldName;";
+                    command.Parameters.AddWithValue("@Limit", limit);
 
                     Guid currentEntryId = Guid.Empty;
                     Guid currentIssueId = Guid.Empty;
@@ -2810,7 +2940,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
                                 CurrentStatus = issue.Status,
                                 CurrentPriority = issue.Priority,
                                 Kind = TeamActivityKind.Created,
-                                Actor = string.IsNullOrWhiteSpace(issue.CreatedBy) ? actor : actor,
+                                Actor = string.IsNullOrWhiteSpace(issue.CreatedBy) ? actor : issue.CreatedBy,
                                 OccurredAtUtc = currentUtc,
                                 NewStatus = issue.Status.ToString()
                             });
@@ -3391,7 +3521,56 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
             }
         }
 
-        public bool ImportImageFromSync(Guid issueId, Guid imageId, DateTime createdAtUtc)
+        internal void ApplyMediaDeletionsFromSync(Guid issueId, ISet<Guid> images, ISet<Guid> attachments,
+            string actor, DateTime occurredAtUtc)
+        {
+            using var connection = OpenWriteConnection();
+            using var transaction = connection.BeginTransaction();
+            foreach (var deletion in images.Select(id => (Id: id, Image: true)).Concat(attachments.Select(id => (Id: id, Image: false))))
+            {
+                var field = deletion.Image ? "Images" : "AttachmentRemovedId";
+                var receipt = ContentIdentity.Id("sync-media-delete", issueId.ToString("D"), field, deletion.Id.ToString("D"));
+                using var command = connection.CreateCommand();
+                command.Transaction = transaction;
+                command.CommandText = "SELECT 1 FROM IssueHistory WHERE Id = @Receipt AND IssueId = @Issue;";
+                command.Parameters.AddWithValue("@Receipt", receipt.ToString("D"));
+                command.Parameters.AddWithValue("@Issue", issueId.ToString("D"));
+                if (command.ExecuteScalar() != null)
+                    continue;
+                command.CommandText = "DELETE FROM " + (deletion.Image ? "IssueImages" : "IssueAttachments") +
+                    " WHERE Id = @Media AND IssueId = @Issue;";
+                command.Parameters.AddWithValue("@Media", deletion.Id.ToString("D"));
+                command.ExecuteNonQuery();
+                InsertHistory(connection, transaction, issueId, IssueHistoryAction.Updated,
+                    string.IsNullOrWhiteSpace(actor) ? "Sync" : actor, occurredAtUtc,
+                    new[] { new IssueHistoryChange(field, deletion.Id.ToString("D"), null) }, receipt);
+            }
+            transaction.Commit();
+        }
+
+        internal void ApplyImageOrderFromSync(Guid issueId, IDictionary<Guid, int> orders, DateTime incomingUtc)
+        {
+            using var connection = OpenWriteConnection();
+            using var transaction = connection.BeginTransaction();
+            var issue = GetIssue(connection, transaction, issueId);
+            using var command = connection.CreateCommand();
+            command.Transaction = transaction;
+            command.CommandText = "UPDATE IssueImages SET DisplayOrder = @Position WHERE IssueId = @Issue AND Id = @Media;";
+            command.Parameters.AddWithValue("@Issue", issueId.ToString("D"));
+            var position = command.Parameters.AddWithValue("@Position", 0);
+            var id = command.Parameters.AddWithValue("@Media", string.Empty);
+            foreach (var pair in orders)
+            {
+                position.Value = pair.Value;
+                id.Value = pair.Key.ToString("D");
+                command.ExecuteNonQuery();
+            }
+            if (incomingUtc > issue.UpdatedAtUtc)
+                UpdateIssueImageTimestamp(connection, transaction, issueId, incomingUtc);
+            transaction.Commit();
+        }
+
+        public bool ImportImageFromSync(Guid issueId, Guid imageId, DateTime createdAtUtc, int? displayOrder = null)
         {
             if (issueId == Guid.Empty || imageId == Guid.Empty)
             {
@@ -3440,7 +3619,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
                     cmd.Parameters.AddWithValue("@IssueId", issueId.ToString("D"));
                     cmd.Parameters.AddWithValue("@RelativePath", relativePath);
                     cmd.Parameters.AddWithValue("@CreatedAtUtc", FormatUtc(createdAtUtc));
-                    cmd.Parameters.AddWithValue("@DisplayOrder", nextOrder);
+                    cmd.Parameters.AddWithValue("@DisplayOrder", displayOrder ?? nextOrder);
                     var inserted = cmd.ExecuteNonQuery() == 1;
                     transaction.Commit();
                     return inserted;
@@ -3510,6 +3689,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
                 command.CommandText =
                     @"SELECT Id, Direction, PartnerOrFile, PackageId, OccurredAtUtc, ItemSummary, WatermarkUtc
                       FROM SyncHistoryLog
+                      WHERE PackageId NOT LIKE 'visibility:%'
                       ORDER BY OccurredAtUtc DESC
                       LIMIT @Limit;";
                 command.Parameters.AddWithValue("@Limit", Math.Max(1, limit));
@@ -3543,6 +3723,43 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
             command.CommandText = "SELECT 1 FROM SyncHistoryLog WHERE Id=@id AND Direction='Import'";
             command.Parameters.AddWithValue("@id", id.ToString("D"));
             return command.ExecuteScalar() != null;
+        }
+
+        internal IDictionary<Guid, DateTime> GetSyncedHiddenIssues(Guid channelId)
+        {
+            using var connection = OpenConnection();
+            using var command = connection.CreateCommand();
+            command.CommandText = "SELECT ItemSummary, OccurredAtUtc FROM SyncHistoryLog WHERE PackageId = @Channel;";
+            command.Parameters.AddWithValue("@Channel", "visibility:" + channelId.ToString("D"));
+            using var reader = command.ExecuteReader();
+            var result = new Dictionary<Guid, DateTime>();
+            while (reader.Read())
+                result.Add(Guid.Parse(reader.GetString(0)), ParseUtc(reader.GetString(1)));
+            return result;
+        }
+
+        internal bool HideIssueFromSync(Guid channelId, Guid issueId, DateTime hiddenUtc)
+        {
+            using var connection = OpenWriteConnection();
+            using var transaction = connection.BeginTransaction();
+            using (var command = connection.CreateCommand())
+            {
+                command.Transaction = transaction;
+                command.CommandText = @"INSERT OR REPLACE INTO SyncHistoryLog
+                    (Id, Direction, PartnerOrFile, PackageId, OccurredAtUtc, ItemSummary)
+                    SELECT @Receipt, 'Import', '', @Channel, @Hidden, @Issue
+                    WHERE NOT EXISTS (SELECT 1 FROM SyncHistoryLog WHERE Id = @Receipt AND OccurredAtUtc >= @Hidden);";
+                command.Parameters.AddWithValue("@Receipt", ContentIdentity.Id("sync-visibility", channelId.ToString("D"), issueId.ToString("D")).ToString("D"));
+                command.Parameters.AddWithValue("@Channel", "visibility:" + channelId.ToString("D"));
+                command.Parameters.AddWithValue("@Hidden", FormatUtc(hiddenUtc));
+                command.Parameters.AddWithValue("@Issue", issueId.ToString("D"));
+                command.ExecuteNonQuery();
+
+                command.CommandText = "UPDATE Issues SET IsPublished = 0, UpdatedAtUtc = @Hidden WHERE Id = @Issue AND IsPublished = 1 AND UpdatedAtUtc <= @Hidden;";
+                var changed = command.ExecuteNonQuery() != 0;
+                transaction.Commit();
+                return changed;
+            }
         }
 
         public void RecordSyncLogEntry(SyncHistoryEntry entry)
@@ -3870,7 +4087,8 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
         private static Issue GetIssue(
             SQLiteConnection connection,
             SQLiteTransaction transaction,
-            Guid issueId)
+            Guid issueId,
+            bool required = true)
         {
             var watchers = GetWatchers(connection, transaction, issueId);
             var customValues = GetCustomFieldValues(connection, transaction, issueId);
@@ -3892,6 +4110,8 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
                 {
                     if (!reader.Read())
                     {
+                        if (!required)
+                            return null;
                         throw new InvalidOperationException(
                             "The issue could not be updated because it does not exist.");
                     }
@@ -3913,9 +4133,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
                 command.CommandText =
                     @"SELECT 1
                       FROM Issues
-                      WHERE SourceType = @SourceType
-                        AND SourceReference = @SourceReference
-                      LIMIT 1;";
+                      WHERE " + SourceMatchPredicate() + " LIMIT 1;";
                 command.Parameters.AddWithValue("@SourceType", sourceType.ToString());
                 command.Parameters.AddWithValue("@SourceReference", SourceIdentity.Normalize(sourceType, sourceReference));
                 return command.ExecuteScalar() != null;
@@ -4567,6 +4785,12 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
                 return;
             }
 
+            using var write = BeginWrite();
+            var incoming = snapshots.Where(s => s != null).OrderBy(s => s.TestOrder).ToList();
+            var existing = GetClashTestSnapshots();
+            if (incoming.Count == existing.Count && incoming.Zip(existing, SameClashTestSnapshot).All(matches => matches))
+                return;
+
             using (var connection = OpenWriteConnection())
             using (var transaction = connection.BeginTransaction())
             {
@@ -4587,7 +4811,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
                           VALUES
                           (@TestOrder, @TestGuid, @TestName, @ClashType, @ToleranceMm, @Priority,
                            @NewCount, @ActiveCount, @ReviewedCount, @ApprovedCount, @ResolvedCount, @CapturedAtUtc);";
-                    foreach (var snap in snapshots)
+                    foreach (var snap in incoming)
                     {
                         if (snap == null)
                         {
@@ -4622,6 +4846,12 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
                 return ReadClashSnapshotsFromConnection(connection);
             }
         }
+
+        private static bool SameClashTestSnapshot(ClashTestSnapshot left, ClashTestSnapshot right) =>
+            left.TestOrder == right.TestOrder && left.TestGuid == right.TestGuid && left.TestName == right.TestName &&
+            left.ClashType == right.ClashType && left.ToleranceMm == right.ToleranceMm && left.Priority == right.Priority &&
+            left.NewCount == right.NewCount && left.ActiveCount == right.ActiveCount && left.ReviewedCount == right.ReviewedCount &&
+            left.ApprovedCount == right.ApprovedCount && left.ResolvedCount == right.ResolvedCount;
 
         internal static IList<ClashTestSnapshot> ReadClashSnapshotsFromFileReadOnly(string databasePath)
         {
@@ -4849,6 +5079,10 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
 
         private static string FormatUtc(DateTime value)
         {
+            if (value.Kind == DateTimeKind.Local)
+                value = value.ToUniversalTime();
+            else if (value.Kind == DateTimeKind.Unspecified)
+                value = DateTime.SpecifyKind(value, DateTimeKind.Utc);
             return value.ToString("o", CultureInfo.InvariantCulture);
         }
 
@@ -4873,6 +5107,9 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
                 CultureInfo.InvariantCulture,
                 DateTimeStyles.RoundtripKind);
 
+            if (result.Kind == DateTimeKind.Local && DateTimeOffset.TryParseExact(value, "o", CultureInfo.InvariantCulture,
+                DateTimeStyles.None, out var legacyOffset))
+                return legacyOffset.UtcDateTime;
             if (result.Kind != DateTimeKind.Utc)
             {
                 throw new InvalidDataException("The database contains a non-UTC timestamp.");

@@ -80,7 +80,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
             var machine = Value(lines, "Machine");
             if (!Guid.TryParse(Value(lines, "SessionId"), out _) || machine.Length == 0
                 || Value(lines, "Owner").Length == 0 || !Time(lines, "AcquiredAtUtc", out var acquired)
-                || !Time(lines, "HeartbeatUtc", out var heartbeat) || heartbeat < acquired || heartbeat > DateTime.UtcNow)
+                || !Time(lines, "HeartbeatUtc", out var heartbeat) || heartbeat < acquired || heartbeat > DateTime.UtcNow.AddMinutes(1))
                 throw new InvalidDataException("Invalid writer lock or clock mismatch. Check storage and owner clocks.");
             if (!int.TryParse(Value(lines, "ProcessId"), out var pid) || pid <= 0 || !Time(lines, "ProcessStartUtc", out var start))
                 throw new InvalidDataException("Unknown writer identity. Close all writers before clearing the legacy lock.");

@@ -1,7 +1,9 @@
 using System;
 using System.Globalization;
 using System.IO;
+using System.Linq;
 using System.Text;
+using System.Threading;
 using System.Xml;
 using BIMIssueManager.AddIn.Domain;
 
@@ -30,31 +32,43 @@ namespace BIMIssueManager.AddIn.Infrastructure.Settings
 
         internal static AppSettings Load()
         {
-            var settings = new AppSettings();
-            try
+            for (var attempt = 0; ; attempt++)
             {
-                var path = GetSettingsFilePath();
-                if (!File.Exists(path))
+                try { return ReadSettings(GetSettingsFilePath()); }
+                catch (Exception ex) when ((ex is IOException || ex is XmlException) && attempt < 2)
                 {
-                    return settings;
+                    Thread.Sleep(30 * (attempt + 1));
                 }
+                catch (Exception ex) when (ex is IOException || ex is XmlException || ex is UnauthorizedAccessException)
+                {
+                    return new AppSettings();
+                }
+            }
+        }
 
+        private static AppSettings ReadSettings(string path)
+        {
+            var settings = new AppSettings();
+            {
                 var doc = new XmlDocument { XmlResolver = null };
-                using (var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
-                using (var reader = XmlReader.Create(stream, new XmlReaderSettings
+                try
                 {
-                    DtdProcessing = DtdProcessing.Prohibit,
-                    XmlResolver = null
-                }))
-                {
-                    doc.Load(reader);
+                    using (var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
+                    using (var reader = XmlReader.Create(stream, new XmlReaderSettings
+                    {
+                        DtdProcessing = DtdProcessing.Prohibit,
+                        XmlResolver = null
+                    }))
+                    {
+                        doc.Load(reader);
+                    }
                 }
+                catch (FileNotFoundException) { return settings; }
+                catch (DirectoryNotFoundException) { return settings; }
 
                 var root = doc.DocumentElement;
-                if (root == null)
-                {
-                    return settings;
-                }
+                if (root == null || root.Name != "Settings")
+                    throw new XmlException("Invalid BIM Issue Manager settings document.");
 
                 var langText = root["Language"]?.InnerText?.Trim();
                 if (!string.IsNullOrWhiteSpace(langText)
@@ -197,7 +211,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.Settings
                 var bindingsEl = root["OneDriveSyncBindings"];
                 if (bindingsEl != null)
                 {
-                    foreach (XmlElement bEl in bindingsEl.ChildNodes)
+                    foreach (var bEl in bindingsEl.ChildNodes.OfType<XmlElement>())
                     {
                         if (!string.Equals(bEl.Name, "Binding", StringComparison.OrdinalIgnoreCase))
                         {
@@ -243,15 +257,10 @@ namespace BIMIssueManager.AddIn.Infrastructure.Settings
                     }
                 }
             }
-            catch
-            {
-                // Fall back to safe defaults if settings file is unreadable or corrupt.
-            }
-
             return settings;
         }
 
-        internal static void Save(AppSettings settings)
+        internal static void Save(AppSettings settings, AppSettings baseline = null)
         {
             if (settings == null)
             {
@@ -259,6 +268,73 @@ namespace BIMIssueManager.AddIn.Infrastructure.Settings
             }
 
             var path = GetSettingsFilePath();
+            var key = ContentIdentity.Id("settings-file", Path.GetFullPath(path).ToUpperInvariant());
+            using (var mutex = new Mutex(false, "Local\\BIMIssueManager.Settings." + key.ToString("N")))
+            {
+                try
+                {
+                    if (!mutex.WaitOne(TimeSpan.FromSeconds(5)))
+                        throw new IOException("Timed out waiting for the settings writer.");
+                }
+                catch (AbandonedMutexException) { }
+
+                try
+                {
+                    var latest = ReadSettings(path);
+                    MergeBindings(latest, settings, baseline);
+                    WriteSettings(path, settings, latest);
+                    settings.OneDriveSyncBindings = latest.OneDriveSyncBindings;
+                }
+                finally { mutex.ReleaseMutex(); }
+            }
+        }
+
+        private static void MergeBindings(AppSettings latest, AppSettings proposed, AppSettings baseline)
+        {
+            var oldBindings = baseline?.OneDriveSyncBindings ?? new System.Collections.Generic.List<OneDriveSyncBinding>();
+            var newBindings = proposed.OneDriveSyncBindings ?? new System.Collections.Generic.List<OneDriveSyncBinding>();
+            foreach (var old in oldBindings.Where(b => b != null))
+            {
+                if (!newBindings.Any(b => SameModel(b, old)))
+                    latest.OneDriveSyncBindings.RemoveAll(b => SameModel(b, old) && b.ChannelId == old.ChannelId);
+            }
+
+            foreach (var incoming in newBindings.Where(b => b != null))
+            {
+                var old = oldBindings.FirstOrDefault(b => SameModel(b, incoming));
+                var disk = latest.OneDriveSyncBindings.FirstOrDefault(b => SameModel(b, incoming));
+                if (old == null || old.ChannelId != incoming.ChannelId ||
+                    !string.Equals(old.FolderPath, incoming.FolderPath, StringComparison.OrdinalIgnoreCase))
+                {
+                    latest.UpsertOneDriveBinding(incoming);
+                    continue;
+                }
+
+                if (disk == null || disk.ChannelId != old.ChannelId ||
+                    !string.Equals(disk.FolderPath, old.FolderPath, StringComparison.OrdinalIgnoreCase))
+                    continue;
+                if (old.AutoSyncEnabled != incoming.AutoSyncEnabled)
+                    disk.AutoSyncEnabled = incoming.AutoSyncEnabled;
+                if (old.CoordinateMode != incoming.CoordinateMode)
+                    disk.CoordinateMode = incoming.CoordinateMode;
+                if (old.LastPushWatermarkUtc != incoming.LastPushWatermarkUtc &&
+                    (!incoming.LastPushWatermarkUtc.HasValue || !disk.LastPushWatermarkUtc.HasValue ||
+                        incoming.LastPushWatermarkUtc.Value > disk.LastPushWatermarkUtc.Value))
+                    disk.LastPushWatermarkUtc = incoming.LastPushWatermarkUtc;
+                if (old.DatabaseId != incoming.DatabaseId || old.ModelKeyHash != incoming.ModelKeyHash)
+                {
+                    disk.DatabaseId = incoming.DatabaseId;
+                    disk.ModelKeyHash = incoming.ModelKeyHash;
+                }
+            }
+        }
+
+        private static bool SameModel(OneDriveSyncBinding left, OneDriveSyncBinding right) => left != null &&
+            ((!string.IsNullOrWhiteSpace(right.DatabaseId) && string.Equals(left.DatabaseId, right.DatabaseId, StringComparison.OrdinalIgnoreCase)) ||
+             (!string.IsNullOrWhiteSpace(right.ModelKeyHash) && string.Equals(left.ModelKeyHash, right.ModelKeyHash, StringComparison.OrdinalIgnoreCase)));
+
+        private static void WriteSettings(string path, AppSettings settings, AppSettings latest)
+        {
             var dir = Path.GetDirectoryName(path);
             if (!string.IsNullOrWhiteSpace(dir) && !Directory.Exists(dir))
             {
@@ -317,9 +393,9 @@ namespace BIMIssueManager.AddIn.Infrastructure.Settings
                     writer.WriteElementString("StorageMode", settings.StorageMode.ToString());
                     writer.WriteElementString("SharedStorageRootPath", settings.SharedStorageRootPath ?? string.Empty);
                     writer.WriteStartElement("OneDriveSyncBindings");
-                    if (settings.OneDriveSyncBindings != null)
+                    if (latest.OneDriveSyncBindings != null)
                     {
-                        foreach (var binding in settings.OneDriveSyncBindings)
+                        foreach (var binding in latest.OneDriveSyncBindings)
                         {
                             if (binding == null || binding.ChannelId == Guid.Empty || string.IsNullOrWhiteSpace(binding.FolderPath))
                             {
@@ -346,7 +422,10 @@ namespace BIMIssueManager.AddIn.Infrastructure.Settings
                     writer.WriteEndDocument();
                 }
 
-                File.Copy(tempPath, path, true);
+                if (File.Exists(path))
+                    File.Replace(tempPath, path, null);
+                else
+                    File.Move(tempPath, path);
             }
             finally
             {

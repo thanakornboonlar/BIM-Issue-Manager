@@ -513,15 +513,20 @@ namespace BIMIssueManager.AddIn.Presentation
             }
 
             _inspectorTitleLabel.Text = _selectedItem.PlannedAssignedDisplayId + " · " + _selectedItem.Title;
-            _conflictDecisionPanel.Visible = _selectedItem.Kind == SyncItemActionKind.Conflict;
+            var tombstone = _selectedItem.Kind == SyncItemActionKind.DeletedTombstone;
+            _conflictDecisionPanel.Visible = _selectedItem.Kind == SyncItemActionKind.Conflict ||
+                (tombstone && _selectedItem.LocalIssue != null);
 
             if (_conflictDecisionPanel.Visible)
             {
                 _suppressRadioEvents = true;
                 try
                 {
-                    _useIncomingRadio.Checked = _selectedItem.Decision == SyncResolutionDecision.ApplyIncoming;
-                    _keepLocalRadio.Checked = _selectedItem.Decision == SyncResolutionDecision.KeepLocal;
+                    _useIncomingRadio.Text = Loc.Get(tombstone ? "Merge.DecisionDelete" : "Merge.DecisionIncoming");
+                    _commentsOnlyRadio.Visible = !tombstone;
+                    _useIncomingRadio.Checked = _selectedItem.Included &&
+                        (_selectedItem.Decision == SyncResolutionDecision.ApplyIncoming || _selectedItem.Decision == SyncResolutionDecision.DeleteLocal);
+                    _keepLocalRadio.Checked = _selectedItem.Included && _selectedItem.Decision == SyncResolutionDecision.KeepLocal;
                     _commentsOnlyRadio.Checked = _selectedItem.Decision == SyncResolutionDecision.MergeCommentsOnly;
                 }
                 finally
@@ -594,7 +599,10 @@ namespace BIMIssueManager.AddIn.Presentation
                 return;
             }
 
-            if (_useIncomingRadio.Checked) _selectedItem.Decision = SyncResolutionDecision.ApplyIncoming;
+            if (!(sender is RadioButton radio) || !radio.Checked)
+                return;
+            if (_useIncomingRadio.Checked) _selectedItem.Decision = _selectedItem.Tombstone == null
+                ? SyncResolutionDecision.ApplyIncoming : SyncResolutionDecision.DeleteLocal;
             else if (_keepLocalRadio.Checked) _selectedItem.Decision = SyncResolutionDecision.KeepLocal;
             else if (_commentsOnlyRadio.Checked) _selectedItem.Decision = SyncResolutionDecision.MergeCommentsOnly;
 
@@ -661,7 +669,7 @@ namespace BIMIssueManager.AddIn.Presentation
 
             if (item.Kind == SyncItemActionKind.DeletedTombstone)
             {
-                return Loc.Get("Merge.DecisionDelete");
+                return Loc.Get(item.Decision == SyncResolutionDecision.KeepLocal ? "Merge.DecisionLocal" : "Merge.DecisionDelete");
             }
 
             switch (item.Decision)

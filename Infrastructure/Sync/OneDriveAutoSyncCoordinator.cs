@@ -29,7 +29,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
         private Timer _pullWatcherDebounceTimer;
         private Timer _pullPollTimer;
         private volatile bool _hasPendingLocalPush;
-        private bool _disposed;
+        private volatile bool _disposed;
         private ChannelSyncSnapshot _snapshot;
 
         public event EventHandler<ChannelSyncSnapshot> StatusChanged;
@@ -126,7 +126,8 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
                 var modelId = _database.Owner?.ModelId.ToString("D") ?? string.Empty;
                 var dbId = _database.Owner?.DatabaseId.ToString("D") ?? string.Empty;
                 var tombstones = _database.GetDeletedIssueTombstones(_binding.LastPushWatermarkUtc);
-                return tombstones.Any(t => t != null && t.OriginDatabase == dbId && t.OriginModel == modelId);
+                return tombstones.Any(t => t != null && t.OriginDatabase == dbId && t.OriginModel == modelId) ||
+                    _syncService.FindLocallyHiddenIssues(all, _binding.LastPushWatermarkUtc).Count > 0;
             }
             catch
             {
@@ -185,10 +186,8 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
                 }
 
                 UpdateSnapshotLocked(ChannelAutoSyncStatus.Syncing, null, null, _snapshot.PendingConflictFiles);
-                DateTime? maxSeenUpdatedUtc = null;
-                var hadUnpushedLocalBeforePull = _database.GetAll().Any(i =>
-                    i.IsPublished
-                    && (!_binding.LastPushWatermarkUtc.HasValue || i.UpdatedAtUtc > _binding.LastPushWatermarkUtc.Value));
+                var pullStartedUtc = DateTime.UtcNow;
+                var hadUnpushedLocalBeforePull = HasPendingLocalChanges();
 
                 try
                 {
@@ -279,24 +278,9 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
 
                     if (runResult.PackagesApplied > 0 && !_hasPendingLocalPush && !hadUnpushedLocalBeforePull)
                     {
-                        var allLocal = _database.GetAll();
-                        foreach (var issue in allLocal)
+                        if (!_binding.LastPushWatermarkUtc.HasValue || pullStartedUtc > _binding.LastPushWatermarkUtc.Value)
                         {
-                            if (!maxSeenUpdatedUtc.HasValue || issue.UpdatedAtUtc > maxSeenUpdatedUtc.Value)
-                            {
-                                maxSeenUpdatedUtc = issue.UpdatedAtUtc;
-                            }
-                        }
-
-                        var candidateWatermark = DateTime.UtcNow;
-                        if (maxSeenUpdatedUtc.HasValue && maxSeenUpdatedUtc.Value > candidateWatermark)
-                        {
-                            candidateWatermark = maxSeenUpdatedUtc.Value;
-                        }
-
-                        if (!_binding.LastPushWatermarkUtc.HasValue || candidateWatermark > _binding.LastPushWatermarkUtc.Value)
-                        {
-                            _binding.LastPushWatermarkUtc = candidateWatermark;
+                            _binding.LastPushWatermarkUtc = pullStartedUtc;
                             PersistBindingSafe();
                         }
                     }
@@ -331,6 +315,26 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
             }
 
             return runResult;
+        }
+
+        internal int CompactChannel()
+        {
+            lock (_syncGate)
+            {
+                if (_disposed)
+                    throw new ObjectDisposedException(nameof(OneDriveAutoSyncCoordinator));
+                var pull = PullPendingNow();
+                if (!string.IsNullOrWhiteSpace(pull.ErrorMessage))
+                    throw new IOException(pull.ErrorMessage);
+                if (pull.PendingConflictFiles.Count > 0)
+                    throw new InvalidOperationException("Resolve pending sync conflicts before compacting the channel.");
+                var remaining = OneDriveSyncChannelStore.EnumerateOrderedPackageFiles(_binding.FolderPath);
+                if (remaining.Any(path => !_processedFiles.Contains(path)))
+                    throw new IOException("OneDrive is still downloading sync packages. Try compaction again after they are available.");
+
+                return OneDriveSyncChannelStore.CompactProcessedPackages(_binding.FolderPath, _syncService,
+                    _modelDisplayName, _modelKey, _binding.ChannelId, _binding.CoordinateMode, _processedFiles);
+            }
         }
 
         private static void AccumulateMergeResult(ChannelSyncRunResult runResult, SyncMergeResult mergeResult)
@@ -386,7 +390,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
                         _binding.ChannelId,
                         _binding.CoordinateMode);
 
-                    if (preview.Issues.Count == 0 && preview.Tombstones.Count == 0)
+                    if (preview.Issues.Count == 0 && preview.Tombstones.Count == 0 && preview.HiddenIssues.Count == 0)
                     {
                         _hasPendingLocalPush = false;
                         UpdateSnapshotLocked(
@@ -458,12 +462,14 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
 
         public void MarkLocalDirtyAndSchedulePush()
         {
-            if (_disposed || !_binding.AutoSyncEnabled)
+            if (_disposed)
             {
                 return;
             }
 
             _hasPendingLocalPush = true;
+            if (!_binding.AutoSyncEnabled)
+                return;
             try
             {
                 _pushDebounceTimer?.Change(PushDebounceMs, Timeout.Infinite);
@@ -624,46 +630,19 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
 
         public void Dispose()
         {
-            if (_disposed)
-            {
-                return;
-            }
-
-            try
-            {
-                DisposeWatcher();
-            }
-            catch
-            {
-            }
-
-            try { _pushDebounceTimer?.Dispose(); } catch { }
-            _pushDebounceTimer = null;
-            try { _pullWatcherDebounceTimer?.Dispose(); } catch { }
-            _pullWatcherDebounceTimer = null;
-            try { _pullPollTimer?.Dispose(); } catch { }
-            _pullPollTimer = null;
-
-            if (_hasPendingLocalPush && _binding.AutoSyncEnabled && Directory.Exists(_binding.FolderPath))
-            {
-                try { PushPendingNow(false); }
-                catch { }
-            }
-
             _disposed = true;
-            StatusChanged = null;
-            RemoteChangesApplied = null;
-            try
+            lock (_syncGate)
             {
                 _database.LocalDataMutated -= OnLocalDataMutated;
-            }
-            catch
-            {
-            }
-
-            if (Monitor.TryEnter(_syncGate, 1500))
-            {
-                Monitor.Exit(_syncGate);
+                StatusChanged = null;
+                RemoteChangesApplied = null;
+                try { DisposeWatcher(); } catch (IOException) { }
+                _pushDebounceTimer?.Dispose();
+                _pushDebounceTimer = null;
+                _pullWatcherDebounceTimer?.Dispose();
+                _pullWatcherDebounceTimer = null;
+                _pullPollTimer?.Dispose();
+                _pullPollTimer = null;
             }
         }
     }

@@ -55,10 +55,7 @@ namespace BIMIssueManager.AddIn.Revit
                 return Result.Succeeded;
             }
 
-            BIMIssueManagerRevitApp.Bridge?.JumpToIssue(issue, new JumpToIssueOptions(), result =>
-            {
-                control?.NotifyExternalJumpResult(result);
-            });
+            control.JumpToIssue(issue);
             return Result.Succeeded;
         }
     }
@@ -100,6 +97,14 @@ namespace BIMIssueManager.AddIn.Revit
         {
             RevitSqliteLoader.EnsureInitialized();
             BIMIssueManagerRevitApp.EnsureCommandQueueInitialized();
+
+            var control = BIMIssueManagerRevitApp.DockableControl;
+            if (control != null)
+            {
+                BIMIssueManagerRevitApp.SyncActiveDocument(commandData?.Application?.ActiveUIDocument?.Document);
+                control.OpenSettingsDialog();
+                return Result.Succeeded;
+            }
 
             using (var form = new SettingsForm())
             {

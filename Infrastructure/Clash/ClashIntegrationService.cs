@@ -789,7 +789,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.Clash
             ModelItem item,
             IList<string> propertyReadErrors)
         {
-            if (item == null)
+            if (item == null || item.IsDisposed)
             {
                 return string.Empty;
             }
@@ -1004,8 +1004,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.Clash
         {
             if (issueStatus == IssueStatus.Open)
             {
-                // Open matches Active only so New clashes transition to Active when pushed.
-                return clashStatus == ClashResultStatus.Active;
+                return clashStatus == ClashResultStatus.Active || clashStatus == ClashResultStatus.New;
             }
 
             if (issueStatus == IssueStatus.Closed)
@@ -1022,6 +1021,8 @@ namespace BIMIssueManager.AddIn.Infrastructure.Clash
             ClashResultStatus clashStatus,
             bool preserveResolvedClashStatus)
         {
+            if (issueStatus == IssueStatus.Open && clashStatus == ClashResultStatus.New)
+                return true;
             if (AreStatusesEquivalent(issueStatus, clashStatus))
             {
                 return false;
@@ -1300,16 +1301,23 @@ namespace BIMIssueManager.AddIn.Infrastructure.Clash
                     var currentUser = new Assignee(userName);
                     beforeMutation?.Invoke();
                     testsData.TestsEditResultStatus(clashItem, targetStatus, currentUser);
+                    if (syncAssignee)
+                    {
+                        clashItem = FindClashResultByReference(document, issue.SourceReference);
+                        if (clashItem == null)
+                        {
+                            errorMessage = "The linked clash could not be found after updating its status.";
+                            return false;
+                        }
+                    }
                 }
 
                 if (syncAssignee)
                 {
-                    var currentAssignee = clashItem.AssignedTo != null && clashItem.AssignedTo.Assigned
-                        ? (clashItem.AssignedTo.DisplayName ?? string.Empty).Trim()
-                        : string.Empty;
-                    var desiredAssignee = (issue.Assignee ?? string.Empty).Trim();
+                    var currentAssignee = GetClashAssignee(clashItem);
+                    var desiredAssignee = NormalizeClashAssignee(issue.Assignee);
 
-                    if (!string.Equals(currentAssignee, desiredAssignee, StringComparison.Ordinal))
+                    if (!string.Equals(currentAssignee, desiredAssignee, StringComparison.OrdinalIgnoreCase))
                     {
                         var assigneeObj = string.IsNullOrEmpty(desiredAssignee)
                             ? new Assignee()
@@ -1334,11 +1342,14 @@ namespace BIMIssueManager.AddIn.Infrastructure.Clash
             Issue issue,
             IClashResult clashItem,
             out bool changed,
+            out bool permissionDenied,
             out string errorMessage,
+            Func<Issue, bool> canChangeIssue,
             bool syncStatus = true,
             bool syncAssignee = true)
         {
             changed = false;
+            permissionDenied = false;
             errorMessage = null;
 
             if (database == null || issue == null || clashItem == null)
@@ -1352,20 +1363,19 @@ namespace BIMIssueManager.AddIn.Infrastructure.Clash
                 var mappedStatus = syncStatus
                     ? MapClashStatusToIssueStatus(clashItem.Status, issue.Status)
                     : issue.Status;
-                var clashAssignee = issue.Assignee;
-                if (syncAssignee
-                    && clashItem.AssignedTo != null
-                    && clashItem.AssignedTo.Assigned
-                    && !string.IsNullOrWhiteSpace(clashItem.AssignedTo.DisplayName))
-                {
-                    clashAssignee = clashItem.AssignedTo.DisplayName.Trim();
-                }
+                var clashAssignee = syncAssignee ? GetClashAssignee(clashItem) : issue.Assignee;
 
                 changed = issue.Status != mappedStatus
-                    || !string.Equals(issue.Assignee ?? string.Empty, clashAssignee ?? string.Empty, StringComparison.Ordinal);
+                    || !string.Equals(NormalizeClashAssignee(issue.Assignee), NormalizeClashAssignee(clashAssignee), StringComparison.OrdinalIgnoreCase);
 
                 if (changed)
                 {
+                    if (!canChangeIssue(issue))
+                    {
+                        changed = false;
+                        permissionDenied = true;
+                        return false;
+                    }
                     issue.Update(
                         issue.Title,
                         issue.Description,
@@ -1387,7 +1397,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.Clash
             }
         }
 
-        internal static IList<ClashSyncRow> LoadSyncRows(Document document, IssueDatabase database)
+        internal static IList<ClashSyncRow> LoadSyncRows(Document document, IssueDatabase database, bool compareForPush)
         {
             var rows = new List<ClashSyncRow>();
             if (database == null)
@@ -1406,14 +1416,12 @@ namespace BIMIssueManager.AddIn.Infrastructure.Clash
 
                 var clashItem = FindClashResultByReference(document, issue.SourceReference);
                 ClashResultStatus? clashStatus = clashItem != null ? clashItem.Status : (ClashResultStatus?)null;
-                var clashAssignee = clashItem != null
-                    && clashItem.AssignedTo != null
-                    && clashItem.AssignedTo.Assigned
-                    ? (clashItem.AssignedTo.DisplayName ?? string.Empty).Trim()
-                    : string.Empty;
+                var clashAssignee = GetClashAssignee(clashItem);
 
-                var isStatusMatch = clashItem != null && AreStatusesEquivalent(issue.Status, clashItem.Status);
-                var issueAssignee = (issue.Assignee ?? string.Empty).Trim();
+                var isStatusMatch = clashItem != null && (compareForPush
+                    ? !ShouldPushIssueStatus(issue.Status, clashItem.Status, preserveResolvedClashStatus: false)
+                    : AreStatusesEquivalent(issue.Status, clashItem.Status));
+                var issueAssignee = NormalizeClashAssignee(issue.Assignee);
                 var isAssigneeMatch = string.Equals(issueAssignee, clashAssignee, StringComparison.OrdinalIgnoreCase);
                 var isSelected = clashItem != null && (!isStatusMatch || !isAssigneeMatch);
 
@@ -1428,6 +1436,18 @@ namespace BIMIssueManager.AddIn.Infrastructure.Clash
             }
 
             return rows;
+        }
+
+        private static string GetClashAssignee(IClashResult clashItem)
+        {
+            var assignee = clashItem?.AssignedTo;
+            return assignee != null && assignee.Assigned ? NormalizeClashAssignee(assignee.DisplayName) : string.Empty;
+        }
+
+        private static string NormalizeClashAssignee(string value)
+        {
+            var name = (value ?? string.Empty).Trim();
+            return string.Equals(name, "Unassigned", StringComparison.OrdinalIgnoreCase) ? string.Empty : name;
         }
 
         internal static bool TryLocateClashInDetective(

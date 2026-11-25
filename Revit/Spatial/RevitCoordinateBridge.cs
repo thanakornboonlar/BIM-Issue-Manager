@@ -31,6 +31,8 @@ namespace BIMIssueManager.AddIn.Revit.Spatial
         private volatile string _activeDocKey = string.Empty;
         private volatile string _activeDocName = string.Empty;
         private CoordinateSystemMode _activeCoordinateMode = CoordinateSystemMode.Shared;
+        private readonly object _pushpinUpdateGate = new object();
+        private (string DocumentKey, List<Issue> Issues, Guid? SelectedIssueId)? _pendingPushpinUpdate;
 
         public RevitCoordinateBridge(RevitAsyncCommandQueue queue)
         {
@@ -74,6 +76,10 @@ namespace BIMIssueManager.AddIn.Revit.Spatial
         {
             if (doc == null || doc.IsFamilyDocument)
             {
+                _cachedModelExtentsByDoc.Remove(_activeDocKey);
+                _calibratedRawToInternalDeltaByDoc.Remove(_activeDocKey);
+                _lastHighlightedByDoc.Remove(_activeDocKey);
+                _pushpinServer.SetMarkers(Array.Empty<PushpinMarker3D>());
                 _hasActiveDocument = false;
                 _activeDocKey = string.Empty;
                 _activeDocName = doc?.Title ?? string.Empty;
@@ -96,8 +102,12 @@ namespace BIMIssueManager.AddIn.Revit.Spatial
             }
 
             var opts = options ?? new JumpToIssueOptions();
+            var targetKey = _activeDocKey;
             _queue.Enqueue(uiApp =>
             {
+                var doc = uiApp?.ActiveUIDocument?.Document;
+                if (doc == null || !string.Equals(targetKey, GetDocCacheKey(doc), StringComparison.OrdinalIgnoreCase))
+                    return;
                 var result = ExecuteJumpToIssue(uiApp, issue, opts);
                 onCompleted?.Invoke(result);
             });
@@ -394,41 +404,52 @@ namespace BIMIssueManager.AddIn.Revit.Spatial
 
                 if (targetSectionBox != null && issueView != null)
                 {
-                    var activeUiView = uidoc.GetOpenUIViews().FirstOrDefault(v => v.ViewId == issueView.Id);
-                    if (opts.SectionBoxMode == HostSectionBoxMode.Apply && finalSectionBoxActive)
+                    var uiViews = uidoc.GetOpenUIViews();
+                    try
                     {
-                        // Do NOT call uidoc.ShowElements(hostIds) over a Pin-Centered Section Box
-                        // so large floors/beams/pipes never pull the zoom out past the cropped box.
-                        try
+                        var activeUiView = uiViews.FirstOrDefault(v => v.ViewId == issueView.Id);
+                        if (opts.SectionBoxMode == HostSectionBoxMode.Apply && finalSectionBoxActive)
                         {
-                            activeUiView?.ZoomToFit();
+                            // Do NOT call uidoc.ShowElements(hostIds) over a Pin-Centered Section Box
+                            // so large floors/beams/pipes never pull the zoom out past the cropped box.
+                            try
+                            {
+                                activeUiView?.ZoomToFit();
+                            }
+                            catch
+                            {
+                                if (activeUiView != null)
+                                    ZoomToViewAlignedBounds(activeUiView, issueView, targetSectionBox);
+                            }
                         }
-                        catch
+                        else
                         {
-                            activeUiView?.ZoomAndCenterRectangle(targetSectionBox.Min, targetSectionBox.Max);
+                            // Zoom 3D only (Keep or Clear Section Box): frame target zone directly.
+                            try
+                            {
+                                if (activeUiView != null)
+                                {
+                                    ZoomToViewAlignedBounds(activeUiView, issueView, targetSectionBox);
+                                }
+                                else if (opts.SelectMatchedElements && hostIds.Count > 0)
+                                {
+                                    uidoc.ShowElements(hostIds);
+                                }
+                            }
+                            catch
+                            {
+                                if (opts.SelectMatchedElements && hostIds.Count > 0)
+                                {
+                                    try { uidoc.ShowElements(hostIds); } catch { }
+                                }
+                            }
                         }
+
                     }
-                    else
+                    finally
                     {
-                        // Zoom 3D only (Keep or Clear Section Box): frame target zone directly.
-                        try
-                        {
-                            if (activeUiView != null)
-                            {
-                                activeUiView.ZoomAndCenterRectangle(targetSectionBox.Min, targetSectionBox.Max);
-                            }
-                            else if (opts.SelectMatchedElements && hostIds.Count > 0)
-                            {
-                                uidoc.ShowElements(hostIds);
-                            }
-                        }
-                        catch
-                        {
-                            if (opts.SelectMatchedElements && hostIds.Count > 0)
-                            {
-                                try { uidoc.ShowElements(hostIds); } catch { }
-                            }
-                        }
+                        foreach (var view in uiViews)
+                            view.Dispose();
                     }
 
                     try
@@ -950,6 +971,28 @@ namespace BIMIssueManager.AddIn.Revit.Spatial
             };
         }
 
+        private static void ZoomToViewAlignedBounds(UIView uiView, View3D view, BoundingBoxXYZ box)
+        {
+            var right = view.RightDirection.Normalize();
+            var up = view.UpDirection.Normalize();
+            var transform = box.Transform;
+            var center = transform.OfPoint(box.Min.Add(box.Max).Multiply(0.5));
+            var width = 0.0;
+            var height = 0.0;
+            for (var corner = 0; corner < 8; corner++)
+            {
+                var point = new XYZ((corner & 1) == 0 ? box.Min.X : box.Max.X,
+                    (corner & 2) == 0 ? box.Min.Y : box.Max.Y,
+                    (corner & 4) == 0 ? box.Min.Z : box.Max.Z);
+                var offset = transform.OfPoint(point).Subtract(center);
+                width = Math.Max(width, Math.Abs(offset.DotProduct(right)));
+                height = Math.Max(height, Math.Abs(offset.DotProduct(up)));
+            }
+
+            var diagonal = right.Multiply(Math.Max(width, 0.1)).Add(up.Multiply(Math.Max(height, 0.1)));
+            uiView.ZoomAndCenterRectangle(center.Subtract(diagonal), center.Add(diagonal));
+        }
+
         private SpatialBoundingBox3D? GetModelExtentsInternalFeet(Document doc)
         {
             if (doc == null)
@@ -988,12 +1031,12 @@ namespace BIMIssueManager.AddIn.Revit.Spatial
                 var maxX = double.NegativeInfinity;
                 var maxY = double.NegativeInfinity;
                 var maxZ = double.NegativeInfinity;
-                var inspected = 0;
                 var foundAny = false;
 
-                foreach (var elem in new FilteredElementCollector(doc).WherePasses(filter).WhereElementIsNotElementType())
+                using var collector = new FilteredElementCollector(doc);
+                foreach (var elem in collector.WherePasses(filter).WhereElementIsNotElementType())
                 {
-                    var box = elem?.get_BoundingBox(null);
+                    using var box = elem?.get_BoundingBox(null);
                     if (box == null)
                     {
                         continue;
@@ -1007,11 +1050,6 @@ namespace BIMIssueManager.AddIn.Revit.Spatial
                     if (box.Max.Y > maxY) maxY = box.Max.Y;
                     if (box.Max.Z > maxZ) maxZ = box.Max.Z;
 
-                    inspected++;
-                    if (inspected >= 1200)
-                    {
-                        break;
-                    }
                 }
 
                 if (!foundAny)
@@ -1039,111 +1077,132 @@ namespace BIMIssueManager.AddIn.Revit.Spatial
         public void UpdatePushpins(IReadOnlyList<Issue> visibleIssues, Guid? selectedIssueId)
         {
             var issuesCopy = visibleIssues != null ? visibleIssues.ToList() : new List<Issue>();
+            lock (_pushpinUpdateGate)
+            {
+                var alreadyQueued = _pendingPushpinUpdate.HasValue;
+                _pendingPushpinUpdate = (_activeDocKey, issuesCopy, selectedIssueId);
+                if (alreadyQueued)
+                    return;
+            }
             _queue.Enqueue(uiApp =>
             {
-                var uidoc = uiApp?.ActiveUIDocument;
-                var doc = uidoc?.Document;
-                if (doc == null || doc.IsFamilyDocument)
+                (string DocumentKey, List<Issue> Issues, Guid? SelectedIssueId) update;
+                lock (_pushpinUpdateGate)
                 {
-                    _pushpinServer.SetMarkers(Array.Empty<PushpinMarker3D>());
-                    return;
+                    update = _pendingPushpinUpdate.Value;
+                    _pendingPushpinUpdate = null;
                 }
-
-                var modelExtents = GetModelExtentsInternalFeet(doc);
-                _pushpinServer.SetModelExtents(modelExtents);
-                var matchedPass = new List<(Issue Issue, BoundingBoxXYZ Bounds)>(issuesCopy.Count);
-                var unmatchedPass = new List<Issue>(issuesCopy.Count);
-
-                foreach (var issue in issuesCopy)
-                {
-                    if (issue == null)
-                    {
-                        continue;
-                    }
-
-                    var located = RevitElementLocator.LocateElements(doc, issue.ElementRefs);
-                    var bounds = RevitElementLocator.CombineWorldBoundingBoxes(located);
-                    if (bounds != null)
-                    {
-                        matchedPass.Add((issue, bounds));
-                    }
-                    else
-                    {
-                        unmatchedPass.Add(issue);
-                    }
-                }
-
-                var markers = new List<PushpinMarker3D>(issuesCopy.Count);
-
-                // Pass 1: Issues matching active model elements (also populates calibration delta if needed)
-                foreach (var item in matchedPass)
-                {
-                    if (!TryResolveBestPinInternalFeet(
-                        doc,
-                        item.Issue,
-                        item.Bounds,
-                        modelExtents,
-                        out var pinFeet,
-                        out _,
-                        out _,
-                        out _))
-                    {
-                        continue;
-                    }
-
-                    markers.Add(new PushpinMarker3D(
-                        item.Issue.Id,
-                        item.Issue.DisplayId,
-                        item.Issue.Status,
-                        item.Issue.Priority,
-                        pinFeet,
-                        selectedIssueId.HasValue && item.Issue.Id == selectedIssueId.Value));
-                }
-
-                // Pass 2: Cross-discipline / pin-only issues
-                foreach (var issue in unmatchedPass)
-                {
-                    if (!TryResolveBestPinInternalFeet(
-                        doc,
-                        issue,
-                        null,
-                        modelExtents,
-                        out var pinFeet,
-                        out _,
-                        out _,
-                        out _))
-                    {
-                        continue;
-                    }
-
-                    markers.Add(new PushpinMarker3D(
-                        issue.Id,
-                        issue.DisplayId,
-                        issue.Status,
-                        issue.Priority,
-                        pinFeet,
-                        selectedIssueId.HasValue && issue.Id == selectedIssueId.Value));
-                }
-
-                _pushpinServer.SetMarkers(markers);
-                try
-                {
-                    LastActiveViewWasRealistic = uidoc.ActiveView is View3D activeV3d
-                        && IsRealisticDisplayStyle(activeV3d.DisplayStyle);
-                }
-                catch
-                {
-                    LastActiveViewWasRealistic = false;
-                }
-
-                try
-                {
-                    uidoc.RefreshActiveView();
-                }
-                catch
-                {
-                }
+                ApplyPushpinUpdate(uiApp, update.DocumentKey, update.Issues, update.SelectedIssueId);
             });
+        }
+
+        private void ApplyPushpinUpdate(UIApplication uiApp, string documentKey, List<Issue> issuesCopy, Guid? selectedIssueId)
+        {
+            var uidoc = uiApp?.ActiveUIDocument;
+            var doc = uidoc?.Document;
+            if (doc == null || doc.IsFamilyDocument)
+            {
+                _pushpinServer.SetMarkers(Array.Empty<PushpinMarker3D>());
+                return;
+            }
+            if (!string.Equals(documentKey, GetDocCacheKey(doc), StringComparison.OrdinalIgnoreCase))
+                return;
+
+            var modelExtents = GetModelExtentsInternalFeet(doc);
+            _pushpinServer.SetModelExtents(modelExtents);
+            var matchedPass = new List<(Issue Issue, BoundingBoxXYZ Bounds)>(issuesCopy.Count);
+            var unmatchedPass = new List<Issue>(issuesCopy.Count);
+            var links = RevitElementLocator.CollectLinks(doc);
+
+            foreach (var issue in issuesCopy)
+            {
+                if (issue == null)
+                {
+                    continue;
+                }
+
+                var located = RevitElementLocator.LocateElements(doc, issue.ElementRefs, links);
+                var bounds = RevitElementLocator.CombineWorldBoundingBoxes(located);
+                if (bounds != null)
+                {
+                    matchedPass.Add((issue, bounds));
+                }
+                else
+                {
+                    unmatchedPass.Add(issue);
+                }
+            }
+
+            var markers = new List<PushpinMarker3D>(issuesCopy.Count);
+
+            // Pass 1: Issues matching active model elements (also populates calibration delta if needed)
+            foreach (var item in matchedPass)
+            {
+                if (!TryResolveBestPinInternalFeet(
+                    doc,
+                    item.Issue,
+                    item.Bounds,
+                    modelExtents,
+                    out var pinFeet,
+                    out _,
+                    out _,
+                    out _))
+                {
+                    continue;
+                }
+
+                markers.Add(new PushpinMarker3D(
+                    item.Issue.Id,
+                    item.Issue.DisplayId,
+                    item.Issue.Status,
+                    item.Issue.Priority,
+                    pinFeet,
+                    selectedIssueId.HasValue && item.Issue.Id == selectedIssueId.Value));
+            }
+
+            // Pass 2: Cross-discipline / pin-only issues
+            foreach (var issue in unmatchedPass)
+            {
+                if (!TryResolveBestPinInternalFeet(
+                    doc,
+                    issue,
+                    null,
+                    modelExtents,
+                    out var pinFeet,
+                    out _,
+                    out _,
+                    out _))
+                {
+                    continue;
+                }
+
+                markers.Add(new PushpinMarker3D(
+                    issue.Id,
+                    issue.DisplayId,
+                    issue.Status,
+                    issue.Priority,
+                    pinFeet,
+                    selectedIssueId.HasValue && issue.Id == selectedIssueId.Value));
+            }
+
+            _pushpinServer.SetMarkers(markers);
+            try
+            {
+                LastActiveViewWasRealistic = uidoc.ActiveView is View3D activeV3d
+                    && IsRealisticDisplayStyle(activeV3d.DisplayStyle);
+            }
+            catch
+            {
+                LastActiveViewWasRealistic = false;
+            }
+
+            try
+            {
+                uidoc.RefreshActiveView();
+            }
+            catch
+            {
+            }
         }
 
         public void SetPushpinsEnabled(bool enabled, Action<bool> onCompleted = null)
@@ -1171,14 +1230,14 @@ namespace BIMIssueManager.AddIn.Revit.Spatial
             return style == DisplayStyle.Realistic || style == DisplayStyle.RealisticWithEdges;
         }
 
-        public void PickPushpinInViewport(Action<Guid?> onIssuePicked)
+        public void PickPushpinInViewport(Action<HostPinPickResult> onIssuePicked)
         {
             _queue.Enqueue(uiApp =>
             {
                 var uidoc = uiApp?.ActiveUIDocument;
                 if (uidoc?.Document == null)
                 {
-                    onIssuePicked?.Invoke(null);
+                    onIssuePicked?.Invoke(new HostPinPickResult(null));
                     return;
                 }
 
@@ -1196,31 +1255,102 @@ namespace BIMIssueManager.AddIn.Revit.Spatial
 
                 try
                 {
-                    var picked = uidoc.Selection.PickPoint(
-                        ObjectSnapTypes.Points | ObjectSnapTypes.Nearest,
-                        Loc.Get("Revit.PickPinStatusPrompt"));
-                    var matchId = RevitCoordinateMath.FindNearestPushpin(
-                        _pushpinServer.GetMarkersSnapshot(),
-                        new SpatialPoint3D(picked.X, picked.Y, picked.Z));
-                    onIssuePicked?.Invoke(matchId);
+                    var prompt = Loc.Get("Revit.PickPinStatusPrompt");
+                    var view = uidoc.ActiveView as View3D;
+                    var picked = view != null && !view.IsPerspective
+                        ? PickOnViewPlaneOrElement(uidoc, view, prompt)
+                        : uidoc.Selection.PickObject(ObjectType.PointOnElement, prompt)?.GlobalPoint;
+                    var matchId = picked == null ? null : FindPushpinAtPick(uidoc.ActiveView, picked);
+                    onIssuePicked?.Invoke(new HostPinPickResult(matchId));
                 }
                 catch (Autodesk.Revit.Exceptions.OperationCanceledException)
                 {
-                    onIssuePicked?.Invoke(null);
+                    onIssuePicked?.Invoke(new HostPinPickResult(null, canceled: true));
                 }
                 catch
                 {
-                    onIssuePicked?.Invoke(null);
+                    onIssuePicked?.Invoke(new HostPinPickResult(null));
                 }
             });
         }
 
+        private static XYZ PickOnViewPlaneOrElement(UIDocument uidoc, View3D view, string prompt)
+        {
+            var doc = uidoc.Document;
+            using (var group = new TransactionGroup(doc, "BIM Issue Manager Pick Pin"))
+            {
+                try
+                {
+                    if (group.Start() == TransactionStatus.Started)
+                    {
+                        using var transaction = new Transaction(doc, "Set temporary pick plane");
+                        if (transaction.Start() == TransactionStatus.Started)
+                        {
+                            var orientation = view.GetOrientation();
+                            var origin = orientation.EyePosition.Add(orientation.ForwardDirection.Multiply(10));
+                            using var plane = Plane.CreateByNormalAndOrigin(orientation.ForwardDirection, origin);
+                            view.SketchPlane = SketchPlane.Create(doc, plane);
+                            if (transaction.Commit() == TransactionStatus.Committed)
+                                return uidoc.Selection.PickPoint(ObjectSnapTypes.None, prompt);
+                        }
+                    }
+                }
+                catch (Autodesk.Revit.Exceptions.OperationCanceledException) { throw; }
+                catch (Autodesk.Revit.Exceptions.ApplicationException) { }
+                finally
+                {
+                    if (group.GetStatus() == TransactionStatus.Started)
+                        group.RollBack();
+                }
+            }
+
+            return uidoc.Selection.PickObject(ObjectType.PointOnElement, prompt)?.GlobalPoint;
+        }
+
+        private Guid? FindPushpinAtPick(View view, XYZ point)
+        {
+            var view3D = view as View3D;
+            var eye = view3D?.IsPerspective == true ? view3D.GetOrientation().EyePosition : null;
+            var origin = eye ?? point;
+            var direction = (eye == null ? view.ViewDirection.Negate() : point.Subtract(eye)).Normalize();
+            var settings = Loc.GetCurrentSettings();
+            var up = settings.PinBillboardFaceCamera ? view.UpDirection.Normalize() : XYZ.BasisZ;
+            var scale = settings.GetPinScaleMultiplier();
+            var bestDistance = 0.45 * scale;
+            Guid? match = null;
+            foreach (var marker in _pushpinServer.GetMarkersSnapshot())
+            {
+                var anchor = new XYZ(marker.PositionFeet.X, marker.PositionFeet.Y, marker.PositionFeet.Z);
+                var offset = anchor.Subtract(origin);
+                var depth = offset.DotProduct(direction);
+                if (eye != null && depth <= 0)
+                    continue;
+                var across = offset.Subtract(direction.Multiply(depth));
+                var projectedUp = up.Subtract(direction.Multiply(up.DotProduct(direction)));
+                var upLengthSq = projectedUp.DotProduct(projectedUp);
+                var rise = upLengthSq > 1e-8 ? Math.Max(0, Math.Min(0.85 * scale, -across.DotProduct(projectedUp) / upLengthSq)) : 0;
+                var distance = across.Add(projectedUp.Multiply(rise)).GetLength();
+                if (distance < bestDistance)
+                {
+                    bestDistance = distance;
+                    match = marker.IssueId;
+                }
+            }
+            return match;
+        }
+
         public void CaptureActiveViewSnapshot(Action<string, string> onCapturedTempPngPath)
         {
+            var targetKey = _activeDocKey;
             _queue.Enqueue(uiApp =>
             {
                 var uidoc = uiApp?.ActiveUIDocument;
                 var doc = uidoc?.Document;
+                if (doc != null && !string.Equals(targetKey, GetDocCacheKey(doc), StringComparison.OrdinalIgnoreCase))
+                {
+                    onCapturedTempPngPath?.Invoke(null, null);
+                    return;
+                }
                 if (doc == null || uidoc.ActiveView == null)
                 {
                     onCapturedTempPngPath?.Invoke(null, "Open a Revit 3D view before capturing a snapshot.");

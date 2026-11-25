@@ -144,6 +144,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.Activity
             var hasCreated = false;
             var hasStatus = false;
             var hasComment = false;
+            var hasUpdate = false;
 
             foreach (var item in activities)
             {
@@ -163,6 +164,9 @@ namespace BIMIssueManager.AddIn.Infrastructure.Activity
                     case TeamActivityKind.CommentAdded:
                         hasComment = true;
                         break;
+                    case TeamActivityKind.Updated:
+                        hasUpdate = true;
+                        break;
                 }
             }
 
@@ -181,7 +185,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.Activity
                 return IssueUnreadBadgeKind.CommentAdded;
             }
 
-            return IssueUnreadBadgeKind.None;
+            return hasUpdate ? IssueUnreadBadgeKind.Updated : IssueUnreadBadgeKind.None;
         }
 
         public bool MarkIssueRead(Guid issueId, DateTime? upToUtc = null)

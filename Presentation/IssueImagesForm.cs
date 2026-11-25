@@ -1084,15 +1084,16 @@ namespace BIMIssueManager.AddIn.Presentation
 
                 try
                 {
+                    Guid updatedId;
                     using (var annotatedImage = drawingForm.ResultImage)
                     {
-                        _imageService.ReplaceImage(
+                        updatedId = _imageService.ReplaceImage(
                             _issue.Id,
                             image,
                             annotatedImage);
                     }
 
-                    LoadImages(image.Id);
+                    LoadImages(updatedId);
                     _statusLabel.Text = Loc.Text("Image updated.", "อัปเดตรูปภาพแล้ว");
                 }
                 catch (Exception exception) when (IsImageOperationError(exception))
@@ -1209,10 +1210,11 @@ namespace BIMIssueManager.AddIn.Presentation
             var image = _paintWatchImage;
             try
             {
+                Guid updatedId;
                 using (var edited = new Bitmap(_paintWatchPath))
-                    _imageService.ReplaceImage(_issue.Id, image, edited, _paintEditId);
+                    updatedId = _imageService.ReplaceImage(_issue.Id, image, edited, _paintEditId);
                 StopPaintWatch();
-                LoadImages(image.Id);
+                LoadImages(updatedId);
                 _statusLabel.Text = Loc.Text("Image updated in Paint.", "อัปเดตรูปภาพจาก Paint แล้ว");
             }
             catch (Exception exception) when (IsImageOperationError(exception))

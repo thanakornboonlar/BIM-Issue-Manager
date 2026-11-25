@@ -129,6 +129,7 @@ namespace BIMIssueManager.AddIn.Domain
     {
         public Guid Id { get; set; }
         public string ArchivePath { get; set; } = string.Empty;
+        public int? DisplayOrder { get; set; }
         public DateTime CreatedAtUtc { get; set; } = DateTime.UtcNow;
     }
 
@@ -144,9 +145,18 @@ namespace BIMIssueManager.AddIn.Domain
     internal sealed class SyncIssueRecord
     {
         public Issue Issue { get; set; }
+        internal bool HasWatchers { get; set; } = true;
+        internal bool HasCustomFieldValues { get; set; } = true;
+        internal bool HasViewpoint { get; set; } = true;
+        internal bool HasRawPin { get; set; } = true;
+        internal bool HasCanonicalPin { get; set; } = true;
+        internal bool HasCamera { get; set; } = true;
+        internal bool HasElementRefs { get; set; } = true;
         public IList<IssueComment> Comments { get; set; } = new List<IssueComment>();
         public IList<SyncImageEntry> Images { get; set; } = new List<SyncImageEntry>();
         public IList<SyncAttachmentEntry> Attachments { get; set; } = new List<SyncAttachmentEntry>();
+        public ISet<Guid> DeletedImageIds { get; } = new HashSet<Guid>();
+        public ISet<Guid> DeletedAttachmentIds { get; } = new HashSet<Guid>();
         public IList<IssueHistoryEntry> History { get; set; } = new List<IssueHistoryEntry>();
     }
 
@@ -167,6 +177,7 @@ namespace BIMIssueManager.AddIn.Domain
         public IList<CustomFieldDefinition> CustomFields { get; set; } = new List<CustomFieldDefinition>();
         public IList<SyncIssueRecord> Issues { get; set; } = new List<SyncIssueRecord>();
         public IList<DeletedIssueTombstone> Tombstones { get; set; } = new List<DeletedIssueTombstone>();
+        public IDictionary<Guid, DateTime> HiddenIssues { get; } = new Dictionary<Guid, DateTime>();
     }
 
     internal sealed class SyncFieldDiff
@@ -223,6 +234,7 @@ namespace BIMIssueManager.AddIn.Domain
 
     internal sealed class SyncMergeResult
     {
+        public int LocalResolutions { get; set; }
         public int AddedCount { get; set; }
         public int UpdatedCount { get; set; }
         public int DeletedCount { get; set; }

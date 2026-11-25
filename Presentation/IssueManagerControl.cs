@@ -1188,10 +1188,7 @@ namespace BIMIssueManager.AddIn.Presentation
             try
             {
                 var snapshots = ClashIntegrationService.CaptureLiveClashSnapshots(document);
-                if (snapshots.Count > 0)
-                {
-                    _database.SaveClashTestSnapshots(snapshots);
-                }
+                _database.SaveClashTestSnapshots(snapshots);
             }
             catch { }
         }
@@ -1212,7 +1209,7 @@ namespace BIMIssueManager.AddIn.Presentation
         public void OpenSettingsDialog(int initialTabIndex)
         {
             AppSettings before = Loc.GetCurrentSettings().Clone();
-            using (var dialog = new SettingsForm(initialTabIndex))
+            using (var dialog = new SettingsForm(initialTabIndex, _oneDriveSyncCoordinator?.Binding?.FolderPath))
             {
                 if (dialog.ShowDialog(this) != DialogResult.OK || dialog.ResultSettings == null)
                 {
@@ -1372,6 +1369,8 @@ namespace BIMIssueManager.AddIn.Presentation
 
                 if (_issuesGrid != null)
                 {
+                    if (_issuesGrid.IsCurrentCellInEditMode)
+                        _issuesGrid.CancelEdit();
                     ApplyIssuesGridLocalization(_issuesGrid);
                     RefreshAssigneeColumnOptions();
                     _issuesGrid.Invalidate();
@@ -2274,7 +2273,7 @@ namespace BIMIssueManager.AddIn.Presentation
 
         private IList<FilterOption<string>> GetWatcherFilterOptions()
         {
-            var dirNames = (TeamDirectoryService.Load().Members ?? new List<TeamMemberEntry>())
+            var dirNames = (TeamDirectoryService.Load(_oneDriveSyncCoordinator?.Binding?.FolderPath).Members ?? new List<TeamMemberEntry>())
                 .Select(m => m?.DisplayName)
                 .Where(n => !string.IsNullOrWhiteSpace(n));
             var watchers = _allIssues
@@ -2298,7 +2297,7 @@ namespace BIMIssueManager.AddIn.Presentation
 
         private IReadOnlyList<string> GetKnownTeamMembers()
         {
-            var dirNames = TeamDirectoryService.Load().Members
+            var dirNames = TeamDirectoryService.Load(_oneDriveSyncCoordinator?.Binding?.FolderPath).Members
                 .Select(m => m.DisplayName)
                 .Where(n => !string.IsNullOrWhiteSpace(n));
             return Issue.NormalizeWatchers(
@@ -2555,6 +2554,9 @@ namespace BIMIssueManager.AddIn.Presentation
                     return null;
                 }
 
+                if (checkedList.CheckedItems.Count == checkedList.Items.Count)
+                    return Array.Empty<T>();
+
                 return checkedList.CheckedItems
                     .Cast<FilterOption<T>>()
                     .Select(option => option.Value)
@@ -2568,7 +2570,8 @@ namespace BIMIssueManager.AddIn.Presentation
             {
                 new FilterOption<string>(string.Empty, Loc.Get("Common.Unassigned"))
             };
-            options.AddRange(_availableAssignees.Select(assignee =>
+            options.AddRange(_availableAssignees.Concat(_selectedAssignees.Where(a => !string.IsNullOrEmpty(a)))
+                .Distinct(StringComparer.OrdinalIgnoreCase).Select(assignee =>
                 new FilterOption<string>(assignee, assignee)));
             return options;
         }
@@ -2686,6 +2689,7 @@ namespace BIMIssueManager.AddIn.Presentation
                 RowTemplate = { Height = 60 }
             };
 
+            grid.DataError += (sender, args) => args.ThrowException = false;
             grid.Columns.Add(new DataGridViewCheckBoxColumn
             {
                 Name = "Select",
@@ -3316,7 +3320,8 @@ namespace BIMIssueManager.AddIn.Presentation
                 row.Cells["Priority"].Value = issue.Priority;
                 row.Cells["Level"].Value = issue.Level;
                 row.Cells["Location"].Value = issue.Location;
-                row.Cells["Assignee"].Value = issue.Assignee;
+                row.Cells["Assignee"].Value = _availableAssignees.FirstOrDefault(name =>
+                    string.Equals(name, issue.Assignee, StringComparison.OrdinalIgnoreCase)) ?? string.Empty;
                 row.Cells["Due date"].Value = issue.DueDate.HasValue
                     ? (object)issue.DueDate.Value.Date
                     : null;
@@ -3396,6 +3401,8 @@ namespace BIMIssueManager.AddIn.Presentation
                 return;
             }
             var priority = (IssuePriority)priorityValue;
+            if (string.Equals(issue.Assignee, assigneeValue, StringComparison.OrdinalIgnoreCase))
+                assigneeValue = issue.Assignee;
             var dueDate = dueDateValue is DateTime
                 ? (DateTime?)((DateTime)dueDateValue).Date
                 : null;
@@ -3778,7 +3785,7 @@ namespace BIMIssueManager.AddIn.Presentation
 
         private void RefreshAssigneeFilter()
         {
-            var dirNames = TeamDirectoryService.Load().Members
+            var dirNames = TeamDirectoryService.Load(_oneDriveSyncCoordinator?.Binding?.FolderPath).Members
                 .Select(m => m.DisplayName)
                 .Where(n => !string.IsNullOrWhiteSpace(n));
             var assignees = _allIssues
@@ -3789,20 +3796,7 @@ namespace BIMIssueManager.AddIn.Presentation
                 .OrderBy(assignee => assignee, StringComparer.OrdinalIgnoreCase)
                 .ToList();
             _availableAssignees = assignees;
-            var availableAssignees = new HashSet<string>(
-                assignees,
-                StringComparer.OrdinalIgnoreCase);
-            _selectedAssignees.RemoveWhere(assignee =>
-                assignee.Length > 0 && !availableAssignees.Contains(assignee));
-
-            var assigneeOptions = new List<KeyValuePair<string, string>>
-            {
-                new KeyValuePair<string, string>(string.Empty, Loc.Get("Common.Unassigned"))
-            };
-            assigneeOptions.AddRange(assignees.Select(assignee =>
-                new KeyValuePair<string, string>(assignee, assignee)));
-            ((DataGridViewComboBoxColumn)_issuesGrid.Columns["Assignee"]).DataSource =
-                assigneeOptions;
+            RefreshAssigneeColumnOptions();
             UpdateFilterButtonText(
                 _assigneeFilter,
                 Loc.Get("Grid.Assignee"),
@@ -3837,7 +3831,7 @@ namespace BIMIssueManager.AddIn.Presentation
                 return;
             }
 
-            using (var dashboard = new DashboardForm(issues, _modelDisplayName))
+            using (var dashboard = new DashboardForm(issues, _modelDisplayName, _oneDriveSyncCoordinator?.Binding?.FolderPath))
             {
                 dashboard.ShowDialog(this);
             }
@@ -4087,12 +4081,13 @@ namespace BIMIssueManager.AddIn.Presentation
             }
 
             var issue = _bindingSource.Current as Issue;
-            if (issue == null)
-            {
-                return;
-            }
+            if (issue != null)
+                MarkIssueReadAndRefreshBadge(issue.Id);
+        }
 
-            if (_activityReadStore.MarkIssueRead(issue.Id))
+        private void MarkIssueReadAndRefreshBadge(Guid issueId)
+        {
+            if (_activityReadStore?.MarkIssueRead(issueId) == true)
             {
                 UpdateActivityButtonBadge();
                 _issueCardList?.Invalidate();
@@ -4969,7 +4964,7 @@ namespace BIMIssueManager.AddIn.Presentation
                 return;
             }
 
-            using (var dialog = new ClashSyncForm(document, _database))
+            using (var dialog = new ClashSyncForm(document, _database, CanCurrentUserChangeIssueStatus))
             {
                 if (dialog.ShowDialog(this) == DialogResult.OK && dialog.SyncedCount > 0)
                 {
@@ -6316,7 +6311,11 @@ namespace BIMIssueManager.AddIn.Presentation
                 {
                     if (mergeDialog.ShowDialog(this) == DialogResult.OK && mergeDialog.MergeResult != null)
                     {
+                        if (mergeDialog.MergeResult.LocalResolutions > 0)
+                            coordinator.MarkLocalDirtyAndSchedulePush();
                         coordinator.PullPendingNow();
+                        if (mergeDialog.MergeResult.LocalResolutions > 0)
+                            coordinator.PushPendingNow();
                         ReloadIssues();
                     }
                 }
@@ -6500,6 +6499,8 @@ namespace BIMIssueManager.AddIn.Presentation
                     {
                         if (mergeForm.ShowDialog(this) == DialogResult.OK && mergeForm.MergeResult != null)
                         {
+                            if (mergeForm.MergeResult.LocalResolutions > 0)
+                                _oneDriveSyncCoordinator?.MarkLocalDirtyAndSchedulePush();
                             ReloadIssues();
                             if (_statusInfoLabel != null)
                             {
@@ -7949,21 +7950,9 @@ namespace BIMIssueManager.AddIn.Presentation
             Issue issue,
             Viewpoint viewpoint)
         {
-            if (_database == null || document == null || issue == null || issue.HasPinPosition)
+            if (_database == null || document == null || issue == null || issue.HasPinPosition || issue.HasPinMeters)
             {
                 return;
-            }
-
-            if (viewpoint == null && document.ActiveView != null && !document.ActiveView.IsDisposed)
-            {
-                try
-                {
-                    viewpoint = document.ActiveView.CreateViewpointCopy();
-                }
-                catch
-                {
-                    return;
-                }
             }
 
             Units units = !document.IsClear ? document.Units : Units.Meters;
@@ -7974,7 +7963,8 @@ namespace BIMIssueManager.AddIn.Presentation
                 out double py,
                 out double pz,
                 out hitItem,
-                out _))
+                out _,
+                useCurrentSelection: false))
             {
                 if (!IssuePinOverlayStore.TryComputeViewpointFocusPoint(
                     viewpoint,
@@ -8022,8 +8012,9 @@ namespace BIMIssueManager.AddIn.Presentation
                 pins = pins.Where(issue => issue != null && issue.IsPublished).ToList();
             }
 
-            IssuePinOverlayStore.SetPins(pins);
-            IssuePinOverlayStore.RequestOverlayRedraw(GetActiveDocumentForModel(false));
+            var document = GetActiveDocumentForModel(false);
+            IssuePinOverlayStore.SetPins(pins, document != null && !document.IsClear ? document.Units : Units.Meters);
+            IssuePinOverlayStore.RequestOverlayRedraw(document);
         }
 
         public void SelectIssueFromPin(Guid issueId)
@@ -8042,6 +8033,7 @@ namespace BIMIssueManager.AddIn.Presentation
             int index = FindIssueIndexInBindingSource(issueId);
             if (index < 0 && _allIssues.Any(item => item.Id == issueId))
             {
+                MarkIssueReadAndRefreshBadge(issueId);
                 ResetFiltersSilently();
                 ApplyFilters(issueId);
                 RefreshSavedViewsBar();
@@ -8052,6 +8044,8 @@ namespace BIMIssueManager.AddIn.Presentation
             {
                 return;
             }
+
+            MarkIssueReadAndRefreshBadge(issueId);
 
             if (_bindingSource.Current is Issue current && current.Id == issueId)
             {
@@ -8299,7 +8293,8 @@ namespace BIMIssueManager.AddIn.Presentation
 
             try
             {
-                using (var dialog = new IssueAttachmentsForm(issue, _attachmentService))
+                using (var dialog = new IssueAttachmentsForm(issue, _attachmentService,
+                    viewOnly: _database == null || _database.IsReadOnly || !CanCurrentUserChangeIssueStatus(issue)))
                 {
                     dialog.ShowDialog(this);
                 }
@@ -8908,6 +8903,9 @@ namespace BIMIssueManager.AddIn.Presentation
                 RunStorageAction(() =>
                 {
                     _database.Update(dialog.ResultIssue);
+                    AttachEditorFiles(dialog.ResultIssue.Id, dialog.PendingAttachmentPaths);
+                    foreach (var attachment in dialog.PendingAttachmentRemovals)
+                        _attachmentService.RemoveAttachment(dialog.ResultIssue.Id, attachment);
                     TrySyncIssueToClashDetective(dialog.ResultIssue);
                     AttachEditorImages(
                         dialog.ResultIssue.Id,

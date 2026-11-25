@@ -30,9 +30,18 @@ namespace BIMIssueManager.AddIn.Revit.Spatial
 
     internal static class RevitElementLocator
     {
+        internal static IReadOnlyList<(RevitLinkInstance Instance, Document Doc, Transform Transform)> CollectLinks(Document hostDoc)
+        {
+            using var collector = new FilteredElementCollector(hostDoc);
+            return collector.OfClass(typeof(RevitLinkInstance)).Cast<RevitLinkInstance>()
+                .Select(link => (Instance: link, Doc: link.GetLinkDocument(), Transform: link.GetTotalTransform()))
+                .Where(link => link.Doc != null).ToList();
+        }
+
         public static IReadOnlyList<LocatedRevitElement> LocateElements(
             Document hostDoc,
-            IReadOnlyList<IssueElementRef> refs)
+            IReadOnlyList<IssueElementRef> refs,
+            IReadOnlyList<(RevitLinkInstance Instance, Document Doc, Transform Transform)> linkInstances = null)
         {
             var results = new List<LocatedRevitElement>();
             if (hostDoc == null || refs == null || refs.Count == 0)
@@ -41,17 +50,7 @@ namespace BIMIssueManager.AddIn.Revit.Spatial
             }
 
             var hostNames = new[] { hostDoc.Title, hostDoc.PathName };
-            var linkInstances = new FilteredElementCollector(hostDoc)
-                .OfClass(typeof(RevitLinkInstance))
-                .Cast<RevitLinkInstance>()
-                .Select(link => new
-                {
-                    Instance = link,
-                    Doc = link.GetLinkDocument(),
-                    Transform = link.GetTotalTransform()
-                })
-                .Where(x => x.Doc != null)
-                .ToList();
+            linkInstances ??= CollectLinks(hostDoc);
 
             var seenKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 

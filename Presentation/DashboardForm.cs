@@ -53,11 +53,13 @@ namespace BIMIssueManager.AddIn.Presentation
         {
         }
 
-        public DashboardForm(IList<Issue> issues, string modelDisplayName)
+        public DashboardForm(IList<Issue> issues, string modelDisplayName, string teamSyncFolder = null)
         {
-            _issues = issues ?? throw new ArgumentNullException(nameof(issues));
+            if (issues == null)
+                throw new ArgumentNullException(nameof(issues));
+            _issues = issues.Where(issue => issue != null && issue.IsPublished).ToList();
             _modelDisplayName = modelDisplayName;
-            _teamMembers = TeamDirectoryService.Load().Members ?? new List<TeamMemberEntry>();
+            _teamMembers = TeamDirectoryService.Load(teamSyncFolder).Members ?? new List<TeamMemberEntry>();
 
             Text = Loc.Get("Dash.WindowTitle");
             StartPosition = FormStartPosition.CenterParent;
@@ -179,7 +181,8 @@ namespace BIMIssueManager.AddIn.Presentation
             {
                 case DrillFilterKind.Status:
                     return query
-                        .Where(issue => string.Equals(issue.Status.ToString(), _drillValue, StringComparison.OrdinalIgnoreCase))
+                        .Where(issue => _drillValue == "InProgressGroup" ? IsInProgressGroup(issue) :
+                            string.Equals(issue.Status.ToString(), _drillValue, StringComparison.OrdinalIgnoreCase))
                         .ToList();
                 case DrillFilterKind.Priority:
                     return query
@@ -190,9 +193,10 @@ namespace BIMIssueManager.AddIn.Presentation
                         .Where(issue => MatchesGroupedKey(issue.RootCause, "Unspecified", _drillValue, excludeDimension, query, i => i.RootCause))
                         .ToList();
                 case DrillFilterKind.Assignee:
-                    return query
-                        .Where(issue => MatchesGroupedKey(ResolveAssigneeGroupKey(issue.Assignee), "Unassigned", _drillValue, excludeDimension, query, i => ResolveAssigneeGroupKey(i.Assignee)))
-                        .ToList();
+                    if (string.Equals(_drillValue, "Other", StringComparison.OrdinalIgnoreCase))
+                        return RankAssigneeGroups(query).Skip(6).SelectMany(group => group).ToList();
+                    return query.Where(issue => string.Equals(ResolveAssigneeGroupKey(issue.Assignee), _drillValue,
+                        StringComparison.OrdinalIgnoreCase)).ToList();
                 case DrillFilterKind.Level:
                     return query
                         .Where(issue => string.Equals(NormalizeLabel(issue.Level, "Unspecified"), _drillValue, StringComparison.OrdinalIgnoreCase))
@@ -226,6 +230,15 @@ namespace BIMIssueManager.AddIn.Presentation
                 StringComparer.OrdinalIgnoreCase);
             return !topFive.Contains(normalized);
         }
+
+        private static bool IsInProgressGroup(Issue issue) => issue.Status == IssueStatus.InProgress ||
+            issue.Status == IssueStatus.Pending || issue.Status == IssueStatus.InReview;
+
+        private IEnumerable<IGrouping<string, Issue>> RankAssigneeGroups(IEnumerable<Issue> issues) => issues
+            .GroupBy(issue => ResolveAssigneeGroupKey(issue.Assignee), StringComparer.OrdinalIgnoreCase)
+            .OrderByDescending(group => group.Count(issue => issue.Status == IssueStatus.Open || IsInProgressGroup(issue)))
+            .ThenByDescending(group => group.Count())
+            .ThenBy(group => group.Key, StringComparer.OrdinalIgnoreCase);
 
         private void ToggleDrillFilter(DrillFilterKind kind, string value)
         {
@@ -369,6 +382,7 @@ namespace BIMIssueManager.AddIn.Presentation
             AddSourcePillButton(sourceFlow, Loc.Source(IssueSourceType.Clash), IssueSourceType.Clash, _issues.Count(i => i.SourceType == IssueSourceType.Clash));
             AddSourcePillButton(sourceFlow, Loc.Source(IssueSourceType.Viewpoint), IssueSourceType.Viewpoint, _issues.Count(i => i.SourceType == IssueSourceType.Viewpoint));
             AddSourcePillButton(sourceFlow, Loc.Source(IssueSourceType.Manual), IssueSourceType.Manual, _issues.Count(i => i.SourceType == IssueSourceType.Manual));
+            AddSourcePillButton(sourceFlow, Loc.Source(IssueSourceType.Bcf), IssueSourceType.Bcf, _issues.Count(i => i.SourceType == IssueSourceType.Bcf));
             rightControls.Controls.Add(sourceFlow);
 
             if (_drillKind != DrillFilterKind.None)
@@ -470,10 +484,7 @@ namespace BIMIssueManager.AddIn.Presentation
             IList<Issue> issues = GetFilteredIssues();
             int total = issues.Count;
             int openCount = issues.Count(i => i.Status == IssueStatus.Open);
-            int inProgCount = issues.Count(i =>
-                i.Status == IssueStatus.InProgress
-                || i.Status == IssueStatus.Pending
-                || i.Status == IssueStatus.InReview);
+            int inProgCount = issues.Count(IsInProgressGroup);
             int closedCount = issues.Count(i => i.Status == IssueStatus.Closed);
             int doneCount = closedCount;
             int resRate = total > 0 ? (int)Math.Round(100.0 * doneCount / total) : 0;
@@ -484,11 +495,12 @@ namespace BIMIssueManager.AddIn.Presentation
             int clashCount = issues.Count(i => i.SourceType == IssueSourceType.Clash);
             int vpCount = issues.Count(i => i.SourceType == IssueSourceType.Viewpoint);
             int manualCount = issues.Count(i => i.SourceType == IssueSourceType.Manual);
+            int bcfCount = issues.Count(i => i.SourceType == IssueSourceType.Bcf);
 
             row.Controls.Add(CreateKpiCard(
                 Loc.Get("Dash.KpiTotal"),
                 total.ToString(CultureInfo.CurrentCulture),
-                Loc.Format("Dash.KpiTotalSub", clashCount, vpCount, manualCount),
+                Loc.Format("Dash.KpiTotalSub", clashCount, vpCount, manualCount, bcfCount),
                 UiTheme.Brand,
                 isLast: false,
                 progressPercent: null,
@@ -517,7 +529,7 @@ namespace BIMIssueManager.AddIn.Presentation
                 UiTheme.Warn,
                 isLast: false,
                 progressPercent: null,
-                onClick: () => ToggleDrillFilter(DrillFilterKind.Status, IssueStatus.InProgress.ToString())), 2, 0);
+                onClick: () => ToggleDrillFilter(DrillFilterKind.Status, "InProgressGroup")), 2, 0);
 
             row.Controls.Add(CreateKpiCard(
                 Loc.Get("Dash.KpiResolution"),
@@ -718,7 +730,8 @@ namespace BIMIssueManager.AddIn.Presentation
                     "Dash.SourceMixFooter",
                     activeIssues.Count(i => i.SourceType == IssueSourceType.Clash),
                     activeIssues.Count(i => i.SourceType == IssueSourceType.Viewpoint),
-                    activeIssues.Count(i => i.SourceType == IssueSourceType.Manual)),
+                    activeIssues.Count(i => i.SourceType == IssueSourceType.Manual),
+                    activeIssues.Count(i => i.SourceType == IssueSourceType.Bcf)),
                 TextAlign = ContentAlignment.BottomLeft
             };
 
@@ -990,22 +1003,15 @@ namespace BIMIssueManager.AddIn.Presentation
 
             var cardLayout = CreateAnalyticsCardShell(Loc.Get("Dash.AssigneeCardTitle"), legendFlow, isLastColumn: false, out Control card);
 
-            var grouped = scope
-                .GroupBy(i => ResolveAssigneeGroupKey(i.Assignee), StringComparer.OrdinalIgnoreCase)
+            var grouped = RankAssigneeGroups(scope)
                 .Select(g => new
                 {
                     Name = g.Key,
                     Open = g.Count(i => i.Status == IssueStatus.Open),
-                    InProgress = g.Count(i =>
-                        i.Status == IssueStatus.InProgress
-                        || i.Status == IssueStatus.Pending
-                        || i.Status == IssueStatus.InReview),
+                    InProgress = g.Count(IsInProgressGroup),
                     Done = g.Count(i => i.Status == IssueStatus.Closed),
                     Total = g.Count()
                 })
-                .OrderByDescending(g => g.Open + g.InProgress)
-                .ThenByDescending(g => g.Total)
-                .ThenBy(g => g.Name, StringComparer.OrdinalIgnoreCase)
                 .ToList();
 
             TableLayoutPanel rowsStack = CreateVerticalRowStack();
@@ -1624,6 +1630,9 @@ namespace BIMIssueManager.AddIn.Presentation
             {
                 return IssueStatusDisplay.GetDisplayName(st);
             }
+
+            if (kind == DrillFilterKind.Status && rawValue == "InProgressGroup")
+                return Loc.Get("Dash.KpiInProgress");
 
             if (kind == DrillFilterKind.Priority && Enum.TryParse(rawValue, true, out IssuePriority pr))
             {

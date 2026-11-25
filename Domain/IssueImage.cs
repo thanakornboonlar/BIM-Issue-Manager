@@ -8,12 +8,14 @@ namespace BIMIssueManager.AddIn.Domain
         public Guid IssueId { get; }
         public string RelativePath { get; }
         public DateTime CreatedAtUtc { get; }
+        public int DisplayOrder { get; }
 
         internal IssueImage(
             Guid id,
             Guid issueId,
             string relativePath,
-            DateTime createdAtUtc)
+            DateTime createdAtUtc,
+            int displayOrder = 0)
         {
             if (id == Guid.Empty)
             {
@@ -39,6 +41,7 @@ namespace BIMIssueManager.AddIn.Domain
             IssueId = issueId;
             RelativePath = relativePath;
             CreatedAtUtc = createdAtUtc;
+            DisplayOrder = displayOrder;
         }
     }
 }

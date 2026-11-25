@@ -121,10 +121,14 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
                             UndoRestore(database, stage, intent == "restore-with-files", fence);
                         else
                         {
-                            if (new FileInfo(validated).Length != 3 || File.ReadAllText(validated) != "v18" ||
+                            var validatedMarker = new FileInfo(validated).Length <= 8 ? File.ReadAllText(validated) : string.Empty;
+                            if (!validatedMarker.StartsWith("v", StringComparison.Ordinal) ||
+                                !int.TryParse(validatedMarker.Substring(1), NumberStyles.None, CultureInfo.InvariantCulture, out var schema) ||
+                                schema < 18 || schema > IssueDatabase.CurrentSchemaVersion ||
+                                validatedMarker != "v" + schema.ToString(CultureInfo.InvariantCulture) ||
                                 !Exists(database) || !Exists(Path.Combine(dir, "attachments")))
                                 throw new InvalidDataException("Cannot confirm installed restore. Preserve " + stage);
-                            Backup.IssueBackupService.ValidateDatabase(database, IssueDatabase.CurrentSchemaVersion);
+                            Backup.IssueBackupService.ValidateDatabase(database, schema);
                             Backup.IssueBackupService.ValidateAttachmentReferences(database, Path.Combine(dir, "attachments"));
                         }
                     }

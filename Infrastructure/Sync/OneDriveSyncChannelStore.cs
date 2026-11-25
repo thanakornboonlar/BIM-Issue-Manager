@@ -155,13 +155,30 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
                 throw new ArgumentException("A rooted OneDrive sync folder path is required.", nameof(folderPath));
             }
 
+            var binding = new OneDriveSyncBinding
+            {
+                FolderPath = folderPath,
+                ChannelId = channelId,
+                CoordinateMode = coordinateMode,
+                AutoSyncEnabled = false
+            };
+            using var coordinator = new OneDriveAutoSyncCoordinator(syncService.Database, syncService, binding,
+                modelKey, modelDisplayName, null, enableBackgroundTimers: false);
+            return coordinator.CompactChannel();
+        }
+
+        internal static int CompactProcessedPackages(string folderPath, IssueSyncService syncService,
+            string modelDisplayName, string modelKey, Guid channelId, CoordinateSystemMode coordinateMode,
+            ISet<string> processedPackages)
+        {
             EnsureChannelDirectories(folderPath);
             var packagesDir = Path.Combine(folderPath, PackagesDirectoryName);
             var snapshotsDir = Path.Combine(folderPath, SnapshotsDirectoryName);
             var archiveDir = Path.Combine(folderPath, ArchiveDirectoryName);
 
-            var existingDeltas = Directory.EnumerateFiles(packagesDir, "*.bimsync", SearchOption.TopDirectoryOnly).ToList();
-            var existingSnapshots = Directory.EnumerateFiles(snapshotsDir, "*.bimsync", SearchOption.TopDirectoryOnly).ToList();
+            var existingPackages = Directory.EnumerateFiles(packagesDir, "*.bimsync", SearchOption.TopDirectoryOnly)
+                .Concat(Directory.EnumerateFiles(snapshotsDir, "*.bimsync", SearchOption.TopDirectoryOnly))
+                .Where(path => processedPackages.Contains(path) && syncService.CanArchiveChannelPackage(path, channelId)).ToList();
 
             var shortId = Guid.NewGuid().ToString("N").Substring(0, 6);
             var stamp = DateTime.UtcNow.ToString("yyyyMMddTHHmmssfffZ", CultureInfo.InvariantCulture);
@@ -181,7 +198,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
                 coordinateMode);
 
             var movedCount = 0;
-            foreach (var oldFile in existingDeltas.Concat(existingSnapshots))
+            foreach (var oldFile in existingPackages)
             {
                 if (string.Equals(oldFile, baselinePath, StringComparison.OrdinalIgnoreCase) || !File.Exists(oldFile))
                 {

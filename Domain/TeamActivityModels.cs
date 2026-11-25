@@ -15,7 +15,8 @@ namespace BIMIssueManager.AddIn.Domain
         None = 0,
         NewIssue = 1,
         StatusUpdated = 2,
-        CommentAdded = 3
+        CommentAdded = 3,
+        Updated = 4
     }
 
     public sealed class TeamActivityItem

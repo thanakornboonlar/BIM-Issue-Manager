@@ -979,6 +979,13 @@ namespace BIMIssueManager.AddIn.Presentation
                     System.Windows.Forms.Application.DoEvents();
                     Infrastructure.Viewpoints.DocumentRecovery.Key(_database, _document);
                     using var operation = _database.BeginWrite();
+                    var clashItem = ClashIntegrationService.FindClashResultByReference(_document, candidate.SourceReference);
+                    if (clashItem == null)
+                    {
+                        warnings.Add(candidate.Title + ": " + Loc.Text("Linked clash was not found.", "ไม่พบ Clash ที่เชื่อมโยง"));
+                        _progressBar.Value = index + 1;
+                        continue;
+                    }
 
                     var rawAssignee = overrideAssignee
                         ?? (string.IsNullOrWhiteSpace(candidate.ClashAssignee) ? null : candidate.ClashAssignee);
@@ -987,7 +994,7 @@ namespace BIMIssueManager.AddIn.Presentation
                         : rawAssignee;
 
                     ClashHighlightService.TryGetClashCenter(
-                        candidate.ClashItem,
+                        clashItem,
                         out double? pinX,
                         out double? pinY,
                         out double? pinZ);
@@ -999,15 +1006,15 @@ namespace BIMIssueManager.AddIn.Presentation
                         out double? pinMetersX,
                         out double? pinMetersY,
                         out double? pinMetersZ);
-                    var clashViewpoint = ClashIntegrationService.GetClashViewpoint(_document, candidate.ClashItem);
+                    using var clashViewpoint = ClashIntegrationService.GetClashViewpoint(_document, clashItem);
                     var clashCamera = NavisworksSpatialExtractor.ExtractCameraPose(
                         _document,
                         clashViewpoint,
                         pinMetersX,
                         pinMetersY,
                         pinMetersZ,
-                        ClashHighlightService.GetPreferredBounds(candidate.ClashItem));
-                    var clashElementRefs = NavisworksSpatialExtractor.ExtractFromClashResult(candidate.ClashItem);
+                        ClashHighlightService.GetPreferredBounds(clashItem));
+                    var clashElementRefs = NavisworksSpatialExtractor.ExtractFromClashResult(clashItem);
 
                     var issue = new Issue(
                         candidate.Title,
@@ -1035,7 +1042,7 @@ namespace BIMIssueManager.AddIn.Presentation
 
                     if (_database.AddFromSource(
                         issue,
-                        ClashImportRecovery.Intent(candidate.ClashItem, captureViewpoint, 0),
+                        ClashImportRecovery.Intent(clashItem, captureViewpoint, 0),
                         allowDeletedReuse))
                         imported++;
                     else
@@ -1050,7 +1057,7 @@ namespace BIMIssueManager.AddIn.Presentation
                             continue;
                         }
                     }
-                    var pending = ClashImportRecovery.Resume(_database, _document, candidate.ClashItem, issue);
+                    var pending = ClashImportRecovery.Resume(_database, _document, clashItem, issue);
                     foreach (var detail in pending) warnings.Add(candidate.Title + ": " + detail);
                     candidate.IsAlreadyImported = pending.Count == 0;
                     candidate.IsSelected = false;

@@ -498,14 +498,14 @@ namespace BIMIssueManager.AddIn.Infrastructure.Spatial
             return IssueParticipantRole.None;
         }
 
-        public static bool CanChangeStatusInRevit(IssueParticipantRole role)
+        public static bool CanChangeStatusInRevit(IssueParticipantRole role, bool isTeamAdmin = false)
         {
-            return role == IssueParticipantRole.Assignee;
+            return isTeamAdmin || role == IssueParticipantRole.Assignee;
         }
 
-        public static bool CanAttachMediaInRevit(IssueParticipantRole role)
+        public static bool CanAttachMediaInRevit(IssueParticipantRole role, bool isTeamAdmin = false)
         {
-            return role == IssueParticipantRole.Assignee || role == IssueParticipantRole.Watcher;
+            return isTeamAdmin || role == IssueParticipantRole.Assignee || role == IssueParticipantRole.Watcher;
         }
 
         public static bool CanChangeStatusInNavisworks(

@@ -17,6 +17,7 @@ namespace BIMIssueManager.AddIn.Presentation
     {
         private readonly Document _document;
         private readonly IssueDatabase _database;
+        private readonly Func<Issue, bool> _canChangeIssue;
         private readonly BindingSource _bindingSource = new BindingSource();
 
         private readonly ComboBox _directionSelector;
@@ -39,10 +40,11 @@ namespace BIMIssueManager.AddIn.Presentation
 
         public int SyncedCount { get; private set; }
 
-        public ClashSyncForm(Document document, IssueDatabase database)
+        public ClashSyncForm(Document document, IssueDatabase database, Func<Issue, bool> canChangeIssue)
         {
             _document = document ?? throw new ArgumentNullException(nameof(document));
             _database = database ?? throw new ArgumentNullException(nameof(database));
+            _canChangeIssue = canChangeIssue ?? throw new ArgumentNullException(nameof(canChangeIssue));
 
             Text = Loc.Text(
                 "Two-Way Clash Synchronization — BIM Issue Manager \u2194 Clash Detective",
@@ -418,7 +420,7 @@ namespace BIMIssueManager.AddIn.Presentation
 
         private void WireEvents()
         {
-            _directionSelector.SelectedIndexChanged += (s, e) => UpdateSummaryAndButtons();
+            _directionSelector.SelectedIndexChanged += (s, e) => ReloadRows();
             _syncStatusCheckBox.CheckedChanged += (s, e) => UpdateSummaryAndButtons();
             _syncAssigneeCheckBox.CheckedChanged += (s, e) => UpdateSummaryAndButtons();
             _onlyOutOfSyncCheckBox.CheckedChanged += (s, e) => ApplyFilter();
@@ -504,7 +506,8 @@ namespace BIMIssueManager.AddIn.Presentation
             Cursor = Cursors.WaitCursor;
             try
             {
-                _allRows = ClashIntegrationService.LoadSyncRows(_document, _database).ToList();
+                var compareForPush = GetSelectedDirection() == ClashSyncDirection.PushToClashDetective;
+                _allRows = ClashIntegrationService.LoadSyncRows(_document, _database, compareForPush).ToList();
                 ApplyFilter();
             }
             finally
@@ -565,7 +568,7 @@ namespace BIMIssueManager.AddIn.Presentation
             var direction = GetSelectedDirection();
             var isPush = direction == ClashSyncDirection.PushToClashDetective;
             var hasFieldSelected = _syncStatusCheckBox.Checked || _syncAssigneeCheckBox.Checked;
-            var pullBlockedByReadOnly = !isPush && _database.IsReadOnly;
+            var blockedByReadOnly = _database.IsReadOnly;
 
             var totalLinked = _allRows.Count;
             var outOfSync = _allRows.Count(r => r.IsClashFound && !r.IsInSync);
@@ -592,7 +595,7 @@ namespace BIMIssueManager.AddIn.Presentation
             _selectResolvedButton.ForeColor = resolvedReadyVisible > 0 ? UiTheme.Success : UiTheme.Ink3;
             _selectResolvedButton.FlatAppearance.BorderColor = resolvedReadyVisible > 0 ? UiTheme.Success : UiTheme.LineStrong;
 
-            if (isPush)
+            if (isPush && !blockedByReadOnly)
             {
                 _bannerPanel.BackColor = UiTheme.WarnSoft;
                 _bannerLabel.ForeColor = UiTheme.Warn;
@@ -608,7 +611,7 @@ namespace BIMIssueManager.AddIn.Presentation
                 _syncButton.FlatStyle = FlatStyle.Flat;
                 _syncButton.FlatAppearance.BorderColor = UiTheme.Warn;
             }
-            else if (pullBlockedByReadOnly)
+            else if (blockedByReadOnly)
             {
                 _bannerPanel.BackColor = UiTheme.DangerSoft;
                 _bannerLabel.ForeColor = UiTheme.Danger;
@@ -616,8 +619,8 @@ namespace BIMIssueManager.AddIn.Presentation
                     ? Loc.Text("read-only permissions", "สิทธิ์อ่านอย่างเดียว")
                     : _database.LockOwnerDisplay;
                 _bannerLabel.Text = Loc.TextFormat(
-                    "Read-only database ({0}): Pull is disabled until you hold write access or acquire the lock.",
-                    "ฐานข้อมูลอยู่ในโหมดอ่านอย่างเดียว ({0}): ปิดการดึงข้อมูล (Pull) ชั่วคราวจนกว่าจะได้สิทธิ์แก้ไข",
+                    "Read-only database ({0}). Acquire write access to synchronize clashes.",
+                    "ฐานข้อมูลอยู่ในโหมดอ่านอย่างเดียว ({0}) ต้องมีสิทธิ์เขียนก่อนซิงก์ Clash",
                     lockDetail);
                 _syncButton.Text = Loc.TextFormat(
                     "Pull Selected to Issues ({0})",
@@ -640,7 +643,7 @@ namespace BIMIssueManager.AddIn.Presentation
             }
 
             _bannerPanel.Invalidate();
-            _syncButton.Enabled = selectedCount > 0 && hasFieldSelected && !pullBlockedByReadOnly;
+            _syncButton.Enabled = selectedCount > 0 && hasFieldSelected && !blockedByReadOnly;
         }
 
         private void SyncButton_Click(object sender, EventArgs e)
@@ -662,7 +665,7 @@ namespace BIMIssueManager.AddIn.Presentation
             }
 
             var direction = GetSelectedDirection();
-            if (direction == ClashSyncDirection.PullFromClashDetective && _database.IsReadOnly)
+            if (_database.IsReadOnly)
             {
                 UpdateSummaryAndButtons();
                 return;
@@ -695,6 +698,7 @@ namespace BIMIssueManager.AddIn.Presentation
             }
 
             var synced = 0;
+            var permissionSkipped = 0;
             var errors = new List<string>();
 
             Cursor = Cursors.WaitCursor;
@@ -732,9 +736,11 @@ namespace BIMIssueManager.AddIn.Presentation
                             _document,
                             _database,
                             row.Issue,
-                            row.ClashItem,
+                            ClashIntegrationService.FindClashResultByReference(_document, row.Issue.SourceReference),
                             out changed,
+                            out var permissionDenied,
                             out errorMessage,
+                            _canChangeIssue,
                             syncStatus,
                             syncAssignee))
                         {
@@ -743,6 +749,8 @@ namespace BIMIssueManager.AddIn.Presentation
                                 synced++;
                             }
                         }
+                        else if (permissionDenied)
+                            permissionSkipped++;
                         else
                         {
                             errors.Add(row.IssueDisplayId + " (" + row.Title + "): " + errorMessage);
@@ -750,6 +758,8 @@ namespace BIMIssueManager.AddIn.Presentation
                     }
                 }
 
+                if (permissionSkipped > 0)
+                    errors.Add(Loc.TextFormat("Skipped {0} issue(s) due to permissions.", "ข้าม {0} ประเด็นเนื่องจากสิทธิ์การแก้ไข", permissionSkipped));
                 SyncedCount = synced;
                 ReloadRows();
 
@@ -786,6 +796,12 @@ namespace BIMIssueManager.AddIn.Presentation
                     DialogResult = DialogResult.OK;
                     Close();
                 }
+            }
+            catch (Exception ex) when (ex is InvalidOperationException || ex is System.IO.IOException || ex is UnauthorizedAccessException ||
+                ex is System.Data.Common.DbException)
+            {
+                SyncedCount = synced;
+                MessageBox.Show(this, ex.Message, Text, MessageBoxButtons.OK, MessageBoxIcon.Warning);
             }
             finally
             {

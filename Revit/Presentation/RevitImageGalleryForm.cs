@@ -5,6 +5,7 @@ using System.Drawing;
 using System.IO;
 using System.Windows.Forms;
 using BIMIssueManager.AddIn.Domain;
+using BIMIssueManager.AddIn.Infrastructure.Attachments;
 using BIMIssueManager.AddIn.Infrastructure.Images;
 using BIMIssueManager.AddIn.Presentation;
 using BIMIssueManager.AddIn.Presentation.Localization;
@@ -135,7 +136,7 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
 
             _closeButton = new Button
             {
-                Text = Loc.Get("Close"),
+                Text = Loc.Get("Common.Close"),
                 AutoSize = true,
                 DialogResult = DialogResult.OK,
                 Padding = new Padding(12, 4, 12, 4)
@@ -318,7 +319,8 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
 
             try
             {
-                Process.Start(new ProcessStartInfo(path) { UseShellExecute = true });
+                var preview = IssueAttachmentService.CreatePreviewCopy(path, _images[index].Id, Path.GetFileName(path));
+                Process.Start(new ProcessStartInfo(preview) { UseShellExecute = true })?.Dispose();
             }
             catch (Exception ex)
             {

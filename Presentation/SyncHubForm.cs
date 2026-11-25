@@ -45,6 +45,7 @@ namespace BIMIssueManager.AddIn.Presentation
         private readonly Button _importButton;
         private readonly Button _closeButton;
         private readonly ToolTip _toolTip = new ToolTip();
+        private readonly Font _manifestFont = new Font("Consolas", 9F);
         private TextBox _channelFolderTextBox;
         private Button _channelBrowseButton;
         private CheckBox _channelAutoSyncCheck;
@@ -106,7 +107,7 @@ namespace BIMIssueManager.AddIn.Presentation
                 BackColor = Color.FromArgb(0x0F, 0x17, 0x2A),
                 ForeColor = Color.FromArgb(0xE2, 0xE8, 0xF0),
                 BorderStyle = BorderStyle.FixedSingle,
-                Font = new Font("Consolas", 9F)
+                Font = _manifestFont
             };
 
             _historyListView = new ListView
@@ -323,7 +324,6 @@ namespace BIMIssueManager.AddIn.Presentation
             RefreshStoragePreview();
             RefreshHistoryList();
             ResizeHistoryColumns();
-            FormClosed += (s, e) => _toolTip.Dispose();
             CancelButton = _closeButton;
         }
 
@@ -1539,7 +1539,10 @@ namespace BIMIssueManager.AddIn.Presentation
 
             try
             {
-                var archivedCount = OneDriveSyncChannelStore.CompactChannel(
+                var archiveWithActiveCoordinator = _activeCoordinator != null &&
+                    _activeCoordinator.Binding.ChannelId == binding.ChannelId &&
+                    string.Equals(_activeCoordinator.Binding.FolderPath, binding.FolderPath, StringComparison.OrdinalIgnoreCase);
+                var archivedCount = archiveWithActiveCoordinator ? _activeCoordinator.CompactChannel() : OneDriveSyncChannelStore.CompactChannel(
                     binding.FolderPath,
                     _syncService,
                     _modelDisplayName,
@@ -1568,6 +1571,16 @@ namespace BIMIssueManager.AddIn.Presentation
             RefreshChannelState();
         }
 
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing)
+            {
+                _toolTip.Dispose();
+                _manifestFont.Dispose();
+            }
+            base.Dispose(disposing);
+        }
+
         private void OpenChannelConflictPreview(string conflictFilePath, OneDriveSyncBinding binding)
         {
             if (string.IsNullOrWhiteSpace(conflictFilePath) || !File.Exists(conflictFilePath) || binding == null)
@@ -1594,6 +1607,11 @@ namespace BIMIssueManager.AddIn.Presentation
                 {
                     if (mergeDialog.ShowDialog(this) == DialogResult.OK && mergeDialog.MergeResult != null)
                     {
+                        if (mergeDialog.MergeResult.LocalResolutions > 0)
+                            _activeCoordinator?.MarkLocalDirtyAndSchedulePush();
+                        _activeCoordinator?.PullPendingNow();
+                        if (mergeDialog.MergeResult.LocalResolutions > 0)
+                            _activeCoordinator?.PushPendingNow();
                         DatabaseModified = true;
                         RefreshHistoryList();
                         RefreshManifestPreview();

@@ -31,6 +31,7 @@ namespace BIMIssueManager.AddIn.Presentation
         private readonly TextBox _addWatchersTextBox;
         private readonly Button _pickWatchersButton;
         private readonly TextBox _auditPreviewBox;
+        private readonly Font _auditFont = new Font("Consolas", 9F);
         private readonly Button _applyButton;
         private readonly Button _cancelButton;
         private ContextMenuStrip _watchersPickerMenu;
@@ -158,7 +159,7 @@ namespace BIMIssueManager.AddIn.Presentation
                 BackColor = Color.FromArgb(0x0F, 0x17, 0x2A),
                 ForeColor = Color.FromArgb(0xE2, 0xE8, 0xF0),
                 BorderStyle = BorderStyle.FixedSingle,
-                Font = new Font("Consolas", 9F)
+                Font = _auditFont
             };
 
             _applyButton = new Button
@@ -517,19 +518,28 @@ namespace BIMIssueManager.AddIn.Presentation
                 }
 
                 var canChangeStatus = _canChangeStatusPredicate == null || _canChangeStatusPredicate(orig);
+                var status = _enableStatusCheck.Checked && canChangeStatus ? nextStatus : orig.Status;
+                var priority = _enablePriorityCheck.Checked ? nextPriority : orig.Priority;
+                var assignee = _enableAssigneeCheck.Checked ? nextAssignee : orig.Assignee;
+                var dueDate = _enableDueDateCheck.Checked ? nextDueDate : orig.DueDate;
+                var published = _enableVisibilityCheck.Checked ? nextPublished : orig.IsPublished;
+                if (status == orig.Status && priority == orig.Priority &&
+                    string.Equals(assignee, orig.Assignee, StringComparison.Ordinal) && dueDate == orig.DueDate &&
+                    published == orig.IsPublished && watchers.SequenceEqual(orig.Watchers, StringComparer.OrdinalIgnoreCase))
+                    continue;
                 results.Add(new Issue(
                     orig.Id,
                     orig.Title,
                     orig.Description,
-                    _enableStatusCheck.Checked && canChangeStatus ? nextStatus : orig.Status,
-                    _enablePriorityCheck.Checked ? nextPriority : orig.Priority,
-                    _enableAssigneeCheck.Checked ? nextAssignee : orig.Assignee,
+                    status,
+                    priority,
+                    assignee,
                     orig.CreatedAtUtc,
                     utcNow,
                     orig.SourceType,
                     orig.SourceReference,
                     orig.ViewpointReference,
-                    _enableDueDateCheck.Checked ? nextDueDate : orig.DueDate,
+                    dueDate,
                     orig.Level,
                     orig.Location,
                     orig.IssueNumber,
@@ -540,7 +550,7 @@ namespace BIMIssueManager.AddIn.Presentation
                     orig.IssueType,
                     orig.IssueSubtype,
                     orig.StartDate,
-                    _enableVisibilityCheck.Checked ? nextPublished : orig.IsPublished,
+                    published,
                     watchers,
                     orig.CustomFieldValues,
                     orig.CoordinateMode,
@@ -570,10 +580,9 @@ namespace BIMIssueManager.AddIn.Presentation
             var preview = BuildUpdatedIssues(DateTime.UtcNow);
             var sb = new StringBuilder();
             sb.AppendLine("BEGIN TRANSACTION; -- Updating " + preview.Count + " issue(s)");
-            for (var index = 0; index < preview.Count; index++)
+            foreach (var after in preview)
             {
-                var before = _selectedIssues[index];
-                var after = preview[index];
+                var before = _selectedIssues.First(issue => issue.Id == after.Id);
                 var idLabel = string.IsNullOrWhiteSpace(before.DisplayId) ? before.Id.ToString("D") : before.DisplayId;
 
                 if (before.Status != after.Status)
@@ -630,6 +639,7 @@ namespace BIMIssueManager.AddIn.Presentation
             {
                 _watchersPickerMenu?.Dispose();
                 _watchersPickerMenu = null;
+                _auditFont.Dispose();
             }
 
             base.Dispose(disposing);

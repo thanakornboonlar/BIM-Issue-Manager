@@ -365,7 +365,11 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
             };
             UiTheme.StyleInput(_searchBox);
             ApplyPlaceholder(_searchBox, Loc.Get("Revit.SearchPlaceholder"));
-            _searchBox.TextChanged += (s, e) => RefreshFilteredList();
+            _searchBox.TextChanged += (s, e) =>
+            {
+                _searchDebounceTimer.Stop();
+                _searchDebounceTimer.Start();
+            };
 
             _clearSearchButton = new Button
             {
@@ -818,12 +822,11 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
         private void PositionTitlePills(int headerWidth)
         {
             var x = _detailIdLabel.Right + 8;
+            _detailStatusPill.Visible = x + _detailStatusPill.Width <= headerWidth;
             _detailStatusPill.Location = new Point(x, 1);
             x = _detailStatusPill.Right + 6;
-            if (x + _detailPriorityPill.Width <= headerWidth)
-            {
-                _detailPriorityPill.Location = new Point(x, 1);
-            }
+            _detailPriorityPill.Visible = x + _detailPriorityPill.Width <= headerWidth;
+            _detailPriorityPill.Location = new Point(x, 1);
         }
     }
 }

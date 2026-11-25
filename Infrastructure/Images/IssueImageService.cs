@@ -45,7 +45,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.Images
             _database.UpdateIssueImage(issueId, image.Id);
         }
 
-        public void ReplaceImage(Guid issueId, IssueImage image, Bitmap replacement, Guid? editId = null)
+        public Guid ReplaceImage(Guid issueId, IssueImage image, Bitmap replacement, Guid? editId = null)
         {
             using var operation = _database.BeginWrite();
             if (image == null)
@@ -66,9 +66,23 @@ namespace BIMIssueManager.AddIn.Infrastructure.Images
             }
 
             var imagePath = GetImagePath(image);
-            if (editId.HasValue && _database.HistoryExists(issueId, editId.Value)) return;
-            MediaJournal.Replace(_database, imagePath, stage => replacement.Save(stage, ImageFormat.Png),
-                operationId => _database.UpdateIssueImage(issueId, image.Id, operationId), editId);
+            if (editId.HasValue && _database.HistoryExists(issueId, editId.Value))
+            {
+                var entry = _database.GetHistory(issueId).First(h => h.Id == editId.Value);
+                var changed = entry.Changes.FirstOrDefault(change => change.FieldName == "ImageEdited");
+                return Guid.TryParse(changed?.NewValue, out var existing) ? existing : image.Id;
+            }
+            if (!File.Exists(imagePath))
+                throw new FileNotFoundException("Original image is missing.", imagePath);
+            var newImageId = Guid.NewGuid();
+            var newPath = GetImagePath(issueId, newImageId);
+            MediaJournal.Add(_database, newPath, stage => replacement.Save(stage, ImageFormat.Png), () =>
+            {
+                MediaJournal.Remove(_database, new[] { imagePath },
+                    () => _database.ReplaceIssueImageIdentity(issueId, image.Id, newImageId, editId ?? Guid.NewGuid()));
+                return true;
+            });
+            return newImageId;
         }
 
         public IssueImage AddSnapshot(Guid issueId, Bitmap snapshot, Guid? importId = null)
@@ -155,6 +169,26 @@ namespace BIMIssueManager.AddIn.Infrastructure.Images
             var files = targets.SelectMany(id => _database.GetIssueImages(id).Select(GetImagePath)
                 .Concat(_database.GetIssueAttachments(id).Select(attachments.GetAttachmentPath)));
             MediaJournal.Remove(_database, files.ToList(), () => _database.BatchDeleteIssues(targets));
+        }
+
+        internal void ApplySyncTombstone(DeletedIssueTombstone tombstone, Issue victim)
+        {
+            if (victim == null)
+            {
+                _database.ApplySyncTombstone(tombstone);
+                return;
+            }
+
+            DatabaseDocumentDelete(victim, () => _database.ApplySyncTombstone(tombstone));
+        }
+
+        private void DatabaseDocumentDelete(Issue victim, Action delete)
+        {
+            Infrastructure.Viewpoints.DocumentRecovery.PrepareDelete(_database, victim);
+            var attachments = new Infrastructure.Attachments.IssueAttachmentService(_database);
+            var files = _database.GetIssueImages(victim.Id).Select(GetImagePath)
+                .Concat(_database.GetIssueAttachments(victim.Id).Select(attachments.GetAttachmentPath));
+            MediaJournal.Remove(_database, files.ToList(), delete);
         }
 
         private string GetImagePath(Guid issueId, Guid imageId)

@@ -48,6 +48,18 @@ namespace BIMIssueManager.AddIn.Domain
         public int TotalMatchedCount => MatchedHostCount + MatchedLinkCount;
     }
 
+    public readonly struct HostPinPickResult
+    {
+        public HostPinPickResult(Guid? issueId, bool canceled = false)
+        {
+            IssueId = issueId;
+            Canceled = canceled;
+        }
+
+        public Guid? IssueId { get; }
+        public bool Canceled { get; }
+    }
+
     /// <summary>
     /// Host-agnostic viewer bridge implemented per CAD platform (Navisworks / Revit).
     /// </summary>
@@ -64,7 +76,7 @@ namespace BIMIssueManager.AddIn.Domain
         void SelectElementIds(IReadOnlyList<IssueElementRef> elementRefs, Action<int> onCompleted = null);
         void UpdatePushpins(IReadOnlyList<Issue> visibleIssues, Guid? selectedIssueId);
         void SetPushpinsEnabled(bool enabled, Action<bool> onCompleted = null);
-        void PickPushpinInViewport(Action<Guid?> onIssuePicked);
+        void PickPushpinInViewport(Action<HostPinPickResult> onIssuePicked);
         void CaptureActiveViewSnapshot(Action<string, string> onCapturedTempPngPath);
     }
 }

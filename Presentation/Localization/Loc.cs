@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
+using System.Runtime.CompilerServices;
 using BIMIssueManager.AddIn.Domain;
 using BIMIssueManager.AddIn.Infrastructure.Settings;
 
@@ -10,6 +11,9 @@ namespace BIMIssueManager.AddIn.Presentation.Localization
     {
         private static bool _initialized;
         private static AppSettings _current = new AppSettings();
+        private static readonly object SettingsGate = new object();
+        private static readonly ConditionalWeakTable<AppSettings, AppSettings> SettingsBaselines =
+            new ConditionalWeakTable<AppSettings, AppSettings>();
 
         public static event EventHandler LanguageChanged;
 
@@ -17,8 +21,11 @@ namespace BIMIssueManager.AddIn.Presentation.Localization
         {
             get
             {
-                EnsureInitialized();
-                return _current.Language;
+                lock (SettingsGate)
+                {
+                    EnsureInitialized();
+                    return _current.Language;
+                }
             }
         }
 
@@ -26,8 +33,11 @@ namespace BIMIssueManager.AddIn.Presentation.Localization
         {
             get
             {
-                EnsureInitialized();
-                return _current.DateCalendarMode;
+                lock (SettingsGate)
+                {
+                    EnsureInitialized();
+                    return _current.DateCalendarMode;
+                }
             }
         }
 
@@ -37,38 +47,47 @@ namespace BIMIssueManager.AddIn.Presentation.Localization
 
         public static string ResolveActorName()
         {
-            EnsureInitialized();
-            return _current != null
-                ? _current.ResolveActorName()
-                : (string.IsNullOrWhiteSpace(Environment.UserName) ? "User" : Environment.UserName.Trim());
+            lock (SettingsGate)
+            {
+                EnsureInitialized();
+                return _current.ResolveActorName();
+            }
         }
 
         public static AppSettings GetCurrentSettings()
         {
-            EnsureInitialized();
-            return _current.Clone();
+            lock (SettingsGate)
+            {
+                EnsureInitialized();
+                var snapshot = _current.Clone();
+                SettingsBaselines.Add(snapshot, _current);
+                return snapshot;
+            }
         }
 
         public static void EnsureInitialized() => EnsureInitialized(null);
 
         internal static void EnsureInitialized(AppSettings initialSettings)
         {
-            if (_initialized)
+            lock (SettingsGate)
             {
-                return;
+                if (_initialized)
+                    return;
+                _current = initialSettings?.Clone() ?? AppSettingsService.Load();
+                _initialized = true;
             }
-
-            _initialized = true;
-            _current = initialSettings?.Clone() ?? AppSettingsService.Load() ?? new AppSettings();
         }
 
         public static void ReloadFromDisk()
         {
-            _initialized = true;
-            var loaded = AppSettingsService.Load() ?? new AppSettings();
-            var changed = loaded.Language != _current.Language
-                || loaded.DateCalendarMode != _current.DateCalendarMode;
-            _current = loaded;
+            bool changed;
+            lock (SettingsGate)
+            {
+                var loaded = AppSettingsService.Load();
+                changed = loaded.Language != _current.Language || loaded.DateCalendarMode != _current.DateCalendarMode;
+                _current = loaded;
+                _initialized = true;
+            }
             if (changed)
             {
                 RaiseLanguageChanged();
@@ -82,20 +101,22 @@ namespace BIMIssueManager.AddIn.Presentation.Localization
                 throw new ArgumentNullException(nameof(settings));
             }
 
-            EnsureInitialized();
-            var changed = settings.Language != _current.Language
-                || settings.DateCalendarMode != _current.DateCalendarMode;
-            _current = settings.Clone();
-
-            if (persist)
+            bool changed;
+            lock (SettingsGate)
             {
-                try
+                EnsureInitialized();
+                changed = settings.Language != _current.Language || settings.DateCalendarMode != _current.DateCalendarMode;
+                var next = settings.Clone();
+                if (persist)
                 {
-                    AppSettingsService.Save(_current);
+                    if (!SettingsBaselines.TryGetValue(settings, out var baseline))
+                        baseline = _current;
+                    try { AppSettingsService.Save(next, baseline); }
+                    catch (System.IO.IOException) { }
+                    catch (System.Xml.XmlException) { }
+                    catch (UnauthorizedAccessException) { }
                 }
-                catch
-                {
-                }
+                _current = next;
             }
 
             if (changed)
@@ -106,8 +127,7 @@ namespace BIMIssueManager.AddIn.Presentation.Localization
 
         public static void SetLanguage(AppLanguage language, bool persist = true)
         {
-            EnsureInitialized();
-            var next = _current.Clone();
+            var next = GetCurrentSettings();
             next.Language = language;
             ApplySettings(next, persist);
         }

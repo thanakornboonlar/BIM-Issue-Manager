@@ -63,6 +63,12 @@ namespace BIMIssueManager.AddIn.Infrastructure.Clash
             }
             if (Value(Field) == "Pending capture")
             {
+                clash = ClashIntegrationService.FindClashResultByReference(doc, issue.SourceReference);
+                if (clash == null)
+                {
+                    warnings.Add("The clash could not be found for snapshot and viewpoint capture.");
+                    return warnings;
+                }
                 var images = new IssueImageService(db);
                 var ids = db.GetIssueImages(issue.Id).Select(i => i.Id).ToList();
                 if (!ids.Contains(Snapshot(issue.Id, -1)))

@@ -26,8 +26,14 @@ namespace BIMIssueManager.RegressionTests
             bitmap.SetPixel(0, 0, Color.Red);
             Action<string> crash = reached =>
             {
-                if (reached == point || point == "attachment." + reached || point == "sync." + reached || point == "batch." + reached || point == "clone." + reached || point == "rebind." + reached)
+                if (reached == point || point == "attachment." + reached || point == "sync." + reached || point == "batch." + reached || point == "clone." + reached || point == "rebind." + reached || point == "replace." + reached)
                 {
+                    if (point == "restore.validated")
+                    {
+                        var parent = Path.GetDirectoryName(db.DatabasePath);
+                        var stage = Directory.GetDirectories(parent, ".bimissue-restore-*").Single();
+                        Equal("v" + IssueDatabase.CurrentSchemaVersion, File.ReadAllText(Path.Combine(stage, "validated")));
+                    }
                     File.WriteAllText(Path.Combine(root, "reached"), point);
                     Process.GetCurrentProcess().Kill();
                 }
@@ -78,7 +84,7 @@ namespace BIMIssueManager.RegressionTests
         private static void RunRecoveryTests()
         {
             foreach (var point in new[] { "add.staged", "add.published", "add.committed",
-                "replace.staged", "replace.published", "replace.committed", "remove.published", "remove.committed" })
+                "replace.add.staged", "replace.remove.published", "replace.add.committed", "remove.published", "remove.committed" })
                 RunProcess("Crash recovery at " + point, scope =>
                 {
                     SeedLive(scope);
@@ -101,7 +107,7 @@ namespace BIMIssueManager.RegressionTests
                         if (shouldExist)
                         {
                             using var restored = new Bitmap(new IssueImageService(reopened).GetImagePath(images.Single()));
-                            Equal(point == "add.committed" || point == "replace.committed" ? Color.Red.ToArgb() : Color.Blue.ToArgb(),
+                            Equal(point == "add.committed" || point == "replace.add.committed" ? Color.Red.ToArgb() : Color.Blue.ToArgb(),
                                 restored.GetPixel(0,0).ToArgb());
                         }
                         Equal(0, Directory.GetFiles(Path.Combine(Path.GetDirectoryName(reopened.DatabasePath), ".bim-recovery")).Length);

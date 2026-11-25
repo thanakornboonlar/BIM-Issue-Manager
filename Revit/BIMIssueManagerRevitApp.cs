@@ -186,9 +186,12 @@ namespace BIMIssueManager.AddIn.Revit
                 return;
             }
 
-            var closingPath = e?.Document?.PathName ?? string.Empty;
-            if (!string.IsNullOrWhiteSpace(closingPath)
-                && string.Equals(closingPath, Bridge?.ActiveDocumentKey, StringComparison.OrdinalIgnoreCase))
+            var closingDocument = e?.Document;
+            var closingKey = closingDocument?.PathName;
+            if (string.IsNullOrWhiteSpace(closingKey))
+                closingKey = closingDocument?.Title;
+            if (!string.IsNullOrWhiteSpace(closingKey)
+                && string.Equals(closingKey, Bridge?.ActiveDocumentKey, StringComparison.OrdinalIgnoreCase))
             {
                 Bridge?.UpdateActiveDocument(null);
                 DockableControl.AttachToDocument(string.Empty, string.Empty);
