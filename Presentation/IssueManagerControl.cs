@@ -430,6 +430,7 @@ namespace BIMIssueManager.AddIn.Presentation
                 AutoSize = true
             };
 
+            UiTheme.ConfigureRichToolTip(_toolTip);
             _toolTip.SetToolTip(_refreshButton, Loc.Get("Tip.Refresh"));
             _toolTip.SetToolTip(_resetFiltersButton, Loc.Get("Tip.ResetFilters"));
             _toolTip.SetToolTip(_viewMenuButton, Loc.Get("Tip.ViewMenu"));
@@ -1352,22 +1353,7 @@ namespace BIMIssueManager.AddIn.Presentation
                 UpdateCueBanners();
                 ApplyLocalizedButtonTexts();
                 UpdateAllFilterButtonTexts();
-
-                _toolTip.SetToolTip(_refreshButton, Loc.Get("Tip.Refresh"));
-                _toolTip.SetToolTip(_resetFiltersButton, Loc.Get("Tip.ResetFilters"));
-                _toolTip.SetToolTip(_viewMenuButton, Loc.Get("Tip.ViewMenu"));
-                _toolTip.SetToolTip(_moreFiltersButton, Loc.Get("Tip.MoreFilters"));
-                if (_toolbarMoreButton != null) _toolTip.SetToolTip(_toolbarMoreButton, Loc.Get("Tip.ToolbarMore"));
-                if (_savedViewsMoreButton != null) _toolTip.SetToolTip(_savedViewsMoreButton, Loc.Get("Tip.SavedViewsMore"));
-                if (_detailsMoreButton != null) _toolTip.SetToolTip(_detailsMoreButton, Loc.Get("Tip.DetailsMore"));
-                _toolTip.SetToolTip(_newButton, Loc.Get("Tip.NewIssue"));
-                _toolTip.SetToolTip(_newDropdownButton, Loc.Get("Tip.NewIssue"));
-                _toolTip.SetToolTip(_highlightClashButton, Loc.Get("Tip.HighlightClash"));
-                _toolTip.SetToolTip(_isolateClashButton, Loc.Get("Tip.IsolateClash"));
-                _toolTip.SetToolTip(_setPinButton, Loc.Get("Tip.SetPin"));
-                _toolTip.SetToolTip(_setPinDropdownButton, Loc.Get("Tip.SetPin"));
-                _toolTip.SetToolTip(_statusPill, Loc.Get("Tip.StatusPill"));
-                _toolTip.SetToolTip(_priorityPill, Loc.Get("Tip.PriorityPill"));
+                ApplyAllButtonToolTips();
 
                 if (_levelCaptionLabel != null) _levelCaptionLabel.Text = Loc.Get("Detail.Level");
                 if (_locationCaptionLabel != null) _locationCaptionLabel.Text = Loc.Get("Detail.Location");
@@ -1436,7 +1422,7 @@ namespace BIMIssueManager.AddIn.Presentation
             if (_toolsButton != null)
             {
                 _toolsButton.Text = string.Empty;
-                _toolsButton.AccessibleName = Loc.Get("Tip.ToolbarTools");
+                _toolsButton.AccessibleName = Loc.Text("Tools & Settings", "เครื่องมือและการตั้งค่า");
                 UpdateToolsButtonTooltip();
             }
             if (_toolbarMoreButton != null) _toolbarMoreButton.Text = Loc.Get("Filter.More");
@@ -1455,6 +1441,67 @@ namespace BIMIssueManager.AddIn.Presentation
             UpdateClashOverrideButtons(_bindingSource.Current as Issue);
             UpdateToolbarOverflowLayout(GetCurrentResponsiveWidth());
             UpdateBatchOverflowLayout(GetCurrentResponsiveWidth());
+        }
+
+        private void ApplyAllButtonToolTips()
+        {
+            if (_toolTipDisposed || IsControlDisposingOrDisposed() || _toolTip == null)
+            {
+                return;
+            }
+
+            void SetTip(Control control, string key)
+            {
+                if (control != null && !control.IsDisposed)
+                {
+                    _toolTip.SetToolTip(control, Loc.Get(key));
+                }
+            }
+
+            SetTip(_languageToggleButton, "Header.LangToggleTooltip");
+            SetTip(_newButton, "Tip.NewIssue");
+            SetTip(_newDropdownButton, "Tip.NewIssue");
+            SetTip(_importButton, "Tip.Import");
+            SetTip(_exportButton, "Tip.Export");
+            SetTip(_dashboardButton, "Tip.Dashboard");
+            SetTip(_viewMenuButton, "Tip.ViewMenu");
+            SetTip(_refreshButton, "Tip.Refresh");
+            SetTip(_toolbarMoreButton, "Tip.ToolbarMore");
+
+            SetTip(_saveViewButton, "Tip.SaveView");
+            SetTip(_savedViewsMoreButton, "Tip.SavedViewsMore");
+
+            SetTip(_searchTextBox, "Tip.SearchBox");
+            SetTip(_clearSearchLabel, "Tip.Revit.ClearSearch");
+            SetTip(_statusFilter, "Tip.FilterStatus");
+            SetTip(_priorityFilter, "Tip.FilterPriority");
+            SetTip(_assigneeFilter, "Tip.FilterAssignee");
+            SetTip(_dueFilter, "Tip.FilterDue");
+            SetTip(_sourceFilter, "Tip.FilterSource");
+            SetTip(_typeFilter, "Tip.FilterType");
+            SetTip(_rootCauseFilter, "Tip.FilterRootCause");
+            SetTip(_visibilityFilter, "Tip.FilterVisibility");
+            SetTip(_watchersFilter, "Tip.FilterWatchers");
+            SetTip(_moreFiltersButton, "Tip.MoreFilters");
+            SetTip(_resetFiltersButton, "Tip.ResetFilters");
+
+            SetTip(_statusPill, "Tip.StatusPill");
+            SetTip(_priorityPill, "Tip.PriorityPill");
+            SetTip(_issueAttachmentsButton, "Tip.Attachments");
+            SetTip(_highlightClashButton, "Tip.HighlightClash");
+            SetTip(_isolateClashButton, "Tip.IsolateClash");
+            SetTip(_setPinButton, "Tip.SetPin");
+            SetTip(_setPinDropdownButton, "Tip.SetPin");
+            SetTip(_detailsMoreButton, "Tip.DetailsMore");
+
+            SetTip(_postCommentButton, "Tip.PostComment");
+
+            SetTip(_batchEditButton, "Tip.BatchEdit");
+            SetTip(_batchPublishButton, "Tip.BatchPublish");
+            SetTip(_batchReportButton, "Tip.BatchReport");
+            SetTip(_batchDeleteButton, "Tip.BatchDelete");
+            SetTip(_batchClearButton, "Tip.BatchClear");
+            SetTip(_batchMoreButton, "Tip.BatchMore");
         }
 
         private void UpdateAllFilterButtonTexts()
@@ -6148,7 +6195,7 @@ namespace BIMIssueManager.AddIn.Presentation
             GetSyncIndicatorState(out _, out var statusLine);
             var tip = string.IsNullOrWhiteSpace(statusLine)
                 ? Loc.Get("Tip.ToolbarTools")
-                : Loc.Get("Tip.ToolbarTools") + Environment.NewLine + statusLine;
+                : Loc.Get("Tip.ToolbarTools") + Environment.NewLine + "💡 " + statusLine;
             if (!string.Equals(_lastToolsButtonTooltip, tip, StringComparison.Ordinal))
             {
                 _lastToolsButtonTooltip = tip;
@@ -6588,7 +6635,7 @@ namespace BIMIssueManager.AddIn.Presentation
                 _saveViewButton.FlatAppearance.BorderSize = 1;
                 _saveViewButton.FlatAppearance.MouseOverBackColor = UiTheme.BrandSoft;
                 _saveViewButton.Click += (s, e) => SaveCurrentFilterView();
-                _toolTip.SetToolTip(_saveViewButton, Loc.Get("Views.SaveCurrent"));
+                _toolTip.SetToolTip(_saveViewButton, Loc.Get("Tip.SaveView"));
 
                 _savedViewsBar.Controls.Add(_savedViewsFlow, 0, 0);
                 _savedViewsBar.Controls.Add(_saveViewButton, 1, 0);

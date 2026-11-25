@@ -22,6 +22,7 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
         private Button _pushpinsButton;
         private Button _pickPinButton;
         private ActivityBellButton _activityBellButton;
+        private Button _languageToggleButton;
         private Button _settingsButton;
         private Button _toolbarMoreButton;
         private ContextMenuStrip _toolbarOverflowMenu;
@@ -115,6 +116,7 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
             Controls.Add(_toolbarPanel);
             Controls.Add(_headerPanel);
 
+            UiTheme.ConfigureRichToolTip(_toolTip);
             Resize += (s, e) => ApplyResponsiveLayouts();
             ResumeLayout(false);
             PerformLayout();
@@ -177,11 +179,33 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
             _activityBellButton = new ActivityBellButton();
             _activityBellButton.Click += (s, e) => ToggleActivityPopover();
 
+            _languageToggleButton = new Button
+            {
+                AutoSize = false,
+                Size = new Size(34, 22),
+                FlatStyle = FlatStyle.Flat,
+                Font = UiTheme.SmallBoldFont,
+                ForeColor = UiTheme.BrandDark,
+                BackColor = UiTheme.Surface,
+                Cursor = Cursors.Hand,
+                TabStop = false,
+                Padding = new Padding(0),
+                Margin = new Padding(0),
+                TextAlign = ContentAlignment.MiddleCenter,
+                UseMnemonic = false,
+                Text = Loc.ShortLanguageCode
+            };
+            _languageToggleButton.FlatAppearance.BorderColor = UiTheme.LineStrong;
+            _languageToggleButton.FlatAppearance.BorderSize = 1;
+            _languageToggleButton.FlatAppearance.MouseOverBackColor = UiTheme.BrandSoft;
+            _languageToggleButton.Click += (s, e) => Loc.ToggleLanguage(true);
+
             _headerPanel.Controls.Add(_brandLabel);
             _headerPanel.Controls.Add(_docNameLabel);
             _headerPanel.Controls.Add(_coordBadge);
             _headerPanel.Controls.Add(_syncBadge);
             _headerPanel.Controls.Add(_activityBellButton);
+            _headerPanel.Controls.Add(_languageToggleButton);
             _headerPanel.Resize += (s, e) => ArrangeHeaderBadges();
         }
 
@@ -770,10 +794,16 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
             var width = _headerPanel.ClientSize.Width;
             var rightEdge = width - 8;
 
+            if (_languageToggleButton != null)
+            {
+                _languageToggleButton.Location = new Point(Math.Max(216, rightEdge - _languageToggleButton.Width), 6);
+                rightEdge = _languageToggleButton.Left - 6;
+            }
+
             if (_activityBellButton != null)
             {
                 _activityBellButton.Location = new Point(Math.Max(180, rightEdge - _activityBellButton.Width), 2);
-                rightEdge = _activityBellButton.Left - 8;
+                rightEdge = _activityBellButton.Left - 6;
             }
 
             _syncBadge.Location = new Point(Math.Max(130, rightEdge - _syncBadge.Width), 7);

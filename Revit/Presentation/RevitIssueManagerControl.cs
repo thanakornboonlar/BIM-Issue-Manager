@@ -2034,6 +2034,10 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
 
         private void ApplyLocalizedTexts()
         {
+            if (_languageToggleButton != null)
+            {
+                _languageToggleButton.Text = Loc.ShortLanguageCode;
+            }
             _syncNowButton.Text = Loc.Get("Revit.SyncNowButton");
             _oneDriveButton.Text = Loc.Get("Revit.OneDriveFolderButton");
             UpdateActivityButtonBadge();
@@ -2061,7 +2065,65 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
             UpdateCountStatusLabel();
             UpdateSyncBadges(_syncCoordinator?.Binding, _syncCoordinator?.CurrentSnapshot);
             RenderSelectedIssueDetails();
+            ApplyButtonToolTips();
             ApplyResponsiveLayouts();
+        }
+
+        private void ApplyButtonToolTips()
+        {
+            if (_toolTip == null || IsDisposed || Disposing)
+            {
+                return;
+            }
+
+            void SetTip(Control control, string key)
+            {
+                if (control != null && !control.IsDisposed)
+                {
+                    _toolTip.SetToolTip(control, Loc.Get(key));
+                }
+            }
+
+            SetTip(_languageToggleButton, "Header.LangToggleTooltip");
+            SetTip(_coordBadge, "Tip.Revit.CoordBadge");
+            SetTip(_syncBadge, "Tip.Revit.SyncBadge");
+            SetTip(_syncNowButton, "Tip.Revit.SyncNow");
+            SetTip(_oneDriveButton, "Tip.Revit.OneDriveFolder");
+            SetTip(_pushpinsButton, "Tip.Revit.Pushpins");
+            SetTip(_pickPinButton, "Tip.Revit.PickPin");
+            SetTip(_settingsButton, "Tip.Revit.Settings");
+            SetTip(_toolbarMoreButton, "Tip.Revit.ToolbarMore");
+            SetTip(_connectBannerButton, "Tip.Revit.ConnectBanner");
+
+            SetTip(_quickAllButton, "Tip.Revit.QuickAll");
+            SetTip(_quickMineButton, "Tip.Revit.QuickMine");
+            SetTip(_quickWatchingButton, "Tip.Revit.QuickWatching");
+            SetTip(_quickOpenButton, "Tip.Revit.QuickOpen");
+            SetTip(_quickReviewButton, "Tip.Revit.QuickReview");
+            SetTip(_quickMoreButton, "Tip.Revit.QuickMore");
+
+            SetTip(_searchBox, "Tip.Revit.Search");
+            SetTip(_clearSearchButton, "Tip.Revit.ClearSearch");
+            SetTip(_statusFilterCombo, "Tip.Revit.StatusFilter");
+            SetTip(_priorityFilterCombo, "Tip.Revit.PriorityFilter");
+            SetTip(_sourceFilterCombo, "Tip.Revit.SourceFilter");
+
+            SetTip(_detailStatusPill, "Tip.Revit.StatusPill");
+            SetTip(_detailPriorityPill, "Tip.Revit.PriorityPill");
+            SetTip(_zoom3dButton, "Tip.Revit.Zoom3D");
+            SetTip(_sectionBoxButton, "Tip.Revit.SectionBox");
+            SetTip(_sectionBoxDropdownButton, "Tip.Revit.SectionBoxDrop");
+            SetTip(_selectElementsButton, "Tip.Revit.SelectElements");
+            SetTip(_capture3dButton, "Tip.Revit.Capture3D");
+            SetTip(_photosButton, "Tip.Revit.Photos");
+            SetTip(_attachmentsButton, "Tip.Revit.Attachments");
+            SetTip(_copyIdsButton, "Tip.Revit.CopyIds");
+            SetTip(_historyButton, "Tip.Revit.History");
+            SetTip(_actionMoreButton, "Tip.Revit.ActionMore");
+
+            SetTip(_replyBox, "Tip.Revit.ReplyBox");
+            SetTip(_attachPhotoButton, "Tip.Revit.AttachPhoto");
+            SetTip(_sendReplyButton, "Tip.Revit.SendReply");
         }
 
         private void ApplyResponsiveLayouts()

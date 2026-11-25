@@ -98,6 +98,7 @@ namespace BIMIssueManager.RegressionTests
             RunPure("BatchEditForm and TemplateManagerForm Pick buttons render unclipped in EN and TH", TestBatchAndTemplatePickButtonBounds);
             RunPure("ActivityBellButton renders 0, 3, 16, and 99+ states cleanly", TestActivityBellButtonStates);
             RunPure("ActivityNotificationPopover renders Style B, filters Unread, jumps/opens details, and preselects TeamActivityForm", TestActivityNotificationPopoverStyleB);
+            RunPure("Rich UiTheme ToolTip configures 1200ms delay, parses title/body/hint, and measures EN/TH tooltips cleanly", TestRichUiThemeToolTip);
             RunSqlite("ReportBuilderForm PreparedBy Pick button renders unclipped in EN and TH", TestReportBuilderPickButtonBounds);
             RunSqlite("IssueManagerControl Batch Action Bar keeps uniform 28px height and More overflow", TestBatchActionBarResponsiveOverflow);
             RunSqlite("Team activity feed queries creation, status, local comments, and synced comments", TestTeamActivityQueries);
@@ -1137,6 +1138,102 @@ namespace BIMIssueManager.RegressionTests
             finally
             {
                 if (File.Exists(tempFile)) File.Delete(tempFile);
+            }
+        }
+
+        private static void TestRichUiThemeToolTip()
+        {
+            var savedSettings = new AppSettings { Language = Loc.CurrentLanguage };
+            Exception threadError = null;
+            var sta = new System.Threading.Thread(() =>
+            {
+                try
+                {
+                    using (var tip = new System.Windows.Forms.ToolTip())
+                    {
+                        UiTheme.ConfigureRichToolTip(tip);
+                        UiTheme.ConfigureRichToolTip(tip); // idempotency check
+                        True(tip.OwnerDraw, "Rich ToolTip enables OwnerDraw");
+                        Equal(1200, tip.InitialDelay);
+                        Equal(360, tip.ReshowDelay);
+                        Equal(8000, tip.AutoPopDelay);
+                        True(tip.ShowAlways, "Rich ToolTip sets ShowAlways");
+                    }
+
+                    UiTheme.ParseRichToolTipText("Single line tip", out var t1, out var b1, out var h1);
+                    Equal(string.Empty, t1);
+                    Equal("Single line tip", b1);
+                    Equal(string.Empty, h1);
+
+                    UiTheme.ParseRichToolTipText("Title Line\nDescription body", out var t2, out var b2, out var h2);
+                    Equal("Title Line", t2);
+                    Equal("Description body", b2);
+                    Equal(string.Empty, h2);
+
+                    UiTheme.ParseRichToolTipText("Zoom 3D\nSwitch to BIM Issue View.\n💡 Double-click card also zooms", out var t3, out var b3, out var h3);
+                    Equal("Zoom 3D", t3);
+                    Equal("Switch to BIM Issue View.", b3);
+                    Equal("💡 Double-click card also zooms", h3);
+
+                    var keys = new[]
+                    {
+                        "Tip.Refresh", "Tip.ResetFilters", "Tip.ViewMenu", "Tip.HighlightClash", "Tip.IsolateClash",
+                        "Tip.NewIssue", "Tip.SetPin", "Tip.StatusPill", "Tip.PriorityPill", "Tip.MoreFilters",
+                        "Tip.ToolbarMore", "Tip.ToolbarTools", "Tip.SavedViewsMore", "Tip.DetailsMore",
+                        "Tip.RevitElements", "Tip.ToolbarActivity", "Tip.Import", "Tip.Export", "Tip.Dashboard",
+                        "Tip.SaveView", "Tip.SearchBox", "Tip.FilterStatus", "Tip.FilterPriority", "Tip.FilterAssignee",
+                        "Tip.FilterDue", "Tip.FilterSource", "Tip.FilterType", "Tip.FilterRootCause",
+                        "Tip.FilterVisibility", "Tip.FilterWatchers", "Tip.Attachments", "Tip.PostComment",
+                        "Tip.BatchEdit", "Tip.BatchPublish", "Tip.BatchReport", "Tip.BatchDelete", "Tip.BatchClear",
+                        "Tip.BatchMore", "Tip.Revit.CoordBadge", "Tip.Revit.SyncBadge", "Tip.Revit.SyncNow",
+                        "Tip.Revit.OneDriveFolder", "Tip.Revit.Pushpins", "Tip.Revit.PickPin", "Tip.Revit.Settings",
+                        "Tip.Revit.ToolbarMore", "Tip.Revit.ConnectBanner", "Tip.Revit.QuickAll", "Tip.Revit.QuickMine",
+                        "Tip.Revit.QuickWatching", "Tip.Revit.QuickOpen", "Tip.Revit.QuickReview", "Tip.Revit.QuickMore",
+                        "Tip.Revit.Search", "Tip.Revit.ClearSearch", "Tip.Revit.StatusFilter", "Tip.Revit.PriorityFilter",
+                        "Tip.Revit.SourceFilter", "Tip.Revit.StatusPill", "Tip.Revit.PriorityPill", "Tip.Revit.Zoom3D",
+                        "Tip.Revit.SectionBox", "Tip.Revit.SectionBoxDrop", "Tip.Revit.SelectElements",
+                        "Tip.Revit.Capture3D", "Tip.Revit.Photos", "Tip.Revit.Attachments", "Tip.Revit.CopyIds",
+                        "Tip.Revit.History", "Tip.Revit.ActionMore", "Tip.Revit.ReplyBox", "Tip.Revit.AttachPhoto",
+                        "Tip.Revit.SendReply", "Header.LangToggleTooltip"
+                    };
+
+                    foreach (var lang in new[] { AppLanguage.English, AppLanguage.Thai })
+                    {
+                        Loc.ApplySettings(new AppSettings { Language = lang }, persist: false);
+                        Equal(lang == AppLanguage.Thai ? "TH" : "EN", Loc.ShortLanguageCode);
+                        foreach (var key in keys)
+                        {
+                            var value = Loc.Get(key);
+                            True(!string.IsNullOrWhiteSpace(value) && !string.Equals(value, key, StringComparison.Ordinal),
+                                $"Key {key} resolved for {lang}");
+                            var size = UiTheme.MeasureRichToolTipSize(value);
+                            True(size.Width >= 90 && size.Width <= 330,
+                                $"Key {key} ({lang}) width in bounds: {size.Width}");
+                            True(size.Height >= 28 && size.Height <= 240,
+                                $"Key {key} ({lang}) height in bounds: {size.Height}");
+                        }
+
+                        var unreadTip = Loc.Format("Tip.ActivityBellUnread", 5);
+                        True(unreadTip.Contains("5"), $"Unread tip contains count ({lang})");
+                        var unreadSize = UiTheme.MeasureRichToolTipSize(unreadTip);
+                        True(unreadSize.Width >= 90 && unreadSize.Height >= 28, $"Unread tip measured ({lang})");
+                    }
+                }
+                catch (Exception ex)
+                {
+                    threadError = ex;
+                }
+                finally
+                {
+                    Loc.ApplySettings(savedSettings, persist: false);
+                }
+            });
+            sta.SetApartmentState(System.Threading.ApartmentState.STA);
+            sta.Start();
+            True(sta.Join(TimeSpan.FromSeconds(20)), "Rich UiTheme ToolTip STA test completed in time");
+            if (threadError != null)
+            {
+                throw new Exception("Rich UiTheme ToolTip test failed: " + threadError.Message, threadError);
             }
         }
 

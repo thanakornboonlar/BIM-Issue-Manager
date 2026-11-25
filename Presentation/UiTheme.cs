@@ -450,6 +450,189 @@ namespace BIMIssueManager.AddIn.Presentation
                 TextAlign = ContentAlignment.MiddleLeft
             };
         }
+
+        internal const int RichToolTipInitialDelayMs = 1200;
+        internal const int RichToolTipReshowDelayMs = 360;
+        internal const int RichToolTipAutoPopDelayMs = 8000;
+
+        private const int RichToolTipMaxTextWidth = 292;
+        private const int RichToolTipAccentWidth = 3;
+        private const int RichToolTipPadLeft = 10;
+        private const int RichToolTipPadRight = 12;
+        private const int RichToolTipPadTop = 8;
+        private const int RichToolTipPadBottom = 8;
+        private const int RichToolTipTitleGap = 4;
+        private const int RichToolTipHintGap = 5;
+
+        private const TextFormatFlags RichToolTipMeasureFlags =
+            TextFormatFlags.WordBreak | TextFormatFlags.NoPrefix | TextFormatFlags.NoPadding;
+
+        internal static void ConfigureRichToolTip(ToolTip toolTip)
+        {
+            if (toolTip == null)
+            {
+                return;
+            }
+
+            toolTip.OwnerDraw = true;
+            toolTip.InitialDelay = RichToolTipInitialDelayMs;
+            toolTip.ReshowDelay = RichToolTipReshowDelayMs;
+            toolTip.AutoPopDelay = RichToolTipAutoPopDelayMs;
+            toolTip.ShowAlways = true;
+            toolTip.Popup -= HandleRichToolTipPopup;
+            toolTip.Popup += HandleRichToolTipPopup;
+            toolTip.Draw -= HandleRichToolTipDraw;
+            toolTip.Draw += HandleRichToolTipDraw;
+        }
+
+        internal static void ParseRichToolTipText(string rawText, out string title, out string body, out string hint)
+        {
+            title = string.Empty;
+            body = string.Empty;
+            hint = string.Empty;
+
+            if (string.IsNullOrWhiteSpace(rawText))
+            {
+                return;
+            }
+
+            var normalized = rawText.Replace("\r\n", "\n").Replace('\r', '\n').Trim('\n', ' ', '\t');
+            if (string.IsNullOrWhiteSpace(normalized))
+            {
+                return;
+            }
+
+            var lines = normalized.Split('\n');
+            if (lines.Length == 1)
+            {
+                body = lines[0].Trim();
+                return;
+            }
+
+            title = lines[0].Trim();
+            var bodyEndExclusive = lines.Length;
+            var lastLine = lines[lines.Length - 1].Trim();
+            if (lines.Length >= 3 && lastLine.StartsWith("💡", StringComparison.Ordinal))
+            {
+                hint = lastLine;
+                bodyEndExclusive = lines.Length - 1;
+            }
+
+            var bodyCount = bodyEndExclusive - 1;
+            if (bodyCount > 0)
+            {
+                body = string.Join("\n", lines, 1, bodyCount).Trim();
+            }
+        }
+
+        internal static Size MeasureRichToolTipSize(string rawText)
+        {
+            ParseRichToolTipText(rawText, out var title, out var body, out var hint);
+            var proposed = new Size(RichToolTipMaxTextWidth, int.MaxValue);
+
+            var maxWidth = 0;
+            var totalHeight = 0;
+
+            void Accumulate(string text, Font font, int gapBefore)
+            {
+                if (string.IsNullOrWhiteSpace(text))
+                {
+                    return;
+                }
+
+                if (totalHeight > 0)
+                {
+                    totalHeight += gapBefore;
+                }
+
+                var measured = TextRenderer.MeasureText(text, font, proposed, RichToolTipMeasureFlags);
+                var safeW = Math.Min(RichToolTipMaxTextWidth + 4, measured.Width + 4);
+                var safeH = measured.Height + 2;
+                if (safeW > maxWidth)
+                {
+                    maxWidth = safeW;
+                }
+
+                totalHeight += safeH;
+            }
+
+            Accumulate(title, SmallBoldFont, 0);
+            Accumulate(body, SmallFont, RichToolTipTitleGap);
+            Accumulate(hint, MicroBoldFont, RichToolTipHintGap);
+
+            if (maxWidth <= 0 || totalHeight <= 0)
+            {
+                return new Size(90, 28);
+            }
+
+            var width = Math.Max(90, RichToolTipAccentWidth + RichToolTipPadLeft + maxWidth + RichToolTipPadRight);
+            var height = Math.Max(28, RichToolTipPadTop + totalHeight + RichToolTipPadBottom);
+            return new Size(width, height);
+        }
+
+        private static void HandleRichToolTipPopup(object sender, PopupEventArgs e)
+        {
+            var toolTip = sender as ToolTip;
+            var text = (toolTip != null && e.AssociatedControl != null)
+                ? toolTip.GetToolTip(e.AssociatedControl)
+                : string.Empty;
+            e.ToolTipSize = MeasureRichToolTipSize(text);
+        }
+
+        private static void HandleRichToolTipDraw(object sender, DrawToolTipEventArgs e)
+        {
+            var g = e.Graphics;
+            var bounds = e.Bounds;
+            if (g == null || bounds.Width <= 0 || bounds.Height <= 0)
+            {
+                return;
+            }
+
+            using (var bgBrush = new SolidBrush(Surface))
+            {
+                g.FillRectangle(bgBrush, bounds);
+            }
+
+            using (var stripeBrush = new SolidBrush(Brand))
+            {
+                g.FillRectangle(stripeBrush, new Rectangle(bounds.X, bounds.Y, RichToolTipAccentWidth, bounds.Height));
+            }
+
+            using (var borderPen = new Pen(LineStrong))
+            {
+                g.DrawRectangle(borderPen, new Rectangle(bounds.X, bounds.Y, Math.Max(0, bounds.Width - 1), Math.Max(0, bounds.Height - 1)));
+            }
+
+            ParseRichToolTipText(e.ToolTipText, out var title, out var body, out var hint);
+            var x = bounds.X + RichToolTipAccentWidth + RichToolTipPadLeft;
+            var y = bounds.Y + RichToolTipPadTop;
+            var contentWidth = Math.Max(20, bounds.Right - x - RichToolTipPadRight);
+            var proposed = new Size(contentWidth, int.MaxValue);
+            var drawFlags = RichToolTipMeasureFlags | TextFormatFlags.Left;
+
+            void DrawSection(string text, Font font, Color color, int gapBefore)
+            {
+                if (string.IsNullOrWhiteSpace(text))
+                {
+                    return;
+                }
+
+                if (y > bounds.Y + RichToolTipPadTop)
+                {
+                    y += gapBefore;
+                }
+
+                var measured = TextRenderer.MeasureText(text, font, proposed, RichToolTipMeasureFlags);
+                var drawHeight = Math.Max(14, measured.Height + 2);
+                var rect = new Rectangle(x, y, contentWidth, drawHeight);
+                TextRenderer.DrawText(g, text, font, rect, color, drawFlags);
+                y += drawHeight;
+            }
+
+            DrawSection(title, SmallBoldFont, Ink, 0);
+            DrawSection(body, SmallFont, Ink2, RichToolTipTitleGap);
+            DrawSection(hint, MicroBoldFont, Brand, RichToolTipHintGap);
+        }
     }
 
     internal sealed class PillLabel : Control

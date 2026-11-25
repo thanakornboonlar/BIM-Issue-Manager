@@ -91,7 +91,7 @@ namespace BIMIssueManager.AddIn.Presentation
 
         private static string GetLanguageToggleButtonText()
         {
-            return Loc.IsThai ? "ไทย / EN" : "EN / ไทย";
+            return Loc.ShortLanguageCode;
         }
 
         private void UpdateCueBanners()
@@ -265,9 +265,9 @@ namespace BIMIssueManager.AddIn.Presentation
             {
                 AutoSize = true,
                 AutoSizeMode = AutoSizeMode.GrowAndShrink,
-                MinimumSize = new Size(0, 24),
+                MinimumSize = new Size(34, 24),
                 FlatStyle = FlatStyle.Flat,
-                Font = UiTheme.SmallFont,
+                Font = UiTheme.SmallBoldFont,
                 ForeColor = UiTheme.Brand,
                 BackColor = UiTheme.Surface,
                 Cursor = Cursors.Hand,

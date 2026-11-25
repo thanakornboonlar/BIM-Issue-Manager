@@ -33,6 +33,8 @@ namespace BIMIssueManager.AddIn.Presentation.Localization
 
         public static bool IsThai => CurrentLanguage == AppLanguage.Thai;
 
+        public static string ShortLanguageCode => IsThai ? "TH" : "EN";
+
         public static string ResolveActorName()
         {
             EnsureInitialized();
