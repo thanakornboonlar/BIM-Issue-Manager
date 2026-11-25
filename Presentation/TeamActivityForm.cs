@@ -133,6 +133,7 @@ namespace BIMIssueManager.AddIn.Presentation
 
         public Guid? SelectedJumpIssueId { get; private set; }
         public bool AnyReadStateChanged { get; private set; }
+        internal Guid? SelectedIssueIdInFeed => GetSelectedCard()?.IssueId;
         internal int VisibleCardCount => _filteredCards.Count;
         internal bool IsPreviewVerticalScrollVisible => _previewContentHost != null && _previewContentHost.VerticalScroll.Visible;
         internal int PreviewTimelineBoxHeight => _previewTimelineBox?.Height ?? 0;
@@ -160,7 +161,8 @@ namespace BIMIssueManager.AddIn.Presentation
             ActivityReadStateStore readStore,
             IEnumerable<string> selfTokens,
             Func<Guid, Image> thumbnailProvider,
-            Func<Guid, string> previewImagePathProvider = null)
+            Func<Guid, string> previewImagePathProvider = null,
+            Guid? initialSelectedIssueId = null)
         {
             _allActivities = (activities ?? new List<TeamActivityItem>())
                 .Where(a => a != null && a.IssueId != Guid.Empty)
@@ -195,6 +197,14 @@ namespace BIMIssueManager.AddIn.Presentation
             PopulateActorAndPeriodCombos();
             RefreshKpis();
             ApplyFilters();
+            if (initialSelectedIssueId.HasValue && initialSelectedIssueId.Value != Guid.Empty)
+            {
+                var matchIndex = _filteredCards.FindIndex(c => c.IssueId == initialSelectedIssueId.Value);
+                if (matchIndex >= 0 && matchIndex < _feedListBox.Items.Count)
+                {
+                    _feedListBox.SelectedIndex = matchIndex;
+                }
+            }
 
             KeyDown += (s, e) =>
             {

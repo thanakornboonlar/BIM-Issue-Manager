@@ -172,7 +172,7 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
             };
 
             _activityBellButton = new ActivityBellButton();
-            _activityBellButton.Click += (s, e) => OpenTeamActivityDialog();
+            _activityBellButton.Click += (s, e) => ToggleActivityPopover();
 
             _headerPanel.Controls.Add(_brandLabel);
             _headerPanel.Controls.Add(_docNameLabel);

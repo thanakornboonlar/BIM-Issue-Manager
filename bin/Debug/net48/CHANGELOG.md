@@ -1,6 +1,6 @@
 # BIM Issue Manager — ประวัติการพัฒนาและฟีเจอร์ใหม่แต่ละเวอร์ชัน (Release Notes)
 
-เอกสารสรุปรายละเอียดฟีเจอร์ใหม่และการอัปเกรดโครงสร้างฐานข้อมูล SQLite ของปลั๊กอิน **BIM Issue Manager** สำหรับ **Autodesk Navisworks Manage 2027 & Autodesk Revit 2025–2027** ตั้งแต่เวอร์ชัน `1.0.0.0` จนถึงเวอร์ชันล่าสุด `3.0.0.0`
+เอกสารสรุปรายละเอียดฟีเจอร์ใหม่และการอัปเกรดโครงสร้างฐานข้อมูล SQLite ของปลั๊กอิน **BIM Issue Manager** สำหรับ **Autodesk Navisworks Manage 2027 & Autodesk Revit 2025–2027** ตั้งแต่เวอร์ชัน `1.0.0.0` จนถึงเวอร์ชันล่าสุด `3.1.0.0`
 
 ---
 
@@ -8,6 +8,7 @@
 
 | Version | ไฮไลต์หลัก | Schema | ตัวติดตั้ง (Installer) |
 |---|---|---:|---|
+| **v3.1.0.0** | **Real-Name Actor Tracking & Cross-Peer History Sync**: ตั้งค่า Display Name ใน Settings, บันทึก `CreatedBy` / `UpdatedBy` / `ClosedBy` / `ClosedAtUtc` ลงฐานข้อมูล **Schema v20** (พร้อม Backfill อัตโนมัติ), ซิงก์ประวัติ `IssueHistory` ข้ามไฟล์ `.bimsync`, แสดงชื่อผู้สร้าง/ผู้ปิดใน Details + Search ทั้ง Navisworks และ Revit + เพิ่มปุ่ม `History...` ใน Revit | v20 | `BIMIssueManager-Setup-3.1.0.0.exe` / `BIMIssueManager-Revit-Setup-3.1.0.0.exe` |
 | **v3.0.0.0** | **Major Navisworks ↔ Revit Cross-Discipline Workflow**: **Phase A: OneDrive Auto-Sync Channel (`.bimsync`)** + **Phase B: CameraPose (Meters), Revit Element Refs, Schema v19 & แถบ Revit Element IDs Row 0** + **Phase C–D: Revit Add-in (`BIMIssueManager.Revit` — Resolve & Reply), 3D Section Box Zoom, Host/Link Element Highlight, 3D Pushpins (`IDirectContext3DServer`), 1-Click Capture 3D View & Unified + Standalone Installers** | v19 | `BIMIssueManager-Setup-3.0.0.0.exe` / `BIMIssueManager-Revit-Setup-3.0.0.0.exe` |
 | **v2.4.5.3** | ปรับคอลัมน์ตาราง **BIM Meeting Pack** (Tabs 1–3) เต็มชิดขอบขวา + เพิ่มคอลัมน์ลำดับ (`#`) ปุ่ม `+ Add Attendee` และปุ่ม `↑`/`↓` เลื่อนลำดับรันเลขใหม่อัตโนมัติ | v18 | `BIMIssueManager-Setup-2.4.5.3.exe` |
 | **v2.4.5.2** | หน้าต่างดูรูปภาพ (**Double Click ดูรูป**) เพิ่มปุ่ม **`Manage Images` ชิดซ้าย + `Close` ชิดขวาสุด**, แถบปุ่มกระชับ + Responsive **`More ▾`** และสลับเข้าโหมดจัดการรูปภาพได้ทันที | v18 | `BIMIssueManager-Setup-2.4.5.2.exe` |
@@ -37,6 +38,20 @@
 ---
 
 ## รายละเอียดแต่ละเวอร์ชัน
+
+### **v3.1.0.0** (2026-11-22) — Real-Name Actor Tracking (`CreatedBy` / `ClosedBy`) & Cross-Peer History Sync (Schema v20)
+- **ตั้งค่าชื่อจริงผู้ใช้งาน (User Display Name ใน Settings)**:
+  - เพิ่ม `UserDisplayName` ใน `AppSettings` และช่องกรอก **`ชื่อที่แสดง (Display name)`** ใน `SettingsForm` (ทั้งฝั่ง Navisworks และ Revit) พร้อมแสดงชื่อที่จะบันทึกจริงและ fallback ไปใช้ Windows account (`Environment.UserName`) เมื่อเว้นว่าง
+  - แก้ไข `SettingsForm` ให้รักษาค่าการเชื่อมต่อ OneDrive (`OneDriveSyncBindings`), Storage Mode และค่า Report เดิมไว้ครบทุกครั้งที่บันทึก
+- **SQLite Schema v20 & Audit Attribution (`CreatedBy`, `UpdatedBy`, `ClosedBy`, `ClosedAtUtc`)**:
+  - เพิ่มคอลัมน์ `CreatedBy`, `UpdatedBy`, `ClosedBy`, `ClosedAtUtc` ลงตาราง `Issues` พร้อม Migration v19 → v20 ที่ Backfill ข้อมูลเก่าจาก `IssueHistory` / `IssueHistoryChanges` ให้อัตโนมัติ และอัปเดต Backup validation ให้ครอบคลุม v1–v20
+  - ล้างค่า `ClosedBy` / `ClosedAtUtc` อัตโนมัติเมื่อ Re-open Issue โดยยังคงชื่อผู้สร้าง (`CreatedBy`) ไว้อย่างถาวร
+- **ซิงก์ชื่อจริงและ `IssueHistory` ข้ามไฟล์ `.bimsync`**:
+  - ส่ง/รับ `<CreatedBy>`, `<UpdatedBy>`, `<ClosedBy>`, `<ClosedAtUtc>` และรายการ `<History>` ข้ามแพ็กเกจ `.bimsync` พร้อม Merging แบบกันซ้ำด้วย `Entry Id` และรักษาชื่อผู้สร้าง/ผู้ปิดจากเครื่องต้นทาง (ไม่ถูกเขียนทับด้วยชื่อเครื่องที่ Pull)
+  - รองรับแพ็กเกจ v19 เก่าโดย fallback อัตโนมัติ
+- **การแสดงผลและค้นหาทั้ง Navisworks และ Revit**:
+  - **Navisworks Details & Search**: แสดงวันเวลาพร้อมชื่อผู้สร้าง (`CreatedAt · CreatedBy`) และเมื่อสถานะเป็น `Closed` จะเปลี่ยนช่องอัปเดตเป็น `Closed / ปิดเมื่อ` (`ClosedAt · ClosedBy`) พร้อมรองรับการค้นหาจากชื่อผู้สร้าง/ผู้ปิด
+  - **Revit DockablePane (`RevitIssueManagerControl`)**: แสดง `สร้างโดย:` / `ปิดโดย:` / `อัปเดตโดย:` ในแถบ Metadata, เพิ่มปุ่ม **`ประวัติ...` (`History...`)** เปิด `IssueHistoryForm` ดูไทม์ไลน์ข้ามเครื่องได้โดยตรง, จับคู่ `My Issues` กับทั้ง Display Name / Windows Username และใช้ Display Name เมื่อตอบกลับ Comment
 
 ### **v3.0.0.0** (2026-11-21) — Revit 2025–2027 Add-in, 3D Pushpins, Capture 3D View, OneDrive Auto-Sync (`.bimsync`), Schema v19 & Unified Installer
 - **Phase A: OneDrive Auto-Sync Channel (`.bimsync`)**:

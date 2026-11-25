@@ -44,6 +44,7 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
         private IList<TeamActivityItem> _recentActivities = new List<TeamActivityItem>();
         private IDictionary<Guid, IssueLatestActivitySummary> _latestActivityByIssue = new Dictionary<Guid, IssueLatestActivitySummary>();
         private ActivityReadStateStore _activityReadStore;
+        private ActivityNotificationPopoverHost _activityPopoverHost;
 
         private string _modelKey = string.Empty;
         private string _modelDisplayName = string.Empty;
@@ -787,7 +788,64 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
             _bridge.UpdatePushpins(_filteredIssues, _selectedIssueId);
         }
 
-        private void OpenTeamActivityDialog()
+        private void ToggleActivityPopover()
+        {
+            if (IsDisposed || Disposing || _activityBellButton == null)
+            {
+                return;
+            }
+
+            if (_activityPopoverHost != null && _activityPopoverHost.ShouldSuppressReopenToggle(_activityBellButton))
+            {
+                return;
+            }
+
+            if (_database == null)
+            {
+                MessageBox.Show(this, Loc.Get("Revit.SaveModelHint"), Loc.Get("Revit.PaneTitle"), MessageBoxButtons.OK, MessageBoxIcon.Information);
+                return;
+            }
+
+            try
+            {
+                EnsureActivityReadStore();
+                _recentActivities = _database.GetRecentTeamActivity(300);
+                _latestActivityByIssue = _database.GetLatestActivityByIssue(_recentActivities);
+                UpdateActivityButtonBadge();
+
+                if (_activityPopoverHost == null)
+                {
+                    _activityPopoverHost = new ActivityNotificationPopoverHost();
+                }
+
+                _activityPopoverHost.Show(
+                    _activityBellButton,
+                    this,
+                    _recentActivities,
+                    _allIssues,
+                    _activityReadStore,
+                    ResolveCurrentUserIdentityTokens(),
+                    onReadStateChanged: () =>
+                    {
+                        UpdateActivityButtonBadge();
+                        _issueCardList.Invalidate();
+                    },
+                    onJumpToIssue: issueId =>
+                    {
+                        UpdateActivityButtonBadge();
+                        _issueCardList.Invalidate();
+                        SelectIssueById(issueId);
+                        JumpToSelectedIssue();
+                    },
+                    onOpenCenter: initialIssueId => OpenTeamActivityDialog(initialIssueId));
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show(this, ex.Message, Loc.Get("Revit.PaneTitle"), MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            }
+        }
+
+        private void OpenTeamActivityDialog(Guid? initialIssueId = null)
         {
             if (_database == null)
             {
@@ -809,7 +867,8 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
                     _activityReadStore,
                     ResolveCurrentUserIdentityTokens(),
                     GetIssueThumbnail,
-                    GetIssuePrimaryImagePath))
+                    GetIssuePrimaryImagePath,
+                    initialIssueId))
                 {
                     if (form.ShowDialog(FindForm()) == DialogResult.OK && form.SelectedJumpIssueId.HasValue)
                     {
@@ -2152,6 +2211,8 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
             if (disposing)
             {
                 Loc.LanguageChanged -= OnLanguageChanged;
+                _activityPopoverHost?.Dispose();
+                _activityPopoverHost = null;
                 _toastClearTimer?.Stop();
                 _toastClearTimer?.Dispose();
                 _toastClearTimer = null;

@@ -225,6 +225,7 @@ namespace BIMIssueManager.AddIn.Presentation
         private IList<TeamActivityItem> _recentActivities = new List<TeamActivityItem>();
         private IDictionary<Guid, IssueLatestActivitySummary> _latestActivityByIssue = new Dictionary<Guid, IssueLatestActivitySummary>();
         private ActivityReadStateStore _activityReadStore;
+        private ActivityNotificationPopoverHost _activityPopoverHost;
 
         public IssueManagerControl()
         {
@@ -1566,6 +1567,8 @@ namespace BIMIssueManager.AddIn.Presentation
                 DisposeMoreFiltersMenu();
                 DisposeDetailsMoreMenu();
                 DisposeBatchMoreMenu();
+                try { _activityPopoverHost?.Dispose(); } catch { }
+                _activityPopoverHost = null;
 
                 _toolTipDisposed = true;
                 try { _toolTip.Dispose(); } catch { }
@@ -3795,6 +3798,99 @@ namespace BIMIssueManager.AddIn.Presentation
 
         private void ActivityButton_Click(object sender, EventArgs e)
         {
+            ToggleActivityPopover();
+        }
+
+        private void ToggleActivityPopover()
+        {
+            if (IsControlDisposingOrDisposed() || _activityBellButton == null)
+            {
+                return;
+            }
+
+            if (_activityPopoverHost != null && _activityPopoverHost.ShouldSuppressReopenToggle(_activityBellButton))
+            {
+                return;
+            }
+
+            if (_database == null)
+            {
+                AttachToActiveDocument();
+                if (_database == null)
+                {
+                    MessageBox.Show(
+                        this,
+                        Loc.Text(
+                            "Please open a Navisworks model before opening Team Activity Center.",
+                            "กรุณาเปิดไฟล์โมเดล Navisworks ก่อนเปิดดูความเคลื่อนไหวของทีม"),
+                        Loc.Get("Common.AppTitle"),
+                        MessageBoxButtons.OK,
+                        MessageBoxIcon.Information);
+                    return;
+                }
+            }
+
+            try
+            {
+                IList<TeamActivityItem> activities = null;
+                IList<Issue> allIssues = null;
+                RunStorageAction(() =>
+                {
+                    EnsureActivityReadStore();
+                    activities = _database.GetRecentTeamActivity(300);
+                    allIssues = _database.GetAll();
+                    _recentActivities = activities;
+                    _latestActivityByIssue = _database.GetLatestActivityByIssue(activities);
+                });
+
+                if (activities == null)
+                {
+                    return;
+                }
+
+                UpdateActivityButtonBadge();
+                if (_activityPopoverHost == null)
+                {
+                    _activityPopoverHost = new ActivityNotificationPopoverHost();
+                }
+
+                _activityPopoverHost.Show(
+                    _activityBellButton,
+                    this,
+                    activities,
+                    allIssues ?? _allIssues,
+                    _activityReadStore,
+                    GetCurrentUserIdentityTokens(),
+                    onReadStateChanged: () =>
+                    {
+                        UpdateActivityButtonBadge();
+                        _issueCardList?.Invalidate();
+                    },
+                    onJumpToIssue: issueId =>
+                    {
+                        UpdateActivityButtonBadge();
+                        _issueCardList?.Invalidate();
+                        SelectIssueFromPin(issueId);
+                        if (_bindingSource.Current is Issue target)
+                        {
+                            GoToIssueViewpoint(target);
+                        }
+                    },
+                    onOpenCenter: initialIssueId => OpenTeamActivityCenterDialog(initialIssueId));
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show(
+                    this,
+                    ex.Message,
+                    Loc.Get("Common.AppTitle"),
+                    MessageBoxButtons.OK,
+                    MessageBoxIcon.Warning);
+            }
+        }
+
+        private void OpenTeamActivityCenterDialog(Guid? initialIssueId = null)
+        {
             if (IsControlDisposingOrDisposed())
             {
                 return;
@@ -3843,7 +3939,8 @@ namespace BIMIssueManager.AddIn.Presentation
                     _activityReadStore,
                     GetCurrentUserIdentityTokens(),
                     GetIssueThumbnail,
-                    GetIssuePrimaryImagePath))
+                    GetIssuePrimaryImagePath,
+                    initialIssueId))
                 {
                     var dialogResult = form.ShowDialog(this);
                     readChanged = form.AnyReadStateChanged;

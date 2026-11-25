@@ -834,7 +834,20 @@ namespace BIMIssueManager.AddIn.Presentation.Localization
                 ["Activity.TimelineHeading"] = "Activity Timeline ({0})",
                 ["Activity.StepClashImport"] = "Clash Detective import synced",
                 ["Activity.StepImageAdded"] = "Attached snapshot image",
-                ["Activity.StepViewpointSaved"] = "Saved Navisworks viewpoint"
+                ["Activity.StepViewpointSaved"] = "Saved Navisworks viewpoint",
+                ["Activity.PopoverTitle"] = "Notifications",
+                ["Activity.PopoverTabAll"] = "All",
+                ["Activity.PopoverTabUnreadCount"] = "Unread ({0})",
+                ["Activity.PopoverMarkAllShort"] = "Mark all read",
+                ["Activity.PopoverSectionNew"] = "New",
+                ["Activity.PopoverSectionEarlier"] = "Earlier",
+                ["Activity.PopoverSeeAll"] = "See all",
+                ["Activity.PopoverGoToIssueHint"] = "Go to Issue ↗",
+                ["Activity.PopoverDetailsPill"] = "Details ›",
+                ["Activity.PopoverOpenCenter"] = "See all notifications in Team Activity Center →",
+                ["Activity.PopoverMenuOpenCenter"] = "Open Team Activity Center",
+                ["Activity.PopoverEmptyAll"] = "No team activity yet.",
+                ["Activity.PopoverEmptyUnread"] = "You have no unread notifications."
             };
     }
 }

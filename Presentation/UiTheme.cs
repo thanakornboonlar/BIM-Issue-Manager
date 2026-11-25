@@ -507,6 +507,7 @@ namespace BIMIssueManager.AddIn.Presentation
         private bool _isPressed;
 
         public int UnreadCount { get; private set; }
+        public bool IsPopoverOpen { get; private set; }
 
         public string BadgeText => UnreadCount <= 0
             ? string.Empty
@@ -529,6 +530,17 @@ namespace BIMIssueManager.AddIn.Presentation
             Cursor = Cursors.Hand;
             TabStop = true;
             Size = new Size(30, 30);
+        }
+
+        public void SetPopoverOpen(bool isOpen)
+        {
+            if (IsPopoverOpen == isOpen)
+            {
+                return;
+            }
+
+            IsPopoverOpen = isOpen;
+            Invalidate();
         }
 
         public void SetUnreadCount(int count)
@@ -607,6 +619,10 @@ namespace BIMIssueManager.AddIn.Presentation
                 {
                     circleBack = UiTheme.NeutralSoft;
                 }
+                else if (IsPopoverOpen)
+                {
+                    circleBack = _isPressed ? UiTheme.BrandDark : UiTheme.Brand;
+                }
                 else if (hasUnread)
                 {
                     circleBack = _isPressed
@@ -625,7 +641,14 @@ namespace BIMIssueManager.AddIn.Presentation
                     g.FillEllipse(circleBrush, circleRect);
                 }
 
-                if (_isHovered && Enabled)
+                if (IsPopoverOpen && Enabled)
+                {
+                    using (var borderPen = new Pen(UiTheme.BrandDark, 1.0f))
+                    {
+                        g.DrawEllipse(borderPen, circleRect);
+                    }
+                }
+                else if (_isHovered && Enabled)
                 {
                     var borderCol = hasUnread ? Color.FromArgb(0x93, 0xC5, 0xFD) : UiTheme.LineStrong;
                     using (var borderPen = new Pen(borderCol, 1.0f))
@@ -636,7 +659,7 @@ namespace BIMIssueManager.AddIn.Presentation
 
                 var bellColor = !Enabled
                     ? UiTheme.Ink3
-                    : (hasUnread ? UiTheme.Brand : UiTheme.Ink2);
+                    : (IsPopoverOpen ? Color.White : (hasUnread ? UiTheme.Brand : UiTheme.Ink2));
 
                 var cx = circleRect.X + (circleRect.Width * 0.5f);
                 var cy = circleRect.Y + (circleRect.Height * 0.5f) + 0.5f;
@@ -662,7 +685,7 @@ namespace BIMIssueManager.AddIn.Presentation
                         new PointF(cx - 4.3f, cy - 1.0f));
                     path.CloseFigure();
 
-                    if (hasUnread)
+                    if (hasUnread || IsPopoverOpen)
                     {
                         using (var fill = new SolidBrush(bellColor))
                         using (var pen = new Pen(bellColor, 1.0f) { LineJoin = LineJoin.Round })

@@ -9,10 +9,10 @@
     <LangVersion>latest</LangVersion>
     <Platforms>x64</Platforms>
     <PlatformTarget>x64</PlatformTarget>
-    <Version>3.2.7.2</Version>
-    <AssemblyVersion>3.2.7.2</AssemblyVersion>
-    <FileVersion>3.2.7.2</FileVersion>
-    <InformationalVersion>3.2.7.2</InformationalVersion>
+    <Version>3.2.8.0</Version>
+    <AssemblyVersion>3.2.8.0</AssemblyVersion>
+    <FileVersion>3.2.8.0</FileVersion>
+    <InformationalVersion>3.2.8.0</InformationalVersion>
     <EnableDefaultCompileItems>true</EnableDefaultCompileItems>
     <DisableImplicitFrameworkReferences>true</DisableImplicitFrameworkReferences>
     <SkipResolvePackageAssets>true</SkipResolvePackageAssets>
@@ -79,6 +79,7 @@
     <Compile Include="..\Presentation\PushpinPreviewPainter.cs" Link="Core\Presentation\PushpinPreviewPainter.cs" />
     <Compile Include="..\Presentation\SettingsForm.cs" Link="Core\Presentation\SettingsForm.cs" />
     <Compile Include="..\Presentation\SyncMergePreviewForm.cs" Link="Core\Presentation\SyncMergePreviewForm.cs" />
+    <Compile Include="..\Presentation\ActivityNotificationPopover.cs" Link="Core\Presentation\ActivityNotificationPopover.cs" />
     <Compile Include="..\Presentation\TeamActivityForm.cs" Link="Core\Presentation\TeamActivityForm.cs" />
     <Compile Include="..\Presentation\UiTheme.cs" Link="Core\Presentation\UiTheme.cs" />
   </ItemGroup>

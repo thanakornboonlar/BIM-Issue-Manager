@@ -97,6 +97,7 @@ namespace BIMIssueManager.RegressionTests
             RunPure("TeamDirectoryService resolves canonical member names, badges, and picker labels", TestTeamDirectoryMemberResolution);
             RunPure("BatchEditForm and TemplateManagerForm Pick buttons render unclipped in EN and TH", TestBatchAndTemplatePickButtonBounds);
             RunPure("ActivityBellButton renders 0, 3, 16, and 99+ states cleanly", TestActivityBellButtonStates);
+            RunPure("ActivityNotificationPopover renders Style B, filters Unread, jumps/opens details, and preselects TeamActivityForm", TestActivityNotificationPopoverStyleB);
             RunSqlite("ReportBuilderForm PreparedBy Pick button renders unclipped in EN and TH", TestReportBuilderPickButtonBounds);
             RunSqlite("IssueManagerControl Batch Action Bar keeps uniform 28px height and More overflow", TestBatchActionBarResponsiveOverflow);
             RunSqlite("Team activity feed queries creation, status, local comments, and synced comments", TestTeamActivityQueries);
@@ -961,6 +962,181 @@ namespace BIMIssueManager.RegressionTests
             if (threadError != null)
             {
                 throw new Exception("ActivityBellButton states test failed: " + threadError.Message, threadError);
+            }
+        }
+
+        private static void TestActivityNotificationPopoverStyleB()
+        {
+            var tempFile = Path.Combine(Path.GetTempPath(), "bim_pop_" + Guid.NewGuid().ToString("N") + ".xml");
+            try
+            {
+                var store = new BIMIssueManager.AddIn.Infrastructure.Activity.ActivityReadStateStore(
+                    "pop-test",
+                    tempFile,
+                    DateTime.UtcNow.AddDays(-5));
+
+                var issue1 = new Issue("Pipe collision L02", "Clash desc", IssueStatus.Open, IssuePriority.Critical);
+                var issue2 = new Issue("Beam penetration L03", "Beam desc", IssueStatus.InProgress, IssuePriority.Normal);
+                var issue3 = new Issue("Earlier resolved", "Old desc", IssueStatus.Closed, IssuePriority.Low);
+
+                var act1 = new BIMIssueManager.AddIn.Domain.TeamActivityItem
+                {
+                    ActivityId = Guid.NewGuid(),
+                    IssueId = issue1.Id,
+                    IssueNumber = 1,
+                    IssueDisplayId = "ISSUE-001",
+                    IssueTitle = issue1.Title,
+                    CurrentStatus = IssueStatus.Open,
+                    CurrentPriority = IssuePriority.Critical,
+                    Kind = BIMIssueManager.AddIn.Domain.TeamActivityKind.Created,
+                    Actor = "Peer Alice",
+                    OccurredAtUtc = DateTime.UtcNow.AddMinutes(-10)
+                };
+                var act2 = new BIMIssueManager.AddIn.Domain.TeamActivityItem
+                {
+                    ActivityId = Guid.NewGuid(),
+                    IssueId = issue2.Id,
+                    IssueNumber = 2,
+                    IssueDisplayId = "ISSUE-002",
+                    IssueTitle = issue2.Title,
+                    CurrentStatus = IssueStatus.InProgress,
+                    CurrentPriority = IssuePriority.Normal,
+                    Kind = BIMIssueManager.AddIn.Domain.TeamActivityKind.CommentAdded,
+                    Actor = "Peer Bob",
+                    CommentBody = "Updated alignment per Rev.04",
+                    OccurredAtUtc = DateTime.UtcNow.AddHours(-1)
+                };
+                var act3 = new BIMIssueManager.AddIn.Domain.TeamActivityItem
+                {
+                    ActivityId = Guid.NewGuid(),
+                    IssueId = issue3.Id,
+                    IssueNumber = 3,
+                    IssueDisplayId = "ISSUE-003",
+                    IssueTitle = issue3.Title,
+                    CurrentStatus = IssueStatus.Closed,
+                    CurrentPriority = IssuePriority.Low,
+                    Kind = BIMIssueManager.AddIn.Domain.TeamActivityKind.StatusChanged,
+                    Actor = "Current Me",
+                    PreviousStatus = "Open",
+                    NewStatus = "Closed",
+                    OccurredAtUtc = DateTime.UtcNow.AddHours(-5)
+                };
+
+                var activities = new[] { act1, act2, act3 };
+                var issues = new[] { issue1, issue2, issue3 };
+                var selfTokens = new[] { "Current Me" };
+
+                Exception threadError = null;
+                var sta = new System.Threading.Thread(() =>
+                {
+                    var savedSettings = BIMIssueManager.AddIn.Presentation.Localization.Loc.GetCurrentSettings().Clone();
+                    try
+                    {
+                        foreach (var lang in new[] { AppLanguage.English, AppLanguage.Thai })
+                        {
+                            var langSettings = savedSettings.Clone();
+                            langSettings.Language = lang;
+                            BIMIssueManager.AddIn.Presentation.Localization.Loc.ApplySettings(langSettings, persist: false);
+
+                            using var bell = new ActivityBellButton();
+                            bell.SetPopoverOpen(true);
+                            True(bell.IsPopoverOpen, "Bell IsPopoverOpen=true");
+                            bell.SetUnreadCount(2);
+                            using (var bellBmp = new System.Drawing.Bitmap(bell.Width, bell.Height))
+                            {
+                                bell.DrawToBitmap(bellBmp, new System.Drawing.Rectangle(0, 0, bell.Width, bell.Height));
+                            }
+                            bell.SetPopoverOpen(false);
+                            True(!bell.IsPopoverOpen, "Bell IsPopoverOpen=false");
+
+                            using var host = new System.Windows.Forms.Form { ClientSize = new System.Drawing.Size(420, 500) };
+                            using var pop = new ActivityNotificationPopoverControl { Location = new System.Drawing.Point(8, 8) };
+                            Guid? jumpedId = null;
+                            Guid? openedDetailId = null;
+                            var footerOpened = false;
+                            pop.JumpToIssueRequested += id => jumpedId = id;
+                            pop.OpenCenterRequested += id =>
+                            {
+                                if (id.HasValue) openedDetailId = id;
+                                else footerOpened = true;
+                            };
+
+                            host.Controls.Add(pop);
+                            host.Show();
+                            pop.Bind(activities, issues, store, selfTokens);
+                            System.Windows.Forms.Application.DoEvents();
+
+                            Equal(3, pop.VisibleCardCount);
+                            Equal(2, pop.UnreadCardCount);
+                            using (var bmp = new System.Drawing.Bitmap(pop.Width, pop.Height))
+                            {
+                                pop.DrawToBitmap(bmp, new System.Drawing.Rectangle(0, 0, pop.Width, pop.Height));
+                            }
+
+                            pop.SimulateSelectTab(unreadOnly: true);
+                            System.Windows.Forms.Application.DoEvents();
+                            True(pop.IsUnreadTabActive, "Unread tab active (" + lang + ")");
+                            Equal(2, pop.VisibleCardCount);
+
+                            // Clicking Details pill on second unread item must open TeamActivityForm at issue2 without jumping
+                            True(pop.SimulateClickCard(1, clickDetailsPill: true), "Clicked Details pill (" + lang + ")");
+                            Equal(issue2.Id, openedDetailId);
+                            True(!jumpedId.HasValue, "Details pill should not trigger dock jump");
+
+                            // Verify TeamActivityForm honors initialSelectedIssueId
+                            using (var centerForm = new TeamActivityForm(
+                                activities,
+                                issues,
+                                store,
+                                selfTokens,
+                                _ => null,
+                                initialSelectedIssueId: openedDetailId))
+                            {
+                                Equal(issue2.Id, centerForm.SelectedIssueIdInFeed);
+                            }
+
+                            // Verify row click jumps to issue1 and marks it read
+                            pop.SimulateSelectTab(unreadOnly: false);
+                            System.Windows.Forms.Application.DoEvents();
+                            True(pop.SimulateClickCard(0, clickDetailsPill: false), "Clicked row (" + lang + ")");
+                            Equal(issue1.Id, jumpedId);
+
+                            // Footer Open Center triggers OpenCenterRequested(null)
+                            pop.SimulateClickFooterOpenCenter();
+                            True(footerOpened, "Footer opened Team Activity Center");
+
+                            pop.SimulateMarkAllRead();
+                            Equal(0, pop.UnreadCardCount);
+
+                            host.Close();
+                            // Reset store read state for next language iteration
+                            if (File.Exists(tempFile)) File.Delete(tempFile);
+                            store = new BIMIssueManager.AddIn.Infrastructure.Activity.ActivityReadStateStore(
+                                "pop-test",
+                                tempFile,
+                                DateTime.UtcNow.AddDays(-5));
+                        }
+                    }
+                    catch (Exception ex)
+                    {
+                        threadError = ex;
+                    }
+                    finally
+                    {
+                        BIMIssueManager.AddIn.Presentation.Localization.Loc.ApplySettings(savedSettings, persist: false);
+                    }
+                });
+                sta.SetApartmentState(System.Threading.ApartmentState.STA);
+                sta.Start();
+                True(sta.Join(TimeSpan.FromSeconds(25)), "Notification popover STA test completed in time");
+                if (threadError != null)
+                {
+                    throw new Exception("Notification popover Style B test failed: " + threadError.Message, threadError);
+                }
+            }
+            finally
+            {
+                if (File.Exists(tempFile)) File.Delete(tempFile);
             }
         }
 

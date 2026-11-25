@@ -834,7 +834,20 @@ namespace BIMIssueManager.AddIn.Presentation.Localization
                 ["Activity.TimelineHeading"] = "ไทม์ไลน์กิจกรรมทั้งหมดของ Issue นี้ ({0})",
                 ["Activity.StepClashImport"] = "เชื่อมข้อมูล Clash Detective แล้ว",
                 ["Activity.StepImageAdded"] = "แนบรูปภาพ Snapshot",
-                ["Activity.StepViewpointSaved"] = "บันทึกมุมมอง Viewpoint แล้ว"
+                ["Activity.StepViewpointSaved"] = "บันทึกมุมมอง Viewpoint แล้ว",
+                ["Activity.PopoverTitle"] = "การแจ้งเตือน",
+                ["Activity.PopoverTabAll"] = "ทั้งหมด",
+                ["Activity.PopoverTabUnreadCount"] = "ยังไม่อ่าน ({0})",
+                ["Activity.PopoverMarkAllShort"] = "อ่านแล้วทั้งหมด",
+                ["Activity.PopoverSectionNew"] = "ใหม่",
+                ["Activity.PopoverSectionEarlier"] = "ก่อนหน้านี้",
+                ["Activity.PopoverSeeAll"] = "ดูทั้งหมด",
+                ["Activity.PopoverGoToIssueHint"] = "ไปที่ประเด็น ↗",
+                ["Activity.PopoverDetailsPill"] = "ดูรายละเอียด ›",
+                ["Activity.PopoverOpenCenter"] = "ดูการแจ้งเตือนทั้งหมดใน Team Activity Center →",
+                ["Activity.PopoverMenuOpenCenter"] = "เปิด Team Activity Center เต็ม",
+                ["Activity.PopoverEmptyAll"] = "ยังไม่มีรายการแจ้งเตือนของทีม",
+                ["Activity.PopoverEmptyUnread"] = "ไม่มีการแจ้งเตือนที่ยังไม่อ่าน"
             };
     }
 }
