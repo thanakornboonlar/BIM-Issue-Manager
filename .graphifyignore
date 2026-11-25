@@ -1,0 +1,11 @@
+bin/
+obj/
+installer/staging/
+installer/output/
+packages/
+TestResults/
+*.exe
+*.dll
+*.pdb
+*.nupkg
+graphify-out/
