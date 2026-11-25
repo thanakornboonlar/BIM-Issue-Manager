@@ -185,7 +185,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.Reporting
                 ? "BIM-ISSUE-REPORT"
                 : _options.DocumentCode.Trim();
             var preparedBy = string.IsNullOrWhiteSpace(_options.PreparedBy)
-                ? Environment.UserName
+                ? Loc.ResolveActorName()
                 : _options.PreparedBy.Trim();
 
             var rightW = 220f;
@@ -222,9 +222,9 @@ namespace BIMIssueManager.AddIn.Infrastructure.Reporting
             var boxes = new[]
             {
                 (Label: Loc.Get("Dash.KpiTotal"), Val: _dataSet.TotalCount, Color: UiTheme.Ink),
-                (Label: Loc.Get("Dash.KpiOpen"), Val: _dataSet.OpenCount, Color: UiTheme.Danger),
-                (Label: Loc.Get("Dash.KpiInProgress"), Val: _dataSet.InProgressCount, Color: UiTheme.Info),
-                (Label: Loc.Text("OVERDUE", "เกินกำหนด"), Val: _dataSet.OverdueCount, Color: UiTheme.Warn)
+                (Label: Loc.Get("Dash.KpiOpen"), Val: _dataSet.OpenCount, Color: UiTheme.Info),
+                (Label: Loc.Get("Dash.KpiInProgress"), Val: _dataSet.InProgressCount, Color: UiTheme.Warn),
+                (Label: Loc.Text("OVERDUE", "เกินกำหนด"), Val: _dataSet.OverdueCount, Color: UiTheme.Danger)
             };
 
             for (var i = 0; i < 4; i++)
@@ -243,7 +243,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.Reporting
             }
 
             var chartY = startY + 58f;
-            var chartRect = new RectangleF(margin.Left, chartY, margin.Width, 66f);
+            var chartRect = new RectangleF(margin.Left, chartY, margin.Width, 106f);
             using (var fill = new SolidBrush(UiTheme.SurfaceAlt))
             using (var border = new Pen(UiTheme.Line))
             {
@@ -251,17 +251,26 @@ namespace BIMIssueManager.AddIn.Infrastructure.Reporting
                 g.DrawRectangle(border, chartRect.X, chartRect.Y, chartRect.Width, chartRect.Height);
             }
 
-            var activeWorkflow = _dataSet.InProgressCount + _dataSet.PendingCount + _dataSet.InReviewCount;
-            var max = Math.Max(1, Math.Max(_dataSet.OpenCount, Math.Max(activeWorkflow, _dataSet.ResolvedOrClosedCount)));
+            var max = Math.Max(
+                1,
+                Math.Max(
+                    _dataSet.OpenCount,
+                    Math.Max(
+                        _dataSet.InProgressCount,
+                        Math.Max(
+                            _dataSet.PendingCount,
+                            Math.Max(_dataSet.InReviewCount, _dataSet.ResolvedOrClosedCount)))));
             var barMaxW = Math.Max(100f, margin.Width - 210f);
             var bars = new[]
             {
-                (Label: Loc.Status(IssueStatus.Open) + " (" + _dataSet.OpenCount + ")", Count: _dataSet.OpenCount, Color: UiTheme.Danger),
-                (Label: Loc.Status(IssueStatus.InProgress) + " / " + Loc.Status(IssueStatus.InReview) + " (" + activeWorkflow + ")", Count: activeWorkflow, Color: UiTheme.Info),
-                (Label: Loc.Status(IssueStatus.Closed) + " (" + _dataSet.ResolvedOrClosedCount + ")", Count: _dataSet.ResolvedOrClosedCount, Color: UiTheme.Success)
+                (Label: Loc.Status(IssueStatus.Open) + " (" + _dataSet.OpenCount + ")", Count: _dataSet.OpenCount, Color: UiTheme.GetStatusForeColor(IssueStatus.Open)),
+                (Label: Loc.Status(IssueStatus.InProgress) + " (" + _dataSet.InProgressCount + ")", Count: _dataSet.InProgressCount, Color: UiTheme.GetStatusForeColor(IssueStatus.InProgress)),
+                (Label: Loc.Status(IssueStatus.Pending) + " (" + _dataSet.PendingCount + ")", Count: _dataSet.PendingCount, Color: UiTheme.GetStatusForeColor(IssueStatus.Pending)),
+                (Label: Loc.Status(IssueStatus.InReview) + " (" + _dataSet.InReviewCount + ")", Count: _dataSet.InReviewCount, Color: UiTheme.GetStatusForeColor(IssueStatus.InReview)),
+                (Label: Loc.Status(IssueStatus.Closed) + " (" + _dataSet.ResolvedOrClosedCount + ")", Count: _dataSet.ResolvedOrClosedCount, Color: UiTheme.GetStatusForeColor(IssueStatus.Closed))
             };
 
-            for (var i = 0; i < 3; i++)
+            for (var i = 0; i < bars.Length; i++)
             {
                 var rowY = chartRect.Y + 7f + (i * 19f);
                 DrawTextGdiPlus(g, bars[i].Label, BodySmallFont, UiTheme.Ink2, new RectangleF(chartRect.X + 10f, rowY, 165f, 16f));
@@ -275,7 +284,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.Reporting
                 }
             }
 
-            return chartY + 76f;
+            return chartY + 116f;
         }
 
         private float DrawSummaryTableHeader(Graphics g, Rectangle margin, float y)
@@ -318,7 +327,9 @@ namespace BIMIssueManager.AddIn.Infrastructure.Reporting
             }
 
             var cols = GetSummaryColumnWidths(margin.Width);
-            var assignee = string.IsNullOrWhiteSpace(issue.Assignee) ? Loc.Get("Common.Unassigned") : issue.Assignee;
+            var assignee = !string.IsNullOrWhiteSpace(item.AssigneeDisplay)
+                ? item.AssigneeDisplay
+                : (string.IsNullOrWhiteSpace(issue.Assignee) ? Loc.Get("Common.Unassigned") : issue.Assignee);
             var due = issue.DueDate.HasValue ? Loc.FormatShortDate(issue.DueDate.Value) : "-";
             var cells = new[]
             {
@@ -376,6 +387,16 @@ namespace BIMIssueManager.AddIn.Infrastructure.Reporting
             }
 
             h += 24f; // core meta line
+
+            if (!string.IsNullOrWhiteSpace(BuildExtendedMetaLine(item.Issue)))
+            {
+                h += 18f;
+            }
+
+            if (!string.IsNullOrWhiteSpace(BuildActorMetaLine(item.Issue)))
+            {
+                h += 18f;
+            }
 
             if (_options.IncludeCustomFields && item.CustomFieldValues.Count > 0)
             {
@@ -452,7 +473,9 @@ namespace BIMIssueManager.AddIn.Infrastructure.Reporting
                 curY += descH + 4f;
             }
 
-            var assignee = string.IsNullOrWhiteSpace(issue.Assignee) ? Loc.Get("Common.Unassigned") : issue.Assignee;
+            var assignee = !string.IsNullOrWhiteSpace(item.AssigneeDisplay)
+                ? item.AssigneeDisplay
+                : (string.IsNullOrWhiteSpace(issue.Assignee) ? Loc.Get("Common.Unassigned") : issue.Assignee);
             var due = issue.DueDate.HasValue ? Loc.FormatShortDate(issue.DueDate.Value) : Loc.Get("Common.None");
             var locPart = string.Join(" / ", new[] { issue.Level, issue.Location }.Where(s => !string.IsNullOrWhiteSpace(s)));
             var metaLine = string.Format(
@@ -465,6 +488,20 @@ namespace BIMIssueManager.AddIn.Infrastructure.Reporting
                 string.IsNullOrEmpty(locPart) ? "-" : locPart);
             DrawTextGdiPlus(g, metaLine, BodySmallFont, UiTheme.Ink, new RectangleF(textX, curY, textW, 17f));
             curY += 20f;
+
+            var extMeta = BuildExtendedMetaLine(issue);
+            if (!string.IsNullOrWhiteSpace(extMeta))
+            {
+                DrawTextGdiPlus(g, extMeta, BodySmallFont, UiTheme.Ink2, new RectangleF(textX, curY, textW, 16f));
+                curY += 18f;
+            }
+
+            var actorMeta = BuildActorMetaLine(issue);
+            if (!string.IsNullOrWhiteSpace(actorMeta))
+            {
+                DrawTextGdiPlus(g, actorMeta, BodySmallFont, UiTheme.Ink3, new RectangleF(textX, curY, textW, 16f));
+                curY += 18f;
+            }
 
             if (_options.IncludeCustomFields && item.CustomFieldValues.Count > 0)
             {
@@ -492,6 +529,59 @@ namespace BIMIssueManager.AddIn.Infrastructure.Reporting
                 var attLine = Loc.Get("Action.ManageAttachments") + " " + string.Join(", ", item.Attachments.Select(a => a.OriginalFileName));
                 DrawTextGdiPlus(g, attLine, BodySmallFont, UiTheme.Ink3, new RectangleF(textX, curY, textW, 16f));
             }
+        }
+
+        private static string BuildExtendedMetaLine(Issue issue)
+        {
+            if (issue == null)
+            {
+                return string.Empty;
+            }
+
+            var parts = new System.Collections.Generic.List<string>();
+            if (!string.IsNullOrWhiteSpace(issue.RootCause))
+            {
+                parts.Add(Loc.Text("Root Cause", "สาเหตุ") + ": " + Loc.RootCausePresetLabel(issue.RootCause));
+            }
+
+            var typeParts = new[]
+            {
+                Loc.IssueTypeLabel(issue.IssueType),
+                Loc.IssueSubtypeLabel(issue.IssueSubtype)
+            }.Where(s => !string.IsNullOrWhiteSpace(s)).ToArray();
+            if (typeParts.Length > 0)
+            {
+                parts.Add(Loc.Text("Type", "ประเภท") + ": " + string.Join("/", typeParts));
+            }
+
+            var elementIds = SpatialMetadataSerializer.FormatCopyableElementIds(issue.ElementRefs);
+            if (!string.IsNullOrWhiteSpace(elementIds))
+            {
+                parts.Add("Revit ID: " + elementIds);
+            }
+
+            return string.Join("   |   ", parts);
+        }
+
+        private static string BuildActorMetaLine(Issue issue)
+        {
+            if (issue == null)
+            {
+                return string.Empty;
+            }
+
+            var parts = new System.Collections.Generic.List<string>();
+            if (!string.IsNullOrWhiteSpace(issue.CreatedBy))
+            {
+                parts.Add(Loc.Text("Created by", "สร้างโดย") + ": " + issue.CreatedBy);
+            }
+
+            if (!string.IsNullOrWhiteSpace(issue.ClosedBy))
+            {
+                parts.Add(Loc.Text("Closed by", "ปิดโดย") + ": " + issue.ClosedBy);
+            }
+
+            return string.Join("   |   ", parts);
         }
 
         private void DrawPageFooter(Graphics g, Rectangle margin)

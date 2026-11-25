@@ -857,7 +857,7 @@ namespace BIMIssueManager.AddIn.Presentation.Localization
 
                 // Rich Hover Tooltips (Navisworks Additions & Revit DockPane)
                 ["Tip.Import"] = "นำเข้าประเด็น (Import)\nนำเข้าประเด็นจาก Excel, BCF, ผล Clash Detective หรือ Saved Viewpoints",
-                ["Tip.Export"] = "ส่งออก & สร้างรายงาน (Export)\nส่งออกเป็น Excel, Report Builder (PDF/Word), BCF หรือ Meeting Pack",
+                ["Tip.Export"] = "ส่งออก & สร้างรายงาน (Export)\nส่งออกเป็น Excel, รายงาน Print/PDF/HTML, BCF หรือ Meeting Pack",
                 ["Tip.Dashboard"] = "แดชบอร์ดภาพรวม (Dashboard)\nเปิดดูกราฟสถิติและ KPI แยกตามสถานะ ความสำคัญ ผู้รับผิดชอบ และสาเหตุหลัก",
                 ["Tip.SaveView"] = "บันทึกมุมมองปัจจุบัน\nบันทึกคำค้นหาและตัวกรองที่ใช้อยู่เป็นปุ่มตัวกรองด่วนในคลิกเดียว",
                 ["Tip.SearchBox"] = "ค้นหาประเด็น\nค้นหาจากรหัส Issue, หัวข้อ, รายละเอียด, ผู้รับผิดชอบ, ชั้น, ตำแหน่ง, ผู้สร้าง หรือ #ElementId",
@@ -874,7 +874,7 @@ namespace BIMIssueManager.AddIn.Presentation.Localization
                 ["Tip.PostComment"] = "ส่งความคิดเห็น\nโพสต์ข้อความประสานงานลงในประเด็นที่เลือกและซิงก์ไปยังฝั่ง Revit",
                 ["Tip.BatchEdit"] = "แก้ไขหลายรายการพร้อมกัน\nเปลี่ยนสถานะ ความสำคัญ ผู้รับผิดชอบ ผู้ติดตาม หรือกำหนดเสร็จให้ทุกใบที่ติ๊กเลือก",
                 ["Tip.BatchPublish"] = "เผยแพร่ฉบับร่างที่เลือก\nเผยแพร่ Issue สถานะ Draft ที่ติ๊กเลือกทั้งหมดให้ทีมมองเห็นผ่าน Sync",
-                ["Tip.BatchReport"] = "ออกรายงานเฉพาะที่เลือก\nสร้างรายงาน PDF/Word หรือ Excel เฉพาะรายการที่ติ๊กเลือกไว้",
+                ["Tip.BatchReport"] = "ออกรายงานเฉพาะที่เลือก\nสร้างรายงาน Print/PDF/HTML หรือ Excel เฉพาะรายการที่ติ๊กเลือกไว้",
                 ["Tip.BatchDelete"] = "ลบรายการที่เลือก\nลบ Issue ที่ติ๊กเลือกทั้งหมด (ขึ้นกับสิทธิ์ Team Admin)",
                 ["Tip.BatchClear"] = "ล้างการติ๊กเลือก\nยกเลิกการติ๊กเลือก Issue ทั้งหมดในตาราง",
                 ["Tip.BatchMore"] = "คำสั่งชุดเพิ่มเติม\nเปิดคำสั่ง Batch Action ที่ถูกซ่อนเมื่อหน้าต่าง DockPane แคบ",

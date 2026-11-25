@@ -199,6 +199,12 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
             {
                 WriteManifestXml(manifest, Path.Combine(stagingDir, ManifestFileName));
 
+                var localTeamDir = TeamDirectoryService.GetLocalCachePath();
+                if (!string.IsNullOrWhiteSpace(localTeamDir) && File.Exists(localTeamDir))
+                {
+                    File.Copy(localTeamDir, Path.Combine(stagingDir, TeamDirectoryService.DirectoryFileName), true);
+                }
+
                 foreach (var rec in manifest.Issues)
                 {
                     foreach (var imgEntry in rec.Images)
@@ -908,6 +914,21 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
                     result.UpdatedCount,
                     result.DeletedCount)
             });
+
+            if (!string.IsNullOrWhiteSpace(analysis.ExtractedDirectory))
+            {
+                var bundledTeamDir = Path.Combine(analysis.ExtractedDirectory, TeamDirectoryService.DirectoryFileName);
+                if (File.Exists(bundledTeamDir))
+                {
+                    try
+                    {
+                        TeamDirectoryService.TryMergeFromFile(bundledTeamDir, persistLocal: true);
+                    }
+                    catch
+                    {
+                    }
+                }
+            }
 
             analysis.HasPendingWrites = false;
             analysis.CompletedSelection = true;

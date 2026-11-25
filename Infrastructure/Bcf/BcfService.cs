@@ -332,8 +332,41 @@ namespace BIMIssueManager.AddIn.Infrastructure.Bcf
             var visibilityText = ReadPrefixedLabel(topic, "Visibility:");
             var isPublished = !string.Equals(visibilityText, "Draft", StringComparison.OrdinalIgnoreCase);
             var watchers = Issue.ParseWatchersText(ReadPrefixedLabel(topic, "Watchers:"));
+            var level = ReadPrefixedLabel(topic, "Level:");
+            var location = ReadPrefixedLabel(topic, "Location:");
+
+            DateTime? dueDate = null;
+            var dueDateText = ChildValue(topic, "DueDate");
+            if (!string.IsNullOrWhiteSpace(dueDateText))
+            {
+                if (DateTime.TryParseExact(
+                        dueDateText,
+                        "yyyy-MM-dd",
+                        CultureInfo.InvariantCulture,
+                        DateTimeStyles.None,
+                        out var parsedDueExact))
+                {
+                    dueDate = parsedDueExact.Date;
+                }
+                else if (DateTime.TryParse(
+                        dueDateText,
+                        CultureInfo.InvariantCulture,
+                        DateTimeStyles.AdjustToUniversal | DateTimeStyles.AssumeUniversal,
+                        out var parsedDueIso))
+                {
+                    dueDate = parsedDueIso.ToLocalTime().Date;
+                }
+            }
+
+            var creationAuthor = ChildValue(topic, "CreationAuthor");
+            var modifiedAuthor = ChildValue(topic, "ModifiedAuthor");
+            var actorFallback = Presentation.Localization.Loc.ResolveActorName();
+            var createdBy = !string.IsNullOrWhiteSpace(creationAuthor) ? creationAuthor : actorFallback;
+            var updatedBy = !string.IsNullOrWhiteSpace(modifiedAuthor) ? modifiedAuthor : createdBy;
+            var closedBy = IssueStatusDisplay.IsClosed(status) ? updatedBy : string.Empty;
 
             var now = DateTime.UtcNow;
+            DateTime? closedAtUtc = IssueStatusDisplay.IsClosed(status) ? now : (DateTime?)null;
             var issue = new Issue(
                 ImportIdentity.For("BCF topic", topicGuid),
                 title,
@@ -345,9 +378,9 @@ namespace BIMIssueManager.AddIn.Infrastructure.Bcf
                 IssueSourceType.Bcf,
                 topicGuid,
                 null,
-                null,
-                null,
-                null,
+                dueDate,
+                level,
+                location,
                 0,
                 rootCause,
                 null,
@@ -357,7 +390,11 @@ namespace BIMIssueManager.AddIn.Infrastructure.Bcf
                 issueSubtype,
                 startDate,
                 isPublished,
-                watchers);
+                watchers,
+                createdBy: createdBy,
+                updatedBy: updatedBy,
+                closedBy: closedBy,
+                closedAtUtc: closedAtUtc);
             var comments = ReadTopicComments(markup.Root, issue.Id);
 
             var camera = default(BcfCamera);
@@ -507,6 +544,23 @@ namespace BIMIssueManager.AddIn.Infrastructure.Bcf
                     skippedAttachmentCount++;
                 }
             }
+            else if (issue.CameraPose != null && issue.CameraPose.IsValid())
+            {
+                var pose = issue.CameraPose;
+                camera = new BcfCamera(
+                    pose.PosX,
+                    pose.PosY,
+                    pose.PosZ,
+                    pose.DirX,
+                    pose.DirY,
+                    pose.DirZ,
+                    pose.UpX,
+                    pose.UpY,
+                    pose.UpZ,
+                    pose.IsPerspective,
+                    pose.FieldOfViewDegrees,
+                    pose.ViewToWorldScale);
+            }
             else if (!string.IsNullOrWhiteSpace(issue.ViewpointReference))
             {
                 skippedAttachmentCount++;
@@ -561,7 +615,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.Bcf
                     WriteXmlEntry(
                         archive,
                         folder + "/" + record.Item2,
-                        writer => WriteCamera(writer, camera, record.Item1));
+                        writer => WriteCamera(writer, camera, record.Item1, issue.ElementRefs));
                     exportedViewpointCount++;
                 }
 
@@ -596,14 +650,28 @@ namespace BIMIssueManager.AddIn.Infrastructure.Bcf
             writer.WriteAttributeString("TopicStatus", GetBcfStatus(issue.Status));
             writer.WriteElementString("Title", issue.Title);
             writer.WriteElementString("Priority", issue.Priority.ToString());
+            var creationAuthor = !string.IsNullOrWhiteSpace(issue.CreatedBy)
+                ? issue.CreatedBy
+                : Presentation.Localization.Loc.ResolveActorName();
+            var modifiedAuthor = !string.IsNullOrWhiteSpace(issue.UpdatedBy)
+                ? issue.UpdatedBy
+                : creationAuthor;
             writer.WriteElementString(
                 "CreationDate",
                 XmlConvert.ToString(issue.CreatedAtUtc, XmlDateTimeSerializationMode.Utc));
-            writer.WriteElementString("CreationAuthor", Environment.UserName);
+            writer.WriteElementString("CreationAuthor", creationAuthor);
             writer.WriteElementString(
                 "ModifiedDate",
                 XmlConvert.ToString(issue.UpdatedAtUtc, XmlDateTimeSerializationMode.Utc));
-            writer.WriteElementString("ModifiedAuthor", Environment.UserName);
+            writer.WriteElementString("ModifiedAuthor", modifiedAuthor);
+            if (issue.DueDate.HasValue)
+            {
+                writer.WriteElementString(
+                    "DueDate",
+                    XmlConvert.ToString(
+                        DateTime.SpecifyKind(issue.DueDate.Value.Date, DateTimeKind.Utc),
+                        XmlDateTimeSerializationMode.Utc));
+            }
             if (!string.IsNullOrWhiteSpace(issue.Assignee))
             {
                 writer.WriteElementString("AssignedTo", issue.Assignee);
@@ -612,6 +680,16 @@ namespace BIMIssueManager.AddIn.Infrastructure.Bcf
             if (!string.IsNullOrWhiteSpace(issue.Description))
             {
                 writer.WriteElementString("Description", issue.Description);
+            }
+
+            if (!string.IsNullOrWhiteSpace(issue.Level))
+            {
+                writer.WriteElementString("Labels", "Level: " + issue.Level);
+            }
+
+            if (!string.IsNullOrWhiteSpace(issue.Location))
+            {
+                writer.WriteElementString("Labels", "Location: " + issue.Location);
             }
 
             if (issue.SourceType != IssueSourceType.Manual
@@ -699,11 +777,32 @@ namespace BIMIssueManager.AddIn.Infrastructure.Bcf
         private static void WriteCamera(
             XmlWriter writer,
             BcfCamera camera,
-            Guid viewpointId)
+            Guid viewpointId,
+            IReadOnlyList<IssueElementRef> elementRefs = null)
         {
             writer.WriteStartElement("VisualizationInfo");
             writer.WriteAttributeString("Guid", viewpointId.ToString("D"));
             writer.WriteStartElement("Components");
+            var selectionItems = elementRefs == null
+                ? new List<IssueElementRef>()
+                : elementRefs.Where(r => r != null && r.HasIdentity).ToList();
+            if (selectionItems.Count > 0)
+            {
+                writer.WriteStartElement("Selection");
+                foreach (var elem in selectionItems)
+                {
+                    var authoringId = !string.IsNullOrWhiteSpace(elem.RevitUniqueId)
+                        ? elem.RevitUniqueId.Trim()
+                        : elem.RevitElementId.Value.ToString(InvariantCulture);
+                    writer.WriteStartElement("Component");
+                    writer.WriteAttributeString("OriginatingSystem", "Autodesk Revit");
+                    writer.WriteAttributeString("AuthoringToolId", authoringId);
+                    writer.WriteEndElement();
+                }
+
+                writer.WriteEndElement();
+            }
+
             writer.WriteStartElement("Visibility");
             writer.WriteAttributeString("DefaultVisibility", "true");
             writer.WriteEndElement();

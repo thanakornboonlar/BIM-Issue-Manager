@@ -857,7 +857,7 @@ namespace BIMIssueManager.AddIn.Presentation.Localization
 
                 // Rich Hover Tooltips (Navisworks Additions & Revit DockPane)
                 ["Tip.Import"] = "Import Issues\nImport issues from Excel, BCF, Clash Detective tests, or Saved Viewpoints.",
-                ["Tip.Export"] = "Export & Reports\nExport to Excel, PDF/Word Report Builder, BCF, or Executive Meeting Pack.",
+                ["Tip.Export"] = "Export & Reports\nExport to Excel, Print/PDF/HTML Report, BCF, or Executive Meeting Pack.",
                 ["Tip.Dashboard"] = "Project Dashboard\nOpen visual charts and KPI analytics across status, priority, assignees, and root causes.",
                 ["Tip.SaveView"] = "Save Current View\nSave your active search and filter combination as a one-click saved view pill.",
                 ["Tip.SearchBox"] = "Search Issues\nSearch by Issue ID, title, description, assignee, level, location, creator, or #ElementId.",
@@ -874,7 +874,7 @@ namespace BIMIssueManager.AddIn.Presentation.Localization
                 ["Tip.PostComment"] = "Post Comment\nAdd a coordination comment to the selected issue thread and sync to Revit.",
                 ["Tip.BatchEdit"] = "Batch Edit Selected\nUpdate Status, Priority, Assignee, Watchers, or Due Date for all checked issues at once.",
                 ["Tip.BatchPublish"] = "Publish Checked Drafts\nPublish all checked Draft issues so teammates can see them in Shared Sync.",
-                ["Tip.BatchReport"] = "Batch Report\nGenerate a PDF/Word or Excel report containing only the checked issues.",
+                ["Tip.BatchReport"] = "Batch Report\nGenerate a Print/PDF/HTML or Excel report containing only the checked issues.",
                 ["Tip.BatchDelete"] = "Delete Checked Issues\nDelete all checked issues (subject to Team Admin permissions).",
                 ["Tip.BatchClear"] = "Clear Selection\nUncheck all selected issues in the list.",
                 ["Tip.BatchMore"] = "More Batch Actions\nAccess overflow batch actions when the DockPane is narrow.",

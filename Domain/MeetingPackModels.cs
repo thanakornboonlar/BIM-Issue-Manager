@@ -61,6 +61,7 @@ namespace BIMIssueManager.AddIn.Domain
         public string ExecutiveOverview { get; set; } = string.Empty;
         public bool InjectLiveStatsIntoAgenda { get; set; } = true;
         public ExcelImageExportMode ImageExportMode { get; set; } = ExcelImageExportMode.PlaceInCell;
+        public bool IncludeDrafts { get; set; }
 
         public List<MeetingBuildingSource> Buildings { get; set; } = new List<MeetingBuildingSource>();
         public List<MeetingAgendaItem> AgendaItems { get; set; } = new List<MeetingAgendaItem>();

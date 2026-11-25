@@ -32,7 +32,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.Reporting
                 ? "BIM-ISSUE-REPORT"
                 : options.DocumentCode.Trim();
             var preparedBy = string.IsNullOrWhiteSpace(options.PreparedBy)
-                ? Environment.UserName
+                ? Loc.ResolveActorName()
                 : options.PreparedBy.Trim();
             var dateStr = Loc.FormatShortDate(DateTime.Today);
             var logoTag = TryBuildLogoImgTag(options.LogoPath);
@@ -63,9 +63,10 @@ namespace BIMIssueManager.AddIn.Infrastructure.Reporting
             sb.AppendLine("    .kpi-val { font-size: 20px; font-weight: 700; margin-top: 2px; }");
             sb.AppendLine("    .chart-box { background: #F7F9FC; border: 1px solid #E2E8F0; border-radius: 6px; padding: 10px 14px; margin-bottom: 16px; }");
             sb.AppendLine("    .pill { display: inline-block; padding: 2px 8px; border-radius: 999px; font-size: 10.5px; font-weight: 700; white-space: nowrap; }");
-            sb.AppendLine("    .st-Open { background: #FDECEA; color: #B42318; }");
-            sb.AppendLine("    .st-InProgress { background: #E6F6F9; color: #0E7490; }");
-            sb.AppendLine("    .st-Resolved { background: #E7F6EC; color: #15803D; }");
+            sb.AppendLine("    .st-Open { background: #E6F6F9; color: #0E7490; }");
+            sb.AppendLine("    .st-InProgress { background: #FDF3E3; color: #B45309; }");
+            sb.AppendLine("    .st-Pending { background: #E7F6EC; color: #15803D; }");
+            sb.AppendLine("    .st-InReview { background: #FEF9C3; color: #9A6700; }");
             sb.AppendLine("    .st-Closed { background: #EEF1F5; color: #475569; }");
             sb.AppendLine("    .pr-Critical { background: #FDECEA; color: #991B1B; }");
             sb.AppendLine("    .pr-High { background: #FDF3E3; color: #B45309; }");
@@ -139,24 +140,35 @@ namespace BIMIssueManager.AddIn.Infrastructure.Reporting
         {
             sb.AppendLine("    <div class=\"kpi-grid\">");
             sb.AppendLine("      <div class=\"kpi-card\"><div class=\"kpi-lbl\">" + Enc(Loc.Get("Dash.KpiTotal")) + "</div><div class=\"kpi-val\">" + dataSet.TotalCount + "</div></div>");
-            sb.AppendLine("      <div class=\"kpi-card\"><div class=\"kpi-lbl\">" + Enc(Loc.Get("Dash.KpiOpen")) + "</div><div class=\"kpi-val\" style=\"color:#B42318;\">" + dataSet.OpenCount + "</div></div>");
-            sb.AppendLine("      <div class=\"kpi-card\"><div class=\"kpi-lbl\">" + Enc(Loc.Get("Dash.KpiInProgress")) + "</div><div class=\"kpi-val\" style=\"color:#0E7490;\">" + dataSet.InProgressCount + "</div></div>");
-            sb.AppendLine("      <div class=\"kpi-card\"><div class=\"kpi-lbl\">" + Enc(Loc.Text("OVERDUE", "เกินกำหนด")) + "</div><div class=\"kpi-val\" style=\"color:#B45309;\">" + dataSet.OverdueCount + "</div></div>");
+            sb.AppendLine("      <div class=\"kpi-card\"><div class=\"kpi-lbl\">" + Enc(Loc.Get("Dash.KpiOpen")) + "</div><div class=\"kpi-val\" style=\"color:#0E7490;\">" + dataSet.OpenCount + "</div></div>");
+            sb.AppendLine("      <div class=\"kpi-card\"><div class=\"kpi-lbl\">" + Enc(Loc.Get("Dash.KpiInProgress")) + "</div><div class=\"kpi-val\" style=\"color:#B45309;\">" + dataSet.InProgressCount + "</div></div>");
+            sb.AppendLine("      <div class=\"kpi-card\"><div class=\"kpi-lbl\">" + Enc(Loc.Text("OVERDUE", "เกินกำหนด")) + "</div><div class=\"kpi-val\" style=\"color:#B42318;\">" + dataSet.OverdueCount + "</div></div>");
             sb.AppendLine("    </div>");
 
-            var activeWorkflow = dataSet.InProgressCount + dataSet.PendingCount + dataSet.InReviewCount;
-            var max = Math.Max(1, Math.Max(dataSet.OpenCount, Math.Max(activeWorkflow, dataSet.ResolvedOrClosedCount)));
+            var max = Math.Max(
+                1,
+                Math.Max(
+                    dataSet.OpenCount,
+                    Math.Max(
+                        dataSet.InProgressCount,
+                        Math.Max(
+                            dataSet.PendingCount,
+                            Math.Max(dataSet.InReviewCount, dataSet.ResolvedOrClosedCount)))));
             int BarW(int n) => (int)Math.Round((n / (double)max) * 340.0);
 
             sb.AppendLine("    <div class=\"chart-box\">");
             sb.AppendLine("      <div style=\"font-size:10.5px;font-weight:700;color:#7B8794;margin-bottom:6px;\">" + Enc(Loc.Get("Dash.StatusBreakdown")) + "</div>");
-            sb.AppendLine("      <svg width=\"100%\" height=\"76\" viewBox=\"0 0 600 76\">");
+            sb.AppendLine("      <svg width=\"100%\" height=\"118\" viewBox=\"0 0 600 118\">");
             sb.AppendLine("        <text x=\"0\" y=\"16\" font-size=\"11\" fill=\"#475569\">" + Enc(Loc.Status(IssueStatus.Open)) + " (" + dataSet.OpenCount + ")</text>");
-            sb.AppendLine("        <rect x=\"145\" y=\"6\" width=\"" + BarW(dataSet.OpenCount) + "\" height=\"12\" rx=\"3\" fill=\"#B42318\"/>");
-            sb.AppendLine("        <text x=\"0\" y=\"38\" font-size=\"11\" fill=\"#475569\">" + Enc(Loc.Status(IssueStatus.InProgress) + " / " + Loc.Status(IssueStatus.Pending) + " / " + Loc.Status(IssueStatus.InReview)) + " (" + activeWorkflow + ")</text>");
-            sb.AppendLine("        <rect x=\"145\" y=\"28\" width=\"" + BarW(activeWorkflow) + "\" height=\"12\" rx=\"3\" fill=\"#0E7490\"/>");
-            sb.AppendLine("        <text x=\"0\" y=\"60\" font-size=\"11\" fill=\"#475569\">" + Enc(Loc.Status(IssueStatus.Closed)) + " (" + dataSet.ResolvedOrClosedCount + ")</text>");
-            sb.AppendLine("        <rect x=\"145\" y=\"50\" width=\"" + BarW(dataSet.ResolvedOrClosedCount) + "\" height=\"12\" rx=\"3\" fill=\"#15803D\"/>");
+            sb.AppendLine("        <rect x=\"155\" y=\"6\" width=\"" + BarW(dataSet.OpenCount) + "\" height=\"12\" rx=\"3\" fill=\"#0E7490\"/>");
+            sb.AppendLine("        <text x=\"0\" y=\"38\" font-size=\"11\" fill=\"#475569\">" + Enc(Loc.Status(IssueStatus.InProgress)) + " (" + dataSet.InProgressCount + ")</text>");
+            sb.AppendLine("        <rect x=\"155\" y=\"28\" width=\"" + BarW(dataSet.InProgressCount) + "\" height=\"12\" rx=\"3\" fill=\"#B45309\"/>");
+            sb.AppendLine("        <text x=\"0\" y=\"60\" font-size=\"11\" fill=\"#475569\">" + Enc(Loc.Status(IssueStatus.Pending)) + " (" + dataSet.PendingCount + ")</text>");
+            sb.AppendLine("        <rect x=\"155\" y=\"50\" width=\"" + BarW(dataSet.PendingCount) + "\" height=\"12\" rx=\"3\" fill=\"#15803D\"/>");
+            sb.AppendLine("        <text x=\"0\" y=\"82\" font-size=\"11\" fill=\"#475569\">" + Enc(Loc.Status(IssueStatus.InReview)) + " (" + dataSet.InReviewCount + ")</text>");
+            sb.AppendLine("        <rect x=\"155\" y=\"72\" width=\"" + BarW(dataSet.InReviewCount) + "\" height=\"12\" rx=\"3\" fill=\"#9A6700\"/>");
+            sb.AppendLine("        <text x=\"0\" y=\"104\" font-size=\"11\" fill=\"#475569\">" + Enc(Loc.Status(IssueStatus.Closed)) + " (" + dataSet.ResolvedOrClosedCount + ")</text>");
+            sb.AppendLine("        <rect x=\"155\" y=\"94\" width=\"" + BarW(dataSet.ResolvedOrClosedCount) + "\" height=\"12\" rx=\"3\" fill=\"#475569\"/>");
             sb.AppendLine("      </svg>");
             sb.AppendLine("    </div>");
         }
@@ -177,7 +189,9 @@ namespace BIMIssueManager.AddIn.Infrastructure.Reporting
             {
                 var issue = item.Issue;
                 var dueText = issue.DueDate.HasValue ? Loc.FormatShortDate(issue.DueDate.Value) : "-";
-                var assignee = string.IsNullOrWhiteSpace(issue.Assignee) ? Loc.Get("Common.Unassigned") : issue.Assignee;
+                var assignee = !string.IsNullOrWhiteSpace(item.AssigneeDisplay)
+                    ? item.AssigneeDisplay
+                    : (string.IsNullOrWhiteSpace(issue.Assignee) ? Loc.Get("Common.Unassigned") : issue.Assignee);
                 sb.AppendLine("      <tr>");
                 sb.AppendLine("        <td style=\"font-weight:700;white-space:nowrap;\">" + Enc(issue.DisplayId) + "</td>");
                 sb.AppendLine("        <td>" + Enc(issue.Title) + (issue.IsPublished ? "" : " <span class=\"pill draft-badge\">" + Enc(Loc.Get("Card.DraftBadge")) + "</span>") + "</td>");
@@ -219,12 +233,49 @@ namespace BIMIssueManager.AddIn.Infrastructure.Reporting
                 }
 
                 sb.AppendLine("        <div class=\"meta-grid\">");
-                var assignee = string.IsNullOrWhiteSpace(issue.Assignee) ? Loc.Get("Common.Unassigned") : issue.Assignee;
+                var assignee = !string.IsNullOrWhiteSpace(item.AssigneeDisplay)
+                    ? item.AssigneeDisplay
+                    : (string.IsNullOrWhiteSpace(issue.Assignee) ? Loc.Get("Common.Unassigned") : issue.Assignee);
                 var dueText = issue.DueDate.HasValue ? Loc.FormatShortDate(issue.DueDate.Value) : Loc.Get("Common.None");
                 var locText = string.Join(" · ", new[] { issue.Level, issue.Location }.Where(x => !string.IsNullOrWhiteSpace(x)));
                 sb.AppendLine("          <div><div class=\"meta-k\">" + Enc(Loc.Get("Detail.Assignee")) + "</div>" + Enc(assignee) + "</div>");
                 sb.AppendLine("          <div><div class=\"meta-k\">" + Enc(Loc.Get("Detail.Level")) + " / " + Enc(Loc.Get("Detail.Location")) + "</div>" + Enc(string.IsNullOrEmpty(locText) ? "-" : locText) + "</div>");
                 sb.AppendLine("          <div><div class=\"meta-k\">" + Enc(Loc.Get("Detail.DueDate")) + "</div>" + Enc(dueText) + "</div>");
+
+                if (!string.IsNullOrWhiteSpace(issue.RootCause))
+                {
+                    sb.AppendLine("          <div><div class=\"meta-k\">" + Enc(Loc.Text("Root Cause", "สาเหตุหลัก")) + "</div>" + Enc(Loc.RootCausePresetLabel(issue.RootCause)) + "</div>");
+                }
+
+                var typeParts = new[]
+                {
+                    Loc.IssueTypeLabel(issue.IssueType),
+                    Loc.IssueSubtypeLabel(issue.IssueSubtype)
+                }.Where(s => !string.IsNullOrWhiteSpace(s)).ToArray();
+                if (typeParts.Length > 0)
+                {
+                    sb.AppendLine("          <div><div class=\"meta-k\">" + Enc(Loc.Text("Type / Subtype", "ประเภท / ประเภทย่อย")) + "</div>" + Enc(string.Join(" / ", typeParts)) + "</div>");
+                }
+
+                var elementIdsText = SpatialMetadataSerializer.FormatCopyableElementIds(issue.ElementRefs);
+                if (!string.IsNullOrWhiteSpace(elementIdsText))
+                {
+                    sb.AppendLine("          <div><div class=\"meta-k\">" + Enc(Loc.Text("Revit Elements", "รหัสชิ้นงาน Revit")) + "</div>" + Enc(elementIdsText) + "</div>");
+                }
+
+                if (!string.IsNullOrWhiteSpace(issue.CreatedBy) || !string.IsNullOrWhiteSpace(issue.ClosedBy))
+                {
+                    var actorParts = new System.Collections.Generic.List<string>();
+                    if (!string.IsNullOrWhiteSpace(issue.CreatedBy))
+                    {
+                        actorParts.Add(Loc.Text("By", "สร้าง") + ": " + issue.CreatedBy);
+                    }
+                    if (!string.IsNullOrWhiteSpace(issue.ClosedBy))
+                    {
+                        actorParts.Add(Loc.Text("Closed", "ปิด") + ": " + issue.ClosedBy);
+                    }
+                    sb.AppendLine("          <div><div class=\"meta-k\">" + Enc(Loc.Text("Actor Audit", "ผู้บันทึก / ปิดงาน")) + "</div>" + Enc(string.Join(" · ", actorParts)) + "</div>");
+                }
 
                 if (options.IncludeCustomFields && item.CustomFieldValues.Count > 0)
                 {

@@ -172,60 +172,75 @@ namespace BIMIssueManager.AddIn.Infrastructure.Excel
 
             var sheets = new[] { agendaSheet, minutesSheet, issueLogSheet, clashSheet, rolesSheet };
 
-            if (File.Exists(filePath))
+            var tempPath = filePath + "." + Guid.NewGuid().ToString("N") + ".tmp";
+            try
             {
-                File.Delete(filePath);
-            }
-
-            using (var stream = new FileStream(filePath, FileMode.Create, FileAccess.Write))
-            using (var zip = new ZipArchive(stream, ZipArchiveMode.Create))
-            {
-                var drawingIndex = 0;
-                var sheetDrawingMap = new Dictionary<int, int>();
-                var nextImgId = 1;
-                var hasRichImages = imageMode == ExcelImageExportMode.PlaceInCell && richImages.Count > 0;
-
-                if (hasRichImages)
+                using (var stream = new FileStream(tempPath, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+                using (var zip = new ZipArchive(stream, ZipArchiveMode.Create))
                 {
-                    ExcelRichImageWriter.WriteRichDataPackageParts(zip, richImages);
-                }
+                    var drawingIndex = 0;
+                    var sheetDrawingMap = new Dictionary<int, int>();
+                    var nextImgId = 1;
+                    var hasRichImages = imageMode == ExcelImageExportMode.PlaceInCell && richImages.Count > 0;
 
-                for (int i = 0; i < sheets.Length; i++)
-                {
-                    if (!hasRichImages && sheets[i].Images.Count > 0)
+                    if (hasRichImages)
                     {
-                        drawingIndex++;
-                        sheetDrawingMap[i + 1] = drawingIndex;
-                        WriteDrawingParts(zip, drawingIndex, sheets[i].Images, ref nextImgId);
-                        WriteEntry(
-                            zip,
-                            string.Format(CultureInfo.InvariantCulture, "xl/worksheets/_rels/sheet{0}.xml.rels", i + 1),
-                            string.Format(
-                                CultureInfo.InvariantCulture,
-                                "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?><Relationships xmlns=\"{0}\"><Relationship Id=\"rIdDraw1\" Type=\"{1}/drawing\" Target=\"../drawings/drawing{2}.xml\"/></Relationships>",
-                                PkgRelNs,
-                                RelNs,
-                                drawingIndex));
+                        ExcelRichImageWriter.WriteRichDataPackageParts(zip, richImages);
                     }
 
+                    for (int i = 0; i < sheets.Length; i++)
+                    {
+                        if (!hasRichImages && sheets[i].Images.Count > 0)
+                        {
+                            drawingIndex++;
+                            sheetDrawingMap[i + 1] = drawingIndex;
+                            WriteDrawingParts(zip, drawingIndex, sheets[i].Images, ref nextImgId);
+                            WriteEntry(
+                                zip,
+                                string.Format(CultureInfo.InvariantCulture, "xl/worksheets/_rels/sheet{0}.xml.rels", i + 1),
+                                string.Format(
+                                    CultureInfo.InvariantCulture,
+                                    "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?><Relationships xmlns=\"{0}\"><Relationship Id=\"rIdDraw1\" Type=\"{1}/drawing\" Target=\"../drawings/drawing{2}.xml\"/></Relationships>",
+                                    PkgRelNs,
+                                    RelNs,
+                                    drawingIndex));
+                        }
+
+                        WriteEntry(
+                            zip,
+                            string.Format(CultureInfo.InvariantCulture, "xl/worksheets/sheet{0}.xml", i + 1),
+                            BuildWorksheetXml(sheets[i], sheetDrawingMap.ContainsKey(i + 1)));
+                    }
+
+                    WriteEntry(zip, "[Content_Types].xml", BuildContentTypesXml(sheets.Length, drawingIndex, hasRichImages));
                     WriteEntry(
                         zip,
-                        string.Format(CultureInfo.InvariantCulture, "xl/worksheets/sheet{0}.xml", i + 1),
-                        BuildWorksheetXml(sheets[i], sheetDrawingMap.ContainsKey(i + 1)));
+                        "_rels/.rels",
+                        string.Format(
+                            CultureInfo.InvariantCulture,
+                            "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?><Relationships xmlns=\"{0}\"><Relationship Id=\"rId1\" Type=\"{1}/officeDocument\" Target=\"xl/workbook.xml\"/></Relationships>",
+                            PkgRelNs,
+                            RelNs));
+                    WriteEntry(zip, "xl/workbook.xml", BuildWorkbookXml(sheets));
+                    WriteEntry(zip, "xl/_rels/workbook.xml.rels", BuildWorkbookRelsXml(sheets.Length, hasRichImages));
+                    WriteEntry(zip, "xl/styles.xml", BuildStylesXml());
                 }
 
-                WriteEntry(zip, "[Content_Types].xml", BuildContentTypesXml(sheets.Length, drawingIndex, hasRichImages));
-                WriteEntry(
-                    zip,
-                    "_rels/.rels",
-                    string.Format(
-                        CultureInfo.InvariantCulture,
-                        "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?><Relationships xmlns=\"{0}\"><Relationship Id=\"rId1\" Type=\"{1}/officeDocument\" Target=\"xl/workbook.xml\"/></Relationships>",
-                        PkgRelNs,
-                        RelNs));
-                WriteEntry(zip, "xl/workbook.xml", BuildWorkbookXml(sheets));
-                WriteEntry(zip, "xl/_rels/workbook.xml.rels", BuildWorkbookRelsXml(sheets.Length, hasRichImages));
-                WriteEntry(zip, "xl/styles.xml", BuildStylesXml());
+                if (File.Exists(filePath))
+                {
+                    File.Replace(tempPath, filePath, null);
+                }
+                else
+                {
+                    File.Move(tempPath, filePath);
+                }
+            }
+            finally
+            {
+                if (File.Exists(tempPath))
+                {
+                    File.Delete(tempPath);
+                }
             }
         }
 
@@ -238,43 +253,52 @@ namespace BIMIssueManager.AddIn.Infrastructure.Excel
                 FreezeTopRows = 2,
                 ColWidths = { 12, 30, 48, 26, 15, 16 }
             };
+            var teamMembers = LoadTeamMembersSafe();
 
             WriteBannerPair(
                 s,
                 6,
-                "วาระการประชุมประสานงานแบบ BIM (BIM Coordination Meeting Agenda)",
+                Loc.Text("BIM Coordination Meeting Agenda", "วาระการประชุมประสานงานแบบ BIM (BIM Coordination Meeting Agenda)"),
                 FormatProjectSubtitle(p));
 
             s.RowHeights[3] = 21;
-            s.SetText(3, 1, "โครงการ", StyleKeyLabel); s.SetText(3, 2, p.ProjectName, StyleDataWhite); s.Merge(3, 2, 3, 3, StyleDataWhite);
-            s.SetText(3, 4, "การประชุม", StyleKeyLabel); s.SetText(3, 5, p.MeetingNumber, StyleDataWhite); s.Merge(3, 5, 3, 6, StyleDataWhite);
+            s.SetText(3, 1, Loc.Text("Project", "โครงการ"), StyleKeyLabel); s.SetText(3, 2, p.ProjectName, StyleDataWhite); s.Merge(3, 2, 3, 3, StyleDataWhite);
+            s.SetText(3, 4, Loc.Text("Meeting", "การประชุม"), StyleKeyLabel); s.SetText(3, 5, p.MeetingNumber, StyleDataWhite); s.Merge(3, 5, 3, 6, StyleDataWhite);
 
             s.RowHeights[4] = 21;
-            s.SetText(4, 1, "หัวข้อประชุม", StyleKeyLabel); s.SetText(4, 2, p.MeetingTopic, StyleDataWhite); s.Merge(4, 2, 4, 3, StyleDataWhite);
-            s.SetText(4, 4, "รอบตรวจ", StyleKeyLabel); s.SetText(4, 5, p.ReviewCycle, StyleDataWhite); s.Merge(4, 5, 4, 6, StyleDataWhite);
+            s.SetText(4, 1, Loc.Text("Topic", "หัวข้อประชุม"), StyleKeyLabel); s.SetText(4, 2, p.MeetingTopic, StyleDataWhite); s.Merge(4, 2, 4, 3, StyleDataWhite);
+            s.SetText(4, 4, Loc.Text("Cycle", "รอบตรวจ"), StyleKeyLabel); s.SetText(4, 5, p.ReviewCycle, StyleDataWhite); s.Merge(4, 5, 4, 6, StyleDataWhite);
 
             s.RowHeights[5] = 21;
-            s.SetText(5, 1, "วันที่ประชุม", StyleKeyLabel); s.SetText(5, 2, p.MeetingDate, StyleDataWhite); s.Merge(5, 2, 5, 3, StyleDataWhite);
-            s.SetText(5, 4, "เวลา", StyleKeyLabel); s.SetText(5, 5, p.MeetingTimeRange, StyleDataWhite); s.Merge(5, 5, 5, 6, StyleDataWhite);
+            s.SetText(5, 1, Loc.Text("Date", "วันที่ประชุม"), StyleKeyLabel); s.SetText(5, 2, p.MeetingDate, StyleDataWhite); s.Merge(5, 2, 5, 3, StyleDataWhite);
+            s.SetText(5, 4, Loc.Text("Time", "เวลา"), StyleKeyLabel); s.SetText(5, 5, p.MeetingTimeRange, StyleDataWhite); s.Merge(5, 5, 5, 6, StyleDataWhite);
 
             s.RowHeights[6] = 21;
-            s.SetText(6, 1, "สถานที่", StyleKeyLabel); s.SetText(6, 2, p.Location, StyleDataWhite); s.Merge(6, 2, 6, 3, StyleDataWhite);
-            s.SetText(6, 4, "เวลาเริ่ม", StyleKeyLabel); s.SetText(6, 5, p.StartTime, StyleDataWhite); s.Merge(6, 5, 6, 6, StyleDataWhite);
+            s.SetText(6, 1, Loc.Text("Location", "สถานที่"), StyleKeyLabel); s.SetText(6, 2, p.Location, StyleDataWhite); s.Merge(6, 2, 6, 3, StyleDataWhite);
+            s.SetText(6, 4, Loc.Text("Start Time", "เวลาเริ่ม"), StyleKeyLabel); s.SetText(6, 5, p.StartTime, StyleDataWhite); s.Merge(6, 5, 6, 6, StyleDataWhite);
 
             // Quick executive summary strip
             s.RowHeights[8] = 24;
-            s.SetText(8, 1, "สรุปภาพรวม", StyleKeyCenter);
-            s.SetText(8, 2, string.Format(CultureInfo.InvariantCulture, "ประเด็นค้าง: {0:N0} รายการ", ds.UnclosedCount), StyleStatusOpen);
-            s.SetText(8, 3, string.Format(CultureInfo.InvariantCulture, "เกินกำหนด: {0:N0} รายการ", ds.OverdueUnclosedCount), ds.OverdueUnclosedCount > 0 ? StyleAlertText : StyleGreenText);
-            s.SetText(8, 4, string.Format(CultureInfo.InvariantCulture, "Clash Resolved: {0:N0} จุด", ds.TotalClashResolved), StyleGreenText);
-            s.SetText(8, 5, string.Format(CultureInfo.InvariantCulture, "Clash คงค้าง: {0:N0} จุด", ds.TotalClashRemaining), ds.TotalClashRemaining > 0 ? StyleStatusInProgress : StyleGreenText);
+            s.SetText(8, 1, Loc.Text("Summary", "สรุปภาพรวม"), StyleKeyCenter);
+            s.SetText(8, 2, Loc.TextFormat("Unclosed Issues: {0:N0}", "ประเด็นค้าง: {0:N0} รายการ", ds.UnclosedCount), StyleStatusOpen);
+            s.SetText(8, 3, Loc.TextFormat("Overdue: {0:N0}", "เกินกำหนด: {0:N0} รายการ", ds.OverdueUnclosedCount), ds.OverdueUnclosedCount > 0 ? StyleAlertText : StyleGreenText);
+            s.SetText(8, 4, Loc.TextFormat("Clash Resolved: {0:N0}", "Clash Resolved: {0:N0} จุด", ds.TotalClashResolved), StyleGreenText);
+            s.SetText(8, 5, Loc.TextFormat("Clash Remaining: {0:N0}", "Clash คงค้าง: {0:N0} จุด", ds.TotalClashRemaining), ds.TotalClashRemaining > 0 ? StyleStatusInProgress : StyleGreenText);
             s.Merge(8, 5, 8, 6, ds.TotalClashRemaining > 0 ? StyleStatusInProgress : StyleGreenText);
 
             s.RowHeights[10] = 24;
-            s.SetText(10, 1, "1. ตารางวาระการประชุม (Agenda Schedule)", StyleSectionHeader);
+            s.SetText(10, 1, Loc.Text("1. Agenda Schedule", "1. ตารางวาระการประชุม (Agenda Schedule)"), StyleSectionHeader);
             s.Merge(10, 1, 10, 6, StyleSectionHeader);
 
-            string[] headers = { "ลำดับ", "วาระ", "รายละเอียด", "ผู้นำเสนอ", "เวลา (นาที)", "เริ่มเวลา" };
+            string[] headers =
+            {
+                Loc.Text("No.", "ลำดับ"),
+                Loc.Text("Agenda Topic", "วาระ"),
+                Loc.Text("Details", "รายละเอียด"),
+                Loc.Text("Presenter", "ผู้นำเสนอ"),
+                Loc.Text("Duration (min)", "เวลา (นาที)"),
+                Loc.Text("Start Time", "เริ่มเวลา")
+            };
             s.RowHeights[11] = 25;
             for (int c = 0; c < headers.Length; c++)
             {
@@ -303,8 +327,8 @@ namespace BIMIssueManager.AddIn.Infrastructure.Excel
                     var statsKind = MeetingStandardDirectory.ResolveLiveStatsKind(item);
                     if (string.Equals(statsKind, "Clash", StringComparison.OrdinalIgnoreCase))
                     {
-                        detailText = string.Format(
-                            CultureInfo.InvariantCulture,
+                        detailText = Loc.TextFormat(
+                            "Total {0:N0} clash(es) | New {1:N0} | Active {2:N0} | Reviewed {3:N0} | Approved {4:N0} | Resolved {5:N0} | Remaining {6:N0}",
                             "พบทั้งหมด {0:N0} จุด | New {1:N0} | Active {2:N0} | Reviewed {3:N0} | Approved {4:N0} | Resolved {5:N0} | ยังไม่ Resolved {6:N0} จุด",
                             ds.TotalClashes,
                             ds.TotalClashNew,
@@ -316,8 +340,8 @@ namespace BIMIssueManager.AddIn.Infrastructure.Excel
                     }
                     else if (string.Equals(statsKind, "Issue", StringComparison.OrdinalIgnoreCase))
                     {
-                        detailText = string.Format(
-                            CultureInfo.InvariantCulture,
+                        detailText = Loc.TextFormat(
+                            "Open {0} | In Progress {1} | Pending {2} | In Review {3} | Closed {4} | Total {5} issue(s)",
                             "Open {0} | In Progress {1} | Pending {2} | In Review {3} | Closed {4} | รวม {5} รายการ",
                             ds.OpenCount,
                             ds.InProgressCount,
@@ -328,8 +352,8 @@ namespace BIMIssueManager.AddIn.Infrastructure.Excel
                     }
                     else if (string.Equals(statsKind, "Action", StringComparison.OrdinalIgnoreCase))
                     {
-                        detailText = string.Format(
-                            CultureInfo.InvariantCulture,
+                        detailText = Loc.TextFormat(
+                            "Unclosed {0} | Unassigned {1} | No Due Date {2} | Overdue {3}",
                             "ยังไม่ปิด {0} รายการ | ยังไม่มีผู้รับผิดชอบ {1} | ยังไม่กำหนดวันเสร็จ {2} | เกินกำหนด {3} รายการ",
                             ds.UnclosedCount,
                             ds.UnassignedUnclosedCount,
@@ -350,7 +374,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.Excel
 
             int lastAgendaRow = row - 1;
             s.RowHeights[row] = 24;
-            s.SetText(row, 1, "รวมเวลาประชุมทั้งหมด", StyleRightTotalText);
+            s.SetText(row, 1, Loc.Text("Total Meeting Duration", "รวมเวลาประชุมทั้งหมด"), StyleRightTotalText);
             s.Merge(row, 1, row, 4, StyleRightTotalText);
             if (lastAgendaRow >= firstAgendaRow)
             {
@@ -360,15 +384,23 @@ namespace BIMIssueManager.AddIn.Infrastructure.Excel
             {
                 s.SetNumber(row, 5, 0, StyleTotalNumber);
             }
-            s.SetText(row, 6, "สิ้นสุด " + startSeconds.ToString(@"hh\:mm\:ss", CultureInfo.InvariantCulture), StyleTotalText);
+            s.SetText(row, 6, Loc.Text("End ", "สิ้นสุด ") + startSeconds.ToString(@"hh\:mm\:ss", CultureInfo.InvariantCulture), StyleTotalText);
 
             row += 2;
             s.RowHeights[row] = 24;
-            s.SetText(row, 1, "2. รายการประเด็นที่ยังไม่ปิด (Open Action Items Across Buildings)", StyleSectionHeader);
+            s.SetText(row, 1, Loc.Text("2. Open Action Items Across Buildings", "2. รายการประเด็นที่ยังไม่ปิด (Open Action Items Across Buildings)"), StyleSectionHeader);
             s.Merge(row, 1, row, 6, StyleSectionHeader);
             row++;
 
-            string[] openHeaders = { "Issue ID", "รายการปัญหา", "อาคาร / สาเหตุหลัก", "ผู้รับผิดชอบ", "กำหนดเสร็จ", "สถานะ" };
+            string[] openHeaders =
+            {
+                "Issue ID",
+                Loc.Text("Title", "รายการปัญหา"),
+                Loc.Text("Building / Root Cause", "อาคาร / สาเหตุหลัก"),
+                Loc.Text("Assignee", "ผู้รับผิดชอบ"),
+                Loc.Text("Due Date", "กำหนดเสร็จ"),
+                Loc.Text("Status", "สถานะ")
+            };
             s.RowHeights[row] = 25;
             for (int c = 0; c < openHeaders.Length; c++)
             {
@@ -385,7 +417,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.Excel
             if (unclosed.Count == 0)
             {
                 s.RowHeights[row] = 24;
-                s.SetText(row, 1, "✓ ไม่มีรายการ Issue ที่ค้างดำเนินการ", StyleGreenText);
+                s.SetText(row, 1, Loc.Text("✓ No open issues remaining", "✓ ไม่มีรายการ Issue ที่ค้างดำเนินการ"), StyleGreenText);
                 s.Merge(row, 1, row, 6, StyleGreenText);
             }
             else
@@ -404,8 +436,10 @@ namespace BIMIssueManager.AddIn.Infrastructure.Excel
                     var bldAndCause = string.IsNullOrWhiteSpace(rcLabel)
                         ? entry.Building
                         : entry.Building + " · " + rcLabel;
-                    var assignee = string.IsNullOrWhiteSpace(iss.Assignee) ? "ยังไม่ระบุ" : iss.Assignee;
-                    var due = iss.DueDate.HasValue ? iss.DueDate.Value.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) : "ยังไม่ระบุ";
+                    var assignee = FormatCanonicalAssignee(teamMembers, iss.Assignee, Loc.Text("Unassigned", "ยังไม่ระบุ"));
+                    var due = iss.DueDate.HasValue
+                        ? iss.DueDate.Value.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)
+                        : Loc.Text("Unset", "ยังไม่ระบุ");
 
                     s.RowHeights[row] = 24;
                     s.SetText(row, 1, iss.DisplayId, StyleKeyCenter);
@@ -413,7 +447,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.Excel
                     s.SetText(row, 3, bldAndCause, txtStyle);
                     s.SetText(row, 4, assignee, txtStyle);
                     s.SetText(row, 5, due, overdue ? (zebra ? StyleOverdueDateZebra : StyleOverdueDateWhite) : ctrStyle);
-                    s.SetText(row, 6, FormatEnglishStatus(iss.Status), GetStatusStyle(iss.Status));
+                    s.SetText(row, 6, IssueStatusDisplay.GetDisplayName(iss.Status), GetStatusStyle(iss.Status));
                     row++;
                 }
             }
@@ -434,27 +468,27 @@ namespace BIMIssueManager.AddIn.Infrastructure.Excel
             WriteBannerPair(
                 s,
                 5,
-                "บันทึกการประชุม (Minutes of Meeting)",
+                Loc.Text("Minutes of Meeting", "บันทึกการประชุม (Minutes of Meeting)"),
                 FormatProjectSubtitle(p));
 
             s.RowHeights[3] = 21;
-            s.SetText(3, 1, "โครงการ", StyleKeyLabel); s.SetText(3, 2, p.ProjectName, StyleDataWhite);
-            s.SetText(3, 3, "การประชุม", StyleKeyLabel); s.SetText(3, 4, p.MeetingNumber, StyleDataWhite); s.Merge(3, 4, 3, 5, StyleDataWhite);
+            s.SetText(3, 1, Loc.Text("Project", "โครงการ"), StyleKeyLabel); s.SetText(3, 2, p.ProjectName, StyleDataWhite);
+            s.SetText(3, 3, Loc.Text("Meeting", "การประชุม"), StyleKeyLabel); s.SetText(3, 4, p.MeetingNumber, StyleDataWhite); s.Merge(3, 4, 3, 5, StyleDataWhite);
 
             s.RowHeights[4] = 21;
-            s.SetText(4, 1, "หัวข้อประชุม", StyleKeyLabel); s.SetText(4, 2, p.MeetingTopic, StyleDataWhite);
-            s.SetText(4, 3, "รอบตรวจ", StyleKeyLabel); s.SetText(4, 4, p.ReviewCycle, StyleDataWhite); s.Merge(4, 4, 4, 5, StyleDataWhite);
+            s.SetText(4, 1, Loc.Text("Topic", "หัวข้อประชุม"), StyleKeyLabel); s.SetText(4, 2, p.MeetingTopic, StyleDataWhite);
+            s.SetText(4, 3, Loc.Text("Cycle", "รอบตรวจ"), StyleKeyLabel); s.SetText(4, 4, p.ReviewCycle, StyleDataWhite); s.Merge(4, 4, 4, 5, StyleDataWhite);
 
             s.RowHeights[5] = 21;
-            s.SetText(5, 1, "วันที่ประชุม", StyleKeyLabel); s.SetText(5, 2, p.MeetingDate, StyleDataWhite);
-            s.SetText(5, 3, "เวลา", StyleKeyLabel); s.SetText(5, 4, p.MeetingTimeRange, StyleDataWhite); s.Merge(5, 4, 5, 5, StyleDataWhite);
+            s.SetText(5, 1, Loc.Text("Date", "วันที่ประชุม"), StyleKeyLabel); s.SetText(5, 2, p.MeetingDate, StyleDataWhite);
+            s.SetText(5, 3, Loc.Text("Time", "เวลา"), StyleKeyLabel); s.SetText(5, 4, p.MeetingTimeRange, StyleDataWhite); s.Merge(5, 4, 5, 5, StyleDataWhite);
 
             s.RowHeights[6] = 21;
-            s.SetText(6, 1, "สถานที่", StyleKeyLabel); s.SetText(6, 2, p.Location, StyleDataWhite); s.Merge(6, 2, 6, 5, StyleDataWhite);
+            s.SetText(6, 1, Loc.Text("Location", "สถานที่"), StyleKeyLabel); s.SetText(6, 2, p.Location, StyleDataWhite); s.Merge(6, 2, 6, 5, StyleDataWhite);
 
             int row = 8;
             s.RowHeights[row] = 24;
-            s.SetText(row, 1, "1. วัตถุประสงค์การประชุม (Purpose)", StyleSectionHeader);
+            s.SetText(row, 1, Loc.Text("1. Purpose", "1. วัตถุประสงค์การประชุม (Purpose)"), StyleSectionHeader);
             s.Merge(row, 1, row, 5, StyleSectionHeader);
             row++;
 
@@ -475,7 +509,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.Excel
 
             row++;
             s.RowHeights[row] = 24;
-            s.SetText(row, 1, "2. สรุปภาพรวมประเด็นปัญหา (Executive Overview)", StyleSectionHeader);
+            s.SetText(row, 1, Loc.Text("2. Executive Overview", "2. สรุปภาพรวมประเด็นปัญหา (Executive Overview)"), StyleSectionHeader);
             s.Merge(row, 1, row, 5, StyleSectionHeader);
             row++;
 
@@ -486,7 +520,8 @@ namespace BIMIssueManager.AddIn.Infrastructure.Excel
             for (int i = 0; i < overviewLines.Length; i++)
             {
                 var line = overviewLines[i].Trim();
-                bool isRisk = line.StartsWith("ความเสี่ยง", StringComparison.OrdinalIgnoreCase);
+                bool isRisk = line.StartsWith("ความเสี่ยง", StringComparison.OrdinalIgnoreCase)
+                    || line.StartsWith("Risk:", StringComparison.OrdinalIgnoreCase);
                 bool zebra = (i % 2) == 1;
                 s.RowHeights[row] = 32;
                 int rowStyle = isRisk ? StyleAlertText : (zebra ? StyleDataZebra : StyleDataWhite);
@@ -497,10 +532,17 @@ namespace BIMIssueManager.AddIn.Infrastructure.Excel
 
             row++;
             s.RowHeights[row] = 24;
-            s.SetText(row, 1, "3. ผู้เข้าร่วมการประชุม (Attendees)", StyleSectionHeader);
+            s.SetText(row, 1, Loc.Text("3. Attendees", "3. ผู้เข้าร่วมการประชุม (Attendees)"), StyleSectionHeader);
             s.Merge(row, 1, row, 5, StyleSectionHeader);
             row++;
-            string[] attHeaders = { "ชื่อ-นามสกุล", "ตำแหน่ง", "หน่วยงาน / ฝ่าย", "อีเมล (Email)", "สถานะ" };
+            string[] attHeaders =
+            {
+                Loc.Text("Full Name", "ชื่อ-นามสกุล"),
+                Loc.Text("Role", "ตำแหน่ง"),
+                Loc.Text("Department", "หน่วยงาน / ฝ่าย"),
+                Loc.Text("Email", "อีเมล (Email)"),
+                Loc.Text("Status", "สถานะ")
+            };
             s.RowHeights[row] = 25;
             for (int c = 0; c < attHeaders.Length; c++)
             {
@@ -515,7 +557,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.Excel
                     var att = p.Attendees[i];
                     bool zebra = (i % 2) == 1;
                     int txtStyle = zebra ? StyleDataZebra : StyleDataWhite;
-                    var attStatus = string.IsNullOrWhiteSpace(att.Status) ? "เข้าร่วม" : att.Status.Trim();
+                    var attStatus = string.IsNullOrWhiteSpace(att.Status) ? Loc.Text("Present", "เข้าร่วม") : att.Status.Trim();
                     bool present = string.Equals(attStatus, "เข้าร่วม", StringComparison.OrdinalIgnoreCase)
                         || string.Equals(attStatus, "Present", StringComparison.OrdinalIgnoreCase);
                     s.RowHeights[row] = 22;
@@ -530,32 +572,32 @@ namespace BIMIssueManager.AddIn.Infrastructure.Excel
             else
             {
                 s.RowHeights[row] = 22;
-                s.SetText(row, 1, "(ยังไม่ได้ระบุรายชื่อผู้เข้าร่วม)", StyleDataWhite);
+                s.SetText(row, 1, Loc.Text("(No attendees listed)", "(ยังไม่ได้ระบุรายชื่อผู้เข้าร่วม)"), StyleDataWhite);
                 s.Merge(row, 1, row, 5, StyleDataWhite);
                 row++;
             }
 
             row++;
             s.RowHeights[row] = 24;
-            s.SetText(row, 1, "4. สรุปสถานะประเด็นปัญหา 5 สถานะ (ACC Issue Status Summary)", StyleSectionHeader);
+            s.SetText(row, 1, Loc.Text("4. ACC 5-Status Summary", "4. สรุปสถานะประเด็นปัญหา 5 สถานะ (ACC Issue Status Summary)"), StyleSectionHeader);
             s.Merge(row, 1, row, 5, StyleSectionHeader);
             row++;
             s.RowHeights[row] = 25;
-            s.SetText(row, 1, "สถานะ", StyleTableHeader);
-            s.SetText(row, 2, "คำอธิบาย", StyleTableHeader);
-            s.SetText(row, 3, "จำนวน", StyleTableHeader);
-            s.SetText(row, 4, "สัดส่วน (%)", StyleTableHeader);
-            s.SetText(row, 5, "หมายเหตุ", StyleTableHeader);
+            s.SetText(row, 1, Loc.Text("Status", "สถานะ"), StyleTableHeader);
+            s.SetText(row, 2, Loc.Text("Description", "คำอธิบาย"), StyleTableHeader);
+            s.SetText(row, 3, Loc.Text("Count", "จำนวน"), StyleTableHeader);
+            s.SetText(row, 4, Loc.Text("Share (%)", "สัดส่วน (%)"), StyleTableHeader);
+            s.SetText(row, 5, Loc.Text("Notes", "หมายเหตุ"), StyleTableHeader);
             row++;
 
             int statusStartRow = row;
             var statusDefs = new[]
             {
-                new { Status = IssueStatus.Open, Name = "Open", Count = ds.OpenCount, Desc = "รอดำเนินการ / เปิดใหม่" },
-                new { Status = IssueStatus.InProgress, Name = "In Progress", Count = ds.InProgressCount, Desc = "กำลังดำเนินการแก้ไขแบบ" },
-                new { Status = IssueStatus.Pending, Name = "Pending", Count = ds.PendingCount, Desc = "รอข้อมูลเพิ่มเติม / ติด RFI" },
-                new { Status = IssueStatus.InReview, Name = "In Review", Count = ds.InReviewCount, Desc = "แก้ไขแล้ว รอตรวจอนุมัติ" },
-                new { Status = IssueStatus.Closed, Name = "Closed", Count = ds.ClosedCount, Desc = "แก้ไขเสร็จสิ้น / ปิดงาน (รวม Pull Resolved)" }
+                new { Status = IssueStatus.Open, Name = IssueStatusDisplay.GetDisplayName(IssueStatus.Open), Count = ds.OpenCount, Desc = Loc.Text("Open / newly created issue", "รอดำเนินการ / เปิดใหม่") },
+                new { Status = IssueStatus.InProgress, Name = IssueStatusDisplay.GetDisplayName(IssueStatus.InProgress), Count = ds.InProgressCount, Desc = Loc.Text("Actively being resolved", "กำลังดำเนินการแก้ไขแบบ") },
+                new { Status = IssueStatus.Pending, Name = IssueStatusDisplay.GetDisplayName(IssueStatus.Pending), Count = ds.PendingCount, Desc = Loc.Text("Waiting for info / RFI", "รอข้อมูลเพิ่มเติม / ติด RFI") },
+                new { Status = IssueStatus.InReview, Name = IssueStatusDisplay.GetDisplayName(IssueStatus.InReview), Count = ds.InReviewCount, Desc = Loc.Text("Fixed, awaiting approval review", "แก้ไขแล้ว รอตรวจอนุมัติ") },
+                new { Status = IssueStatus.Closed, Name = IssueStatusDisplay.GetDisplayName(IssueStatus.Closed), Count = ds.ClosedCount, Desc = Loc.Text("Resolved & closed", "แก้ไขเสร็จสิ้น / ปิดงาน") }
             };
             int statusTotalRow = statusStartRow + statusDefs.Length;
             for (int i = 0; i < statusDefs.Length; i++)
@@ -577,33 +619,33 @@ namespace BIMIssueManager.AddIn.Infrastructure.Excel
 
             int statusEndRow = row - 1;
             s.RowHeights[row] = 24;
-            s.SetText(row, 1, "รวมประเด็นทั้งหมด", StyleTotalText);
-            s.SetText(row, 2, "รวมทุกอาคาร", StyleTotalText);
+            s.SetText(row, 1, Loc.Text("Total Issues", "รวมประเด็นทั้งหมด"), StyleTotalText);
+            s.SetText(row, 2, Loc.Text("All Buildings", "รวมทุกอาคาร"), StyleTotalText);
             s.SetFormula(row, 3, string.Format(CultureInfo.InvariantCulture, "SUM(C{0}:C{1})", statusStartRow, statusEndRow), StyleTotalNumber);
             s.SetFormula(row, 4, string.Format(CultureInfo.InvariantCulture, "IF(C{0}>0, SUM(D{1}:D{2}), 0)", row, statusStartRow, statusEndRow), StyleTotalPercent);
             s.SetText(row, 5, string.Empty, StyleTotalText);
             row += 2;
 
             s.RowHeights[row] = 24;
-            s.SetText(row, 1, "5. กำหนดการประชุมครั้งถัดไป (Next Meeting)", StyleSectionHeader);
+            s.SetText(row, 1, Loc.Text("5. Next Meeting", "5. กำหนดการประชุมครั้งถัดไป (Next Meeting)"), StyleSectionHeader);
             s.Merge(row, 1, row, 5, StyleSectionHeader);
             row++;
             s.RowHeights[row] = 21;
-            s.SetText(row, 1, "กำหนดการ", StyleKeyLabel); s.SetText(row, 2, p.NextMeetingDate, StyleDataWhite);
-            s.SetText(row, 3, "เวลา", StyleKeyLabel); s.SetText(row, 4, p.NextMeetingTime, StyleDataWhite); s.Merge(row, 4, row, 5, StyleDataWhite);
+            s.SetText(row, 1, Loc.Text("Date", "กำหนดการ"), StyleKeyLabel); s.SetText(row, 2, p.NextMeetingDate, StyleDataWhite);
+            s.SetText(row, 3, Loc.Text("Time", "เวลา"), StyleKeyLabel); s.SetText(row, 4, p.NextMeetingTime, StyleDataWhite); s.Merge(row, 4, row, 5, StyleDataWhite);
             row++;
             s.RowHeights[row] = 21;
-            s.SetText(row, 1, "สถานที่", StyleKeyLabel); s.SetText(row, 2, p.NextMeetingLocation, StyleDataWhite);
-            s.SetText(row, 3, "วาระสำคัญ", StyleKeyLabel); s.SetText(row, 4, p.NextMeetingTopic, StyleDataWhite); s.Merge(row, 4, row, 5, StyleDataWhite);
+            s.SetText(row, 1, Loc.Text("Location", "สถานที่"), StyleKeyLabel); s.SetText(row, 2, p.NextMeetingLocation, StyleDataWhite);
+            s.SetText(row, 3, Loc.Text("Key Agenda", "วาระสำคัญ"), StyleKeyLabel); s.SetText(row, 4, p.NextMeetingTopic, StyleDataWhite); s.Merge(row, 4, row, 5, StyleDataWhite);
             row += 2;
 
             s.RowHeights[row] = 24;
-            s.SetText(row, 1, "6. ผู้บันทึกการประชุม (Recorder)", StyleSectionHeader);
+            s.SetText(row, 1, Loc.Text("6. Recorder", "6. ผู้บันทึกการประชุม (Recorder)"), StyleSectionHeader);
             s.Merge(row, 1, row, 5, StyleSectionHeader);
             row++;
             s.RowHeights[row] = 21;
-            s.SetText(row, 1, "ชื่อ", StyleKeyLabel); s.SetText(row, 2, p.RecorderName, StyleDataWhite);
-            s.SetText(row, 3, "ตำแหน่ง", StyleKeyLabel); s.SetText(row, 4, p.RecorderRole, StyleDataWhite); s.Merge(row, 4, row, 5, StyleDataWhite);
+            s.SetText(row, 1, Loc.Text("Name", "ชื่อ"), StyleKeyLabel); s.SetText(row, 2, p.RecorderName, StyleDataWhite);
+            s.SetText(row, 3, Loc.Text("Role", "ตำแหน่ง"), StyleKeyLabel); s.SetText(row, 4, p.RecorderRole, StyleDataWhite); s.Merge(row, 4, row, 5, StyleDataWhite);
 
             return s;
         }
@@ -619,8 +661,9 @@ namespace BIMIssueManager.AddIn.Infrastructure.Excel
                 Name = "Issue Log",
                 TabColorRgb = "FFD97706",
                 FreezeTopRows = 2,
-                ColWidths = { 12, 22, 28, 10, 17, 20, 18, 32, 13, 14 }
+                ColWidths = { 12, 22, 28, 10, 17, 20, 20, 22, 20, 32, 13, 14 }
             };
+            var teamMembers = LoadTeamMembersSafe();
 
             const double emusPerPixel = 9525.0;
             const double imageColumnWidthPixels = 154.0;
@@ -628,15 +671,29 @@ namespace BIMIssueManager.AddIn.Infrastructure.Excel
             const double cellPaddingPixels = 4.0;
 
             var subtitleSuffix = imageMode == ExcelImageExportMode.PlaceInCell
-                ? "ภาพฝังในเซลล์ (Place in cell)"
-                : "ภาพลอยในเซลล์ (Floating)";
+                ? Loc.Text("Place in cell", "ภาพฝังในเซลล์ (Place in cell)")
+                : Loc.Text("Floating picture in cell", "ภาพลอยในเซลล์ (Floating)");
             WriteBannerPair(
                 s,
-                10,
-                "ประเด็นปัญหาและการแก้ไขรวมทุกอาคาร (BIM Issue & Action Tracking Log)",
+                12,
+                Loc.Text("Federated BIM Issue & Action Tracking Log", "ประเด็นปัญหาและการแก้ไขรวมทุกอาคาร (BIM Issue & Action Tracking Log)"),
                 FormatProjectSubtitle(p) + " · " + subtitleSuffix);
 
-            string[] headers = { "Issue ID", "รูปภาพ", "รายการปัญหา", "อาคาร", "ตำแหน่ง", "สาเหตุหลัก", "ผู้รับผิดชอบ", "แนวทางแก้ไข / มติที่ประชุม", "กำหนดเสร็จ", "สถานะ" };
+            string[] headers =
+            {
+                "Issue ID",
+                Loc.Text("Image", "รูปภาพ"),
+                Loc.Text("Issue Title", "รายการปัญหา"),
+                Loc.Text("Building", "อาคาร"),
+                Loc.Text("Location", "ตำแหน่ง"),
+                Loc.Text("Root Cause", "สาเหตุหลัก"),
+                "Revit Element IDs",
+                Loc.Text("Assignee", "ผู้รับผิดชอบ"),
+                Loc.Text("Created / Closed By", "ผู้บันทึก / ปิดงาน"),
+                Loc.Text("Resolution / Action", "แนวทางแก้ไข / มติที่ประชุม"),
+                Loc.Text("Due Date", "กำหนดเสร็จ"),
+                Loc.Text("Status", "สถานะ")
+            };
             int row = 4;
             var today = DateTime.Today;
 
@@ -649,15 +706,15 @@ namespace BIMIssueManager.AddIn.Infrastructure.Excel
                 s.SetText(
                     row,
                     1,
-                    string.Format(
-                        CultureInfo.InvariantCulture,
+                    Loc.TextFormat(
+                        "Building {0} — {1} issue(s) ({2} open · {3} closed)",
                         "อาคาร {0} — ทั้งหมด {1} รายการ (ค้าง {2} · ปิดแล้ว {3})",
                         building.BuildingCode,
                         building.Issues.Count,
                         openInBld,
                         closedInBld),
                     StyleSectionHeader);
-                s.Merge(row, 1, row, 10, StyleSectionHeader);
+                s.Merge(row, 1, row, 12, StyleSectionHeader);
                 row++;
 
                 s.RowHeights[row] = 25;
@@ -670,8 +727,8 @@ namespace BIMIssueManager.AddIn.Infrastructure.Excel
                 if (building.Issues.Count == 0)
                 {
                     s.RowHeights[row] = 24;
-                    s.SetText(row, 1, "ไม่มีรายการประเด็นสำหรับอาคาร " + building.BuildingCode, StyleDataWhite);
-                    s.Merge(row, 1, row, 10, StyleDataWhite);
+                    s.SetText(row, 1, Loc.TextFormat("No issues for Building {0}", "ไม่มีรายการประเด็นสำหรับอาคาร {0}", building.BuildingCode), StyleDataWhite);
+                    s.Merge(row, 1, row, 12, StyleDataWhite);
                     row += 2;
                     continue;
                 }
@@ -686,6 +743,9 @@ namespace BIMIssueManager.AddIn.Infrastructure.Excel
 
                     var location = CombineLevelAndLocation(issue.Level, issue.Location);
                     var rootCause = FormatRootCauseDisplay(issue.RootCause);
+                    var elementIds = SpatialMetadataSerializer.FormatCopyableElementIds(issue.ElementRefs);
+                    var assignee = FormatCanonicalAssignee(teamMembers, issue.Assignee, string.Empty);
+                    var actorSummary = FormatActorSummary(issue);
                     string comment;
                     building.LatestCommentsByIssueId.TryGetValue(issue.Id, out comment);
 
@@ -735,14 +795,16 @@ namespace BIMIssueManager.AddIn.Infrastructure.Excel
                     s.SetText(row, 4, building.BuildingCode, ctrStyle);
                     s.SetText(row, 5, location, txtStyle);
                     s.SetText(row, 6, rootCause, txtStyle);
-                    s.SetText(row, 7, issue.Assignee, txtStyle);
-                    s.SetText(row, 8, comment ?? string.Empty, txtStyle);
+                    s.SetText(row, 7, elementIds, ctrStyle);
+                    s.SetText(row, 8, assignee, txtStyle);
+                    s.SetText(row, 9, actorSummary, txtStyle);
+                    s.SetText(row, 10, comment ?? string.Empty, txtStyle);
                     s.SetText(
                         row,
-                        9,
+                        11,
                         issue.DueDate.HasValue ? issue.DueDate.Value.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) : string.Empty,
                         overdue ? (zebra ? StyleOverdueDateZebra : StyleOverdueDateWhite) : ctrStyle);
-                    s.SetText(row, 10, FormatEnglishStatus(issue.Status), GetStatusStyle(issue.Status));
+                    s.SetText(row, 12, IssueStatusDisplay.GetDisplayName(issue.Status), GetStatusStyle(issue.Status));
                     row++;
                 }
 
@@ -752,8 +814,8 @@ namespace BIMIssueManager.AddIn.Infrastructure.Excel
             if (ds.Buildings.Count == 0)
             {
                 s.RowHeights[4] = 26;
-                s.SetText(4, 1, "ไม่มีข้อมูลอาคารที่เลือกสำหรับออกรายงาน Issue Log", StyleDataWhite);
-                s.Merge(4, 1, 4, 10, StyleDataWhite);
+                s.SetText(4, 1, Loc.Text("No buildings selected for Issue Log export", "ไม่มีข้อมูลอาคารที่เลือกสำหรับออกรายงาน Issue Log"), StyleDataWhite);
+                s.Merge(4, 1, 4, 12, StyleDataWhite);
             }
 
             return s;
@@ -772,7 +834,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.Excel
             WriteBannerPair(
                 s,
                 12,
-                "รายงานผล Clash Detection รวมทุกอาคาร (Federated Summary)",
+                Loc.Text("Federated Clash Detection Summary", "รายงานผล Clash Detection รวมทุกอาคาร (Federated Summary)"),
                 FormatProjectSubtitle(p));
 
             string[] headers = { "Test ID", "Clash Test Name", "Clash Type", "Tol (mm)", "Priority", "Clashes", "New", "Active", "Reviewed", "Approved", "Resolved", "% Done" };
@@ -788,7 +850,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.Excel
             foreach (var building in ds.Buildings)
             {
                 s.RowHeights[row] = 24;
-                s.SetText(row, 1, "อาคาร " + building.BuildingCode + " (" + building.ClashDataOrigin + ")", StyleSectionHeader);
+                s.SetText(row, 1, Loc.Text("Building ", "อาคาร ") + building.BuildingCode + " (" + building.ClashDataOrigin + ")", StyleSectionHeader);
                 s.Merge(row, 1, row, 12, StyleSectionHeader);
                 row++;
 
@@ -797,7 +859,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.Excel
                 {
                     s.RowHeights[row] = 22;
                     s.SetText(row, 1, string.Empty, StyleCenterWhite);
-                    s.SetText(row, 2, "(ไม่มีข้อมูล Clash Test — กด Refresh Snapshot หรือ Import Clash XML)", StyleDataWhite);
+                    s.SetText(row, 2, Loc.Text("(No Clash Test data — refresh snapshot or import Clash XML)", "(ไม่มีข้อมูล Clash Test — กด Refresh Snapshot หรือ Import Clash XML)"), StyleDataWhite);
                     s.SetText(row, 3, string.Empty, StyleCenterWhite);
                     s.SetText(row, 4, string.Empty, StyleNumberWhite);
                     s.SetText(row, 5, string.Empty, StyleCenterWhite);
@@ -838,7 +900,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.Excel
 
                 int lastTestRow = row - 1;
                 s.RowHeights[row] = 23;
-                s.SetText(row, 1, "สรุป อาคาร " + building.BuildingCode, StyleSubTotalText);
+                s.SetText(row, 1, Loc.Text("Subtotal — Bldg ", "สรุป อาคาร ") + building.BuildingCode, StyleSubTotalText);
                 s.Merge(row, 1, row, 5, StyleSubTotalText);
                 for (int c = 6; c <= 11; c++)
                 {
@@ -852,7 +914,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.Excel
 
             int grandTotalRow = row;
             s.RowHeights[grandTotalRow] = 25;
-            s.SetText(grandTotalRow, 1, "รวมทั้งหมด (ทุกอาคาร)", StyleTotalText);
+            s.SetText(grandTotalRow, 1, Loc.Text("Grand Total (All Buildings)", "รวมทั้งหมด (ทุกอาคาร)"), StyleTotalText);
             s.Merge(grandTotalRow, 1, grandTotalRow, 5, StyleTotalText);
             if (buildingSummaryRows.Count > 0)
             {
@@ -872,11 +934,11 @@ namespace BIMIssueManager.AddIn.Infrastructure.Excel
 
             // Right-side KPI boxes (Cols N-O, Grand Total + each building)
             int kpiRow = 4;
-            WriteClashKpiCard(s, ref kpiRow, "KPI รวมทุกอาคาร", grandTotalRow);
+            WriteClashKpiCard(s, ref kpiRow, Loc.Text("All Buildings KPI", "KPI รวมทุกอาคาร"), grandTotalRow);
             kpiRow++;
             foreach (var bSum in buildingSummaryRows)
             {
-                WriteClashKpiCard(s, ref kpiRow, "อาคาร " + bSum.Item1, bSum.Item2);
+                WriteClashKpiCard(s, ref kpiRow, Loc.Text("Building ", "อาคาร ") + bSum.Item1, bSum.Item2);
                 kpiRow++;
             }
 
@@ -890,8 +952,8 @@ namespace BIMIssueManager.AddIn.Infrastructure.Excel
             s.Merge(row, 14, row, 15, StyleSectionHeader);
             row++;
             s.RowHeights[row] = 22;
-            s.SetText(row, 14, "สถานะ", StyleTableHeader);
-            s.SetText(row, 15, "จำนวนจุด", StyleTableHeader);
+            s.SetText(row, 14, Loc.Text("Status", "สถานะ"), StyleTableHeader);
+            s.SetText(row, 15, Loc.Text("Count", "จำนวนจุด"), StyleTableHeader);
             row++;
 
             var items = new[]
@@ -911,7 +973,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.Excel
             }
 
             s.RowHeights[row] = 21;
-            s.SetText(row, 14, "รวมทั้งหมด", StyleTotalText);
+            s.SetText(row, 14, Loc.Text("Total", "รวมทั้งหมด"), StyleTotalText);
             s.SetFormula(row, 15, "F" + sumRow.ToString(CultureInfo.InvariantCulture), StyleTotalNumber);
             row++;
 
@@ -934,22 +996,22 @@ namespace BIMIssueManager.AddIn.Infrastructure.Excel
             WriteBannerPair(
                 s,
                 5,
-                "ทำเนียบทีมและตำแหน่งมาตรฐาน (Team & BIM Roles Directory)",
-                FormatProjectSubtitle(p) + " · ซิงก์อัตโนมัติระหว่าง Navisworks, Revit และ Meeting Pack");
+                Loc.Text("Team & BIM Roles Directory", "ทำเนียบทีมและตำแหน่งมาตรฐาน (Team & BIM Roles Directory)"),
+                FormatProjectSubtitle(p) + " · " + Loc.Text("Synced across Navisworks, Revit & Meeting Pack", "ซิงก์อัตโนมัติระหว่าง Navisworks, Revit และ Meeting Pack"));
 
             var dirDoc = TeamDirectoryService.Load();
             var teamMembers = dirDoc?.Members ?? new List<TeamMemberEntry>();
 
             int row = 4;
             s.RowHeights[row] = 24;
-            s.SetText(row, 1, "0. ทำเนียบทีมโครงการ (Shared Project Team Directory)", StyleSectionHeader);
+            s.SetText(row, 1, Loc.Text("0. Shared Project Team Directory", "0. ทำเนียบทีมโครงการ (Shared Project Team Directory)"), StyleSectionHeader);
             s.Merge(row, 1, row, 5, StyleSectionHeader);
             row++;
             s.RowHeights[row] = 25;
-            s.SetText(row, 1, "ลำดับ", StyleTableHeader);
-            s.SetText(row, 2, "ชื่อ-สกุล (Display Name)", StyleTableHeader);
-            s.SetText(row, 3, "อีเมล (Email)", StyleTableHeader);
-            s.SetText(row, 4, "ตำแหน่ง / หน่วยงาน", StyleTableHeader);
+            s.SetText(row, 1, Loc.Text("No.", "ลำดับ"), StyleTableHeader);
+            s.SetText(row, 2, Loc.Text("Display Name", "ชื่อ-สกุล (Display Name)"), StyleTableHeader);
+            s.SetText(row, 3, Loc.Text("Email", "อีเมล (Email)"), StyleTableHeader);
+            s.SetText(row, 4, Loc.Text("Role / Department", "ตำแหน่ง / หน่วยงาน"), StyleTableHeader);
             s.SetText(row, 5, "Code", StyleTableHeader);
             row++;
 
@@ -957,7 +1019,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.Excel
             {
                 s.RowHeights[row] = 21;
                 s.SetText(row, 1, "-", StyleCenterWhite);
-                s.SetText(row, 2, "(ยังไม่มีรายชื่อในทำเนียบทีมกลาง)", StyleDataWhite);
+                s.SetText(row, 2, Loc.Text("(No members in shared team directory yet)", "(ยังไม่มีรายชื่อในทำเนียบทีมกลาง)"), StyleDataWhite);
                 s.Merge(row, 2, row, 5, StyleDataWhite);
                 row++;
             }
@@ -993,14 +1055,14 @@ namespace BIMIssueManager.AddIn.Infrastructure.Excel
             var specialistRoles = roles.Where(r => r != null && !r.IsCore).ToList();
 
             s.RowHeights[row] = 24;
-            s.SetText(row, 1, "1. ตำแหน่งหลักในการประสานงาน (Core Coordination Roles)", StyleSectionHeader);
+            s.SetText(row, 1, Loc.Text("1. Core Coordination Roles", "1. ตำแหน่งหลักในการประสานงาน (Core Coordination Roles)"), StyleSectionHeader);
             s.Merge(row, 1, row, 5, StyleSectionHeader);
             row++;
             s.RowHeights[row] = 25;
-            s.SetText(row, 1, "ลำดับ", StyleTableHeader);
-            s.SetText(row, 2, "ตำแหน่ง (Role)", StyleTableHeader);
+            s.SetText(row, 1, Loc.Text("No.", "ลำดับ"), StyleTableHeader);
+            s.SetText(row, 2, Loc.Text("Role", "ตำแหน่ง (Role)"), StyleTableHeader);
             s.Merge(row, 2, row, 3, StyleTableHeader);
-            s.SetText(row, 4, "หน่วยงาน / ฝ่าย (Department)", StyleTableHeader);
+            s.SetText(row, 4, Loc.Text("Department", "หน่วยงาน / ฝ่าย (Department)"), StyleTableHeader);
             s.SetText(row, 5, "Code", StyleTableHeader);
             row++;
 
@@ -1008,7 +1070,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.Excel
             {
                 s.RowHeights[row] = 21;
                 s.SetText(row, 1, "-", StyleCenterWhite);
-                s.SetText(row, 2, "(ไม่มีตำแหน่งในหมวดนี้)", StyleDataWhite);
+                s.SetText(row, 2, Loc.Text("(No roles in this section)", "(ไม่มีตำแหน่งในหมวดนี้)"), StyleDataWhite);
                 s.Merge(row, 2, row, 5, StyleDataWhite);
                 row++;
             }
@@ -1032,14 +1094,14 @@ namespace BIMIssueManager.AddIn.Infrastructure.Excel
 
             row++;
             s.RowHeights[row] = 24;
-            s.SetText(row, 1, "2. ผู้เชี่ยวชาญเพิ่มเติมตามวาระและขอบเขตโครงการ (Specialist Roles)", StyleSectionHeader);
+            s.SetText(row, 1, Loc.Text("2. Specialist Roles", "2. ผู้เชี่ยวชาญเพิ่มเติมตามวาระและขอบเขตโครงการ (Specialist Roles)"), StyleSectionHeader);
             s.Merge(row, 1, row, 5, StyleSectionHeader);
             row++;
             s.RowHeights[row] = 25;
-            s.SetText(row, 1, "ลำดับ", StyleTableHeader);
-            s.SetText(row, 2, "ตำแหน่ง (Role)", StyleTableHeader);
+            s.SetText(row, 1, Loc.Text("No.", "ลำดับ"), StyleTableHeader);
+            s.SetText(row, 2, Loc.Text("Role", "ตำแหน่ง (Role)"), StyleTableHeader);
             s.Merge(row, 2, row, 3, StyleTableHeader);
-            s.SetText(row, 4, "หน่วยงาน / ฝ่าย (Department)", StyleTableHeader);
+            s.SetText(row, 4, Loc.Text("Department", "หน่วยงาน / ฝ่าย (Department)"), StyleTableHeader);
             s.SetText(row, 5, "Code", StyleTableHeader);
             row++;
 
@@ -1047,7 +1109,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.Excel
             {
                 s.RowHeights[row] = 21;
                 s.SetText(row, 1, "-", StyleCenterWhite);
-                s.SetText(row, 2, "(ไม่มีตำแหน่งในหมวดนี้)", StyleDataWhite);
+                s.SetText(row, 2, Loc.Text("(No roles in this section)", "(ไม่มีตำแหน่งในหมวดนี้)"), StyleDataWhite);
                 s.Merge(row, 2, row, 5, StyleDataWhite);
                 row++;
             }
@@ -1088,7 +1150,59 @@ namespace BIMIssueManager.AddIn.Infrastructure.Excel
             var project = string.IsNullOrWhiteSpace(p.ProjectName) ? "BIM Project" : p.ProjectName.Trim();
             var meeting = string.IsNullOrWhiteSpace(p.MeetingNumber) ? string.Empty : " · " + p.MeetingNumber.Trim();
             var cycle = string.IsNullOrWhiteSpace(p.ReviewCycle) ? string.Empty : " · " + p.ReviewCycle.Trim();
-            return "โครงการ " + project + meeting + cycle;
+            return Loc.Text("Project ", "โครงการ ") + project + meeting + cycle;
+        }
+
+        private static IList<TeamMemberEntry> LoadTeamMembersSafe()
+        {
+            try
+            {
+                return TeamDirectoryService.Load()?.Members;
+            }
+            catch
+            {
+                return null;
+            }
+        }
+
+        private static string FormatCanonicalAssignee(
+            IList<TeamMemberEntry> teamMembers,
+            string rawAssignee,
+            string fallbackWhenEmpty)
+        {
+            if (string.IsNullOrWhiteSpace(rawAssignee))
+            {
+                return fallbackWhenEmpty ?? string.Empty;
+            }
+
+            if (teamMembers != null && teamMembers.Count > 0)
+            {
+                var canonical = TeamDirectoryService.ResolveCanonicalMemberName(teamMembers, rawAssignee, out var matched);
+                return TeamDirectoryService.FormatMemberCompactBadge(matched, canonical);
+            }
+
+            return rawAssignee.Trim();
+        }
+
+        private static string FormatActorSummary(Issue issue)
+        {
+            if (issue == null)
+            {
+                return string.Empty;
+            }
+
+            var parts = new List<string>();
+            if (!string.IsNullOrWhiteSpace(issue.CreatedBy))
+            {
+                parts.Add(Loc.Text("By", "สร้าง") + ": " + issue.CreatedBy);
+            }
+
+            if (!string.IsNullOrWhiteSpace(issue.ClosedBy))
+            {
+                parts.Add(Loc.Text("Closed", "ปิด") + ": " + issue.ClosedBy);
+            }
+
+            return string.Join(" · ", parts);
         }
 
         private static int GetStatusStyle(IssueStatus status)

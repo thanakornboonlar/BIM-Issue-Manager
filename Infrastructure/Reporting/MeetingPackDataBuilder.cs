@@ -12,6 +12,7 @@ using BIMIssueManager.AddIn.Infrastructure.Clash;
 using BIMIssueManager.AddIn.Infrastructure.Settings;
 using BIMIssueManager.AddIn.Infrastructure.SQLite;
 using BIMIssueManager.AddIn.Infrastructure.Sync;
+using BIMIssueManager.AddIn.Presentation.Localization;
 
 namespace BIMIssueManager.AddIn.Infrastructure.Reporting
 {
@@ -178,7 +179,8 @@ namespace BIMIssueManager.AddIn.Infrastructure.Reporting
         internal static MeetingBuildingDataset LoadBuildingDataset(
             MeetingBuildingSource source,
             IssueDatabase activeDatabase,
-            Document activeDocument)
+            Document activeDocument,
+            bool includeDrafts = false)
         {
             var ds = new MeetingBuildingDataset
             {
@@ -243,6 +245,11 @@ namespace BIMIssueManager.AddIn.Infrastructure.Reporting
             else if (string.IsNullOrWhiteSpace(source.ClashXmlPath))
             {
                 ds.DatabaseWarning = "No SQLite database found for this model.";
+            }
+
+            if (!includeDrafts && ds.Issues != null)
+            {
+                ds.Issues = ds.Issues.Where(i => i != null && i.IsPublished).ToList();
             }
 
             // 2. Clash Tests: XML override -> Live ActiveDocument -> Cached ClashTestSnapshots in DB
@@ -321,7 +328,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.Reporting
 
             foreach (var src in profile.Buildings.Where(b => b != null && b.Included))
             {
-                dataset.Buildings.Add(LoadBuildingDataset(src, activeDatabase, activeDocument));
+                dataset.Buildings.Add(LoadBuildingDataset(src, activeDatabase, activeDocument, profile.IncludeDrafts));
             }
 
             return dataset;
@@ -336,18 +343,18 @@ namespace BIMIssueManager.AddIn.Infrastructure.Reporting
 
             var sb = new StringBuilder();
             var buildingBreakdown = dataset.Buildings.Count > 0
-                ? string.Join(", ", dataset.Buildings.Select(b => string.Format(
-                    CultureInfo.InvariantCulture,
+                ? string.Join(", ", dataset.Buildings.Select(b => Loc.TextFormat(
+                    "Bldg {0} ({1:N0})",
                     "อาคาร {0} {1:N0} จุด",
                     b.BuildingCode,
                     b.ClashTotal)))
-                : "ไม่มีข้อมูลอาคาร";
+                : Loc.Text("no building data", "ไม่มีข้อมูลอาคาร");
             var resolvedPct = dataset.TotalClashes > 0
                 ? (100.0 * dataset.TotalClashResolved / dataset.TotalClashes)
                 : 0.0;
 
-            sb.AppendFormat(
-                CultureInfo.InvariantCulture,
+            sb.Append(Loc.TextFormat(
+                "Federated model clash summary: {0:N0} total clash(es) ({1}), {2:N0} resolved ({3:0.0}%), {4:N0} remaining (New {5:N0}, Active {6:N0}, Reviewed {7:N0}, Approved {8:N0}).",
                 "จากการรวบรวมข้อมูลโมเดล (Federated Model) ครั้งล่าสุด พบจุดขัดแย้งทั้งหมด {0:N0} จุด ({1}) แก้ไขเสร็จสิ้น (Resolved) {2:N0} จุด หรือ {3:0.0}% ยังเหลือ {4:N0} จุด (New {5:N0}, Active {6:N0}, Reviewed {7:N0}, Approved {8:N0})",
                 dataset.TotalClashes,
                 buildingBreakdown,
@@ -357,7 +364,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.Reporting
                 dataset.TotalClashNew,
                 dataset.TotalClashActive,
                 dataset.TotalClashReviewed,
-                dataset.TotalClashApproved);
+                dataset.TotalClashApproved));
             sb.AppendLine();
 
             var topTypes = dataset.Buildings
@@ -366,36 +373,36 @@ namespace BIMIssueManager.AddIn.Infrastructure.Reporting
                 .GroupBy(i => i.IssueType.Trim(), StringComparer.OrdinalIgnoreCase)
                 .OrderByDescending(g => g.Count())
                 .Take(5)
-                .Select(g => string.Format(CultureInfo.InvariantCulture, "{0} {1} รายการ", g.Key, g.Count()))
+                .Select(g => Loc.TextFormat("{0} ({1})", "{0} {1} รายการ", Loc.IssueTypeLabel(g.Key), g.Count()))
                 .ToList();
             if (topTypes.Count > 0)
             {
-                sb.AppendFormat(
-                    CultureInfo.InvariantCulture,
+                sb.Append(Loc.TextFormat(
+                    "Top issue categories across {0} tracked issue(s): {1}.",
                     "ประเด็นหลักที่พบจาก Issue ทั้งหมด {0} รายการ: {1}",
                     dataset.TotalIssues,
-                    string.Join(", ", topTypes));
+                    string.Join(", ", topTypes)));
                 sb.AppendLine();
             }
 
-            sb.AppendFormat(
-                CultureInfo.InvariantCulture,
+            sb.Append(Loc.TextFormat(
+                "Issue status breakdown across {0} item(s): Open {1}, In Progress {2}, Pending {3}, In Review {4}, Closed {5} ahead of construction Shop Drawing approval.",
                 "ในการประชุมครั้งนี้ได้ติดตามประเด็นหลักทั้งหมด {0} รายการ (Open {1}, In Progress {2}, Pending {3}, In Review {4}, Closed {5}) เพื่อเร่งปรับแก้ก่อนการอนุมัติแบบเพื่อก่อสร้าง (Shop Drawing Approval)",
                 dataset.TotalIssues,
                 dataset.OpenCount,
                 dataset.InProgressCount,
                 dataset.PendingCount,
                 dataset.InReviewCount,
-                dataset.ClosedCount);
+                dataset.ClosedCount));
             sb.AppendLine();
 
-            sb.AppendFormat(
-                CultureInfo.InvariantCulture,
+            sb.Append(Loc.TextFormat(
+                "Risk: {0} unclosed issue(s), including {1} unassigned, {2} without due date, and {3} overdue item(s) requiring immediate action.",
                 "ความเสี่ยง: Issue ที่ยังไม่ปิด {0} รายการ โดยยังไม่มีผู้รับผิดชอบ {1} รายการ และยังไม่กำหนดวันเสร็จ {2} รายการ มีรายการเกินกำหนด {3} รายการ ต้องมอบหมายผู้รับผิดชอบและกำหนดวันส่งแบบแก้ไข มิฉะนั้นอาจกระทบกำหนดการอนุมัติ Shop Drawing",
                 dataset.UnclosedCount,
                 dataset.UnassignedUnclosedCount,
                 dataset.MissingDueDateUnclosedCount,
-                dataset.OverdueUnclosedCount);
+                dataset.OverdueUnclosedCount));
 
             return sb.ToString();
         }

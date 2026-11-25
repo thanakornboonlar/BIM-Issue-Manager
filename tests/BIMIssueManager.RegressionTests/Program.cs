@@ -1,14 +1,23 @@
 using System;
+using System.Collections.Generic;
 using System.Data.SQLite;
 using System.IO;
+using System.IO.Compression;
 using System.Linq;
 using System.Reflection;
 using Autodesk.Navisworks.Api.Clash;
 using BIMIssueManager.AddIn.Domain;
 using BIMIssueManager.AddIn.Infrastructure.Activity;
+using BIMIssueManager.AddIn.Infrastructure.Attachments;
 using BIMIssueManager.AddIn.Infrastructure.Backup;
+using BIMIssueManager.AddIn.Infrastructure.Bcf;
 using BIMIssueManager.AddIn.Infrastructure.Clash;
+using BIMIssueManager.AddIn.Infrastructure.Excel;
+using BIMIssueManager.AddIn.Infrastructure.Images;
+using BIMIssueManager.AddIn.Infrastructure.Reporting;
+using BIMIssueManager.AddIn.Infrastructure.Settings;
 using BIMIssueManager.AddIn.Infrastructure.SQLite;
+using BIMIssueManager.AddIn.Infrastructure.Sync;
 using BIMIssueManager.AddIn.Presentation;
 using BIMIssueManager.AddIn.Presentation.Localization;
 
@@ -102,6 +111,12 @@ namespace BIMIssueManager.RegressionTests
             RunSqlite("ReportBuilderForm PreparedBy Pick button renders unclipped in EN and TH", TestReportBuilderPickButtonBounds);
             RunSqlite("IssueManagerControl Batch Action Bar keeps uniform 28px height and More overflow", TestBatchActionBarResponsiveOverflow);
             RunSqlite("Team activity feed queries creation, status, local comments, and synced comments", TestTeamActivityQueries);
+            RunPure("Excel Thai status round-trip and canonical export status", TestExcelThaiStatusRoundTrip);
+            RunFiles("Excel export/import round-trips in Thai locale with new v3.2 columns and template custom fields", TestExcelExportRoundTripAndTemplateCustomFields);
+            RunPure("Visual Report HTML uses 5-status UiTheme CSS, 5-bar chart, actor fallback, and canonical assignee", TestVisualReportHtmlAlignment);
+            RunFiles("BCF 2.1 export writes CameraPose fallback, ElementRefs Selection, DueDate, Level/Location, and CreationAuthor and round-trips", TestBcfExportMetadataAndCameraFallback);
+            RunFiles("Meeting Pack excludes Drafts by default, supports English workbook labels, and writes atomically", TestMeetingPackDraftFilterAndAtomicBilingualExport);
+            RunFiles("Manual .bimsync export bundles team_directory.json and merges on import", TestManualSyncBundlesTeamDirectoryAndCoordinateMode);
             Console.WriteLine("RESULT: " + _passed + " passed, " + _failed + " failed");
             return _failed == 0 && _passed > 0 ? 0 : 1;
         }
@@ -1234,6 +1249,375 @@ namespace BIMIssueManager.RegressionTests
             if (threadError != null)
             {
                 throw new Exception("Rich UiTheme ToolTip test failed: " + threadError.Message, threadError);
+            }
+        }
+
+        private static void TestExcelThaiStatusRoundTrip()
+        {
+            var saved = Loc.GetCurrentSettings();
+            try
+            {
+                Loc.ApplySettings(new AppSettings { Language = AppLanguage.Thai }, persist: false);
+                Equal("Open", IssueStatusDisplay.GetCanonicalName(IssueStatus.Open));
+                Equal("In Progress", IssueStatusDisplay.GetCanonicalName(IssueStatus.InProgress));
+                Equal("Pending", IssueStatusDisplay.GetCanonicalName(IssueStatus.Pending));
+                Equal("In Review", IssueStatusDisplay.GetCanonicalName(IssueStatus.InReview));
+                Equal("Closed", IssueStatusDisplay.GetCanonicalName(IssueStatus.Closed));
+
+                foreach (IssueStatus st in Enum.GetValues(typeof(IssueStatus)))
+                {
+                    var thText = IssueStatusDisplay.GetDisplayName(st);
+                    True(IssueStatusDisplay.TryParseFlexible(thText, out var parsedFromTh), "Parsed Thai status: " + thText);
+                    Equal(st, parsedFromTh);
+
+                    var canonicalText = IssueStatusDisplay.GetCanonicalName(st);
+                    True(IssueStatusDisplay.TryParseFlexible(canonicalText, out var parsedFromEn), "Parsed canonical status: " + canonicalText);
+                    Equal(st, parsedFromEn);
+                }
+            }
+            finally
+            {
+                Loc.ApplySettings(saved, persist: false);
+            }
+        }
+
+        private static void TestExcelExportRoundTripAndTemplateCustomFields(Scope scope)
+        {
+            var saved = Loc.GetCurrentSettings();
+            try
+            {
+                Loc.ApplySettings(new AppSettings { Language = AppLanguage.Thai, UserDisplayName = "Somchai S." }, persist: false);
+                var cfZone = new CustomFieldDefinition { Id = Guid.NewGuid(), Name = "Zone", FieldType = CustomFieldType.Text, IsActive = true, DisplayOrder = 1 };
+                var cfMap = new Dictionary<Guid, string> { [cfZone.Id] = "B1" };
+                var issue = new Issue(
+                    "Export Pipe Clash",
+                    "HVAC duct crosses beam",
+                    IssueStatus.InReview,
+                    IssuePriority.High,
+                    "Somchai S.",
+                    IssueSourceType.Manual,
+                    null,
+                    null,
+                    DateTime.Today.AddDays(5),
+                    "Level 03",
+                    "Grid B4",
+                    "Clearance / Space",
+                    null,
+                    null,
+                    null,
+                    "Clash",
+                    "Routing",
+                    DateTime.Today,
+                    true,
+                    new[] { "Wipa P." },
+                    cfMap,
+                    CoordinateSystemMode.Shared,
+                    null,
+                    null,
+                    null,
+                    null,
+                    new[] { new IssueElementRef { Role = "Primary", RevitElementId = 445566, RevitUniqueId = "uid-445566" } },
+                    createdBy: "Creator A",
+                    updatedBy: "Updater B");
+                var latestComments = new Dictionary<Guid, string> { [issue.Id] = "Alice: Checked in model" };
+                var excel = new IssueExcelService();
+                var xlsxPath = Path.Combine(scope.Root, "roundtrip.xlsx");
+                excel.Export(
+                    new[] { issue },
+                    new Dictionary<Guid, byte[]>(),
+                    xlsxPath,
+                    ExcelImageExportMode.FloatingInCell,
+                    new[] { cfZone },
+                    Guid.NewGuid(),
+                    Guid.NewGuid(),
+                    latestComments);
+
+                using (var archive = ZipFile.OpenRead(xlsxPath))
+                using (var reader = new StreamReader(archive.GetEntry("xl/worksheets/sheet1.xml").Open()))
+                {
+                    var xml = reader.ReadToEnd();
+                    True(xml.Contains("In Review"), "Exported canonical English status In Review under Thai UI");
+                    True(xml.Contains("Revit Element IDs"), "Exported Revit Element IDs header");
+                    True(xml.Contains("445566"), "Exported formatted Element ID");
+                    True(xml.Contains("Created by"), "Exported Created by header");
+                    True(xml.Contains("Creator A"), "Exported Creator A value");
+                    True(xml.Contains("Latest comment"), "Exported Latest comment header");
+                    True(xml.Contains("Alice: Checked in model"), "Exported latest comment value");
+                }
+
+                var preview = excel.ReadImportPreview(xlsxPath, Array.Empty<Issue>(), new[] { cfZone });
+                Equal(1, preview.Count);
+                True(preview[0].IsImportable, "Thai-locale exported Excel row is importable without error: " + preview[0].Details);
+                Equal(IssueStatus.InReview, preview[0].Issue.Status);
+                Equal("B1", preview[0].Issue.GetCustomFieldValue(cfZone.Id));
+
+                var templatePath = Path.Combine(scope.Root, "template.xlsx");
+                excel.ExportTemplate(templatePath, new[] { cfZone });
+                using (var archive = ZipFile.OpenRead(templatePath))
+                using (var reader = new StreamReader(archive.GetEntry("xl/worksheets/sheet1.xml").Open()))
+                {
+                    var xml = reader.ReadToEnd();
+                    True(xml.Contains("CF: Zone"), "ExportTemplate includes active Custom Field header");
+                }
+            }
+            finally
+            {
+                Loc.ApplySettings(saved, persist: false);
+            }
+        }
+
+        private static void TestVisualReportHtmlAlignment()
+        {
+            var saved = Loc.GetCurrentSettings();
+            try
+            {
+                Loc.ApplySettings(new AppSettings { Language = AppLanguage.English, UserDisplayName = "Nadia K." }, persist: false);
+                var items = new List<ReportIssueItem>
+                {
+                    new ReportIssueItem(
+                        new Issue("Open item", null, IssueStatus.Open, IssuePriority.Normal, "somchai", createdBy: "Nadia K.", elementRefs: new[] { new IssueElementRef { RevitElementId = 90123 } }),
+                        null, null, null, null, "Somchai S. [MEP]"),
+                    new ReportIssueItem(new Issue("InProg item", null, IssueStatus.InProgress), null, null, null, null),
+                    new ReportIssueItem(new Issue("Pending item", null, IssueStatus.Pending), null, null, null, null),
+                    new ReportIssueItem(new Issue("InReview item", null, IssueStatus.InReview), null, null, null, null),
+                    new ReportIssueItem(new Issue("Closed item", null, IssueStatus.Closed, closedBy: "Approver Z"), null, null, null, null)
+                };
+                var html = IssueReportHtmlBuilder.BuildHtml(
+                    new ReportOptions { ProjectName = "Tower A" },
+                    new ReportDataSet(items));
+
+                True(html.Contains(".st-Open { background: #E6F6F9; color: #0E7490; }"), "HTML CSS Open matches UiTheme");
+                True(html.Contains(".st-Pending { background: #E7F6EC; color: #15803D; }"), "HTML CSS Pending matches UiTheme");
+                True(html.Contains(".st-InReview { background: #FEF9C3; color: #9A6700; }"), "HTML CSS InReview matches UiTheme");
+                True(html.Contains("Pending (1)"), "5-bar SVG includes Pending bar");
+                True(html.Contains("In Review (1)"), "5-bar SVG includes In Review bar");
+                True(html.Contains("Nadia K."), "PreparedBy falls back to Loc.ResolveActorName()");
+                True(html.Contains("Somchai S. [MEP]"), "HTML uses canonical AssigneeDisplay");
+                True(html.Contains("90123"), "HTML card shows Revit Element ID");
+            }
+            finally
+            {
+                Loc.ApplySettings(saved, persist: false);
+            }
+        }
+
+        private static void TestBcfExportMetadataAndCameraFallback(Scope scope)
+        {
+            var due = new DateTime(2026, 12, 15, 0, 0, 0, DateTimeKind.Utc);
+            var issue = new Issue(
+                "Revit Beam Penetration",
+                "Check slab opening",
+                IssueStatus.InProgress,
+                IssuePriority.Critical,
+                "Wipa P.",
+                IssueSourceType.Manual,
+                null,
+                null,
+                due,
+                "Level 02",
+                "Zone North",
+                cameraPose: new IssueCameraPose
+                {
+                    PosX = 10, PosY = 20, PosZ = 5,
+                    DirX = 0, DirY = 1, DirZ = 0,
+                    UpX = 0, UpY = 0, UpZ = 1,
+                    IsPerspective = true,
+                    FieldOfViewDegrees = 50
+                },
+                elementRefs: new[] { new IssueElementRef { Role = "Primary", RevitUniqueId = "revit-uid-777", RevitElementId = 777 } },
+                createdBy: "Alice",
+                updatedBy: "Bob");
+
+            var images = new IssueImageService(scope.Database);
+            var bcfPath = Path.Combine(scope.Root, "camera-fallback.bcf");
+            var bcf = new BcfService();
+            bcf.Export(
+                new[] { issue },
+                bcfPath,
+                null,
+                images,
+                out var topics,
+                out var viewpoints,
+                out var snapshots,
+                out var skipped,
+                null);
+
+            Equal(1, topics);
+            Equal(1, viewpoints);
+            Equal(0, snapshots);
+            Equal(0, skipped);
+
+            using (var archive = ZipFile.OpenRead(bcfPath))
+            {
+                var topicFolder = issue.Id.ToString("D");
+                using (var markupReader = new StreamReader(archive.GetEntry(topicFolder + "/markup.bcf").Open()))
+                {
+                    var markupXml = markupReader.ReadToEnd();
+                    True(markupXml.Contains("<CreationAuthor>Alice</CreationAuthor>"), "BCF markup writes CreatedBy");
+                    True(markupXml.Contains("<ModifiedAuthor>Bob</ModifiedAuthor>"), "BCF markup writes UpdatedBy");
+                    True(markupXml.Contains("<DueDate>2026-12-15T"), "BCF markup writes DueDate");
+                    True(markupXml.Contains("<Labels>Level: Level 02</Labels>"), "BCF markup writes Level label");
+                    True(markupXml.Contains("<Labels>Location: Zone North</Labels>"), "BCF markup writes Location label");
+                }
+
+                var vpEntry = archive.Entries.Single(e => e.FullName.EndsWith(".bcfv", StringComparison.OrdinalIgnoreCase));
+                using (var vpReader = new StreamReader(vpEntry.Open()))
+                {
+                    var vpXml = vpReader.ReadToEnd();
+                    True(vpXml.Contains("<Selection>"), "BCF viewpoint writes Selection");
+                    True(vpXml.Contains("AuthoringToolId=\"revit-uid-777\""), "BCF viewpoint writes ElementRef AuthoringToolId");
+                    True(vpXml.Contains("<PerspectiveCamera>"), "BCF viewpoint falls back to IssueCameraPose");
+                }
+            }
+
+            var preview = bcf.ReadImportPreview(bcfPath, Array.Empty<Issue>()).Single();
+            Equal("Level 02", preview.Issue.Level);
+            Equal("Zone North", preview.Issue.Location);
+            Equal(new DateTime(2026, 12, 15), preview.Issue.DueDate.Value.Date);
+            Equal("Alice", preview.Issue.CreatedBy);
+            Equal("Bob", preview.Issue.UpdatedBy);
+        }
+
+        private static void TestMeetingPackDraftFilterAndAtomicBilingualExport(Scope scope)
+        {
+            var saved = Loc.GetCurrentSettings();
+            var prevSettingsPath = AppSettingsService.CustomSettingsFilePath;
+            try
+            {
+                AppSettingsService.CustomSettingsFilePath = Path.Combine(scope.Root, "mp-settings.xml");
+                Loc.ApplySettings(new AppSettings { Language = AppLanguage.English }, persist: false);
+
+                var pubIssue = new Issue(
+                    "Published Coordination Item",
+                    isPublished: true,
+                    createdBy: "Coordinator X",
+                    elementRefs: new[] { new IssueElementRef { RevitElementId = 5511 } });
+                var draftIssue = new Issue("Local Draft Item", isPublished: false);
+                scope.Database.Add(pubIssue);
+                scope.Database.Add(draftIssue);
+
+                var buildingSrc = new MeetingBuildingSource
+                {
+                    BuildingCode = "B1",
+                    IsActiveDocument = true,
+                    DatabasePath = scope.Database.DatabasePath,
+                    Included = true
+                };
+
+                var dsDefault = MeetingPackDataBuilder.BuildDataset(
+                    new MeetingPackProfile { ProjectName = "Demo Tower", IncludeDrafts = false, Buildings = { buildingSrc } },
+                    scope.Database,
+                    null);
+                Equal(1, dsDefault.TotalIssues);
+                Equal("Published Coordination Item", dsDefault.Buildings[0].Issues[0].Title);
+
+                var dsWithDrafts = MeetingPackDataBuilder.BuildDataset(
+                    new MeetingPackProfile { ProjectName = "Demo Tower", IncludeDrafts = true, Buildings = { buildingSrc } },
+                    scope.Database,
+                    null);
+                Equal(2, dsWithDrafts.TotalIssues);
+
+                var workbookPath = Path.Combine(scope.Root, "MeetingPack.xlsx");
+                var excel = new MeetingPackExcelService();
+                excel.ExportWorkbook(dsDefault, workbookPath);
+                excel.ExportWorkbook(dsDefault, workbookPath); // overwrite atomically
+
+                Equal(0, Directory.GetFiles(scope.Root, "MeetingPack.xlsx.*.tmp").Length);
+                using (var archive = ZipFile.OpenRead(workbookPath))
+                {
+                    using (var s1 = new StreamReader(archive.GetEntry("xl/worksheets/sheet1.xml").Open()))
+                    {
+                        True(s1.ReadToEnd().Contains("BIM Coordination Meeting Agenda"), "Sheet 1 uses English banner");
+                    }
+                    using (var s3 = new StreamReader(archive.GetEntry("xl/worksheets/sheet3.xml").Open()))
+                    {
+                        var issueLogXml = s3.ReadToEnd();
+                        True(issueLogXml.Contains("Revit Element IDs"), "Issue Log includes Revit Element IDs header");
+                        True(issueLogXml.Contains("Created / Closed By"), "Issue Log includes Actor column");
+                        True(issueLogXml.Contains("5511"), "Issue Log exports element ID");
+                    }
+                }
+            }
+            finally
+            {
+                AppSettingsService.CustomSettingsFilePath = prevSettingsPath;
+                Loc.ApplySettings(saved, persist: false);
+            }
+        }
+
+        private static void TestManualSyncBundlesTeamDirectoryAndCoordinateMode(Scope scope)
+        {
+            var prevSettingsPath = AppSettingsService.CustomSettingsFilePath;
+            var saved = Loc.GetCurrentSettings();
+            try
+            {
+                var peerADir = Path.Combine(scope.Root, "peerA");
+                var peerBDir = Path.Combine(scope.Root, "peerB");
+                Directory.CreateDirectory(peerADir);
+                Directory.CreateDirectory(peerBDir);
+
+                // Peer A prepares TeamDirectory + issue
+                AppSettingsService.CustomSettingsFilePath = Path.Combine(peerADir, "settings.xml");
+                Loc.ApplySettings(new AppSettings { Language = AppLanguage.English, UserDisplayName = "Peer A" }, true);
+                TeamDirectoryService.SaveFullDirectoryFromNavisworks(
+                    new TeamDirectoryDocument
+                    {
+                        Members =
+                        {
+                            new TeamMemberEntry
+                            {
+                                DisplayName = "Arisa T.",
+                                Email = "arisa@bimm.co.th",
+                                Role = "Lead Architect",
+                                DisciplineCode = "AR",
+                                WindowsUser = "DOM\\arisa"
+                            }
+                        }
+                    },
+                    updatedByOverride: "Peer A");
+
+                var issue = new Issue("Manual Sync Issue", isPublished: true, coordinateMode: CoordinateSystemMode.ProjectInternal);
+                scope.Database.Add(issue);
+                var syncA = new IssueSyncService(scope.Database, new IssueImageService(scope.Database), new IssueAttachmentService(scope.Database));
+                var pkgPath = Path.Combine(scope.Root, "manual-pack.bimsync");
+                syncA.ExportPackage(
+                    pkgPath,
+                    SyncExportScope.AllPublished,
+                    new[] { issue },
+                    null,
+                    false,
+                    false,
+                    false,
+                    "ModelA",
+                    scope.ModelKey,
+                    coordinateMode: CoordinateSystemMode.ProjectInternal);
+
+                using (var archive = ZipFile.OpenRead(pkgPath))
+                {
+                    True(archive.GetEntry(TeamDirectoryService.DirectoryFileName) != null, "Manual .bimsync bundles team_directory.json");
+                    using (var r = new StreamReader(archive.GetEntry("sync-manifest.xml").Open()))
+                    {
+                        True(r.ReadToEnd().Contains("<CoordinateMode>ProjectInternal</CoordinateMode>"), "Manual manifest records passed CoordinateMode");
+                    }
+                }
+
+                // Peer B imports manual .bimsync on empty local TeamDirectory cache
+                AppSettingsService.CustomSettingsFilePath = Path.Combine(peerBDir, "settings.xml");
+                Loc.ApplySettings(new AppSettings { Language = AppLanguage.English, UserDisplayName = "Peer B" }, true);
+                using var dbB = new IssueDatabase(scope.ModelKey + ".peerb", DatabaseStorageMode.SharedSiblingFolder, null, false);
+                var syncB = new IssueSyncService(dbB, new IssueImageService(dbB), new IssueAttachmentService(dbB));
+                var analysis = syncB.AnalyzePackage(pkgPath, scope.ModelKey + ".peerb", "ModelA");
+                analysis.CrossModelApproved = true;
+                syncB.ApplyMerge(analysis);
+                IssueSyncService.CleanupAnalysis(analysis);
+
+                var mergedDir = TeamDirectoryService.Load();
+                True(mergedDir.Members.Any(m => m.DisplayName == "Arisa T."), "Manual .bimsync import merges bundled team_directory.json");
+            }
+            finally
+            {
+                AppSettingsService.CustomSettingsFilePath = prevSettingsPath;
+                Loc.ApplySettings(saved, persist: false);
             }
         }
 

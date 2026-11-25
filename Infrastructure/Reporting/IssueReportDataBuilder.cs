@@ -7,6 +7,7 @@ using BIMIssueManager.AddIn.Domain;
 using BIMIssueManager.AddIn.Infrastructure.Attachments;
 using BIMIssueManager.AddIn.Infrastructure.Images;
 using BIMIssueManager.AddIn.Infrastructure.SQLite;
+using BIMIssueManager.AddIn.Infrastructure.Sync;
 using BIMIssueManager.AddIn.Presentation.Localization;
 
 namespace BIMIssueManager.AddIn.Infrastructure.Reporting
@@ -34,6 +35,16 @@ namespace BIMIssueManager.AddIn.Infrastructure.Reporting
                     .ThenBy(f => f.Name, StringComparer.OrdinalIgnoreCase)
                     .ToList()
                 : new List<CustomFieldDefinition>();
+
+            IList<TeamMemberEntry> teamMembers = null;
+            try
+            {
+                teamMembers = TeamDirectoryService.Load()?.Members;
+            }
+            catch
+            {
+                teamMembers = null;
+            }
 
             foreach (var issue in scopedIssues)
             {
@@ -105,12 +116,27 @@ namespace BIMIssueManager.AddIn.Infrastructure.Reporting
                     }
                 }
 
+                var assigneeDisplay = string.Empty;
+                if (!string.IsNullOrWhiteSpace(issue.Assignee))
+                {
+                    if (teamMembers != null && teamMembers.Count > 0)
+                    {
+                        var canonical = TeamDirectoryService.ResolveCanonicalMemberName(teamMembers, issue.Assignee, out var matched);
+                        assigneeDisplay = TeamDirectoryService.FormatMemberCompactBadge(matched, canonical);
+                    }
+                    else
+                    {
+                        assigneeDisplay = issue.Assignee.Trim();
+                    }
+                }
+
                 items.Add(new ReportIssueItem(
                     issue,
                     imageBytes,
                     cfPairs,
                     latestComment,
-                    attachments));
+                    attachments,
+                    assigneeDisplay));
             }
 
             return new ReportDataSet(items);

@@ -9129,6 +9129,11 @@ namespace BIMIssueManager.AddIn.Presentation
 
         private void ExportExcelButton_Click(object sender, EventArgs e)
         {
+            if (!EnsureDatabaseReady())
+            {
+                return;
+            }
+
             using (var dialog = new SaveFileDialog
             {
                 AddExtension = true,
@@ -9150,8 +9155,22 @@ namespace BIMIssueManager.AddIn.Presentation
                 {
                     var issues = _bindingSource.List.Cast<Issue>().ToList();
                     var imagesByIssueId = new Dictionary<Guid, byte[]>();
+                    var latestCommentsByIssueId = new Dictionary<Guid, string>();
+                    var missingImageCount = 0;
                     foreach (var issue in issues)
                     {
+                        var comments = _database.GetComments(issue.Id);
+                        var latestComment = comments == null
+                            ? null
+                            : comments.OrderByDescending(c => c.CreatedAtUtc).FirstOrDefault();
+                        if (latestComment != null && !string.IsNullOrWhiteSpace(latestComment.Body))
+                        {
+                            var authorPrefix = string.IsNullOrWhiteSpace(latestComment.Author)
+                                ? string.Empty
+                                : latestComment.Author.Trim() + ": ";
+                            latestCommentsByIssueId[issue.Id] = authorPrefix + latestComment.Body.Trim();
+                        }
+
                         var primaryImage = _imageService
                             .GetIssueImages(issue.Id)
                             .FirstOrDefault();
@@ -9163,14 +9182,11 @@ namespace BIMIssueManager.AddIn.Presentation
                         var imagePath = _imageService.GetImagePath(primaryImage);
                         if (!File.Exists(imagePath))
                         {
-                            throw new FileNotFoundException(
-                                "The primary image for "
-                                    + issue.DisplayId
-                                    + " could not be found.",
-                                imagePath);
+                            missingImageCount++;
+                            continue;
                         }
 
-                        imagesByIssueId.Add(issue.Id, File.ReadAllBytes(imagePath));
+                        imagesByIssueId[issue.Id] = File.ReadAllBytes(imagePath);
                     }
 
                     var imageMode = ExcelImageExportMode.FloatingInCell;
@@ -9193,16 +9209,28 @@ namespace BIMIssueManager.AddIn.Presentation
                         imagesByIssueId,
                         dialog.FileName,
                         imageMode,
-                        _customFieldDefinitions, _database.Owner.ModelId, _database.Owner.DatabaseId);
-                    MessageBox.Show(
-                        this,
-                        Loc.TextFormat(
+                        _customFieldDefinitions,
+                        _database.Owner.ModelId,
+                        _database.Owner.DatabaseId,
+                        latestCommentsByIssueId);
+                    var message = missingImageCount > 0
+                        ? Loc.TextFormat(
+                            "Exported {0} filtered issue(s). Skipped {1} missing image file(s).",
+                            "ส่งออกประเด็นตามตัวกรองแล้ว {0} รายการ (ข้ามรูปภาพที่ไม่พบไฟล์ {1} รายการ)",
+                            _bindingSource.Count,
+                            missingImageCount)
+                        : Loc.TextFormat(
                             "Exported {0} filtered issue(s).",
                             "ส่งออกประเด็นตามตัวกรองแล้ว {0} รายการ",
-                            _bindingSource.Count),
+                            _bindingSource.Count);
+                    MessageBox.Show(
+                        this,
+                        message,
                         Loc.Get("Common.AppTitle"),
                         MessageBoxButtons.OK,
-                        MessageBoxIcon.Information);
+                        missingImageCount > 0
+                            ? MessageBoxIcon.Warning
+                            : MessageBoxIcon.Information);
                 }
                 catch (ArgumentException exception)
                 {
@@ -9338,7 +9366,7 @@ namespace BIMIssueManager.AddIn.Presentation
 
                 try
                 {
-                    _excelService.ExportTemplate(dialog.FileName);
+                    _excelService.ExportTemplate(dialog.FileName, _customFieldDefinitions);
                     MessageBox.Show(
                         this,
                         Loc.Text(

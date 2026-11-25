@@ -41,19 +41,22 @@ namespace BIMIssueManager.AddIn.Domain
         public IList<KeyValuePair<string, string>> CustomFieldValues { get; }
         public IssueComment LatestComment { get; }
         public IList<IssueAttachment> Attachments { get; }
+        public string AssigneeDisplay { get; }
 
         public ReportIssueItem(
             Issue issue,
             byte[] primaryImageBytes,
             IList<KeyValuePair<string, string>> customFieldValues,
             IssueComment latestComment,
-            IList<IssueAttachment> attachments)
+            IList<IssueAttachment> attachments,
+            string assigneeDisplay = null)
         {
             Issue = issue ?? throw new ArgumentNullException(nameof(issue));
             PrimaryImageBytes = primaryImageBytes;
             CustomFieldValues = customFieldValues ?? new List<KeyValuePair<string, string>>();
             LatestComment = latestComment;
             Attachments = attachments ?? new List<IssueAttachment>();
+            AssigneeDisplay = assigneeDisplay ?? (issue.Assignee ?? string.Empty);
         }
     }
 

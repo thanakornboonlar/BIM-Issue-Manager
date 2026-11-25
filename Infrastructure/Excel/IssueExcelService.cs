@@ -116,7 +116,15 @@ namespace BIMIssueManager.AddIn.Infrastructure.Excel
             "Subtype",
             "Start date",
             "Visibility",
-            "Watchers"
+            "Watchers",
+            "Revit Element IDs",
+            "Created by",
+            "Updated by",
+            "Closed by",
+            "Closed at",
+            "Created at",
+            "Updated at",
+            "Latest comment"
         };
 
         public void Export(IEnumerable<Issue> issues, string filePath)
@@ -146,7 +154,10 @@ namespace BIMIssueManager.AddIn.Infrastructure.Excel
             IDictionary<Guid, byte[]> imagesByIssueId,
             string filePath,
             ExcelImageExportMode imageMode,
-            IList<CustomFieldDefinition> customFields, Guid? modelId = null, Guid? databaseId = null)
+            IList<CustomFieldDefinition> customFields,
+            Guid? modelId = null,
+            Guid? databaseId = null,
+            IDictionary<Guid, string> latestCommentsByIssueId = null)
         {
             if (issues == null)
             {
@@ -197,7 +208,15 @@ namespace BIMIssueManager.AddIn.Infrastructure.Excel
                     WritePackageXml(
                         archive,
                         "xl/worksheets/sheet1.xml",
-                        writer => WriteWorksheet(writer, issueList, images, imageMode, customFields, modelId, databaseId));
+                        writer => WriteWorksheet(
+                            writer,
+                            issueList,
+                            images,
+                            imageMode,
+                            customFields,
+                            modelId,
+                            databaseId,
+                            latestCommentsByIssueId));
                     if (includeDrawing)
                     {
                         WritePackageXml(
@@ -238,9 +257,16 @@ namespace BIMIssueManager.AddIn.Infrastructure.Excel
             finally { File.Delete(temp); }
         }
 
-        public void ExportTemplate(string filePath)
+        public void ExportTemplate(
+            string filePath,
+            IList<CustomFieldDefinition> customFields = null)
         {
-            Export(new List<Issue>(), filePath);
+            Export(
+                new List<Issue>(),
+                new Dictionary<Guid, byte[]>(),
+                filePath,
+                ExcelImageExportMode.FloatingInCell,
+                customFields);
         }
 
         public IList<IssueExcelImportRow> ReadImportPreview(
@@ -357,7 +383,23 @@ namespace BIMIssueManager.AddIn.Infrastructure.Excel
                     "Root cause",
                     "Type",
                     "Subtype",
-                    "Start date"
+                    "Start date",
+                    "Revit Element IDs",
+                    "RevitElementIds",
+                    "Created by",
+                    "CreatedBy",
+                    "Updated by",
+                    "UpdatedBy",
+                    "Closed by",
+                    "ClosedBy",
+                    "Closed at",
+                    "ClosedAt",
+                    "Created at",
+                    "CreatedAt",
+                    "Updated at",
+                    "UpdatedAt",
+                    "Latest comment",
+                    "LatestComment"
                 }),
                 StringComparer.OrdinalIgnoreCase);
             var headerColumns = new Dictionary<string, int>(
@@ -434,6 +476,46 @@ namespace BIMIssueManager.AddIn.Infrastructure.Excel
             if (string.Equals(header, "Start date", StringComparison.OrdinalIgnoreCase))
             {
                 return "StartDate";
+            }
+
+            if (string.Equals(header, "Revit Element IDs", StringComparison.OrdinalIgnoreCase))
+            {
+                return "RevitElementIds";
+            }
+
+            if (string.Equals(header, "Created by", StringComparison.OrdinalIgnoreCase))
+            {
+                return "CreatedBy";
+            }
+
+            if (string.Equals(header, "Updated by", StringComparison.OrdinalIgnoreCase))
+            {
+                return "UpdatedBy";
+            }
+
+            if (string.Equals(header, "Closed by", StringComparison.OrdinalIgnoreCase))
+            {
+                return "ClosedBy";
+            }
+
+            if (string.Equals(header, "Closed at", StringComparison.OrdinalIgnoreCase))
+            {
+                return "ClosedAt";
+            }
+
+            if (string.Equals(header, "Created at", StringComparison.OrdinalIgnoreCase))
+            {
+                return "CreatedAt";
+            }
+
+            if (string.Equals(header, "Updated at", StringComparison.OrdinalIgnoreCase))
+            {
+                return "UpdatedAt";
+            }
+
+            if (string.Equals(header, "Latest comment", StringComparison.OrdinalIgnoreCase))
+            {
+                return "LatestComment";
             }
 
             return header;
@@ -1239,7 +1321,10 @@ namespace BIMIssueManager.AddIn.Infrastructure.Excel
             IList<Issue> issues,
             IList<ExcelExportImage> images,
             ExcelImageExportMode imageMode,
-            IList<CustomFieldDefinition> customFields = null, Guid? modelId = null, Guid? databaseId = null)
+            IList<CustomFieldDefinition> customFields = null,
+            Guid? modelId = null,
+            Guid? databaseId = null,
+            IDictionary<Guid, string> latestCommentsByIssueId = null)
         {
             var scoped = modelId.HasValue && databaseId.HasValue;
             var exportCustomFields = customFields == null
@@ -1305,6 +1390,9 @@ namespace BIMIssueManager.AddIn.Infrastructure.Excel
             WriteColumnWidth(writer, 15, 15, 20);
             WriteColumnWidth(writer, 16, 17, 14);
             WriteColumnWidth(writer, 18, 18, 28);
+            WriteColumnWidth(writer, 19, 19, 26);
+            WriteColumnWidth(writer, 20, 25, 18);
+            WriteColumnWidth(writer, 26, 26, 36);
             if (exportCustomFields.Count > 0)
             {
                 WriteColumnWidth(
@@ -1327,6 +1415,14 @@ namespace BIMIssueManager.AddIn.Infrastructure.Excel
                         nameof(issues));
                 }
 
+                string latestCommentText = string.Empty;
+                if (latestCommentsByIssueId != null
+                    && latestCommentsByIssueId.TryGetValue(issue.Id, out var foundComment)
+                    && !string.IsNullOrWhiteSpace(foundComment))
+                {
+                    latestCommentText = foundComment;
+                }
+
                 var rowCells = new List<string>(allHeaders.Length)
                 {
                     issue.DisplayId,
@@ -1334,7 +1430,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.Excel
                     issue.Title,
                     issue.Level,
                     issue.Location,
-                    IssueStatusDisplay.GetDisplayName(issue.Status),
+                    IssueStatusDisplay.GetCanonicalName(issue.Status),
                     issue.Priority.ToString(),
                     issue.Assignee,
                     issue.DueDate.HasValue
@@ -1354,7 +1450,17 @@ namespace BIMIssueManager.AddIn.Infrastructure.Excel
                             CultureInfo.InvariantCulture)
                         : string.Empty,
                     issue.IsPublished ? "Published" : "Draft",
-                    issue.WatchersDisplay
+                    issue.WatchersDisplay,
+                    Domain.SpatialMetadataSerializer.FormatCopyableElementIds(issue.ElementRefs),
+                    issue.CreatedBy ?? string.Empty,
+                    issue.UpdatedBy ?? string.Empty,
+                    issue.ClosedBy ?? string.Empty,
+                    issue.ClosedAtUtc.HasValue
+                        ? issue.ClosedAtUtc.Value.ToLocalTime().ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture)
+                        : string.Empty,
+                    issue.CreatedAtUtc.ToLocalTime().ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture),
+                    issue.UpdatedAtUtc.ToLocalTime().ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture),
+                    latestCommentText
                 };
                 foreach (var cf in exportCustomFields)
                 {
@@ -1617,6 +1723,9 @@ namespace BIMIssueManager.AddIn.Infrastructure.Excel
             try
             {
                 var now = DateTime.UtcNow;
+                var actor = Presentation.Localization.Loc.ResolveActorName();
+                var closedBy = IssueStatusDisplay.IsClosed(status) ? actor : string.Empty;
+                DateTime? closedAtUtc = IssueStatusDisplay.IsClosed(status) ? now : (DateTime?)null;
                 issue = new Issue(
                     identity,
                     title,
@@ -1639,7 +1748,11 @@ namespace BIMIssueManager.AddIn.Infrastructure.Excel
                     issueSubtype,
                     startDate,
                     isPublished,
-                    Issue.ParseWatchersText(watchersText));
+                    Issue.ParseWatchersText(watchersText),
+                    createdBy: actor,
+                    updatedBy: actor,
+                    closedBy: closedBy,
+                    closedAtUtc: closedAtUtc);
             }
             catch (ArgumentException exception)
             {

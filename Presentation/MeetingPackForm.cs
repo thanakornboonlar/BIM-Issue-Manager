@@ -105,6 +105,7 @@ namespace BIMIssueManager.AddIn.Presentation
         private ContextMenuStrip _recorderPickerMenu;
 
         private CheckBox _injectLiveStatsCheck;
+        private CheckBox _includeDraftsCheck;
         private ComboBox _imageModeCombo;
         private Label _footerSummaryLabel;
         private Button _exportButton;
@@ -800,8 +801,20 @@ namespace BIMIssueManager.AddIn.Presentation
                 AutoSize = true,
                 Checked = true,
                 Font = UiTheme.BodyFont,
+                Margin = new Padding(0, 0, 0, 8)
+            };
+
+            _includeDraftsCheck = new CheckBox
+            {
+                Text = Loc.Text(
+                    "Include local Draft issues in Meeting Pack export (default: Published only)",
+                    "รวมประเด็นฉบับร่าง (Draft) ในรายงานด้วย (ค่าเริ่มต้น: เฉพาะประเด็นที่เผยแพร่แล้ว)"),
+                AutoSize = true,
+                Checked = false,
+                Font = UiTheme.BodyFont,
                 Margin = new Padding(0, 0, 0, 14)
             };
+            _includeDraftsCheck.CheckedChanged += (s, e) => RefreshAggregatedDataset(autoPopulateOverviewIfEmpty: false);
 
             var imgLabel = new Label
             {
@@ -842,6 +855,7 @@ namespace BIMIssueManager.AddIn.Presentation
             };
 
             stack.Controls.Add(_injectLiveStatsCheck);
+            stack.Controls.Add(_includeDraftsCheck);
             stack.Controls.Add(imgLabel);
             stack.Controls.Add(_imageModeCombo);
             stack.Controls.Add(infoBox);
@@ -955,6 +969,10 @@ namespace BIMIssueManager.AddIn.Presentation
             _recorderRoleBox.Text = _profile.RecorderRole;
 
             _injectLiveStatsCheck.Checked = _profile.InjectLiveStatsIntoAgenda;
+            if (_includeDraftsCheck != null)
+            {
+                _includeDraftsCheck.Checked = _profile.IncludeDrafts;
+            }
             _imageModeCombo.SelectedIndex = _profile.ImageExportMode == ExcelImageExportMode.FloatingInCell ? 1 : 0;
 
             _buildingRows.Clear();
@@ -998,6 +1016,10 @@ namespace BIMIssueManager.AddIn.Presentation
             _profile.RecorderName = _recorderNameBox.Text.Trim();
             _profile.RecorderRole = _recorderRoleBox.Text.Trim();
             _profile.InjectLiveStatsIntoAgenda = _injectLiveStatsCheck.Checked;
+            if (_includeDraftsCheck != null)
+            {
+                _profile.IncludeDrafts = _includeDraftsCheck.Checked;
+            }
             _profile.ImageExportMode = _imageModeCombo.SelectedIndex == 1
                 ? ExcelImageExportMode.FloatingInCell
                 : ExcelImageExportMode.PlaceInCell;
@@ -1243,7 +1265,7 @@ namespace BIMIssueManager.AddIn.Presentation
                 var ds = _currentDataset.Buildings.FirstOrDefault(b => object.ReferenceEquals(b.Source, row.Source));
                 if (ds == null)
                 {
-                    ds = MeetingPackDataBuilder.LoadBuildingDataset(row.Source, _activeDatabase, _activeDocument);
+                    ds = MeetingPackDataBuilder.LoadBuildingDataset(row.Source, _activeDatabase, _activeDocument, _profile.IncludeDrafts);
                 }
 
                 row.IssueSummary = string.IsNullOrWhiteSpace(ds.DatabaseWarning)

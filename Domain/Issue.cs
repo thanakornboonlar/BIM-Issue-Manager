@@ -32,20 +32,23 @@ namespace BIMIssueManager.AddIn.Domain
             var trimmed = value.Trim();
             if (string.Equals(trimmed, "Open", StringComparison.OrdinalIgnoreCase)
                 || string.Equals(trimmed, "Active", StringComparison.OrdinalIgnoreCase)
-                || string.Equals(trimmed, "New", StringComparison.OrdinalIgnoreCase))
+                || string.Equals(trimmed, "New", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(trimmed, "เปิด", StringComparison.Ordinal))
             {
                 status = IssueStatus.Open;
                 return true;
             }
 
             if (string.Equals(trimmed, "InProgress", StringComparison.OrdinalIgnoreCase)
-                || string.Equals(trimmed, "In Progress", StringComparison.OrdinalIgnoreCase))
+                || string.Equals(trimmed, "In Progress", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(trimmed, "กำลังดำเนินการ", StringComparison.Ordinal))
             {
                 status = IssueStatus.InProgress;
                 return true;
             }
 
-            if (string.Equals(trimmed, "Pending", StringComparison.OrdinalIgnoreCase))
+            if (string.Equals(trimmed, "Pending", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(trimmed, "รอดำเนินการ", StringComparison.Ordinal))
             {
                 status = IssueStatus.Pending;
                 return true;
@@ -53,7 +56,8 @@ namespace BIMIssueManager.AddIn.Domain
 
             if (string.Equals(trimmed, "InReview", StringComparison.OrdinalIgnoreCase)
                 || string.Equals(trimmed, "In Review", StringComparison.OrdinalIgnoreCase)
-                || string.Equals(trimmed, "Pending Review", StringComparison.OrdinalIgnoreCase))
+                || string.Equals(trimmed, "Pending Review", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(trimmed, "รอตรวจสอบ", StringComparison.Ordinal))
             {
                 status = IssueStatus.InReview;
                 return true;
@@ -61,13 +65,33 @@ namespace BIMIssueManager.AddIn.Domain
 
             if (string.Equals(trimmed, "Closed", StringComparison.OrdinalIgnoreCase)
                 || string.Equals(trimmed, "Approved", StringComparison.OrdinalIgnoreCase)
-                || string.Equals(trimmed, "Resolved", StringComparison.OrdinalIgnoreCase))
+                || string.Equals(trimmed, "Resolved", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(trimmed, "ปิดแล้ว", StringComparison.Ordinal))
             {
                 status = IssueStatus.Closed;
                 return true;
             }
 
             return false;
+        }
+
+        internal static string GetCanonicalName(IssueStatus status)
+        {
+            switch (status)
+            {
+                case IssueStatus.Open:
+                    return "Open";
+                case IssueStatus.InProgress:
+                    return "In Progress";
+                case IssueStatus.Pending:
+                    return "Pending";
+                case IssueStatus.InReview:
+                    return "In Review";
+                case IssueStatus.Closed:
+                    return "Closed";
+                default:
+                    throw new ArgumentOutOfRangeException(nameof(status));
+            }
         }
 
         internal static string GetDisplayName(IssueStatus status)

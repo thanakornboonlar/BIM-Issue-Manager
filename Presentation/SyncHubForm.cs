@@ -939,7 +939,8 @@ namespace BIMIssueManager.AddIn.Presentation
                 _includeAttachmentsCheck.Checked,
                 _includeTombstonesCheck.Checked,
                 _modelDisplayName,
-                _modelKey);
+                _modelKey,
+                coordinateMode: BIMIssueManager.AddIn.Infrastructure.Spatial.NavisworksSpatialExtractor.ResolveCoordinateMode(_database));
 
             var totalImgs = manifest.Issues.Sum(r => r.Images.Count);
             var totalAtts = manifest.Issues.Sum(r => r.Attachments.Count);
@@ -1001,7 +1002,8 @@ namespace BIMIssueManager.AddIn.Presentation
                         _includeAttachmentsCheck.Checked,
                         _includeTombstonesCheck.Checked,
                         _modelDisplayName,
-                        _modelKey);
+                        _modelKey,
+                        coordinateMode: BIMIssueManager.AddIn.Infrastructure.Spatial.NavisworksSpatialExtractor.ResolveCoordinateMode(_database));
                     RefreshHistoryList();
                     RefreshManifestPreview();
                     MessageBox.Show(

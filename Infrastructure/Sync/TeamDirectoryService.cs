@@ -451,6 +451,43 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
             }
         }
 
+        public static TeamDirectoryDocument TryMergeFromFile(string externalDirectoryFilePath, bool persistLocal = true)
+        {
+            if (string.IsNullOrWhiteSpace(externalDirectoryFilePath) || !File.Exists(externalDirectoryFilePath))
+            {
+                return null;
+            }
+
+            lock (FileGate)
+            {
+                if (!TryReadFile(externalDirectoryFilePath, out var externalDoc) || externalDoc == null)
+                {
+                    return null;
+                }
+
+                var localPath = GetLocalCachePath();
+                var hasLocal = TryReadFile(localPath, out var localDoc);
+
+                var candidates = new List<TeamDirectoryDocument>();
+                if (hasLocal) candidates.Add(localDoc);
+                candidates.Add(externalDoc);
+
+                var merged = MergeDocuments(candidates);
+                EnsureNormalizedPresetsAndMembers(merged);
+
+                if (persistLocal
+                    && (!hasLocal
+                        || merged.Revision > localDoc.Revision
+                        || merged.UpdatedAtUtc > localDoc.UpdatedAtUtc
+                        || merged.Members.Count != localDoc.Members.Count))
+                {
+                    TryWriteFile(localPath, merged);
+                }
+
+                return merged;
+            }
+        }
+
         public static TeamMemberEntry FindSelfMember(TeamDirectoryDocument document, string windowsUser = null)
         {
             if (document?.Members == null)
