@@ -35,9 +35,10 @@ namespace BIMIssueManager.AddIn.Presentation
 
             Text = Loc.Text("Excel Import Preview", "ตัวอย่างก่อนนำเข้า Excel");
             StartPosition = FormStartPosition.CenterParent;
-            Width = 1080;
-            Height = 580;
-            MinimumSize = new Size(800, 420);
+            Width = 1120;
+            Height = 600;
+            MinimumSize = new Size(840, 440);
+            UiTheme.ApplyForm(this);
             BuildLayout();
         }
 
@@ -49,24 +50,31 @@ namespace BIMIssueManager.AddIn.Presentation
             var bottomPanel = new FlowLayoutPanel
             {
                 Dock = DockStyle.Bottom,
-                Height = 48,
+                Height = 52,
                 FlowDirection = FlowDirection.RightToLeft,
-                Padding = new Padding(6),
+                Padding = new Padding(12, 10, 12, 10),
+                BackColor = UiTheme.Surface,
                 WrapContents = false
             };
             var cancelButton = new Button
             {
                 Text = Loc.Get("Common.Cancel"),
                 AutoSize = true,
-                DialogResult = DialogResult.Cancel
+                DialogResult = DialogResult.Cancel,
+                Margin = new Padding(8, 0, 0, 0)
             };
+            UiTheme.StyleActionButton(cancelButton);
+            UiTheme.StylePrimaryButton(_importButton);
             _importButton.Click += ImportButton_Click;
             bottomPanel.Controls.Add(cancelButton);
             bottomPanel.Controls.Add(_importButton);
 
             _summaryLabel.Dock = DockStyle.Top;
-            _summaryLabel.Height = 36;
-            _summaryLabel.Padding = new Padding(8, 0, 0, 0);
+            _summaryLabel.Height = 38;
+            _summaryLabel.Padding = new Padding(12, 8, 12, 6);
+            _summaryLabel.BackColor = UiTheme.Surface;
+            _summaryLabel.ForeColor = UiTheme.Ink2;
+            _summaryLabel.Font = UiTheme.SmallBoldFont;
 
             Controls.Add(grid);
             Controls.Add(bottomPanel);
@@ -87,6 +95,7 @@ namespace BIMIssueManager.AddIn.Presentation
                 RowHeadersVisible = false,
                 SelectionMode = DataGridViewSelectionMode.FullRowSelect
             };
+            UiTheme.StyleDataGridView(grid);
             grid.Columns.Add(CreateColumn(Loc.Text("Row", "แถว"), "RowNumber", 55));
             grid.Columns.Add(CreateColumn(Loc.Get("Grid.Title"), "Title", 180));
             grid.Columns.Add(CreateColumn(Loc.Get("Grid.Status"), "Status", 85));
@@ -119,10 +128,8 @@ namespace BIMIssueManager.AddIn.Presentation
         {
             var readyCount = rows.Count(row => row.IsImportable);
             var duplicateCount = rows.Count(row =>
-                string.Equals(
-                    row.Result,
-                    "Duplicate source - skipped",
-                    StringComparison.Ordinal));
+                string.Equals(row.Result, "Duplicate source - skipped", StringComparison.Ordinal)
+                || string.Equals(row.Result, "Duplicate - skipped", StringComparison.Ordinal));
             var invalidCount = rows.Count - readyCount - duplicateCount;
             return Loc.TextFormat(
                 "Rows: {0}    Ready: {1}    Duplicate sources (will skip): {2}    Invalid: {3}",

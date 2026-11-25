@@ -554,6 +554,30 @@ namespace BIMIssueManager.AddIn.Presentation
                 _diffGrid.Rows.Add(Loc.Get("Grid.Priority"), "-", Loc.Priority(inc.Priority));
                 _diffGrid.Rows.Add(Loc.Get("Grid.Assignee"), "-", inc.Assignee);
                 _diffGrid.Rows.Add(Loc.Get("Grid.DueDate"), "-", inc.DueDate?.ToString("yyyy-MM-dd") ?? "-");
+                if (!string.IsNullOrWhiteSpace(inc.Level))
+                {
+                    _diffGrid.Rows.Add(Loc.Get("Detail.Level"), "-", inc.Level);
+                }
+                if (!string.IsNullOrWhiteSpace(inc.Location))
+                {
+                    _diffGrid.Rows.Add(Loc.Get("Detail.Location"), "-", inc.Location);
+                }
+                if (!string.IsNullOrWhiteSpace(inc.RootCause))
+                {
+                    _diffGrid.Rows.Add(Loc.Get("Detail.RootCause"), "-", Loc.RootCausePresetLabel(inc.RootCause));
+                }
+                if (inc.ElementRefs != null && inc.ElementRefs.Count > 0)
+                {
+                    _diffGrid.Rows.Add("Revit Elements", "-", SpatialMetadataSerializer.FormatElementRefsSummary(inc.ElementRefs));
+                }
+                if (inc.CameraPose != null)
+                {
+                    _diffGrid.Rows.Add("3D Camera", "-", "Updated");
+                }
+                if (!string.IsNullOrWhiteSpace(inc.CreatedBy))
+                {
+                    _diffGrid.Rows.Add(Loc.Text("Created by", "สร้างโดย"), "-", inc.CreatedBy);
+                }
             }
 
             _appendNoteLabel.Text = Loc.Format(

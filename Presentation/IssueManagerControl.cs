@@ -5004,6 +5004,10 @@ namespace BIMIssueManager.AddIn.Presentation
                 {
                     var changed = _database.RenumberIssues();
                     ReloadIssues();
+                    if (changed > 0)
+                    {
+                        _oneDriveSyncCoordinator?.MarkLocalDirtyAndSchedulePush();
+                    }
                     MessageBox.Show(
                         this,
                         changed == 0
@@ -5090,6 +5094,7 @@ namespace BIMIssueManager.AddIn.Presentation
                     }
 
                     ReloadIssues();
+                    _oneDriveSyncCoordinator?.MarkLocalDirtyAndSchedulePush();
                     MessageBox.Show(
                         this,
                         Loc.Text("The backup was restored successfully.", "กู้คืนข้อมูลจากไฟล์สำรองสำเร็จแล้ว")
@@ -5840,6 +5845,7 @@ namespace BIMIssueManager.AddIn.Presentation
                         UpdateStorageStatusBadge();
                         SetDocumentControlsEnabled(true);
                         ReloadIssues();
+                        _oneDriveSyncCoordinator?.MarkLocalDirtyAndSchedulePush();
                     }
                 }
             }
@@ -9257,6 +9263,11 @@ namespace BIMIssueManager.AddIn.Presentation
 
         private void ImportExcelButton_Click(object sender, EventArgs e)
         {
+            if (!EnsureDatabaseReady() || !EnsureDatabaseWritable())
+            {
+                return;
+            }
+
             using (var dialog = new OpenFileDialog
             {
                 CheckFileExists = true,
@@ -9333,6 +9344,10 @@ namespace BIMIssueManager.AddIn.Presentation
                     }
 
                     ReloadIssues();
+                    if (importedCount > 0)
+                    {
+                        _oneDriveSyncCoordinator?.MarkLocalDirtyAndSchedulePush();
+                    }
                     MessageBox.Show(
                         this,
                         Loc.TextFormat(
@@ -9479,6 +9494,11 @@ namespace BIMIssueManager.AddIn.Presentation
                 return;
             }
 
+            if (!EnsureDatabaseWritable())
+            {
+                return;
+            }
+
             if (document.SavedViewpoints.RootItem == null
                 || document.SavedViewpoints.RootItem.Children.Count == 0)
             {
@@ -9499,6 +9519,7 @@ namespace BIMIssueManager.AddIn.Presentation
                 if (dialog.ImportedCount > 0)
                 {
                     ReloadIssues();
+                    _oneDriveSyncCoordinator?.MarkLocalDirtyAndSchedulePush();
                 }
             }
         }
@@ -9520,6 +9541,11 @@ namespace BIMIssueManager.AddIn.Presentation
                         MessageBoxIcon.Information);
                     return;
                 }
+            }
+
+            if (!EnsureDatabaseWritable())
+            {
+                return;
             }
 
             var document = Autodesk.Navisworks.Api.Application.ActiveDocument;
@@ -9555,6 +9581,7 @@ namespace BIMIssueManager.AddIn.Presentation
                 if (dialog.ShowDialog(this) == DialogResult.OK && dialog.ImportedCount > 0)
                 {
                     ReloadIssues();
+                    _oneDriveSyncCoordinator?.MarkLocalDirtyAndSchedulePush();
                     MessageBox.Show(
                         this,
                         Loc.TextFormat(
@@ -9570,10 +9597,15 @@ namespace BIMIssueManager.AddIn.Presentation
 
         private void ImportBcfButton_Click(object sender, EventArgs e)
         {
+            if (!EnsureDatabaseReady() || !EnsureDatabaseWritable())
+            {
+                return;
+            }
+
             using (var dialog = new OpenFileDialog
             {
                 CheckFileExists = true,
-                Filter = Loc.Text("BCF 2.1 file (*.bcf)|*.bcf", "ไฟล์ BCF 2.1 (*.bcf)|*.bcf"),
+                Filter = Loc.Text("BCF 2.1 file (*.bcf;*.bcfzip)|*.bcf;*.bcfzip", "ไฟล์ BCF 2.1 (*.bcf;*.bcfzip)|*.bcf;*.bcfzip"),
                 Multiselect = false,
                 Title = Loc.Text("Import issues from BCF 2.1", "นำเข้าประเด็นจาก BCF 2.1")
             })
@@ -9619,6 +9651,7 @@ namespace BIMIssueManager.AddIn.Presentation
                     var viewpointCount = 0;
                     var snapshotCount = 0;
                     var warnings = new List<string>();
+                    var importCoordMode = NavisworksSpatialExtractor.ResolveCoordinateMode(_database);
                     try
                     {
                         foreach (var row in preview.ImportableTopics)
@@ -9634,6 +9667,10 @@ namespace BIMIssueManager.AddIn.Presentation
                                 if (existing != null && (existing.SourceType != IssueSourceType.Bcf || existing.SourceReference != row.Issue.SourceReference))
                                     throw new InvalidDataException("BCF topic conflicts with another issue.");
                                 _database.VerifyBcfTopic(Guid.Parse(row.TopicGuid), row.ContentDigest, true);
+                                if (existing == null)
+                                {
+                                    row.Issue.SetCoordinateMode(importCoordMode);
+                                }
                                 if (existing == null && (_database.GetDeletedIssueTombstones().Any(t => t.IssueId == row.Issue.Id) ||
                                     !_database.AddFromSource(row.Issue)))
                                 {
@@ -9739,6 +9776,10 @@ namespace BIMIssueManager.AddIn.Presentation
                     }
 
                     ReloadIssues();
+                    if (importedCount > 0 || viewpointCount > 0 || snapshotCount > 0)
+                    {
+                        _oneDriveSyncCoordinator?.MarkLocalDirtyAndSchedulePush();
+                    }
                     var message = Loc.TextFormat(
                         "Imported {0} topic(s), {1} viewpoint(s), and {2} snapshot(s). Skipped {3} duplicate or invalid topic(s).",
                         "นำเข้า {0} หัวข้อ, {1} มุมมอง และ {2} รูปภาพ (ข้ามรายการซ้ำหรือไม่สมบูรณ์ {3} รายการ)",

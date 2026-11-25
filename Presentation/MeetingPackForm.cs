@@ -1342,6 +1342,28 @@ namespace BIMIssueManager.AddIn.Presentation
 
                 foreach (var filePath in dlg.FileNames)
                 {
+                    if (string.Equals(Path.GetExtension(filePath), ".xml", StringComparison.OrdinalIgnoreCase))
+                    {
+                        try
+                        {
+                            Infrastructure.Clash.NavisworksClashXmlReader.ParseFile(filePath);
+                        }
+                        catch (Exception ex)
+                        {
+                            MessageBox.Show(
+                                this,
+                                Loc.TextFormat(
+                                    "The selected file is not a valid Navisworks Clash XML report:{0}{1}",
+                                    "ไฟล์ที่เลือกไม่ใช่รายงาน Navisworks Clash XML ที่ถูกต้อง:{0}{1}",
+                                    Environment.NewLine,
+                                    ex.Message),
+                                Loc.Get("Common.AppTitle"),
+                                MessageBoxButtons.OK,
+                                MessageBoxIcon.Warning);
+                            continue;
+                        }
+                    }
+
                     AddBuildingFromFile(filePath);
                 }
 
@@ -1435,6 +1457,25 @@ namespace BIMIssueManager.AddIn.Presentation
             {
                 if (dlg.ShowDialog(this) != DialogResult.OK)
                 {
+                    return;
+                }
+
+                try
+                {
+                    Infrastructure.Clash.NavisworksClashXmlReader.ParseFile(dlg.FileName);
+                }
+                catch (Exception ex)
+                {
+                    MessageBox.Show(
+                        this,
+                        Loc.TextFormat(
+                            "The selected file is not a valid Navisworks Clash XML report:{0}{1}",
+                            "ไฟล์ที่เลือกไม่ใช่รายงาน Navisworks Clash XML ที่ถูกต้อง:{0}{1}",
+                            Environment.NewLine,
+                            ex.Message),
+                        Loc.Get("Common.AppTitle"),
+                        MessageBoxButtons.OK,
+                        MessageBoxIcon.Warning);
                     return;
                 }
 

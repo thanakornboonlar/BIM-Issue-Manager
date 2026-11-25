@@ -6,6 +6,9 @@ using System.Linq;
 using System.Text;
 using System.Xml;
 using BIMIssueManager.AddIn.Domain;
+using BIMIssueManager.AddIn.Infrastructure.Excel;
+using BIMIssueManager.AddIn.Infrastructure.Sync;
+using BIMIssueManager.AddIn.Presentation.Localization;
 
 namespace BIMIssueManager.AddIn.Infrastructure.Templates
 {
@@ -163,6 +166,16 @@ namespace BIMIssueManager.AddIn.Infrastructure.Templates
                 throw new InvalidDataException("Invalid templates XML root element.");
             }
 
+            IList<TeamMemberEntry> teamMembers = null;
+            try
+            {
+                teamMembers = TeamDirectoryService.Load()?.Members;
+            }
+            catch
+            {
+                teamMembers = null;
+            }
+
             var result = new List<IssueTemplate>();
             foreach (XmlNode node in root.ChildNodes)
             {
@@ -188,7 +201,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.Templates
                 IssueStatusDisplay.TryParseFlexible(el["DefaultStatus"]?.InnerText, out status);
 
                 IssuePriority priority = IssuePriority.Normal;
-                Enum.TryParse(el["DefaultPriority"]?.InnerText?.Trim(), true, out priority);
+                IssueExcelService.TryParsePriorityFlexible(el["DefaultPriority"]?.InnerText, out priority);
 
                 int? dueOffset = null;
                 var offsetText = el["DefaultDueDaysOffset"]?.InnerText?.Trim();
@@ -206,19 +219,30 @@ namespace BIMIssueManager.AddIn.Infrastructure.Templates
                     isPublished = parsedPub;
                 }
 
+                var rawAssignee = el["DefaultAssignee"]?.InnerText?.Trim() ?? string.Empty;
+                var canonicalAssignee = teamMembers != null && rawAssignee.Length > 0
+                    ? TeamDirectoryService.ResolveCanonicalMemberName(teamMembers, rawAssignee, out _)
+                    : rawAssignee;
+                var canonicalWatchers = Issue.ParseWatchersText(el["DefaultWatchers"]?.InnerText)
+                    .Select(w => teamMembers != null
+                        ? TeamDirectoryService.ResolveCanonicalMemberName(teamMembers, w, out _)
+                        : w)
+                    .Where(w => !string.IsNullOrWhiteSpace(w))
+                    .ToList();
+
                 result.Add(new IssueTemplate
                 {
                     Id = id,
                     Name = name,
                     TitlePrefix = el["TitlePrefix"]?.InnerText ?? string.Empty,
                     DefaultDescription = el["DefaultDescription"]?.InnerText ?? string.Empty,
-                    IssueType = el["IssueType"]?.InnerText?.Trim() ?? string.Empty,
-                    IssueSubtype = el["IssueSubtype"]?.InnerText?.Trim() ?? string.Empty,
+                    IssueType = Loc.IssueTypeCanonicalFromInput(el["IssueType"]?.InnerText?.Trim() ?? string.Empty),
+                    IssueSubtype = Loc.IssueSubtypeCanonicalFromInput(el["IssueSubtype"]?.InnerText?.Trim() ?? string.Empty),
                     DefaultStatus = status,
                     DefaultPriority = priority,
-                    DefaultAssignee = el["DefaultAssignee"]?.InnerText?.Trim() ?? string.Empty,
-                    DefaultWatchers = Issue.ParseWatchersText(el["DefaultWatchers"]?.InnerText).ToList(),
-                    DefaultRootCause = el["DefaultRootCause"]?.InnerText?.Trim() ?? string.Empty,
+                    DefaultAssignee = canonicalAssignee,
+                    DefaultWatchers = canonicalWatchers,
+                    DefaultRootCause = Loc.RootCauseCanonicalFromInput(el["DefaultRootCause"]?.InnerText?.Trim() ?? string.Empty),
                     DefaultDueDaysOffset = dueOffset,
                     DefaultIsPublished = isPublished
                 });
@@ -283,7 +307,14 @@ namespace BIMIssueManager.AddIn.Infrastructure.Templates
                     writer.WriteEndDocument();
                 }
 
-                File.Copy(tempPath, path, true);
+                if (File.Exists(path))
+                {
+                    File.Replace(tempPath, path, null);
+                }
+                else
+                {
+                    File.Move(tempPath, path);
+                }
             }
             finally
             {

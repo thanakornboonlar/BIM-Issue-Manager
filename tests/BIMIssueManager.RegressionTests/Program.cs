@@ -117,6 +117,10 @@ namespace BIMIssueManager.RegressionTests
             RunFiles("BCF 2.1 export writes CameraPose fallback, ElementRefs Selection, DueDate, Level/Location, and CreationAuthor and round-trips", TestBcfExportMetadataAndCameraFallback);
             RunFiles("Meeting Pack excludes Drafts by default, supports English workbook labels, and writes atomically", TestMeetingPackDraftFilterAndAtomicBilingualExport);
             RunFiles("Manual .bimsync export bundles team_directory.json and merges on import", TestManualSyncBundlesTeamDirectoryAndCoordinateMode);
+            RunFiles("Excel re-import ignores missing ViewpointReference, marks scoped duplicates, and parses Thai fields + ElementRefs + CreatedBy", TestExcelReimportViewpointAndThaiFields);
+            RunFiles("BCF 2.1 import restores Selection into ElementRefs without false warning and accepts bcfzip", TestBcfSelectionImportWithoutFalseWarning);
+            RunFiles("Manual .bimsync with zero issue selections still merges bundled team_directory.json", TestManualSyncZeroIssueSelectionStillMergesTeamDirectory);
+            RunFiles("CustomFieldXmlService and IssueTemplateService import preserves valid GUIDs, parses Thai priority, and writes atomically", TestCustomFieldAndTemplateXmlImportRoundTrip);
             Console.WriteLine("RESULT: " + _passed + " passed, " + _failed + " failed");
             return _failed == 0 && _passed > 0 ? 0 : 1;
         }
@@ -1618,6 +1622,272 @@ namespace BIMIssueManager.RegressionTests
             {
                 AppSettingsService.CustomSettingsFilePath = prevSettingsPath;
                 Loc.ApplySettings(saved, persist: false);
+            }
+        }
+
+        private static void TestExcelReimportViewpointAndThaiFields(Scope scope)
+        {
+            var prevSettingsPath = AppSettingsService.CustomSettingsFilePath;
+            var saved = Loc.GetCurrentSettings();
+            try
+            {
+                AppSettingsService.CustomSettingsFilePath = Path.Combine(scope.Root, "excel-import-settings.xml");
+                Loc.ApplySettings(new AppSettings { Language = AppLanguage.Thai, UserDisplayName = "Nadia K." }, persist: false);
+
+                var vpGuid = Guid.NewGuid().ToString("D");
+                var existing = new Issue(
+                    "Linked Viewpoint Issue",
+                    "Has Navisworks viewpoint",
+                    IssueStatus.InProgress,
+                    IssuePriority.High,
+                    "Alice",
+                    IssueSourceType.Manual,
+                    null,
+                    vpGuid,
+                    elementRefs: new[] { new IssueElementRef { RevitElementId = 778899 } },
+                    createdBy: "Original Creator");
+                scope.Database.Add(existing);
+
+                var excel = new IssueExcelService();
+                var scopedBook = Path.Combine(scope.Root, "scoped-vp.xlsx");
+                excel.Export(
+                    new[] { existing },
+                    new Dictionary<Guid, byte[]>(),
+                    scopedBook,
+                    ExcelImageExportMode.FloatingInCell,
+                    null,
+                    scope.Database.Owner.ModelId,
+                    scope.Database.Owner.DatabaseId,
+                    new Dictionary<Guid, string> { [existing.Id] = "Latest note" });
+
+                // Re-import against existing issues marks scoped row as Duplicate - skipped
+                var previewWithDb = excel.ReadImportPreview(
+                    scopedBook,
+                    scope.Database.GetAll(),
+                    null,
+                    null,
+                    scope.Database.Owner.ModelId,
+                    scope.Database.Owner.DatabaseId);
+                Equal(1, previewWithDb.Count);
+                Equal("Duplicate - skipped", previewWithDb[0].Result);
+                True(!previewWithDb[0].IsImportable, "Scoped existing row flagged Duplicate - skipped in preview");
+
+                // Re-import without existingIssues preview list must still skip cleanly in AddImportedIssues despite ViewpointReference!
+                var previewFresh = excel.ReadImportPreview(
+                    scopedBook,
+                    Array.Empty<Issue>(),
+                    null,
+                    null,
+                    scope.Database.Owner.ModelId,
+                    scope.Database.Owner.DatabaseId);
+                Equal(1, previewFresh.Count);
+                True(previewFresh[0].IsImportable, "Scoped row importable when parsed without knownIds");
+                Equal("Original Creator", previewFresh[0].Issue.CreatedBy);
+                True(previewFresh[0].Issue.ElementRefs.Any(r => r.RevitElementId == 778899), "Revit Element ID restored into ElementRefs");
+
+                var added = scope.Database.AddImportedIssues(new[] { previewFresh[0].Issue }, out var skipped);
+                Equal(0, added);
+                Equal(1, skipped);
+
+                // Thai-localized manual workbook (Priority/Visibility/RootCause/SourceType in Thai)
+                var thBook = Path.Combine(scope.Root, "thai-manual.xlsx");
+                using (var fs = new FileStream(thBook, FileMode.Create, FileAccess.ReadWrite))
+                using (var zip = new ZipArchive(fs, ZipArchiveMode.Create))
+                {
+                    WriteZipText(zip, "[Content_Types].xml", "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?><Types xmlns=\"http://schemas.openxmlformats.org/package/2006/content-types\"><Default Extension=\"rels\" ContentType=\"application/vnd.openxmlformats-package.relationships+xml\"/><Default Extension=\"xml\" ContentType=\"application/xml\"/><Override PartName=\"/xl/workbook.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml\"/><Override PartName=\"/xl/worksheets/sheet1.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml\"/></Types>");
+                    WriteZipText(zip, "_rels/.rels", "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?><Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\"><Relationship Id=\"rId1\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument\" Target=\"xl/workbook.xml\"/></Relationships>");
+                    WriteZipText(zip, "xl/workbook.xml", "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?><workbook xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\" xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\"><sheets><sheet name=\"Issues\" sheetId=\"1\" r:id=\"rId1\"/></sheets></workbook>");
+                    WriteZipText(zip, "xl/_rels/workbook.xml.rels", "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?><Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\"><Relationship Id=\"rId1\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet\" Target=\"worksheets/sheet1.xml\"/></Relationships>");
+                    WriteZipText(zip, "xl/worksheets/sheet1.xml",
+                        "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>"
+                        + "<worksheet xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\"><sheetData>"
+                        + "<row r=\"1\"><c r=\"A1\" t=\"inlineStr\"><is><t>Title</t></is></c><c r=\"B1\" t=\"inlineStr\"><is><t>Description</t></is></c><c r=\"C1\" t=\"inlineStr\"><is><t>Status</t></is></c><c r=\"D1\" t=\"inlineStr\"><is><t>Priority</t></is></c><c r=\"E1\" t=\"inlineStr\"><is><t>Assignee</t></is></c><c r=\"F1\" t=\"inlineStr\"><is><t>SourceType</t></is></c><c r=\"G1\" t=\"inlineStr\"><is><t>SourceReference</t></is></c><c r=\"H1\" t=\"inlineStr\"><is><t>RootCause</t></is></c><c r=\"I1\" t=\"inlineStr\"><is><t>Visibility</t></is></c><c r=\"J1\" t=\"inlineStr\"><is><t>Revit Element IDs</t></is></c><c r=\"K1\" t=\"inlineStr\"><is><t>Created by</t></is></c></row>"
+                        + "<row r=\"2\"><c r=\"A2\" t=\"inlineStr\"><is><t>Thai Excel Row</t></is></c><c r=\"B2\" t=\"inlineStr\"><is><t>Desc</t></is></c><c r=\"C2\" t=\"inlineStr\"><is><t>รอตรวจสอบ</t></is></c><c r=\"D2\" t=\"inlineStr\"><is><t>วิกฤต</t></is></c><c r=\"E2\" t=\"inlineStr\"><is><t>Somchai</t></is></c><c r=\"F2\" t=\"inlineStr\"><is><t>สร้างเอง</t></is></c><c r=\"G2\" t=\"inlineStr\"><is><t></t></is></c><c r=\"H2\" t=\"inlineStr\"><is><t>ข้อขัดแย้งด้านการออกแบบ</t></is></c><c r=\"I2\" t=\"inlineStr\"><is><t>ฉบับร่าง</t></is></c><c r=\"J2\" t=\"inlineStr\"><is><t>#3210; abc-uid</t></is></c><c r=\"K2\" t=\"inlineStr\"><is><t>Author TH</t></is></c></row>"
+                        + "</sheetData></worksheet>");
+                }
+
+                var thRow = excel.ReadImportPreview(thBook, Array.Empty<Issue>()).Single();
+                True(thRow.IsImportable, "Thai-localized workbook imports cleanly: " + thRow.Details);
+                Equal(IssueStatus.InReview, thRow.Issue.Status);
+                Equal(IssuePriority.Critical, thRow.Issue.Priority);
+                Equal(IssueSourceType.Manual, thRow.Issue.SourceType);
+                Equal("Design Conflict", thRow.Issue.RootCause);
+                True(!thRow.Issue.IsPublished, "Thai Draft visibility sets IsPublished=false");
+                Equal("Author TH", thRow.Issue.CreatedBy);
+                Equal(2, thRow.Issue.ElementRefs.Count);
+                Equal(3210L, thRow.Issue.ElementRefs[0].RevitElementId);
+                Equal("abc-uid", thRow.Issue.ElementRefs[1].RevitUniqueId);
+            }
+            finally
+            {
+                AppSettingsService.CustomSettingsFilePath = prevSettingsPath;
+                Loc.ApplySettings(saved, persist: false);
+            }
+        }
+
+        private static void WriteZipText(ZipArchive zip, string entryName, string content)
+        {
+            using var s = zip.CreateEntry(entryName).Open();
+            using var w = new StreamWriter(s, new System.Text.UTF8Encoding(false));
+            w.Write(content);
+        }
+
+        private static void TestBcfSelectionImportWithoutFalseWarning(Scope scope)
+        {
+            var issue = new Issue(
+                "BCF Selection RoundTrip",
+                "With elements",
+                IssueStatus.Open,
+                IssuePriority.High,
+                cameraPose: new IssueCameraPose
+                {
+                    PosX = 1, PosY = 2, PosZ = 3,
+                    DirX = 0, DirY = 1, DirZ = 0,
+                    UpX = 0, UpY = 0, UpZ = 1,
+                    IsPerspective = true,
+                    FieldOfViewDegrees = 50
+                },
+                elementRefs: new[]
+                {
+                    new IssueElementRef { RevitElementId = 987654 },
+                    new IssueElementRef { RevitUniqueId = "elem-guid-xyz" }
+                });
+            var images = new IssueImageService(scope.Database);
+            var bcf = new BcfService();
+            var bcfZipPath = Path.Combine(scope.Root, "roundtrip.bcfzip");
+            bcf.Export(new[] { issue }, bcfZipPath, null, images, out _, out var vpCount, out _, out _, null);
+            Equal(1, vpCount);
+
+            var preview = bcf.ReadImportPreview(bcfZipPath, Array.Empty<Issue>()).Single();
+            True(preview.IsImportable, "BCFZIP imports cleanly");
+            True(!preview.Details.Contains("BCF selection"), "No false Selection warning emitted: " + preview.Details);
+            Equal(2, preview.ElementCount);
+            Equal(2, preview.Issue.ElementRefs.Count);
+            True(preview.Issue.ElementRefs.Any(r => r.RevitElementId == 987654 || r.RevitUniqueId == "987654"), "Numeric element restored");
+            True(preview.Issue.ElementRefs.Any(r => r.RevitUniqueId == "elem-guid-xyz"), "UniqueId element restored");
+        }
+
+        private static void TestManualSyncZeroIssueSelectionStillMergesTeamDirectory(Scope scope)
+        {
+            var prevSettingsPath = AppSettingsService.CustomSettingsFilePath;
+            var saved = Loc.GetCurrentSettings();
+            try
+            {
+                var peerADir = Path.Combine(scope.Root, "peerA0");
+                var peerBDir = Path.Combine(scope.Root, "peerB0");
+                Directory.CreateDirectory(peerADir);
+                Directory.CreateDirectory(peerBDir);
+
+                AppSettingsService.CustomSettingsFilePath = Path.Combine(peerADir, "settings.xml");
+                Loc.ApplySettings(new AppSettings { Language = AppLanguage.English, UserDisplayName = "Peer A0" }, true);
+                TeamDirectoryService.SaveFullDirectoryFromNavisworks(
+                    new TeamDirectoryDocument
+                    {
+                        Members =
+                        {
+                            new TeamMemberEntry
+                            {
+                                DisplayName = "Directory Update Member",
+                                Email = "dir@bimm.co.th",
+                                Role = "BIM Manager",
+                                DisciplineCode = "BIM",
+                                WindowsUser = "DOM\\dirmember"
+                            }
+                        }
+                    },
+                    updatedByOverride: "Peer A0");
+
+                var issue = new Issue("Existing Shared Issue", isPublished: true);
+                scope.Database.Add(issue);
+                var pkgPath = Path.Combine(scope.Root, "dir-only.bimsync");
+                var syncA = new IssueSyncService(scope.Database, new IssueImageService(scope.Database), new IssueAttachmentService(scope.Database));
+                syncA.ExportPackage(pkgPath, SyncExportScope.AllPublished, new[] { issue }, null, false, false, false, "M", scope.ModelKey);
+
+                AppSettingsService.CustomSettingsFilePath = Path.Combine(peerBDir, "settings.xml");
+                Loc.ApplySettings(new AppSettings { Language = AppLanguage.English, UserDisplayName = "Peer B0" }, true);
+                using var dbB = new IssueDatabase(scope.ModelKey + ".b0", DatabaseStorageMode.SharedSiblingFolder, null, false);
+                var syncB = new IssueSyncService(dbB, new IssueImageService(dbB), new IssueAttachmentService(dbB));
+                var analysis = syncB.AnalyzePackage(pkgPath, scope.ModelKey + ".b0", "M");
+                analysis.CrossModelApproved = true;
+                foreach (var item in analysis.Items)
+                {
+                    item.Included = false;
+                    item.Decision = SyncResolutionDecision.Skip;
+                }
+                syncB.ApplyMerge(analysis);
+                IssueSyncService.CleanupAnalysis(analysis);
+
+                var merged = TeamDirectoryService.Load();
+                True(merged.Members.Any(m => m.DisplayName == "Directory Update Member"), "TeamDirectory merged even when selected.Count == 0");
+            }
+            finally
+            {
+                AppSettingsService.CustomSettingsFilePath = prevSettingsPath;
+                Loc.ApplySettings(saved, persist: false);
+            }
+        }
+
+        private static void TestCustomFieldAndTemplateXmlImportRoundTrip(Scope scope)
+        {
+            var prevTemplatesPath = BIMIssueManager.AddIn.Infrastructure.Templates.IssueTemplateService.CustomTemplatesFilePath;
+            try
+            {
+                var cfId = Guid.NewGuid();
+                var cfPath = Path.Combine(scope.Root, "custom-fields.xml");
+                BIMIssueManager.AddIn.Infrastructure.CustomFields.CustomFieldXmlService.ExportToFile(
+                    new[]
+                    {
+                        new CustomFieldDefinition
+                        {
+                            Id = cfId,
+                            Name = "SystemZone",
+                            FieldType = CustomFieldType.Text,
+                            IsRequired = true,
+                            IsActive = true
+                        }
+                    },
+                    cfPath);
+                BIMIssueManager.AddIn.Infrastructure.CustomFields.CustomFieldXmlService.ExportToFile(
+                    new[]
+                    {
+                        new CustomFieldDefinition
+                        {
+                            Id = cfId,
+                            Name = "SystemZone",
+                            FieldType = CustomFieldType.Text,
+                            IsRequired = true,
+                            IsActive = true
+                        }
+                    },
+                    cfPath);
+                Equal(0, Directory.GetFiles(scope.Root, "custom-fields.xml.*.tmp").Length);
+                var loadedCfs = BIMIssueManager.AddIn.Infrastructure.CustomFields.CustomFieldXmlService.ImportFromFile(cfPath);
+                Equal(1, loadedCfs.Count);
+                Equal(cfId, loadedCfs[0].Id);
+
+                var tplPath = Path.Combine(scope.Root, "thai-tpl.xml");
+                File.WriteAllText(
+                    tplPath,
+                    "<?xml version=\"1.0\" encoding=\"utf-8\"?>"
+                    + "<IssueTemplates><Template Id=\"" + Guid.NewGuid().ToString("D") + "\">"
+                    + "<Name>Thai Template</Name>"
+                    + "<IssueType>การชนกัน (Clash)</IssueType>"
+                    + "<IssueSubtype>ชนกันโดยตรง (Hard Clash)</IssueSubtype>"
+                    + "<DefaultStatus>รอตรวจสอบ</DefaultStatus>"
+                    + "<DefaultPriority>วิกฤต</DefaultPriority>"
+                    + "<DefaultRootCause>ระยะเคลียร์ / พื้นที่ไม่พอ</DefaultRootCause>"
+                    + "</Template></IssueTemplates>");
+                var importedTpls = BIMIssueManager.AddIn.Infrastructure.Templates.IssueTemplateService.ImportFromFile(tplPath);
+                Equal(1, importedTpls.Count);
+                Equal(IssueStatus.InReview, importedTpls[0].DefaultStatus);
+                Equal(IssuePriority.Critical, importedTpls[0].DefaultPriority);
+                Equal("Clash", importedTpls[0].IssueType);
+                Equal("Hard Clash", importedTpls[0].IssueSubtype);
+                Equal("Clearance / Space", importedTpls[0].DefaultRootCause);
+            }
+            finally
+            {
+                BIMIssueManager.AddIn.Infrastructure.Templates.IssueTemplateService.CustomTemplatesFilePath = prevTemplatesPath;
             }
         }
 

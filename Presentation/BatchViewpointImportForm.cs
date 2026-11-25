@@ -814,6 +814,28 @@ namespace BIMIssueManager.AddIn.Presentation
             _progressBar.Value = 0;
             Cursor = Cursors.WaitCursor;
 
+            IList<TeamMemberEntry> teamMembers = null;
+            try
+            {
+                teamMembers = TeamDirectoryService.Load()?.Members;
+            }
+            catch
+            {
+                teamMembers = null;
+            }
+
+            if (!string.IsNullOrWhiteSpace(assignee) && teamMembers != null)
+            {
+                assignee = TeamDirectoryService.ResolveCanonicalMemberName(teamMembers, assignee, out _);
+            }
+
+            var defaultWatchers = Issue.ParseWatchersText(_watchersTextBox.Text)
+                .Select(w => teamMembers != null
+                    ? TeamDirectoryService.ResolveCanonicalMemberName(teamMembers, w, out _)
+                    : w)
+                .Where(w => !string.IsNullOrWhiteSpace(w))
+                .ToList();
+
             try
             {
                 var batchCoordMode = NavisworksSpatialExtractor.ResolveCoordinateMode(_database);
@@ -863,7 +885,6 @@ namespace BIMIssueManager.AddIn.Presentation
                         pinMetersY,
                         pinMetersZ);
 
-                    var defaultWatchers = Issue.ParseWatchersText(_watchersTextBox.Text);
                     var issue = new Issue(
                         candidate.Title,
                         candidate.Description,

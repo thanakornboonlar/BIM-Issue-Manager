@@ -941,6 +941,29 @@ namespace BIMIssueManager.AddIn.Presentation
             _progressBar.Value = 0;
             Cursor = Cursors.WaitCursor;
 
+            var defaultWatchersRaw = Issue.ParseWatchersText(_watchersTextBox.Text);
+            IList<TeamMemberEntry> teamMembers = null;
+            try
+            {
+                teamMembers = TeamDirectoryService.Load()?.Members;
+            }
+            catch
+            {
+                teamMembers = null;
+            }
+
+            if (!string.IsNullOrWhiteSpace(overrideAssignee) && teamMembers != null)
+            {
+                overrideAssignee = TeamDirectoryService.ResolveCanonicalMemberName(teamMembers, overrideAssignee, out _);
+            }
+
+            var defaultWatchers = defaultWatchersRaw
+                .Select(w => teamMembers != null
+                    ? TeamDirectoryService.ResolveCanonicalMemberName(teamMembers, w, out _)
+                    : w)
+                .Where(w => !string.IsNullOrWhiteSpace(w))
+                .ToList();
+
             try
             {
                 var batchCoordMode = NavisworksSpatialExtractor.ResolveCoordinateMode(_database);
@@ -957,8 +980,11 @@ namespace BIMIssueManager.AddIn.Presentation
                     Infrastructure.Viewpoints.DocumentRecovery.Key(_database, _document);
                     using var operation = _database.BeginWrite();
 
-                    var assignee = overrideAssignee
+                    var rawAssignee = overrideAssignee
                         ?? (string.IsNullOrWhiteSpace(candidate.ClashAssignee) ? null : candidate.ClashAssignee);
+                    var assignee = teamMembers != null && !string.IsNullOrWhiteSpace(rawAssignee)
+                        ? TeamDirectoryService.ResolveCanonicalMemberName(teamMembers, rawAssignee, out _)
+                        : rawAssignee;
 
                     ClashHighlightService.TryGetClashCenter(
                         candidate.ClashItem,
@@ -983,7 +1009,6 @@ namespace BIMIssueManager.AddIn.Presentation
                         ClashHighlightService.GetPreferredBounds(candidate.ClashItem));
                     var clashElementRefs = NavisworksSpatialExtractor.ExtractFromClashResult(candidate.ClashItem);
 
-                    var defaultWatchers = Issue.ParseWatchersText(_watchersTextBox.Text);
                     var issue = new Issue(
                         candidate.Title,
                         candidate.Description,

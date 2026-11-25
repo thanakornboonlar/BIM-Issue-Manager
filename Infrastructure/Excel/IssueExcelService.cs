@@ -8,6 +8,8 @@ using System.Linq;
 using System.Runtime.InteropServices;
 using System.Xml;
 using BIMIssueManager.AddIn.Domain;
+using BIMIssueManager.AddIn.Infrastructure.Sync;
+using BIMIssueManager.AddIn.Presentation.Localization;
 
 namespace BIMIssueManager.AddIn.Infrastructure.Excel
 {
@@ -540,6 +542,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.Excel
                 }
             }
 
+            var teamMembers = LoadTeamMembersSafe();
             var occurrences = new Dictionary<Guid,int>();
             var explicitIds = new HashSet<Guid>();
             var rowNodes = worksheet.GetElementsByTagName("row", SpreadsheetNamespace);
@@ -570,8 +573,17 @@ namespace BIMIssueManager.AddIn.Infrastructure.Excel
                     continue;
                 }
 
-                var columns = headerColumns.Where(p => !p.Key.Equals("ISSUE ID", StringComparison.OrdinalIgnoreCase)
-                    && !p.Key.Equals("Image", StringComparison.OrdinalIgnoreCase)).OrderBy(p => p.Key, StringComparer.OrdinalIgnoreCase)
+                var columns = headerColumns.Where(p =>
+                        !p.Key.Equals("ISSUE ID", StringComparison.OrdinalIgnoreCase)
+                        && !p.Key.Equals("Image", StringComparison.OrdinalIgnoreCase)
+                        && !p.Key.Equals("CreatedBy", StringComparison.OrdinalIgnoreCase)
+                        && !p.Key.Equals("UpdatedBy", StringComparison.OrdinalIgnoreCase)
+                        && !p.Key.Equals("ClosedBy", StringComparison.OrdinalIgnoreCase)
+                        && !p.Key.Equals("ClosedAt", StringComparison.OrdinalIgnoreCase)
+                        && !p.Key.Equals("CreatedAt", StringComparison.OrdinalIgnoreCase)
+                        && !p.Key.Equals("UpdatedAt", StringComparison.OrdinalIgnoreCase)
+                        && !p.Key.Equals("LatestComment", StringComparison.OrdinalIgnoreCase))
+                    .OrderBy(p => p.Key, StringComparer.OrdinalIgnoreCase)
                     .SelectMany(p => new[] { p.Key.ToUpperInvariant(), rowValues.TryGetValue(p.Value, out var v) ? (v ?? "").Trim() : "" }).ToArray();
                 var content = ContentIdentity.Id("excel-row", columns);
                 occurrences.TryGetValue(content, out var ordinal);
@@ -598,9 +610,42 @@ namespace BIMIssueManager.AddIn.Infrastructure.Excel
                     values[5] = "Manual";
                     values[6] = "";
                 }
-                var row = CreatePreviewRow(identity, rowNumber, values, knownSources);
-                if (row.IsImportable && scoped) row.Details = "Workbook issue GUID: " + identity.ToString("D");
-                if (row.IsImportable && unlink) row.Details = "Imported as Manual. The workbook does not prove ownership of the document link.";
+                var revitElementIdsText = Cell("RevitElementIds");
+                var createdByText = Cell("CreatedBy");
+                var updatedByText = Cell("UpdatedBy");
+                var closedByText = Cell("ClosedBy");
+                var row = CreatePreviewRow(
+                    identity,
+                    rowNumber,
+                    values,
+                    knownSources,
+                    teamMembers,
+                    createdByText,
+                    updatedByText,
+                    closedByText,
+                    revitElementIdsText);
+                if (row.IsImportable && scoped && knownIds.Contains(identity))
+                {
+                    row = new IssueExcelImportRow(
+                        row.RowNumber,
+                        row.Title,
+                        row.Status,
+                        row.Priority,
+                        row.Assignee,
+                        row.DueDate,
+                        row.Level,
+                        row.Location,
+                        row.SourceType,
+                        "Duplicate - skipped",
+                        "This issue GUID already exists in the issue database or was deleted.",
+                        row.Issue,
+                        false);
+                }
+                else
+                {
+                    if (row.IsImportable && scoped) row.Details = "Workbook issue GUID: " + identity.ToString("D");
+                    if (row.IsImportable && unlink) row.Details = "Imported as Manual. The workbook does not prove ownership of the document link.";
+                }
                 if (row.Issue != null && customFieldsByHeader.Count > 0)
                 {
                     var cfValues = new Dictionary<Guid, string>();
@@ -1601,24 +1646,39 @@ namespace BIMIssueManager.AddIn.Infrastructure.Excel
         private static IssueExcelImportRow CreatePreviewRow(
             Guid identity, int rowNumber,
             string[] values,
-            ISet<string> knownSources)
+            ISet<string> knownSources,
+            IList<TeamMemberEntry> teamMembers = null,
+            string createdByText = null,
+            string updatedByText = null,
+            string closedByText = null,
+            string revitElementIdsText = null)
         {
             var title = values[0];
             var description = values[1];
             var statusText = values[2];
             var priorityText = values[3];
-            var assignee = values[4];
+            var rawAssignee = values[4];
+            var assignee = teamMembers != null && !string.IsNullOrWhiteSpace(rawAssignee)
+                ? TeamDirectoryService.ResolveCanonicalMemberName(teamMembers, rawAssignee, out _)
+                : rawAssignee;
             var sourceTypeText = values[5];
             var sourceReference = values[6];
             var dueDateText = values[7];
             var level = values[8];
             var location = values[9];
-            var rootCause = values[10];
-            var issueType = values[11];
-            var issueSubtype = values[12];
+            var rootCause = Loc.RootCauseCanonicalFromInput(values[10]);
+            var issueType = Loc.IssueTypeCanonicalFromInput(values[11]);
+            var issueSubtype = Loc.IssueSubtypeCanonicalFromInput(values[12]);
             var startDateText = values[13];
             var visibilityText = values[14];
             var watchersText = values[15];
+            var parsedWatchers = Issue.ParseWatchersText(watchersText)
+                .Select(w => teamMembers != null
+                    ? TeamDirectoryService.ResolveCanonicalMemberName(teamMembers, w, out _)
+                    : w)
+                .Where(w => !string.IsNullOrWhiteSpace(w))
+                .ToList();
+            var parsedElementRefs = ParseElementRefsText(revitElementIdsText);
             var errors = new List<string>();
             var status = IssueStatus.Open;
             var priority = IssuePriority.Normal;
@@ -1627,6 +1687,8 @@ namespace BIMIssueManager.AddIn.Infrastructure.Excel
             DateTime? startDate = null;
             var isPublished = !string.Equals(visibilityText, "Draft", StringComparison.OrdinalIgnoreCase)
                 && !string.Equals(visibilityText, "Unpublished", StringComparison.OrdinalIgnoreCase)
+                && !string.Equals(visibilityText, "ฉบับร่าง", StringComparison.Ordinal)
+                && !string.Equals(visibilityText, "ยังไม่เผยแพร่", StringComparison.Ordinal)
                 && !string.Equals(visibilityText, "false", StringComparison.OrdinalIgnoreCase)
                 && !string.Equals(visibilityText, "0", StringComparison.OrdinalIgnoreCase);
 
@@ -1642,14 +1704,13 @@ namespace BIMIssueManager.AddIn.Infrastructure.Excel
             }
 
             if (priorityText.Length > 0
-                && !Enum.TryParse(priorityText, true, out priority))
+                && !TryParsePriority(priorityText, out priority))
             {
                 errors.Add("Priority must be Low, Normal, High, or Critical.");
             }
 
             if (sourceTypeText.Length > 0
-                && (!Enum.TryParse(sourceTypeText, true, out sourceType)
-                    || !Enum.IsDefined(typeof(IssueSourceType), sourceType)))
+                && !TryParseSourceType(sourceTypeText, out sourceType))
             {
                 errors.Add("SourceType must be Manual, Clash, Bcf, or Viewpoint.");
             }
@@ -1723,8 +1784,12 @@ namespace BIMIssueManager.AddIn.Infrastructure.Excel
             try
             {
                 var now = DateTime.UtcNow;
-                var actor = Presentation.Localization.Loc.ResolveActorName();
-                var closedBy = IssueStatusDisplay.IsClosed(status) ? actor : string.Empty;
+                var actorFallback = Loc.ResolveActorName();
+                var createdBy = !string.IsNullOrWhiteSpace(createdByText) ? createdByText.Trim() : actorFallback;
+                var updatedBy = !string.IsNullOrWhiteSpace(updatedByText) ? updatedByText.Trim() : createdBy;
+                var closedBy = IssueStatusDisplay.IsClosed(status)
+                    ? (!string.IsNullOrWhiteSpace(closedByText) ? closedByText.Trim() : updatedBy)
+                    : string.Empty;
                 DateTime? closedAtUtc = IssueStatusDisplay.IsClosed(status) ? now : (DateTime?)null;
                 issue = new Issue(
                     identity,
@@ -1748,9 +1813,10 @@ namespace BIMIssueManager.AddIn.Infrastructure.Excel
                     issueSubtype,
                     startDate,
                     isPublished,
-                    Issue.ParseWatchersText(watchersText),
-                    createdBy: actor,
-                    updatedBy: actor,
+                    parsedWatchers,
+                    elementRefs: parsedElementRefs,
+                    createdBy: createdBy,
+                    updatedBy: updatedBy,
                     closedBy: closedBy,
                     closedAtUtc: closedAtUtc);
             }
@@ -1797,7 +1863,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.Excel
                 rowNumber,
                 title,
                 IssueStatusDisplay.GetDisplayName(status),
-                priority.ToString(),
+                Loc.Priority(priority),
                 assignee,
                 dueDate.HasValue
                     ? dueDate.Value.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)
@@ -1814,6 +1880,125 @@ namespace BIMIssueManager.AddIn.Infrastructure.Excel
         private static bool TryParseStatus(string value, out IssueStatus status)
         {
             return IssueStatusDisplay.TryParseFlexible(value, out status);
+        }
+
+        internal static bool TryParsePriorityFlexible(string value, out IssuePriority priority)
+        {
+            return TryParsePriority(value, out priority);
+        }
+
+        private static bool TryParsePriority(string value, out IssuePriority priority)
+        {
+            priority = IssuePriority.Normal;
+            if (string.IsNullOrWhiteSpace(value))
+            {
+                return false;
+            }
+
+            var trimmed = value.Trim();
+            if (Enum.TryParse(trimmed, true, out priority) && Enum.IsDefined(typeof(IssuePriority), priority))
+            {
+                return true;
+            }
+
+            if (string.Equals(trimmed, "ต่ำ", StringComparison.Ordinal))
+            {
+                priority = IssuePriority.Low;
+                return true;
+            }
+
+            if (string.Equals(trimmed, "ปกติ", StringComparison.Ordinal))
+            {
+                priority = IssuePriority.Normal;
+                return true;
+            }
+
+            if (string.Equals(trimmed, "สูง", StringComparison.Ordinal))
+            {
+                priority = IssuePriority.High;
+                return true;
+            }
+
+            if (string.Equals(trimmed, "วิกฤต", StringComparison.Ordinal))
+            {
+                priority = IssuePriority.Critical;
+                return true;
+            }
+
+            return false;
+        }
+
+        private static bool TryParseSourceType(string value, out IssueSourceType sourceType)
+        {
+            sourceType = IssueSourceType.Manual;
+            if (string.IsNullOrWhiteSpace(value))
+            {
+                return false;
+            }
+
+            var trimmed = value.Trim();
+            if (Enum.TryParse(trimmed, true, out sourceType) && Enum.IsDefined(typeof(IssueSourceType), sourceType))
+            {
+                return true;
+            }
+
+            if (string.Equals(trimmed, "สร้างเอง", StringComparison.Ordinal))
+            {
+                sourceType = IssueSourceType.Manual;
+                return true;
+            }
+
+            return false;
+        }
+
+        private static IList<TeamMemberEntry> LoadTeamMembersSafe()
+        {
+            try
+            {
+                return TeamDirectoryService.Load()?.Members;
+            }
+            catch
+            {
+                return null;
+            }
+        }
+
+        private static IList<IssueElementRef> ParseElementRefsText(string text)
+        {
+            var refs = new List<IssueElementRef>();
+            if (string.IsNullOrWhiteSpace(text))
+            {
+                return refs;
+            }
+
+            foreach (var rawToken in text.Split(new[] { ',', ';', '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries))
+            {
+                var token = (rawToken ?? string.Empty).Trim().TrimStart('#').Trim();
+                if (token.Length == 0)
+                {
+                    continue;
+                }
+
+                if (long.TryParse(token, NumberStyles.Integer, CultureInfo.InvariantCulture, out var numericId)
+                    && numericId > 0)
+                {
+                    refs.Add(new IssueElementRef
+                    {
+                        Role = "Primary",
+                        RevitElementId = numericId
+                    });
+                }
+                else
+                {
+                    refs.Add(new IssueElementRef
+                    {
+                        Role = "Primary",
+                        RevitUniqueId = token
+                    });
+                }
+            }
+
+            return refs;
         }
 
         private static bool TryParseDueDate(string value, out DateTime dueDate)

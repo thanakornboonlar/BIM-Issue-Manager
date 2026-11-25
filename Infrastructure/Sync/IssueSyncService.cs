@@ -632,7 +632,12 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
             if (foreign && selected.Any(i => i.Kind != SyncItemActionKind.NewIssue && (i.Tombstone != null || !retry ||
                 !_database.HistoryExists(i.IssueId, ImportIdentity.For(analysis.Manifest.PackageId.ToString("D"), i.IssueId.ToString("D"))))))
                 throw new InvalidDataException("Cross-model merge can import new issues only. Exclude colliding issues and tombstones.");
-            if (selected.Count == 0) { _database.VerifySyncPackage(analysis.Manifest.PackageId, analysis.ContentDigest, true); return result; }
+            if (selected.Count == 0)
+            {
+                _database.VerifySyncPackage(analysis.Manifest.PackageId, analysis.ContentDigest, true);
+                TryMergeBundledTeamDirectory(analysis);
+                return result;
+            }
             var package = analysis.Manifest.PackageId.ToString("D");
             var selectionId = ImportIdentity.For(package, string.Join("|", selected.Select(x =>
                 x.IssueId.ToString("D") + ":" + x.Decision).OrderBy(x => x, StringComparer.Ordinal)));
@@ -915,24 +920,31 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
                     result.DeletedCount)
             });
 
-            if (!string.IsNullOrWhiteSpace(analysis.ExtractedDirectory))
-            {
-                var bundledTeamDir = Path.Combine(analysis.ExtractedDirectory, TeamDirectoryService.DirectoryFileName);
-                if (File.Exists(bundledTeamDir))
-                {
-                    try
-                    {
-                        TeamDirectoryService.TryMergeFromFile(bundledTeamDir, persistLocal: true);
-                    }
-                    catch
-                    {
-                    }
-                }
-            }
+            TryMergeBundledTeamDirectory(analysis);
 
             analysis.HasPendingWrites = false;
             analysis.CompletedSelection = true;
             return result;
+        }
+
+        private static void TryMergeBundledTeamDirectory(SyncPackageAnalysis analysis)
+        {
+            if (analysis == null || string.IsNullOrWhiteSpace(analysis.ExtractedDirectory))
+            {
+                return;
+            }
+
+            var bundledTeamDir = Path.Combine(analysis.ExtractedDirectory, TeamDirectoryService.DirectoryFileName);
+            if (File.Exists(bundledTeamDir))
+            {
+                try
+                {
+                    TeamDirectoryService.TryMergeFromFile(bundledTeamDir, persistLocal: true);
+                }
+                catch
+                {
+                }
+            }
         }
 
         public static void CleanupAnalysis(SyncPackageAnalysis analysis)

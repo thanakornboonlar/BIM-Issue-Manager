@@ -10,6 +10,8 @@ using Autodesk.Navisworks.Api;
 using BIMIssueManager.AddIn.Domain;
 using BIMIssueManager.AddIn.Infrastructure.Images;
 using BIMIssueManager.AddIn.Infrastructure.Spatial;
+using BIMIssueManager.AddIn.Infrastructure.Sync;
+using BIMIssueManager.AddIn.Presentation.Localization;
 
 namespace BIMIssueManager.AddIn.Infrastructure.Bcf
 {
@@ -305,18 +307,22 @@ namespace BIMIssueManager.AddIn.Infrastructure.Bcf
             }
 
             var warningDetails = new List<string>();
+            var teamMembers = LoadTeamMembersSafe();
             var statusValue = (string)topic.Attribute("TopicStatus");
             var status = ParseStatus(statusValue, warningDetails);
             var priorityValue = ChildValue(topic, "Priority");
             var priority = ParsePriority(priorityValue, warningDetails);
-            var assignee = ChildValue(topic, "AssignedTo");
+            var rawAssignee = ChildValue(topic, "AssignedTo");
+            var assignee = teamMembers != null && !string.IsNullOrWhiteSpace(rawAssignee)
+                ? TeamDirectoryService.ResolveCanonicalMemberName(teamMembers, rawAssignee, out _)
+                : rawAssignee;
             var description = ChildValue(topic, "Description");
-            var rootCause = ReadPrefixedLabel(topic, "RootCause:");
+            var rootCause = Loc.RootCauseCanonicalFromInput(ReadPrefixedLabel(topic, "RootCause:"));
             var rawTopicType = ((string)topic.Attribute("TopicType") ?? string.Empty).Trim();
             var issueType = string.Equals(rawTopicType, "Issue", StringComparison.OrdinalIgnoreCase)
                 ? string.Empty
-                : rawTopicType;
-            var issueSubtype = ReadPrefixedLabel(topic, "Subtype:");
+                : Loc.IssueTypeCanonicalFromInput(rawTopicType);
+            var issueSubtype = Loc.IssueSubtypeCanonicalFromInput(ReadPrefixedLabel(topic, "Subtype:"));
             DateTime? startDate = null;
             var startDateText = ReadPrefixedLabel(topic, "StartDate:");
             if (DateTime.TryParseExact(
@@ -331,7 +337,12 @@ namespace BIMIssueManager.AddIn.Infrastructure.Bcf
 
             var visibilityText = ReadPrefixedLabel(topic, "Visibility:");
             var isPublished = !string.Equals(visibilityText, "Draft", StringComparison.OrdinalIgnoreCase);
-            var watchers = Issue.ParseWatchersText(ReadPrefixedLabel(topic, "Watchers:"));
+            var watchers = Issue.ParseWatchersText(ReadPrefixedLabel(topic, "Watchers:"))
+                .Select(w => teamMembers != null
+                    ? TeamDirectoryService.ResolveCanonicalMemberName(teamMembers, w, out _)
+                    : w)
+                .Where(w => !string.IsNullOrWhiteSpace(w))
+                .ToList();
             var level = ReadPrefixedLabel(topic, "Level:");
             var location = ReadPrefixedLabel(topic, "Location:");
 
@@ -398,6 +409,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.Bcf
             var comments = ReadTopicComments(markup.Root, issue.Id);
 
             var camera = default(BcfCamera);
+            var selectedElements = new List<IssueElementRef>();
             var snapshots = new List<byte[]>();
             var viewpoints = markup.Root
                 .Elements()
@@ -423,7 +435,12 @@ namespace BIMIssueManager.AddIn.Infrastructure.Bcf
                     {
                         try
                         {
-                            var parsedCamera = ReadCamera(viewpointEntry, warningDetails);
+                            var parsedCamera = ReadCamera(viewpointEntry, warningDetails, out var viewpointSelection);
+                            if (viewpointSelection != null && viewpointSelection.Count > 0 && selectedElements.Count == 0)
+                            {
+                                selectedElements.AddRange(viewpointSelection);
+                            }
+
                             if (camera == null)
                             {
                                 camera = parsedCamera;
@@ -474,8 +491,8 @@ namespace BIMIssueManager.AddIn.Infrastructure.Bcf
                     rowNumber,
                     topicGuid,
                     title,
-                    status.ToString(),
-                    priority.ToString(),
+                    IssueStatusDisplay.GetDisplayName(status),
+                    Loc.Priority(priority),
                     assignee,
                     "Duplicate - skipped",
                     "This BCF topic GUID is already present in the issue database.",
@@ -486,6 +503,10 @@ namespace BIMIssueManager.AddIn.Infrastructure.Bcf
             }
 
             knownSources.Add(sourceKey);
+            if (selectedElements.Count > 0)
+            {
+                issue.SetElementRefs(selectedElements);
+            }
             if (camera != null)
             {
                 issue.SetCameraPose(NavisworksSpatialExtractor.BuildCameraPoseFromBcf(
@@ -507,8 +528,8 @@ namespace BIMIssueManager.AddIn.Infrastructure.Bcf
                 rowNumber,
                 topicGuid,
                 title,
-                status.ToString(),
-                priority.ToString(),
+                IssueStatusDisplay.GetDisplayName(status),
+                Loc.Priority(priority),
                 assignee,
                 "Ready",
                 string.Join(Environment.NewLine, warningDetails),
@@ -838,8 +859,10 @@ namespace BIMIssueManager.AddIn.Infrastructure.Bcf
 
         private static BcfCamera ReadCamera(
             ZipArchiveEntry entry,
-            IList<string> warnings)
+            IList<string> warnings,
+            out IList<IssueElementRef> selectedElements)
         {
+            selectedElements = new List<IssueElementRef>();
             var document = ReadXmlEntry(entry);
             var root = document.Root;
             if (root == null
@@ -853,12 +876,45 @@ namespace BIMIssueManager.AddIn.Infrastructure.Bcf
             }
 
             var components = Child(root, "Components");
+            var selection = Child(components, "Selection");
+            if (selection != null)
+            {
+                foreach (var comp in selection.Elements().Where(e =>
+                    string.Equals(e.Name.LocalName, "Component", StringComparison.Ordinal)))
+                {
+                    var authoringId = ((string)comp.Attribute("AuthoringToolId") ?? string.Empty).Trim();
+                    var ifcGuid = ((string)comp.Attribute("IfcGuid") ?? string.Empty).Trim();
+                    var token = authoringId.Length > 0 ? authoringId : ifcGuid;
+                    if (token.Length == 0)
+                    {
+                        continue;
+                    }
+
+                    if (long.TryParse(token, NumberStyles.Integer, InvariantCulture, out var numericId)
+                        && numericId > 0)
+                    {
+                        selectedElements.Add(new IssueElementRef
+                        {
+                            Role = "Primary",
+                            RevitElementId = numericId
+                        });
+                    }
+                    else
+                    {
+                        selectedElements.Add(new IssueElementRef
+                        {
+                            Role = "Primary",
+                            RevitUniqueId = token
+                        });
+                    }
+                }
+            }
+
             var visibility = Child(components, "Visibility");
             var defaultVisibility = visibility == null
                 ? null
                 : (string)visibility.Attribute("DefaultVisibility");
-            if (Child(components, "Selection") != null
-                || Child(visibility, "Exceptions") != null
+            if (Child(visibility, "Exceptions") != null
                 || string.Equals(
                     defaultVisibility,
                     "false",
@@ -866,7 +922,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.Bcf
                 || Child(components, "Coloring") != null)
             {
                 warnings.Add(
-                    "BCF selection, visibility overrides, or coloring were not imported; only the camera was applied.");
+                    "BCF visibility overrides or coloring were not imported; only camera and selection were applied.");
             }
 
             if (Child(root, "ClippingPlanes") != null
@@ -1560,6 +1616,18 @@ namespace BIMIssueManager.AddIn.Infrastructure.Bcf
             }
 
             return result;
+        }
+
+        private static IList<TeamMemberEntry> LoadTeamMembersSafe()
+        {
+            try
+            {
+                return TeamDirectoryService.Load()?.Members;
+            }
+            catch
+            {
+                return null;
+            }
         }
 
         private static string GetTopicKey(string reference)

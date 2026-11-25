@@ -57,6 +57,10 @@ namespace BIMIssueManager.AddIn.Infrastructure.Bcf
         public string Status { get; }
         public string Priority { get; }
         public string Assignee { get; }
+        public string DueDate { get; }
+        public string Level { get; }
+        public string Location { get; }
+        public int ElementCount { get; }
         public string Result { get; }
         public string Details { get; }
         public Issue Issue { get; }
@@ -86,6 +90,12 @@ namespace BIMIssueManager.AddIn.Infrastructure.Bcf
             Status = status ?? string.Empty;
             Priority = priority ?? string.Empty;
             Assignee = assignee ?? string.Empty;
+            DueDate = issue != null && issue.DueDate.HasValue
+                ? issue.DueDate.Value.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture)
+                : string.Empty;
+            Level = issue != null ? (issue.Level ?? string.Empty) : string.Empty;
+            Location = issue != null ? (issue.Location ?? string.Empty) : string.Empty;
+            ElementCount = issue != null && issue.ElementRefs != null ? issue.ElementRefs.Count : 0;
             Result = result ?? string.Empty;
             Details = details ?? string.Empty;
             Issue = issue;

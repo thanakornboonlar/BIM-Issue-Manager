@@ -721,6 +721,17 @@ namespace BIMIssueManager.AddIn.Presentation
                     {
                         _selectedIndex = 0;
                     }
+                    if (imported.Count == 0)
+                    {
+                        MessageBox.Show(
+                            this,
+                            Loc.Text("No valid templates were found in the selected XML file.", "ไม่พบแม่แบบที่ถูกต้องในไฟล์ XML ที่เลือก"),
+                            Loc.Get("Common.AppTitle"),
+                            MessageBoxButtons.OK,
+                            MessageBoxIcon.Warning);
+                        return;
+                    }
+
                     RefreshTemplateListBox();
                     LoadSelectedTemplateToEditor();
                     MessageBox.Show(

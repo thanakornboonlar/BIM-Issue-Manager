@@ -691,7 +691,6 @@ namespace BIMIssueManager.AddIn.Presentation
                     foreach (var field in imported)
                     {
                         var clone = field.Clone();
-                        clone.Id = Guid.NewGuid();
                         var existing = _workingFields.FirstOrDefault(
                             item => string.Equals(item.Name, clone.Name, StringComparison.OrdinalIgnoreCase));
                         if (existing != null)
@@ -703,6 +702,11 @@ namespace BIMIssueManager.AddIn.Presentation
                         }
                         else
                         {
+                            if (clone.Id == Guid.Empty || _workingFields.Any(item => item.Id == clone.Id))
+                            {
+                                clone.Id = Guid.NewGuid();
+                            }
+
                             _workingFields.Add(clone);
                         }
                     }

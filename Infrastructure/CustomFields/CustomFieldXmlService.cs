@@ -59,7 +59,14 @@ namespace BIMIssueManager.AddIn.Infrastructure.CustomFields
                     writer.WriteEndDocument();
                 }
 
-                File.Copy(tempPath, filePath, true);
+                if (File.Exists(filePath))
+                {
+                    File.Replace(tempPath, filePath, null);
+                }
+                else
+                {
+                    File.Move(tempPath, filePath);
+                }
             }
             finally
             {

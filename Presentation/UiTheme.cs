@@ -322,6 +322,33 @@ namespace BIMIssueManager.AddIn.Presentation
             StyleButton(button, Surface, Ink, SurfaceAlt, Line, 1, BodyFont);
         }
 
+        internal static void StyleDataGridView(DataGridView grid)
+        {
+            if (grid == null)
+            {
+                return;
+            }
+
+            grid.BackgroundColor = Surface;
+            grid.BorderStyle = BorderStyle.None;
+            grid.CellBorderStyle = DataGridViewCellBorderStyle.SingleHorizontal;
+            grid.GridColor = Line;
+            grid.EnableHeadersVisualStyles = false;
+            grid.ColumnHeadersBorderStyle = DataGridViewHeaderBorderStyle.Single;
+            grid.ColumnHeadersHeight = 32;
+            grid.ColumnHeadersHeightSizeMode = DataGridViewColumnHeadersHeightSizeMode.DisableResizing;
+            grid.RowTemplate.Height = 28;
+            grid.DefaultCellStyle.BackColor = Surface;
+            grid.DefaultCellStyle.ForeColor = Ink;
+            grid.DefaultCellStyle.Font = SmallFont;
+            grid.DefaultCellStyle.SelectionBackColor = BrandSoft;
+            grid.DefaultCellStyle.SelectionForeColor = Ink;
+            grid.AlternatingRowsDefaultCellStyle.BackColor = RowAlternate;
+            grid.ColumnHeadersDefaultCellStyle.BackColor = SurfaceAlt;
+            grid.ColumnHeadersDefaultCellStyle.ForeColor = Ink2;
+            grid.ColumnHeadersDefaultCellStyle.Font = SmallBoldFont;
+        }
+
         internal static void StyleDangerButton(Button button)
         {
             StyleButton(button, Surface, Danger, DangerSoft, Line, 1, BodyFont);

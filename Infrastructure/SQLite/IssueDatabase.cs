@@ -774,7 +774,15 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
                     if (known.ExecuteScalar() != null)
                     {
                         var previous = GetIssue(connection, transaction, issue.Id);
-                        if (CreateUpdateChanges(previous, issue).Count > 0)
+                        var diffs = CreateUpdateChanges(previous, issue);
+                        if (string.IsNullOrEmpty(issue.ViewpointReference))
+                        {
+                            diffs = diffs
+                                .Where(d => !string.Equals(d.FieldName, "ViewpointReference", StringComparison.Ordinal))
+                                .ToList();
+                        }
+
+                        if (diffs.Count > 0)
                             throw new InvalidDataException("Issue identity conflict for " + issue.Id);
                         skippedDuplicates++;
                         continue;

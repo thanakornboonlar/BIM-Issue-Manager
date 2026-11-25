@@ -28,9 +28,10 @@ namespace BIMIssueManager.AddIn.Presentation
 
             Text = Loc.Text("BCF 2.1 Import Preview", "ตัวอย่างก่อนนำเข้า BCF 2.1");
             StartPosition = FormStartPosition.CenterParent;
-            Width = 1080;
-            Height = 580;
-            MinimumSize = new Size(800, 420);
+            Width = 1140;
+            Height = 600;
+            MinimumSize = new Size(860, 440);
+            UiTheme.ApplyForm(this);
             BuildLayout();
         }
 
@@ -48,37 +49,49 @@ namespace BIMIssueManager.AddIn.Presentation
                 SelectionMode = DataGridViewSelectionMode.FullRowSelect,
                 DataSource = _rows.ToList()
             };
-            grid.Columns.Add(CreateColumn(Loc.Text("Topic", "หัวข้อ"), "RowNumber", 60));
-            grid.Columns.Add(CreateColumn("BCF GUID", "TopicGuid", 245));
-            grid.Columns.Add(CreateColumn(Loc.Get("Grid.Title"), "Title", 200));
-            grid.Columns.Add(CreateColumn(Loc.Get("Grid.Status"), "Status", 85));
-            grid.Columns.Add(CreateColumn(Loc.Get("Grid.Priority"), "Priority", 85));
-            grid.Columns.Add(CreateColumn(Loc.Get("Grid.Assignee"), "Assignee", 120));
-            grid.Columns.Add(CreateColumn(Loc.Text("Result", "ผลลัพธ์"), "Result", 140));
-            grid.Columns.Add(CreateColumn(Loc.Text("Details", "รายละเอียด"), "Details", 280));
+            UiTheme.StyleDataGridView(grid);
+            grid.Columns.Add(CreateColumn(Loc.Text("Topic", "หัวข้อ"), "RowNumber", 55));
+            grid.Columns.Add(CreateColumn("BCF GUID", "TopicGuid", 220));
+            grid.Columns.Add(CreateColumn(Loc.Get("Grid.Title"), "Title", 190));
+            grid.Columns.Add(CreateColumn(Loc.Get("Grid.Status"), "Status", 88));
+            grid.Columns.Add(CreateColumn(Loc.Get("Grid.Priority"), "Priority", 80));
+            grid.Columns.Add(CreateColumn(Loc.Get("Grid.Assignee"), "Assignee", 115));
+            grid.Columns.Add(CreateColumn(Loc.Get("Grid.DueDate"), "DueDate", 90));
+            grid.Columns.Add(CreateColumn(Loc.Get("Grid.Level"), "Level", 85));
+            grid.Columns.Add(CreateColumn(Loc.Get("Grid.Location"), "Location", 100));
+            grid.Columns.Add(CreateColumn(Loc.Text("Elements", "ชิ้นงาน"), "ElementCount", 70));
+            grid.Columns.Add(CreateColumn(Loc.Text("Result", "ผลลัพธ์"), "Result", 130));
+            grid.Columns.Add(CreateColumn(Loc.Text("Details", "รายละเอียด"), "Details", 240));
 
             var summary = new Label
             {
                 Dock = DockStyle.Top,
-                Height = 36,
-                Padding = new Padding(8, 0, 0, 0),
+                Height = 38,
+                Padding = new Padding(12, 8, 12, 6),
+                BackColor = UiTheme.Surface,
+                ForeColor = UiTheme.Ink2,
+                Font = UiTheme.SmallBoldFont,
                 Text = BuildSummary(_rows),
                 TextAlign = ContentAlignment.MiddleLeft
             };
             var bottomPanel = new FlowLayoutPanel
             {
                 Dock = DockStyle.Bottom,
-                Height = 48,
+                Height = 52,
                 FlowDirection = FlowDirection.RightToLeft,
-                Padding = new Padding(6),
+                Padding = new Padding(12, 10, 12, 10),
+                BackColor = UiTheme.Surface,
                 WrapContents = false
             };
             var cancelButton = new Button
             {
                 Text = Loc.Get("Common.Cancel"),
                 AutoSize = true,
-                DialogResult = DialogResult.Cancel
+                DialogResult = DialogResult.Cancel,
+                Margin = new Padding(8, 0, 0, 0)
             };
+            UiTheme.StyleActionButton(cancelButton);
+            UiTheme.StylePrimaryButton(_importButton);
             _importButton.Click += ImportButton_Click;
             bottomPanel.Controls.Add(cancelButton);
             bottomPanel.Controls.Add(_importButton);
