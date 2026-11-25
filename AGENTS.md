@@ -42,8 +42,14 @@ Follow this 4-digit versioning (`vX.Y.Z.N` = `Major.Minor.Patch.Build`) and `Abo
 ### About Release Notes Policy
 
 - **4th Digit (`vX.Y.Z.N` where `N > 0`, e.g. `v3.2.4.1`, `v3.2.5.1`) — Bug-Fix / Sub-Version Builds**:
-  - Update `<Version>`, `<AssemblyVersion>`, `<FileVersion>`, and `<InformationalVersion>` in `BIMIssueManager.AddIn.csproj` and `Revit/BIMIssueManager.Revit.csproj`, and build matching installers.
+  - Update `<Version>`, `<AssemblyVersion>`, `<FileVersion>`, and `<InformationalVersion>` in `BIMIssueManager.AddIn.csproj` and `Revit/BIMIssueManager.Revit.csproj`, and build the matching Unified Installer (add standalone Revit-Setup only if explicitly requested).
   - **Do NOT add per-sub-version bullet points to [Presentation/AboutForm.cs](./Presentation/AboutForm.cs) (`BuildHighlightsText()`)** for intermediate `vX.Y.Z.N` (`N > 0`) builds unless explicitly requested by the user.
 - **Completed / Finalized Release (`vX.Y.Z.0`, e.g. `v3.2.5.0`, `v3.3.0.0`, `v4.0.0.0`) — Update `About`**:
   - Update [Presentation/AboutForm.cs](./Presentation/AboutForm.cs) (`BuildHighlightsText()`, both English and Thai) **only when finalizing a completed, verified release version ending in `.0`**.
   - Consolidate all verified features and fixes from the preceding `.1`..`.N` bug-fix iterations into one concise release highlight entry for that `.0` version.
+
+## Mandatory Installer Build Rule (All Models)
+
+- **Default — Unified Installer Only**: When building installers in this workspace, **build ONLY the Unified Installer** (`installer/output/BIMIssueManager-Setup-{version}.exe`, which already compiles and bundles both the Navisworks and Revit add-in payloads) by running:
+  - `powershell -ExecutionPolicy Bypass -File .\installer\Build-Installer.ps1` (do **NOT** pass `-IncludeRevit` by default).
+- **Standalone Revit Installer (`Revit-Setup`) — Explicit Request Only**: Do **NOT** build `BIMIssueManager-Revit-Setup-{version}.exe` (do not pass `-IncludeRevit` and do not run `installer/Build-RevitInstaller.ps1`) **unless the user explicitly asks** to build the Revit-Setup installer as well.
