@@ -103,6 +103,15 @@ namespace BIMIssueManager.AddIn.Revit.Spatial
             });
         }
 
+        public void ClearActiveSectionBox(Action<HostJumpResult> onCompleted = null)
+        {
+            _queue.Enqueue(uiApp =>
+            {
+                var result = ExecuteClearActiveSectionBox(uiApp);
+                onCompleted?.Invoke(result);
+            });
+        }
+
         public void SelectElementIds(IReadOnlyList<IssueElementRef> elementRefs, Action<int> onCompleted = null)
         {
             if (elementRefs == null || elementRefs.Count == 0)
@@ -180,11 +189,26 @@ namespace BIMIssueManager.AddIn.Revit.Spatial
 
             var halfMeters = opts.SectionBoxPaddingMeters > 0.25 ? opts.SectionBoxPaddingMeters : 3.0;
             var halfFeet = RevitCoordinateMath.MetersToFeet(halfMeters);
+            var fitPadFeet = RevitCoordinateMath.MetersToFeet(0.5);
 
             BoundingBoxXYZ targetSectionBox = null;
             var usedPinFallback = false;
 
-            if (hasResolvedPin)
+            if (opts.FitMatchedElementsBounds && elementBounds != null)
+            {
+                targetSectionBox = new BoundingBoxXYZ
+                {
+                    Min = new XYZ(
+                        elementBounds.Min.X - fitPadFeet,
+                        elementBounds.Min.Y - fitPadFeet,
+                        elementBounds.Min.Z - fitPadFeet),
+                    Max = new XYZ(
+                        elementBounds.Max.X + fitPadFeet,
+                        elementBounds.Max.Y + fitPadFeet,
+                        elementBounds.Max.Z + fitPadFeet)
+                };
+            }
+            else if (hasResolvedPin)
             {
                 usedPinFallback = hostIds.Count == 0 && linkCount == 0;
                 targetSectionBox = new BoundingBoxXYZ
@@ -205,7 +229,7 @@ namespace BIMIssueManager.AddIn.Revit.Spatial
                 {
                     Min = new XYZ(
                         elementBounds.Min.X - halfFeet,
-                        elementBounds.Min.Y - halfFeet,
+                        elementBounds.Min.Y - fitPadFeet,
                         elementBounds.Min.Z - halfFeet),
                     Max = new XYZ(
                         elementBounds.Max.X + halfFeet,
@@ -214,35 +238,71 @@ namespace BIMIssueManager.AddIn.Revit.Spatial
                 };
             }
 
+            // Fix Y-min padding when elementBounds fallback was used without pin: keep uniform halfFeet.
+            if (!opts.FitMatchedElementsBounds && !hasResolvedPin && elementBounds != null && targetSectionBox != null)
+            {
+                targetSectionBox.Min = new XYZ(
+                    elementBounds.Min.X - halfFeet,
+                    elementBounds.Min.Y - halfFeet,
+                    elementBounds.Min.Z - halfFeet);
+            }
+
             View3D issueView = null;
+            var finalSectionBoxActive = false;
             try
             {
-                using (var tx = new Transaction(doc, "BIM Issue Manager: Zoom to Issue"))
+                using (var tx = new Transaction(
+                    doc,
+                    opts.SectionBoxMode == HostSectionBoxMode.Apply
+                        ? "BIM Issue Manager: Apply Section Box"
+                        : "BIM Issue Manager: Zoom to Issue"))
                 {
                     tx.Start();
 
-                    issueView = EnsureOrGetIssue3DView(doc);
+                    issueView = ResolveTarget3DView(uidoc, doc, opts.UseActive3DViewIfAvailable);
                     if (issueView == null)
                     {
                         tx.RollBack();
                         return new HostJumpResult(false, hostIds.Count, linkCount, usedPinFallback, "Could not create or find a Revit 3D view.");
                     }
 
-                    try
+                    if (string.Equals(issueView.Name, IssueViewName, StringComparison.OrdinalIgnoreCase))
                     {
-                        if (issueView.DisplayStyle == DisplayStyle.Realistic)
+                        try
                         {
-                            issueView.DisplayStyle = DisplayStyle.ShadingWithEdges;
+                            if (issueView.DisplayStyle == DisplayStyle.Realistic)
+                            {
+                                issueView.DisplayStyle = DisplayStyle.ShadingWithEdges;
+                            }
+                        }
+                        catch
+                        {
                         }
                     }
-                    catch
-                    {
-                    }
 
-                    if (targetSectionBox != null)
+                    if (opts.SectionBoxMode == HostSectionBoxMode.Apply && targetSectionBox != null)
                     {
-                        issueView.IsSectionBoxActive = true;
-                        issueView.SetSectionBox(targetSectionBox);
+                        if (!TrySetViewSectionBox(issueView, active: true, box: targetSectionBox))
+                        {
+                            var fallbackView = EnsureOrGetIssue3DView(doc);
+                            if (fallbackView != null && fallbackView.Id != issueView.Id)
+                            {
+                                issueView = fallbackView;
+                                TrySetViewSectionBox(issueView, active: true, box: targetSectionBox);
+                            }
+                        }
+                    }
+                    else if (opts.SectionBoxMode == HostSectionBoxMode.Clear && issueView.IsSectionBoxActive)
+                    {
+                        if (!TrySetViewSectionBox(issueView, active: false, box: null))
+                        {
+                            var fallbackView = EnsureOrGetIssue3DView(doc);
+                            if (fallbackView != null && fallbackView.Id != issueView.Id)
+                            {
+                                issueView = fallbackView;
+                                TrySetViewSectionBox(issueView, active: false, box: null);
+                            }
+                        }
                     }
 
                     if (opts.ApplyHighlightOverrides)
@@ -308,6 +368,7 @@ namespace BIMIssueManager.AddIn.Revit.Spatial
                         }
                     }
 
+                    finalSectionBoxActive = issueView.IsSectionBoxActive;
                     tx.Commit();
                 }
 
@@ -332,16 +393,41 @@ namespace BIMIssueManager.AddIn.Revit.Spatial
 
                 if (targetSectionBox != null && issueView != null)
                 {
-                    // Do NOT call uidoc.ShowElements(hostIds) over a Pin-Centered Section Box
-                    // so large floors/beams/pipes never pull the zoom out past ±3.0 m.
                     var activeUiView = uidoc.GetOpenUIViews().FirstOrDefault(v => v.ViewId == issueView.Id);
-                    try
+                    if (finalSectionBoxActive)
                     {
-                        activeUiView?.ZoomToFit();
+                        // Do NOT call uidoc.ShowElements(hostIds) over a Pin-Centered Section Box
+                        // so large floors/beams/pipes never pull the zoom out past the cropped box.
+                        try
+                        {
+                            activeUiView?.ZoomToFit();
+                        }
+                        catch
+                        {
+                            activeUiView?.ZoomAndCenterRectangle(targetSectionBox.Min, targetSectionBox.Max);
+                        }
                     }
-                    catch
+                    else
                     {
-                        activeUiView?.ZoomAndCenterRectangle(targetSectionBox.Min, targetSectionBox.Max);
+                        // Zoom 3D only (Section Box OFF): frame target zone directly while keeping full model visible.
+                        try
+                        {
+                            if (activeUiView != null)
+                            {
+                                activeUiView.ZoomAndCenterRectangle(targetSectionBox.Min, targetSectionBox.Max);
+                            }
+                            else if (opts.SelectMatchedElements && hostIds.Count > 0)
+                            {
+                                uidoc.ShowElements(hostIds);
+                            }
+                        }
+                        catch
+                        {
+                            if (opts.SelectMatchedElements && hostIds.Count > 0)
+                            {
+                                try { uidoc.ShowElements(hostIds); } catch { }
+                            }
+                        }
                     }
 
                     try
@@ -364,13 +450,20 @@ namespace BIMIssueManager.AddIn.Revit.Spatial
                         0,
                         0,
                         false,
-                        "Issue has no Element IDs, 3D Pin, or Camera coordinates yet.");
+                        "Issue has no Element IDs, 3D Pin, or Camera coordinates yet.",
+                        finalSectionBoxActive);
                 }
+
+                var actionVerb = opts.SectionBoxMode == HostSectionBoxMode.Apply && finalSectionBoxActive
+                    ? (opts.FitMatchedElementsBounds && elementBounds != null
+                        ? $"Section Box (Fit Elements) on '{issueView.Name}'"
+                        : $"Section Box (±{halfMeters:0.#} m) on '{issueView.Name}'")
+                    : $"Zoomed in '{issueView.Name}'" + (finalSectionBoxActive ? "" : " (Section Box off)");
 
                 string msg;
                 if (hostIds.Count > 0 || linkCount > 0)
                 {
-                    msg = $"Zoomed to 3D Pin (±{halfMeters:0.#} m) · Matched {hostIds.Count} host + {linkCount} link element(s).";
+                    msg = $"{actionVerb} · Matched {hostIds.Count} host + {linkCount} link element(s).";
                 }
                 else if (issue.ElementRefs != null && issue.ElementRefs.Count > 0)
                 {
@@ -382,20 +475,125 @@ namespace BIMIssueManager.AddIn.Revit.Spatial
                         .Take(2)
                         .ToList();
                     msg = distinctModels.Count > 0
-                        ? $"Element is in '{string.Join(", ", distinctModels)}' (not in active model) — zoomed to 3D Pin ±{halfMeters:0.#} m ({coordLabel})."
-                        : $"Element ID not found in active model — zoomed to 3D Pin ±{halfMeters:0.#} m ({coordLabel}).";
+                        ? $"Element is in '{string.Join(", ", distinctModels)}' — {actionVerb} ({coordLabel})."
+                        : $"Element ID not found in active model — {actionVerb} ({coordLabel}).";
                 }
                 else
                 {
-                    msg = $"Zoomed to 3D Pin ±{halfMeters:0.#} m ({coordLabel}).";
+                    msg = $"{actionVerb} ({coordLabel}).";
                 }
 
-                return new HostJumpResult(true, hostIds.Count, linkCount, usedPinFallback, msg);
+                return new HostJumpResult(true, hostIds.Count, linkCount, usedPinFallback, msg, finalSectionBoxActive);
             }
             catch (Exception ex)
             {
-                return new HostJumpResult(false, hostIds.Count, linkCount, usedPinFallback, ex.Message);
+                return new HostJumpResult(false, hostIds.Count, linkCount, usedPinFallback, ex.Message, finalSectionBoxActive);
             }
+        }
+
+        private HostJumpResult ExecuteClearActiveSectionBox(UIApplication uiApp)
+        {
+            var uidoc = uiApp?.ActiveUIDocument;
+            var doc = uidoc?.Document;
+            if (doc == null)
+            {
+                return new HostJumpResult(false, 0, 0, false, "Open a Revit project model before clearing Section Box.");
+            }
+
+            if (doc.IsFamilyDocument || doc.IsReadOnly)
+            {
+                return new HostJumpResult(false, 0, 0, false, "Active Revit project is read-only or not a project document.");
+            }
+
+            try
+            {
+                View3D targetView = uidoc.ActiveView as View3D;
+                if (targetView == null || targetView.IsTemplate || targetView.IsPerspective)
+                {
+                    targetView = FindExistingIssue3DView(doc);
+                }
+
+                if (targetView == null)
+                {
+                    return new HostJumpResult(true, 0, 0, false, "No active Section Box in current view.", isSectionBoxActive: false);
+                }
+
+                var wasActive = targetView.IsSectionBoxActive;
+                if (wasActive)
+                {
+                    using (var tx = new Transaction(doc, "BIM Issue Manager: Clear Section Box"))
+                    {
+                        tx.Start();
+                        TrySetViewSectionBox(targetView, active: false, box: null);
+                        tx.Commit();
+                    }
+
+                    try
+                    {
+                        uidoc.RefreshActiveView();
+                    }
+                    catch
+                    {
+                    }
+                }
+
+                var stillActive = targetView.IsSectionBoxActive;
+                var msg = stillActive
+                    ? $"Could not turn off Section Box on '{targetView.Name}' (check View Template)."
+                    : $"Section Box turned off in '{targetView.Name}'.";
+                return new HostJumpResult(!stillActive, 0, 0, false, msg, isSectionBoxActive: stillActive);
+            }
+            catch (Exception ex)
+            {
+                return new HostJumpResult(false, 0, 0, false, ex.Message);
+            }
+        }
+
+        private static bool TrySetViewSectionBox(View3D view, bool active, BoundingBoxXYZ box)
+        {
+            if (view == null || view.IsTemplate || view.IsPerspective)
+            {
+                return false;
+            }
+
+            try
+            {
+                view.IsSectionBoxActive = active;
+                if (active && box != null)
+                {
+                    view.SetSectionBox(box);
+                }
+
+                return view.IsSectionBoxActive == active;
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
+        private static View3D ResolveTarget3DView(UIDocument uidoc, Document doc, bool useActive3DViewIfAvailable)
+        {
+            if (useActive3DViewIfAvailable
+                && uidoc?.ActiveView is View3D active3d
+                && !active3d.IsTemplate
+                && !active3d.IsPerspective
+                && !active3d.IsLocked)
+            {
+                return active3d;
+            }
+
+            return EnsureOrGetIssue3DView(doc);
+        }
+
+        private static View3D FindExistingIssue3DView(Document doc)
+        {
+            return new FilteredElementCollector(doc)
+                .OfClass(typeof(View3D))
+                .Cast<View3D>()
+                .FirstOrDefault(v => !v.IsTemplate
+                    && (string.Equals(v.Name, IssueViewName, StringComparison.OrdinalIgnoreCase)
+                        || string.Equals(v.Name, LegacyIssueViewName, StringComparison.OrdinalIgnoreCase)));
         }
 
         private CoordinateSystemMode DetermineCoordinateMode(Issue issue)

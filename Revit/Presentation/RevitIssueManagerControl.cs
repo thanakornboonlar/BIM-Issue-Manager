@@ -61,6 +61,10 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
         private Issue _pressedViewpointIssue;
         private System.Windows.Forms.Timer _toastClearTimer;
         private volatile bool _needsRefreshOnShow;
+        private bool _isSectionBoxActive;
+        private Guid? _sectionBoxIssueId;
+        private double _lastSectionBoxRadiusMeters = 3.0;
+        private bool _lastSectionBoxFitElements;
 
         public Issue SelectedIssue
         {
@@ -274,6 +278,9 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
 
             InvokeIfRequired(() =>
             {
+                _isSectionBoxActive = result.IsSectionBoxActive;
+                _sectionBoxIssueId = result.IsSectionBoxActive ? SelectedIssue?.Id : null;
+                UpdateSectionBoxButtonStyle();
                 ShowToast(result.Message, isWarning: !result.Succeeded);
             });
         }
@@ -1349,6 +1356,126 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
             });
         }
 
+        private void ToggleSectionBoxForSelectedIssue()
+        {
+            var issue = SelectedIssue;
+            if (issue == null)
+            {
+                return;
+            }
+
+            if (_isSectionBoxActive && _sectionBoxIssueId == issue.Id)
+            {
+                ClearActiveSectionBox();
+            }
+            else
+            {
+                ApplySectionBoxForSelectedIssue(_lastSectionBoxRadiusMeters, _lastSectionBoxFitElements);
+            }
+        }
+
+        private void ApplySectionBoxForSelectedIssue(double radiusMeters, bool fitElements)
+        {
+            var issue = SelectedIssue;
+            if (issue == null)
+            {
+                return;
+            }
+
+            _lastSectionBoxRadiusMeters = radiusMeters;
+            _lastSectionBoxFitElements = fitElements;
+            _bridge.JumpToIssue(
+                issue,
+                new JumpToIssueOptions
+                {
+                    SectionBoxMode = HostSectionBoxMode.Apply,
+                    SectionBoxPaddingMeters = radiusMeters,
+                    FitMatchedElementsBounds = fitElements,
+                    UseActive3DViewIfAvailable = true
+                },
+                result => NotifyExternalJumpResult(result));
+        }
+
+        private void ClearActiveSectionBox()
+        {
+            _bridge.ClearActiveSectionBox(result => NotifyExternalJumpResult(result));
+        }
+
+        private void ShowSectionBoxMenu()
+        {
+            if (_sectionBoxMenu == null || _sectionBoxButton == null)
+            {
+                return;
+            }
+
+            _sectionBoxMenu.Items.Clear();
+
+            AddSectionPresetMenuItem(
+                Loc.Get("Revit.SectionBoxCrop15"),
+                checkedState: !_lastSectionBoxFitElements && Math.Abs(_lastSectionBoxRadiusMeters - 1.5) < 0.05,
+                onClick: () => ApplySectionBoxForSelectedIssue(1.5, fitElements: false));
+            AddSectionPresetMenuItem(
+                Loc.Get("Revit.SectionBoxCrop30"),
+                checkedState: !_lastSectionBoxFitElements && Math.Abs(_lastSectionBoxRadiusMeters - 3.0) < 0.05,
+                onClick: () => ApplySectionBoxForSelectedIssue(3.0, fitElements: false));
+            AddSectionPresetMenuItem(
+                Loc.Get("Revit.SectionBoxCrop50"),
+                checkedState: !_lastSectionBoxFitElements && Math.Abs(_lastSectionBoxRadiusMeters - 5.0) < 0.05,
+                onClick: () => ApplySectionBoxForSelectedIssue(5.0, fitElements: false));
+            AddSectionPresetMenuItem(
+                Loc.Get("Revit.SectionBoxFitElements"),
+                checkedState: _lastSectionBoxFitElements,
+                onClick: () => ApplySectionBoxForSelectedIssue(_lastSectionBoxRadiusMeters, fitElements: true));
+
+            _sectionBoxMenu.Items.Add(new ToolStripSeparator());
+
+            var clearItem = new ToolStripMenuItem(Loc.Get("Revit.SectionBoxOff"))
+            {
+                ForeColor = UiTheme.Danger
+            };
+            clearItem.Click += (s, e) => ClearActiveSectionBox();
+            _sectionBoxMenu.Items.Add(clearItem);
+
+            var anchor = _sectionBoxButton.Visible ? (Control)_sectionBoxButton : _actionMoreButton;
+            _sectionBoxMenu.Show(anchor, new Point(0, anchor.Height + 2));
+        }
+
+        private void AddSectionPresetMenuItem(string text, bool checkedState, Action onClick)
+        {
+            var item = new ToolStripMenuItem(text)
+            {
+                Checked = checkedState
+            };
+            item.Click += (s, e) => onClick?.Invoke();
+            _sectionBoxMenu.Items.Add(item);
+        }
+
+        private void UpdateSectionBoxButtonStyle()
+        {
+            if (_sectionBoxButton == null || _sectionBoxDropdownButton == null)
+            {
+                return;
+            }
+
+            UiTheme.StyleActionButton(_sectionBoxButton);
+            UiTheme.StyleActionButton(_sectionBoxDropdownButton);
+            _sectionBoxDropdownButton.AutoSize = false;
+            _sectionBoxDropdownButton.Padding = Padding.Empty;
+            _sectionBoxDropdownButton.Size = new Size(22, 26);
+
+            if (_isSectionBoxActive)
+            {
+                foreach (var btn in new[] { _sectionBoxButton, _sectionBoxDropdownButton })
+                {
+                    btn.BackColor = UiTheme.InfoSoft;
+                    btn.ForeColor = UiTheme.Info;
+                    btn.FlatAppearance.BorderColor = UiTheme.Info;
+                    btn.FlatAppearance.MouseOverBackColor = Color.FromArgb(0xD4, 0xF0, 0xF6);
+                    btn.Font = UiTheme.SmallBoldFont;
+                }
+            }
+        }
+
         private void SelectAllIssueElements()
         {
             var issue = SelectedIssue;
@@ -1918,6 +2045,8 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
             ApplyPlaceholder(_searchBox, Loc.Get("Revit.SearchPlaceholder"));
             ApplyPlaceholder(_replyBox, Loc.Get("Revit.ReplyPlaceholder"));
             _zoom3dButton.Text = Loc.Get("Revit.ActionZoom3D");
+            _sectionBoxButton.Text = Loc.Get("Revit.ActionSectionBox");
+            UpdateSectionBoxButtonStyle();
             _selectElementsButton.Text = Loc.Get("Revit.ActionSelect");
             _capture3dButton.Text = Loc.Get("Revit.Capture3DButton");
             _copyIdsButton.Text = Loc.Get("Revit.ActionCopyIds");
@@ -1967,13 +2096,87 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
 
         private void ArrangeDetailActionOverflow()
         {
-            if (_actionBarPanel == null)
+            if (_actionBarPanel == null || _zoom3dButton == null || _sectionBoxButton == null || _sectionBoxDropdownButton == null || _actionMoreButton == null)
             {
                 return;
             }
 
-            var buttons = new[] { _zoom3dButton, _selectElementsButton, _capture3dButton, _photosButton, _attachmentsButton, _copyIdsButton, _historyButton };
-            ArrangePriorityPlusBar(_actionBarPanel, buttons, _actionMoreButton, alwaysKeepMoreVisible: false);
+            const int gap = 4;
+            const int widthBuffer = 10;
+            var leftPad = _actionBarPanel.Padding.Left;
+            var rightPad = _actionBarPanel.Padding.Right;
+            var barWidth = _actionBarPanel.ClientSize.Width;
+            if (barWidth <= 20)
+            {
+                return;
+            }
+
+            _actionMoreButton.AutoSize = true;
+            var moreWidth = Math.Max(34, _actionMoreButton.PreferredSize.Width + 6);
+            var y = Math.Max(2, (_actionBarPanel.ClientSize.Height - 26) / 2);
+
+            var secondaryButtons = new[] { _selectElementsButton, _capture3dButton, _photosButton, _attachmentsButton, _copyIdsButton, _historyButton };
+            var zoomWidth = _zoom3dButton.PreferredSize.Width + widthBuffer;
+            var secMainWidth = _sectionBoxButton.PreferredSize.Width + widthBuffer;
+            const int secDropWidth = 22;
+            var secSplitTotalWidth = secMainWidth + secDropWidth - 1;
+
+            var totalAllWidth = zoomWidth + gap + secSplitTotalWidth;
+            for (var i = 0; i < secondaryButtons.Length; i++)
+            {
+                totalAllWidth += gap + secondaryButtons[i].PreferredSize.Width + widthBuffer;
+            }
+
+            var needMore = leftPad + totalAllWidth + rightPad > barWidth;
+            var maxRight = barWidth - rightPad - (needMore ? moreWidth + gap : 0);
+
+            var x = leftPad;
+            _zoom3dButton.Visible = true;
+            _zoom3dButton.SetBounds(x, y, zoomWidth, 26);
+            x += zoomWidth + gap;
+
+            var anyHidden = false;
+            if (x + secSplitTotalWidth <= maxRight)
+            {
+                _sectionBoxButton.Visible = true;
+                _sectionBoxDropdownButton.Visible = true;
+                _sectionBoxButton.SetBounds(x, y, secMainWidth, 26);
+                _sectionBoxDropdownButton.SetBounds(_sectionBoxButton.Right - 1, y, secDropWidth, 26);
+                x = _sectionBoxDropdownButton.Right + gap;
+            }
+            else
+            {
+                _sectionBoxButton.Visible = false;
+                _sectionBoxDropdownButton.Visible = false;
+                anyHidden = true;
+            }
+
+            for (var i = 0; i < secondaryButtons.Length; i++)
+            {
+                var btn = secondaryButtons[i];
+                var btnWidth = btn.PreferredSize.Width + widthBuffer;
+                if (x + btnWidth <= maxRight)
+                {
+                    btn.Visible = true;
+                    btn.SetBounds(x, y, btnWidth, 26);
+                    x += btnWidth + gap;
+                }
+                else
+                {
+                    btn.Visible = false;
+                    anyHidden = true;
+                }
+            }
+
+            if (anyHidden)
+            {
+                _actionMoreButton.Visible = true;
+                _actionMoreButton.SetBounds(Math.Max(leftPad + zoomWidth + gap, barWidth - rightPad - moreWidth), y, moreWidth, 26);
+            }
+            else
+            {
+                _actionMoreButton.Visible = false;
+            }
         }
 
         private static void ArrangePriorityPlusBar(
@@ -2125,6 +2328,19 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
         private void ShowActionOverflowMenu()
         {
             _actionOverflowMenu.Items.Clear();
+            if (_sectionBoxButton != null && !_sectionBoxButton.Visible)
+            {
+                var cropItem = new ToolStripMenuItem(Loc.Get("Revit.ActionSectionBox") + " (±3.0 m)");
+                cropItem.Click += (s, e) => ApplySectionBoxForSelectedIssue(_lastSectionBoxRadiusMeters, _lastSectionBoxFitElements);
+                _actionOverflowMenu.Items.Add(cropItem);
+
+                var offItem = new ToolStripMenuItem(Loc.Get("Revit.SectionBoxOff"));
+                offItem.Click += (s, e) => ClearActiveSectionBox();
+                _actionOverflowMenu.Items.Add(offItem);
+
+                _actionOverflowMenu.Items.Add(new ToolStripSeparator());
+            }
+
             var candidates = new[] { _selectElementsButton, _capture3dButton, _photosButton, _attachmentsButton, _copyIdsButton, _historyButton };
             foreach (var btn in candidates)
             {
@@ -2211,6 +2427,8 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
             if (disposing)
             {
                 Loc.LanguageChanged -= OnLanguageChanged;
+                _sectionBoxMenu?.Dispose();
+                _sectionBoxMenu = null;
                 _activityPopoverHost?.Dispose();
                 _activityPopoverHost = null;
                 _toastClearTimer?.Stop();

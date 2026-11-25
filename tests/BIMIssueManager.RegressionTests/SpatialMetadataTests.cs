@@ -550,8 +550,17 @@ namespace BIMIssueManager.RegressionTests
                     out var usedOppositeWhenInside);
                 True(chosenAlreadyInside == CoordinateSystemMode.Shared && !usedOppositeWhenInside,
                     "Preserves Shared when Shared already lands inside model extents");
-                True(Math.Abs(3.0 - new JumpToIssueOptions().SectionBoxPaddingMeters) < 1e-9,
+                var jumpOpts = new JumpToIssueOptions();
+                True(Math.Abs(3.0 - jumpOpts.SectionBoxPaddingMeters) < 1e-9,
                     "Default SectionBox padding is ±3.0 m");
+                True(jumpOpts.SectionBoxMode == HostSectionBoxMode.Clear,
+                    "Default JumpToIssueOptions SectionBoxMode is Clear (Zoom 3D only)");
+                True(jumpOpts.UseActive3DViewIfAvailable,
+                    "Default JumpToIssueOptions uses active 3D view when available");
+                True(!jumpOpts.FitMatchedElementsBounds,
+                    "Default JumpToIssueOptions FitMatchedElementsBounds is false");
+                var jumpRes = new HostJumpResult(true, 1, 0, false, "ok", isSectionBoxActive: true);
+                True(jumpRes.IsSectionBoxActive, "HostJumpResult preserves IsSectionBoxActive flag");
             });
 
             RunPure("3D Pushpin customization model, badge formatter, and 4-shape vector glyph geometry", () =>

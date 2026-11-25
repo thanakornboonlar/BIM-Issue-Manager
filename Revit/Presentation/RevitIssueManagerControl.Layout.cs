@@ -63,6 +63,9 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
 
         private Panel _actionBarPanel;
         private Button _zoom3dButton;
+        private Button _sectionBoxButton;
+        private Button _sectionBoxDropdownButton;
+        private ContextMenuStrip _sectionBoxMenu;
         private Button _selectElementsButton;
         private Button _capture3dButton;
         private Button _photosButton;
@@ -532,6 +535,18 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
             UiTheme.StylePrimaryButton(_zoom3dButton);
             _zoom3dButton.Click += (s, e) => JumpToSelectedIssue();
 
+            _sectionBoxButton = new Button { Text = Loc.Get("Revit.ActionSectionBox"), UseMnemonic = false };
+            UiTheme.StyleActionButton(_sectionBoxButton);
+            _sectionBoxButton.Click += (s, e) => ToggleSectionBoxForSelectedIssue();
+
+            _sectionBoxDropdownButton = new Button { Text = "▾", UseMnemonic = false };
+            UiTheme.StyleActionButton(_sectionBoxDropdownButton);
+            _sectionBoxDropdownButton.AutoSize = false;
+            _sectionBoxDropdownButton.Padding = Padding.Empty;
+            _sectionBoxDropdownButton.Size = new Size(22, 26);
+            _sectionBoxDropdownButton.Click += (s, e) => ShowSectionBoxMenu();
+            _sectionBoxMenu = new ContextMenuStrip { ShowImageMargin = true, Font = UiTheme.BodyFont };
+
             _selectElementsButton = new Button { Text = Loc.Get("Revit.ActionSelect") };
             UiTheme.StyleActionButton(_selectElementsButton);
             _selectElementsButton.Click += (s, e) => SelectAllIssueElements();
@@ -563,6 +578,8 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
             _actionOverflowMenu = new ContextMenuStrip();
 
             _actionBarPanel.Controls.Add(_zoom3dButton);
+            _actionBarPanel.Controls.Add(_sectionBoxButton);
+            _actionBarPanel.Controls.Add(_sectionBoxDropdownButton);
             _actionBarPanel.Controls.Add(_selectElementsButton);
             _actionBarPanel.Controls.Add(_capture3dButton);
             _actionBarPanel.Controls.Add(_photosButton);
