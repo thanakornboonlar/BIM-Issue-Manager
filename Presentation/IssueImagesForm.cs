@@ -31,6 +31,7 @@ namespace BIMIssueManager.AddIn.Presentation
         private Label _headingLabel;
         private Label _galleryHintLabel;
         private Panel _leftActionHost;
+        private Button _compareButton;
         private Button _manageButton;
         private Button _captureButton;
         private Button _editImageButton;
@@ -52,14 +53,18 @@ namespace BIMIssueManager.AddIn.Presentation
         private Point _dragStartLocation;
         private int _selectedImageIndex = -1;
 
+        private readonly bool _canApproveAndClose;
+
         public bool EnteredManageMode { get; private set; }
+        public bool ApproveAndCloseRequested { get; private set; }
 
         public IssueImagesForm(
             Issue issue,
             string modelKey,
             IssueImageService imageService,
             bool viewOnly = false,
-            bool canSwitchToManage = true)
+            bool canSwitchToManage = true,
+            bool canApproveAndClose = false)
         {
             _issue = issue ?? throw new ArgumentNullException(nameof(issue));
             _modelKey = modelKey ?? throw new ArgumentNullException(nameof(modelKey));
@@ -67,6 +72,7 @@ namespace BIMIssueManager.AddIn.Presentation
                 ?? throw new ArgumentNullException(nameof(imageService));
             _viewOnly = viewOnly;
             _canSwitchToManage = canSwitchToManage;
+            _canApproveAndClose = canApproveAndClose && _issue.Status != IssueStatus.Closed;
 
             _imagesGallery = new FlowLayoutPanel
             {
@@ -205,6 +211,16 @@ namespace BIMIssueManager.AddIn.Presentation
                 Padding = new Padding(0)
             };
 
+            _compareButton = new Button
+            {
+                Text = "◫ " + Loc.Get("Compare.Button"),
+                Enabled = false,
+                UseMnemonic = false
+            };
+            UiTheme.StyleActionButton(_compareButton);
+            _compareButton.Click += (sender, args) => OpenCompareDialog();
+            _buttonToolTip.SetToolTip(_compareButton, Loc.Get("Compare.Tip"));
+
             _manageButton = new Button
             {
                 Text = Loc.Text("Manage Images", "จัดการรูปภาพ"),
@@ -256,6 +272,7 @@ namespace BIMIssueManager.AddIn.Presentation
             UiTheme.StyleActionButton(_closeButton);
             _closeButton.Click += (sender, args) => Close();
 
+            ConfigureCompactButton(_compareButton);
             ConfigureCompactButton(_manageButton);
             ConfigureCompactButton(_captureButton);
             ConfigureCompactButton(_editImageButton);
@@ -277,6 +294,7 @@ namespace BIMIssueManager.AddIn.Presentation
             _statusLabel.TextAlign = ContentAlignment.MiddleLeft;
             _statusLabel.TextChanged += (sender, args) => LayoutActionButtons();
 
+            _leftActionHost.Controls.Add(_compareButton);
             _leftActionHost.Controls.Add(_manageButton);
             _leftActionHost.Controls.Add(_captureButton);
             _leftActionHost.Controls.Add(_editImageButton);
@@ -387,11 +405,22 @@ namespace BIMIssueManager.AddIn.Presentation
                 _removeButton.Visible = false;
                 _moreButton.Visible = false;
 
+                var canCompare = _images != null && _images.Count >= 2;
+                _compareButton.Visible = canCompare;
+                _compareButton.Enabled = canCompare;
+                var xPos = 0;
+                if (canCompare)
+                {
+                    var cmpWidth = _compareButton.GetPreferredSize(new Size(400, 28)).Width;
+                    _compareButton.SetBounds(xPos, top, cmpWidth, 28);
+                    xPos += cmpWidth + gap;
+                }
+
                 _manageButton.Visible = true;
                 var manageWidth = _manageButton.GetPreferredSize(new Size(400, 28)).Width;
-                _manageButton.SetBounds(0, top, manageWidth, 28);
+                _manageButton.SetBounds(xPos, top, manageWidth, 28);
 
-                int statusX = manageWidth + 10;
+                int statusX = xPos + manageWidth + 10;
                 int statusWidth = Math.Max(0, avail - statusX);
                 _statusLabel.Visible = statusWidth >= 40 && !string.IsNullOrEmpty(_statusLabel.Text);
                 _statusLabel.SetBounds(statusX, top, statusWidth, 28);
@@ -399,7 +428,11 @@ namespace BIMIssueManager.AddIn.Presentation
             }
 
             _manageButton.Visible = false;
-            var tools = new[] { _captureButton, _editImageButton, _paintButton, _removeButton };
+            var tools = _images != null && _images.Count >= 2
+                ? new[] { _compareButton, _captureButton, _editImageButton, _paintButton, _removeButton }
+                : new[] { _captureButton, _editImageButton, _paintButton, _removeButton };
+            _compareButton.Visible = _images != null && _images.Count >= 2;
+            _compareButton.Enabled = _compareButton.Visible;
             int[] widths = new int[tools.Length];
             int totalAll = 0;
             for (int i = 0; i < tools.Length; i++)
@@ -547,6 +580,33 @@ namespace BIMIssueManager.AddIn.Presentation
                 _statusLabel.Text = _viewOnly
                     ? Loc.Text("No images are attached to this issue.", "ไม่มีรูปภาพแนบในประเด็นนี้")
                     : string.Empty;
+            }
+
+            LayoutActionButtons();
+        }
+
+        private void OpenCompareDialog()
+        {
+            if (_images == null || _images.Count < 2)
+            {
+                MessageBox.Show(
+                    this,
+                    Loc.Get("Compare.NeedTwoImages"),
+                    Text,
+                    MessageBoxButtons.OK,
+                    MessageBoxIcon.Information);
+                return;
+            }
+
+            using (var dlg = new BeforeAfterImageCompareForm(_issue, _images, _imageService, _canApproveAndClose))
+            {
+                dlg.ShowDialog(this);
+                if (dlg.ApproveAndCloseRequested)
+                {
+                    ApproveAndCloseRequested = true;
+                    DialogResult = DialogResult.OK;
+                    Close();
+                }
             }
         }
 

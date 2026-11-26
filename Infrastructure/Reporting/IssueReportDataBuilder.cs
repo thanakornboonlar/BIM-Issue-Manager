@@ -59,23 +59,14 @@ namespace BIMIssueManager.AddIn.Infrastructure.Reporting
                 }
 
                 byte[] imageBytes = null;
+                byte[] secondaryImageBytes = null;
                 if (imageService != null)
                 {
-                    var primaryImage = imageService.GetIssueImages(issue.Id).FirstOrDefault();
-                    if (primaryImage != null)
+                    var issueImages = imageService.GetIssueImages(issue.Id);
+                    imageBytes = ReadIssueImageBytes(imageService, issueImages, 0);
+                    if (issueImages != null && issueImages.Count >= 2)
                     {
-                        var imagePath = imageService.GetImagePath(primaryImage);
-                        if (!string.IsNullOrWhiteSpace(imagePath) && File.Exists(imagePath))
-                        {
-                            try
-                            {
-                                imageBytes = File.ReadAllBytes(imagePath);
-                            }
-                            catch (IOException)
-                            {
-                                imageBytes = null;
-                            }
-                        }
+                        secondaryImageBytes = ReadIssueImageBytes(imageService, issueImages, issueImages.Count - 1);
                     }
                 }
 
@@ -136,10 +127,34 @@ namespace BIMIssueManager.AddIn.Infrastructure.Reporting
                     cfPairs,
                     latestComment,
                     attachments,
-                    assigneeDisplay));
+                    assigneeDisplay,
+                    secondaryImageBytes));
             }
 
             return new ReportDataSet(items);
+        }
+
+        private static byte[] ReadIssueImageBytes(IssueImageService imageService, IList<IssueImage> images, int index)
+        {
+            if (imageService == null || images == null || index < 0 || index >= images.Count)
+            {
+                return null;
+            }
+
+            var path = imageService.GetImagePath(images[index]);
+            if (string.IsNullOrWhiteSpace(path) || !File.Exists(path))
+            {
+                return null;
+            }
+
+            try
+            {
+                return File.ReadAllBytes(path);
+            }
+            catch (IOException)
+            {
+                return null;
+            }
         }
 
         private static string FormatCustomFieldValue(CustomFieldDefinition field, string raw)

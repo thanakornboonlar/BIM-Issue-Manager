@@ -79,6 +79,12 @@ namespace BIMIssueManager.AddIn.Infrastructure.Reporting
             sb.AppendLine("    .issue-card { border: 1px solid #CBD5E1; border-radius: 6px; padding: 12px; margin-bottom: 12px; display: grid; grid-template-columns: 220px 1fr; gap: 14px; break-inside: avoid; page-break-inside: avoid; }");
             sb.AppendLine("    .issue-card.no-img { grid-template-columns: 1fr; }");
             sb.AppendLine("    .issue-thumb { width: 100%; max-height: 165px; object-fit: contain; background: #0F172A; border-radius: 4px; border: 1px solid #E2E8F0; }");
+            sb.AppendLine("    .ba-pair { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }");
+            sb.AppendLine("    .ba-slot { display: flex; flex-direction: column; gap: 3px; }");
+            sb.AppendLine("    .ba-tag { font-size: 9.5px; font-weight: 700; text-align: center; border-radius: 999px; padding: 1px 6px; }");
+            sb.AppendLine("    .ba-before { background: #FDECEA; color: #B42318; }");
+            sb.AppendLine("    .ba-after { background: #E7F6EC; color: #15803D; }");
+            sb.AppendLine("    .ba-thumb { width: 100%; height: 112px; object-fit: contain; background: #0F172A; border-radius: 4px; border: 1px solid #E2E8F0; }");
             sb.AppendLine("    .card-top { display: flex; justify-content: space-between; align-items: flex-start; gap: 8px; margin-bottom: 6px; }");
             sb.AppendLine("    .card-title { font-weight: 700; font-size: 13.5px; }");
             sb.AppendLine("    .meta-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px 10px; margin-top: 6px; font-size: 11.5px; }");
@@ -211,8 +217,18 @@ namespace BIMIssueManager.AddIn.Infrastructure.Reporting
             {
                 var issue = item.Issue;
                 var hasImg = options.IncludeImages && item.PrimaryImageBytes != null && item.PrimaryImageBytes.Length > 0;
+                var hasPair = hasImg && options.IncludeBeforeAfterImages && item.SecondaryImageBytes != null && item.SecondaryImageBytes.Length > 0;
                 sb.AppendLine("    <div class=\"issue-card" + (hasImg ? string.Empty : " no-img") + "\">");
-                if (hasImg)
+                if (hasPair)
+                {
+                    var b1 = Convert.ToBase64String(item.PrimaryImageBytes);
+                    var b2 = Convert.ToBase64String(item.SecondaryImageBytes);
+                    sb.AppendLine("      <div class=\"ba-pair\">");
+                    sb.AppendLine("        <div class=\"ba-slot\"><span class=\"ba-tag ba-before\">" + Enc(Loc.Get("Compare.BeforeTag")) + "</span><img class=\"ba-thumb\" src=\"data:image/png;base64," + b1 + "\" alt=\"before\" /></div>");
+                    sb.AppendLine("        <div class=\"ba-slot\"><span class=\"ba-tag ba-after\">" + Enc(Loc.Get("Compare.AfterTag")) + "</span><img class=\"ba-thumb\" src=\"data:image/png;base64," + b2 + "\" alt=\"after\" /></div>");
+                    sb.AppendLine("      </div>");
+                }
+                else if (hasImg)
                 {
                     var b64 = Convert.ToBase64String(item.PrimaryImageBytes);
                     sb.AppendLine("      <div><img class=\"issue-thumb\" src=\"data:image/png;base64," + b64 + "\" alt=\"snapshot\" /></div>");

@@ -126,6 +126,10 @@ namespace BIMIssueManager.RegressionTests
             RunPure("NwfAutoSaveCoordinator enforces .nwf/read-only guards, debounce pause, batch coalescing, and IO lock recovery", TestNwfAutoSaveCoordinatorStateAndGuards);
             RunFiles("IssueDraftStore and IssueEditorForm restore draft cleanly, obey status permissions, and roll back session draft on Cancel", TestIssueDraftStoreAndEditorRecovery);
             RunPure("IssueCardListBox paints pending .nwf badge and View button at normal and ultra-narrow widths in EN/TH", TestIssueCardListBoxNwfPendingRendering);
+            RunPure("ClashAutoVerifyService filters Resolved/Approved open clashes, detects verification photos, and respects permissions", TestClashAutoVerifyCandidateFiltering);
+            RunFiles("BeforeAfterImageCompareForm toggles Side-by-Side / Wipe mode and enforces Approve permission", TestBeforeAfterImageCompareFormLifecycle);
+            RunFiles("Visual Report HTML renders Before/After pair when enabled and falls back cleanly for 1-image issues", TestVisualReportBeforeAfterHtml);
+            RunPure("MeetingPresenterForm steps through slides, respects SkipClosed & Status lock, posts minutes, and checks EN/TH keys", TestMeetingPresenterFormAndNewLocKeys);
             Console.WriteLine("RESULT: " + _passed + " passed, " + _failed + " failed");
             return _failed == 0 && _passed > 0 ? 0 : 1;
         }
@@ -2236,6 +2240,279 @@ namespace BIMIssueManager.RegressionTests
             sta.Start();
             sta.Join();
             if (threadError != null) throw new Exception("Card rendering STA test failed", threadError);
+        }
+
+        private static void TestClashAutoVerifyCandidateFiltering()
+        {
+            var baseTime = new DateTime(2026, 11, 1, 8, 0, 0, DateTimeKind.Utc);
+            Issue MakeIssue(string title, IssueStatus status, string assignee)
+            {
+                return new Issue(
+                    Guid.NewGuid(), title, "", status, IssuePriority.Normal, assignee,
+                    baseTime, baseTime, IssueSourceType.Clash, "Test/Clash", null,
+                    null, null, null, 1, null, null, null, null, null, null, null, true, null, null);
+            }
+
+            var resolvedTwoImgs = MakeIssue("Resolved 2 imgs", IssueStatus.Open, "Somchai");
+            var approvedNewImg = MakeIssue("Approved newer img", IssueStatus.InProgress, "Somchai");
+            var resolvedOneOldImg = MakeIssue("Resolved 1 initial img", IssueStatus.Open, "Somchai");
+            var resolvedLockedUser = MakeIssue("Resolved locked user", IssueStatus.Open, "Narin");
+            var activeIssue = MakeIssue("Still active clash", IssueStatus.Open, "Somchai");
+            var alreadyClosed = MakeIssue("Already closed", IssueStatus.Closed, "Somchai");
+
+            var imgs = new Dictionary<Guid, IList<IssueImage>>
+            {
+                [resolvedTwoImgs.Id] = new List<IssueImage>
+                {
+                    new IssueImage(Guid.NewGuid(), resolvedTwoImgs.Id, "img1.png", baseTime, 1),
+                    new IssueImage(Guid.NewGuid(), resolvedTwoImgs.Id, "img2.png", baseTime.AddMinutes(5), 2)
+                },
+                [approvedNewImg.Id] = new List<IssueImage>
+                {
+                    new IssueImage(Guid.NewGuid(), approvedNewImg.Id, "img1.png", baseTime.AddMinutes(10), 1)
+                },
+                [resolvedOneOldImg.Id] = new List<IssueImage>
+                {
+                    new IssueImage(Guid.NewGuid(), resolvedOneOldImg.Id, "img1.png", baseTime.AddSeconds(5), 1)
+                },
+                [resolvedLockedUser.Id] = new List<IssueImage>
+                {
+                    new IssueImage(Guid.NewGuid(), resolvedLockedUser.Id, "img1.png", baseTime, 1),
+                    new IssueImage(Guid.NewGuid(), resolvedLockedUser.Id, "img2.png", baseTime.AddMinutes(3), 2)
+                }
+            };
+
+            var rows = new[]
+            {
+                new ClashSyncRow(resolvedTwoImgs, null, Autodesk.Navisworks.Api.Clash.ClashResultStatus.Resolved, "Somchai", false, true, true),
+                new ClashSyncRow(approvedNewImg, null, Autodesk.Navisworks.Api.Clash.ClashResultStatus.Approved, "Somchai", false, true, true),
+                new ClashSyncRow(resolvedOneOldImg, null, Autodesk.Navisworks.Api.Clash.ClashResultStatus.Resolved, "Somchai", false, true, true),
+                new ClashSyncRow(resolvedLockedUser, null, Autodesk.Navisworks.Api.Clash.ClashResultStatus.Resolved, "Narin", false, true, true),
+                new ClashSyncRow(activeIssue, null, Autodesk.Navisworks.Api.Clash.ClashResultStatus.Active, "Somchai", true, true, false),
+                new ClashSyncRow(alreadyClosed, null, Autodesk.Navisworks.Api.Clash.ClashResultStatus.Resolved, "Somchai", true, true, false),
+                new ClashSyncRow(MakeIssue("Missing clash", IssueStatus.Open, "Somchai"), null, null, "", false, true, false)
+            };
+
+            var candidates = BIMIssueManager.AddIn.Infrastructure.Clash.ClashAutoVerifyService.BuildCandidatesFromSyncRows(
+                rows,
+                id => imgs.TryGetValue(id, out var list) ? list : Array.Empty<IssueImage>(),
+                issue => string.Equals(issue.Assignee, "Somchai", StringComparison.OrdinalIgnoreCase),
+                requirePhotoDefaultSelection: true);
+
+            Equal(4, candidates.Count);
+            var c1 = candidates.Single(c => c.Issue.Id == resolvedTwoImgs.Id);
+            var c2 = candidates.Single(c => c.Issue.Id == approvedNewImg.Id);
+            var c3 = candidates.Single(c => c.Issue.Id == resolvedOneOldImg.Id);
+            var c4 = candidates.Single(c => c.Issue.Id == resolvedLockedUser.Id);
+
+            True(c1.HasVerificationPhoto && c1.CanCurrentUserClose && c1.IsSelected, "2 images => verified and preselected");
+            True(c2.HasVerificationPhoto && c2.CanCurrentUserClose && c2.IsSelected, "Newer image => verified and preselected");
+            True(!c3.HasVerificationPhoto && c3.CanCurrentUserClose && !c3.IsSelected, "Initial-only photo => unselected when requirePhotoDefaultSelection=true");
+            True(c4.HasVerificationPhoto && !c4.CanCurrentUserClose && !c4.IsSelected, "Unauthorized user => locked and unselected");
+
+            var allAllowedCandidates = BIMIssueManager.AddIn.Infrastructure.Clash.ClashAutoVerifyService.BuildCandidatesFromSyncRows(
+                rows,
+                id => imgs.TryGetValue(id, out var list) ? list : Array.Empty<IssueImage>(),
+                issue => string.Equals(issue.Assignee, "Somchai", StringComparison.OrdinalIgnoreCase),
+                requirePhotoDefaultSelection: false);
+            True(allAllowedCandidates.Single(c => c.Issue.Id == resolvedOneOldImg.Id).IsSelected, "Selected when requirePhotoDefaultSelection=false");
+            True(!allAllowedCandidates.Single(c => c.Issue.Id == resolvedLockedUser.Id).IsSelected, "Locked stays unselected even when requirePhotoDefaultSelection=false");
+        }
+
+        private static void TestBeforeAfterImageCompareFormLifecycle(Scope scope)
+        {
+            var issue = new Issue("Duct vs Beam Clash", "", IssueStatus.InProgress, IssuePriority.High);
+            scope.Database.Add(issue);
+            var imgSvc = new IssueImageService(scope.Database);
+            using (var b1 = new System.Drawing.Bitmap(24, 24))
+            using (var b2 = new System.Drawing.Bitmap(24, 24))
+            {
+                using (var g = System.Drawing.Graphics.FromImage(b1)) g.Clear(System.Drawing.Color.Firebrick);
+                using (var g = System.Drawing.Graphics.FromImage(b2)) g.Clear(System.Drawing.Color.SeaGreen);
+                imgSvc.AddSnapshot(issue.Id, b1);
+                imgSvc.AddSnapshot(issue.Id, b2);
+            }
+
+            var images = imgSvc.GetIssueImages(issue.Id);
+            Equal(2, images.Count);
+
+            Exception threadError = null;
+            var sta = new System.Threading.Thread(() =>
+            {
+                try
+                {
+                    using (var locked = new BeforeAfterImageCompareForm(issue, images, imgSvc, canApproveAndClose: false))
+                    {
+                        locked.StartPosition = System.Windows.Forms.FormStartPosition.Manual;
+                        locked.Location = new System.Drawing.Point(-2000, -2000);
+                        locked.Show();
+                        True(!locked.ApproveButtonForTest.Visible && !locked.ApproveButtonForTest.Enabled, "Approve button hidden & disabled when locked");
+                        True(!locked.IsWipeModeForTest, "Starts in Side-by-Side mode");
+                        locked.ToggleWipeModeForTest(true);
+                        True(locked.IsWipeModeForTest, "Switched to Wipe Slider mode");
+                        locked.SetWipePercentForTest(35);
+                        using var bmp = new System.Drawing.Bitmap(400, 260);
+                        locked.DrawToBitmap(bmp, new System.Drawing.Rectangle(0, 0, 400, 260));
+                    }
+
+                    using (var allowed = new BeforeAfterImageCompareForm(issue, images, imgSvc, canApproveAndClose: true))
+                    {
+                        allowed.StartPosition = System.Windows.Forms.FormStartPosition.Manual;
+                        allowed.Location = new System.Drawing.Point(-2000, -2000);
+                        allowed.Show();
+                        True(allowed.ApproveButtonForTest.Visible && allowed.ApproveButtonForTest.Enabled, "Approve button visible & enabled when allowed");
+                        allowed.ApproveButtonForTest.PerformClick();
+                        True(allowed.ApproveAndCloseRequested, "ApproveAndCloseRequested set on click");
+                    }
+                }
+                catch (Exception ex)
+                {
+                    threadError = ex;
+                }
+            });
+            sta.SetApartmentState(System.Threading.ApartmentState.STA);
+            sta.Start();
+            sta.Join();
+            if (threadError != null) throw new Exception("BeforeAfterImageCompareForm STA test failed", threadError);
+        }
+
+        private static void TestVisualReportBeforeAfterHtml(Scope scope)
+        {
+            var twoImgIssue = new Issue("Two image issue", "Fixed view", IssueStatus.Closed, IssuePriority.Normal);
+            var oneImgIssue = new Issue("One image issue", "Single view", IssueStatus.Open, IssuePriority.High);
+            scope.Database.Add(twoImgIssue);
+            scope.Database.Add(oneImgIssue);
+
+            var imgSvc = new IssueImageService(scope.Database);
+            using (var b1 = new System.Drawing.Bitmap(20, 20))
+            using (var b2 = new System.Drawing.Bitmap(20, 20))
+            {
+                using (var g = System.Drawing.Graphics.FromImage(b1)) g.Clear(System.Drawing.Color.Crimson);
+                using (var g = System.Drawing.Graphics.FromImage(b2)) g.Clear(System.Drawing.Color.ForestGreen);
+                imgSvc.AddSnapshot(twoImgIssue.Id, b1);
+                imgSvc.AddSnapshot(twoImgIssue.Id, b2);
+                imgSvc.AddSnapshot(oneImgIssue.Id, b1);
+            }
+
+            var dataSet = BIMIssueManager.AddIn.Infrastructure.Reporting.IssueReportDataBuilder.Build(
+                scope.Database,
+                imgSvc,
+                null,
+                Array.Empty<CustomFieldDefinition>(),
+                new[] { twoImgIssue, oneImgIssue },
+                includeDrafts: true);
+
+            Equal(2, dataSet.Items.Count);
+            True(dataSet.Items[0].PrimaryImageBytes != null && dataSet.Items[0].SecondaryImageBytes != null, "2-image issue carries primary + secondary bytes");
+            True(dataSet.Items[1].PrimaryImageBytes != null && dataSet.Items[1].SecondaryImageBytes == null, "1-image issue has null secondary bytes");
+
+            var optOn = new ReportOptions
+            {
+                ProjectName = "Before/After Pair Report",
+                Template = ReportTemplateStyle.MeetingCards,
+                IncludeImages = true,
+                IncludeBeforeAfterImages = true
+            };
+            var htmlOn = BIMIssueManager.AddIn.Infrastructure.Reporting.IssueReportHtmlBuilder.BuildHtml(optOn, dataSet);
+            True(htmlOn.Contains("class=\"ba-pair\""), "HTML renders Before/After pair container");
+            True(htmlOn.Contains("ba-before") && htmlOn.Contains("ba-after"), "HTML renders Before and After tags");
+            True(htmlOn.Contains("class=\"issue-thumb\""), "1-image issue falls back to single issue-thumb");
+
+            var optOff = new ReportOptions
+            {
+                ProjectName = "Single Thumb Report",
+                Template = ReportTemplateStyle.MeetingCards,
+                IncludeImages = true,
+                IncludeBeforeAfterImages = false
+            };
+            var htmlOff = BIMIssueManager.AddIn.Infrastructure.Reporting.IssueReportHtmlBuilder.BuildHtml(optOff, dataSet);
+            True(!htmlOff.Contains("class=\"ba-pair\""), "Before/After pair omitted when option is unchecked");
+        }
+
+        private static void TestMeetingPresenterFormAndNewLocKeys()
+        {
+            var saved = Loc.GetCurrentSettings().Clone();
+            Exception threadError = null;
+            var sta = new System.Threading.Thread(() =>
+            {
+                try
+                {
+                    foreach (var lang in new[] { AppLanguage.English, AppLanguage.Thai })
+                    {
+                        var ls = saved.Clone();
+                        ls.Language = lang;
+                        Loc.ApplySettings(ls, persist: false);
+
+                        foreach (var key in new[]
+                        {
+                            "Compare.Button", "Compare.Tip", "Compare.SideBySide", "Compare.WipeSlider",
+                            "Compare.BeforeTag", "Compare.AfterTag", "Compare.ApproveClose", "Compare.ReportOption",
+                            "Presenter.Button", "Presenter.Tip", "Presenter.WindowTitle", "Presenter.MenuStart",
+                            "Presenter.MenuFromHere", "Presenter.Prev", "Presenter.Next", "Presenter.AutoIsolate",
+                            "Presenter.SkipClosed", "Presenter.PostMinute", "Presenter.CompareImages",
+                            "AutoVerify.BannerText", "AutoVerify.ReviewButton", "AutoVerify.DismissButton",
+                            "AutoVerify.MenuVerify", "AutoVerify.WindowTitle", "AutoVerify.CloseSelected", "AutoVerify.PermLocked"
+                        })
+                        {
+                            var val = Loc.Get(key);
+                            True(!string.IsNullOrWhiteSpace(val) && val != key, $"Loc key '{key}' exists for {lang}");
+                        }
+                    }
+
+                    Loc.ApplySettings(saved, persist: false);
+
+                    var open1 = new Issue("Issue Open 1", "First", IssueStatus.Open, IssuePriority.High);
+                    var closed2 = new Issue("Issue Closed 2", "Second", IssueStatus.Closed, IssuePriority.Normal);
+                    var open3 = new Issue("Issue Open 3", "Third locked", IssueStatus.InReview, IssuePriority.Low);
+                    var list = new List<Issue> { open1, closed2, open3 };
+                    var posted = new List<(Guid id, string note)>();
+
+                    using (var presenter = new MeetingPresenterForm(
+                        () => list,
+                        (issue, iso) => { },
+                        issue => { },
+                        issue => issue.Id != open3.Id,
+                        (issue, st) => true,
+                        (issue, note) => { posted.Add((issue.Id, note)); return true; },
+                        issue => 0,
+                        issue => { },
+                        () => false,
+                        startIssueId: open1.Id))
+                    {
+                        presenter.CreateControl();
+                        Equal(open1.Id, presenter.CurrentIssueForTest.Id);
+                        True(!presenter.SkipClosedCheckBoxForTest.Checked, "SkipClosed defaults off so all filtered issues appear");
+                        True(presenter.StatusComboBoxForTest.Enabled, "Allowed issue enables status dropdown");
+
+                        presenter.NextForTest();
+                        Equal(closed2.Id, presenter.CurrentIssueForTest.Id);
+
+                        presenter.NextForTest();
+                        Equal(open3.Id, presenter.CurrentIssueForTest.Id);
+                        True(!presenter.StatusComboBoxForTest.Enabled, "Permission-locked issue disables status dropdown");
+
+                        presenter.SkipClosedCheckBoxForTest.Checked = true;
+                        presenter.PrevForTest();
+                        Equal(open1.Id, presenter.CurrentIssueForTest.Id);
+
+                        True(presenter.PostMinuteForTest("Verified in weekly coordination meeting"), "Posts non-empty minute");
+                        Equal(1, posted.Count);
+                        Equal(open1.Id, posted[0].id);
+                    }
+                }
+                catch (Exception ex)
+                {
+                    threadError = ex;
+                }
+                finally
+                {
+                    Loc.ApplySettings(saved, persist: false);
+                }
+            });
+            sta.SetApartmentState(System.Threading.ApartmentState.STA);
+            sta.Start();
+            sta.Join();
+            if (threadError != null) throw new Exception("MeetingPresenterForm STA test failed", threadError);
         }
 
         private static void AssertButtonUnclipped(System.Windows.Forms.Button btn, string label)

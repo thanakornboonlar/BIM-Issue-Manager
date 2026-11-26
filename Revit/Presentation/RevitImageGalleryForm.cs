@@ -21,6 +21,7 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
         private readonly Label _emptyLabel;
         private readonly Button _attachPhotoButton;
         private readonly Button _capture3dButton;
+        private readonly Button _compareButton;
         private readonly Button _openExternalButton;
         private readonly Button _closeButton;
         private IList<IssueImage> _images = new List<IssueImage>();
@@ -154,6 +155,27 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
             UiTheme.StyleActionButton(_openExternalButton);
             _openExternalButton.Click += (s, e) => OpenSelectedExternal();
 
+            _compareButton = new Button
+            {
+                Text = "◫ " + Loc.Get("Compare.Button"),
+                AutoSize = true,
+                Padding = new Padding(10, 4, 10, 4),
+                Margin = new Padding(0, 0, 8, 0),
+                Enabled = false,
+                UseMnemonic = false
+            };
+            UiTheme.StyleActionButton(_compareButton);
+            _compareButton.Click += (s, e) =>
+            {
+                if (_images != null && _images.Count >= 2)
+                {
+                    using (var cmp = new BeforeAfterImageCompareForm(_issue, _images, _imageService, canApproveAndClose: false))
+                    {
+                        cmp.ShowDialog(this);
+                    }
+                }
+            };
+
             _attachPhotoButton = new Button
             {
                 Text = Loc.Get("Revit.ImagesAttachPhoto"),
@@ -183,6 +205,7 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
 
             footer.Controls.Add(_closeButton);
             footer.Controls.Add(_openExternalButton);
+            footer.Controls.Add(_compareButton);
             footer.Controls.Add(_capture3dButton);
             footer.Controls.Add(_attachPhotoButton);
 
@@ -215,6 +238,10 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
             }
 
             _thumbsList.EndUpdate();
+            if (_compareButton != null)
+            {
+                _compareButton.Enabled = _images.Count >= 2;
+            }
             if (targetIndex >= 0 && targetIndex < _thumbsList.Items.Count)
             {
                 _thumbsList.SelectedIndex = targetIndex;

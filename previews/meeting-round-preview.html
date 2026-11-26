@@ -1,0 +1,127 @@
+<!doctype html>
+<html lang="th"><head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Meeting Pack — เทียบ Issue ระหว่างรอบประชุม</title>
+<style>html{background:#eef2f7}body{margin:0 auto;max-width:960px;padding:16px}@media(max-width:570px){body{padding:4px}}</style>
+</head><body>
+<div id="bim-round-review" lang="th">
+<style>
+#bim-round-review{--brand:#0F6CBD;--ink:#0F172A;--muted:#475569;--line:#E2E8F0;--soft:#F7F9FC;color-scheme:light;color:var(--ink);background:#EEF2F7;border:1px solid #CBD5E1;font:9pt "Segoe UI",Tahoma,sans-serif}
+#bim-round-review *{box-sizing:border-box}
+#bim-round-review [hidden]{display:none!important}
+#bim-round-review header,#bim-round-review footer,#bim-round-review .br-title,#bim-round-review .br-issue,#bim-round-review .br-fields,#bim-round-review .br-compare{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+#bim-round-review header{background:#fff;padding:12px 18px;border-bottom:1px solid var(--line)}
+#bim-round-review .br-logo{display:grid;place-items:center;background:var(--brand);color:white;width:29px;height:29px;border-radius:24%;font-size:14pt;font-weight:700}
+#bim-round-review .br-crumb,#bim-round-review small{color:var(--muted);font-size:8.25pt}
+#bim-round-review main{padding:16px;display:grid;gap:12px}
+#bim-round-review .br-title{justify-content:space-between}
+#bim-round-review h2,#bim-round-review h3{margin:0;font-family:inherit;color:var(--ink)}
+#bim-round-review h2{font-size:14pt}#bim-round-review h3{font-size:10.5pt}
+#bim-round-review .br-frame{background:white;border:1px solid var(--line);border-radius:5px;overflow:hidden}
+#bim-round-review .br-fields{padding:12px 15px;gap:18px}
+#bim-round-review label,#bim-round-review .br-current{display:grid;gap:4px;min-width:0}
+#bim-round-review select,#bim-round-review button{background:white;border:1px solid #CBD5E1;color:var(--ink);font:inherit;min-height:30px;padding:3px 9px}
+#bim-round-review .br-primary{background:var(--brand);border-color:var(--brand);color:white;font-weight:700}
+#bim-round-review button:disabled{color:var(--muted);background:var(--soft)}
+#bim-round-review .br-filters{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));border-top:1px solid var(--line)}
+#bim-round-review .br-filters button{display:grid;text-align:left;gap:2px;padding:10px 12px;border:0;border-right:1px solid var(--line);border-bottom:3px solid transparent}
+#bim-round-review .br-filters button:last-child{border-right:0}
+#bim-round-review .br-filters strong{font:20pt "Segoe UI",sans-serif;color:var(--ink);line-height:1.2}
+#bim-round-review .br-filters [aria-pressed=true]{background:#E8F1FB;border-bottom-color:var(--brand);color:#0B5AA0}
+#bim-round-review .br-tabletitle{display:flex;align-items:center;justify-content:space-between;padding:12px 14px;border-bottom:1px solid var(--line);gap:8px}
+#bim-round-review .br-reset{color:#0B5AA0;background:white}
+#bim-round-review .br-row{display:grid;grid-template-columns:minmax(170px,1.65fr) minmax(160px,1fr) minmax(80px,.55fr);gap:12px;align-items:center;padding:10px 14px;border-bottom:1px solid var(--line)}
+#bim-round-review .br-row:last-child{border-bottom:0}
+#bim-round-review .br-row:nth-child(odd){background:#FBFCFE}
+#bim-round-review .br-head{background:var(--soft);font-weight:700;color:var(--muted);font-size:8.25pt}
+#bim-round-review .br-key{display:block;font-size:8.25pt;color:#0B5AA0;font-weight:700}
+#bim-round-review .br-compare{gap:5px}
+#bim-round-review .br-pill{padding:2px 7px;border-radius:15px;font-size:8.25pt;font-weight:700;color:var(--muted);background:#EEF1F5;white-space:nowrap}
+#bim-round-review .br-open{color:#0E7490;background:#E6F6F9}
+#bim-round-review .br-closed{color:#15803D;background:#E7F6EC}
+#bim-round-review .br-review{color:#B45309;background:#FDF3E3}
+#bim-round-review footer{padding:10px 16px;background:white;border-top:1px solid var(--line);justify-content:space-between}
+#bim-round-review .br-scope{color:var(--muted);font-size:8.25pt}
+#bim-round-review .br-save{border:1px solid #CBD5E1;background:white;padding:12px;display:grid;gap:10px}
+#bim-round-review .br-save div{display:flex;gap:6px;justify-content:flex-end}
+@media(max-width:570px){#bim-round-review main{padding:9px}#bim-round-review .br-filters{grid-template-columns:repeat(3,1fr)}#bim-round-review .br-row{grid-template-columns:1fr auto;gap:5px}#bim-round-review .br-head{display:none}#bim-round-review .br-compare{grid-column:1/-1;grid-row:2}#bim-round-review .br-team{font-size:8.25pt}#bim-round-review .br-fields{gap:8px}#bim-round-review .br-fields label{width:100%}}
+</style>
+<header><span class="br-logo">B</span><strong>BIM Issue Manager</strong><span class="br-crumb">/　Meeting Pack</span></header>
+<main>
+<div class="br-title"><h2>เทียบ Issue ระหว่างรอบประชุม</h2><small>ข้อมูลตัวอย่าง · อาคาร A</small></div>
+<section class="br-frame" aria-label="เปรียบเทียบรอบประชุม">
+<div class="br-fields"><label><small>เทียบกับรอบที่บันทึกไว้</small><select data-base><option value="19">19 พ.ย. 2569 · รอบที่ 08</option><option value="12">12 พ.ย. 2569 · รอบที่ 07</option></select></label><div class="br-current"><small>รอบปัจจุบัน</small><strong>26 พ.ย. 2569 · รอบที่ 09</strong></div></div>
+<div class="br-filters" data-filters aria-label="กรองตามผลเปรียบเทียบ"></div>
+</section>
+<section class="br-frame"><div class="br-tabletitle"><h3 aria-live="polite" data-heading>รายการ Issue</h3><button class="br-reset" data-all hidden>ดูทั้งหมด</button></div>
+<div class="br-head br-row"><span>Issue</span><span>รอบก่อน → รอบปัจจุบัน</span><span>ผู้รับผิดชอบ</span></div><div data-rows></div></section>
+<div class="br-save" data-confirm hidden><strong>บันทึกรอบที่ 09 สำหรับใช้เทียบครั้งถัดไป?</strong><small>เก็บขอบเขตอาคาร A พร้อม ID และสถานะของ Issue ในรอบนี้</small><div><button data-cancel>ยกเลิก</button><button class="br-primary" data-ok>ยืนยันบันทึกรอบ</button></div></div>
+</main>
+<footer><span class="br-scope" data-note aria-live="polite">ขอบเขตรอบปัจจุบัน · อาคาร A</span><button class="br-primary" data-save>บันทึกรอบประชุมนี้…</button></footer>
+</div>
+<script>
+(() => {
+ const root=document.getElementById('bim-round-review');
+ const el=key=>root.querySelector('[data-'+key+']');
+ const groups=['เพิ่มใหม่','ปิดแล้ว','เปิดซ้ำ','ยังค้าง','นอกขอบเขต'];
+ // Columns are keyed snapshots for one stable issue ID, including an explicit scope change.
+ const issues=[
+  {id:'ISSUE-018',title:'ท่อน้ำเย็นชนรางสายไฟ',team:'ทีมเครื่องกล',now:'Open'},
+  {id:'ISSUE-005',title:'ท่อ FP ชนกับ Steel Beam',team:'ทีมดับเพลิง',19:'In Review',12:'Open',now:'Closed'},
+  {id:'ISSUE-011',title:'แนวท่อลมชนคานชั้น 2',team:'ทีมเครื่องกล',19:'Closed',12:'Open',now:'Open'},
+  {id:'ISSUE-014',title:'ช่องเปิดพื้นเล็กกว่าปลอกท่อ',team:'ทีมโครงสร้าง',19:'Open',now:'In Review'},
+  {id:'ISSUE-004',title:'ระยะซ่อมบำรุงตู้ไฟไม่พอ',team:'ทีมไฟฟ้า',19:'Open',12:'Open',now:'Open'},
+  {id:'ISSUE-002',title:'รางสายไฟผ่านผนังอาคาร B',team:'ทีมไฟฟ้า',19:'Open',12:'Open',now:'นอกขอบเขต'}
+ ];
+ let round='19',filter=-1,saved=false;
+ function category(item){
+  if(item.now==='นอกขอบเขต')return 4;
+  if(!item[round])return 0;
+  if(item.now==='Closed')return 1;
+  if(item[round]==='Closed')return 2;
+  return 3;
+ }
+ function pill(status){
+  if(!status)return '<small>ยังไม่สร้าง</small>';
+  const style={Open:'br-open',Closed:'br-closed','In Review':'br-review'}[status]||'';
+  return '<span class="br-pill '+style+'">'+status+'</span>';
+ }
+ function render(){
+  el('base').value=round;
+  [...el('filters').children].forEach((button,i)=>{
+   button.querySelector('strong').textContent=issues.filter(item=>category(item)===i).length;
+   button.setAttribute('aria-pressed',String(filter===i));
+  });
+  const rows=issues.filter(item=>filter===-1||category(item)===filter);
+  el('heading').textContent=(filter===-1?'รายการทั้งหมด':groups[filter])+' · '+rows.length+' รายการ';
+  el('all').hidden=filter===-1;
+  el('rows').innerHTML=rows.map(item=>'<div class="br-row"><div><span class="br-key">'+item.id+'</span>'+item.title+'</div><div class="br-compare">'+pill(item[round])+'<small>→</small>'+pill(item.now)+'</div><span class="br-team">'+item.team+'</span></div>').join('')||'<div class="br-tabletitle">ไม่มี Issue ในกลุ่มนี้</div>';
+  el('save').disabled=saved;
+  el('save').textContent=saved?'บันทึกรอบที่ 09 แล้ว':'บันทึกรอบประชุมนี้…';
+  el('note').textContent=saved?'บันทึกตัวอย่างแล้ว · อาคาร A · 5 Issue':'ขอบเขตรอบปัจจุบัน · อาคาร A';
+ }
+ function persist(){window.openai?.setWidgetState?.({modelContent:{round,filter,saved}})?.catch(()=>{});}
+ function restore(state){
+  const data=state?.modelContent;
+  if(!data)return;
+  round=data.round==='12'?'12':'19';
+  filter=Number.isInteger(data.filter)&&data.filter>=0&&data.filter<groups.length?data.filter:-1;
+  saved=data.saved===true;
+  el('confirm').hidden=true;
+  render();
+ }
+ groups.forEach((label,i)=>{
+  const b=document.createElement('button');b.innerHTML='<strong></strong><span>'+label+'</span>';
+  b.onclick=()=>{filter=filter===i?-1:i;render();persist()};el('filters').append(b);
+ });
+ el('base').onchange=e=>{round=e.target.value;render();persist()};
+ el('all').onclick=()=>{filter=-1;render();persist();el('filters').firstElementChild.focus()};
+ el('save').onclick=()=>{el('confirm').hidden=false;el('cancel').focus()};
+ el('cancel').onclick=()=>{el('confirm').hidden=true;el('save').focus()};
+ el('ok').onclick=()=>{saved=true;el('confirm').hidden=true;render();persist();el('base').focus()};
+ render();restore(window.openai?.widgetState);
+ window.addEventListener('openai:set_globals',e=>restore(e.detail?.globals?.widgetState));
+})();
+</script>
+</body></html>

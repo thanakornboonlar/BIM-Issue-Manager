@@ -138,6 +138,7 @@ namespace BIMIssueManager.AddIn.Presentation
             _splitContainer.Panel1.Controls.Add(_issuesGrid);
             _splitContainer.Panel1.Controls.Add(_issueCardList);
             _splitContainer.Panel1.Controls.Add(CreateNwfSaveBanner());
+            _splitContainer.Panel1.Controls.Add(CreateAutoVerifyBanner());
             _splitContainer.Panel2.Controls.Add(CreateDetailsPanel());
 
             var statusStrip = new StatusStrip
@@ -364,6 +365,8 @@ namespace BIMIssueManager.AddIn.Presentation
             _exportButton.Margin = new Padding(0, 1, 3, 1);
             _toolbarSeparator = CreateToolbarSeparator();
             _dashboardButton.Margin = new Padding(0, 1, 3, 1);
+            _presentButton.Margin = new Padding(0, 1, 3, 1);
+            _toolTip.SetToolTip(_presentButton, Loc.Get("Presenter.Tip"));
 
             _toolbarMoreButton = new Button
             {
@@ -381,6 +384,7 @@ namespace BIMIssueManager.AddIn.Presentation
             _toolbarLeftFlow.Controls.Add(_exportButton);
             _toolbarLeftFlow.Controls.Add(_toolbarSeparator);
             _toolbarLeftFlow.Controls.Add(_dashboardButton);
+            _toolbarLeftFlow.Controls.Add(_presentButton);
             _toolbarLeftFlow.Controls.Add(_toolbarMoreButton);
 
             _toolsButton.Margin = new Padding(4, 1, 0, 1);
@@ -1324,6 +1328,7 @@ namespace BIMIssueManager.AddIn.Presentation
                 ArrangeDetailsBody(width < NarrowLayoutWidthThreshold);
                 UpdateDetailsContainerLayout();
                 UpdateNwfSaveBannerUi();
+                UpdateAutoVerifyBannerUi();
                 UpdateSplitContainerBounds();
             }
             finally
@@ -1594,6 +1599,147 @@ namespace BIMIssueManager.AddIn.Presentation
             }
         }
 
+        private Control CreateAutoVerifyBanner()
+        {
+            _autoVerifyBannerPanel = new Panel
+            {
+                BackColor = UiTheme.SuccessSoft,
+                Dock = DockStyle.Top,
+                Height = 32,
+                Margin = new Padding(0),
+                Padding = new Padding(8, 3, 8, 3),
+                Visible = false
+            };
+            _autoVerifyBannerPanel.Paint += (sender, args) =>
+            {
+                using (var pen = new Pen(UiTheme.Success))
+                {
+                    args.Graphics.DrawLine(
+                        pen,
+                        0,
+                        _autoVerifyBannerPanel.ClientSize.Height - 1,
+                        _autoVerifyBannerPanel.ClientSize.Width,
+                        _autoVerifyBannerPanel.ClientSize.Height - 1);
+                }
+            };
+
+            var layout = new TableLayoutPanel
+            {
+                BackColor = Color.Transparent,
+                ColumnCount = 2,
+                Dock = DockStyle.Fill,
+                Margin = new Padding(0),
+                RowCount = 1
+            };
+            layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
+            layout.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+
+            _autoVerifyBannerLabel = new Label
+            {
+                AutoEllipsis = true,
+                BackColor = Color.Transparent,
+                Dock = DockStyle.Fill,
+                Font = UiTheme.SmallBoldFont,
+                ForeColor = UiTheme.Success,
+                TextAlign = ContentAlignment.MiddleLeft,
+                UseMnemonic = false
+            };
+
+            var actions = new FlowLayoutPanel
+            {
+                AutoSize = true,
+                AutoSizeMode = AutoSizeMode.GrowAndShrink,
+                BackColor = Color.Transparent,
+                Dock = DockStyle.Fill,
+                FlowDirection = FlowDirection.RightToLeft,
+                Margin = new Padding(0),
+                Padding = new Padding(0, 1, 0, 1),
+                WrapContents = false
+            };
+
+            _autoVerifyDismissButton = new Button
+            {
+                Text = Loc.Get("AutoVerify.DismissButton"),
+                AutoSize = true,
+                Height = 22,
+                MinimumSize = new Size(52, 22),
+                Margin = new Padding(4, 0, 0, 0),
+                Padding = new Padding(6, 0, 6, 0),
+                UseMnemonic = false
+            };
+            UiTheme.StyleActionButton(_autoVerifyDismissButton);
+            _autoVerifyDismissButton.Font = UiTheme.MicroBoldFont;
+            _autoVerifyDismissButton.Click += (sender, args) =>
+            {
+                _autoVerifyDismissed = true;
+                UpdateAutoVerifyBannerUi();
+            };
+
+            _autoVerifyReviewButton = new Button
+            {
+                Text = Loc.Get("AutoVerify.ReviewButton"),
+                AutoSize = true,
+                Height = 22,
+                MinimumSize = new Size(78, 22),
+                Margin = new Padding(0),
+                Padding = new Padding(6, 0, 6, 0),
+                UseMnemonic = false
+            };
+            UiTheme.StylePrimaryButton(_autoVerifyReviewButton);
+            _autoVerifyReviewButton.BackColor = UiTheme.Success;
+            _autoVerifyReviewButton.FlatAppearance.BorderColor = UiTheme.Success;
+            _autoVerifyReviewButton.Font = UiTheme.MicroBoldFont;
+            _autoVerifyReviewButton.Click += (sender, args) => OpenAutoVerifyDialog();
+
+            actions.Controls.Add(_autoVerifyDismissButton);
+            actions.Controls.Add(_autoVerifyReviewButton);
+            layout.Controls.Add(_autoVerifyBannerLabel, 0, 0);
+            layout.Controls.Add(actions, 1, 0);
+            _autoVerifyBannerPanel.Controls.Add(layout);
+            return _autoVerifyBannerPanel;
+        }
+
+        private void UpdateAutoVerifyBannerUi()
+        {
+            if (_autoVerifyBannerPanel == null || IsControlDisposingOrDisposed())
+            {
+                return;
+            }
+
+            var count = _autoVerifyCandidates != null ? _autoVerifyCandidates.Count : 0;
+            if (count <= 0 || _autoVerifyDismissed || _database == null)
+            {
+                if (_autoVerifyBannerPanel.Visible)
+                {
+                    _autoVerifyBannerPanel.Visible = false;
+                }
+                return;
+            }
+
+            var width = GetCurrentResponsiveWidth();
+            var isCompact = width > 0 && width < 430;
+            if (_autoVerifyBannerLabel != null)
+            {
+                _autoVerifyBannerLabel.Text = isCompact
+                    ? Loc.Format("AutoVerify.BannerTextShort", count)
+                    : Loc.Format("AutoVerify.BannerText", count);
+            }
+            if (_autoVerifyReviewButton != null)
+            {
+                _autoVerifyReviewButton.Text = Loc.Get("AutoVerify.ReviewButton");
+            }
+            if (_autoVerifyDismissButton != null)
+            {
+                _autoVerifyDismissButton.Text = Loc.Get("AutoVerify.DismissButton");
+            }
+
+            if (!_autoVerifyBannerPanel.Visible)
+            {
+                _autoVerifyBannerPanel.Visible = true;
+            }
+            _autoVerifyBannerPanel.Invalidate();
+        }
+
         private int GetCurrentResponsiveWidth()
         {
             return ClientSize.Width > 0 ? ClientSize.Width : Width;
@@ -1664,7 +1810,8 @@ namespace BIMIssueManager.AddIn.Presentation
             {
                 ("import", _importButton),
                 ("export", _exportButton),
-                ("dashboard", _dashboardButton)
+                ("dashboard", _dashboardButton),
+                ("present", _presentButton)
             };
 
             var newGroupWidth = MeasureOverflowItemWidth(_newIssueGroup);
@@ -1774,6 +1921,16 @@ namespace BIMIssueManager.AddIn.Presentation
                             Enabled = _dashboardButton.Enabled
                         };
                         item.Click += DashboardButton_Click;
+                        _toolbarMoreMenu.Items.Add(item);
+                        break;
+                    }
+                    case "present":
+                    {
+                        var item = new ToolStripMenuItem(_presentButton.Text)
+                        {
+                            Enabled = _presentButton.Enabled
+                        };
+                        item.Click += PresentButton_Click;
                         _toolbarMoreMenu.Items.Add(item);
                         break;
                     }

@@ -41,6 +41,7 @@ namespace BIMIssueManager.AddIn.Presentation
         private readonly Button _logoChooseButton;
         private readonly Button _logoClearButton;
         private readonly CheckBox _includeImagesCheck;
+        private readonly CheckBox _includeBeforeAfterCheck;
         private readonly CheckBox _includeCustomFieldsCheck;
         private readonly CheckBox _includeCommentsCheck;
         private readonly CheckBox _includeAttachmentsCheck;
@@ -205,6 +206,8 @@ namespace BIMIssueManager.AddIn.Presentation
             };
 
             _includeImagesCheck = CreateSectionCheck("Report.IncludeImages", true);
+            _includeBeforeAfterCheck = CreateSectionCheck("Compare.ReportOption", false);
+            _includeBeforeAfterCheck.Margin = new Padding(16, 1, 0, 2);
             _includeCustomFieldsCheck = CreateSectionCheck("Report.IncludeCustomFields", true);
             _includeCommentsCheck = CreateSectionCheck("Report.IncludeComments", true);
             _includeAttachmentsCheck = CreateSectionCheck("Report.IncludeAttachments", true);
@@ -378,7 +381,15 @@ namespace BIMIssueManager.AddIn.Presentation
             _tplFullRadio.CheckedChanged += (s, e) => { if (_tplFullRadio.Checked) RebuildPrintPreview(); };
             _tplCardsRadio.CheckedChanged += (s, e) => { if (_tplCardsRadio.Checked) RebuildPrintPreview(); };
             _tplSummaryRadio.CheckedChanged += (s, e) => { if (_tplSummaryRadio.Checked) RebuildPrintPreview(); };
-            _includeImagesCheck.CheckedChanged += (s, e) => RebuildPrintPreview();
+            _includeImagesCheck.CheckedChanged += (s, e) =>
+            {
+                if (_includeBeforeAfterCheck != null)
+                {
+                    _includeBeforeAfterCheck.Enabled = _includeImagesCheck.Checked;
+                }
+                RebuildPrintPreview();
+            };
+            _includeBeforeAfterCheck.CheckedChanged += (s, e) => RebuildPrintPreview();
             _includeCustomFieldsCheck.CheckedChanged += (s, e) => RebuildPrintPreview();
             _includeCommentsCheck.CheckedChanged += (s, e) => RebuildPrintPreview();
             _includeAttachmentsCheck.CheckedChanged += (s, e) => RebuildPrintPreview();
@@ -516,6 +527,7 @@ namespace BIMIssueManager.AddIn.Presentation
                 Width = 300
             };
             secPanel.Controls.Add(_includeImagesCheck);
+            secPanel.Controls.Add(_includeBeforeAfterCheck);
             secPanel.Controls.Add(_includeCustomFieldsCheck);
             secPanel.Controls.Add(_includeCommentsCheck);
             secPanel.Controls.Add(_includeAttachmentsCheck);
@@ -702,6 +714,7 @@ namespace BIMIssueManager.AddIn.Presentation
                 PreparedBy = _preparedByTextBox.Text,
                 LogoPath = _logoPath,
                 IncludeImages = _includeImagesCheck.Checked,
+                IncludeBeforeAfterImages = _includeImagesCheck.Checked && _includeBeforeAfterCheck.Checked,
                 IncludeCustomFields = _includeCustomFieldsCheck.Checked,
                 IncludeComments = _includeCommentsCheck.Checked,
                 IncludeAttachments = _includeAttachmentsCheck.Checked,

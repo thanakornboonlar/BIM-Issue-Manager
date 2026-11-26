@@ -28,6 +28,7 @@ namespace BIMIssueManager.AddIn.Domain
         public string PreparedBy { get; set; } = string.Empty;
         public string LogoPath { get; set; } = string.Empty;
         public bool IncludeImages { get; set; } = true;
+        public bool IncludeBeforeAfterImages { get; set; }
         public bool IncludeCustomFields { get; set; } = true;
         public bool IncludeComments { get; set; } = true;
         public bool IncludeAttachments { get; set; } = true;
@@ -38,6 +39,7 @@ namespace BIMIssueManager.AddIn.Domain
     {
         public Issue Issue { get; }
         public byte[] PrimaryImageBytes { get; }
+        public byte[] SecondaryImageBytes { get; }
         public IList<KeyValuePair<string, string>> CustomFieldValues { get; }
         public IssueComment LatestComment { get; }
         public IList<IssueAttachment> Attachments { get; }
@@ -49,10 +51,12 @@ namespace BIMIssueManager.AddIn.Domain
             IList<KeyValuePair<string, string>> customFieldValues,
             IssueComment latestComment,
             IList<IssueAttachment> attachments,
-            string assigneeDisplay = null)
+            string assigneeDisplay = null,
+            byte[] secondaryImageBytes = null)
         {
             Issue = issue ?? throw new ArgumentNullException(nameof(issue));
             PrimaryImageBytes = primaryImageBytes;
+            SecondaryImageBytes = secondaryImageBytes;
             CustomFieldValues = customFieldValues ?? new List<KeyValuePair<string, string>>();
             LatestComment = latestComment;
             Attachments = attachments ?? new List<IssueAttachment>();

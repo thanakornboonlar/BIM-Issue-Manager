@@ -69,6 +69,13 @@ namespace BIMIssueManager.AddIn.Presentation
         private Button _nwfBannerSaveButton;
         private Button _nwfBannerPauseButton;
         private NwfAutoSaveCoordinator _nwfAutoSaveCoordinator;
+        private Panel _autoVerifyBannerPanel;
+        private Label _autoVerifyBannerLabel;
+        private Button _autoVerifyReviewButton;
+        private Button _autoVerifyDismissButton;
+        private IList<AutoVerifyClashCandidate> _autoVerifyCandidates;
+        private bool _autoVerifyDismissed;
+        private MeetingPresenterForm _presenterForm;
         private int _openModalDialogCount;
         private TableLayoutPanel _toolbarBar;
         private FlowLayoutPanel _filterOptionsRow;
@@ -106,6 +113,7 @@ namespace BIMIssueManager.AddIn.Presentation
         private readonly Button _exportButton;
         private ContextMenuStrip _exportMenu;
         private readonly Button _dashboardButton;
+        private readonly Button _presentButton;
         private readonly ActivityBellButton _activityBellButton;
         private readonly Button _toolsButton;
         private ContextMenuStrip _toolsMenu;
@@ -377,6 +385,11 @@ namespace BIMIssueManager.AddIn.Presentation
             _dashboardButton = new Button
             {
                 Text = Loc.Get("Toolbar.Dashboard"),
+                AutoSize = true
+            };
+            _presentButton = new Button
+            {
+                Text = Loc.Get("Presenter.Button"),
                 AutoSize = true
             };
             _activityBellButton = new ActivityBellButton();
@@ -675,6 +688,7 @@ namespace BIMIssueManager.AddIn.Presentation
                 ConfigureOneDriveAutoSync();
                 _nwfAutoSaveCoordinator?.RefreshDocumentContext(document?.FileName);
                 UpdateNwfSaveBannerUi();
+                RefreshAutoVerifyBanner(resetDismiss: true);
             }
             catch (Exception ex)
             {
@@ -894,6 +908,9 @@ namespace BIMIssueManager.AddIn.Presentation
             try { IssuePinOverlayStore.Clear(); } catch { }
             DisposeOneDriveAutoSync();
             _nwfAutoSaveCoordinator?.Reset();
+            try { _presenterForm?.Close(); _presenterForm = null; } catch { }
+            _autoVerifyCandidates = null;
+            _autoVerifyDismissed = false;
             WatchDocumentSaves(null);
             try { _database?.Dispose(); } catch { }
             _database = null;
@@ -938,6 +955,7 @@ namespace BIMIssueManager.AddIn.Presentation
                     "กรุณาเปิดไฟล์โมเดล Navisworks เพื่อจัดการประเด็น");
             }
             SetDocumentControlsEnabled(false);
+            UpdateAutoVerifyBannerUi();
             RefreshSavedViewsBar();
             UpdateBatchBarState();
             ShowSelectedIssue();
@@ -1136,6 +1154,7 @@ namespace BIMIssueManager.AddIn.Presentation
             if (_importButton != null) _importButton.Enabled = canWrite;
             if (_exportButton != null) _exportButton.Enabled = true;
             if (_dashboardButton != null) _dashboardButton.Enabled = true;
+            if (_presentButton != null) _presentButton.Enabled = true;
             if (_activityBellButton != null) _activityBellButton.Enabled = true;
             if (_toolsButton != null) _toolsButton.Enabled = true;
             if (_refreshButton != null) _refreshButton.Enabled = true;
@@ -1410,6 +1429,8 @@ namespace BIMIssueManager.AddIn.Presentation
                 }
 
                 UpdateNwfSaveBannerUi();
+                UpdateAutoVerifyBannerUi();
+                try { _presenterForm?.ApplyLocalization(); } catch { }
 
                 _issueCardList?.Invalidate();
 
@@ -1452,6 +1473,7 @@ namespace BIMIssueManager.AddIn.Presentation
             _importButton.Text = Loc.Get("Toolbar.Import");
             _exportButton.Text = Loc.Get("Toolbar.Export");
             _dashboardButton.Text = Loc.Get("Toolbar.Dashboard");
+            _presentButton.Text = Loc.Get("Presenter.Button");
             UpdateActivityButtonBadge();
             if (_toolsButton != null)
             {
@@ -1498,6 +1520,7 @@ namespace BIMIssueManager.AddIn.Presentation
             SetTip(_importButton, "Tip.Import");
             SetTip(_exportButton, "Tip.Export");
             SetTip(_dashboardButton, "Tip.Dashboard");
+            SetTip(_presentButton, "Presenter.Tip");
             SetTip(_viewMenuButton, "Tip.ViewMenu");
             SetTip(_refreshButton, "Tip.Refresh");
             SetTip(_toolbarMoreButton, "Tip.ToolbarMore");
@@ -1623,6 +1646,8 @@ namespace BIMIssueManager.AddIn.Presentation
                 try { DisposeOneDriveAutoSync(); } catch { }
                 try { _nwfAutoSaveCoordinator?.Dispose(); } catch { }
                 _nwfAutoSaveCoordinator = null;
+                try { _presenterForm?.Dispose(); } catch { }
+                _presenterForm = null;
                 try
                 {
                     if (!Environment.HasShutdownStarted && _clashHighlightService.HasActiveOverride)
@@ -1671,6 +1696,7 @@ namespace BIMIssueManager.AddIn.Presentation
                 _attemptedElementIdBackfillIds.Clear();
                 ReloadIssues();
                 TryBackfillMissingClashElementIdsOnUiThread();
+                RefreshAutoVerifyBanner(resetDismiss: true);
                 var coordinator = _oneDriveSyncCoordinator;
                 if (coordinator != null)
                 {
@@ -1689,6 +1715,7 @@ namespace BIMIssueManager.AddIn.Presentation
             _importButton.Click += ImportButton_Click;
             _exportButton.Click += ExportButton_Click;
             _dashboardButton.Click += DashboardButton_Click;
+            _presentButton.Click += PresentButton_Click;
             _activityBellButton.Click += ActivityButton_Click;
             _toolsButton.Click += ToolsButton_Click;
             _viewMenuButton.Click += ViewMenuButton_Click;
@@ -1726,6 +1753,7 @@ namespace BIMIssueManager.AddIn.Presentation
             UiTheme.StyleActionButton(_importButton);
             UiTheme.StyleActionButton(_exportButton);
             UiTheme.StyleActionButton(_dashboardButton);
+            UiTheme.StyleActionButton(_presentButton);
             UiTheme.StyleActionButton(_toolsButton);
             _toolsButton.AutoSize = false;
             _toolsButton.Size = new Size(34, 28);
@@ -1770,6 +1798,8 @@ namespace BIMIssueManager.AddIn.Presentation
             var editItem = _issueContextMenu.Items.Add(Loc.Get("Action.Edit"), null, EditButton_Click);
             var historyItem = _issueContextMenu.Items.Add(Loc.Get("Action.History"), null, HistoryButton_Click);
             var imagesItem = _issueContextMenu.Items.Add(Loc.Get("Action.ManageImages"), null, IssueImagesButton_Click);
+            var presentFromHereItem = _issueContextMenu.Items.Add(Loc.Get("Presenter.MenuFromHere"));
+            presentFromHereItem.Click += (sender, args) => OpenPresenterMode((_bindingSource.Current as Issue)?.Id);
 
             _issueContextMenu.Items.Add(new ToolStripSeparator());
             var saveViewpointItem = _issueContextMenu.Items.Add(Loc.Get("Action.SaveViewpoint"), null, SaveViewpointButton_Click);
@@ -1869,6 +1899,7 @@ namespace BIMIssueManager.AddIn.Presentation
                 editItem.Enabled = canMutate;
                 historyItem.Enabled = _database != null;
                 imagesItem.Enabled = _database != null && _imageService != null;
+                presentFromHereItem.Enabled = _database != null && _bindingSource.Count > 0;
                 saveViewpointItem.Enabled = canMutate;
                 deleteItem.Enabled = canDeleteIssue;
                 publishItem.Visible = !currentIssue.IsPublished;
@@ -3589,6 +3620,10 @@ namespace BIMIssueManager.AddIn.Presentation
                     ApplyFilters(selectedIssueId);
                     RefreshSavedViewsBar();
                     UpdateActivityButtonBadge();
+                    if (_presenterForm != null && !_presenterForm.IsDisposed)
+                    {
+                        _presenterForm.RefreshCurrentList();
+                    }
                 }
                 finally
                 {
@@ -3874,6 +3909,354 @@ namespace BIMIssueManager.AddIn.Presentation
             }
         }
 
+        private void PresentButton_Click(object sender, EventArgs e)
+        {
+            OpenPresenterMode((_bindingSource.Current as Issue)?.Id);
+        }
+
+        private void OpenPresenterMode(Guid? startIssueId = null)
+        {
+            if (_database == null)
+            {
+                AttachToActiveDocument();
+                if (_database == null)
+                {
+                    MessageBox.Show(
+                        this,
+                        Loc.Text(
+                            "Please open a Navisworks model before starting Presentation Mode.",
+                            "กรุณาเปิดไฟล์โมเดล Navisworks ก่อนเริ่มโหมดนำเสนอประชุม"),
+                        Loc.Get("Common.AppTitle"),
+                        MessageBoxButtons.OK,
+                        MessageBoxIcon.Information);
+                    return;
+                }
+            }
+
+            if (_presenterForm != null && !_presenterForm.IsDisposed)
+            {
+                _presenterForm.RefreshCurrentList(startIssueId, triggerNavigate: startIssueId.HasValue);
+                if (!(_presenterForm.Visible))
+                {
+                    _presenterForm.PositionNearControl(this);
+                    _presenterForm.Show(FindForm());
+                }
+                _presenterForm.BringToFront();
+                return;
+            }
+
+            _presenterForm = new MeetingPresenterForm(
+                getIssues: () => (_bindingSource?.DataSource as IEnumerable<Issue>)?.ToList() ?? SortIssues(GetFilteredIssues()).ToList(),
+                navigateAndIsolate: NavigatePresenterToIssue,
+                isolateOnlyAction: IsolatePresenterIssue,
+                canChangeStatus: issue => issue != null && _database != null && !_database.IsReadOnly && CanCurrentUserChangeIssueStatus(issue),
+                tryUpdateStatus: (issue, status) =>
+                {
+                    if (issue == null || _database == null || !EnsureDatabaseWritable() || !CanCurrentUserChangeIssueStatus(issue))
+                    {
+                        return false;
+                    }
+                    QuickUpdateIssueStatusOrPriority(issue, status, null);
+                    return true;
+                },
+                tryPostComment: (issue, note) =>
+                {
+                    if (issue == null || _database == null || !EnsureDatabaseWritable() || string.IsNullOrWhiteSpace(note))
+                    {
+                        return false;
+                    }
+                    RunStorageAction(() =>
+                    {
+                        try
+                        {
+                            _database.AddComment(issue.Id, note.Trim(), Loc.ResolveActorName());
+                        }
+                        finally
+                        {
+                            ReloadIssues(issue.Id);
+                        }
+                    });
+                    return true;
+                },
+                getImageCount: issue => (issue == null || _imageService == null) ? 0 : _imageService.GetIssueImages(issue.Id).Count,
+                openImagesOrCompare: OpenPresenterCompareOrImages,
+                isReadOnly: () => _database == null || _database.IsReadOnly,
+                startIssueId: startIssueId);
+
+            _presenterForm.FormClosed += (s, args) => { _presenterForm = null; };
+            _presenterForm.PositionNearControl(this);
+            _presenterForm.Show(FindForm());
+        }
+
+        private void SelectIssueInList(Guid issueId)
+        {
+            if (_bindingSource?.DataSource is IList<Issue> list)
+            {
+                for (var i = 0; i < list.Count; i++)
+                {
+                    if (list[i] != null && list[i].Id == issueId)
+                    {
+                        if (_bindingSource.Position != i)
+                        {
+                            _bindingSource.Position = i;
+                        }
+                        SyncCardListSelection();
+                        ScrollSelectionIntoView(i);
+                        ShowSelectedIssue();
+                        break;
+                    }
+                }
+            }
+        }
+
+        private void NavigatePresenterToIssue(Issue issue, bool isolate)
+        {
+            if (issue == null)
+            {
+                return;
+            }
+
+            SelectIssueInList(issue.Id);
+            var document = GetActiveDocumentForModel();
+            if (document == null)
+            {
+                return;
+            }
+
+            if (Guid.TryParse(issue.ViewpointReference, out var viewpointId))
+            {
+                try
+                {
+                    var savedViewpoint = document.SavedViewpoints.ResolveGuid(viewpointId) as SavedViewpoint;
+                    if (savedViewpoint != null && document.ActiveView != null)
+                    {
+                        if (_clashHighlightService.HasActiveOverride && _clashHighlightService.ActiveIssueId != issue.Id)
+                        {
+                            _clashHighlightService.Clear(document);
+                            UpdateClashOverrideButtons(issue);
+                        }
+
+                        document.SavedViewpoints.CurrentSavedViewpoint = savedViewpoint;
+                        document.ActiveView.CopyViewpointFrom(savedViewpoint.Viewpoint, ViewChange.JumpCut);
+                    }
+                }
+                catch
+                {
+                }
+            }
+
+            if (isolate && ClashHighlightService.CanHighlightIssue(issue))
+            {
+                try
+                {
+                    var mode = Loc.GetCurrentSettings().DefaultClashIsolateMode;
+                    _clashHighlightService.ApplyState(
+                        document,
+                        issue,
+                        highlight: false,
+                        isolate: true,
+                        isolateMode: mode,
+                        out _);
+                    UpdateClashOverrideButtons(issue);
+                }
+                catch
+                {
+                }
+            }
+            else if (!isolate && _clashHighlightService.HasActiveOverride)
+            {
+                try
+                {
+                    _clashHighlightService.Clear(document);
+                    UpdateClashOverrideButtons(issue);
+                }
+                catch
+                {
+                }
+            }
+        }
+
+        private void IsolatePresenterIssue(Issue issue)
+        {
+            if (issue == null || !ClashHighlightService.CanHighlightIssue(issue))
+            {
+                return;
+            }
+
+            var document = GetActiveDocumentForModel();
+            if (document == null)
+            {
+                return;
+            }
+
+            try
+            {
+                var mode = Loc.GetCurrentSettings().DefaultClashIsolateMode;
+                _clashHighlightService.ApplyState(
+                    document,
+                    issue,
+                    highlight: false,
+                    isolate: true,
+                    isolateMode: mode,
+                    out _);
+                UpdateClashOverrideButtons(issue);
+            }
+            catch
+            {
+            }
+        }
+
+        private void OpenPresenterCompareOrImages(Issue issue)
+        {
+            if (issue == null || _database == null || _imageService == null)
+            {
+                return;
+            }
+
+            var images = _imageService.GetIssueImages(issue.Id);
+            if (images.Count >= 2)
+            {
+                var canApprove = !_database.IsReadOnly
+                    && CanCurrentUserChangeIssueStatus(issue)
+                    && issue.Status != IssueStatus.Closed;
+                var approveClose = false;
+                _openModalDialogCount++;
+                try
+                {
+                    using (var dialog = new BeforeAfterImageCompareForm(issue, images, _imageService, canApprove))
+                    {
+                        dialog.ShowDialog(this);
+                        approveClose = dialog.ApproveAndCloseRequested;
+                    }
+                }
+                finally
+                {
+                    _openModalDialogCount = Math.Max(0, _openModalDialogCount - 1);
+                }
+
+                if (approveClose && canApprove)
+                {
+                    QuickUpdateIssueStatusOrPriority(issue, IssueStatus.Closed, null);
+                }
+                return;
+            }
+
+            OpenIssueImages(issue, viewOnly: _database.IsReadOnly);
+        }
+
+        private void RefreshAutoVerifyBanner(bool resetDismiss)
+        {
+            if (resetDismiss)
+            {
+                _autoVerifyDismissed = false;
+            }
+
+            var document = GetActiveDocumentForModel(false);
+            if (_database == null || document == null || document.IsClear)
+            {
+                _autoVerifyCandidates = null;
+                UpdateAutoVerifyBannerUi();
+                return;
+            }
+
+            try
+            {
+                _autoVerifyCandidates = ClashAutoVerifyService.FindResolvedOpenIssues(
+                    document,
+                    _database,
+                    CanCurrentUserChangeIssueStatus,
+                    requirePhotoDefaultSelection: true);
+            }
+            catch
+            {
+                _autoVerifyCandidates = null;
+            }
+
+            UpdateAutoVerifyBannerUi();
+        }
+
+        private void OpenAutoVerifyDialog()
+        {
+            if (_database == null)
+            {
+                AttachToActiveDocument();
+                if (_database == null)
+                {
+                    MessageBox.Show(
+                        this,
+                        Loc.Text(
+                            "Please open a Navisworks model before verifying resolved clashes.",
+                            "กรุณาเปิดไฟล์โมเดล Navisworks ก่อนตรวจสอบ Clash ที่แก้ไขแล้ว"),
+                        Loc.Get("Common.AppTitle"),
+                        MessageBoxButtons.OK,
+                        MessageBoxIcon.Information);
+                    return;
+                }
+            }
+
+            var document = GetActiveDocumentForModel(false);
+            if (document == null || document.IsClear)
+            {
+                return;
+            }
+
+            var candidates = ClashAutoVerifyService.FindResolvedOpenIssues(
+                document,
+                _database,
+                CanCurrentUserChangeIssueStatus,
+                requirePhotoDefaultSelection: true);
+            _autoVerifyCandidates = candidates;
+            UpdateAutoVerifyBannerUi();
+
+            if (candidates.Count == 0)
+            {
+                MessageBox.Show(
+                    this,
+                    Loc.Get("AutoVerify.NoCandidates"),
+                    Loc.Get("Common.AppTitle"),
+                    MessageBoxButtons.OK,
+                    MessageBoxIcon.Information);
+                return;
+            }
+
+            _openModalDialogCount++;
+            try
+            {
+                using (var dialog = new AutoVerifyClashForm(_database, _imageService, candidates))
+                {
+                    if (dialog.ShowDialog(this) == DialogResult.OK && dialog.ClosedCount > 0)
+                    {
+                        foreach (var closed in dialog.ClosedIssues)
+                        {
+                            TrySyncIssueToClashDetective(closed);
+                        }
+
+                        ReloadIssues();
+                        RefreshAutoVerifyBanner(resetDismiss: true);
+
+                        if (_statusInfoLabel != null)
+                        {
+                            _statusInfoLabel.Text = Loc.Format("AutoVerify.ClosedSummary", dialog.ClosedCount);
+                        }
+
+                        var coordinator = _oneDriveSyncCoordinator;
+                        if (coordinator != null)
+                        {
+                            System.Threading.Tasks.Task.Run(() =>
+                            {
+                                try { coordinator.SyncNow(false); }
+                                catch { }
+                            });
+                        }
+                    }
+                }
+            }
+            finally
+            {
+                _openModalDialogCount = Math.Max(0, _openModalDialogCount - 1);
+            }
+        }
+
         private void ActivityButton_Click(object sender, EventArgs e)
         {
             ToggleActivityPopover();
@@ -4141,6 +4524,12 @@ namespace BIMIssueManager.AddIn.Presentation
 
             var syncClashItem = _toolsMenu.Items.Add(Loc.Get("Menu.Tools.SyncClash"));
             syncClashItem.Click += SyncClashButton_Click;
+
+            var verifyClashesItem = _toolsMenu.Items.Add(Loc.Get("AutoVerify.MenuVerify"));
+            verifyClashesItem.Click += (sender, args) => OpenAutoVerifyDialog();
+
+            var presentModeItem = _toolsMenu.Items.Add(Loc.Get("Presenter.MenuStart"));
+            presentModeItem.Click += PresentButton_Click;
 
             var teamSyncItem = _toolsMenu.Items.Add(Loc.Get("Menu.Tools.TeamSync"));
             teamSyncItem.Click += (sender, args) => OpenTeamSyncDialog();
@@ -5016,6 +5405,7 @@ namespace BIMIssueManager.AddIn.Presentation
                     {
                         ReloadIssues();
                         _nwfAutoSaveCoordinator?.MarkUnscopedPending();
+                        RefreshAutoVerifyBanner(resetDismiss: false);
                     }
                 }
             }
@@ -8629,16 +9019,26 @@ namespace BIMIssueManager.AddIn.Presentation
             try
             {
                 var canSwitchToManage = _database != null && !_database.IsReadOnly;
+                var canApproveAndClose = canSwitchToManage && CanCurrentUserChangeIssueStatus(issue) && issue.Status != IssueStatus.Closed;
                 var shouldReload = !viewOnly;
+                var approveClose = false;
                 using (var dialog = new IssueImagesForm(
                     issue,
                     _modelKey,
                     _imageService,
                     viewOnly,
-                    canSwitchToManage))
+                    canSwitchToManage,
+                    canApproveAndClose))
                 {
                     dialog.ShowDialog(this);
                     shouldReload = shouldReload || dialog.EnteredManageMode;
+                    approveClose = dialog.ApproveAndCloseRequested;
+                }
+
+                if (approveClose && canApproveAndClose)
+                {
+                    QuickUpdateIssueStatusOrPriority(issue, IssueStatus.Closed, null);
+                    return;
                 }
 
                 if (shouldReload)
