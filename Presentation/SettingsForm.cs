@@ -23,6 +23,10 @@ namespace BIMIssueManager.AddIn.Presentation
 
         private AppLanguage _selectedLanguage;
         private DateCalendarMode _selectedDateMode;
+        private bool _selectedShowUnsavedNwfReminder;
+        private bool _selectedAutoSaveNwfEnabled;
+        private NwfAutoSaveMode _selectedAutoSaveNwfMode;
+        private bool _selectedAutoSaveEditorDraft;
         private string _selectedUserDisplayName;
         private string _selectedUserEmail;
         private string _selectedUserRole;
@@ -71,6 +75,15 @@ namespace BIMIssueManager.AddIn.Presentation
         private Label _userDisplayNameLabel;
         private TextBox _userDisplayNameTextBox;
         private Label _userDisplayNameHintLabel;
+        private Label _nwfSaveSectionLabel;
+        private CheckBox _autoSaveEditorDraftCheckBox;
+#if !BIM_REVIT_ADDIN
+        private CheckBox _showUnsavedNwfReminderCheckBox;
+        private CheckBox _autoSaveNwfEnabledCheckBox;
+        private Label _autoSaveNwfDelayLabel;
+        private ComboBox _autoSaveNwfModeComboBox;
+        private Label _autoSaveNwfHintLabel;
+#endif
         private Label _previewSectionLabel;
         private PillLabel _previewStatusPill;
         private PillLabel _previewPriorityPill;
@@ -168,6 +181,10 @@ namespace BIMIssueManager.AddIn.Presentation
             AppSettings current = Loc.GetCurrentSettings();
             _selectedLanguage = current.Language;
             _selectedDateMode = current.DateCalendarMode;
+            _selectedShowUnsavedNwfReminder = current.ShowUnsavedNwfReminder;
+            _selectedAutoSaveNwfEnabled = current.AutoSaveNwfEnabled;
+            _selectedAutoSaveNwfMode = current.AutoSaveNwfMode;
+            _selectedAutoSaveEditorDraft = current.AutoSaveEditorDraft;
             _selectedUserDisplayName = current.UserDisplayName ?? string.Empty;
             _selectedUserEmail = current.UserEmail ?? string.Empty;
             _selectedUserRole = current.UserRole ?? string.Empty;
@@ -195,7 +212,7 @@ namespace BIMIssueManager.AddIn.Presentation
             MaximizeBox = false;
             MinimizeBox = false;
             Width = 760;
-            Height = 672;
+            Height = 760;
             DoubleBuffered = true;
             UiTheme.ApplyForm(this);
 
@@ -382,6 +399,10 @@ namespace BIMIssueManager.AddIn.Presentation
                 var next = Loc.GetCurrentSettings().Clone();
                 next.Language = _selectedLanguage;
                 next.DateCalendarMode = _selectedDateMode;
+                next.ShowUnsavedNwfReminder = _selectedShowUnsavedNwfReminder;
+                next.AutoSaveNwfEnabled = _selectedAutoSaveNwfEnabled;
+                next.AutoSaveNwfMode = _selectedAutoSaveNwfMode;
+                next.AutoSaveEditorDraft = _selectedAutoSaveEditorDraft;
                 next.UserDisplayName = (_teamDisplayNameTextBox?.Text ?? _userDisplayNameTextBox?.Text ?? _selectedUserDisplayName ?? string.Empty).Trim();
                 next.UserEmail = (_selfEmailTextBox?.Text ?? _selectedUserEmail ?? string.Empty).Trim();
                 next.UserRole = (_selfRoleComboBox?.Text ?? _selectedUserRole ?? string.Empty).Trim();
@@ -442,17 +463,23 @@ namespace BIMIssueManager.AddIn.Presentation
 
         private void BuildGeneralTab(TabPage page)
         {
+            page.AutoScroll = true;
             var layout = new TableLayoutPanel
             {
                 BackColor = UiTheme.Canvas,
                 ColumnCount = 1,
                 Dock = DockStyle.Fill,
-                RowCount = 4
+                RowCount = 5
             };
             layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
-            layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 128f));
-            layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 94f));
-            layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 96f));
+            layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 114f));
+            layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 80f));
+            layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 86f));
+#if BIM_REVIT_ADDIN
+            layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 66f));
+#else
+            layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 140f));
+#endif
             layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100f));
 
             // 1. Language section
@@ -636,7 +663,153 @@ namespace BIMIssueManager.AddIn.Presentation
             userStack.SetColumnSpan(_userDisplayNameHintLabel, 2);
             userContainer.Controls.Add(userStack, 0, 1);
 
-            // 4. Live preview section
+            // 4. Unsaved Viewpoint Reminder, Auto-Save & Draft Recovery section
+            var nwfCard = CreateSectionCard(out _nwfSaveSectionLabel, out TableLayoutPanel nwfContainer);
+            var nwfStack = new TableLayoutPanel
+            {
+                BackColor = UiTheme.Surface,
+                ColumnCount = 1,
+                Dock = DockStyle.Fill,
+                Margin = new Padding(0, 2, 0, 0),
+#if BIM_REVIT_ADDIN
+                RowCount = 1
+#else
+                RowCount = 4
+#endif
+            };
+            nwfStack.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
+
+            _autoSaveEditorDraftCheckBox = new CheckBox
+            {
+                AutoSize = true,
+                Checked = _selectedAutoSaveEditorDraft,
+                Dock = DockStyle.Fill,
+                Font = UiTheme.BodyFont,
+                ForeColor = UiTheme.Ink,
+                UseMnemonic = false
+            };
+            _autoSaveEditorDraftCheckBox.CheckedChanged += (sender, args) =>
+            {
+                if (!_updatingDisplayControls)
+                {
+                    _selectedAutoSaveEditorDraft = _autoSaveEditorDraftCheckBox.Checked;
+                }
+            };
+
+#if BIM_REVIT_ADDIN
+            nwfStack.RowStyles.Add(new RowStyle(SizeType.Percent, 100f));
+            nwfStack.Controls.Add(_autoSaveEditorDraftCheckBox, 0, 0);
+#else
+            nwfStack.RowStyles.Add(new RowStyle(SizeType.Absolute, 23f));
+            nwfStack.RowStyles.Add(new RowStyle(SizeType.Absolute, 28f));
+            nwfStack.RowStyles.Add(new RowStyle(SizeType.Absolute, 23f));
+            nwfStack.RowStyles.Add(new RowStyle(SizeType.Percent, 100f));
+
+            _showUnsavedNwfReminderCheckBox = new CheckBox
+            {
+                AutoSize = true,
+                Checked = _selectedShowUnsavedNwfReminder,
+                Dock = DockStyle.Fill,
+                Font = UiTheme.BodyFont,
+                ForeColor = UiTheme.Ink,
+                UseMnemonic = false
+            };
+            _showUnsavedNwfReminderCheckBox.CheckedChanged += (sender, args) =>
+            {
+                if (!_updatingDisplayControls)
+                {
+                    _selectedShowUnsavedNwfReminder = _showUnsavedNwfReminderCheckBox.Checked;
+                }
+            };
+
+            var autoSaveRow = new TableLayoutPanel
+            {
+                BackColor = UiTheme.Surface,
+                ColumnCount = 3,
+                Dock = DockStyle.Fill,
+                Margin = new Padding(0),
+                RowCount = 1
+            };
+            autoSaveRow.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+            autoSaveRow.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+            autoSaveRow.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
+
+            _autoSaveNwfEnabledCheckBox = new CheckBox
+            {
+                AutoSize = true,
+                Checked = _selectedAutoSaveNwfEnabled,
+                Dock = DockStyle.Fill,
+                Font = UiTheme.BodyFont,
+                ForeColor = UiTheme.Ink,
+                Margin = new Padding(0, 2, 12, 0),
+                UseMnemonic = false
+            };
+            _autoSaveNwfDelayLabel = new Label
+            {
+                AutoSize = true,
+                Dock = DockStyle.Fill,
+                Font = UiTheme.SmallFont,
+                ForeColor = UiTheme.Ink2,
+                Margin = new Padding(0, 4, 6, 0),
+                TextAlign = ContentAlignment.MiddleLeft,
+                UseMnemonic = false
+            };
+            _autoSaveNwfModeComboBox = new ComboBox
+            {
+                DropDownStyle = ComboBoxStyle.DropDownList,
+                Font = UiTheme.BodyFont,
+                Margin = new Padding(0, 2, 0, 0),
+                Width = 175
+            };
+            UiTheme.StyleInput(_autoSaveNwfModeComboBox);
+            _autoSaveNwfEnabledCheckBox.CheckedChanged += (sender, args) =>
+            {
+                if (!_updatingDisplayControls)
+                {
+                    _selectedAutoSaveNwfEnabled = _autoSaveNwfEnabledCheckBox.Checked;
+                }
+                if (_autoSaveNwfModeComboBox != null)
+                {
+                    _autoSaveNwfModeComboBox.Enabled = _selectedAutoSaveNwfEnabled;
+                }
+                if (_autoSaveNwfDelayLabel != null)
+                {
+                    _autoSaveNwfDelayLabel.Enabled = _selectedAutoSaveNwfEnabled;
+                }
+            };
+            _autoSaveNwfModeComboBox.SelectedIndexChanged += (sender, args) =>
+            {
+                if (!_updatingDisplayControls
+                    && _autoSaveNwfModeComboBox.SelectedIndex >= 0
+                    && _autoSaveNwfModeComboBox.SelectedIndex <= (int)NwfAutoSaveMode.BatchOnly)
+                {
+                    _selectedAutoSaveNwfMode = (NwfAutoSaveMode)_autoSaveNwfModeComboBox.SelectedIndex;
+                }
+            };
+
+            autoSaveRow.Controls.Add(_autoSaveNwfEnabledCheckBox, 0, 0);
+            autoSaveRow.Controls.Add(_autoSaveNwfDelayLabel, 1, 0);
+            autoSaveRow.Controls.Add(_autoSaveNwfModeComboBox, 2, 0);
+
+            _autoSaveNwfHintLabel = new Label
+            {
+                AutoEllipsis = true,
+                Dock = DockStyle.Fill,
+                Font = UiTheme.SmallFont,
+                ForeColor = UiTheme.Ink3,
+                Margin = new Padding(2, 2, 0, 0),
+                TextAlign = ContentAlignment.MiddleLeft,
+                UseMnemonic = false
+            };
+
+            nwfStack.Controls.Add(_showUnsavedNwfReminderCheckBox, 0, 0);
+            nwfStack.Controls.Add(autoSaveRow, 0, 1);
+            nwfStack.Controls.Add(_autoSaveEditorDraftCheckBox, 0, 2);
+            nwfStack.Controls.Add(_autoSaveNwfHintLabel, 0, 3);
+#endif
+            nwfContainer.Controls.Add(nwfStack, 0, 1);
+
+            // 5. Live preview section
             var previewCard = CreateSectionCard(out _previewSectionLabel, out TableLayoutPanel previewContainer);
             var previewFlow = new FlowLayoutPanel
             {
@@ -666,7 +839,8 @@ namespace BIMIssueManager.AddIn.Presentation
             layout.Controls.Add(langCard, 0, 0);
             layout.Controls.Add(dateCard, 0, 1);
             layout.Controls.Add(userCard, 0, 2);
-            layout.Controls.Add(previewCard, 0, 3);
+            layout.Controls.Add(nwfCard, 0, 3);
+            layout.Controls.Add(previewCard, 0, 4);
             page.Controls.Add(layout);
         }
 
@@ -2360,6 +2534,18 @@ namespace BIMIssueManager.AddIn.Presentation
             _dateSectionLabel.Text = dict["Settings.DateSection"];
             _userSectionLabel.Text = dict["Settings.UserSection"];
             _userDisplayNameLabel.Text = dict["Settings.UserDisplayNameLabel"];
+            if (_nwfSaveSectionLabel != null) _nwfSaveSectionLabel.Text = dict["Settings.NwfSaveSection"];
+            if (_autoSaveEditorDraftCheckBox != null) _autoSaveEditorDraftCheckBox.Text = dict["Settings.AutoSaveEditorDraft"];
+#if !BIM_REVIT_ADDIN
+            if (_showUnsavedNwfReminderCheckBox != null) _showUnsavedNwfReminderCheckBox.Text = dict["Settings.ShowUnsavedNwfReminder"];
+            if (_autoSaveNwfEnabledCheckBox != null) _autoSaveNwfEnabledCheckBox.Text = dict["Settings.AutoSaveNwfEnabled"];
+            if (_autoSaveNwfDelayLabel != null)
+            {
+                _autoSaveNwfDelayLabel.Text = dict["Settings.AutoSaveNwfDelayLabel"];
+                _autoSaveNwfDelayLabel.Enabled = _selectedAutoSaveNwfEnabled;
+            }
+            if (_autoSaveNwfHintLabel != null) _autoSaveNwfHintLabel.Text = dict["Settings.AutoSaveNwfHint"];
+#endif
             _previewSectionLabel.Text = dict["Settings.PreviewSection"];
             _gregorianRadio.Text = dict["Settings.DateGregorian"];
             _thaiBeRadio.Text = dict["Settings.DateThaiBE"];
@@ -2419,6 +2605,20 @@ namespace BIMIssueManager.AddIn.Presentation
                     int fmtIdx = Math.Max(0, Math.Min(2, (int)_selectedPinLabelFormat));
                     _pinLabelFormatComboBox.SelectedIndex = fmtIdx;
                 }
+
+#if !BIM_REVIT_ADDIN
+                if (_autoSaveNwfModeComboBox != null)
+                {
+                    _autoSaveNwfModeComboBox.Items.Clear();
+                    _autoSaveNwfModeComboBox.Items.Add(dict["Settings.AutoSaveNwfMode15s"]);
+                    _autoSaveNwfModeComboBox.Items.Add(dict["Settings.AutoSaveNwfMode30s"]);
+                    _autoSaveNwfModeComboBox.Items.Add(dict["Settings.AutoSaveNwfMode60s"]);
+                    _autoSaveNwfModeComboBox.Items.Add(dict["Settings.AutoSaveNwfModeBatchOnly"]);
+                    int modeIdx = Math.Max(0, Math.Min(3, (int)_selectedAutoSaveNwfMode));
+                    _autoSaveNwfModeComboBox.SelectedIndex = modeIdx;
+                    _autoSaveNwfModeComboBox.Enabled = _selectedAutoSaveNwfEnabled;
+                }
+#endif
             }
             finally
             {

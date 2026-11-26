@@ -62,6 +62,14 @@ namespace BIMIssueManager.AddIn.Presentation
         private Control _headerStorageBadge;
         private ToolStripStatusLabel _statusSyncLabel;
         private ToolStripStatusLabel _statusStorageLabel;
+        private ToolStripStatusLabel _statusNwfLabel;
+        private ToolStripStatusLabel _statusNwfPauseLabel;
+        private Panel _nwfSaveBannerPanel;
+        private Label _nwfBannerLabel;
+        private Button _nwfBannerSaveButton;
+        private Button _nwfBannerPauseButton;
+        private NwfAutoSaveCoordinator _nwfAutoSaveCoordinator;
+        private int _openModalDialogCount;
         private TableLayoutPanel _toolbarBar;
         private FlowLayoutPanel _filterOptionsRow;
         private SplitContainer _splitContainer;
@@ -241,6 +249,14 @@ namespace BIMIssueManager.AddIn.Presentation
                 Visible = false
             };
             _issueCardList.SetActivityProviders(GetIssueLatestActivity, GetIssueUnreadBadge);
+            _nwfAutoSaveCoordinator = new NwfAutoSaveCoordinator(
+                () => Loc.GetCurrentSettings(),
+                () => GetSafeActiveDocument()?.FileName,
+                CanAutoSaveActiveNwfNow,
+                TrySaveActiveNwfDocument);
+            _nwfAutoSaveCoordinator.StateChanged += OnNwfAutoSaveStateChanged;
+            _issueCardList.SetPendingNwfSaveProvider(
+                id => _nwfAutoSaveCoordinator != null && _nwfAutoSaveCoordinator.IsIssuePending(id));
             _issueCardList.MouseDoubleClick += IssueCardList_DoubleClick;
             _issueCardList.MouseDown += ViewpointBadge_MouseDown;
             _issuesGrid.MouseDown += ViewpointBadge_MouseDown;
@@ -657,6 +673,8 @@ namespace BIMIssueManager.AddIn.Presentation
                 }
 
                 ConfigureOneDriveAutoSync();
+                _nwfAutoSaveCoordinator?.RefreshDocumentContext(document?.FileName);
+                UpdateNwfSaveBannerUi();
             }
             catch (Exception ex)
             {
@@ -773,6 +791,8 @@ namespace BIMIssueManager.AddIn.Presentation
             }
 
             ConfigureOneDriveAutoSync();
+            _nwfAutoSaveCoordinator?.RefreshDocumentContext(GetActiveDocumentForModel(false)?.FileName);
+            UpdateNwfSaveBannerUi();
         }
 
         internal IssueDatabase DatabaseFor(string key) =>
@@ -826,9 +846,11 @@ namespace BIMIssueManager.AddIn.Presentation
                         throw;
                     }
                     AttachToActiveDocument();
+                    _nwfAutoSaveCoordinator?.MarkDocumentSavedExternally();
                     return;
                 }
                 var pending = DocumentRecovery.Recover(_database, _recoveryDocument, true);
+                _nwfAutoSaveCoordinator?.MarkDocumentSavedExternally();
                 if (_statusInfoLabel != null) _statusInfoLabel.Text = pending ?? Loc.Text("Connected", "เชื่อมต่อแล้ว");
             }
             catch (Exception e) when (IsViewpointOperationError(e))
@@ -871,6 +893,7 @@ namespace BIMIssueManager.AddIn.Presentation
             }
             try { IssuePinOverlayStore.Clear(); } catch { }
             DisposeOneDriveAutoSync();
+            _nwfAutoSaveCoordinator?.Reset();
             WatchDocumentSaves(null);
             try { _database?.Dispose(); } catch { }
             _database = null;
@@ -1209,66 +1232,76 @@ namespace BIMIssueManager.AddIn.Presentation
         public void OpenSettingsDialog(int initialTabIndex)
         {
             AppSettings before = Loc.GetCurrentSettings().Clone();
-            using (var dialog = new SettingsForm(initialTabIndex, _oneDriveSyncCoordinator?.Binding?.FolderPath))
+            _openModalDialogCount++;
+            try
             {
-                if (dialog.ShowDialog(this) != DialogResult.OK || dialog.ResultSettings == null)
+                using (var dialog = new SettingsForm(initialTabIndex, _oneDriveSyncCoordinator?.Binding?.FolderPath))
                 {
-                    return;
-                }
-
-                AppSettings after = dialog.ResultSettings;
-                bool pushpinsChanged = !before.HasSamePushpinAppearance(after);
-                if (pushpinsChanged)
-                {
-                    IssuePinOverlayStore.IsEnabled = after.DefaultShowPushpins;
-                    IssuePinOverlayStore.MaxDistanceMeters = after.DefaultPushpinDistanceMeters;
-                    if (IssuePinOverlayStore.IsEnabled)
+                    if (dialog.ShowDialog(this) != DialogResult.OK || dialog.ResultSettings == null)
                     {
-                        SyncPushpinOverlayStore(_bindingSource.DataSource as IEnumerable<Issue> ?? _allIssues);
-                    }
-                    else
-                    {
-                        IssuePinOverlayStore.RequestOverlayRedraw(GetActiveDocumentForModel(false));
-                    }
-                }
-
-                bool clashChanged = !string.Equals(before.ClashSideAColorHex, after.ClashSideAColorHex, StringComparison.OrdinalIgnoreCase)
-                    || !string.Equals(before.ClashSideBColorHex, after.ClashSideBColorHex, StringComparison.OrdinalIgnoreCase)
-                    || before.DefaultClashIsolateMode != after.DefaultClashIsolateMode
-                    || before.ClashDimTransparencyPercent != after.ClashDimTransparencyPercent;
-                if (clashChanged)
-                {
-                    if (!_clashHighlightService.IsIsolated)
-                    {
-                        _clashHighlightService.IsolateMode = after.DefaultClashIsolateMode;
+                        return;
                     }
 
-                    if (_clashHighlightService.HasActiveOverride && _clashHighlightService.ActiveIssueId.HasValue)
+                    AppSettings after = dialog.ResultSettings;
+                    bool pushpinsChanged = !before.HasSamePushpinAppearance(after);
+                    if (pushpinsChanged)
                     {
-                        var doc = GetActiveDocumentForModel(false);
-                        var activeIssue = _allIssues.FirstOrDefault(
-                            item => item.Id == _clashHighlightService.ActiveIssueId.Value);
-                        if (doc != null && !doc.IsClear && activeIssue != null)
+                        IssuePinOverlayStore.IsEnabled = after.DefaultShowPushpins;
+                        IssuePinOverlayStore.MaxDistanceMeters = after.DefaultPushpinDistanceMeters;
+                        if (IssuePinOverlayStore.IsEnabled)
                         {
-                            _clashHighlightService.ApplyState(
-                                doc,
-                                activeIssue,
-                                _clashHighlightService.IsHighlighted,
-                                _clashHighlightService.IsIsolated,
-                                _clashHighlightService.IsolateMode,
-                                out _);
+                            SyncPushpinOverlayStore(_bindingSource.DataSource as IEnumerable<Issue> ?? _allIssues);
+                        }
+                        else
+                        {
+                            IssuePinOverlayStore.RequestOverlayRedraw(GetActiveDocumentForModel(false));
                         }
                     }
 
-                    UpdateClashOverrideButtons(_bindingSource.Current as Issue);
-                }
+                    bool clashChanged = !string.Equals(before.ClashSideAColorHex, after.ClashSideAColorHex, StringComparison.OrdinalIgnoreCase)
+                        || !string.Equals(before.ClashSideBColorHex, after.ClashSideBColorHex, StringComparison.OrdinalIgnoreCase)
+                        || before.DefaultClashIsolateMode != after.DefaultClashIsolateMode
+                        || before.ClashDimTransparencyPercent != after.ClashDimTransparencyPercent;
+                    if (clashChanged)
+                    {
+                        if (!_clashHighlightService.IsIsolated)
+                        {
+                            _clashHighlightService.IsolateMode = after.DefaultClashIsolateMode;
+                        }
 
-                RefreshAssigneeFilter();
-                UpdateAllFilterButtonTexts();
-                UpdateBatchBarState();
-                if (_issuesGrid != null) _issuesGrid.Invalidate();
-                if (_issueCardList != null) _issueCardList.Invalidate();
-                ShowSelectedIssue();
+                        if (_clashHighlightService.HasActiveOverride && _clashHighlightService.ActiveIssueId.HasValue)
+                        {
+                            var doc = GetActiveDocumentForModel(false);
+                            var activeIssue = _allIssues.FirstOrDefault(
+                                item => item.Id == _clashHighlightService.ActiveIssueId.Value);
+                            if (doc != null && !doc.IsClear && activeIssue != null)
+                            {
+                                _clashHighlightService.ApplyState(
+                                    doc,
+                                    activeIssue,
+                                    _clashHighlightService.IsHighlighted,
+                                    _clashHighlightService.IsIsolated,
+                                    _clashHighlightService.IsolateMode,
+                                    out _);
+                            }
+                        }
+
+                        UpdateClashOverrideButtons(_bindingSource.Current as Issue);
+                    }
+
+                    RefreshAssigneeFilter();
+                    UpdateAllFilterButtonTexts();
+                    UpdateBatchBarState();
+                    _nwfAutoSaveCoordinator?.RefreshFromSettings();
+                    UpdateNwfSaveBannerUi();
+                    if (_issuesGrid != null) _issuesGrid.Invalidate();
+                    if (_issueCardList != null) _issueCardList.Invalidate();
+                    ShowSelectedIssue();
+                }
+            }
+            finally
+            {
+                _openModalDialogCount = Math.Max(0, _openModalDialogCount - 1);
             }
         }
 
@@ -1375,6 +1408,8 @@ namespace BIMIssueManager.AddIn.Presentation
                     RefreshAssigneeColumnOptions();
                     _issuesGrid.Invalidate();
                 }
+
+                UpdateNwfSaveBannerUi();
 
                 _issueCardList?.Invalidate();
 
@@ -1586,6 +1621,8 @@ namespace BIMIssueManager.AddIn.Presentation
                 catch { }
 
                 try { DisposeOneDriveAutoSync(); } catch { }
+                try { _nwfAutoSaveCoordinator?.Dispose(); } catch { }
+                _nwfAutoSaveCoordinator = null;
                 try
                 {
                     if (!Environment.HasShutdownStarted && _clashHighlightService.HasActiveOverride)
@@ -4927,8 +4964,14 @@ namespace BIMIssueManager.AddIn.Presentation
                 syncStatus: true,
                 syncAssignee: true,
                 preserveResolvedClashStatus: true))
+            {
                 MessageBox.Show(this, "Issue saved. Clash update pending: " + error, Loc.Get("Common.AppTitle"),
                     MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            }
+            else
+            {
+                _nwfAutoSaveCoordinator?.MarkIssuePending(issue.Id);
+            }
         }
 
         private void SyncClashButton_Click(object sender, EventArgs e)
@@ -4964,12 +5007,21 @@ namespace BIMIssueManager.AddIn.Presentation
                 return;
             }
 
-            using (var dialog = new ClashSyncForm(document, _database, CanCurrentUserChangeIssueStatus))
+            _openModalDialogCount++;
+            try
             {
-                if (dialog.ShowDialog(this) == DialogResult.OK && dialog.SyncedCount > 0)
+                using (var dialog = new ClashSyncForm(document, _database, CanCurrentUserChangeIssueStatus))
                 {
-                    ReloadIssues();
+                    if (dialog.ShowDialog(this) == DialogResult.OK && dialog.SyncedCount > 0)
+                    {
+                        ReloadIssues();
+                        _nwfAutoSaveCoordinator?.MarkUnscopedPending();
+                    }
                 }
+            }
+            finally
+            {
+                _openModalDialogCount = Math.Max(0, _openModalDialogCount - 1);
             }
         }
 
@@ -7303,6 +7355,7 @@ namespace BIMIssueManager.AddIn.Presentation
                 var saved = DocumentRecovery.Save(_database, document, issue, null, true, ViewpointLibrary.CreateIssueName(issue));
                 TryAutoSetIssuePinFromViewpoint(document, issue, saved.Viewpoint);
                 CaptureAndPersistIssueSpatialMetadata(document, issue, saved.Viewpoint, touchUpdatedAt: true);
+                _nwfAutoSaveCoordinator?.MarkIssuePending(issue.Id);
             }
             catch (Exception exception) when (IsViewpointOperationError(exception))
             {
@@ -7312,14 +7365,27 @@ namespace BIMIssueManager.AddIn.Presentation
             }
 
             ReloadIssues();
-            MessageBox.Show(
-                this,
-                Loc.Text(
-                    "The viewpoint is linked to this issue. Save the Navisworks document to keep it available after closing the model.",
-                    "เชื่อมมุมมองกับประเด็นนี้แล้ว กรุณาบันทึกไฟล์ Navisworks เพื่อให้มุมมองยังคงอยู่หลังปิดโมเดล"),
-                Loc.Get("Common.AppTitle"),
-                MessageBoxButtons.OK,
-                MessageBoxIcon.Information);
+            var activeSettings = Loc.GetCurrentSettings();
+            if (activeSettings.ShowUnsavedNwfReminder || activeSettings.AutoSaveNwfEnabled)
+            {
+                if (_statusInfoLabel != null)
+                {
+                    _statusInfoLabel.Text = Loc.Text(
+                        "Viewpoint updated. Save .nwf (or wait for auto-save) to keep it in the model.",
+                        "อัปเดตมุมมองแล้ว — กรุณากด Save .nwf (หรือรอ Auto-save) เพื่อบันทึกไว้ในโมเดล");
+                }
+            }
+            else
+            {
+                MessageBox.Show(
+                    this,
+                    Loc.Text(
+                        "The viewpoint is linked to this issue. Save the Navisworks document to keep it available after closing the model.",
+                        "เชื่อมมุมมองกับประเด็นนี้แล้ว กรุณาบันทึกไฟล์ Navisworks เพื่อให้มุมมองยังคงอยู่หลังปิดโมเดล"),
+                    Loc.Get("Common.AppTitle"),
+                    MessageBoxButtons.OK,
+                    MessageBoxIcon.Information);
+            }
         }
 
         /// <summary>
@@ -7351,11 +7417,161 @@ namespace BIMIssueManager.AddIn.Presentation
                 var saved = DocumentRecovery.Save(_database, document, issue, viewpoint, replaceExisting, ViewpointLibrary.CreateIssueName(issue));
                 TryAutoSetIssuePinFromViewpoint(document, issue, saved.Viewpoint ?? viewpoint);
                 CaptureAndPersistIssueSpatialMetadata(document, issue, saved.Viewpoint ?? viewpoint, touchUpdatedAt: true);
+                _nwfAutoSaveCoordinator?.MarkIssuePending(issue.Id);
             }
             catch (Exception exception) when (IsViewpointOperationError(exception))
             {
                 ReloadIssues();
                 ShowViewpointNotSavedWarning(exception.Message);
+            }
+        }
+
+        private void OnNwfAutoSaveStateChanged(object sender, EventArgs e)
+        {
+            if (IsControlDisposingOrDisposed() || Environment.HasShutdownStarted)
+            {
+                return;
+            }
+
+            if (InvokeRequired)
+            {
+                try
+                {
+                    if (IsHandleCreated)
+                    {
+                        BeginInvoke(new Action(() =>
+                        {
+                            UpdateNwfSaveBannerUi();
+                            _issueCardList?.Invalidate();
+                            _issuesGrid?.Invalidate();
+                        }));
+                    }
+                }
+                catch
+                {
+                }
+
+                return;
+            }
+
+            UpdateNwfSaveBannerUi();
+            _issueCardList?.Invalidate();
+            _issuesGrid?.Invalidate();
+        }
+
+        private bool CanAutoSaveActiveNwfNow()
+        {
+            if (_isDisposing
+                || IsControlDisposingOrDisposed()
+                || _isGuiDestroying
+                || Environment.HasShutdownStarted
+                || _isDocumentSaving
+                || _openModalDialogCount > 0)
+            {
+                return false;
+            }
+
+            try
+            {
+                if (System.Windows.Forms.Application.OpenForms.OfType<Form>().Any(f => f != null && !f.IsDisposed && f.Visible && f.Modal))
+                {
+                    return false;
+                }
+            }
+            catch
+            {
+                return false;
+            }
+
+            var doc = GetActiveDocumentForModel(false);
+            return doc != null && !doc.IsClear && !string.IsNullOrWhiteSpace(doc.FileName);
+        }
+
+        private bool TrySaveActiveNwfDocument()
+        {
+            var doc = GetActiveDocumentForModel(false);
+            if (doc == null || doc.IsClear || string.IsNullOrWhiteSpace(doc.FileName))
+            {
+                return false;
+            }
+
+            if (NwfAutoSaveCoordinator.EvaluateDocumentEligibility(doc.FileName) != NwfDocumentSaveEligibility.EligibleNwf)
+            {
+                return false;
+            }
+
+            _isDocumentSaving = true;
+            try
+            {
+                doc.SaveFile(doc.FileName);
+                return true;
+            }
+            finally
+            {
+                _isDocumentSaving = false;
+            }
+        }
+
+        private void SaveActiveNwfWithFeedback()
+        {
+            if (_nwfAutoSaveCoordinator == null)
+            {
+                return;
+            }
+
+            if (_nwfAutoSaveCoordinator.TrySaveNow(out var error))
+            {
+                if (_statusInfoLabel != null)
+                {
+                    _statusInfoLabel.Text = Loc.Format(
+                        "NwfSave.SavedAt",
+                        DateTime.Now.ToString("HH:mm:ss", CultureInfo.InvariantCulture));
+                }
+
+                return;
+            }
+
+            if (!string.IsNullOrWhiteSpace(error))
+            {
+                if (_statusInfoLabel != null)
+                {
+                    _statusInfoLabel.Text = Loc.Format("NwfSave.BannerError", error);
+                }
+
+                MessageBox.Show(
+                    this,
+                    Loc.Format("NwfSave.BannerError", error),
+                    Loc.Get("Common.AppTitle"),
+                    MessageBoxButtons.OK,
+                    MessageBoxIcon.Warning);
+            }
+        }
+
+        private void OnStatusNwfLabelClick()
+        {
+            if (_nwfAutoSaveCoordinator == null
+                || _nwfAutoSaveCoordinator.Eligibility != NwfDocumentSaveEligibility.EligibleNwf)
+            {
+                return;
+            }
+
+            SaveActiveNwfWithFeedback();
+        }
+
+        private void ToggleNwfAutoSavePause()
+        {
+            if (_nwfAutoSaveCoordinator == null)
+            {
+                return;
+            }
+
+            if (_nwfAutoSaveCoordinator.IsPaused)
+            {
+                _nwfAutoSaveCoordinator.ResumeAutoSave();
+            }
+            else
+            {
+                _nwfAutoSaveCoordinator.PauseAutoSave();
             }
         }
 
@@ -8625,28 +8841,36 @@ namespace BIMIssueManager.AddIn.Presentation
                 directCamera = NavisworksSpatialExtractor.ExtractCameraPose(doc, null, pinMetersX, pinMetersY, pinMetersZ);
             }
 
-            using (var dialog = new IssueEditorForm(
-                null,
-                true,
-                _modelKey,
-                null,
-                null,
-                initPinX,
-                initPinY,
-                initPinZ,
-                pickedElementLabel,
-                template,
-                GetKnownTeamMembers(),
-                _customFieldDefinitions,
-                _attachmentService))
+            _openModalDialogCount++;
+            try
             {
-                dialog.SetInitialSpatialMetadata(coordMode, pinMetersX, pinMetersY, pinMetersZ, directCamera, selectedRefs);
-                if (dialog.ShowDialog(this) != DialogResult.OK)
+                using (var dialog = new IssueEditorForm(
+                    null,
+                    true,
+                    _modelKey,
+                    null,
+                    null,
+                    initPinX,
+                    initPinY,
+                    initPinZ,
+                    pickedElementLabel,
+                    template,
+                    GetKnownTeamMembers(),
+                    _customFieldDefinitions,
+                    _attachmentService))
                 {
-                    return;
-                }
+                    dialog.SetInitialSpatialMetadata(coordMode, pinMetersX, pinMetersY, pinMetersZ, directCamera, selectedRefs);
+                    if (dialog.ShowDialog(this) != DialogResult.OK)
+                    {
+                        return;
+                    }
 
-                SaveNewIssueFromEditor(dialog);
+                    SaveNewIssueFromEditor(dialog);
+                }
+            }
+            finally
+            {
+                _openModalDialogCount = Math.Max(0, _openModalDialogCount - 1);
             }
         }
 
@@ -8814,34 +9038,42 @@ namespace BIMIssueManager.AddIn.Presentation
 
                 var template = _pendingNewIssueTemplate;
                 _pendingNewIssueTemplate = null;
-                using (var dialog = new IssueEditorForm(
-                    null,
-                    true,
-                    _modelKey,
-                    initialSnapshot,
-                    initialViewpoint,
-                    result.X,
-                    result.Y,
-                    result.Z,
-                    result.ElementName,
-                    template,
-                    GetKnownTeamMembers(),
-                    _customFieldDefinitions,
-                    _attachmentService))
+                _openModalDialogCount++;
+                try
                 {
-                    dialog.SetInitialSpatialMetadata(
-                        pinCoordMode,
-                        pinMetersX,
-                        pinMetersY,
-                        pinMetersZ,
-                        pinCameraPose,
-                        result.ElementRefs);
-                    if (dialog.ShowDialog(this) != DialogResult.OK)
+                    using (var dialog = new IssueEditorForm(
+                        null,
+                        true,
+                        _modelKey,
+                        initialSnapshot,
+                        initialViewpoint,
+                        result.X,
+                        result.Y,
+                        result.Z,
+                        result.ElementName,
+                        template,
+                        GetKnownTeamMembers(),
+                        _customFieldDefinitions,
+                        _attachmentService))
                     {
-                        return;
-                    }
+                        dialog.SetInitialSpatialMetadata(
+                            pinCoordMode,
+                            pinMetersX,
+                            pinMetersY,
+                            pinMetersZ,
+                            pinCameraPose,
+                            result.ElementRefs);
+                        if (dialog.ShowDialog(this) != DialogResult.OK)
+                        {
+                            return;
+                        }
 
-                    SaveNewIssueFromEditor(dialog);
+                        SaveNewIssueFromEditor(dialog);
+                    }
+                }
+                finally
+                {
+                    _openModalDialogCount = Math.Max(0, _openModalDialogCount - 1);
                 }
             }
         }
@@ -8880,58 +9112,70 @@ namespace BIMIssueManager.AddIn.Presentation
                 return;
             }
 
-            using (var dialog = new IssueEditorForm(
-                issue,
-                false,
-                _modelKey,
-                null,
-                GetKnownTeamMembers(),
-                _customFieldDefinitions,
-                _attachmentService))
+            _openModalDialogCount++;
+            try
             {
-                dialog.SetCanChangeStatus(CanCurrentUserChangeIssueStatus(issue));
-                if (dialog.ShowDialog(this) != DialogResult.OK)
+                using (var dialog = new IssueEditorForm(
+                    issue,
+                    false,
+                    _modelKey,
+                    null,
+                    GetKnownTeamMembers(),
+                    _customFieldDefinitions,
+                    _attachmentService))
                 {
-                    return;
+                    dialog.SetCanChangeStatus(CanCurrentUserChangeIssueStatus(issue));
+                    if (dialog.ShowDialog(this) != DialogResult.OK)
+                    {
+                        return;
+                    }
+
+                    var titleChanged = !string.Equals(
+                        issue.Title,
+                        dialog.ResultIssue.Title,
+                        StringComparison.Ordinal);
+
+                    RunStorageAction(() =>
+                    {
+                        _database.Update(dialog.ResultIssue);
+                        AttachEditorFiles(dialog.ResultIssue.Id, dialog.PendingAttachmentPaths);
+                        foreach (var attachment in dialog.PendingAttachmentRemovals)
+                            _attachmentService.RemoveAttachment(dialog.ResultIssue.Id, attachment);
+                        TrySyncIssueToClashDetective(dialog.ResultIssue);
+                        AttachEditorImages(
+                            dialog.ResultIssue.Id,
+                            dialog.CapturedSnapshots);
+                        var renamedViewpoint = false;
+                        if (dialog.CapturedViewpoint != null)
+                        {
+                            SaveIssueViewpointFromEditor(
+                                dialog.ResultIssue,
+                                dialog.CapturedViewpoint,
+                                true);
+                        }
+                        else if (titleChanged)
+                        {
+                            renamedViewpoint = RenameIssueViewpoint(dialog.ResultIssue);
+                            if (renamedViewpoint)
+                            {
+                                _nwfAutoSaveCoordinator?.MarkIssuePending(dialog.ResultIssue.Id);
+                            }
+                        }
+
+                        ReloadIssues();
+                        if (renamedViewpoint && _statusInfoLabel != null)
+                        {
+                            _statusInfoLabel.Text = Loc.TextFormat(
+                                "Renamed saved viewpoint for {0}. Save the Navisworks document to keep this change.",
+                                "เปลี่ยนชื่อมุมมองของ {0} แล้ว กรุณาบันทึกไฟล์ Navisworks เพื่อเก็บการเปลี่ยนแปลงนี้",
+                                dialog.ResultIssue.DisplayId);
+                        }
+                    });
                 }
-
-                var titleChanged = !string.Equals(
-                    issue.Title,
-                    dialog.ResultIssue.Title,
-                    StringComparison.Ordinal);
-
-                RunStorageAction(() =>
-                {
-                    _database.Update(dialog.ResultIssue);
-                    AttachEditorFiles(dialog.ResultIssue.Id, dialog.PendingAttachmentPaths);
-                    foreach (var attachment in dialog.PendingAttachmentRemovals)
-                        _attachmentService.RemoveAttachment(dialog.ResultIssue.Id, attachment);
-                    TrySyncIssueToClashDetective(dialog.ResultIssue);
-                    AttachEditorImages(
-                        dialog.ResultIssue.Id,
-                        dialog.CapturedSnapshots);
-                    var renamedViewpoint = false;
-                    if (dialog.CapturedViewpoint != null)
-                    {
-                        SaveIssueViewpointFromEditor(
-                            dialog.ResultIssue,
-                            dialog.CapturedViewpoint,
-                            true);
-                    }
-                    else if (titleChanged)
-                    {
-                        renamedViewpoint = RenameIssueViewpoint(dialog.ResultIssue);
-                    }
-
-                    ReloadIssues();
-                    if (renamedViewpoint && _statusInfoLabel != null)
-                    {
-                        _statusInfoLabel.Text = Loc.TextFormat(
-                            "Renamed saved viewpoint for {0}. Save the Navisworks document to keep this change.",
-                            "เปลี่ยนชื่อมุมมองของ {0} แล้ว กรุณาบันทึกไฟล์ Navisworks เพื่อเก็บการเปลี่ยนแปลงนี้",
-                            dialog.ResultIssue.DisplayId);
-                    }
-                });
+            }
+            finally
+            {
+                _openModalDialogCount = Math.Max(0, _openModalDialogCount - 1);
             }
         }
 
@@ -9108,6 +9352,10 @@ namespace BIMIssueManager.AddIn.Presentation
                 {
                     var pending = DocumentRecovery.Recover(_database, doc);
                     if (pending != null && _statusInfoLabel != null) _statusInfoLabel.Text = pending;
+                    if (targets.Any(t => !string.IsNullOrWhiteSpace(t.ViewpointReference)))
+                    {
+                        _nwfAutoSaveCoordinator?.MarkUnscopedPending();
+                    }
                 }
                 finally { ReloadIssues(); }
             }
@@ -9511,14 +9759,29 @@ namespace BIMIssueManager.AddIn.Presentation
                 return;
             }
 
-            using (var dialog = new BatchViewpointImportForm(document, _database))
+            _openModalDialogCount++;
+            _nwfAutoSaveCoordinator?.BeginBatch();
+            try
             {
-                dialog.ShowDialog(this);
-                if (dialog.ImportedCount > 0)
+                using (var dialog = new BatchViewpointImportForm(document, _database))
                 {
-                    ReloadIssues();
-                    _oneDriveSyncCoordinator?.MarkLocalDirtyAndSchedulePush();
+                    dialog.ShowDialog(this);
+                    if (dialog.ModifiedViewpointIssueIds.Count > 0)
+                    {
+                        _nwfAutoSaveCoordinator?.MarkIssuesPending(dialog.ModifiedViewpointIssueIds);
+                    }
+
+                    if (dialog.ImportedCount > 0)
+                    {
+                        ReloadIssues();
+                        _oneDriveSyncCoordinator?.MarkLocalDirtyAndSchedulePush();
+                    }
                 }
+            }
+            finally
+            {
+                _openModalDialogCount = Math.Max(0, _openModalDialogCount - 1);
+                _nwfAutoSaveCoordinator?.EndBatch();
             }
         }
 
@@ -9574,22 +9837,37 @@ namespace BIMIssueManager.AddIn.Presentation
                 return;
             }
 
-            using (var dialog = new BatchClashImportForm(document, _database))
+            _openModalDialogCount++;
+            _nwfAutoSaveCoordinator?.BeginBatch();
+            try
             {
-                if (dialog.ShowDialog(this) == DialogResult.OK && dialog.ImportedCount > 0)
+                using (var dialog = new BatchClashImportForm(document, _database))
                 {
-                    ReloadIssues();
-                    _oneDriveSyncCoordinator?.MarkLocalDirtyAndSchedulePush();
-                    MessageBox.Show(
-                        this,
-                        Loc.TextFormat(
-                            "Successfully imported {0} clash issue(s).",
-                            "นำเข้าประเด็น Clash สำเร็จ {0} รายการ",
-                            dialog.ImportedCount),
-                        Loc.Get("Common.AppTitle"),
-                        MessageBoxButtons.OK,
-                        MessageBoxIcon.Information);
+                    if (dialog.ShowDialog(this) == DialogResult.OK && dialog.ImportedCount > 0)
+                    {
+                        if (dialog.ModifiedViewpointIssueIds.Count > 0)
+                        {
+                            _nwfAutoSaveCoordinator?.MarkIssuesPending(dialog.ModifiedViewpointIssueIds);
+                        }
+
+                        ReloadIssues();
+                        _oneDriveSyncCoordinator?.MarkLocalDirtyAndSchedulePush();
+                        MessageBox.Show(
+                            this,
+                            Loc.TextFormat(
+                                "Successfully imported {0} clash issue(s).",
+                                "นำเข้าประเด็น Clash สำเร็จ {0} รายการ",
+                                dialog.ImportedCount),
+                            Loc.Get("Common.AppTitle"),
+                            MessageBoxButtons.OK,
+                            MessageBoxIcon.Information);
+                    }
                 }
+            }
+            finally
+            {
+                _openModalDialogCount = Math.Max(0, _openModalDialogCount - 1);
+                _nwfAutoSaveCoordinator?.EndBatch();
             }
         }
 
@@ -9650,6 +9928,7 @@ namespace BIMIssueManager.AddIn.Presentation
                     var snapshotCount = 0;
                     var warnings = new List<string>();
                     var importCoordMode = NavisworksSpatialExtractor.ResolveCoordinateMode(_database);
+                    _nwfAutoSaveCoordinator?.BeginBatch();
                     try
                     {
                         foreach (var row in preview.ImportableTopics)
@@ -9772,6 +10051,10 @@ namespace BIMIssueManager.AddIn.Presentation
                     {
                         AddBcfWarning(warnings, "BCF import stopped. Previously committed topics remain available. " + exception.Message);
                     }
+                    finally
+                    {
+                        _nwfAutoSaveCoordinator?.EndBatch();
+                    }
 
                     ReloadIssues();
                     if (importedCount > 0 || viewpointCount > 0 || snapshotCount > 0)
@@ -9818,6 +10101,7 @@ namespace BIMIssueManager.AddIn.Presentation
         {
             using var viewpoint = BcfService.CreateNavisworksViewpoint(document, row.Camera);
             DocumentRecovery.Save(_database, document, row.Issue, viewpoint, false, "BIM Issue Manager - BCF - " + row.Title);
+            _nwfAutoSaveCoordinator?.MarkIssuePending(row.Issue.Id);
         }
 
         private static void AddBcfWarning(IList<string> warnings, string warning)

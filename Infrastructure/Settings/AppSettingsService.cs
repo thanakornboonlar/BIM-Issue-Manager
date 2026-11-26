@@ -159,6 +159,35 @@ namespace BIMIssueManager.AddIn.Infrastructure.Settings
                     settings.PinBillboardFaceCamera = parsedBillboard;
                 }
 
+                var showUnsavedNwfText = root["ShowUnsavedNwfReminder"]?.InnerText?.Trim();
+                if (!string.IsNullOrWhiteSpace(showUnsavedNwfText)
+                    && bool.TryParse(showUnsavedNwfText, out bool parsedShowUnsavedNwf))
+                {
+                    settings.ShowUnsavedNwfReminder = parsedShowUnsavedNwf;
+                }
+
+                var autoSaveNwfEnabledText = root["AutoSaveNwfEnabled"]?.InnerText?.Trim();
+                if (!string.IsNullOrWhiteSpace(autoSaveNwfEnabledText)
+                    && bool.TryParse(autoSaveNwfEnabledText, out bool parsedAutoSaveNwf))
+                {
+                    settings.AutoSaveNwfEnabled = parsedAutoSaveNwf;
+                }
+
+                var autoSaveNwfModeText = root["AutoSaveNwfMode"]?.InnerText?.Trim();
+                if (!string.IsNullOrWhiteSpace(autoSaveNwfModeText)
+                    && Enum.TryParse(autoSaveNwfModeText, true, out NwfAutoSaveMode parsedNwfMode)
+                    && Enum.IsDefined(typeof(NwfAutoSaveMode), parsedNwfMode))
+                {
+                    settings.AutoSaveNwfMode = parsedNwfMode;
+                }
+
+                var autoSaveDraftText = root["AutoSaveEditorDraft"]?.InnerText?.Trim();
+                if (!string.IsNullOrWhiteSpace(autoSaveDraftText)
+                    && bool.TryParse(autoSaveDraftText, out bool parsedAutoSaveDraft))
+                {
+                    settings.AutoSaveEditorDraft = parsedAutoSaveDraft;
+                }
+
                 var pinOpenHex = root["PinStatusOpenColorHex"]?.InnerText?.Trim();
                 if (!string.IsNullOrWhiteSpace(pinOpenHex))
                 {
@@ -376,6 +405,10 @@ namespace BIMIssueManager.AddIn.Infrastructure.Settings
                     writer.WriteElementString("PinLabelFormat", settings.PinLabelFormat.ToString());
                     writer.WriteElementString("PinShowCrosshairReticle", settings.PinShowCrosshairReticle ? "true" : "false");
                     writer.WriteElementString("PinBillboardFaceCamera", settings.PinBillboardFaceCamera ? "true" : "false");
+                    writer.WriteElementString("ShowUnsavedNwfReminder", settings.ShowUnsavedNwfReminder ? "true" : "false");
+                    writer.WriteElementString("AutoSaveNwfEnabled", settings.AutoSaveNwfEnabled ? "true" : "false");
+                    writer.WriteElementString("AutoSaveNwfMode", settings.AutoSaveNwfMode.ToString());
+                    writer.WriteElementString("AutoSaveEditorDraft", settings.AutoSaveEditorDraft ? "true" : "false");
                     writer.WriteElementString("PinStatusOpenColorHex", settings.PinStatusOpenColorHex);
                     writer.WriteElementString("PinStatusInProgressColorHex", settings.PinStatusInProgressColorHex);
                     writer.WriteElementString("PinStatusInReviewColorHex", settings.PinStatusInReviewColorHex);

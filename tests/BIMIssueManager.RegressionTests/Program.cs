@@ -122,6 +122,10 @@ namespace BIMIssueManager.RegressionTests
             RunFiles("BCF 2.1 import restores Selection into ElementRefs without false warning and accepts bcfzip", TestBcfSelectionImportWithoutFalseWarning);
             RunFiles("Manual .bimsync with zero issue selections still merges bundled team_directory.json", TestManualSyncZeroIssueSelectionStillMergesTeamDirectory);
             RunFiles("CustomFieldXmlService and IssueTemplateService import preserves valid GUIDs, parses Thai priority, and writes atomically", TestCustomFieldAndTemplateXmlImportRoundTrip);
+            RunFiles("AppSettings persists NWF reminder, auto-save mode, and draft recovery settings with legacy defaults", TestAppSettingsNwfAutoSaveRoundTrip);
+            RunPure("NwfAutoSaveCoordinator enforces .nwf/read-only guards, debounce pause, batch coalescing, and IO lock recovery", TestNwfAutoSaveCoordinatorStateAndGuards);
+            RunFiles("IssueDraftStore and IssueEditorForm restore draft cleanly, obey status permissions, and roll back session draft on Cancel", TestIssueDraftStoreAndEditorRecovery);
+            RunPure("IssueCardListBox paints pending .nwf badge and View button at normal and ultra-narrow widths in EN/TH", TestIssueCardListBoxNwfPendingRendering);
             Console.WriteLine("RESULT: " + _passed + " passed, " + _failed + " failed");
             return _failed == 0 && _passed > 0 ? 0 : 1;
         }
@@ -1890,6 +1894,312 @@ namespace BIMIssueManager.RegressionTests
             {
                 BIMIssueManager.AddIn.Infrastructure.Templates.IssueTemplateService.CustomTemplatesFilePath = prevTemplatesPath;
             }
+        }
+
+        private static void TestAppSettingsNwfAutoSaveRoundTrip(Scope scope)
+        {
+            var defaults = new AppSettings();
+            True(defaults.ShowUnsavedNwfReminder, "Default ShowUnsavedNwfReminder=true");
+            True(!defaults.AutoSaveNwfEnabled, "Default AutoSaveNwfEnabled=false");
+            Equal(NwfAutoSaveMode.Debounce30Seconds, defaults.AutoSaveNwfMode);
+            Equal(30, defaults.GetAutoSaveNwfDelaySeconds());
+            True(defaults.AutoSaveEditorDraft, "Default AutoSaveEditorDraft=true");
+
+            var prevPath = AppSettingsService.CustomSettingsFilePath;
+            try
+            {
+                var settingsPath = Path.Combine(scope.Root, "settings-nwf.xml");
+                AppSettingsService.CustomSettingsFilePath = settingsPath;
+
+                // Legacy XML missing new elements must keep safe defaults.
+                File.WriteAllText(settingsPath, "<?xml version=\"1.0\" encoding=\"utf-8\"?><Settings><Language>English</Language></Settings>");
+                var legacyLoaded = AppSettingsService.Load();
+                True(legacyLoaded.ShowUnsavedNwfReminder, "Legacy XML defaults ShowUnsavedNwfReminder=true");
+                True(!legacyLoaded.AutoSaveNwfEnabled, "Legacy XML defaults AutoSaveNwfEnabled=false");
+                Equal(NwfAutoSaveMode.Debounce30Seconds, legacyLoaded.AutoSaveNwfMode);
+                True(legacyLoaded.AutoSaveEditorDraft, "Legacy XML defaults AutoSaveEditorDraft=true");
+
+                var updated = legacyLoaded.Clone();
+                updated.ShowUnsavedNwfReminder = false;
+                updated.AutoSaveNwfEnabled = true;
+                updated.AutoSaveNwfMode = NwfAutoSaveMode.BatchOnly;
+                updated.AutoSaveEditorDraft = false;
+                Equal(0, updated.GetAutoSaveNwfDelaySeconds());
+                AppSettingsService.Save(updated, legacyLoaded);
+
+                var reloaded = AppSettingsService.Load();
+                True(!reloaded.ShowUnsavedNwfReminder, "Reloaded ShowUnsavedNwfReminder=false");
+                True(reloaded.AutoSaveNwfEnabled, "Reloaded AutoSaveNwfEnabled=true");
+                Equal(NwfAutoSaveMode.BatchOnly, reloaded.AutoSaveNwfMode);
+                True(!reloaded.AutoSaveEditorDraft, "Reloaded AutoSaveEditorDraft=false");
+
+                var cloned = reloaded.Clone();
+                True(!cloned.ShowUnsavedNwfReminder && cloned.AutoSaveNwfEnabled && cloned.AutoSaveNwfMode == NwfAutoSaveMode.BatchOnly && !cloned.AutoSaveEditorDraft,
+                    "Clone preserves all NWF/draft properties");
+            }
+            finally
+            {
+                AppSettingsService.CustomSettingsFilePath = prevPath;
+            }
+        }
+
+        private static void TestNwfAutoSaveCoordinatorStateAndGuards()
+        {
+            Equal(BIMIssueManager.AddIn.Infrastructure.Viewpoints.NwfDocumentSaveEligibility.UntitledOrUnavailable,
+                BIMIssueManager.AddIn.Infrastructure.Viewpoints.NwfAutoSaveCoordinator.EvaluateDocumentEligibility(null));
+            Equal(BIMIssueManager.AddIn.Infrastructure.Viewpoints.NwfDocumentSaveEligibility.ReadOnlyOrNwd,
+                BIMIssueManager.AddIn.Infrastructure.Viewpoints.NwfAutoSaveCoordinator.EvaluateDocumentEligibility(@"C:\Model\Proj.nwd"));
+            Equal(BIMIssueManager.AddIn.Infrastructure.Viewpoints.NwfDocumentSaveEligibility.EligibleNwf,
+                BIMIssueManager.AddIn.Infrastructure.Viewpoints.NwfAutoSaveCoordinator.EvaluateDocumentEligibility(@"C:\Model\Proj.nwf"));
+
+            var roTemp = Path.Combine(Path.GetTempPath(), "bim_ro_test_" + Guid.NewGuid().ToString("N") + ".nwf");
+            File.WriteAllText(roTemp, "stub");
+            try
+            {
+                File.SetAttributes(roTemp, File.GetAttributes(roTemp) | FileAttributes.ReadOnly);
+                Equal(BIMIssueManager.AddIn.Infrastructure.Viewpoints.NwfDocumentSaveEligibility.ReadOnlyOrNwd,
+                    BIMIssueManager.AddIn.Infrastructure.Viewpoints.NwfAutoSaveCoordinator.EvaluateDocumentEligibility(roTemp));
+            }
+            finally
+            {
+                try
+                {
+                    if (File.Exists(roTemp))
+                    {
+                        File.SetAttributes(roTemp, FileAttributes.Normal);
+                        File.Delete(roTemp);
+                    }
+                }
+                catch { }
+            }
+
+            var settings = new AppSettings
+            {
+                ShowUnsavedNwfReminder = true,
+                AutoSaveNwfEnabled = true,
+                AutoSaveNwfMode = NwfAutoSaveMode.Debounce15Seconds
+            };
+            var docPath = @"C:\Model\Coord.nwf";
+            var canSaveNow = true;
+            var throwOnSave = false;
+            var saveCalls = 0;
+
+            using var coord = new BIMIssueManager.AddIn.Infrastructure.Viewpoints.NwfAutoSaveCoordinator(
+                () => settings,
+                () => docPath,
+                () => canSaveNow,
+                () =>
+                {
+                    if (throwOnSave)
+                    {
+                        throw new IOException("Simulated OneDrive file lock");
+                    }
+                    saveCalls++;
+                    return true;
+                },
+                enableUiTimer: false);
+
+            var id1 = Guid.NewGuid();
+            var id2 = Guid.NewGuid();
+            coord.MarkIssuePending(id1);
+            True(coord.HasPendingChanges && coord.PendingCount == 1 && coord.IsIssuePending(id1), "Marked issue 1 pending");
+            True(coord.IsCountingDown && coord.CountdownSecondsRemaining == 15, "Started 15s countdown");
+
+            coord.SimulateTickForTest();
+            Equal(14, coord.CountdownSecondsRemaining);
+
+            coord.PauseAutoSave();
+            True(coord.IsPaused && !coord.IsCountingDown, "Pause stops countdown");
+            coord.ResumeAutoSave();
+            True(!coord.IsPaused && coord.IsCountingDown && coord.CountdownSecondsRemaining == 15, "Resume restarts debounce");
+
+            // Modal dialog open blocks auto-save at 1s without saving
+            canSaveNow = false;
+            for (var i = 0; i < 20; i++)
+            {
+                coord.SimulateTickForTest();
+            }
+            Equal(0, saveCalls);
+            Equal(1, coord.CountdownSecondsRemaining);
+
+            // Simulate OneDrive lock error
+            canSaveNow = true;
+            throwOnSave = true;
+            coord.SimulateTickForTest();
+            Equal(0, saveCalls);
+            True(!string.IsNullOrEmpty(coord.LastSaveError) && coord.IsIssuePending(id1), "Save failure preserves pending state");
+
+            // External Ctrl+S clears error and pending IDs
+            throwOnSave = false;
+            coord.MarkDocumentSavedExternally();
+            True(!coord.HasPendingChanges && string.IsNullOrEmpty(coord.LastSaveError), "External save clears pending and error");
+
+            // Switching to .nwd blocks TrySaveNow
+            docPath = @"C:\Model\Published.nwd";
+            coord.MarkIssuePending(id1);
+            True(!coord.IsCountingDown, ".nwd must never start auto-save countdown");
+            True(!coord.TrySaveNow(out _), ".nwd must block TrySaveNow");
+            Equal(0, saveCalls);
+
+            // Batch coalescing in BatchOnly mode fires once at EndBatch
+            docPath = @"C:\Model\Coord.nwf";
+            settings.AutoSaveNwfMode = NwfAutoSaveMode.BatchOnly;
+            coord.Reset();
+            coord.BeginBatch();
+            coord.MarkIssuesPending(new[] { id1, id2 });
+            Equal(0, saveCalls);
+            coord.EndBatch();
+            Equal(1, saveCalls);
+            True(!coord.HasPendingChanges, "BatchOnly auto-save cleared pending batch items");
+        }
+
+        private static void TestIssueDraftStoreAndEditorRecovery(Scope scope)
+        {
+            Exception threadError = null;
+            var sta = new System.Threading.Thread(() =>
+            {
+                var prevDraftDir = IssueDraftStore.CustomDraftRootDirectory;
+                var prevSettingsPath = AppSettingsService.CustomSettingsFilePath;
+                var saved = Loc.GetCurrentSettings().Clone();
+                try
+                {
+                    var settingsPath = Path.Combine(scope.Root, "draft-settings.xml");
+                    AppSettingsService.CustomSettingsFilePath = settingsPath;
+                    IssueDraftStore.CustomDraftRootDirectory = Path.Combine(scope.Root, "Drafts");
+
+                    var s = saved.Clone();
+                    s.AutoSaveEditorDraft = true;
+                    Loc.ApplySettings(s, persist: false);
+
+                    var modelKey = Path.Combine(scope.Root, "Proj.nwf");
+                    var issue = new Issue(
+                        "Original Title",
+                        "Original Desc",
+                        IssueStatus.Open,
+                        IssuePriority.Normal,
+                        assignee: "Alice");
+
+                    // 1. Pre-existing draft on disk triggers banner & restores fields while respecting locked status
+                    IssueDraftStore.Save(modelKey, issue.Id, new IssueEditorDraft
+                    {
+                        SavedAtUtc = DateTime.UtcNow,
+                        IsNewIssue = false,
+                        IssueId = issue.Id,
+                        Title = "Recovered Draft Title",
+                        Description = "Typed before crash",
+                        Status = IssueStatus.InProgress,
+                        Priority = IssuePriority.Critical,
+                        SaveAsDraft = true
+                    });
+
+                    // First open -> Cancel WITHOUT restoring must keep prior crash draft intact!
+                    using (var untouchedForm = new IssueEditorForm(issue, false, modelKey))
+                    {
+                        untouchedForm.Show();
+                        System.Windows.Forms.Application.DoEvents();
+                        True(untouchedForm.IsDraftBannerVisibleForTest, "Recovery banner shown when prior draft exists");
+                        untouchedForm.DialogResult = System.Windows.Forms.DialogResult.Cancel;
+                        untouchedForm.Close();
+                    }
+                    True(IssueDraftStore.TryLoad(modelKey, issue.Id) != null, "Untouched prior draft survives plain Cancel");
+
+                    // Second open -> Restore draft (with locked status), edit, flush, then Cancel deletes session draft
+                    using (var restoreForm = new IssueEditorForm(issue, false, modelKey))
+                    {
+                        restoreForm.SetCanChangeStatus(false);
+                        restoreForm.Show();
+                        System.Windows.Forms.Application.DoEvents();
+                        True(restoreForm.IsDraftBannerVisibleForTest, "Recovery banner visible before restore");
+                        restoreForm.TriggerRestoreDraftForTest();
+                        True(!restoreForm.IsDraftBannerVisibleForTest, "Recovery banner hides after restore");
+                        Equal("Recovered Draft Title", restoreForm.TitleTextBoxForTest.Text);
+                        Equal("Typed before crash", restoreForm.DescriptionTextBoxForTest.Text);
+                        Equal(IssueStatus.Open, (IssueStatus)restoreForm.StatusComboBoxForTest.SelectedItem);
+
+                        restoreForm.TitleTextBoxForTest.Text = "Edited Session Title";
+                        restoreForm.FlushDraftSaveForTest();
+                        var flushed = IssueDraftStore.TryLoad(modelKey, issue.Id);
+                        True(flushed != null && flushed.Title == "Edited Session Title", "Flush writes current draft snapshot");
+
+                        restoreForm.DialogResult = System.Windows.Forms.DialogResult.Cancel;
+                        restoreForm.Close();
+                    }
+                    True(IssueDraftStore.TryLoad(modelKey, issue.Id) == null, "Cancel rollback deletes session-written draft");
+                }
+                catch (Exception ex)
+                {
+                    threadError = ex;
+                }
+                finally
+                {
+                    IssueDraftStore.CustomDraftRootDirectory = prevDraftDir;
+                    AppSettingsService.CustomSettingsFilePath = prevSettingsPath;
+                    Loc.ApplySettings(saved, persist: false);
+                }
+            });
+            sta.SetApartmentState(System.Threading.ApartmentState.STA);
+            sta.Start();
+            sta.Join();
+            if (threadError != null) throw new Exception("Draft recovery STA test failed", threadError);
+        }
+
+        private static void TestIssueCardListBoxNwfPendingRendering()
+        {
+            Exception threadError = null;
+            var sta = new System.Threading.Thread(() =>
+            {
+                var saved = Loc.GetCurrentSettings().Clone();
+                try
+                {
+                    var issue = new Issue(
+                        "Pending .nwf Card",
+                        "Test card rendering",
+                        IssueStatus.InProgress,
+                        IssuePriority.High,
+                        assignee: "Somchai",
+                        viewpointReference: Guid.NewGuid().ToString("D"));
+
+                    foreach (var lang in new[] { AppLanguage.English, AppLanguage.Thai })
+                    {
+                        var ls = saved.Clone();
+                        ls.Language = lang;
+                        Loc.ApplySettings(ls, persist: false);
+
+                        foreach (var key in new[]
+                        {
+                            "Card.NwfPending", "Card.NwfPendingShort", "NwfSave.BannerManual",
+                            "NwfSave.BannerAutoCountdown", "Settings.NwfSaveSection", "Editor.DraftFoundBanner"
+                        })
+                        {
+                            var val = Loc.Get(key);
+                            True(!string.IsNullOrWhiteSpace(val) && val != key, $"Loc key '{key}' exists for {lang}");
+                        }
+
+                        foreach (var width in new[] { 420, 270 })
+                        {
+                            using var list = new IssueCardListBox(_ => null, _ => 2, _ => false);
+                            list.SetPendingNwfSaveProvider(id => id == issue.Id);
+                            list.Size = new System.Drawing.Size(width, 150);
+                            list.DataSource = new[] { issue };
+                            list.CreateControl();
+                            using var bmp = new System.Drawing.Bitmap(width, 150);
+                            list.DrawToBitmap(bmp, new System.Drawing.Rectangle(0, 0, width, 150));
+                        }
+                    }
+                }
+                catch (Exception ex)
+                {
+                    threadError = ex;
+                }
+                finally
+                {
+                    Loc.ApplySettings(saved, persist: false);
+                }
+            });
+            sta.SetApartmentState(System.Threading.ApartmentState.STA);
+            sta.Start();
+            sta.Join();
+            if (threadError != null) throw new Exception("Card rendering STA test failed", threadError);
         }
 
         private static void AssertButtonUnclipped(System.Windows.Forms.Button btn, string label)

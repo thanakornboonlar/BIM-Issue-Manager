@@ -137,6 +137,7 @@ namespace BIMIssueManager.AddIn.Presentation
             _splitContainer.Panel2.BackColor = UiTheme.Surface;
             _splitContainer.Panel1.Controls.Add(_issuesGrid);
             _splitContainer.Panel1.Controls.Add(_issueCardList);
+            _splitContainer.Panel1.Controls.Add(CreateNwfSaveBanner());
             _splitContainer.Panel2.Controls.Add(CreateDetailsPanel());
 
             var statusStrip = new StatusStrip
@@ -171,6 +172,28 @@ namespace BIMIssueManager.AddIn.Presentation
                 Text = Localization.Loc.Get("Header.StorageBadge")
             };
             statusStrip.Items.Add(_statusStorageLabel);
+            _statusNwfLabel = new ToolStripStatusLabel
+            {
+                Visible = false,
+                IsLink = true,
+                LinkColor = UiTheme.Warn,
+                ActiveLinkColor = UiTheme.BrandDark,
+                ForeColor = UiTheme.Warn,
+                Margin = new Padding(8, 0, 2, 0)
+            };
+            _statusNwfLabel.Click += (sender, args) => OnStatusNwfLabelClick();
+            statusStrip.Items.Add(_statusNwfLabel);
+            _statusNwfPauseLabel = new ToolStripStatusLabel
+            {
+                Visible = false,
+                IsLink = true,
+                LinkColor = UiTheme.BrandDark,
+                ActiveLinkColor = UiTheme.Brand,
+                ForeColor = UiTheme.BrandDark,
+                Margin = new Padding(4, 0, 4, 0)
+            };
+            _statusNwfPauseLabel.Click += (sender, args) => ToggleNwfAutoSavePause();
+            statusStrip.Items.Add(_statusNwfPauseLabel);
 
             Controls.Add(_splitContainer);
             Controls.Add(batchBar);
@@ -1300,11 +1323,274 @@ namespace BIMIssueManager.AddIn.Presentation
 
                 ArrangeDetailsBody(width < NarrowLayoutWidthThreshold);
                 UpdateDetailsContainerLayout();
+                UpdateNwfSaveBannerUi();
                 UpdateSplitContainerBounds();
             }
             finally
             {
                 _isApplyingResponsiveLayout = false;
+            }
+        }
+
+        private Control CreateNwfSaveBanner()
+        {
+            _nwfSaveBannerPanel = new Panel
+            {
+                BackColor = UiTheme.WarnSoft,
+                Dock = DockStyle.Top,
+                Height = 32,
+                Margin = new Padding(0),
+                Padding = new Padding(8, 3, 8, 3),
+                Visible = false
+            };
+            _nwfSaveBannerPanel.Paint += (sender, args) =>
+            {
+                var borderColor = UiTheme.Line;
+                if (_nwfSaveBannerPanel.Tag is Color taggedBorder)
+                {
+                    borderColor = taggedBorder;
+                }
+
+                using (var pen = new Pen(borderColor))
+                {
+                    args.Graphics.DrawLine(
+                        pen,
+                        0,
+                        _nwfSaveBannerPanel.ClientSize.Height - 1,
+                        _nwfSaveBannerPanel.ClientSize.Width,
+                        _nwfSaveBannerPanel.ClientSize.Height - 1);
+                }
+            };
+
+            var layout = new TableLayoutPanel
+            {
+                BackColor = Color.Transparent,
+                ColumnCount = 2,
+                Dock = DockStyle.Fill,
+                Margin = new Padding(0),
+                RowCount = 1
+            };
+            layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
+            layout.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+
+            _nwfBannerLabel = new Label
+            {
+                AutoEllipsis = true,
+                BackColor = Color.Transparent,
+                Dock = DockStyle.Fill,
+                Font = UiTheme.SmallBoldFont,
+                ForeColor = UiTheme.Warn,
+                TextAlign = ContentAlignment.MiddleLeft,
+                UseMnemonic = false
+            };
+
+            var actions = new FlowLayoutPanel
+            {
+                AutoSize = true,
+                AutoSizeMode = AutoSizeMode.GrowAndShrink,
+                BackColor = Color.Transparent,
+                Dock = DockStyle.Fill,
+                FlowDirection = FlowDirection.RightToLeft,
+                Margin = new Padding(0),
+                Padding = new Padding(0, 1, 0, 1),
+                WrapContents = false
+            };
+
+            _nwfBannerPauseButton = new Button
+            {
+                AutoSize = true,
+                Height = 22,
+                MinimumSize = new Size(28, 22),
+                Margin = new Padding(4, 0, 0, 0),
+                Padding = new Padding(4, 0, 4, 0),
+                Visible = false,
+                UseMnemonic = false
+            };
+            UiTheme.StyleActionButton(_nwfBannerPauseButton);
+            _nwfBannerPauseButton.Font = UiTheme.MicroBoldFont;
+            _nwfBannerPauseButton.Click += (sender, args) => ToggleNwfAutoSavePause();
+
+            _nwfBannerSaveButton = new Button
+            {
+                AutoSize = true,
+                Height = 22,
+                MinimumSize = new Size(56, 22),
+                Margin = new Padding(0),
+                Padding = new Padding(6, 0, 6, 0),
+                UseMnemonic = false
+            };
+            UiTheme.StylePrimaryButton(_nwfBannerSaveButton);
+            _nwfBannerSaveButton.Font = UiTheme.MicroBoldFont;
+            _nwfBannerSaveButton.Click += (sender, args) => SaveActiveNwfWithFeedback();
+
+            actions.Controls.Add(_nwfBannerPauseButton);
+            actions.Controls.Add(_nwfBannerSaveButton);
+            layout.Controls.Add(_nwfBannerLabel, 0, 0);
+            layout.Controls.Add(actions, 1, 0);
+            _nwfSaveBannerPanel.Controls.Add(layout);
+            return _nwfSaveBannerPanel;
+        }
+
+        private void UpdateNwfSaveBannerUi()
+        {
+            if (_nwfSaveBannerPanel == null || _nwfAutoSaveCoordinator == null || IsControlDisposingOrDisposed())
+            {
+                return;
+            }
+
+            var settings = Loc.GetCurrentSettings();
+            var coordinator = _nwfAutoSaveCoordinator;
+            var hasError = !string.IsNullOrWhiteSpace(coordinator.LastSaveError);
+            var hasPending = coordinator.HasPendingChanges;
+            var featureActive = settings.ShowUnsavedNwfReminder || settings.AutoSaveNwfEnabled;
+
+            if (!featureActive || (!hasPending && !hasError))
+            {
+                if (_nwfSaveBannerPanel.Visible)
+                {
+                    _nwfSaveBannerPanel.Visible = false;
+                }
+                if (_statusNwfLabel != null) _statusNwfLabel.Visible = false;
+                if (_statusNwfPauseLabel != null) _statusNwfPauseLabel.Visible = false;
+                return;
+            }
+
+            var count = Math.Max(1, coordinator.PendingCount);
+            var isEligibleNwf = coordinator.Eligibility == Infrastructure.Viewpoints.NwfDocumentSaveEligibility.EligibleNwf;
+            var width = GetCurrentResponsiveWidth();
+            var isCompact = width > 0 && width < 400;
+            var useNarrowBanner = ShouldUseCardLayout() || (width > 0 && width < NarrowLayoutWidthThreshold);
+
+            Color backColor;
+            Color borderColor;
+            Color foreColor;
+            string bannerText;
+            string statusText;
+            bool showSaveButton;
+            bool showPauseButton = false;
+            string pauseText = string.Empty;
+
+            if (!isEligibleNwf && coordinator.Eligibility == Infrastructure.Viewpoints.NwfDocumentSaveEligibility.ReadOnlyOrNwd)
+            {
+                backColor = UiTheme.NeutralSoft;
+                borderColor = UiTheme.LineStrong;
+                foreColor = UiTheme.Ink2;
+                bannerText = isCompact ? Loc.Get("NwfSave.BannerReadOnlyShort") : Loc.Get("NwfSave.BannerReadOnly");
+                statusText = Loc.Get("NwfSave.StatusReadOnly");
+                showSaveButton = false;
+            }
+            else if (hasError)
+            {
+                backColor = UiTheme.DangerSoft;
+                borderColor = Color.FromArgb(0xF5, 0xA3, 0x9E);
+                foreColor = UiTheme.Danger;
+                bannerText = isCompact ? Loc.Get("NwfSave.BannerErrorShort") : Loc.Format("NwfSave.BannerError", coordinator.LastSaveError);
+                statusText = Loc.Get("NwfSave.StatusError");
+                showSaveButton = isEligibleNwf;
+            }
+            else if (coordinator.IsCountingDown && settings.AutoSaveNwfEnabled)
+            {
+                backColor = UiTheme.BrandSoft;
+                borderColor = Color.FromArgb(0x93, 0xC5, 0xFD);
+                foreColor = UiTheme.BrandDark;
+                bannerText = isCompact
+                    ? Loc.Format("NwfSave.BannerAutoCountdownShort", coordinator.CountdownSecondsRemaining, count)
+                    : Loc.Format("NwfSave.BannerAutoCountdown", coordinator.CountdownSecondsRemaining, count);
+                statusText = Loc.Format("NwfSave.StatusAutoCountdown", coordinator.CountdownSecondsRemaining, count);
+                showSaveButton = true;
+                showPauseButton = true;
+                pauseText = "⏸";
+            }
+            else if (coordinator.IsPaused && settings.AutoSaveNwfEnabled)
+            {
+                backColor = UiTheme.WarnSoft;
+                borderColor = Color.FromArgb(0xF5, 0x9E, 0x0B);
+                foreColor = UiTheme.Warn;
+                bannerText = isCompact
+                    ? Loc.Format("NwfSave.BannerPausedShort", count)
+                    : Loc.Format("NwfSave.BannerPaused", count);
+                statusText = Loc.Format("NwfSave.StatusPaused", count);
+                showSaveButton = isEligibleNwf;
+                showPauseButton = true;
+                pauseText = "▶";
+            }
+            else
+            {
+                backColor = UiTheme.WarnSoft;
+                borderColor = Color.FromArgb(0xF5, 0x9E, 0x0B);
+                foreColor = UiTheme.Warn;
+                bannerText = isCompact
+                    ? Loc.Format("NwfSave.BannerManualShort", count)
+                    : Loc.Format("NwfSave.BannerManual", count);
+                statusText = Loc.Format("NwfSave.StatusManual", count);
+                showSaveButton = isEligibleNwf;
+            }
+
+            if (useNarrowBanner)
+            {
+                _nwfSaveBannerPanel.BackColor = backColor;
+                _nwfSaveBannerPanel.Tag = borderColor;
+                if (_nwfBannerLabel != null)
+                {
+                    _nwfBannerLabel.ForeColor = foreColor;
+                    _nwfBannerLabel.Text = bannerText;
+                }
+
+                if (_nwfBannerSaveButton != null)
+                {
+                    _nwfBannerSaveButton.Visible = showSaveButton;
+                    _nwfBannerSaveButton.Text = hasError
+                        ? Loc.Get("NwfSave.RetryButton")
+                        : (isCompact ? Loc.Get("NwfSave.SaveButtonShort") : Loc.Get("NwfSave.SaveButton"));
+                }
+
+                if (_nwfBannerPauseButton != null)
+                {
+                    _nwfBannerPauseButton.Visible = showPauseButton;
+                    _nwfBannerPauseButton.Text = pauseText;
+                }
+
+                if (!_nwfSaveBannerPanel.Visible)
+                {
+                    _nwfSaveBannerPanel.Visible = true;
+                }
+                _nwfSaveBannerPanel.Invalidate();
+
+                if (_statusNwfLabel != null) _statusNwfLabel.Visible = false;
+                if (_statusNwfPauseLabel != null) _statusNwfPauseLabel.Visible = false;
+            }
+            else
+            {
+                if (_nwfSaveBannerPanel.Visible)
+                {
+                    _nwfSaveBannerPanel.Visible = false;
+                }
+
+                if (_statusNwfLabel != null)
+                {
+                    _statusNwfLabel.ForeColor = foreColor;
+                    _statusNwfLabel.LinkColor = foreColor;
+                    _statusNwfLabel.IsLink = showSaveButton;
+                    _statusNwfLabel.Text = statusText;
+                    _statusNwfLabel.Visible = true;
+                }
+
+                if (_statusNwfPauseLabel != null)
+                {
+                    _statusNwfPauseLabel.Visible = showPauseButton;
+                    if (showPauseButton)
+                    {
+                        _statusNwfPauseLabel.Text = coordinator.IsPaused
+                            ? Loc.Get("NwfSave.StatusResume")
+                            : Loc.Get("NwfSave.StatusPause");
+                    }
+                }
+            }
+
+            if (_toolTip != null && !_toolTipDisposed)
+            {
+                if (_nwfBannerSaveButton != null) _toolTip.SetToolTip(_nwfBannerSaveButton, Loc.Get("Tip.NwfSaveBanner"));
+                if (_nwfBannerPauseButton != null) _toolTip.SetToolTip(_nwfBannerPauseButton, Loc.Get("Tip.NwfPauseAutoSave"));
             }
         }
 
@@ -2699,11 +2985,26 @@ namespace BIMIssueManager.AddIn.Presentation
                 return;
             }
 
+            var isPendingNwf = _nwfAutoSaveCoordinator != null && _nwfAutoSaveCoordinator.IsIssuePending(issue.Id);
             var isHovered = e.RowIndex == _hoveredGridViewpointRow;
             var prevSmoothing = e.Graphics.SmoothingMode;
             e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
-            var fillColor = isHovered ? UiTheme.Brand : Color.FromArgb(230, UiTheme.BrandDark);
-            var borderColor = isHovered ? UiTheme.Surface : Color.FromArgb(210, 255, 255, 255);
+            Color fillColor;
+            Color borderColor;
+            Color foreColor;
+            if (isPendingNwf)
+            {
+                fillColor = isHovered ? Color.FromArgb(0xFB, 0xE6, 0xC4) : Color.FromArgb(245, 0xFD, 0xF3, 0xE3);
+                borderColor = Color.FromArgb(0xF5, 0x9E, 0x0B);
+                foreColor = UiTheme.Warn;
+            }
+            else
+            {
+                fillColor = isHovered ? UiTheme.Brand : Color.FromArgb(230, UiTheme.BrandDark);
+                borderColor = isHovered ? UiTheme.Surface : Color.FromArgb(210, 255, 255, 255);
+                foreColor = UiTheme.Surface;
+            }
+
             using (var path = UiTheme.CreateRoundedRectangle(badgeRect, 3))
             {
                 using (var fill = new SolidBrush(fillColor))
@@ -2723,7 +3024,7 @@ namespace BIMIssueManager.AddIn.Presentation
                 label,
                 UiTheme.MicroBoldFont,
                 badgeRect,
-                UiTheme.Surface,
+                foreColor,
                 TextFormatFlags.HorizontalCenter
                     | TextFormatFlags.VerticalCenter
                     | TextFormatFlags.NoPadding

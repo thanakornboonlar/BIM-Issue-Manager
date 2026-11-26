@@ -10,6 +10,7 @@ using System.Windows.Forms;
 using Autodesk.Navisworks.Api;
 using BIMIssueManager.AddIn.Domain;
 using BIMIssueManager.AddIn.Infrastructure.Attachments;
+using BIMIssueManager.AddIn.Infrastructure.Settings;
 using BIMIssueManager.AddIn.Infrastructure.Sync;
 using BIMIssueManager.AddIn.Presentation.Localization;
 
@@ -72,6 +73,36 @@ namespace BIMIssueManager.AddIn.Presentation
         private bool _canChangeStatus = true;
         private ContextMenuStrip _assigneePickerMenu;
         private ContextMenuStrip _watchersPickerMenu;
+        private Timer _draftAutoSaveTimer;
+        private bool _suppressDraftTracking;
+        private bool _draftWrittenThisSession;
+        private IssueEditorDraft _pendingRecoverableDraft;
+        private Panel _draftRecoveryBanner;
+        private Label _draftRecoveryLabel;
+        private Button _restoreDraftButton;
+        private Button _discardDraftButton;
+
+        private Guid? DraftIssueId => _isNewIssue ? (Guid?)null : _originalIssue?.Id;
+
+        internal bool IsDraftBannerVisibleForTest => _draftRecoveryBanner != null && _draftRecoveryBanner.Visible;
+        internal TextBox TitleTextBoxForTest => _titleTextBox;
+        internal TextBox DescriptionTextBoxForTest => _descriptionTextBox;
+        internal ComboBox StatusComboBoxForTest => _statusComboBox;
+
+        internal void FlushDraftSaveForTest()
+        {
+            SaveCurrentDraftSnapshot();
+        }
+
+        internal void TriggerRestoreDraftForTest()
+        {
+            RestorePendingDraft();
+        }
+
+        internal void TriggerDiscardDraftForTest()
+        {
+            DiscardPendingDraft();
+        }
 
         internal void SetCanChangeStatus(bool canChangeStatus)
         {
@@ -355,14 +386,25 @@ namespace BIMIssueManager.AddIn.Presentation
             UiTheme.ApplyForm(this);
 
             BuildLayout();
-            LoadIssue(issue);
-            if (initialSnapshot != null || initialViewpoint != null)
+            _suppressDraftTracking = true;
+            try
             {
-                _capturedEntries.Add(new CapturedViewEntry(initialSnapshot, initialViewpoint));
-                _imagesListBox.Items.Add(
-                    Loc.Text("Picked pin view - ", "มุมมองจุดปักหมุด - ")
-                        + Loc.FormatLocalDateTime(DateTime.Now));
+                LoadIssue(issue);
+                if (initialSnapshot != null || initialViewpoint != null)
+                {
+                    _capturedEntries.Add(new CapturedViewEntry(initialSnapshot, initialViewpoint));
+                    _imagesListBox.Items.Add(
+                        Loc.Text("Picked pin view - ", "มุมมองจุดปักหมุด - ")
+                            + Loc.FormatLocalDateTime(DateTime.Now));
+                }
             }
+            finally
+            {
+                _suppressDraftTracking = false;
+            }
+
+            InitializeDraftAutoSaveTracking();
+            TryLoadRecoverableDraft();
         }
 
         private void BuildLayout()
@@ -410,18 +452,111 @@ namespace BIMIssueManager.AddIn.Presentation
                 BackColor = UiTheme.Canvas,
                 ColumnCount = 1,
                 Dock = DockStyle.Fill,
-                RowCount = 3
+                RowCount = 4
             };
             root.RowStyles.Add(new RowStyle(SizeType.Absolute, 58));
+            root.RowStyles.Add(new RowStyle(SizeType.AutoSize));
             root.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
             root.RowStyles.Add(new RowStyle(SizeType.Absolute, 54));
             root.Controls.Add(CreateHeaderBar(), 0, 0);
-            root.Controls.Add(_tabControl, 0, 1);
-            root.Controls.Add(CreateFooterBar(saveButton, cancelButton), 0, 2);
+            root.Controls.Add(CreateDraftRecoveryBanner(), 0, 1);
+            root.Controls.Add(_tabControl, 0, 2);
+            root.Controls.Add(CreateFooterBar(saveButton, cancelButton), 0, 3);
 
             Controls.Add(root);
             AcceptButton = saveButton;
             CancelButton = cancelButton;
+        }
+
+        private Control CreateDraftRecoveryBanner()
+        {
+            _draftRecoveryBanner = new Panel
+            {
+                BackColor = UiTheme.WarnSoft,
+                Dock = DockStyle.Top,
+                Height = 36,
+                Margin = new Padding(0),
+                Padding = new Padding(14, 4, 14, 4),
+                Visible = false
+            };
+            _draftRecoveryBanner.Paint += (sender, args) =>
+            {
+                using (var pen = new Pen(System.Drawing.Color.FromArgb(0xF5, 0x9E, 0x0B)))
+                {
+                    args.Graphics.DrawLine(
+                        pen,
+                        0,
+                        _draftRecoveryBanner.ClientSize.Height - 1,
+                        _draftRecoveryBanner.ClientSize.Width,
+                        _draftRecoveryBanner.ClientSize.Height - 1);
+                }
+            };
+
+            var bannerLayout = new TableLayoutPanel
+            {
+                BackColor = UiTheme.WarnSoft,
+                ColumnCount = 2,
+                Dock = DockStyle.Fill,
+                Margin = new Padding(0),
+                RowCount = 1
+            };
+            bannerLayout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
+            bannerLayout.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+
+            _draftRecoveryLabel = new Label
+            {
+                AutoEllipsis = true,
+                BackColor = UiTheme.WarnSoft,
+                Dock = DockStyle.Fill,
+                Font = UiTheme.SmallBoldFont,
+                ForeColor = UiTheme.Warn,
+                TextAlign = ContentAlignment.MiddleLeft,
+                UseMnemonic = false
+            };
+
+            var actions = new FlowLayoutPanel
+            {
+                AutoSize = true,
+                AutoSizeMode = AutoSizeMode.GrowAndShrink,
+                BackColor = UiTheme.WarnSoft,
+                Dock = DockStyle.Fill,
+                FlowDirection = FlowDirection.RightToLeft,
+                Margin = new Padding(0),
+                Padding = new Padding(0, 1, 0, 1),
+                WrapContents = false
+            };
+
+            _discardDraftButton = new Button
+            {
+                AutoSize = true,
+                Height = 24,
+                MinimumSize = new Size(64, 24),
+                Margin = new Padding(0, 1, 0, 1),
+                Text = Loc.Get("Editor.DiscardDraftButton"),
+                UseMnemonic = false
+            };
+            UiTheme.StyleActionButton(_discardDraftButton);
+            _discardDraftButton.Click += (sender, args) => DiscardPendingDraft();
+
+            _restoreDraftButton = new Button
+            {
+                AutoSize = true,
+                Height = 24,
+                MinimumSize = new Size(88, 24),
+                Margin = new Padding(0, 1, 6, 1),
+                Text = Loc.Get("Editor.RestoreDraftButton"),
+                UseMnemonic = false
+            };
+            UiTheme.StylePrimaryButton(_restoreDraftButton);
+            _restoreDraftButton.Click += (sender, args) => RestorePendingDraft();
+
+            actions.Controls.Add(_discardDraftButton);
+            actions.Controls.Add(_restoreDraftButton);
+
+            bannerLayout.Controls.Add(_draftRecoveryLabel, 0, 0);
+            bannerLayout.Controls.Add(actions, 1, 0);
+            _draftRecoveryBanner.Controls.Add(bannerLayout);
+            return _draftRecoveryBanner;
         }
 
         private Control CreateCustomAndAttachmentsPanel()
@@ -1229,6 +1364,20 @@ namespace BIMIssueManager.AddIn.Presentation
         {
             if (disposing)
             {
+                if (_draftAutoSaveTimer != null)
+                {
+                    try
+                    {
+                        _draftAutoSaveTimer.Stop();
+                        _draftAutoSaveTimer.Dispose();
+                    }
+                    catch
+                    {
+                    }
+
+                    _draftAutoSaveTimer = null;
+                }
+
                 foreach (var entry in _capturedEntries)
                 {
                     entry.Dispose();
@@ -1356,53 +1505,7 @@ namespace BIMIssueManager.AddIn.Presentation
             foreach (var binding in _customFieldBindings)
             {
                 var raw = issue.GetCustomFieldValue(binding.Field.Id);
-                switch (binding.Field.FieldType)
-                {
-                    case CustomFieldType.Dropdown:
-                        if (binding.Control is ComboBox combo)
-                        {
-                            if (!string.IsNullOrEmpty(raw) && !combo.Items.Contains(raw))
-                            {
-                                combo.Items.Add(raw);
-                            }
-                            combo.SelectedItem = string.IsNullOrEmpty(raw) ? string.Empty : raw;
-                        }
-                        break;
-
-                    case CustomFieldType.Date:
-                        if (binding.Control is DateTimePicker picker)
-                        {
-                            if (DateTime.TryParseExact(
-                                    raw,
-                                    "yyyy-MM-dd",
-                                    CultureInfo.InvariantCulture,
-                                    DateTimeStyles.None,
-                                    out var parsed)
-                                || DateTime.TryParse(raw, CultureInfo.CurrentCulture, DateTimeStyles.None, out parsed))
-                            {
-                                picker.Value = parsed.Date;
-                                picker.Checked = true;
-                            }
-                            else
-                            {
-                                picker.Checked = false;
-                            }
-                        }
-                        break;
-
-                    case CustomFieldType.Checkbox:
-                        if (binding.Control is CheckBox checkBox)
-                        {
-                            checkBox.Checked = string.Equals(raw, "true", StringComparison.OrdinalIgnoreCase)
-                                || string.Equals(raw, "1", StringComparison.OrdinalIgnoreCase)
-                                || string.Equals(raw, "yes", StringComparison.OrdinalIgnoreCase);
-                        }
-                        break;
-
-                    default:
-                        binding.Control.Text = raw ?? string.Empty;
-                        break;
-                }
+                ApplyCustomFieldBindingValue(binding, raw);
             }
 
             UpdateCustomTabTitle();
@@ -1618,8 +1721,350 @@ namespace BIMIssueManager.AddIn.Presentation
 
             // ComboBox selections bound through DataSource are reset when the
             // control handle is created, so apply them once the form is loaded.
-            _statusComboBox.SelectedItem = _selectedStatus;
-            _priorityComboBox.SelectedItem = _selectedPriority;
+            _suppressDraftTracking = true;
+            try
+            {
+                _statusComboBox.SelectedItem = _selectedStatus;
+                _priorityComboBox.SelectedItem = _selectedPriority;
+            }
+            finally
+            {
+                _suppressDraftTracking = false;
+            }
+        }
+
+        protected override void OnFormClosing(FormClosingEventArgs e)
+        {
+            if (_draftAutoSaveTimer != null)
+            {
+                _draftAutoSaveTimer.Stop();
+            }
+
+            if (!e.Cancel)
+            {
+                if (DialogResult == DialogResult.OK)
+                {
+                    IssueDraftStore.Delete(_modelKey, DraftIssueId);
+                }
+                else if (DialogResult == DialogResult.Cancel && _draftWrittenThisSession)
+                {
+                    // Clean Cancel rollback deletes draft written in this session without wiping an unapplied prior recovery draft.
+                    IssueDraftStore.Delete(_modelKey, DraftIssueId);
+                }
+            }
+
+            base.OnFormClosing(e);
+        }
+
+        private void InitializeDraftAutoSaveTracking()
+        {
+            _draftAutoSaveTimer = new Timer
+            {
+                Interval = 2000,
+                Enabled = false
+            };
+            _draftAutoSaveTimer.Tick += (sender, args) =>
+            {
+                _draftAutoSaveTimer.Stop();
+                SaveCurrentDraftSnapshot();
+            };
+
+            EventHandler scheduleHandler = (sender, args) => ScheduleDraftAutoSave();
+            _titleTextBox.TextChanged += scheduleHandler;
+            _descriptionTextBox.TextChanged += scheduleHandler;
+            _typeComboBox.TextChanged += scheduleHandler;
+            _subtypeComboBox.TextChanged += scheduleHandler;
+            _statusComboBox.SelectedIndexChanged += scheduleHandler;
+            _priorityComboBox.SelectedIndexChanged += scheduleHandler;
+            _assigneeTextBox.TextChanged += scheduleHandler;
+            _rootCauseComboBox.TextChanged += scheduleHandler;
+            _startDatePicker.ValueChanged += scheduleHandler;
+            _dueDatePicker.ValueChanged += scheduleHandler;
+            _levelTextBox.TextChanged += scheduleHandler;
+            _locationTextBox.TextChanged += scheduleHandler;
+            _watchersTextBox.TextChanged += scheduleHandler;
+            _saveAsDraftCheckBox.CheckedChanged += scheduleHandler;
+
+            foreach (var binding in _customFieldBindings)
+            {
+                if (binding.Control is ComboBox combo)
+                {
+                    combo.SelectedIndexChanged += scheduleHandler;
+                }
+                else if (binding.Control is DateTimePicker picker)
+                {
+                    picker.ValueChanged += scheduleHandler;
+                }
+                else if (binding.Control is CheckBox checkBox)
+                {
+                    checkBox.CheckedChanged += scheduleHandler;
+                }
+                else if (binding.Control != null)
+                {
+                    binding.Control.TextChanged += scheduleHandler;
+                }
+            }
+        }
+
+        private void ScheduleDraftAutoSave()
+        {
+            if (_suppressDraftTracking || IsDisposed || Disposing || string.IsNullOrWhiteSpace(_modelKey))
+            {
+                return;
+            }
+
+            if (!Loc.GetCurrentSettings().AutoSaveEditorDraft)
+            {
+                return;
+            }
+
+            if (_draftAutoSaveTimer != null)
+            {
+                _draftAutoSaveTimer.Stop();
+                _draftAutoSaveTimer.Start();
+            }
+        }
+
+        private void SaveCurrentDraftSnapshot()
+        {
+            if (_suppressDraftTracking || IsDisposed || Disposing || string.IsNullOrWhiteSpace(_modelKey))
+            {
+                return;
+            }
+
+            if (!Loc.GetCurrentSettings().AutoSaveEditorDraft)
+            {
+                return;
+            }
+
+            var status = _canChangeStatus && _statusComboBox.SelectedItem is IssueStatus selectedStatus
+                ? selectedStatus
+                : _selectedStatus;
+            var priority = _priorityComboBox.SelectedItem is IssuePriority selectedPriority
+                ? selectedPriority
+                : _selectedPriority;
+
+            var customFieldValues = new Dictionary<Guid, string>();
+            foreach (var binding in _customFieldBindings)
+            {
+                var val = ReadBindingValue(binding);
+                if (!string.IsNullOrWhiteSpace(val))
+                {
+                    customFieldValues[binding.Field.Id] = val;
+                }
+            }
+
+            var draft = new IssueEditorDraft
+            {
+                SavedAtUtc = DateTime.UtcNow,
+                IsNewIssue = _isNewIssue,
+                IssueId = DraftIssueId,
+                Title = _titleTextBox.Text ?? string.Empty,
+                Description = _descriptionTextBox.Text ?? string.Empty,
+                IssueType = Loc.IssueTypeCanonicalFromInput(_typeComboBox.Text),
+                IssueSubtype = Loc.IssueSubtypeCanonicalFromInput(_subtypeComboBox.Text),
+                Status = status,
+                Priority = priority,
+                Assignee = _assigneeTextBox.Text ?? string.Empty,
+                RootCause = Loc.RootCauseCanonicalFromInput(_rootCauseComboBox.Text),
+                StartDate = _startDatePicker.Checked ? _startDatePicker.Value.Date : (DateTime?)null,
+                DueDate = _dueDatePicker.Checked ? _dueDatePicker.Value.Date : (DateTime?)null,
+                Level = _levelTextBox.Text ?? string.Empty,
+                Location = _locationTextBox.Text ?? string.Empty,
+                WatchersText = _watchersTextBox.Text ?? string.Empty,
+                SaveAsDraft = _saveAsDraftCheckBox.Checked,
+                CustomFieldValues = customFieldValues
+            };
+
+            if (!draft.HasMeaningfulContent())
+            {
+                return;
+            }
+
+            IssueDraftStore.Save(_modelKey, DraftIssueId, draft);
+            _draftWrittenThisSession = true;
+        }
+
+        private void TryLoadRecoverableDraft()
+        {
+            if (string.IsNullOrWhiteSpace(_modelKey) || !Loc.GetCurrentSettings().AutoSaveEditorDraft)
+            {
+                return;
+            }
+
+            var loaded = IssueDraftStore.TryLoad(_modelKey, DraftIssueId);
+            if (loaded == null)
+            {
+                return;
+            }
+
+            _pendingRecoverableDraft = loaded;
+            if (_draftRecoveryLabel != null)
+            {
+                _draftRecoveryLabel.Text = Loc.Format(
+                    "Editor.DraftFoundBanner",
+                    Loc.FormatLocalDateTime(loaded.SavedAtUtc.ToLocalTime()));
+            }
+
+            if (_draftRecoveryBanner != null)
+            {
+                _draftRecoveryBanner.Visible = true;
+            }
+        }
+
+        private void RestorePendingDraft()
+        {
+            var draft = _pendingRecoverableDraft;
+            if (draft == null)
+            {
+                if (_draftRecoveryBanner != null)
+                {
+                    _draftRecoveryBanner.Visible = false;
+                }
+                return;
+            }
+
+            _suppressDraftTracking = true;
+            try
+            {
+                _titleTextBox.Text = draft.Title ?? string.Empty;
+                _descriptionTextBox.Text = draft.Description ?? string.Empty;
+                if (_canChangeStatus)
+                {
+                    _selectedStatus = draft.Status;
+                    _statusComboBox.SelectedItem = draft.Status;
+                }
+
+                _selectedPriority = draft.Priority;
+                _priorityComboBox.SelectedItem = draft.Priority;
+                _assigneeTextBox.Text = draft.Assignee ?? string.Empty;
+                _levelTextBox.Text = draft.Level ?? string.Empty;
+                _locationTextBox.Text = draft.Location ?? string.Empty;
+                _rootCauseComboBox.Text = Loc.RootCausePresetLabel(draft.RootCause ?? string.Empty);
+
+                _suppressTypeEvents = true;
+                try
+                {
+                    _typeComboBox.Text = Loc.IssueTypeLabel(draft.IssueType ?? string.Empty);
+                    RefreshSubtypeItems(
+                        _typeComboBox.Text,
+                        Loc.IssueSubtypeLabel(draft.IssueSubtype ?? string.Empty));
+                }
+                finally
+                {
+                    _suppressTypeEvents = false;
+                }
+
+                _watchersTextBox.Text = draft.WatchersText ?? string.Empty;
+                _saveAsDraftCheckBox.Checked = draft.SaveAsDraft;
+                if (draft.StartDate.HasValue)
+                {
+                    _startDatePicker.Value = draft.StartDate.Value;
+                    _startDatePicker.Checked = true;
+                }
+                else
+                {
+                    _startDatePicker.Checked = false;
+                }
+
+                if (draft.DueDate.HasValue)
+                {
+                    _dueDatePicker.Value = draft.DueDate.Value;
+                    _dueDatePicker.Checked = true;
+                }
+                else
+                {
+                    _dueDatePicker.Checked = false;
+                }
+
+                if (draft.CustomFieldValues != null && _customFieldBindings.Count > 0)
+                {
+                    foreach (var binding in _customFieldBindings)
+                    {
+                        draft.CustomFieldValues.TryGetValue(binding.Field.Id, out var raw);
+                        ApplyCustomFieldBindingValue(binding, raw);
+                    }
+                    UpdateCustomTabTitle();
+                }
+
+                _pendingRecoverableDraft = null;
+                _draftWrittenThisSession = true;
+                if (_draftRecoveryBanner != null)
+                {
+                    _draftRecoveryBanner.Visible = false;
+                }
+            }
+            finally
+            {
+                _suppressDraftTracking = false;
+            }
+        }
+
+        private void DiscardPendingDraft()
+        {
+            _pendingRecoverableDraft = null;
+            _draftWrittenThisSession = false;
+            if (_draftAutoSaveTimer != null)
+            {
+                _draftAutoSaveTimer.Stop();
+            }
+
+            IssueDraftStore.Delete(_modelKey, DraftIssueId);
+            if (_draftRecoveryBanner != null)
+            {
+                _draftRecoveryBanner.Visible = false;
+            }
+        }
+
+        private static void ApplyCustomFieldBindingValue(CustomFieldBinding binding, string raw)
+        {
+            switch (binding.Field.FieldType)
+            {
+                case CustomFieldType.Dropdown:
+                    if (binding.Control is ComboBox combo)
+                    {
+                        if (!string.IsNullOrEmpty(raw) && !combo.Items.Contains(raw))
+                        {
+                            combo.Items.Add(raw);
+                        }
+                        combo.SelectedItem = string.IsNullOrEmpty(raw) ? string.Empty : raw;
+                    }
+                    break;
+
+                case CustomFieldType.Date:
+                    if (binding.Control is DateTimePicker picker)
+                    {
+                        if (DateTime.TryParseExact(
+                                raw,
+                                "yyyy-MM-dd",
+                                CultureInfo.InvariantCulture,
+                                DateTimeStyles.None,
+                                out var parsed)
+                            || DateTime.TryParse(raw, CultureInfo.CurrentCulture, DateTimeStyles.None, out parsed))
+                        {
+                            picker.Value = parsed.Date;
+                            picker.Checked = true;
+                        }
+                        else
+                        {
+                            picker.Checked = false;
+                        }
+                    }
+                    break;
+
+                case CustomFieldType.Checkbox:
+                    if (binding.Control is CheckBox checkBox)
+                    {
+                        checkBox.Checked = string.Equals(raw, "true", StringComparison.OrdinalIgnoreCase)
+                            || string.Equals(raw, "1", StringComparison.OrdinalIgnoreCase)
+                            || string.Equals(raw, "yes", StringComparison.OrdinalIgnoreCase);
+                    }
+                    break;
+
+                default:
+                    binding.Control.Text = raw ?? string.Empty;
+                    break;
+            }
         }
 
         private void SaveButton_Click(object sender, EventArgs e)
@@ -1791,6 +2236,8 @@ namespace BIMIssueManager.AddIn.Presentation
                         _cameraPose,
                         _elementRefs);
 
+                _draftAutoSaveTimer?.Stop();
+                IssueDraftStore.Delete(_modelKey, DraftIssueId);
                 DialogResult = DialogResult.OK;
                 Close();
             }

@@ -9,10 +9,10 @@
     <LangVersion>latest</LangVersion>
     <Platforms>x64</Platforms>
     <PlatformTarget>x64</PlatformTarget>
-    <Version>3.2.13.0</Version>
-    <AssemblyVersion>3.2.13.0</AssemblyVersion>
-    <FileVersion>3.2.13.0</FileVersion>
-    <InformationalVersion>3.2.13.0</InformationalVersion>
+    <Version>3.2.14.0</Version>
+    <AssemblyVersion>3.2.14.0</AssemblyVersion>
+    <FileVersion>3.2.14.0</FileVersion>
+    <InformationalVersion>3.2.14.0</InformationalVersion>
     <EnableDefaultCompileItems>true</EnableDefaultCompileItems>
     <DisableImplicitFrameworkReferences>true</DisableImplicitFrameworkReferences>
     <SkipResolvePackageAssets>true</SkipResolvePackageAssets>
@@ -53,6 +53,7 @@
     <Compile Include="..\Infrastructure\CustomFields\CustomFieldXmlService.cs" Link="Core\Infrastructure\CustomFields\CustomFieldXmlService.cs" />
     <Compile Include="..\Infrastructure\Images\IssueImageService.cs" Link="Core\Infrastructure\Images\IssueImageService.cs" />
     <Compile Include="..\Infrastructure\Settings\AppSettingsService.cs" Link="Core\Infrastructure\Settings\AppSettingsService.cs" />
+    <Compile Include="..\Infrastructure\Settings\IssueDraftStore.cs" Link="Core\Infrastructure\Settings\IssueDraftStore.cs" />
     <Compile Include="..\Infrastructure\Spatial\PushpinVectorGeometry.cs" Link="Core\Infrastructure\Spatial\PushpinVectorGeometry.cs" />
     <Compile Include="..\Infrastructure\Spatial\RevitCoordinateMath.cs" Link="Core\Infrastructure\Spatial\RevitCoordinateMath.cs" />
     <Compile Include="..\Infrastructure\SQLite\DatabaseOwner.cs" Link="Core\Infrastructure\SQLite\DatabaseOwner.cs" />

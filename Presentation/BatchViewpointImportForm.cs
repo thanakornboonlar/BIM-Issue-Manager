@@ -86,9 +86,11 @@ namespace BIMIssueManager.AddIn.Presentation
             new List<ViewpointImportCandidate>();
         private List<ViewpointImportCandidate> _visibleCandidates =
             new List<ViewpointImportCandidate>();
+        private readonly List<Guid> _modifiedViewpointIssueIds = new List<Guid>();
         private bool _isLoading;
 
         public int ImportedCount { get; private set; }
+        public IReadOnlyList<Guid> ModifiedViewpointIssueIds => _modifiedViewpointIssueIds.AsReadOnly();
 
         public BatchViewpointImportForm(Document document, IssueDatabase database)
         {
@@ -794,6 +796,7 @@ namespace BIMIssueManager.AddIn.Presentation
             var imageService = new IssueImageService(_database);
             var warnings = new List<string>();
             var imported = 0;
+            _modifiedViewpointIssueIds.Clear();
 
             // Snapshot capture jumps the camera; remember the user's view so we
             // can put it back when the batch is finished.
@@ -927,6 +930,10 @@ namespace BIMIssueManager.AddIn.Presentation
                         out viewpointError))
                     {
                         warnings.Add(candidate.Title + " (viewpoint): " + viewpointError);
+                    }
+                    else
+                    {
+                        _modifiedViewpointIssueIds.Add(issue.Id);
                     }
 
                     if (captureSnapshot)

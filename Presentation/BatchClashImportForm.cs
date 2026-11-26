@@ -99,9 +99,11 @@ namespace BIMIssueManager.AddIn.Presentation
 
         private List<ClashImportCandidate> _allCandidates = new List<ClashImportCandidate>();
         private List<ClashImportCandidate> _visibleCandidates = new List<ClashImportCandidate>();
+        private readonly List<Guid> _modifiedViewpointIssueIds = new List<Guid>();
         private bool _isLoading;
 
         public int ImportedCount { get; private set; }
+        public IReadOnlyList<Guid> ModifiedViewpointIssueIds => _modifiedViewpointIssueIds.AsReadOnly();
 
         public BatchClashImportForm(Document document, IssueDatabase database)
         {
@@ -934,6 +936,7 @@ namespace BIMIssueManager.AddIn.Presentation
 
             var warnings = new List<string>();
             var imported = 0;
+            _modifiedViewpointIssueIds.Clear();
 
             SetControlsBusy(true);
             _progressBar.Minimum = 0;
@@ -1058,6 +1061,10 @@ namespace BIMIssueManager.AddIn.Presentation
                         }
                     }
                     var pending = ClashImportRecovery.Resume(_database, _document, clashItem, issue);
+                    if (captureViewpoint && !string.IsNullOrWhiteSpace(issue.ViewpointReference))
+                    {
+                        _modifiedViewpointIssueIds.Add(issue.Id);
+                    }
                     foreach (var detail in pending) warnings.Add(candidate.Title + ": " + detail);
                     candidate.IsAlreadyImported = pending.Count == 0;
                     candidate.IsSelected = false;

@@ -52,8 +52,20 @@ namespace BIMIssueManager.AddIn.Domain
         None = 2
     }
 
+    public enum NwfAutoSaveMode
+    {
+        Debounce15Seconds = 0,
+        Debounce30Seconds = 1,
+        Debounce60Seconds = 2,
+        BatchOnly = 3
+    }
+
     public sealed class AppSettings
     {
+        public const bool DefaultShowUnsavedNwfReminder = true;
+        public const bool DefaultAutoSaveNwfEnabled = false;
+        public const NwfAutoSaveMode DefaultAutoSaveNwfMode = NwfAutoSaveMode.Debounce30Seconds;
+        public const bool DefaultAutoSaveEditorDraft = true;
         public const string DefaultClashSideAColorHex = "#EB3838";
         public const string DefaultClashSideBColorHex = "#29B857";
         public const ClashIsolateMode DefaultIsolateMode = ClashIsolateMode.HideOthers;
@@ -124,6 +136,30 @@ namespace BIMIssueManager.AddIn.Domain
         public bool PinShowCrosshairReticle { get; set; } = DefaultPinShowCrosshairReticle;
 
         public bool PinBillboardFaceCamera { get; set; } = DefaultPinBillboardFaceCamera;
+
+        public bool ShowUnsavedNwfReminder { get; set; } = DefaultShowUnsavedNwfReminder;
+
+        public bool AutoSaveNwfEnabled { get; set; } = DefaultAutoSaveNwfEnabled;
+
+        public NwfAutoSaveMode AutoSaveNwfMode { get; set; } = DefaultAutoSaveNwfMode;
+
+        public bool AutoSaveEditorDraft { get; set; } = DefaultAutoSaveEditorDraft;
+
+        public int GetAutoSaveNwfDelaySeconds()
+        {
+            switch (AutoSaveNwfMode)
+            {
+                case NwfAutoSaveMode.Debounce15Seconds:
+                    return 15;
+                case NwfAutoSaveMode.Debounce60Seconds:
+                    return 60;
+                case NwfAutoSaveMode.BatchOnly:
+                    return 0;
+                case NwfAutoSaveMode.Debounce30Seconds:
+                default:
+                    return 30;
+            }
+        }
 
         public string PinStatusOpenColorHex
         {
@@ -246,6 +282,10 @@ namespace BIMIssueManager.AddIn.Domain
                 PinLabelFormat = PinLabelFormat,
                 PinShowCrosshairReticle = PinShowCrosshairReticle,
                 PinBillboardFaceCamera = PinBillboardFaceCamera,
+                ShowUnsavedNwfReminder = ShowUnsavedNwfReminder,
+                AutoSaveNwfEnabled = AutoSaveNwfEnabled,
+                AutoSaveNwfMode = AutoSaveNwfMode,
+                AutoSaveEditorDraft = AutoSaveEditorDraft,
                 PinStatusOpenColorHex = PinStatusOpenColorHex,
                 PinStatusInProgressColorHex = PinStatusInProgressColorHex,
                 PinStatusInReviewColorHex = PinStatusInReviewColorHex,

@@ -31,6 +31,7 @@ namespace BIMIssueManager.AddIn.Presentation
         private readonly Func<Guid, bool> _checkedProvider;
         private Func<Guid, IssueLatestActivitySummary> _latestActivityProvider;
         private Func<Guid, IssueUnreadBadgeKind> _unreadBadgeProvider;
+        private Func<Guid, bool> _pendingNwfSaveProvider;
         private bool _contextMenuBlocked;
         private int _hoveredViewpointIndex = -1;
         private readonly BufferedGraphicsContext _itemBuffer = new BufferedGraphicsContext();
@@ -58,6 +59,12 @@ namespace BIMIssueManager.AddIn.Presentation
         {
             _latestActivityProvider = latestActivityProvider;
             _unreadBadgeProvider = unreadBadgeProvider;
+            Invalidate();
+        }
+
+        internal void SetPendingNwfSaveProvider(Func<Guid, bool> pendingNwfSaveProvider)
+        {
+            _pendingNwfSaveProvider = pendingNwfSaveProvider;
             Invalidate();
         }
 
@@ -225,7 +232,8 @@ namespace BIMIssueManager.AddIn.Presentation
 
             using (var graphics = CreateGraphics())
             {
-                return GetViewpointButtonRect(card, showThumbnail, thumbRect, textLeft, graphics, issue, out _);
+                var isPendingNwf = _pendingNwfSaveProvider != null && _pendingNwfSaveProvider(issue.Id);
+                return GetViewpointButtonRect(card, showThumbnail, thumbRect, textLeft, graphics, issue, isPendingNwf, out _);
             }
         }
 
@@ -506,8 +514,9 @@ namespace BIMIssueManager.AddIn.Presentation
             var textLeft = showThumbnail
                 ? thumbRect.Right + 10
                 : checkBoxLeft + (_checkedProvider != null ? CheckBoxSlotWidth : 0);
+            var isPendingNwf = _pendingNwfSaveProvider != null && _pendingNwfSaveProvider(issue.Id);
             string vpButtonText;
-            var vpButtonRect = GetViewpointButtonRect(card, showThumbnail, thumbRect, textLeft, graphics, issue, out vpButtonText);
+            var vpButtonRect = GetViewpointButtonRect(card, showThumbnail, thumbRect, textLeft, graphics, issue, isPendingNwf, out vpButtonText);
             if (showThumbnail)
             {
                 DrawThumbnail(graphics, thumbRect, issue, !vpButtonRect.IsEmpty);
@@ -704,20 +713,35 @@ namespace BIMIssueManager.AddIn.Presentation
                     overdue);
             }
 
-            DrawActorSpotlightStrip(graphics, card, issue, checkBoxLeft, unreadBadge);
+            DrawActorSpotlightStrip(graphics, card, issue, checkBoxLeft, unreadBadge, isPendingNwf);
 
             if (!vpButtonRect.IsEmpty)
             {
                 var isHovered = _hoveredViewpointIndex == e.Index;
                 var prevSmoothing = graphics.SmoothingMode;
                 graphics.SmoothingMode = SmoothingMode.AntiAlias;
-                var fillColor = showThumbnail
-                    ? (isHovered ? UiTheme.Brand : Color.FromArgb(230, UiTheme.BrandDark))
-                    : (isHovered ? UiTheme.Brand : UiTheme.BrandSoft);
-                var borderColor = showThumbnail
-                    ? (isHovered ? UiTheme.Surface : Color.FromArgb(210, 255, 255, 255))
-                    : UiTheme.Brand;
-                var foreColor = showThumbnail || isHovered ? UiTheme.Surface : UiTheme.BrandDark;
+                Color fillColor;
+                Color borderColor;
+                Color foreColor;
+                if (isPendingNwf)
+                {
+                    fillColor = showThumbnail
+                        ? (isHovered ? Color.FromArgb(0xFB, 0xE6, 0xC4) : Color.FromArgb(245, 0xFD, 0xF3, 0xE3))
+                        : (isHovered ? Color.FromArgb(0xFB, 0xE6, 0xC4) : UiTheme.WarnSoft);
+                    borderColor = Color.FromArgb(0xF5, 0x9E, 0x0B);
+                    foreColor = UiTheme.Warn;
+                }
+                else
+                {
+                    fillColor = showThumbnail
+                        ? (isHovered ? UiTheme.Brand : Color.FromArgb(230, UiTheme.BrandDark))
+                        : (isHovered ? UiTheme.Brand : UiTheme.BrandSoft);
+                    borderColor = showThumbnail
+                        ? (isHovered ? UiTheme.Surface : Color.FromArgb(210, 255, 255, 255))
+                        : UiTheme.Brand;
+                    foreColor = showThumbnail || isHovered ? UiTheme.Surface : UiTheme.BrandDark;
+                }
+
                 using (var btnPath = UiTheme.CreateRoundedRectangle(vpButtonRect, 4))
                 {
                     using (var fill = new SolidBrush(fillColor))
@@ -731,13 +755,34 @@ namespace BIMIssueManager.AddIn.Presentation
                     }
                 }
 
+                var labelBounds = vpButtonRect;
+                if (isPendingNwf && !string.Equals(vpButtonText, "↗", StringComparison.Ordinal))
+                {
+                    var dotSize = 5;
+                    var dotRect = new Rectangle(
+                        vpButtonRect.X + 5,
+                        vpButtonRect.Y + ((vpButtonRect.Height - dotSize) / 2),
+                        dotSize,
+                        dotSize);
+                    using (var dotBrush = new SolidBrush(Color.FromArgb(0xD9, 0x77, 0x06)))
+                    {
+                        graphics.FillEllipse(dotBrush, dotRect);
+                    }
+
+                    labelBounds = new Rectangle(
+                        vpButtonRect.X + 9,
+                        vpButtonRect.Y,
+                        Math.Max(1, vpButtonRect.Width - 10),
+                        vpButtonRect.Height);
+                }
+
                 graphics.SmoothingMode = prevSmoothing;
                 DrawText(
                     graphics,
                     vpButtonText,
                     UiTheme.MicroBoldFont,
                     foreColor,
-                    vpButtonRect,
+                    labelBounds,
                     TextFormatFlags.HorizontalCenter);
             }
         }
@@ -955,6 +1000,7 @@ namespace BIMIssueManager.AddIn.Presentation
             int textLeft,
             Graphics graphics,
             Issue issue,
+            bool isPendingNwf,
             out string label)
         {
             label = string.Empty;
@@ -963,10 +1009,11 @@ namespace BIMIssueManager.AddIn.Presentation
                 return Rectangle.Empty;
             }
 
+            var dotExtra = isPendingNwf ? 8 : 0;
             if (showThumbnail)
             {
                 var badgeLabel = Loc.Get("Card.ViewBadge");
-                var badgeWidth = TextRenderer.MeasureText(graphics, badgeLabel, UiTheme.MicroBoldFont).Width + 10;
+                var badgeWidth = TextRenderer.MeasureText(graphics, badgeLabel, UiTheme.MicroBoldFont).Width + 10 + dotExtra;
                 int btnWidth;
                 if (thumbRect.Width >= badgeWidth + 8)
                 {
@@ -990,7 +1037,7 @@ namespace BIMIssueManager.AddIn.Presentation
             var textRight = card.Right - InnerPadding;
             var availableWidth = textRight - textLeft;
             var fullLabel = Loc.Get("Card.ViewBadge");
-            var fullWidth = TextRenderer.MeasureText(graphics, fullLabel, UiTheme.MicroBoldFont).Width + 12;
+            var fullWidth = TextRenderer.MeasureText(graphics, fullLabel, UiTheme.MicroBoldFont).Width + 12 + dotExtra;
 
             int fallbackWidth;
             if (availableWidth >= fullWidth + 70)
@@ -1021,7 +1068,8 @@ namespace BIMIssueManager.AddIn.Presentation
             Rectangle card,
             Issue issue,
             int checkBoxLeft,
-            IssueUnreadBadgeKind unreadBadge)
+            IssueUnreadBadgeKind unreadBadge,
+            bool isPendingNwf)
         {
             var summary = _latestActivityProvider?.Invoke(issue.Id);
             if (summary == null)
@@ -1037,7 +1085,8 @@ namespace BIMIssueManager.AddIn.Presentation
                 };
             }
 
-            if (string.IsNullOrWhiteSpace(summary.Actor))
+            var hasActor = !string.IsNullOrWhiteSpace(summary.Actor);
+            if (!hasActor && !isPendingNwf)
             {
                 return;
             }
@@ -1053,7 +1102,13 @@ namespace BIMIssueManager.AddIn.Presentation
             Color backColor;
             Color borderColor;
             Color actionColor;
-            if (unreadBadge == IssueUnreadBadgeKind.NewIssue || (unreadBadge == IssueUnreadBadgeKind.None && summary.Kind == TeamActivityKind.Created))
+            if (!hasActor && isPendingNwf)
+            {
+                backColor = UiTheme.SurfaceAlt;
+                borderColor = UiTheme.Line;
+                actionColor = UiTheme.Ink2;
+            }
+            else if (unreadBadge == IssueUnreadBadgeKind.NewIssue || (unreadBadge == IssueUnreadBadgeKind.None && summary.Kind == TeamActivityKind.Created))
             {
                 backColor = unreadBadge != IssueUnreadBadgeKind.None ? UiTheme.SuccessSoft : UiTheme.SurfaceAlt;
                 borderColor = unreadBadge != IssueUnreadBadgeKind.None ? Color.FromArgb(0x86, 0xEF, 0xAC) : UiTheme.Line;
@@ -1088,14 +1143,68 @@ namespace BIMIssueManager.AddIn.Presentation
                 graphics.DrawPath(pen, path);
             }
 
-            var avatarRect = new Rectangle(stripRect.X + 4, stripRect.Y + 2, 15, 15);
-            UiTheme.DrawActorAvatar(graphics, avatarRect, summary.Actor, UiTheme.MicroBoldFont);
-            graphics.SmoothingMode = prevSmoothing;
+            var textX = stripRect.X + 4;
+            if (hasActor)
+            {
+                var avatarRect = new Rectangle(stripRect.X + 4, stripRect.Y + 2, 15, 15);
+                UiTheme.DrawActorAvatar(graphics, avatarRect, summary.Actor, UiTheme.MicroBoldFont);
+                textX = avatarRect.Right + 5;
+            }
 
-            var timeText = Loc.FormatRelativeTime(summary.OccurredAtUtc);
-            var timeWidth = Math.Min(stripRect.Width / 3, TextRenderer.MeasureText(graphics, timeText, UiTheme.SmallFont).Width + 4);
-            var timeRect = new Rectangle(stripRect.Right - 4 - timeWidth, stripRect.Y, timeWidth, stripRect.Height);
-            DrawText(graphics, timeText, UiTheme.SmallFont, UiTheme.Ink3, timeRect, TextFormatFlags.Right);
+            var rightEdge = stripRect.Right - 4;
+            var timeText = hasActor ? Loc.FormatRelativeTime(summary.OccurredAtUtc) : string.Empty;
+            var timeWidth = hasActor
+                ? Math.Min(stripRect.Width / 3, TextRenderer.MeasureText(graphics, timeText, UiTheme.SmallFont).Width + 4)
+                : 0;
+            var showTime = hasActor && (!isPendingNwf || stripRect.Width >= 260);
+            if (showTime && timeWidth > 0)
+            {
+                var timeRect = new Rectangle(rightEdge - timeWidth, stripRect.Y, timeWidth, stripRect.Height);
+                graphics.SmoothingMode = prevSmoothing;
+                DrawText(graphics, timeText, UiTheme.SmallFont, UiTheme.Ink3, timeRect, TextFormatFlags.Right);
+                rightEdge = timeRect.X - 4;
+            }
+
+            if (isPendingNwf)
+            {
+                var nwfText = stripRect.Width < 300 ? Loc.Get("Card.NwfPendingShort") : Loc.Get("Card.NwfPending");
+                var maxPillWidth = Math.Max(42, rightEdge - textX - 4);
+                var pillWidth = Math.Min(
+                    maxPillWidth,
+                    TextRenderer.MeasureText(graphics, nwfText, UiTheme.MicroBoldFont).Width + 10);
+                var pillRect = new Rectangle(
+                    Math.Max(textX, rightEdge - pillWidth),
+                    stripRect.Y + 2,
+                    pillWidth,
+                    Math.Max(12, stripRect.Height - 4));
+                graphics.SmoothingMode = SmoothingMode.AntiAlias;
+                using (var pillPath = UiTheme.CreateRoundedRectangle(pillRect, 3))
+                using (var pillFill = new SolidBrush(UiTheme.WarnSoft))
+                using (var pillBorder = new Pen(Color.FromArgb(0xF5, 0x9E, 0x0B), 1F))
+                {
+                    graphics.FillPath(pillFill, pillPath);
+                    graphics.DrawPath(pillBorder, pillPath);
+                }
+
+                graphics.SmoothingMode = prevSmoothing;
+                DrawText(
+                    graphics,
+                    nwfText,
+                    UiTheme.MicroBoldFont,
+                    UiTheme.Warn,
+                    pillRect,
+                    TextFormatFlags.HorizontalCenter);
+                rightEdge = pillRect.X - 4;
+            }
+            else
+            {
+                graphics.SmoothingMode = prevSmoothing;
+            }
+
+            if (!hasActor)
+            {
+                return;
+            }
 
             string actionLabel;
             if (summary.Kind == TeamActivityKind.Created)
@@ -1119,8 +1228,12 @@ namespace BIMIssueManager.AddIn.Presentation
                 actionLabel = " · " + Loc.Get("Card.UpdatedShort");
             }
 
-            var textX = avatarRect.Right + 5;
-            var textAvail = Math.Max(1, timeRect.X - textX - 4);
+            var textAvail = Math.Max(0, rightEdge - textX - 2);
+            if (textAvail <= 4)
+            {
+                return;
+            }
+
             var actorWidth = Math.Min(
                 textAvail,
                 TextRenderer.MeasureText(graphics, summary.Actor, UiTheme.SmallBoldFont).Width + 2);
