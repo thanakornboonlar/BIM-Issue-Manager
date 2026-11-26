@@ -645,9 +645,45 @@ namespace BIMIssueManager.RegressionTests
                         True(selBtn.ClientSize.Width >= selTextW,
                             $"Selected button text fits ({lang}): TextW={selTextW}, ClientW={selBtn.ClientSize.Width}");
 
+                        // Switch to General tab (index 0) and verify Date / NWF / Draft controls are unclipped
+                        form.MainTabControlForTest.SelectedIndex = 0;
+                        System.Windows.Forms.Application.DoEvents();
+
+                        var greg = form.GregorianRadioForTest;
+                        var be = form.ThaiBeRadioForTest;
+                        var draftChk = form.AutoSaveEditorDraftCheckBoxForTest;
+                        var nwfModeCombo = form.AutoSaveNwfModeComboBoxForTest;
+                        foreach (var ctrl in new System.Windows.Forms.Control[] { greg, be, draftChk, nwfModeCombo })
+                        {
+                            True(ctrl != null && ctrl.Parent != null, "General tab control exists (" + lang + ")");
+                            True(ctrl.Left >= 0 && ctrl.Right <= ctrl.Parent.ClientSize.Width,
+                                $"General control '{ctrl.Name}' fits horizontally ({lang}): Right={ctrl.Right}, ParentW={ctrl.Parent.ClientSize.Width}");
+                            True(ctrl.Top >= 0 && ctrl.Bottom <= ctrl.Parent.ClientSize.Height,
+                                $"General control '{ctrl.Name}' fits vertically ({lang}): Bottom={ctrl.Bottom}, ParentH={ctrl.Parent.ClientSize.Height}");
+                        }
+
+                        var gregTextH = System.Windows.Forms.TextRenderer.MeasureText(
+                            greg.Text,
+                            greg.Font,
+                            new System.Drawing.Size(int.MaxValue, int.MaxValue),
+                            System.Windows.Forms.TextFormatFlags.NoPrefix).Height;
+                        True(greg.Height >= gregTextH, $"Gregorian radio not vertically clipped ({lang}): Height={greg.Height}, TextH={gregTextH}");
+
+                        var draftTextH = System.Windows.Forms.TextRenderer.MeasureText(
+                            draftChk.Text,
+                            draftChk.Font,
+                            new System.Drawing.Size(int.MaxValue, int.MaxValue),
+                            System.Windows.Forms.TextFormatFlags.NoPrefix).Height;
+                        True(draftChk.Height >= draftTextH, $"Draft checkbox not vertically clipped ({lang}): Height={draftChk.Height}, TextH={draftTextH}");
+
                         // Switch to Identity & Team tab (index 3)
                         form.MainTabControlForTest.SelectedIndex = 3;
                         System.Windows.Forms.Application.DoEvents();
+
+                        var winUserBox = form.WinUserTextBoxForTest;
+                        True(winUserBox != null && winUserBox.ReadOnly && !winUserBox.Enabled && !winUserBox.TabStop,
+                            "Windows User TextBox is strictly locked/read-only (" + lang + ")");
+                        Equal(TeamDirectoryService.GetCurrentWindowsUser(), winUserBox.Text);
 
                         var mgrBtn = form.ManageTeamButtonForTest;
                         True(mgrBtn != null && mgrBtn.Parent != null && !mgrBtn.UseMnemonic, "Manage Team button exists with UseMnemonic=false (" + lang + ")");

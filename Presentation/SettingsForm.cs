@@ -71,10 +71,6 @@ namespace BIMIssueManager.AddIn.Presentation
         private Label _subheadingLabel;
         private Label _langSectionLabel;
         private Label _dateSectionLabel;
-        private Label _userSectionLabel;
-        private Label _userDisplayNameLabel;
-        private TextBox _userDisplayNameTextBox;
-        private Label _userDisplayNameHintLabel;
         private Label _nwfSaveSectionLabel;
         private CheckBox _autoSaveEditorDraftCheckBox;
 #if !BIM_REVIT_ADDIN
@@ -173,6 +169,13 @@ namespace BIMIssueManager.AddIn.Presentation
         internal Button PinPreviewSelectedButtonForTest => _pinPreviewSelectedButton;
         internal Button PinPreviewNormalButtonForTest => _pinPreviewNormalButton;
         internal Button ManageTeamButtonForTest => _manageTeamButton;
+        internal RadioButton GregorianRadioForTest => _gregorianRadio;
+        internal RadioButton ThaiBeRadioForTest => _thaiBeRadio;
+        internal TextBox WinUserTextBoxForTest => _winUserTextBox;
+        internal CheckBox AutoSaveEditorDraftCheckBoxForTest => _autoSaveEditorDraftCheckBox;
+#if !BIM_REVIT_ADDIN
+        internal ComboBox AutoSaveNwfModeComboBoxForTest => _autoSaveNwfModeComboBox;
+#endif
 
         public SettingsForm(int initialTabIndex = 0, string teamSyncFolder = null)
         {
@@ -212,7 +215,7 @@ namespace BIMIssueManager.AddIn.Presentation
             MaximizeBox = false;
             MinimizeBox = false;
             Width = 760;
-            Height = 760;
+            Height = 716;
             DoubleBuffered = true;
             UiTheme.ApplyForm(this);
 
@@ -403,7 +406,7 @@ namespace BIMIssueManager.AddIn.Presentation
                 next.AutoSaveNwfEnabled = _selectedAutoSaveNwfEnabled;
                 next.AutoSaveNwfMode = _selectedAutoSaveNwfMode;
                 next.AutoSaveEditorDraft = _selectedAutoSaveEditorDraft;
-                next.UserDisplayName = (_teamDisplayNameTextBox?.Text ?? _userDisplayNameTextBox?.Text ?? _selectedUserDisplayName ?? string.Empty).Trim();
+                next.UserDisplayName = (_teamDisplayNameTextBox?.Text ?? _selectedUserDisplayName ?? string.Empty).Trim();
                 next.UserEmail = (_selfEmailTextBox?.Text ?? _selectedUserEmail ?? string.Empty).Trim();
                 next.UserRole = (_selfRoleComboBox?.Text ?? _selectedUserRole ?? string.Empty).Trim();
                 next.UserDepartment = (_selfDeptComboBox?.Text ?? _selectedUserDepartment ?? string.Empty).Trim();
@@ -463,22 +466,21 @@ namespace BIMIssueManager.AddIn.Presentation
 
         private void BuildGeneralTab(TabPage page)
         {
-            page.AutoScroll = true;
+            page.AutoScroll = false;
             var layout = new TableLayoutPanel
             {
                 BackColor = UiTheme.Canvas,
                 ColumnCount = 1,
                 Dock = DockStyle.Fill,
-                RowCount = 5
+                RowCount = 4
             };
             layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
-            layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 114f));
-            layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 80f));
-            layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 86f));
+            layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 124f));
+            layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 98f));
 #if BIM_REVIT_ADDIN
-            layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 66f));
+            layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 74f));
 #else
-            layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 140f));
+            layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 152f));
 #endif
             layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100f));
 
@@ -590,80 +592,7 @@ namespace BIMIssueManager.AddIn.Presentation
             dateStack.Controls.Add(_thaiBeRadio, 0, 1);
             dateContainer.Controls.Add(dateStack, 0, 1);
 
-            // 3. User identity section
-            var userCard = CreateSectionCard(out _userSectionLabel, out TableLayoutPanel userContainer);
-            var userStack = new TableLayoutPanel
-            {
-                BackColor = UiTheme.Surface,
-                ColumnCount = 2,
-                Dock = DockStyle.Fill,
-                Margin = new Padding(0, 2, 0, 0),
-                RowCount = 2
-            };
-            userStack.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
-            userStack.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
-            userStack.RowStyles.Add(new RowStyle(SizeType.Absolute, 28f));
-            userStack.RowStyles.Add(new RowStyle(SizeType.Percent, 100f));
-
-            _userDisplayNameLabel = new Label
-            {
-                AutoSize = true,
-                Dock = DockStyle.Fill,
-                Font = UiTheme.BodyFont,
-                ForeColor = UiTheme.Ink,
-                Margin = new Padding(0, 4, 8, 0),
-                TextAlign = ContentAlignment.MiddleLeft,
-                UseMnemonic = false
-            };
-            _userDisplayNameTextBox = new TextBox
-            {
-                Dock = DockStyle.Fill,
-                Margin = new Padding(0, 2, 0, 2),
-                MaxLength = 80,
-                Text = _selectedUserDisplayName ?? string.Empty
-            };
-            UiTheme.StyleInput(_userDisplayNameTextBox);
-            _userDisplayNameTextBox.TextChanged += (sender, args) =>
-            {
-                if (_updatingTeamControls)
-                {
-                    return;
-                }
-
-                _selectedUserDisplayName = _userDisplayNameTextBox.Text ?? string.Empty;
-                _updatingTeamControls = true;
-                try
-                {
-                    if (_teamDisplayNameTextBox != null && _teamDisplayNameTextBox.Text != _selectedUserDisplayName)
-                    {
-                        _teamDisplayNameTextBox.Text = _selectedUserDisplayName;
-                    }
-                }
-                finally
-                {
-                    _updatingTeamControls = false;
-                }
-                UpdateUserIdentityHint();
-            };
-
-            _userDisplayNameHintLabel = new Label
-            {
-                AutoEllipsis = true,
-                Dock = DockStyle.Fill,
-                Font = UiTheme.SmallFont,
-                ForeColor = UiTheme.Ink3,
-                Margin = new Padding(0, 3, 0, 0),
-                TextAlign = ContentAlignment.TopLeft,
-                UseMnemonic = false
-            };
-
-            userStack.Controls.Add(_userDisplayNameLabel, 0, 0);
-            userStack.Controls.Add(_userDisplayNameTextBox, 1, 0);
-            userStack.Controls.Add(_userDisplayNameHintLabel, 0, 1);
-            userStack.SetColumnSpan(_userDisplayNameHintLabel, 2);
-            userContainer.Controls.Add(userStack, 0, 1);
-
-            // 4. Unsaved Viewpoint Reminder, Auto-Save & Draft Recovery section
+            // 3. Unsaved Viewpoint Reminder, Auto-Save & Draft Recovery section
             var nwfCard = CreateSectionCard(out _nwfSaveSectionLabel, out TableLayoutPanel nwfContainer);
             var nwfStack = new TableLayoutPanel
             {
@@ -700,9 +629,9 @@ namespace BIMIssueManager.AddIn.Presentation
             nwfStack.RowStyles.Add(new RowStyle(SizeType.Percent, 100f));
             nwfStack.Controls.Add(_autoSaveEditorDraftCheckBox, 0, 0);
 #else
-            nwfStack.RowStyles.Add(new RowStyle(SizeType.Absolute, 23f));
-            nwfStack.RowStyles.Add(new RowStyle(SizeType.Absolute, 28f));
-            nwfStack.RowStyles.Add(new RowStyle(SizeType.Absolute, 23f));
+            nwfStack.RowStyles.Add(new RowStyle(SizeType.Absolute, 26f));
+            nwfStack.RowStyles.Add(new RowStyle(SizeType.Absolute, 30f));
+            nwfStack.RowStyles.Add(new RowStyle(SizeType.Absolute, 26f));
             nwfStack.RowStyles.Add(new RowStyle(SizeType.Percent, 100f));
 
             _showUnsavedNwfReminderCheckBox = new CheckBox
@@ -730,9 +659,9 @@ namespace BIMIssueManager.AddIn.Presentation
                 Margin = new Padding(0),
                 RowCount = 1
             };
-            autoSaveRow.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
-            autoSaveRow.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
             autoSaveRow.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
+            autoSaveRow.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+            autoSaveRow.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 195f));
 
             _autoSaveNwfEnabledCheckBox = new CheckBox
             {
@@ -741,7 +670,7 @@ namespace BIMIssueManager.AddIn.Presentation
                 Dock = DockStyle.Fill,
                 Font = UiTheme.BodyFont,
                 ForeColor = UiTheme.Ink,
-                Margin = new Padding(0, 2, 12, 0),
+                Margin = new Padding(0, 3, 8, 0),
                 UseMnemonic = false
             };
             _autoSaveNwfDelayLabel = new Label
@@ -750,16 +679,16 @@ namespace BIMIssueManager.AddIn.Presentation
                 Dock = DockStyle.Fill,
                 Font = UiTheme.SmallFont,
                 ForeColor = UiTheme.Ink2,
-                Margin = new Padding(0, 4, 6, 0),
-                TextAlign = ContentAlignment.MiddleLeft,
+                Margin = new Padding(0, 5, 6, 0),
+                TextAlign = ContentAlignment.MiddleRight,
                 UseMnemonic = false
             };
             _autoSaveNwfModeComboBox = new ComboBox
             {
+                Dock = DockStyle.Fill,
                 DropDownStyle = ComboBoxStyle.DropDownList,
                 Font = UiTheme.BodyFont,
-                Margin = new Padding(0, 2, 0, 0),
-                Width = 175
+                Margin = new Padding(0, 2, 0, 2)
             };
             UiTheme.StyleInput(_autoSaveNwfModeComboBox);
             _autoSaveNwfEnabledCheckBox.CheckedChanged += (sender, args) =>
@@ -809,7 +738,7 @@ namespace BIMIssueManager.AddIn.Presentation
 #endif
             nwfContainer.Controls.Add(nwfStack, 0, 1);
 
-            // 5. Live preview section
+            // 4. Live preview section
             var previewCard = CreateSectionCard(out _previewSectionLabel, out TableLayoutPanel previewContainer);
             var previewFlow = new FlowLayoutPanel
             {
@@ -838,9 +767,8 @@ namespace BIMIssueManager.AddIn.Presentation
 
             layout.Controls.Add(langCard, 0, 0);
             layout.Controls.Add(dateCard, 0, 1);
-            layout.Controls.Add(userCard, 0, 2);
-            layout.Controls.Add(nwfCard, 0, 3);
-            layout.Controls.Add(previewCard, 0, 4);
+            layout.Controls.Add(nwfCard, 0, 2);
+            layout.Controls.Add(previewCard, 0, 3);
             page.Controls.Add(layout);
         }
 
@@ -1567,11 +1495,17 @@ namespace BIMIssueManager.AddIn.Presentation
             {
                 Dock = DockStyle.Fill,
                 ReadOnly = true,
-                BackColor = UiTheme.SurfaceAlt,
+                Enabled = false,
+                TabStop = false,
                 Margin = new Padding(0, 4, 10, 4),
                 Text = TeamDirectoryService.GetCurrentWindowsUser()
             };
             UiTheme.StyleInput(_winUserTextBox);
+            _winUserTextBox.ReadOnly = true;
+            _winUserTextBox.Enabled = false;
+            _winUserTextBox.TabStop = false;
+            _winUserTextBox.BackColor = UiTheme.NeutralSoft;
+            _winUserTextBox.ForeColor = UiTheme.Ink2;
 
             _teamDisplayNameLabel = CreateTeamFormLabel();
             _teamDisplayNameTextBox = new TextBox
@@ -1590,19 +1524,6 @@ namespace BIMIssueManager.AddIn.Presentation
                 }
 
                 _selectedUserDisplayName = _teamDisplayNameTextBox.Text ?? string.Empty;
-                _updatingTeamControls = true;
-                try
-                {
-                    if (_userDisplayNameTextBox != null && _userDisplayNameTextBox.Text != _selectedUserDisplayName)
-                    {
-                        _userDisplayNameTextBox.Text = _selectedUserDisplayName;
-                    }
-                }
-                finally
-                {
-                    _updatingTeamControls = false;
-                }
-                UpdateUserIdentityHint();
             };
 
             _selfEmailLabel = CreateTeamFormLabel();
@@ -1812,6 +1733,11 @@ namespace BIMIssueManager.AddIn.Presentation
                     _selfDeptComboBox.Items.Add(d);
                 }
 
+                if (_winUserTextBox != null)
+                {
+                    _winUserTextBox.Text = TeamDirectoryService.GetCurrentWindowsUser();
+                }
+
                 var self = TeamDirectoryService.FindSelfMember(doc);
                 if (self != null)
                 {
@@ -1819,10 +1745,6 @@ namespace BIMIssueManager.AddIn.Presentation
                     {
                         _teamDisplayNameTextBox.Text = self.DisplayName;
                         _selectedUserDisplayName = self.DisplayName;
-                        if (_userDisplayNameTextBox != null)
-                        {
-                            _userDisplayNameTextBox.Text = self.DisplayName;
-                        }
                     }
                     if (string.IsNullOrWhiteSpace(_selfEmailTextBox.Text)) _selfEmailTextBox.Text = self.Email;
                     if (string.IsNullOrWhiteSpace(_selfRoleComboBox.Text)) _selfRoleComboBox.Text = self.Role;
@@ -2532,8 +2454,6 @@ namespace BIMIssueManager.AddIn.Presentation
 
             _langSectionLabel.Text = dict["Settings.LanguageSection"];
             _dateSectionLabel.Text = dict["Settings.DateSection"];
-            _userSectionLabel.Text = dict["Settings.UserSection"];
-            _userDisplayNameLabel.Text = dict["Settings.UserDisplayNameLabel"];
             if (_nwfSaveSectionLabel != null) _nwfSaveSectionLabel.Text = dict["Settings.NwfSaveSection"];
             if (_autoSaveEditorDraftCheckBox != null) _autoSaveEditorDraftCheckBox.Text = dict["Settings.AutoSaveEditorDraft"];
 #if !BIM_REVIT_ADDIN
@@ -2549,7 +2469,6 @@ namespace BIMIssueManager.AddIn.Presentation
             _previewSectionLabel.Text = dict["Settings.PreviewSection"];
             _gregorianRadio.Text = dict["Settings.DateGregorian"];
             _thaiBeRadio.Text = dict["Settings.DateThaiBE"];
-            UpdateUserIdentityHint();
 
             _clashSectionLabel.Text = dict["Settings.ClashSection"];
             _sideALabel.Text = dict["Settings.ClashSideAColor"];
@@ -2663,25 +2582,6 @@ namespace BIMIssueManager.AddIn.Presentation
                 dateStr);
 
             Invalidate(true);
-        }
-
-        private void UpdateUserIdentityHint()
-        {
-            if (_userDisplayNameHintLabel == null)
-            {
-                return;
-            }
-
-            bool thai = _selectedLanguage == AppLanguage.Thai;
-            var dict = thai ? StringsTh.All : StringsEn.All;
-            var typed = (_userDisplayNameTextBox?.Text ?? _selectedUserDisplayName ?? string.Empty).Trim();
-            var winUser = string.IsNullOrWhiteSpace(Environment.UserName) ? "User" : Environment.UserName.Trim();
-            var effective = string.IsNullOrWhiteSpace(typed) ? winUser : typed;
-            _userDisplayNameHintLabel.Text = string.Format(
-                CultureInfo.CurrentCulture,
-                dict["Settings.UserDisplayNameHint"],
-                effective,
-                winUser);
         }
     }
 }
