@@ -54,6 +54,7 @@ namespace BIMIssueManager.AddIn.Presentation
 
         internal Issue CurrentIssueForTest =>
             _currentIndex >= 0 && _currentIndex < _slides.Count ? _slides[_currentIndex] : null;
+        internal CheckBox AutoIsolateCheckBoxForTest => _autoIsolateCheckBox;
         internal CheckBox SkipClosedCheckBoxForTest => _skipClosedCheckBox;
         internal ComboBox StatusComboBoxForTest => _statusComboBox;
         internal void NextForTest() => MoveRelative(+1, triggerNavigate: false);
@@ -87,8 +88,8 @@ namespace BIMIssueManager.AddIn.Presentation
             FormBorderStyle = FormBorderStyle.SizableToolWindow;
             TopMost = true;
             ShowInTaskbar = false;
-            MinimumSize = new Size(560, 240);
-            ClientSize = new Size(720, 265);
+            MinimumSize = new Size(580, 270);
+            ClientSize = new Size(720, 290);
             UiTheme.ApplyForm(this);
 
             BuildLayout();
@@ -124,7 +125,12 @@ namespace BIMIssueManager.AddIn.Presentation
             var skipClosed = _skipClosedCheckBox != null && _skipClosedCheckBox.Checked;
 
             _slides = raw
-                .Where(i => i != null && (!skipClosed || i.Status != IssueStatus.Closed))
+                .Select((issue, index) => new { Issue = issue, Index = index })
+                .Where(x => x.Issue != null && (!skipClosed || x.Issue.Status != IssueStatus.Closed))
+                .OrderBy(x => x.Issue.IssueNumber > 0 ? 0 : 1)
+                .ThenBy(x => x.Issue.IssueNumber)
+                .ThenBy(x => x.Index)
+                .Select(x => x.Issue)
                 .ToList();
 
             if (_slides.Count == 0)
@@ -180,13 +186,15 @@ namespace BIMIssueManager.AddIn.Presentation
                 Dock = DockStyle.Fill,
                 RowCount = 3
             };
-            root.RowStyles.Add(new RowStyle(SizeType.Absolute, 42));
+            root.RowStyles.Add(new RowStyle(SizeType.AutoSize));
             root.RowStyles.Add(new RowStyle(SizeType.Percent, 100f));
             root.RowStyles.Add(new RowStyle(SizeType.Absolute, 44));
 
-            // Row 0: Navigation + Live Status Header
+            // Row 0: Navigation + Live Status Header + Options Row
             var topBar = new Panel
             {
+                AutoSize = true,
+                AutoSizeMode = AutoSizeMode.GrowAndShrink,
                 BackColor = UiTheme.SurfaceAlt,
                 Dock = DockStyle.Fill,
                 Padding = new Padding(10, 6, 10, 6)
@@ -195,13 +203,17 @@ namespace BIMIssueManager.AddIn.Presentation
 
             var topGrid = new TableLayoutPanel
             {
+                AutoSize = true,
+                AutoSizeMode = AutoSizeMode.GrowAndShrink,
                 BackColor = UiTheme.SurfaceAlt,
                 ColumnCount = 2,
                 Dock = DockStyle.Fill,
-                RowCount = 1
+                RowCount = 2
             };
             topGrid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
             topGrid.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+            topGrid.RowStyles.Add(new RowStyle(SizeType.Absolute, 30));
+            topGrid.RowStyles.Add(new RowStyle(SizeType.Absolute, 24));
 
             var navFlow = new FlowLayoutPanel
             {
@@ -237,13 +249,29 @@ namespace BIMIssueManager.AddIn.Presentation
             UiTheme.StylePrimaryButton(_nextButton);
             _nextButton.Click += (s, e) => MoveRelative(+1, triggerNavigate: true);
 
+            navFlow.Controls.Add(_presenterPill);
+            navFlow.Controls.Add(_prevButton);
+            navFlow.Controls.Add(_counterBadge);
+            navFlow.Controls.Add(_nextButton);
+
+            var optionsFlow = new FlowLayoutPanel
+            {
+                AutoSize = true,
+                BackColor = UiTheme.SurfaceAlt,
+                Dock = DockStyle.Fill,
+                FlowDirection = FlowDirection.LeftToRight,
+                Margin = new Padding(0),
+                Padding = new Padding(2, 2, 0, 0),
+                WrapContents = false
+            };
+
             _autoIsolateCheckBox = new CheckBox
             {
                 AutoSize = true,
                 Checked = true,
                 Font = UiTheme.SmallFont,
                 ForeColor = UiTheme.Ink2,
-                Margin = new Padding(0, 5, 8, 0),
+                Margin = new Padding(0, 2, 16, 0),
                 UseMnemonic = false
             };
 
@@ -253,23 +281,19 @@ namespace BIMIssueManager.AddIn.Presentation
                 Checked = false,
                 Font = UiTheme.SmallFont,
                 ForeColor = UiTheme.Ink2,
-                Margin = new Padding(0, 5, 0, 0),
+                Margin = new Padding(0, 2, 0, 0),
                 UseMnemonic = false
             };
             _skipClosedCheckBox.CheckedChanged += (s, e) => RefreshCurrentList(triggerNavigate: true);
 
-            navFlow.Controls.Add(_presenterPill);
-            navFlow.Controls.Add(_prevButton);
-            navFlow.Controls.Add(_counterBadge);
-            navFlow.Controls.Add(_nextButton);
-            navFlow.Controls.Add(_autoIsolateCheckBox);
-            navFlow.Controls.Add(_skipClosedCheckBox);
+            optionsFlow.Controls.Add(_autoIsolateCheckBox);
+            optionsFlow.Controls.Add(_skipClosedCheckBox);
 
             var statusFlow = new FlowLayoutPanel
             {
+                Anchor = AnchorStyles.Right | AnchorStyles.Top,
                 AutoSize = true,
                 BackColor = UiTheme.SurfaceAlt,
-                Dock = DockStyle.Fill,
                 FlowDirection = FlowDirection.LeftToRight,
                 Margin = new Padding(0),
                 WrapContents = false
@@ -329,6 +353,8 @@ namespace BIMIssueManager.AddIn.Presentation
 
             topGrid.Controls.Add(navFlow, 0, 0);
             topGrid.Controls.Add(statusFlow, 1, 0);
+            topGrid.Controls.Add(optionsFlow, 0, 1);
+            topGrid.SetColumnSpan(optionsFlow, 2);
             topBar.Controls.Add(topGrid);
 
             // Row 1: Center Issue Details Card

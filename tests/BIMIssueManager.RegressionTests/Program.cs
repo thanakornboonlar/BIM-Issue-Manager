@@ -2461,43 +2461,73 @@ namespace BIMIssueManager.RegressionTests
 
                     Loc.ApplySettings(saved, persist: false);
 
-                    var open1 = new Issue("Issue Open 1", "First", IssueStatus.Open, IssuePriority.High);
-                    var closed2 = new Issue("Issue Closed 2", "Second", IssueStatus.Closed, IssuePriority.Normal);
-                    var open3 = new Issue("Issue Open 3", "Third locked", IssueStatus.InReview, IssuePriority.Low);
-                    var list = new List<Issue> { open1, closed2, open3 };
+                    var baseUtc = new DateTime(2026, 11, 20, 8, 0, 0, DateTimeKind.Utc);
+                    var open1 = new Issue(Guid.NewGuid(), "Issue Open 1", "First", IssueStatus.Open, IssuePriority.High, null,
+                        baseUtc, baseUtc, IssueSourceType.Manual, null, null, null, null, null, 1, null, null, null, null, null, null, null, true, null, null);
+                    var closed2 = new Issue(Guid.NewGuid(), "Issue Closed 2", "Second", IssueStatus.Closed, IssuePriority.Normal, null,
+                        baseUtc, baseUtc, IssueSourceType.Manual, null, null, null, null, null, 2, null, null, null, null, null, null, null, true, null, null);
+                    var open30 = new Issue(Guid.NewGuid(), "Issue Open 30", "Latest locked", IssueStatus.InReview, IssuePriority.Low, null,
+                        baseUtc, baseUtc, IssueSourceType.Manual, null, null, null, null, null, 30, null, null, null, null, null, null, null, true, null, null);
+                    // Feed descending newest-first order (mirroring DockPane default sort) and verify Presenter starts at ISSUE-001.
+                    var list = new List<Issue> { open30, closed2, open1 };
                     var posted = new List<(Guid id, string note)>();
 
                     using (var presenter = new MeetingPresenterForm(
                         () => list,
                         (issue, iso) => { },
                         issue => { },
-                        issue => issue.Id != open3.Id,
+                        issue => issue.Id != open30.Id,
                         (issue, st) => true,
                         (issue, note) => { posted.Add((issue.Id, note)); return true; },
                         issue => 0,
                         issue => { },
                         () => false,
-                        startIssueId: open1.Id))
+                        startIssueId: null))
                     {
-                        presenter.CreateControl();
+                        presenter.StartPosition = System.Windows.Forms.FormStartPosition.Manual;
+                        presenter.Location = new System.Drawing.Point(-2000, -2000);
+                        presenter.Show();
                         Equal(open1.Id, presenter.CurrentIssueForTest.Id);
                         True(!presenter.SkipClosedCheckBoxForTest.Checked, "SkipClosed defaults off so all filtered issues appear");
                         True(presenter.StatusComboBoxForTest.Enabled, "Allowed issue enables status dropdown");
+
+                        foreach (var lang in new[] { AppLanguage.English, AppLanguage.Thai })
+                        {
+                            var ls = saved.Clone();
+                            ls.Language = lang;
+                            Loc.ApplySettings(ls, persist: false);
+                            presenter.ApplyLocalization();
+                            foreach (var w in new[] { 720, 580 })
+                            {
+                                presenter.ClientSize = new System.Drawing.Size(w, 290);
+                                presenter.PerformLayout();
+                                True(presenter.AutoIsolateCheckBoxForTest.Right <= presenter.AutoIsolateCheckBoxForTest.Parent.ClientSize.Width,
+                                    $"AutoIsolate fits at width {w} ({lang})");
+                                True(presenter.SkipClosedCheckBoxForTest.Right <= presenter.SkipClosedCheckBoxForTest.Parent.ClientSize.Width,
+                                    $"SkipClosed fits cleanly without clipping at width {w} ({lang})");
+                            }
+                        }
+
+                        Loc.ApplySettings(saved, persist: false);
+                        presenter.ApplyLocalization();
 
                         presenter.NextForTest();
                         Equal(closed2.Id, presenter.CurrentIssueForTest.Id);
 
                         presenter.NextForTest();
-                        Equal(open3.Id, presenter.CurrentIssueForTest.Id);
+                        Equal(open30.Id, presenter.CurrentIssueForTest.Id);
                         True(!presenter.StatusComboBoxForTest.Enabled, "Permission-locked issue disables status dropdown");
 
                         presenter.SkipClosedCheckBoxForTest.Checked = true;
                         presenter.PrevForTest();
                         Equal(open1.Id, presenter.CurrentIssueForTest.Id);
 
+                        presenter.JumpToIssue(open30.Id, triggerNavigate: false);
+                        Equal(open30.Id, presenter.CurrentIssueForTest.Id);
+
                         True(presenter.PostMinuteForTest("Verified in weekly coordination meeting"), "Posts non-empty minute");
                         Equal(1, posted.Count);
-                        Equal(open1.Id, posted[0].id);
+                        Equal(open30.Id, posted[0].id);
                     }
                 }
                 catch (Exception ex)

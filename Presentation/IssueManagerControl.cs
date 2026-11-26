@@ -3911,7 +3911,7 @@ namespace BIMIssueManager.AddIn.Presentation
 
         private void PresentButton_Click(object sender, EventArgs e)
         {
-            OpenPresenterMode((_bindingSource.Current as Issue)?.Id);
+            OpenPresenterMode(null);
         }
 
         private void OpenPresenterMode(Guid? startIssueId = null)
