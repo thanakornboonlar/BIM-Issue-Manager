@@ -179,4 +179,20 @@ namespace BIMIssueManager.AddIn.Revit
             return Result.Succeeded;
         }
     }
+
+    [Transaction(TransactionMode.Manual)]
+    public sealed class CreateRevitIssueCommand : IExternalCommand
+    {
+        public Result Execute(ExternalCommandData commandData, ref string message, ElementSet elements)
+        {
+            RevitSqliteLoader.EnsureInitialized();
+            BIMIssueManagerRevitApp.EnsureCommandQueueInitialized();
+            BIMIssueManagerRevitApp.SyncActiveDocument(commandData?.Application?.ActiveUIDocument?.Document);
+
+            var pane = commandData?.Application?.GetDockablePane(BIMIssueManagerRevitApp.PaneId);
+            pane?.Show();
+            BIMIssueManagerRevitApp.DockableControl?.StartNewIssueFromRevit();
+            return Result.Succeeded;
+        }
+    }
 }

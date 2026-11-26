@@ -41,6 +41,18 @@ namespace BIMIssueManager.AddIn.Presentation
         private DrillFilterKind _drillKind = DrillFilterKind.None;
         private string _drillValue;
         private bool _showLevelHotspots;
+        private bool _showKpiTrendTab;
+        private int _kpiWeeks = 8;
+        private string _kpiDisciplineFilter;
+
+        internal bool IsKpiModeForTest => _showKpiTrendTab;
+        internal void SwitchToKpiTabForTest(bool enabled, int weeks = 8, string disciplineFilter = null)
+        {
+            _showKpiTrendTab = enabled;
+            _kpiWeeks = weeks;
+            _kpiDisciplineFilter = disciplineFilter;
+            RenderDashboard();
+        }
 
         private TableLayoutPanel _rootLayout;
         private Control _headerHost;
@@ -134,9 +146,19 @@ namespace BIMIssueManager.AddIn.Presentation
             try
             {
                 ReplaceSection(ref _headerHost, CreateHeaderSection(), 0);
-                ReplaceSection(ref _kpiHost, CreateKpiSection(), 1);
-                ReplaceSection(ref _middleHost, CreateMiddleAnalyticsSection(), 2);
-                ReplaceSection(ref _bottomHost, CreateBottomInsightsSection(), 3);
+                if (_showKpiTrendTab)
+                {
+                    var report = IssueKpiAnalytics.Compute(GetSourceFilteredIssues(), _teamMembers, _kpiWeeks, _kpiDisciplineFilter);
+                    ReplaceSection(ref _kpiHost, CreateKpiTrendCardsSection(report), 1);
+                    ReplaceSection(ref _middleHost, CreateKpiTrendChartSection(report), 2);
+                    ReplaceSection(ref _bottomHost, CreateKpiTrendDisciplineSection(report), 3);
+                }
+                else
+                {
+                    ReplaceSection(ref _kpiHost, CreateKpiSection(), 1);
+                    ReplaceSection(ref _middleHost, CreateMiddleAnalyticsSection(), 2);
+                    ReplaceSection(ref _bottomHost, CreateBottomInsightsSection(), 3);
+                }
             }
             finally
             {
@@ -325,11 +347,57 @@ namespace BIMIssueManager.AddIn.Presentation
             {
                 var modelPill = new PillLabel
                 {
-                    Margin = new Padding(0, 4, 6, 0)
+                    Margin = new Padding(0, 4, 8, 0)
                 };
                 modelPill.SetPill(_modelDisplayName, UiTheme.BrandDark, UiTheme.BrandSoft);
                 titleFlow.Controls.Add(modelPill);
             }
+
+            var tabSwitchHost = new FlowLayoutPanel
+            {
+                AutoSize = true,
+                AutoSizeMode = AutoSizeMode.GrowAndShrink,
+                BackColor = UiTheme.Surface,
+                FlowDirection = FlowDirection.LeftToRight,
+                Margin = new Padding(2, 1, 0, 0),
+                Padding = new Padding(3),
+                WrapContents = false
+            };
+            tabSwitchHost.Paint += (s, e) =>
+            {
+                var rect = new Rectangle(0, 0, tabSwitchHost.Width - 1, tabSwitchHost.Height - 1);
+                if (rect.Width > 4 && rect.Height > 4)
+                {
+                    using (var path = UiTheme.CreateRoundedRectangle(rect, 6))
+                    using (var pen = new Pen(UiTheme.Line))
+                    {
+                        e.Graphics.DrawPath(pen, path);
+                    }
+                }
+            };
+            var overviewTabBtn = CreateTogglePillButton(Loc.Get("Kpi.TabOverview"), !_showKpiTrendTab, useSoftActiveStyle: true);
+            overviewTabBtn.Margin = new Padding(1);
+            overviewTabBtn.Click += (s, e) =>
+            {
+                if (_showKpiTrendTab)
+                {
+                    _showKpiTrendTab = false;
+                    RenderDashboard();
+                }
+            };
+            var kpiTabBtn = CreateTogglePillButton(Loc.Get("Kpi.TabTrend"), _showKpiTrendTab, useSoftActiveStyle: true);
+            kpiTabBtn.Margin = new Padding(1);
+            kpiTabBtn.Click += (s, e) =>
+            {
+                if (!_showKpiTrendTab)
+                {
+                    _showKpiTrendTab = true;
+                    RenderDashboard();
+                }
+            };
+            tabSwitchHost.Controls.Add(overviewTabBtn);
+            tabSwitchHost.Controls.Add(kpiTabBtn);
+            titleFlow.Controls.Add(tabSwitchHost);
 
             leftStack.Controls.Add(titleFlow, 0, 0);
             leftStack.Controls.Add(new Label
@@ -385,7 +453,90 @@ namespace BIMIssueManager.AddIn.Presentation
             AddSourcePillButton(sourceFlow, Loc.Source(IssueSourceType.Bcf), IssueSourceType.Bcf, _issues.Count(i => i.SourceType == IssueSourceType.Bcf));
             rightControls.Controls.Add(sourceFlow);
 
-            if (_drillKind != DrillFilterKind.None)
+            if (_showKpiTrendTab)
+            {
+                var kpiFilterHost = new FlowLayoutPanel
+                {
+                    AutoSize = true,
+                    AutoSizeMode = AutoSizeMode.GrowAndShrink,
+                    BackColor = UiTheme.Surface,
+                    FlowDirection = FlowDirection.LeftToRight,
+                    Margin = new Padding(0, 2, 8, 2),
+                    Padding = new Padding(6, 3, 6, 3),
+                    WrapContents = false
+                };
+
+                var rangeCombo = new ComboBox
+                {
+                    DropDownStyle = ComboBoxStyle.DropDownList,
+                    Font = UiTheme.SmallFont,
+                    Width = 108,
+                    Margin = new Padding(4, 0, 8, 0)
+                };
+                UiTheme.StyleInput(rangeCombo);
+                rangeCombo.Items.Add(Loc.Get("Kpi.Range4W"));
+                rangeCombo.Items.Add(Loc.Get("Kpi.Range8W"));
+                rangeCombo.SelectedIndex = _kpiWeeks == 4 ? 0 : 1;
+                rangeCombo.SelectedIndexChanged += (s, e) =>
+                {
+                    var nextWeeks = rangeCombo.SelectedIndex == 0 ? 4 : 8;
+                    if (_kpiWeeks != nextWeeks)
+                    {
+                        _kpiWeeks = nextWeeks;
+                        RenderDashboard();
+                    }
+                };
+
+                var discCombo = new ComboBox
+                {
+                    DropDownStyle = ComboBoxStyle.DropDownList,
+                    Font = UiTheme.SmallFont,
+                    Width = 115,
+                    Margin = new Padding(4, 0, 0, 0)
+                };
+                UiTheme.StyleInput(discCombo);
+                var availDiscs = IssueKpiAnalytics.Compute(GetSourceFilteredIssues(), _teamMembers, _kpiWeeks).AvailableDisciplines;
+                discCombo.Items.Add(Loc.Get("Kpi.AllDisciplines"));
+                foreach (var code in availDiscs)
+                {
+                    discCombo.Items.Add(code);
+                }
+                discCombo.SelectedIndex = string.IsNullOrWhiteSpace(_kpiDisciplineFilter)
+                    ? 0
+                    : Math.Max(0, discCombo.Items.IndexOf(_kpiDisciplineFilter));
+                discCombo.SelectedIndexChanged += (s, e) =>
+                {
+                    var nextFilter = discCombo.SelectedIndex <= 0 ? null : Convert.ToString(discCombo.SelectedItem);
+                    if (!string.Equals(_kpiDisciplineFilter, nextFilter, StringComparison.OrdinalIgnoreCase))
+                    {
+                        _kpiDisciplineFilter = nextFilter;
+                        RenderDashboard();
+                    }
+                };
+
+                kpiFilterHost.Controls.Add(new Label
+                {
+                    AutoSize = true,
+                    Font = UiTheme.SmallBoldFont,
+                    ForeColor = UiTheme.Ink2,
+                    Margin = new Padding(0, 4, 0, 0),
+                    Text = Loc.Get("Kpi.RangeLabel"),
+                    UseMnemonic = false
+                });
+                kpiFilterHost.Controls.Add(rangeCombo);
+                kpiFilterHost.Controls.Add(new Label
+                {
+                    AutoSize = true,
+                    Font = UiTheme.SmallBoldFont,
+                    ForeColor = UiTheme.Ink2,
+                    Margin = new Padding(0, 4, 0, 0),
+                    Text = Loc.Get("Kpi.DisciplineLabel"),
+                    UseMnemonic = false
+                });
+                kpiFilterHost.Controls.Add(discCombo);
+                rightControls.Controls.Add(kpiFilterHost);
+            }
+            else if (_drillKind != DrillFilterKind.None)
             {
                 var clearBtn = CreateTogglePillButton(
                     string.Format(CultureInfo.CurrentCulture, "{0}: {1}  ✕", GetDrillKindLabel(_drillKind), GetDrillDisplayValue(_drillKind, _drillValue)),
@@ -1697,6 +1848,367 @@ namespace BIMIssueManager.AddIn.Presentation
                 case IssuePriority.High: return 1;
                 case IssuePriority.Normal: return 2;
                 default: return 3;
+            }
+        }
+
+        private Control CreateKpiTrendCardsSection(IssueKpiReport report)
+        {
+            var row = new TableLayoutPanel
+            {
+                BackColor = UiTheme.Canvas,
+                ColumnCount = 4,
+                Dock = DockStyle.Fill,
+                Padding = new Padding(0, 0, 0, 10),
+                RowCount = 1
+            };
+            for (int i = 0; i < 4; i++)
+            {
+                row.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 25f));
+            }
+
+            row.Controls.Add(CreateKpiCard(
+                Loc.Format("Kpi.OpenedCard", report.Weeks),
+                report.OpenedInPeriod.ToString(CultureInfo.CurrentCulture),
+                Loc.Get("Kpi.LegendOpened"),
+                UiTheme.Danger,
+                isLast: false,
+                progressPercent: null,
+                onClick: null), 0, 0);
+
+            row.Controls.Add(CreateKpiCard(
+                Loc.Format("Kpi.ClosedCard", report.Weeks),
+                report.ClosedInPeriod.ToString(CultureInfo.CurrentCulture),
+                Loc.Format("Kpi.ClosureBadge", report.ClosureRatePercent),
+                UiTheme.Success,
+                isLast: false,
+                progressPercent: Math.Min(100, report.ClosureRatePercent),
+                onClick: null), 1, 0);
+
+            row.Controls.Add(CreateKpiCard(
+                Loc.Get("Kpi.AvgTurnaround"),
+                report.AverageTurnaroundDays.ToString("0.0", CultureInfo.CurrentCulture) + Loc.Get("Kpi.DaysSuffix"),
+                Loc.Get("Kpi.TableSubtitle"),
+                UiTheme.Brand,
+                isLast: false,
+                progressPercent: null,
+                onClick: null), 2, 0);
+
+            row.Controls.Add(CreateKpiCard(
+                Loc.Get("Kpi.OverdueActive"),
+                report.OverdueActiveCount.ToString(CultureInfo.CurrentCulture),
+                Loc.Get("Kpi.ColOverdue"),
+                report.OverdueActiveCount > 0 ? UiTheme.Warn : UiTheme.Success,
+                isLast: true,
+                progressPercent: null,
+                onClick: null), 3, 0);
+
+            return row;
+        }
+
+        private Control CreateKpiTrendChartSection(IssueKpiReport report)
+        {
+            var card = new DashboardCardPanel
+            {
+                Dock = DockStyle.Fill,
+                Margin = new Padding(0, 0, 0, 10),
+                Padding = new Padding(14, 12, 14, 12)
+            };
+
+            var layout = new TableLayoutPanel
+            {
+                BackColor = UiTheme.Surface,
+                ColumnCount = 1,
+                Dock = DockStyle.Fill,
+                RowCount = 2
+            };
+            layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
+            layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+            layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100f));
+
+            var headerBar = new TableLayoutPanel
+            {
+                BackColor = UiTheme.Surface,
+                ColumnCount = 2,
+                Dock = DockStyle.Top,
+                AutoSize = true,
+                RowCount = 1,
+                Margin = new Padding(0, 0, 0, 8)
+            };
+            headerBar.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
+            headerBar.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+
+            var titleStack = new TableLayoutPanel
+            {
+                AutoSize = true,
+                BackColor = UiTheme.Surface,
+                ColumnCount = 1,
+                Dock = DockStyle.Fill,
+                RowCount = 2
+            };
+            titleStack.Controls.Add(new Label
+            {
+                AutoSize = true,
+                Font = UiTheme.TitleFont,
+                ForeColor = UiTheme.Ink,
+                Text = Loc.Get("Kpi.ChartTitle"),
+                UseMnemonic = false
+            }, 0, 0);
+            titleStack.Controls.Add(new Label
+            {
+                AutoSize = true,
+                Font = UiTheme.SmallFont,
+                ForeColor = UiTheme.Ink3,
+                Text = Loc.Get("Kpi.ChartSubtitle"),
+                UseMnemonic = false
+            }, 0, 1);
+
+            var legendFlow = new FlowLayoutPanel
+            {
+                AutoSize = true,
+                BackColor = UiTheme.Surface,
+                Dock = DockStyle.Fill,
+                FlowDirection = FlowDirection.LeftToRight,
+                Margin = new Padding(0, 4, 0, 0),
+                WrapContents = false
+            };
+            legendFlow.Controls.Add(CreateLegendTag("■ " + Loc.Get("Kpi.LegendOpened"), UiTheme.Danger));
+            legendFlow.Controls.Add(CreateLegendTag("■ " + Loc.Get("Kpi.LegendClosed"), UiTheme.Success));
+            legendFlow.Controls.Add(CreateLegendTag("● " + Loc.Get("Kpi.LegendBacklog"), UiTheme.Brand));
+
+            headerBar.Controls.Add(titleStack, 0, 0);
+            headerBar.Controls.Add(legendFlow, 1, 0);
+
+            var chart = new WeeklyTrendChartPanel(report.WeeklyBuckets)
+            {
+                Dock = DockStyle.Fill
+            };
+
+            layout.Controls.Add(headerBar, 0, 0);
+            layout.Controls.Add(chart, 0, 1);
+            card.Controls.Add(layout);
+            return card;
+        }
+
+        private static Label CreateLegendTag(string text, Color color)
+        {
+            return new Label
+            {
+                AutoSize = true,
+                Font = UiTheme.SmallBoldFont,
+                ForeColor = color,
+                Margin = new Padding(10, 0, 0, 0),
+                Text = text,
+                UseMnemonic = false
+            };
+        }
+
+        private Control CreateKpiTrendDisciplineSection(IssueKpiReport report)
+        {
+            var card = new DashboardCardPanel
+            {
+                Dock = DockStyle.Fill,
+                Margin = new Padding(0),
+                Padding = new Padding(14, 10, 14, 10)
+            };
+
+            var layout = new TableLayoutPanel
+            {
+                BackColor = UiTheme.Surface,
+                ColumnCount = 1,
+                Dock = DockStyle.Fill,
+                RowCount = 2
+            };
+            layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
+            layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+            layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100f));
+
+            var title = new Label
+            {
+                AutoSize = true,
+                Font = UiTheme.TitleFont,
+                ForeColor = UiTheme.Ink,
+                Margin = new Padding(0, 0, 0, 6),
+                Text = Loc.Get("Kpi.TableTitle"),
+                UseMnemonic = false
+            };
+
+            var grid = new DataGridView
+            {
+                Dock = DockStyle.Fill,
+                ReadOnly = true,
+                AllowUserToAddRows = false,
+                AllowUserToDeleteRows = false,
+                AllowUserToResizeRows = false,
+                RowHeadersVisible = false,
+                MultiSelect = false,
+                SelectionMode = DataGridViewSelectionMode.FullRowSelect,
+                BackgroundColor = UiTheme.Surface,
+                BorderStyle = BorderStyle.FixedSingle,
+                CellBorderStyle = DataGridViewCellBorderStyle.SingleHorizontal,
+                GridColor = UiTheme.Line,
+                ColumnHeadersBorderStyle = DataGridViewHeaderBorderStyle.Single,
+                EnableHeadersVisualStyles = false,
+                AutoGenerateColumns = false,
+                RowTemplate = { Height = 28 }
+            };
+            grid.ColumnHeadersDefaultCellStyle.BackColor = UiTheme.SurfaceAlt;
+            grid.ColumnHeadersDefaultCellStyle.ForeColor = UiTheme.Ink2;
+            grid.ColumnHeadersDefaultCellStyle.Font = UiTheme.SmallBoldFont;
+            grid.ColumnHeadersHeight = 30;
+            grid.DefaultCellStyle.BackColor = UiTheme.Surface;
+            grid.DefaultCellStyle.ForeColor = UiTheme.Ink;
+            grid.AlternatingRowsDefaultCellStyle.BackColor = UiTheme.RowAlternate;
+
+            grid.Columns.Add(new DataGridViewTextBoxColumn
+            {
+                HeaderText = Loc.Get("Kpi.ColDiscipline"),
+                AutoSizeMode = DataGridViewAutoSizeColumnMode.Fill
+            });
+            grid.Columns.Add(new DataGridViewTextBoxColumn
+            {
+                HeaderText = Loc.Get("Kpi.ColClosed"),
+                Width = 100
+            });
+            grid.Columns.Add(new DataGridViewTextBoxColumn
+            {
+                HeaderText = Loc.Get("Kpi.ColAvgDays"),
+                Width = 110
+            });
+            grid.Columns.Add(new DataGridViewTextBoxColumn
+            {
+                HeaderText = Loc.Get("Kpi.ColOverdue"),
+                Width = 110
+            });
+            grid.Columns.Add(new DataGridViewTextBoxColumn
+            {
+                HeaderText = Loc.Get("Kpi.ColActive"),
+                Width = 110
+            });
+
+            foreach (var item in report.DisciplineRows)
+            {
+                grid.Rows.Add(
+                    item.DisplayName,
+                    item.ClosedInPeriod,
+                    item.AverageTurnaroundDays.ToString("0.0", CultureInfo.CurrentCulture),
+                    item.OverdueActiveCount,
+                    item.ActiveCount);
+            }
+
+            layout.Controls.Add(title, 0, 0);
+            layout.Controls.Add(grid, 0, 1);
+            card.Controls.Add(layout);
+            return card;
+        }
+
+        private sealed class WeeklyTrendChartPanel : Panel
+        {
+            private readonly IList<WeeklyKpiBucket> _buckets;
+
+            public WeeklyTrendChartPanel(IList<WeeklyKpiBucket> buckets)
+            {
+                _buckets = buckets ?? Array.Empty<WeeklyKpiBucket>();
+                BackColor = UiTheme.Surface;
+                DoubleBuffered = true;
+                ResizeRedraw = true;
+                SetStyle(
+                    ControlStyles.OptimizedDoubleBuffer
+                    | ControlStyles.AllPaintingInWmPaint
+                    | ControlStyles.UserPaint,
+                    true);
+            }
+
+            protected override void OnPaint(PaintEventArgs e)
+            {
+                base.OnPaint(e);
+                var g = e.Graphics;
+                g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+
+                var rect = ClientRectangle;
+                if (rect.Width < 120 || rect.Height < 80)
+                {
+                    return;
+                }
+
+                var plot = new Rectangle(rect.Left + 44, rect.Top + 14, rect.Width - 68, rect.Height - 44);
+                if (plot.Width <= 40 || plot.Height <= 30 || _buckets.Count == 0)
+                {
+                    return;
+                }
+
+                var maxVal = Math.Max(4, _buckets.Max(b => Math.Max(b.OpenedCount, Math.Max(b.ClosedCount, b.NetBacklog))));
+
+                using (var gridPen = new Pen(UiTheme.Line) { DashStyle = System.Drawing.Drawing2D.DashStyle.Dash })
+                using (var axisPen = new Pen(UiTheme.LineStrong))
+                {
+                    for (var step = 0; step <= 4; step++)
+                    {
+                        var y = plot.Bottom - (int)Math.Round(plot.Height * (step / 4.0));
+                        g.DrawLine(step == 0 ? axisPen : gridPen, plot.Left, y, plot.Right, y);
+                        var tickVal = (int)Math.Round((maxVal * step) / 4.0);
+                        TextRenderer.DrawText(
+                            g,
+                            tickVal.ToString(CultureInfo.CurrentCulture),
+                            UiTheme.MicroBoldFont,
+                            new Rectangle(4, y - 8, 36, 16),
+                            UiTheme.Ink3,
+                            TextFormatFlags.Right | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
+                    }
+                }
+
+                var slotW = plot.Width / (float)_buckets.Count;
+                var barW = Math.Max(6f, Math.Min(20f, slotW * 0.28f));
+                var linePoints = new List<PointF>(_buckets.Count);
+
+                using (var openBrush = new SolidBrush(UiTheme.Danger))
+                using (var closeBrush = new SolidBrush(UiTheme.Success))
+                {
+                    for (var i = 0; i < _buckets.Count; i++)
+                    {
+                        var b = _buckets[i];
+                        var cx = plot.Left + (i + 0.5f) * slotW;
+                        var hOpen = (b.OpenedCount / (float)maxVal) * plot.Height;
+                        var hClose = (b.ClosedCount / (float)maxVal) * plot.Height;
+
+                        if (hOpen > 0.5f)
+                        {
+                            g.FillRectangle(openBrush, cx - barW - 1.5f, plot.Bottom - hOpen, barW, hOpen);
+                        }
+                        if (hClose > 0.5f)
+                        {
+                            g.FillRectangle(closeBrush, cx + 1.5f, plot.Bottom - hClose, barW, hClose);
+                        }
+
+                        var hBacklog = (b.NetBacklog / (float)maxVal) * plot.Height;
+                        linePoints.Add(new PointF(cx, plot.Bottom - hBacklog));
+
+                        TextRenderer.DrawText(
+                            g,
+                            b.WeekLabel,
+                            UiTheme.SmallFont,
+                            new Rectangle((int)(cx - 24), plot.Bottom + 4, 48, 20),
+                            UiTheme.Ink2,
+                            TextFormatFlags.HorizontalCenter | TextFormatFlags.Top | TextFormatFlags.NoPrefix);
+                    }
+                }
+
+                if (linePoints.Count >= 2)
+                {
+                    using (var linePen = new Pen(UiTheme.Brand, 2.2f))
+                    {
+                        g.DrawLines(linePen, linePoints.ToArray());
+                    }
+                }
+
+                using (var dotBrush = new SolidBrush(UiTheme.Brand))
+                using (var haloPen = new Pen(UiTheme.Surface, 1.8f))
+                {
+                    foreach (var pt in linePoints)
+                    {
+                        g.FillEllipse(dotBrush, pt.X - 4f, pt.Y - 4f, 8f, 8f);
+                        g.DrawEllipse(haloPen, pt.X - 4f, pt.Y - 4f, 8f, 8f);
+                    }
+                }
             }
         }
     }

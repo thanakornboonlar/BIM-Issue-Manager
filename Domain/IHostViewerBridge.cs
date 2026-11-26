@@ -60,6 +60,24 @@ namespace BIMIssueManager.AddIn.Domain
         public bool Canceled { get; }
     }
 
+    public sealed class HostNewIssueContext
+    {
+        public bool Succeeded { get; set; }
+        public string Message { get; set; } = string.Empty;
+        public CoordinateSystemMode CoordinateMode { get; set; } = CoordinateSystemMode.Shared;
+        public double? PinX { get; set; }
+        public double? PinY { get; set; }
+        public double? PinZ { get; set; }
+        public double? PinMetersX { get; set; }
+        public double? PinMetersY { get; set; }
+        public double? PinMetersZ { get; set; }
+        public IssueCameraPose CameraPose { get; set; }
+        public IList<IssueElementRef> ElementRefs { get; set; } = new List<IssueElementRef>();
+        public string SuggestedLevel { get; set; } = string.Empty;
+        public string SnapshotPngPath { get; set; } = string.Empty;
+        public string SnapshotTempDir { get; set; } = string.Empty;
+    }
+
     /// <summary>
     /// Host-agnostic viewer bridge implemented per CAD platform (Navisworks / Revit).
     /// </summary>
@@ -78,5 +96,6 @@ namespace BIMIssueManager.AddIn.Domain
         void SetPushpinsEnabled(bool enabled, Action<bool> onCompleted = null);
         void PickPushpinInViewport(Action<HostPinPickResult> onIssuePicked);
         void CaptureActiveViewSnapshot(Action<string, string> onCapturedTempPngPath);
+        void CaptureNewIssueContext(Action<HostNewIssueContext> onCompleted);
     }
 }

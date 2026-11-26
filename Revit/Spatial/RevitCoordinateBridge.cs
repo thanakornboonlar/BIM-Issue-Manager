@@ -1390,5 +1390,272 @@ namespace BIMIssueManager.AddIn.Revit.Spatial
                 }
             });
         }
+
+        public void CaptureNewIssueContext(Action<HostNewIssueContext> onCompleted)
+        {
+            var targetKey = _activeDocKey;
+            var activeMode = _activeCoordinateMode;
+            _queue.Enqueue(uiApp =>
+            {
+                var uidoc = uiApp?.ActiveUIDocument;
+                var doc = uidoc?.Document;
+                if (doc == null || doc.IsFamilyDocument)
+                {
+                    onCompleted?.Invoke(new HostNewIssueContext
+                    {
+                        Succeeded = false,
+                        Message = "Open a Revit project model before creating a new issue."
+                    });
+                    return;
+                }
+
+                if (!string.IsNullOrWhiteSpace(targetKey)
+                    && !string.Equals(targetKey, GetDocCacheKey(doc), StringComparison.OrdinalIgnoreCase))
+                {
+                    onCompleted?.Invoke(new HostNewIssueContext
+                    {
+                        Succeeded = false,
+                        Message = "Active Revit document changed."
+                    });
+                    return;
+                }
+
+                var ctx = new HostNewIssueContext
+                {
+                    Succeeded = true,
+                    CoordinateMode = activeMode
+                };
+
+                try
+                {
+                    var docFileName = string.IsNullOrWhiteSpace(doc.PathName)
+                        ? (doc.Title ?? string.Empty)
+                        : Path.GetFileName(doc.PathName);
+                    var refs = new List<IssueElementRef>();
+                    var seenKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+                    double minX = double.PositiveInfinity, minY = double.PositiveInfinity, minZ = double.PositiveInfinity;
+                    double maxX = double.NegativeInfinity, maxY = double.NegativeInfinity, maxZ = double.NegativeInfinity;
+                    var hasBounds = false;
+                    string firstLevel = null;
+
+                    void AccumulateBox(BoundingBoxXYZ box)
+                    {
+                        if (box == null || box.Min == null || box.Max == null)
+                        {
+                            return;
+                        }
+
+                        var corners = new[]
+                        {
+                            new XYZ(box.Min.X, box.Min.Y, box.Min.Z),
+                            new XYZ(box.Min.X, box.Min.Y, box.Max.Z),
+                            new XYZ(box.Min.X, box.Max.Y, box.Min.Z),
+                            new XYZ(box.Min.X, box.Max.Y, box.Max.Z),
+                            new XYZ(box.Max.X, box.Min.Y, box.Min.Z),
+                            new XYZ(box.Max.X, box.Min.Y, box.Max.Z),
+                            new XYZ(box.Max.X, box.Max.Y, box.Min.Z),
+                            new XYZ(box.Max.X, box.Max.Y, box.Max.Z)
+                        };
+
+                        var t = box.Transform ?? Transform.Identity;
+                        foreach (var corner in corners)
+                        {
+                            var w = t.OfPoint(corner);
+                            if (w.X < minX) minX = w.X;
+                            if (w.Y < minY) minY = w.Y;
+                            if (w.Z < minZ) minZ = w.Z;
+                            if (w.X > maxX) maxX = w.X;
+                            if (w.Y > maxY) maxY = w.Y;
+                            if (w.Z > maxZ) maxZ = w.Z;
+                            hasBounds = true;
+                        }
+                    }
+
+                    // Collect selected references (both host & linked elements).
+                    var selRefs = uidoc.Selection?.GetReferences();
+                    if (selRefs != null)
+                    {
+                        foreach (var r in selRefs)
+                        {
+                            if (r == null) continue;
+                            if (r.LinkedElementId != ElementId.InvalidElementId)
+                            {
+                                var linkInst = doc.GetElement(r.ElementId) as RevitLinkInstance;
+                                var linkDoc = linkInst?.GetLinkDocument();
+                                var linkElem = linkDoc?.GetElement(r.LinkedElementId);
+                                if (linkElem != null)
+                                {
+                                    var linkFile = string.IsNullOrWhiteSpace(linkDoc.PathName)
+                                        ? (linkDoc.Title ?? string.Empty)
+                                        : Path.GetFileName(linkDoc.PathName);
+                                    var key = "LINK:" + linkFile + ":" + linkElem.Id.Value;
+                                    if (seenKeys.Add(key))
+                                    {
+                                        refs.Add(new IssueElementRef
+                                        {
+                                            RevitElementId = linkElem.Id.Value,
+                                            RevitUniqueId = linkElem.UniqueId ?? string.Empty,
+                                            CategoryName = linkElem.Category?.Name ?? string.Empty,
+                                            ElementName = linkElem.Name ?? string.Empty,
+                                            SourceModelFile = linkFile
+                                        });
+                                    }
+
+                                    var box = linkElem.get_BoundingBox(null);
+                                    if (box != null)
+                                    {
+                                        var linkTx = linkInst.GetTotalTransform() ?? Transform.Identity;
+                                        AccumulateBox(new BoundingBoxXYZ
+                                        {
+                                            Min = box.Min,
+                                            Max = box.Max,
+                                            Transform = linkTx.Multiply(box.Transform ?? Transform.Identity)
+                                        });
+                                    }
+
+                                    if (string.IsNullOrWhiteSpace(firstLevel) && linkElem.LevelId != ElementId.InvalidElementId)
+                                    {
+                                        firstLevel = (linkDoc.GetElement(linkElem.LevelId) as Level)?.Name;
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // Collect direct host element selection.
+                    var selIds = uidoc.Selection?.GetElementIds();
+                    if (selIds != null)
+                    {
+                        foreach (var eid in selIds)
+                        {
+                            var elem = doc.GetElement(eid);
+                            if (elem == null || elem is RevitLinkInstance)
+                            {
+                                continue;
+                            }
+
+                            var key = "HOST:" + docFileName + ":" + elem.Id.Value;
+                            if (seenKeys.Add(key))
+                            {
+                                refs.Add(new IssueElementRef
+                                {
+                                    RevitElementId = elem.Id.Value,
+                                    RevitUniqueId = elem.UniqueId ?? string.Empty,
+                                    CategoryName = elem.Category?.Name ?? string.Empty,
+                                    ElementName = elem.Name ?? string.Empty,
+                                    SourceModelFile = docFileName
+                                });
+                            }
+
+                            AccumulateBox(elem.get_BoundingBox(null));
+                            if (string.IsNullOrWhiteSpace(firstLevel) && elem.LevelId != ElementId.InvalidElementId)
+                            {
+                                firstLevel = (doc.GetElement(elem.LevelId) as Level)?.Name;
+                            }
+                        }
+                    }
+
+                    ctx.ElementRefs = refs;
+                    ctx.SuggestedLevel = firstLevel ?? (uidoc.ActiveView?.GenLevel?.Name ?? string.Empty);
+
+                    XYZ centerInternal;
+                    if (hasBounds)
+                    {
+                        centerInternal = new XYZ((minX + maxX) * 0.5, (minY + maxY) * 0.5, (minZ + maxZ) * 0.5);
+                    }
+                    else if (uidoc.ActiveView is View3D v3dTarget)
+                    {
+                        var ori = v3dTarget.GetOrientation();
+                        centerInternal = ori.EyePosition.Add(ori.ForwardDirection.Multiply(15.0));
+                    }
+                    else
+                    {
+                        centerInternal = XYZ.Zero;
+                    }
+
+                    GetSharedTransforms(doc, out _, out var internalToShared);
+                    var centerSpatial = new SpatialPoint3D(centerInternal.X, centerInternal.Y, centerInternal.Z);
+                    var pinFeet = activeMode == CoordinateSystemMode.Shared
+                        ? RevitCoordinateMath.TransformPoint3D(internalToShared, centerSpatial)
+                        : centerSpatial;
+                    if (pinFeet.IsFinite)
+                    {
+                        ctx.PinX = pinFeet.X;
+                        ctx.PinY = pinFeet.Y;
+                        ctx.PinZ = pinFeet.Z;
+                        ctx.PinMetersX = RevitCoordinateMath.FeetToMeters(pinFeet.X);
+                        ctx.PinMetersY = RevitCoordinateMath.FeetToMeters(pinFeet.Y);
+                        ctx.PinMetersZ = RevitCoordinateMath.FeetToMeters(pinFeet.Z);
+                    }
+
+                    if (uidoc.ActiveView is View3D v3d)
+                    {
+                        var ori = v3d.GetOrientation();
+                        var eyeSpatial = new SpatialPoint3D(ori.EyePosition.X, ori.EyePosition.Y, ori.EyePosition.Z);
+                        var fwdSpatial = new SpatialPoint3D(ori.ForwardDirection.X, ori.ForwardDirection.Y, ori.ForwardDirection.Z);
+                        var upSpatial = new SpatialPoint3D(ori.UpDirection.X, ori.UpDirection.Y, ori.UpDirection.Z);
+                        var posFeet = activeMode == CoordinateSystemMode.Shared
+                            ? RevitCoordinateMath.TransformPoint3D(internalToShared, eyeSpatial)
+                            : eyeSpatial;
+                        var dirNorm = activeMode == CoordinateSystemMode.Shared
+                            ? RevitCoordinateMath.TransformVector3D(internalToShared, fwdSpatial)
+                            : fwdSpatial;
+                        var upNorm = activeMode == CoordinateSystemMode.Shared
+                            ? RevitCoordinateMath.TransformVector3D(internalToShared, upSpatial)
+                            : upSpatial;
+
+                        if (posFeet.IsFinite && dirNorm.TryNormalize(out var dirUnit) && upNorm.TryNormalize(out var upUnit))
+                        {
+                            ctx.CameraPose = new IssueCameraPose
+                            {
+                                IsPerspective = v3d.IsPerspective,
+                                PosX = RevitCoordinateMath.FeetToMeters(posFeet.X),
+                                PosY = RevitCoordinateMath.FeetToMeters(posFeet.Y),
+                                PosZ = RevitCoordinateMath.FeetToMeters(posFeet.Z),
+                                DirX = dirUnit.X,
+                                DirY = dirUnit.Y,
+                                DirZ = dirUnit.Z,
+                                UpX = upUnit.X,
+                                UpY = upUnit.Y,
+                                UpZ = upUnit.Z,
+                                FieldOfViewDegrees = 45.0,
+                                ViewToWorldScale = 1.0
+                            };
+                        }
+                    }
+
+                    if (uidoc.ActiveView != null && uidoc.ActiveView is View3D)
+                    {
+                        var tempDir = Path.Combine(Path.GetTempPath(), "BIMIssueSnap_" + Guid.NewGuid().ToString("N"));
+                        Directory.CreateDirectory(tempDir);
+                        var basePath = Path.Combine(tempDir, "snapshot");
+                        var options = new ImageExportOptions
+                        {
+                            FilePath = basePath,
+                            ZoomType = ZoomFitType.FitToPage,
+                            PixelSize = 1280,
+                            HLRandWFViewsFileType = ImageFileType.PNG,
+                            ShadowViewsFileType = ImageFileType.PNG,
+                            ImageResolution = ImageResolution.DPI_150,
+                            ExportRange = ExportRange.CurrentView
+                        };
+                        doc.ExportImage(options);
+                        var png = Directory.GetFiles(tempDir, "*.png").FirstOrDefault();
+                        if (!string.IsNullOrWhiteSpace(png) && File.Exists(png))
+                        {
+                            ctx.SnapshotPngPath = png;
+                            ctx.SnapshotTempDir = tempDir;
+                        }
+                    }
+                }
+                catch (Exception ex)
+                {
+                    ctx.Message = ex.Message;
+                }
+
+                onCompleted?.Invoke(ctx);
+            });
+        }
     }
 }

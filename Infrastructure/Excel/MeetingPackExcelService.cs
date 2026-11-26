@@ -169,8 +169,9 @@ namespace BIMIssueManager.AddIn.Infrastructure.Excel
             var issueLogSheet = BuildIssueLogSheet(dataset, profile, imageMode, richImages);
             var clashSheet = BuildClashDetectionSheet(dataset, profile);
             var rolesSheet = BuildRolesDirectorySheet(profile);
+            var kpiSheet = BuildWeeklyKpiSheet(dataset, profile);
 
-            var sheets = new[] { agendaSheet, minutesSheet, issueLogSheet, clashSheet, rolesSheet };
+            var sheets = new[] { agendaSheet, minutesSheet, issueLogSheet, clashSheet, rolesSheet, kpiSheet };
 
             var tempPath = filePath + "." + Guid.NewGuid().ToString("N") + ".tmp";
             try
@@ -1127,6 +1128,126 @@ namespace BIMIssueManager.AddIn.Infrastructure.Excel
                     s.Merge(row, 2, row, 3, txtStyle);
                     s.SetText(row, 4, entry.DepartmentName, txtStyle);
                     s.SetText(row, 5, entry.DisciplineCode, ctrStyle);
+                    row++;
+                }
+            }
+
+            return s;
+        }
+
+        private static SheetSpec BuildWeeklyKpiSheet(MeetingPackDataset ds, MeetingPackProfile p)
+        {
+            var s = new SheetSpec
+            {
+                Name = "Weekly KPI Trend",
+                TabColorRgb = "FF0F6CBD",
+                FreezeTopRows = 2,
+                ColWidths = { 14, 16, 16, 16, 16, 18, 16 }
+            };
+
+            WriteBannerPair(
+                s,
+                7,
+                Loc.Text("Weekly Coordination Trend & Discipline KPI", "แนวโน้มการเปิด-ปิดประเด็นรายสัปดาห์ & ดัชนีชี้วัด (KPI)"),
+                FormatProjectSubtitle(p) + " · " + Loc.Text("Computed from CreatedAtUtc & ClosedAtUtc", "คำนวณจาก CreatedAtUtc และ ClosedAtUtc"));
+
+            var allIssues = (ds?.Buildings ?? new List<MeetingBuildingDataset>())
+                .SelectMany(b => b?.Issues ?? new List<Issue>())
+                .ToList();
+            var members = LoadTeamMembersSafe();
+            var report = IssueKpiAnalytics.Compute(allIssues, members, weeks: 8);
+
+            // Summary KPI Strip
+            int row = 4;
+            s.RowHeights[row] = 24;
+            s.SetText(row, 1, Loc.Text("8-Week Summary KPI", "สรุปผลรอบ 8 สัปดาห์ล่าสุด"), StyleSectionHeader);
+            s.Merge(row, 1, row, 7, StyleSectionHeader);
+            row++;
+
+            s.RowHeights[row] = 25;
+            s.SetText(row, 1, Loc.Get("Kpi.LegendOpened"), StyleTableHeader);
+            s.SetText(row, 2, Loc.Get("Kpi.LegendClosed"), StyleTableHeader);
+            s.SetText(row, 3, Loc.Format("Kpi.ClosureBadge", report.ClosureRatePercent), StyleTableHeader);
+            s.SetText(row, 4, Loc.Get("Kpi.AvgTurnaround"), StyleTableHeader);
+            s.SetText(row, 5, Loc.Get("Kpi.OverdueActive"), StyleTableHeader);
+            s.Merge(row, 5, row, 7, StyleTableHeader);
+            row++;
+
+            s.RowHeights[row] = 24;
+            s.SetNumber(row, 1, report.OpenedInPeriod, StyleTotalNumber);
+            s.SetNumber(row, 2, report.ClosedInPeriod, StyleGreenNumber);
+            s.SetNumber(row, 3, report.ClosureRatePercent / 100.0, StyleTotalPercent);
+            s.SetText(row, 4, report.AverageTurnaroundDays.ToString("0.0", CultureInfo.InvariantCulture) + Loc.Get("Kpi.DaysSuffix"), StyleCenterWhite);
+            s.SetNumber(row, 5, report.OverdueActiveCount, report.OverdueActiveCount > 0 ? StyleAlertNumber : StyleTotalNumber);
+            s.Merge(row, 5, row, 7, report.OverdueActiveCount > 0 ? StyleAlertNumber : StyleTotalNumber);
+            row += 2;
+
+            // Table 1: Weekly Opened vs Closed vs Net Backlog
+            s.RowHeights[row] = 24;
+            s.SetText(row, 1, Loc.Get("Kpi.ChartTitle"), StyleSectionHeader);
+            s.Merge(row, 1, row, 5, StyleSectionHeader);
+            row++;
+
+            s.RowHeights[row] = 25;
+            s.SetText(row, 1, Loc.Text("Week", "สัปดาห์"), StyleTableHeader);
+            s.SetText(row, 2, Loc.Text("Week Start", "วันเริ่มต้นสัปดาห์"), StyleTableHeader);
+            s.SetText(row, 3, Loc.Get("Kpi.LegendOpened"), StyleTableHeader);
+            s.SetText(row, 4, Loc.Get("Kpi.LegendClosed"), StyleTableHeader);
+            s.SetText(row, 5, Loc.Get("Kpi.LegendBacklog"), StyleTableHeader);
+            row++;
+
+            for (int i = 0; i < report.WeeklyBuckets.Count; i++)
+            {
+                var b = report.WeeklyBuckets[i];
+                bool zebra = (i % 2) == 1;
+                int txtStyle = zebra ? StyleDataZebra : StyleDataWhite;
+                int ctrStyle = zebra ? StyleCenterZebra : StyleCenterWhite;
+                s.RowHeights[row] = 21;
+                s.SetText(row, 1, b.WeekLabel, ctrStyle);
+                s.SetText(row, 2, Loc.FormatShortDate(b.WeekStartUtc), ctrStyle);
+                s.SetNumber(row, 3, b.OpenedCount, txtStyle);
+                s.SetNumber(row, 4, b.ClosedCount, StyleGreenNumber);
+                s.SetNumber(row, 5, b.NetBacklog, txtStyle);
+                row++;
+            }
+
+            row++;
+
+            // Table 2: Per-Discipline Resolution KPI
+            s.RowHeights[row] = 24;
+            s.SetText(row, 1, Loc.Get("Kpi.TableTitle"), StyleSectionHeader);
+            s.Merge(row, 1, row, 5, StyleSectionHeader);
+            row++;
+
+            s.RowHeights[row] = 25;
+            s.SetText(row, 1, Loc.Get("Kpi.ColDiscipline"), StyleTableHeader);
+            s.SetText(row, 2, Loc.Get("Kpi.ColClosed"), StyleTableHeader);
+            s.SetText(row, 3, Loc.Get("Kpi.ColAvgDays"), StyleTableHeader);
+            s.SetText(row, 4, Loc.Get("Kpi.ColOverdue"), StyleTableHeader);
+            s.SetText(row, 5, Loc.Get("Kpi.ColActive"), StyleTableHeader);
+            row++;
+
+            if (report.DisciplineRows.Count == 0)
+            {
+                s.RowHeights[row] = 22;
+                s.SetText(row, 1, "-", StyleCenterWhite);
+                s.SetText(row, 2, Loc.Text("No published issues in scope", "ไม่พบประเด็นที่ Publish ในชุดข้อมูลนี้"), StyleDataWhite);
+                s.Merge(row, 2, row, 5, StyleDataWhite);
+            }
+            else
+            {
+                for (int i = 0; i < report.DisciplineRows.Count; i++)
+                {
+                    var d = report.DisciplineRows[i];
+                    bool zebra = (i % 2) == 1;
+                    int txtStyle = zebra ? StyleDataZebra : StyleDataWhite;
+                    int ctrStyle = zebra ? StyleCenterZebra : StyleCenterWhite;
+                    s.RowHeights[row] = 21;
+                    s.SetText(row, 1, d.DisplayName, txtStyle);
+                    s.SetNumber(row, 2, d.ClosedInPeriod, StyleGreenNumber);
+                    s.SetText(row, 3, d.AverageTurnaroundDays.ToString("0.0", CultureInfo.InvariantCulture), ctrStyle);
+                    s.SetNumber(row, 4, d.OverdueActiveCount, d.OverdueActiveCount > 0 ? StyleAlertNumber : txtStyle);
+                    s.SetNumber(row, 5, d.ActiveCount, txtStyle);
                     row++;
                 }
             }

@@ -189,6 +189,18 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
             }
         }
 
+        public static TeamDirectoryDocument SaveAutoAssignRules(
+            IList<ClashAutoAssignRule> rules,
+            string explicitSyncFolder = null)
+        {
+            var current = Load(explicitSyncFolder);
+            current.AutoAssignRules = (rules ?? Array.Empty<ClashAutoAssignRule>())
+                .Where(r => r != null && (!string.IsNullOrWhiteSpace(r.Pattern) || !string.IsNullOrWhiteSpace(r.Assignee)))
+                .Select(r => r.Clone())
+                .ToList();
+            return SaveFullDirectoryFromNavisworks(current, explicitSyncFolder);
+        }
+
         public static TeamDirectoryDocument UpsertSelfFromRevit(
             TeamMemberEntry selfEntry,
             string explicitSyncFolder = null)
@@ -753,6 +765,13 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
                         winner.Members.Add(added);
                     }
                 }
+
+                if ((winner.AutoAssignRules == null || winner.AutoAssignRules.Count == 0)
+                    && other.AutoAssignRules != null
+                    && other.AutoAssignRules.Count > 0)
+                {
+                    winner.AutoAssignRules = other.AutoAssignRules.Select(r => r.Clone()).ToList();
+                }
             }
 
             return winner;
@@ -1044,6 +1063,22 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
                 sb.Append("      \"isCore\": ").Append(p.IsCore ? "true" : "false").AppendLine();
                 sb.Append("    }").AppendLine(i < presets.Count - 1 ? "," : string.Empty);
             }
+            sb.AppendLine("  ],");
+
+            sb.AppendLine("  \"autoAssignRules\": [");
+            var rules = doc.AutoAssignRules ?? new List<ClashAutoAssignRule>();
+            for (var i = 0; i < rules.Count; i++)
+            {
+                var r = rules[i];
+                sb.AppendLine("    {");
+                sb.Append("      \"id\": \"").Append(EscapeJson(r.Id ?? string.Empty)).AppendLine("\",");
+                sb.Append("      \"isActive\": ").Append(r.IsActive ? "true" : "false").AppendLine(",");
+                sb.Append("      \"pattern\": \"").Append(EscapeJson(r.Pattern ?? string.Empty)).AppendLine("\",");
+                sb.Append("      \"assignee\": \"").Append(EscapeJson(r.Assignee ?? string.Empty)).AppendLine("\",");
+                sb.Append("      \"defaultPriority\": \"").Append(EscapeJson(r.DefaultPriority.HasValue ? r.DefaultPriority.Value.ToString() : string.Empty)).AppendLine("\",");
+                sb.Append("      \"updatedAtUtc\": \"").Append(EscapeJson(r.UpdatedAtUtc.ToUniversalTime().ToString("o", CultureInfo.InvariantCulture))).AppendLine("\"");
+                sb.Append("    }").AppendLine(i < rules.Count - 1 ? "," : string.Empty);
+            }
             sb.AppendLine("  ]");
             sb.AppendLine("}");
             return sb.ToString();
@@ -1105,6 +1140,32 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
                     var code = ReadString(dict, "code");
                     var isCore = ReadBool(dict, "isCore", groupTitle.TrimStart().StartsWith("1.", StringComparison.Ordinal));
                     doc.RolePresets.Add(new RoleDirectoryEntry(groupTitle, roleName, deptName, isCore, code));
+                }
+            }
+
+            if (TryGetValueIgnoreCase(rootObj, "autoAssignRules", out var rulesObj) && rulesObj is List<object> ruleList)
+            {
+                foreach (var item in ruleList)
+                {
+                    if (!(item is Dictionary<string, object> dict))
+                    {
+                        continue;
+                    }
+
+                    var priRaw = ReadString(dict, "defaultPriority");
+                    IssuePriority? defaultPri = Enum.TryParse(priRaw, true, out IssuePriority parsedPri)
+                        ? parsedPri
+                        : (IssuePriority?)null;
+
+                    doc.AutoAssignRules.Add(new ClashAutoAssignRule
+                    {
+                        Id = ReadString(dict, "id"),
+                        IsActive = ReadBool(dict, "isActive", true),
+                        Pattern = ReadString(dict, "pattern"),
+                        Assignee = ReadString(dict, "assignee"),
+                        DefaultPriority = defaultPri,
+                        UpdatedAtUtc = ReadUtcDate(dict, "updatedAtUtc")
+                    });
                 }
             }
 

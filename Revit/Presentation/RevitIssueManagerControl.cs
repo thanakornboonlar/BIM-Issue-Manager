@@ -66,6 +66,7 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
         private Guid? _sectionBoxIssueId;
         private double _lastSectionBoxRadiusMeters = 3.0;
         private bool _lastSectionBoxFitElements;
+        private MentionAutocompleteHelper _replyMentionHelper;
 
         public Issue SelectedIssue
         {
@@ -88,6 +89,9 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
             Loc.EnsureInitialized();
 
             BuildLayout();
+            _replyMentionHelper = new MentionAutocompleteHelper(
+                _replyBox,
+                () => _syncCoordinator?.Binding?.FolderPath);
             _searchDebounceTimer.Tick += (s, e) =>
             {
                 _searchDebounceTimer.Stop();
@@ -1266,7 +1270,7 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
 
         private void ReplyBox_KeyDown(object sender, KeyEventArgs e)
         {
-            if (e.Control && e.KeyCode == Keys.Enter)
+            if (e.Control && e.KeyCode == Keys.Enter && (_replyMentionHelper == null || !_replyMentionHelper.IsPopupOpen))
             {
                 e.SuppressKeyPress = true;
                 SubmitReply();
@@ -1649,6 +1653,158 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
             });
         }
 
+        public void StartNewIssueFromRevit()
+        {
+            if (_database == null)
+            {
+                ShowToast(Loc.Get("Revit.SaveModelHint"), isWarning: true);
+                return;
+            }
+
+            if (_database.IsReadOnly)
+            {
+                ShowToast(Loc.Get("RevitNew.ReadOnlyBlocked"), isWarning: true);
+                return;
+            }
+
+            var db = _database;
+            var imageService = _imageService;
+            var syncCoordinator = _syncCoordinator;
+            var modelKey = _modelKey;
+
+            _bridge.CaptureNewIssueContext(context =>
+            {
+                if (IsDisposed || Disposing)
+                {
+                    DeleteTemporarySnapshot(context?.SnapshotPngPath);
+                    return;
+                }
+
+                InvokeIfRequired(() =>
+                {
+                    try
+                    {
+                        if (!ReferenceEquals(db, _database) || !string.Equals(modelKey, _modelKey, StringComparison.OrdinalIgnoreCase))
+                        {
+                            return;
+                        }
+
+                        if (_database.IsReadOnly)
+                        {
+                            ShowToast(Loc.Get("RevitNew.ReadOnlyBlocked"), isWarning: true);
+                            return;
+                        }
+
+                        if (context == null || !context.Succeeded)
+                        {
+                            ShowToast(context?.Message ?? Loc.Get("Revit.SaveModelHint"), isWarning: true);
+                            return;
+                        }
+
+                        var knownAssignees = new List<string>();
+                        try
+                        {
+                            var teamMembers = TeamDirectoryService.Load(syncCoordinator?.Binding?.FolderPath)?.Members;
+                            if (teamMembers != null)
+                            {
+                                knownAssignees.AddRange(teamMembers
+                                    .Where(m => m != null && !string.IsNullOrWhiteSpace(m.DisplayName))
+                                    .Select(m => m.DisplayName.Trim()));
+                            }
+                        }
+                        catch
+                        {
+                        }
+                        knownAssignees.AddRange(_allIssues.Select(i => i.Assignee).Where(a => !string.IsNullOrWhiteSpace(a)));
+                        knownAssignees = knownAssignees.Distinct(StringComparer.OrdinalIgnoreCase).OrderBy(n => n, StringComparer.OrdinalIgnoreCase).ToList();
+
+                        using (var dlg = new RevitNewIssueForm(context, syncCoordinator?.Binding?.FolderPath, knownAssignees))
+                        {
+                            if (dlg.ShowDialog(FindForm()) != DialogResult.OK)
+                            {
+                                return;
+                            }
+
+                            var assignee = dlg.Assignee;
+                            try
+                            {
+                                var teamMembers = TeamDirectoryService.Load(syncCoordinator?.Binding?.FolderPath)?.Members;
+                                if (teamMembers != null && !string.IsNullOrWhiteSpace(assignee))
+                                {
+                                    assignee = TeamDirectoryService.ResolveCanonicalMemberName(teamMembers, assignee, out _);
+                                }
+                            }
+                            catch
+                            {
+                            }
+
+                            var now = DateTime.UtcNow;
+                            var actor = Loc.ResolveActorName();
+                            var createdIssue = new Issue(
+                                Guid.NewGuid(),
+                                dlg.IssueTitle,
+                                dlg.IssueDescription,
+                                IssueStatus.Open,
+                                dlg.Priority,
+                                assignee,
+                                now,
+                                now,
+                                IssueSourceType.Manual,
+                                null,
+                                null,
+                                null,
+                                dlg.Level,
+                                dlg.LocationText,
+                                0,
+                                null,
+                                context.PinX,
+                                context.PinY,
+                                context.PinZ,
+                                null,
+                                null,
+                                null,
+                                !dlg.CreateAsDraft,
+                                null,
+                                null,
+                                context.CoordinateMode,
+                                context.PinMetersX,
+                                context.PinMetersY,
+                                context.PinMetersZ,
+                                context.CameraPose,
+                                context.ElementRefs,
+                                actor,
+                                actor);
+
+                            _database.Add(createdIssue);
+                            if (imageService != null
+                                && !string.IsNullOrWhiteSpace(context.SnapshotPngPath)
+                                && File.Exists(context.SnapshotPngPath))
+                            {
+                                using (var loaded = Image.FromFile(context.SnapshotPngPath))
+                                using (var bitmap = new Bitmap(loaded))
+                                {
+                                    imageService.AddSnapshot(createdIssue.Id, bitmap);
+                                }
+                            }
+
+                            syncCoordinator?.MarkLocalDirtyAndSchedulePush();
+                            RefreshIssuesFromDatabase();
+                            SelectIssueById(createdIssue.Id);
+                            ShowToast(Loc.Format("RevitNew.CreatedToast", createdIssue.DisplayId));
+                        }
+                    }
+                    catch (Exception ex)
+                    {
+                        ShowToast(ex.Message, isWarning: true);
+                    }
+                    finally
+                    {
+                        DeleteTemporarySnapshot(context?.SnapshotPngPath);
+                    }
+                });
+            });
+        }
+
         private static void DeleteTemporarySnapshot(string path)
         {
             if (string.IsNullOrWhiteSpace(path))
@@ -1925,6 +2081,10 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
 
         private void SetInteractiveEnabled(bool enabled)
         {
+            if (_newIssueButton != null)
+            {
+                _newIssueButton.Enabled = enabled && _database != null && !_database.IsReadOnly;
+            }
             _syncNowButton.Enabled = enabled;
             _oneDriveButton.Enabled = enabled;
             if (_activityBellButton != null) _activityBellButton.Enabled = enabled;
@@ -2084,6 +2244,7 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
             {
                 _languageToggleButton.Text = Loc.ShortLanguageCode;
             }
+            if (_newIssueButton != null) _newIssueButton.Text = Loc.Get("RevitNew.Button");
             _syncNowButton.Text = Loc.Get("Revit.SyncNowButton");
             _oneDriveButton.Text = Loc.Get("Revit.OneDriveFolderButton");
             UpdateActivityButtonBadge();
@@ -2138,6 +2299,7 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
             SetTip(_languageToggleButton, "Header.LangToggleTooltip");
             SetTip(_coordBadge, "Tip.Revit.CoordBadge");
             SetTip(_syncBadge, "Tip.Revit.SyncBadge");
+            SetTip(_newIssueButton, "RevitNew.ButtonTip");
             SetTip(_syncNowButton, "Tip.Revit.SyncNow");
             SetTip(_oneDriveButton, "Tip.Revit.OneDriveFolder");
             SetTip(_pushpinsButton, "Tip.Revit.Pushpins");
@@ -2192,7 +2354,7 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
                 return;
             }
 
-            var buttons = new[] { _syncNowButton, _oneDriveButton, _pushpinsButton, _pickPinButton, _settingsButton };
+            var buttons = new[] { _newIssueButton, _syncNowButton, _oneDriveButton, _pushpinsButton, _pickPinButton, _settingsButton };
             ArrangePriorityPlusBar(_toolbarPanel, buttons, _toolbarMoreButton, alwaysKeepMoreVisible: true);
         }
 
@@ -2355,6 +2517,24 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
         private void ShowToolbarOverflowMenu()
         {
             _toolbarOverflowMenu.Items.Clear();
+            if (_newIssueButton != null && !_newIssueButton.Visible)
+            {
+                var newItem = new ToolStripMenuItem(_newIssueButton.Text, null, (s, e) => StartNewIssueFromRevit())
+                {
+                    Enabled = _newIssueButton.Enabled
+                };
+                _toolbarOverflowMenu.Items.Add(newItem);
+            }
+
+            if (!_syncNowButton.Visible)
+            {
+                var syncItem = new ToolStripMenuItem(_syncNowButton.Text, null, (s, e) => TriggerSyncNow(showFeedbackDialog: false))
+                {
+                    Enabled = _syncNowButton.Enabled
+                };
+                _toolbarOverflowMenu.Items.Add(syncItem);
+            }
+
             if (!_oneDriveButton.Visible)
             {
                 _toolbarOverflowMenu.Items.Add(_oneDriveButton.Text, null, (s, e) => ShowOneDriveChannelDialog());
@@ -2550,6 +2730,8 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
                 _statusChangeMenu?.Dispose();
                 _activityPopoverHost?.Dispose();
                 _activityPopoverHost = null;
+                _replyMentionHelper?.Dispose();
+                _replyMentionHelper = null;
                 _toastClearTimer?.Stop();
                 _toastClearTimer?.Dispose();
                 _toastClearTimer = null;

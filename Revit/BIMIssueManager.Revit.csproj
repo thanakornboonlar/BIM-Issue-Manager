@@ -9,10 +9,10 @@
     <LangVersion>latest</LangVersion>
     <Platforms>x64</Platforms>
     <PlatformTarget>x64</PlatformTarget>
-    <Version>3.3.0.1</Version>
-    <AssemblyVersion>3.3.0.1</AssemblyVersion>
-    <FileVersion>3.3.0.1</FileVersion>
-    <InformationalVersion>3.3.0.1</InformationalVersion>
+    <Version>3.4.0.0</Version>
+    <AssemblyVersion>3.4.0.0</AssemblyVersion>
+    <FileVersion>3.4.0.0</FileVersion>
+    <InformationalVersion>3.4.0.0</InformationalVersion>
     <EnableDefaultCompileItems>true</EnableDefaultCompileItems>
     <DisableImplicitFrameworkReferences>true</DisableImplicitFrameworkReferences>
     <SkipResolvePackageAssets>true</SkipResolvePackageAssets>
@@ -40,6 +40,7 @@
     <Compile Include="..\Domain\IssueHistoryEntry.cs" Link="Core\Domain\IssueHistoryEntry.cs" />
     <Compile Include="..\Domain\IssueImage.cs" Link="Core\Domain\IssueImage.cs" />
     <Compile Include="..\Domain\IssueTemplate.cs" Link="Core\Domain\IssueTemplate.cs" />
+    <Compile Include="..\Domain\MentionParser.cs" Link="Core\Domain\MentionParser.cs" />
     <Compile Include="..\Domain\SavedFilterView.cs" Link="Core\Domain\SavedFilterView.cs" />
     <Compile Include="..\Domain\SourceIdentity.cs" Link="Core\Domain\SourceIdentity.cs" />
     <Compile Include="..\Domain\SpatialMetadata.cs" Link="Core\Domain\SpatialMetadata.cs" />
@@ -78,11 +79,13 @@
     <Compile Include="..\Presentation\BeforeAfterImageCompareForm.cs" Link="Core\Presentation\BeforeAfterImageCompareForm.cs" />
     <Compile Include="..\Presentation\IssueCardListBox.cs" Link="Core\Presentation\IssueCardListBox.cs" />
     <Compile Include="..\Presentation\IssueHistoryForm.cs" Link="Core\Presentation\IssueHistoryForm.cs" />
+    <Compile Include="..\Presentation\MentionAutocompleteHelper.cs" Link="Core\Presentation\MentionAutocompleteHelper.cs" />
     <Compile Include="..\Presentation\PushpinPreviewPainter.cs" Link="Core\Presentation\PushpinPreviewPainter.cs" />
     <Compile Include="..\Presentation\SettingsForm.cs" Link="Core\Presentation\SettingsForm.cs" />
     <Compile Include="..\Presentation\SyncMergePreviewForm.cs" Link="Core\Presentation\SyncMergePreviewForm.cs" />
     <Compile Include="..\Presentation\ActivityNotificationPopover.cs" Link="Core\Presentation\ActivityNotificationPopover.cs" />
     <Compile Include="..\Presentation\TeamActivityForm.cs" Link="Core\Presentation\TeamActivityForm.cs" />
+    <Compile Include="..\Presentation\TeamDirectoryPickerHelper.cs" Link="Core\Presentation\TeamDirectoryPickerHelper.cs" />
     <Compile Include="..\Presentation\UiTheme.cs" Link="Core\Presentation\UiTheme.cs" />
   </ItemGroup>
 

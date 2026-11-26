@@ -63,6 +63,7 @@ namespace BIMIssueManager.AddIn.Presentation
 
         private readonly Document _document;
         private readonly IssueDatabase _database;
+        private readonly string _teamSyncFolder;
         private readonly BindingSource _bindingSource = new BindingSource();
 
         private readonly ComboBox _testSelector;
@@ -84,6 +85,8 @@ namespace BIMIssueManager.AddIn.Presentation
         private readonly ComboBox _prioritySelector;
         private readonly TextBox _assigneeTextBox;
         private readonly Button _pickAssigneeButton;
+        private readonly CheckBox _applyAutoAssignRulesCheck;
+        private readonly Button _autoAssignRulesButton;
         private readonly TextBox _watchersTextBox;
         private readonly Button _pickWatchersButton;
         private readonly CheckBox _dueDateCheckBox;
@@ -105,10 +108,11 @@ namespace BIMIssueManager.AddIn.Presentation
         public int ImportedCount { get; private set; }
         public IReadOnlyList<Guid> ModifiedViewpointIssueIds => _modifiedViewpointIssueIds.AsReadOnly();
 
-        public BatchClashImportForm(Document document, IssueDatabase database)
+        public BatchClashImportForm(Document document, IssueDatabase database, string teamSyncFolder = null)
         {
             _document = document ?? throw new ArgumentNullException(nameof(document));
             _database = database ?? throw new ArgumentNullException(nameof(database));
+            _teamSyncFolder = teamSyncFolder;
 
             Text = Loc.Text(
                 "Clashes to Issues — Batch Convert (BIM Track Workflow)",
@@ -199,7 +203,7 @@ namespace BIMIssueManager.AddIn.Presentation
             _prioritySelector.SelectedItem = IssuePriority.Normal;
             UiTheme.StyleInput(_prioritySelector);
 
-            _assigneeTextBox = new TextBox { Width = 155 };
+            _assigneeTextBox = new TextBox { Width = 145 };
             UiTheme.StyleInput(_assigneeTextBox);
             _assigneeTextBox.HandleCreated += (s, e) =>
                 SendMessage(
@@ -219,6 +223,25 @@ namespace BIMIssueManager.AddIn.Presentation
                     includeClearOption: true,
                     clearLabel: Loc.Text("Keep clash assignee", "ใช้ผู้รับผิดชอบจาก Clash"));
             };
+
+            _applyAutoAssignRulesCheck = new CheckBox
+            {
+                Text = Loc.Get("AutoAssign.ApplyCheck"),
+                AutoSize = true,
+                Checked = true,
+                ForeColor = UiTheme.Ink,
+                Font = UiTheme.SmallFont
+            };
+            _applyAutoAssignRulesCheck.CheckedChanged += (s, e) => UpdateSummaryAndButtons();
+
+            _autoAssignRulesButton = new Button
+            {
+                Text = "⚙ " + Loc.Get("AutoAssign.RulesButton"),
+                AutoSize = true,
+                UseMnemonic = false
+            };
+            UiTheme.StyleActionButton(_autoAssignRulesButton);
+            _autoAssignRulesButton.Click += AutoAssignRulesButton_Click;
 
             _watchersTextBox = new TextBox { Width = 155 };
             UiTheme.StyleInput(_watchersTextBox);
@@ -448,6 +471,11 @@ namespace BIMIssueManager.AddIn.Presentation
             defaultsFlow.Controls.Add(_assigneeTextBox);
             _pickAssigneeButton.Margin = new Padding(0, 3, 12, 0);
             defaultsFlow.Controls.Add(_pickAssigneeButton);
+
+            _applyAutoAssignRulesCheck.Margin = new Padding(0, 6, 6, 0);
+            defaultsFlow.Controls.Add(_applyAutoAssignRulesCheck);
+            _autoAssignRulesButton.Margin = new Padding(0, 3, 0, 0);
+            defaultsFlow.Controls.Add(_autoAssignRulesButton);
 
             var defaultsRow2Flow = new FlowLayoutPanel
             {
@@ -821,19 +849,53 @@ namespace BIMIssueManager.AddIn.Presentation
         {
             var selectedCount = _visibleCandidates.Count(c => c.IsSelected && !c.IsAlreadyImported);
             var alreadyImportedCount = _allCandidates.Count(c => c.IsAlreadyImported);
+            var matchedByRule = 0;
+            if (_applyAutoAssignRulesCheck != null && _applyAutoAssignRulesCheck.Checked && selectedCount > 0)
+            {
+                try
+                {
+                    var activeRules = TeamDirectoryService.Load(_teamSyncFolder).AutoAssignRules;
+                    matchedByRule = _visibleCandidates.Count(c =>
+                        c.IsSelected && !c.IsAlreadyImported && ClashAutoAssignMatcher.Match(c.TestName, activeRules) != null);
+                }
+                catch
+                {
+                    matchedByRule = 0;
+                }
+            }
 
-            _summaryLabel.Text = Loc.TextFormat(
+            var baseSummary = Loc.TextFormat(
                 "Showing {0} items · {1} selected · {2} already imported",
                 "แสดง {0} รายการ · เลือก {1} รายการ · นำเข้าแล้ว {2} รายการ",
                 _visibleCandidates.Count,
                 selectedCount,
                 alreadyImportedCount);
+            _summaryLabel.Text = matchedByRule > 0
+                ? baseSummary + " · " + Loc.Format("AutoAssign.MatchedSummary", matchedByRule)
+                : baseSummary;
 
             _importButton.Text = Loc.TextFormat(
                 "Import Selected ({0})",
                 "นำเข้าที่เลือก ({0})",
                 selectedCount);
             _importButton.Enabled = selectedCount > 0;
+        }
+
+        private void AutoAssignRulesButton_Click(object sender, EventArgs e)
+        {
+            var testNames = _allCandidates
+                .Select(c => c.TestName)
+                .Where(n => !string.IsNullOrWhiteSpace(n))
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .OrderBy(n => n, StringComparer.OrdinalIgnoreCase)
+                .ToList();
+            using (var dlg = new ClashAutoAssignRulesForm(_teamSyncFolder, testNames))
+            {
+                if (dlg.ShowDialog(this) == DialogResult.OK)
+                {
+                    UpdateSummaryAndButtons();
+                }
+            }
         }
 
         private IReadOnlyList<string> GetKnownTeamNames()
@@ -862,6 +924,8 @@ namespace BIMIssueManager.AddIn.Presentation
             _prioritySelector.Enabled = !busy;
             _assigneeTextBox.Enabled = !busy;
             _pickAssigneeButton.Enabled = !busy;
+            if (_applyAutoAssignRulesCheck != null) _applyAutoAssignRulesCheck.Enabled = !busy;
+            if (_autoAssignRulesButton != null) _autoAssignRulesButton.Enabled = !busy;
             _watchersTextBox.Enabled = !busy;
             _pickWatchersButton.Enabled = !busy;
             _dueDateCheckBox.Enabled = !busy;
@@ -946,9 +1010,15 @@ namespace BIMIssueManager.AddIn.Presentation
 
             var defaultWatchersRaw = Issue.ParseWatchersText(_watchersTextBox.Text);
             IList<TeamMemberEntry> teamMembers = null;
+            IList<ClashAutoAssignRule> autoAssignRules = Array.Empty<ClashAutoAssignRule>();
             try
             {
-                teamMembers = TeamDirectoryService.Load()?.Members;
+                var teamDoc = TeamDirectoryService.Load(_teamSyncFolder);
+                teamMembers = teamDoc?.Members;
+                if (_applyAutoAssignRulesCheck != null && _applyAutoAssignRulesCheck.Checked && teamDoc?.AutoAssignRules != null)
+                {
+                    autoAssignRules = teamDoc.AutoAssignRules;
+                }
             }
             catch
             {
@@ -990,11 +1060,15 @@ namespace BIMIssueManager.AddIn.Presentation
                         continue;
                     }
 
+                    var matchedRule = ClashAutoAssignMatcher.Match(candidate.TestName, autoAssignRules);
                     var rawAssignee = overrideAssignee
-                        ?? (string.IsNullOrWhiteSpace(candidate.ClashAssignee) ? null : candidate.ClashAssignee);
+                        ?? (!string.IsNullOrWhiteSpace(matchedRule?.Assignee)
+                            ? matchedRule.Assignee
+                            : (string.IsNullOrWhiteSpace(candidate.ClashAssignee) ? null : candidate.ClashAssignee));
                     var assignee = teamMembers != null && !string.IsNullOrWhiteSpace(rawAssignee)
                         ? TeamDirectoryService.ResolveCanonicalMemberName(teamMembers, rawAssignee, out _)
                         : rawAssignee;
+                    var effectivePriority = matchedRule?.DefaultPriority ?? defaultPriority;
 
                     ClashHighlightService.TryGetClashCenter(
                         clashItem,
@@ -1023,7 +1097,7 @@ namespace BIMIssueManager.AddIn.Presentation
                         candidate.Title,
                         candidate.Description,
                         defaultStatus,
-                        defaultPriority,
+                        effectivePriority,
                         assignee: assignee,
                         sourceType: IssueSourceType.Clash,
                         sourceReference: candidate.SourceReference,

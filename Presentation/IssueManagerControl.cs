@@ -76,6 +76,7 @@ namespace BIMIssueManager.AddIn.Presentation
         private IList<AutoVerifyClashCandidate> _autoVerifyCandidates;
         private bool _autoVerifyDismissed;
         private MeetingPresenterForm _presenterForm;
+        private MentionAutocompleteHelper _commentMentionHelper;
         private int _openModalDialogCount;
         private TableLayoutPanel _toolbarBar;
         private FlowLayoutPanel _filterOptionsRow;
@@ -518,9 +519,12 @@ namespace BIMIssueManager.AddIn.Presentation
             {
                 Enabled = false
             };
+            _commentMentionHelper = new MentionAutocompleteHelper(
+                _commentInputTextBox,
+                () => _oneDriveSyncCoordinator?.Binding?.FolderPath);
             _commentInputTextBox.KeyDown += (sender, args) =>
             {
-                if (args.KeyCode == Keys.Enter)
+                if (args.KeyCode == Keys.Enter && (_commentMentionHelper == null || !_commentMentionHelper.IsPopupOpen))
                 {
                     args.SuppressKeyPress = true;
                     PostCommentButton_Click(sender, EventArgs.Empty);
@@ -1220,6 +1224,129 @@ namespace BIMIssueManager.AddIn.Presentation
             }
         }
 
+        private void OpenActionDigestDialog()
+        {
+            if (_database == null)
+            {
+                AttachToActiveDocument();
+                if (_database == null)
+                {
+                    MessageBox.Show(
+                        this,
+                        Loc.Text(
+                            "Please open a Navisworks model before creating an Action Digest.",
+                            "กรุณาเปิดไฟล์โมเดล Navisworks ก่อนสรุปงานค้าง"),
+                        Loc.Get("Common.AppTitle"),
+                        MessageBoxButtons.OK,
+                        MessageBoxIcon.Information);
+                    return;
+                }
+            }
+
+            IList<Issue> issues = null;
+            IList<CustomFieldDefinition> customFields = null;
+            IDictionary<Guid, string> latestComments = null;
+            RunStorageAction(() =>
+            {
+                issues = _database.GetAll();
+                customFields = _database.GetCustomFieldDefinitions(activeOnly: true);
+                latestComments = BuildLatestCommentsByIssue(issues);
+            });
+            if (issues == null)
+            {
+                return;
+            }
+
+            var members = TeamDirectoryService.Load(_oneDriveSyncCoordinator?.Binding?.FolderPath)?.Members;
+            using (var dialog = new ActionDigestForm(
+                issues,
+                members,
+                _modelDisplayName,
+                _imageService,
+                customFields,
+                latestComments))
+            {
+                dialog.ShowDialog(this);
+            }
+        }
+
+        private void ExportSplitExcelByTeam()
+        {
+            if (_database == null)
+            {
+                AttachToActiveDocument();
+                if (_database == null)
+                {
+                    MessageBox.Show(
+                        this,
+                        Loc.Text(
+                            "Please open a Navisworks model before exporting split Excel files.",
+                            "กรุณาเปิดไฟล์โมเดล Navisworks ก่อนส่งออก Excel แยกรายทีม"),
+                        Loc.Get("Common.AppTitle"),
+                        MessageBoxButtons.OK,
+                        MessageBoxIcon.Information);
+                    return;
+                }
+            }
+
+            IList<Issue> issues = null;
+            IList<CustomFieldDefinition> customFields = null;
+            IDictionary<Guid, string> latestComments = null;
+            RunStorageAction(() =>
+            {
+                issues = _database.GetAll();
+                customFields = _database.GetCustomFieldDefinitions(activeOnly: true);
+                latestComments = BuildLatestCommentsByIssue(issues);
+            });
+            if (issues == null)
+            {
+                return;
+            }
+
+            var members = TeamDirectoryService.Load(_oneDriveSyncCoordinator?.Binding?.FolderPath)?.Members;
+            ActionDigestForm.ExportSplitExcelInteractive(
+                this,
+                issues,
+                members,
+                _modelDisplayName,
+                ActionDigestGroupBy.Assignee,
+                includeDrafts: false,
+                _imageService,
+                customFields,
+                latestComments);
+        }
+
+        private IDictionary<Guid, string> BuildLatestCommentsByIssue(IList<Issue> issues)
+        {
+            var latestComments = new Dictionary<Guid, string>();
+            if (_database == null || issues == null)
+            {
+                return latestComments;
+            }
+
+            foreach (var issue in issues)
+            {
+                if (issue == null)
+                {
+                    continue;
+                }
+
+                var comments = _database.GetComments(issue.Id);
+                var latest = comments?
+                    .OrderByDescending(c => c.CreatedAtUtc)
+                    .FirstOrDefault(c => !string.IsNullOrWhiteSpace(c.Body));
+                if (latest != null)
+                {
+                    var authorPrefix = string.IsNullOrWhiteSpace(latest.Author)
+                        ? string.Empty
+                        : latest.Author.Trim() + ": ";
+                    latestComments[issue.Id] = authorPrefix + latest.Body.Trim();
+                }
+            }
+
+            return latestComments;
+        }
+
         private void TryCacheActiveClashSnapshots(Document document)
         {
             if (_database == null || _database.IsReadOnly || document == null || document.IsClear)
@@ -1648,6 +1775,8 @@ namespace BIMIssueManager.AddIn.Presentation
                 _nwfAutoSaveCoordinator = null;
                 try { _presenterForm?.Dispose(); } catch { }
                 _presenterForm = null;
+                try { _commentMentionHelper?.Dispose(); } catch { }
+                _commentMentionHelper = null;
                 try
                 {
                     if (!Environment.HasShutdownStarted && _clashHighlightService.HasActiveOverride)
@@ -4678,6 +4807,12 @@ namespace BIMIssueManager.AddIn.Presentation
 
             var meetingPackItem = _exportMenu.Items.Add(Loc.Get("Menu.Export.MeetingPack"));
             meetingPackItem.Click += (sender, args) => OpenMeetingPackDialog();
+
+            var digestItem = _exportMenu.Items.Add(Loc.Get("Digest.MenuActionDigest"));
+            digestItem.Click += (sender, args) => OpenActionDigestDialog();
+
+            var splitExcelItem = _exportMenu.Items.Add(Loc.Get("Digest.MenuSplitExcel"));
+            splitExcelItem.Click += (sender, args) => ExportSplitExcelByTeam();
 
             var bimsyncExportItem = _exportMenu.Items.Add(Loc.Get("Menu.Export.Bimsync"));
             bimsyncExportItem.Click += (sender, args) => OpenTeamSyncDialog();
@@ -10241,7 +10376,7 @@ namespace BIMIssueManager.AddIn.Presentation
             _nwfAutoSaveCoordinator?.BeginBatch();
             try
             {
-                using (var dialog = new BatchClashImportForm(document, _database))
+                using (var dialog = new BatchClashImportForm(document, _database, _oneDriveSyncCoordinator?.Binding?.FolderPath))
                 {
                     if (dialog.ShowDialog(this) == DialogResult.OK && dialog.ImportedCount > 0)
                     {

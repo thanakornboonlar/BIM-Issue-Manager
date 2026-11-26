@@ -130,6 +130,11 @@ namespace BIMIssueManager.RegressionTests
             RunFiles("BeforeAfterImageCompareForm toggles Side-by-Side / Wipe mode and enforces Approve permission", TestBeforeAfterImageCompareFormLifecycle);
             RunFiles("Visual Report HTML renders Before/After pair when enabled and falls back cleanly for 1-image issues", TestVisualReportBeforeAfterHtml);
             RunPure("MeetingPresenterForm steps through slides, respects SkipClosed & Status lock, posts minutes, and checks EN/TH keys", TestMeetingPresenterFormAndNewLocKeys);
+            RunFiles("IssueKpiAnalytics computes weekly trend/turnaround and MeetingPackExcelService writes Weekly KPI Trend sheet 6", TestWeeklyKpiAnalyticsAndMeetingPackSheet);
+            RunFiles("ActionDigestBuilder formats EN/TH digests cleanly and exports per-team Excel workbooks atomically", TestActionDigestAndSplitExcel);
+            RunPure("MentionParser detects self @mentions without matching emails and ActivityNotificationPopover renders @Mentions tab", TestMentionParserAndPopoverMentionsTab);
+            RunFiles("ClashAutoAssignMatcher matches keyword patterns and TeamDirectoryService syncs autoAssignRules JSON round-trip", TestClashAutoAssignRulesAndTeamDirectorySync);
+            RunPure("Part 2 EN/TH localization keys and Dashboard KPI Trend tab initialize and paint cleanly", TestPart2NewLocKeysAndDashboardTrend);
             Console.WriteLine("RESULT: " + _passed + " passed, " + _failed + " failed");
             return _failed == 0 && _passed > 0 ? 0 : 1;
         }
@@ -2543,6 +2548,363 @@ namespace BIMIssueManager.RegressionTests
             sta.Start();
             sta.Join();
             if (threadError != null) throw new Exception("MeetingPresenterForm STA test failed", threadError);
+        }
+
+        private static void TestWeeklyKpiAnalyticsAndMeetingPackSheet(Scope scope)
+        {
+            var prevSettingsPath = AppSettingsService.CustomSettingsFilePath;
+            var saved = Loc.GetCurrentSettings();
+            try
+            {
+                AppSettingsService.CustomSettingsFilePath = Path.Combine(scope.Root, "kpi-settings.xml");
+                Loc.ApplySettings(new AppSettings { Language = AppLanguage.English }, persist: false);
+
+                var nowUtc = new DateTime(2026, 11, 25, 10, 0, 0, DateTimeKind.Utc);
+                var members = new List<TeamMemberEntry>
+                {
+                    new TeamMemberEntry { DisplayName = "Somchai", DisciplineCode = "MEP", Role = "MEP Coordinator" },
+                    new TeamMemberEntry { DisplayName = "Wichai", DisciplineCode = "ST", Role = "Structural Engineer" }
+                };
+
+                var mepClosed = new Issue(
+                    Guid.NewGuid(), "Duct Clash Fixed", "", IssueStatus.Closed, IssuePriority.High, "Somchai",
+                    nowUtc.AddDays(-12), nowUtc.AddDays(-7), IssueSourceType.Clash, "clash-001", null, null, null, null, 0,
+                    null, null, null, null, null, null, null, true, null, null,
+                    createdBy: "Coordinator", updatedBy: "Somchai", closedBy: "Coordinator", closedAtUtc: nowUtc.AddDays(-7));
+                var mepOverdue = new Issue(
+                    Guid.NewGuid(), "Chilled Pipe Overdue", "", IssueStatus.Open, IssuePriority.Critical, "Somchai",
+                    nowUtc.AddDays(-15), nowUtc.AddDays(-14), IssueSourceType.Clash, "clash-002", null,
+                    dueDate: nowUtc.AddDays(-3).Date, issueNumber: 0, isPublished: true);
+                var strOpen = new Issue(
+                    Guid.NewGuid(), "Beam Sleeve Pending", "", IssueStatus.InReview, IssuePriority.Normal, "Wichai",
+                    nowUtc.AddDays(-4), nowUtc.AddDays(-2), IssueSourceType.Manual, null, null,
+                    dueDate: nowUtc.AddDays(5).Date, issueNumber: 0, isPublished: true);
+                var draftExcluded = new Issue(
+                    Guid.NewGuid(), "Local Draft", "", IssueStatus.Open, IssuePriority.Low, "Somchai",
+                    nowUtc.AddDays(-1), nowUtc.AddDays(-1), isPublished: false);
+
+                scope.Database.Add(mepClosed);
+                scope.Database.Add(mepOverdue);
+                scope.Database.Add(strOpen);
+                scope.Database.Add(draftExcluded);
+
+                var report = IssueKpiAnalytics.Compute(
+                    new[] { mepClosed, mepOverdue, strOpen, draftExcluded },
+                    members,
+                    weeks: 8,
+                    referenceUtc: nowUtc);
+                Equal(8, report.WeeklyBuckets.Count);
+                Equal(3, report.OpenedInPeriod);
+                Equal(1, report.ClosedInPeriod);
+                Equal(1, report.OverdueActiveCount);
+                True(report.AverageTurnaroundDays >= 4.9 && report.AverageTurnaroundDays <= 5.1, "5-day turnaround computed cleanly");
+                Equal(2, report.DisciplineRows.Count);
+
+                var mepOnly = IssueKpiAnalytics.Compute(
+                    new[] { mepClosed, mepOverdue, strOpen, draftExcluded },
+                    members,
+                    weeks: 8,
+                    disciplineFilter: "MEP",
+                    referenceUtc: nowUtc);
+                Equal(2, mepOnly.OpenedInPeriod);
+                Equal(1, mepOnly.ClosedInPeriod);
+
+                var src = new MeetingBuildingSource
+                {
+                    BuildingCode = "B1",
+                    IsActiveDocument = true,
+                    DatabasePath = scope.Database.DatabasePath,
+                    Included = true
+                };
+                var ds = MeetingPackDataBuilder.BuildDataset(
+                    new MeetingPackProfile { ProjectName = "KPI Pack", IncludeDrafts = false, Buildings = { src } },
+                    scope.Database,
+                    null);
+                var xlsxPath = Path.Combine(scope.Root, "KPI_Pack.xlsx");
+                new MeetingPackExcelService().ExportWorkbook(ds, xlsxPath);
+                True(File.Exists(xlsxPath), "KPI Meeting Pack workbook created");
+
+                using (var zip = ZipFile.OpenRead(xlsxPath))
+                {
+                    using (var wbReader = new StreamReader(zip.GetEntry("xl/workbook.xml").Open()))
+                    {
+                        True(wbReader.ReadToEnd().Contains("Weekly KPI Trend"), "Workbook defines Sheet 6 Weekly KPI Trend");
+                    }
+
+                    var sheet6 = zip.GetEntry("xl/worksheets/sheet6.xml");
+                    True(sheet6 != null, "sheet6.xml exists in Meeting Pack workbook");
+                    using (var s6Reader = new StreamReader(sheet6.Open()))
+                    {
+                        var xml = s6Reader.ReadToEnd();
+                        True(xml.Contains("Weekly Coordination Trend"), "Sheet 6 contains KPI banner title");
+                    }
+                }
+            }
+            finally
+            {
+                AppSettingsService.CustomSettingsFilePath = prevSettingsPath;
+                Loc.ApplySettings(saved, persist: false);
+            }
+        }
+
+        private static void TestActionDigestAndSplitExcel(Scope scope)
+        {
+            var prevSettingsPath = AppSettingsService.CustomSettingsFilePath;
+            var saved = Loc.GetCurrentSettings();
+            try
+            {
+                AppSettingsService.CustomSettingsFilePath = Path.Combine(scope.Root, "digest-settings.xml");
+                Loc.ApplySettings(new AppSettings { Language = AppLanguage.Thai }, persist: false);
+
+                var refDate = new DateTime(2026, 11, 20);
+                var members = new List<TeamMemberEntry>
+                {
+                    new TeamMemberEntry { DisplayName = "Somchai", DisciplineCode = "MEP" },
+                    new TeamMemberEntry { DisplayName = "Wichai", DisciplineCode = "ST" }
+                };
+
+                var overdue = new Issue("Duct clash L02", "", IssueStatus.Open, IssuePriority.High, assignee: "Somchai", dueDate: refDate.AddDays(-2), location: "Corridor");
+                overdue.AssignIssueNumber(1);
+                var inReview = new Issue("Sleeve L03", "", IssueStatus.InReview, IssuePriority.Normal, assignee: "Wichai", dueDate: refDate.AddDays(10));
+                inReview.AssignIssueNumber(2);
+                var dueSoon = new Issue("Unassigned ceiling check", "", IssueStatus.Open, IssuePriority.Low, assignee: string.Empty, dueDate: refDate.AddDays(1));
+                dueSoon.AssignIssueNumber(3);
+                var closed = new Issue("Already fixed", "", IssueStatus.Closed, IssuePriority.Normal, assignee: "Somchai", dueDate: refDate.AddDays(-5));
+                closed.AssignIssueNumber(4);
+
+                var allIssues = new[] { overdue, inReview, dueSoon, closed };
+                var thDigest = ActionDigestBuilder.BuildText(
+                    allIssues,
+                    members,
+                    new ActionDigestOptions { GroupBy = ActionDigestGroupBy.Assignee, ModelName = "PSC_B14" },
+                    referenceLocalDate: refDate);
+                True(thDigest.Contains("Somchai [MEP]") && thDigest.Contains("ISSUE-001"), "Thai digest lists Somchai overdue issue");
+                True(thDigest.Contains("ISSUE-002") && thDigest.Contains("ISSUE-003"), "Thai digest lists InReview and DueSoon");
+                True(!thDigest.Contains("ISSUE-004"), "Closed issue excluded from Action Digest");
+
+                var discDigest = ActionDigestBuilder.BuildText(
+                    allIssues,
+                    members,
+                    new ActionDigestOptions { GroupBy = ActionDigestGroupBy.Discipline, ModelName = "PSC_B14" },
+                    referenceLocalDate: refDate);
+                True(discDigest.Contains("MEP") && discDigest.Contains("ST"), "Discipline digest groups by discipline code");
+
+                var outDir = Path.Combine(scope.Root, "split_out");
+                var exportedCount = ActionDigestForm.ExportSplitExcelToFolder(
+                    outDir,
+                    allIssues,
+                    members,
+                    "PSC_B14.nwf",
+                    ActionDigestGroupBy.Assignee,
+                    includeDrafts: false,
+                    imageService: null,
+                    customFields: null,
+                    latestCommentsByIssueId: null);
+                Equal(3, exportedCount);
+                Equal(3, Directory.GetFiles(outDir, "*.xlsx").Length);
+                Equal(0, Directory.GetFiles(outDir, "*.tmp").Length);
+            }
+            finally
+            {
+                AppSettingsService.CustomSettingsFilePath = prevSettingsPath;
+                Loc.ApplySettings(saved, persist: false);
+            }
+        }
+
+        private static void TestMentionParserAndPopoverMentionsTab()
+        {
+            var members = new List<TeamMemberEntry>
+            {
+                new TeamMemberEntry
+                {
+                    DisplayName = "Thanakorn Boonlar",
+                    Email = "somchai@company.com",
+                    DisciplineCode = "BIM",
+                    WindowsUser = "CORP\\thanakorn"
+                },
+                new TeamMemberEntry
+                {
+                    DisplayName = "Somchai",
+                    Email = "somchai@company.com",
+                    DisciplineCode = "MEP",
+                    WindowsUser = "CORP\\somchai"
+                }
+            };
+
+            True(MentionParser.IsUserMentioned("Please verify @Somchai before 17:00", new[] { "Somchai" }, members), "Single-word @Somchai detected");
+            True(MentionParser.IsUserMentioned("Checking with @Thanakorn Boonlar now", new[] { "CORP\\thanakorn" }, members), "Multi-word @DisplayName resolved via Windows user");
+            True(MentionParser.IsUserMentioned("Ping @MEP team", new[] { "Somchai" }, members), "@DisciplineCode tag detected");
+            True(!MentionParser.IsUserMentioned("Send email to somchai@company.com today", new[] { "Somchai" }, members), "Email address does not false-trigger @Mention");
+            True(!MentionParser.IsUserMentioned("Assign @Wichai only", new[] { "Somchai" }, members), "Other teammate tag returns false");
+
+            var tempFile = Path.Combine(Path.GetTempPath(), "bim_mention_" + Guid.NewGuid().ToString("N") + ".xml");
+            try
+            {
+                var store = new BIMIssueManager.AddIn.Infrastructure.Activity.ActivityReadStateStore("mention-test", tempFile, DateTime.UtcNow.AddDays(-5));
+                var issue1 = new Issue("Issue Mentioned", "", IssueStatus.Open, IssuePriority.High);
+                var issue2 = new Issue("Issue General", "", IssueStatus.InProgress, IssuePriority.Normal);
+                var actMention = new TeamActivityItem
+                {
+                    ActivityId = Guid.NewGuid(),
+                    IssueId = issue1.Id,
+                    IssueNumber = 1,
+                    IssueDisplayId = "ISSUE-001",
+                    IssueTitle = issue1.Title,
+                    CurrentStatus = IssueStatus.Open,
+                    CurrentPriority = IssuePriority.High,
+                    Kind = TeamActivityKind.CommentAdded,
+                    Actor = "Wichai",
+                    CommentBody = "รบกวน @Somchai เช็กระยะเคลียร์ครับ",
+                    OccurredAtUtc = DateTime.UtcNow.AddMinutes(-5)
+                };
+                var actPlain = new TeamActivityItem
+                {
+                    ActivityId = Guid.NewGuid(),
+                    IssueId = issue2.Id,
+                    IssueNumber = 2,
+                    IssueDisplayId = "ISSUE-002",
+                    IssueTitle = issue2.Title,
+                    CurrentStatus = IssueStatus.InProgress,
+                    CurrentPriority = IssuePriority.Normal,
+                    Kind = TeamActivityKind.CommentAdded,
+                    Actor = "Niran",
+                    CommentBody = "Updated height only",
+                    OccurredAtUtc = DateTime.UtcNow.AddMinutes(-20)
+                };
+
+                Exception threadError = null;
+                var sta = new System.Threading.Thread(() =>
+                {
+                    try
+                    {
+                        using var tb = new System.Windows.Forms.TextBox { Width = 280 };
+                        using var helper = new MentionAutocompleteHelper(tb);
+                        True(!helper.IsPopupOpen, "Mention popup starts closed");
+
+                        using var pop = new ActivityNotificationPopoverControl();
+                        pop.CreateControl();
+                        pop.Bind(new[] { actMention, actPlain }, new[] { issue1, issue2 }, store, new[] { "Somchai" });
+                        Equal(2, pop.VisibleCardCount);
+                        Equal(1, pop.MentionCardCount);
+                        pop.SimulateSelectMentionsTab();
+                        True(pop.IsMentionsTabActive, "@Mentions tab activated");
+                        Equal(1, pop.VisibleCardCount);
+                        using var bmp = new System.Drawing.Bitmap(pop.Width, pop.Height);
+                        pop.DrawToBitmap(bmp, new System.Drawing.Rectangle(0, 0, pop.Width, pop.Height));
+                    }
+                    catch (Exception ex)
+                    {
+                        threadError = ex;
+                    }
+                });
+                sta.SetApartmentState(System.Threading.ApartmentState.STA);
+                sta.Start();
+                sta.Join();
+                if (threadError != null) throw new Exception("Popover @Mentions STA test failed", threadError);
+            }
+            finally
+            {
+                try { if (File.Exists(tempFile)) File.Delete(tempFile); } catch { }
+            }
+        }
+
+        private static void TestClashAutoAssignRulesAndTeamDirectorySync(Scope scope)
+        {
+            var prevSettingsPath = AppSettingsService.CustomSettingsFilePath;
+            try
+            {
+                AppSettingsService.CustomSettingsFilePath = Path.Combine(scope.Root, "rules-settings.xml");
+                var syncDir = Path.Combine(scope.Root, "onedrive-channel");
+                Directory.CreateDirectory(syncDir);
+
+                var rules = new List<ClashAutoAssignRule>
+                {
+                    new ClashAutoAssignRule { IsActive = false, Pattern = "STR vs MEP", Assignee = "DisabledPerson", DefaultPriority = IssuePriority.Low },
+                    new ClashAutoAssignRule { IsActive = true, Pattern = "STR vs MEP|DUCT vs BEAM", Assignee = "Somchai", DefaultPriority = IssuePriority.Critical },
+                    new ClashAutoAssignRule { IsActive = true, Pattern = "ARC|WALL", Assignee = "Niran", DefaultPriority = null }
+                };
+
+                var m1 = ClashAutoAssignMatcher.Match("01_Duct vs Beam_L03", rules);
+                True(m1 != null && m1.Assignee == "Somchai" && m1.DefaultPriority == IssuePriority.Critical, "Matches active pipe pattern and skips disabled rule");
+                var m2 = ClashAutoAssignMatcher.Match("02_ARC Partition", rules);
+                True(m2 != null && m2.Assignee == "Niran" && !m2.DefaultPriority.HasValue, "Matches ARC rule with null Priority");
+                True(ClashAutoAssignMatcher.Match("03_Site Drainage", rules) == null, "Unmatched test returns null");
+
+                TeamDirectoryService.SaveAutoAssignRules(rules, syncDir);
+                var reloaded = TeamDirectoryService.Load(syncDir);
+                Equal(3, reloaded.AutoAssignRules.Count);
+                Equal("Somchai", reloaded.AutoAssignRules[1].Assignee);
+                Equal(IssuePriority.Critical, reloaded.AutoAssignRules[1].DefaultPriority);
+                True(!reloaded.AutoAssignRules[2].DefaultPriority.HasValue, "Null DefaultPriority survives JSON round-trip");
+
+                // Legacy JSON without autoAssignRules key remains backward compatible.
+                var legacy = TeamDirectoryService.DeserializeJson("{\"schema\":\"team-directory-sync/v2\",\"revision\":2,\"members\":[]}");
+                True(legacy != null && legacy.AutoAssignRules != null && legacy.AutoAssignRules.Count == 0, "Legacy JSON missing autoAssignRules deserializes cleanly");
+            }
+            finally
+            {
+                AppSettingsService.CustomSettingsFilePath = prevSettingsPath;
+            }
+        }
+
+        private static void TestPart2NewLocKeysAndDashboardTrend()
+        {
+            var saved = Loc.GetCurrentSettings().Clone();
+            Exception threadError = null;
+            var sta = new System.Threading.Thread(() =>
+            {
+                try
+                {
+                    foreach (var lang in new[] { AppLanguage.English, AppLanguage.Thai })
+                    {
+                        var ls = saved.Clone();
+                        ls.Language = lang;
+                        Loc.ApplySettings(ls, persist: false);
+
+                        foreach (var key in new[]
+                        {
+                            "Kpi.TabOverview", "Kpi.TabTrend", "Kpi.Range4W", "Kpi.Range8W", "Kpi.ChartTitle",
+                            "RevitNew.Button", "RevitNew.WindowTitle", "RevitNew.CreateButton", "RevitNew.DraftCheck",
+                            "Digest.MenuActionDigest", "Digest.MenuSplitExcel", "Digest.CopyButton", "Digest.SplitExcelButton",
+                            "Mention.PopoverTab", "Mention.Badge", "Mention.PopupHeader",
+                            "AutoAssign.RulesButton", "AutoAssign.WindowTitle", "AutoAssign.ColPattern"
+                        })
+                        {
+                            var val = Loc.Get(key);
+                            True(!string.IsNullOrWhiteSpace(val) && val != key, $"Loc key '{key}' exists for {lang}");
+                        }
+                    }
+
+                    Loc.ApplySettings(saved, persist: false);
+                    var sampleIssues = new[]
+                    {
+                        new Issue("Trend Open", "", IssueStatus.Open, IssuePriority.High, assignee: "Somchai"),
+                        new Issue("Trend Closed", "", IssueStatus.Closed, IssuePriority.Normal, assignee: "Wichai")
+                    };
+                    using (var dash = new DashboardForm(sampleIssues, "Demo_Model"))
+                    {
+                        dash.StartPosition = System.Windows.Forms.FormStartPosition.Manual;
+                        dash.Location = new System.Drawing.Point(-2000, -2000);
+                        dash.Show();
+                        dash.SwitchToKpiTabForTest(true, weeks: 8);
+                        True(dash.IsKpiModeForTest, "Dashboard switches to Weekly Trend & KPI mode");
+                        using var bmp = new System.Drawing.Bitmap(980, 720);
+                        dash.DrawToBitmap(bmp, new System.Drawing.Rectangle(0, 0, 980, 720));
+                    }
+                }
+                catch (Exception ex)
+                {
+                    threadError = ex;
+                }
+                finally
+                {
+                    Loc.ApplySettings(saved, persist: false);
+                }
+            });
+            sta.SetApartmentState(System.Threading.ApartmentState.STA);
+            sta.Start();
+            sta.Join();
+            if (threadError != null) throw new Exception("Part 2 Loc & Dashboard Trend STA test failed", threadError);
         }
 
         private static void AssertButtonUnclipped(System.Windows.Forms.Button btn, string label)

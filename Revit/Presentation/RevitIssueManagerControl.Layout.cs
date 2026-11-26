@@ -17,6 +17,7 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
         private PillLabel _syncBadge;
 
         private Panel _toolbarPanel;
+        private Button _newIssueButton;
         private Button _syncNowButton;
         private Button _oneDriveButton;
         private Button _pushpinsButton;
@@ -220,8 +221,12 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
             };
             _toolbarPanel.Paint += (s, e) => UiTheme.DrawBottomBorder(e.Graphics, _toolbarPanel.ClientSize);
 
+            _newIssueButton = new Button { Text = Loc.Get("RevitNew.Button") };
+            UiTheme.StylePrimaryButton(_newIssueButton);
+            _newIssueButton.Click += (s, e) => StartNewIssueFromRevit();
+
             _syncNowButton = new Button { Text = Loc.Get("Revit.SyncNowButton") };
-            UiTheme.StylePrimaryButton(_syncNowButton);
+            UiTheme.StyleActionButton(_syncNowButton);
             _syncNowButton.Click += (s, e) => TriggerSyncNow(showFeedbackDialog: false);
 
             _oneDriveButton = new Button { Text = Loc.Get("Revit.OneDriveFolderButton") };
@@ -246,6 +251,7 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
 
             _toolbarOverflowMenu = new ContextMenuStrip();
 
+            _toolbarPanel.Controls.Add(_newIssueButton);
             _toolbarPanel.Controls.Add(_syncNowButton);
             _toolbarPanel.Controls.Add(_oneDriveButton);
             _toolbarPanel.Controls.Add(_pushpinsButton);

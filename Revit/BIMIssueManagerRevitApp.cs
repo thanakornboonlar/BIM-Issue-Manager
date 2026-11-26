@@ -225,6 +225,18 @@ namespace BIMIssueManager.AddIn.Revit
             };
             panel.AddItem(toggleData);
 
+            var newIssueData = new PushButtonData(
+                "BIMIssueManager_Revit_NewIssue",
+                Loc.Get("RevitNew.RibbonLabel"),
+                assemblyPath,
+                typeof(CreateRevitIssueCommand).FullName)
+            {
+                ToolTip = Loc.Get("RevitNew.RibbonTip"),
+                Image = LoadEmbeddedBitmap("BIMIssueManager.AddIn.Resources.BIMIssueManagerLogo16.png"),
+                LargeImage = LoadEmbeddedBitmap("BIMIssueManager.AddIn.Resources.BIMIssueManagerLogo32.png")
+            };
+            panel.AddItem(newIssueData);
+
             var zoomData = new PushButtonData(
                 "BIMIssueManager_Revit_ZoomIssue",
                 Loc.Get("Revit.RibbonZoomSelected"),

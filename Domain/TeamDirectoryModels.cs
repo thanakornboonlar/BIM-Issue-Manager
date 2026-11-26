@@ -69,6 +69,60 @@ namespace BIMIssueManager.AddIn.Domain
         }
     }
 
+    public sealed class ClashAutoAssignRule
+    {
+        public string Id { get; set; } = Guid.NewGuid().ToString("N");
+        public bool IsActive { get; set; } = true;
+        public string Pattern { get; set; } = string.Empty;
+        public string Assignee { get; set; } = string.Empty;
+        public IssuePriority? DefaultPriority { get; set; }
+        public DateTime UpdatedAtUtc { get; set; } = DateTime.UtcNow;
+
+        public ClashAutoAssignRule Clone()
+        {
+            return new ClashAutoAssignRule
+            {
+                Id = string.IsNullOrWhiteSpace(Id) ? Guid.NewGuid().ToString("N") : Id,
+                IsActive = IsActive,
+                Pattern = Pattern ?? string.Empty,
+                Assignee = Assignee ?? string.Empty,
+                DefaultPriority = DefaultPriority,
+                UpdatedAtUtc = UpdatedAtUtc == default ? DateTime.UtcNow : UpdatedAtUtc
+            };
+        }
+    }
+
+    internal static class ClashAutoAssignMatcher
+    {
+        public static ClashAutoAssignRule Match(string clashTestName, IEnumerable<ClashAutoAssignRule> rules)
+        {
+            if (string.IsNullOrWhiteSpace(clashTestName) || rules == null)
+            {
+                return null;
+            }
+
+            foreach (var rule in rules)
+            {
+                if (rule == null || !rule.IsActive || string.IsNullOrWhiteSpace(rule.Pattern))
+                {
+                    continue;
+                }
+
+                var keywords = rule.Pattern.Split(new[] { '|', ';' }, StringSplitOptions.RemoveEmptyEntries);
+                for (var i = 0; i < keywords.Length; i++)
+                {
+                    var kw = keywords[i].Trim();
+                    if (kw.Length > 0 && clashTestName.IndexOf(kw, StringComparison.OrdinalIgnoreCase) >= 0)
+                    {
+                        return rule;
+                    }
+                }
+            }
+
+            return null;
+        }
+    }
+
     public sealed class TeamDirectoryDocument
     {
         public long Revision { get; set; }
@@ -77,6 +131,7 @@ namespace BIMIssueManager.AddIn.Domain
         public bool HasCustomRolePresets { get; set; }
         public List<TeamMemberEntry> Members { get; set; } = new List<TeamMemberEntry>();
         public List<RoleDirectoryEntry> RolePresets { get; set; } = new List<RoleDirectoryEntry>();
+        public List<ClashAutoAssignRule> AutoAssignRules { get; set; } = new List<ClashAutoAssignRule>();
 
         public TeamDirectoryDocument Clone()
         {
@@ -91,6 +146,10 @@ namespace BIMIssueManager.AddIn.Domain
                     .Select(m => m.Clone())
                     .ToList(),
                 RolePresets = (RolePresets ?? new List<RoleDirectoryEntry>())
+                    .Where(r => r != null)
+                    .Select(r => r.Clone())
+                    .ToList(),
+                AutoAssignRules = (AutoAssignRules ?? new List<ClashAutoAssignRule>())
                     .Where(r => r != null)
                     .Select(r => r.Clone())
                     .ToList()

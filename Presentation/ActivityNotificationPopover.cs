@@ -13,11 +13,20 @@ namespace BIMIssueManager.AddIn.Presentation
 {
     internal sealed class ActivityNotificationPopoverControl : UserControl
     {
+        private enum PopoverTabMode
+        {
+            All = 0,
+            Unread = 1,
+            Mentions = 2
+        }
+
         private sealed class PopoverCard
         {
             public Guid IssueId { get; set; }
             public TeamActivityItem Primary { get; set; }
             public bool HasUnread { get; set; }
+            public bool HasMentionToSelf { get; set; }
+            public TeamActivityItem LatestMentionEvent { get; set; }
         }
 
         private sealed class PopoverRow
@@ -28,7 +37,7 @@ namespace BIMIssueManager.AddIn.Presentation
             public PopoverCard Card { get; set; }
         }
 
-        private const int PopoverWidth = 388;
+        private const int PopoverWidth = 428;
         private const int PopoverHeight = 472;
         private const int MaxDisplayCards = 30;
         private const int SectionRowHeight = 28;
@@ -45,7 +54,7 @@ namespace BIMIssueManager.AddIn.Presentation
         private IList<TeamMemberEntry> _teamMembers = Array.Empty<TeamMemberEntry>();
         private ActivityReadStateStore _readStore;
         private IList<string> _selfTokens = Array.Empty<string>();
-        private bool _unreadOnly;
+        private PopoverTabMode _tabMode = PopoverTabMode.All;
 
         private int _hoverIndex = -1;
         private bool _hoverOnDetailsPill;
@@ -58,6 +67,7 @@ namespace BIMIssueManager.AddIn.Presentation
         private Panel _tabsPanel;
         private Button _allTabButton;
         private Button _unreadTabButton;
+        private Button _mentionsTabButton;
         private Button _quickMarkAllButton;
         private Panel _feedHostPanel;
         private ListBox _feedListBox;
@@ -75,7 +85,9 @@ namespace BIMIssueManager.AddIn.Presentation
 
         internal int VisibleCardCount => _rows.Count(r => !r.IsSection);
         internal int UnreadCardCount => _allCards.Count(c => c.HasUnread);
-        internal bool IsUnreadTabActive => _unreadOnly;
+        internal int MentionCardCount => _allCards.Count(c => c.HasMentionToSelf);
+        internal bool IsUnreadTabActive => _tabMode == PopoverTabMode.Unread;
+        internal bool IsMentionsTabActive => _tabMode == PopoverTabMode.Mentions;
 
         public ActivityNotificationPopoverControl()
         {
@@ -125,12 +137,17 @@ namespace BIMIssueManager.AddIn.Presentation
                 var createdEvent = events.FirstOrDefault(e => e.Kind == TeamActivityKind.Created);
                 var primary = events.FirstOrDefault(e => !e.IsCreationSetupNoise(createdEvent)) ?? events[0];
                 var hasUnread = _readStore != null && events.Any(e => _readStore.IsUnread(e, _selfTokens));
+                var latestMention = events.FirstOrDefault(e =>
+                    e.Kind == TeamActivityKind.CommentAdded
+                    && MentionParser.IsUserMentioned(e.CommentBody, _selfTokens, _teamMembers));
 
                 _allCards.Add(new PopoverCard
                 {
                     IssueId = group.Key,
                     Primary = primary,
-                    HasUnread = hasUnread
+                    HasUnread = hasUnread,
+                    HasMentionToSelf = latestMention != null,
+                    LatestMentionEvent = latestMention
                 });
             }
 
@@ -153,6 +170,12 @@ namespace BIMIssueManager.AddIn.Presentation
             _titleLabel.Text = Loc.Get("Activity.PopoverTitle");
             _allTabButton.Text = Loc.Get("Activity.PopoverTabAll");
             _unreadTabButton.Text = Loc.Format("Activity.PopoverTabUnreadCount", UnreadCardCount);
+            if (_mentionsTabButton != null)
+            {
+                _mentionsTabButton.Text = MentionCardCount > 0
+                    ? Loc.Format("Mention.PopoverTabCount", MentionCardCount)
+                    : Loc.Get("Mention.PopoverTab");
+            }
             _quickMarkAllButton.Text = Loc.Get("Activity.PopoverMarkAllShort");
             _footerOpenCenterButton.Text = Loc.Get("Activity.PopoverOpenCenter");
             _menuMarkAllButton.Text = "✓  " + Loc.Get("Activity.MarkAllRead");
@@ -164,7 +187,12 @@ namespace BIMIssueManager.AddIn.Presentation
 
         internal void SimulateSelectTab(bool unreadOnly)
         {
-            SelectTab(unreadOnly);
+            SelectTab(unreadOnly ? PopoverTabMode.Unread : PopoverTabMode.All);
+        }
+
+        internal void SimulateSelectMentionsTab()
+        {
+            SelectTab(PopoverTabMode.Mentions);
         }
 
         internal bool SimulateClickCard(int cardOrdinal, bool clickDetailsPill)
@@ -306,13 +334,17 @@ namespace BIMIssueManager.AddIn.Presentation
             };
 
             _allTabButton = new Button { UseMnemonic = false };
-            _allTabButton.Click += (s, e) => SelectTab(unreadOnly: false);
+            _allTabButton.Click += (s, e) => SelectTab(PopoverTabMode.All);
 
             _unreadTabButton = new Button { UseMnemonic = false };
-            _unreadTabButton.Click += (s, e) => SelectTab(unreadOnly: true);
+            _unreadTabButton.Click += (s, e) => SelectTab(PopoverTabMode.Unread);
+
+            _mentionsTabButton = new Button { UseMnemonic = false };
+            _mentionsTabButton.Click += (s, e) => SelectTab(PopoverTabMode.Mentions);
 
             tabFlow.Controls.Add(_allTabButton);
             tabFlow.Controls.Add(_unreadTabButton);
+            tabFlow.Controls.Add(_mentionsTabButton);
 
             _quickMarkAllButton = new Button
             {
@@ -463,23 +495,28 @@ namespace BIMIssueManager.AddIn.Presentation
             }
         }
 
-        private void SelectTab(bool unreadOnly)
+        private void SelectTab(PopoverTabMode mode)
         {
             HideMoreMenu();
-            if (_unreadOnly == unreadOnly)
+            if (_tabMode == mode)
             {
                 return;
             }
 
-            _unreadOnly = unreadOnly;
+            _tabMode = mode;
             UpdateTabVisualStates();
             RebuildRows();
         }
 
         private void UpdateTabVisualStates()
         {
-            UiTheme.StyleFilterButton(_allTabButton, !_unreadOnly);
-            UiTheme.StyleFilterButton(_unreadTabButton, _unreadOnly);
+            UiTheme.StyleFilterButton(_allTabButton, _tabMode == PopoverTabMode.All);
+            UiTheme.StyleFilterButton(_unreadTabButton, _tabMode == PopoverTabMode.Unread);
+            if (_mentionsTabButton != null)
+            {
+                UiTheme.StyleFilterButton(_mentionsTabButton, _tabMode == PopoverTabMode.Mentions);
+                _mentionsTabButton.MinimumSize = new Size(76, 26);
+            }
             _allTabButton.MinimumSize = new Size(44, 26);
             _unreadTabButton.MinimumSize = new Size(64, 26);
             _quickMarkAllButton.Enabled = UnreadCardCount > 0;
@@ -489,9 +526,18 @@ namespace BIMIssueManager.AddIn.Presentation
 
         private void UpdateEmptyStateText()
         {
-            _emptyLabel.Text = _unreadOnly
-                ? Loc.Get("Activity.PopoverEmptyUnread")
-                : Loc.Get("Activity.PopoverEmptyAll");
+            if (_tabMode == PopoverTabMode.Mentions)
+            {
+                _emptyLabel.Text = Loc.Get("Mention.PopoverEmpty");
+            }
+            else if (_tabMode == PopoverTabMode.Unread)
+            {
+                _emptyLabel.Text = Loc.Get("Activity.PopoverEmptyUnread");
+            }
+            else
+            {
+                _emptyLabel.Text = Loc.Get("Activity.PopoverEmptyAll");
+            }
         }
 
         private void RebuildRows()
@@ -499,8 +545,21 @@ namespace BIMIssueManager.AddIn.Presentation
             _rows.Clear();
             ClearHover(invalidate: false);
 
-            var visibleCards = (_unreadOnly ? _allCards.Where(c => c.HasUnread) : _allCards)
-                .Take(MaxDisplayCards).ToList();
+            IEnumerable<PopoverCard> filtered;
+            if (_tabMode == PopoverTabMode.Unread)
+            {
+                filtered = _allCards.Where(c => c.HasUnread);
+            }
+            else if (_tabMode == PopoverTabMode.Mentions)
+            {
+                filtered = _allCards.Where(c => c.HasMentionToSelf);
+            }
+            else
+            {
+                filtered = _allCards;
+            }
+
+            var visibleCards = filtered.Take(MaxDisplayCards).ToList();
 
             var newCards = visibleCards.Where(c => c.HasUnread).ToList();
             var earlierCards = visibleCards.Where(c => !c.HasUnread).ToList();
@@ -828,7 +887,9 @@ namespace BIMIssueManager.AddIn.Presentation
             bool isRowHovered,
             bool isDetailsHovered)
         {
-            var item = card.Primary;
+            var item = (_tabMode == PopoverTabMode.Mentions && card.LatestMentionEvent != null)
+                ? card.LatestMentionEvent
+                : card.Primary;
             if (item == null)
             {
                 return;
@@ -934,6 +995,15 @@ namespace BIMIssueManager.AddIn.Presentation
                 TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
 
             var hintLeft = contentLeft + relWidth + 4;
+            if (card.HasMentionToSelf && hintLeft + 24 < detailsRect.Left - 4)
+            {
+                var badgeText = Loc.Get("Mention.Badge");
+                var badgeW = Math.Min(Math.Max(40, detailsRect.Left - hintLeft - 6), TextRenderer.MeasureText(g, badgeText, UiTheme.MicroBoldFont).Width + 10);
+                var badgeRect = new Rectangle(hintLeft, cardRect.Y + 33, badgeW, 16);
+                UiTheme.DrawPill(g, badgeRect, badgeText, UiTheme.BrandDark, UiTheme.BrandSoft, UiTheme.MicroBoldFont);
+                hintLeft = badgeRect.Right + 5;
+            }
+
             if (hintLeft + 16 < detailsRect.Left - 4)
             {
                 var hintText = "· " + Loc.Get("Activity.PopoverGoToIssueHint");
