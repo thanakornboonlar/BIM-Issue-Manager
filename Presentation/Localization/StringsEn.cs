@@ -1106,7 +1106,22 @@ namespace BIMIssueManager.AddIn.Presentation.Localization
                 ["AutoAssign.PreviewTitle"] = "Live Match Preview (Active Clash Tests)",
                 ["AutoAssign.NoMatch"] = "No matching rule — keeps Clash / override default",
                 ["AutoAssign.MatchedSummary"] = "{0} selected clash(es) matched by Auto-Assign rules",
-                ["AutoAssign.PriorityDefault"] = "(Use Batch Default)"
+                ["AutoAssign.PriorityDefault"] = "(Use Batch Default)",
+
+                // v3.4.1.0: Mode C Hybrid Discipline Watchers
+                ["WatcherPicker.SectionDisciplines"] = "By Discipline (Dynamic Team Tag)",
+                ["WatcherPicker.MoreEmptyDisciplines"] = "More Disciplines (0 members yet)...",
+                ["WatcherPicker.SectionQuickGroups"] = "Quick Groups",
+                ["WatcherPicker.AllMepLabel"] = "All MEP Sub-teams (MEP + ME + EE + PL + FP)",
+                ["WatcherPicker.AdminsLabel"] = "All Team Admins",
+                ["WatcherPicker.ExpandSubmenu"] = "Expand Discipline Tag to Members",
+                ["WatcherPicker.ExpandAllSelected"] = "Expand All Selected Tags in Box",
+                ["WatcherPicker.ExpandSingleFormat"] = "{0} → {1} member(s)",
+                ["WatcherPicker.SectionMembers"] = "Individual Members",
+                ["WatcherPicker.CoveredViaFormat"] = "via {0}",
+                ["WatcherPicker.ClearAll"] = "Clear All Watchers",
+                ["WatcherPicker.WaitingForMembers"] = "waiting for members",
+                ["RevitNew.WatchersLabel"] = "WATCHERS (DISCIPLINE [CODE] OR PEOPLE)"
             };
     }
 }

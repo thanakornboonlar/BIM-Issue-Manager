@@ -2470,22 +2470,62 @@ namespace BIMIssueManager.AddIn.Presentation
 
         private IList<FilterOption<string>> GetWatcherFilterOptions()
         {
-            var dirNames = (TeamDirectoryService.Load(_oneDriveSyncCoordinator?.Binding?.FolderPath).Members ?? new List<TeamMemberEntry>())
-                .Select(m => m?.DisplayName)
-                .Where(n => !string.IsNullOrWhiteSpace(n));
-            var watchers = _allIssues
-                .SelectMany(i => i.Watchers ?? Array.Empty<string>())
-                .Concat(dirNames)
-                .Where(w => !string.IsNullOrWhiteSpace(w))
-                .Distinct(StringComparer.OrdinalIgnoreCase)
-                .OrderBy(w => w, StringComparer.CurrentCultureIgnoreCase)
-                .ToList();
+            var dirDoc = TeamDirectoryService.Load(_oneDriveSyncCoordinator?.Binding?.FolderPath);
+            var members = dirDoc?.Members ?? new List<TeamMemberEntry>();
+            WatcherDisciplineResolver.GetDisciplineOptions(dirDoc, out var populatedDisciplines, out _);
+            var quickGroups = WatcherDisciplineResolver.GetQuickGroupOptions(members);
+
+            var groupTags = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var memberNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+            foreach (var opt in populatedDisciplines)
+            {
+                groupTags.Add(WatcherDisciplineResolver.FormatTag(opt.Code));
+            }
+
+            foreach (var qg in quickGroups)
+            {
+                if (qg.MemberCount > 0)
+                {
+                    groupTags.Add(WatcherDisciplineResolver.FormatTag(qg.Code));
+                }
+            }
+
+            foreach (var w in _allIssues.SelectMany(i => i.Watchers ?? Array.Empty<string>()))
+            {
+                if (string.IsNullOrWhiteSpace(w))
+                {
+                    continue;
+                }
+
+                if (WatcherDisciplineResolver.TryParseGroupToken(w, out var code))
+                {
+                    groupTags.Add(WatcherDisciplineResolver.FormatTag(code));
+                }
+                else
+                {
+                    memberNames.Add(w.Trim());
+                }
+            }
+
+            foreach (var m in members)
+            {
+                if (!string.IsNullOrWhiteSpace(m?.DisplayName))
+                {
+                    memberNames.Add(m.DisplayName.Trim());
+                }
+            }
 
             var options = new List<FilterOption<string>>
             {
                 new FilterOption<string>(string.Empty, Loc.Get("Common.None"))
             };
-            foreach (var w in watchers)
+            foreach (var tag in groupTags.OrderBy(t => t, StringComparer.OrdinalIgnoreCase))
+            {
+                options.Add(new FilterOption<string>(tag, tag));
+            }
+
+            foreach (var w in memberNames.OrderBy(n => n, StringComparer.CurrentCultureIgnoreCase))
             {
                 options.Add(new FilterOption<string>(w, w));
             }
@@ -5882,16 +5922,9 @@ namespace BIMIssueManager.AddIn.Presentation
 
             if (_selectedWatchers.Count > 0)
             {
+                var watcherMembers = TeamDirectoryService.Load(_oneDriveSyncCoordinator?.Binding?.FolderPath)?.Members;
                 filteredIssues = filteredIssues.Where(issue =>
-                {
-                    var hasWatchers = issue.Watchers != null && issue.Watchers.Count > 0;
-                    if (!hasWatchers)
-                    {
-                        return _selectedWatchers.Contains(string.Empty);
-                    }
-
-                    return issue.Watchers.Any(w => _selectedWatchers.Contains(w));
-                });
+                    WatcherDisciplineResolver.MatchesWatcherFilterSelection(issue, _selectedWatchers, watcherMembers));
             }
 
             return filteredIssues;
@@ -7600,6 +7633,10 @@ namespace BIMIssueManager.AddIn.Presentation
                 _typeValue.Text = string.Empty;
                 _startDateValue.Text = string.Empty;
                 _watchersValue.Text = string.Empty;
+                if (!_toolTipDisposed)
+                {
+                    _toolTip.SetToolTip(_watchersValue, string.Empty);
+                }
                 _customFieldsValue.Text = string.Empty;
                 _revitElementsValue.Text = string.Empty;
                 _revitElementsValue.ForeColor = UiTheme.Ink2;
@@ -7728,6 +7765,15 @@ namespace BIMIssueManager.AddIn.Presentation
             _watchersValue.Text = issue.Watchers != null && issue.Watchers.Count > 0
                 ? string.Join(", ", issue.Watchers)
                 : Loc.Get("Common.None");
+            if (!_toolTipDisposed)
+            {
+                var watcherMembers = issue.Watchers != null && issue.Watchers.Count > 0
+                    ? TeamDirectoryService.Load(_oneDriveSyncCoordinator?.Binding?.FolderPath)?.Members
+                    : null;
+                _toolTip.SetToolTip(
+                    _watchersValue,
+                    WatcherDisciplineResolver.FormatWatchersTooltip(issue.Watchers, watcherMembers));
+            }
             _customFieldsValue.Text = BuildCustomFieldsSummary(issue);
             var elementSummary = SpatialMetadataSerializer.FormatElementRefsSummary(issue.ElementRefs);
             var hasElementRefs = !string.IsNullOrWhiteSpace(elementSummary);

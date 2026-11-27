@@ -1871,7 +1871,7 @@ namespace BIMIssueManager.AddIn.Presentation
                 DueDate = _dueDatePicker.Checked ? _dueDatePicker.Value.Date : (DateTime?)null,
                 Level = _levelTextBox.Text ?? string.Empty,
                 Location = _locationTextBox.Text ?? string.Empty,
-                WatchersText = _watchersTextBox.Text ?? string.Empty,
+                WatchersText = string.Join("; ", WatcherDisciplineResolver.NormalizeWatchersWithGroups(Issue.ParseWatchersText(_watchersTextBox.Text))),
                 SaveAsDraft = _saveAsDraftCheckBox.Checked,
                 CustomFieldValues = customFieldValues
             };
@@ -2170,7 +2170,8 @@ namespace BIMIssueManager.AddIn.Presentation
             var issueType = Loc.IssueTypeCanonicalFromInput(_typeComboBox.Text);
             var issueSubtype = Loc.IssueSubtypeCanonicalFromInput(_subtypeComboBox.Text);
             var isPublished = !_saveAsDraftCheckBox.Checked;
-            var watchers = Issue.ParseWatchersText(_watchersTextBox.Text);
+            var watchers = WatcherDisciplineResolver.NormalizeWatchersWithGroups(
+                Issue.ParseWatchersText(_watchersTextBox.Text));
 
             try
             {

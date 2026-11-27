@@ -460,6 +460,15 @@ namespace BIMIssueManager.AddIn.Infrastructure.Spatial
 
         public static IssueParticipantRole GetUserIssueRole(Issue issue, params string[] userIdentityTokens)
         {
+            return GetUserIssueRole(issue, null, false, userIdentityTokens);
+        }
+
+        public static IssueParticipantRole GetUserIssueRole(
+            Issue issue,
+            IList<TeamMemberEntry> teamMembers,
+            bool isUserAdmin,
+            params string[] userIdentityTokens)
+        {
             if (issue == null || userIdentityTokens == null || userIdentityTokens.Length == 0)
             {
                 return IssueParticipantRole.None;
@@ -488,7 +497,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.Spatial
             {
                 foreach (var watcher in issue.Watchers)
                 {
-                    if (MatchesAnyToken(watcher, cleanTokens))
+                    if (WatcherDisciplineResolver.MatchesWatcherToken(watcher, cleanTokens, teamMembers, isUserAdmin))
                     {
                         return IssueParticipantRole.Watcher;
                     }
@@ -566,7 +575,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.Spatial
             return cleanTokens.Count > 0 && MatchesAnyToken(issue.CreatedBy, cleanTokens);
         }
 
-        private static bool MatchesAnyToken(string field, IList<string> tokens)
+        internal static bool MatchesAnyToken(string field, IList<string> tokens)
         {
             if (string.IsNullOrWhiteSpace(field))
             {

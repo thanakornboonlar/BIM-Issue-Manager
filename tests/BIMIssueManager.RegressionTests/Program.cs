@@ -16,6 +16,7 @@ using BIMIssueManager.AddIn.Infrastructure.Excel;
 using BIMIssueManager.AddIn.Infrastructure.Images;
 using BIMIssueManager.AddIn.Infrastructure.Reporting;
 using BIMIssueManager.AddIn.Infrastructure.Settings;
+using BIMIssueManager.AddIn.Infrastructure.Spatial;
 using BIMIssueManager.AddIn.Infrastructure.SQLite;
 using BIMIssueManager.AddIn.Infrastructure.Sync;
 using BIMIssueManager.AddIn.Presentation;
@@ -135,6 +136,8 @@ namespace BIMIssueManager.RegressionTests
             RunPure("MentionParser detects self @mentions without matching emails and ActivityNotificationPopover renders @Mentions tab", TestMentionParserAndPopoverMentionsTab);
             RunFiles("ClashAutoAssignMatcher matches keyword patterns and TeamDirectoryService syncs autoAssignRules JSON round-trip", TestClashAutoAssignRulesAndTeamDirectorySync);
             RunPure("Part 2 EN/TH localization keys and Dashboard KPI Trend tab initialize and paint cleanly", TestPart2NewLocKeysAndDashboardTrend);
+            RunPure("Hybrid Discipline Watcher resolver, permissions, filter matching, tooltip, EN/TH loc, and picker UI", TestHybridDisciplineWatcherResolverAndPermissions);
+            RunFiles("Hybrid Discipline Watcher tags round-trip through SQLite and .bimsync without schema migration", TestHybridDisciplineWatcherSqliteAndBimsyncRoundTrip);
             Console.WriteLine("RESULT: " + _passed + " passed, " + _failed + " failed");
             return _failed == 0 && _passed > 0 ? 0 : 1;
         }
@@ -2905,6 +2908,219 @@ namespace BIMIssueManager.RegressionTests
             sta.Start();
             sta.Join();
             if (threadError != null) throw new Exception("Part 2 Loc & Dashboard Trend STA test failed", threadError);
+        }
+
+        private static void TestHybridDisciplineWatcherResolverAndPermissions()
+        {
+            True(WatcherDisciplineResolver.TryParseGroupToken("[mep]", out var mepCode) && mepCode == "MEP", "Parses bracket [mep] -> MEP");
+            True(WatcherDisciplineResolver.TryParseGroupToken("@st", out var stCode) && stCode == "ST", "Parses @st -> ST");
+            True(WatcherDisciplineResolver.TryParseGroupToken("[all-mep]", out var allMepCode) && allMepCode == "ALL-MEP", "Parses [all-mep]");
+            True(!WatcherDisciplineResolver.TryParseGroupToken("somchai@mep.com", out _), "Rejects email containing @ and dot");
+            True(!WatcherDisciplineResolver.TryParseGroupToken("@somchai.mep", out _), "Rejects dotted @handle");
+
+            var normalized = WatcherDisciplineResolver.NormalizeWatchersWithGroups(
+                new[] { "@mep", "[MEP]", "  Thanakorn Boonlar  ", "thanakorn boonlar", "[ar]" });
+            Equal(3, normalized.Count);
+            Equal("[MEP]", normalized[0]);
+            Equal("Thanakorn Boonlar", normalized[1]);
+            Equal("[AR]", normalized[2]);
+
+            var members = new List<TeamMemberEntry>
+            {
+                new TeamMemberEntry { DisplayName = "Thanakorn Boonlar", Email = "thanakbo@cn-thai.co.th", DisciplineCode = "BIM", IsAdmin = true },
+                new TeamMemberEntry { DisplayName = "Somchai K.", Email = "somchai.k@cn-thai.co.th", DisciplineCode = "ME" },
+                new TeamMemberEntry { DisplayName = "Suda P.", Email = "suda.p@cn-thai.co.th", DisciplineCode = "MEP" },
+                new TeamMemberEntry { DisplayName = "Kittipong M.", Email = "kittipong.m@cn-thai.co.th", DisciplineCode = "PL" },
+                new TeamMemberEntry { DisplayName = "Wichai S.", Email = "wichai.s@cn-thai.co.th", DisciplineCode = "ST" }
+            };
+
+            var mepIssue = new Issue("Pipe vs Beam", assignee: "Wichai S.", watchers: new[] { "[MEP]", "[AR]" });
+            var allMepIssue = new Issue("All MEP Issue", assignee: "Wichai S.", watchers: new[] { "[ALL-MEP]" });
+            var adminIssue = new Issue("Admin Governance", assignee: "Wichai S.", watchers: new[] { "[ADMINS]" });
+
+            // Existing + dynamically added MEP members resolve as Watcher while non-MEP stays None.
+            Equal(IssueParticipantRole.Watcher, RevitCoordinateMath.GetUserIssueRole(mepIssue, members, false, "Suda P."));
+            True(RevitCoordinateMath.CanAttachMediaInRevit(IssueParticipantRole.Watcher, false), "Discipline Watcher can attach media in Revit");
+            True(!RevitCoordinateMath.CanChangeStatusInRevit(IssueParticipantRole.Watcher, false), "Discipline Watcher status stays locked in Revit");
+            True(!RevitCoordinateMath.CanChangeStatusInNavisworks(false, mepIssue, "Suda P."), "Discipline Watcher cannot bypass Navisworks status lock");
+
+            // [ALL-MEP] covers ME, MEP, PL, EE, FP; [ADMINS] covers IsAdmin.
+            Equal(IssueParticipantRole.Watcher, RevitCoordinateMath.GetUserIssueRole(allMepIssue, members, false, "Kittipong M."));
+            Equal(IssueParticipantRole.None, RevitCoordinateMath.GetUserIssueRole(allMepIssue, members, false, "Thanakorn Boonlar"));
+            Equal(IssueParticipantRole.Watcher, RevitCoordinateMath.GetUserIssueRole(adminIssue, members, false, "Thanakorn Boonlar"));
+
+            // Hybrid Expand preserves 0-member [AR] tag while expanding [ALL-MEP] to concrete members.
+            var expanded = WatcherDisciplineResolver.ExpandGroupTokensToMembers(
+                new[] { "[ALL-MEP]", "[AR]" },
+                WatcherDisciplineResolver.AllMepGroupCode,
+                members);
+            True(expanded.Contains("[AR]"), "0-member [AR] tag survives expand");
+            True(!expanded.Contains("[ALL-MEP]"), "Expanded super-group tag is replaced by member names");
+            True(expanded.Contains("Somchai K.") && expanded.Contains("Suda P.") && expanded.Contains("Kittipong M."),
+                "All MEP sub-team members are present after expand");
+
+            // Removing one member after Hybrid expand revokes only that member's Watcher role.
+            var shrunk = expanded.Where(w => !string.Equals(w, "Kittipong M.", StringComparison.OrdinalIgnoreCase)).ToList();
+            var expandedIssue = new Issue("Expanded MEP", assignee: "Wichai S.", watchers: shrunk);
+            Equal(IssueParticipantRole.Watcher, RevitCoordinateMath.GetUserIssueRole(expandedIssue, members, false, "Somchai K."));
+            Equal(IssueParticipantRole.None, RevitCoordinateMath.GetUserIssueRole(expandedIssue, members, false, "Kittipong M."));
+
+            // Filter matching: both discipline tag filter & person filter.
+            var filterByMep = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "[MEP]" };
+            var filterByAllMepPerson = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "Kittipong M." };
+            True(WatcherDisciplineResolver.MatchesWatcherFilterSelection(mepIssue, filterByMep, members), "Tag filter [MEP] matches [MEP] issue");
+            True(WatcherDisciplineResolver.MatchesWatcherFilterSelection(allMepIssue, filterByMep, members), "Tag filter [MEP] matches [ALL-MEP] issue");
+            True(WatcherDisciplineResolver.MatchesWatcherFilterSelection(expandedIssue, filterByMep, members), "Tag filter [MEP] matches explicit MEP member issue");
+            True(WatcherDisciplineResolver.MatchesWatcherFilterSelection(allMepIssue, filterByAllMepPerson, members), "Person filter matches via [ALL-MEP] tag");
+
+            // Tooltip output summarizes populated & empty group tags.
+            var tip = WatcherDisciplineResolver.FormatWatchersTooltip(mepIssue.Watchers, members);
+            True(tip.Contains("[MEP] (1): Suda P.") && tip.Contains("[AR] (0"), "Tooltip shows member count and waiting state: " + tip);
+
+            // Localization + STA Picker Menu smoke test (Disciplines + Expand submenu + Members + Clear).
+            var saved = Loc.GetCurrentSettings().Clone();
+            var prevSettingsPath = AppSettingsService.CustomSettingsFilePath;
+            var tempRoot = Path.Combine(Path.GetTempPath(), "BimmWatcherPickerTest_" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(tempRoot);
+            Exception threadError = null;
+            var sta = new System.Threading.Thread(() =>
+            {
+                try
+                {
+                    AppSettingsService.CustomSettingsFilePath = Path.Combine(tempRoot, "settings.xml");
+                    TeamDirectoryService.SaveFullDirectoryFromNavisworks(
+                        new TeamDirectoryDocument { Members = members },
+                        tempRoot,
+                        "TestAdmin");
+
+                    foreach (var lang in new[] { AppLanguage.English, AppLanguage.Thai })
+                    {
+                        var ls = saved.Clone();
+                        ls.Language = lang;
+                        Loc.ApplySettings(ls, persist: false);
+                        foreach (var key in new[]
+                        {
+                            "WatcherPicker.SectionDisciplines",
+                            "WatcherPicker.MoreEmptyDisciplines",
+                            "WatcherPicker.SectionQuickGroups",
+                            "WatcherPicker.AllMepLabel",
+                            "WatcherPicker.AdminsLabel",
+                            "WatcherPicker.ExpandSubmenu",
+                            "WatcherPicker.ExpandAllSelected",
+                            "WatcherPicker.SectionMembers",
+                            "WatcherPicker.ClearAll",
+                            "WatcherPicker.WaitingForMembers",
+                            "RevitNew.WatchersLabel"
+                        })
+                        {
+                            var val = Loc.Get(key);
+                            True(!string.IsNullOrWhiteSpace(val) && val != key, $"Loc key '{key}' exists for {lang}");
+                        }
+                    }
+
+                    using var hostForm = new System.Windows.Forms.Form
+                    {
+                        StartPosition = System.Windows.Forms.FormStartPosition.Manual,
+                        Location = new System.Drawing.Point(-2200, -2200),
+                        Size = new System.Drawing.Size(320, 120)
+                    };
+                    var anchorBtn = TeamDirectoryPickerHelper.CreatePickButton();
+                    hostForm.Controls.Add(anchorBtn);
+                    hostForm.Show();
+
+                    System.Windows.Forms.ContextMenuStrip menu = null;
+                    var currentText = "[AR]";
+                    TeamDirectoryPickerHelper.ShowMultiMemberPicker(
+                        ref menu,
+                        anchorBtn,
+                        () => currentText,
+                        updated => currentText = updated,
+                        new[] { "External Guest" },
+                        tempRoot);
+                    True(menu != null && menu.Items.Count > 5, "Hybrid picker menu built sections and items");
+                    var expandSub = menu.Items.OfType<System.Windows.Forms.ToolStripMenuItem>()
+                        .FirstOrDefault(i => i.DropDownItems.Count > 0 && i.Text == Loc.Get("WatcherPicker.ExpandSubmenu"));
+                    True(expandSub != null, "Hybrid picker includes Expand Discipline Tag submenu");
+                    var stItem = menu.Items.OfType<System.Windows.Forms.ToolStripMenuItem>()
+                        .FirstOrDefault(i => i.Text.StartsWith("[ST]", StringComparison.OrdinalIgnoreCase));
+                    True(stItem != null, "Hybrid picker lists populated [ST] discipline");
+                    stItem.PerformClick();
+                    True(currentText.Contains("[ST]") && currentText.Contains("[AR]"), "Clicking [ST] appends [ST] alongside [AR]: " + currentText);
+                    menu.Close();
+                    menu.Dispose();
+                }
+                catch (Exception ex)
+                {
+                    threadError = ex;
+                }
+                finally
+                {
+                    AppSettingsService.CustomSettingsFilePath = prevSettingsPath;
+                    Loc.ApplySettings(saved, persist: false);
+                }
+            });
+            sta.SetApartmentState(System.Threading.ApartmentState.STA);
+            sta.Start();
+            sta.Join();
+            try { Directory.Delete(tempRoot, true); } catch { }
+            if (threadError != null) throw new Exception("Hybrid watcher picker test failed", threadError);
+        }
+
+        private static void TestHybridDisciplineWatcherSqliteAndBimsyncRoundTrip(Scope scope)
+        {
+            var channelDir = Path.Combine(scope.Root, "OneDrive", "HybridWatchersProject");
+            var keyNw = @"C:\Projects\HybridCoord.nwf";
+            var keyRvt = @"C:\Projects\HybridArch.rvt";
+
+            using var dbNw = CreatePeerDatabase(scope.Root, "nw_hyb", keyNw);
+            using var dbRvt = CreatePeerDatabase(scope.Root, "rvt_hyb", keyRvt);
+
+            var expectedWatchers = new[] { "[MEP]", "[AR]", "[ALL-MEP]", "Thanakorn Boonlar" };
+            var issue = new Issue(
+                "Chilled Water Pipe vs Beam",
+                "Verify ceiling clearance",
+                IssueStatus.Open,
+                IssuePriority.High,
+                "Wichai S.",
+                watchers: expectedWatchers);
+            dbNw.Add(issue);
+
+            var meta = OneDriveSyncChannelStore.CreateOrOpenChannel(channelDir, "Hybrid Watchers Project", CoordinateSystemMode.Shared, "Coord");
+            var bindingNw = new OneDriveSyncBinding
+            {
+                DatabaseId = dbNw.Owner.DatabaseId.ToString("D"),
+                ModelKeyHash = dbNw.ModelKeyHash,
+                ChannelId = meta.ChannelId,
+                FolderPath = channelDir,
+                AutoSyncEnabled = false,
+                CoordinateMode = meta.CoordinateMode
+            };
+            var bindingRvt = new OneDriveSyncBinding
+            {
+                DatabaseId = dbRvt.Owner.DatabaseId.ToString("D"),
+                ModelKeyHash = dbRvt.ModelKeyHash,
+                ChannelId = meta.ChannelId,
+                FolderPath = channelDir,
+                AutoSyncEnabled = false,
+                CoordinateMode = meta.CoordinateMode
+            };
+
+            System.Threading.Thread.Sleep(25);
+            using var coordNw = new OneDriveAutoSyncCoordinator(dbNw, Sync(dbNw), bindingNw, keyNw, "HybridCoord.nwf", null, false);
+            True(coordNw.PushPendingNow(true), "Navisworks peer pushed Hybrid discipline watchers package");
+
+            System.Threading.Thread.Sleep(25);
+            using var coordRvt = new OneDriveAutoSyncCoordinator(dbRvt, Sync(dbRvt), bindingRvt, keyRvt, "HybridArch.rvt", null, false);
+            var pull = coordRvt.PullPendingNow();
+            True(string.IsNullOrWhiteSpace(pull.ErrorMessage), "Revit peer pulled cleanly: " + pull.ErrorMessage);
+            Equal(1, pull.AddedCount);
+
+            var syncedIssue = dbRvt.GetAll().Single(i => i.Id == issue.Id);
+            Equal(4, syncedIssue.Watchers.Count);
+            Equal("[MEP]", syncedIssue.Watchers[0]);
+            Equal("[AR]", syncedIssue.Watchers[1]);
+            Equal("[ALL-MEP]", syncedIssue.Watchers[2]);
+            Equal("Thanakorn Boonlar", syncedIssue.Watchers[3]);
         }
 
         private static void AssertButtonUnclipped(System.Windows.Forms.Button btn, string label)

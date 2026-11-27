@@ -216,27 +216,233 @@ namespace BIMIssueManager.AddIn.Presentation
             Control anchorButton,
             Func<string> getCurrentText,
             Action<string> setUpdatedText,
-            IEnumerable<string> extraKnownNames)
+            IEnumerable<string> extraKnownNames,
+            string syncFolder = null)
         {
             if (anchorButton == null)
             {
                 return;
             }
 
-            var members = TeamDirectoryService.Load().Members ?? new List<TeamMemberEntry>();
+            var dirDoc = TeamDirectoryService.Load(syncFolder);
+            var members = dirDoc?.Members ?? new List<TeamMemberEntry>();
+            WatcherDisciplineResolver.GetDisciplineOptions(dirDoc, out var populatedDisciplines, out var emptyDisciplines);
+            var quickGroups = WatcherDisciplineResolver.GetQuickGroupOptions(members);
+
             var rawCurrent = getCurrentText != null ? getCurrentText() : string.Empty;
-            var currentWatchers = new HashSet<string>(
-                Issue.ParseWatchersText(rawCurrent),
-                StringComparer.OrdinalIgnoreCase);
-            var candidates = Issue.NormalizeWatchers(
-                members.Select(m => m?.DisplayName)
-                    .Concat(extraKnownNames ?? Array.Empty<string>())
-                    .Concat(currentWatchers))
+            var currentTokens = WatcherDisciplineResolver.NormalizeWatchersWithGroups(
+                Issue.ParseWatchersText(rawCurrent));
+
+            var candidateNames = Issue.NormalizeWatchers(
+                    members.Select(m => m?.DisplayName)
+                        .Concat(extraKnownNames ?? Array.Empty<string>())
+                        .Concat(currentTokens.Where(t => !WatcherDisciplineResolver.TryParseGroupToken(t, out _))))
                 .OrderBy(name => name, StringComparer.OrdinalIgnoreCase)
                 .ToList();
 
             var menu = PreparePickerMenu(ref menuSlot, stayOpenOnItemClick: true);
-            if (candidates.Count == 0)
+            var suppressSync = false;
+            var groupEntries = new List<(ToolStripMenuItem Item, DisciplineWatcherOption Option)>();
+            var memberEntries = new List<(ToolStripMenuItem Item, string Name, string BaseLabel, TeamMemberEntry Member)>();
+            ToolStripMenuItem expandAllItem = null;
+
+            string FindCoveringGroupTag(TeamMemberEntry member, HashSet<string> activeGroupCodes)
+            {
+                if (member == null || activeGroupCodes == null || activeGroupCodes.Count == 0)
+                {
+                    return null;
+                }
+
+                var disc = WatcherDisciplineResolver.ResolveMemberDisciplineCode(member);
+                if (!string.IsNullOrWhiteSpace(disc) && activeGroupCodes.Contains(disc))
+                {
+                    return WatcherDisciplineResolver.FormatTag(disc);
+                }
+
+                if (activeGroupCodes.Contains(WatcherDisciplineResolver.AllMepGroupCode)
+                    && WatcherDisciplineResolver.AllMepDisciplineCodes.Contains(disc))
+                {
+                    return WatcherDisciplineResolver.FormatTag(WatcherDisciplineResolver.AllMepGroupCode);
+                }
+
+                if (activeGroupCodes.Contains(WatcherDisciplineResolver.AdminsGroupCode) && member.IsAdmin)
+                {
+                    return WatcherDisciplineResolver.FormatTag(WatcherDisciplineResolver.AdminsGroupCode);
+                }
+
+                return null;
+            }
+
+            void RefreshAllStates()
+            {
+                if (suppressSync)
+                {
+                    return;
+                }
+
+                suppressSync = true;
+                try
+                {
+                    var latestRaw = getCurrentText != null ? getCurrentText() : string.Empty;
+                    var latestTokens = WatcherDisciplineResolver.NormalizeWatchersWithGroups(
+                        Issue.ParseWatchersText(latestRaw));
+                    var activeGroupCodes = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                    var explicitMembers = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+                    foreach (var tok in latestTokens)
+                    {
+                        if (WatcherDisciplineResolver.TryParseGroupToken(tok, out var code))
+                        {
+                            activeGroupCodes.Add(code);
+                        }
+                        else
+                        {
+                            explicitMembers.Add(tok);
+                        }
+                    }
+
+                    foreach (var entry in groupEntries)
+                    {
+                        entry.Item.Checked = activeGroupCodes.Contains(entry.Option.Code);
+                    }
+
+                    foreach (var entry in memberEntries)
+                    {
+                        entry.Item.Checked = explicitMembers.Contains(entry.Name);
+                        var coveringTag = FindCoveringGroupTag(entry.Member, activeGroupCodes);
+                        entry.Item.Text = coveringTag != null
+                            ? entry.BaseLabel + "  (" + Loc.Format("WatcherPicker.CoveredViaFormat", coveringTag) + ")"
+                            : entry.BaseLabel;
+                    }
+
+                    if (expandAllItem != null)
+                    {
+                        expandAllItem.Enabled = activeGroupCodes.Any(code =>
+                            WatcherDisciplineResolver.ResolveMembersForGroup(code, members).Count > 0);
+                    }
+                }
+                finally
+                {
+                    suppressSync = false;
+                }
+            }
+
+            void ToggleGroupTag(string groupCode, bool isChecked)
+            {
+                var latestRaw = getCurrentText != null ? getCurrentText() : string.Empty;
+                var latestTokens = WatcherDisciplineResolver.NormalizeWatchersWithGroups(
+                    Issue.ParseWatchersText(latestRaw));
+                var updated = new List<string>();
+                foreach (var tok in latestTokens)
+                {
+                    if (WatcherDisciplineResolver.TryParseGroupToken(tok, out var parsed)
+                        && string.Equals(parsed, groupCode, StringComparison.OrdinalIgnoreCase))
+                    {
+                        continue;
+                    }
+
+                    updated.Add(tok);
+                }
+
+                if (isChecked)
+                {
+                    updated.Add(WatcherDisciplineResolver.FormatTag(groupCode));
+                }
+
+                var normalized = WatcherDisciplineResolver.NormalizeWatchersWithGroups(updated);
+                setUpdatedText?.Invoke(string.Join("; ", normalized));
+                RefreshAllStates();
+            }
+
+            void ToggleIndividualMember(string memberName, bool isChecked)
+            {
+                var latestRaw = getCurrentText != null ? getCurrentText() : string.Empty;
+                var latestTokens = WatcherDisciplineResolver.NormalizeWatchersWithGroups(
+                    Issue.ParseWatchersText(latestRaw));
+                var updated = new List<string>();
+                foreach (var tok in latestTokens)
+                {
+                    if (!WatcherDisciplineResolver.TryParseGroupToken(tok, out _)
+                        && string.Equals(tok, memberName, StringComparison.OrdinalIgnoreCase))
+                    {
+                        continue;
+                    }
+
+                    updated.Add(tok);
+                }
+
+                if (isChecked)
+                {
+                    updated.Add(memberName);
+                }
+
+                var normalized = WatcherDisciplineResolver.NormalizeWatchersWithGroups(updated);
+                setUpdatedText?.Invoke(string.Join("; ", normalized));
+                RefreshAllStates();
+            }
+
+            ToolStripMenuItem BuildGroupCheckItem(DisciplineWatcherOption opt)
+            {
+                var tag = WatcherDisciplineResolver.FormatTag(opt.Code);
+                var label = string.IsNullOrWhiteSpace(opt.Title)
+                    ? $"{tag} ({opt.MemberCount})"
+                    : $"{tag} — {opt.Title} ({opt.MemberCount})";
+                var item = new ToolStripMenuItem(label)
+                {
+                    CheckOnClick = true,
+                    ToolTipText = opt.MemberCount > 0
+                        ? string.Join(", ", opt.Members.Select(m => m.DisplayName.Trim()))
+                        : Loc.Get("WatcherPicker.WaitingForMembers")
+                };
+                item.CheckedChanged += (s, e) =>
+                {
+                    if (suppressSync)
+                    {
+                        return;
+                    }
+
+                    ToggleGroupTag(opt.Code, item.Checked);
+                };
+                groupEntries.Add((item, opt));
+                return item;
+            }
+
+            var populatedQuickGroups = quickGroups.Where(g => g.MemberCount > 0).ToList();
+            var emptyQuickGroups = quickGroups.Where(g => g.MemberCount == 0).ToList();
+            var hasTopGroups = populatedDisciplines.Count > 0 || populatedQuickGroups.Count > 0;
+
+            // 1. Populated Disciplines (Dynamic [CODE] tags) — placed first without a disabled row at index 0
+            foreach (var opt in populatedDisciplines)
+            {
+                menu.Items.Add(BuildGroupCheckItem(opt));
+            }
+
+            // 2. Populated Quick Groups ([ALL-MEP], [ADMINS])
+            if (populatedQuickGroups.Count > 0)
+            {
+                if (populatedDisciplines.Count > 0)
+                {
+                    menu.Items.Add(new ToolStripSeparator());
+                }
+
+                foreach (var qg in populatedQuickGroups)
+                {
+                    menu.Items.Add(BuildGroupCheckItem(qg));
+                }
+            }
+
+            // 3. Individual Members (placed right at index 0 when no populated groups exist yet)
+            if (hasTopGroups)
+            {
+                menu.Items.Add(new ToolStripSeparator());
+                menu.Items.Add(new ToolStripMenuItem(Loc.Get("WatcherPicker.SectionMembers"))
+                {
+                    Enabled = false,
+                    Font = UiTheme.MicroBoldFont
+                });
+            }
+
+            if (candidateNames.Count == 0 && !hasTopGroups)
             {
                 menu.Items.Add(new ToolStripMenuItem(
                     Loc.Text("No team names found yet — type names above.", "ยังไม่มีรายชื่อในโปรเจกต์ — พิมพ์ชื่อในช่องด้านซ้ายได้โดยตรง"))
@@ -246,44 +452,112 @@ namespace BIMIssueManager.AddIn.Presentation
             }
             else
             {
-                foreach (var candidate in candidates)
+                foreach (var candidate in candidateNames)
                 {
                     var name = candidate;
                     var matchedMember = TeamDirectoryService.FindMemberByToken(members, name);
-                    var label = matchedMember != null
+                    var baseLabel = matchedMember != null
                         ? TeamDirectoryService.FormatMemberPickerLabel(matchedMember)
                         : name;
 
-                    var item = new ToolStripMenuItem(label)
+                    var item = new ToolStripMenuItem(baseLabel)
                     {
-                        Checked = currentWatchers.Contains(name),
                         CheckOnClick = true
                     };
                     item.CheckedChanged += (s, e) =>
                     {
-                        var latestRaw = getCurrentText != null ? getCurrentText() : string.Empty;
-                        var updated = new HashSet<string>(
-                            Issue.ParseWatchersText(latestRaw),
-                            StringComparer.OrdinalIgnoreCase);
-                        if (item.Checked)
+                        if (suppressSync)
                         {
-                            updated.Add(name);
-                        }
-                        else
-                        {
-                            updated.Remove(name);
+                            return;
                         }
 
-                        var ordered = Issue.NormalizeWatchers(
-                            Issue.ParseWatchersText(latestRaw)
-                                .Where(updated.Contains)
-                                .Concat(updated));
-                        setUpdatedText?.Invoke(string.Join("; ", ordered));
+                        ToggleIndividualMember(name, item.Checked);
                     };
+                    memberEntries.Add((item, name, baseLabel, matchedMember));
                     menu.Items.Add(item);
                 }
             }
 
+            // 4. Hybrid Expand Submenu & Additional (0-member) Disciplines / Quick Groups
+            var expandableGroups = populatedDisciplines
+                .Concat(populatedQuickGroups)
+                .ToList();
+            if (expandableGroups.Count > 0 || emptyDisciplines.Count > 0 || emptyQuickGroups.Count > 0)
+            {
+                menu.Items.Add(new ToolStripSeparator());
+            }
+
+            if (expandableGroups.Count > 0)
+            {
+                var expandSubmenu = new ToolStripMenuItem(Loc.Get("WatcherPicker.ExpandSubmenu"));
+                expandAllItem = new ToolStripMenuItem(Loc.Get("WatcherPicker.ExpandAllSelected"));
+                expandAllItem.Click += (s, e) =>
+                {
+                    var latestRaw = getCurrentText != null ? getCurrentText() : string.Empty;
+                    var expanded = WatcherDisciplineResolver.ExpandGroupTokensToMembers(
+                        Issue.ParseWatchersText(latestRaw),
+                        null,
+                        members);
+                    setUpdatedText?.Invoke(string.Join("; ", expanded));
+                    RefreshAllStates();
+                };
+                expandSubmenu.DropDownItems.Add(expandAllItem);
+                expandSubmenu.DropDownItems.Add(new ToolStripSeparator());
+
+                foreach (var opt in expandableGroups)
+                {
+                    var capturedCode = opt.Code;
+                    var tag = WatcherDisciplineResolver.FormatTag(capturedCode);
+                    var expandItem = new ToolStripMenuItem(
+                        Loc.Format("WatcherPicker.ExpandSingleFormat", tag, opt.MemberCount))
+                    {
+                        ToolTipText = string.Join(", ", opt.Members.Select(m => m.DisplayName.Trim()))
+                    };
+                    expandItem.Click += (s, e) =>
+                    {
+                        var latestRaw = getCurrentText != null ? getCurrentText() : string.Empty;
+                        var expanded = WatcherDisciplineResolver.ExpandGroupTokensToMembers(
+                            Issue.ParseWatchersText(latestRaw),
+                            capturedCode,
+                            members);
+                        setUpdatedText?.Invoke(string.Join("; ", expanded));
+                        RefreshAllStates();
+                    };
+                    expandSubmenu.DropDownItems.Add(expandItem);
+                }
+
+                menu.Items.Add(expandSubmenu);
+            }
+
+            if (emptyDisciplines.Count > 0 || emptyQuickGroups.Count > 0)
+            {
+                var moreEmptyItem = new ToolStripMenuItem(Loc.Get("WatcherPicker.MoreEmptyDisciplines"));
+                moreEmptyItem.DropDown.Closing += (s, e) =>
+                {
+                    if (e.CloseReason == ToolStripDropDownCloseReason.ItemClicked)
+                    {
+                        e.Cancel = true;
+                    }
+                };
+                foreach (var opt in emptyQuickGroups.Concat(emptyDisciplines))
+                {
+                    moreEmptyItem.DropDownItems.Add(BuildGroupCheckItem(opt));
+                }
+
+                menu.Items.Add(moreEmptyItem);
+            }
+
+            // 5. Clear All Watchers
+            menu.Items.Add(new ToolStripSeparator());
+            var clearItem = new ToolStripMenuItem(Loc.Get("WatcherPicker.ClearAll"));
+            clearItem.Click += (s, e) =>
+            {
+                setUpdatedText?.Invoke(string.Empty);
+                RefreshAllStates();
+            };
+            menu.Items.Add(clearItem);
+
+            RefreshAllStates();
             menu.Show(anchorButton, new Point(0, anchorButton.Height));
         }
     }

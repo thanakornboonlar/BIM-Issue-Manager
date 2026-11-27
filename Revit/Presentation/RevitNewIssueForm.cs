@@ -27,6 +27,9 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
         private TextBox _assigneeBox;
         private Button _pickAssigneeButton;
         private ContextMenuStrip _assigneeMenu;
+        private TextBox _watchersBox;
+        private Button _pickWatchersButton;
+        private ContextMenuStrip _watchersMenu;
         private ComboBox _priorityCombo;
         private TextBox _levelBox;
         private TextBox _locationBox;
@@ -39,6 +42,7 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
         public string IssueTitle { get; private set; } = string.Empty;
         public string IssueDescription { get; private set; } = string.Empty;
         public string Assignee { get; private set; } = string.Empty;
+        public IReadOnlyList<string> Watchers { get; private set; } = Array.Empty<string>();
         public IssuePriority Priority { get; private set; } = IssuePriority.Normal;
         public string Level { get; private set; } = string.Empty;
         public string LocationText { get; private set; } = string.Empty;
@@ -55,8 +59,8 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
 
             Text = Loc.Get("RevitNew.WindowTitle");
             StartPosition = FormStartPosition.CenterParent;
-            MinimumSize = new Size(740, 470);
-            Size = new Size(820, 520);
+            MinimumSize = new Size(740, 520);
+            Size = new Size(820, 565);
             UiTheme.ApplyForm(this);
 
             BuildLayout();
@@ -147,12 +151,12 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
             {
                 Dock = DockStyle.Fill,
                 ColumnCount = 2,
-                RowCount = 9,
+                RowCount = 11,
                 BackColor = UiTheme.Surface
             };
             formGrid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50f));
             formGrid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50f));
-            for (var r = 0; r < 8; r++) formGrid.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+            for (var r = 0; r < 10; r++) formGrid.RowStyles.Add(new RowStyle(SizeType.AutoSize));
             formGrid.RowStyles.Add(new RowStyle(SizeType.Percent, 100f));
 
             var titleCaption = UiTheme.CreateFieldCaption(Loc.Get("RevitNew.TitleLabel"));
@@ -242,6 +246,36 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
             formGrid.Controls.Add(_levelBox, 0, 5);
             formGrid.Controls.Add(_locationBox, 1, 5);
 
+            // Watchers row (full width with Hybrid Discipline Pick...)
+            var watchersCaption = UiTheme.CreateFieldCaption(Loc.Get("RevitNew.WatchersLabel"));
+            formGrid.Controls.Add(watchersCaption, 0, 6);
+            formGrid.SetColumnSpan(watchersCaption, 2);
+
+            var watchersRow = new TableLayoutPanel
+            {
+                Dock = DockStyle.Top,
+                ColumnCount = 2,
+                RowCount = 1,
+                AutoSize = true,
+                BackColor = UiTheme.Surface,
+                Margin = new Padding(0, 2, 0, 8)
+            };
+            watchersRow.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
+            watchersRow.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+            _watchersBox = new TextBox
+            {
+                Dock = DockStyle.Fill,
+                Font = UiTheme.BodyFont
+            };
+            UiTheme.StyleInput(_watchersBox);
+            _pickWatchersButton = TeamDirectoryPickerHelper.CreatePickButton();
+            _pickWatchersButton.Margin = new Padding(4, 0, 0, 0);
+            _pickWatchersButton.Click += (s, e) => ShowWatchersPicker();
+            watchersRow.Controls.Add(_watchersBox, 0, 0);
+            watchersRow.Controls.Add(_pickWatchersButton, 1, 0);
+            formGrid.Controls.Add(watchersRow, 0, 7);
+            formGrid.SetColumnSpan(watchersRow, 2);
+
             // Draft checkbox
             var isTeamAdmin = false;
             try { isTeamAdmin = TeamDirectoryService.IsCurrentUserAdmin(null, _teamSyncFolder); } catch { }
@@ -255,12 +289,12 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
                 Margin = new Padding(0, 0, 0, 8),
                 UseMnemonic = false
             };
-            formGrid.Controls.Add(_draftCheck, 0, 6);
+            formGrid.Controls.Add(_draftCheck, 0, 8);
             formGrid.SetColumnSpan(_draftCheck, 2);
 
             // Description
             var descCaption = UiTheme.CreateFieldCaption(Loc.Get("RevitNew.DescriptionLabel"));
-            formGrid.Controls.Add(descCaption, 0, 7);
+            formGrid.Controls.Add(descCaption, 0, 9);
             formGrid.SetColumnSpan(descCaption, 2);
 
             _descriptionBox = new TextBox
@@ -271,7 +305,7 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
                 Margin = new Padding(0, 2, 0, 0)
             };
             UiTheme.StyleInput(_descriptionBox);
-            formGrid.Controls.Add(_descriptionBox, 0, 8);
+            formGrid.Controls.Add(_descriptionBox, 0, 10);
             formGrid.SetColumnSpan(_descriptionBox, 2);
 
             leftCard.Controls.Add(formGrid);
@@ -441,6 +475,17 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
                 includeClearOption: true);
         }
 
+        private void ShowWatchersPicker()
+        {
+            TeamDirectoryPickerHelper.ShowMultiMemberPicker(
+                ref _watchersMenu,
+                _pickWatchersButton,
+                () => _watchersBox.Text,
+                updated => _watchersBox.Text = updated,
+                _knownAssignees,
+                _teamSyncFolder);
+        }
+
         private void LoadSnapshotPreview()
         {
             if (string.IsNullOrWhiteSpace(_context.SnapshotPngPath) || !File.Exists(_context.SnapshotPngPath))
@@ -476,6 +521,8 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
             IssueTitle = title;
             IssueDescription = (_descriptionBox.Text ?? string.Empty).Trim();
             Assignee = (_assigneeBox.Text ?? string.Empty).Trim();
+            Watchers = WatcherDisciplineResolver.NormalizeWatchersWithGroups(
+                Issue.ParseWatchersText(_watchersBox?.Text));
             Priority = _priorityCombo.SelectedItem is IssuePriority pri ? pri : IssuePriority.Normal;
             Level = (_levelBox.Text ?? string.Empty).Trim();
             LocationText = (_locationBox.Text ?? string.Empty).Trim();
@@ -490,6 +537,7 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
             if (disposing)
             {
                 try { _assigneeMenu?.Dispose(); } catch { }
+                try { _watchersMenu?.Dispose(); } catch { }
                 try { _snapshotPreviewImage?.Dispose(); } catch { }
             }
 

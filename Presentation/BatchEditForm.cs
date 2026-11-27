@@ -500,7 +500,8 @@ namespace BIMIssueManager.AddIn.Presentation
             var nextAssignee = (_assigneeCombo.Text ?? string.Empty).Trim();
             DateTime? nextDueDate = _clearDueDateCheck.Checked ? (DateTime?)null : _dueDatePicker.Value.Date;
             var nextPublished = _visibilityCombo.SelectedIndex == 0;
-            var addedWatchers = Issue.ParseWatchersText(_addWatchersTextBox.Text);
+            var addedWatchers = WatcherDisciplineResolver.NormalizeWatchersWithGroups(
+                Issue.ParseWatchersText(_addWatchersTextBox.Text));
 
             var results = new List<Issue>(_selectedIssues.Count);
             foreach (var orig in _selectedIssues)

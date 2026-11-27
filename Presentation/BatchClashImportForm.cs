@@ -259,7 +259,8 @@ namespace BIMIssueManager.AddIn.Presentation
                     _pickWatchersButton,
                     () => _watchersTextBox.Text,
                     updated => _watchersTextBox.Text = updated,
-                    GetKnownTeamNames());
+                    GetKnownTeamNames(),
+                    _teamSyncFolder);
             };
 
             _dueDateCheckBox = new CheckBox

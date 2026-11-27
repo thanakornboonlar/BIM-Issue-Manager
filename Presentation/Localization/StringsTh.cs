@@ -1106,7 +1106,22 @@ namespace BIMIssueManager.AddIn.Presentation.Localization
                 ["AutoAssign.PreviewTitle"] = "ตัวอย่างผลการจับคู่กับ Clash Test ปัจจุบัน",
                 ["AutoAssign.NoMatch"] = "ไม่ตรงกฎ — ใช้ค่าเริ่มต้นของหน้า Batch",
                 ["AutoAssign.MatchedSummary"] = "ตรงกฎ Auto-Assign {0} รายการ",
-                ["AutoAssign.PriorityDefault"] = "(ใช้ค่าจากหน้า Batch)"
+                ["AutoAssign.PriorityDefault"] = "(ใช้ค่าจากหน้า Batch)",
+
+                // v3.4.1.0: Mode C Hybrid Discipline Watchers
+                ["WatcherPicker.SectionDisciplines"] = "เลือกตามสายงาน (Tag อัตโนมัติ)",
+                ["WatcherPicker.MoreEmptyDisciplines"] = "สายงานอื่น (ยังไม่มีสมาชิกในทีม)...",
+                ["WatcherPicker.SectionQuickGroups"] = "กลุ่มด่วน (Quick Groups)",
+                ["WatcherPicker.AllMepLabel"] = "ทุกสายงานระบบ (MEP + ME + EE + PL + FP)",
+                ["WatcherPicker.AdminsLabel"] = "Team Admin ทั้งหมด",
+                ["WatcherPicker.ExpandSubmenu"] = "แตก Tag สายงานเป็นรายชื่อคน",
+                ["WatcherPicker.ExpandAllSelected"] = "แตกทุก Tag ที่เลือกอยู่ในช่อง",
+                ["WatcherPicker.ExpandSingleFormat"] = "{0} → {1} คน",
+                ["WatcherPicker.SectionMembers"] = "รายบุคคล (Individual Members)",
+                ["WatcherPicker.CoveredViaFormat"] = "ติดตามผ่าน {0}",
+                ["WatcherPicker.ClearAll"] = "ล้างรายชื่อผู้ติดตามทั้งหมด",
+                ["WatcherPicker.WaitingForMembers"] = "รอสมาชิกเข้าทีม",
+                ["RevitNew.WatchersLabel"] = "ผู้ติดตาม (เช่น [MEP] หรือรายชื่อคน)"
             };
     }
 }

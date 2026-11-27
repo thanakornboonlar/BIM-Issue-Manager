@@ -602,9 +602,29 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
                 .ToArray();
         }
 
-        private IssueParticipantRole ResolveCurrentUserRoleForIssue(Issue issue)
+        private IList<TeamMemberEntry> LoadTeamDirectoryMembersSafe()
         {
-            return RevitCoordinateMath.GetUserIssueRole(issue, ResolveCurrentUserIdentityTokens());
+            try
+            {
+                return TeamDirectoryService.Load(_syncCoordinator?.Binding?.FolderPath)?.Members
+                    ?? new List<TeamMemberEntry>();
+            }
+            catch
+            {
+                return Array.Empty<TeamMemberEntry>();
+            }
+        }
+
+        private IssueParticipantRole ResolveCurrentUserRoleForIssue(
+            Issue issue,
+            IList<TeamMemberEntry> cachedMembers = null,
+            bool? cachedIsAdmin = null,
+            string[] cachedTokens = null)
+        {
+            var members = cachedMembers ?? LoadTeamDirectoryMembersSafe();
+            var isAdmin = cachedIsAdmin ?? IsCurrentUserTeamAdmin();
+            var tokens = cachedTokens ?? ResolveCurrentUserIdentityTokens();
+            return RevitCoordinateMath.GetUserIssueRole(issue, members, isAdmin, tokens);
         }
 
         private bool IsCurrentUserTeamAdmin() => TeamDirectoryService.IsCurrentUserAdmin(null, _syncCoordinator?.Binding?.FolderPath);
@@ -617,11 +637,13 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
         private void UpdateQuickPillCounts()
         {
             var allCount = _allIssues.Count;
+            var teamMembers = LoadTeamDirectoryMembersSafe();
+            var isAdmin = IsCurrentUserTeamAdmin();
             var userTokens = ResolveCurrentUserIdentityTokens();
             var myCount = _allIssues.Count(i =>
-                RevitCoordinateMath.GetUserIssueRole(i, userTokens) == IssueParticipantRole.Assignee);
+                RevitCoordinateMath.GetUserIssueRole(i, teamMembers, isAdmin, userTokens) == IssueParticipantRole.Assignee);
             var watchingCount = _allIssues.Count(i =>
-                RevitCoordinateMath.GetUserIssueRole(i, userTokens) == IssueParticipantRole.Watcher);
+                RevitCoordinateMath.GetUserIssueRole(i, teamMembers, isAdmin, userTokens) == IssueParticipantRole.Watcher);
             var openCount = _allIssues.Count(i => i.Status == IssueStatus.Open || i.Status == IssueStatus.InProgress);
             var reviewCount = _allIssues.Count(i => i.Status == IssueStatus.InReview);
 
@@ -654,10 +676,14 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
             var statusIndex = _statusFilterCombo.SelectedIndex;
             var priorityIndex = _priorityFilterCombo.SelectedIndex;
             var sourceIndex = _sourceFilterCombo.SelectedIndex;
+            var needsRoleCache = _activeQuickView == QuickViewMode.MyIssues || _activeQuickView == QuickViewMode.Watching;
+            var cachedMembers = needsRoleCache ? LoadTeamDirectoryMembersSafe() : null;
+            var cachedIsAdmin = needsRoleCache ? IsCurrentUserTeamAdmin() : false;
+            var cachedTokens = needsRoleCache ? ResolveCurrentUserIdentityTokens() : null;
 
             foreach (var issue in _allIssues)
             {
-                if (!MatchesQuickView(issue))
+                if (!MatchesQuickView(issue, cachedMembers, cachedIsAdmin, cachedTokens))
                 {
                     continue;
                 }
@@ -726,14 +752,18 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
             _bridge.UpdatePushpins(_filteredIssues, _selectedIssueId);
         }
 
-        private bool MatchesQuickView(Issue issue)
+        private bool MatchesQuickView(
+            Issue issue,
+            IList<TeamMemberEntry> cachedMembers = null,
+            bool cachedIsAdmin = false,
+            string[] cachedTokens = null)
         {
             switch (_activeQuickView)
             {
                 case QuickViewMode.MyIssues:
-                    return ResolveCurrentUserRoleForIssue(issue) == IssueParticipantRole.Assignee;
+                    return ResolveCurrentUserRoleForIssue(issue, cachedMembers, cachedIsAdmin, cachedTokens) == IssueParticipantRole.Assignee;
                 case QuickViewMode.Watching:
-                    return ResolveCurrentUserRoleForIssue(issue) == IssueParticipantRole.Watcher;
+                    return ResolveCurrentUserRoleForIssue(issue, cachedMembers, cachedIsAdmin, cachedTokens) == IssueParticipantRole.Watcher;
                 case QuickViewMode.Open:
                     return issue.Status == IssueStatus.Open || issue.Status == IssueStatus.InProgress;
                 case QuickViewMode.InReview:
@@ -1164,6 +1194,13 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
                 : (participantRole == IssueParticipantRole.Watcher ? "Revit.RoleBadgeWatcher" : "Revit.RoleBadgeViewer");
             metaParts.Add(Loc.Get(roleKey));
             _detailMetaLabel.Text = string.Join(" · ", metaParts);
+            if (_toolTip != null)
+            {
+                var watcherTip = (issue.Watchers != null && issue.Watchers.Count > 0)
+                    ? WatcherDisciplineResolver.FormatWatchersTooltip(issue.Watchers, LoadTeamDirectoryMembersSafe())
+                    : string.Empty;
+                _toolTip.SetToolTip(_detailMetaLabel, watcherTip ?? string.Empty);
+            }
 
             _detailDescriptionBox.Text = string.IsNullOrWhiteSpace(issue.Description)
                 ? "—"
@@ -1764,7 +1801,7 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
                                 null,
                                 null,
                                 !dlg.CreateAsDraft,
-                                null,
+                                dlg.Watchers,
                                 null,
                                 context.CoordinateMode,
                                 context.PinMetersX,
