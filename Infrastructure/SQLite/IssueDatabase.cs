@@ -4872,9 +4872,26 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
             out IDictionary<Guid, string> latestCommentsByIssueId,
             out IDictionary<Guid, string> primaryImageRelativePaths)
         {
+            IDictionary<Guid, string> afterImageRelativePaths;
+            return ReadIssuesFromFileReadOnly(
+                databasePath,
+                out attachmentRootDirectory,
+                out latestCommentsByIssueId,
+                out primaryImageRelativePaths,
+                out afterImageRelativePaths);
+        }
+
+        internal static IList<Issue> ReadIssuesFromFileReadOnly(
+            string databasePath,
+            out string attachmentRootDirectory,
+            out IDictionary<Guid, string> latestCommentsByIssueId,
+            out IDictionary<Guid, string> primaryImageRelativePaths,
+            out IDictionary<Guid, string> afterImageRelativePaths)
+        {
             attachmentRootDirectory = string.Empty;
             latestCommentsByIssueId = new Dictionary<Guid, string>();
             primaryImageRelativePaths = new Dictionary<Guid, string>();
+            afterImageRelativePaths = new Dictionary<Guid, string>();
 
             if (string.IsNullOrWhiteSpace(databasePath) || !File.Exists(databasePath))
             {
@@ -4887,6 +4904,36 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
             var issues = new List<Issue>();
             using (var connection = OpenExternalReadOnlyConnection(databasePath))
             {
+                var watchersByIssueId = new Dictionary<Guid, List<string>>();
+                if (TableExists(connection, "IssueWatchers"))
+                {
+                    using (var cmd = connection.CreateCommand())
+                    {
+                        cmd.CommandText = "SELECT IssueId, WatcherName FROM IssueWatchers;";
+                        using (var reader = cmd.ExecuteReader())
+                        {
+                            while (reader.Read())
+                            {
+                                Guid iid;
+                                if (!reader.IsDBNull(0) && Guid.TryParse(reader.GetString(0), out iid) && !reader.IsDBNull(1))
+                                {
+                                    var w = reader.GetString(1);
+                                    if (!string.IsNullOrWhiteSpace(w))
+                                    {
+                                        List<string> list;
+                                        if (!watchersByIssueId.TryGetValue(iid, out list))
+                                        {
+                                            list = new List<string>();
+                                            watchersByIssueId[iid] = list;
+                                        }
+                                        list.Add(w.Trim());
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
                 var hasActorColumns = HasColumn(connection, "Issues", "CreatedBy");
                 var hasSpatialColumns = hasActorColumns || HasColumn(connection, "Issues", "CoordinateMode");
                 using (var cmd = connection.CreateCommand())
@@ -4918,7 +4965,14 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
                     {
                         while (reader.Read())
                         {
-                            issues.Add(ReadIssue(reader));
+                            Guid iid;
+                            List<string> watchers = null;
+                            if (!reader.IsDBNull(0) && Guid.TryParse(reader.GetString(0), out iid))
+                            {
+                                watchersByIssueId.TryGetValue(iid, out watchers);
+                            }
+
+                            issues.Add(ReadIssue(reader, watchers));
                         }
                     }
                 }
@@ -4958,9 +5012,24 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
                             while (reader.Read())
                             {
                                 Guid iid;
-                                if (Guid.TryParse(reader.GetString(0), out iid) && !primaryImageRelativePaths.ContainsKey(iid))
+                                if (!Guid.TryParse(reader.GetString(0), out iid))
                                 {
-                                    primaryImageRelativePaths[iid] = reader.IsDBNull(1) ? string.Empty : reader.GetString(1);
+                                    continue;
+                                }
+
+                                var rel = reader.IsDBNull(1) ? string.Empty : reader.GetString(1);
+                                if (string.IsNullOrWhiteSpace(rel))
+                                {
+                                    continue;
+                                }
+
+                                if (!primaryImageRelativePaths.ContainsKey(iid))
+                                {
+                                    primaryImageRelativePaths[iid] = rel;
+                                }
+                                else if (!string.Equals(primaryImageRelativePaths[iid], rel, StringComparison.OrdinalIgnoreCase))
+                                {
+                                    afterImageRelativePaths[iid] = rel;
                                 }
                             }
                         }

@@ -24,6 +24,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.Reporting
         public IList<Issue> Issues { get; set; } = new List<Issue>();
         public IDictionary<Guid, string> LatestCommentsByIssueId { get; set; } = new Dictionary<Guid, string>();
         public IDictionary<Guid, string> PrimaryImageRelativePaths { get; set; } = new Dictionary<Guid, string>();
+        public IDictionary<Guid, string> AfterImageRelativePaths { get; set; } = new Dictionary<Guid, string>();
         public IList<ClashTestSnapshot> ClashTests { get; set; } = new List<ClashTestSnapshot>();
         public string ClashDataOrigin { get; set; } = string.Empty;
         public string DatabaseWarning { get; set; } = string.Empty;
@@ -41,6 +42,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.Reporting
     {
         public MeetingPackProfile Profile { get; set; }
         public IList<MeetingBuildingDataset> Buildings { get; set; } = new List<MeetingBuildingDataset>();
+        public MeetingPackDelta Delta { get; set; } = new MeetingPackDelta();
 
         public int TotalIssues => Buildings.Sum(b => b.Issues.Count);
         public int OpenCount => CountByStatus(IssueStatus.Open);
@@ -180,7 +182,10 @@ namespace BIMIssueManager.AddIn.Infrastructure.Reporting
             MeetingBuildingSource source,
             IssueDatabase activeDatabase,
             Document activeDocument,
-            bool includeDrafts = false)
+            bool includeDrafts = false,
+            MeetingPackIssueScope issueScope = MeetingPackIssueScope.AllPublished,
+            ISet<Guid> activeGridFilteredIssueIds = null,
+            DateTime? referenceUtc = null)
         {
             var ds = new MeetingBuildingDataset
             {
@@ -201,7 +206,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.Reporting
                     ? source.DatabasePath
                     : ResolveDatabasePathForModel(source.ModelFilePath));
 
-            // 1. Issues + Latest Comments + Thumbnails
+            // 1. Issues + Latest Comments + Before/After Thumbnails
             if (source.IsActiveDocument && activeDatabase != null)
             {
                 ds.Issues = activeDatabase.GetAll().OrderBy(i => i.IssueNumber).ToList();
@@ -215,9 +220,22 @@ namespace BIMIssueManager.AddIn.Infrastructure.Reporting
                     }
 
                     var images = activeDatabase.GetIssueImages(issue.Id);
-                    if (images != null && images.Count > 0 && !string.IsNullOrWhiteSpace(images[0].RelativePath))
+                    if (images != null && images.Count > 0)
                     {
-                        ds.PrimaryImageRelativePaths[issue.Id] = images[0].RelativePath;
+                        if (!string.IsNullOrWhiteSpace(images[0].RelativePath))
+                        {
+                            ds.PrimaryImageRelativePaths[issue.Id] = images[0].RelativePath;
+                        }
+
+                        if (images.Count >= 2)
+                        {
+                            var lastPath = images[images.Count - 1].RelativePath;
+                            if (!string.IsNullOrWhiteSpace(lastPath)
+                                && !string.Equals(lastPath, ds.PrimaryImageRelativePaths.ContainsKey(issue.Id) ? ds.PrimaryImageRelativePaths[issue.Id] : null, StringComparison.OrdinalIgnoreCase))
+                            {
+                                ds.AfterImageRelativePaths[issue.Id] = lastPath;
+                            }
+                        }
                     }
                 }
             }
@@ -228,14 +246,17 @@ namespace BIMIssueManager.AddIn.Infrastructure.Reporting
                     string attDir;
                     IDictionary<Guid, string> latestComments;
                     IDictionary<Guid, string> imageRelPaths;
+                    IDictionary<Guid, string> afterRelPaths;
                     ds.Issues = IssueDatabase.ReadIssuesFromFileReadOnly(
                         dbPath,
                         out attDir,
                         out latestComments,
-                        out imageRelPaths);
+                        out imageRelPaths,
+                        out afterRelPaths);
                     ds.AttachmentRootDirectory = attDir;
                     ds.LatestCommentsByIssueId = latestComments;
                     ds.PrimaryImageRelativePaths = imageRelPaths;
+                    ds.AfterImageRelativePaths = afterRelPaths;
                 }
                 catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException || ex is InvalidDataException)
                 {
@@ -247,9 +268,33 @@ namespace BIMIssueManager.AddIn.Infrastructure.Reporting
                 ds.DatabaseWarning = "No SQLite database found for this model.";
             }
 
-            if (!includeDrafts && ds.Issues != null)
+            if (ds.Issues != null)
             {
-                ds.Issues = ds.Issues.Where(i => i != null && i.IsPublished).ToList();
+                IEnumerable<Issue> filtered = ds.Issues.Where(i => i != null);
+                if (!includeDrafts)
+                {
+                    filtered = filtered.Where(i => i.IsPublished);
+                }
+
+                var nowUtc = referenceUtc ?? DateTime.UtcNow;
+                switch (issueScope)
+                {
+                    case MeetingPackIssueScope.ActiveOnly:
+                        filtered = filtered.Where(i => i.Status != IssueStatus.Closed);
+                        break;
+                    case MeetingPackIssueScope.UpdatedLast7Days:
+                        var cutoffUtc = nowUtc.AddDays(-7);
+                        filtered = filtered.Where(i => i.UpdatedAtUtc >= cutoffUtc || i.CreatedAtUtc >= cutoffUtc);
+                        break;
+                    case MeetingPackIssueScope.CurrentGridFilter:
+                        if (source.IsActiveDocument && activeGridFilteredIssueIds != null)
+                        {
+                            filtered = filtered.Where(i => activeGridFilteredIssueIds.Contains(i.Id));
+                        }
+                        break;
+                }
+
+                ds.Issues = filtered.ToList();
             }
 
             // 2. Clash Tests: XML override -> Live ActiveDocument -> Cached ClashTestSnapshots in DB
@@ -315,7 +360,9 @@ namespace BIMIssueManager.AddIn.Infrastructure.Reporting
         internal static MeetingPackDataset BuildDataset(
             MeetingPackProfile profile,
             IssueDatabase activeDatabase,
-            Document activeDocument)
+            Document activeDocument,
+            ISet<Guid> activeGridFilteredIssueIds = null,
+            DateTime? referenceUtc = null)
         {
             var dataset = new MeetingPackDataset { Profile = profile };
             if (profile == null || profile.Buildings == null)
@@ -325,10 +372,135 @@ namespace BIMIssueManager.AddIn.Infrastructure.Reporting
 
             foreach (var src in profile.Buildings.Where(b => b != null && b.Included))
             {
-                dataset.Buildings.Add(LoadBuildingDataset(src, activeDatabase, activeDocument, profile.IncludeDrafts));
+                dataset.Buildings.Add(LoadBuildingDataset(
+                    src,
+                    activeDatabase,
+                    activeDocument,
+                    profile.IncludeDrafts,
+                    profile.IssueScope,
+                    activeGridFilteredIssueIds,
+                    referenceUtc));
             }
 
+            dataset.Delta = ComputeDelta(dataset, profile);
             return dataset;
+        }
+
+        internal static MeetingPackDelta ComputeDelta(MeetingPackDataset dataset, MeetingPackProfile profile)
+        {
+            if (dataset == null)
+            {
+                return new MeetingPackDelta { HasBaseline = false };
+            }
+
+            if (profile?.PreviousMeetingSnapshot != null)
+            {
+                var prev = profile.PreviousMeetingSnapshot;
+                var label = !string.IsNullOrWhiteSpace(prev.MeetingNumber)
+                    ? prev.MeetingNumber
+                    : (!string.IsNullOrWhiteSpace(prev.MeetingDate) ? prev.MeetingDate : Loc.Text("Previous Meeting", "ครั้งก่อน"));
+
+                return new MeetingPackDelta
+                {
+                    HasBaseline = true,
+                    BaselineLabel = label,
+                    ClosedDelta = dataset.ClosedCount - prev.ClosedIssues,
+                    UnclosedDelta = dataset.UnclosedCount - prev.UnclosedIssues,
+                    OverdueDelta = dataset.OverdueUnclosedCount - prev.OverdueIssues,
+                    RemainingClashDelta = dataset.TotalClashRemaining - prev.RemainingClashes
+                };
+            }
+
+            var allIssues = (dataset.Buildings ?? new List<MeetingBuildingDataset>())
+                .SelectMany(b => b?.Issues ?? Enumerable.Empty<Issue>())
+                .ToList();
+            if (allIssues.Count > 0)
+            {
+                var members = TeamDirectoryService.Load()?.Members;
+                var report = IssueKpiAnalytics.Compute(allIssues, members, weeks: 2);
+                if (report?.WeeklyBuckets != null && report.WeeklyBuckets.Count >= 2)
+                {
+                    var prevWeek = report.WeeklyBuckets[0];
+                    var currWeek = report.WeeklyBuckets[1];
+                    if (prevWeek.OpenedCount + prevWeek.ClosedCount + currWeek.OpenedCount + currWeek.ClosedCount > 0)
+                    {
+                        return new MeetingPackDelta
+                        {
+                            HasBaseline = true,
+                            BaselineLabel = prevWeek.WeekLabel + " → " + currWeek.WeekLabel,
+                            ClosedDelta = currWeek.ClosedCount - prevWeek.ClosedCount,
+                            UnclosedDelta = currWeek.NetBacklog - prevWeek.NetBacklog,
+                            OverdueDelta = 0,
+                            RemainingClashDelta = 0
+                        };
+                    }
+                }
+            }
+
+            return new MeetingPackDelta { HasBaseline = false };
+        }
+
+        internal static MeetingPackSnapshot CaptureSnapshot(MeetingPackDataset dataset, MeetingPackProfile profile)
+        {
+            if (dataset == null)
+            {
+                return null;
+            }
+
+            return new MeetingPackSnapshot
+            {
+                MeetingNumber = (profile?.MeetingNumber ?? string.Empty).Trim(),
+                MeetingDate = (profile?.MeetingDate ?? string.Empty).Trim(),
+                TotalIssues = dataset.TotalIssues,
+                ClosedIssues = dataset.ClosedCount,
+                UnclosedIssues = dataset.UnclosedCount,
+                OverdueIssues = dataset.OverdueUnclosedCount,
+                TotalClashes = dataset.TotalClashes,
+                RemainingClashes = dataset.TotalClashRemaining,
+                CapturedAtUtc = DateTime.UtcNow
+            };
+        }
+
+        internal static string FormatSignedDelta(int delta)
+        {
+            return delta > 0
+                ? "+" + delta.ToString(CultureInfo.InvariantCulture)
+                : delta.ToString(CultureInfo.InvariantCulture);
+        }
+
+        internal static string BuildActionDigestText(
+            MeetingPackDataset dataset,
+            IList<TeamMemberEntry> teamMembers,
+            DateTime? referenceLocalDate = null)
+        {
+            if (dataset == null)
+            {
+                return string.Empty;
+            }
+
+            var p = dataset.Profile ?? new MeetingPackProfile();
+            var allIssues = dataset.Buildings.SelectMany(b => b.Issues ?? Enumerable.Empty<Issue>()).ToList();
+            var buildingCodes = dataset.Buildings.Select(b => b.BuildingCode).Where(c => !string.IsNullOrWhiteSpace(c)).ToList();
+            var delta = dataset.Delta;
+            return ActionDigestBuilder.BuildMeetingPackDigest(
+                p.ProjectName,
+                p.MeetingNumber,
+                p.MeetingDate,
+                p.NextMeetingDate,
+                p.NextMeetingTime,
+                buildingCodes,
+                allIssues,
+                teamMembers,
+                dataset.TotalClashRemaining,
+                dataset.ClosedCount,
+                dataset.UnclosedCount,
+                dataset.OverdueUnclosedCount,
+                delta != null && delta.HasBaseline,
+                delta?.BaselineLabel,
+                delta?.ClosedDelta ?? 0,
+                delta?.OverdueDelta ?? 0,
+                delta?.RemainingClashDelta ?? 0,
+                referenceLocalDate);
         }
 
         internal static string GenerateExecutiveOverview(MeetingPackDataset dataset)
@@ -400,6 +572,19 @@ namespace BIMIssueManager.AddIn.Infrastructure.Reporting
                 dataset.UnassignedUnclosedCount,
                 dataset.MissingDueDateUnclosedCount,
                 dataset.OverdueUnclosedCount));
+
+            if (dataset.Profile?.IncludeWowDelta != false && dataset.Delta != null && dataset.Delta.HasBaseline)
+            {
+                sb.AppendLine();
+                sb.Append(Loc.TextFormat(
+                    "Week-over-Week Delta (vs {0}): Closed {1}, Unclosed {2}, Overdue {3}, Remaining Clashes {4}.",
+                    "เทียบกับรอบก่อน ({0}): ปิดประเด็น {1} | ประเด็นค้าง {2} | เกินกำหนด {3} | Clash คงค้าง {4} จุด",
+                    dataset.Delta.BaselineLabel,
+                    FormatSignedDelta(dataset.Delta.ClosedDelta),
+                    FormatSignedDelta(dataset.Delta.UnclosedDelta),
+                    FormatSignedDelta(dataset.Delta.OverdueDelta),
+                    FormatSignedDelta(dataset.Delta.RemainingClashDelta)));
+            }
 
             return sb.ToString();
         }

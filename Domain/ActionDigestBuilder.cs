@@ -155,6 +155,93 @@ namespace BIMIssueManager.AddIn.Domain
             return text.Trim('_');
         }
 
+        public static string BuildMeetingPackDigest(
+            string projectName,
+            string meetingNumber,
+            string meetingDate,
+            string nextMeetingDate,
+            string nextMeetingTime,
+            IEnumerable<string> buildingCodes,
+            IEnumerable<Issue> scopedIssues,
+            IList<TeamMemberEntry> teamMembers,
+            int remainingClashes,
+            int closedCount,
+            int unclosedCount,
+            int overdueCount,
+            bool hasDelta = false,
+            string baselineLabel = null,
+            int closedDelta = 0,
+            int overdueDelta = 0,
+            int clashDelta = 0,
+            DateTime? referenceLocalDate = null)
+        {
+            var proj = string.IsNullOrWhiteSpace(projectName) ? "BIM Project" : projectName.Trim();
+            var mtg = string.IsNullOrWhiteSpace(meetingNumber) ? "BIM Meeting" : meetingNumber.Trim();
+            var dt = string.IsNullOrWhiteSpace(meetingDate)
+                ? Loc.FormatShortDate((referenceLocalDate ?? DateTime.Now).Date)
+                : meetingDate.Trim();
+            var bldgText = buildingCodes != null
+                ? string.Join(", ", buildingCodes.Where(c => !string.IsNullOrWhiteSpace(c)))
+                : string.Empty;
+
+            var sb = new StringBuilder();
+            sb.Append("📌 ").AppendLine($"[BIM Meeting Pack] {mtg} ({dt}) — {proj}");
+            if (!string.IsNullOrWhiteSpace(bldgText))
+            {
+                sb.AppendLine(Loc.TextFormat("Buildings: {0}", "อาคาร: {0}", bldgText));
+            }
+
+            sb.AppendLine(Loc.TextFormat(
+                "• Issues: {0} unclosed ({1} overdue) · {2} closed | Active Clashes: {3:N0}",
+                "• สรุปประเด็น: ค้าง {0} รายการ (เลยกำหนด {1}) · ปิดแล้ว {2} | Clash คงค้าง: {3:N0} จุด",
+                unclosedCount,
+                overdueCount,
+                closedCount,
+                remainingClashes));
+
+            if (hasDelta)
+            {
+                var cStr = closedDelta > 0 ? "+" + closedDelta.ToString() : closedDelta.ToString();
+                var oStr = overdueDelta > 0 ? "+" + overdueDelta.ToString() : overdueDelta.ToString();
+                var kStr = clashDelta > 0 ? "+" + clashDelta.ToString() : clashDelta.ToString();
+                sb.AppendLine(Loc.TextFormat(
+                    "• Delta vs {0}: Closed {1} | Overdue {2} | Clashes {3}",
+                    "• เทียบรอบก่อน ({0}): ปิดเพิ่ม {1} | เลยกำหนด {2} | Clash {3}",
+                    string.IsNullOrWhiteSpace(baselineLabel) ? Loc.Text("Previous", "ครั้งก่อน") : baselineLabel,
+                    cStr,
+                    oStr,
+                    kStr));
+            }
+
+            sb.AppendLine();
+            sb.AppendLine(BuildText(
+                scopedIssues,
+                teamMembers,
+                new ActionDigestOptions
+                {
+                    GroupBy = ActionDigestGroupBy.Discipline,
+                    IncludeOverdue = true,
+                    IncludeDueSoon = true,
+                    IncludeInReview = true,
+                    IncludeOpen = false,
+                    IncludeDrafts = true,
+                    ModelName = proj
+                },
+                referenceLocalDate));
+
+            if (!string.IsNullOrWhiteSpace(nextMeetingDate))
+            {
+                sb.AppendLine();
+                sb.AppendLine(Loc.TextFormat(
+                    "Next Meeting: {0} {1}",
+                    "นัดประชุมครั้งถัดไป: {0} {1}",
+                    nextMeetingDate.Trim(),
+                    (nextMeetingTime ?? string.Empty).Trim()).TrimEnd());
+            }
+
+            return sb.ToString().TrimEnd();
+        }
+
         private static string ResolveGroupLabel(Issue issue, IList<TeamMemberEntry> members, ActionDigestGroupBy groupBy)
         {
             if (groupBy == ActionDigestGroupBy.Discipline)

@@ -139,6 +139,8 @@ namespace BIMIssueManager.RegressionTests
             RunPure("Hybrid Discipline Watcher resolver, permissions, filter matching, tooltip, EN/TH loc, and picker UI", TestHybridDisciplineWatcherResolverAndPermissions);
             RunFiles("Hybrid Discipline Watcher tags round-trip through SQLite and .bimsync without schema migration", TestHybridDisciplineWatcherSqliteAndBimsyncRoundTrip);
             RunFiles("Cross-system Watchers canonicalization, channel isolation, and TeamActivityForm @Mentions filter/badge", TestCrossSystemWatcherChannelIsolationAndActivityMentions);
+            RunPure("MeetingPack rollover preserves zero-padding, Undo restores baseline, and EN/TH MeetingPack tooltip keys match", TestMeetingPackRolloverAndLocalizationParity);
+            RunFiles("MeetingPack v3.5.0.0 exports AutoFilter, Print-Ready, Native Chart, Before/After photos, Delta, secondary DB watchers & Split by Role", TestMeetingPackOverhaulEndToEnd);
             Console.WriteLine("RESULT: " + _passed + " passed, " + _failed + " failed");
             return _failed == 0 && _passed > 0 ? 0 : 1;
         }
@@ -3298,6 +3300,219 @@ namespace BIMIssueManager.RegressionTests
             {
                 BIMIssueManager.AddIn.Infrastructure.Templates.IssueTemplateService.CustomTemplatesFilePath = prevTemplatesPath;
                 AppSettingsService.CustomSettingsFilePath = prevSettingsPath;
+            }
+        }
+
+        private static void TestMeetingPackRolloverAndLocalizationParity()
+        {
+            var profile = new MeetingPackProfile
+            {
+                MeetingNumber = "BIM-MTG-04",
+                ReviewCycle = "Cycle 1 Clash Review",
+                MeetingDate = "2026-12-03",
+                MeetingTimeRange = "09:30 - 11:30",
+                Location = "Old Room",
+                NextMeetingDate = "2026-12-10",
+                NextMeetingTime = "14:00 - 16:00",
+                NextMeetingLocation = "Main Boardroom"
+            };
+
+            var undo = MeetingPackRolloverHelper.CaptureUndoState(profile);
+            MeetingPackRolloverHelper.AdvanceToNextMeeting(profile, totalIssues: 20, closedIssues: 12, unclosedIssues: 8, overdueIssues: 2, totalClashes: 50, remainingClashes: 18);
+
+            Equal("BIM-MTG-05", profile.MeetingNumber);
+            Equal("Cycle 2 Clash Review", profile.ReviewCycle);
+            Equal("2026-12-10", profile.MeetingDate);
+            Equal("14:00 - 16:00", profile.MeetingTimeRange);
+            Equal("Main Boardroom", profile.Location);
+            Equal("2026-12-17", profile.NextMeetingDate);
+            True(profile.PreviousMeetingSnapshot != null, "Snapshot captured on rollover");
+            Equal("BIM-MTG-04", profile.PreviousMeetingSnapshot.MeetingNumber);
+            Equal(12, profile.PreviousMeetingSnapshot.ClosedIssues);
+
+            MeetingPackRolloverHelper.RestoreUndoState(profile, undo);
+            Equal("BIM-MTG-04", profile.MeetingNumber);
+            Equal("Cycle 1 Clash Review", profile.ReviewCycle);
+            Equal("2026-12-03", profile.MeetingDate);
+            True(profile.PreviousMeetingSnapshot == null, "Undo restores null previous snapshot");
+
+            // Check EN/TH key parity for all new MeetingPack & Tip.MeetingPack keys
+            var enKeys = BIMIssueManager.AddIn.Presentation.Localization.StringsEn.All.Keys
+                .Where(k => k.StartsWith("MeetingPack.", StringComparison.Ordinal) || k.StartsWith("Tip.MeetingPack.", StringComparison.Ordinal))
+                .ToList();
+            True(enKeys.Count >= 40, "All MeetingPack v3.5.0.0 localization & tooltip keys registered");
+            foreach (var key in enKeys)
+            {
+                True(BIMIssueManager.AddIn.Presentation.Localization.StringsTh.All.ContainsKey(key), "TH key present for " + key);
+                True(!string.IsNullOrWhiteSpace(BIMIssueManager.AddIn.Presentation.Localization.StringsEn.All[key]), "EN non-empty for " + key);
+                True(!string.IsNullOrWhiteSpace(BIMIssueManager.AddIn.Presentation.Localization.StringsTh.All[key]), "TH non-empty for " + key);
+            }
+        }
+
+        private static void TestMeetingPackOverhaulEndToEnd(Scope scope)
+        {
+            var prevSettingsPath = AppSettingsService.CustomSettingsFilePath;
+            var saved = Loc.GetCurrentSettings();
+            try
+            {
+                AppSettingsService.CustomSettingsFilePath = Path.Combine(scope.Root, "mp-v35-settings.xml");
+                Loc.ApplySettings(new AppSettings { Language = AppLanguage.English }, persist: false);
+                TeamDirectoryService.SaveFullDirectoryFromNavisworks(
+                    new TeamDirectoryDocument
+                    {
+                        Members =
+                        {
+                            new TeamMemberEntry { DisplayName = "Somchai MEP", Email = "somchai@mp.test", Role = "MEP Engineer", Department = "MEP Systems", DisciplineCode = "MEP" },
+                            new TeamMemberEntry { DisplayName = "Nattapong ST", Email = "nattapong@mp.test", Role = "Structural Engineer", Department = "Structural", DisciplineCode = "ST" }
+                        }
+                    },
+                    updatedByOverride: "TestAdmin");
+
+                // Secondary building database with Watchers and 2 images (Before & After)
+                var bld2Dir = Path.Combine(scope.Root, "Bldg2");
+                Directory.CreateDirectory(bld2Dir);
+                var bld2Model = Path.Combine(bld2Dir, "Tower_B15.nwf");
+                File.WriteAllText(bld2Model, "stub");
+                using var db2 = new IssueDatabase(bld2Model, DatabaseStorageMode.SharedSiblingFolder, null, false);
+                var imgSvc2 = new IssueImageService(db2);
+                var mepOpen = new Issue(
+                    "Chilled water clash",
+                    "",
+                    IssueStatus.Open,
+                    IssuePriority.Critical,
+                    assignee: "Somchai MEP",
+                    dueDate: DateTime.Today.AddDays(-2),
+                    isPublished: true,
+                    watchers: new[] { "[MEP]", "[ST]" });
+                db2.Add(mepOpen);
+                using (var bmp1 = new System.Drawing.Bitmap(40, 30)) imgSvc2.AddSnapshot(mepOpen.Id, bmp1);
+                using (var bmp2 = new System.Drawing.Bitmap(40, 30)) imgSvc2.AddSnapshot(mepOpen.Id, bmp2);
+
+                var stClosed = new Issue(
+                    "Beam sleeve fixed",
+                    "",
+                    IssueStatus.Closed,
+                    IssuePriority.Normal,
+                    assignee: "Nattapong ST",
+                    dueDate: DateTime.Today.AddDays(-1),
+                    isPublished: true);
+                db2.Add(stClosed);
+
+                // Active building DB also gets an issue for Grid Filter test
+                var activeOpen = new Issue("Active corridor clearance", "", IssueStatus.InProgress, IssuePriority.High, assignee: "Somchai MEP", isPublished: true);
+                scope.Database.Add(activeOpen);
+
+                var profile = new MeetingPackProfile
+                {
+                    ProjectName = "TestTower",
+                    MeetingNumber = "BIM-MTG-04",
+                    IssueScope = MeetingPackIssueScope.AllPublished,
+                    IncludePriorityAndWatchers = true,
+                    IncludeBeforeAfterPhotos = true,
+                    EnableAutoFilter = true,
+                    EnablePrintReadySetup = true,
+                    EmbedWeeklyKpiChart = true,
+                    IncludeWowDelta = true,
+                    PreviousMeetingSnapshot = new MeetingPackSnapshot
+                    {
+                        MeetingNumber = "BIM-MTG-03",
+                        MeetingDate = "2026-11-26",
+                        TotalIssues = 5,
+                        ClosedIssues = 0,
+                        UnclosedIssues = 5,
+                        OverdueIssues = 3,
+                        TotalClashes = 20,
+                        RemainingClashes = 20
+                    },
+                    Buildings =
+                    {
+                        new MeetingBuildingSource { BuildingCode = "B14", IsActiveDocument = true, DatabasePath = scope.Database.DatabasePath, Included = true },
+                        new MeetingBuildingSource { BuildingCode = "B15", IsActiveDocument = false, ModelFilePath = bld2Model, DatabasePath = db2.DatabasePath, Included = true }
+                    }
+                };
+
+                var dsAll = MeetingPackDataBuilder.BuildDataset(profile, scope.Database, null);
+                Equal(3, dsAll.TotalIssues);
+                True(dsAll.Buildings[1].AfterImageRelativePaths.ContainsKey(mepOpen.Id), "Secondary read-only DB loads After image path");
+                True(dsAll.Buildings[1].Issues[0].Watchers.Contains("[MEP]"), "Secondary read-only DB loads IssueWatchers");
+                True(dsAll.Delta != null && dsAll.Delta.HasBaseline, "WoW Delta baseline calculated");
+                Equal(1, dsAll.Delta.ClosedDelta);
+
+                // Scope filtering: ActiveOnly vs CurrentGridFilter
+                profile.IssueScope = MeetingPackIssueScope.ActiveOnly;
+                var dsActive = MeetingPackDataBuilder.BuildDataset(profile, scope.Database, null);
+                Equal(2, dsActive.TotalIssues);
+
+                profile.IssueScope = MeetingPackIssueScope.CurrentGridFilter;
+                var dsGrid = MeetingPackDataBuilder.BuildDataset(profile, scope.Database, null, new HashSet<Guid> { activeOpen.Id });
+                Equal(3, dsGrid.TotalIssues);
+                var dsGridExcluded = MeetingPackDataBuilder.BuildDataset(profile, scope.Database, null, new HashSet<Guid>());
+                Equal(2, dsGridExcluded.TotalIssues);
+
+                // Reset to AllPublished and export full 6-sheet workbook (PlaceInCell + Native Chart + AutoFilter + PrintReady + Before/After)
+                profile.IssueScope = MeetingPackIssueScope.AllPublished;
+                var masterXlsx = Path.Combine(scope.Root, "Master_Pack.xlsx");
+                var exporter = new MeetingPackExcelService();
+                exporter.ExportWorkbook(dsAll, masterXlsx, ExcelImageExportMode.PlaceInCell);
+
+                using (var zip = ZipFile.OpenRead(masterXlsx))
+                {
+                    var contentTypes = new StreamReader(zip.GetEntry("[Content_Types].xml").Open()).ReadToEnd();
+                    True(contentTypes.Contains("chart1.xml"), "Content_Types registers Native KPI chart");
+                    True(zip.GetEntry("xl/charts/chart1.xml") != null, "Native Excel chart1.xml emitted alongside PlaceInCell richData");
+
+                    var wbXml = new StreamReader(zip.GetEntry("xl/workbook.xml").Open()).ReadToEnd();
+                    True(wbXml.Contains("_xlnm.Print_Titles"), "Print_Titles definedNames emitted when Print-Ready enabled");
+
+                    var s2Xml = new StreamReader(zip.GetEntry("xl/worksheets/sheet2.xml").Open()).ReadToEnd();
+                    True(s2Xml.Contains("Week-over-Week KPI Delta"), "Sheet 2 contains Delta table");
+
+                    var s3Xml = new StreamReader(zip.GetEntry("xl/worksheets/sheet3.xml").Open()).ReadToEnd();
+                    True(s3Xml.Contains("<autoFilter ref=\"A4:"), "Sheet 3 Issue Log emits AutoFilter");
+                    True(s3Xml.Contains("<headerFooter>"), "Sheet 3 emits Print-Ready headerFooter");
+                    True(s3Xml.Contains("Page &amp;P of &amp;N"), "Sheet 3 footer includes Page X of Y");
+                    True(s3Xml.Contains("Before Image") && s3Xml.Contains("After Image"), "Sheet 3 includes Before / After columns");
+                    True(s3Xml.Contains("Priority") && s3Xml.Contains("Watchers"), "Sheet 3 includes Priority & Watchers columns");
+                    True(s3Xml.Contains("[MEP], [ST]"), "Sheet 3 exports normalized Watchers from secondary DB");
+
+                    var s6Xml = new StreamReader(zip.GetEntry("xl/worksheets/sheet6.xml").Open()).ReadToEnd();
+                    True(s6Xml.Contains("<drawing r:id=\"rIdDraw1\"/>"), "Sheet 6 binds native chart drawing even when PlaceInCell is active");
+                }
+
+                // Partial sheet selection (2 of 6 sheets) + FloatingInCell mode
+                profile.IncludeSheetAgenda = false;
+                profile.IncludeSheetMinutes = false;
+                profile.IncludeSheetIssueLog = true;
+                profile.IncludeSheetClashDetection = false;
+                profile.IncludeSheetRolesDirectory = false;
+                profile.IncludeSheetWeeklyKpi = true;
+                var partialXlsx = Path.Combine(scope.Root, "Partial_Floating.xlsx");
+                var dsPartial = MeetingPackDataBuilder.BuildDataset(profile, scope.Database, null);
+                exporter.ExportWorkbook(dsPartial, partialXlsx, ExcelImageExportMode.FloatingInCell);
+                using (var zip = ZipFile.OpenRead(partialXlsx))
+                {
+                    True(zip.GetEntry("xl/worksheets/sheet2.xml") != null && zip.GetEntry("xl/worksheets/sheet3.xml") == null, "Partial export writes exact 2 selected sheets");
+                    True(zip.GetEntry("xl/drawings/drawing1.xml") != null && zip.GetEntry("xl/charts/chart1.xml") != null, "Floating images + chart co-exist across partial sheets");
+                }
+
+                // Bundle export: Split by Role / Department + Action Digest
+                profile.IncludeSheetAgenda = true;
+                profile.IncludeSheetMinutes = true;
+                profile.IncludeSheetClashDetection = true;
+                profile.IncludeSheetRolesDirectory = true;
+                var digest = MeetingPackDataBuilder.BuildActionDigestText(dsAll, TeamDirectoryService.Load()?.Members);
+                True(digest.Contains("BIM-MTG-04") && digest.Contains("MEP"), "Meeting Pack Action Digest formats meeting header and discipline groups");
+
+                var splitPaths = exporter.ExportSplitWorkbooksByDepartment(dsAll, masterXlsx, ExcelImageExportMode.PlaceInCell);
+                Equal(2, splitPaths.Count);
+                True(splitPaths.Any(p => p.EndsWith("_MEP.xlsx", StringComparison.OrdinalIgnoreCase)), "Split export generates _MEP.xlsx");
+                True(splitPaths.Any(p => p.EndsWith("_ST.xlsx", StringComparison.OrdinalIgnoreCase)), "Split export generates _ST.xlsx");
+                Equal(0, Directory.GetFiles(scope.Root, "*.tmp").Length);
+            }
+            finally
+            {
+                AppSettingsService.CustomSettingsFilePath = prevSettingsPath;
+                Loc.ApplySettings(saved, persist: false);
             }
         }
 

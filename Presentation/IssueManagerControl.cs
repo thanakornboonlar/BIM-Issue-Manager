@@ -1218,7 +1218,12 @@ namespace BIMIssueManager.AddIn.Presentation
                 TryCacheActiveClashSnapshots(doc);
             }
 
-            using (var dialog = new MeetingPackForm(doc, _database, _modelKey, _modelDisplayName))
+            var filteredIds = _bindingSource?.List != null
+                ? _bindingSource.List.Cast<Issue>().Where(i => i != null).Select(i => i.Id).ToList()
+                : null;
+            var syncFolderPath = _oneDriveSyncCoordinator?.Binding?.FolderPath;
+
+            using (var dialog = new MeetingPackForm(doc, _database, _modelKey, _modelDisplayName, filteredIds, syncFolderPath))
             {
                 dialog.ShowDialog(this);
             }

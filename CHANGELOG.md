@@ -1,6 +1,6 @@
 # BIM Issue Manager — ประวัติการพัฒนาและฟีเจอร์ใหม่แต่ละเวอร์ชัน (Release Notes)
 
-เอกสารสรุปรายละเอียดฟีเจอร์ใหม่และการอัปเกรดโครงสร้างฐานข้อมูล SQLite ของปลั๊กอิน **BIM Issue Manager** สำหรับ **Autodesk Navisworks Manage 2027 & Autodesk Revit 2025–2027** ตั้งแต่เวอร์ชัน `1.0.0.0` จนถึงเวอร์ชันล่าสุด `3.4.2.2`
+เอกสารสรุปรายละเอียดฟีเจอร์ใหม่และการอัปเกรดโครงสร้างฐานข้อมูล SQLite ของปลั๊กอิน **BIM Issue Manager** สำหรับ **Autodesk Navisworks Manage 2027 & Autodesk Revit 2025–2027** ตั้งแต่เวอร์ชัน `1.0.0.0` จนถึงเวอร์ชันล่าสุด `3.5.0.0`
 
 ---
 
@@ -8,6 +8,7 @@
 
 | Version | ไฮไลต์หลัก | Schema | ตัวติดตั้ง (Installer) |
 |---|---|---:|---|
+| **v3.5.0.0** | **BIM Meeting Pack Complete Overhaul (6 Upgrades)**: 1-Click Advance Next Meeting Rollover + Undo, Excel AutoFilter & Print-Ready PDF (`_xlnm.Print_Titles` + Page X of Y), Issue Scope Filter + 6-Sheet Picker + Priority/Watchers/Before-After Photos, Week-over-Week Delta + Native Excel Bar/Line KPI Chart (Sheet 6), Attendees Team Directory Sync + Role Dropdown (`Auto Dept`) + Rich Hover Tooltips, และ One-Click Bundle Export (LINE/Teams Action Digest + Split Excel ตาม Role/Department) | v20 | `BIMIssueManager-Setup-3.5.0.0.exe` |
 | **v3.4.2.2** | **Settings User Identity Alignment Polish**: จัดสมดุลและแนวจัดวางกล่อง `USER IDENTITY` (Revit & Navisworks) ให้แถวสูงเท่ากัน 34px, Label 124px ซ้าย-ขวาสมมาตร, กึ่งกลางแนวตั้งครบ 6 ช่อง, กรอบ Dropdown ช่อง `Role` คมชัด และโทนช่อง Read-Only สม่ำเสมอ | v20 | `BIMIssueManager-Setup-3.4.2.2.exe` |
 | **v3.4.2.1** | **Menu Hover Tooltip Rendering & UI Alignment Polish**: เปลี่ยน `MenuRichToolTipController` เป็น TopMost Non-Activating Popup เพื่อแก้ปัญหา Hover Tooltip ในเมนู `Tools` / `Import` / `Export` / Revit `Overflow` ไม่แสดงผล, ปรับความสูงปุ่ม `+ Add Preset` / `+ Add Member` เท่าช่องกรอก + Tooltip, แก้คำว่า `"issues"` บังตัวเลขกลาง Dashboard Donut Chart และจัดแนว `Description` / `Comments` / `Post` ชิดขอบเสมอกัน | v20 | `BIMIssueManager-Setup-3.4.2.1.exe` |
 | **v3.4.2.0** | **Hover Tooltips, Notification Popover Option 4 & Role/Identity Governance**: เพิ่ม Hover Tooltip (EN/TH) ครบทุกเมนู Tools/Import/Export และ Revit Overflow, ปรับการ์ดแจ้งเตือนเป็น Option 4 (`Details ›` ขวาบน / Status Pill ล่างซ้าย / `Go to Issue ↗` ล่างขวา + แก้ตัดเวลา `1d a...`), ล็อก `Windows Account` + เพิ่มปุ่ม Admin `Unlink PC`, ปรับ `Role` เป็น Dropdown พร้อม `Department`/`Code` อัตโนมัติแบบ Read-Only ทั้ง Settings และ Team Directory, ตัด `Quick Preset` & `Renumber issues...`, และรวบแก้ Watcher/`@Mentions` จาก v3.4.1.1 | v20 | `BIMIssueManager-Setup-3.4.2.0.exe` |
@@ -45,6 +46,24 @@
 ---
 
 ## รายละเอียดแต่ละเวอร์ชัน
+
+### **v3.5.0.0** (2026-11-28) — BIM Meeting Pack Complete Overhaul (6 Upgrades)
+- **#1 เลื่อนรอบประชุมในคลิกเดียว (`Advance to Next Meeting →` + `Undo Rollover`)**:
+  - เก็บสถิติรอบปัจจุบันเป็น Baseline (`PreviousMeetingSnapshot`), ยก `Next Date / Next Time / Next Room` ขึ้นมาเป็นรอบปัจจุบัน, เพิ่มเลข `Meeting #` และ `Cycle` อัตโนมัติแบบคง Zero-Padding (เช่น `BIM-MTG-04` → `BIM-MTG-05`), และเลื่อน `Next Meeting Date` ไปอีก `+7 วัน` พร้อมปุ่ม `↩ Undo Rollover`
+- **#2 Excel AutoFilter & Print-Ready Landscape Setup**:
+  - เปิด AutoFilter อัตโนมัติบนหัวตาราง `Issue Log` (จัดเรียงต่อเนื่องไม่มี merge คั่นกลางเมื่อเปิด AutoFilter) และ `Clash Detection`
+  - ตั้งค่า Print-Ready แนวนอน Fit-1-Page-Wide, ซ้ำหัวตารางทุกหน้า (`_xlnm.Print_Titles`), และใส่หัว/ท้ายกระดาษพร้อมเลขหน้า `Page X of Y`
+- **#3 Issue Scope Filter, 6-Sheet Picker, Priority/Watchers & Before/After Photos**:
+  - เลือกขอบเขต Issue: `All Published`, `Active / Unclosed Only`, `Updated Last 7 Days`, หรือ `Current Main Grid Filter`
+  - หน้า Options โฉมใหม่แบบ 2×2 Cards พร้อม Checkbox เลือกชีตครบทั้ง **6 ชีต** (แก้ไขข้อความเดิมที่ค้างว่า 5 ชีต)
+  - เพิ่มคอลัมน์ **`Priority`**, **`Watchers`** (ดึงตาราง `IssueWatchers` จาก DB อาคารรองแบบ Read-Only ด้วย), และคู่รูป **`Before / After`** ทั้งโหมด `Place in cell` และ `Floating`
+- **#4 Week-over-Week Delta (`+ / -`) & Native Excel Chart (Sheet 6)**:
+  - คำนวณผลต่างเทียบสัปดาห์ก่อน/รอบก่อน (`Closed Δ`, `Unclosed Δ`, `Overdue Δ`, `Clashes Remaining Δ`) ใน Tab 3 Preview Strip, `Executive Overview`, และตาราง Delta บน Sheet 2 (`Minutes of Meeting`)
+  - ฝัง **Native Excel Combo Chart** (`xl/charts/chart1.xml`: Clustered Column สำหรับ `Opened` / `Closed` + Line สำหรับ `Net Backlog`) ลงใน Sheet 6 (`Weekly KPI Trend`) ใช้งานร่วมกับรูป `Place in cell` ได้โดยไม่ชนกัน
+- **#5 `MeetingPackForm` UX Parity (`Team Directory Sync` + `Role Dropdown` + Rich Hover Tooltips)**:
+  - เพิ่มปุ่ม `Sync from Team Directory` ใน Tab 3, เปลี่ยนคอลัมน์ `Role` เป็น Dropdown ตาม Role Presets ที่เติม `Department` แบบ Read-Only ให้อัตโนมัติ, และติด Rich `UiTheme` Hover Tooltips (EN/TH) ครบทุกปุ่มและตัวเลือก
+- **#6 One-Click Bundle Export (`Action Digest` + `Split Excel by Role / Department`)**:
+  - เพิ่มตัวเลือกคัดลอกข้อความ **Action Digest (LINE / Teams)** ลงคลิปบอร์ดอัตโนมัติ (พร้อมปุ่ม `Preview Digest...`) และส่งออกไฟล์ Excel ย่อยแยกตาม **Role / Department** (`_MEP.xlsx`, `_ST.xlsx`, `_AR.xlsx`, ...) แบบ Atomic เขียนไฟล์ปลอดภัย
 
 ### **v3.4.2.2** (2026-11-28) — Settings User Identity Alignment Polish
 - **จัดสมดุลฟอร์ม `USER IDENTITY (ISSUE HISTORY & SYNC)` (`SettingsForm.cs` — ใช้ร่วมกันทั้ง Revit & Navisworks)**:
