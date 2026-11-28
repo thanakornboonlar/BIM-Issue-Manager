@@ -29,10 +29,17 @@ namespace BIMIssueManager.AddIn
         DisplayName = "BIM Issue Manager",
         ToolTip = "Open BIM Issue Manager"
     )]
+    [Command(
+        "ID_BIMIssueManager_About",
+        DisplayName = "About",
+        ToolTip = "About BIM Issue Manager — version, storage diagnostics, user manual & changelog"
+    )]
     public class BIMIssueManagerPlugin : CommandHandlerPlugin
     {
         private const string OpenIssueManagerCommandId =
             "ID_BIMIssueManager_Open";
+        private const string AboutCommandId =
+            "ID_BIMIssueManager_About";
 
         public override int ExecuteCommand(
             string commandId,
@@ -40,15 +47,23 @@ namespace BIMIssueManager.AddIn
         {
             try
             {
-                if (!string.Equals(
+                if (string.Equals(
                     commandId,
                     OpenIssueManagerCommandId,
                     StringComparison.Ordinal))
                 {
-                    return 0;
+                    return OpenIssueManager();
                 }
 
-                return OpenIssueManager();
+                if (string.Equals(
+                    commandId,
+                    AboutCommandId,
+                    StringComparison.Ordinal))
+                {
+                    return OpenAboutDialog();
+                }
+
+                return 0;
             }
             catch (Exception exception)
             {
@@ -63,8 +78,12 @@ namespace BIMIssueManager.AddIn
                 commandId,
                 OpenIssueManagerCommandId,
                 StringComparison.Ordinal);
+            var isAboutCommand = string.Equals(
+                commandId,
+                AboutCommandId,
+                StringComparison.Ordinal);
 
-            if (isOpenIssueManagerCommand)
+            if (isOpenIssueManagerCommand || isAboutCommand)
             {
                 EnsureRibbonIcon();
             }
@@ -84,10 +103,11 @@ namespace BIMIssueManager.AddIn
                 catch { }
             }
 
+            var supported = isOpenIssueManagerCommand || isAboutCommand;
             return new CommandState
             {
-                IsEnabled = isOpenIssueManagerCommand,
-                IsVisible = isOpenIssueManagerCommand,
+                IsEnabled = supported,
+                IsVisible = supported,
                 IsChecked = isChecked
             };
         }
@@ -107,7 +127,9 @@ namespace BIMIssueManager.AddIn
         }
 
         private static bool _ribbonIconHooked;
-        private static bool _ribbonIconApplied;
+        private static bool _openRibbonIconApplied;
+        private static bool _aboutRibbonIconApplied;
+        private static bool _ribbonIconApplied => _openRibbonIconApplied && _aboutRibbonIconApplied;
         private static int _ribbonIconAttempts;
         private static Timer _ribbonIconTimer;
 
@@ -221,9 +243,18 @@ namespace BIMIssueManager.AddIn
             Autodesk.Windows.RibbonItemEventArgs e)
         {
             var button = e.Item as Autodesk.Windows.RibbonButton;
-            if (button != null && IsBimIssueManagerButton(button))
+            if (button == null)
             {
-                ApplyButtonIcon(button);
+                return;
+            }
+
+            if (IsOpenIssueManagerButton(button))
+            {
+                ApplyOpenButtonIcon(button);
+            }
+            else if (IsAboutButton(button))
+            {
+                ApplyAboutButtonIcon(button);
             }
         }
 
@@ -252,13 +283,11 @@ namespace BIMIssueManager.AddIn
                             continue;
                         }
 
-                        if (ApplyIconToItems(source.Items))
-                        {
-                            _ribbonIconApplied = true;
-                            return true;
-                        }
+                        ApplyIconToItems(source.Items);
                     }
                 }
+
+                return _ribbonIconApplied;
             }
             catch (Exception exception)
             {
@@ -268,11 +297,11 @@ namespace BIMIssueManager.AddIn
             return false;
         }
 
-        private static bool ApplyIconToItems(IEnumerable items)
+        private static void ApplyIconToItems(IEnumerable items)
         {
             if (items == null)
             {
-                return false;
+                return;
             }
 
             foreach (var entry in items)
@@ -283,10 +312,16 @@ namespace BIMIssueManager.AddIn
                 }
 
                 var button = entry as Autodesk.Windows.RibbonButton;
-                if (button != null && IsBimIssueManagerButton(button))
+                if (button != null)
                 {
-                    ApplyButtonIcon(button);
-                    return true;
+                    if (IsOpenIssueManagerButton(button))
+                    {
+                        ApplyOpenButtonIcon(button);
+                    }
+                    else if (IsAboutButton(button))
+                    {
+                        ApplyAboutButtonIcon(button);
+                    }
                 }
 
                 var itemsProperty = entry.GetType().GetProperty("Items");
@@ -296,19 +331,22 @@ namespace BIMIssueManager.AddIn
                 }
 
                 var children = itemsProperty.GetValue(entry, null) as IEnumerable;
-                if (children != null && ApplyIconToItems(children))
+                if (children != null)
                 {
-                    return true;
+                    ApplyIconToItems(children);
                 }
             }
-
-            return false;
         }
 
-        private static bool IsBimIssueManagerButton(
+        private static bool IsOpenIssueManagerButton(
             Autodesk.Windows.RibbonButton button)
         {
             var id = button.Id ?? string.Empty;
+            if (string.Equals(id, AboutCommandId, StringComparison.Ordinal))
+            {
+                return false;
+            }
+
             if (string.Equals(id, OpenIssueManagerCommandId, StringComparison.Ordinal))
             {
                 return true;
@@ -323,7 +361,14 @@ namespace BIMIssueManager.AddIn
             return text.IndexOf("BIM Issue Manager", StringComparison.OrdinalIgnoreCase) >= 0;
         }
 
-        private static void ApplyButtonIcon(Autodesk.Windows.RibbonButton button)
+        private static bool IsAboutButton(
+            Autodesk.Windows.RibbonButton button)
+        {
+            var id = button.Id ?? string.Empty;
+            return string.Equals(id, AboutCommandId, StringComparison.Ordinal);
+        }
+
+        private static void ApplyOpenButtonIcon(Autodesk.Windows.RibbonButton button)
         {
             try
             {
@@ -348,11 +393,38 @@ namespace BIMIssueManager.AddIn
                         ?? LoadRibbonImage("RibbonLogo48.png");
                 }
 
-                _ribbonIconApplied = button.LargeImage != null || button.Image != null;
+                _openRibbonIconApplied = button.LargeImage != null || button.Image != null;
             }
             catch (Exception exception)
             {
-                WriteRibbonIconLog("apply failed: " + exception.GetType().Name);
+                WriteRibbonIconLog("apply open icon failed: " + exception.GetType().Name);
+            }
+        }
+
+        private static void ApplyAboutButtonIcon(Autodesk.Windows.RibbonButton button)
+        {
+            try
+            {
+                button.Size = Autodesk.Windows.RibbonItemSize.Large;
+                button.Orientation = System.Windows.Controls.Orientation.Vertical;
+                button.ShowImage = true;
+                button.ShowText = true;
+
+                if (button.Image == null)
+                {
+                    button.Image = LoadRibbonImage("About16.png");
+                }
+
+                if (button.LargeImage == null)
+                {
+                    button.LargeImage = LoadRibbonImage("About32.png");
+                }
+
+                _aboutRibbonIconApplied = button.LargeImage != null || button.Image != null;
+            }
+            catch (Exception exception)
+            {
+                WriteRibbonIconLog("apply about icon failed: " + exception.GetType().Name);
             }
         }
 
@@ -461,6 +533,38 @@ namespace BIMIssueManager.AddIn
         internal static int OpenIssueManager()
         {
             return OpenIssueManager(toggleIfVisible: true, selectIssueId: null);
+        }
+
+        internal static int OpenAboutDialog()
+        {
+            Loc.EnsureInitialized();
+            EnsureSqliteReady();
+
+            var db = BIMIssueManagerDockPanePlugin.ActiveDatabase;
+            using (var dialog = new AboutForm(db))
+            {
+                IWin32Window owner = null;
+                try
+                {
+                    owner = Autodesk.Navisworks.Api.Application.Gui?.MainWindow;
+                }
+                catch
+                {
+                    owner = null;
+                }
+
+                if (owner != null)
+                {
+                    dialog.ShowDialog(owner);
+                }
+                else
+                {
+                    dialog.StartPosition = FormStartPosition.CenterScreen;
+                    dialog.ShowDialog();
+                }
+            }
+
+            return 0;
         }
 
         internal static int OpenIssueManager(bool toggleIfVisible, Guid? selectIssueId = null)

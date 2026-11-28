@@ -8,10 +8,10 @@
     <LangVersion>latest</LangVersion>
     <Nullable>disable</Nullable>
     <UseWPF>true</UseWPF>
-    <Version>3.6.0.0</Version>
-    <AssemblyVersion>3.6.0.0</AssemblyVersion>
-    <FileVersion>3.6.0.0</FileVersion>
-    <InformationalVersion>3.6.0.0</InformationalVersion>
+    <Version>3.6.0.1</Version>
+    <AssemblyVersion>3.6.0.1</AssemblyVersion>
+    <FileVersion>3.6.0.1</FileVersion>
+    <InformationalVersion>3.6.0.1</InformationalVersion>
     <Product>BIM Issue Manager</Product>
     <Authors>Best Ball</Authors>
     <Company>Best Ball</Company>
@@ -65,7 +65,7 @@
   <!-- Ribbon icons are referenced from the layout XAML with relative paths, so
        they must sit next to en-US\ in the deployed folder. -->
   <ItemGroup>
-    <None Update="Images\BIMIssueManager16.png;Images\BIMIssueManager32.png;Images\BIMIssueManager.ico">
+    <None Update="Images\BIMIssueManager16.png;Images\BIMIssueManager32.png;Images\BIMIssueManager.ico;Images\About16.png;Images\About32.png">
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
     </None>
     <None Include="CHANGELOG.md">
@@ -81,6 +81,8 @@
     <EmbeddedResource Include="Resources\RibbonLogo32.png" />
     <EmbeddedResource Include="Resources\RibbonLogo48.png" />
     <EmbeddedResource Include="Resources\BIMIssueManagerLogo.ico" />
+    <EmbeddedResource Include="Resources\About16.png" />
+    <EmbeddedResource Include="Resources\About32.png" />
   </ItemGroup>
 
 </Project>

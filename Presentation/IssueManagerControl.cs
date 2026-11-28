@@ -1367,6 +1367,8 @@ namespace BIMIssueManager.AddIn.Presentation
             catch { }
         }
 
+        internal IssueDatabase ActiveDatabase => _database;
+
         public void OpenAboutDialog()
         {
             using (var dialog = new AboutForm(_database))
@@ -4745,12 +4747,6 @@ namespace BIMIssueManager.AddIn.Presentation
             var settingsItem = _toolsMenu.Items.Add(Loc.Get("Menu.Tools.Settings"));
             settingsItem.ToolTipText = Loc.Get("Tip.Tools.Settings");
             settingsItem.Click += (sender, args) => OpenSettingsDialog();
-
-            _toolsMenu.Items.Add(new ToolStripSeparator());
-
-            var aboutItem = _toolsMenu.Items.Add(Loc.Get("Menu.Tools.About"));
-            aboutItem.ToolTipText = Loc.Get("Tip.Tools.About");
-            aboutItem.Click += (sender, args) => OpenAboutDialog();
 
             _toolsMenu.Opened += (sender, args) => UpdateToolsButtonVisualState();
             _toolsMenu.Closed += (sender, args) => UpdateToolsButtonVisualState();

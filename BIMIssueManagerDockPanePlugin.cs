@@ -95,6 +95,9 @@ namespace BIMIssueManager.AddIn
             }
         }
 
+        internal static Infrastructure.SQLite.IssueDatabase ActiveDatabase =>
+            Instance?._control != null && !Instance._control.IsDisposed ? Instance._control.ActiveDatabase : null;
+
         internal static Infrastructure.SQLite.IssueDatabase DatabaseFor(string key) =>
             Instance?._control?.DatabaseFor(key);
 

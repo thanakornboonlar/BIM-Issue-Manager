@@ -30,5 +30,23 @@
                     KeyTip="IM" />
             </RibbonPanelSource>
         </RibbonPanel>
+        <RibbonPanel x:Uid="BIMIssueManagerInfoPanel">
+            <RibbonPanelSource
+                x:Uid="BIMIssueManagerInfoPanelSource"
+                KeyTip="IN"
+                Title="Info">
+                <local:NWRibbonButton
+                    x:Uid="BIMIssueManagerAboutButton"
+                    Id="ID_BIMIssueManager_About"
+                    Size="Large"
+                    Orientation="Vertical"
+                    ShowText="True"
+                    ShowImage="True"
+                    Text="About"
+                    Image="..\Images\About16.png"
+                    LargeImage="..\Images\About32.png"
+                    KeyTip="AB" />
+            </RibbonPanelSource>
+        </RibbonPanel>
     </RibbonTab>
 </RibbonControl>

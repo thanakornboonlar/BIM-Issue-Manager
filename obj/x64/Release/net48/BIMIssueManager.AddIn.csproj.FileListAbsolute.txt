@@ -17,3 +17,5 @@ D:\BIMIssueMangement\obj\x64\Release\net48\BIMIssueManager.AddIn.sourcelink.json
 D:\BIMIssueMangement\obj\x64\Release\net48\BIMIssue.599B0DDD.Up2Date
 D:\BIMIssueMangement\obj\x64\Release\net48\BIMIssueManager.AddIn.dll
 D:\BIMIssueMangement\obj\x64\Release\net48\BIMIssueManager.AddIn.pdb
+D:\BIMIssueMangement\bin\x64\Release\net48\Images\About16.png
+D:\BIMIssueMangement\bin\x64\Release\net48\Images\About32.png

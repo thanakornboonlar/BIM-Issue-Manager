@@ -1,6 +1,6 @@
 # BIM Issue Manager — ประวัติการพัฒนาและฟีเจอร์ใหม่แต่ละเวอร์ชัน (Release Notes)
 
-เอกสารสรุปรายละเอียดฟีเจอร์ใหม่และการอัปเกรดโครงสร้างฐานข้อมูล SQLite ของปลั๊กอิน **BIM Issue Manager** สำหรับ **Autodesk Navisworks Manage 2027 & Autodesk Revit 2025–2027** ตั้งแต่เวอร์ชัน `1.0.0.0` จนถึงเวอร์ชันล่าสุด `3.6.0.0`
+เอกสารสรุปรายละเอียดฟีเจอร์ใหม่และการอัปเกรดโครงสร้างฐานข้อมูล SQLite ของปลั๊กอิน **BIM Issue Manager** สำหรับ **Autodesk Navisworks Manage 2027 & Autodesk Revit 2025–2027** ตั้งแต่เวอร์ชัน `1.0.0.0` จนถึงเวอร์ชันล่าสุด `3.6.0.1`
 
 ---
 
@@ -8,6 +8,7 @@
 
 | Version | ไฮไลต์หลัก | Schema | ตัวติดตั้ง (Installer) |
 |---|---|---:|---|
+| **v3.6.0.1** | **Navisworks Ribbon About Button**: ย้ายปุ่ม **About BIM Issue Manager** ออกจากเมนู `☰ Tools` ไปวางบนแท็บ Ribbon **`BIM Issue Manager` → กลุ่ม `Info`** พร้อมไอคอน UiTheme ขนาด 16×16 / 32×32 เปิดดูข้อมูลเวอร์ชัน สถานะฐานข้อมูล คู่มือ และ Changelog ได้ทันทีแม้ก่อนเปิด DockPane | v21 | `BIMIssueManager-Setup-3.6.0.1.exe` |
 | **v3.6.0.0** | **Explicit Before / After Image Role Tagging (Option B)**: คอลัมน์ `ImageRole` (`Before`/`After`/None) บน **SQLite Schema v21**, Auto-tag รูปแรกเป็น `Before` / รูปถัดไปเป็น `After`, ป้ายสี `BEFORE` / `AFTER ✓` + ปุ่ม `Set Before` / `Set After` + ป้าย `Capture After` / `Attach After Photo` แบบ Smart Dynamic Label ทั้ง **Navisworks และ Revit**, `.bimsync` Role Sync (รองรับไฟล์เก่า), และการจับคู่ Before/After ตรงกันทุกปลายทาง (`Compare` / `Visual Report` / `Meeting Pack`) | v21 | `BIMIssueManager-Setup-3.6.0.0.exe` |
 | **v3.5.0.0** | **BIM Meeting Pack Complete Overhaul (6 Upgrades)**: 1-Click Advance Next Meeting Rollover + Undo, Excel AutoFilter & Print-Ready PDF (`_xlnm.Print_Titles` + Page X of Y), Issue Scope Filter + 6-Sheet Picker + Priority/Watchers/Before-After Photos, Week-over-Week Delta + Native Excel Bar/Line KPI Chart (Sheet 6), Attendees Team Directory Sync + Role Dropdown (`Auto Dept`) + Rich Hover Tooltips, และ One-Click Bundle Export (LINE/Teams Action Digest + Split Excel ตาม Role/Department) | v20 | `BIMIssueManager-Setup-3.5.0.0.exe` |
 | **v3.4.2.2** | **Settings User Identity Alignment Polish**: จัดสมดุลและแนวจัดวางกล่อง `USER IDENTITY` (Revit & Navisworks) ให้แถวสูงเท่ากัน 34px, Label 124px ซ้าย-ขวาสมมาตร, กึ่งกลางแนวตั้งครบ 6 ช่อง, กรอบ Dropdown ช่อง `Role` คมชัด และโทนช่อง Read-Only สม่ำเสมอ | v20 | `BIMIssueManager-Setup-3.4.2.2.exe` |
@@ -47,6 +48,12 @@
 ---
 
 ## รายละเอียดแต่ละเวอร์ชัน
+
+### **v3.6.0.1** (2026-11-28) — Navisworks Ribbon About Button
+- **ย้าย `About BIM Issue Manager` ไปไว้บนแถบ Ribbon (`BIMIssueManagerRibbon.xaml`, `BIMIssueManagerPlugin.cs`, `IssueManagerControl.cs`)**:
+  - เพิ่มกลุ่ม `Info` (`ID_BIMIssueManager_About` — ปุ่ม `About`) ข้างกลุ่ม `Issues` บนแท็บ `BIM Issue Manager` ของ Autodesk Navisworks พร้อมไอคอน `About16.png` / `About32.png` (ทั้งไฟล์บนดิสก์และ Embedded Resource fallback)
+  - ปรับคำสั่ง `BIMIssueManagerPlugin.ExecuteCommand` / `CanExecuteCommand` และ `ApplyIconToItems` ให้รองรับหลายปุ่มบน Ribbon โดยดึง `ActiveDatabase` จาก `BIMIssueManagerDockPanePlugin` เมื่อเปิด DockPane อยู่ (และเปิดดูคู่มือ/Changelog ได้แม้ยังไม่เปิด DockPane)
+  - นำรายการ `เกี่ยวกับ BIM Issue Manager...` ออกจากเมนู `☰ Tools` เพื่อให้แถบเครื่องมือใน DockPane กระชับขึ้น
 
 ### **v3.6.0.0** (2026-11-28) — Explicit Before / After Image Role Tagging (Option B & Schema v21)
 - **ฐานข้อมูล SQLite Schema v21 & Auto-Tagging (`IssueDatabase`, `IssueDatabaseMigrator`)**:
