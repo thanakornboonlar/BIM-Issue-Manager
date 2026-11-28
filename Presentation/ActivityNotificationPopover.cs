@@ -787,9 +787,9 @@ namespace BIMIssueManager.AddIn.Presentation
             var card = GetCardRect(itemBounds);
             var rightPadding = hasUnread ? 20 : 10;
             var label = Loc.Get("Activity.PopoverDetailsPill");
-            var pillWidth = Math.Max(68, TextRenderer.MeasureText(label, UiTheme.MicroBoldFont).Width + 16);
+            var pillWidth = Math.Max(68, TextRenderer.MeasureText(label, UiTheme.MicroBoldFont, new Size(int.MaxValue, 20), TextFormatFlags.NoPrefix).Width + 16);
             var contentRight = card.Right - rightPadding;
-            return new Rectangle(Math.Max(card.X + 54, contentRight - pillWidth), card.Y + 31, pillWidth, 20);
+            return new Rectangle(Math.Max(card.X + 54, contentRight - pillWidth), card.Y + 6, pillWidth, 20);
         }
 
         private static Rectangle GetCardRect(Rectangle itemBounds)
@@ -932,19 +932,25 @@ namespace BIMIssueManager.AddIn.Presentation
             {
                 using (var dotBrush = new SolidBrush(UiTheme.Brand))
                 {
-                    g.FillEllipse(dotBrush, cardRect.Right - 14, cardRect.Y + 25, 8, 8);
+                    g.FillEllipse(dotBrush, cardRect.Right - 14, cardRect.Y + 12, 8, 8);
                 }
             }
 
             var contentLeft = avatarRect.Right + 10;
             var contentRight = cardRect.Right - (card.HasUnread ? 20 : 10);
 
-            // Row 1: Issue ID pill + actor + compact summary
+            // Top-Right: Details › pill
+            var detailsRect = GetCardDetailsPillRect(localBounds, card.HasUnread);
+            DrawDetailsPill(g, detailsRect, isDetailsHovered);
+
+            // Row 1: Issue ID pill + actor (bounded left of top-right Details › pill)
+            var row1Right = Math.Max(contentLeft + 24, detailsRect.Left - 8);
             _issuesById.TryGetValue(item.IssueId, out var issue);
             var displayId = !string.IsNullOrWhiteSpace(item.IssueDisplayId)
                 ? item.IssueDisplayId
                 : (issue?.DisplayId ?? "ISSUE");
-            var idPillWidth = Math.Min(86, TextRenderer.MeasureText(g, displayId, UiTheme.MicroBoldFont).Width + 12);
+            var maxIdWidth = Math.Max(24, row1Right - contentLeft);
+            var idPillWidth = Math.Min(maxIdWidth, Math.Min(86, TextRenderer.MeasureText(g, displayId, UiTheme.MicroBoldFont, new Size(int.MaxValue, 18), TextFormatFlags.NoPrefix).Width + 12));
             var idPillRect = new Rectangle(contentLeft, cardRect.Y + 7, idPillWidth, 18);
             UiTheme.DrawPill(g, idPillRect, displayId, UiTheme.BrandDark, UiTheme.BrandSoft, UiTheme.MicroBoldFont);
 
@@ -955,65 +961,115 @@ namespace BIMIssueManager.AddIn.Presentation
             }
 
             var actorLeft = idPillRect.Right + 6;
-            var textAvailWidth = Math.Max(20, contentRight - actorLeft);
-            var actorWidth = Math.Min(
-                textAvailWidth,
-                TextRenderer.MeasureText(g, actorDisplay, UiTheme.SmallBoldFont).Width + 2);
-            TextRenderer.DrawText(
-                g,
-                actorDisplay,
-                UiTheme.SmallBoldFont,
-                new Rectangle(actorLeft, cardRect.Y + 7, actorWidth, 18),
-                UiTheme.Ink,
-                TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
-
-            var summaryLeft = actorLeft + actorWidth + 4;
-            if (summaryLeft + 12 < contentRight)
+            if (actorLeft + 12 < row1Right)
             {
-                var summaryText = FormatCompactSummary(item, issue);
                 TextRenderer.DrawText(
                     g,
-                    summaryText,
-                    UiTheme.SmallFont,
-                    new Rectangle(summaryLeft, cardRect.Y + 7, contentRight - summaryLeft, 18),
-                    UiTheme.Ink2,
+                    actorDisplay,
+                    UiTheme.SmallBoldFont,
+                    new Rectangle(actorLeft, cardRect.Y + 7, row1Right - actorLeft, 18),
+                    UiTheme.Ink,
                     TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
             }
 
-            // Row 2: Relative time + Go to Issue hint (left) and Details › pill (right)
-            var detailsRect = GetCardDetailsPillRect(localBounds, card.HasUnread);
-            DrawDetailsPill(g, detailsRect, isDetailsHovered);
-
-            var metaLeftWidth = Math.Max(20, detailsRect.Left - contentLeft - 6);
-            var relText = Loc.FormatRelativeTime(item.OccurredAtUtc);
-            var relWidth = Math.Min(metaLeftWidth, TextRenderer.MeasureText(g, relText, UiTheme.MicroBoldFont).Width + 2);
+            // Row 2 Right: Go to Issue ↗ link aligned bottom-right under Details ›
+            var goToText = Loc.Get("Activity.PopoverGoToIssueHint");
+            var goToWidth = Math.Min(
+                Math.Max(24, contentRight - contentLeft),
+                TextRenderer.MeasureText(g, goToText, UiTheme.MicroBoldFont, new Size(int.MaxValue, 18), TextFormatFlags.NoPrefix).Width + 2);
+            var goToRect = new Rectangle(
+                Math.Max(contentLeft, contentRight - goToWidth),
+                cardRect.Y + 32,
+                goToWidth,
+                18);
             TextRenderer.DrawText(
                 g,
-                relText,
-                card.HasUnread ? UiTheme.MicroBoldFont : UiTheme.SmallFont,
-                new Rectangle(contentLeft, cardRect.Y + 32, relWidth, 18),
-                card.HasUnread ? UiTheme.Brand : UiTheme.Ink3,
-                TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
+                goToText,
+                UiTheme.MicroBoldFont,
+                goToRect,
+                isRowHovered && !isDetailsHovered ? UiTheme.Brand : UiTheme.Ink3,
+                TextFormatFlags.Right | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
 
-            var hintLeft = contentLeft + relWidth + 4;
-            if (card.HasMentionToSelf && hintLeft + 24 < detailsRect.Left - 4)
+            // Row 2 Left: @Mention badge (optional) + Status Pill or summary + · Relative time
+            var row2Right = Math.Max(contentLeft, goToRect.Left - 8);
+            var cursorX = contentLeft;
+
+            if (card.HasMentionToSelf && cursorX + 24 < row2Right)
             {
                 var badgeText = Loc.Get("Mention.Badge");
-                var badgeW = Math.Min(Math.Max(40, detailsRect.Left - hintLeft - 6), TextRenderer.MeasureText(g, badgeText, UiTheme.MicroBoldFont).Width + 10);
-                var badgeRect = new Rectangle(hintLeft, cardRect.Y + 33, badgeW, 16);
+                var badgeW = Math.Min(
+                    Math.Max(24, row2Right - cursorX),
+                    TextRenderer.MeasureText(g, badgeText, UiTheme.MicroBoldFont, new Size(int.MaxValue, 16), TextFormatFlags.NoPrefix).Width + 10);
+                var badgeRect = new Rectangle(cursorX, cardRect.Y + 33, badgeW, 16);
                 UiTheme.DrawPill(g, badgeRect, badgeText, UiTheme.BrandDark, UiTheme.BrandSoft, UiTheme.MicroBoldFont);
-                hintLeft = badgeRect.Right + 5;
+                cursorX = badgeRect.Right + 5;
             }
 
-            if (hintLeft + 16 < detailsRect.Left - 4)
+            var relFont = card.HasUnread ? UiTheme.MicroBoldFont : UiTheme.SmallFont;
+            var relBase = Loc.FormatRelativeTime(item.OccurredAtUtc);
+            var relWithDot = "· " + relBase;
+            var relWithDotWidth = TextRenderer.MeasureText(g, relWithDot, relFont, new Size(int.MaxValue, 18), TextFormatFlags.NoPrefix).Width + 2;
+
+            var hasLeadingContent = false;
+            if (item.Kind == TeamActivityKind.StatusChanged)
             {
-                var hintText = "· " + Loc.Get("Activity.PopoverGoToIssueHint");
+                var statusText = FormatStatusTransition(item);
+                if (!string.IsNullOrWhiteSpace(statusText) && cursorX + 24 < row2Right)
+                {
+                    var foreColor = UiTheme.BrandDark;
+                    var backColor = UiTheme.BrandSoft;
+                    if (IssueStatusDisplay.TryParseFlexible(item.NewStatus, out var nextStatus))
+                    {
+                        foreColor = UiTheme.GetStatusForeColor(nextStatus);
+                        backColor = UiTheme.GetStatusBackColor(nextStatus);
+                    }
+
+                    var avail = row2Right - cursorX;
+                    var reserve = avail > relWithDotWidth + 56 ? relWithDotWidth + 5 : 0;
+                    var desiredWidth = TextRenderer.MeasureText(g, statusText, UiTheme.MicroBoldFont, new Size(int.MaxValue, 18), TextFormatFlags.NoPrefix).Width + 22;
+                    var pillWidth = Math.Min(Math.Max(24, avail - reserve), desiredWidth);
+                    var pillRect = new Rectangle(cursorX, cardRect.Y + 32, pillWidth, 18);
+                    DrawStatusTransitionPill(g, pillRect, statusText, foreColor, backColor);
+                    cursorX = pillRect.Right + 5;
+                    hasLeadingContent = true;
+                }
+            }
+            else
+            {
+                var summaryText = FormatCompactSummary(item, issue);
+                if (!string.IsNullOrWhiteSpace(summaryText))
+                {
+                    var maxSummaryWidth = row2Right - cursorX - relWithDotWidth - 5;
+                    if (maxSummaryWidth >= 24)
+                    {
+                        var summaryWidth = TextRenderer.MeasureText(g, summaryText, UiTheme.SmallFont, new Size(int.MaxValue, 18), TextFormatFlags.NoPrefix).Width + 2;
+                        var drawnSummaryWidth = Math.Min(summaryWidth, maxSummaryWidth);
+                        TextRenderer.DrawText(
+                            g,
+                            summaryText,
+                            UiTheme.SmallFont,
+                            new Rectangle(cursorX, cardRect.Y + 32, drawnSummaryWidth, 18),
+                            UiTheme.Ink2,
+                            TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
+                        cursorX += drawnSummaryWidth + 5;
+                        hasLeadingContent = true;
+                    }
+                }
+            }
+
+            if (cursorX + 14 < row2Right)
+            {
+                var relDisplay = hasLeadingContent ? relWithDot : relBase;
+                var relAvail = row2Right - cursorX;
+                var relWidth = Math.Min(
+                    relAvail,
+                    TextRenderer.MeasureText(g, relDisplay, relFont, new Size(int.MaxValue, 18), TextFormatFlags.NoPrefix).Width + 2);
                 TextRenderer.DrawText(
                     g,
-                    hintText,
-                    UiTheme.MicroBoldFont,
-                    new Rectangle(hintLeft, cardRect.Y + 32, detailsRect.Left - 4 - hintLeft, 18),
-                    isRowHovered && !isDetailsHovered ? UiTheme.Brand : UiTheme.Ink3,
+                    relDisplay,
+                    relFont,
+                    new Rectangle(cursorX, cardRect.Y + 32, relWidth, 18),
+                    card.HasUnread ? UiTheme.Brand : UiTheme.Ink3,
                     TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
             }
         }
@@ -1107,6 +1163,78 @@ namespace BIMIssueManager.AddIn.Presentation
                 pillRect,
                 fg,
                 TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
+        }
+
+        private static void DrawStatusTransitionPill(
+            Graphics g,
+            Rectangle pillRect,
+            string text,
+            Color foreColor,
+            Color backColor)
+        {
+            if (pillRect.Width <= 0 || pillRect.Height <= 0)
+            {
+                return;
+            }
+
+            using (var path = UiTheme.CreateRoundedRectangle(pillRect, pillRect.Height / 2))
+            {
+                using (var fill = new SolidBrush(backColor))
+                {
+                    g.FillPath(fill, path);
+                }
+
+                using (var border = new Pen(Color.FromArgb(64, foreColor), 1f))
+                {
+                    g.DrawPath(border, path);
+                }
+            }
+
+            var dotSize = 5;
+            var dotRect = new Rectangle(
+                pillRect.X + 7,
+                pillRect.Y + ((pillRect.Height - dotSize) / 2),
+                dotSize,
+                dotSize);
+            using (var dotBrush = new SolidBrush(foreColor))
+            {
+                g.FillEllipse(dotBrush, dotRect);
+            }
+
+            var textRect = new Rectangle(
+                dotRect.Right + 4,
+                pillRect.Y,
+                Math.Max(8, pillRect.Right - (dotRect.Right + 4) - 6),
+                pillRect.Height);
+            TextRenderer.DrawText(
+                g,
+                text ?? string.Empty,
+                UiTheme.MicroBoldFont,
+                textRect,
+                foreColor,
+                TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
+        }
+
+        private static string FormatStatusTransition(TeamActivityItem item)
+        {
+            if (item == null)
+            {
+                return string.Empty;
+            }
+
+            var prev = FormatStatusName(item.PreviousStatus);
+            var next = FormatStatusName(item.NewStatus);
+            if (string.IsNullOrWhiteSpace(prev))
+            {
+                return next;
+            }
+
+            if (string.IsNullOrWhiteSpace(next))
+            {
+                return prev;
+            }
+
+            return $"{prev} → {next}";
         }
 
         private string FormatCompactSummary(TeamActivityItem item, Issue issue)

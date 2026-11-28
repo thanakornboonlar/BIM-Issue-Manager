@@ -126,7 +126,6 @@ namespace BIMIssueManager.AddIn.Presentation
         // Tab 1 Quick Add & Action controls
         private Panel _membersAddCard;
         private Button _deleteMemberBtn;
-        private ComboBox _memberPresetCombo;
         private TextBox _addNameBox;
         private TextBox _addEmailBox;
         private ComboBox _addRoleBox;
@@ -384,7 +383,7 @@ namespace BIMIssueManager.AddIn.Presentation
                 Dock = DockStyle.Top,
                 AutoSize = true,
                 ColumnCount = 6,
-                RowCount = 4,
+                RowCount = 2,
                 BackColor = UiTheme.Surface
             };
             for (var c = 0; c < 5; c++)
@@ -393,26 +392,12 @@ namespace BIMIssueManager.AddIn.Presentation
             }
             addGrid.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
 
-            _memberPresetCombo = new ComboBox
-            {
-                Dock = DockStyle.Fill,
-                DropDownStyle = ComboBoxStyle.DropDownList,
-                Margin = new Padding(0, 2, 8, 6)
-            };
-            UiTheme.StyleInput(_memberPresetCombo);
-            _memberPresetCombo.SelectedIndexChanged += MemberPresetCombo_SelectedIndexChanged;
-
-            addGrid.Controls.Add(CreateFieldCaption(Loc.Text("Quick Preset (from Tab 2):", "ตัวช่วยเลือก Role มาตรฐาน (ดึงจากแท็บ 2):")), 0, 0);
-            addGrid.SetColumnSpan(addGrid.GetControlFromPosition(0, 0), 6);
-            addGrid.Controls.Add(_memberPresetCombo, 0, 1);
-            addGrid.SetColumnSpan(_memberPresetCombo, 6);
-
-            addGrid.Controls.Add(CreateFieldCaption(Loc.Text("Display Name *", "ชื่อ-สกุล (Display Name) *")), 0, 2);
-            addGrid.Controls.Add(CreateFieldCaption(Loc.Text("Email *", "อีเมล (Email) *")), 1, 2);
-            addGrid.Controls.Add(CreateFieldCaption(Loc.Text("Role (pick or type)", "ตำแหน่ง (เลือกหรือพิมพ์เพิ่ม)")), 2, 2);
-            addGrid.Controls.Add(CreateFieldCaption(Loc.Text("Department (pick or type)", "หน่วยงาน / ฝ่าย (เลือกหรือพิมพ์)")), 3, 2);
-            addGrid.Controls.Add(CreateFieldCaption(Loc.Text("Code / Win User", "Code และ Windows Account")), 4, 2);
-            addGrid.SetColumnSpan(addGrid.GetControlFromPosition(4, 2), 2);
+            addGrid.Controls.Add(CreateFieldCaption(Loc.Text("Display Name *", "ชื่อ-สกุล (Display Name) *")), 0, 0);
+            addGrid.Controls.Add(CreateFieldCaption(Loc.Text("Email *", "อีเมล (Email) *")), 1, 0);
+            addGrid.Controls.Add(CreateFieldCaption(Loc.Text("Role (pick or type)", "ตำแหน่ง (เลือกหรือพิมพ์เพิ่ม)")), 2, 0);
+            addGrid.Controls.Add(CreateFieldCaption(Loc.Text("Department (pick or type)", "หน่วยงาน / ฝ่าย (เลือกหรือพิมพ์)")), 3, 0);
+            addGrid.Controls.Add(CreateFieldCaption(Loc.Text("Code / Win User", "Code และ Windows Account")), 4, 0);
+            addGrid.SetColumnSpan(addGrid.GetControlFromPosition(4, 0), 2);
 
             _addNameBox = new TextBox { Dock = DockStyle.Fill, Margin = new Padding(0, 2, 6, 2) };
             _addEmailBox = new TextBox { Dock = DockStyle.Fill, Margin = new Padding(0, 2, 6, 2) };
@@ -451,12 +436,12 @@ namespace BIMIssueManager.AddIn.Presentation
             UiTheme.AlignButtonRow(addMemberBtn);
             addMemberBtn.Click += AddMemberBtn_Click;
 
-            addGrid.Controls.Add(_addNameBox, 0, 3);
-            addGrid.Controls.Add(_addEmailBox, 1, 3);
-            addGrid.Controls.Add(_addRoleBox, 2, 3);
-            addGrid.Controls.Add(_addDeptBox, 3, 3);
-            addGrid.Controls.Add(codeAndWinPanel, 4, 3);
-            addGrid.Controls.Add(addMemberBtn, 5, 3);
+            addGrid.Controls.Add(_addNameBox, 0, 1);
+            addGrid.Controls.Add(_addEmailBox, 1, 1);
+            addGrid.Controls.Add(_addRoleBox, 2, 1);
+            addGrid.Controls.Add(_addDeptBox, 3, 1);
+            addGrid.Controls.Add(codeAndWinPanel, 4, 1);
+            addGrid.Controls.Add(addMemberBtn, 5, 1);
             _membersAddCard.Controls.Add(addGrid);
 
             // Members Action Strip
@@ -823,16 +808,6 @@ namespace BIMIssueManager.AddIn.Presentation
             {
                 var presets = _presetRows.Select(r => r.Entry).Where(e => !string.IsNullOrWhiteSpace(e.RoleName)).ToList();
 
-                _memberPresetCombo.Items.Clear();
-                _memberPresetCombo.Items.Add(Loc.Text(
-                    "-- Pick Master Role Preset (" + presets.Count + ") or type manually --",
-                    "-- เลือกตำแหน่งมาตรฐาน (" + presets.Count + " ตำแหน่ง) หรือพิมพ์เพิ่มเอง --"));
-                foreach (var p in presets)
-                {
-                    _memberPresetCombo.Items.Add(p.RoleName + " — " + p.DepartmentName + " [" + p.DisciplineCode + "]");
-                }
-                _memberPresetCombo.SelectedIndex = 0;
-
                 var roleText = _addRoleBox.Text;
                 _addRoleBox.Items.Clear();
                 foreach (var p in presets)
@@ -851,34 +826,6 @@ namespace BIMIssueManager.AddIn.Presentation
                     _addDeptBox.Items.Add(d);
                 }
                 _addDeptBox.Text = deptText;
-            }
-            finally
-            {
-                _suppressPresetAutoFill = false;
-            }
-        }
-
-        private void MemberPresetCombo_SelectedIndexChanged(object sender, EventArgs e)
-        {
-            if (_suppressPresetAutoFill || _memberPresetCombo.SelectedIndex <= 0)
-            {
-                return;
-            }
-
-            var presets = _presetRows.Select(r => r.Entry).Where(p => !string.IsNullOrWhiteSpace(p.RoleName)).ToList();
-            var idx = _memberPresetCombo.SelectedIndex - 1;
-            if (idx < 0 || idx >= presets.Count)
-            {
-                return;
-            }
-
-            var chosen = presets[idx];
-            _suppressPresetAutoFill = true;
-            try
-            {
-                _addRoleBox.Text = chosen.RoleName;
-                _addDeptBox.Text = chosen.DepartmentName;
-                _addCodeBox.Text = chosen.DisciplineCode;
             }
             finally
             {
@@ -948,7 +895,6 @@ namespace BIMIssueManager.AddIn.Presentation
             _addDeptBox.Text = string.Empty;
             _addCodeBox.Clear();
             _addWinUserBox.Clear();
-            _memberPresetCombo.SelectedIndex = 0;
             _addNameBox.Focus();
             UpdateStatusBar();
         }
