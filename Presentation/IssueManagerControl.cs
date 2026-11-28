@@ -4727,10 +4727,6 @@ namespace BIMIssueManager.AddIn.Presentation
 
             _toolsMenu.Items.Add(new ToolStripSeparator());
 
-            var renumberItem = _toolsMenu.Items.Add(Loc.Get("Menu.Tools.Renumber"));
-            renumberItem.ToolTipText = Loc.Get("Tip.Tools.Renumber");
-            renumberItem.Click += RenumberButton_Click;
-
             var templatesItem = _toolsMenu.Items.Add(Loc.Get("Menu.Tools.Templates"));
             templatesItem.ToolTipText = Loc.Get("Tip.Tools.Templates");
             templatesItem.Click += (sender, args) => OpenTemplateManagerDialog();
@@ -5618,62 +5614,6 @@ namespace BIMIssueManager.AddIn.Presentation
             finally
             {
                 _openModalDialogCount = Math.Max(0, _openModalDialogCount - 1);
-            }
-        }
-
-        private void RenumberButton_Click(object sender, EventArgs e)
-        {
-            try
-            {
-                var confirmation = MessageBox.Show(
-                    this,
-                    Loc.Text(
-                        "Renumber every issue as ISSUE-001, ISSUE-002, ... in creation order?",
-                        "เรียงเลขประเด็นใหม่ทั้งหมดเป็น ISSUE-001, ISSUE-002, ... ตามลำดับการสร้างหรือไม่?")
-                        + Environment.NewLine
-                        + Environment.NewLine
-                        + Loc.Text(
-                            "Issue numbers will change, so references in e-mails, Excel files or BCF topics may point to a different number. Attached images and history are kept, but saved viewpoints keep their current names.",
-                            "หมายเลขประเด็นจะเปลี่ยนไป ดังนั้นการอ้างอิงในอีเมล ไฟล์ Excel หรือ BCF อาจไม่ตรงกับเลขใหม่ ส่วนรูปภาพแนบและประวัติจะยังคงอยู่ และ Saved Viewpoints จะยังคงใช้ชื่อเดิม"),
-                    Loc.Text("Renumber issues", "เรียงเลขประเด็นใหม่"),
-                    MessageBoxButtons.YesNo,
-                    MessageBoxIcon.Warning);
-                if (confirmation != DialogResult.Yes)
-                {
-                    return;
-                }
-
-                RunStorageAction(() =>
-                {
-                    var changed = _database.RenumberIssues();
-                    ReloadIssues();
-                    if (changed > 0)
-                    {
-                        _oneDriveSyncCoordinator?.MarkLocalDirtyAndSchedulePush();
-                    }
-                    MessageBox.Show(
-                        this,
-                        changed == 0
-                            ? Loc.Text(
-                                "The issue numbers are already ISSUE-001 and up, in order.",
-                                "หมายเลขประเด็นเรียงตามลำดับตั้งแต่ ISSUE-001 ถูกต้องอยู่แล้ว")
-                            : Loc.TextFormat(
-                                "Renumbered {0} issue(s). The list now starts at ISSUE-001.",
-                                "เรียงเลขประเด็นใหม่แล้ว {0} รายการ รายการจะเริ่มต้นที่ ISSUE-001",
-                                changed),
-                        Loc.Get("Common.AppTitle"),
-                        MessageBoxButtons.OK,
-                        MessageBoxIcon.Information);
-                });
-            }
-            catch (Exception exception)
-            {
-                MessageBox.Show(
-                    this,
-                    Loc.TextFormat("An error occurred while renumbering issues: {0}", "เกิดข้อผิดพลาดระหว่างการเรียงเลขประเด็น: {0}", exception.Message),
-                    Loc.Get("Common.AppTitle"),
-                    MessageBoxButtons.OK,
-                    MessageBoxIcon.Error);
             }
         }
 

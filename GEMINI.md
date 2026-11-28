@@ -36,27 +36,28 @@ Whenever adding, updating, or refactoring **any interactive button, split-button
   - `ContextMenuStrip` dropdown menus (`Tools`, `Import`, `Export`, `Overflow`, etc.) MUST attach `UiTheme.AttachMenuRichToolTips(menu)` and set `item.ToolTipText = Loc.Get("Tip....")` on every clickable `ToolStripItem`.
   - Always escape literal `&` as `&&` in `ToolStripItem.Text` (or set `UseMnemonic = false` on `Button`/`Label`) so `&` is never swallowed as a WinForms keyboard mnemonic.
 
-## Mandatory Versioning & About Release Notes Rule (All Models)
+## Mandatory Versioning & Release Notes Rule (All Models)
 
-Follow this 4-digit versioning (`vX.Y.Z.N` = `Major.Minor.Patch.Build`) and `About` changelog policy across all builds in this workspace, keeping `BIMIssueManager.AddIn.csproj`, `Revit/BIMIssueManager.Revit.csproj`, and installer filenames synchronized:
+Follow this 4-digit versioning (`vX.Y.Z.N` = `Major.Minor.Patch.Build`) and Release Notes policy across all builds in this workspace, keeping `BIMIssueManager.AddIn.csproj`, `Revit/BIMIssueManager.Revit.csproj`, `Presentation/AboutForm.cs`, `CHANGELOG.md`, and installer filenames synchronized:
 
 ### Version Increment Matrix (`vX.Y.Z.N`)
 
-| Position | Name | When to Bump | Reset Rule | Examples | Update `About`? |
+| Position | Name | When to Bump | Reset Rule | Examples | Update Release Notes? |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| **`X`** (1st) | **Major** | Major architecture shift, new host platform/ecosystem, full UI/sync redesign, or breaking data/sync format change incompatible with prior major series | Reset `Y`, `Z`, `N` to `0` (`3.2.5.0` → `4.0.0.0`) | `v3.0.0.0` (Revit Add-in + OneDrive `.bimsync` + SQLite Schema v19) | Yes |
-| **`Y`** (2nd) | **Minor** | Significant new module, major end-to-end feature/workflow, or new SQLite schema migration while remaining backward-compatible within the major series | Reset `Z`, `N` to `0` (`3.2.5.0` → `3.3.0.0`) | `v3.1.0.0` (Actor Tracking + Schema v20), `v3.2.0.0` (Team Directory & Role Presets Sync) | Yes |
-| **`Z`** (3rd) | **Patch / Feature Update** | Meaningful enhancements to existing features, smaller standalone capabilities (e.g., toolbar/permissions/activity center), or **finalizing a verified release** that consolidates a cycle of `.1`–`.N` bug-fix builds | Reset `N` to `0` (`3.2.4.4` → `3.2.5.0`) | `v3.2.2.0` (Team Admin), `v3.2.3.0` (Team Activity Center), `v3.2.4.0`, `v3.2.5.0` | Yes (consolidate `.1`–`.N`) |
-| **`N`** (4th) | **Build / Bug-Fix Sub-Version** | Incremental bug-fix iterations, targeted defect fixes during testing, or interim test builds so each build clearly tracks which defect was addressed | Increment `N` by `+1` (`3.2.5.0` → `3.2.5.1` → `3.2.5.2`) | `v3.2.4.1`–`v3.2.4.4` (Pick 3D pin, Element ID, Zoom 3D, Update-pin sync fixes) | **No** (wait for `.0` release) |
+| **`X`** (1st) | **Major** | Major architecture shift, new host platform/ecosystem, full UI/sync redesign, or breaking data/sync format change incompatible with prior major series | Reset `Y`, `Z`, `N` to `0` (`3.2.5.0` → `4.0.0.0`) | `v3.0.0.0` (Revit Add-in + OneDrive `.bimsync` + SQLite Schema v19) | **Yes** (`AboutForm.cs` + `CHANGELOG.md`) |
+| **`Y`** (2nd) | **Minor** | Significant new module, major end-to-end feature/workflow, or new SQLite schema migration while remaining backward-compatible within the major series | Reset `Z`, `N` to `0` (`3.2.5.0` → `3.3.0.0`) | `v3.1.0.0` (Actor Tracking + Schema v20), `v3.2.0.0` (Team Directory & Role Presets Sync) | **Yes** (`AboutForm.cs` + `CHANGELOG.md`) |
+| **`Z`** (3rd) | **Patch / Feature Update** | Meaningful enhancements to existing features, smaller standalone capabilities (e.g., toolbar/permissions/activity center), or **finalizing a verified release** that consolidates a cycle of `.1`–`.N` bug-fix builds | Reset `N` to `0` (`3.2.4.4` → `3.2.5.0`) | `v3.2.2.0` (Team Admin), `v3.2.3.0` (Team Activity Center), `v3.2.4.0`, `v3.2.5.0` | **Yes** (`AboutForm.cs` + `CHANGELOG.md`) |
+| **`N`** (4th) | **Build / Bug-Fix Sub-Version** | Incremental bug-fix iterations, targeted defect fixes during testing, or interim test builds so each build clearly tracks which defect was addressed | Increment `N` by `+1` (`3.2.5.0` → `3.2.5.1` → `3.2.5.2`) | `v3.2.4.1`–`v3.2.4.4`, `v3.4.1.1` (cross-system fixes, UI & tooltip polish) | **Yes** (`AboutForm.cs` + `CHANGELOG.md`) |
 
-### About Release Notes Policy
+### Release Notes Policy (Mandatory on Every Version Change)
 
-- **4th Digit (`vX.Y.Z.N` where `N > 0`, e.g. `v3.2.4.1`, `v3.2.5.1`) — Bug-Fix / Sub-Version Builds**:
-  - Update `<Version>`, `<AssemblyVersion>`, `<FileVersion>`, and `<InformationalVersion>` in `BIMIssueManager.AddIn.csproj` and `Revit/BIMIssueManager.Revit.csproj`, and build the matching Unified Installer (add standalone Revit-Setup only if explicitly requested).
-  - **Do NOT add per-sub-version bullet points to [Presentation/AboutForm.cs](./Presentation/AboutForm.cs) (`BuildHighlightsText()`)** for intermediate `vX.Y.Z.N` (`N > 0`) builds unless explicitly requested by the user.
-- **Completed / Finalized Release (`vX.Y.Z.0`, e.g. `v3.2.5.0`, `v3.3.0.0`, `v4.0.0.0`) — Update `About`**:
-  - Update [Presentation/AboutForm.cs](./Presentation/AboutForm.cs) (`BuildHighlightsText()`, both English and Thai) **only when finalizing a completed, verified release version ending in `.0`**.
-  - Consolidate all verified features and fixes from the preceding `.1`..`.N` bug-fix iterations into one concise release highlight entry for that `.0` version.
+- **Every Version Change (`vX.Y.Z.N` — Major, Minor, Patch, OR 4th-Digit Build/Bug-Fix)**:
+  - Keep `<Version>`, `<AssemblyVersion>`, `<FileVersion>`, and `<InformationalVersion>` synchronized across `BIMIssueManager.AddIn.csproj` and `Revit/BIMIssueManager.Revit.csproj` (and matching installer filenames when built).
+  - **ALWAYS update and adjust Release Notes in BOTH**:
+    1. [Presentation/AboutForm.cs](./Presentation/AboutForm.cs) (`BuildHighlightsText()`, both English and Thai) — add or update the entry for the exact new version (`vX.Y.Z.N`) with concise, user-facing highlights of every feature, UI adjustment, or bug fix included in that version.
+    2. [CHANGELOG.md](./CHANGELOG.md) — update the latest version header, overview table, and detailed release notes section so `CHANGELOG.md` stays 100% synchronized with `AboutForm.cs` and the active build version.
+- **Finalized Release Consolidation (`vX.Y.Z.0`)**:
+  - When finalizing a `.0` release after a cycle of `.1`–`.N` sub-versions, consolidate or organize the release notes clearly so users see the complete milestone cleanly without stale or duplicated bullets.
 
 ## Mandatory Installer Build Rule (All Models)
 
