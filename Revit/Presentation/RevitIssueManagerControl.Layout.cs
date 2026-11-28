@@ -721,9 +721,9 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
             var replyHost = new Panel
             {
                 Dock = DockStyle.Bottom,
-                Height = 52,
+                Height = 66,
                 BackColor = UiTheme.Surface,
-                Padding = new Padding(0, 5, 0, 0)
+                Padding = new Padding(0, 6, 0, 0)
             };
 
             _replyBox = new TextBox
@@ -739,7 +739,7 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
             var replyButtonsPanel = new Panel
             {
                 Dock = DockStyle.Right,
-                Width = 148,
+                Width = 156,
                 Padding = new Padding(6, 0, 0, 0)
             };
 
@@ -747,20 +747,26 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
             {
                 Text = Loc.Get("Revit.AttachPhotoButton"),
                 Dock = DockStyle.Top,
-                Height = 22
+                Height = 28
             };
             UiTheme.StyleActionButton(_attachPhotoButton);
             _attachPhotoButton.AutoSize = false;
+            _attachPhotoButton.Padding = new Padding(8, 0, 8, 0);
+            _attachPhotoButton.TextAlign = ContentAlignment.MiddleCenter;
+            _attachPhotoButton.UseMnemonic = false;
             _attachPhotoButton.Click += (s, e) => OpenIssuePhotosDialog();
 
             _sendReplyButton = new Button
             {
                 Text = Loc.Get("Revit.SendReplyButton"),
                 Dock = DockStyle.Bottom,
-                Height = 23
+                Height = 28
             };
             UiTheme.StylePrimaryButton(_sendReplyButton);
             _sendReplyButton.AutoSize = false;
+            _sendReplyButton.Padding = new Padding(8, 0, 8, 0);
+            _sendReplyButton.TextAlign = ContentAlignment.MiddleCenter;
+            _sendReplyButton.UseMnemonic = false;
             _sendReplyButton.Click += (s, e) => SubmitReply();
 
             replyButtonsPanel.Controls.Add(_attachPhotoButton);

@@ -1,6 +1,6 @@
 # BIM Issue Manager — ประวัติการพัฒนาและฟีเจอร์ใหม่แต่ละเวอร์ชัน (Release Notes)
 
-เอกสารสรุปรายละเอียดฟีเจอร์ใหม่และการอัปเกรดโครงสร้างฐานข้อมูล SQLite ของปลั๊กอิน **BIM Issue Manager** สำหรับ **Autodesk Navisworks Manage 2027 & Autodesk Revit 2025–2027** ตั้งแต่เวอร์ชัน `1.0.0.0` จนถึงเวอร์ชันล่าสุด `3.6.0.1`
+เอกสารสรุปรายละเอียดฟีเจอร์ใหม่และการอัปเกรดโครงสร้างฐานข้อมูล SQLite ของปลั๊กอิน **BIM Issue Manager** สำหรับ **Autodesk Navisworks Manage 2027 & Autodesk Revit 2025–2027** ตั้งแต่เวอร์ชัน `1.0.0.0` จนถึงเวอร์ชันล่าสุด `3.6.0.2`
 
 ---
 
@@ -8,6 +8,7 @@
 
 | Version | ไฮไลต์หลัก | Schema | ตัวติดตั้ง (Installer) |
 |---|---|---:|---|
+| **v3.6.0.2** | **Revit Reply Button Clipping Fix**: เพิ่มความสูงแถบตอบกลับ (`replyHost`) ฝั่ง Revit เป็น `66px` และตั้งปุ่ม `+ Photo (After)` / `Send Reply` สูง `28px` เท่ากัน (`Padding(8,0,8,0)`, `MiddleCenter`, `UseMnemonic=false`) แก้ปัญหาขอบบนตัวอักษรขาดทั้ง EN และ TH | v21 | `BIMIssueManager-Setup-3.6.0.2.exe` |
 | **v3.6.0.1** | **Navisworks Ribbon About Button**: ย้ายปุ่ม **About BIM Issue Manager** ออกจากเมนู `☰ Tools` ไปวางบนแท็บ Ribbon **`BIM Issue Manager` → กลุ่ม `Info`** พร้อมไอคอน UiTheme ขนาด 16×16 / 32×32 เปิดดูข้อมูลเวอร์ชัน สถานะฐานข้อมูล คู่มือ และ Changelog ได้ทันทีแม้ก่อนเปิด DockPane | v21 | `BIMIssueManager-Setup-3.6.0.1.exe` |
 | **v3.6.0.0** | **Explicit Before / After Image Role Tagging (Option B)**: คอลัมน์ `ImageRole` (`Before`/`After`/None) บน **SQLite Schema v21**, Auto-tag รูปแรกเป็น `Before` / รูปถัดไปเป็น `After`, ป้ายสี `BEFORE` / `AFTER ✓` + ปุ่ม `Set Before` / `Set After` + ป้าย `Capture After` / `Attach After Photo` แบบ Smart Dynamic Label ทั้ง **Navisworks และ Revit**, `.bimsync` Role Sync (รองรับไฟล์เก่า), และการจับคู่ Before/After ตรงกันทุกปลายทาง (`Compare` / `Visual Report` / `Meeting Pack`) | v21 | `BIMIssueManager-Setup-3.6.0.0.exe` |
 | **v3.5.0.0** | **BIM Meeting Pack Complete Overhaul (6 Upgrades)**: 1-Click Advance Next Meeting Rollover + Undo, Excel AutoFilter & Print-Ready PDF (`_xlnm.Print_Titles` + Page X of Y), Issue Scope Filter + 6-Sheet Picker + Priority/Watchers/Before-After Photos, Week-over-Week Delta + Native Excel Bar/Line KPI Chart (Sheet 6), Attendees Team Directory Sync + Role Dropdown (`Auto Dept`) + Rich Hover Tooltips, และ One-Click Bundle Export (LINE/Teams Action Digest + Split Excel ตาม Role/Department) | v20 | `BIMIssueManager-Setup-3.5.0.0.exe` |
@@ -48,6 +49,11 @@
 ---
 
 ## รายละเอียดแต่ละเวอร์ชัน
+
+### **v3.6.0.2** (2026-11-28) — Revit Reply Button Vertical Clipping Fix
+- **ปรับความสูงและ Padding ปุ่มแนบรูป/ส่งคำตอบ (`RevitIssueManagerControl.Layout.cs`)**:
+  - เพิ่มความสูง `replyHost` จาก `52px` เป็น `66px` (`Padding(0, 6, 0, 0)`) และขยายความกว้าง `replyButtonsPanel` เป็น `156px`
+  - ปรับ `_attachPhotoButton` (`+ Photo` / `+ Photo (After)`) และ `_sendReplyButton` (`Send Reply`) ให้สูงเท่ากันที่ `28px` พร้อม `Padding(8, 0, 8, 0)`, `TextAlign = ContentAlignment.MiddleCenter` และ `UseMnemonic = false` เพื่อไม่ให้ตัวอักษรด้านบนถูกตัดทั้งภาษาอังกฤษและภาษาไทย
 
 ### **v3.6.0.1** (2026-11-28) — Navisworks Ribbon About Button
 - **ย้าย `About BIM Issue Manager` ไปไว้บนแถบ Ribbon (`BIMIssueManagerRibbon.xaml`, `BIMIssueManagerPlugin.cs`, `IssueManagerControl.cs`)**:
