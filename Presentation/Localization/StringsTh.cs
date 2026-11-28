@@ -630,7 +630,7 @@ namespace BIMIssueManager.AddIn.Presentation.Localization
                 ["Settings.UserDisplayNameLabel"] = "ชื่อที่แสดง (Display name)",
                 ["Settings.UserDisplayNameHint"] = "ชื่อที่จะถูกบันทึก: '{0}' (เว้นว่างเพื่อใช้ชื่อ Windows '{1}')",
                 ["Settings.UserEmailLabel"] = "อีเมล (Email)",
-                ["Settings.UserRoleLabel"] = "ตำแหน่ง (เลือกตั้งต้น หรือพิมพ์เพิ่ม)",
+                ["Settings.UserRoleLabel"] = "ตำแหน่ง (Role)",
                 ["Settings.UserDeptLabel"] = "หน่วยงาน / ฝ่าย",
                 ["Settings.UserCodeLabel"] = "รหัสฝ่าย (Code)",
                 ["Settings.WinUserLabel"] = "Windows User",
@@ -1151,7 +1151,14 @@ namespace BIMIssueManager.AddIn.Presentation.Localization
                 ["Tip.Export.ExcelTemplate"] = "ดาวน์โหลดเทมเพลต Excel\nบันทึกไฟล์ .xlsx เปล่าที่มีหัวคอลัมน์มาตรฐานและ Custom Fields พร้อมใช้งานสำหรับกรอกประเด็นเพิ่มภายนอก",
 
                 ["Tip.Revit.OpenSyncFolder"] = "เปิดโฟลเดอร์ Sync ของทีม\nเปิดโฟลเดอร์ OneDrive / .bimsync ที่เชื่อมต่ออยู่ด้วย Windows Explorer",
-                ["Tip.Revit.ReviewConflicts"] = "ตรวจสอบข้อมูลขัดแย้ง (Conflicts)\nเปิดดูและเลือกตัดสินกรณีข้อมูลใน Revit ชนกับอัปเดตล่าสุดจากเพื่อนร่วมทีม"
+                ["Tip.Revit.ReviewConflicts"] = "ตรวจสอบข้อมูลขัดแย้ง (Conflicts)\nเปิดดูและเลือกตัดสินกรณีข้อมูลใน Revit ชนกับอัปเดตล่าสุดจากเพื่อนร่วมทีม",
+
+                ["Tip.TeamDir.RoleInput"] = "ตำแหน่งมาตรฐาน (Dropdown)\nเลือกตำแหน่งจากแท็บ 2 (Master Role Presets) ระบบจะดึงหน่วยงานและ Code มาเติมให้อัตโนมัติ\n💡 เพิ่มหรือแก้ไขรายการ Role ได้ที่แท็บ 2",
+                ["Tip.TeamDir.DeptAuto"] = "หน่วยงาน / ฝ่าย (เติมอัตโนมัติ)\nดึงข้อมูลอัตโนมัติจากตำแหน่ง (Role) ที่เลือกไว้ในแท็บ 2",
+                ["Tip.TeamDir.CodeInput"] = "รหัสสายงาน (เติมอัตโนมัติ)\nรหัสย่อสำหรับป้ายชื่อและกลุ่ม Watcher เช่น BIM, MEP, ST, AR ซึ่งดึงอัตโนมัติจากตำแหน่ง (Role) ที่เลือกในแท็บ 2",
+                ["Tip.TeamDir.AddMember"] = "เพิ่มสมาชิกล่วงหน้าเข้าทำเนียบ\nเพิ่มรายชื่อสมาชิกเข้าทำเนียบกลาง ช่อง Windows Account จะเว้นว่างไว้และผูกให้อัตโนมัติเมื่อเจ้าตัวเปิดใช้งานด้วย Email หรือ Display Name ที่ตรงกัน",
+                ["Tip.TeamDir.UnlinkPc"] = "ปลดการผูกเครื่องคอมพิวเตอร์ (Unlink PC)\nล้างค่า Windows Account ที่ผูกไว้ออกจากแถวที่เลือก เพื่อให้เครื่องใหม่เข้ามาผูกอัตโนมัติได้เมื่อเปลี่ยนคอมพิวเตอร์\n💡 ป้องกันไม่ให้ปลดผูกเครื่องตัวเองที่ใช้งานอยู่",
+                ["Tip.TeamDir.RemoveMember"] = "ลบสมาชิกที่เลือก\nนำรายชื่อสมาชิกที่เลือกออกจากทำเนียบทีมกลาง\n💡 ต้องมี Team Admin เหลืออย่างน้อย 1 คนเสมอ"
             };
     }
 }

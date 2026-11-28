@@ -630,7 +630,7 @@ namespace BIMIssueManager.AddIn.Presentation.Localization
                 ["Settings.UserDisplayNameLabel"] = "Display name",
                 ["Settings.UserDisplayNameHint"] = "Recorded actor: '{0}' (leave blank to use Windows account '{1}')",
                 ["Settings.UserEmailLabel"] = "Email",
-                ["Settings.UserRoleLabel"] = "Role (Preset or custom)",
+                ["Settings.UserRoleLabel"] = "Role",
                 ["Settings.UserDeptLabel"] = "Department / Team",
                 ["Settings.UserCodeLabel"] = "Code",
                 ["Settings.WinUserLabel"] = "Windows User",
@@ -1151,7 +1151,14 @@ namespace BIMIssueManager.AddIn.Presentation.Localization
                 ["Tip.Export.ExcelTemplate"] = "Download Excel Import Template\nSave a clean blank .xlsx workbook pre-formatted with standard headers and active Custom Fields for external team entry.",
 
                 ["Tip.Revit.OpenSyncFolder"] = "Open Shared Sync Folder\nOpen the connected OneDrive / shared .bimsync channel folder in Windows Explorer.",
-                ["Tip.Revit.ReviewConflicts"] = "Review Sync Conflicts\nInspect and resolve pending field conflicts between your local Revit edits and incoming teammate changes."
+                ["Tip.Revit.ReviewConflicts"] = "Review Sync Conflicts\nInspect and resolve pending field conflicts between your local Revit edits and incoming teammate changes.",
+
+                ["Tip.TeamDir.RoleInput"] = "Standard Role (Dropdown)\nPick a standard Role from Tab 2 (Master Role Presets). Department and Discipline Code populate automatically.\n💡 Manage or add Roles in Tab 2",
+                ["Tip.TeamDir.DeptAuto"] = "Department (Auto-Filled)\nAutomatically populated from the selected Role preset in Tab 2.",
+                ["Tip.TeamDir.CodeInput"] = "Discipline Code (Auto-Filled)\nShort discipline tag automatically populated from the selected Role preset in Tab 2 (e.g., BIM, MEP, ST, AR).",
+                ["Tip.TeamDir.AddMember"] = "Add Team Member\nPre-register a team member into the directory. Their Windows Account stays empty and auto-links on first login matching their Email or Display Name.",
+                ["Tip.TeamDir.UnlinkPc"] = "Unlink Windows Account\nClear the bound PC Windows Account from selected member(s) so they can auto-link cleanly when moving to a new computer.\n💡 Your own active PC row is protected from unlinking",
+                ["Tip.TeamDir.RemoveMember"] = "Remove Selected Member(s)\nDelete selected member rows from the shared Team Directory.\n💡 At least one Team Admin must remain"
             };
     }
 }

@@ -153,7 +153,7 @@ namespace BIMIssueManager.AddIn.Presentation
         private Label _selfRoleLabel;
         private ComboBox _selfRoleComboBox;
         private Label _selfDeptLabel;
-        private ComboBox _selfDeptComboBox;
+        private TextBox _selfDeptTextBox;
         private Label _selfCodeLabel;
         private TextBox _selfCodeTextBox;
         private Label _teamDirectoryCaptionLabel;
@@ -162,6 +162,7 @@ namespace BIMIssueManager.AddIn.Presentation
         private DataGridView _teamReadOnlyGrid;
         private IList<RoleDirectoryEntry> _cachedRolePresets = new List<RoleDirectoryEntry>();
         private readonly string _teamSyncFolder;
+        private readonly ToolTip _toolTip = new ToolTip();
 
         public AppSettings ResultSettings { get; private set; }
 
@@ -218,6 +219,7 @@ namespace BIMIssueManager.AddIn.Presentation
             Height = 716;
             DoubleBuffered = true;
             UiTheme.ApplyForm(this);
+            UiTheme.ConfigureRichToolTip(_toolTip);
 
             BuildLayout();
             LoadTeamDirectoryTabData();
@@ -229,6 +231,16 @@ namespace BIMIssueManager.AddIn.Presentation
                 _tabControl.SelectedIndex = _initialTabIndex;
             }
             UpdateResetButtonVisibilityAndText();
+        }
+
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing)
+            {
+                _toolTip?.Dispose();
+            }
+
+            base.Dispose(disposing);
         }
 
         private void BuildLayout()
@@ -408,10 +420,16 @@ namespace BIMIssueManager.AddIn.Presentation
                 next.AutoSaveEditorDraft = _selectedAutoSaveEditorDraft;
                 next.UserDisplayName = (_teamDisplayNameTextBox?.Text ?? _selectedUserDisplayName ?? string.Empty).Trim();
                 next.UserEmail = (_selfEmailTextBox?.Text ?? _selectedUserEmail ?? string.Empty).Trim();
-                next.UserRole = (_selfRoleComboBox?.Text ?? _selectedUserRole ?? string.Empty).Trim();
-                next.UserDepartment = (_selfDeptComboBox?.Text ?? _selectedUserDepartment ?? string.Empty).Trim();
+                next.UserRole = (_selfRoleComboBox?.SelectedItem as string ?? _selfRoleComboBox?.Text ?? _selectedUserRole ?? string.Empty).Trim();
+                next.UserDepartment = (_selfDeptTextBox?.Text ?? _selectedUserDepartment ?? string.Empty).Trim();
                 next.UserDisciplineCode = (_selfCodeTextBox?.Text ?? _selectedUserDisciplineCode ?? string.Empty).Trim().ToUpperInvariant();
-                if (string.IsNullOrWhiteSpace(next.UserDisciplineCode) && !string.IsNullOrWhiteSpace(next.UserRole))
+                if (MeetingStandardDirectory.TryFindPresetByRole(next.UserRole, _cachedRolePresets, out var matchedPreset))
+                {
+                    next.UserRole = matchedPreset.RoleName;
+                    next.UserDepartment = matchedPreset.DepartmentName;
+                    next.UserDisciplineCode = matchedPreset.DisciplineCode;
+                }
+                else if (string.IsNullOrWhiteSpace(next.UserDisciplineCode) && !string.IsNullOrWhiteSpace(next.UserRole))
                 {
                     next.UserDisciplineCode = MeetingStandardDirectory.InferDisciplineCode(next.UserRole, next.UserDepartment);
                 }
@@ -1541,32 +1559,38 @@ namespace BIMIssueManager.AddIn.Presentation
             {
                 Dock = DockStyle.Fill,
                 MaxLength = 16,
+                ReadOnly = true,
+                TabStop = false,
                 Margin = new Padding(0, 4, 0, 4),
                 Text = _selectedUserDisciplineCode ?? string.Empty
             };
             UiTheme.StyleInput(_selfCodeTextBox);
+            _selfCodeTextBox.BackColor = UiTheme.SurfaceAlt;
+            _selfCodeTextBox.ForeColor = UiTheme.Ink2;
 
             _selfRoleLabel = CreateTeamFormLabel();
             _selfRoleComboBox = new ComboBox
             {
                 Dock = DockStyle.Fill,
-                DropDownStyle = ComboBoxStyle.DropDown,
-                Margin = new Padding(0, 4, 10, 4),
-                Text = _selectedUserRole ?? string.Empty
+                DropDownStyle = ComboBoxStyle.DropDownList,
+                Margin = new Padding(0, 4, 10, 4)
             };
             UiTheme.StyleInput(_selfRoleComboBox);
             _selfRoleComboBox.SelectedIndexChanged += (s, e) => AutoFillSelfRoleFromPreset();
-            _selfRoleComboBox.TextChanged += (s, e) => AutoFillSelfRoleFromPreset();
 
             _selfDeptLabel = CreateTeamFormLabel();
-            _selfDeptComboBox = new ComboBox
+            _selfDeptTextBox = new TextBox
             {
                 Dock = DockStyle.Fill,
-                DropDownStyle = ComboBoxStyle.DropDown,
+                MaxLength = 160,
+                ReadOnly = true,
+                TabStop = false,
                 Margin = new Padding(0, 4, 0, 4),
                 Text = _selectedUserDepartment ?? string.Empty
             };
-            UiTheme.StyleInput(_selfDeptComboBox);
+            UiTheme.StyleInput(_selfDeptTextBox);
+            _selfDeptTextBox.BackColor = UiTheme.SurfaceAlt;
+            _selfDeptTextBox.ForeColor = UiTheme.Ink2;
 
             selfGrid.Controls.Add(_winUserLabel, 0, 0);
             selfGrid.Controls.Add(_winUserTextBox, 1, 0);
@@ -1579,7 +1603,7 @@ namespace BIMIssueManager.AddIn.Presentation
             selfGrid.Controls.Add(_selfRoleLabel, 0, 2);
             selfGrid.Controls.Add(_selfRoleComboBox, 1, 2);
             selfGrid.Controls.Add(_selfDeptLabel, 2, 2);
-            selfGrid.Controls.Add(_selfDeptComboBox, 3, 2);
+            selfGrid.Controls.Add(_selfDeptTextBox, 3, 2);
 
             selfContainer.Controls.Add(selfGrid, 0, 1);
 
@@ -1715,30 +1739,13 @@ namespace BIMIssueManager.AddIn.Presentation
             _updatingTeamControls = true;
             try
             {
-                _selfRoleComboBox.Items.Clear();
-                foreach (var p in _cachedRolePresets)
-                {
-                    if (p != null && !string.IsNullOrWhiteSpace(p.RoleName))
-                    {
-                        _selfRoleComboBox.Items.Add(p.RoleName);
-                    }
-                }
-
-                _selfDeptComboBox.Items.Clear();
-                foreach (var d in _cachedRolePresets
-                    .Select(p => p?.DepartmentName)
-                    .Where(d => !string.IsNullOrWhiteSpace(d))
-                    .Distinct(StringComparer.OrdinalIgnoreCase))
-                {
-                    _selfDeptComboBox.Items.Add(d);
-                }
+                var self = TeamDirectoryService.FindSelfMember(doc);
 
                 if (_winUserTextBox != null)
                 {
                     _winUserTextBox.Text = TeamDirectoryService.GetCurrentWindowsUser();
                 }
 
-                var self = TeamDirectoryService.FindSelfMember(doc);
                 if (self != null)
                 {
                     if (string.IsNullOrWhiteSpace(_teamDisplayNameTextBox.Text))
@@ -1747,9 +1754,66 @@ namespace BIMIssueManager.AddIn.Presentation
                         _selectedUserDisplayName = self.DisplayName;
                     }
                     if (string.IsNullOrWhiteSpace(_selfEmailTextBox.Text)) _selfEmailTextBox.Text = self.Email;
-                    if (string.IsNullOrWhiteSpace(_selfRoleComboBox.Text)) _selfRoleComboBox.Text = self.Role;
-                    if (string.IsNullOrWhiteSpace(_selfDeptComboBox.Text)) _selfDeptComboBox.Text = self.Department;
-                    if (string.IsNullOrWhiteSpace(_selfCodeTextBox.Text)) _selfCodeTextBox.Text = self.DisciplineCode;
+                }
+
+                var currentRole = (_selfRoleComboBox.SelectedItem as string ?? _selectedUserRole ?? string.Empty).Trim();
+                if (string.IsNullOrWhiteSpace(currentRole) && self != null)
+                {
+                    currentRole = (self.Role ?? string.Empty).Trim();
+                }
+
+                _selfRoleComboBox.Items.Clear();
+                foreach (var p in _cachedRolePresets)
+                {
+                    if (p != null && !string.IsNullOrWhiteSpace(p.RoleName) && !_selfRoleComboBox.Items.Contains(p.RoleName.Trim()))
+                    {
+                        _selfRoleComboBox.Items.Add(p.RoleName.Trim());
+                    }
+                }
+
+                if (!string.IsNullOrWhiteSpace(currentRole))
+                {
+                    if (MeetingStandardDirectory.TryFindPresetByRole(currentRole, _cachedRolePresets, out var matchedPreset))
+                    {
+                        var idx = _selfRoleComboBox.Items.IndexOf(matchedPreset.RoleName.Trim());
+                        if (idx < 0)
+                        {
+                            idx = _selfRoleComboBox.Items.Add(matchedPreset.RoleName.Trim());
+                        }
+                        _selfRoleComboBox.SelectedIndex = idx;
+                        _selfDeptTextBox.Text = matchedPreset.DepartmentName;
+                        _selfCodeTextBox.Text = matchedPreset.DisciplineCode;
+                    }
+                    else
+                    {
+                        // Preserve legacy/custom role if not found in current presets
+                        var idx = _selfRoleComboBox.Items.IndexOf(currentRole);
+                        if (idx < 0)
+                        {
+                            idx = _selfRoleComboBox.Items.Add(currentRole);
+                        }
+                        _selfRoleComboBox.SelectedIndex = idx;
+                        if (string.IsNullOrWhiteSpace(_selfDeptTextBox.Text) && self != null)
+                        {
+                            _selfDeptTextBox.Text = self.Department;
+                        }
+                        if (string.IsNullOrWhiteSpace(_selfCodeTextBox.Text) && self != null)
+                        {
+                            _selfCodeTextBox.Text = self.DisciplineCode;
+                        }
+                    }
+                }
+                else
+                {
+                    _selfRoleComboBox.SelectedIndex = -1;
+                    if (string.IsNullOrWhiteSpace(_selfDeptTextBox.Text) && self != null)
+                    {
+                        _selfDeptTextBox.Text = self.Department;
+                    }
+                    if (string.IsNullOrWhiteSpace(_selfCodeTextBox.Text) && self != null)
+                    {
+                        _selfCodeTextBox.Text = self.DisciplineCode;
+                    }
                 }
 
                 if (_teamReadOnlyGrid != null)
@@ -1781,21 +1845,27 @@ namespace BIMIssueManager.AddIn.Presentation
                 return;
             }
 
-            if (MeetingStandardDirectory.TryFindPresetByRole(
-                    _selfRoleComboBox?.Text,
-                    _cachedRolePresets,
-                    out var matched))
+            var selectedRole = (_selfRoleComboBox?.SelectedItem as string ?? string.Empty).Trim();
+            _updatingTeamControls = true;
+            try
             {
-                _updatingTeamControls = true;
-                try
+                if (MeetingStandardDirectory.TryFindPresetByRole(
+                        selectedRole,
+                        _cachedRolePresets,
+                        out var matched))
                 {
-                    if (_selfDeptComboBox != null) _selfDeptComboBox.Text = matched.DepartmentName;
+                    if (_selfDeptTextBox != null) _selfDeptTextBox.Text = matched.DepartmentName;
                     if (_selfCodeTextBox != null) _selfCodeTextBox.Text = matched.DisciplineCode;
                 }
-                finally
+                else if (string.IsNullOrWhiteSpace(selectedRole))
                 {
-                    _updatingTeamControls = false;
+                    if (_selfDeptTextBox != null) _selfDeptTextBox.Clear();
+                    if (_selfCodeTextBox != null) _selfCodeTextBox.Clear();
                 }
+            }
+            finally
+            {
+                _updatingTeamControls = false;
             }
         }
 
@@ -2437,6 +2507,9 @@ namespace BIMIssueManager.AddIn.Presentation
             if (_selfRoleLabel != null) _selfRoleLabel.Text = dict["Settings.UserRoleLabel"];
             if (_selfDeptLabel != null) _selfDeptLabel.Text = dict["Settings.UserDeptLabel"];
             if (_selfCodeLabel != null) _selfCodeLabel.Text = dict["Settings.UserCodeLabel"];
+            if (_selfRoleComboBox != null) _toolTip.SetToolTip(_selfRoleComboBox, dict["Tip.TeamDir.RoleInput"]);
+            if (_selfDeptTextBox != null) _toolTip.SetToolTip(_selfDeptTextBox, dict["Tip.TeamDir.DeptAuto"]);
+            if (_selfCodeTextBox != null) _toolTip.SetToolTip(_selfCodeTextBox, dict["Tip.TeamDir.CodeInput"]);
             if (_teamDirectoryCaptionLabel != null) _teamDirectoryCaptionLabel.Text = dict["Settings.TabTeam"];
             if (_manageTeamButton != null) _manageTeamButton.Text = dict["Settings.ManageTeamButton"];
             if (_teamGovernanceHintLabel != null)

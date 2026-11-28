@@ -121,17 +121,18 @@ namespace BIMIssueManager.AddIn.Presentation
         private Label _bannerSubtitleLabel;
         private TabControl _tabs;
         private DataGridView _membersGrid;
+        private DataGridViewComboBoxColumn _memberRoleGridColumn;
         private DataGridView _presetsGrid;
 
         // Tab 1 Quick Add & Action controls
         private Panel _membersAddCard;
+        private Button _unlinkPcBtn;
         private Button _deleteMemberBtn;
         private TextBox _addNameBox;
         private TextBox _addEmailBox;
         private ComboBox _addRoleBox;
-        private ComboBox _addDeptBox;
+        private TextBox _addDeptBox;
         private TextBox _addCodeBox;
-        private TextBox _addWinUserBox;
 
         // Tab 2 Quick Add & Action controls
         private Panel _presetsAddCard;
@@ -144,6 +145,7 @@ namespace BIMIssueManager.AddIn.Presentation
 
         private Label _statusLabel;
         private bool _suppressPresetAutoFill;
+        private readonly ToolTip _toolTip = new ToolTip();
 
         public bool DirectorySaved { get; private set; }
         public IList<TeamMemberEntry> PickedMembers { get; private set; } = new List<TeamMemberEntry>();
@@ -161,11 +163,22 @@ namespace BIMIssueManager.AddIn.Presentation
             MinimumSize = new Size(880, 560);
             ClientSize = new Size(1060, 650);
             UiTheme.ApplyForm(this);
+            UiTheme.ConfigureRichToolTip(_toolTip);
 
             LoadFromDirectory();
             BuildLayout(initialTabIndex);
             RefreshPresetLookups();
             UpdateStatusBar();
+        }
+
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing)
+            {
+                _toolTip?.Dispose();
+            }
+
+            base.Dispose(disposing);
         }
 
         private void LoadFromDirectory()
@@ -386,46 +399,38 @@ namespace BIMIssueManager.AddIn.Presentation
                 RowCount = 2,
                 BackColor = UiTheme.Surface
             };
-            for (var c = 0; c < 5; c++)
-            {
-                addGrid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 20F));
-            }
+            addGrid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 24F));
+            addGrid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 24F));
+            addGrid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 22F));
+            addGrid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 22F));
+            addGrid.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 76F));
             addGrid.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
 
             addGrid.Controls.Add(CreateFieldCaption(Loc.Text("Display Name *", "ชื่อ-สกุล (Display Name) *")), 0, 0);
             addGrid.Controls.Add(CreateFieldCaption(Loc.Text("Email *", "อีเมล (Email) *")), 1, 0);
-            addGrid.Controls.Add(CreateFieldCaption(Loc.Text("Role (pick or type)", "ตำแหน่ง (เลือกหรือพิมพ์เพิ่ม)")), 2, 0);
-            addGrid.Controls.Add(CreateFieldCaption(Loc.Text("Department (pick or type)", "หน่วยงาน / ฝ่าย (เลือกหรือพิมพ์)")), 3, 0);
-            addGrid.Controls.Add(CreateFieldCaption(Loc.Text("Code / Win User", "Code และ Windows Account")), 4, 0);
-            addGrid.SetColumnSpan(addGrid.GetControlFromPosition(4, 0), 2);
+            addGrid.Controls.Add(CreateFieldCaption(Loc.Text("Role (Dropdown)", "ตำแหน่ง (เลือกจากรายการ)")), 2, 0);
+            addGrid.Controls.Add(CreateFieldCaption(Loc.Text("Department (Auto)", "หน่วยงาน / ฝ่าย (อัตโนมัติ)")), 3, 0);
+            addGrid.Controls.Add(CreateFieldCaption("Code"), 4, 0);
 
             _addNameBox = new TextBox { Dock = DockStyle.Fill, Margin = new Padding(0, 2, 6, 2) };
             _addEmailBox = new TextBox { Dock = DockStyle.Fill, Margin = new Padding(0, 2, 6, 2) };
-            _addRoleBox = new ComboBox { Dock = DockStyle.Fill, DropDownStyle = ComboBoxStyle.DropDown, Margin = new Padding(0, 2, 6, 2) };
-            _addDeptBox = new ComboBox { Dock = DockStyle.Fill, DropDownStyle = ComboBoxStyle.DropDown, Margin = new Padding(0, 2, 6, 2) };
+            _addRoleBox = new ComboBox { Dock = DockStyle.Fill, DropDownStyle = ComboBoxStyle.DropDownList, Margin = new Padding(0, 2, 6, 2) };
+            _addDeptBox = new TextBox { Dock = DockStyle.Fill, ReadOnly = true, TabStop = false, Margin = new Padding(0, 2, 6, 2) };
+            _addCodeBox = new TextBox { Dock = DockStyle.Fill, ReadOnly = true, TabStop = false, Margin = new Padding(0, 2, 6, 2) };
             UiTheme.StyleInput(_addNameBox);
             UiTheme.StyleInput(_addEmailBox);
             UiTheme.StyleInput(_addRoleBox);
             UiTheme.StyleInput(_addDeptBox);
-
-            _addRoleBox.TextChanged += (s, e) => AutoFillQuickAddFromRole();
-
-            var codeAndWinPanel = new TableLayoutPanel
-            {
-                Dock = DockStyle.Fill,
-                ColumnCount = 2,
-                RowCount = 1,
-                Margin = new Padding(0, 2, 6, 2)
-            };
-            codeAndWinPanel.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 56F));
-            codeAndWinPanel.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100F));
-
-            _addCodeBox = new TextBox { Dock = DockStyle.Fill, Margin = new Padding(0, 0, 4, 0) };
-            _addWinUserBox = new TextBox { Dock = DockStyle.Fill, Margin = Padding.Empty };
             UiTheme.StyleInput(_addCodeBox);
-            UiTheme.StyleInput(_addWinUserBox);
-            codeAndWinPanel.Controls.Add(_addCodeBox, 0, 0);
-            codeAndWinPanel.Controls.Add(_addWinUserBox, 1, 0);
+            _addDeptBox.BackColor = UiTheme.SurfaceAlt;
+            _addDeptBox.ForeColor = UiTheme.Ink2;
+            _addCodeBox.BackColor = UiTheme.SurfaceAlt;
+            _addCodeBox.ForeColor = UiTheme.Ink2;
+            _toolTip.SetToolTip(_addRoleBox, Loc.Get("Tip.TeamDir.RoleInput"));
+            _toolTip.SetToolTip(_addDeptBox, Loc.Get("Tip.TeamDir.DeptAuto"));
+            _toolTip.SetToolTip(_addCodeBox, Loc.Get("Tip.TeamDir.CodeInput"));
+
+            _addRoleBox.SelectedIndexChanged += (s, e) => AutoFillQuickAddFromRole();
 
             var addMemberBtn = new Button
             {
@@ -435,12 +440,13 @@ namespace BIMIssueManager.AddIn.Presentation
             UiTheme.StylePrimaryButton(addMemberBtn);
             UiTheme.AlignButtonRow(addMemberBtn);
             addMemberBtn.Click += AddMemberBtn_Click;
+            _toolTip.SetToolTip(addMemberBtn, Loc.Get("Tip.TeamDir.AddMember"));
 
             addGrid.Controls.Add(_addNameBox, 0, 1);
             addGrid.Controls.Add(_addEmailBox, 1, 1);
             addGrid.Controls.Add(_addRoleBox, 2, 1);
             addGrid.Controls.Add(_addDeptBox, 3, 1);
-            addGrid.Controls.Add(codeAndWinPanel, 4, 1);
+            addGrid.Controls.Add(_addCodeBox, 4, 1);
             addGrid.Controls.Add(addMemberBtn, 5, 1);
             _membersAddCard.Controls.Add(addGrid);
 
@@ -468,14 +474,21 @@ namespace BIMIssueManager.AddIn.Presentation
                 toolbar.Controls.Add(uncheckAllBtn);
             }
 
+            _unlinkPcBtn = new Button { Text = Loc.Text("Unlink PC", "ปลดผูกเครื่อง (Unlink PC)"), Margin = new Padding(0, 0, 6, 0) };
             _deleteMemberBtn = new Button { Text = Loc.Text("Remove Selected Row(s)", "ลบสมาชิกที่เลือก") };
+            UiTheme.StyleActionButton(_unlinkPcBtn);
             UiTheme.StyleDangerButton(_deleteMemberBtn);
-            UiTheme.AlignButtonRow(_deleteMemberBtn);
+            UiTheme.AlignButtonRow(_unlinkPcBtn, _deleteMemberBtn);
+            _unlinkPcBtn.Click += (s, e) => UnlinkSelectedMembersPc();
             _deleteMemberBtn.Click += (s, e) => RemoveSelectedMembers();
+            _toolTip.SetToolTip(_unlinkPcBtn, Loc.Get("Tip.TeamDir.UnlinkPc"));
+            _toolTip.SetToolTip(_deleteMemberBtn, Loc.Get("Tip.TeamDir.RemoveMember"));
+            toolbar.Controls.Add(_unlinkPcBtn);
             toolbar.Controls.Add(_deleteMemberBtn);
 
             // Members Grid
             _membersGrid = CreateGrid(_memberRows);
+            _membersGrid.DataError += (s, e) => { e.ThrowException = false; };
             if (_allowPick)
             {
                 _membersGrid.Columns.Add(new DataGridViewCheckBoxColumn
@@ -501,26 +514,34 @@ namespace BIMIssueManager.AddIn.Presentation
                 FillWeight = 20F,
                 MinimumWidth = 130
             });
-            _membersGrid.Columns.Add(new DataGridViewTextBoxColumn
+            _memberRoleGridColumn = new DataGridViewComboBoxColumn
             {
                 DataPropertyName = nameof(MemberGridRow.Role),
                 HeaderText = Loc.Text("Role", "ตำแหน่ง (Role)"),
                 FillWeight = 19F,
-                MinimumWidth = 120
-            });
+                MinimumWidth = 130,
+                FlatStyle = FlatStyle.Flat,
+                DisplayStyle = DataGridViewComboBoxDisplayStyle.DropDownButton
+            };
+            PopulateMemberRoleGridColumnItems();
+            _membersGrid.Columns.Add(_memberRoleGridColumn);
             _membersGrid.Columns.Add(new DataGridViewTextBoxColumn
             {
                 DataPropertyName = nameof(MemberGridRow.Department),
                 HeaderText = Loc.Text("Department", "หน่วยงาน / ฝ่าย"),
                 FillWeight = 21F,
-                MinimumWidth = 130
+                MinimumWidth = 130,
+                ReadOnly = true,
+                DefaultCellStyle = new DataGridViewCellStyle { ForeColor = UiTheme.Ink2 }
             });
             _membersGrid.Columns.Add(new DataGridViewTextBoxColumn
             {
                 DataPropertyName = nameof(MemberGridRow.DisciplineCode),
                 HeaderText = "Code",
                 Width = 68,
-                AutoSizeMode = DataGridViewAutoSizeColumnMode.None
+                AutoSizeMode = DataGridViewAutoSizeColumnMode.None,
+                ReadOnly = true,
+                DefaultCellStyle = new DataGridViewCellStyle { ForeColor = UiTheme.Ink2 }
             });
             _membersGrid.Columns.Add(new DataGridViewCheckBoxColumn
             {
@@ -534,7 +555,9 @@ namespace BIMIssueManager.AddIn.Presentation
                 DataPropertyName = nameof(MemberGridRow.WindowsUser),
                 HeaderText = "Windows Account",
                 FillWeight = 15F,
-                MinimumWidth = 110
+                MinimumWidth = 110,
+                ReadOnly = true,
+                DefaultCellStyle = new DataGridViewCellStyle { ForeColor = UiTheme.Ink3 }
             });
             _membersGrid.Columns.Add(new DataGridViewTextBoxColumn
             {
@@ -542,7 +565,8 @@ namespace BIMIssueManager.AddIn.Presentation
                 HeaderText = Loc.Text("Source", "ที่มา"),
                 Width = 90,
                 ReadOnly = true,
-                AutoSizeMode = DataGridViewAutoSizeColumnMode.None
+                AutoSizeMode = DataGridViewAutoSizeColumnMode.None,
+                DefaultCellStyle = new DataGridViewCellStyle { ForeColor = UiTheme.Ink3 }
             });
 
             _membersGrid.RowPrePaint += (s, e) =>
@@ -571,14 +595,20 @@ namespace BIMIssueManager.AddIn.Presentation
                     return;
                 }
 
+                if (prop == nameof(MemberGridRow.Department)
+                    || prop == nameof(MemberGridRow.DisciplineCode)
+                    || prop == nameof(MemberGridRow.WindowsUser)
+                    || prop == nameof(MemberGridRow.RegisteredVia))
+                {
+                    e.Cancel = true;
+                    return;
+                }
+
                 if (!_isCurrentUserAdmin)
                 {
                     var isSelf = !string.IsNullOrWhiteSpace(row.WindowsUser)
                         && TeamDirectoryService.MatchesWindowsUser(row.WindowsUser, _currentWindowsUser);
-                    if (!isSelf
-                        || prop == nameof(MemberGridRow.IsAdmin)
-                        || prop == nameof(MemberGridRow.WindowsUser)
-                        || prop == nameof(MemberGridRow.RegisteredVia))
+                    if (!isSelf || prop == nameof(MemberGridRow.IsAdmin))
                     {
                         e.Cancel = true;
                     }
@@ -600,7 +630,9 @@ namespace BIMIssueManager.AddIn.Presentation
             };
             _membersGrid.CurrentCellDirtyStateChanged += (s, e) =>
             {
-                if (_membersGrid.IsCurrentCellDirty && _membersGrid.CurrentCell is DataGridViewCheckBoxCell)
+                if (_membersGrid.IsCurrentCellDirty
+                    && (_membersGrid.CurrentCell is DataGridViewCheckBoxCell
+                        || _membersGrid.CurrentCell is DataGridViewComboBoxCell))
                 {
                     _membersGrid.CommitEdit(DataGridViewDataErrorContexts.Commit);
                 }
@@ -616,19 +648,9 @@ namespace BIMIssueManager.AddIn.Presentation
                         row.IsAdmin = true;
                         _membersGrid.Refresh();
                     }
-                    if (MeetingStandardDirectory.TryFindPresetByRole(
-                            row.Role,
-                            _presetRows.Select(p => p.Entry),
-                            out var matched))
+                    if (prop == nameof(MemberGridRow.Role))
                     {
-                        if (string.IsNullOrWhiteSpace(row.Department))
-                        {
-                            row.Department = matched.DepartmentName;
-                        }
-                        if (string.IsNullOrWhiteSpace(row.DisciplineCode) || row.DisciplineCode == "GEN")
-                        {
-                            row.DisciplineCode = matched.DisciplineCode;
-                        }
+                        ApplyRoleDerivedFields(row);
                         _membersGrid.Refresh();
                     }
                     UpdateStatusBar();
@@ -754,6 +776,7 @@ namespace BIMIssueManager.AddIn.Presentation
                 if (e.RowIndex >= 0)
                 {
                     RefreshPresetLookups();
+                    SyncMembersDepartmentAndCodeFromPresets();
                     UpdateStatusBar();
                 }
             };
@@ -773,6 +796,11 @@ namespace BIMIssueManager.AddIn.Presentation
             if (_membersAddCard != null)
             {
                 _membersAddCard.Enabled = false;
+            }
+
+            if (_unlinkPcBtn != null)
+            {
+                _unlinkPcBtn.Enabled = false;
             }
 
             if (_deleteMemberBtn != null)
@@ -808,28 +836,151 @@ namespace BIMIssueManager.AddIn.Presentation
             {
                 var presets = _presetRows.Select(r => r.Entry).Where(e => !string.IsNullOrWhiteSpace(e.RoleName)).ToList();
 
-                var roleText = _addRoleBox.Text;
+                var selectedRole = (_addRoleBox.SelectedItem as string ?? string.Empty).Trim();
                 _addRoleBox.Items.Clear();
                 foreach (var p in presets)
                 {
-                    _addRoleBox.Items.Add(p.RoleName);
+                    if (!_addRoleBox.Items.Contains(p.RoleName))
+                    {
+                        _addRoleBox.Items.Add(p.RoleName);
+                    }
                 }
-                _addRoleBox.Text = roleText;
 
-                var deptText = _addDeptBox.Text;
-                _addDeptBox.Items.Clear();
-                foreach (var d in presets
-                    .Select(p => p.DepartmentName)
-                    .Where(d => !string.IsNullOrWhiteSpace(d))
-                    .Distinct(StringComparer.OrdinalIgnoreCase))
+                if (!string.IsNullOrWhiteSpace(selectedRole))
                 {
-                    _addDeptBox.Items.Add(d);
+                    var matchIdx = -1;
+                    for (var i = 0; i < _addRoleBox.Items.Count; i++)
+                    {
+                        if (string.Equals(_addRoleBox.Items[i]?.ToString(), selectedRole, StringComparison.OrdinalIgnoreCase))
+                        {
+                            matchIdx = i;
+                            break;
+                        }
+                    }
+                    _addRoleBox.SelectedIndex = matchIdx;
                 }
-                _addDeptBox.Text = deptText;
+                else
+                {
+                    _addRoleBox.SelectedIndex = -1;
+                }
+
+                PopulateMemberRoleGridColumnItems();
             }
             finally
             {
                 _suppressPresetAutoFill = false;
+            }
+
+            AutoFillQuickAddFromRole();
+        }
+
+        private void PopulateMemberRoleGridColumnItems()
+        {
+            if (_memberRoleGridColumn == null)
+            {
+                return;
+            }
+
+            var items = new List<string> { string.Empty };
+            var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { string.Empty };
+
+            foreach (var p in _presetRows.Select(r => r.Entry).Where(e => !string.IsNullOrWhiteSpace(e.RoleName)))
+            {
+                var name = p.RoleName.Trim();
+                if (seen.Add(name))
+                {
+                    items.Add(name);
+                }
+            }
+
+            // Preserve any existing custom/legacy role strings on member rows so ComboBox cells never throw DataError
+            foreach (var m in _memberRows)
+            {
+                var role = (m.Role ?? string.Empty).Trim();
+                if (role.Length == 0)
+                {
+                    continue;
+                }
+
+                if (MeetingStandardDirectory.TryFindPresetByRole(
+                        role,
+                        _presetRows.Select(p => p.Entry),
+                        out var canonical)
+                    && !string.IsNullOrWhiteSpace(canonical?.RoleName))
+                {
+                    var canonicalName = canonical.RoleName.Trim();
+                    if (!string.Equals(m.Role, canonicalName, StringComparison.Ordinal))
+                    {
+                        m.Role = canonicalName;
+                    }
+                    if (seen.Add(canonicalName))
+                    {
+                        items.Add(canonicalName);
+                    }
+                }
+                else if (seen.Add(role))
+                {
+                    items.Add(role);
+                }
+            }
+
+            _memberRoleGridColumn.Items.Clear();
+            foreach (var item in items)
+            {
+                _memberRoleGridColumn.Items.Add(item);
+            }
+        }
+
+        private void ApplyRoleDerivedFields(MemberGridRow row)
+        {
+            if (row == null)
+            {
+                return;
+            }
+
+            if (MeetingStandardDirectory.TryFindPresetByRole(
+                    row.Role,
+                    _presetRows.Select(p => p.Entry),
+                    out var matched))
+            {
+                row.Department = matched.DepartmentName;
+                row.DisciplineCode = matched.DisciplineCode;
+            }
+            else if (string.IsNullOrWhiteSpace(row.Role))
+            {
+                row.Department = string.Empty;
+                row.DisciplineCode = string.Empty;
+            }
+            else
+            {
+                row.DisciplineCode = MeetingStandardDirectory.InferDisciplineCode(row.Role, row.Department);
+            }
+
+            row.Entry.UpdatedAtUtc = DateTime.UtcNow;
+        }
+
+        private void SyncMembersDepartmentAndCodeFromPresets()
+        {
+            var changed = false;
+            var presets = _presetRows.Select(p => p.Entry).ToList();
+            foreach (var row in _memberRows)
+            {
+                if (MeetingStandardDirectory.TryFindPresetByRole(row.Role, presets, out var matched))
+                {
+                    if (!string.Equals(row.Department, matched.DepartmentName, StringComparison.Ordinal)
+                        || !string.Equals(row.DisciplineCode, matched.DisciplineCode, StringComparison.Ordinal))
+                    {
+                        row.Department = matched.DepartmentName;
+                        row.DisciplineCode = matched.DisciplineCode;
+                        row.Entry.UpdatedAtUtc = DateTime.UtcNow;
+                        changed = true;
+                    }
+                }
+            }
+
+            if (changed)
+            {
+                _membersGrid?.Refresh();
             }
         }
 
@@ -840,13 +991,19 @@ namespace BIMIssueManager.AddIn.Presentation
                 return;
             }
 
+            var selectedRole = (_addRoleBox.SelectedItem as string ?? string.Empty).Trim();
             if (MeetingStandardDirectory.TryFindPresetByRole(
-                    _addRoleBox.Text,
+                    selectedRole,
                     _presetRows.Select(r => r.Entry),
                     out var matched))
             {
                 _addDeptBox.Text = matched.DepartmentName;
                 _addCodeBox.Text = matched.DisciplineCode;
+            }
+            else
+            {
+                _addDeptBox.Clear();
+                _addCodeBox.Clear();
             }
         }
 
@@ -866,15 +1023,23 @@ namespace BIMIssueManager.AddIn.Presentation
                 return;
             }
 
-            var role = (_addRoleBox.Text ?? string.Empty).Trim();
-            var dept = (_addDeptBox.Text ?? string.Empty).Trim();
-            var code = (_addCodeBox.Text ?? string.Empty).Trim().ToUpperInvariant();
-            if (code.Length == 0)
+            var role = (_addRoleBox.SelectedItem as string ?? string.Empty).Trim();
+            var dept = string.Empty;
+            var code = string.Empty;
+            if (MeetingStandardDirectory.TryFindPresetByRole(
+                    role,
+                    _presetRows.Select(r => r.Entry),
+                    out var matched))
+            {
+                role = matched.RoleName;
+                dept = matched.DepartmentName;
+                code = matched.DisciplineCode;
+            }
+            else if (role.Length > 0)
             {
                 code = MeetingStandardDirectory.InferDisciplineCode(role, dept);
             }
 
-            var winUser = (_addWinUserBox.Text ?? string.Empty).Trim();
             var entry = new TeamMemberEntry
             {
                 Id = "u_" + Guid.NewGuid().ToString("N").Substring(0, 12),
@@ -883,7 +1048,7 @@ namespace BIMIssueManager.AddIn.Presentation
                 Role = role,
                 Department = dept,
                 DisciplineCode = code,
-                WindowsUser = winUser,
+                WindowsUser = string.Empty,
                 RegisteredVia = "Navisworks",
                 UpdatedAtUtc = DateTime.UtcNow
             };
@@ -891,11 +1056,108 @@ namespace BIMIssueManager.AddIn.Presentation
             _memberRows.Add(new MemberGridRow(entry, selected: _allowPick));
             _addNameBox.Clear();
             _addEmailBox.Clear();
-            _addRoleBox.Text = string.Empty;
-            _addDeptBox.Text = string.Empty;
+            _addRoleBox.SelectedIndex = -1;
+            _addDeptBox.Clear();
             _addCodeBox.Clear();
-            _addWinUserBox.Clear();
             _addNameBox.Focus();
+            UpdateStatusBar();
+        }
+
+        private void UnlinkSelectedMembersPc()
+        {
+            if (!_isCurrentUserAdmin)
+            {
+                return;
+            }
+
+            if (_membersGrid.IsCurrentCellInEditMode)
+            {
+                _membersGrid.EndEdit();
+            }
+
+            var targets = new HashSet<MemberGridRow>();
+            foreach (DataGridViewRow row in _membersGrid.SelectedRows)
+            {
+                if (!row.IsNewRow && row.DataBoundItem is MemberGridRow item)
+                {
+                    targets.Add(item);
+                }
+            }
+
+            if (targets.Count == 0 && _membersGrid.CurrentRow?.DataBoundItem is MemberGridRow cur)
+            {
+                targets.Add(cur);
+            }
+
+            if (targets.Count == 0)
+            {
+                return;
+            }
+
+            var skippedSelf = false;
+            var eligible = new List<MemberGridRow>();
+            foreach (var item in targets)
+            {
+                if (string.IsNullOrWhiteSpace(item.WindowsUser))
+                {
+                    continue;
+                }
+
+                if (TeamDirectoryService.MatchesWindowsUser(item.WindowsUser, _currentWindowsUser))
+                {
+                    skippedSelf = true;
+                    continue;
+                }
+
+                eligible.Add(item);
+            }
+
+            if (eligible.Count == 0)
+            {
+                MessageBox.Show(
+                    this,
+                    skippedSelf
+                        ? Loc.Text(
+                            "You cannot unlink your own active Windows Account.",
+                            "ไม่สามารถปลดการผูก Windows Account ของเครื่องที่คุณกำลังใช้งานอยู่ได้")
+                        : Loc.Text(
+                            "The selected row(s) do not have a linked Windows Account.",
+                            "แถวที่เลือกยังไม่ได้ผูกกับ Windows Account ใด ๆ"),
+                    Text,
+                    MessageBoxButtons.OK,
+                    skippedSelf ? MessageBoxIcon.Warning : MessageBoxIcon.Information);
+                return;
+            }
+
+            var confirmMessage = Loc.TextFormat(
+                "Clear Windows Account from {0} selected member(s)? They will automatically re-link on next startup when signing in with matching Email or Display Name.",
+                "ล้างการผูก Windows Account ออกจากสมาชิก {0} คนที่เลือกหรือไม่? เมื่อสมาชิกเปิดโปรแกรมบนเครื่องใหม่ด้วย Email หรือ Display Name เดิม ระบบจะผูกเครื่องใหม่ให้อัตโนมัติ",
+                eligible.Count);
+            if (skippedSelf)
+            {
+                confirmMessage += Environment.NewLine + Environment.NewLine + Loc.Text(
+                    "(Your own active PC row was excluded to prevent Admin lockout.)",
+                    "(ข้ามแถวเครื่องของตัวคุณเองไว้ให้เพื่อป้องกันสิทธิ์ Admin หลุด)");
+            }
+
+            if (MessageBox.Show(
+                    this,
+                    confirmMessage,
+                    Loc.Text("Unlink Windows Account", "ปลดการผูกเครื่อง (Unlink PC)"),
+                    MessageBoxButtons.YesNo,
+                    MessageBoxIcon.Question) != DialogResult.Yes)
+            {
+                return;
+            }
+
+            var now = DateTime.UtcNow;
+            foreach (var item in eligible)
+            {
+                item.WindowsUser = string.Empty;
+                item.Entry.UpdatedAtUtc = now;
+            }
+
+            _membersGrid.Refresh();
             UpdateStatusBar();
         }
 

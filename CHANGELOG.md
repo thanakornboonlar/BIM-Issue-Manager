@@ -1,6 +1,6 @@
 # BIM Issue Manager — ประวัติการพัฒนาและฟีเจอร์ใหม่แต่ละเวอร์ชัน (Release Notes)
 
-เอกสารสรุปรายละเอียดฟีเจอร์ใหม่และการอัปเกรดโครงสร้างฐานข้อมูล SQLite ของปลั๊กอิน **BIM Issue Manager** สำหรับ **Autodesk Navisworks Manage 2027 & Autodesk Revit 2025–2027** ตั้งแต่เวอร์ชัน `1.0.0.0` จนถึงเวอร์ชันล่าสุด `3.1.0.0`
+เอกสารสรุปรายละเอียดฟีเจอร์ใหม่และการอัปเกรดโครงสร้างฐานข้อมูล SQLite ของปลั๊กอิน **BIM Issue Manager** สำหรับ **Autodesk Navisworks Manage 2027 & Autodesk Revit 2025–2027** ตั้งแต่เวอร์ชัน `1.0.0.0` จนถึงเวอร์ชันล่าสุด `3.4.2.0`
 
 ---
 
@@ -8,6 +8,11 @@
 
 | Version | ไฮไลต์หลัก | Schema | ตัวติดตั้ง (Installer) |
 |---|---|---:|---|
+| **v3.4.2.0** | **Hover Tooltips, Notification Popover Option 4 & Role/Identity Governance**: เพิ่ม Hover Tooltip (EN/TH) ครบทุกเมนู Tools/Import/Export และ Revit Overflow, ปรับการ์ดแจ้งเตือนเป็น Option 4 (`Details ›` ขวาบน / Status Pill ล่างซ้าย / `Go to Issue ↗` ล่างขวา + แก้ตัดเวลา `1d a...`), ล็อก `Windows Account` + เพิ่มปุ่ม Admin `Unlink PC`, ปรับ `Role` เป็น Dropdown พร้อม `Department`/`Code` อัตโนมัติแบบ Read-Only ทั้ง Settings และ Team Directory, ตัด `Quick Preset` & `Renumber issues...`, และรวบแก้ Watcher/`@Mentions` จาก v3.4.1.1 | v20 | `BIMIssueManager-Setup-3.4.2.0.exe` |
+| **v3.4.1.0** | **Hybrid Discipline Watchers (Mode C)**: เลือก Watchers เป็นแท็กสายงาน `[MEP]`, `[ST]`, `[AR]`, `[ALL-MEP]`, `[ADMINS]` หรือแตกเป็นรายคนได้ทั้ง Navisworks/Revit + กรอง Watchers ตามสายงานและ Watchers Picker ใน Revit `+ New Issue` | v20 | `BIMIssueManager-Setup-3.4.1.0.exe` |
+| **v3.4.0.0** | **Weekly KPI Trend, Revit `+ New Issue`, Action Digest, `@Mentions` & Clash Auto-Assign Rules**: แท็บ Weekly KPI ใน Dashboard & Sheet 6 Meeting Pack, ปุ่ม `+ New Issue` ใน Revit, ส่งออก Action Digest / Split Excel รายทีม, `@Mention` Autocomplete + แท็บแจ้งเตือน และกฎ Auto-Assign Clash | v20 | `BIMIssueManager-Setup-3.4.0.0.exe` |
+| **v3.3.0.0** | **Before/After Wipe Slider, Meeting Presentation Mode & Clash Auto-Verify**: เทียบภาพก่อน/หลังทั้งใน App และรายงาน HTML, แถบฉายประชุมลอยตัว และตรวจปิด Clash อัตโนมัติแบบ Batch | v20 | `BIMIssueManager-Setup-3.3.0.0.exe` |
+| **v3.2.0.0 – v3.2.14.0** | **Team Directory, Team Admin & Governance, Activity Center & Bell Popover, Unified 3D Pushpinsdesigner, Full Import/Export Overhaul & Smart `.nwf` Auto-Save**: ทำเนียบทีมกลาง, ศูนย์กิจกรรม + กระดิ่งแจ้งเตือน, ออกแบบหมุด 3D, อัปเกรด Excel/BCF/Visual Report/Meeting Pack, Auto-Save `.nwf` และ Draft Recovery | v20 | `BIMIssueManager-Setup-3.2.*.exe` |
 | **v3.1.0.0** | **Real-Name Actor Tracking & Cross-Peer History Sync**: ตั้งค่า Display Name ใน Settings, บันทึก `CreatedBy` / `UpdatedBy` / `ClosedBy` / `ClosedAtUtc` ลงฐานข้อมูล **Schema v20** (พร้อม Backfill อัตโนมัติ), ซิงก์ประวัติ `IssueHistory` ข้ามไฟล์ `.bimsync`, แสดงชื่อผู้สร้าง/ผู้ปิดใน Details + Search ทั้ง Navisworks และ Revit + เพิ่มปุ่ม `History...` ใน Revit | v20 | `BIMIssueManager-Setup-3.1.0.0.exe` / `BIMIssueManager-Revit-Setup-3.1.0.0.exe` |
 | **v3.0.0.0** | **Major Navisworks ↔ Revit Cross-Discipline Workflow**: **Phase A: OneDrive Auto-Sync Channel (`.bimsync`)** + **Phase B: CameraPose (Meters), Revit Element Refs, Schema v19 & แถบ Revit Element IDs Row 0** + **Phase C–D: Revit Add-in (`BIMIssueManager.Revit` — Resolve & Reply), 3D Section Box Zoom, Host/Link Element Highlight, 3D Pushpins (`IDirectContext3DServer`), 1-Click Capture 3D View & Unified + Standalone Installers** | v19 | `BIMIssueManager-Setup-3.0.0.0.exe` / `BIMIssueManager-Revit-Setup-3.0.0.0.exe` |
 | **v2.4.5.3** | ปรับคอลัมน์ตาราง **BIM Meeting Pack** (Tabs 1–3) เต็มชิดขอบขวา + เพิ่มคอลัมน์ลำดับ (`#`) ปุ่ม `+ Add Attendee` และปุ่ม `↑`/`↓` เลื่อนลำดับรันเลขใหม่อัตโนมัติ | v18 | `BIMIssueManager-Setup-2.4.5.3.exe` |
@@ -38,6 +43,19 @@
 ---
 
 ## รายละเอียดแต่ละเวอร์ชัน
+
+### **v3.4.2.0** (2026-11-28) — Hover Tooltips, Notification Popover Option 4 & Role/Identity Governance
+- **Rich `UiTheme` Hover Tooltips ครบทุกเมนู (Navisworks & Revit)**:
+  - เพิ่ม `UiTheme.AttachMenuRichToolTips` สำหรับแถบเมนู dropdown พร้อมคำอธิบาย 2 ภาษา (`Tip.Tools.*`, `Tip.Import.*`, `Tip.Export.*`, `Tip.Revit.*`, `Tip.TeamDir.*`) และแก้การแสดงผลเครื่องหมาย `&&` ในเมนู `Team Directory & Role Presets...`
+- **Activity Notification Popover แบบที่ 4 & แก้บั๊กตัดเวลา (`1d a...`)**:
+  - ย้ายปุ่ม **`Details ›`** ขึ้นมุมขวาบน, แสดง **Status Transition Pill** พร้อมสีสถานะ + เวลาที่แถวล่างซ้าย และจัด **`Go to Issue ↗`** ชิดล่างขวา (ใช้ร่วมกันทั้ง Navisworks และ Revit)
+  - แก้การวัดความกว้างข้อความเวลา (`relWidth`) ให้ตรงกับฟอนต์ที่ใช้จริง (`MicroBoldFont` / `SmallFont`) เพื่อไม่ให้ `1d ago` ถูกตัดเป็น `1d a...`
+- **คุมสิทธิ์ข้อมูลตัวตน (`Role` / `Department` / `Code` / `Windows Account`)**:
+  - **Team Directory (`TeamDirectoryManagerForm`)**: ล็อกคอลัมน์ `Windows Account` เป็น Read-Only, ตัดช่องกรอก `Win User` ออก, เพิ่มปุ่ม **`Unlink PC`** เฉพาะ Team Admin (พร้อมป้องกันการปลดผูกเครื่องตัวเอง), ตัดแถว `Quick Preset` ที่ซ้ำซ้อน, และปรับ **`Role`** เป็น Dropdown (ทั้งในตารางและแถบ `+ Add Member`) โดยดึง `Department` และ `Code` มาเติมอัตโนมัติแบบ Read-Only (พร้อมซิงก์จาก Tab 2 มา Tab 1)
+  - **Settings → Identity & Team (`SettingsForm`)** (ใช้ร่วมกันทั้ง Navisworks และ Revit): ปรับ `Role` เป็น `DropDownList`, ปรับ `Department / Team` และ `Code` เป็น Read-Only ที่ดึงค่าอัตโนมัติจาก Role พร้อม Live Hover Tooltips
+- **ความสะอาดของเมนู Tools & Cross-System Stability**:
+  - นำเมนู **`Renumber issues...`** ออกจากเมนู Tools เพื่อรักษาเลขอ้างอิง Issue ถาวรข้ามรายงานและ OneDrive Sync
+  - รวบการแก้ไขจาก `v3.4.1.1`: Propagate `teamSyncFolder` ตรงแชนเนล, `CanonicalizeWatchers`, แท็บ/ตัวกรอง `@Mentions` ใน `TeamActivityForm` และ Watchers Picker ใน Revit `+ New Issue`
 
 ### **v3.1.0.0** (2026-11-22) — Real-Name Actor Tracking (`CreatedBy` / `ClosedBy`) & Cross-Peer History Sync (Schema v20)
 - **ตั้งค่าชื่อจริงผู้ใช้งาน (User Display Name ใน Settings)**:
