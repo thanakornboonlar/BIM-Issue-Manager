@@ -43,6 +43,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
                         case 17: MigrateVersion17To18(connection, transaction, owner); break;
                         case 18: MigrateVersion18To19(connection, transaction); break;
                         case 19: MigrateVersion19To20(connection, transaction); break;
+                        case 20: MigrateVersion20To21(connection, transaction); break;
                         default:
                             throw new InvalidDataException("No migration exists for schema version " + version + ".");
                     }
@@ -176,6 +177,42 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
                               ELSE NULL
                           END;
                       UPDATE SchemaInfo SET Version = 20 WHERE Id = 1;";
+                cmd.ExecuteNonQuery();
+            }
+        }
+
+        /// <summary>
+        /// Schema v21: Adds ImageRole column ('Before', 'After', or '') on IssueImages and
+        /// backfills earliest image as 'Before' and latest distinct image as 'After'.
+        /// </summary>
+        private static void MigrateVersion20To21(SQLiteConnection connection, SQLiteTransaction transaction)
+        {
+            using (var cmd = connection.CreateCommand())
+            {
+                cmd.Transaction = transaction;
+                cmd.CommandText =
+                    @"ALTER TABLE IssueImages ADD COLUMN ImageRole TEXT NOT NULL DEFAULT '';
+                      UPDATE IssueImages
+                      SET ImageRole = 'Before'
+                      WHERE Id = (
+                          SELECT i2.Id
+                          FROM IssueImages i2
+                          WHERE i2.IssueId = IssueImages.IssueId
+                          ORDER BY i2.CreatedAtUtc ASC, i2.DisplayOrder DESC, i2.rowid ASC
+                          LIMIT 1
+                      );
+                      UPDATE IssueImages
+                      SET ImageRole = 'After'
+                      WHERE ImageRole = ''
+                        AND Id = (
+                          SELECT i2.Id
+                          FROM IssueImages i2
+                          WHERE i2.IssueId = IssueImages.IssueId
+                            AND i2.ImageRole <> 'Before'
+                          ORDER BY i2.CreatedAtUtc DESC, i2.DisplayOrder ASC, i2.rowid DESC
+                          LIMIT 1
+                      );
+                      UPDATE SchemaInfo SET Version = 21 WHERE Id = 1;";
                 cmd.ExecuteNonQuery();
             }
         }

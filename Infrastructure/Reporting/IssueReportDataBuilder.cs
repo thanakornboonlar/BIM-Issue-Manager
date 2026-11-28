@@ -63,11 +63,11 @@ namespace BIMIssueManager.AddIn.Infrastructure.Reporting
                 if (imageService != null)
                 {
                     var issueImages = imageService.GetIssueImages(issue.Id);
-                    imageBytes = ReadIssueImageBytes(imageService, issueImages, 0);
-                    if (issueImages != null && issueImages.Count >= 2)
-                    {
-                        secondaryImageBytes = ReadIssueImageBytes(imageService, issueImages, issueImages.Count - 1);
-                    }
+                    IssueImage beforeImg;
+                    IssueImage afterImg;
+                    IssueImageRoleHelper.ResolveBeforeAfter(issueImages, out beforeImg, out afterImg);
+                    imageBytes = ReadIssueImageBytes(imageService, beforeImg);
+                    secondaryImageBytes = ReadIssueImageBytes(imageService, afterImg);
                 }
 
                 var cfPairs = new List<KeyValuePair<string, string>>();
@@ -134,14 +134,14 @@ namespace BIMIssueManager.AddIn.Infrastructure.Reporting
             return new ReportDataSet(items);
         }
 
-        private static byte[] ReadIssueImageBytes(IssueImageService imageService, IList<IssueImage> images, int index)
+        private static byte[] ReadIssueImageBytes(IssueImageService imageService, IssueImage image)
         {
-            if (imageService == null || images == null || index < 0 || index >= images.Count)
+            if (imageService == null || image == null)
             {
                 return null;
             }
 
-            var path = imageService.GetImagePath(images[index]);
+            var path = imageService.GetImagePath(image);
             if (string.IsNullOrWhiteSpace(path) || !File.Exists(path))
             {
                 return null;

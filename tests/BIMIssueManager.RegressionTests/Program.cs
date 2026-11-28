@@ -58,9 +58,9 @@ namespace BIMIssueManager.RegressionTests
             RunOneDriveSyncTests();
             RunSpatialMetadataTests();
             RunReleaseBugFixTests();
-            RunSqlite("Fresh database initializes at v20", scope =>
-                Equal(20L, Scalar(scope.Database.DatabasePath, "SELECT Version FROM SchemaInfo")));
-            for (var version = 1; version <= 20; version++)
+            RunSqlite("Fresh database initializes at v21", scope =>
+                Equal(21L, Scalar(scope.Database.DatabasePath, "SELECT Version FROM SchemaInfo")));
+            for (var version = 1; version <= 21; version++)
             {
                 var captured = version;
                 RunSqlite("Initialization upgrades v" + captured, scope => TestInitialization(scope, captured));
@@ -82,7 +82,7 @@ namespace BIMIssueManager.RegressionTests
             }
             RunFiles("Reject manifest/schema mismatch", scope => TestRejectedRestore(scope, 16, "", 17));
             RunFiles("Reject future schema", scope => TestRejectedRestore(scope, 17,
-                "UPDATE SchemaInfo SET Version=21;", 21));
+                "UPDATE SchemaInfo SET Version=22;", 22));
             RunFiles("Reject v17 missing snapshots", scope => TestRejectedRestore(scope, 17,
                 "DROP TABLE ClashTestSnapshots;", 17));
             RunFiles("Reject v17 missing comments", scope => TestRejectedRestore(scope, 17,
@@ -141,6 +141,7 @@ namespace BIMIssueManager.RegressionTests
             RunFiles("Cross-system Watchers canonicalization, channel isolation, and TeamActivityForm @Mentions filter/badge", TestCrossSystemWatcherChannelIsolationAndActivityMentions);
             RunPure("MeetingPack rollover preserves zero-padding, Undo restores baseline, and EN/TH MeetingPack tooltip keys match", TestMeetingPackRolloverAndLocalizationParity);
             RunFiles("MeetingPack v3.5.0.0 exports AutoFilter, Print-Ready, Native Chart, Before/After photos, Delta, secondary DB watchers & Split by Role", TestMeetingPackOverhaulEndToEnd);
+            RunFiles("Schema v21 ImageRole migration, auto-tag Before/After, explicit pin, .bimsync Role sync, Report/MeetingPack & EN/TH tooltips", TestImageRoleAutoTagExplicitPinAndSyncRoundTrip);
             Console.WriteLine("RESULT: " + _passed + " passed, " + _failed + " failed");
             return _failed == 0 && _passed > 0 ? 0 : 1;
         }
@@ -3513,6 +3514,209 @@ namespace BIMIssueManager.RegressionTests
             {
                 AppSettingsService.CustomSettingsFilePath = prevSettingsPath;
                 Loc.ApplySettings(saved, persist: false);
+            }
+        }
+
+        private static void TestImageRoleAutoTagExplicitPinAndSyncRoundTrip(Scope scope)
+        {
+            // 1. Legacy v20 DB migration -> v21 backfills earliest=Before and latest=After, passes Backup validation
+            var v20Path = CreateFixture(scope, 20);
+            var historicIssueGuid = Guid.Parse(IssueId);
+            var historicImageGuid = Guid.Parse(ImageId);
+            var laterImageId = Guid.NewGuid();
+            Execute(v20Path, "UPDATE IssueImages SET DisplayOrder = 1 WHERE IssueId = '" + IssueId + "';"
+                + "INSERT INTO IssueImages (Id, IssueId, RelativePath, CreatedAtUtc, DisplayOrder) VALUES ('"
+                + laterImageId + "','" + IssueId + "','images/" + IssueId + "/" + laterImageId + ".png','2026-03-01T00:00:00.0000000Z',0);");
+            scope.Database.Dispose();
+            File.Copy(v20Path, scope.Database.DatabasePath, true);
+            using var upgraded = scope.OpenDatabase();
+            AssertCurrent(upgraded.DatabasePath);
+
+            var imgSvc = new IssueImageService(upgraded);
+            var migratedImgs = upgraded.GetIssueImages(historicIssueGuid);
+            Equal(2, migratedImgs.Count);
+            foreach (var mi in migratedImgs)
+            {
+                var p = imgSvc.GetImagePath(mi);
+                Directory.CreateDirectory(Path.GetDirectoryName(p));
+                using var bmp = new System.Drawing.Bitmap(12, 12);
+                bmp.Save(p, System.Drawing.Imaging.ImageFormat.Png);
+            }
+            var fixtureAttPath = Path.Combine(upgraded.ImageStorageDirectory, AttachmentRelativePath());
+            Directory.CreateDirectory(Path.GetDirectoryName(fixtureAttPath));
+            File.WriteAllText(fixtureAttPath, "fixture attachment");
+            var migOldest = migratedImgs.Single(x => x.Id == historicImageGuid);
+            var migLatest = migratedImgs.Single(x => x.Id == laterImageId);
+            Equal(IssueImageRole.Before, migOldest.ImageRole);
+            Equal(IssueImageRole.After, migLatest.ImageRole);
+
+            var backupPath = Path.Combine(scope.Root, "v21-role-backup.bimbackup");
+            var backupSvc = new IssueBackupService(upgraded, scope.ModelKey);
+            backupSvc.CreateBackup(backupPath);
+            backupSvc.RestoreBackup(backupPath);
+            Equal(IssueImageRole.Before, upgraded.GetIssueImages(historicIssueGuid).Single(x => x.Id == historicImageGuid).ImageRole);
+
+            // 2. Auto-tag (1st=Before, subsequent=After) + Explicit Pin + History logging
+            var issue = new Issue("Pipe Duct Clash", "Needs reroute", IssueStatus.Open, IssuePriority.High, assignee: "MEP", isPublished: true);
+            upgraded.Add(issue);
+
+            IssueImage img1, img2, img3;
+            using (var b1 = new System.Drawing.Bitmap(24, 24))
+            using (var g1 = System.Drawing.Graphics.FromImage(b1))
+            {
+                g1.Clear(System.Drawing.Color.Red);
+                img1 = imgSvc.AddSnapshot(issue.Id, b1);
+            }
+            Equal(IssueImageRole.Before, img1.ImageRole);
+
+            System.Threading.Thread.Sleep(25);
+            using (var b2 = new System.Drawing.Bitmap(24, 24))
+            using (var g2 = System.Drawing.Graphics.FromImage(b2))
+            {
+                g2.Clear(System.Drawing.Color.Green);
+                img2 = imgSvc.AddSnapshot(issue.Id, b2);
+            }
+            var afterTwo = upgraded.GetIssueImages(issue.Id);
+            Equal(IssueImageRole.Before, afterTwo.Single(x => x.Id == img1.Id).ImageRole);
+            Equal(IssueImageRole.After, afterTwo.Single(x => x.Id == img2.Id).ImageRole);
+
+            System.Threading.Thread.Sleep(25);
+            using (var b3 = new System.Drawing.Bitmap(24, 24))
+            using (var g3 = System.Drawing.Graphics.FromImage(b3))
+            {
+                g3.Clear(System.Drawing.Color.Blue);
+                img3 = imgSvc.AddSnapshot(issue.Id, b3);
+            }
+            var afterThree = upgraded.GetIssueImages(issue.Id);
+            Equal(IssueImageRole.Before, afterThree.Single(x => x.Id == img1.Id).ImageRole);
+            Equal(IssueImageRole.None, afterThree.Single(x => x.Id == img2.Id).ImageRole);
+            Equal(IssueImageRole.After, afterThree.Single(x => x.Id == img3.Id).ImageRole);
+
+            // Pin img2 explicitly as After (overriding newer sketch img3)
+            True(imgSvc.SetImageRole(issue.Id, img2.Id, IssueImageRole.After), "SetImageRole succeeds");
+            var pinned = upgraded.GetIssueImages(issue.Id);
+            Equal(IssueImageRole.Before, pinned.Single(x => x.Id == img1.Id).ImageRole);
+            Equal(IssueImageRole.After, pinned.Single(x => x.Id == img2.Id).ImageRole);
+            Equal(IssueImageRole.None, pinned.Single(x => x.Id == img3.Id).ImageRole);
+            Equal(1L, Convert.ToInt64(Scalar(upgraded.DatabasePath, "SELECT COUNT(*) FROM IssueHistoryChanges WHERE FieldName='ImageRole'")));
+
+            IssueImage resolvedBefore, resolvedAfter;
+            IssueImageRoleHelper.ResolveBeforeAfter(pinned, out resolvedBefore, out resolvedAfter);
+            Equal(img1.Id, resolvedBefore.Id);
+            Equal(img2.Id, resolvedAfter.Id);
+
+            // 3. Report & Meeting Pack (Active + Read-Only Secondary DB) honor explicit Before/After pin
+            var reportData = IssueReportDataBuilder.Build(upgraded, imgSvc, null, null, new[] { issue }, includeDrafts: true);
+            Equal(1, reportData.Items.Count);
+            True(File.ReadAllBytes(imgSvc.GetImagePath(img1)).SequenceEqual(reportData.Items[0].PrimaryImageBytes), "Report uses Before bytes");
+            True(File.ReadAllBytes(imgSvc.GetImagePath(img2)).SequenceEqual(reportData.Items[0].SecondaryImageBytes), "Report uses explicitly pinned After bytes");
+
+            var activeDs = MeetingPackDataBuilder.LoadBuildingDataset(new MeetingBuildingSource { IsActiveDocument = true }, upgraded, null, includeDrafts: true);
+            Equal(img1.RelativePath, activeDs.PrimaryImageRelativePaths[issue.Id]);
+            Equal(img2.RelativePath, activeDs.AfterImageRelativePaths[issue.Id]);
+
+            var secondaryDs = MeetingPackDataBuilder.LoadBuildingDataset(new MeetingBuildingSource { IsActiveDocument = false, DatabasePath = upgraded.DatabasePath }, null, null, includeDrafts: true);
+            Equal(img1.RelativePath, secondaryDs.PrimaryImageRelativePaths[issue.Id]);
+            Equal(img2.RelativePath, secondaryDs.AfterImageRelativePaths[issue.Id]);
+
+            // 4. .bimsync Role Sync + Legacy Pre-v21 Backward Compatibility
+            var channelId = Guid.NewGuid();
+            var syncA = new IssueSyncService(upgraded, imgSvc, new BIMIssueManager.AddIn.Infrastructure.Attachments.IssueAttachmentService(upgraded));
+            var pkgPath = Path.Combine(scope.Root, "role-sync.bimsync");
+            syncA.ExportPackage(pkgPath, SyncExportScope.AllPublished, new[] { issue }, null, true, false, false, "ModelA", scope.ModelKey, channelId: channelId);
+
+            using (var zip = ZipFile.OpenRead(pkgPath))
+            {
+                var xmlText = new StreamReader(zip.GetEntry("sync-manifest.xml").Open()).ReadToEnd();
+                True(xmlText.Contains("role=\"Before\"") && xmlText.Contains("role=\"After\""), ".bimsync manifest emits role attributes");
+            }
+
+            var peerDir = Path.Combine(scope.Root, "PeerV21");
+            Directory.CreateDirectory(peerDir);
+            var peerModel = Path.Combine(peerDir, "peer.nwf");
+            File.WriteAllText(peerModel, "stub");
+            using var peerDb = new IssueDatabase(peerModel, DatabaseStorageMode.SharedSiblingFolder, null, false);
+            var peerImgSvc = new IssueImageService(peerDb);
+            var syncB = new IssueSyncService(peerDb, peerImgSvc, new BIMIssueManager.AddIn.Infrastructure.Attachments.IssueAttachmentService(peerDb));
+            var analysis = syncB.AnalyzePackage(pkgPath, peerModel, "ModelA", expectedChannelId: channelId);
+            try
+            {
+                Equal(3, analysis.Items[0].IncomingRecord.Images.Count);
+                Equal("After", analysis.Items[0].IncomingRecord.Images.Single(x => x.Id == img2.Id).ImageRole);
+                syncB.ApplyMerge(analysis);
+            }
+            finally
+            {
+                IssueSyncService.CleanupAnalysis(analysis);
+            }
+
+            var peerImgs = peerDb.GetIssueImages(issue.Id);
+            Equal(IssueImageRole.Before, peerImgs.Single(x => x.Id == img1.Id).ImageRole);
+            Equal(IssueImageRole.After, peerImgs.Single(x => x.Id == img2.Id).ImageRole);
+            Equal(IssueImageRole.None, peerImgs.Single(x => x.Id == img3.Id).ImageRole);
+
+            // Simulate peer repinning img3 as After, then receiving legacy pre-v21 .bimsync without role attribute -> existing roles preserved
+            True(peerImgSvc.SetImageRole(issue.Id, img3.Id, IssueImageRole.After), "Peer switches After to img3");
+
+            var legacyPkgPath = Path.Combine(scope.Root, "legacy-no-role.bimsync");
+            File.Copy(pkgPath, legacyPkgPath, true);
+            using (var zip = ZipFile.Open(legacyPkgPath, ZipArchiveMode.Update))
+            {
+                var entry = zip.GetEntry("sync-manifest.xml");
+                System.Xml.Linq.XDocument xdoc;
+                using (var s = entry.Open()) xdoc = System.Xml.Linq.XDocument.Load(s);
+                xdoc.Root.Element("PackageId").Value = Guid.NewGuid().ToString("D");
+                foreach (var imgEl in xdoc.Descendants("Image"))
+                {
+                    imgEl.Attribute("role")?.Remove();
+                }
+                foreach (var issueEl in xdoc.Descendants("Issue"))
+                {
+                    issueEl.Element("Title").Value = "Pipe Duct Clash Legacy Update";
+                    issueEl.Element("UpdatedAtUtc").Value = DateTime.UtcNow.AddMinutes(5).ToString("o", System.Globalization.CultureInfo.InvariantCulture);
+                }
+                entry.Delete();
+                var replaced = zip.CreateEntry("sync-manifest.xml");
+                using var outStream = replaced.Open();
+                xdoc.Save(outStream);
+            }
+
+            var legacyAnalysis = syncB.AnalyzePackage(legacyPkgPath, peerModel, "ModelA", expectedChannelId: channelId);
+            try
+            {
+                True(legacyAnalysis.Items[0].IncomingRecord.Images.All(x => x.ImageRole == null), "Pre-v21 .bimsync parses ImageRole as null");
+                syncB.ApplyMerge(legacyAnalysis);
+            }
+            finally
+            {
+                IssueSyncService.CleanupAnalysis(legacyAnalysis);
+            }
+
+            var afterLegacyPeer = peerDb.GetIssueImages(issue.Id);
+            Equal(IssueImageRole.Before, afterLegacyPeer.Single(x => x.Id == img1.Id).ImageRole);
+            Equal(IssueImageRole.After, afterLegacyPeer.Single(x => x.Id == img3.Id).ImageRole);
+
+            // 5. EN/TH Localization & Tooltip key parity for v3.6.0.0
+            var expectedKeys = new[]
+            {
+                "Images.RoleBefore", "Images.RoleAfter", "Images.RoleRef",
+                "Images.SetBefore", "Images.SetAfter", "Images.ClearRole",
+                "Images.CaptureAfter", "Images.AddFile", "Images.AddAfterFile",
+                "Images.SavedBeforeToast", "Images.SavedAfterToast", "Images.RoleUpdatedToast",
+                "Images.StatusPairReady", "Images.StatusBeforeOnly", "Images.StatusEmpty",
+                "Revit.Capture3DAfterButton", "Revit.AttachPhotoAfterButton",
+                "Revit.ImagesAttachAfterPhoto", "Revit.ActionSnapshotsReady",
+                "Tip.Images.CaptureAfter", "Tip.Images.AddFile",
+                "Tip.Images.SetBefore", "Tip.Images.SetAfter"
+            };
+            foreach (var key in expectedKeys)
+            {
+                True(BIMIssueManager.AddIn.Presentation.Localization.StringsEn.All.ContainsKey(key)
+                    && !string.IsNullOrWhiteSpace(BIMIssueManager.AddIn.Presentation.Localization.StringsEn.All[key]),
+                    "EN key valid: " + key);
+                True(BIMIssueManager.AddIn.Presentation.Localization.StringsTh.All.ContainsKey(key)
+                    && !string.IsNullOrWhiteSpace(BIMIssueManager.AddIn.Presentation.Localization.StringsTh.All[key]),
+                    "TH key valid: " + key);
             }
         }
 

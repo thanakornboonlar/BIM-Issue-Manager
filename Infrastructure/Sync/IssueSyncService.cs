@@ -142,7 +142,8 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
                             Id = img.Id,
                             ArchivePath = "images/" + issue.Id.ToString("D") + "/" + img.Id.ToString("D") + ".png",
                             CreatedAtUtc = img.CreatedAtUtc,
-                            DisplayOrder = img.DisplayOrder
+                            DisplayOrder = img.DisplayOrder,
+                            ImageRole = IssueImageRoleHelper.ToStorageString(img.ImageRole)
                         });
                     }
                     rec.DeletedImageIds.ExceptWith(rec.Images.Select(image => image.Id));
@@ -467,8 +468,13 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
                     var newAtts = rec.Attachments.Count(a => !localAttIds.Contains(a.Id) && !retiredAttachments.Contains(a.Id));
                     var hasMediaEdits = rec.DeletedImageIds.Any(id => !retiredImages.Contains(id) || localImages.ContainsKey(id)) ||
                         rec.DeletedAttachmentIds.Any(id => !retiredAttachments.Contains(id) || localAttIds.Contains(id)) ||
-                        (rec.Issue.UpdatedAtUtc >= local.UpdatedAtUtc && rec.Images.Any(img => img.DisplayOrder.HasValue &&
-                            localImages.TryGetValue(img.Id, out var existing) && existing.DisplayOrder != img.DisplayOrder.Value));
+                        (rec.Issue.UpdatedAtUtc >= local.UpdatedAtUtc && rec.Images.Any(img =>
+                            localImages.TryGetValue(img.Id, out var existing) &&
+                            ((img.DisplayOrder.HasValue && existing.DisplayOrder != img.DisplayOrder.Value) ||
+                             (img.ImageRole != null && !string.Equals(
+                                 IssueImageRoleHelper.ToStorageString(existing.ImageRole),
+                                 IssueImageRoleHelper.NormalizeStorageString(img.ImageRole),
+                                 StringComparison.Ordinal)))));
                     var diffs = BuildFieldDiffs(local, rec, localCustomFieldsById, remoteCfNames);
                     if (sameChannelPeer && HasRenumberedIssue(rec) && local.IssueNumber != rec.Issue.IssueNumber &&
                         rec.Issue.UpdatedAtUtc >= local.UpdatedAtUtc)
@@ -1114,7 +1120,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
                     IssueDatabase.GetRelativeImagePath(rec.Issue.Id, imgEntry.Id)
                         .Replace('/', Path.DirectorySeparatorChar));
                 if (ImportFile(src, dst, () => _database.ImportImageFromSync(rec.Issue.Id, imgEntry.Id, imgEntry.CreatedAtUtc,
-                        applyImageOrder ? imgEntry.DisplayOrder : null),
+                        applyImageOrder ? imgEntry.DisplayOrder : null, imgEntry.ImageRole),
                     () => _database.GetIssueImages(rec.Issue.Id).Any(image => image.Id == imgEntry.Id)))
                 {
                     result.ImagesAdded++;
@@ -1160,6 +1166,11 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
                     .ToDictionary(img => img.Id, img => img.DisplayOrder.Value);
                 if (order.Count > 0)
                     _database.ApplyImageOrderFromSync(rec.Issue.Id, order, rec.Issue.UpdatedAtUtc);
+
+                var roles = rec.Images.Where(img => img.ImageRole != null && !retiredImages.Contains(img.Id))
+                    .ToDictionary(img => img.Id, img => img.ImageRole);
+                if (roles.Count > 0)
+                    _database.ApplyImageRolesFromSync(rec.Issue.Id, roles, rec.Issue.UpdatedAtUtc);
             }
         }
 
@@ -1657,6 +1668,8 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
                         w.WriteAttributeString("createdAtUtc", img.CreatedAtUtc.ToString("o", CultureInfo.InvariantCulture));
                         if (img.DisplayOrder.HasValue)
                             w.WriteAttributeString("order", img.DisplayOrder.Value.ToString(CultureInfo.InvariantCulture));
+                        if (img.ImageRole != null)
+                            w.WriteAttributeString("role", img.ImageRole);
                         w.WriteEndElement();
                     }
                     w.WriteEndElement();
@@ -2038,7 +2051,10 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
                                 Id = imgId,
                                 ArchivePath = iEl.GetAttribute("path"),
                                 CreatedAtUtc = ParseUtcOrNow(iEl.GetAttribute("createdAtUtc")),
-                                DisplayOrder = hasOrder ? (int?)order : null
+                                DisplayOrder = hasOrder ? (int?)order : null,
+                                ImageRole = iEl.HasAttribute("role")
+                                    ? IssueImageRoleHelper.NormalizeStorageString(iEl.GetAttribute("role"))
+                                    : null
                             });
                         }
                     }

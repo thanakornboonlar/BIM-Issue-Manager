@@ -9189,7 +9189,7 @@ namespace BIMIssueManager.AddIn.Presentation
                     canApproveAndClose))
                 {
                     dialog.ShowDialog(this);
-                    shouldReload = shouldReload || dialog.EnteredManageMode;
+                    shouldReload = shouldReload || dialog.EnteredManageMode || dialog.ImagesModified;
                     approveClose = dialog.ApproveAndCloseRequested;
                 }
 

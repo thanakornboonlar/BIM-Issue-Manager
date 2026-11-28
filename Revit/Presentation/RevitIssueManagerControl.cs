@@ -1047,13 +1047,17 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
             PositionTitlePills(_detailContentPanel.ClientSize.Width);
 
             var imageCount = 0;
+            var hasAfterImage = false;
             var attachmentCount = 0;
             IList<IssueComment> comments = new List<IssueComment>();
             if (_database != null)
             {
                 try
                 {
-                    imageCount = _database.GetIssueImages(issue.Id).Count;
+                    var issueImages = _database.GetIssueImages(issue.Id);
+                    imageCount = issueImages.Count;
+                    IssueImageRoleHelper.ResolveBeforeAfter(issueImages, out _, out var afterImage);
+                    hasAfterImage = afterImage != null;
                     attachmentCount = _database.GetIssueAttachments(issue.Id).Count;
                     comments = _database.GetComments(issue.Id);
                 }
@@ -1062,17 +1066,30 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
                 }
             }
 
-            _photosButton.Text = Loc.Format("Revit.ActionSnapshots", imageCount);
+            _photosButton.Text = hasAfterImage
+                ? Loc.Format("Revit.ActionSnapshotsReady", imageCount)
+                : Loc.Format("Revit.ActionSnapshots", imageCount);
             _photosButton.Enabled = _database != null;
             _attachmentsButton.Text = Loc.Format("Revit.ActionAttachments", attachmentCount);
             var hasElementRefs = issue.ElementRefs != null && issue.ElementRefs.Count > 0;
             _selectElementsButton.Enabled = hasElementRefs;
             _copyIdsButton.Enabled = hasElementRefs;
             _historyButton.Enabled = _database != null;
+            _capture3dButton.Text = imageCount >= 1
+                ? Loc.Get("Revit.Capture3DAfterButton")
+                : Loc.Get("Revit.Capture3DButton");
             _capture3dButton.Enabled = _database != null && canAttachMedia;
+            _attachPhotoButton.Text = imageCount >= 1
+                ? Loc.Get("Revit.AttachPhotoAfterButton")
+                : Loc.Get("Revit.AttachPhotoButton");
             _attachPhotoButton.Enabled = _database != null && canAttachMedia;
             _replyBox.Enabled = _database != null && canAttachMedia;
             _sendReplyButton.Enabled = _database != null && canAttachMedia;
+            if (_toolTip != null && !IsDisposed && !Disposing)
+            {
+                _toolTip.SetToolTip(_capture3dButton, Loc.Get(imageCount >= 1 ? "Tip.Images.CaptureAfter" : "Tip.Revit.Capture3D"));
+                _toolTip.SetToolTip(_attachPhotoButton, Loc.Get(imageCount >= 1 ? "Tip.Images.AddFile" : "Tip.Revit.AttachPhoto"));
+            }
             ArrangeDetailActionOverflow();
 
             RenderElementChips(issue);
@@ -2368,7 +2385,9 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
             SetTip(_sectionBoxButton, "Tip.Revit.SectionBox");
             SetTip(_sectionBoxDropdownButton, "Tip.Revit.SectionBoxDrop");
             SetTip(_selectElementsButton, "Tip.Revit.SelectElements");
-            SetTip(_capture3dButton, "Tip.Revit.Capture3D");
+            var hasBeforeImage = _capture3dButton != null
+                && string.Equals(_capture3dButton.Text, Loc.Get("Revit.Capture3DAfterButton"), StringComparison.Ordinal);
+            SetTip(_capture3dButton, hasBeforeImage ? "Tip.Images.CaptureAfter" : "Tip.Revit.Capture3D");
             SetTip(_photosButton, "Tip.Revit.Photos");
             SetTip(_attachmentsButton, "Tip.Revit.Attachments");
             SetTip(_copyIdsButton, "Tip.Revit.CopyIds");
@@ -2376,7 +2395,7 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
             SetTip(_actionMoreButton, "Tip.Revit.ActionMore");
 
             SetTip(_replyBox, "Tip.Revit.ReplyBox");
-            SetTip(_attachPhotoButton, "Tip.Revit.AttachPhoto");
+            SetTip(_attachPhotoButton, hasBeforeImage ? "Tip.Images.AddFile" : "Tip.Revit.AttachPhoto");
             SetTip(_sendReplyButton, "Tip.Revit.SendReply");
         }
 

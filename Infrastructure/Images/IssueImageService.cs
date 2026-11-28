@@ -85,7 +85,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.Images
             return newImageId;
         }
 
-        public IssueImage AddSnapshot(Guid issueId, Bitmap snapshot, Guid? importId = null)
+        public IssueImage AddSnapshot(Guid issueId, Bitmap snapshot, Guid? importId = null, IssueImageRole? roleOverride = null)
         {
             using var operation = _database.BeginWrite();
             if (snapshot == null)
@@ -111,7 +111,13 @@ namespace BIMIssueManager.AddIn.Infrastructure.Images
             }
             var imagePath = GetImagePath(issueId, imageId);
             return MediaJournal.Add(_database, imagePath, stage => snapshot.Save(stage, ImageFormat.Png),
-                () => _database.AddIssueImage(issueId, imageId));
+                () => _database.AddIssueImage(issueId, imageId, roleOverride));
+        }
+
+        public bool SetImageRole(Guid issueId, Guid imageId, IssueImageRole role)
+        {
+            using var operation = _database.BeginWrite();
+            return _database.SetIssueImageRole(issueId, imageId, role);
         }
 
         public string GetImagePath(IssueImage image)

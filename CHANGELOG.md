@@ -1,6 +1,6 @@
 # BIM Issue Manager — ประวัติการพัฒนาและฟีเจอร์ใหม่แต่ละเวอร์ชัน (Release Notes)
 
-เอกสารสรุปรายละเอียดฟีเจอร์ใหม่และการอัปเกรดโครงสร้างฐานข้อมูล SQLite ของปลั๊กอิน **BIM Issue Manager** สำหรับ **Autodesk Navisworks Manage 2027 & Autodesk Revit 2025–2027** ตั้งแต่เวอร์ชัน `1.0.0.0` จนถึงเวอร์ชันล่าสุด `3.5.0.0`
+เอกสารสรุปรายละเอียดฟีเจอร์ใหม่และการอัปเกรดโครงสร้างฐานข้อมูล SQLite ของปลั๊กอิน **BIM Issue Manager** สำหรับ **Autodesk Navisworks Manage 2027 & Autodesk Revit 2025–2027** ตั้งแต่เวอร์ชัน `1.0.0.0` จนถึงเวอร์ชันล่าสุด `3.6.0.0`
 
 ---
 
@@ -8,6 +8,7 @@
 
 | Version | ไฮไลต์หลัก | Schema | ตัวติดตั้ง (Installer) |
 |---|---|---:|---|
+| **v3.6.0.0** | **Explicit Before / After Image Role Tagging (Option B)**: คอลัมน์ `ImageRole` (`Before`/`After`/None) บน **SQLite Schema v21**, Auto-tag รูปแรกเป็น `Before` / รูปถัดไปเป็น `After`, ป้ายสี `BEFORE` / `AFTER ✓` + ปุ่ม `Set Before` / `Set After` + ป้าย `Capture After` / `Attach After Photo` แบบ Smart Dynamic Label ทั้ง **Navisworks และ Revit**, `.bimsync` Role Sync (รองรับไฟล์เก่า), และการจับคู่ Before/After ตรงกันทุกปลายทาง (`Compare` / `Visual Report` / `Meeting Pack`) | v21 | `BIMIssueManager-Setup-3.6.0.0.exe` |
 | **v3.5.0.0** | **BIM Meeting Pack Complete Overhaul (6 Upgrades)**: 1-Click Advance Next Meeting Rollover + Undo, Excel AutoFilter & Print-Ready PDF (`_xlnm.Print_Titles` + Page X of Y), Issue Scope Filter + 6-Sheet Picker + Priority/Watchers/Before-After Photos, Week-over-Week Delta + Native Excel Bar/Line KPI Chart (Sheet 6), Attendees Team Directory Sync + Role Dropdown (`Auto Dept`) + Rich Hover Tooltips, และ One-Click Bundle Export (LINE/Teams Action Digest + Split Excel ตาม Role/Department) | v20 | `BIMIssueManager-Setup-3.5.0.0.exe` |
 | **v3.4.2.2** | **Settings User Identity Alignment Polish**: จัดสมดุลและแนวจัดวางกล่อง `USER IDENTITY` (Revit & Navisworks) ให้แถวสูงเท่ากัน 34px, Label 124px ซ้าย-ขวาสมมาตร, กึ่งกลางแนวตั้งครบ 6 ช่อง, กรอบ Dropdown ช่อง `Role` คมชัด และโทนช่อง Read-Only สม่ำเสมอ | v20 | `BIMIssueManager-Setup-3.4.2.2.exe` |
 | **v3.4.2.1** | **Menu Hover Tooltip Rendering & UI Alignment Polish**: เปลี่ยน `MenuRichToolTipController` เป็น TopMost Non-Activating Popup เพื่อแก้ปัญหา Hover Tooltip ในเมนู `Tools` / `Import` / `Export` / Revit `Overflow` ไม่แสดงผล, ปรับความสูงปุ่ม `+ Add Preset` / `+ Add Member` เท่าช่องกรอก + Tooltip, แก้คำว่า `"issues"` บังตัวเลขกลาง Dashboard Donut Chart และจัดแนว `Description` / `Comments` / `Post` ชิดขอบเสมอกัน | v20 | `BIMIssueManager-Setup-3.4.2.1.exe` |
@@ -46,6 +47,17 @@
 ---
 
 ## รายละเอียดแต่ละเวอร์ชัน
+
+### **v3.6.0.0** (2026-11-28) — Explicit Before / After Image Role Tagging (Option B & Schema v21)
+- **ฐานข้อมูล SQLite Schema v21 & Auto-Tagging (`IssueDatabase`, `IssueDatabaseMigrator`)**:
+  - เพิ่มคอลัมน์ `ImageRole` (`'Before'` / `'After'` / `''`) ในตาราง `IssueImages` พร้อม Migration v20→v21 ที่ Backfill รูปเก่าสุดของแต่ละประเด็นเป็น `Before` และรูปใหม่สุดเป็น `After` อัตโนมัติ (อัปเดต `IssueBackupService.ValidateDatabase`)
+  - เมื่อแนบหรือจับภาพใหม่ รูปแรกจะถูกติด Tag `Before` และรูปถัดไปจะถูกติด Tag `After` อัตโนมัติ (คงสิทธิ์ `Before` รูปแรกไว้) พร้อมฟังก์ชัน `SetIssueImageRole` ที่บันทึกประวัติ `ImageRole` และอัปเดต `UpdatedAtUtc`
+- **Unified Before/After Resolution (`IssueImageRoleHelper`) & `.bimsync` Role Sync**:
+  - ใช้ตัวคำนวณกลาง `IssueImageRoleHelper` เพื่อเลือกภาพ `Before` / `After` ให้ตรงกัน 100% ทั้งใน `BeforeAfterImageCompareForm`, `IssueReportDataBuilder` (Print/HTML Visual Report), และ `MeetingPackDataBuilder` (ทั้ง DB หลักและ DB อาคารรองแบบ Read-Only)
+  - ซิงก์ `ImageRole` ผ่านแอตทริบิวต์ `role` ใน `.bimsync` (`sync-manifest.xml`) โดยคงความเข้ากันได้ย้อนหลังกับแพ็กเกจก่อน v21 (ไม่ล้าง Tag เดิมเมื่อไม่มีแอตทริบิวต์ `role`)
+- **Navisworks & Revit Before / After Attach UX & Rich Hover Tooltips**:
+  - **Navisworks (`IssueImagesForm`)**: เพิ่มป้าย `BEFORE` / `AFTER ✓` / `REF` บนการ์ดภาพ, ปุ่ม `Set Before` / `Set After` + เมนูคลิกขวา (`Set Before` / `Set After` / `Clear Role Tag`), ปุ่ม `+ Add File... / + Add After...`, Smart Dynamic Labels (`+ Capture After`) + แถบสถานะคู่ภาพ (`Images.StatusPairReady` / `Images.StatusBeforeOnly`) และรีโหลด Grid/OneDrive Sync ทันทีเมื่อแก้รูปหรือเปลี่ยน Role
+  - **Revit (`RevitImageGalleryForm` & `RevitIssueManagerControl`)**: เพิ่มป้าย `[BEFORE]` / `[AFTER ✓]` ในรายการภาพ, ปุ่ม `Set Before` / `Set After`, สถานะคู่ภาพด้านบน, ปุ่ม `Snapshots (N) · ✓ B/A` และ Smart Dynamic Labels (`Capture 3D (After)` / `Attach After Photo` / `+ Photo (After)`) พร้อม `UiTheme` Rich Hover Tooltips (EN/TH) ครบทุกปุ่ม
 
 ### **v3.5.0.0** (2026-11-28) — BIM Meeting Pack Complete Overhaul (6 Upgrades)
 - **#1 เลื่อนรอบประชุมในคลิกเดียว (`Advance to Next Meeting →` + `Undo Rollover`)**:

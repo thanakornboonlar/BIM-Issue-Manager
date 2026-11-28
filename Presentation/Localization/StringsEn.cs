@@ -1223,7 +1223,32 @@ namespace BIMIssueManager.AddIn.Presentation.Localization
                 ["Tip.MeetingPack.CopyDigest"] = "Copy 1-Click Action Digest\nFormat a summary + discipline callouts for LINE / Teams and copy to Clipboard automatically after export.",
                 ["Tip.MeetingPack.SplitByTeam"] = "Split Excel by Role / Department\nExport separate _MEP.xlsx, _ST.xlsx, _AR.xlsx workbooks grouped by Team Role / Department alongside the master file.",
                 ["Tip.MeetingPack.PreviewDigest"] = "Preview Action Digest\nInspect and copy the LINE / MS Teams coordination summary before exporting.",
-                ["Tip.MeetingPack.Export"] = "Export Meeting Pack Workbook\nGenerate the multi-sheet .xlsx workbook (plus optional team splits and Action Digest)."
+                ["Tip.MeetingPack.Export"] = "Export Meeting Pack Workbook\nGenerate the multi-sheet .xlsx workbook (plus optional team splits and Action Digest).",
+
+                // v3.6.0.0: Explicit Before / After Image Role Tagging (Navisworks & Revit)
+                ["Images.RoleBefore"] = "BEFORE",
+                ["Images.RoleAfter"] = "AFTER ✓",
+                ["Images.RoleRef"] = "REF",
+                ["Images.SetBefore"] = "Set Before",
+                ["Images.SetAfter"] = "Set After",
+                ["Images.ClearRole"] = "Clear Role Tag",
+                ["Images.CaptureAfter"] = "+ Capture After",
+                ["Images.AddFile"] = "+ Add Image...",
+                ["Images.AddAfterFile"] = "+ Add After...",
+                ["Images.SavedBeforeToast"] = "Saved as BEFORE snapshot.",
+                ["Images.SavedAfterToast"] = "Saved as AFTER snapshot — ready for Compare and Meeting Pack.",
+                ["Images.RoleUpdatedToast"] = "Updated image #{0} role to {1}.",
+                ["Images.StatusPairReady"] = "✓ Before (#{0}) & After (#{1}) · {2} photos",
+                ["Images.StatusBeforeOnly"] = "Before only (#{0}) — Capture or Set an After photo",
+                ["Images.StatusEmpty"] = "No photos yet — Capture initial Before snapshot",
+                ["Revit.Capture3DAfterButton"] = "Capture 3D (After)",
+                ["Revit.AttachPhotoAfterButton"] = "+ Photo (After)",
+                ["Revit.ImagesAttachAfterPhoto"] = "Attach After Photo (.png/.jpg)...",
+                ["Revit.ActionSnapshotsReady"] = "Photos ({0}) ✓ B/A",
+                ["Tip.Images.CaptureAfter"] = "Capture After Snapshot\nCapture the active 3D view and automatically tag it as the AFTER resolution photo for Compare, Reports, and Meeting Pack.",
+                ["Tip.Images.AddFile"] = "Add Image from File\nAttach a PNG/JPG/BMP image from disk (tagged Before if first, or After when Before already exists).",
+                ["Tip.Images.SetBefore"] = "Set Selected Image as Before\nPin the selected snapshot as BEFORE (initial issue state) across Compare, Visual Reports, and Meeting Pack.",
+                ["Tip.Images.SetAfter"] = "Set Selected Image as After\nPin the selected snapshot as AFTER (resolution state), even if reference sketches are added later."
             };
     }
 }

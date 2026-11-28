@@ -461,7 +461,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.Backup
                         "IssueImages",
                         new[]
                         {
-                            "Id", "IssueId", "RelativePath", "CreatedAtUtc", "DisplayOrder"
+                            "Id", "IssueId", "RelativePath", "CreatedAtUtc", "DisplayOrder", "ImageRole"
                         }
                     },
                     {

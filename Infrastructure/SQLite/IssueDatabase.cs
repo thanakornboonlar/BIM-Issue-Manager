@@ -13,7 +13,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
 {
     public sealed class IssueDatabase : IDisposable
     {
-        internal const int CurrentSchemaVersion = 20;
+        internal const int CurrentSchemaVersion = 21;
         private readonly string _connectionString;
         private readonly string _readOnlyConnectionString;
         private readonly object _gate = new object();
@@ -1632,7 +1632,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
             }
         }
 
-        public IssueImage AddIssueImage(Guid issueId, Guid imageId)
+        public IssueImage AddIssueImage(Guid issueId, Guid imageId, IssueImageRole? roleOverride = null)
         {
             if (issueId == Guid.Empty)
             {
@@ -1646,9 +1646,68 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
 
             var relativePath = GetRelativeImagePath(issueId, imageId);
             var createdAtUtc = DateTime.UtcNow;
+            IssueImageRole effectiveRole;
             using (var connection = OpenWriteConnection())
             using (var transaction = connection.BeginTransaction())
             {
+                int existingCount;
+                bool hasExistingBefore;
+                using (var countCmd = connection.CreateCommand())
+                {
+                    countCmd.Transaction = transaction;
+                    countCmd.CommandText =
+                        @"SELECT COUNT(*),
+                                 COALESCE(SUM(CASE WHEN ImageRole = 'Before' THEN 1 ELSE 0 END), 0)
+                          FROM IssueImages
+                          WHERE IssueId = @IssueId;";
+                    countCmd.Parameters.AddWithValue("@IssueId", issueId.ToString("D"));
+                    using (var r = countCmd.ExecuteReader())
+                    {
+                        r.Read();
+                        existingCount = Convert.ToInt32(r.GetValue(0), CultureInfo.InvariantCulture);
+                        hasExistingBefore = Convert.ToInt32(r.GetValue(1), CultureInfo.InvariantCulture) > 0;
+                    }
+                }
+
+                effectiveRole = roleOverride.HasValue
+                    ? roleOverride.Value
+                    : (existingCount == 0 ? IssueImageRole.Before : IssueImageRole.After);
+                var roleStr = IssueImageRoleHelper.ToStorageString(effectiveRole);
+
+                if (effectiveRole == IssueImageRole.After && existingCount > 0 && !hasExistingBefore)
+                {
+                    using (var ensureBeforeCmd = connection.CreateCommand())
+                    {
+                        ensureBeforeCmd.Transaction = transaction;
+                        ensureBeforeCmd.CommandText =
+                            @"UPDATE IssueImages
+                              SET ImageRole = 'Before'
+                              WHERE Id = (
+                                  SELECT Id FROM IssueImages
+                                  WHERE IssueId = @IssueId
+                                  ORDER BY CreatedAtUtc ASC, DisplayOrder DESC, rowid ASC
+                                  LIMIT 1
+                              );";
+                        ensureBeforeCmd.Parameters.AddWithValue("@IssueId", issueId.ToString("D"));
+                        ensureBeforeCmd.ExecuteNonQuery();
+                    }
+                }
+
+                if (effectiveRole == IssueImageRole.Before || effectiveRole == IssueImageRole.After)
+                {
+                    using (var clearRoleCmd = connection.CreateCommand())
+                    {
+                        clearRoleCmd.Transaction = transaction;
+                        clearRoleCmd.CommandText =
+                            @"UPDATE IssueImages
+                              SET ImageRole = ''
+                              WHERE IssueId = @IssueId AND ImageRole = @Role;";
+                        clearRoleCmd.Parameters.AddWithValue("@IssueId", issueId.ToString("D"));
+                        clearRoleCmd.Parameters.AddWithValue("@Role", roleStr);
+                        clearRoleCmd.ExecuteNonQuery();
+                    }
+                }
+
                 using (var command = connection.CreateCommand())
                 {
                     command.Transaction = transaction;
@@ -1665,8 +1724,8 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
                     command.Transaction = transaction;
                     command.CommandText =
                         @"INSERT INTO IssueImages
-                              (Id, IssueId, RelativePath, CreatedAtUtc, DisplayOrder)
-                          SELECT @Id, @IssueId, @RelativePath, @CreatedAtUtc, 0
+                              (Id, IssueId, RelativePath, CreatedAtUtc, DisplayOrder, ImageRole)
+                          SELECT @Id, @IssueId, @RelativePath, @CreatedAtUtc, 0, @ImageRole
                           WHERE EXISTS (SELECT 1 FROM Issues WHERE Id = @IssueId);";
                     command.Parameters.AddWithValue("@Id", imageId.ToString("D"));
                     command.Parameters.AddWithValue("@IssueId", issueId.ToString("D"));
@@ -1674,6 +1733,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
                     command.Parameters.AddWithValue(
                         "@CreatedAtUtc",
                         FormatUtc(createdAtUtc));
+                    command.Parameters.AddWithValue("@ImageRole", roleStr);
 
                     if (command.ExecuteNonQuery() != 1)
                     {
@@ -1697,7 +1757,97 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
                 transaction.Commit();
             }
 
-            return new IssueImage(imageId, issueId, relativePath, createdAtUtc);
+            return new IssueImage(imageId, issueId, relativePath, createdAtUtc, 0, effectiveRole);
+        }
+
+        public bool SetIssueImageRole(Guid issueId, Guid imageId, IssueImageRole role)
+        {
+            if (issueId == Guid.Empty)
+            {
+                throw new ArgumentException("Issue ID is required.", nameof(issueId));
+            }
+
+            if (imageId == Guid.Empty)
+            {
+                throw new ArgumentException("Image ID is required.", nameof(imageId));
+            }
+
+            var newRoleStr = IssueImageRoleHelper.ToStorageString(role);
+            using (var connection = OpenWriteConnection())
+            using (var transaction = connection.BeginTransaction())
+            {
+                string prevRoleStr = null;
+                using (var readCmd = connection.CreateCommand())
+                {
+                    readCmd.Transaction = transaction;
+                    readCmd.CommandText =
+                        "SELECT COALESCE(ImageRole, '') FROM IssueImages WHERE IssueId = @IssueId AND Id = @ImageId;";
+                    readCmd.Parameters.AddWithValue("@IssueId", issueId.ToString("D"));
+                    readCmd.Parameters.AddWithValue("@ImageId", imageId.ToString("D"));
+                    var scalar = readCmd.ExecuteScalar();
+                    if (scalar == null || scalar == DBNull.Value)
+                    {
+                        transaction.Commit();
+                        return false;
+                    }
+
+                    prevRoleStr = IssueImageRoleHelper.NormalizeStorageString(Convert.ToString(scalar, CultureInfo.InvariantCulture));
+                }
+
+                if (string.Equals(prevRoleStr, newRoleStr, StringComparison.Ordinal))
+                {
+                    transaction.Commit();
+                    return true;
+                }
+
+                if (role == IssueImageRole.Before || role == IssueImageRole.After)
+                {
+                    using (var clearCmd = connection.CreateCommand())
+                    {
+                        clearCmd.Transaction = transaction;
+                        clearCmd.CommandText =
+                            @"UPDATE IssueImages
+                              SET ImageRole = ''
+                              WHERE IssueId = @IssueId AND ImageRole = @Role AND Id <> @ImageId;";
+                        clearCmd.Parameters.AddWithValue("@IssueId", issueId.ToString("D"));
+                        clearCmd.Parameters.AddWithValue("@Role", newRoleStr);
+                        clearCmd.Parameters.AddWithValue("@ImageId", imageId.ToString("D"));
+                        clearCmd.ExecuteNonQuery();
+                    }
+                }
+
+                using (var updateCmd = connection.CreateCommand())
+                {
+                    updateCmd.Transaction = transaction;
+                    updateCmd.CommandText =
+                        @"UPDATE IssueImages
+                          SET ImageRole = @Role
+                          WHERE IssueId = @IssueId AND Id = @ImageId;";
+                    updateCmd.Parameters.AddWithValue("@Role", newRoleStr);
+                    updateCmd.Parameters.AddWithValue("@IssueId", issueId.ToString("D"));
+                    updateCmd.Parameters.AddWithValue("@ImageId", imageId.ToString("D"));
+                    updateCmd.ExecuteNonQuery();
+                }
+
+                var nowUtc = DateTime.UtcNow;
+                UpdateIssueImageTimestamp(connection, transaction, issueId, nowUtc);
+                InsertHistory(
+                    connection,
+                    transaction,
+                    issueId,
+                    IssueHistoryAction.Updated,
+                    GetActorName(),
+                    nowUtc,
+                    new List<IssueHistoryChange>
+                    {
+                        new IssueHistoryChange(
+                            "ImageRole",
+                            prevRoleStr,
+                            imageId.ToString("D") + ":" + newRoleStr)
+                    });
+                transaction.Commit();
+                return true;
+            }
         }
 
         public IList<IssueImage> GetIssueImages(Guid issueId)
@@ -1712,7 +1862,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
             using (var command = connection.CreateCommand())
             {
                 command.CommandText =
-                    @"SELECT Id, IssueId, RelativePath, CreatedAtUtc, DisplayOrder
+                    @"SELECT Id, IssueId, RelativePath, CreatedAtUtc, DisplayOrder, ImageRole
                       FROM IssueImages
                       WHERE IssueId = @IssueId
                       ORDER BY DisplayOrder, CreatedAtUtc DESC, rowid DESC;";
@@ -1734,11 +1884,17 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
                                 "The database contains an invalid issue image path.");
                         }
 
+                        var role = reader.IsDBNull(5)
+                            ? IssueImageRole.None
+                            : IssueImageRoleHelper.ParseStorageString(reader.GetString(5));
+
                         images.Add(new IssueImage(
                             imageId,
                             storedIssueId,
                             relativePath,
-                            ParseUtc(reader.GetString(3)), reader.GetInt32(4)));
+                            ParseUtc(reader.GetString(3)),
+                            reader.GetInt32(4),
+                            role));
                     }
                 }
             }
@@ -3570,7 +3726,50 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
             transaction.Commit();
         }
 
-        public bool ImportImageFromSync(Guid issueId, Guid imageId, DateTime createdAtUtc, int? displayOrder = null)
+        internal void ApplyImageRolesFromSync(Guid issueId, IDictionary<Guid, string> roles, DateTime incomingUtc)
+        {
+            if (roles == null || roles.Count == 0)
+            {
+                return;
+            }
+
+            using var connection = OpenWriteConnection();
+            using var transaction = connection.BeginTransaction();
+            var issue = GetIssue(connection, transaction, issueId);
+
+            foreach (var pair in roles)
+            {
+                var normalized = IssueImageRoleHelper.NormalizeStorageString(pair.Value);
+                if (normalized == "Before" || normalized == "After")
+                {
+                    using var clearCmd = connection.CreateCommand();
+                    clearCmd.Transaction = transaction;
+                    clearCmd.CommandText =
+                        "UPDATE IssueImages SET ImageRole = '' WHERE IssueId = @Issue AND ImageRole = @Role AND Id <> @Media;";
+                    clearCmd.Parameters.AddWithValue("@Issue", issueId.ToString("D"));
+                    clearCmd.Parameters.AddWithValue("@Role", normalized);
+                    clearCmd.Parameters.AddWithValue("@Media", pair.Key.ToString("D"));
+                    clearCmd.ExecuteNonQuery();
+                }
+
+                using var updateCmd = connection.CreateCommand();
+                updateCmd.Transaction = transaction;
+                updateCmd.CommandText = "UPDATE IssueImages SET ImageRole = @Role WHERE IssueId = @Issue AND Id = @Media;";
+                updateCmd.Parameters.AddWithValue("@Role", normalized);
+                updateCmd.Parameters.AddWithValue("@Issue", issueId.ToString("D"));
+                updateCmd.Parameters.AddWithValue("@Media", pair.Key.ToString("D"));
+                updateCmd.ExecuteNonQuery();
+            }
+
+            if (incomingUtc > issue.UpdatedAtUtc)
+            {
+                UpdateIssueImageTimestamp(connection, transaction, issueId, incomingUtc);
+            }
+
+            transaction.Commit();
+        }
+
+        public bool ImportImageFromSync(Guid issueId, Guid imageId, DateTime createdAtUtc, int? displayOrder = null, string imageRole = null)
         {
             if (issueId == Guid.Empty || imageId == Guid.Empty)
             {
@@ -3578,6 +3777,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
             }
 
             var relativePath = GetRelativeImagePath(issueId, imageId);
+            var normalizedRole = IssueImageRoleHelper.NormalizeStorageString(imageRole);
             using (var connection = OpenWriteConnection())
             using (var transaction = connection.BeginTransaction())
             {
@@ -3599,27 +3799,44 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
                 }
 
                 long nextOrder = 0;
+                bool hasBefore = false;
+                bool hasAfter = false;
                 using (var ordCmd = connection.CreateCommand())
                 {
                     ordCmd.Transaction = transaction;
                     ordCmd.CommandText =
-                        "SELECT COALESCE(MAX(DisplayOrder), -1) + 1 FROM IssueImages WHERE IssueId = @IssueId;";
+                        @"SELECT COALESCE(MAX(DisplayOrder), -1) + 1,
+                                 COALESCE(SUM(CASE WHEN ImageRole = 'Before' THEN 1 ELSE 0 END), 0),
+                                 COALESCE(SUM(CASE WHEN ImageRole = 'After' THEN 1 ELSE 0 END), 0)
+                          FROM IssueImages
+                          WHERE IssueId = @IssueId;";
                     ordCmd.Parameters.AddWithValue("@IssueId", issueId.ToString("D"));
-                    nextOrder = Convert.ToInt64(ordCmd.ExecuteScalar(), CultureInfo.InvariantCulture);
+                    using var r = ordCmd.ExecuteReader();
+                    r.Read();
+                    nextOrder = Convert.ToInt64(r.GetValue(0), CultureInfo.InvariantCulture);
+                    hasBefore = Convert.ToInt32(r.GetValue(1), CultureInfo.InvariantCulture) > 0;
+                    hasAfter = Convert.ToInt32(r.GetValue(2), CultureInfo.InvariantCulture) > 0;
+                }
+
+                if ((normalizedRole == "Before" && hasBefore) || (normalizedRole == "After" && hasAfter))
+                {
+                    // Avoid clearing another peer's existing role on simple insert; ApplyImageRolesFromSync resolves winner explicitly.
+                    normalizedRole = string.Empty;
                 }
 
                 using (var cmd = connection.CreateCommand())
                 {
                     cmd.Transaction = transaction;
                     cmd.CommandText =
-                        @"INSERT INTO IssueImages (Id, IssueId, RelativePath, CreatedAtUtc, DisplayOrder)
-                          SELECT @Id, @IssueId, @RelativePath, @CreatedAtUtc, @DisplayOrder
+                        @"INSERT INTO IssueImages (Id, IssueId, RelativePath, CreatedAtUtc, DisplayOrder, ImageRole)
+                          SELECT @Id, @IssueId, @RelativePath, @CreatedAtUtc, @DisplayOrder, @ImageRole
                           WHERE EXISTS (SELECT 1 FROM Issues WHERE Id = @IssueId);";
                     cmd.Parameters.AddWithValue("@Id", imageId.ToString("D"));
                     cmd.Parameters.AddWithValue("@IssueId", issueId.ToString("D"));
                     cmd.Parameters.AddWithValue("@RelativePath", relativePath);
                     cmd.Parameters.AddWithValue("@CreatedAtUtc", FormatUtc(createdAtUtc));
                     cmd.Parameters.AddWithValue("@DisplayOrder", displayOrder ?? nextOrder);
+                    cmd.Parameters.AddWithValue("@ImageRole", normalizedRole);
                     var inserted = cmd.ExecuteNonQuery() == 1;
                     transaction.Commit();
                     return inserted;
@@ -5001,37 +5218,66 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
 
                 if (TableExists(connection, "IssueImages"))
                 {
+                    var hasImageRole = HasColumn(connection, "IssueImages", "ImageRole");
+                    var imagesByIssue = new Dictionary<Guid, List<IssueImage>>();
                     using (var cmd = connection.CreateCommand())
                     {
-                        cmd.CommandText =
-                            @"SELECT IssueId, RelativePath
-                              FROM IssueImages
-                              ORDER BY DisplayOrder ASC, CreatedAtUtc ASC;";
+                        cmd.CommandText = hasImageRole
+                            ? @"SELECT Id, IssueId, RelativePath, CreatedAtUtc, DisplayOrder, ImageRole
+                                FROM IssueImages
+                                ORDER BY DisplayOrder ASC, CreatedAtUtc DESC, rowid DESC;"
+                            : @"SELECT Id, IssueId, RelativePath, CreatedAtUtc, DisplayOrder
+                                FROM IssueImages
+                                ORDER BY DisplayOrder ASC, CreatedAtUtc DESC, rowid DESC;";
                         using (var reader = cmd.ExecuteReader())
                         {
                             while (reader.Read())
                             {
+                                Guid imgId;
                                 Guid iid;
-                                if (!Guid.TryParse(reader.GetString(0), out iid))
+                                if (!Guid.TryParse(reader.GetString(0), out imgId)
+                                    || !Guid.TryParse(reader.GetString(1), out iid))
                                 {
                                     continue;
                                 }
 
-                                var rel = reader.IsDBNull(1) ? string.Empty : reader.GetString(1);
+                                var rel = reader.IsDBNull(2) ? string.Empty : reader.GetString(2);
                                 if (string.IsNullOrWhiteSpace(rel))
                                 {
                                     continue;
                                 }
 
-                                if (!primaryImageRelativePaths.ContainsKey(iid))
+                                var createdUtc = reader.IsDBNull(3) ? DateTime.UtcNow : ParseUtc(reader.GetString(3));
+                                var orderVal = reader.IsDBNull(4) ? 0 : Convert.ToInt32(reader.GetValue(4), CultureInfo.InvariantCulture);
+                                var roleVal = hasImageRole && !reader.IsDBNull(5)
+                                    ? IssueImageRoleHelper.ParseStorageString(reader.GetString(5))
+                                    : IssueImageRole.None;
+
+                                List<IssueImage> list;
+                                if (!imagesByIssue.TryGetValue(iid, out list))
                                 {
-                                    primaryImageRelativePaths[iid] = rel;
+                                    list = new List<IssueImage>();
+                                    imagesByIssue[iid] = list;
                                 }
-                                else if (!string.Equals(primaryImageRelativePaths[iid], rel, StringComparison.OrdinalIgnoreCase))
-                                {
-                                    afterImageRelativePaths[iid] = rel;
-                                }
+
+                                list.Add(new IssueImage(imgId, iid, rel, createdUtc, orderVal, roleVal));
                             }
+                        }
+                    }
+
+                    foreach (var kvp in imagesByIssue)
+                    {
+                        IssueImage beforeImg;
+                        IssueImage afterImg;
+                        IssueImageRoleHelper.ResolveBeforeAfter(kvp.Value, out beforeImg, out afterImg);
+                        if (beforeImg != null)
+                        {
+                            primaryImageRelativePaths[kvp.Key] = beforeImg.RelativePath;
+                        }
+
+                        if (afterImg != null)
+                        {
+                            afterImageRelativePaths[kvp.Key] = afterImg.RelativePath;
                         }
                     }
                 }

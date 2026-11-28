@@ -17,7 +17,7 @@ namespace BIMIssueManager.RegressionTests
             var path = Path.Combine(scope.Root, Guid.NewGuid().ToString("N") + ".db");
             var scripts = Directory.GetFiles(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "Fixtures"), "*.sql")
                 .OrderBy(file => file, StringComparer.Ordinal).ToArray();
-            Equal(20, scripts.Length);
+            Equal(21, scripts.Length);
             for (var schema = 1; schema <= version; schema++)
             {
                 Execute(path, File.ReadAllText(scripts[schema - 1]));
@@ -85,26 +85,42 @@ namespace BIMIssueManager.RegressionTests
 
         private static void AssertCurrent(string path)
         {
-            Equal(20, IssueDatabase.CurrentSchemaVersion);
-            Equal(20L, Scalar(path, "SELECT Version FROM SchemaInfo"));
+            Equal(21, IssueDatabase.CurrentSchemaVersion);
+            Equal(21L, Scalar(path, "SELECT Version FROM SchemaInfo"));
             Equal("ok", Scalar(path, "PRAGMA integrity_check;"));
             Equal(1L, Scalar(path, "SELECT COUNT(*) FROM sqlite_master WHERE name='ClashTestSnapshots'"));
             var columns = new System.Collections.Generic.HashSet<string>(StringComparer.OrdinalIgnoreCase);
             using (var connection = Open(path))
-            using (var cmd = connection.CreateCommand())
             {
-                cmd.CommandText = "PRAGMA table_info(Issues);";
-                using (var reader = cmd.ExecuteReader())
+                using (var cmd = connection.CreateCommand())
                 {
-                    while (reader.Read())
+                    cmd.CommandText = "PRAGMA table_info(Issues);";
+                    using (var reader = cmd.ExecuteReader())
                     {
-                        columns.Add(reader.GetString(1));
+                        while (reader.Read())
+                        {
+                            columns.Add(reader.GetString(1));
+                        }
                     }
                 }
-            }
-            foreach (var col in new[] { "CoordinateMode", "PinMetersX", "PinMetersY", "PinMetersZ", "CameraJson", "ElementRefsJson", "CreatedBy", "UpdatedBy", "ClosedBy", "ClosedAtUtc" })
-            {
-                True(columns.Contains(col), "Missing v20 column: " + col);
+                foreach (var col in new[] { "CoordinateMode", "PinMetersX", "PinMetersY", "PinMetersZ", "CameraJson", "ElementRefsJson", "CreatedBy", "UpdatedBy", "ClosedBy", "ClosedAtUtc" })
+                {
+                    True(columns.Contains(col), "Missing v20 column: " + col);
+                }
+
+                var imageColumns = new System.Collections.Generic.HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                using (var cmd = connection.CreateCommand())
+                {
+                    cmd.CommandText = "PRAGMA table_info(IssueImages);";
+                    using (var reader = cmd.ExecuteReader())
+                    {
+                        while (reader.Read())
+                        {
+                            imageColumns.Add(reader.GetString(1));
+                        }
+                    }
+                }
+                True(imageColumns.Contains("ImageRole"), "Missing v21 IssueImages.ImageRole column");
             }
         }
 

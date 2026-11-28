@@ -130,6 +130,7 @@ namespace BIMIssueManager.AddIn.Domain
         public Guid Id { get; set; }
         public string ArchivePath { get; set; } = string.Empty;
         public int? DisplayOrder { get; set; }
+        public string ImageRole { get; set; }
         public DateTime CreatedAtUtc { get; set; } = DateTime.UtcNow;
     }
 

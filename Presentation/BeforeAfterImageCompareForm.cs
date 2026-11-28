@@ -520,19 +520,26 @@ namespace BIMIssueManager.AddIn.Presentation
             _updatingPickers = true;
             try
             {
+                int resolvedBeforeIdx;
+                int resolvedAfterIdx;
+                IssueImageRoleHelper.ResolveBeforeAfterIndices(_images, out resolvedBeforeIdx, out resolvedAfterIdx);
+
                 _beforePicker.Items.Clear();
                 _afterPicker.Items.Clear();
                 for (var i = 0; i < _images.Count; i++)
                 {
-                    var label = $"#{i + 1} · {Loc.FormatLocalDateTime(_images[i].CreatedAtUtc)}";
+                    var roleSuffix = i == resolvedBeforeIdx
+                        ? " [" + Loc.Get("Images.RoleBefore") + "]"
+                        : (i == resolvedAfterIdx ? " [" + Loc.Get("Images.RoleAfter") + "]" : string.Empty);
+                    var label = $"#{i + 1} · {Loc.FormatLocalDateTime(_images[i].CreatedAtUtc)}{roleSuffix}";
                     _beforePicker.Items.Add(label);
                     _afterPicker.Items.Add(label);
                 }
 
                 if (_images.Count > 0)
                 {
-                    _beforePicker.SelectedIndex = 0;
-                    _afterPicker.SelectedIndex = _images.Count - 1;
+                    _beforePicker.SelectedIndex = resolvedBeforeIdx >= 0 ? resolvedBeforeIdx : 0;
+                    _afterPicker.SelectedIndex = resolvedAfterIdx >= 0 ? resolvedAfterIdx : _images.Count - 1;
                 }
             }
             finally

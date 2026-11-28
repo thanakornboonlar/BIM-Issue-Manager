@@ -34,11 +34,19 @@ namespace BIMIssueManager.AddIn.Presentation
         private Button _compareButton;
         private Button _manageButton;
         private Button _captureButton;
+        private Button _addFileButton;
+        private Button _setBeforeButton;
+        private Button _setAfterButton;
         private Button _editImageButton;
         private Button _paintButton;
         private Button _moreButton;
         private Button _closeButton;
         private ContextMenuStrip _overflowMenu;
+        private ContextMenuStrip _cardRoleMenu;
+        private ToolStripMenuItem _cardRoleBeforeItem;
+        private ToolStripMenuItem _cardRoleAfterItem;
+        private ToolStripMenuItem _cardRoleClearItem;
+        private int _contextCardIndex = -1;
         private readonly List<Button> _overflowButtons = new List<Button>();
         private System.Windows.Forms.Timer _paintWatchTimer;
         private string _paintWatchPath;
@@ -48,6 +56,8 @@ namespace BIMIssueManager.AddIn.Presentation
         private long _paintWatchLength;
         private readonly List<Image> _galleryThumbnails = new List<Image>();
         private IList<IssueImage> _images = new List<IssueImage>();
+        private int _resolvedBeforeIndex = -1;
+        private int _resolvedAfterIndex = -1;
         private Panel _dragSourceCard;
         private Control _dragStartControl;
         private Point _dragStartLocation;
@@ -56,6 +66,7 @@ namespace BIMIssueManager.AddIn.Presentation
         private readonly bool _canApproveAndClose;
 
         public bool EnteredManageMode { get; private set; }
+        public bool ImagesModified { get; private set; }
         public bool ApproveAndCloseRequested { get; private set; }
 
         public IssueImagesForm(
@@ -125,6 +136,7 @@ namespace BIMIssueManager.AddIn.Presentation
             Height = 640;
             MinimumSize = new Size(560, 440);
             UiTheme.ApplyForm(this);
+            UiTheme.ConfigureRichToolTip(_buttonToolTip);
 
             BuildLayout();
             _imagesGallery.SizeChanged += ImagesGallery_SizeChanged;
@@ -136,6 +148,7 @@ namespace BIMIssueManager.AddIn.Presentation
                 ClearImageGallery();
                 _buttonToolTip.Dispose();
                 _overflowMenu?.Dispose();
+                _cardRoleMenu?.Dispose();
             };
             LoadImages();
             ApplyModeUi();
@@ -234,14 +247,45 @@ namespace BIMIssueManager.AddIn.Presentation
                     ? Loc.Text("Switch to Manage Images mode (capture, markup, reorder, remove)", "สลับเข้าโหมดจัดการรูปภาพ (จับภาพ วาดแก้ เรียงลำดับ ลบ)")
                     : Loc.Text("Read-only database: image editing is disabled.", "ฐานข้อมูลแบบอ่านอย่างเดียว: ไม่สามารถแก้ไขรูปภาพได้"));
 
-            _captureButton = new Button { Text = Loc.Text("+ Capture", "+ จับภาพ") };
+            _captureButton = new Button
+            {
+                Text = Loc.Text("+ Capture", "+ จับภาพ"),
+                UseMnemonic = false
+            };
             UiTheme.StylePrimaryButton(_captureButton);
             _buttonToolTip.SetToolTip(_captureButton, Loc.Get("Images.CaptureSnapshot"));
+
+            _addFileButton = new Button
+            {
+                Text = Loc.Get("Images.AddFile"),
+                UseMnemonic = false
+            };
+            UiTheme.StyleActionButton(_addFileButton);
+            _buttonToolTip.SetToolTip(_addFileButton, Loc.Get("Tip.Images.AddFile"));
+
+            _setBeforeButton = new Button
+            {
+                Text = Loc.Get("Images.SetBefore"),
+                Enabled = false,
+                UseMnemonic = false
+            };
+            UiTheme.StyleFilterButton(_setBeforeButton, false);
+            _buttonToolTip.SetToolTip(_setBeforeButton, Loc.Get("Tip.Images.SetBefore"));
+
+            _setAfterButton = new Button
+            {
+                Text = Loc.Get("Images.SetAfter"),
+                Enabled = false,
+                UseMnemonic = false
+            };
+            UiTheme.StyleFilterButton(_setAfterButton, false);
+            _buttonToolTip.SetToolTip(_setAfterButton, Loc.Get("Tip.Images.SetAfter"));
 
             _editImageButton = new Button
             {
                 Text = Loc.Text("Markup", "วาดแก้รูป"),
-                Enabled = false
+                Enabled = false,
+                UseMnemonic = false
             };
             UiTheme.StyleActionButton(_editImageButton);
             _buttonToolTip.SetToolTip(_editImageButton, Loc.Text("Edit selected image", "แก้ไข/วาดลงรูป"));
@@ -249,32 +293,61 @@ namespace BIMIssueManager.AddIn.Presentation
             _paintButton = new Button
             {
                 Text = "Paint",
-                Enabled = false
+                Enabled = false,
+                UseMnemonic = false
             };
             UiTheme.StyleActionButton(_paintButton);
             _buttonToolTip.SetToolTip(_paintButton, Loc.Text("Edit in Paint", "เปิดแก้ใน Paint"));
 
             _removeButton.Text = Loc.Text("Remove", "ลบ");
+            _removeButton.UseMnemonic = false;
             UiTheme.StyleDangerButton(_removeButton);
             _buttonToolTip.SetToolTip(_removeButton, Loc.Get("Editor.RemoveSnapshot"));
 
             _moreButton = new Button
             {
                 Text = Loc.Text("More \u25BE", "เพิ่มเติม \u25BE"),
-                Visible = false
+                Visible = false,
+                UseMnemonic = false
             };
             UiTheme.StyleActionButton(_moreButton);
             _moreButton.Click += MoreButton_Click;
 
             _overflowMenu = new ContextMenuStrip();
+            UiTheme.AttachMenuRichToolTips(_overflowMenu);
 
-            _closeButton = new Button { Text = Loc.Get("Common.Close") };
+            _cardRoleMenu = new ContextMenuStrip();
+            UiTheme.AttachMenuRichToolTips(_cardRoleMenu);
+            _cardRoleBeforeItem = new ToolStripMenuItem(Loc.Get("Images.SetBefore"))
+            {
+                ToolTipText = Loc.Get("Tip.Images.SetBefore")
+            };
+            _cardRoleBeforeItem.Click += (s, args) => SetCardIndexRole(_contextCardIndex, IssueImageRole.Before);
+            _cardRoleAfterItem = new ToolStripMenuItem(Loc.Get("Images.SetAfter"))
+            {
+                ToolTipText = Loc.Get("Tip.Images.SetAfter")
+            };
+            _cardRoleAfterItem.Click += (s, args) => SetCardIndexRole(_contextCardIndex, IssueImageRole.After);
+            _cardRoleClearItem = new ToolStripMenuItem(Loc.Get("Images.ClearRole"));
+            _cardRoleClearItem.Click += (s, args) => SetCardIndexRole(_contextCardIndex, IssueImageRole.None);
+            _cardRoleMenu.Items.AddRange(new ToolStripItem[]
+            {
+                _cardRoleBeforeItem,
+                _cardRoleAfterItem,
+                new ToolStripSeparator(),
+                _cardRoleClearItem
+            });
+
+            _closeButton = new Button { Text = Loc.Get("Common.Close"), UseMnemonic = false };
             UiTheme.StyleActionButton(_closeButton);
             _closeButton.Click += (sender, args) => Close();
 
             ConfigureCompactButton(_compareButton);
             ConfigureCompactButton(_manageButton);
             ConfigureCompactButton(_captureButton);
+            ConfigureCompactButton(_addFileButton);
+            ConfigureCompactButton(_setBeforeButton);
+            ConfigureCompactButton(_setAfterButton);
             ConfigureCompactButton(_editImageButton);
             ConfigureCompactButton(_paintButton);
             ConfigureCompactButton(_removeButton);
@@ -283,6 +356,9 @@ namespace BIMIssueManager.AddIn.Presentation
             _closeButton.Margin = new Padding(8, 2, 0, 2);
 
             _captureButton.Click += CaptureButton_Click;
+            _addFileButton.Click += AddFileButton_Click;
+            _setBeforeButton.Click += (sender, args) => SetSelectedImageRole(IssueImageRole.Before);
+            _setAfterButton.Click += (sender, args) => SetSelectedImageRole(IssueImageRole.After);
             _editImageButton.Click += EditImageButton_Click;
             _paintButton.Click += PaintButton_Click;
 
@@ -297,6 +373,9 @@ namespace BIMIssueManager.AddIn.Presentation
             _leftActionHost.Controls.Add(_compareButton);
             _leftActionHost.Controls.Add(_manageButton);
             _leftActionHost.Controls.Add(_captureButton);
+            _leftActionHost.Controls.Add(_addFileButton);
+            _leftActionHost.Controls.Add(_setBeforeButton);
+            _leftActionHost.Controls.Add(_setAfterButton);
             _leftActionHost.Controls.Add(_editImageButton);
             _leftActionHost.Controls.Add(_paintButton);
             _leftActionHost.Controls.Add(_removeButton);
@@ -337,15 +416,13 @@ namespace BIMIssueManager.AddIn.Presentation
             UpdateFormTitle();
             if (_headingLabel != null)
             {
-                _headingLabel.Text = _viewOnly
-                    ? Loc.Text("Select a snapshot to view it.", "เลือกรูปภาพเพื่อดูตัวอย่างขนาดใหญ่")
-                    : Loc.Text("Snapshots of the current Navisworks view for this issue", "รูปภาพมุมมอง Navisworks สำหรับประเด็นนี้");
+                UpdateDynamicRoleAndCaptureUi();
             }
             if (_galleryHintLabel != null)
             {
                 _galleryHintLabel.Text = _viewOnly
                     ? Loc.Text("Select a snapshot to preview it.", "เลือกรูปภาพเพื่อดูตัวอย่างขนาดใหญ่")
-                    : Loc.Text("Drag cards to reorder. First image is primary.", "ลากการ์ดเพื่อเรียงลำดับ รูปแรกเป็นภาพหลัก");
+                    : Loc.Text("Drag cards to reorder. Right-click or use Set Before / Set After.", "ลากการ์ดเพื่อเรียงลำดับ คลิกขวาหรือใช้ปุ่ม Set Before / Set After");
             }
             if (_manageButton != null)
             {
@@ -400,6 +477,9 @@ namespace BIMIssueManager.AddIn.Presentation
             if (_viewOnly)
             {
                 _captureButton.Visible = false;
+                _addFileButton.Visible = false;
+                _setBeforeButton.Visible = false;
+                _setAfterButton.Visible = false;
                 _editImageButton.Visible = false;
                 _paintButton.Visible = false;
                 _removeButton.Visible = false;
@@ -429,8 +509,8 @@ namespace BIMIssueManager.AddIn.Presentation
 
             _manageButton.Visible = false;
             var tools = _images != null && _images.Count >= 2
-                ? new[] { _compareButton, _captureButton, _editImageButton, _paintButton, _removeButton }
-                : new[] { _captureButton, _editImageButton, _paintButton, _removeButton };
+                ? new[] { _compareButton, _captureButton, _addFileButton, _setBeforeButton, _setAfterButton, _editImageButton, _paintButton, _removeButton }
+                : new[] { _captureButton, _addFileButton, _setBeforeButton, _setAfterButton, _editImageButton, _paintButton, _removeButton };
             _compareButton.Visible = _images != null && _images.Count >= 2;
             _compareButton.Enabled = _compareButton.Visible;
             int[] widths = new int[tools.Length];
@@ -494,10 +574,11 @@ namespace BIMIssueManager.AddIn.Presentation
             {
                 var captured = button;
                 var tip = _buttonToolTip.GetToolTip(captured);
-                var label = string.IsNullOrWhiteSpace(tip) ? captured.Text : tip;
+                var label = captured.Text;
                 var item = new ToolStripMenuItem(label)
                 {
-                    Enabled = captured.Enabled
+                    Enabled = captured.Enabled,
+                    ToolTipText = tip
                 };
                 if (captured == _removeButton)
                 {
@@ -558,10 +639,13 @@ namespace BIMIssueManager.AddIn.Presentation
         {
             ClearImageGallery();
             _images = _imageService.GetIssueImages(_issue.Id);
+            IssueImageRoleHelper.ResolveBeforeAfterIndices(_images, out _resolvedBeforeIndex, out _resolvedAfterIndex);
             for (var index = 0; index < _images.Count; index++)
             {
                 AddImageCard(index, _images[index]);
             }
+
+            UpdateDynamicRoleAndCaptureUi();
 
             if (_images.Count > 0)
             {
@@ -573,6 +657,8 @@ namespace BIMIssueManager.AddIn.Presentation
             else
             {
                 _selectedImageIndex = -1;
+                _setBeforeButton.Enabled = false;
+                _setAfterButton.Enabled = false;
                 _removeButton.Enabled = false;
                 _editImageButton.Enabled = false;
                 _paintButton.Enabled = false;
@@ -583,6 +669,47 @@ namespace BIMIssueManager.AddIn.Presentation
             }
 
             LayoutActionButtons();
+        }
+
+        private void UpdateDynamicRoleAndCaptureUi()
+        {
+            var count = _images != null ? _images.Count : 0;
+            if (_headingLabel != null)
+            {
+                if (count == 0)
+                {
+                    _headingLabel.Text = Loc.Get("Images.StatusEmpty");
+                    _headingLabel.ForeColor = UiTheme.Ink2;
+                }
+                else if (_resolvedAfterIndex >= 0)
+                {
+                    _headingLabel.Text = Loc.Format("Images.StatusPairReady", count);
+                    _headingLabel.ForeColor = UiTheme.Success;
+                }
+                else
+                {
+                    _headingLabel.Text = Loc.Format("Images.StatusBeforeOnly", count);
+                    _headingLabel.ForeColor = UiTheme.Warn;
+                }
+            }
+
+            if (_captureButton != null)
+            {
+                _captureButton.Text = count >= 1
+                    ? Loc.Get("Images.CaptureAfter")
+                    : Loc.Text("+ Capture", "+ จับภาพ");
+                _buttonToolTip.SetToolTip(
+                    _captureButton,
+                    Loc.Get(count >= 1 ? "Tip.Images.CaptureAfter" : "Images.CaptureSnapshot"));
+            }
+
+            if (_addFileButton != null)
+            {
+                _addFileButton.Text = count >= 1
+                    ? Loc.Get("Images.AddAfterFile")
+                    : Loc.Get("Images.AddFile");
+                _buttonToolTip.SetToolTip(_addFileButton, Loc.Get("Tip.Images.AddFile"));
+            }
         }
 
         private void OpenCompareDialog()
@@ -671,6 +798,33 @@ namespace BIMIssueManager.AddIn.Presentation
                 SizeMode = PictureBoxSizeMode.Zoom,
                 Tag = index
             };
+            var isBefore = index == _resolvedBeforeIndex;
+            var isAfter = index == _resolvedAfterIndex;
+            var roleText = isBefore
+                ? Loc.Get("Images.RoleBefore")
+                : isAfter
+                    ? Loc.Get("Images.RoleAfter")
+                    : Loc.Get("Images.RoleRef");
+            var roleBadge = new Label
+            {
+                AutoSize = true,
+                Font = UiTheme.MicroBoldFont,
+                ForeColor = isBefore ? UiTheme.BrandDark : isAfter ? UiTheme.Success : UiTheme.Ink2,
+                BackColor = isBefore ? UiTheme.BrandSoft : isAfter ? UiTheme.SuccessSoft : UiTheme.NeutralSoft,
+                Padding = new Padding(5, 1, 5, 1),
+                Location = new Point(4, 4),
+                Text = roleText,
+                Tag = index,
+                UseMnemonic = false
+            };
+            picture.Controls.Add(roleBadge);
+            roleBadge.BringToFront();
+
+            var roleTag = isBefore
+                ? $" [{Loc.Get("Images.RoleBefore")}]"
+                : isAfter
+                    ? $" [{Loc.Get("Images.RoleAfter")}]"
+                    : string.Empty;
             var details = new Label
             {
                 BackColor = UiTheme.Surface,
@@ -680,7 +834,7 @@ namespace BIMIssueManager.AddIn.Presentation
                 Text = string.Format(
                     Loc.Text("Snapshot {0}{1}\r\n{2}{3}", "ภาพที่ {0}{1}\r\n{2}{3}"),
                     index + 1,
-                    index == 0 ? Loc.Text(" · Primary", " · ภาพหลัก") : string.Empty,
+                    roleTag,
                     Loc.FormatLocalDateTime(issueImage.CreatedAtUtc),
                     thumbnail == null ? Loc.Text("\r\nPreview unavailable", "\r\nไม่สามารถแสดงตัวอย่างได้") : string.Empty),
                 TextAlign = ContentAlignment.MiddleCenter,
@@ -690,7 +844,25 @@ namespace BIMIssueManager.AddIn.Presentation
                 SelectImageCard(index));
             card.Click += selectCard;
             picture.Click += selectCard;
+            roleBadge.Click += selectCard;
             details.Click += selectCard;
+            if (!_viewOnly && _cardRoleMenu != null)
+            {
+                MouseEventHandler rightClickHandler = (s, me) =>
+                {
+                    if (me.Button != MouseButtons.Right)
+                    {
+                        return;
+                    }
+                    _contextCardIndex = index;
+                    SelectImageCard(index);
+                    _cardRoleMenu.Show((Control)s, me.Location);
+                };
+                card.MouseUp += rightClickHandler;
+                picture.MouseUp += rightClickHandler;
+                roleBadge.MouseUp += rightClickHandler;
+                details.MouseUp += rightClickHandler;
+            }
             content.Controls.Add(picture, 0, 0);
             content.Controls.Add(details, 0, 1);
             card.Controls.Add(content);
@@ -699,6 +871,7 @@ namespace BIMIssueManager.AddIn.Presentation
                 EnableImageCardDragAndDrop(card);
                 EnableImageCardDragAndDrop(content);
                 EnableImageCardDragAndDrop(picture);
+                EnableImageCardDragAndDrop(roleBadge);
                 EnableImageCardDragAndDrop(details);
             }
             _imagesGallery.Controls.Add(card);
@@ -835,6 +1008,7 @@ namespace BIMIssueManager.AddIn.Presentation
                     _issue.Id,
                     reorderedImages.Select(image => image.Id).ToList()))
                 {
+                    ImagesModified = true;
                     LoadImages(selectedImageId);
                     _statusLabel.Text = Loc.Text("Image order saved.", "บันทึกลำดับรูปภาพแล้ว");
                 }
@@ -932,17 +1106,33 @@ namespace BIMIssueManager.AddIn.Presentation
         private void SelectImageCard(int index)
         {
             _selectedImageIndex = index;
-            _removeButton.Enabled = !_viewOnly && index >= 0 && index < _images.Count;
+            var hasValidSelection = index >= 0 && index < _images.Count;
+            _removeButton.Enabled = !_viewOnly && hasValidSelection;
             _editImageButton.Enabled = _removeButton.Enabled;
             _paintButton.Enabled = _removeButton.Enabled;
-            _previewCaption.Text = index >= 0 && index < _images.Count
-                ? Loc.TextFormat(
+            _setBeforeButton.Enabled = _removeButton.Enabled;
+            _setAfterButton.Enabled = _removeButton.Enabled;
+            UiTheme.StyleFilterButton(_setBeforeButton, hasValidSelection && index == _resolvedBeforeIndex);
+            UiTheme.StyleFilterButton(_setAfterButton, hasValidSelection && index == _resolvedAfterIndex);
+
+            if (hasValidSelection)
+            {
+                var roleSuffix = index == _resolvedBeforeIndex
+                    ? $" [{Loc.Get("Images.RoleBefore")}]"
+                    : index == _resolvedAfterIndex
+                        ? $" [{Loc.Get("Images.RoleAfter")}]"
+                        : $" [{Loc.Get("Images.RoleRef")}]";
+                _previewCaption.Text = Loc.TextFormat(
                     "Snapshot {0}{1} — captured {2}",
                     "ภาพที่ {0}{1} — บันทึกเมื่อ {2}",
                     index + 1,
-                    index == 0 ? Loc.Text(" (primary)", " (ภาพหลัก)") : string.Empty,
-                    Loc.FormatLocalDateTime(_images[index].CreatedAtUtc))
-                : Loc.Text("No image selected", "ยังไม่ได้เลือกรูปภาพ");
+                    roleSuffix,
+                    Loc.FormatLocalDateTime(_images[index].CreatedAtUtc));
+            }
+            else
+            {
+                _previewCaption.Text = Loc.Text("No image selected", "ยังไม่ได้เลือกรูปภาพ");
+            }
             foreach (Control control in _imagesGallery.Controls)
             {
                 var card = control as Panel;
@@ -1079,6 +1269,8 @@ namespace BIMIssueManager.AddIn.Presentation
 
             try
             {
+                var hadImages = _images != null && _images.Count >= 1;
+                IssueImage added;
                 using (var snapshot = document.ActiveView.GenerateImage(
                     ImageGenerationStyle.ScenePlusOverlay,
                     1280,
@@ -1091,11 +1283,85 @@ namespace BIMIssueManager.AddIn.Presentation
                             Loc.Text("Navisworks did not return an image for the current view.", "Navisworks ไม่ได้ส่งคืนภาพจากมุมมองปัจจุบัน"));
                     }
 
-                    _imageService.AddSnapshot(_issue.Id, snapshot);
+                    added = _imageService.AddSnapshot(_issue.Id, snapshot);
                 }
 
-                LoadImages();
-                _statusLabel.Text = Loc.Text("Snapshot captured.", "จับภาพหน้าจอแล้ว");
+                ImagesModified = true;
+                LoadImages(added?.Id);
+                _statusLabel.Text = Loc.Get(hadImages ? "Images.SavedAfterToast" : "Images.SavedBeforeToast");
+            }
+            catch (Exception exception) when (IsImageOperationError(exception))
+            {
+                ShowImageError(exception);
+            }
+        }
+
+        private void AddFileButton_Click(object sender, EventArgs e)
+        {
+            if (_viewOnly)
+            {
+                return;
+            }
+
+            using (var dialog = new OpenFileDialog())
+            {
+                dialog.Title = Loc.Get("Images.AddFile");
+                dialog.Filter = "Images (*.png;*.jpg;*.jpeg;*.bmp)|*.png;*.jpg;*.jpeg;*.bmp|All Files (*.*)|*.*";
+                dialog.Multiselect = true;
+                if (dialog.ShowDialog(this) != DialogResult.OK)
+                {
+                    return;
+                }
+
+                var hadImages = _images != null && _images.Count >= 1;
+                Guid? lastAddedId = null;
+                try
+                {
+                    foreach (var filePath in dialog.FileNames)
+                    {
+                        using (var loaded = Image.FromFile(filePath))
+                        using (var bitmap = new Bitmap(loaded))
+                        {
+                            var added = _imageService.AddSnapshot(_issue.Id, bitmap);
+                            lastAddedId = added?.Id ?? lastAddedId;
+                            ImagesModified = true;
+                        }
+                    }
+
+                    if (lastAddedId.HasValue)
+                    {
+                        LoadImages(lastAddedId);
+                        _statusLabel.Text = Loc.Get(hadImages ? "Images.SavedAfterToast" : "Images.SavedBeforeToast");
+                    }
+                }
+                catch (Exception exception) when (IsImageOperationError(exception))
+                {
+                    ShowImageError(exception);
+                }
+            }
+        }
+
+        private void SetSelectedImageRole(IssueImageRole role)
+        {
+            SetCardIndexRole(_selectedImageIndex, role);
+        }
+
+        private void SetCardIndexRole(int index, IssueImageRole role)
+        {
+            if (_viewOnly || _images == null || index < 0 || index >= _images.Count)
+            {
+                return;
+            }
+
+            var target = _images[index];
+            try
+            {
+                if (_imageService.SetImageRole(_issue.Id, target.Id, role))
+                {
+                    ImagesModified = true;
+                    LoadImages(target.Id);
+                    _statusLabel.Text = Loc.Get("Images.RoleUpdatedToast");
+                }
             }
             catch (Exception exception) when (IsImageOperationError(exception))
             {
@@ -1153,6 +1419,7 @@ namespace BIMIssueManager.AddIn.Presentation
                             annotatedImage);
                     }
 
+                    ImagesModified = true;
                     LoadImages(updatedId);
                     _statusLabel.Text = Loc.Text("Image updated.", "อัปเดตรูปภาพแล้ว");
                 }
@@ -1274,6 +1541,7 @@ namespace BIMIssueManager.AddIn.Presentation
                 using (var edited = new Bitmap(_paintWatchPath))
                     updatedId = _imageService.ReplaceImage(_issue.Id, image, edited, _paintEditId);
                 StopPaintWatch();
+                ImagesModified = true;
                 LoadImages(updatedId);
                 _statusLabel.Text = Loc.Text("Image updated in Paint.", "อัปเดตรูปภาพจาก Paint แล้ว");
             }
@@ -1311,6 +1579,7 @@ namespace BIMIssueManager.AddIn.Presentation
                 {
                     using (var edited = new Bitmap(_paintWatchPath))
                         _imageService.ReplaceImage(_issue.Id, _paintWatchImage, edited, _paintEditId);
+                    ImagesModified = true;
                 }
             }
             catch (Exception exception) when (IsImageOperationError(exception))
@@ -1371,6 +1640,7 @@ namespace BIMIssueManager.AddIn.Presentation
             try
             {
                 _imageService.RemoveImage(_issue.Id, _images[index]);
+                ImagesModified = true;
                 LoadImages();
                 _statusLabel.Text = Loc.Text("Snapshot removed.", "ลบรูปภาพแล้ว");
             }

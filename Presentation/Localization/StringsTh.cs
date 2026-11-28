@@ -1223,7 +1223,32 @@ namespace BIMIssueManager.AddIn.Presentation.Localization
                 ["Tip.MeetingPack.CopyDigest"] = "คัดลอก Action Digest อัตโนมัติ\nจัดรูปแบบสรุปประชุมพร้อมรายการงานค้างแยกรายทีมส่งเข้า Clipboard ทันทีหลัง Export",
                 ["Tip.MeetingPack.SplitByTeam"] = "แยกไฟล์ Excel รายทีม (Role / Department)\nสร้างไฟล์ย่อย _MEP.xlsx, _ST.xlsx, _AR.xlsx ตามสายงานไว้ในโฟลเดอร์เดียวกับไฟล์หลัก\n💡 ลดเวลาส่งแยกให้ผู้รับเหมาแต่ละสายงาน",
                 ["Tip.MeetingPack.PreviewDigest"] = "ดูตัวอย่าง Action Digest\nเปิดดูและคัดลอกข้อความสรุปสำหรับส่งเข้ากลุ่ม LINE หรือ Microsoft Teams",
-                ["Tip.MeetingPack.Export"] = "ส่งออกชุดรายงานประชุม (.xlsx)\nสร้างไฟล์ Excel ตามชีตและตัวเลือกที่ตั้งไว้ พร้อมแยกไฟล์รายทีมและคัดลอก Digest หากเปิดใช้งาน"
+                ["Tip.MeetingPack.Export"] = "ส่งออกชุดรายงานประชุม (.xlsx)\nสร้างไฟล์ Excel ตามชีตและตัวเลือกที่ตั้งไว้ พร้อมแยกไฟล์รายทีมและคัดลอก Digest หากเปิดใช้งาน",
+
+                // v3.6.0.0: Explicit Before / After Image Role Tagging (Navisworks & Revit)
+                ["Images.RoleBefore"] = "BEFORE",
+                ["Images.RoleAfter"] = "AFTER ✓",
+                ["Images.RoleRef"] = "ทั่วไป",
+                ["Images.SetBefore"] = "ตั้งเป็น Before",
+                ["Images.SetAfter"] = "ตั้งเป็น After",
+                ["Images.ClearRole"] = "ล้างป้าย Before/After",
+                ["Images.CaptureAfter"] = "+ จับภาพ After",
+                ["Images.AddFile"] = "+ เพิ่มไฟล์รูป...",
+                ["Images.AddAfterFile"] = "+ เพิ่มรูป After...",
+                ["Images.SavedBeforeToast"] = "บันทึกเป็นภาพเริ่มต้น (BEFORE) เรียบร้อยแล้ว",
+                ["Images.SavedAfterToast"] = "บันทึกเป็นภาพหลังแก้ (AFTER) แล้ว — พร้อมใช้เทียบภาพ & Meeting Pack",
+                ["Images.RoleUpdatedToast"] = "ตั้งค่าภาพที่ #{0} เป็น {1} เรียบร้อยแล้ว",
+                ["Images.StatusPairReady"] = "✓ พร้อมคู่ภาพ Before (#{0}) & After (#{1}) · {2} รูป",
+                ["Images.StatusBeforeOnly"] = "มีเฉพาะ Before (#{0}) — ถ่ายหรือกด \"ตั้งเป็น After\" สำหรับภาพหลังแก้",
+                ["Images.StatusEmpty"] = "ยังไม่มีรูปภาพ — จับภาพแรกเพื่อเป็นภาพ Before",
+                ["Revit.Capture3DAfterButton"] = "ถ่าย 3D (After)",
+                ["Revit.AttachPhotoAfterButton"] = "+ แนบรูป After",
+                ["Revit.ImagesAttachAfterPhoto"] = "แนบรูปหลังแก้ After (.png/.jpg)...",
+                ["Revit.ActionSnapshotsReady"] = "รูปภาพ ({0}) ✓ B/A",
+                ["Tip.Images.CaptureAfter"] = "จับภาพหลังแก้ (Capture After)\nบันทึกมุมมอง 3D ปัจจุบันและตั้งแท็กเป็นภาพ AFTER อัตโนมัติสำหรับ Compare, Visual Report และ Meeting Pack",
+                ["Tip.Images.AddFile"] = "เพิ่มไฟล์รูปจากเครื่อง\nเลือกไฟล์ PNG/JPG/BMP จากเครื่อง (รูปแรกตั้งเป็น Before อัตโนมัติ รูปถัดไปตั้งเป็น After)",
+                ["Tip.Images.SetBefore"] = "ตั้งรูปที่เลือกเป็น Before\nปักหมุดให้รูปที่เลือกเป็นภาพ BEFORE (สภาพก่อนแก้ไข) ใช้ร่วมกันทั้ง Compare, Visual Report และ Meeting Pack",
+                ["Tip.Images.SetAfter"] = "ตั้งรูปที่เลือกเป็น After\nปักหมุดให้รูปที่เลือกเป็นภาพ AFTER (สภาพหลังแก้ไข) ช่วยให้แนบภาพสเก็ตช์เพิ่มได้โดยไม่ทับภาพ After"
             };
     }
 }

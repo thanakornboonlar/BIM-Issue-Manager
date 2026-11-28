@@ -222,19 +222,19 @@ namespace BIMIssueManager.AddIn.Infrastructure.Reporting
                     var images = activeDatabase.GetIssueImages(issue.Id);
                     if (images != null && images.Count > 0)
                     {
-                        if (!string.IsNullOrWhiteSpace(images[0].RelativePath))
+                        IssueImage beforeImg;
+                        IssueImage afterImg;
+                        IssueImageRoleHelper.ResolveBeforeAfter(images, out beforeImg, out afterImg);
+                        if (beforeImg != null && !string.IsNullOrWhiteSpace(beforeImg.RelativePath))
                         {
-                            ds.PrimaryImageRelativePaths[issue.Id] = images[0].RelativePath;
+                            ds.PrimaryImageRelativePaths[issue.Id] = beforeImg.RelativePath;
                         }
 
-                        if (images.Count >= 2)
+                        if (afterImg != null
+                            && !string.IsNullOrWhiteSpace(afterImg.RelativePath)
+                            && !string.Equals(afterImg.RelativePath, ds.PrimaryImageRelativePaths.ContainsKey(issue.Id) ? ds.PrimaryImageRelativePaths[issue.Id] : null, StringComparison.OrdinalIgnoreCase))
                         {
-                            var lastPath = images[images.Count - 1].RelativePath;
-                            if (!string.IsNullOrWhiteSpace(lastPath)
-                                && !string.Equals(lastPath, ds.PrimaryImageRelativePaths.ContainsKey(issue.Id) ? ds.PrimaryImageRelativePaths[issue.Id] : null, StringComparison.OrdinalIgnoreCase))
-                            {
-                                ds.AfterImageRelativePaths[issue.Id] = lastPath;
-                            }
+                            ds.AfterImageRelativePaths[issue.Id] = afterImg.RelativePath;
                         }
                     }
                 }

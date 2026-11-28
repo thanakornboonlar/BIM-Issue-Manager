@@ -16,15 +16,22 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
     {
         private readonly Issue _issue;
         private readonly IssueImageService _imageService;
+        private readonly bool _allowAttachPhoto;
+        private readonly ToolTip _toolTip = new ToolTip();
+        private readonly Label _pairStatusLabel;
         private readonly ListBox _thumbsList;
         private readonly PictureBox _previewBox;
         private readonly Label _emptyLabel;
         private readonly Button _attachPhotoButton;
         private readonly Button _capture3dButton;
+        private readonly Button _setBeforeButton;
+        private readonly Button _setAfterButton;
         private readonly Button _compareButton;
         private readonly Button _openExternalButton;
         private readonly Button _closeButton;
         private IList<IssueImage> _images = new List<IssueImage>();
+        private int _resolvedBeforeIndex = -1;
+        private int _resolvedAfterIndex = -1;
 
         public bool ImagesAdded { get; private set; }
         public bool Capture3DRequested { get; private set; }
@@ -33,13 +40,15 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
         {
             _issue = issue ?? throw new ArgumentNullException(nameof(issue));
             _imageService = imageService ?? throw new ArgumentNullException(nameof(imageService));
+            _allowAttachPhoto = allowAttachPhoto;
 
             Text = Loc.Format("Revit.ImagesDialogTitle", issue.Title);
             StartPosition = FormStartPosition.CenterParent;
             FormBorderStyle = FormBorderStyle.Sizable;
-            MinimumSize = new Size(720, 480);
-            ClientSize = new Size(860, 560);
+            MinimumSize = new Size(760, 480);
+            ClientSize = new Size(920, 580);
             UiTheme.ApplyForm(this);
+            UiTheme.ConfigureRichToolTip(_toolTip);
 
             var root = new TableLayoutPanel
             {
@@ -57,7 +66,7 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
             {
                 Dock = DockStyle.Top,
                 ColumnCount = 1,
-                RowCount = 2,
+                RowCount = 3,
                 AutoSize = true,
                 Padding = new Padding(0, 0, 0, 8)
             };
@@ -75,6 +84,15 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
                 ForeColor = UiTheme.Ink3,
                 AutoSize = true
             }, 0, 1);
+            _pairStatusLabel = new Label
+            {
+                Text = Loc.Get("Images.StatusEmpty"),
+                Font = UiTheme.SmallBoldFont,
+                ForeColor = UiTheme.BrandDark,
+                AutoSize = true,
+                Padding = new Padding(0, 3, 0, 0)
+            };
+            headerPanel.Controls.Add(_pairStatusLabel, 0, 2);
 
             var split = new SplitContainer
             {
@@ -182,10 +200,12 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
                 AutoSize = true,
                 Padding = new Padding(12, 4, 12, 4),
                 Margin = new Padding(0, 0, 8, 0),
-                Visible = allowAttachPhoto
+                Visible = allowAttachPhoto,
+                UseMnemonic = false
             };
             UiTheme.StylePrimaryButton(_attachPhotoButton);
             _attachPhotoButton.Click += AttachPhotoButton_Click;
+            _toolTip.SetToolTip(_attachPhotoButton, Loc.Get("Tip.Revit.AttachPhoto"));
 
             _capture3dButton = new Button
             {
@@ -193,7 +213,8 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
                 AutoSize = true,
                 Padding = new Padding(10, 4, 10, 4),
                 Margin = new Padding(0, 0, 8, 0),
-                Visible = allowCapture3D && allowAttachPhoto
+                Visible = allowCapture3D && allowAttachPhoto,
+                UseMnemonic = false
             };
             UiTheme.StyleActionButton(_capture3dButton);
             _capture3dButton.Click += (s, e) =>
@@ -202,10 +223,43 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
                 DialogResult = DialogResult.OK;
                 Close();
             };
+            _toolTip.SetToolTip(_capture3dButton, Loc.Get("Tip.Revit.Capture3D"));
+
+            _setBeforeButton = new Button
+            {
+                Text = Loc.Get("Images.SetBefore"),
+                AutoSize = true,
+                Padding = new Padding(10, 4, 10, 4),
+                Margin = new Padding(0, 0, 8, 0),
+                Visible = allowAttachPhoto,
+                Enabled = false,
+                UseMnemonic = false
+            };
+            UiTheme.StyleFilterButton(_setBeforeButton, false);
+            _setBeforeButton.Click += (s, e) => SetSelectedImageRole(IssueImageRole.Before);
+            _toolTip.SetToolTip(_setBeforeButton, Loc.Get("Tip.Images.SetBefore"));
+
+            _setAfterButton = new Button
+            {
+                Text = Loc.Get("Images.SetAfter"),
+                AutoSize = true,
+                Padding = new Padding(10, 4, 10, 4),
+                Margin = new Padding(0, 0, 8, 0),
+                Visible = allowAttachPhoto,
+                Enabled = false,
+                UseMnemonic = false
+            };
+            UiTheme.StyleFilterButton(_setAfterButton, false);
+            _setAfterButton.Click += (s, e) => SetSelectedImageRole(IssueImageRole.After);
+            _toolTip.SetToolTip(_setAfterButton, Loc.Get("Tip.Images.SetAfter"));
+
+            _toolTip.SetToolTip(_compareButton, Loc.Get("Compare.Tip"));
 
             footer.Controls.Add(_closeButton);
             footer.Controls.Add(_openExternalButton);
             footer.Controls.Add(_compareButton);
+            footer.Controls.Add(_setAfterButton);
+            footer.Controls.Add(_setBeforeButton);
             footer.Controls.Add(_capture3dButton);
             footer.Controls.Add(_attachPhotoButton);
 
@@ -222,6 +276,8 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
         public void ReloadImages(Guid? selectImageId = null)
         {
             _images = _imageService.GetIssueImages(_issue.Id) ?? new List<IssueImage>();
+            IssueImageRoleHelper.ResolveBeforeAfterIndices(_images, out _resolvedBeforeIndex, out _resolvedAfterIndex);
+
             _thumbsList.BeginUpdate();
             _thumbsList.Items.Clear();
             var targetIndex = _images.Count > 0 ? 0 : -1;
@@ -230,7 +286,12 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
             {
                 var img = _images[i];
                 var stamp = Loc.FormatLocalDateTime(img.CreatedAtUtc);
-                _thumbsList.Items.Add($"#{i + 1} · {stamp}");
+                var roleLabel = i == _resolvedBeforeIndex
+                    ? $" [{Loc.Get("Images.RoleBefore")}]"
+                    : i == _resolvedAfterIndex
+                        ? $" [{Loc.Get("Images.RoleAfter")}]"
+                        : string.Empty;
+                _thumbsList.Items.Add($"#{i + 1}{roleLabel} · {stamp}");
                 if (selectImageId.HasValue && img.Id == selectImageId.Value)
                 {
                     targetIndex = i;
@@ -242,6 +303,39 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
             {
                 _compareButton.Enabled = _images.Count >= 2;
             }
+            if (_pairStatusLabel != null)
+            {
+                if (_images.Count == 0)
+                {
+                    _pairStatusLabel.Text = Loc.Get("Images.StatusEmpty");
+                    _pairStatusLabel.ForeColor = UiTheme.Ink3;
+                }
+                else if (_resolvedAfterIndex >= 0)
+                {
+                    _pairStatusLabel.Text = Loc.Format("Images.StatusPairReady", _images.Count);
+                    _pairStatusLabel.ForeColor = UiTheme.Success;
+                }
+                else
+                {
+                    _pairStatusLabel.Text = Loc.Format("Images.StatusBeforeOnly", _images.Count);
+                    _pairStatusLabel.ForeColor = UiTheme.Warn;
+                }
+            }
+            if (_attachPhotoButton != null)
+            {
+                _attachPhotoButton.Text = _images.Count >= 1
+                    ? Loc.Get("Revit.ImagesAttachAfterPhoto")
+                    : Loc.Get("Revit.ImagesAttachPhoto");
+                _toolTip.SetToolTip(_attachPhotoButton, Loc.Get(_images.Count >= 1 ? "Tip.Images.AddFile" : "Tip.Revit.AttachPhoto"));
+            }
+            if (_capture3dButton != null)
+            {
+                _capture3dButton.Text = _images.Count >= 1
+                    ? Loc.Get("Revit.Capture3DAfterButton")
+                    : Loc.Get("Revit.Capture3DButton");
+                _toolTip.SetToolTip(_capture3dButton, Loc.Get(_images.Count >= 1 ? "Tip.Images.CaptureAfter" : "Tip.Revit.Capture3D"));
+            }
+
             if (targetIndex >= 0 && targetIndex < _thumbsList.Items.Count)
             {
                 _thumbsList.SelectedIndex = targetIndex;
@@ -259,7 +353,18 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
             oldImage?.Dispose();
 
             var index = _thumbsList.SelectedIndex;
-            if (index < 0 || index >= _images.Count)
+            var hasSelection = index >= 0 && index < _images.Count;
+            if (_setBeforeButton != null)
+            {
+                _setBeforeButton.Enabled = _allowAttachPhoto && hasSelection;
+                UiTheme.StyleFilterButton(_setBeforeButton, hasSelection && index == _resolvedBeforeIndex);
+            }
+            if (_setAfterButton != null)
+            {
+                _setAfterButton.Enabled = _allowAttachPhoto && hasSelection;
+                UiTheme.StyleFilterButton(_setAfterButton, hasSelection && index == _resolvedAfterIndex);
+            }
+            if (!hasSelection)
             {
                 _emptyLabel.Visible = true;
                 _openExternalButton.Enabled = false;
@@ -355,10 +460,39 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
             }
         }
 
+        private void SetSelectedImageRole(IssueImageRole role)
+        {
+            var index = _thumbsList.SelectedIndex;
+            if (!_allowAttachPhoto || index < 0 || index >= _images.Count)
+            {
+                return;
+            }
+
+            try
+            {
+                var selected = _images[index];
+                if (_imageService.SetImageRole(_issue.Id, selected.Id, role))
+                {
+                    ImagesAdded = true;
+                    ReloadImages(selected.Id);
+                    if (_pairStatusLabel != null)
+                    {
+                        _pairStatusLabel.Text = Loc.Get("Images.RoleUpdatedToast");
+                        _pairStatusLabel.ForeColor = UiTheme.BrandDark;
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show(this, ex.Message, Text, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            }
+        }
+
         protected override void Dispose(bool disposing)
         {
             if (disposing)
             {
+                _toolTip.Dispose();
                 _previewBox.Image?.Dispose();
                 _previewBox.Image = null;
             }
