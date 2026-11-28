@@ -2557,12 +2557,14 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
 
         private void ShowToolbarOverflowMenu()
         {
+            UiTheme.AttachMenuRichToolTips(_toolbarOverflowMenu);
             _toolbarOverflowMenu.Items.Clear();
             if (_newIssueButton != null && !_newIssueButton.Visible)
             {
                 var newItem = new ToolStripMenuItem(_newIssueButton.Text, null, (s, e) => StartNewIssueFromRevit())
                 {
-                    Enabled = _newIssueButton.Enabled
+                    Enabled = _newIssueButton.Enabled,
+                    ToolTipText = Loc.Get("RevitNew.ButtonTip")
                 };
                 _toolbarOverflowMenu.Items.Add(newItem);
             }
@@ -2571,29 +2573,42 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
             {
                 var syncItem = new ToolStripMenuItem(_syncNowButton.Text, null, (s, e) => TriggerSyncNow(showFeedbackDialog: false))
                 {
-                    Enabled = _syncNowButton.Enabled
+                    Enabled = _syncNowButton.Enabled,
+                    ToolTipText = Loc.Get("Tip.Revit.SyncNow")
                 };
                 _toolbarOverflowMenu.Items.Add(syncItem);
             }
 
             if (!_oneDriveButton.Visible)
             {
-                _toolbarOverflowMenu.Items.Add(_oneDriveButton.Text, null, (s, e) => ShowOneDriveChannelDialog());
+                _toolbarOverflowMenu.Items.Add(new ToolStripMenuItem(_oneDriveButton.Text, null, (s, e) => ShowOneDriveChannelDialog())
+                {
+                    ToolTipText = Loc.Get("Tip.Revit.OneDriveFolder")
+                });
             }
 
             if (!_pushpinsButton.Visible)
             {
-                _toolbarOverflowMenu.Items.Add(_pushpinsButton.Text, null, (s, e) => TogglePushpins());
+                _toolbarOverflowMenu.Items.Add(new ToolStripMenuItem(_pushpinsButton.Text, null, (s, e) => TogglePushpins())
+                {
+                    ToolTipText = Loc.Get("Tip.Revit.Pushpins")
+                });
             }
 
             if (!_pickPinButton.Visible)
             {
-                _toolbarOverflowMenu.Items.Add(_pickPinButton.Text, null, (s, e) => PickPushpinFromViewport());
+                _toolbarOverflowMenu.Items.Add(new ToolStripMenuItem(_pickPinButton.Text, null, (s, e) => PickPushpinFromViewport())
+                {
+                    ToolTipText = Loc.Get("Tip.Revit.PickPin")
+                });
             }
 
             if (!_settingsButton.Visible)
             {
-                _toolbarOverflowMenu.Items.Add(_settingsButton.Text, null, (s, e) => OpenSettingsDialog());
+                _toolbarOverflowMenu.Items.Add(new ToolStripMenuItem(_settingsButton.Text, null, (s, e) => OpenSettingsDialog())
+                {
+                    ToolTipText = Loc.Get("Tip.Revit.Settings")
+                });
             }
 
             if (_toolbarOverflowMenu.Items.Count > 0)
@@ -2604,7 +2619,8 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
             var folderPath = _syncCoordinator?.Binding?.FolderPath;
             var openFolderItem = new ToolStripMenuItem(Loc.Get("Revit.OpenSyncFolderMenu"))
             {
-                Enabled = !string.IsNullOrWhiteSpace(folderPath) && Directory.Exists(folderPath)
+                Enabled = !string.IsNullOrWhiteSpace(folderPath) && Directory.Exists(folderPath),
+                ToolTipText = Loc.Get("Tip.Revit.OpenSyncFolder")
             };
             openFolderItem.Click += (s, e) =>
             {
@@ -2621,7 +2637,8 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
             var conflictFiles = _syncCoordinator?.CurrentSnapshot?.PendingConflictFiles;
             var conflictItem = new ToolStripMenuItem(Loc.Get("Revit.ReviewConflictsMenu"))
             {
-                Enabled = conflictFiles != null && conflictFiles.Count > 0
+                Enabled = conflictFiles != null && conflictFiles.Count > 0,
+                ToolTipText = Loc.Get("Tip.Revit.ReviewConflicts")
             };
             conflictItem.Click += (s, e) =>
             {
@@ -2637,6 +2654,7 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
 
         private void ShowQuickOverflowMenu()
         {
+            UiTheme.AttachMenuRichToolTips(_quickOverflowMenu);
             _quickOverflowMenu.Items.Clear();
             foreach (var btn in new[] { _quickAllButton, _quickMineButton, _quickWatchingButton, _quickOpenButton, _quickReviewButton })
             {
@@ -2647,7 +2665,8 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
 
                 var item = new ToolStripMenuItem(btn.Text)
                 {
-                    Checked = _activeQuickView == mode
+                    Checked = _activeQuickView == mode,
+                    ToolTipText = _toolTip?.GetToolTip(btn) ?? string.Empty
                 };
                 item.Click += (s, e) => SetQuickView(mode);
                 _quickOverflowMenu.Items.Add(item);
@@ -2661,16 +2680,23 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
 
         private void ShowActionOverflowMenu()
         {
+            UiTheme.AttachMenuRichToolTips(_actionOverflowMenu);
             _actionOverflowMenu.Items.Clear();
             if (_sectionBoxButton != null && !_sectionBoxButton.Visible)
             {
                 var cropLabel = _lastSectionBoxFitElements ? Loc.Get("Revit.SectionBoxFitElements") :
                     Loc.TextFormat("{0} (±{1:0.0} m)", "{0} (±{1:0.0} ม.)", Loc.Get("Revit.ActionSectionBox"), _lastSectionBoxRadiusMeters);
-                var cropItem = new ToolStripMenuItem(cropLabel);
+                var cropItem = new ToolStripMenuItem(cropLabel)
+                {
+                    ToolTipText = Loc.Get("Tip.Revit.SectionBox")
+                };
                 cropItem.Click += (s, e) => ApplySectionBoxForSelectedIssue(_lastSectionBoxRadiusMeters, _lastSectionBoxFitElements);
                 _actionOverflowMenu.Items.Add(cropItem);
 
-                var offItem = new ToolStripMenuItem(Loc.Get("Revit.SectionBoxOff"));
+                var offItem = new ToolStripMenuItem(Loc.Get("Revit.SectionBoxOff"))
+                {
+                    ToolTipText = Loc.Get("Tip.Revit.SectionBoxDrop")
+                };
                 offItem.Click += (s, e) => ClearActiveSectionBox();
                 _actionOverflowMenu.Items.Add(offItem);
 
@@ -2686,7 +2712,11 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
                 }
 
                 var captured = btn;
-                var item = new ToolStripMenuItem(btn.Text) { Enabled = btn.Enabled };
+                var item = new ToolStripMenuItem(btn.Text)
+                {
+                    Enabled = btn.Enabled,
+                    ToolTipText = _toolTip?.GetToolTip(btn) ?? string.Empty
+                };
                 item.Click += (s, e) => captured.PerformClick();
                 _actionOverflowMenu.Items.Add(item);
             }

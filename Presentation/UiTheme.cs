@@ -481,6 +481,7 @@ namespace BIMIssueManager.AddIn.Presentation
         internal const int RichToolTipInitialDelayMs = 1200;
         internal const int RichToolTipReshowDelayMs = 360;
         internal const int RichToolTipAutoPopDelayMs = 8000;
+        internal const int RichMenuToolTipDelayMs = 550;
 
         private const int RichToolTipMaxTextWidth = 292;
         private const int RichToolTipAccentWidth = 3;
@@ -659,6 +660,189 @@ namespace BIMIssueManager.AddIn.Presentation
             DrawSection(title, SmallBoldFont, Ink, 0);
             DrawSection(body, SmallFont, Ink2, RichToolTipTitleGap);
             DrawSection(hint, MicroBoldFont, Brand, RichToolTipHintGap);
+        }
+
+        private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<ContextMenuStrip, MenuRichToolTipController> MenuRichToolTips =
+            new System.Runtime.CompilerServices.ConditionalWeakTable<ContextMenuStrip, MenuRichToolTipController>();
+
+        internal static void AttachMenuRichToolTips(ContextMenuStrip menu, int hoverDelayMs = RichMenuToolTipDelayMs)
+        {
+            if (menu == null || menu.IsDisposed)
+            {
+                return;
+            }
+
+            menu.ShowItemToolTips = false;
+            if (MenuRichToolTips.TryGetValue(menu, out var existing))
+            {
+                existing.SetDelay(hoverDelayMs);
+                return;
+            }
+
+            var controller = new MenuRichToolTipController(menu, hoverDelayMs);
+            MenuRichToolTips.Add(menu, controller);
+        }
+
+        private sealed class MenuRichToolTipController : IDisposable
+        {
+            private readonly ContextMenuStrip _menu;
+            private readonly ToolTip _toolTip;
+            private readonly Timer _hoverTimer;
+            private ToolStripItem _hoveredItem;
+            private bool _disposed;
+
+            public MenuRichToolTipController(ContextMenuStrip menu, int hoverDelayMs)
+            {
+                _menu = menu;
+                _toolTip = new ToolTip();
+                ConfigureRichToolTip(_toolTip);
+                _hoverTimer = new Timer
+                {
+                    Interval = Math.Max(150, hoverDelayMs)
+                };
+                _hoverTimer.Tick += HoverTimer_Tick;
+
+                _menu.MouseMove += Menu_MouseMove;
+                _menu.MouseLeave += Menu_HideEvent;
+                _menu.Closing += Menu_Closing;
+                _menu.Closed += Menu_Closed;
+                _menu.Disposed += Menu_Disposed;
+            }
+
+            public void SetDelay(int hoverDelayMs)
+            {
+                if (!_disposed)
+                {
+                    _hoverTimer.Interval = Math.Max(150, hoverDelayMs);
+                }
+            }
+
+            private void Menu_MouseMove(object sender, MouseEventArgs e)
+            {
+                if (_disposed || _menu.IsDisposed || !_menu.Visible)
+                {
+                    return;
+                }
+
+                var hovered = _menu.GetItemAt(e.Location);
+                if (hovered == null || hovered is ToolStripSeparator || string.IsNullOrWhiteSpace(hovered.ToolTipText))
+                {
+                    HideToolTip();
+                    return;
+                }
+
+                if (ReferenceEquals(hovered, _hoveredItem))
+                {
+                    return;
+                }
+
+                HideToolTip();
+                _hoveredItem = hovered;
+                _hoverTimer.Start();
+            }
+
+            private void HoverTimer_Tick(object sender, EventArgs e)
+            {
+                _hoverTimer.Stop();
+                if (_disposed || _menu.IsDisposed || !_menu.Visible || _hoveredItem == null)
+                {
+                    return;
+                }
+
+                var rawText = _hoveredItem.ToolTipText;
+                if (string.IsNullOrWhiteSpace(rawText))
+                {
+                    return;
+                }
+
+                try
+                {
+                    var tipSize = MeasureRichToolTipSize(rawText);
+                    var menuScreen = _menu.RectangleToScreen(_menu.ClientRectangle);
+                    var workingArea = Screen.FromControl(_menu).WorkingArea;
+
+                    int x;
+                    if (menuScreen.Right + 6 + tipSize.Width <= workingArea.Right - 4)
+                    {
+                        x = _menu.Width + 6;
+                    }
+                    else if (menuScreen.Left - 6 - tipSize.Width >= workingArea.Left + 4)
+                    {
+                        x = -tipSize.Width - 6;
+                    }
+                    else
+                    {
+                        var clampedScreenX = Math.Max(workingArea.Left + 4, workingArea.Right - tipSize.Width - 4);
+                        x = clampedScreenX - menuScreen.Left;
+                    }
+
+                    var desiredScreenY = menuScreen.Top + _hoveredItem.Bounds.Top;
+                    var maxScreenY = Math.Max(workingArea.Top + 4, workingArea.Bottom - tipSize.Height - 4);
+                    var clampedScreenY = Math.Max(workingArea.Top + 4, Math.Min(desiredScreenY, maxScreenY));
+                    var y = clampedScreenY - menuScreen.Top;
+
+                    _toolTip.SetToolTip(_menu, rawText);
+                    _toolTip.Show(rawText, _menu, x, y, RichToolTipAutoPopDelayMs);
+                }
+                catch
+                {
+                }
+            }
+
+            private void Menu_HideEvent(object sender, EventArgs e) => HideToolTip();
+
+            private void Menu_Closing(object sender, ToolStripDropDownClosingEventArgs e) => HideToolTip();
+
+            private void Menu_Closed(object sender, ToolStripDropDownClosedEventArgs e) => HideToolTip();
+
+            private void Menu_Disposed(object sender, EventArgs e) => Dispose();
+
+            private void HideToolTip()
+            {
+                if (_disposed)
+                {
+                    return;
+                }
+
+                _hoverTimer.Stop();
+                _hoveredItem = null;
+                try
+                {
+                    if (!_menu.IsDisposed)
+                    {
+                        _toolTip.Hide(_menu);
+                        _toolTip.SetToolTip(_menu, string.Empty);
+                    }
+                }
+                catch
+                {
+                }
+            }
+
+            public void Dispose()
+            {
+                if (_disposed)
+                {
+                    return;
+                }
+
+                _disposed = true;
+                try { _hoverTimer.Stop(); } catch { }
+                try { _hoverTimer.Tick -= HoverTimer_Tick; } catch { }
+                try { _hoverTimer.Dispose(); } catch { }
+                try { _toolTip.Dispose(); } catch { }
+                try
+                {
+                    _menu.MouseMove -= Menu_MouseMove;
+                    _menu.MouseLeave -= Menu_HideEvent;
+                    _menu.Closing -= Menu_Closing;
+                    _menu.Closed -= Menu_Closed;
+                    _menu.Disposed -= Menu_Disposed;
+                }
+                catch
+                {
+                }
+            }
         }
     }
 

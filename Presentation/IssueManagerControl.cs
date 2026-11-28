@@ -4692,49 +4692,63 @@ namespace BIMIssueManager.AddIn.Presentation
                 ShowImageMargin = false,
                 Font = UiTheme.BodyFont
             };
+            UiTheme.AttachMenuRichToolTips(_toolsMenu);
 
             var syncClashItem = _toolsMenu.Items.Add(Loc.Get("Menu.Tools.SyncClash"));
+            syncClashItem.ToolTipText = Loc.Get("Tip.Tools.SyncClash");
             syncClashItem.Click += SyncClashButton_Click;
 
             var verifyClashesItem = _toolsMenu.Items.Add(Loc.Get("AutoVerify.MenuVerify"));
+            verifyClashesItem.ToolTipText = Loc.Get("Tip.Tools.VerifyClashes");
             verifyClashesItem.Click += (sender, args) => OpenAutoVerifyDialog();
 
             var presentModeItem = _toolsMenu.Items.Add(Loc.Get("Presenter.MenuStart"));
+            presentModeItem.ToolTipText = Loc.Get("Tip.Tools.PresentationMode");
             presentModeItem.Click += PresentButton_Click;
 
             var teamSyncItem = _toolsMenu.Items.Add(Loc.Get("Menu.Tools.TeamSync"));
+            teamSyncItem.ToolTipText = Loc.Get("Tip.Tools.TeamSync");
             teamSyncItem.Click += (sender, args) => OpenTeamSyncDialog();
 
-            var teamDirectoryItem = _toolsMenu.Items.Add(Loc.Get("Menu.Tools.TeamDirectory"));
+            var teamDirectoryText = (Loc.Get("Menu.Tools.TeamDirectory") ?? string.Empty).Replace("&&", "&").Replace("&", "&&");
+            var teamDirectoryItem = _toolsMenu.Items.Add(teamDirectoryText);
+            teamDirectoryItem.ToolTipText = Loc.Get("Tip.Tools.TeamDirectory");
             teamDirectoryItem.Click += (sender, args) => OpenTeamDirectoryDialog();
 
             _toolsMenu.Items.Add(new ToolStripSeparator());
 
             var backupItem = _toolsMenu.Items.Add(Loc.Get("Menu.Tools.Backup"));
+            backupItem.ToolTipText = Loc.Get("Tip.Tools.Backup");
             backupItem.Click += BackupButton_Click;
 
             var restoreItem = _toolsMenu.Items.Add(Loc.Get("Menu.Tools.Restore"));
+            restoreItem.ToolTipText = Loc.Get("Tip.Tools.Restore");
             restoreItem.Click += RestoreButton_Click;
 
             _toolsMenu.Items.Add(new ToolStripSeparator());
 
             var renumberItem = _toolsMenu.Items.Add(Loc.Get("Menu.Tools.Renumber"));
+            renumberItem.ToolTipText = Loc.Get("Tip.Tools.Renumber");
             renumberItem.Click += RenumberButton_Click;
 
             var templatesItem = _toolsMenu.Items.Add(Loc.Get("Menu.Tools.Templates"));
+            templatesItem.ToolTipText = Loc.Get("Tip.Tools.Templates");
             templatesItem.Click += (sender, args) => OpenTemplateManagerDialog();
 
             var customFieldsItem = _toolsMenu.Items.Add(Loc.Get("Menu.Tools.CustomFields"));
+            customFieldsItem.ToolTipText = Loc.Get("Tip.Tools.CustomFields");
             customFieldsItem.Click += (sender, args) => OpenCustomFieldsDialog();
 
             _toolsMenu.Items.Add(new ToolStripSeparator());
 
             var settingsItem = _toolsMenu.Items.Add(Loc.Get("Menu.Tools.Settings"));
+            settingsItem.ToolTipText = Loc.Get("Tip.Tools.Settings");
             settingsItem.Click += (sender, args) => OpenSettingsDialog();
 
             _toolsMenu.Items.Add(new ToolStripSeparator());
 
             var aboutItem = _toolsMenu.Items.Add(Loc.Get("Menu.Tools.About"));
+            aboutItem.ToolTipText = Loc.Get("Tip.Tools.About");
             aboutItem.Click += (sender, args) => OpenAboutDialog();
 
             _toolsMenu.Opened += (sender, args) => UpdateToolsButtonVisualState();
@@ -4762,24 +4776,30 @@ namespace BIMIssueManager.AddIn.Presentation
                 ShowImageMargin = false,
                 Font = UiTheme.BodyFont
             };
+            UiTheme.AttachMenuRichToolTips(_importMenu);
 
             var clashItem = _importMenu.Items.Add(Loc.Get("Menu.Import.ClashBatch"));
+            clashItem.ToolTipText = Loc.Get("Tip.Import.ClashBatch");
             clashItem.Click += ImportFromClashButton_Click;
 
             var viewpointItem = _importMenu.Items.Add(Loc.Get("Menu.Import.ViewpointsBatch"));
+            viewpointItem.ToolTipText = Loc.Get("Tip.Import.ViewpointsBatch");
             viewpointItem.Click += ImportFromViewpointsButton_Click;
 
             _importMenu.Items.Add(new ToolStripSeparator());
 
             var excelItem = _importMenu.Items.Add(Loc.Get("Menu.Import.Excel"));
+            excelItem.ToolTipText = Loc.Get("Tip.Import.Excel");
             excelItem.Click += ImportExcelButton_Click;
 
             var bcfItem = _importMenu.Items.Add(Loc.Get("Menu.Import.Bcf"));
+            bcfItem.ToolTipText = Loc.Get("Tip.Import.Bcf");
             bcfItem.Click += ImportBcfButton_Click;
 
             _importMenu.Items.Add(new ToolStripSeparator());
 
             var bimsyncImportItem = _importMenu.Items.Add(Loc.Get("Menu.Import.Bimsync"));
+            bimsyncImportItem.ToolTipText = Loc.Get("Tip.Import.Bimsync");
             bimsyncImportItem.Click += (sender, args) => ImportBimsyncPackage();
 
             if (_importButton != null)
@@ -4837,31 +4857,40 @@ namespace BIMIssueManager.AddIn.Presentation
                 ShowImageMargin = false,
                 Font = UiTheme.BodyFont
             };
+            UiTheme.AttachMenuRichToolTips(_exportMenu);
 
             var excelItem = _exportMenu.Items.Add(Loc.Get("Menu.Export.Excel"));
+            excelItem.ToolTipText = Loc.Get("Tip.Export.Excel");
             excelItem.Click += ExportExcelButton_Click;
 
             var bcfItem = _exportMenu.Items.Add(Loc.Get("Menu.Export.Bcf"));
+            bcfItem.ToolTipText = Loc.Get("Tip.Export.Bcf");
             bcfItem.Click += ExportBcfButton_Click;
 
             var reportItem = _exportMenu.Items.Add(Loc.Get("Menu.Export.VisualReport"));
+            reportItem.ToolTipText = Loc.Get("Tip.Export.VisualReport");
             reportItem.Click += (sender, args) => OpenReportBuilderDialog(ReportScope.Filtered);
 
             var meetingPackItem = _exportMenu.Items.Add(Loc.Get("Menu.Export.MeetingPack"));
+            meetingPackItem.ToolTipText = Loc.Get("Tip.Export.MeetingPack");
             meetingPackItem.Click += (sender, args) => OpenMeetingPackDialog();
 
             var digestItem = _exportMenu.Items.Add(Loc.Get("Digest.MenuActionDigest"));
+            digestItem.ToolTipText = Loc.Get("Tip.Export.ActionDigest");
             digestItem.Click += (sender, args) => OpenActionDigestDialog();
 
             var splitExcelItem = _exportMenu.Items.Add(Loc.Get("Digest.MenuSplitExcel"));
+            splitExcelItem.ToolTipText = Loc.Get("Tip.Export.SplitExcel");
             splitExcelItem.Click += (sender, args) => ExportSplitExcelByTeam();
 
             var bimsyncExportItem = _exportMenu.Items.Add(Loc.Get("Menu.Export.Bimsync"));
+            bimsyncExportItem.ToolTipText = Loc.Get("Tip.Export.Bimsync");
             bimsyncExportItem.Click += (sender, args) => OpenTeamSyncDialog();
 
             _exportMenu.Items.Add(new ToolStripSeparator());
 
             var templateItem = _exportMenu.Items.Add(Loc.Text("Download Excel template...", "ดาวน์โหลดเทมเพลต Excel..."));
+            templateItem.ToolTipText = Loc.Get("Tip.Export.ExcelTemplate");
             templateItem.Click += ExportExcelTemplateButton_Click;
 
             if (_exportButton != null)

@@ -1121,7 +1121,39 @@ namespace BIMIssueManager.AddIn.Presentation.Localization
                 ["WatcherPicker.CoveredViaFormat"] = "via {0}",
                 ["WatcherPicker.ClearAll"] = "Clear All Watchers",
                 ["WatcherPicker.WaitingForMembers"] = "waiting for members",
-                ["RevitNew.WatchersLabel"] = "WATCHERS (DISCIPLINE [CODE] OR PEOPLE)"
+                ["RevitNew.WatchersLabel"] = "WATCHERS (DISCIPLINE [CODE] OR PEOPLE)",
+
+                // Menu Hover Tooltips (Tools, Import, Export & Revit Overflow)
+                ["Tip.Tools.SyncClash"] = "Sync with Clash Detective\nPull the latest Clash Detective statuses (New / Active / Resolved) and push updated issue statuses back to Navisworks clashes.\n💡 Run after refreshing .nwc models",
+                ["Tip.Tools.VerifyClashes"] = "Verify Resolved Clashes & Batch Close\nReview open clash issues now marked Resolved/Approved in Navisworks, inspect verification photos, and batch-close approved items.\n💡 Respects Team Admin / Assignee permissions",
+                ["Tip.Tools.PresentationMode"] = "Meeting Presentation Mode\nOpen a compact floating presenter bar to step through filtered issues, auto-jump & isolate views, update status, compare photos, and post meeting minutes.\n💡 Steps in ascending order from the active filter",
+                ["Tip.Tools.TeamSync"] = "Team Sync Hub (.bimsync / OneDrive)\nConnect a shared OneDrive Auto-Sync channel between Navisworks and Revit, or manually export/import .bimsync packages.\n💡 Includes snapshots, comments, history, and Team Directory",
+                ["Tip.Tools.TeamDirectory"] = "Team Directory & Role Presets\nManage project members, emails, disciplines ([MEP], [ST], [AR]), Team Admin permissions, and standard role presets.\n💡 Synced across the team via team_directory.json",
+                ["Tip.Tools.Backup"] = "Backup Project Database (.bimbackup)\nArchive this model's SQLite database along with all managed snapshots and attachments into a single .bimbackup file.\n💡 Recommended before bulk imports or renumbering",
+                ["Tip.Tools.Restore"] = "Restore Project Backup (.bimbackup)\nRestore issues, snapshots, and attachments from a .bimbackup archive with automatic integrity checks and a safety rollback backup.\n💡 Validates model identity before replacing data",
+                ["Tip.Tools.Renumber"] = "Renumber Issue IDs\nRe-sequence ISSUE-001, ISSUE-002, ... continuously to close numbering gaps and rename linked Saved Viewpoints to match.\n💡 Propagates updated Issue IDs to reports and Revit",
+                ["Tip.Tools.Templates"] = "Manage Issue Templates\nCreate, edit, import, or export reusable templates with preset issue type, priority, assignee, watchers, and root cause.\n💡 Launch templates directly from the New ▾ menu",
+                ["Tip.Tools.CustomFields"] = "Manage Custom Fields\nDefine project-specific metadata fields (Text, Number, Dropdown, Date, or Checkbox) attached to issues.\n💡 Included in Excel round-trip and XML exchange",
+                ["Tip.Tools.Settings"] = "Plugin Settings\nConfigure user identity, UI language (EN/TH), 3D pushpin style/colors, Revit coordinate mode (Shared / Internal), storage mode, and .nwf auto-save.\n💡 Most changes apply live without restarting",
+                ["Tip.Tools.About"] = "About BIM Issue Manager\nView the installed version, active storage diagnostics, release highlights, and quick links to documentation.\n💡 Helpful for checking build version and database path",
+
+                ["Tip.Import.ClashBatch"] = "Batch Import from Clash Detective\nConvert multiple Clash Detective results into BIM Issues at once, applying Auto-Assign rules, photos, and viewpoints.\n💡 Existing clashes are automatically skipped to prevent duplicates",
+                ["Tip.Import.ViewpointsBatch"] = "Batch Import Saved Viewpoints\nConvert Saved Viewpoints in the active Navisworks model into tracked issues with snapshots.\n💡 Great for quick walk-through reviews",
+                ["Tip.Import.Excel"] = "Import from Excel (.xlsx)\nPreview and import issues, Revit Element IDs, custom fields, and actors from a standard .xlsx workbook.\n💡 Supports round-trip updates from exported workbooks",
+                ["Tip.Import.Bcf"] = "Import from BCF 2.1 (.bcf / .bcfzip)\nImport issues, camera viewpoints, snapshots, comments, and Revit Element Selection from standard BCF archives.",
+                ["Tip.Import.Bimsync"] = "Import .bimsync Package\nReview and merge an incoming .bimsync delta package from teammates when working offline or sharing manually.",
+
+                ["Tip.Export.Excel"] = "Export to Excel (.xlsx)\nExport the currently filtered issues with embedded thumbnail images, Revit IDs, and custom fields.\n💡 Supports Thai/English round-trip re-import",
+                ["Tip.Export.Bcf"] = "Export to BCF 2.1 (.bcf)\nPackage filtered issues with camera poses, snapshots, Element Selection, and comments into a BIM Collaboration Format archive.",
+                ["Tip.Export.VisualReport"] = "Visual Report (Print / PDF / HTML)\nBuild a formatted visual issue report with charts, status pills, optional Before/After image pairs, and issue details.\n💡 Print directly to PDF or save standalone HTML",
+                ["Tip.Export.MeetingPack"] = "BIM Meeting Pack Workbook (.xlsx)\nGenerate a multi-sheet executive BIM coordination workbook including Summary, Issue Log, Matrix, Attendees, and Weekly KPI Trend.",
+                ["Tip.Export.ActionDigest"] = "1-Click Action Digest (LINE / Teams)\nFormat overdue, due-soon, and review items grouped by Assignee or Discipline and copy directly to the clipboard.",
+                ["Tip.Export.SplitExcel"] = "Export Split Excel by Team\nSave separate .xlsx action-list workbooks into a folder, split automatically per Assignee or Discipline.",
+                ["Tip.Export.Bimsync"] = "Export / Open Team Sync (.bimsync)\nOpen the Team Sync Hub to publish a manual .bimsync package or inspect OneDrive Auto-Sync status.",
+                ["Tip.Export.ExcelTemplate"] = "Download Excel Import Template\nSave a clean blank .xlsx workbook pre-formatted with standard headers and active Custom Fields for external team entry.",
+
+                ["Tip.Revit.OpenSyncFolder"] = "Open Shared Sync Folder\nOpen the connected OneDrive / shared .bimsync channel folder in Windows Explorer.",
+                ["Tip.Revit.ReviewConflicts"] = "Review Sync Conflicts\nInspect and resolve pending field conflicts between your local Revit edits and incoming teammate changes."
             };
     }
 }

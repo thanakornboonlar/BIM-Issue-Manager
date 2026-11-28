@@ -26,6 +26,16 @@ When creating, updating, or prototyping **any UI mockup** (HTML artifact, genera
   - Maintain consistent WinForms-compatible control proportions (`30px` filter/toolbar controls, `1px` flat borders, rounded pills, right-aligned primary action + Cancel).
 - Before building a new mockup, verify exact design rules and component patterns in [BIMIssueManager-Design.md](./BIMIssueManager-Design.md) and [Presentation/UiTheme.cs](./Presentation/UiTheme.cs).
 
+## Mandatory Hover Tooltip Rule (All Models)
+
+Whenever adding, updating, or refactoring **any interactive button, split-button, dropdown menu item, filter pill, quick-view pill, or toolbar control** in **both Navisworks (`Presentation/`) and Revit (`Revit/Presentation/`)**:
+
+- **Always Pair With Bilingual Rich `UiTheme` Hover Tooltip (`EN/TH`)**:
+  - Define matching `"Tip.*"` strings in both [StringsEn.cs](./Presentation/Localization/StringsEn.cs) and [StringsTh.cs](./Presentation/Localization/StringsTh.cs) using the standard format `"Title\nDescription"` (plus optional `"\n💡 Practical hint"` third line).
+  - Standard WinForms controls (`Button`, `PillLabel`, `ComboBox`, `TextBox`, `CheckBox`) MUST use a `ToolTip` configured via `UiTheme.ConfigureRichToolTip(_toolTip)` and refresh in live language-switching methods (`ApplyAllButtonToolTips()` in Navisworks / `ApplyButtonToolTips()` in Revit).
+  - `ContextMenuStrip` dropdown menus (`Tools`, `Import`, `Export`, `Overflow`, etc.) MUST attach `UiTheme.AttachMenuRichToolTips(menu)` and set `item.ToolTipText = Loc.Get("Tip....")` on every clickable `ToolStripItem`.
+  - Always escape literal `&` as `&&` in `ToolStripItem.Text` (or set `UseMnemonic = false` on `Button`/`Label`) so `&` is never swallowed as a WinForms keyboard mnemonic.
+
 ## Mandatory Versioning & About Release Notes Rule (All Models)
 
 Follow this 4-digit versioning (`vX.Y.Z.N` = `Major.Minor.Patch.Build`) and `About` changelog policy across all builds in this workspace, keeping `BIMIssueManager.AddIn.csproj`, `Revit/BIMIssueManager.Revit.csproj`, and installer filenames synchronized:
@@ -68,7 +78,7 @@ Before writing code for **any new feature, new `Issue` / settings field, permiss
    - **Backup & Restore**: `IssueBackupService` (manifest, media/attachment filtering, restore validation).
    - **OneDrive Sync & `.bimsync`**: `IssueSyncService` (export, `AnalyzePackage`, `ApplyIncoming` including **clearing/deleting** values, conflict resolution `KeepLocal` / `AcceptIncoming` / `DeletedTombstone`, backward compatibility), `OneDriveAutoSyncCoordinator` (watermarks, `AutoSyncEnabled == false`, `CompactChannel`), and `TeamDirectoryService` (channel isolation & atomic writes).
    - **Import / Export / Reporting**: Excel Import/Export, BCF Import/Export, HTML/PDF Print Reports, Meeting Pack, Batch Clash/Viewpoint Import, Custom Fields XML, Templates (verify full round-trip parity).
-   - **Navisworks & Revit UI Parity**: Both `Presentation/` and `Revit/Presentation/` (Grid/Card binding, `IssueEditorForm` **Cancel** rollback semantics, `BatchEditForm`, Filters / `"Select All"` / Saved Views, 3D Pushpins across model units `m` ↔ `mm`, `DashboardForm`, `TeamActivityForm` & `ActivityNotificationPopover`).
+   - **Navisworks & Revit UI Parity**: Both `Presentation/` and `Revit/Presentation/` (Grid/Card binding, `IssueEditorForm` **Cancel** rollback semantics, `BatchEditForm`, Filters / `"Select All"` / Saved Views, 3D Pushpins across model units `m` ↔ `mm`, `DashboardForm`, `TeamActivityForm` & `ActivityNotificationPopover`, and Rich `UiTheme` Hover Tooltips (`EN/TH`) on every interactive button & menu item).
    - **Governance, Edge Cases & Concurrency**: Role permissions (`TeamAdmin` / `Assignee` / `Watcher`) enforced consistently across Navisworks, Clash Sync, Batch Edit, and Revit; **Read-Only DB** safety; concurrent **Navisworks + Revit** atomic file writes (`settings.xml`, `team_directory.json`); live **EN/TH** switching (`StringsEn.cs` + `StringsTh.cs`, valid `Loc.Get` keys); WinForms GDI+ / native handle `Dispose()`.
 4. **Cross-System Regression Verification**:
    - Add or update regression tests in `tests/BIMIssueManager.RegressionTests/` covering negative/edge cases (Cancel, Read-Only, Tombstone, Conflict, Permissions, Round-Trip) — not just the happy path — and run `dotnet build` for **both** `BIMIssueManager.AddIn.csproj` and `Revit/BIMIssueManager.Revit.csproj` plus the regression suites (`pure`, `sqlite`, `files`).

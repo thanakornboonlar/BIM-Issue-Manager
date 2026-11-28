@@ -1121,7 +1121,39 @@ namespace BIMIssueManager.AddIn.Presentation.Localization
                 ["WatcherPicker.CoveredViaFormat"] = "ติดตามผ่าน {0}",
                 ["WatcherPicker.ClearAll"] = "ล้างรายชื่อผู้ติดตามทั้งหมด",
                 ["WatcherPicker.WaitingForMembers"] = "รอสมาชิกเข้าทีม",
-                ["RevitNew.WatchersLabel"] = "ผู้ติดตาม (เช่น [MEP] หรือรายชื่อคน)"
+                ["RevitNew.WatchersLabel"] = "ผู้ติดตาม (เช่น [MEP] หรือรายชื่อคน)",
+
+                // Menu Hover Tooltips (Tools, Import, Export & Revit Overflow)
+                ["Tip.Tools.SyncClash"] = "ซิงค์สถานะกับ Clash Detective\nดึงสถานะ Clash ล่าสุดจาก Navisworks (เช่น New / Active / Resolved) และดันสถานะ Issue กลับไปอัปเดตใน Clash Detective\n💡 ควรรันหลังอัปเดตไฟล์โมเดล .nwc รอบใหม่",
+                ["Tip.Tools.VerifyClashes"] = "ตรวจสอบ Clash ที่แก้ไขแล้ว & ปิดงานเป็นชุด\nคัดกรองประเด็นที่ผล Clash เปลี่ยนเป็น Resolved/Approved แล้ว เพื่อตรวจภาพยืนยันและอนุมัติปิดประเด็นหลายรายการพร้อมกัน\n💡 เคารพสิทธิ์ Team Admin / Assignee ตามบทบาท",
+                ["Tip.Tools.PresentationMode"] = "โหมดฉายประชุม (Presentation Mode)\nเปิดแถบควบคุมแบบลอยสำหรับไล่เปิดทีละประเด็นในที่ประชุม ซูม/Isolate อัตโนมัติ เปลี่ยนสถานะ เทียบภาพ และจดมติประชุมทันที\n💡 เรียงลำดับจาก ISSUE-001 ตามรายการที่กรองอยู่",
+                ["Tip.Tools.TeamSync"] = "ศูนย์ซิงก์งานกับทีม (.bimsync / OneDrive)\nเชื่อมต่อโฟลเดอร์ OneDrive Auto-Sync สำหรับรับ-ส่งประเด็นระหว่าง Navisworks กับ Revit หรือส่งออก/นำเข้าไฟล์ .bimsync แบบกำหนดเอง\n💡 ซิงก์รวมรูปภาพ คอมเมนต์ ประวัติ และทำเนียบทีม",
+                ["Tip.Tools.TeamDirectory"] = "ทำเนียบทีมกลาง & ตำแหน่งมาตรฐาน\nจัดการรายชื่อสมาชิก อีเมล สายงาน ([MEP], [ST], [AR]) สิทธิ์ Team Admin และตำแหน่งมาตรฐานของโครงการ\n💡 ซิงก์ร่วมกันทั้งทีมผ่าน team_directory.json",
+                ["Tip.Tools.Backup"] = "สำรองข้อมูลโครงการ (.bimbackup)\nบันทึกฐานข้อมูล SQLite พร้อมรูปภาพและไฟล์แนบทั้งหมดของโมเดลนี้เก็บเป็นไฟล์สำรอง .bimbackup\n💡 แนะนำให้สำรองก่อนจัดลำดับเลขหรือนำเข้าข้อมูลชุดใหญ่",
+                ["Tip.Tools.Restore"] = "กู้คืนข้อมูลจากไฟล์สำรอง (.bimbackup)\nเรียกคืนประเด็น รูปภาพ และไฟล์แนบจากไฟล์ .bimbackup ของโมเดลนี้ โดยสร้างจุดสำรองปลอดภัยให้อัตโนมัติก่อนเขียนทับ\n💡 ระบบจะตรวจความถูกต้องของโมเดลและไฟล์ก่อนกู้คืน",
+                ["Tip.Tools.Renumber"] = "จัดลำดับเลขประเด็นใหม่ (Renumber)\nเรียงรหัส ISSUE-001, ISSUE-002, ... ใหม่ให้ต่อเนื่องไม่มีเลขขาด และอัปเดตชื่อ Saved Viewpoint ให้ตรงกัน\n💡 มีผลต่อหมายเลข Issue ที่แสดงในรายงานและฝั่ง Revit",
+                ["Tip.Tools.Templates"] = "จัดการแม่แบบประเด็น (Issue Templates)\nสร้าง แก้ไข นำเข้า หรือส่งออกแม่แบบมาตรฐานสำหรับกรอกประเภท ความสำคัญ ผู้รับผิดชอบ และผู้ติดตามล่วงหน้า\n💡 เรียกใช้งานได้ทันทีจากปุ่ม สร้างใหม่ ▾",
+                ["Tip.Tools.CustomFields"] = "จัดการฟิลด์กำหนดเอง (Custom Fields)\nเพิ่มคอลัมน์ข้อมูลเฉพาะโครงการ (ข้อความ ตัวเลข รายการเลือก วันที่ หรือเช็กบ็อกซ์) เพื่อบันทึกเพิ่มในทุกประเด็น\n💡 รองรับการส่งออก/นำเข้า Excel และไฟล์ XML ร่วมกัน",
+                ["Tip.Tools.Settings"] = "ตั้งค่าปลั๊กอิน (Settings)\nกำหนดชื่อผู้ใช้งาน ภาษา (EN/TH) รูปทรงและสีหมุด 3D โหมดพิกัด Revit (Shared / Internal) พื้นที่จัดเก็บ และ Auto-Save .nwf\n💡 เปลี่ยนค่าส่วนใหญ่แล้วมีผลทันทีโดยไม่ต้องปิดโปรแกรม",
+                ["Tip.Tools.About"] = "เกี่ยวกับ BIM Issue Manager\nดูเลขเวอร์ชันปัจจุบัน สถานะฐานข้อมูล บันทึกการอัปเดตแต่ละรุ่น (Release Notes) และทางลัดเปิดคู่มือผู้ใช้\n💡 ใช้ตรวจสอบเวอร์ชันและตำแหน่งไฟล์ฐานข้อมูลเมื่อแจ้งปัญหา",
+
+                ["Tip.Import.ClashBatch"] = "นำเข้าแบบกลุ่มจาก Clash Detective\nแปลงผล Clash Detective หลายรายการเป็น BIM Issue พร้อมกัน โดยใช้กฎ Auto-Assign รูปภาพ และ Viewpoint\n💡 ข้ามรายการที่เคยนำเข้าแล้วให้อัตโนมัติเพื่อกันซ้ำ",
+                ["Tip.Import.ViewpointsBatch"] = "นำเข้าแบบกลุ่มจาก Saved Viewpoints\nแปลง Saved Viewpoints ในโมเดล Navisworks เป็นประเด็นพร้อมภาพหน้าจอ\n💡 เหมาะสำหรับรวบรวมจุดตรวจจากการเดินเช็กโมเดล",
+                ["Tip.Import.Excel"] = "นำเข้าจากไฟล์ Excel (.xlsx)\nตรวจตัวอย่างและนำเข้าประเด็น เลข Revit Element ID ฟิลด์กำหนดเอง และชื่อผู้รับผิดชอบจากไฟล์ .xlsx มาตรฐาน\n💡 รองรับการนำเข้ากลับจากไฟล์ที่ Export ออกไป",
+                ["Tip.Import.Bcf"] = "นำเข้าจากไฟล์ BCF 2.1 (.bcf / .bcfzip)\nนำเข้าประเด็น มุมกล้อง รูป Snapshot คอมเมนต์ และชิ้นงาน Revit ที่เลือกจากไฟล์ BCF มาตรฐาน",
+                ["Tip.Import.Bimsync"] = "นำเข้าแพ็กเกจ .bimsync\nเปิดตรวจและรวมข้อมูล .bimsync จากเพื่อนร่วมทีมกรณีทำงานออฟไลน์หรือส่งไฟล์ด้วยตนเอง",
+
+                ["Tip.Export.Excel"] = "ส่งออกเป็นไฟล์ Excel (.xlsx)\nส่งออกเฉพาะรายการประเด็นตามตัวกรองปัจจุบัน พร้อมรูปภาพ Thumbnail, Revit IDs และ Custom Fields\n💡 รองรับการแก้ไขแล้วนำเข้ากลับมาอัปเดตได้",
+                ["Tip.Export.Bcf"] = "ส่งออกเป็นไฟล์ BCF 2.1 (.bcf)\nแพ็กประเด็นที่กรองอยู่พร้อมพิกัดกล้อง รูปภาพ ชิ้นงานที่เลือก และคอมเมนต์เป็นไฟล์ BIM Collaboration Format",
+                ["Tip.Export.VisualReport"] = "รายงานภาพ (Print / PDF / HTML)\nสร้างรายงานสวยงามพร้อมกราฟ ป้ายสถานะ ตัวเลือกภาพคู่ ก่อน/หลัง (Before/After) และรายละเอียดประเด็น\n💡 พิมพ์เป็น PDF หรือบันทึกเป็นไฟล์ HTML เดี่ยวได้ทันที",
+                ["Tip.Export.MeetingPack"] = "ชุดรายงานการประชุม BIM (.xlsx)\nสร้างสมุดงาน Excel สำหรับประชุมประจำสัปดาห์ครบ 6 ชีต (ภาพรวม, Issue Log, Matrix, ผู้เข้าร่วม และ Weekly KPI Trend)",
+                ["Tip.Export.ActionDigest"] = "สรุปงานค้าง 1 คลิก (LINE / Teams)\nรวบรวมงานเลยกำหนด งานใกล้ครบกำหนด และงานรอตรวจ จัดกลุ่มตามคนหรือสายงานเพื่อคัดลอกส่งแชตได้ทันที",
+                ["Tip.Export.SplitExcel"] = "ส่งออก Excel แยกไฟล์รายทีม\nสร้างไฟล์ .xlsx แยกรายผู้รับผิดชอบหรือแยกตามสายงานบันทึกลงโฟลเดอร์ที่เลือกในคำสั่งเดียว",
+                ["Tip.Export.Bimsync"] = "ส่งออก / เปิดศูนย์ซิงก์ (.bimsync)\nเปิดหน้า Team Sync Hub เพื่อส่งออกไฟล์ .bimsync ด้วยตนเอง หรือเช็กสถานะ OneDrive Auto-Sync",
+                ["Tip.Export.ExcelTemplate"] = "ดาวน์โหลดเทมเพลต Excel\nบันทึกไฟล์ .xlsx เปล่าที่มีหัวคอลัมน์มาตรฐานและ Custom Fields พร้อมใช้งานสำหรับกรอกประเด็นเพิ่มภายนอก",
+
+                ["Tip.Revit.OpenSyncFolder"] = "เปิดโฟลเดอร์ Sync ของทีม\nเปิดโฟลเดอร์ OneDrive / .bimsync ที่เชื่อมต่ออยู่ด้วย Windows Explorer",
+                ["Tip.Revit.ReviewConflicts"] = "ตรวจสอบข้อมูลขัดแย้ง (Conflicts)\nเปิดดูและเลือกตัดสินกรณีข้อมูลใน Revit ชนกับอัปเดตล่าสุดจากเพื่อนร่วมทีม"
             };
     }
 }
