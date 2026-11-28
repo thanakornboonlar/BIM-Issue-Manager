@@ -1672,12 +1672,9 @@ namespace BIMIssueManager.AddIn.Infrastructure.Excel
             var startDateText = values[13];
             var visibilityText = values[14];
             var watchersText = values[15];
-            var parsedWatchers = Issue.ParseWatchersText(watchersText)
-                .Select(w => teamMembers != null
-                    ? TeamDirectoryService.ResolveCanonicalMemberName(teamMembers, w, out _)
-                    : w)
-                .Where(w => !string.IsNullOrWhiteSpace(w))
-                .ToList();
+            var parsedWatchers = WatcherDisciplineResolver.ParseAndCanonicalizeWatchers(
+                watchersText,
+                teamMembers).ToList();
             var parsedElementRefs = ParseElementRefsText(revitElementIdsText);
             var errors = new List<string>();
             var status = IssueStatus.Open;

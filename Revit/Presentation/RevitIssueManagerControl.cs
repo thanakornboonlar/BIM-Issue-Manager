@@ -897,7 +897,8 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
                         SelectIssueById(issueId);
                         JumpToSelectedIssue();
                     },
-                    onOpenCenter: initialIssueId => OpenTeamActivityDialog(initialIssueId));
+                    onOpenCenter: initialIssueId => OpenTeamActivityDialog(initialIssueId),
+                    teamSyncFolder: _syncCoordinator?.Binding?.FolderPath);
             }
             catch (Exception ex)
             {
@@ -928,7 +929,8 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
                     ResolveCurrentUserIdentityTokens(),
                     GetIssueThumbnail,
                     GetIssuePrimaryImagePath,
-                    initialIssueId))
+                    initialIssueId,
+                    _syncCoordinator?.Binding?.FolderPath))
                 {
                     if (form.ShowDialog(FindForm()) == DialogResult.OK && form.SelectedJumpIssueId.HasValue)
                     {
@@ -1763,9 +1765,10 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
                             }
 
                             var assignee = dlg.Assignee;
+                            IList<TeamMemberEntry> teamMembers = null;
                             try
                             {
-                                var teamMembers = TeamDirectoryService.Load(syncCoordinator?.Binding?.FolderPath)?.Members;
+                                teamMembers = TeamDirectoryService.Load(syncCoordinator?.Binding?.FolderPath)?.Members;
                                 if (teamMembers != null && !string.IsNullOrWhiteSpace(assignee))
                                 {
                                     assignee = TeamDirectoryService.ResolveCanonicalMemberName(teamMembers, assignee, out _);
@@ -1775,6 +1778,7 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
                             {
                             }
 
+                            var watchers = WatcherDisciplineResolver.CanonicalizeWatchers(dlg.Watchers, teamMembers);
                             var now = DateTime.UtcNow;
                             var actor = Loc.ResolveActorName();
                             var createdIssue = new Issue(
@@ -1801,7 +1805,7 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
                                 null,
                                 null,
                                 !dlg.CreateAsDraft,
-                                dlg.Watchers,
+                                watchers,
                                 null,
                                 context.CoordinateMode,
                                 context.PinMetersX,

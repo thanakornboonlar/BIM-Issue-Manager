@@ -1009,7 +1009,6 @@ namespace BIMIssueManager.AddIn.Presentation
             _progressBar.Value = 0;
             Cursor = Cursors.WaitCursor;
 
-            var defaultWatchersRaw = Issue.ParseWatchersText(_watchersTextBox.Text);
             IList<TeamMemberEntry> teamMembers = null;
             IList<ClashAutoAssignRule> autoAssignRules = Array.Empty<ClashAutoAssignRule>();
             try
@@ -1031,12 +1030,9 @@ namespace BIMIssueManager.AddIn.Presentation
                 overrideAssignee = TeamDirectoryService.ResolveCanonicalMemberName(teamMembers, overrideAssignee, out _);
             }
 
-            var defaultWatchers = defaultWatchersRaw
-                .Select(w => teamMembers != null
-                    ? TeamDirectoryService.ResolveCanonicalMemberName(teamMembers, w, out _)
-                    : w)
-                .Where(w => !string.IsNullOrWhiteSpace(w))
-                .ToList();
+            var defaultWatchers = WatcherDisciplineResolver.ParseAndCanonicalizeWatchers(
+                _watchersTextBox.Text,
+                teamMembers).ToList();
 
             try
             {

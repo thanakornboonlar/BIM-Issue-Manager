@@ -55,6 +55,7 @@ namespace BIMIssueManager.AddIn.Presentation
 
         private readonly Document _document;
         private readonly IssueDatabase _database;
+        private readonly string _teamSyncFolder;
         private readonly BindingSource _bindingSource = new BindingSource();
 
         private readonly ComboBox _folderSelector;
@@ -92,10 +93,11 @@ namespace BIMIssueManager.AddIn.Presentation
         public int ImportedCount { get; private set; }
         public IReadOnlyList<Guid> ModifiedViewpointIssueIds => _modifiedViewpointIssueIds.AsReadOnly();
 
-        public BatchViewpointImportForm(Document document, IssueDatabase database)
+        public BatchViewpointImportForm(Document document, IssueDatabase database, string teamSyncFolder = null)
         {
             _document = document ?? throw new ArgumentNullException(nameof(document));
             _database = database ?? throw new ArgumentNullException(nameof(database));
+            _teamSyncFolder = teamSyncFolder;
 
             Text = Loc.Text(
                 "Views to Issues — Import Saved Viewpoints (BIM Track Workflow)",
@@ -197,7 +199,8 @@ namespace BIMIssueManager.AddIn.Presentation
                     GetKnownTeamNames(),
                     (matched, name) => _assigneeTextBox.Text = name,
                     includeClearOption: true,
-                    clearLabel: Loc.Get("Common.Unassigned"));
+                    clearLabel: Loc.Get("Common.Unassigned"),
+                    syncFolder: _teamSyncFolder);
             };
 
             _watchersTextBox = new TextBox { Width = 155 };
@@ -216,7 +219,8 @@ namespace BIMIssueManager.AddIn.Presentation
                     _pickWatchersButton,
                     () => _watchersTextBox.Text,
                     updated => _watchersTextBox.Text = updated,
-                    GetKnownTeamNames());
+                    GetKnownTeamNames(),
+                    _teamSyncFolder);
             };
 
             _dueDateCheckBox = new CheckBox
@@ -820,7 +824,7 @@ namespace BIMIssueManager.AddIn.Presentation
             IList<TeamMemberEntry> teamMembers = null;
             try
             {
-                teamMembers = TeamDirectoryService.Load()?.Members;
+                teamMembers = TeamDirectoryService.Load(_teamSyncFolder)?.Members;
             }
             catch
             {
@@ -832,12 +836,9 @@ namespace BIMIssueManager.AddIn.Presentation
                 assignee = TeamDirectoryService.ResolveCanonicalMemberName(teamMembers, assignee, out _);
             }
 
-            var defaultWatchers = Issue.ParseWatchersText(_watchersTextBox.Text)
-                .Select(w => teamMembers != null
-                    ? TeamDirectoryService.ResolveCanonicalMemberName(teamMembers, w, out _)
-                    : w)
-                .Where(w => !string.IsNullOrWhiteSpace(w))
-                .ToList();
+            var defaultWatchers = WatcherDisciplineResolver.ParseAndCanonicalizeWatchers(
+                _watchersTextBox.Text,
+                teamMembers).ToList();
 
             try
             {

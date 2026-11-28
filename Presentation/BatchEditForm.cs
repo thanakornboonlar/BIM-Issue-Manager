@@ -15,6 +15,7 @@ namespace BIMIssueManager.AddIn.Presentation
         private readonly IList<Issue> _selectedIssues;
         private readonly IList<string> _knownTeamMembers;
         private readonly Func<Issue, bool> _canChangeStatusPredicate;
+        private readonly string _teamSyncFolder;
 
         private readonly CheckBox _enableStatusCheck;
         private readonly ComboBox _statusCombo;
@@ -41,7 +42,8 @@ namespace BIMIssueManager.AddIn.Presentation
         public BatchEditForm(
             IList<Issue> selectedIssues,
             IEnumerable<string> knownTeamMembers = null,
-            Func<Issue, bool> canChangeStatusPredicate = null)
+            Func<Issue, bool> canChangeStatusPredicate = null,
+            string teamSyncFolder = null)
         {
             if (selectedIssues == null || selectedIssues.Count == 0)
             {
@@ -50,7 +52,8 @@ namespace BIMIssueManager.AddIn.Presentation
 
             _selectedIssues = selectedIssues.ToList();
             _canChangeStatusPredicate = canChangeStatusPredicate;
-            var dirNames = (TeamDirectoryService.Load().Members ?? new List<TeamMemberEntry>())
+            _teamSyncFolder = teamSyncFolder;
+            var dirNames = (TeamDirectoryService.Load(_teamSyncFolder).Members ?? new List<TeamMemberEntry>())
                 .Select(m => m?.DisplayName);
             _knownTeamMembers = Issue.NormalizeWatchers(
                     (knownTeamMembers ?? Array.Empty<string>()).Concat(dirNames))
@@ -267,7 +270,8 @@ namespace BIMIssueManager.AddIn.Presentation
                     _pickWatchersButton,
                     () => _addWatchersTextBox.Text,
                     updated => _addWatchersTextBox.Text = updated,
-                    _knownTeamMembers);
+                    _knownTeamMembers,
+                    _teamSyncFolder);
             };
 
             _statusCombo.SelectedIndexChanged += (s, e) => UpdateAuditPreview();
@@ -500,8 +504,17 @@ namespace BIMIssueManager.AddIn.Presentation
             var nextAssignee = (_assigneeCombo.Text ?? string.Empty).Trim();
             DateTime? nextDueDate = _clearDueDateCheck.Checked ? (DateTime?)null : _dueDatePicker.Value.Date;
             var nextPublished = _visibilityCombo.SelectedIndex == 0;
-            var addedWatchers = WatcherDisciplineResolver.NormalizeWatchersWithGroups(
-                Issue.ParseWatchersText(_addWatchersTextBox.Text));
+            IList<TeamMemberEntry> teamMembers = null;
+            try
+            {
+                teamMembers = TeamDirectoryService.Load(_teamSyncFolder)?.Members;
+            }
+            catch
+            {
+            }
+            var addedWatchers = WatcherDisciplineResolver.ParseAndCanonicalizeWatchers(
+                _addWatchersTextBox.Text,
+                teamMembers);
 
             var results = new List<Issue>(_selectedIssues.Count);
             foreach (var orig in _selectedIssues)

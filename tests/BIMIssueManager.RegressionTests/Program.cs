@@ -138,6 +138,7 @@ namespace BIMIssueManager.RegressionTests
             RunPure("Part 2 EN/TH localization keys and Dashboard KPI Trend tab initialize and paint cleanly", TestPart2NewLocKeysAndDashboardTrend);
             RunPure("Hybrid Discipline Watcher resolver, permissions, filter matching, tooltip, EN/TH loc, and picker UI", TestHybridDisciplineWatcherResolverAndPermissions);
             RunFiles("Hybrid Discipline Watcher tags round-trip through SQLite and .bimsync without schema migration", TestHybridDisciplineWatcherSqliteAndBimsyncRoundTrip);
+            RunFiles("Cross-system Watchers canonicalization, channel isolation, and TeamActivityForm @Mentions filter/badge", TestCrossSystemWatcherChannelIsolationAndActivityMentions);
             Console.WriteLine("RESULT: " + _passed + " passed, " + _failed + " failed");
             return _failed == 0 && _passed > 0 ? 0 : 1;
         }
@@ -3121,6 +3122,183 @@ namespace BIMIssueManager.RegressionTests
             Equal("[AR]", syncedIssue.Watchers[1]);
             Equal("[ALL-MEP]", syncedIssue.Watchers[2]);
             Equal("Thanakorn Boonlar", syncedIssue.Watchers[3]);
+        }
+
+        private static void TestCrossSystemWatcherChannelIsolationAndActivityMentions(Scope scope)
+        {
+            var prevSettingsPath = AppSettingsService.CustomSettingsFilePath;
+            var prevTemplatesPath = BIMIssueManager.AddIn.Infrastructure.Templates.IssueTemplateService.CustomTemplatesFilePath;
+            try
+            {
+                var channelA = Path.Combine(scope.Root, "OneDrive_ChA");
+                var channelB = Path.Combine(scope.Root, "OneDrive_ChB");
+                Directory.CreateDirectory(channelA);
+                Directory.CreateDirectory(channelB);
+
+                AppSettingsService.CustomSettingsFilePath = Path.Combine(scope.Root, "ch-isolation-settings.xml");
+                var membersA = new List<TeamMemberEntry>
+                {
+                    new TeamMemberEntry
+                    {
+                        DisplayName = "Somchai K.",
+                        Email = "somchai@cn-thai.co.th",
+                        DisciplineCode = "MEP",
+                        Role = "MEP Coordinator",
+                        IsAdmin = false
+                    }
+                };
+                TeamDirectoryService.SaveFullDirectoryFromNavisworks(
+                    new TeamDirectoryDocument { Members = membersA },
+                    channelA,
+                    "CoordA");
+                TeamDirectoryService.SaveFullDirectoryFromNavisworks(
+                    new TeamDirectoryDocument
+                    {
+                        Members =
+                        {
+                            new TeamMemberEntry
+                            {
+                                DisplayName = "Anan ST",
+                                Email = "anan@cn-thai.co.th",
+                                DisciplineCode = "ST",
+                                Role = "Structural Engineer"
+                            }
+                        }
+                    },
+                    channelB,
+                    "CoordB");
+
+                // 1. CanonicalizeWatchers normalizes @mep/[ar] -> [MEP]/[AR] and resolves emails -> DisplayName.
+                var canon = WatcherDisciplineResolver.ParseAndCanonicalizeWatchers(
+                    "@mep; [ar]; somchai@cn-thai.co.th; [MEP]",
+                    membersA);
+                Equal(3, canon.Count);
+                Equal("[MEP]", canon[0]);
+                Equal("[AR]", canon[1]);
+                Equal("Somchai K.", canon[2]);
+
+                // 2. Point Local cache to channelB so Popover & ActivityForm prove they truly use teamSyncFolder (channelA).
+                TeamDirectoryService.Load(channelB);
+
+                // Point settings sync folder temporarily to channelA only for Template/Excel default loader check, then reset.
+                var chASettings = new AppSettings();
+                AppSettingsService.Save(chASettings);
+                var tplPath = Path.Combine(scope.Root, "watchers-tpl.xml");
+                File.WriteAllText(
+                    tplPath,
+                    "<?xml version=\"1.0\" encoding=\"utf-8\"?>"
+                    + "<IssueTemplates><Template Id=\"" + Guid.NewGuid().ToString("D") + "\">"
+                    + "<Name>MEP Template</Name>"
+                    + "<DefaultWatchers>@mep; [ar]; Somchai K.</DefaultWatchers>"
+                    + "</Template></IssueTemplates>");
+                var tpls = BIMIssueManager.AddIn.Infrastructure.Templates.IssueTemplateService.ImportFromFile(tplPath);
+                Equal(1, tpls.Count);
+                Equal("[MEP]", tpls[0].DefaultWatchers[0]);
+                Equal("[AR]", tpls[0].DefaultWatchers[1]);
+                Equal("Somchai K.", tpls[0].DefaultWatchers[2]);
+
+                // 3. Excel import preview normalizes @mep & [ar] watchers.
+                var exPath = Path.Combine(scope.Root, "watchers-import.xlsx");
+                using (var fs = new FileStream(exPath, FileMode.Create, FileAccess.ReadWrite))
+                using (var zip = new ZipArchive(fs, ZipArchiveMode.Create))
+                {
+                    WriteZipText(zip, "[Content_Types].xml", "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?><Types xmlns=\"http://schemas.openxmlformats.org/package/2006/content-types\"><Default Extension=\"rels\" ContentType=\"application/vnd.openxmlformats-package.relationships+xml\"/><Default Extension=\"xml\" ContentType=\"application/xml\"/><Override PartName=\"/xl/workbook.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml\"/><Override PartName=\"/xl/worksheets/sheet1.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml\"/></Types>");
+                    WriteZipText(zip, "_rels/.rels", "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?><Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\"><Relationship Id=\"rId1\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument\" Target=\"xl/workbook.xml\"/></Relationships>");
+                    WriteZipText(zip, "xl/workbook.xml", "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?><workbook xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\" xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\"><sheets><sheet name=\"Issues\" sheetId=\"1\" r:id=\"rId1\"/></sheets></workbook>");
+                    WriteZipText(zip, "xl/_rels/workbook.xml.rels", "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?><Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\"><Relationship Id=\"rId1\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet\" Target=\"worksheets/sheet1.xml\"/></Relationships>");
+                    WriteZipText(zip, "xl/worksheets/sheet1.xml",
+                        "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>"
+                        + "<worksheet xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\"><sheetData>"
+                        + "<row r=\"1\"><c r=\"A1\" t=\"inlineStr\"><is><t>Title</t></is></c><c r=\"B1\" t=\"inlineStr\"><is><t>Description</t></is></c><c r=\"C1\" t=\"inlineStr\"><is><t>Status</t></is></c><c r=\"D1\" t=\"inlineStr\"><is><t>Priority</t></is></c><c r=\"E1\" t=\"inlineStr\"><is><t>Assignee</t></is></c><c r=\"F1\" t=\"inlineStr\"><is><t>SourceType</t></is></c><c r=\"G1\" t=\"inlineStr\"><is><t>SourceReference</t></is></c><c r=\"H1\" t=\"inlineStr\"><is><t>Watchers</t></is></c></row>"
+                        + "<row r=\"2\"><c r=\"A2\" t=\"inlineStr\"><is><t>Duct Routing</t></is></c><c r=\"B2\" t=\"inlineStr\"><is><t>Check clearance</t></is></c><c r=\"C2\" t=\"inlineStr\"><is><t>Open</t></is></c><c r=\"D2\" t=\"inlineStr\"><is><t>Normal</t></is></c><c r=\"E2\" t=\"inlineStr\"><is><t></t></is></c><c r=\"F2\" t=\"inlineStr\"><is><t>Manual</t></is></c><c r=\"G2\" t=\"inlineStr\"><is><t></t></is></c><c r=\"H2\" t=\"inlineStr\"><is><t>@mep; [ar]; @MEP</t></is></c></row>"
+                        + "</sheetData></worksheet>");
+                }
+                var excelPreview = new IssueExcelService().ReadImportPreview(exPath, Array.Empty<Issue>()).Single();
+                True(excelPreview.IsImportable, "Excel row with @mep; [ar] imports cleanly");
+                Equal(2, excelPreview.Issue.Watchers.Count);
+                Equal("[MEP]", excelPreview.Issue.Watchers[0]);
+                Equal("[AR]", excelPreview.Issue.Watchers[1]);
+
+                // 4. ActivityNotificationPopover & TeamActivityForm channel isolation + @Mentions filter/badge.
+                var issueMention = new Issue("Pipe Elevation @MEP", assignee: "Wichai");
+                var issueOther = new Issue("Slab Thickness", assignee: "Wichai");
+                var activities = new List<TeamActivityItem>
+                {
+                    new TeamActivityItem
+                    {
+                        ActivityId = Guid.NewGuid(),
+                        IssueId = issueMention.Id,
+                        IssueNumber = 1,
+                        IssueDisplayId = "ISSUE-001",
+                        IssueTitle = issueMention.Title,
+                        CurrentStatus = IssueStatus.Open,
+                        CurrentPriority = IssuePriority.High,
+                        Kind = TeamActivityKind.CommentAdded,
+                        Actor = "Wichai",
+                        CommentBody = "Please check clearance @MEP urgently",
+                        OccurredAtUtc = DateTime.UtcNow.AddMinutes(-2)
+                    },
+                    new TeamActivityItem
+                    {
+                        ActivityId = Guid.NewGuid(),
+                        IssueId = issueOther.Id,
+                        IssueNumber = 2,
+                        IssueDisplayId = "ISSUE-002",
+                        IssueTitle = issueOther.Title,
+                        CurrentStatus = IssueStatus.Open,
+                        CurrentPriority = IssuePriority.Normal,
+                        Kind = TeamActivityKind.Created,
+                        Actor = "Wichai",
+                        OccurredAtUtc = DateTime.UtcNow.AddMinutes(-5)
+                    }
+                };
+
+                Exception threadError = null;
+                var sta = new System.Threading.Thread(() =>
+                {
+                    try
+                    {
+                        var readStore = new ActivityReadStateStore(Path.Combine(scope.Root, "readstate-ch.json"));
+                        using var pop = new ActivityNotificationPopoverControl();
+                        pop.CreateControl();
+                        pop.Bind(activities, new[] { issueMention, issueOther }, readStore, new[] { "Somchai K." }, teamSyncFolder: channelA);
+                        Equal(1, pop.MentionCardCount);
+
+                        using var form = new TeamActivityForm(
+                            activities,
+                            new[] { issueMention, issueOther },
+                            readStore,
+                            new[] { "Somchai K." },
+                            _ => null,
+                            null,
+                            null,
+                            teamSyncFolder: channelA);
+                        form.StartPosition = System.Windows.Forms.FormStartPosition.Manual;
+                        form.Location = new System.Drawing.Point(-2200, -2200);
+                        form.Show();
+                        Equal(2, form.VisibleCardCount);
+                        Equal(1, form.MentionCardCount);
+                        form.SelectMentionsFilterForTest();
+                        Equal(1, form.VisibleCardCount);
+                        Equal(issueMention.Id, form.SelectedIssueIdInFeed);
+                        using var bmp = new System.Drawing.Bitmap(980, 620);
+                        form.DrawToBitmap(bmp, new System.Drawing.Rectangle(0, 0, 980, 620));
+                    }
+                    catch (Exception ex)
+                    {
+                        threadError = ex;
+                    }
+                });
+                sta.SetApartmentState(System.Threading.ApartmentState.STA);
+                sta.Start();
+                sta.Join();
+                if (threadError != null) throw new Exception("Channel isolation & @Mentions activity STA test failed", threadError);
+            }
+            finally
+            {
+                BIMIssueManager.AddIn.Infrastructure.Templates.IssueTemplateService.CustomTemplatesFilePath = prevTemplatesPath;
+                AppSettingsService.CustomSettingsFilePath = prevSettingsPath;
+            }
         }
 
         private static void AssertButtonUnclipped(System.Windows.Forms.Button btn, string label)

@@ -21,7 +21,8 @@ namespace BIMIssueManager.AddIn.Presentation
             Created = 1,
             StatusChanged = 2,
             CommentAdded = 3,
-            Unread = 4
+            Unread = 4,
+            Mentions = 5
         }
 
         private enum ActivityPeriodKind
@@ -37,6 +38,7 @@ namespace BIMIssueManager.AddIn.Presentation
             public TeamActivityItem Primary { get; set; }
             public IList<TeamActivityItem> AllIssueEvents { get; set; }
             public bool HasUnread { get; set; }
+            public bool HasMentionToSelf { get; set; }
             public bool OnlyCreationSetup { get; set; }
             public bool HasCreationSnapshot { get; set; }
             public bool HasCreationViewpoint { get; set; }
@@ -99,6 +101,7 @@ namespace BIMIssueManager.AddIn.Presentation
         private Button _filterStatusBtn;
         private Button _filterCommentsBtn;
         private Button _filterUnreadBtn;
+        private Button _filterMentionsBtn;
         private ComboBox _actorCombo;
         private ComboBox _periodCombo;
         private TextBox _searchBox;
@@ -136,6 +139,10 @@ namespace BIMIssueManager.AddIn.Presentation
         public bool AnyReadStateChanged { get; private set; }
         internal Guid? SelectedIssueIdInFeed => GetSelectedCard()?.IssueId;
         internal int VisibleCardCount => _filteredCards.Count;
+        internal int MentionCardCount => _eventsByIssue.Values.Count(evts =>
+            evts != null && evts.Any(e => e.Kind == TeamActivityKind.CommentAdded
+                && MentionParser.IsUserMentioned(e.CommentBody, _selfTokens, _teamMembers)));
+        internal void SelectMentionsFilterForTest() => SetFilterKind(ActivityFilterKind.Mentions);
         internal bool IsPreviewVerticalScrollVisible => _previewContentHost != null && _previewContentHost.VerticalScroll.Visible;
         internal int PreviewTimelineBoxHeight => _previewTimelineBox?.Height ?? 0;
         internal Size PreviewImageSize => _previewPictureBox?.Image?.Size ?? Size.Empty;
@@ -163,7 +170,8 @@ namespace BIMIssueManager.AddIn.Presentation
             IEnumerable<string> selfTokens,
             Func<Guid, Image> thumbnailProvider,
             Func<Guid, string> previewImagePathProvider = null,
-            Guid? initialSelectedIssueId = null)
+            Guid? initialSelectedIssueId = null,
+            string teamSyncFolder = null)
         {
             _allActivities = (activities ?? new List<TeamActivityItem>())
                 .Where(a => a != null && a.IssueId != Guid.Empty)
@@ -177,7 +185,7 @@ namespace BIMIssueManager.AddIn.Presentation
                 .Where(i => i != null && i.Id != Guid.Empty)
                 .GroupBy(i => i.Id)
                 .ToDictionary(g => g.Key, g => g.First());
-            _teamMembers = TeamDirectoryService.Load().Members ?? new List<TeamMemberEntry>();
+            _teamMembers = TeamDirectoryService.Load(teamSyncFolder).Members ?? new List<TeamMemberEntry>();
             _readStore = readStore;
             _selfTokens = (selfTokens ?? Array.Empty<string>())
                 .Where(t => !string.IsNullOrWhiteSpace(t))
@@ -310,12 +318,14 @@ namespace BIMIssueManager.AddIn.Presentation
             _filterStatusBtn = CreateKindButton(Loc.Get("Activity.FilterStatus"), ActivityFilterKind.StatusChanged);
             _filterCommentsBtn = CreateKindButton(Loc.Get("Activity.FilterComments"), ActivityFilterKind.CommentAdded);
             _filterUnreadBtn = CreateKindButton(Loc.Get("Activity.FilterUnread"), ActivityFilterKind.Unread);
+            _filterMentionsBtn = CreateKindButton(Loc.Get("Mention.PopoverTab"), ActivityFilterKind.Mentions);
 
             pillsFlow.Controls.Add(_filterAllBtn);
             pillsFlow.Controls.Add(_filterCreatedBtn);
             pillsFlow.Controls.Add(_filterStatusBtn);
             pillsFlow.Controls.Add(_filterCommentsBtn);
             pillsFlow.Controls.Add(_filterUnreadBtn);
+            pillsFlow.Controls.Add(_filterMentionsBtn);
 
             var searchRow = new TableLayoutPanel
             {
@@ -908,6 +918,10 @@ namespace BIMIssueManager.AddIn.Presentation
             UiTheme.StyleFilterButton(_filterStatusBtn, kind == ActivityFilterKind.StatusChanged);
             UiTheme.StyleFilterButton(_filterCommentsBtn, kind == ActivityFilterKind.CommentAdded);
             UiTheme.StyleFilterButton(_filterUnreadBtn, kind == ActivityFilterKind.Unread);
+            if (_filterMentionsBtn != null)
+            {
+                UiTheme.StyleFilterButton(_filterMentionsBtn, kind == ActivityFilterKind.Mentions);
+            }
             _kpiCreatedPanel.Invalidate();
             _kpiStatusPanel.Invalidate();
             _kpiUnreadPanel.Invalidate();
@@ -938,6 +952,13 @@ namespace BIMIssueManager.AddIn.Presentation
                 : Loc.Get("Activity.NoneYet");
 
             _kpiUnreadValueLabel.Text = unreadCount.ToString();
+            if (_filterMentionsBtn != null)
+            {
+                var mentions = MentionCardCount;
+                _filterMentionsBtn.Text = mentions > 0
+                    ? Loc.Format("Mention.PopoverTabCount", mentions)
+                    : Loc.Get("Mention.PopoverTab");
+            }
         }
 
         private void ApplyFilters()
@@ -963,6 +984,9 @@ namespace BIMIssueManager.AddIn.Presentation
                     if (_filterKind == ActivityFilterKind.StatusChanged && item.Kind != TeamActivityKind.StatusChanged) continue;
                     if (_filterKind == ActivityFilterKind.CommentAdded && item.Kind != TeamActivityKind.CommentAdded) continue;
                     if (_filterKind == ActivityFilterKind.Unread && (_readStore == null || !_readStore.IsUnread(item, _selfTokens))) continue;
+                    if (_filterKind == ActivityFilterKind.Mentions
+                        && !(item.Kind == TeamActivityKind.CommentAdded
+                            && MentionParser.IsUserMentioned(item.CommentBody, _selfTokens, _teamMembers))) continue;
 
                     if (_periodKind == ActivityPeriodKind.Today && item.OccurredAtUtc.ToLocalTime().Date != localToday) continue;
                     if (_periodKind == ActivityPeriodKind.Last7Days && item.OccurredAtUtc < cutoff7DaysUtc) continue;
@@ -1009,6 +1033,9 @@ namespace BIMIssueManager.AddIn.Presentation
                 var hasSnapshot = issueEvents.Any(e => e.HasChangedFieldToken("Images"));
                 var hasViewpoint = issueEvents.Any(e => e.HasChangedFieldToken("ViewpointReference") || e.HasChangedFieldToken("Viewpoint"));
                 var hasUnread = _readStore != null && issueEvents.Any(e => _readStore.IsUnread(e, _selfTokens));
+                var hasMentionToSelf = issueEvents.Any(e =>
+                    e.Kind == TeamActivityKind.CommentAdded
+                    && MentionParser.IsUserMentioned(e.CommentBody, _selfTokens, _teamMembers));
 
                 _filteredCards.Add(new GroupedActivityCard
                 {
@@ -1016,6 +1043,7 @@ namespace BIMIssueManager.AddIn.Presentation
                     Primary = primary,
                     AllIssueEvents = issueEvents,
                     HasUnread = hasUnread,
+                    HasMentionToSelf = hasMentionToSelf,
                     OnlyCreationSetup = onlyCreationSetup,
                     HasCreationSnapshot = hasSnapshot,
                     HasCreationViewpoint = hasViewpoint,
@@ -1504,14 +1532,25 @@ namespace BIMIssueManager.AddIn.Presentation
                 {
                     UiTheme.DrawPill(g, new Rectangle(kindX, card.Y + 8, kindWidth, 18), kindText, pillFore, pillBack, UiTheme.MicroBoldFont);
 
+                    var nextX = kindX + kindWidth + 4;
                     if (!groupedCard.OnlyCreationSetup && groupedCard.MeaningfulEventCount > 1)
                     {
                         var chipText = Loc.Format("Activity.PreviousUpdatesChip", groupedCard.MeaningfulEventCount - 1);
                         var chipWidth = TextRenderer.MeasureText(g, chipText, UiTheme.MicroBoldFont).Width + 12;
-                        var chipX = kindX + kindWidth + 4;
-                        if (chipX + chipWidth <= actorAreaRight)
+                        if (nextX + chipWidth <= actorAreaRight)
                         {
-                            UiTheme.DrawPill(g, new Rectangle(chipX, card.Y + 8, chipWidth, 18), chipText, UiTheme.Ink2, UiTheme.NeutralSoft, UiTheme.MicroBoldFont);
+                            UiTheme.DrawPill(g, new Rectangle(nextX, card.Y + 8, chipWidth, 18), chipText, UiTheme.Ink2, UiTheme.NeutralSoft, UiTheme.MicroBoldFont);
+                            nextX += chipWidth + 4;
+                        }
+                    }
+
+                    if (groupedCard.HasMentionToSelf)
+                    {
+                        var mentionBadgeText = Loc.Get("Mention.Badge");
+                        var mentionBadgeWidth = TextRenderer.MeasureText(g, mentionBadgeText, UiTheme.MicroBoldFont).Width + 12;
+                        if (nextX + mentionBadgeWidth <= actorAreaRight)
+                        {
+                            UiTheme.DrawPill(g, new Rectangle(nextX, card.Y + 8, mentionBadgeWidth, 18), mentionBadgeText, UiTheme.Brand, UiTheme.BrandSoft, UiTheme.MicroBoldFont);
                         }
                     }
                 }

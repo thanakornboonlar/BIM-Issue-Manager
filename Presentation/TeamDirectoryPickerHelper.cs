@@ -150,14 +150,15 @@ namespace BIMIssueManager.AddIn.Presentation
             IEnumerable<string> extraKnownNames,
             Action<TeamMemberEntry, string> onSelected,
             bool includeClearOption = false,
-            string clearLabel = null)
+            string clearLabel = null,
+            string syncFolder = null)
         {
             if (anchorButton == null)
             {
                 return;
             }
 
-            var members = TeamDirectoryService.Load().Members ?? new List<TeamMemberEntry>();
+            var members = TeamDirectoryService.Load(syncFolder).Members ?? new List<TeamMemberEntry>();
             var names = Issue.NormalizeWatchers(
                 members.Select(m => m?.DisplayName).Concat(extraKnownNames ?? Array.Empty<string>()))
                 .OrderBy(n => n, StringComparer.OrdinalIgnoreCase)

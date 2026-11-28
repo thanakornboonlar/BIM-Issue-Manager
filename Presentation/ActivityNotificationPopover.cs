@@ -105,7 +105,8 @@ namespace BIMIssueManager.AddIn.Presentation
             IList<TeamActivityItem> activities,
             IList<Issue> allIssues,
             ActivityReadStateStore readStore,
-            IEnumerable<string> selfTokens)
+            IEnumerable<string> selfTokens,
+            string teamSyncFolder = null)
         {
             _readStore = readStore;
             _recentActivities = (activities ?? Array.Empty<TeamActivityItem>()).Where(a => a != null).ToList();
@@ -113,7 +114,7 @@ namespace BIMIssueManager.AddIn.Presentation
                 .Where(t => !string.IsNullOrWhiteSpace(t))
                 .Distinct(StringComparer.OrdinalIgnoreCase)
                 .ToList();
-            _teamMembers = TeamDirectoryService.Load().Members ?? new List<TeamMemberEntry>();
+            _teamMembers = TeamDirectoryService.Load(teamSyncFolder).Members ?? new List<TeamMemberEntry>();
             _issuesById = (allIssues ?? Array.Empty<Issue>())
                 .Where(i => i != null && i.Id != Guid.Empty)
                 .GroupBy(i => i.Id)
@@ -1220,7 +1221,8 @@ namespace BIMIssueManager.AddIn.Presentation
             IEnumerable<string> selfTokens,
             Action onReadStateChanged,
             Action<Guid> onJumpToIssue,
-            Action<Guid?> onOpenCenter)
+            Action<Guid?> onOpenCenter,
+            string teamSyncFolder = null)
         {
             if (_disposed || bellButton == null || bellButton.IsDisposed)
             {
@@ -1234,7 +1236,7 @@ namespace BIMIssueManager.AddIn.Presentation
             _onJumpToIssue = onJumpToIssue;
             _onOpenCenter = onOpenCenter;
 
-            _control.Bind(activities, allIssues, readStore, selfTokens);
+            _control.Bind(activities, allIssues, readStore, selfTokens, teamSyncFolder);
 
             var bellScreenRect = bellButton.RectangleToScreen(bellButton.ClientRectangle);
             var workingArea = Screen.FromControl(bellButton).WorkingArea;

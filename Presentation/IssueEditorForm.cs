@@ -35,6 +35,7 @@ namespace BIMIssueManager.AddIn.Presentation
         private IssueCameraPose _cameraPose;
         private IReadOnlyList<IssueElementRef> _elementRefs = Array.Empty<IssueElementRef>();
         private readonly IssueTemplate _template;
+        private readonly string _teamSyncFolder;
         private readonly IList<string> _knownWatchers;
         private readonly IList<CustomFieldDefinition> _customFields;
         private readonly IssueAttachmentService _attachmentService;
@@ -189,8 +190,9 @@ namespace BIMIssueManager.AddIn.Presentation
             IssueTemplate template = null,
             IEnumerable<string> knownWatchers = null,
             IList<CustomFieldDefinition> customFields = null,
-            IssueAttachmentService attachmentService = null)
-            : this(issue, isNewIssue, modelKey, null, null, null, null, null, null, template, knownWatchers, customFields, attachmentService)
+            IssueAttachmentService attachmentService = null,
+            string teamSyncFolder = null)
+            : this(issue, isNewIssue, modelKey, null, null, null, null, null, null, template, knownWatchers, customFields, attachmentService, teamSyncFolder)
         {
         }
 
@@ -206,7 +208,7 @@ namespace BIMIssueManager.AddIn.Presentation
             string pickedPinElementName,
             IssueTemplate template,
             IEnumerable<string> knownWatchers)
-            : this(issue, isNewIssue, modelKey, initialSnapshot, initialViewpoint, initialPinX, initialPinY, initialPinZ, pickedPinElementName, template, knownWatchers, null, null)
+            : this(issue, isNewIssue, modelKey, initialSnapshot, initialViewpoint, initialPinX, initialPinY, initialPinZ, pickedPinElementName, template, knownWatchers, null, null, null)
         {
         }
 
@@ -223,7 +225,8 @@ namespace BIMIssueManager.AddIn.Presentation
             IssueTemplate template = null,
             IEnumerable<string> knownWatchers = null,
             IList<CustomFieldDefinition> customFields = null,
-            IssueAttachmentService attachmentService = null)
+            IssueAttachmentService attachmentService = null,
+            string teamSyncFolder = null)
         {
             if (!isNewIssue && issue == null)
             {
@@ -234,6 +237,7 @@ namespace BIMIssueManager.AddIn.Presentation
             _modelKey = modelKey;
             _isNewIssue = isNewIssue;
             _template = template;
+            _teamSyncFolder = teamSyncFolder;
             _knownWatchers = Issue.NormalizeWatchers(knownWatchers)
                 .OrderBy(name => name, StringComparer.OrdinalIgnoreCase)
                 .ToList();
@@ -1059,7 +1063,8 @@ namespace BIMIssueManager.AddIn.Presentation
                 _assigneeTextBox.Text,
                 _knownWatchers,
                 (matched, name) => _assigneeTextBox.Text = name,
-                includeClearOption: false);
+                includeClearOption: false,
+                syncFolder: _teamSyncFolder);
         }
 
         private void PickWatchersButton_Click(object sender, EventArgs e)
@@ -1069,7 +1074,8 @@ namespace BIMIssueManager.AddIn.Presentation
                 _pickWatchersButton,
                 () => _watchersTextBox.Text,
                 updated => _watchersTextBox.Text = updated,
-                _knownWatchers);
+                _knownWatchers,
+                _teamSyncFolder);
         }
 
         private static Control CreateFieldRow(Control left, Control right)
@@ -2170,8 +2176,17 @@ namespace BIMIssueManager.AddIn.Presentation
             var issueType = Loc.IssueTypeCanonicalFromInput(_typeComboBox.Text);
             var issueSubtype = Loc.IssueSubtypeCanonicalFromInput(_subtypeComboBox.Text);
             var isPublished = !_saveAsDraftCheckBox.Checked;
-            var watchers = WatcherDisciplineResolver.NormalizeWatchersWithGroups(
-                Issue.ParseWatchersText(_watchersTextBox.Text));
+            IList<TeamMemberEntry> teamMembers = null;
+            try
+            {
+                teamMembers = TeamDirectoryService.Load(_teamSyncFolder)?.Members;
+            }
+            catch
+            {
+            }
+            var watchers = WatcherDisciplineResolver.ParseAndCanonicalizeWatchers(
+                _watchersTextBox.Text,
+                teamMembers);
 
             try
             {

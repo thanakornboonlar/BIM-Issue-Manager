@@ -35,9 +35,11 @@ namespace BIMIssueManager.AddIn.Presentation
         private TextBox _descriptionTextBox;
         private ContextMenuStrip _assigneePickerMenu;
         private ContextMenuStrip _watchersPickerMenu;
+        private readonly string _teamSyncFolder;
 
-        public TemplateManagerForm(IEnumerable<string> knownTeamMembers = null)
+        public TemplateManagerForm(IEnumerable<string> knownTeamMembers = null, string teamSyncFolder = null)
         {
+            _teamSyncFolder = teamSyncFolder;
             _templates = IssueTemplateService.LoadAll()
                 .Select(t => t.Clone())
                 .ToList();
@@ -275,7 +277,8 @@ namespace BIMIssueManager.AddIn.Presentation
                     _knownTeamMembers,
                     (matched, name) => _assigneeTextBox.Text = name,
                     includeClearOption: true,
-                    clearLabel: Loc.Get("Common.Unassigned"));
+                    clearLabel: Loc.Get("Common.Unassigned"),
+                    syncFolder: _teamSyncFolder);
             };
 
             _watchersTextBox = new TextBox();
@@ -287,7 +290,8 @@ namespace BIMIssueManager.AddIn.Presentation
                     _pickWatchersButton,
                     () => _watchersTextBox.Text,
                     updated => _watchersTextBox.Text = updated,
-                    _knownTeamMembers);
+                    _knownTeamMembers,
+                    _teamSyncFolder);
             };
 
             UiTheme.StyleInput(_assigneeTextBox);
@@ -572,7 +576,17 @@ namespace BIMIssueManager.AddIn.Presentation
             t.DefaultStatus = _statusComboBox.SelectedItem is IssueStatus st ? st : IssueStatus.Open;
             t.DefaultPriority = _priorityComboBox.SelectedItem is IssuePriority pr ? pr : IssuePriority.Normal;
             t.DefaultAssignee = (_assigneeTextBox.Text ?? string.Empty).Trim();
-            t.DefaultWatchers = Issue.ParseWatchersText(_watchersTextBox.Text).ToList();
+            IList<TeamMemberEntry> templateMembers = null;
+            try
+            {
+                templateMembers = TeamDirectoryService.Load(_teamSyncFolder)?.Members;
+            }
+            catch
+            {
+            }
+            t.DefaultWatchers = WatcherDisciplineResolver.ParseAndCanonicalizeWatchers(
+                _watchersTextBox.Text,
+                templateMembers).ToList();
             t.DefaultRootCause = Loc.RootCauseCanonicalFromInput(_rootCauseComboBox.Text);
             t.DefaultDueDaysOffset = _hasDueOffsetCheckBox.Checked ? (int?)_dueOffsetNumeric.Value : null;
             t.DefaultIsPublished = !_saveAsDraftCheckBox.Checked;

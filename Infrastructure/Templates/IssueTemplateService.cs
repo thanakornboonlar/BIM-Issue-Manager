@@ -223,12 +223,9 @@ namespace BIMIssueManager.AddIn.Infrastructure.Templates
                 var canonicalAssignee = teamMembers != null && rawAssignee.Length > 0
                     ? TeamDirectoryService.ResolveCanonicalMemberName(teamMembers, rawAssignee, out _)
                     : rawAssignee;
-                var canonicalWatchers = Issue.ParseWatchersText(el["DefaultWatchers"]?.InnerText)
-                    .Select(w => teamMembers != null
-                        ? TeamDirectoryService.ResolveCanonicalMemberName(teamMembers, w, out _)
-                        : w)
-                    .Where(w => !string.IsNullOrWhiteSpace(w))
-                    .ToList();
+                var canonicalWatchers = WatcherDisciplineResolver.ParseAndCanonicalizeWatchers(
+                    el["DefaultWatchers"]?.InnerText,
+                    teamMembers).ToList();
 
                 result.Add(new IssueTemplate
                 {

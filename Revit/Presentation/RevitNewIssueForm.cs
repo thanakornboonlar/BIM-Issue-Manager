@@ -472,7 +472,8 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
                 _assigneeBox.Text,
                 _knownAssignees,
                 (matched, name) => _assigneeBox.Text = name,
-                includeClearOption: true);
+                includeClearOption: true,
+                syncFolder: _teamSyncFolder);
         }
 
         private void ShowWatchersPicker()

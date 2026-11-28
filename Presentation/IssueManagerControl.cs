@@ -4506,7 +4506,8 @@ namespace BIMIssueManager.AddIn.Presentation
                             GoToIssueViewpoint(target);
                         }
                     },
-                    onOpenCenter: initialIssueId => OpenTeamActivityCenterDialog(initialIssueId));
+                    onOpenCenter: initialIssueId => OpenTeamActivityCenterDialog(initialIssueId),
+                    teamSyncFolder: _oneDriveSyncCoordinator?.Binding?.FolderPath);
             }
             catch (Exception ex)
             {
@@ -4570,7 +4571,8 @@ namespace BIMIssueManager.AddIn.Presentation
                     GetCurrentUserIdentityTokens(),
                     GetIssueThumbnail,
                     GetIssuePrimaryImagePath,
-                    initialIssueId))
+                    initialIssueId,
+                    _oneDriveSyncCoordinator?.Binding?.FolderPath))
                 {
                     var dialogResult = form.ShowDialog(this);
                     readChanged = form.AnyReadStateChanged;
@@ -5282,7 +5284,7 @@ namespace BIMIssueManager.AddIn.Presentation
 
         private void OpenTemplateManagerDialog()
         {
-            using (var dialog = new TemplateManagerForm(GetKnownTeamMembers()))
+            using (var dialog = new TemplateManagerForm(GetKnownTeamMembers(), _oneDriveSyncCoordinator?.Binding?.FolderPath))
             {
                 dialog.ShowDialog(this);
             }
@@ -6241,7 +6243,8 @@ namespace BIMIssueManager.AddIn.Presentation
             using (var dialog = new BatchEditForm(
                 targets,
                 GetKnownTeamMembers(),
-                issue => RevitCoordinateMath.CanChangeStatusInNavisworks(isTeamAdmin, issue, userTokens)))
+                issue => RevitCoordinateMath.CanChangeStatusInNavisworks(isTeamAdmin, issue, userTokens),
+                _oneDriveSyncCoordinator?.Binding?.FolderPath))
             {
                 if (dialog.ShowDialog(this) != DialogResult.OK || dialog.UpdatedIssues == null)
                 {
@@ -9438,7 +9441,8 @@ namespace BIMIssueManager.AddIn.Presentation
                     template,
                     GetKnownTeamMembers(),
                     _customFieldDefinitions,
-                    _attachmentService))
+                    _attachmentService,
+                    _oneDriveSyncCoordinator?.Binding?.FolderPath))
                 {
                     dialog.SetInitialSpatialMetadata(coordMode, pinMetersX, pinMetersY, pinMetersZ, directCamera, selectedRefs);
                     if (dialog.ShowDialog(this) != DialogResult.OK)
@@ -9635,7 +9639,8 @@ namespace BIMIssueManager.AddIn.Presentation
                         template,
                         GetKnownTeamMembers(),
                         _customFieldDefinitions,
-                        _attachmentService))
+                        _attachmentService,
+                        _oneDriveSyncCoordinator?.Binding?.FolderPath))
                     {
                         dialog.SetInitialSpatialMetadata(
                             pinCoordMode,
@@ -9703,7 +9708,8 @@ namespace BIMIssueManager.AddIn.Presentation
                     null,
                     GetKnownTeamMembers(),
                     _customFieldDefinitions,
-                    _attachmentService))
+                    _attachmentService,
+                    _oneDriveSyncCoordinator?.Binding?.FolderPath))
                 {
                     dialog.SetCanChangeStatus(CanCurrentUserChangeIssueStatus(issue));
                     if (dialog.ShowDialog(this) != DialogResult.OK)
@@ -10344,7 +10350,7 @@ namespace BIMIssueManager.AddIn.Presentation
             _nwfAutoSaveCoordinator?.BeginBatch();
             try
             {
-                using (var dialog = new BatchViewpointImportForm(document, _database))
+                using (var dialog = new BatchViewpointImportForm(document, _database, _oneDriveSyncCoordinator?.Binding?.FolderPath))
                 {
                     dialog.ShowDialog(this);
                     if (dialog.ModifiedViewpointIssueIds.Count > 0)

@@ -111,6 +111,51 @@ namespace BIMIssueManager.AddIn.Domain
             return Issue.NormalizeWatchers(normalized);
         }
 
+        public static IReadOnlyList<string> CanonicalizeWatchers(
+            IEnumerable<string> rawWatchers,
+            IList<TeamMemberEntry> teamMembers = null)
+        {
+            if (rawWatchers == null)
+            {
+                return Array.Empty<string>();
+            }
+
+            var canonical = new List<string>();
+            foreach (var raw in rawWatchers)
+            {
+                if (string.IsNullOrWhiteSpace(raw))
+                {
+                    continue;
+                }
+
+                if (TryParseGroupToken(raw, out var code))
+                {
+                    canonical.Add(FormatTag(code));
+                }
+                else if (teamMembers != null && teamMembers.Count > 0)
+                {
+                    var resolved = TeamDirectoryService.ResolveCanonicalMemberName(teamMembers, raw, out _);
+                    if (!string.IsNullOrWhiteSpace(resolved))
+                    {
+                        canonical.Add(resolved);
+                    }
+                }
+                else
+                {
+                    canonical.Add(raw.Trim());
+                }
+            }
+
+            return Issue.NormalizeWatchers(canonical);
+        }
+
+        public static IReadOnlyList<string> ParseAndCanonicalizeWatchers(
+            string rawWatchersText,
+            IList<TeamMemberEntry> teamMembers = null)
+        {
+            return CanonicalizeWatchers(Issue.ParseWatchersText(rawWatchersText), teamMembers);
+        }
+
         public static string ResolveMemberDisciplineCode(TeamMemberEntry member)
         {
             if (member == null)
