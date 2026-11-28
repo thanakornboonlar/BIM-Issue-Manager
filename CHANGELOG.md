@@ -1,6 +1,6 @@
 # BIM Issue Manager — ประวัติการพัฒนาและฟีเจอร์ใหม่แต่ละเวอร์ชัน (Release Notes)
 
-เอกสารสรุปรายละเอียดฟีเจอร์ใหม่และการอัปเกรดโครงสร้างฐานข้อมูล SQLite ของปลั๊กอิน **BIM Issue Manager** สำหรับ **Autodesk Navisworks Manage 2027 & Autodesk Revit 2025–2027** ตั้งแต่เวอร์ชัน `1.0.0.0` จนถึงเวอร์ชันล่าสุด `3.4.2.0`
+เอกสารสรุปรายละเอียดฟีเจอร์ใหม่และการอัปเกรดโครงสร้างฐานข้อมูล SQLite ของปลั๊กอิน **BIM Issue Manager** สำหรับ **Autodesk Navisworks Manage 2027 & Autodesk Revit 2025–2027** ตั้งแต่เวอร์ชัน `1.0.0.0` จนถึงเวอร์ชันล่าสุด `3.4.2.2`
 
 ---
 
@@ -8,6 +8,8 @@
 
 | Version | ไฮไลต์หลัก | Schema | ตัวติดตั้ง (Installer) |
 |---|---|---:|---|
+| **v3.4.2.2** | **Settings User Identity Alignment Polish**: จัดสมดุลและแนวจัดวางกล่อง `USER IDENTITY` (Revit & Navisworks) ให้แถวสูงเท่ากัน 34px, Label 124px ซ้าย-ขวาสมมาตร, กึ่งกลางแนวตั้งครบ 6 ช่อง, กรอบ Dropdown ช่อง `Role` คมชัด และโทนช่อง Read-Only สม่ำเสมอ | v20 | `BIMIssueManager-Setup-3.4.2.2.exe` |
+| **v3.4.2.1** | **Menu Hover Tooltip Rendering & UI Alignment Polish**: เปลี่ยน `MenuRichToolTipController` เป็น TopMost Non-Activating Popup เพื่อแก้ปัญหา Hover Tooltip ในเมนู `Tools` / `Import` / `Export` / Revit `Overflow` ไม่แสดงผล, ปรับความสูงปุ่ม `+ Add Preset` / `+ Add Member` เท่าช่องกรอก + Tooltip, แก้คำว่า `"issues"` บังตัวเลขกลาง Dashboard Donut Chart และจัดแนว `Description` / `Comments` / `Post` ชิดขอบเสมอกัน | v20 | `BIMIssueManager-Setup-3.4.2.1.exe` |
 | **v3.4.2.0** | **Hover Tooltips, Notification Popover Option 4 & Role/Identity Governance**: เพิ่ม Hover Tooltip (EN/TH) ครบทุกเมนู Tools/Import/Export และ Revit Overflow, ปรับการ์ดแจ้งเตือนเป็น Option 4 (`Details ›` ขวาบน / Status Pill ล่างซ้าย / `Go to Issue ↗` ล่างขวา + แก้ตัดเวลา `1d a...`), ล็อก `Windows Account` + เพิ่มปุ่ม Admin `Unlink PC`, ปรับ `Role` เป็น Dropdown พร้อม `Department`/`Code` อัตโนมัติแบบ Read-Only ทั้ง Settings และ Team Directory, ตัด `Quick Preset` & `Renumber issues...`, และรวบแก้ Watcher/`@Mentions` จาก v3.4.1.1 | v20 | `BIMIssueManager-Setup-3.4.2.0.exe` |
 | **v3.4.1.0** | **Hybrid Discipline Watchers (Mode C)**: เลือก Watchers เป็นแท็กสายงาน `[MEP]`, `[ST]`, `[AR]`, `[ALL-MEP]`, `[ADMINS]` หรือแตกเป็นรายคนได้ทั้ง Navisworks/Revit + กรอง Watchers ตามสายงานและ Watchers Picker ใน Revit `+ New Issue` | v20 | `BIMIssueManager-Setup-3.4.1.0.exe` |
 | **v3.4.0.0** | **Weekly KPI Trend, Revit `+ New Issue`, Action Digest, `@Mentions` & Clash Auto-Assign Rules**: แท็บ Weekly KPI ใน Dashboard & Sheet 6 Meeting Pack, ปุ่ม `+ New Issue` ใน Revit, ส่งออก Action Digest / Split Excel รายทีม, `@Mention` Autocomplete + แท็บแจ้งเตือน และกฎ Auto-Assign Clash | v20 | `BIMIssueManager-Setup-3.4.0.0.exe` |
@@ -43,6 +45,22 @@
 ---
 
 ## รายละเอียดแต่ละเวอร์ชัน
+
+### **v3.4.2.2** (2026-11-28) — Settings User Identity Alignment Polish
+- **จัดสมดุลฟอร์ม `USER IDENTITY (ISSUE HISTORY & SYNC)` (`SettingsForm.cs` — ใช้ร่วมกันทั้ง Revit & Navisworks)**:
+  - เพิ่มแถว filler เปล่าด้านล่างสุด (`Percent 100F`) พร้อมล็อกทั้ง 3 แถวข้อมูลให้สูงเท่ากัน `34px` (ป้องกันไม่ให้แถวล่าง `Role` / `Department / Team` ยืดผิดสัดส่วน) และลดความสูงการ์ดเป็น `152px` ให้พอดีกระชับ
+  - ตั้งคอลัมน์ Label ซ้าย-ขวาเท่ากัน (`124px` + `Margin(0, 0, 8, 0)`) และคอลัมน์ช่องกรอก `50% / 50%` โดยมีระยะเว้นกลาง `18px`
+  - จัดกึ่งกลางแนวตั้งด้วย `Anchor = Left | Right` ทุกช่อง, เปลี่ยน `Role` Dropdown เป็น `FlatStyle.Standard` ให้มีกรอบขอบชัดเจนตรงแนวกับช่อง TextBox ข้างบน และคุมสีพื้นหลังช่อง Read-Only (`Windows User`, `Code`, `Department / Team`) เป็น `UiTheme.SurfaceAlt` เหมือนกันทั้งหมด
+
+### **v3.4.2.1** (2026-11-28) — Menu Hover Tooltip Rendering & UI Alignment Polish
+- **แก้ไข Hover Tooltip เมนู Dropdown ให้ขึ้นแม่นยำทั้งซ้ายและขวาจอ (`UiTheme.cs`)**:
+  - เปลี่ยน `MenuRichToolTipController` จาก WinForms `ToolTip.Show` (ซึ่งติดปัญหาพิกัด `x` ติดลบและ Z-order หลัง `ContextMenuStrip`) มาเป็น `RichMenuToolTipPopup` แบบ Non-Activating (`WS_EX_NOACTIVATE | WS_EX_TOPMOST | WS_EX_TRANSPARENT`) ใช้ `DrawRichToolTipCard` วาดการ์ด `UiTheme` โดยตรง จึงเด้งขึ้นทันทีทั้งในเมนู `Tools` (ชิดขวาจอ), `Import ▾`, `Export ▾` (Navisworks) และเมนู Overflow (Revit)
+- **ปรับขนาดปุ่ม `+ Add Preset` / `+ Add Member` (`TeamDirectoryManagerForm.cs`)**:
+  - ปรับความสูงและระยะ `Margin` บน-ล่างของปุ่ม `+ Add Preset` และ `+ Add Member` ให้เท่ากับช่อง `ComboBox`/`TextBox` ข้างเคียงพอดี พร้อมเพิ่ม Rich Tooltip `Tip.TeamDir.AddPreset` (EN/TH)
+- **แก้ไข Dashboard Donut Chart (`DashboardCharts.cs`)**:
+  - คำนวณความสูงจริงของตัวเลขรวมและคำว่า `"issues"` แบบ DPI-safe จัดวางกลางวง Donut โดยไม่ตัดส่วนล่างของตัวเลขและไม่ให้ `"issues"` ซ้อนทับตัวเลข
+- **จัดแนวกล่อง `Description`, `Comments` และปุ่ม `Post` (`IssueManagerControl.Layout.cs`)**:
+  - ตัด `Margin` ส่วนเกินด้านซ้าย-ขวาของกล่อง `Description` / `Comments` และตั้งความสูงช่อง `Add a comment...` ให้เท่ากับปุ่ม `Post` ชิดขอบตรงแนวเดียวกัน
 
 ### **v3.4.2.0** (2026-11-28) — Hover Tooltips, Notification Popover Option 4 & Role/Identity Governance
 - **Rich `UiTheme` Hover Tooltips ครบทุกเมนู (Navisworks & Revit)**:

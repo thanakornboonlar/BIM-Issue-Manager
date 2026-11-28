@@ -315,26 +315,58 @@ namespace BIMIssueManager.AddIn.Presentation
                 }
             }
 
-            var centerBounds = new Rectangle(
-                bounds.X + 8,
-                bounds.Y + (bounds.Height / 2) - 25,
-                Math.Max(10, bounds.Width - 16),
-                26);
-            TextRenderer.DrawText(
+            var totalText = total.ToString(CultureInfo.CurrentCulture);
+            var captionText = total == 1 ? Loc.Get("Dash.DonutIssueOne") : Loc.Get("Dash.DonutIssueMany");
+            int innerDiameter = Math.Max(24, (int)Math.Floor(diameter - RingThickness) - 6);
+            int textWidth = Math.Max(16, bounds.Width - 8);
+            const TextFormatFlags measureFlags = TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix;
+
+            Size captionSize = TextRenderer.MeasureText(
                 e.Graphics,
-                total.ToString(CultureInfo.CurrentCulture),
-                UiTheme.MetricFont,
-                centerBounds,
-                UiTheme.Ink,
-                TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
+                captionText,
+                UiTheme.SmallFont,
+                new Size(textWidth, int.MaxValue),
+                measureFlags);
+
+            Font numberFont = UiTheme.MetricFont;
+            Size numberSize = TextRenderer.MeasureText(
+                e.Graphics,
+                totalText,
+                numberFont,
+                new Size(textWidth, int.MaxValue),
+                measureFlags);
+
+            if (numberSize.Width > innerDiameter || numberSize.Height + captionSize.Height + 2 > innerDiameter)
+            {
+                numberFont = UiTheme.HeadingFont;
+                numberSize = TextRenderer.MeasureText(
+                    e.Graphics,
+                    totalText,
+                    numberFont,
+                    new Size(textWidth, int.MaxValue),
+                    measureFlags);
+            }
+
+            int blockHeight = numberSize.Height + 1 + captionSize.Height;
+            int blockTop = bounds.Y + ((bounds.Height - blockHeight) / 2);
+            var numberRect = new Rectangle(bounds.X + 4, blockTop, textWidth, numberSize.Height);
+            var captionRect = new Rectangle(bounds.X + 4, numberRect.Bottom + 1, textWidth, captionSize.Height);
 
             TextRenderer.DrawText(
                 e.Graphics,
-                total == 1 ? Loc.Get("Dash.DonutIssueOne") : Loc.Get("Dash.DonutIssueMany"),
+                totalText,
+                numberFont,
+                numberRect,
+                UiTheme.Ink,
+                TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | measureFlags);
+
+            TextRenderer.DrawText(
+                e.Graphics,
+                captionText,
                 UiTheme.SmallFont,
-                new Rectangle(centerBounds.X, centerBounds.Bottom + 1, centerBounds.Width, 20),
+                captionRect,
                 UiTheme.Ink3,
-                TextFormatFlags.HorizontalCenter | TextFormatFlags.Top);
+                TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | measureFlags);
         }
     }
 

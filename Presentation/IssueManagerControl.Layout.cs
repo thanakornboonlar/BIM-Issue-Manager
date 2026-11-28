@@ -1201,8 +1201,10 @@ namespace BIMIssueManager.AddIn.Presentation
                 _detailsBodyTable.SetColumnSpan(_sourceField, 2);
                 _detailsBodyTable.Controls.Add(_customFieldsField, 0, 7);
                 _detailsBodyTable.SetColumnSpan(_customFieldsField, 2);
+                _descriptionField.Margin = new Padding(0, 0, 0, 8);
                 _detailsBodyTable.Controls.Add(_descriptionField, 0, 8);
                 _detailsBodyTable.SetColumnSpan(_descriptionField, 2);
+                _commentsField.Margin = Padding.Empty;
                 _detailsBodyTable.Controls.Add(_commentsField, 0, 9);
                 _detailsBodyTable.SetColumnSpan(_commentsField, 2);
             }
@@ -1238,8 +1240,10 @@ namespace BIMIssueManager.AddIn.Presentation
                 _detailsBodyTable.SetColumnSpan(_sourceField, 2);
                 _detailsBodyTable.Controls.Add(_customFieldsField, 0, 4);
                 _detailsBodyTable.SetColumnSpan(_customFieldsField, 4);
+                _descriptionField.Margin = new Padding(0, 0, 12, 0);
                 _detailsBodyTable.Controls.Add(_descriptionField, 0, 5);
                 _detailsBodyTable.SetColumnSpan(_descriptionField, 2);
+                _commentsField.Margin = Padding.Empty;
                 _detailsBodyTable.Controls.Add(_commentsField, 2, 5);
                 _detailsBodyTable.SetColumnSpan(_commentsField, 2);
             }
@@ -2798,6 +2802,7 @@ namespace BIMIssueManager.AddIn.Presentation
             {
                 BackColor = UiTheme.SurfaceAlt,
                 Dock = DockStyle.Fill,
+                Margin = new Padding(0, 2, 0, 0),
                 Padding = new Padding(10, 8, 10, 8)
             };
             card.Paint += (sender, args) =>
@@ -2825,17 +2830,20 @@ namespace BIMIssueManager.AddIn.Presentation
 
         private Control CreateCommentsField()
         {
+            UiTheme.StyleInput(_commentInputTextBox);
+            var inputHeight = Math.Max(23, _commentInputTextBox.PreferredHeight);
+
             var field = new TableLayoutPanel
             {
                 BackColor = UiTheme.Surface,
                 ColumnCount = 1,
                 Dock = DockStyle.Fill,
-                Margin = new Padding(0, 0, 12, 0),
+                Margin = Padding.Empty,
                 RowCount = 3
             };
             field.RowStyles.Add(new RowStyle(SizeType.Absolute, 18));
             field.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-            field.RowStyles.Add(new RowStyle(SizeType.Absolute, 30));
+            field.RowStyles.Add(new RowStyle(SizeType.Absolute, inputHeight + 6));
 
             _commentsCaptionLabel = UiTheme.CreateFieldCaption(Loc.Get("Detail.Comments"));
             field.Controls.Add(_commentsCaptionLabel, 0, 0);
@@ -2844,6 +2852,7 @@ namespace BIMIssueManager.AddIn.Presentation
             {
                 BackColor = UiTheme.SurfaceAlt,
                 Dock = DockStyle.Fill,
+                Margin = new Padding(0, 2, 0, 0),
                 Padding = new Padding(10, 6, 10, 6)
             };
             card.Paint += (sender, args) =>
@@ -2872,15 +2881,16 @@ namespace BIMIssueManager.AddIn.Presentation
                 BackColor = UiTheme.Surface,
                 ColumnCount = 2,
                 Dock = DockStyle.Fill,
-                Margin = new Padding(0, 4, 0, 0),
+                Margin = new Padding(0, 6, 0, 0),
+                Padding = Padding.Empty,
                 RowCount = 1
             };
             inputRow.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
             inputRow.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+            inputRow.RowStyles.Add(new RowStyle(SizeType.Absolute, inputHeight));
 
-            UiTheme.StyleInput(_commentInputTextBox);
             _commentInputTextBox.Dock = DockStyle.Fill;
-            _commentInputTextBox.Margin = new Padding(0, 1, 6, 0);
+            _commentInputTextBox.Margin = new Padding(0, 0, 6, 0);
             _commentInputTextBox.HandleCreated += (sender, args) =>
                 SendMessage(
                     _commentInputTextBox.Handle,
@@ -2889,9 +2899,13 @@ namespace BIMIssueManager.AddIn.Presentation
                     Loc.Get("Detail.CommentPlaceholder"));
 
             UiTheme.StylePrimaryButton(_postCommentButton);
+            _postCommentButton.AutoSize = true;
+            _postCommentButton.AutoSizeMode = AutoSizeMode.GrowAndShrink;
             _postCommentButton.Dock = DockStyle.Fill;
-            _postCommentButton.Margin = new Padding(0);
-            _postCommentButton.MinimumSize = new Size(56, 24);
+            _postCommentButton.Margin = Padding.Empty;
+            _postCommentButton.Padding = new Padding(10, 0, 10, 0);
+            _postCommentButton.MinimumSize = new Size(64, inputHeight);
+            _postCommentButton.MaximumSize = new Size(220, inputHeight);
 
             inputRow.Controls.Add(_commentInputTextBox, 0, 0);
             inputRow.Controls.Add(_postCommentButton, 1, 0);

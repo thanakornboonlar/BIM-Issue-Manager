@@ -1486,7 +1486,7 @@ namespace BIMIssueManager.AddIn.Presentation
                 RowCount = 2
             };
             layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100F));
-            layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 168F));
+            layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 152F));
             layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100F));
 
             // 1. Self Profile Card (editable in both Revit and Navisworks)
@@ -1497,40 +1497,42 @@ namespace BIMIssueManager.AddIn.Presentation
                 ColumnCount = 4,
                 Dock = DockStyle.Fill,
                 Margin = new Padding(0, 4, 0, 0),
-                RowCount = 3
+                Padding = Padding.Empty,
+                RowCount = 4
             };
-            selfGrid.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 112F));
+            selfGrid.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 124F));
             selfGrid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50F));
-            selfGrid.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 120F));
+            selfGrid.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 124F));
             selfGrid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50F));
             for (var r = 0; r < 3; r++)
             {
-                selfGrid.RowStyles.Add(new RowStyle(SizeType.Absolute, 36F));
+                selfGrid.RowStyles.Add(new RowStyle(SizeType.Absolute, 34F));
             }
+            selfGrid.RowStyles.Add(new RowStyle(SizeType.Percent, 100F));
 
             _winUserLabel = CreateTeamFormLabel();
             _winUserTextBox = new TextBox
             {
-                Dock = DockStyle.Fill,
+                Anchor = AnchorStyles.Left | AnchorStyles.Right,
                 ReadOnly = true,
                 Enabled = false,
                 TabStop = false,
-                Margin = new Padding(0, 4, 10, 4),
+                Margin = new Padding(0, 0, 18, 0),
                 Text = TeamDirectoryService.GetCurrentWindowsUser()
             };
             UiTheme.StyleInput(_winUserTextBox);
             _winUserTextBox.ReadOnly = true;
             _winUserTextBox.Enabled = false;
             _winUserTextBox.TabStop = false;
-            _winUserTextBox.BackColor = UiTheme.NeutralSoft;
+            _winUserTextBox.BackColor = UiTheme.SurfaceAlt;
             _winUserTextBox.ForeColor = UiTheme.Ink2;
 
             _teamDisplayNameLabel = CreateTeamFormLabel();
             _teamDisplayNameTextBox = new TextBox
             {
-                Dock = DockStyle.Fill,
+                Anchor = AnchorStyles.Left | AnchorStyles.Right,
                 MaxLength = 80,
-                Margin = new Padding(0, 4, 0, 4),
+                Margin = Padding.Empty,
                 Text = _selectedUserDisplayName ?? string.Empty
             };
             UiTheme.StyleInput(_teamDisplayNameTextBox);
@@ -1547,9 +1549,9 @@ namespace BIMIssueManager.AddIn.Presentation
             _selfEmailLabel = CreateTeamFormLabel();
             _selfEmailTextBox = new TextBox
             {
-                Dock = DockStyle.Fill,
+                Anchor = AnchorStyles.Left | AnchorStyles.Right,
                 MaxLength = 120,
-                Margin = new Padding(0, 4, 10, 4),
+                Margin = new Padding(0, 0, 18, 0),
                 Text = _selectedUserEmail ?? string.Empty
             };
             UiTheme.StyleInput(_selfEmailTextBox);
@@ -1557,11 +1559,11 @@ namespace BIMIssueManager.AddIn.Presentation
             _selfCodeLabel = CreateTeamFormLabel();
             _selfCodeTextBox = new TextBox
             {
-                Dock = DockStyle.Fill,
+                Anchor = AnchorStyles.Left | AnchorStyles.Right,
                 MaxLength = 16,
                 ReadOnly = true,
                 TabStop = false,
-                Margin = new Padding(0, 4, 0, 4),
+                Margin = Padding.Empty,
                 Text = _selectedUserDisciplineCode ?? string.Empty
             };
             UiTheme.StyleInput(_selfCodeTextBox);
@@ -1571,21 +1573,22 @@ namespace BIMIssueManager.AddIn.Presentation
             _selfRoleLabel = CreateTeamFormLabel();
             _selfRoleComboBox = new ComboBox
             {
-                Dock = DockStyle.Fill,
+                Anchor = AnchorStyles.Left | AnchorStyles.Right,
                 DropDownStyle = ComboBoxStyle.DropDownList,
-                Margin = new Padding(0, 4, 10, 4)
+                Margin = new Padding(0, 0, 18, 0)
             };
             UiTheme.StyleInput(_selfRoleComboBox);
+            _selfRoleComboBox.FlatStyle = FlatStyle.Standard;
             _selfRoleComboBox.SelectedIndexChanged += (s, e) => AutoFillSelfRoleFromPreset();
 
             _selfDeptLabel = CreateTeamFormLabel();
             _selfDeptTextBox = new TextBox
             {
-                Dock = DockStyle.Fill,
+                Anchor = AnchorStyles.Left | AnchorStyles.Right,
                 MaxLength = 160,
                 ReadOnly = true,
                 TabStop = false,
-                Margin = new Padding(0, 4, 0, 4),
+                Margin = Padding.Empty,
                 Text = _selectedUserDepartment ?? string.Empty
             };
             UiTheme.StyleInput(_selfDeptTextBox);
@@ -1724,6 +1727,7 @@ namespace BIMIssueManager.AddIn.Presentation
                 Dock = DockStyle.Fill,
                 Font = UiTheme.SmallBoldFont,
                 ForeColor = UiTheme.Ink2,
+                Margin = new Padding(0, 0, 8, 0),
                 TextAlign = ContentAlignment.MiddleLeft,
                 UseMnemonic = false
             };

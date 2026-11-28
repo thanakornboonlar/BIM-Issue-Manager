@@ -1,6 +1,7 @@
 using System;
 using System.Drawing;
 using System.Drawing.Drawing2D;
+using System.Runtime.InteropServices;
 using System.Windows.Forms;
 using BIMIssueManager.AddIn.Domain;
 
@@ -481,7 +482,8 @@ namespace BIMIssueManager.AddIn.Presentation
         internal const int RichToolTipInitialDelayMs = 1200;
         internal const int RichToolTipReshowDelayMs = 360;
         internal const int RichToolTipAutoPopDelayMs = 8000;
-        internal const int RichMenuToolTipDelayMs = 550;
+        internal const int RichMenuToolTipDelayMs = 450;
+        internal const int RichMenuToolTipReshowDelayMs = 160;
 
         private const int RichToolTipMaxTextWidth = 292;
         private const int RichToolTipAccentWidth = 3;
@@ -609,8 +611,11 @@ namespace BIMIssueManager.AddIn.Presentation
 
         private static void HandleRichToolTipDraw(object sender, DrawToolTipEventArgs e)
         {
-            var g = e.Graphics;
-            var bounds = e.Bounds;
+            DrawRichToolTipCard(e.Graphics, e.Bounds, e.ToolTipText);
+        }
+
+        private static void DrawRichToolTipCard(Graphics g, Rectangle bounds, string rawText)
+        {
             if (g == null || bounds.Width <= 0 || bounds.Height <= 0)
             {
                 return;
@@ -631,7 +636,7 @@ namespace BIMIssueManager.AddIn.Presentation
                 g.DrawRectangle(borderPen, new Rectangle(bounds.X, bounds.Y, Math.Max(0, bounds.Width - 1), Math.Max(0, bounds.Height - 1)));
             }
 
-            ParseRichToolTipText(e.ToolTipText, out var title, out var body, out var hint);
+            ParseRichToolTipText(rawText, out var title, out var body, out var hint);
             var x = bounds.X + RichToolTipAccentWidth + RichToolTipPadLeft;
             var y = bounds.Y + RichToolTipPadTop;
             var contentWidth = Math.Max(20, bounds.Right - x - RichToolTipPadRight);
@@ -683,29 +688,148 @@ namespace BIMIssueManager.AddIn.Presentation
             MenuRichToolTips.Add(menu, controller);
         }
 
+        private sealed class RichMenuToolTipPopup : Form
+        {
+            private const int WsExTransparent = 0x00000020;
+            private const int WsExToolWindow = 0x00000080;
+            private const int WsExTopMost = 0x00000008;
+            private const int WsExNoActivate = 0x08000000;
+            private const int WmMouseActivate = 0x0021;
+            private const int MaNoActivate = 3;
+            private const int WmNcHitTest = 0x0084;
+            private const int HtTransparent = -1;
+            private static readonly IntPtr HwndTopMost = new IntPtr(-1);
+            private const uint SwpNoActivate = 0x0010;
+            private const uint SwpShowWindow = 0x0040;
+            private const int SwHide = 0;
+
+            private string _rawText = string.Empty;
+
+            public RichMenuToolTipPopup()
+            {
+                FormBorderStyle = FormBorderStyle.None;
+                ShowInTaskbar = false;
+                StartPosition = FormStartPosition.Manual;
+                TopMost = true;
+                BackColor = Surface;
+                SetStyle(
+                    ControlStyles.UserPaint
+                        | ControlStyles.AllPaintingInWmPaint
+                        | ControlStyles.OptimizedDoubleBuffer
+                        | ControlStyles.ResizeRedraw,
+                    true);
+            }
+
+            protected override bool ShowWithoutActivation => true;
+
+            protected override CreateParams CreateParams
+            {
+                get
+                {
+                    var cp = base.CreateParams;
+                    cp.ExStyle |= WsExToolWindow | WsExTopMost | WsExNoActivate | WsExTransparent;
+                    return cp;
+                }
+            }
+
+            protected override void WndProc(ref Message m)
+            {
+                if (m.Msg == WmNcHitTest)
+                {
+                    m.Result = new IntPtr(HtTransparent);
+                    return;
+                }
+
+                if (m.Msg == WmMouseActivate)
+                {
+                    m.Result = new IntPtr(MaNoActivate);
+                    return;
+                }
+
+                base.WndProc(ref m);
+            }
+
+            protected override void OnPaint(PaintEventArgs e)
+            {
+                base.OnPaint(e);
+                DrawRichToolTipCard(e.Graphics, ClientRectangle, _rawText);
+            }
+
+            public void ShowAt(string rawText, Point screenLocation, Size size)
+            {
+                _rawText = rawText ?? string.Empty;
+                if (!IsHandleCreated)
+                {
+                    CreateHandle();
+                }
+
+                SetWindowPos(
+                    Handle,
+                    HwndTopMost,
+                    screenLocation.X,
+                    screenLocation.Y,
+                    size.Width,
+                    size.Height,
+                    SwpNoActivate | SwpShowWindow);
+                Invalidate();
+                Update();
+            }
+
+            public void HidePopup()
+            {
+                if (IsDisposed || !IsHandleCreated)
+                {
+                    return;
+                }
+
+                ShowWindow(Handle, SwHide);
+            }
+
+            [DllImport("user32.dll", SetLastError = true)]
+            private static extern bool SetWindowPos(
+                IntPtr hWnd,
+                IntPtr hWndInsertAfter,
+                int x,
+                int y,
+                int cx,
+                int cy,
+                uint uFlags);
+
+            [DllImport("user32.dll")]
+            private static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
+        }
+
         private sealed class MenuRichToolTipController : IDisposable
         {
             private readonly ContextMenuStrip _menu;
-            private readonly ToolTip _toolTip;
             private readonly Timer _hoverTimer;
+            private readonly Timer _autoHideTimer;
+            private RichMenuToolTipPopup _popup;
             private ToolStripItem _hoveredItem;
+            private int _initialDelayMs;
             private bool _disposed;
 
             public MenuRichToolTipController(ContextMenuStrip menu, int hoverDelayMs)
             {
                 _menu = menu;
-                _toolTip = new ToolTip();
-                ConfigureRichToolTip(_toolTip);
+                _initialDelayMs = Math.Max(150, hoverDelayMs);
                 _hoverTimer = new Timer
                 {
-                    Interval = Math.Max(150, hoverDelayMs)
+                    Interval = _initialDelayMs
                 };
                 _hoverTimer.Tick += HoverTimer_Tick;
+
+                _autoHideTimer = new Timer
+                {
+                    Interval = RichToolTipAutoPopDelayMs
+                };
+                _autoHideTimer.Tick += AutoHideTimer_Tick;
 
                 _menu.MouseMove += Menu_MouseMove;
                 _menu.MouseLeave += Menu_HideEvent;
                 _menu.Closing += Menu_Closing;
                 _menu.Closed += Menu_Closed;
+                _menu.VisibleChanged += Menu_VisibleChanged;
                 _menu.Disposed += Menu_Disposed;
             }
 
@@ -713,7 +837,8 @@ namespace BIMIssueManager.AddIn.Presentation
             {
                 if (!_disposed)
                 {
-                    _hoverTimer.Interval = Math.Max(150, hoverDelayMs);
+                    _initialDelayMs = Math.Max(150, hoverDelayMs);
+                    _hoverTimer.Interval = _initialDelayMs;
                 }
             }
 
@@ -736,8 +861,10 @@ namespace BIMIssueManager.AddIn.Presentation
                     return;
                 }
 
-                HideToolTip();
+                var wasPopupVisible = _popup != null && !_popup.IsDisposed && _popup.Visible;
+                HideToolTip(keepPopupOpen: false);
                 _hoveredItem = hovered;
+                _hoverTimer.Interval = wasPopupVisible ? RichMenuToolTipReshowDelayMs : _initialDelayMs;
                 _hoverTimer.Start();
             }
 
@@ -746,6 +873,13 @@ namespace BIMIssueManager.AddIn.Presentation
                 _hoverTimer.Stop();
                 if (_disposed || _menu.IsDisposed || !_menu.Visible || _hoveredItem == null)
                 {
+                    return;
+                }
+
+                var menuScreen = _menu.RectangleToScreen(_menu.ClientRectangle);
+                if (!menuScreen.Contains(Cursor.Position))
+                {
+                    HideToolTip();
                     return;
                 }
 
@@ -758,35 +892,43 @@ namespace BIMIssueManager.AddIn.Presentation
                 try
                 {
                     var tipSize = MeasureRichToolTipSize(rawText);
-                    var menuScreen = _menu.RectangleToScreen(_menu.ClientRectangle);
-                    var workingArea = Screen.FromControl(_menu).WorkingArea;
+                    var workingArea = Screen.FromRectangle(menuScreen).WorkingArea;
 
-                    int x;
+                    int screenX;
                     if (menuScreen.Right + 6 + tipSize.Width <= workingArea.Right - 4)
                     {
-                        x = _menu.Width + 6;
+                        screenX = menuScreen.Right + 6;
                     }
                     else if (menuScreen.Left - 6 - tipSize.Width >= workingArea.Left + 4)
                     {
-                        x = -tipSize.Width - 6;
+                        screenX = menuScreen.Left - tipSize.Width - 6;
                     }
                     else
                     {
-                        var clampedScreenX = Math.Max(workingArea.Left + 4, workingArea.Right - tipSize.Width - 4);
-                        x = clampedScreenX - menuScreen.Left;
+                        screenX = Math.Max(workingArea.Left + 4, workingArea.Right - tipSize.Width - 4);
                     }
 
                     var desiredScreenY = menuScreen.Top + _hoveredItem.Bounds.Top;
                     var maxScreenY = Math.Max(workingArea.Top + 4, workingArea.Bottom - tipSize.Height - 4);
-                    var clampedScreenY = Math.Max(workingArea.Top + 4, Math.Min(desiredScreenY, maxScreenY));
-                    var y = clampedScreenY - menuScreen.Top;
+                    var screenY = Math.Max(workingArea.Top + 4, Math.Min(desiredScreenY, maxScreenY));
 
-                    _toolTip.SetToolTip(_menu, rawText);
-                    _toolTip.Show(rawText, _menu, x, y, RichToolTipAutoPopDelayMs);
+                    if (_popup == null || _popup.IsDisposed)
+                    {
+                        _popup = new RichMenuToolTipPopup();
+                    }
+
+                    _popup.ShowAt(rawText, new Point(screenX, screenY), tipSize);
+                    _autoHideTimer.Stop();
+                    _autoHideTimer.Start();
                 }
                 catch
                 {
                 }
+            }
+
+            private void AutoHideTimer_Tick(object sender, EventArgs e)
+            {
+                HideToolTip();
             }
 
             private void Menu_HideEvent(object sender, EventArgs e) => HideToolTip();
@@ -795,9 +937,17 @@ namespace BIMIssueManager.AddIn.Presentation
 
             private void Menu_Closed(object sender, ToolStripDropDownClosedEventArgs e) => HideToolTip();
 
+            private void Menu_VisibleChanged(object sender, EventArgs e)
+            {
+                if (_disposed || _menu.IsDisposed || !_menu.Visible)
+                {
+                    HideToolTip();
+                }
+            }
+
             private void Menu_Disposed(object sender, EventArgs e) => Dispose();
 
-            private void HideToolTip()
+            private void HideToolTip(bool keepPopupOpen = false)
             {
                 if (_disposed)
                 {
@@ -805,17 +955,17 @@ namespace BIMIssueManager.AddIn.Presentation
                 }
 
                 _hoverTimer.Stop();
+                _autoHideTimer.Stop();
                 _hoveredItem = null;
-                try
+                if (!keepPopupOpen)
                 {
-                    if (!_menu.IsDisposed)
+                    try
                     {
-                        _toolTip.Hide(_menu);
-                        _toolTip.SetToolTip(_menu, string.Empty);
+                        _popup?.HidePopup();
                     }
-                }
-                catch
-                {
+                    catch
+                    {
+                    }
                 }
             }
 
@@ -830,13 +980,18 @@ namespace BIMIssueManager.AddIn.Presentation
                 try { _hoverTimer.Stop(); } catch { }
                 try { _hoverTimer.Tick -= HoverTimer_Tick; } catch { }
                 try { _hoverTimer.Dispose(); } catch { }
-                try { _toolTip.Dispose(); } catch { }
+                try { _autoHideTimer.Stop(); } catch { }
+                try { _autoHideTimer.Tick -= AutoHideTimer_Tick; } catch { }
+                try { _autoHideTimer.Dispose(); } catch { }
+                try { _popup?.Dispose(); } catch { }
+                _popup = null;
                 try
                 {
                     _menu.MouseMove -= Menu_MouseMove;
                     _menu.MouseLeave -= Menu_HideEvent;
                     _menu.Closing -= Menu_Closing;
                     _menu.Closed -= Menu_Closed;
+                    _menu.VisibleChanged -= Menu_VisibleChanged;
                     _menu.Disposed -= Menu_Disposed;
                 }
                 catch

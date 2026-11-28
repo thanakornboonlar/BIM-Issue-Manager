@@ -1157,6 +1157,7 @@ namespace BIMIssueManager.AddIn.Presentation.Localization
                 ["Tip.TeamDir.DeptAuto"] = "Department (Auto-Filled)\nAutomatically populated from the selected Role preset in Tab 2.",
                 ["Tip.TeamDir.CodeInput"] = "Discipline Code (Auto-Filled)\nShort discipline tag automatically populated from the selected Role preset in Tab 2 (e.g., BIM, MEP, ST, AR).",
                 ["Tip.TeamDir.AddMember"] = "Add Team Member\nPre-register a team member into the directory. Their Windows Account stays empty and auto-links on first login matching their Email or Display Name.",
+                ["Tip.TeamDir.AddPreset"] = "Add Master Role Preset\nRegister a standard project Role with its default Department and Discipline Code (synced across Navisworks & Revit via team_directory.json).\n💡 Roles added here appear automatically in Role dropdowns",
                 ["Tip.TeamDir.UnlinkPc"] = "Unlink Windows Account\nClear the bound PC Windows Account from selected member(s) so they can auto-link cleanly when moving to a new computer.\n💡 Your own active PC row is protected from unlinking",
                 ["Tip.TeamDir.RemoveMember"] = "Remove Selected Member(s)\nDelete selected member rows from the shared Team Directory.\n💡 At least one Team Admin must remain"
             };

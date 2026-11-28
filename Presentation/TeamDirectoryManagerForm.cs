@@ -434,11 +434,10 @@ namespace BIMIssueManager.AddIn.Presentation
 
             var addMemberBtn = new Button
             {
-                Text = Loc.Text("+ Add Member", "+ เพิ่มสมาชิก"),
-                Margin = new Padding(0, 1, 0, 1)
+                Text = Loc.Text("+ Add Member", "+ เพิ่มสมาชิก")
             };
             UiTheme.StylePrimaryButton(addMemberBtn);
-            UiTheme.AlignButtonRow(addMemberBtn);
+            MatchInlineInputButton(addMemberBtn, _addNameBox, _addEmailBox, _addRoleBox, _addDeptBox, _addCodeBox);
             addMemberBtn.Click += AddMemberBtn_Click;
             _toolTip.SetToolTip(addMemberBtn, Loc.Get("Tip.TeamDir.AddMember"));
 
@@ -704,10 +703,11 @@ namespace BIMIssueManager.AddIn.Presentation
             UiTheme.StyleInput(_addPresetDeptBox);
             UiTheme.StyleInput(_addPresetCodeBox);
 
-            var addPresetBtn = new Button { Text = Loc.Text("+ Add Preset", "+ เพิ่ม Role ตั้งต้น"), Margin = new Padding(0, 1, 0, 1) };
+            var addPresetBtn = new Button { Text = Loc.Text("+ Add Preset", "+ เพิ่ม Role ตั้งต้น") };
             UiTheme.StylePrimaryButton(addPresetBtn);
-            UiTheme.AlignButtonRow(addPresetBtn);
+            MatchInlineInputButton(addPresetBtn, _addPresetGroupCombo, _addPresetRoleBox, _addPresetDeptBox, _addPresetCodeBox);
             addPresetBtn.Click += AddPresetBtn_Click;
+            _toolTip.SetToolTip(addPresetBtn, Loc.Get("Tip.TeamDir.AddPreset"));
 
             addGrid.Controls.Add(_addPresetGroupCombo, 0, 1);
             addGrid.Controls.Add(_addPresetRoleBox, 1, 1);
@@ -1364,6 +1364,42 @@ namespace BIMIssueManager.AddIn.Presentation
             lbl.Height = 16;
             lbl.UseMnemonic = false;
             return lbl;
+        }
+
+        private static void MatchInlineInputButton(Button button, params Control[] inputs)
+        {
+            if (button == null)
+            {
+                return;
+            }
+
+            var inputHeight = 23;
+            if (inputs != null)
+            {
+                foreach (var input in inputs)
+                {
+                    if (input == null)
+                    {
+                        continue;
+                    }
+
+                    var h = input is TextBoxBase tb
+                        ? tb.PreferredHeight
+                        : (input is ComboBox cb ? cb.PreferredHeight : input.Height);
+                    if (h > inputHeight)
+                    {
+                        inputHeight = h;
+                    }
+                }
+            }
+
+            button.AutoSize = false;
+            button.MinimumSize = Size.Empty;
+            button.Padding = new Padding(8, 0, 8, 0);
+            button.Margin = new Padding(0, 2, 0, 2);
+            button.Anchor = AnchorStyles.Left | AnchorStyles.Top;
+            var btnWidth = Math.Max(104, TextRenderer.MeasureText(button.Text ?? string.Empty, button.Font).Width + 24);
+            button.Size = new Size(btnWidth, Math.Max(22, inputHeight));
         }
 
         private static DataGridView CreateGrid(object dataSource)
