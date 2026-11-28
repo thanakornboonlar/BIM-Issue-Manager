@@ -142,6 +142,7 @@ namespace BIMIssueManager.RegressionTests
             RunPure("MeetingPack rollover preserves zero-padding, Undo restores baseline, and EN/TH MeetingPack tooltip keys match", TestMeetingPackRolloverAndLocalizationParity);
             RunFiles("MeetingPack v3.5.0.0 exports AutoFilter, Print-Ready, Native Chart, Before/After photos, Delta, secondary DB watchers & Split by Role", TestMeetingPackOverhaulEndToEnd);
             RunFiles("Schema v21 ImageRole migration, auto-tag Before/After, explicit pin, .bimsync Role sync, Report/MeetingPack & EN/TH tooltips", TestImageRoleAutoTagExplicitPinAndSyncRoundTrip);
+            RunFiles("TeamActivityForm Option A+B timeline renders field diffs, bursts, filters, and EN/TH tooltip keys", TestActivityTimelineRedesignOptionAB);
             Console.WriteLine("RESULT: " + _passed + " passed, " + _failed + " failed");
             return _failed == 0 && _passed > 0 ? 0 : 1;
         }
@@ -3717,6 +3718,206 @@ namespace BIMIssueManager.RegressionTests
                 True(BIMIssueManager.AddIn.Presentation.Localization.StringsTh.All.ContainsKey(key)
                     && !string.IsNullOrWhiteSpace(BIMIssueManager.AddIn.Presentation.Localization.StringsTh.All[key]),
                     "TH key valid: " + key);
+            }
+        }
+
+        private static void TestActivityTimelineRedesignOptionAB(Scope scope)
+        {
+            // 1. SQLite GetRecentTeamActivity populates single-field FieldChangePreviousValue / NewValue
+            var issue = new Issue("Timeline Diff Test", "Check diff badge", IssueStatus.Open, IssuePriority.Normal, assignee: "", isPublished: true);
+            scope.Database.Add(issue);
+            var persisted = scope.Database.GetAll().Single(i => i.Id == issue.Id);
+            persisted.Update(
+                persisted.Title,
+                persisted.Description,
+                persisted.Status,
+                persisted.Priority,
+                "Somchai K.",
+                persisted.DueDate,
+                persisted.Level,
+                persisted.Location,
+                persisted.RootCause);
+            scope.Database.Update(persisted);
+
+            var recent = scope.Database.GetRecentTeamActivity(20);
+            var assigneeStep = recent.FirstOrDefault(e => e.IssueId == issue.Id
+                && e.Kind == TeamActivityKind.Updated
+                && string.Equals(e.ChangedFieldsSummary, "Assignee", StringComparison.Ordinal));
+            True(assigneeStep != null, "Single-field Assignee history entry emitted");
+            Equal(string.Empty, assigneeStep.FieldChangePreviousValue);
+            Equal("Somchai K.", assigneeStep.FieldChangeNewValue);
+
+            // 2. STA UI verification of Option A+B ActivityTimelinePanel (burst collapse, filters, diff painting)
+            var now = DateTime.UtcNow;
+            var syntheticEvents = new List<TeamActivityItem>
+            {
+                new TeamActivityItem
+                {
+                    ActivityId = Guid.NewGuid(),
+                    IssueId = issue.Id,
+                    IssueNumber = 1,
+                    IssueDisplayId = "ISSUE-001",
+                    IssueTitle = issue.Title,
+                    CurrentStatus = IssueStatus.InReview,
+                    CurrentPriority = IssuePriority.High,
+                    Kind = TeamActivityKind.CommentAdded,
+                    Actor = "Thanakorn Boonlar",
+                    CommentBody = "@Somchai K. please check beam elevation",
+                    OccurredAtUtc = now.AddMinutes(-1)
+                },
+                new TeamActivityItem
+                {
+                    ActivityId = Guid.NewGuid(),
+                    IssueId = issue.Id,
+                    IssueNumber = 1,
+                    IssueDisplayId = "ISSUE-001",
+                    IssueTitle = issue.Title,
+                    CurrentStatus = IssueStatus.InReview,
+                    CurrentPriority = IssuePriority.High,
+                    Kind = TeamActivityKind.StatusChanged,
+                    Actor = "Thanakorn Boonlar",
+                    PreviousStatus = "Open",
+                    NewStatus = "InReview",
+                    OccurredAtUtc = now.AddMinutes(-5)
+                },
+                new TeamActivityItem
+                {
+                    ActivityId = Guid.NewGuid(),
+                    IssueId = issue.Id,
+                    IssueNumber = 1,
+                    IssueDisplayId = "ISSUE-001",
+                    IssueTitle = issue.Title,
+                    CurrentStatus = IssueStatus.InReview,
+                    CurrentPriority = IssuePriority.High,
+                    Kind = TeamActivityKind.Updated,
+                    Actor = "Thanakorn Boonlar",
+                    ChangedFieldsSummary = "Viewpoint",
+                    OccurredAtUtc = now.AddMinutes(-10)
+                },
+                new TeamActivityItem
+                {
+                    ActivityId = Guid.NewGuid(),
+                    IssueId = issue.Id,
+                    IssueNumber = 1,
+                    IssueDisplayId = "ISSUE-001",
+                    IssueTitle = issue.Title,
+                    CurrentStatus = IssueStatus.InReview,
+                    CurrentPriority = IssuePriority.High,
+                    Kind = TeamActivityKind.Updated,
+                    Actor = "Thanakorn Boonlar",
+                    ChangedFieldsSummary = "Viewpoint",
+                    OccurredAtUtc = now.AddMinutes(-11)
+                },
+                new TeamActivityItem
+                {
+                    ActivityId = Guid.NewGuid(),
+                    IssueId = issue.Id,
+                    IssueNumber = 1,
+                    IssueDisplayId = "ISSUE-001",
+                    IssueTitle = issue.Title,
+                    CurrentStatus = IssueStatus.InReview,
+                    CurrentPriority = IssuePriority.High,
+                    Kind = TeamActivityKind.Updated,
+                    Actor = "Thanakorn Boonlar",
+                    ChangedFieldsSummary = "Assignee",
+                    FieldChangePreviousValue = "",
+                    FieldChangeNewValue = "Somchai K.",
+                    OccurredAtUtc = now.AddDays(-2)
+                },
+                new TeamActivityItem
+                {
+                    ActivityId = Guid.NewGuid(),
+                    IssueId = issue.Id,
+                    IssueNumber = 1,
+                    IssueDisplayId = "ISSUE-001",
+                    IssueTitle = issue.Title,
+                    CurrentStatus = IssueStatus.InReview,
+                    CurrentPriority = IssuePriority.High,
+                    Kind = TeamActivityKind.Updated,
+                    Actor = "Thanakorn Boonlar",
+                    ChangedFieldsSummary = "Images",
+                    OccurredAtUtc = now.AddDays(-2).AddSeconds(-2)
+                },
+                new TeamActivityItem
+                {
+                    ActivityId = Guid.NewGuid(),
+                    IssueId = issue.Id,
+                    IssueNumber = 1,
+                    IssueDisplayId = "ISSUE-001",
+                    IssueTitle = issue.Title,
+                    CurrentStatus = IssueStatus.InReview,
+                    CurrentPriority = IssuePriority.High,
+                    Kind = TeamActivityKind.Created,
+                    Actor = "Thanakorn Boonlar",
+                    OccurredAtUtc = now.AddDays(-2).AddSeconds(-3)
+                }
+            };
+
+            Exception staError = null;
+            var sta = new System.Threading.Thread(() =>
+            {
+                try
+                {
+                    var store = new ActivityReadStateStore(Path.Combine(scope.Root, "tl-read.json"));
+                    using var form = new TeamActivityForm(
+                        syntheticEvents,
+                        new[] { persisted },
+                        store,
+                        new[] { "Somchai K." },
+                        _ => null,
+                        initialSelectedIssueId: issue.Id);
+                    form.StartPosition = System.Windows.Forms.FormStartPosition.Manual;
+                    form.Location = new System.Drawing.Point(-2200, -2200);
+                    form.Show();
+                    True(form.PreviewTimelineBoxHeight >= 56, "Owner-drawn timeline measures readable height");
+                    Equal(5, form.TimelineRenderedEntryCount);
+
+                    form.SetTimelineCollapseForTest(false);
+                    Equal(7, form.TimelineRenderedEntryCount);
+
+                    form.SetTimelineFilterForTest(1); // Comments
+                    Equal(1, form.TimelineRenderedEntryCount);
+
+                    form.SetTimelineFilterForTest(2); // Changes
+                    Equal(6, form.TimelineRenderedEntryCount);
+
+                    form.SetTimelineCollapseForTest(true);
+                    form.SetTimelineFilterForTest(0); // Back to All + Compact
+                    Equal(5, form.TimelineRenderedEntryCount);
+
+                    using var bmp = new System.Drawing.Bitmap(980, 680);
+                    form.DrawToBitmap(bmp, new System.Drawing.Rectangle(0, 0, 980, 680));
+                }
+                catch (Exception ex)
+                {
+                    staError = ex;
+                }
+            });
+            sta.SetApartmentState(System.Threading.ApartmentState.STA);
+            sta.Start();
+            sta.Join();
+            if (staError != null) throw new Exception("Option A+B Timeline STA test failed", staError);
+
+            // 3. EN/TH Localization & Tooltip key parity
+            var keys = new[]
+            {
+                "Activity.TimelineFilterAll", "Activity.TimelineFilterComments", "Activity.TimelineFilterChanges",
+                "Activity.TimelineCollapseNoise", "Activity.TimelineCatComment", "Activity.TimelineCatStatus",
+                "Activity.TimelineCatMedia", "Activity.TimelineCatUpdate", "Activity.TimelineCatCreated",
+                "Activity.TimelineBurstFormat", "Activity.TimelineSetupCollapsed",
+                "Activity.TimelineExpand", "Activity.TimelineHide", "Activity.TimelineLatestTag",
+                "Activity.TimelineEmptyFiltered", "Tip.Activity.TimelineFilterAll",
+                "Tip.Activity.TimelineFilterComments", "Tip.Activity.TimelineFilterChanges",
+                "Tip.Activity.TimelineCollapseNoise"
+            };
+            foreach (var k in keys)
+            {
+                True(BIMIssueManager.AddIn.Presentation.Localization.StringsEn.All.ContainsKey(k)
+                    && !string.IsNullOrWhiteSpace(BIMIssueManager.AddIn.Presentation.Localization.StringsEn.All[k]),
+                    "EN key valid: " + k);
+                True(BIMIssueManager.AddIn.Presentation.Localization.StringsTh.All.ContainsKey(k)
+                    && !string.IsNullOrWhiteSpace(BIMIssueManager.AddIn.Presentation.Localization.StringsTh.All[k]),
+                    "TH key valid: " + k);
             }
         }
 

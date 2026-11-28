@@ -1,6 +1,6 @@
 # BIM Issue Manager — ประวัติการพัฒนาและฟีเจอร์ใหม่แต่ละเวอร์ชัน (Release Notes)
 
-เอกสารสรุปรายละเอียดฟีเจอร์ใหม่และการอัปเกรดโครงสร้างฐานข้อมูล SQLite ของปลั๊กอิน **BIM Issue Manager** สำหรับ **Autodesk Navisworks Manage 2027 & Autodesk Revit 2025–2027** ตั้งแต่เวอร์ชัน `1.0.0.0` จนถึงเวอร์ชันล่าสุด `3.6.0.2`
+เอกสารสรุปรายละเอียดฟีเจอร์ใหม่และการอัปเกรดโครงสร้างฐานข้อมูล SQLite ของปลั๊กอิน **BIM Issue Manager** สำหรับ **Autodesk Navisworks Manage 2027 & Autodesk Revit 2025–2027** ตั้งแต่เวอร์ชัน `1.0.0.0` จนถึงเวอร์ชันล่าสุด `3.6.1.0`
 
 ---
 
@@ -8,6 +8,7 @@
 
 | Version | ไฮไลต์หลัก | Schema | ตัวติดตั้ง (Installer) |
 |---|---|---:|---|
+| **v3.6.1.0** | **Activity Timeline Redesign (Option A+B, Shared Navisworks & Revit)**: เส้น Timeline แนวตั้ง (GDI+), จัดกลุ่มแยกตามวันที่, การ์ดติดป้ายหมวดสี (`COMMENT` / `STATUS` / `MEDIA` / `UPDATE` / `CREATED`) + แถบสีซ้าย, ไฮไลต์ `@Mention`, แคปซูลสถานะ `Old → New`, แสดงค่าเปลี่ยนจริงของฟิลด์เดี่ยว (`FieldChangePreviousValue` / `FieldChangeNewValue`), ชิปกรอง `All / Comments / Changes / Compact` + ยุบ Event ซ้ำ/Setup อัตโนมัติ, รวม `v3.6.0.1` และ `v3.6.0.2` | v21 | `BIMIssueManager-Setup-3.6.1.0.exe` |
 | **v3.6.0.2** | **Revit Reply Button Clipping Fix**: เพิ่มความสูงแถบตอบกลับ (`replyHost`) ฝั่ง Revit เป็น `66px` และตั้งปุ่ม `+ Photo (After)` / `Send Reply` สูง `28px` เท่ากัน (`Padding(8,0,8,0)`, `MiddleCenter`, `UseMnemonic=false`) แก้ปัญหาขอบบนตัวอักษรขาดทั้ง EN และ TH | v21 | `BIMIssueManager-Setup-3.6.0.2.exe` |
 | **v3.6.0.1** | **Navisworks Ribbon About Button**: ย้ายปุ่ม **About BIM Issue Manager** ออกจากเมนู `☰ Tools` ไปวางบนแท็บ Ribbon **`BIM Issue Manager` → กลุ่ม `Info`** พร้อมไอคอน UiTheme ขนาด 16×16 / 32×32 เปิดดูข้อมูลเวอร์ชัน สถานะฐานข้อมูล คู่มือ และ Changelog ได้ทันทีแม้ก่อนเปิด DockPane | v21 | `BIMIssueManager-Setup-3.6.0.1.exe` |
 | **v3.6.0.0** | **Explicit Before / After Image Role Tagging (Option B)**: คอลัมน์ `ImageRole` (`Before`/`After`/None) บน **SQLite Schema v21**, Auto-tag รูปแรกเป็น `Before` / รูปถัดไปเป็น `After`, ป้ายสี `BEFORE` / `AFTER ✓` + ปุ่ม `Set Before` / `Set After` + ป้าย `Capture After` / `Attach After Photo` แบบ Smart Dynamic Label ทั้ง **Navisworks และ Revit**, `.bimsync` Role Sync (รองรับไฟล์เก่า), และการจับคู่ Before/After ตรงกันทุกปลายทาง (`Compare` / `Visual Report` / `Meeting Pack`) | v21 | `BIMIssueManager-Setup-3.6.0.0.exe` |
@@ -49,6 +50,14 @@
 ---
 
 ## รายละเอียดแต่ละเวอร์ชัน
+
+### **v3.6.1.0** (2026-11-28) — Option A+B Activity Timeline Redesign (Navisworks & Revit)
+- **ปรับโฉม `Activity Timeline` ใน `TeamActivityForm.cs` ด้วย GDI+ (`ActivityTimelinePanel`)**:
+  - ใช้ **เส้น Timeline แนวตั้ง + จุดสีแยกหมวดหมู่** (`Brand` น้ำเงิน, `Warn` เหลืองส้ม, `Info` ฟ้าอมเขียว, `Slate` เทา, `Success` เขียว) แทน `TextBox` + อีโมจิ `○`/`●` ที่เรนเดอร์แตก
+  - **จัดกลุ่มตามวันที่** (Date Divider) ลดความซ้ำซ้อนของวันที่หน้าทุกบรรทัด พร้อมย้ายเวลา `HH:mm` ชิดขวาของแต่ละการ์ด
+  - **สไตล์การ์ด Option A+B ครบทุกหมวด (`COMMENT`, `STATUS`, `MEDIA`, `UPDATE`, `CREATED`)**: ติดป้ายหมวดสี + แถบสีด้านซ้าย + ดันข้อความสำคัญขึ้นบรรทัดบน (ไฮไลต์ `@Mention` ในคอมเมนต์, แคปซูลเปลี่ยนสถานะ, แสดงค่าเปลี่ยน `Old → New` สำหรับการแก้ฟิลด์เดี่ยวผ่าน `TeamActivityItem.FieldChangePreviousValue` / `FieldChangeNewValue` จาก `GetRecentTeamActivity`) แล้ววางชื่อผู้กระทำ + Avatar + รหัส `[CODE]` ไว้บรรทัดรอง
+  - เพิ่มแถบกรองในหน้า Preview (**`ทั้งหมด` / `ความคิดเห็น` / `สถานะ & ประวัติ` / `ยุบซ้ำ`**) พร้อม Rich Hover Tooltips (EN/TH) และยุบรายการบันทึก Viewpoint/รูปซ้ำติดกัน รวมถึง Setup ตอนสร้างประเด็น พร้อมปุ่ม **`ดูย่อย` / `ซ่อน`** คลิกกางดูรายครั้งได้ทันที
+- รวมงานจาก `v3.6.0.1` (ปุ่ม `About` บน Navisworks Ribbon) และ `v3.6.0.2` (แก้ปุ่ม `+ Photo (After)` ฝั่ง Revit ไม่ให้ขอบบนขาด)
 
 ### **v3.6.0.2** (2026-11-28) — Revit Reply Button Vertical Clipping Fix
 - **ปรับความสูงและ Padding ปุ่มแนบรูป/ส่งคำตอบ (`RevitIssueManagerControl.Layout.cs`)**:

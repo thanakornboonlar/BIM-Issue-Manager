@@ -3153,6 +3153,8 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
                             var summary = currentChanges.Count > 0
                                 ? string.Join(", ", currentChanges.Select(c => c.FieldName).Distinct(StringComparer.Ordinal))
                                 : "Viewpoint";
+                            var prevVal = currentChanges.Count == 1 ? (currentChanges[0].PreviousValue ?? string.Empty) : string.Empty;
+                            var newVal = currentChanges.Count == 1 ? (currentChanges[0].NewValue ?? string.Empty) : string.Empty;
                             items.Add(new TeamActivityItem
                             {
                                 ActivityId = currentEntryId,
@@ -3165,7 +3167,9 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
                                 Kind = TeamActivityKind.Updated,
                                 Actor = actor,
                                 OccurredAtUtc = currentUtc,
-                                ChangedFieldsSummary = summary
+                                ChangedFieldsSummary = summary,
+                                FieldChangePreviousValue = prevVal,
+                                FieldChangeNewValue = newVal
                             });
                         }
                     };

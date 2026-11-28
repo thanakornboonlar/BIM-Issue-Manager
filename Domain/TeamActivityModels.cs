@@ -35,6 +35,8 @@ namespace BIMIssueManager.AddIn.Domain
         public string NewStatus { get; set; } = string.Empty;
         public string CommentBody { get; set; } = string.Empty;
         public string ChangedFieldsSummary { get; set; } = string.Empty;
+        public string FieldChangePreviousValue { get; set; } = string.Empty;
+        public string FieldChangeNewValue { get; set; } = string.Empty;
 
         public bool IsInternalImportStep()
         {

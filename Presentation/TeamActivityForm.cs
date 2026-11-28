@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.Drawing.Imaging;
+using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Windows.Forms;
@@ -30,6 +31,13 @@ namespace BIMIssueManager.AddIn.Presentation
             Today = 0,
             Last7Days = 1,
             All = 2
+        }
+
+        private enum TimelineFilterMode
+        {
+            All = 0,
+            Comments = 1,
+            Changes = 2
         }
 
         private sealed class GroupedActivityCard
@@ -122,8 +130,17 @@ namespace BIMIssueManager.AddIn.Presentation
         private Panel _previewAvatarBox;
         private Label _previewSpotlightTitle;
         private Label _previewSpotlightDetail;
+        private Panel _previewTimelineHeaderPanel;
         private Label _previewTimelineHeaderLabel;
-        private TextBox _previewTimelineBox;
+        private Button _tlFilterAllBtn;
+        private Button _tlFilterCommentsBtn;
+        private Button _tlFilterChangesBtn;
+        private Button _tlCollapseBtn;
+        private ActivityTimelinePanel _previewTimelinePanel;
+        private IList<TeamActivityItem> _currentTimelineEvents = Array.Empty<TeamActivityItem>();
+        private TimelineFilterMode _timelineFilterMode = TimelineFilterMode.All;
+        private bool _collapseTimelineNoise = true;
+        private readonly ToolTip _toolTip = new ToolTip();
         private Label _previewDescHeaderLabel;
         private TextBox _previewDescBox;
         private Label _previewMetaLabel;
@@ -144,7 +161,26 @@ namespace BIMIssueManager.AddIn.Presentation
                 && MentionParser.IsUserMentioned(e.CommentBody, _selfTokens, _teamMembers)));
         internal void SelectMentionsFilterForTest() => SetFilterKind(ActivityFilterKind.Mentions);
         internal bool IsPreviewVerticalScrollVisible => _previewContentHost != null && _previewContentHost.VerticalScroll.Visible;
-        internal int PreviewTimelineBoxHeight => _previewTimelineBox?.Height ?? 0;
+        internal int PreviewTimelineBoxHeight => _previewTimelinePanel?.Height ?? 0;
+        internal int TimelineRenderedEntryCount => _previewTimelinePanel?.RenderedEntryCount ?? 0;
+        internal void SetTimelineFilterForTest(int mode)
+        {
+            var next = mode == 1
+                ? TimelineFilterMode.Comments
+                : mode == 2
+                    ? TimelineFilterMode.Changes
+                    : TimelineFilterMode.All;
+            SetTimelineFilterMode(next);
+        }
+
+        internal void SetTimelineCollapseForTest(bool collapse)
+        {
+            if (_collapseTimelineNoise != collapse)
+            {
+                _collapseTimelineNoise = collapse;
+                RefreshPreviewTimeline();
+            }
+        }
         internal Size PreviewImageSize => _previewPictureBox?.Image?.Size ?? Size.Empty;
         internal TeamActivityKind? GetVisibleCardPrimaryKind(int index) =>
             index >= 0 && index < _filteredCards.Count ? _filteredCards[index].Primary?.Kind : (TeamActivityKind?)null;
@@ -201,6 +237,7 @@ namespace BIMIssueManager.AddIn.Presentation
             MinimumSize = new Size(760, 440);
             KeyPreview = true;
             UiTheme.ApplyForm(this);
+            UiTheme.ConfigureRichToolTip(_toolTip);
 
             BuildLayout();
             PopulateActorAndPeriodCombos();
@@ -759,31 +796,79 @@ namespace BIMIssueManager.AddIn.Presentation
                 Padding = new Padding(0, 2, 0, 4)
             };
 
+            _previewTimelineHeaderPanel = new Panel
+            {
+                Dock = DockStyle.Top,
+                Height = 50,
+                BackColor = UiTheme.Surface,
+                Padding = new Padding(0, 4, 0, 4)
+            };
+
             _previewTimelineHeaderLabel = new Label
             {
                 Dock = DockStyle.Top,
-                Height = 22,
+                Height = 18,
                 Font = UiTheme.MicroBoldFont,
                 ForeColor = UiTheme.Ink2,
                 TextAlign = ContentAlignment.BottomLeft,
-                Padding = new Padding(0, 2, 0, 3),
+                Padding = new Padding(0, 0, 0, 2),
                 UseMnemonic = false
             };
 
-            _previewTimelineBox = new TextBox
+            var tlChipsFlow = new FlowLayoutPanel
+            {
+                Dock = DockStyle.Bottom,
+                Height = 26,
+                FlowDirection = FlowDirection.LeftToRight,
+                WrapContents = false,
+                BackColor = UiTheme.Surface,
+                Padding = new Padding(0),
+                Margin = new Padding(0)
+            };
+
+            _tlFilterAllBtn = CreateTimelineChipButton(Loc.Get("Activity.TimelineFilterAll"), "Tip.Activity.TimelineFilterAll");
+            _tlFilterAllBtn.Click += (s, e) => SetTimelineFilterMode(TimelineFilterMode.All);
+
+            _tlFilterCommentsBtn = CreateTimelineChipButton(Loc.Get("Activity.TimelineFilterComments"), "Tip.Activity.TimelineFilterComments");
+            _tlFilterCommentsBtn.Click += (s, e) => SetTimelineFilterMode(TimelineFilterMode.Comments);
+
+            _tlFilterChangesBtn = CreateTimelineChipButton(Loc.Get("Activity.TimelineFilterChanges"), "Tip.Activity.TimelineFilterChanges");
+            _tlFilterChangesBtn.Click += (s, e) => SetTimelineFilterMode(TimelineFilterMode.Changes);
+
+            _tlCollapseBtn = CreateTimelineChipButton(Loc.Get("Activity.TimelineCollapseNoise"), "Tip.Activity.TimelineCollapseNoise");
+            _tlCollapseBtn.Click += (s, e) =>
+            {
+                _collapseTimelineNoise = !_collapseTimelineNoise;
+                RefreshPreviewTimeline();
+            };
+
+            tlChipsFlow.Controls.Add(_tlFilterAllBtn);
+            tlChipsFlow.Controls.Add(_tlFilterCommentsBtn);
+            tlChipsFlow.Controls.Add(_tlFilterChangesBtn);
+            tlChipsFlow.Controls.Add(_tlCollapseBtn);
+
+            _previewTimelineHeaderPanel.Controls.Add(tlChipsFlow);
+            _previewTimelineHeaderPanel.Controls.Add(_previewTimelineHeaderLabel);
+
+            _previewTimelinePanel = new ActivityTimelinePanel(
+                ResolveActorDisplay,
+                raw =>
+                {
+                    var resolved = ResolveActorDisplay(raw);
+                    if (string.IsNullOrWhiteSpace(resolved))
+                    {
+                        return null;
+                    }
+
+                    var member = TeamDirectoryService.FindMemberByToken(_teamMembers, resolved);
+                    return member == null ? null : WatcherDisciplineResolver.ResolveMemberDisciplineCode(member);
+                },
+                _teamMembers)
             {
                 Dock = DockStyle.Top,
-                Height = 56,
-                Multiline = true,
-                ReadOnly = true,
-                WordWrap = true,
-                ScrollBars = ScrollBars.None,
-                BackColor = UiTheme.SurfaceAlt,
-                ForeColor = UiTheme.Ink,
-                BorderStyle = BorderStyle.FixedSingle,
-                Font = UiTheme.SmallFont,
-                TabStop = false
+                Height = 56
             };
+            _previewTimelinePanel.TimelineHeightChanged += (s, e) => UpdatePreviewBlockHeights();
 
             _previewDescHeaderLabel = new Label
             {
@@ -793,7 +878,7 @@ namespace BIMIssueManager.AddIn.Presentation
                 ForeColor = UiTheme.Ink2,
                 TextAlign = ContentAlignment.BottomLeft,
                 Text = Loc.Get("Detail.Description"),
-                Padding = new Padding(0, 6, 0, 3),
+                Padding = new Padding(0, 8, 0, 3),
                 UseMnemonic = false
             };
 
@@ -812,15 +897,15 @@ namespace BIMIssueManager.AddIn.Presentation
                 TabStop = false
             };
 
-            _previewTimelineBox.MouseWheel += ForwardPreviewMouseWheel;
+            _previewTimelinePanel.MouseWheel += ForwardPreviewMouseWheel;
             _previewDescBox.MouseWheel += ForwardPreviewMouseWheel;
             _previewPictureBox.MouseWheel += ForwardPreviewMouseWheel;
 
             // Reverse order for DockStyle.Top so topBar appears at the very top and _previewDescBox at the bottom.
             _previewContentHost.Controls.Add(_previewDescBox);
             _previewContentHost.Controls.Add(_previewDescHeaderLabel);
-            _previewContentHost.Controls.Add(_previewTimelineBox);
-            _previewContentHost.Controls.Add(_previewTimelineHeaderLabel);
+            _previewContentHost.Controls.Add(_previewTimelinePanel);
+            _previewContentHost.Controls.Add(_previewTimelineHeaderPanel);
             _previewContentHost.Controls.Add(_previewMetaLabel);
             _previewContentHost.Controls.Add(spotlightWrapper);
             _previewContentHost.Controls.Add(_previewImgHost);
@@ -828,6 +913,83 @@ namespace BIMIssueManager.AddIn.Presentation
             _previewContentHost.Controls.Add(topBar);
             host.Controls.Add(_previewContentHost);
             host.Controls.Add(_previewEmptyStateLabel);
+        }
+
+        private Button CreateTimelineChipButton(string text, string tipKey)
+        {
+            var btn = new Button
+            {
+                AutoSize = true,
+                AutoSizeMode = AutoSizeMode.GrowAndShrink,
+                MinimumSize = new Size(0, 22),
+                Height = 22,
+                Padding = new Padding(7, 0, 7, 0),
+                Margin = new Padding(0, 1, 5, 1),
+                Text = text,
+                UseMnemonic = false
+            };
+            UiTheme.StyleFilterButton(btn, false);
+            btn.Font = UiTheme.MicroBoldFont;
+            if (!string.IsNullOrWhiteSpace(tipKey))
+            {
+                _toolTip.SetToolTip(btn, Loc.Get(tipKey));
+            }
+            return btn;
+        }
+
+        private void SetTimelineFilterMode(TimelineFilterMode mode)
+        {
+            if (_timelineFilterMode != mode)
+            {
+                _timelineFilterMode = mode;
+                RefreshPreviewTimeline();
+            }
+        }
+
+        private void RefreshPreviewTimeline()
+        {
+            if (_previewTimelinePanel == null)
+            {
+                return;
+            }
+
+            var events = _currentTimelineEvents ?? Array.Empty<TeamActivityItem>();
+            _previewTimelinePanel.Bind(events, _timelineFilterMode, _collapseTimelineNoise);
+
+            var renderedCount = _previewTimelinePanel.RenderedEntryCount;
+            var allCount = events.Count;
+            _previewTimelineHeaderLabel.Text = allCount > 0 && renderedCount != allCount
+                ? Loc.Format("Activity.TimelineHeading", renderedCount) + $" / {allCount}"
+                : Loc.Format("Activity.TimelineHeading", allCount);
+
+            var commentCount = events.Count(e => e != null && e.Kind == TeamActivityKind.CommentAdded);
+            var changeCount = Math.Max(0, allCount - commentCount);
+            if (_tlFilterAllBtn != null)
+            {
+                _tlFilterAllBtn.Text = $"{Loc.Get("Activity.TimelineFilterAll")} ({allCount})";
+                UiTheme.StyleFilterButton(_tlFilterAllBtn, _timelineFilterMode == TimelineFilterMode.All);
+                _tlFilterAllBtn.Font = UiTheme.MicroBoldFont;
+            }
+            if (_tlFilterCommentsBtn != null)
+            {
+                _tlFilterCommentsBtn.Text = $"{Loc.Get("Activity.TimelineFilterComments")} ({commentCount})";
+                UiTheme.StyleFilterButton(_tlFilterCommentsBtn, _timelineFilterMode == TimelineFilterMode.Comments);
+                _tlFilterCommentsBtn.Font = UiTheme.MicroBoldFont;
+            }
+            if (_tlFilterChangesBtn != null)
+            {
+                _tlFilterChangesBtn.Text = $"{Loc.Get("Activity.TimelineFilterChanges")} ({changeCount})";
+                UiTheme.StyleFilterButton(_tlFilterChangesBtn, _timelineFilterMode == TimelineFilterMode.Changes);
+                _tlFilterChangesBtn.Font = UiTheme.MicroBoldFont;
+            }
+            if (_tlCollapseBtn != null)
+            {
+                _tlCollapseBtn.Text = Loc.Get("Activity.TimelineCollapseNoise");
+                UiTheme.StyleFilterButton(_tlCollapseBtn, _collapseTimelineNoise);
+                _tlCollapseBtn.Font = UiTheme.MicroBoldFont;
+            }
+
+            UpdatePreviewBlockHeights();
         }
 
         private string ResolveActorDisplay(string rawActor)
@@ -1225,47 +1387,40 @@ namespace BIMIssueManager.AddIn.Presentation
                 Loc.Get("Activity.PreviewLevel"), level,
                 Loc.Get("Activity.PreviewLocation"), location);
 
-            var timelineEvents = card.AllIssueEvents ?? Array.Empty<TeamActivityItem>();
-            _previewTimelineHeaderLabel.Text = Loc.Format("Activity.TimelineHeading", timelineEvents.Count);
-            _previewTimelineBox.Text = BuildTimelineOnlyText(timelineEvents);
+            _currentTimelineEvents = card.AllIssueEvents ?? Array.Empty<TeamActivityItem>();
             _previewDescHeaderLabel.Text = Loc.Get("Detail.Description");
             _previewDescBox.Text = string.IsNullOrWhiteSpace(issue?.Description) ? "—" : issue.Description.Trim();
             _previewContentHost.AutoScrollPosition = Point.Empty;
-            UpdatePreviewBlockHeights();
+            RefreshPreviewTimeline();
         }
 
         private void UpdatePreviewBlockHeights()
         {
-            if (_previewContentHost == null || _previewTimelineBox == null || _previewDescBox == null)
+            if (_previewContentHost == null || _previewTimelinePanel == null || _previewDescBox == null)
             {
                 return;
             }
 
             var availWidth = Math.Max(
-                140,
+                180,
                 _previewContentHost.ClientSize.Width
                 - _previewContentHost.Padding.Horizontal
                 - SystemInformation.VerticalScrollBarWidth
                 - 14);
 
             const TextFormatFlags flags = TextFormatFlags.WordBreak | TextFormatFlags.TextBoxControl;
-            var tlSize = TextRenderer.MeasureText(
-                string.IsNullOrEmpty(_previewTimelineBox.Text) ? " " : _previewTimelineBox.Text,
-                _previewTimelineBox.Font,
-                new Size(availWidth, int.MaxValue),
-                flags);
             var descSize = TextRenderer.MeasureText(
                 string.IsNullOrEmpty(_previewDescBox.Text) ? " " : _previewDescBox.Text,
                 _previewDescBox.Font,
                 new Size(availWidth, int.MaxValue),
                 flags);
 
-            var nextTlHeight = Math.Max(56, tlSize.Height + 16);
+            var nextTlHeight = Math.Max(56, _previewTimelinePanel.MeasureRequiredHeight(availWidth));
             var nextDescHeight = Math.Max(52, descSize.Height + 16);
-            if (_previewTimelineBox.Height != nextTlHeight || _previewDescBox.Height != nextDescHeight)
+            if (_previewTimelinePanel.Height != nextTlHeight || _previewDescBox.Height != nextDescHeight)
             {
                 _previewContentHost.SuspendLayout();
-                _previewTimelineBox.Height = nextTlHeight;
+                _previewTimelinePanel.Height = nextTlHeight;
                 _previewDescBox.Height = nextDescHeight;
                 _previewContentHost.ResumeLayout(true);
             }
@@ -1291,28 +1446,6 @@ namespace BIMIssueManager.AddIn.Presentation
             {
                 handled.Handled = true;
             }
-        }
-
-        private string BuildTimelineOnlyText(IList<TeamActivityItem> events)
-        {
-            var lines = new List<string>();
-            if (events != null)
-            {
-                foreach (var ev in events)
-                {
-                    if (ev == null) continue;
-                    var bullet = ev.Kind == TeamActivityKind.Created ? "🟢"
-                        : ev.Kind == TeamActivityKind.StatusChanged ? "🔵"
-                        : ev.Kind == TeamActivityKind.CommentAdded ? "💬"
-                        : "⚪";
-                    var stamp = Loc.FormatLocalDateTime(ev.OccurredAtUtc);
-                    var resolved = FormatActorBadgeOrName(ev.Actor);
-                    var actor = string.IsNullOrWhiteSpace(resolved) ? "User" : resolved;
-                    lines.Add($"{bullet} [{stamp}] {actor} — {FormatStepSummary(ev)}");
-                }
-            }
-
-            return lines.Count > 0 ? string.Join("\r\n", lines) : "—";
         }
 
         private static string FormatStepSummary(TeamActivityItem ev)
@@ -1779,6 +1912,7 @@ namespace BIMIssueManager.AddIn.Presentation
         {
             if (disposing)
             {
+                _toolTip.Dispose();
                 if (_previewPictureBox != null)
                 {
                     _previewPictureBox.Image = null;
@@ -1802,6 +1936,945 @@ namespace BIMIssueManager.AddIn.Presentation
             }
 
             base.Dispose(disposing);
+        }
+
+        private sealed class ActivityTimelinePanel : Control
+        {
+            private enum TimelineCategory
+            {
+                Comment = 0,
+                Status = 1,
+                Media = 2,
+                Update = 3,
+                Created = 4
+            }
+
+            private sealed class TimelineNodeModel
+            {
+                public TeamActivityItem Event { get; set; }
+                public TimelineCategory Category { get; set; }
+                public IList<TeamActivityItem> BurstChildren { get; } = new List<TeamActivityItem>();
+                public IList<TeamActivityItem> SetupChildren { get; } = new List<TeamActivityItem>();
+                public bool IsBurstChild { get; set; }
+                public bool IsSetupChild { get; set; }
+            }
+
+            private sealed class TimelineDateGroup
+            {
+                public DateTime LocalDate { get; set; }
+                public string HeaderText { get; set; }
+                public IList<TimelineNodeModel> Nodes { get; } = new List<TimelineNodeModel>();
+            }
+
+            private sealed class ActionHit
+            {
+                public Rectangle Bounds { get; set; }
+                public Guid AnchorId { get; set; }
+                public bool IsSetupToggle { get; set; }
+            }
+
+            private readonly Func<string, string> _resolveActor;
+            private readonly Func<string, string> _resolveCode;
+            private readonly IList<TeamMemberEntry> _members;
+            private readonly HashSet<Guid> _expandedBurstIds = new HashSet<Guid>();
+            private readonly HashSet<Guid> _expandedSetupIds = new HashSet<Guid>();
+            private readonly List<ActionHit> _actionHits = new List<ActionHit>();
+            private IList<TeamActivityItem> _sourceEvents = Array.Empty<TeamActivityItem>();
+            private TimelineFilterMode _filterMode = TimelineFilterMode.All;
+            private bool _collapseNoise = true;
+            private IList<TimelineDateGroup> _groups = Array.Empty<TimelineDateGroup>();
+
+            public int RenderedEntryCount { get; private set; }
+            public event EventHandler TimelineHeightChanged;
+
+            public ActivityTimelinePanel(
+                Func<string, string> resolveActor,
+                Func<string, string> resolveCode,
+                IList<TeamMemberEntry> members)
+            {
+                _resolveActor = resolveActor ?? (s => s ?? string.Empty);
+                _resolveCode = resolveCode ?? (_ => null);
+                _members = members ?? Array.Empty<TeamMemberEntry>();
+                BackColor = UiTheme.Surface;
+                DoubleBuffered = true;
+                SetStyle(
+                    ControlStyles.AllPaintingInWmPaint
+                    | ControlStyles.UserPaint
+                    | ControlStyles.OptimizedDoubleBuffer
+                    | ControlStyles.ResizeRedraw,
+                    true);
+            }
+
+            public void Bind(IList<TeamActivityItem> events, TimelineFilterMode filterMode, bool collapseNoise)
+            {
+                _sourceEvents = events ?? Array.Empty<TeamActivityItem>();
+                _filterMode = filterMode;
+                _collapseNoise = collapseNoise;
+                RebuildGroups();
+                Invalidate();
+            }
+
+            public int MeasureRequiredHeight(int targetWidth)
+            {
+                var width = Math.Max(220, targetWidth);
+                if (_groups == null || _groups.Count == 0)
+                {
+                    return 64;
+                }
+
+                var y = 4;
+                for (var g = 0; g < _groups.Count; g++)
+                {
+                    y += 26; // date header
+                    var group = _groups[g];
+                    for (var i = 0; i < group.Nodes.Count; i++)
+                    {
+                        y += MeasureCardHeight(group.Nodes[i], width) + 8;
+                    }
+                    y += 4;
+                }
+
+                return Math.Max(64, y);
+            }
+
+            private void RebuildGroups()
+            {
+                var source = (_sourceEvents ?? Array.Empty<TeamActivityItem>())
+                    .Where(e => e != null)
+                    .Where(e => _filterMode == TimelineFilterMode.All
+                        || (_filterMode == TimelineFilterMode.Comments && e.Kind == TeamActivityKind.CommentAdded)
+                        || (_filterMode == TimelineFilterMode.Changes && e.Kind != TeamActivityKind.CommentAdded))
+                    .OrderByDescending(e => e.OccurredAtUtc)
+                    .ToList();
+
+                var createdEvent = source.FirstOrDefault(e => e.Kind == TeamActivityKind.Created);
+                var setupSet = new HashSet<TeamActivityItem>();
+                var setupItems = new List<TeamActivityItem>();
+                if (_collapseNoise && _filterMode != TimelineFilterMode.Comments && createdEvent != null)
+                {
+                    foreach (var ev in source)
+                    {
+                        if (ev.IsCreationSetupNoise(createdEvent))
+                        {
+                            setupSet.Add(ev);
+                            setupItems.Add(ev);
+                        }
+                    }
+                }
+
+                var flat = new List<TimelineNodeModel>();
+                for (var i = 0; i < source.Count; i++)
+                {
+                    var ev = source[i];
+                    if (setupSet.Contains(ev))
+                    {
+                        continue;
+                    }
+
+                    var cat = ClassifyCategory(ev);
+                    if (_collapseNoise && flat.Count > 0)
+                    {
+                        var prev = flat[flat.Count - 1];
+                        var burstKey = GetBurstKey(ev);
+                        var prevKey = GetBurstKey(prev.Event);
+                        if (!string.IsNullOrEmpty(burstKey)
+                            && string.Equals(burstKey, prevKey, StringComparison.Ordinal)
+                            && string.Equals(_resolveActor(prev.Event.Actor), _resolveActor(ev.Actor), StringComparison.OrdinalIgnoreCase)
+                            && Math.Abs((prev.Event.OccurredAtUtc - ev.OccurredAtUtc).TotalMinutes) <= 10.0)
+                        {
+                            prev.BurstChildren.Add(ev);
+                            continue;
+                        }
+                    }
+
+                    var node = new TimelineNodeModel { Event = ev, Category = cat };
+                    if (ev == createdEvent && setupItems.Count > 0)
+                    {
+                        foreach (var s in setupItems)
+                        {
+                            node.SetupChildren.Add(s);
+                        }
+                    }
+
+                    flat.Add(node);
+                }
+
+                // Materialize expanded burst/setup children into display list
+                var expanded = new List<TimelineNodeModel>();
+                for (var i = 0; i < flat.Count; i++)
+                {
+                    var node = flat[i];
+                    expanded.Add(node);
+
+                    if (node.BurstChildren.Count > 0 && _expandedBurstIds.Contains(node.Event.ActivityId))
+                    {
+                        foreach (var child in node.BurstChildren)
+                        {
+                            expanded.Add(new TimelineNodeModel
+                            {
+                                Event = child,
+                                Category = ClassifyCategory(child),
+                                IsBurstChild = true
+                            });
+                        }
+                    }
+
+                    if (node.SetupChildren.Count > 0 && _expandedSetupIds.Contains(node.Event.ActivityId))
+                    {
+                        foreach (var child in node.SetupChildren)
+                        {
+                            expanded.Add(new TimelineNodeModel
+                            {
+                                Event = child,
+                                Category = ClassifyCategory(child),
+                                IsSetupChild = true
+                            });
+                        }
+                    }
+                }
+
+                RenderedEntryCount = expanded.Count;
+
+                var groups = new List<TimelineDateGroup>();
+                for (var i = 0; i < expanded.Count; i++)
+                {
+                    var node = expanded[i];
+                    var localDate = node.Event.OccurredAtUtc.ToLocalTime().Date;
+                    TimelineDateGroup grp = groups.Count > 0 && groups[groups.Count - 1].LocalDate == localDate
+                        ? groups[groups.Count - 1]
+                        : null;
+                    if (grp == null)
+                    {
+                        grp = new TimelineDateGroup { LocalDate = localDate };
+                        groups.Add(grp);
+                    }
+
+                    grp.Nodes.Add(node);
+                }
+
+                for (var i = 0; i < groups.Count; i++)
+                {
+                    var dateText = Loc.FormatShortDate(groups[i].LocalDate);
+                    groups[i].HeaderText = i == 0 && groups.Count > 1
+                        ? dateText + " · " + Loc.Get("Activity.TimelineLatestTag")
+                        : dateText;
+                }
+
+                _groups = groups;
+            }
+
+            private static TimelineCategory ClassifyCategory(TeamActivityItem ev)
+            {
+                if (ev == null)
+                {
+                    return TimelineCategory.Update;
+                }
+
+                switch (ev.Kind)
+                {
+                    case TeamActivityKind.CommentAdded:
+                        return TimelineCategory.Comment;
+                    case TeamActivityKind.StatusChanged:
+                        return TimelineCategory.Status;
+                    case TeamActivityKind.Created:
+                        return TimelineCategory.Created;
+                    default:
+                        if (ev.HasChangedFieldToken("Images")
+                            || ev.HasChangedFieldToken("ImageRole")
+                            || ev.HasChangedFieldToken("ViewpointReference")
+                            || ev.HasChangedFieldToken("Viewpoint")
+                            || ev.HasChangedFieldToken("Clash import"))
+                        {
+                            return TimelineCategory.Media;
+                        }
+
+                        return TimelineCategory.Update;
+                }
+            }
+
+            private static string GetBurstKey(TeamActivityItem ev)
+            {
+                if (ev == null || ev.Kind != TeamActivityKind.Updated)
+                {
+                    return null;
+                }
+
+                if (ev.HasChangedFieldToken("ViewpointReference") || ev.HasChangedFieldToken("Viewpoint"))
+                {
+                    return "Media:Viewpoint";
+                }
+
+                if (ev.HasChangedFieldToken("Images"))
+                {
+                    return "Media:Images";
+                }
+
+                if (ev.HasChangedFieldToken("Clash import"))
+                {
+                    return "Media:ClashImport";
+                }
+
+                return null;
+            }
+
+            private static void GetCategoryStyle(
+                TimelineCategory category,
+                out string label,
+                out Color dotColor,
+                out Color pillFg,
+                out Color pillBg,
+                out Color cardBg,
+                out Color cardBorder)
+            {
+                switch (category)
+                {
+                    case TimelineCategory.Comment:
+                        label = Loc.Get("Activity.TimelineCatComment");
+                        dotColor = UiTheme.Brand;
+                        pillFg = UiTheme.BrandDark;
+                        pillBg = UiTheme.BrandSoft;
+                        cardBg = Color.FromArgb(0xF7, 0xFA, 0xFF);
+                        cardBorder = Color.FromArgb(0xC7, 0xDD, 0xF6);
+                        break;
+                    case TimelineCategory.Status:
+                        label = Loc.Get("Activity.TimelineCatStatus");
+                        dotColor = UiTheme.Warn;
+                        pillFg = UiTheme.Warn;
+                        pillBg = UiTheme.WarnSoft;
+                        cardBg = Color.FromArgb(0xFF, 0xFD, 0xF8);
+                        cardBorder = Color.FromArgb(0xF3, 0xDE, 0xC0);
+                        break;
+                    case TimelineCategory.Media:
+                        label = Loc.Get("Activity.TimelineCatMedia");
+                        dotColor = UiTheme.Info;
+                        pillFg = UiTheme.Info;
+                        pillBg = UiTheme.InfoSoft;
+                        cardBg = Color.FromArgb(0xF7, 0xFC, 0xFD);
+                        cardBorder = Color.FromArgb(0xC7, 0xE8, 0xEF);
+                        break;
+                    case TimelineCategory.Created:
+                        label = Loc.Get("Activity.TimelineCatCreated");
+                        dotColor = UiTheme.Success;
+                        pillFg = UiTheme.Success;
+                        pillBg = UiTheme.SuccessSoft;
+                        cardBg = Color.FromArgb(0xF6, 0xFC, 0xF8);
+                        cardBorder = Color.FromArgb(0xC4, 0xE8, 0xCE);
+                        break;
+                    default:
+                        label = Loc.Get("Activity.TimelineCatUpdate");
+                        dotColor = Color.FromArgb(0x64, 0x74, 0x8B);
+                        pillFg = UiTheme.Ink2;
+                        pillBg = UiTheme.NeutralSoft;
+                        cardBg = UiTheme.SurfaceAlt;
+                        cardBorder = UiTheme.LineStrong;
+                        break;
+                }
+            }
+
+            private int MeasureCardHeight(TimelineNodeModel node, int totalWidth)
+            {
+                var cardX = 24;
+                var cardW = Math.Max(140, totalWidth - cardX - 2);
+                const int pillW = 62;
+                var timeStr = node.Event.OccurredAtUtc.ToLocalTime().ToString("HH:mm", CultureInfo.CurrentCulture);
+                var timeW = TextRenderer.MeasureText(timeStr, UiTheme.SmallFont, new Size(int.MaxValue, int.MaxValue), TextFormatFlags.NoPadding).Width;
+                var headX = cardX + 10 + pillW + 8;
+                var headW = Math.Max(60, (cardX + cardW - 10 - timeW - 8) - headX);
+
+                var headH = MeasureHeadlineHeight(node, headW);
+                var row1H = Math.Max(20, headH);
+                const int row2H = 18;
+                return 8 + row1H + 6 + row2H + 8;
+            }
+
+            private int MeasureHeadlineHeight(TimelineNodeModel node, int headW)
+            {
+                var ev = node.Event;
+                if (ev.Kind == TeamActivityKind.CommentAdded)
+                {
+                    var tokens = TokenizeMentions((ev.CommentBody ?? string.Empty).Replace("\r", " ").Replace("\n", " ").Trim());
+                    return LayoutWrappedTokens(null, tokens, 0, 0, headW, paint: false);
+                }
+
+                if (ev.Kind == TeamActivityKind.StatusChanged)
+                {
+                    var prevText = FormatStatusName(ev.PreviousStatus);
+                    var nextText = FormatStatusName(ev.NewStatus);
+                    var prevW = MeasurePillWidth(prevText, UiTheme.MicroBoldFont);
+                    var nextW = MeasurePillWidth(nextText, UiTheme.MicroBoldFont);
+                    var arrowW = 16;
+                    return prevW + arrowW + nextW <= headW ? 20 : 42;
+                }
+
+                if (ev.Kind == TeamActivityKind.Updated
+                    && (!string.IsNullOrWhiteSpace(ev.FieldChangePreviousValue) || !string.IsNullOrWhiteSpace(ev.FieldChangeNewValue)))
+                {
+                    var fieldLabel = string.IsNullOrWhiteSpace(ev.ChangedFieldsSummary)
+                        ? Loc.Get("Activity.KindUpdated") + ":"
+                        : ev.ChangedFieldsSummary + ":";
+                    var oldText = string.IsNullOrWhiteSpace(ev.FieldChangePreviousValue)
+                        ? (string.Equals(ev.ChangedFieldsSummary, "Assignee", StringComparison.OrdinalIgnoreCase)
+                            ? Loc.Get("Common.Unassigned")
+                            : Loc.Get("Common.NotSet"))
+                        : ev.FieldChangePreviousValue;
+                    var newText = string.IsNullOrWhiteSpace(ev.FieldChangeNewValue)
+                        ? Loc.Get("Common.NotSet")
+                        : ev.FieldChangeNewValue;
+                    var fW = TextRenderer.MeasureText(fieldLabel, UiTheme.SmallBoldFont, new Size(int.MaxValue, int.MaxValue), TextFormatFlags.NoPadding).Width;
+                    var oW = TextRenderer.MeasureText(oldText, UiTheme.SmallFont, new Size(int.MaxValue, int.MaxValue), TextFormatFlags.NoPadding).Width;
+                    var nW = MeasurePillWidth(newText, UiTheme.MicroBoldFont);
+                    return fW + 6 + oW + 18 + nW <= headW ? 20 : 42;
+                }
+
+                var stepText = BuildDisplayHeadlineText(node);
+                var toggleW = node.BurstChildren.Count > 0 ? 64 : 0;
+                var availTextW = Math.Max(48, headW - toggleW);
+                var size = TextRenderer.MeasureText(
+                    stepText,
+                    UiTheme.SmallBoldFont,
+                    new Size(availTextW, int.MaxValue),
+                    TextFormatFlags.WordBreak | TextFormatFlags.NoPrefix | TextFormatFlags.TextBoxControl);
+                return Math.Max(18, size.Height);
+            }
+
+            private string BuildDisplayHeadlineText(TimelineNodeModel node)
+            {
+                var step = FormatStepSummary(node.Event);
+                if (node.BurstChildren.Count > 0 && !_expandedBurstIds.Contains(node.Event.ActivityId))
+                {
+                    return Loc.Format("Activity.TimelineBurstFormat", step, node.BurstChildren.Count + 1);
+                }
+
+                return step;
+            }
+
+            protected override void OnPaint(PaintEventArgs e)
+            {
+                base.OnPaint(e);
+                _actionHits.Clear();
+
+                var g = e.Graphics;
+                g.SmoothingMode = SmoothingMode.AntiAlias;
+                g.Clear(BackColor);
+
+                if (_groups == null || _groups.Count == 0)
+                {
+                    TextRenderer.DrawText(
+                        g,
+                        Loc.Get("Activity.TimelineEmptyFiltered"),
+                        UiTheme.SmallFont,
+                        new Rectangle(8, 12, Math.Max(80, ClientSize.Width - 16), 36),
+                        UiTheme.Ink3,
+                        TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
+                    return;
+                }
+
+                var y = 4;
+                var width = Math.Max(220, ClientSize.Width);
+                for (var gIdx = 0; gIdx < _groups.Count; gIdx++)
+                {
+                    var group = _groups[gIdx];
+                    DrawDateDivider(g, group.HeaderText, y, width);
+                    y += 26;
+
+                    if (group.Nodes.Count == 0)
+                    {
+                        continue;
+                    }
+
+                    var nodeRects = new List<Rectangle>(group.Nodes.Count);
+                    var scanY = y;
+                    for (var nIdx = 0; nIdx < group.Nodes.Count; nIdx++)
+                    {
+                        var h = MeasureCardHeight(group.Nodes[nIdx], width);
+                        nodeRects.Add(new Rectangle(24, scanY, Math.Max(140, width - 26), h));
+                        scanY += h + 8;
+                    }
+
+                    if (nodeRects.Count > 1)
+                    {
+                        var railTop = nodeRects[0].Top + 14;
+                        var railBottom = nodeRects[nodeRects.Count - 1].Top + 14;
+                        using (var railPen = new Pen(UiTheme.Line, 2f))
+                        {
+                            g.DrawLine(railPen, 11, railTop, 11, railBottom);
+                        }
+                    }
+
+                    for (var nIdx = 0; nIdx < group.Nodes.Count; nIdx++)
+                    {
+                        DrawNode(g, group.Nodes[nIdx], nodeRects[nIdx]);
+                    }
+
+                    y = scanY + 4;
+                }
+            }
+
+            private static void DrawDateDivider(Graphics g, string text, int y, int width)
+            {
+                var pillW = MeasurePillWidth(text, UiTheme.MicroBoldFont);
+                var pillRect = new Rectangle(4, y + 3, pillW, 18);
+                UiTheme.DrawPill(g, pillRect, text, UiTheme.Ink2, UiTheme.NeutralSoft, UiTheme.MicroBoldFont);
+
+                var lineX = pillRect.Right + 8;
+                if (lineX < width - 4)
+                {
+                    using (var pen = new Pen(UiTheme.Line))
+                    {
+                        g.DrawLine(pen, lineX, y + 12, width - 4, y + 12);
+                    }
+                }
+            }
+
+            private void DrawNode(Graphics g, TimelineNodeModel node, Rectangle cardRect)
+            {
+                GetCategoryStyle(
+                    node.Category,
+                    out var catLabel,
+                    out var dotColor,
+                    out var pillFg,
+                    out var pillBg,
+                    out var cardBg,
+                    out var cardBorder);
+
+                // Left rail dot
+                var dotDiameter = (node.IsBurstChild || node.IsSetupChild) ? 10 : 14;
+                var dotRect = new Rectangle(11 - (dotDiameter / 2), cardRect.Top + 15 - (dotDiameter / 2), dotDiameter, dotDiameter);
+                using (var halo = new SolidBrush(BackColor))
+                {
+                    g.FillEllipse(halo, dotRect.X - 2, dotRect.Y - 2, dotRect.Width + 4, dotRect.Height + 4);
+                }
+                using (var dotBrush = new SolidBrush(dotColor))
+                {
+                    g.FillEllipse(dotBrush, dotRect);
+                }
+                using (var innerBrush = new SolidBrush(Color.White))
+                {
+                    var inner = dotDiameter >= 14 ? 4 : 3;
+                    g.FillEllipse(innerBrush, dotRect.X + (dotRect.Width - inner) / 2, dotRect.Y + (dotRect.Height - inner) / 2, inner, inner);
+                }
+
+                // Card background + rounded border + left accent bar
+                using (var path = UiTheme.CreateRoundedRectangle(cardRect, 5))
+                {
+                    using (var bgBrush = new SolidBrush(cardBg))
+                    {
+                        g.FillPath(bgBrush, path);
+                    }
+
+                    var prevClip = g.Clip;
+                    g.SetClip(path, CombineMode.Intersect);
+                    using (var stripeBrush = new SolidBrush(dotColor))
+                    {
+                        g.FillRectangle(stripeBrush, cardRect.X, cardRect.Y, 3, cardRect.Height);
+                    }
+                    g.Clip = prevClip;
+
+                    using (var borderPen = new Pen(cardBorder))
+                    {
+                        g.DrawPath(borderPen, path);
+                    }
+                }
+
+                // Top Row: Category Pill + Right Timestamp + Headline
+                const int pillW = 62;
+                var pillRect = new Rectangle(cardRect.X + 10, cardRect.Y + 8, pillW, 18);
+                UiTheme.DrawPill(g, pillRect, catLabel, pillFg, pillBg, UiTheme.MicroBoldFont);
+
+                var timeText = node.Event.OccurredAtUtc.ToLocalTime().ToString("HH:mm", CultureInfo.CurrentCulture);
+                var timeW = TextRenderer.MeasureText(timeText, UiTheme.SmallFont, new Size(int.MaxValue, int.MaxValue), TextFormatFlags.NoPadding).Width;
+                var timeRect = new Rectangle(cardRect.Right - 10 - timeW, cardRect.Y + 8, timeW + 2, 18);
+                TextRenderer.DrawText(g, timeText, UiTheme.SmallFont, timeRect, UiTheme.Ink3, TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);
+
+                var headX = pillRect.Right + 8;
+                var headW = Math.Max(60, timeRect.Left - 8 - headX);
+                var headY = cardRect.Y + 8;
+                var usedHeadH = DrawHeadline(g, node, headX, headY, headW);
+
+                // Row 2: Actor avatar + Name + [CODE] + optional Setup collapse toggle
+                var row2Y = headY + Math.Max(20, usedHeadH) + 5;
+                var actorName = _resolveActor(node.Event.Actor);
+                if (string.IsNullOrWhiteSpace(actorName))
+                {
+                    actorName = "User";
+                }
+
+                var avatarRect = new Rectangle(pillRect.X, row2Y + 1, 16, 16);
+                UiTheme.DrawActorAvatar(g, avatarRect, actorName, UiTheme.MicroBoldFont);
+
+                var curX = avatarRect.Right + 6;
+                var nameSize = TextRenderer.MeasureText(actorName, UiTheme.SmallBoldFont, new Size(int.MaxValue, int.MaxValue), TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix);
+                var maxNameW = Math.Max(40, cardRect.Right - 12 - curX);
+                var nameRect = new Rectangle(curX, row2Y, Math.Min(nameSize.Width + 2, maxNameW), 18);
+                TextRenderer.DrawText(g, actorName, UiTheme.SmallBoldFont, nameRect, UiTheme.Ink2, TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix | TextFormatFlags.NoPadding);
+                curX = nameRect.Right + 5;
+
+                var code = _resolveCode(node.Event.Actor);
+                if (!string.IsNullOrWhiteSpace(code) && curX + 36 < cardRect.Right - 8)
+                {
+                    var codeW = MeasurePillWidth(code, UiTheme.MicroBoldFont);
+                    var codeRect = new Rectangle(curX, row2Y + 1, codeW, 16);
+                    UiTheme.DrawPill(g, codeRect, code, UiTheme.Ink2, UiTheme.NeutralSoft, UiTheme.MicroBoldFont);
+                    curX = codeRect.Right + 6;
+                }
+
+                if (node.SetupChildren.Count > 0 && curX + 70 < cardRect.Right - 8)
+                {
+                    var isExpanded = _expandedSetupIds.Contains(node.Event.ActivityId);
+                    if (!isExpanded)
+                    {
+                        var noteText = Loc.Format("Activity.TimelineSetupCollapsed", node.SetupChildren.Count);
+                        var noteW = TextRenderer.MeasureText(noteText, UiTheme.SmallFont, new Size(int.MaxValue, int.MaxValue), TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix).Width;
+                        var toggleText = $"{Loc.Get("Activity.TimelineExpand")} (+{node.SetupChildren.Count})";
+                        var toggleW = MeasurePillWidth(toggleText, UiTheme.MicroBoldFont);
+                        if (curX + noteW + 8 + toggleW < cardRect.Right - 8)
+                        {
+                            TextRenderer.DrawText(g, noteText, UiTheme.SmallFont, new Rectangle(curX, row2Y, noteW + 2, 18), UiTheme.Ink3, TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix | TextFormatFlags.NoPadding);
+                            curX += noteW + 6;
+                        }
+
+                        var toggleRect = new Rectangle(curX, row2Y + 1, toggleW, 16);
+                        DrawToggleChip(g, toggleRect, toggleText);
+                        _actionHits.Add(new ActionHit { Bounds = toggleRect, AnchorId = node.Event.ActivityId, IsSetupToggle = true });
+                    }
+                    else
+                    {
+                        var hideText = Loc.Get("Activity.TimelineHide");
+                        var hideW = MeasurePillWidth(hideText, UiTheme.MicroBoldFont);
+                        var toggleRect = new Rectangle(curX, row2Y + 1, hideW, 16);
+                        DrawToggleChip(g, toggleRect, hideText);
+                        _actionHits.Add(new ActionHit { Bounds = toggleRect, AnchorId = node.Event.ActivityId, IsSetupToggle = true });
+                    }
+                }
+            }
+
+            private int DrawHeadline(Graphics g, TimelineNodeModel node, int x, int y, int maxWidth)
+            {
+                var ev = node.Event;
+                if (ev.Kind == TeamActivityKind.CommentAdded)
+                {
+                    var tokens = TokenizeMentions((ev.CommentBody ?? string.Empty).Replace("\r", " ").Replace("\n", " ").Trim());
+                    return LayoutWrappedTokens(g, tokens, x, y, maxWidth, paint: true);
+                }
+
+                if (ev.Kind == TeamActivityKind.StatusChanged)
+                {
+                    var prevValid = IssueStatusDisplay.TryParseFlexible(ev.PreviousStatus, out var prevEnum);
+                    var nextValid = IssueStatusDisplay.TryParseFlexible(ev.NewStatus, out var nextEnum);
+                    var prevText = prevValid ? IssueStatusDisplay.GetDisplayName(prevEnum) : FormatStatusName(ev.PreviousStatus);
+                    var nextText = nextValid ? IssueStatusDisplay.GetDisplayName(nextEnum) : FormatStatusName(ev.NewStatus);
+                    var prevFg = prevValid ? UiTheme.GetStatusForeColor(prevEnum) : UiTheme.Ink2;
+                    var prevBg = prevValid ? UiTheme.GetStatusBackColor(prevEnum) : UiTheme.NeutralSoft;
+                    var nextFg = nextValid ? UiTheme.GetStatusForeColor(nextEnum) : UiTheme.BrandDark;
+                    var nextBg = nextValid ? UiTheme.GetStatusBackColor(nextEnum) : UiTheme.BrandSoft;
+
+                    var prevW = MeasurePillWidth(prevText, UiTheme.MicroBoldFont);
+                    var nextW = MeasurePillWidth(nextText, UiTheme.MicroBoldFont);
+                    var curX = x;
+                    var curY = y;
+                    UiTheme.DrawPill(g, new Rectangle(curX, curY, prevW, 18), prevText, prevFg, prevBg, UiTheme.MicroBoldFont);
+                    curX += prevW + 2;
+                    TextRenderer.DrawText(g, "→", UiTheme.SmallBoldFont, new Rectangle(curX, curY, 16, 18), UiTheme.Ink2, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);
+                    curX += 16;
+
+                    if (curX + nextW > x + maxWidth)
+                    {
+                        curX = x;
+                        curY += 22;
+                    }
+
+                    UiTheme.DrawPill(g, new Rectangle(curX, curY, nextW, 18), nextText, nextFg, nextBg, UiTheme.MicroBoldFont);
+                    return curY == y ? 20 : 42;
+                }
+
+                if (ev.Kind == TeamActivityKind.Updated
+                    && (!string.IsNullOrWhiteSpace(ev.FieldChangePreviousValue) || !string.IsNullOrWhiteSpace(ev.FieldChangeNewValue)))
+                {
+                    var fieldLabel = string.IsNullOrWhiteSpace(ev.ChangedFieldsSummary)
+                        ? Loc.Get("Activity.KindUpdated") + ":"
+                        : ev.ChangedFieldsSummary + ":";
+                    var oldText = string.IsNullOrWhiteSpace(ev.FieldChangePreviousValue)
+                        ? (string.Equals(ev.ChangedFieldsSummary, "Assignee", StringComparison.OrdinalIgnoreCase)
+                            ? Loc.Get("Common.Unassigned")
+                            : Loc.Get("Common.NotSet"))
+                        : ev.FieldChangePreviousValue;
+                    var newText = string.IsNullOrWhiteSpace(ev.FieldChangeNewValue)
+                        ? Loc.Get("Common.NotSet")
+                        : ev.FieldChangeNewValue;
+
+                    var curX = x;
+                    var curY = y;
+                    var fW = TextRenderer.MeasureText(fieldLabel, UiTheme.SmallBoldFont, new Size(int.MaxValue, int.MaxValue), TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix).Width;
+                    TextRenderer.DrawText(g, fieldLabel, UiTheme.SmallBoldFont, new Rectangle(curX, curY, Math.Min(fW + 2, maxWidth), 18), UiTheme.Ink, TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix | TextFormatFlags.NoPadding);
+                    curX += fW + 6;
+
+                    var oW = TextRenderer.MeasureText(oldText, UiTheme.SmallFont, new Size(int.MaxValue, int.MaxValue), TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix).Width;
+                    using (var strikeFont = new Font(UiTheme.SmallFont, FontStyle.Strikeout))
+                    {
+                        TextRenderer.DrawText(g, oldText, strikeFont, new Rectangle(curX, curY, Math.Min(oW + 2, Math.Max(20, x + maxWidth - curX)), 18), UiTheme.Ink3, TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix | TextFormatFlags.NoPadding);
+                    }
+                    curX += oW + 2;
+
+                    TextRenderer.DrawText(g, "→", UiTheme.SmallBoldFont, new Rectangle(curX, curY, 16, 18), UiTheme.Ink2, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);
+                    curX += 16;
+
+                    var nW = MeasurePillWidth(newText, UiTheme.MicroBoldFont);
+                    if (curX + nW > x + maxWidth)
+                    {
+                        curX = x;
+                        curY += 22;
+                        nW = Math.Min(nW, maxWidth);
+                    }
+
+                    UiTheme.DrawPill(g, new Rectangle(curX, curY, nW, 18), newText, UiTheme.BrandDark, UiTheme.BrandSoft, UiTheme.MicroBoldFont);
+                    return curY == y ? 20 : 42;
+                }
+
+                var stepText = BuildDisplayHeadlineText(node);
+                var hasBurstToggle = node.BurstChildren.Count > 0;
+                var toggleText = hasBurstToggle
+                    ? Loc.Get(_expandedBurstIds.Contains(ev.ActivityId) ? "Activity.TimelineHide" : "Activity.TimelineExpand")
+                    : string.Empty;
+                var toggleW = hasBurstToggle ? MeasurePillWidth(toggleText, UiTheme.MicroBoldFont) : 0;
+                var textW = Math.Max(48, hasBurstToggle ? maxWidth - toggleW - 6 : maxWidth);
+                var measured = TextRenderer.MeasureText(
+                    stepText,
+                    UiTheme.SmallBoldFont,
+                    new Size(textW, int.MaxValue),
+                    TextFormatFlags.WordBreak | TextFormatFlags.NoPrefix | TextFormatFlags.TextBoxControl);
+                var drawH = Math.Max(18, measured.Height);
+                TextRenderer.DrawText(
+                    g,
+                    stepText,
+                    UiTheme.SmallBoldFont,
+                    new Rectangle(x, y, textW, drawH),
+                    UiTheme.Ink,
+                    TextFormatFlags.WordBreak | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix | TextFormatFlags.TextBoxControl);
+
+                if (hasBurstToggle)
+                {
+                    var chipX = Math.Min(x + Math.Min(measured.Width + 6, textW + 4), x + maxWidth - toggleW);
+                    var toggleRect = new Rectangle(chipX, y + 1, toggleW, 17);
+                    DrawToggleChip(g, toggleRect, toggleText);
+                    _actionHits.Add(new ActionHit { Bounds = toggleRect, AnchorId = ev.ActivityId, IsSetupToggle = false });
+                }
+
+                return drawH;
+            }
+
+            private static void DrawToggleChip(Graphics g, Rectangle rect, string text)
+            {
+                using (var path = UiTheme.CreateRoundedRectangle(rect, rect.Height / 2))
+                using (var bg = new SolidBrush(UiTheme.Surface))
+                using (var pen = new Pen(UiTheme.LineStrong) { DashStyle = DashStyle.Dash })
+                {
+                    g.FillPath(bg, path);
+                    g.DrawPath(pen, path);
+                }
+
+                TextRenderer.DrawText(
+                    g,
+                    text,
+                    UiTheme.MicroBoldFont,
+                    rect,
+                    UiTheme.BrandDark,
+                    TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix | TextFormatFlags.NoPadding);
+            }
+
+            private sealed class TextRunToken
+            {
+                public string Text { get; set; }
+                public bool IsMention { get; set; }
+            }
+
+            private IList<TextRunToken> TokenizeMentions(string text)
+            {
+                var tokens = new List<TextRunToken>();
+                if (string.IsNullOrEmpty(text))
+                {
+                    return tokens;
+                }
+
+                var pos = 0;
+                while (pos < text.Length)
+                {
+                    if (text[pos] == '@')
+                    {
+                        var mentionLen = MatchMemberMentionLength(text, pos);
+                        if (mentionLen <= 1)
+                        {
+                            var end = pos + 1;
+                            while (end < text.Length && !char.IsWhiteSpace(text[end]))
+                            {
+                                end++;
+                            }
+                            mentionLen = end - pos;
+                        }
+
+                        if (mentionLen > 1)
+                        {
+                            tokens.Add(new TextRunToken { Text = text.Substring(pos, mentionLen), IsMention = true });
+                            pos += mentionLen;
+                            continue;
+                        }
+                    }
+
+                    // Consume whitespace or next word
+                    if (char.IsWhiteSpace(text[pos]))
+                    {
+                        var end = pos + 1;
+                        while (end < text.Length && char.IsWhiteSpace(text[end]))
+                        {
+                            end++;
+                        }
+                        tokens.Add(new TextRunToken { Text = text.Substring(pos, end - pos), IsMention = false });
+                        pos = end;
+                    }
+                    else
+                    {
+                        var end = pos + 1;
+                        while (end < text.Length && !char.IsWhiteSpace(text[end]) && text[end] != '@')
+                        {
+                            end++;
+                        }
+                        tokens.Add(new TextRunToken { Text = text.Substring(pos, end - pos), IsMention = false });
+                        pos = end;
+                    }
+                }
+
+                return tokens;
+            }
+
+            private int MatchMemberMentionLength(string text, int atIndex)
+            {
+                var afterAt = text.Substring(atIndex + 1);
+                var best = 0;
+                if (_members != null)
+                {
+                    for (var i = 0; i < _members.Count; i++)
+                    {
+                        var name = _members[i]?.DisplayName;
+                        if (string.IsNullOrWhiteSpace(name) || name.Length <= best)
+                        {
+                            continue;
+                        }
+
+                        if (afterAt.StartsWith(name, StringComparison.OrdinalIgnoreCase))
+                        {
+                            var afterLen = name.Length;
+                            if (afterLen == afterAt.Length || char.IsWhiteSpace(afterAt[afterLen]) || afterAt[afterLen] == ',' || afterAt[afterLen] == ')')
+                            {
+                                best = 1 + afterLen;
+                            }
+                        }
+                    }
+                }
+
+                return best;
+            }
+
+            private static int LayoutWrappedTokens(Graphics g, IList<TextRunToken> tokens, int startX, int startY, int maxWidth, bool paint)
+            {
+                if (tokens == null || tokens.Count == 0)
+                {
+                    return 18;
+                }
+
+                const int lineH = 20;
+                var curX = startX;
+                var curY = startY;
+                for (var i = 0; i < tokens.Count; i++)
+                {
+                    var tok = tokens[i];
+                    var raw = tok.Text;
+                    if (curX == startX && string.IsNullOrWhiteSpace(raw))
+                    {
+                        continue;
+                    }
+
+                    var font = tok.IsMention ? UiTheme.SmallBoldFont : UiTheme.SmallBoldFont;
+                    var measuredW = TextRenderer.MeasureText(raw, font, new Size(int.MaxValue, int.MaxValue), TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix).Width;
+                    var tokenW = tok.IsMention ? measuredW + 8 : measuredW;
+
+                    if (curX > startX && curX + tokenW > startX + maxWidth)
+                    {
+                        curX = startX;
+                        curY += lineH;
+                        if (string.IsNullOrWhiteSpace(raw))
+                        {
+                            continue;
+                        }
+                    }
+
+                    if (paint && g != null)
+                    {
+                        if (tok.IsMention)
+                        {
+                            var pillRect = new Rectangle(curX, curY + 1, Math.Min(tokenW, maxWidth), 17);
+                            using (var p = UiTheme.CreateRoundedRectangle(pillRect, 3))
+                            using (var bg = new SolidBrush(UiTheme.BrandSoft))
+                            {
+                                g.FillPath(bg, p);
+                            }
+                            TextRenderer.DrawText(g, raw, font, pillRect, UiTheme.BrandDark, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix | TextFormatFlags.NoPadding);
+                        }
+                        else
+                        {
+                            var drawW = Math.Min(tokenW + 2, startX + maxWidth - curX);
+                            TextRenderer.DrawText(g, raw, font, new Rectangle(curX, curY, Math.Max(4, drawW), lineH), UiTheme.Ink, TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix | TextFormatFlags.NoPadding);
+                        }
+                    }
+
+                    curX += tokenW;
+                }
+
+                return (curY - startY) + lineH;
+            }
+
+            private static int MeasurePillWidth(string text, Font font)
+            {
+                var w = TextRenderer.MeasureText(text ?? string.Empty, font, new Size(int.MaxValue, int.MaxValue), TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix).Width;
+                return Math.Max(26, w + 12);
+            }
+
+            protected override void OnMouseMove(MouseEventArgs e)
+            {
+                base.OnMouseMove(e);
+                var hit = FindHit(e.Location);
+                Cursor = hit != null ? Cursors.Hand : Cursors.Default;
+            }
+
+            protected override void OnMouseClick(MouseEventArgs e)
+            {
+                base.OnMouseClick(e);
+                var hit = FindHit(e.Location);
+                if (hit == null)
+                {
+                    return;
+                }
+
+                var set = hit.IsSetupToggle ? _expandedSetupIds : _expandedBurstIds;
+                if (!set.Add(hit.AnchorId))
+                {
+                    set.Remove(hit.AnchorId);
+                }
+
+                RebuildGroups();
+                TimelineHeightChanged?.Invoke(this, EventArgs.Empty);
+                Invalidate();
+            }
+
+            private ActionHit FindHit(Point pt)
+            {
+                for (var i = 0; i < _actionHits.Count; i++)
+                {
+                    if (_actionHits[i].Bounds.Contains(pt))
+                    {
+                        return _actionHits[i];
+                    }
+                }
+                return null;
+            }
         }
     }
 }
