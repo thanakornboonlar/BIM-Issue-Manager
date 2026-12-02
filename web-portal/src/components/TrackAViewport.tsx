@@ -38,6 +38,19 @@ interface ScreenPin {
   visible: boolean;
 }
 
+interface ViewportContextMenu {
+  x: number;
+  y: number;
+  targetLabel: string | null;
+  targetElementKey: string | null;
+  focusPoint: THREE.Vector3 | null;
+}
+
+function makeElementKey(modelId?: string, expressId?: number): string | null {
+  if (expressId == null) return null;
+  return `${modelId || "demo-federated"}:${expressId}`;
+}
+
 const PIN_COLOR_HEX: Record<string, string> = {
   Open: "#B42318",
   InProgress: "#0F6CBD",
@@ -184,11 +197,12 @@ export default function TrackAViewport({
   });
   const [sectionBoxOn, setSectionBoxOn] = useState(false);
   const [isolateOn, setIsolateOn] = useState(false);
-  const [navPreset, setNavPreset] = useState<"revit_cad" | "sketchup">("revit_cad");
-  const [activeTool, setActiveTool] = useState<"select" | "orbit" | "pan" | "measure">("select");
+  const [measureOn, setMeasureOn] = useState(false);
   const [measurePts, setMeasurePts] = useState<THREE.Vector3[]>([]);
   const [measureDistM, setMeasureDistM] = useState<number | null>(null);
   const [pickedElement, setPickedElement] = useState<IfcElementIndexEntry | null>(null);
+  const [hiddenElementKeys, setHiddenElementKeys] = useState<string[]>([]);
+  const [contextMenu, setContextMenu] = useState<ViewportContextMenu | null>(null);
   const [elementIndex, setElementIndex] = useState<IfcElementIndexEntry[]>([]);
   const [loadingMsg, setLoadingMsg] = useState("");
   const [screenPins, setScreenPins] = useState<ScreenPin[]>([]);
@@ -198,12 +212,81 @@ export default function TrackAViewport({
   issuesRef.current = issues;
   const originRef = useRef(originOffset);
   originRef.current = originOffset;
-  const navPresetRef = useRef(navPreset);
-  navPresetRef.current = navPreset;
-  const activeToolRef = useRef(activeTool);
-  activeToolRef.current = activeTool;
+  const pickedElementRef = useRef<IfcElementIndexEntry | null>(null);
+  pickedElementRef.current = pickedElement;
+  const contextMenuRef = useRef<ViewportContextMenu | null>(null);
+  contextMenuRef.current = contextMenu;
+  const contextMenuElRef = useRef<HTMLDivElement | null>(null);
   const lastMiddleDownRef = useRef<number>(0);
   const leftDownPosRef = useRef<{ x: number; y: number } | null>(null);
+  const rightDownPosRef = useRef<{ x: number; y: number } | null>(null);
+  const selectedMeshCenterRef = useRef<THREE.Vector3 | null>(null);
+  const pivotMarkerRef = useRef<THREE.Mesh | null>(null);
+  const pressedKeysRef = useRef<Set<string>>(new Set());
+
+  const selectHitObject = useCallback(
+    (hit: THREE.Intersection): { element: IfcElementIndexEntry | null; center: THREE.Vector3 } => {
+      const ud = hit.object.userData as {
+        expressId?: number;
+        revitElementId?: string;
+        ifcType?: string;
+        name?: string;
+        discipline?: string;
+        modelId?: string;
+      };
+      const box = new THREE.Box3().setFromObject(hit.object);
+      const center = new THREE.Vector3();
+      if (!box.isEmpty()) {
+        box.getCenter(center);
+      } else {
+        center.copy(hit.point);
+      }
+      selectedMeshCenterRef.current = center.clone();
+
+      if (ud.expressId != null) {
+        const entry: IfcElementIndexEntry = {
+          expressId: ud.expressId,
+          revitElementId: ud.revitElementId || undefined,
+          ifcType: ud.ifcType || "IfcProduct",
+          name: ud.name || undefined,
+          discipline: ud.discipline || "AR",
+          modelId: ud.modelId || "demo-federated",
+        };
+        setPickedElement(entry);
+        return { element: entry, center };
+      }
+
+      return { element: pickedElementRef.current, center };
+    },
+    []
+  );
+
+  const handleResetView = useCallback(() => {
+    if (measureGroupRef.current) measureGroupRef.current.clear();
+    setMeasurePts([]);
+    setMeasureDistM(null);
+    setMeasureOn(false);
+    setIsolateOn(false);
+    setSectionBoxOn(false);
+    setHiddenElementKeys([]);
+    setPickedElement(null);
+    selectedMeshCenterRef.current = null;
+    setContextMenu(null);
+  }, []);
+
+  const handleHideElement = useCallback((elementKey: string | null) => {
+    if (!elementKey) {
+      setContextMenu(null);
+      return;
+    }
+    setHiddenElementKeys((prev) => (prev.includes(elementKey) ? prev : [...prev, elementKey]));
+    const cur = pickedElementRef.current;
+    if (cur && makeElementKey(cur.modelId, cur.expressId) === elementKey) {
+      setPickedElement(null);
+      selectedMeshCenterRef.current = null;
+    }
+    setContextMenu(null);
+  }, []);
 
   const raycastSurfaceAtClient = useCallback((clientX: number, clientY: number) => {
     const renderer = rendererRef.current;
@@ -310,7 +393,7 @@ export default function TrackAViewport({
     controls.mouseButtons = {
       LEFT: null,
       MIDDLE: THREE.MOUSE.PAN,
-      RIGHT: THREE.MOUSE.ROTATE,
+      RIGHT: THREE.MOUSE.PAN,
     };
     controls.target.set(11, 2.0, -8);
     controls.update();
@@ -318,13 +401,23 @@ export default function TrackAViewport({
 
     const dom = renderer.domElement;
 
+    const showPivotAt = (pt: THREE.Vector3) => {
+      if (!pivotMarkerRef.current) return;
+      pivotMarkerRef.current.position.copy(pt);
+      pivotMarkerRef.current.visible = true;
+    };
+
+    const hidePivot = () => {
+      if (pivotMarkerRef.current) {
+        pivotMarkerRef.current.visible = false;
+      }
+    };
+
     const onPointerDownCapture = (e: PointerEvent) => {
+      setContextMenu(null);
+
       if (e.button === 0) {
         leftDownPosRef.current = { x: e.clientX, y: e.clientY };
-        if (activeToolRef.current === "orbit") {
-          const hit = raycastSurfaceAtClient(e.clientX, e.clientY);
-          if (hit) controls.target.copy(hit.point);
-        }
         return;
       }
 
@@ -334,39 +427,47 @@ export default function TrackAViewport({
         if (now - lastMiddleDownRef.current < 320) {
           lastMiddleDownRef.current = 0;
           e.stopPropagation();
-          if (navPresetRef.current === "revit_cad") {
-            handleZoomExtents();
-          } else {
-            const hit = raycastSurfaceAtClient(e.clientX, e.clientY);
-            if (hit) {
-              const offset = camera.position.clone().sub(controls.target);
-              controls.target.copy(hit.point);
-              camera.position.copy(hit.point).add(offset);
-              controls.update();
-            } else {
-              handleZoomExtents();
-            }
-          }
+          hidePivot();
+          handleZoomExtents();
           return;
         }
         lastMiddleDownRef.current = now;
 
-        const middleRotate =
-          navPresetRef.current === "revit_cad" ? e.shiftKey : !e.shiftKey;
-        controls.mouseButtons.MIDDLE = middleRotate
-          ? THREE.MOUSE.ROTATE
-          : THREE.MOUSE.PAN;
-        if (middleRotate) {
-          const hit = raycastSurfaceAtClient(e.clientX, e.clientY);
-          if (hit) controls.target.copy(hit.point);
+        // OrbitControls natively flips MIDDLE (MOUSE.PAN) -> ROTATE when shiftKey is held!
+        // Never mutate controls.mouseButtons.MIDDLE to ROTATE on shiftKey, or OrbitControls double-flips back to PAN.
+        if (e.shiftKey) {
+          if (selectedMeshCenterRef.current) {
+            controls.target.copy(selectedMeshCenterRef.current);
+            showPivotAt(selectedMeshCenterRef.current);
+          } else {
+            const hit = raycastSurfaceAtClient(e.clientX, e.clientY);
+            if (hit) {
+              controls.target.copy(hit.point);
+              showPivotAt(hit.point);
+            } else {
+              showPivotAt(controls.target);
+            }
+          }
         }
         return;
       }
 
       if (e.button === 2) {
-        if (navPresetRef.current === "revit_cad") {
-          const hit = raycastSurfaceAtClient(e.clientX, e.clientY);
-          if (hit) controls.target.copy(hit.point);
+        rightDownPosRef.current = { x: e.clientX, y: e.clientY };
+        // OrbitControls natively flips RIGHT (MOUSE.PAN) -> ROTATE when shiftKey is held.
+        if (e.shiftKey) {
+          if (selectedMeshCenterRef.current) {
+            controls.target.copy(selectedMeshCenterRef.current);
+            showPivotAt(selectedMeshCenterRef.current);
+          } else {
+            const hit = raycastSurfaceAtClient(e.clientX, e.clientY);
+            if (hit) {
+              controls.target.copy(hit.point);
+              showPivotAt(hit.point);
+            } else {
+              showPivotAt(controls.target);
+            }
+          }
         }
       }
     };
@@ -377,14 +478,68 @@ export default function TrackAViewport({
     const onAuxClick = (e: MouseEvent) => {
       if (e.button === 1) e.preventDefault();
     };
+    const onWheelCloseMenu = () => {
+      setContextMenu(null);
+    };
     const onContextMenu = (e: MouseEvent) => {
       e.preventDefault();
+      hidePivot();
+
+      const downPos = rightDownPosRef.current;
+      rightDownPosRef.current = null;
+      if (downPos) {
+        const moved = Math.hypot(e.clientX - downPos.x, e.clientY - downPos.y);
+        if (moved > 5) return;
+      }
+
+      const hit = raycastSurfaceAtClient(e.clientX, e.clientY);
+      let targetEl = pickedElementRef.current;
+      let focusPt = selectedMeshCenterRef.current?.clone() ?? null;
+      if (hit) {
+        const sel = selectHitObject(hit);
+        targetEl = sel.element;
+        focusPt = sel.center.clone();
+      }
+
+      const rect = container.getBoundingClientRect();
+      const menuW = 236;
+      const menuH = 310;
+      const rawX = e.clientX - rect.left;
+      const rawY = e.clientY - rect.top;
+      const x = Math.max(8, Math.min(rawX, Math.max(8, rect.width - menuW - 8)));
+      const y = Math.max(8, Math.min(rawY, Math.max(8, rect.height - menuH - 8)));
+
+      const targetLabel = targetEl
+        ? `#${targetEl.revitElementId ?? targetEl.expressId} · ${targetEl.ifcType}`
+        : null;
+      const targetElementKey = targetEl ? makeElementKey(targetEl.modelId, targetEl.expressId) : null;
+
+      setContextMenu({
+        x,
+        y,
+        targetLabel,
+        targetElementKey,
+        focusPoint: focusPt,
+      });
     };
 
     dom.addEventListener("pointerdown", onPointerDownCapture, { capture: true });
     dom.addEventListener("mousedown", onMouseDownBlockMiddle);
     dom.addEventListener("auxclick", onAuxClick);
+    dom.addEventListener("wheel", onWheelCloseMenu, { passive: true });
     dom.addEventListener("contextmenu", onContextMenu);
+    window.addEventListener("pointerup", hidePivot);
+    window.addEventListener("blur", hidePivot);
+
+    // Navisworks Green Orbit Pivot Sphere Indicator
+    const pivotSphere = new THREE.Mesh(
+      new THREE.SphereGeometry(0.16, 16, 16),
+      new THREE.MeshBasicMaterial({ color: 0x16a34a, depthTest: false })
+    );
+    pivotSphere.renderOrder = 999;
+    pivotSphere.visible = false;
+    scene.add(pivotSphere);
+    pivotMarkerRef.current = pivotSphere;
 
     // Lighting + Reference CAD Grid
     const hemi = new THREE.HemisphereLight(0xffffff, 0x94a3b8, 1.05);
@@ -423,8 +578,46 @@ export default function TrackAViewport({
     });
     resizeObserver.observe(container);
 
+    const walkForward = new THREE.Vector3();
+    const walkRight = new THREE.Vector3();
+    const walkUp = new THREE.Vector3(0, 1, 0);
+
     const animate = () => {
       animRef.current = requestAnimationFrame(animate);
+
+      // Navisworks Walk / Fly via WASD / QE / Arrow Keys
+      const keys = pressedKeysRef.current;
+      if (keys.size > 0) {
+        const speed = 0.16;
+        camera.getWorldDirection(walkForward);
+        walkForward.y = 0;
+        if (walkForward.lengthSq() > 1e-6) {
+          walkForward.normalize();
+        } else {
+          walkForward.set(0, 0, -1);
+        }
+        walkRight.crossVectors(walkForward, walkUp).normalize();
+
+        const move = new THREE.Vector3();
+        if (keys.has("KeyW") || keys.has("ArrowUp")) move.addScaledVector(walkForward, speed);
+        if (keys.has("KeyS") || keys.has("ArrowDown")) move.addScaledVector(walkForward, -speed);
+        if (keys.has("KeyD") || keys.has("ArrowRight")) move.addScaledVector(walkRight, speed);
+        if (keys.has("KeyA") || keys.has("ArrowLeft")) move.addScaledVector(walkRight, -speed);
+        if (keys.has("KeyE") || keys.has("PageUp")) move.y += speed;
+        if (keys.has("KeyQ") || keys.has("PageDown")) move.y -= speed;
+
+        if (move.lengthSq() > 0) {
+          camera.position.add(move);
+          controls.target.add(move);
+        }
+      }
+
+      if (pivotMarkerRef.current?.visible) {
+        const dist = camera.position.distanceTo(pivotMarkerRef.current.position);
+        const s = Math.max(0.5, Math.min(4.0, dist * 0.065));
+        pivotMarkerRef.current.scale.setScalar(s);
+      }
+
       controls.update();
       renderer.render(scene, camera);
       projectPinsToScreen();
@@ -437,33 +630,48 @@ export default function TrackAViewport({
       dom.removeEventListener("pointerdown", onPointerDownCapture, { capture: true });
       dom.removeEventListener("mousedown", onMouseDownBlockMiddle);
       dom.removeEventListener("auxclick", onAuxClick);
+      dom.removeEventListener("wheel", onWheelCloseMenu);
       dom.removeEventListener("contextmenu", onContextMenu);
+      window.removeEventListener("pointerup", hidePivot);
+      window.removeEventListener("blur", hidePivot);
       controls.dispose();
       renderer.dispose();
       if (renderer.domElement.parentNode === container) {
         container.removeChild(renderer.domElement);
       }
     };
-  }, [projectPinsToScreen, raycastSurfaceAtClient, handleZoomExtents]);
+  }, [projectPinsToScreen, raycastSurfaceAtClient, handleZoomExtents, selectHitObject]);
 
-  // Sync mouse button mapping with selected Nav Preset + Left-click Tool
+  // Dismiss context menu when clicking outside the menu container
   useEffect(() => {
-    const ctrl = controlsRef.current;
-    if (!ctrl) return;
-    ctrl.mouseButtons = {
-      LEFT:
-        activeTool === "orbit"
-          ? THREE.MOUSE.ROTATE
-          : activeTool === "pan"
-            ? THREE.MOUSE.PAN
-            : null,
-      MIDDLE: navPreset === "revit_cad" ? THREE.MOUSE.PAN : THREE.MOUSE.ROTATE,
-      RIGHT: navPreset === "revit_cad" ? THREE.MOUSE.ROTATE : THREE.MOUSE.PAN,
+    if (!contextMenu) return;
+    const onOutsidePointerDown = (e: PointerEvent) => {
+      if (contextMenuElRef.current && contextMenuElRef.current.contains(e.target as Node)) {
+        return;
+      }
+      setContextMenu(null);
     };
-  }, [navPreset, activeTool]);
+    window.addEventListener("pointerdown", onOutsidePointerDown);
+    return () => window.removeEventListener("pointerdown", onOutsidePointerDown);
+  }, [contextMenu]);
 
-  // SketchUp / Revit keyboard shortcuts (Space, O, H, T, Shift+Z, Escape)
+  // Navisworks keyboard navigation (WASD/QE/Arrows Walk, Home Fit, B Section Box, I Isolate, M Measure, Esc Reset)
   useEffect(() => {
+    const WALK_CODES = new Set([
+      "KeyW",
+      "KeyA",
+      "KeyS",
+      "KeyD",
+      "KeyQ",
+      "KeyE",
+      "ArrowUp",
+      "ArrowDown",
+      "ArrowLeft",
+      "ArrowRight",
+      "PageUp",
+      "PageDown",
+    ]);
+
     const onKeyDown = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null;
       if (
@@ -476,44 +684,61 @@ export default function TrackAViewport({
         return;
       }
 
-      if (e.code === "Space") {
-        e.preventDefault();
-        setActiveTool("select");
+      if (WALK_CODES.has(e.code)) {
+        if (e.code.startsWith("Arrow") || e.code.startsWith("Page")) e.preventDefault();
+        pressedKeysRef.current.add(e.code);
         return;
       }
 
-      const keyLower = e.key.toLowerCase();
-      if (e.shiftKey && keyLower === "z") {
+      if (e.key === "Home") {
         e.preventDefault();
         handleZoomExtents();
         return;
       }
-      if (!e.ctrlKey && !e.metaKey && !e.altKey) {
-        if (keyLower === "o") {
-          setActiveTool("orbit");
-          return;
-        }
-        if (keyLower === "h") {
-          setActiveTool("pan");
-          return;
-        }
-        if (keyLower === "t") {
-          setActiveTool("measure");
-          return;
-        }
-      }
+
       if (e.key === "Escape") {
-        if (measureGroupRef.current) measureGroupRef.current.clear();
-        setMeasurePts([]);
-        setMeasureDistM(null);
-        setIsolateOn(false);
-        setActiveTool("select");
+        if (contextMenuRef.current) {
+          setContextMenu(null);
+          return;
+        }
+        handleResetView();
+        return;
+      }
+
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
+      const keyLower = e.key.toLowerCase();
+      if (keyLower === "b") {
+        setSectionBoxOn((v) => !v);
+      } else if (keyLower === "i") {
+        setIsolateOn((v) => !v);
+      } else if (keyLower === "m") {
+        setMeasureOn((v) => {
+          if (v && measureGroupRef.current) {
+            measureGroupRef.current.clear();
+            setMeasurePts([]);
+            setMeasureDistM(null);
+          }
+          return !v;
+        });
       }
     };
 
+    const onKeyUp = (e: KeyboardEvent) => {
+      pressedKeysRef.current.delete(e.code);
+    };
+    const onBlur = () => {
+      pressedKeysRef.current.clear();
+    };
+
     window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [handleZoomExtents]);
+    window.addEventListener("keyup", onKeyUp);
+    window.addEventListener("blur", onBlur);
+    return () => {
+      window.removeEventListener("keydown", onKeyDown);
+      window.removeEventListener("keyup", onKeyUp);
+      window.removeEventListener("blur", onBlur);
+    };
+  }, [handleZoomExtents, handleResetView]);
 
   // Sync Layer Visibility, Isolate/X-Ray, and 6-Plane Section Box
   useEffect(() => {
@@ -523,6 +748,7 @@ export default function TrackAViewport({
     if (!modelsRoot || !scene || !renderer) return;
 
     const modelVis = new Map(federatedModels.map((m) => [m.id, m.visible]));
+    const hiddenSet = new Set(hiddenElementKeys);
     const targetRefIds = new Set(
       (selectedIssue?.elementRefs ?? []).map((r) => String(r.elementId))
     );
@@ -543,7 +769,11 @@ export default function TrackAViewport({
       let halfY = 2.8;
       let halfZ = 3.2;
 
-      if (selectedIssue?.pinMetersX != null && selectedIssue?.pinMetersY != null) {
+      if (pickedElement && selectedMeshCenterRef.current) {
+        cx = selectedMeshCenterRef.current.x;
+        cy = selectedMeshCenterRef.current.y;
+        cz = selectedMeshCenterRef.current.z;
+      } else if (selectedIssue?.pinMetersX != null && selectedIssue?.pinMetersY != null) {
         const p3 = bimMetersToThree(
           { x: selectedIssue.pinMetersX, y: selectedIssue.pinMetersY, z: selectedIssue.pinMetersZ ?? 2.5 },
           originOffset
@@ -585,13 +815,18 @@ export default function TrackAViewport({
       };
       const discOk = ud.discipline ? activeDisciplines[ud.discipline] !== false : true;
       const modOk = ud.modelId && modelVis.has(ud.modelId) ? modelVis.get(ud.modelId) !== false : true;
-      obj.visible = discOk && modOk;
+      const elemKey = makeElementKey(ud.modelId, ud.expressId);
+      const notHidden = elemKey ? !hiddenSet.has(elemKey) : true;
+      obj.visible = discOk && modOk && notHidden;
 
       const origMat = ud.origMaterial;
       if (!origMat) return;
 
+      const isPicked = Boolean(
+        pickedElement && pickedElement.expressId === ud.expressId && pickedElement.modelId === ud.modelId
+      );
       const isTarget =
-        (pickedElement && pickedElement.expressId === ud.expressId && pickedElement.modelId === ud.modelId) ||
+        isPicked ||
         (ud.revitElementId && targetRefIds.has(ud.revitElementId)) ||
         (ud.expressId != null && targetRefIds.has(String(ud.expressId)));
 
@@ -614,6 +849,13 @@ export default function TrackAViewport({
           });
           obj.material = ghost;
         }
+      } else if (isPicked) {
+        obj.material = new THREE.MeshStandardMaterial({
+          color: 0x0f6cbd,
+          emissive: 0x0b5aa0,
+          emissiveIntensity: 0.22,
+          clippingPlanes: activePlanes,
+        });
       } else {
         if (origMat instanceof THREE.MeshStandardMaterial || origMat instanceof THREE.MeshLambertMaterial) {
           origMat.clippingPlanes = activePlanes;
@@ -622,7 +864,7 @@ export default function TrackAViewport({
         obj.material = origMat;
       }
     });
-  }, [activeDisciplines, federatedModels, sectionBoxOn, isolateOn, selectedIssue, pickedElement, originOffset, activeRoomCutId, selectedRoom]);
+  }, [activeDisciplines, federatedModels, hiddenElementKeys, sectionBoxOn, isolateOn, selectedIssue, pickedElement, originOffset, activeRoomCutId, selectedRoom]);
 
   // Helper: Focus Camera on Selected Issue or Preset
   const flyToPoint = (target: THREE.Vector3, offset: THREE.Vector3) => {
@@ -632,6 +874,32 @@ export default function TrackAViewport({
     ctrl.target.copy(target);
     cam.position.copy(target).add(offset);
     ctrl.update();
+  };
+
+  const handleFocusElement = (targetElementKey: string | null, fallbackPoint: THREE.Vector3 | null) => {
+    const modelsRoot = modelsRootRef.current;
+    if (targetElementKey && modelsRoot) {
+      const box = new THREE.Box3();
+      modelsRoot.traverse((obj) => {
+        if (!(obj instanceof THREE.Mesh) || !obj.visible) return;
+        const ud = obj.userData as { modelId?: string; expressId?: number };
+        if (makeElementKey(ud.modelId, ud.expressId) === targetElementKey) {
+          box.expandByObject(obj);
+        }
+      });
+      if (!box.isEmpty()) {
+        const center = new THREE.Vector3();
+        const size = new THREE.Vector3();
+        box.getCenter(center);
+        box.getSize(size);
+        const dist = Math.max(size.x, size.y, size.z, 3.5) * 1.4;
+        flyToPoint(center, new THREE.Vector3(dist * 0.8, dist * 0.55, dist * 0.8));
+        return;
+      }
+    }
+    if (fallbackPoint) {
+      flyToPoint(fallbackPoint, new THREE.Vector3(4.5, 3.2, 4.5));
+    }
   };
 
   const handleFocusIssue = () => {
@@ -879,7 +1147,6 @@ export default function TrackAViewport({
 
   const handleCanvasClick = (e: React.MouseEvent<HTMLDivElement>) => {
     if (e.button !== 0) return;
-    if (activeTool !== "select" && activeTool !== "measure") return;
 
     if (leftDownPosRef.current) {
       const moved = Math.hypot(
@@ -890,9 +1157,15 @@ export default function TrackAViewport({
     }
 
     const hit = raycastSurfaceAtClient(e.clientX, e.clientY);
-    if (!hit) return;
+    if (!hit) {
+      if (!measureOn) {
+        setPickedElement(null);
+        selectedMeshCenterRef.current = null;
+      }
+      return;
+    }
 
-    if (activeTool === "measure" && measureGroupRef.current) {
+    if (measureOn && measureGroupRef.current) {
       const pt = hit.point.clone();
       const nextPts = measurePts.length >= 2 ? [pt] : [...measurePts, pt];
       setMeasurePts(nextPts);
@@ -918,24 +1191,7 @@ export default function TrackAViewport({
       return;
     }
 
-    const ud = hit.object.userData as {
-      expressId?: number;
-      revitElementId?: string;
-      ifcType?: string;
-      name?: string;
-      discipline?: string;
-      modelId?: string;
-    };
-    if (ud.expressId != null) {
-      setPickedElement({
-        expressId: ud.expressId,
-        revitElementId: ud.revitElementId || undefined,
-        ifcType: ud.ifcType || "IfcProduct",
-        name: ud.name || undefined,
-        discipline: ud.discipline || "AR",
-        modelId: ud.modelId || "demo-federated",
-      });
-    }
+    selectHitObject(hit);
   };
 
   const handleCaptureSnapshot = () => {
@@ -977,42 +1233,6 @@ export default function TrackAViewport({
         </div>
 
         <div className="flex flex-wrap items-center gap-1.5">
-          {/* Navigation Mode Toggle: Revit/CAD vs SketchUp */}
-          <div className="flex overflow-hidden rounded border border-bim-lineStrong bg-bim-surface">
-            <button
-              type="button"
-              onClick={() => setNavPreset("revit_cad")}
-              title={
-                isTH
-                  ? "Revit / CAD: ปุ่มกลาง=Pan · Shift+กลาง/ขวา=Orbit · ซ้าย=Select"
-                  : "Revit / CAD: Middle=Pan · Shift+Mid/Right=Orbit · Left=Select"
-              }
-              className={`h-7 px-2 text-[10.5px] font-bold ${
-                navPreset === "revit_cad"
-                  ? "bg-bim-brandSoft text-bim-brandDark"
-                  : "text-bim-ink2 hover:bg-bim-surfaceAlt"
-              }`}
-            >
-              🖱 Revit/CAD
-            </button>
-            <button
-              type="button"
-              onClick={() => setNavPreset("sketchup")}
-              title={
-                isTH
-                  ? "SketchUp: ปุ่มกลาง=Orbit · Shift+กลาง/ขวา=Pan · ซ้าย=Select"
-                  : "SketchUp: Middle=Orbit · Shift+Mid/Right=Pan · Left=Select"
-              }
-              className={`h-7 border-l border-bim-lineStrong px-2 text-[10.5px] font-bold ${
-                navPreset === "sketchup"
-                  ? "bg-bim-brandSoft text-bim-brandDark"
-                  : "text-bim-ink2 hover:bg-bim-surfaceAlt"
-              }`}
-            >
-              🖱 SketchUp
-            </button>
-          </div>
-
           {!isReadOnly && (
             <label className="inline-flex h-7 cursor-pointer items-center gap-1 rounded border border-bim-lineStrong bg-bim-surface px-2 text-[11px] font-semibold text-bim-ink hover:bg-bim-surfaceAlt">
               📦 {isTH ? "เปิดไฟล์ .ifc / .bimfrag" : "Load .ifc / .bimfrag"}
@@ -1022,24 +1242,54 @@ export default function TrackAViewport({
           <button
             type="button"
             onClick={() => setSectionBoxOn(!sectionBoxOn)}
+            title="Section Box (B)"
             className={`h-7 rounded border px-2 text-[11px] font-semibold ${
               sectionBoxOn
                 ? "border-bim-brand bg-bim-brandSoft text-bim-brandDark"
                 : "border-bim-lineStrong bg-bim-surface text-bim-ink2"
             }`}
           >
-            ✂ Section ±3m
+            ✂ Section Box (B)
           </button>
           <button
             type="button"
             onClick={() => setIsolateOn(!isolateOn)}
+            title="Isolate / Hide Unselected (I / Reset: Esc)"
             className={`h-7 rounded border px-2 text-[11px] font-semibold ${
               isolateOn
                 ? "border-bim-brand bg-bim-brandSoft text-bim-brandDark"
                 : "border-bim-lineStrong bg-bim-surface text-bim-ink2"
             }`}
           >
-            🎯 Isolate
+            🎯 Isolate (I)
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              const next = !measureOn;
+              setMeasureOn(next);
+              if (!next && measureGroupRef.current) {
+                measureGroupRef.current.clear();
+                setMeasurePts([]);
+                setMeasureDistM(null);
+              }
+            }}
+            title="Measure Point-to-Point (M)"
+            className={`h-7 rounded border px-2 text-[11px] font-semibold ${
+              measureOn
+                ? "border-bim-warn bg-bim-warnSoft text-bim-warn"
+                : "border-bim-lineStrong bg-bim-surface text-bim-ink2"
+            }`}
+          >
+            📏 Measure (M)
+          </button>
+          <button
+            type="button"
+            onClick={handleZoomExtents}
+            title="Zoom All (Home or Double-Click Middle)"
+            className="h-7 rounded border border-bim-lineStrong bg-bim-surface px-2 text-[11px] font-semibold text-bim-ink2 hover:bg-bim-surfaceAlt"
+          >
+            ⛶ Zoom All (Home)
           </button>
           {!isReadOnly && selectedIssue && (
             <button
@@ -1053,7 +1303,7 @@ export default function TrackAViewport({
         </div>
       </div>
 
-      {/* Discipline + Tool Shortcuts + Camera Strip */}
+      {/* Discipline + Camera Strip */}
       <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-bim-line bg-white px-3 py-1.5 text-[11px]">
         <div className="flex flex-wrap items-center gap-1">
           {["AR", "ST", "MEP", "HVAC", "FP"].map((d) => (
@@ -1085,91 +1335,35 @@ export default function TrackAViewport({
               {m.visible ? "👁" : "🚫"} {m.name}
             </button>
           ))}
+          {hiddenElementKeys.length > 0 && (
+            <button
+              type="button"
+              onClick={() => setHiddenElementKeys([])}
+              title={isTH ? "แสดงชิ้นงานที่ถูกซ่อนทั้งหมด (Esc)" : "Unhide all hidden elements (Esc)"}
+              className="rounded border border-bim-warn bg-bim-warnSoft px-2 py-0.5 text-[10px] font-bold text-bim-warn hover:bg-bim-surfaceAlt"
+            >
+              👁 {isTH ? "แสดงที่ซ่อนทั้งหมด" : "Unhide All"} ({hiddenElementKeys.length})
+            </button>
+          )}
         </div>
 
         <div className="flex flex-wrap items-center gap-1">
-          {/* Left-click Tool Selector with Keyboard Shortcuts */}
-          <button
-            type="button"
-            onClick={() => setActiveTool("select")}
-            title="Select Tool (Space)"
-            className={`rounded border px-2 py-0.5 text-[10px] font-bold ${
-              activeTool === "select"
-                ? "border-bim-brand bg-bim-brandSoft text-bim-brandDark"
-                : "border-bim-lineStrong hover:bg-bim-surfaceAlt"
-            }`}
-          >
-            🖱 Select (Space)
-          </button>
-          <button
-            type="button"
-            onClick={() => setActiveTool("orbit")}
-            title="Orbit Tool (O)"
-            className={`rounded border px-2 py-0.5 text-[10px] font-bold ${
-              activeTool === "orbit"
-                ? "border-bim-brand bg-bim-brandSoft text-bim-brandDark"
-                : "border-bim-lineStrong hover:bg-bim-surfaceAlt"
-            }`}
-          >
-            🔄 Orbit (O)
-          </button>
-          <button
-            type="button"
-            onClick={() => setActiveTool("pan")}
-            title="Pan Tool (H)"
-            className={`rounded border px-2 py-0.5 text-[10px] font-bold ${
-              activeTool === "pan"
-                ? "border-bim-brand bg-bim-brandSoft text-bim-brandDark"
-                : "border-bim-lineStrong hover:bg-bim-surfaceAlt"
-            }`}
-          >
-            ✋ Pan (H)
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              const next = activeTool === "measure" ? "select" : "measure";
-              setActiveTool(next);
-              if (next === "select" && measureGroupRef.current) {
-                measureGroupRef.current.clear();
-                setMeasurePts([]);
-                setMeasureDistM(null);
-              }
-            }}
-            title="Tape Measure Tool (T)"
-            className={`rounded border px-2 py-0.5 text-[10px] font-bold ${
-              activeTool === "measure"
-                ? "border-bim-warn bg-bim-warnSoft text-bim-warn"
-                : "border-bim-lineStrong hover:bg-bim-surfaceAlt"
-            }`}
-          >
-            📏 Measure (T)
-          </button>
-          <button
-            type="button"
-            onClick={handleZoomExtents}
-            title="Zoom Extents (Shift+Z)"
-            className="rounded border border-bim-lineStrong px-2 py-0.5 text-[10px] font-semibold hover:bg-bim-surfaceAlt"
-          >
-            ⛶ Fit (Shift+Z)
-          </button>
-          <span className="mx-0.5 text-bim-lineStrong">|</span>
-          <button type="button" onClick={() => handleCameraPreset("iso")} className="rounded border border-bim-lineStrong px-1.5 py-0.5 text-[10px] font-semibold hover:bg-bim-surfaceAlt">
+          <button type="button" onClick={() => handleCameraPreset("iso")} className="rounded border border-bim-lineStrong px-2 py-0.5 text-[10px] font-semibold hover:bg-bim-surfaceAlt">
             Iso
           </button>
-          <button type="button" onClick={() => handleCameraPreset("top")} className="rounded border border-bim-lineStrong px-1.5 py-0.5 text-[10px] font-semibold hover:bg-bim-surfaceAlt">
+          <button type="button" onClick={() => handleCameraPreset("top")} className="rounded border border-bim-lineStrong px-2 py-0.5 text-[10px] font-semibold hover:bg-bim-surfaceAlt">
             Top
           </button>
-          <button type="button" onClick={() => handleCameraPreset("front")} className="rounded border border-bim-lineStrong px-1.5 py-0.5 text-[10px] font-semibold hover:bg-bim-surfaceAlt">
+          <button type="button" onClick={() => handleCameraPreset("front")} className="rounded border border-bim-lineStrong px-2 py-0.5 text-[10px] font-semibold hover:bg-bim-surfaceAlt">
             Front
           </button>
           <button type="button" onClick={handleFocusIssue} className="rounded border border-bim-brand bg-bim-brandSoft px-2 py-0.5 text-[10px] font-bold text-bim-brandDark">
-            🎯 Focus
+            🎯 Focus Issue
           </button>
-          <button type="button" onClick={() => setShowOriginCalib(!showOriginCalib)} className="rounded border border-bim-lineStrong px-1.5 py-0.5 text-[10px] font-semibold hover:bg-bim-surfaceAlt">
+          <button type="button" onClick={() => setShowOriginCalib(!showOriginCalib)} className="rounded border border-bim-lineStrong px-2 py-0.5 text-[10px] font-semibold hover:bg-bim-surfaceAlt">
             🧭 Origin
           </button>
-          <button type="button" onClick={handleExportBimfrag} className="rounded border border-bim-lineStrong px-1.5 py-0.5 text-[10px] font-semibold hover:bg-bim-surfaceAlt">
+          <button type="button" onClick={handleExportBimfrag} className="rounded border border-bim-lineStrong px-2 py-0.5 text-[10px] font-semibold hover:bg-bim-surfaceAlt">
             💾 Index
           </button>
         </div>
@@ -1205,13 +1399,7 @@ export default function TrackAViewport({
         <div
           ref={mountRef}
           onClick={handleCanvasClick}
-          className={`h-full w-full ${
-            activeTool === "measure"
-              ? "cursor-crosshair"
-              : activeTool === "orbit" || activeTool === "pan"
-                ? "cursor-grab active:cursor-grabbing"
-                : "cursor-default"
-          }`}
+          className={`h-full w-full ${measureOn ? "cursor-crosshair" : "cursor-default"}`}
         />
 
         {screenPins.map((sp) => {
@@ -1247,6 +1435,171 @@ export default function TrackAViewport({
             📏 Distance: {measureDistM} m
           </div>
         )}
+
+        {contextMenu && (
+          <div
+            ref={contextMenuElRef}
+            role="menu"
+            aria-label={isTH ? "เมนูคำสั่ง Navisworks 3D" : "Navisworks 3D Context Menu"}
+            onContextMenu={(ev) => ev.preventDefault()}
+            onPointerDown={(ev) => ev.stopPropagation()}
+            style={{ left: `${contextMenu.x}px`, top: `${contextMenu.y}px` }}
+            className="absolute z-30 w-[236px] overflow-hidden rounded-lg border border-bim-lineStrong bg-bim-surface py-1 text-[11.5px] text-bim-ink shadow-lg"
+          >
+            <div className="truncate border-b border-bim-line bg-bim-surfaceAlt px-3 py-1.5 text-[10.5px] font-bold text-bim-ink2">
+              {contextMenu.targetLabel
+                ? `🧱 ${contextMenu.targetLabel}`
+                : `🧊 ${isTH ? "มุมมอง 3D (Navisworks)" : "3D Viewport (Navisworks)"}`}
+            </div>
+
+            <button
+              type="button"
+              role="menuitem"
+              disabled={!contextMenu.focusPoint && !contextMenu.targetElementKey}
+              onClick={() => {
+                handleFocusElement(contextMenu.targetElementKey, contextMenu.focusPoint);
+                setContextMenu(null);
+              }}
+              className="flex w-full items-center justify-between px-3 py-1.5 text-left font-medium hover:bg-bim-brandSoft hover:text-bim-brandDark disabled:cursor-not-allowed disabled:text-bim-ink3 disabled:hover:bg-transparent"
+            >
+              <span>🎯 {isTH ? "ซูมไปที่ชิ้นงานที่เลือก" : "Focus on Selected"}</span>
+            </button>
+
+            <button
+              type="button"
+              role="menuitem"
+              disabled={!contextMenu.targetElementKey}
+              onClick={() => handleHideElement(contextMenu.targetElementKey)}
+              className="flex w-full items-center justify-between px-3 py-1.5 text-left font-medium hover:bg-bim-brandSoft hover:text-bim-brandDark disabled:cursor-not-allowed disabled:text-bim-ink3 disabled:hover:bg-transparent"
+            >
+              <span>👁 {isTH ? "ซ่อนชิ้นงานนี้" : "Hide Selected Element"}</span>
+            </button>
+
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => {
+                setIsolateOn((v) => !v);
+                setContextMenu(null);
+              }}
+              className={`flex w-full items-center justify-between px-3 py-1.5 text-left font-medium hover:bg-bim-brandSoft hover:text-bim-brandDark ${
+                isolateOn ? "bg-bim-brandSoft/60 text-bim-brandDark" : ""
+              }`}
+            >
+              <span>
+                🎯{" "}
+                {isolateOn
+                  ? isTH
+                    ? "ยกเลิก Isolate"
+                    : "Exit Isolate"
+                  : isTH
+                  ? "Isolate / ซ่อนชิ้นอื่น"
+                  : "Isolate / Hide Unselected"}
+              </span>
+              <span className="font-mono text-[10px] text-bim-ink3">I</span>
+            </button>
+
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => {
+                setSectionBoxOn((v) => !v);
+                setContextMenu(null);
+              }}
+              className={`flex w-full items-center justify-between px-3 py-1.5 text-left font-medium hover:bg-bim-brandSoft hover:text-bim-brandDark ${
+                sectionBoxOn ? "bg-bim-brandSoft/60 text-bim-brandDark" : ""
+              }`}
+            >
+              <span>
+                ✂{" "}
+                {sectionBoxOn
+                  ? isTH
+                    ? "ปิด Section Box"
+                    : "Disable Section Box"
+                  : isTH
+                  ? "ตัด Section Box ±3m"
+                  : "Section Box ±3m"}
+              </span>
+              <span className="font-mono text-[10px] text-bim-ink3">B</span>
+            </button>
+
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => {
+                setMeasureOn((v) => {
+                  if (v && measureGroupRef.current) {
+                    measureGroupRef.current.clear();
+                    setMeasurePts([]);
+                    setMeasureDistM(null);
+                  }
+                  return !v;
+                });
+                setContextMenu(null);
+              }}
+              className={`flex w-full items-center justify-between px-3 py-1.5 text-left font-medium hover:bg-bim-brandSoft hover:text-bim-brandDark ${
+                measureOn ? "bg-bim-warnSoft text-bim-warn" : ""
+              }`}
+            >
+              <span>
+                📏{" "}
+                {measureOn
+                  ? isTH
+                    ? "ปิดเครื่องมือวัดระยะ"
+                    : "Exit Measure"
+                  : isTH
+                  ? "วัดระยะ 2 จุด"
+                  : "Measure 2 Points"}
+              </span>
+              <span className="font-mono text-[10px] text-bim-ink3">M</span>
+            </button>
+
+            <div className="my-1 border-t border-bim-line" />
+
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => {
+                handleZoomExtents();
+                setContextMenu(null);
+              }}
+              className="flex w-full items-center justify-between px-3 py-1.5 text-left font-medium hover:bg-bim-brandSoft hover:text-bim-brandDark"
+            >
+              <span>⛶ {isTH ? "ซูมเต็มโมเดล" : "Zoom All"}</span>
+              <span className="font-mono text-[10px] text-bim-ink3">Home</span>
+            </button>
+
+            <button
+              type="button"
+              role="menuitem"
+              onClick={handleResetView}
+              className="flex w-full items-center justify-between px-3 py-1.5 text-left font-medium hover:bg-bim-brandSoft hover:text-bim-brandDark"
+            >
+              <span>
+                ↺ {isTH ? "แสดงทั้งหมด / รีเซ็ตมุมมอง" : "Unhide All / Reset View"}
+                {hiddenElementKeys.length > 0 ? ` (${hiddenElementKeys.length})` : ""}
+              </span>
+              <span className="font-mono text-[10px] text-bim-ink3">Esc</span>
+            </button>
+
+            {!isReadOnly && selectedIssue && (
+              <>
+                <div className="my-1 border-t border-bim-line" />
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    setContextMenu(null);
+                    handleCaptureSnapshot();
+                  }}
+                  className="flex w-full items-center justify-between px-3 py-1.5 text-left font-semibold text-bim-brandDark hover:bg-bim-brandSoft"
+                >
+                  <span>📸 {isTH ? "แคปเป็นภาพ After" : "Capture as After Photo"}</span>
+                </button>
+              </>
+            )}
+          </div>
+        )}
       </div>
 
       {/* Bottom Element Lookup & Coordinate Readout */}
@@ -1267,9 +1620,7 @@ export default function TrackAViewport({
           {selectedIssue?.pinMetersX != null
             ? `BIM Z-Up (${selectedIssue.pinMetersX.toFixed(2)}, ${(selectedIssue.pinMetersY ?? 0).toFixed(2)}, ${(selectedIssue.pinMetersZ ?? 0).toFixed(2)}m) · `
             : ""}
-          {navPreset === "revit_cad"
-            ? "Revit/CAD: Mid=Pan · Shift+Mid/Right=Orbit · Dbl-Mid=Fit"
-            : "SketchUp: Mid=Orbit · Shift+Mid/Right=Pan · Dbl-Mid=Center"}
+          Navisworks: Mid/Right-Drag=Pan · Shift+Mid/Right-Drag=Orbit · Right-Click=Menu · Wheel=Zoom · Dbl-Mid/Home=Fit · WASD/QE=Walk
         </div>
       </div>
     </section>
