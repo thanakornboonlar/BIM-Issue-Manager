@@ -2294,7 +2294,7 @@ export default function TrackAViewport({
             onClick={handleFocusIssue}
             disabled={!selectedIssue || selectedIssue.pinMetersX == null || selectedIssue.pinMetersY == null}
             title={isTH ? "บินกล้องไปยังตำแหน่ง Issue ที่เลือก (F)" : "Focus camera on selected issue (F)"}
-            className="h-7 rounded border border-bim-brand bg-bim-brandSoft px-2 text-[11px] font-bold text-bim-brandDark hover:bg-bim-surfaceAlt disabled:cursor-not-allowed disabled:opacity-45"
+            className="h-7 rounded border border-bim-lineStrong bg-bim-surface px-2 text-[11px] font-semibold text-bim-ink2 hover:border-bim-brand hover:bg-bim-brandSoft hover:text-bim-brandDark disabled:cursor-not-allowed disabled:opacity-45"
           >
             📍 Focus Issue (F)
           </button>

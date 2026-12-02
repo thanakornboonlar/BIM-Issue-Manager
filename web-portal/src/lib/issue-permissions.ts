@@ -115,7 +115,7 @@ export const ALL_ISSUE_STATUSES: IssueStatus[] = [
   "Closed",
 ];
 
-export type IssueSortMode = "updated" | "due" | "priority";
+export type IssueSortMode = "issueNo" | "updated" | "due" | "priority";
 
 const PRIORITY_WEIGHT: Record<string, number> = {
   Critical: 4,
@@ -126,6 +126,18 @@ const PRIORITY_WEIGHT: Record<string, number> = {
 
 export function sortIssues(issues: BimIssueModel[], mode: IssueSortMode): BimIssueModel[] {
   const list = [...issues];
+  if (mode === "issueNo") {
+    list.sort((a, b) => {
+      const cmp = (a.displayId || "").localeCompare(b.displayId || "", undefined, {
+        numeric: true,
+        sensitivity: "base",
+      });
+      if (cmp !== 0) return cmp;
+      return (b.updatedAtUtc || "").localeCompare(a.updatedAtUtc || "");
+    });
+    return list;
+  }
+
   if (mode === "due") {
     list.sort((a, b) => {
       const da = a.dueDate?.trim().slice(0, 10) || "9999-12-31";

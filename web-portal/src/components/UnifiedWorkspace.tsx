@@ -92,14 +92,66 @@ interface UnifiedWorkspaceProps {
 }
 
 const STATUS_BADGE: Record<string, string> = {
-  Open: "bg-bim-dangerSoft text-bim-danger",
+  Open: "bg-bim-infoSoft text-bim-info",
   Hold: "bg-bim-dangerSoft text-bim-danger",
-  InProgress: "bg-bim-infoSoft text-bim-info",
-  Pending: "bg-bim-warnSoft text-bim-warn",
+  InProgress: "bg-bim-warnSoft text-bim-warn",
+  Pending: "bg-bim-successSoft text-bim-success",
   InReview: "bg-bim-goldSoft text-bim-gold",
   "In Review": "bg-bim-goldSoft text-bim-gold",
-  Closed: "bg-bim-successSoft text-bim-success",
-  Cleared: "bg-bim-successSoft text-bim-success",
+  Closed: "bg-bim-neutralSoft text-bim-ink2",
+  Cleared: "bg-bim-neutralSoft text-bim-ink2",
+};
+
+const STATUS_FILTER_PILL_STYLES: Record<
+  "ALL" | IssueStatus,
+  { dot?: string; active: string }
+> = {
+  ALL: {
+    active: "border-bim-brand bg-bim-brandSoft text-bim-brandDark",
+  },
+  Open: {
+    dot: "bg-bim-info",
+    active: "border-bim-info bg-bim-infoSoft text-bim-info",
+  },
+  InProgress: {
+    dot: "bg-bim-warn",
+    active: "border-bim-warn bg-bim-warnSoft text-bim-warn",
+  },
+  Pending: {
+    dot: "bg-bim-success",
+    active: "border-bim-success bg-bim-successSoft text-bim-success",
+  },
+  InReview: {
+    dot: "bg-bim-gold",
+    active: "border-bim-gold bg-bim-goldSoft text-bim-gold",
+  },
+  Closed: {
+    dot: "bg-bim-ink2",
+    active: "border-bim-ink2 bg-bim-neutralSoft text-bim-ink2",
+  },
+};
+
+const STATUS_ACTION_BUTTON_STYLES: Record<IssueStatus, { active: string; hover: string }> = {
+  Open: {
+    active: "border-bim-info bg-bim-info text-white",
+    hover: "hover:border-bim-info hover:bg-bim-infoSoft hover:text-bim-info",
+  },
+  InProgress: {
+    active: "border-bim-warn bg-bim-warn text-white",
+    hover: "hover:border-bim-warn hover:bg-bim-warnSoft hover:text-bim-warn",
+  },
+  Pending: {
+    active: "border-bim-success bg-bim-success text-white",
+    hover: "hover:border-bim-success hover:bg-bim-successSoft hover:text-bim-success",
+  },
+  InReview: {
+    active: "border-bim-gold bg-bim-gold text-white",
+    hover: "hover:border-bim-gold hover:bg-bim-goldSoft hover:text-bim-gold",
+  },
+  Closed: {
+    active: "border-bim-ink2 bg-bim-ink2 text-white",
+    hover: "hover:border-bim-ink2 hover:bg-bim-neutralSoft hover:text-bim-ink",
+  },
 };
 
 const DEFAULT_FEDERATED: FederatedModelEntry[] = [
@@ -201,11 +253,11 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
 
   const [searchQuery, setSearchQuery] = useState("");
   const [statusFilter, setStatusFilter] = useState<"ALL" | IssueStatus>("ALL");
-  const [quickView, setQuickView] = useState<"all" | "my_issues" | "watching" | "in_review" | "overdue">("all");
+  const [quickView, setQuickView] = useState<"all" | "my_issues" | "watching" | "overdue">("all");
   const [assigneeFilter, setAssigneeFilter] = useState<string>("ALL");
   const [priorityFilter, setPriorityFilter] = useState<"ALL" | IssuePriority>("ALL");
   const [rootCauseFilter, setRootCauseFilter] = useState<string>("ALL");
-  const [sortMode, setSortMode] = useState<IssueSortMode>("updated");
+  const [sortMode, setSortMode] = useState<IssueSortMode>("issueNo");
   const [focusElementRequest, setFocusElementRequest] = useState<{
     elementId: number;
     modelName?: string;
@@ -705,7 +757,7 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
     setAssigneeFilter("ALL");
     setPriorityFilter("ALL");
     setRootCauseFilter("ALL");
-    setSortMode("updated");
+    setSortMode("issueNo");
     setSearchQuery("");
     setWsTab(gates.isWorkspaceUnlocked ? nextWsTab : "setup");
     setViewLevel("workspace");
@@ -748,44 +800,84 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
     return Array.from(set).sort((a, b) => a.localeCompare(b));
   }, [issues]);
 
+  const matchesIssueFloorScope = useCallback(
+    (i: BimIssueModel) => {
+      if (floorId === "__all__") return true;
+      if (isImported || importedLevelSet.has(floorId)) {
+        const issLevel = i.level?.trim() || "(No Level)";
+        return issLevel === floorId;
+      }
+      return !(i.floorId && i.floorId !== floorId);
+    },
+    [floorId, isImported, importedLevelSet]
+  );
+
+  const matchesQuickView = useCallback(
+    (i: BimIssueModel) => {
+      if (quickView === "my_issues") return resolveIssueParticipantRole(i, userIdentityTokens) === "Assignee";
+      if (quickView === "watching") return resolveIssueParticipantRole(i, userIdentityTokens) === "Watcher";
+      if (quickView === "overdue") return isIssueOverdue(i);
+      return true;
+    },
+    [quickView, userIdentityTokens]
+  );
+
   const quickViewCounts = useMemo(() => {
+    let all = 0;
     let myIssues = 0;
     let watching = 0;
-    let inReview = 0;
     let overdue = 0;
     for (const iss of issues) {
+      if (!matchesIssueFloorScope(iss)) continue;
+      all++;
       const role = resolveIssueParticipantRole(iss, userIdentityTokens);
       if (role === "Assignee") myIssues++;
       if (role === "Watcher") watching++;
-      if (iss.status === "InReview") inReview++;
       if (isIssueOverdue(iss)) overdue++;
     }
-    return { all: issues.length, myIssues, watching, inReview, overdue };
-  }, [issues, userIdentityTokens]);
+    return { all, myIssues, watching, overdue };
+  }, [issues, matchesIssueFloorScope, userIdentityTokens]);
+
+  const statusCounts = useMemo(() => {
+    const counts: Record<"ALL" | IssueStatus, number> = {
+      ALL: 0,
+      Open: 0,
+      InProgress: 0,
+      Pending: 0,
+      InReview: 0,
+      Closed: 0,
+    };
+    for (const iss of issues) {
+      if (!matchesIssueFloorScope(iss) || !matchesQuickView(iss)) continue;
+      counts.ALL++;
+      if (iss.status in counts) {
+        counts[iss.status]++;
+      }
+    }
+    return counts;
+  }, [issues, matchesIssueFloorScope, matchesQuickView]);
+
+  const hasActiveIssueFilters =
+    quickView !== "all" ||
+    statusFilter !== "ALL" ||
+    assigneeFilter !== "ALL" ||
+    priorityFilter !== "ALL" ||
+    rootCauseFilter !== "ALL" ||
+    searchQuery.trim() !== "";
+
+  const handleResetIssueFilters = useCallback(() => {
+    setSearchQuery("");
+    setQuickView("all");
+    setStatusFilter("ALL");
+    setAssigneeFilter("ALL");
+    setPriorityFilter("ALL");
+    setRootCauseFilter("ALL");
+  }, []);
 
   const visibleIssues = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     const filtered = issues.filter((i) => {
-      if (floorId === "__all__") {
-        // show all issues across levels
-      } else if (isImported || importedLevelSet.has(floorId)) {
-        const issLevel = i.level?.trim() || "(No Level)";
-        if (issLevel !== floorId) return false;
-      } else if (i.floorId && i.floorId !== floorId) {
-        return false;
-      }
-      if (quickView === "my_issues" && resolveIssueParticipantRole(i, userIdentityTokens) !== "Assignee") {
-        return false;
-      }
-      if (quickView === "watching" && resolveIssueParticipantRole(i, userIdentityTokens) !== "Watcher") {
-        return false;
-      }
-      if (quickView === "in_review" && i.status !== "InReview") {
-        return false;
-      }
-      if (quickView === "overdue" && !isIssueOverdue(i)) {
-        return false;
-      }
+      if (!matchesIssueFloorScope(i) || !matchesQuickView(i)) return false;
       if (statusFilter !== "ALL" && i.status !== statusFilter) return false;
       if (assigneeFilter !== "ALL" && (i.assignee?.trim() || "Unassigned") !== assigneeFilter) return false;
       if (priorityFilter !== "ALL" && i.priority !== priorityFilter) return false;
@@ -801,11 +893,8 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
     return sortIssues(filtered, sortMode);
   }, [
     issues,
-    isImported,
-    importedLevelSet,
-    floorId,
-    quickView,
-    userIdentityTokens,
+    matchesIssueFloorScope,
+    matchesQuickView,
     statusFilter,
     assigneeFilter,
     priorityFilter,
@@ -2835,13 +2924,24 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
             {/* LEFT: ISSUE LIST PANEL */}
             <aside className="flex max-h-[420px] flex-col overflow-hidden rounded-lg border border-bim-line bg-bim-surface lg:h-full lg:max-h-none">
               <div className="border-b border-bim-line bg-bim-surfaceAlt p-2.5">
-                <div className="mb-1.5 flex items-center justify-between text-xs font-bold text-bim-ink">
+                <div className="mb-1.5 flex items-center justify-between gap-1 text-xs font-bold text-bim-ink">
                   <span>
                     {isTH ? `รายการประเด็น (${visibleIssues.length})` : `Issues (${visibleIssues.length})`}
                   </span>
-                  <span className="max-w-[110px] truncate rounded-full bg-bim-brandSoft px-1.5 py-0.5 text-[9.5px] font-bold text-bim-brandDark">
-                    {activeBuilding.buildingCode}
-                  </span>
+                  <div className="flex items-center gap-1.5">
+                    {hasActiveIssueFilters && (
+                      <button
+                        type="button"
+                        onClick={handleResetIssueFilters}
+                        className="text-[10px] font-bold text-bim-brand hover:underline"
+                      >
+                        ↺ {isTH ? "ล้างตัวกรอง" : "Reset"}
+                      </button>
+                    )}
+                    <span className="max-w-[110px] truncate rounded-full bg-bim-brandSoft px-1.5 py-0.5 text-[9.5px] font-bold text-bim-brandDark">
+                      {activeBuilding.buildingCode}
+                    </span>
+                  </div>
                 </div>
                 <input
                   type="text"
@@ -2851,107 +2951,146 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
                   className="h-7 w-full rounded border border-bim-lineStrong bg-bim-surface px-2 text-xs text-bim-ink focus:border-bim-brand focus:outline-none"
                 />
 
-                {/* Modeler Quick-View Bar */}
-                <div className="mt-1.5 flex flex-wrap gap-1">
-                  {(
-                    [
-                      ["all", isTH ? "ทั้งหมด" : "All", quickViewCounts.all],
-                      ["my_issues", isTH ? "🎯 งานของฉัน" : "🎯 My Issues", quickViewCounts.myIssues],
-                      ["watching", isTH ? "👁 ติดตาม" : "👁 Watching", quickViewCounts.watching],
-                      ["in_review", isTH ? "⏳ รอตรวจ" : "⏳ InReview", quickViewCounts.inReview],
-                      ["overdue", isTH ? "⚠️ เลยกำหนด" : "⚠️ Overdue", quickViewCounts.overdue],
-                    ] as const
-                  ).map(([key, label, cnt]) => (
-                    <button
-                      key={key}
-                      type="button"
-                      onClick={() => setQuickView(key)}
-                      className={`rounded-full border px-2 py-0.5 text-[9.5px] font-bold transition-colors ${
-                        quickView === key
-                          ? key === "overdue"
-                            ? "border-bim-danger bg-bim-dangerSoft text-bim-danger"
-                            : "border-bim-brand bg-bim-brand text-white"
-                          : "border-bim-lineStrong bg-bim-surface text-bim-ink2 hover:bg-bim-surfaceAlt"
+                {/* Group 1: View */}
+                <div className="mt-2">
+                  <div className="mb-1 text-[9px] font-bold uppercase tracking-wider text-bim-ink3">
+                    {isTH ? "มุมมอง" : "View"}
+                  </div>
+                  <div className="grid grid-cols-2 gap-1">
+                    {(
+                      [
+                        ["all", isTH ? "ทั้งหมด" : "All", quickViewCounts.all],
+                        ["my_issues", isTH ? "🎯 งานของฉัน" : "🎯 My Issues", quickViewCounts.myIssues],
+                        ["watching", isTH ? "👁 ติดตาม" : "👁 Watching", quickViewCounts.watching],
+                        ["overdue", isTH ? "⚠️ เลยกำหนด" : "⚠️ Overdue", quickViewCounts.overdue],
+                      ] as const
+                    ).map(([key, label, cnt]) => {
+                      const active = quickView === key;
+                      return (
+                        <button
+                          key={key}
+                          type="button"
+                          onClick={() => setQuickView(key)}
+                          className={`flex items-center justify-between rounded-md border px-2 py-1 text-[10px] font-bold transition-colors ${
+                            active
+                              ? key === "overdue"
+                                ? "border-bim-danger bg-bim-danger text-white"
+                                : "border-bim-brand bg-bim-brand text-white"
+                              : "border-bim-line bg-bim-surface text-bim-ink2 hover:border-bim-lineStrong hover:bg-bim-surfaceAlt"
+                          }`}
+                        >
+                          <span className="truncate">{label}</span>
+                          <span
+                            className={`ml-1 shrink-0 rounded px-1 text-[9px] font-bold ${
+                              active ? "bg-white/20 text-white" : "bg-bim-neutralSoft text-bim-ink2"
+                            }`}
+                          >
+                            {cnt}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                {/* Group 2: Status */}
+                <div className="mt-2 border-t border-bim-line pt-1.5">
+                  <div className="mb-1 text-[9px] font-bold uppercase tracking-wider text-bim-ink3">
+                    {isTH ? "สถานะ" : "Status"}
+                  </div>
+                  <div className="flex flex-wrap gap-1">
+                    {(["ALL", ...ALL_ISSUE_STATUSES] as const).map((st) => {
+                      const pillStyle = STATUS_FILTER_PILL_STYLES[st];
+                      const active = statusFilter === st;
+                      return (
+                        <button
+                          key={st}
+                          type="button"
+                          onClick={() => setStatusFilter(st)}
+                          className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[9.5px] font-bold transition-colors ${
+                            active
+                              ? pillStyle.active
+                              : "border-bim-lineStrong bg-bim-surface text-bim-ink2 hover:bg-bim-surfaceAlt"
+                          }`}
+                        >
+                          {pillStyle.dot && <span className={`h-1.5 w-1.5 rounded-full ${pillStyle.dot}`} />}
+                          <span>{st === "ALL" ? (isTH ? "ทั้งหมด" : "All") : st}</span>
+                          <span className="opacity-75">({statusCounts[st]})</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                {/* Group 3: Filter & Sort */}
+                <div className="mt-2 border-t border-bim-line pt-1.5">
+                  <div className="mb-1 text-[9px] font-bold uppercase tracking-wider text-bim-ink3">
+                    {isTH ? "ตัวกรอง & เรียงลำดับ" : "Filter & Sort"}
+                  </div>
+                  <div className="grid grid-cols-2 gap-1">
+                    <select
+                      value={assigneeFilter}
+                      onChange={(e) => setAssigneeFilter(e.target.value)}
+                      aria-label="Filter by Assignee"
+                      className={`h-6 rounded border px-1.5 text-[10px] font-semibold focus:border-bim-brand focus:outline-none ${
+                        assigneeFilter !== "ALL"
+                          ? "border-bim-brand bg-bim-brandSoft/50 text-bim-brandDark"
+                          : "border-bim-lineStrong bg-bim-surface text-bim-ink"
                       }`}
                     >
-                      {label} ({cnt})
-                    </button>
-                  ))}
-                </div>
-
-                {/* Status Filter Pills */}
-                <div className="mt-1 flex flex-wrap gap-1">
-                  {(["ALL", ...ALL_ISSUE_STATUSES] as const).map((st) => (
-                    <button
-                      key={st}
-                      type="button"
-                      onClick={() => setStatusFilter(st)}
-                      className={`rounded-full border px-2 py-0.5 text-[9.5px] font-bold ${
-                        statusFilter === st
-                          ? "border-bim-brand bg-bim-brandSoft text-bim-brandDark"
-                          : "border-bim-lineStrong bg-bim-surface text-bim-ink2 hover:bg-bim-surfaceAlt"
+                      <option value="ALL">{isTH ? "👤 ผู้รับผิดชอบ: ทั้งหมด" : "👤 Assignee: All"}</option>
+                      {assigneeOptions.map((a) => (
+                        <option key={a} value={a}>
+                          {a}
+                        </option>
+                      ))}
+                    </select>
+                    <select
+                      value={priorityFilter}
+                      onChange={(e) => setPriorityFilter(e.target.value as "ALL" | IssuePriority)}
+                      aria-label="Filter by Priority"
+                      className={`h-6 rounded border px-1.5 text-[10px] font-semibold focus:border-bim-brand focus:outline-none ${
+                        priorityFilter !== "ALL"
+                          ? "border-bim-brand bg-bim-brandSoft/50 text-bim-brandDark"
+                          : "border-bim-lineStrong bg-bim-surface text-bim-ink"
                       }`}
                     >
-                      {st === "ALL" ? (isTH ? "ทุกสถานะ" : "All Status") : st}
-                    </button>
-                  ))}
-                </div>
-
-                {/* Assignee & Priority Filters */}
-                <div className="mt-1.5 grid grid-cols-2 gap-1">
-                  <select
-                    value={assigneeFilter}
-                    onChange={(e) => setAssigneeFilter(e.target.value)}
-                    aria-label="Filter by Assignee"
-                    className="h-6 rounded border border-bim-lineStrong bg-bim-surface px-1.5 text-[10px] font-semibold text-bim-ink focus:border-bim-brand focus:outline-none"
-                  >
-                    <option value="ALL">{isTH ? "👤 ผู้รับผิดชอบ: ทั้งหมด" : "👤 Assignee: All"}</option>
-                    {assigneeOptions.map((a) => (
-                      <option key={a} value={a}>
-                        {a}
-                      </option>
-                    ))}
-                  </select>
-                  <select
-                    value={priorityFilter}
-                    onChange={(e) => setPriorityFilter(e.target.value as "ALL" | IssuePriority)}
-                    aria-label="Filter by Priority"
-                    className="h-6 rounded border border-bim-lineStrong bg-bim-surface px-1.5 text-[10px] font-semibold text-bim-ink focus:border-bim-brand focus:outline-none"
-                  >
-                    <option value="ALL">{isTH ? "⚑ ความสำคัญ: ทั้งหมด" : "⚑ Priority: All"}</option>
-                    {(["Critical", "High", "Normal", "Low"] as const).map((pr) => (
-                      <option key={pr} value={pr}>
-                        {pr}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-
-                {/* Sort & Root Cause Row */}
-                <div className="mt-1 grid grid-cols-2 gap-1">
-                  <select
-                    value={sortMode}
-                    onChange={(e) => setSortMode(e.target.value as IssueSortMode)}
-                    aria-label="Sort Issues"
-                    className="h-6 rounded border border-bim-lineStrong bg-bim-surface px-1.5 text-[10px] font-semibold text-bim-ink focus:border-bim-brand focus:outline-none"
-                  >
-                    <option value="updated">{isTH ? "⇅ เรียง: อัปเดตล่าสุด" : "⇅ Sort: Updated"}</option>
-                    <option value="due">{isTH ? "⇅ เรียง: Due ใกล้สุด" : "⇅ Sort: Due Date"}</option>
-                    <option value="priority">{isTH ? "⇅ เรียง: Priority สูง" : "⇅ Sort: Priority"}</option>
-                  </select>
-                  <select
-                    value={rootCauseFilter}
-                    onChange={(e) => setRootCauseFilter(e.target.value)}
-                    aria-label="Filter by Root Cause"
-                    className="h-6 rounded border border-bim-lineStrong bg-bim-surface px-1.5 text-[10px] font-semibold text-bim-ink focus:border-bim-brand focus:outline-none"
-                  >
-                    <option value="ALL">{isTH ? "🔍 สาเหตุ: ทั้งหมด" : "🔍 Root Cause: All"}</option>
-                    {rootCauseOptions.map((rc) => (
-                      <option key={rc} value={rc}>
-                        {rc}
-                      </option>
-                    ))}
-                  </select>
+                      <option value="ALL">{isTH ? "⚑ ความสำคัญ: ทั้งหมด" : "⚑ Priority: All"}</option>
+                      {(["Critical", "High", "Normal", "Low"] as const).map((pr) => (
+                        <option key={pr} value={pr}>
+                          {pr}
+                        </option>
+                      ))}
+                    </select>
+                    <select
+                      value={sortMode}
+                      onChange={(e) => setSortMode(e.target.value as IssueSortMode)}
+                      aria-label="Sort Issues"
+                      className="h-6 rounded border border-bim-lineStrong bg-bim-surface px-1.5 text-[10px] font-semibold text-bim-ink focus:border-bim-brand focus:outline-none"
+                    >
+                      <option value="issueNo">{isTH ? "⇅ เรียง: Issue No." : "⇅ Sort: Issue No."}</option>
+                      <option value="updated">{isTH ? "⇅ เรียง: อัปเดตล่าสุด" : "⇅ Sort: Updated"}</option>
+                      <option value="due">{isTH ? "⇅ เรียง: Due ใกล้สุด" : "⇅ Sort: Due Date"}</option>
+                      <option value="priority">{isTH ? "⇅ เรียง: Priority สูง" : "⇅ Sort: Priority"}</option>
+                    </select>
+                    <select
+                      value={rootCauseFilter}
+                      onChange={(e) => setRootCauseFilter(e.target.value)}
+                      aria-label="Filter by Root Cause"
+                      className={`h-6 rounded border px-1.5 text-[10px] font-semibold focus:border-bim-brand focus:outline-none ${
+                        rootCauseFilter !== "ALL"
+                          ? "border-bim-brand bg-bim-brandSoft/50 text-bim-brandDark"
+                          : "border-bim-lineStrong bg-bim-surface text-bim-ink"
+                      }`}
+                    >
+                      <option value="ALL">{isTH ? "🔍 สาเหตุ: ทั้งหมด" : "🔍 Root Cause: All"}</option>
+                      {rootCauseOptions.map((rc) => (
+                        <option key={rc} value={rc}>
+                          {rc}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
                 </div>
               </div>
 
@@ -3171,6 +3310,7 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
                               <div className="grid grid-cols-5 gap-1">
                                 {ALL_ISSUE_STATUSES.map((st) => {
                                   const isCur = selectedIssue.status === st;
+                                  const stStyle = STATUS_ACTION_BUTTON_STYLES[st];
                                   return (
                                     <button
                                       key={st}
@@ -3179,11 +3319,9 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
                                       onClick={() => handleChangeIssueStatus(selectedIssue.id, st)}
                                       className={`rounded border px-1 py-1 text-[9.5px] font-bold transition-colors ${
                                         isCur
-                                          ? st === "Closed"
-                                            ? "border-bim-success bg-bim-success text-white"
-                                            : "border-bim-brand bg-bim-brand text-white"
+                                          ? stStyle.active
                                           : canChangeStatus
-                                            ? "border-bim-lineStrong bg-bim-surface text-bim-ink2 hover:border-bim-brand hover:text-bim-brandDark"
+                                            ? `border-bim-lineStrong bg-bim-surface text-bim-ink2 ${stStyle.hover}`
                                             : "cursor-not-allowed border-bim-line bg-bim-surfaceAlt text-bim-ink3 opacity-55"
                                       }`}
                                     >

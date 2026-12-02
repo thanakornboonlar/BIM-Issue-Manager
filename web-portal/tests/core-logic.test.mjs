@@ -1463,13 +1463,20 @@ test("issue-permissions handles @Mention detection, @email false-positive guard,
   assert.equal(issuePermissions.detectMentionMatch("Email somchai@bim.local for detail", tokens), false);
 
   const sample = [
-    { id: "1", priority: "Low", dueDate: "2026-12-20", updatedAtUtc: "2026-12-01T10:00:00Z" },
-    { id: "2", priority: "Critical", dueDate: "2026-12-10", updatedAtUtc: "2026-12-02T10:00:00Z" },
-    { id: "3", priority: "High", dueDate: "2026-12-05", updatedAtUtc: "2026-12-03T09:00:00Z" },
+    { id: "1", displayId: "ISSUE-030", priority: "Low", dueDate: "2026-12-20", updatedAtUtc: "2026-12-01T10:00:00Z" },
+    { id: "2", displayId: "ISSUE-002", priority: "Critical", dueDate: "2026-12-10", updatedAtUtc: "2026-12-02T10:00:00Z" },
+    { id: "3", displayId: "ISSUE-001", priority: "High", dueDate: "2026-12-05", updatedAtUtc: "2026-12-03T09:00:00Z" },
+    { id: "4", displayId: "ISSUE-10", priority: "Low", dueDate: "2026-12-25", updatedAtUtc: "2026-12-01T08:00:00Z" },
   ];
-  assert.deepEqual(issuePermissions.sortIssues(sample, "due").map((x) => x.id), ["3", "2", "1"]);
-  assert.deepEqual(issuePermissions.sortIssues(sample, "priority").map((x) => x.id), ["2", "3", "1"]);
-  assert.deepEqual(issuePermissions.sortIssues(sample, "updated").map((x) => x.id), ["3", "2", "1"]);
+  assert.deepEqual(issuePermissions.sortIssues(sample, "issueNo").map((x) => x.displayId), [
+    "ISSUE-001",
+    "ISSUE-002",
+    "ISSUE-10",
+    "ISSUE-030",
+  ]);
+  assert.deepEqual(issuePermissions.sortIssues(sample, "due").map((x) => x.id), ["3", "2", "1", "4"]);
+  assert.deepEqual(issuePermissions.sortIssues(sample, "priority").map((x) => x.id), ["2", "3", "1", "4"]);
+  assert.deepEqual(issuePermissions.sortIssues(sample, "updated").map((x) => x.id), ["3", "2", "1", "4"]);
 });
 
 test("bimsync-exporter and parser round-trip CameraPose, Attachments, and DeletedImages tombstones", async () => {
