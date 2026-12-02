@@ -1541,6 +1541,50 @@ test("bimsync-exporter and parser round-trip CameraPose, Attachments, and Delete
   assert.ok(parsed.issues[0].attachments[0].dataUrl?.startsWith("data:application/pdf;base64,"));
 });
 
+test("element-refs classifies Primary/SideA/ClashA (Red) vs Secondary/SideB/ClashB (Green) without duplicate overlap", () => {
+  assert.equal(elementRefsHelper.classifyElementRefSide("Primary"), "sideA");
+  assert.equal(elementRefsHelper.classifyElementRefSide("Side A"), "sideA");
+  assert.equal(elementRefsHelper.classifyElementRefSide("ClashA"), "sideA");
+  assert.equal(elementRefsHelper.classifyElementRefSide("Secondary"), "sideB");
+  assert.equal(elementRefsHelper.classifyElementRefSide("Side B"), "sideB");
+  assert.equal(elementRefsHelper.classifyElementRefSide("ClashB"), "sideB");
+  assert.equal(elementRefsHelper.classifyElementRefSide("Clash B"), "sideB");
+
+  const split = elementRefsHelper.splitIssueRefIdsBySide([
+    { role: "Primary", model: "ST.rvt", elementId: 1001 },
+    { role: "Secondary", model: "MEP.rvt", elementId: 2001 },
+    { role: "Secondary", model: "MEP.rvt", elementId: 1001 }, // Side A takes precedence if duplicated
+  ]);
+
+  assert.deepEqual(Array.from(split.sideAIds), ["1001"]);
+  assert.deepEqual(Array.from(split.sideBIds), ["2001"]);
+  assert.deepEqual(Array.from(split.allIds), ["1001", "2001"]);
+
+  // Navisworks ClashA / ClashB split
+  const navisSplit = elementRefsHelper.splitIssueRefIdsBySide([
+    { role: "ClashA", model: "02-ST_For Shop Drawing INTEQ.rvt", elementId: 3571902 },
+    { role: "ClashB", model: "01-EE_For Shop Drawing INTEQ.rvt", elementId: 4120001 },
+  ]);
+  assert.deepEqual(Array.from(navisSplit.sideAIds), ["3571902"]);
+  assert.deepEqual(Array.from(navisSplit.sideBIds), ["4120001"]);
+
+  // Multi-model fallback when all refs have role="Primary"
+  const multiModelFallback = elementRefsHelper.splitIssueRefIdsBySide([
+    { role: "Primary", model: "02-ST.rvt", elementId: 111 },
+    { role: "Primary", model: "01-EE.rvt", elementId: 222 },
+  ]);
+  assert.deepEqual(Array.from(multiModelFallback.sideAIds), ["111"]);
+  assert.deepEqual(Array.from(multiModelFallback.sideBIds), ["222"]);
+
+  // Single-model Primary refs remain together on Side A
+  const singleModelPrimary = elementRefsHelper.splitIssueRefIdsBySide([
+    { role: "Primary", model: "02-ST.rvt", elementId: 111 },
+    { role: "Primary", model: "02-ST.rvt", elementId: 333 },
+  ]);
+  assert.deepEqual(Array.from(singleModelPrimary.sideAIds), ["111", "333"]);
+  assert.deepEqual(Array.from(singleModelPrimary.sideBIds), []);
+});
+
 
 
 

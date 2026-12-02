@@ -27,6 +27,7 @@ import {
   type Vec3,
 } from "@/lib/viewcube-math";
 import { ViewCubeOverlay } from "./ViewCubeOverlay";
+import { splitIssueRefIdsBySide } from "@/lib/element-refs";
 import type {
   BimIssueModel,
   FederatedModelEntry,
@@ -212,6 +213,8 @@ export default function TrackAViewport({
   const highlightGroupRef = useRef<THREE.Group | null>(null);
   const ghostMatRef = useRef<THREE.MeshLambertMaterial | null>(null);
   const highlightMatRef = useRef<THREE.MeshLambertMaterial | null>(null);
+  const clashSideAMatRef = useRef<THREE.MeshLambertMaterial | null>(null);
+  const clashSideBMatRef = useRef<THREE.MeshLambertMaterial | null>(null);
   const sectionHelperRef = useRef<THREE.Box3Helper | null>(null);
   const clipPlanesRef = useRef<THREE.Plane[]>([]);
   const animRef = useRef<number>(0);
@@ -228,7 +231,10 @@ export default function TrackAViewport({
   const [sectionBoxMode, setSectionBoxMode] = useState<"off" | "1.5m" | "3m" | "5m" | "fit">("off");
   const [sectionBoxMenuOpen, setSectionBoxMenuOpen] = useState(false);
   const sectionBoxOn = sectionBoxMode !== "off";
-  const [isolateOn, setIsolateOn] = useState(false);
+  const [highlightClashOn, setHighlightClashOn] = useState(true);
+  const [isolateMode, setIsolateMode] = useState<"off" | "dim" | "hide">("off");
+  const [isolateMenuOpen, setIsolateMenuOpen] = useState(false);
+  const isolateOn = isolateMode !== "off";
   const [measureOn, setMeasureOn] = useState(false);
   const [measurePts, setMeasurePts] = useState<THREE.Vector3[]>([]);
   const [measureDistM, setMeasureDistM] = useState<number | null>(null);
@@ -244,6 +250,11 @@ export default function TrackAViewport({
     [issues]
   );
 
+  const hasRealIfcModels = useMemo(
+    () => federatedModels.some((m) => m.id !== "demo-federated" && m.sourceKind !== "demo"),
+    [federatedModels]
+  );
+
   const requestRender = useCallback(() => {
     needsRenderRef.current = true;
   }, []);
@@ -253,6 +264,7 @@ export default function TrackAViewport({
   const [ifcError, setIfcError] = useState("");
   const restoredModelIdsRef = useRef<Set<string>>(new Set());
   const sceneAnchorRef = useRef<{ x: number; y: number; z: number }>({ x: 0, y: 0, z: 0 });
+  const handleFocusIssueRef = useRef<() => void>(() => {});
 
   const issuesRef = useRef(issues);
   issuesRef.current = issues;
@@ -387,7 +399,8 @@ export default function TrackAViewport({
     setMeasurePts([]);
     setMeasureDistM(null);
     setMeasureOn(false);
-    setIsolateOn(false);
+    setIsolateMode("off");
+    setIsolateMenuOpen(false);
     setSectionBoxMode("off");
     setSectionBoxMenuOpen(false);
     setHiddenElementKeys([]);
@@ -806,10 +819,35 @@ export default function TrackAViewport({
     const highlightMat = new THREE.MeshLambertMaterial({
       color: 0x0f6cbd,
       emissive: 0x0b5aa0,
-      emissiveIntensity: 0.4,
+      emissiveIntensity: 0.42,
       side: THREE.DoubleSide,
+      polygonOffset: true,
+      polygonOffsetFactor: -2,
+      polygonOffsetUnits: -2,
     });
     highlightMatRef.current = highlightMat;
+
+    const clashSideAMat = new THREE.MeshLambertMaterial({
+      color: 0xdc2626,
+      emissive: 0x991b1b,
+      emissiveIntensity: 0.38,
+      side: THREE.DoubleSide,
+      polygonOffset: true,
+      polygonOffsetFactor: -1,
+      polygonOffsetUnits: -1,
+    });
+    clashSideAMatRef.current = clashSideAMat;
+
+    const clashSideBMat = new THREE.MeshLambertMaterial({
+      color: 0x16a34a,
+      emissive: 0x14532d,
+      emissiveIntensity: 0.38,
+      side: THREE.DoubleSide,
+      polygonOffset: true,
+      polygonOffsetFactor: -1,
+      polygonOffsetUnits: -1,
+    });
+    clashSideBMatRef.current = clashSideBMat;
 
     // Default Built-In Federated Demo Scene
     const demo = buildDemoBimGroup();
@@ -918,8 +956,12 @@ export default function TrackAViewport({
       controls.removeEventListener("change", markDirty);
       ghostMat.dispose();
       highlightMat.dispose();
+      clashSideAMat.dispose();
+      clashSideBMat.dispose();
       ghostMatRef.current = null;
       highlightMatRef.current = null;
+      clashSideAMatRef.current = null;
+      clashSideBMatRef.current = null;
       highlightGroupRef.current = null;
       dom.removeEventListener("pointerdown", onPointerDownCapture, { capture: true });
       dom.removeEventListener("mousedown", onMouseDownBlockMiddle);
@@ -1003,8 +1045,12 @@ export default function TrackAViewport({
       const keyLower = e.key.toLowerCase();
       if (keyLower === "b") {
         setSectionBoxMode((m) => (m === "off" ? "3m" : "off"));
+      } else if (keyLower === "f") {
+        handleFocusIssueRef.current();
+      } else if (keyLower === "h") {
+        setHighlightClashOn((v) => !v);
       } else if (keyLower === "i") {
-        setIsolateOn((v) => !v);
+        setIsolateMode((m) => (m === "off" ? "dim" : "off"));
       } else if (keyLower === "m") {
         setMeasureOn((v) => {
           if (v && measureGroupRef.current) {
@@ -1043,8 +1089,8 @@ export default function TrackAViewport({
 
     const modelVis = new Map(federatedModels.map((m) => [m.id, m.visible]));
     const hiddenSet = new Set(hiddenElementKeys);
-    const targetRefIds = new Set(
-      (selectedIssue?.elementRefs ?? []).map((r) => String(r.elementId))
+    const { sideAIds, sideBIds, allIds: targetRefIds } = splitIssueRefIdsBySide(
+      selectedIssue?.elementRefs ?? []
     );
 
     // Build Section Box 6 Planes if active
@@ -1136,6 +1182,8 @@ export default function TrackAViewport({
 
     const ghostMat = ghostMatRef.current;
     const highlightMat = highlightMatRef.current;
+    const clashSideAMat = clashSideAMatRef.current;
+    const clashSideBMat = clashSideBMatRef.current;
     if (ghostMat) {
       ghostMat.clippingPlanes = activePlanes;
       ghostMat.needsUpdate = true;
@@ -1143,6 +1191,14 @@ export default function TrackAViewport({
     if (highlightMat) {
       highlightMat.clippingPlanes = activePlanes;
       highlightMat.needsUpdate = true;
+    }
+    if (clashSideAMat) {
+      clashSideAMat.clippingPlanes = activePlanes;
+      clashSideAMat.needsUpdate = true;
+    }
+    if (clashSideBMat) {
+      clashSideBMat.clippingPlanes = activePlanes;
+      clashSideBMat.needsUpdate = true;
     }
 
     const highlightGroup = highlightGroupRef.current;
@@ -1171,6 +1227,33 @@ export default function TrackAViewport({
     }
 
     const hasIsolateTarget = isolateOn && (targetRefIds.size > 0 || Boolean(pickedElement));
+    const shouldRenderHighlight =
+      Boolean(pickedElement) || (targetRefIds.size > 0 && (highlightClashOn || hasIsolateTarget));
+
+    const addOverlayForIds = (
+      objGeom: THREE.BufferGeometry,
+      origIndices: Uint32Array,
+      elementRanges: BatchedElementRange[],
+      idsSet: Set<number>,
+      mat: THREE.MeshLambertMaterial
+    ) => {
+      if (!highlightGroup || idsSet.size === 0) return;
+      const sliceIdx = extractElementSliceIndices(origIndices, elementRanges, idsSet);
+      if (sliceIdx.length === 0) return;
+      const posAttr = objGeom.getAttribute("position") as THREE.BufferAttribute;
+      const normAttr = objGeom.getAttribute("normal") as THREE.BufferAttribute;
+      const { positions, normals } = buildStandaloneOverlayArrays(
+        posAttr.array as Float32Array,
+        normAttr.array as Float32Array,
+        sliceIdx
+      );
+      const ovGeom = new THREE.BufferGeometry();
+      ovGeom.setAttribute("position", new THREE.BufferAttribute(positions, 3));
+      ovGeom.setAttribute("normal", new THREE.BufferAttribute(normals, 3));
+      const ovMesh = new THREE.Mesh(ovGeom, mat);
+      ovMesh.renderOrder = 2;
+      highlightGroup.add(ovMesh);
+    };
 
     modelsRoot.traverse((obj) => {
       if (!(obj instanceof THREE.Mesh)) return;
@@ -1185,7 +1268,7 @@ export default function TrackAViewport({
         elementRanges?: BatchedElementRange[];
         lastHiddenKey?: string;
       };
-      const discOk = ud.discipline ? activeDisciplines[ud.discipline] !== false : true;
+      const discOk = !hasRealIfcModels && ud.discipline ? activeDisciplines[ud.discipline] !== false : true;
       const modOk = ud.modelId && modelVis.has(ud.modelId) ? modelVis.get(ud.modelId) !== false : true;
 
       if (ud.isBatched && ud.origIndices && ud.elementRanges) {
@@ -1196,84 +1279,103 @@ export default function TrackAViewport({
           const filtered = buildFilteredIndices(ud.origIndices, ud.elementRanges, hiddenForModel);
           obj.geometry.setIndex(new THREE.BufferAttribute(filtered, 1));
         }
-        obj.visible = discOk && modOk;
+
+        const baseVisible = discOk && modOk;
+        obj.visible = baseVisible && !(hasIsolateTarget && isolateMode === "hide");
 
         const origMat = ud.origMaterial;
         if (origMat instanceof THREE.MeshStandardMaterial || origMat instanceof THREE.MeshLambertMaterial) {
           origMat.clippingPlanes = activePlanes;
           origMat.needsUpdate = true;
         }
-        obj.material = hasIsolateTarget && ghostMat ? ghostMat : origMat ?? obj.material;
+        obj.material =
+          hasIsolateTarget && isolateMode === "dim" && ghostMat ? ghostMat : origMat ?? obj.material;
 
-        // Render lightweight standalone highlight overlay ONLY for target/picked elements in this visible batch
-        if (obj.visible && highlightGroup && highlightMat && (hasIsolateTarget || pickedElement)) {
-          const targetExpressIds = new Set<number>();
+        // Render lightweight standalone highlight overlay for picked element and Side A (Red) / Side B (Green) clash pairs
+        if (baseVisible && highlightGroup && shouldRenderHighlight) {
+          const pickedIds = new Set<number>();
+          const sideAExpressIds = new Set<number>();
+          const sideBExpressIds = new Set<number>();
+
           for (const r of ud.elementRanges) {
             if (hiddenForModel.has(r.expressId)) continue;
             const isPicked = Boolean(
               pickedElement && pickedElement.expressId === r.expressId && pickedElement.modelId === ud.modelId
             );
-            const isTarget =
-              isPicked ||
-              (r.revitElementId && targetRefIds.has(r.revitElementId)) ||
-              targetRefIds.has(String(r.expressId));
-            if (isTarget) targetExpressIds.add(r.expressId);
-          }
-          if (targetExpressIds.size > 0) {
-            const sliceIdx = extractElementSliceIndices(ud.origIndices, ud.elementRanges, targetExpressIds);
-            if (sliceIdx.length > 0) {
-              const posAttr = obj.geometry.getAttribute("position") as THREE.BufferAttribute;
-              const normAttr = obj.geometry.getAttribute("normal") as THREE.BufferAttribute;
-              const { positions, normals } = buildStandaloneOverlayArrays(
-                posAttr.array as Float32Array,
-                normAttr.array as Float32Array,
-                sliceIdx
-              );
-              const ovGeom = new THREE.BufferGeometry();
-              ovGeom.setAttribute("position", new THREE.BufferAttribute(positions, 3));
-              ovGeom.setAttribute("normal", new THREE.BufferAttribute(normals, 3));
-              const ovMesh = new THREE.Mesh(ovGeom, highlightMat);
-              ovMesh.renderOrder = 2;
-              highlightGroup.add(ovMesh);
+            if (isPicked) {
+              pickedIds.add(r.expressId);
+              continue;
+            }
+            if (!(highlightClashOn || hasIsolateTarget)) continue;
+            const revId = r.revitElementId;
+            const expStr = String(r.expressId);
+            if ((revId && sideAIds.has(revId)) || sideAIds.has(expStr)) {
+              sideAExpressIds.add(r.expressId);
+            } else if ((revId && sideBIds.has(revId)) || sideBIds.has(expStr)) {
+              sideBExpressIds.add(r.expressId);
             }
           }
+
+          if (highlightMat) addOverlayForIds(obj.geometry, ud.origIndices, ud.elementRanges, pickedIds, highlightMat);
+          if (clashSideAMat) addOverlayForIds(obj.geometry, ud.origIndices, ud.elementRanges, sideAExpressIds, clashSideAMat);
+          if (clashSideBMat) addOverlayForIds(obj.geometry, ud.origIndices, ud.elementRanges, sideBExpressIds, clashSideBMat);
         }
         return;
       }
 
       const elemKey = makeElementKey(ud.modelId, ud.expressId);
       const notHidden = elemKey ? !hiddenSet.has(elemKey) : true;
-      obj.visible = discOk && modOk && notHidden;
+      const isPicked = Boolean(
+        pickedElement && pickedElement.expressId === ud.expressId && pickedElement.modelId === ud.modelId
+      );
+      const revId = ud.revitElementId;
+      const expStr = ud.expressId != null ? String(ud.expressId) : "";
+      const isSideA = Boolean((revId && sideAIds.has(revId)) || (expStr && sideAIds.has(expStr)));
+      const isSideB = Boolean(!isSideA && ((revId && sideBIds.has(revId)) || (expStr && sideBIds.has(expStr))));
+      const isTarget = isPicked || isSideA || isSideB;
+
+      obj.visible = discOk && modOk && notHidden && (!(hasIsolateTarget && isolateMode === "hide") || isTarget);
 
       const origMat = ud.origMaterial;
       if (!origMat) return;
 
-      const isPicked = Boolean(
-        pickedElement && pickedElement.expressId === ud.expressId && pickedElement.modelId === ud.modelId
-      );
-      const isTarget =
-        isPicked ||
-        (ud.revitElementId && targetRefIds.has(ud.revitElementId)) ||
-        (ud.expressId != null && targetRefIds.has(String(ud.expressId)));
+      if (origMat instanceof THREE.MeshStandardMaterial || origMat instanceof THREE.MeshLambertMaterial) {
+        origMat.clippingPlanes = activePlanes;
+        origMat.needsUpdate = true;
+      }
 
-      if (hasIsolateTarget) {
-        if (isTarget && highlightMat) {
-          obj.material = highlightMat;
-        } else if (ghostMat) {
-          obj.material = ghostMat;
-        }
-      } else if (isPicked && highlightMat) {
+      if (isPicked && highlightMat) {
         obj.material = highlightMat;
+      } else if ((highlightClashOn || hasIsolateTarget) && isSideA && clashSideAMat) {
+        obj.material = clashSideAMat;
+      } else if ((highlightClashOn || hasIsolateTarget) && isSideB && clashSideBMat) {
+        obj.material = clashSideBMat;
+      } else if (hasIsolateTarget && isolateMode === "dim" && ghostMat) {
+        obj.material = ghostMat;
       } else {
-        if (origMat instanceof THREE.MeshStandardMaterial || origMat instanceof THREE.MeshLambertMaterial) {
-          origMat.clippingPlanes = activePlanes;
-          origMat.needsUpdate = true;
-        }
         obj.material = origMat;
       }
     });
     requestRender();
-  }, [activeDisciplines, federatedModels, hiddenElementKeys, sectionBoxOn, sectionBoxMode, isolateOn, selectedIssue, pickedElement, originOffset, activeRoomCutId, selectedRoom, sceneAnchorVersion, toScenePoint, requestRender]);
+  }, [
+    activeDisciplines,
+    federatedModels,
+    hasRealIfcModels,
+    hiddenElementKeys,
+    sectionBoxOn,
+    sectionBoxMode,
+    highlightClashOn,
+    isolateOn,
+    isolateMode,
+    selectedIssue,
+    pickedElement,
+    originOffset,
+    activeRoomCutId,
+    selectedRoom,
+    sceneAnchorVersion,
+    toScenePoint,
+    requestRender,
+  ]);
 
   // Render 3D IfcGrid lines + canvas-sprite AxisTag bubbles (A, B, 1, 2)
   useEffect(() => {
@@ -1482,6 +1584,7 @@ export default function TrackAViewport({
     );
     flyToPoint(new THREE.Vector3(p3.x, p3.y, p3.z), new THREE.Vector3(5.5, 4.0, 5.5));
   };
+  handleFocusIssueRef.current = handleFocusIssue;
 
   const handleCameraPreset = (preset: "iso" | "top" | "front") => {
     const ctrl = controlsRef.current;
@@ -2065,16 +2168,95 @@ export default function TrackAViewport({
           </div>
           <button
             type="button"
-            onClick={() => setIsolateOn(!isolateOn)}
-            title="Isolate / Hide Unselected (I / Reset: Esc)"
-            className={`h-7 rounded border px-2 text-[11px] font-semibold ${
-              isolateOn
+            onClick={() => setHighlightClashOn((v) => !v)}
+            title={
+              isTH
+                ? "ไฮไลต์ชิ้นงานคู่ชน Side A (แดง) / Side B (เขียว) อัตโนมัติ (H)"
+                : "Auto-Highlight Issue Elements: Side A (Red) / Side B (Green) (H)"
+            }
+            className={`inline-flex h-7 items-center gap-1 rounded border px-2 text-[11px] font-semibold ${
+              highlightClashOn
                 ? "border-bim-brand bg-bim-brandSoft text-bim-brandDark"
                 : "border-bim-lineStrong bg-bim-surface text-bim-ink2"
             }`}
           >
-            🎯 Isolate (I)
+            <span>🎨 {isTH ? "ไฮไลต์" : "Highlight"} (H)</span>
+            {highlightClashOn && (
+              <span className="inline-flex items-center gap-0.5">
+                <span className="h-2 w-2 rounded-full bg-[#DC2626]" />
+                <span className="h-2 w-2 rounded-full bg-[#16A34A]" />
+              </span>
+            )}
           </button>
+
+          <div className="relative inline-flex">
+            <button
+              type="button"
+              onClick={() => setIsolateMode((m) => (m === "off" ? "dim" : "off"))}
+              title={
+                isTH
+                  ? "Isolate ชิ้นงานที่เกี่ยวข้อง: Dim (โปร่งแสง) / Hide (ซ่อนชิ้นอื่น) (I / Reset: Esc)"
+                  : "Isolate Issue Elements: Dim / Hide Others (I / Reset: Esc)"
+              }
+              className={`h-7 rounded-l border border-r-0 px-2 text-[11px] font-semibold ${
+                isolateOn
+                  ? "border-bim-brand bg-bim-brandSoft text-bim-brandDark"
+                  : "border-bim-lineStrong bg-bim-surface text-bim-ink2"
+              }`}
+            >
+              🎯 Isolate{isolateOn ? (isolateMode === "hide" ? ": Hide" : ": Dim") : " (I)"}
+            </button>
+            <button
+              type="button"
+              onClick={() => setIsolateMenuOpen((v) => !v)}
+              title={isTH ? "เลือกโหมด Isolate (Dim / Hide)" : "Choose Isolate Mode (Dim / Hide)"}
+              className={`h-7 rounded-r border px-1.5 text-[10px] font-bold ${
+                isolateOn
+                  ? "border-bim-brand bg-bim-brandSoft text-bim-brandDark"
+                  : "border-bim-lineStrong bg-bim-surface text-bim-ink2"
+              }`}
+            >
+              ▾
+            </button>
+            {isolateMenuOpen && (
+              <div className="absolute left-0 top-8 z-40 w-48 overflow-hidden rounded-lg border border-bim-lineStrong bg-bim-surface p-1 text-[11px] shadow-lg">
+                {(
+                  [
+                    ["dim", isTH ? "👻 Dim ชิ้นอื่น (โปร่งแสง)" : "👻 Dim Others (Ghost)"],
+                    ["hide", isTH ? "🙈 Hide ซ่อนชิ้นอื่นทั้งหมด" : "🙈 Hide Others"],
+                  ] as const
+                ).map(([mode, lbl]) => (
+                  <button
+                    key={mode}
+                    type="button"
+                    onClick={() => {
+                      setIsolateMode(mode);
+                      setIsolateMenuOpen(false);
+                    }}
+                    className={`flex w-full items-center justify-between rounded px-2 py-1 text-left font-semibold ${
+                      isolateMode === mode
+                        ? "bg-bim-brandSoft text-bim-brandDark"
+                        : "text-bim-ink hover:bg-bim-surfaceAlt"
+                    }`}
+                  >
+                    <span>{lbl}</span>
+                    {isolateMode === mode && <span>✓</span>}
+                  </button>
+                ))}
+                <div className="my-1 h-px bg-bim-line" />
+                <button
+                  type="button"
+                  onClick={() => {
+                    setIsolateMode("off");
+                    setIsolateMenuOpen(false);
+                  }}
+                  className="flex w-full items-center rounded px-2 py-1 text-left font-semibold text-bim-danger hover:bg-bim-dangerSoft"
+                >
+                  ✕ {isTH ? "ปิด Isolate (แสดงปกติ)" : "Exit Isolate"}
+                </button>
+              </div>
+            )}
+          </div>
           <button
             type="button"
             onClick={() => {
@@ -2107,6 +2289,25 @@ export default function TrackAViewport({
           >
             ⊞ Grids ({ifcGridAxes.length})
           </button>
+          <button
+            type="button"
+            onClick={handleFocusIssue}
+            disabled={!selectedIssue || selectedIssue.pinMetersX == null || selectedIssue.pinMetersY == null}
+            title={isTH ? "บินกล้องไปยังตำแหน่ง Issue ที่เลือก (F)" : "Focus camera on selected issue (F)"}
+            className="h-7 rounded border border-bim-brand bg-bim-brandSoft px-2 text-[11px] font-bold text-bim-brandDark hover:bg-bim-surfaceAlt disabled:cursor-not-allowed disabled:opacity-45"
+          >
+            📍 Focus Issue (F)
+          </button>
+          {selectedIssue?.cameraPose && (
+            <button
+              type="button"
+              onClick={handleRestoreNavisCamera}
+              title={isTH ? "สลับไปยังมุมกล้องที่ Navisworks บันทึกไว้" : "Jump to Navisworks saved CameraPose"}
+              className="h-7 rounded border border-bim-lineStrong bg-bim-surface px-2 text-[11px] font-semibold text-bim-ink hover:border-bim-brand hover:text-bim-brandDark"
+            >
+              🎥 {isTH ? "มุมกล้อง Navis" : "Navis Cam"}
+            </button>
+          )}
           <button
             type="button"
             onClick={handleZoomExtents}
@@ -2143,20 +2344,21 @@ export default function TrackAViewport({
       {/* Discipline + Camera Strip */}
       <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-bim-line bg-white px-3 py-1.5 text-[11px]">
         <div className="flex flex-wrap items-center gap-1">
-          {["AR", "ST", "MEP", "HVAC", "FP"].map((d) => (
-            <button
-              key={d}
-              type="button"
-              onClick={() => setActiveDisciplines((p) => ({ ...p, [d]: !p[d] }))}
-              className={`rounded-full border px-2 py-0.5 text-[10px] font-bold ${
-                activeDisciplines[d]
-                  ? "border-bim-brand bg-bim-brandSoft text-bim-brandDark"
-                  : "border-bim-lineStrong bg-bim-neutralSoft text-bim-ink3 line-through"
-              }`}
-            >
-              {d}
-            </button>
-          ))}
+          {!hasRealIfcModels &&
+            ["AR", "ST", "MEP", "HVAC", "FP"].map((d) => (
+              <button
+                key={d}
+                type="button"
+                onClick={() => setActiveDisciplines((p) => ({ ...p, [d]: !p[d] }))}
+                className={`rounded-full border px-2 py-0.5 text-[10px] font-bold ${
+                  activeDisciplines[d]
+                    ? "border-bim-brand bg-bim-brandSoft text-bim-brandDark"
+                    : "border-bim-lineStrong bg-bim-neutralSoft text-bim-ink3 line-through"
+                }`}
+              >
+                {d}
+              </button>
+            ))}
           {federatedModels.map((m) => (
             <button
               key={m.id}
@@ -2194,19 +2396,6 @@ export default function TrackAViewport({
           <button type="button" onClick={() => handleCameraPreset("front")} className="rounded border border-bim-lineStrong px-2 py-0.5 text-[10px] font-semibold hover:bg-bim-surfaceAlt">
             Front
           </button>
-          <button type="button" onClick={handleFocusIssue} className="rounded border border-bim-brand bg-bim-brandSoft px-2 py-0.5 text-[10px] font-bold text-bim-brandDark">
-            🎯 Focus Issue
-          </button>
-          {selectedIssue?.cameraPose && (
-            <button
-              type="button"
-              onClick={handleRestoreNavisCamera}
-              title={isTH ? "สลับไปยังมุมกล้องที่ Navisworks บันทึกไว้" : "Jump to Navisworks saved CameraPose"}
-              className="rounded border border-bim-lineStrong bg-bim-surface px-2 py-0.5 text-[10px] font-bold text-bim-ink hover:border-bim-brand hover:text-bim-brandDark"
-            >
-              🎥 {isTH ? "มุมกล้อง Navis" : "Navis Cam"}
-            </button>
-          )}
           <button type="button" onClick={() => setShowOriginCalib(!showOriginCalib)} className="rounded border border-bim-lineStrong px-2 py-0.5 text-[10px] font-semibold hover:bg-bim-surfaceAlt">
             🧭 Origin
           </button>
@@ -2340,7 +2529,22 @@ export default function TrackAViewport({
               type="button"
               role="menuitem"
               onClick={() => {
-                setIsolateOn((v) => !v);
+                setHighlightClashOn((v) => !v);
+                setContextMenu(null);
+              }}
+              className={`flex w-full items-center justify-between px-3 py-1.5 text-left font-medium hover:bg-bim-brandSoft hover:text-bim-brandDark ${
+                highlightClashOn ? "bg-bim-brandSoft/60 text-bim-brandDark" : ""
+              }`}
+            >
+              <span>🎨 {isTH ? "ไฮไลต์ Side A / B" : "Clash Highlight (Side A/B)"}</span>
+              <span className="font-mono text-[10px] text-bim-ink3">H</span>
+            </button>
+
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => {
+                setIsolateMode((m) => (m === "off" ? "dim" : "off"));
                 setContextMenu(null);
               }}
               className={`flex w-full items-center justify-between px-3 py-1.5 text-left font-medium hover:bg-bim-brandSoft hover:text-bim-brandDark ${
