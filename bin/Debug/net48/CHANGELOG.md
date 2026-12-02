@@ -1,6 +1,6 @@
 # BIM Issue Manager — ประวัติการพัฒนาและฟีเจอร์ใหม่แต่ละเวอร์ชัน (Release Notes)
 
-เอกสารสรุปรายละเอียดฟีเจอร์ใหม่และการอัปเกรดโครงสร้างฐานข้อมูล SQLite ของปลั๊กอิน **BIM Issue Manager** สำหรับ **Autodesk Navisworks Manage 2027 & Autodesk Revit 2025–2027** ตั้งแต่เวอร์ชัน `1.0.0.0` จนถึงเวอร์ชันล่าสุด `3.1.0.0`
+เอกสารสรุปรายละเอียดฟีเจอร์ใหม่และการอัปเกรดโครงสร้างฐานข้อมูล SQLite ของปลั๊กอิน **BIM Issue Manager** สำหรับ **Autodesk Navisworks Manage 2027 & Autodesk Revit 2025–2027** ตั้งแต่เวอร์ชัน `1.0.0.0` จนถึงเวอร์ชันล่าสุด `3.7.0.0`
 
 ---
 
@@ -8,6 +8,19 @@
 
 | Version | ไฮไลต์หลัก | Schema | ตัวติดตั้ง (Installer) |
 |---|---|---:|---|
+| **v3.7.0.0** | **Direct Cloud Sync (Navisworks ↔ Web Portal / Supabase) & Web Modeler Workflow**: เพิ่มการซิงก์ตรงจาก Navisworks Desktop ขึ้น Cloud API (`CloudSyncClient` / `CloudSyncCoordinator` + Pairing Code `bimcloud://v1?...`) ส่งการแก้ไขจาก Navisworks อัตโนมัติ (หน่วง 4 วิ) และดึงอัปเดตสถานะ/รูป After/คอมเมนต์จาก Web Modeler ทุก 15 วิ ควบคู่ OneDrive ฝั่ง Revit; อัปเกรด Web Portal (`004_cloud_sync_tokens_and_realtime.sql`, `/api/cloud-sync/*` Dual-Mode, `CloudSyncPanel`, Quick Views, ตัวกรอง Assignee/Priority, แถบเปลี่ยนครบ 5 สถานะรวม `Closed` สำหรับ Modeler/Admin, ซูม 3D เมื่อคลิก `#ElementID`, วางรูป After ด้วย `Ctrl+V` และกระดิ่งแจ้งเตือนสด) | v21 | `BIMIssueManager-Setup-3.7.0.0.exe` |
+| **v3.6.1.0** | **Activity Timeline Redesign (Option A+B, Shared Navisworks & Revit)**: เส้น Timeline แนวตั้ง (GDI+), จัดกลุ่มแยกตามวันที่, การ์ดติดป้ายหมวดสี (`COMMENT` / `STATUS` / `MEDIA` / `UPDATE` / `CREATED`) + แถบสีซ้าย, ไฮไลต์ `@Mention`, แคปซูลสถานะ `Old → New`, แสดงค่าเปลี่ยนจริงของฟิลด์เดี่ยว (`FieldChangePreviousValue` / `FieldChangeNewValue`), ชิปกรอง `All / Comments / Changes / Compact` + ยุบ Event ซ้ำ/Setup อัตโนมัติ, รวม `v3.6.0.1` และ `v3.6.0.2` | v21 | `BIMIssueManager-Setup-3.6.1.0.exe` |
+| **v3.6.0.2** | **Revit Reply Button Clipping Fix**: เพิ่มความสูงแถบตอบกลับ (`replyHost`) ฝั่ง Revit เป็น `66px` และตั้งปุ่ม `+ Photo (After)` / `Send Reply` สูง `28px` เท่ากัน (`Padding(8,0,8,0)`, `MiddleCenter`, `UseMnemonic=false`) แก้ปัญหาขอบบนตัวอักษรขาดทั้ง EN และ TH | v21 | `BIMIssueManager-Setup-3.6.0.2.exe` |
+| **v3.6.0.1** | **Navisworks Ribbon About Button**: ย้ายปุ่ม **About BIM Issue Manager** ออกจากเมนู `☰ Tools` ไปวางบนแท็บ Ribbon **`BIM Issue Manager` → กลุ่ม `Info`** พร้อมไอคอน UiTheme ขนาด 16×16 / 32×32 เปิดดูข้อมูลเวอร์ชัน สถานะฐานข้อมูล คู่มือ และ Changelog ได้ทันทีแม้ก่อนเปิด DockPane | v21 | `BIMIssueManager-Setup-3.6.0.1.exe` |
+| **v3.6.0.0** | **Explicit Before / After Image Role Tagging (Option B)**: คอลัมน์ `ImageRole` (`Before`/`After`/None) บน **SQLite Schema v21**, Auto-tag รูปแรกเป็น `Before` / รูปถัดไปเป็น `After`, ป้ายสี `BEFORE` / `AFTER ✓` + ปุ่ม `Set Before` / `Set After` + ป้าย `Capture After` / `Attach After Photo` แบบ Smart Dynamic Label ทั้ง **Navisworks และ Revit**, `.bimsync` Role Sync (รองรับไฟล์เก่า), และการจับคู่ Before/After ตรงกันทุกปลายทาง (`Compare` / `Visual Report` / `Meeting Pack`) | v21 | `BIMIssueManager-Setup-3.6.0.0.exe` |
+| **v3.5.0.0** | **BIM Meeting Pack Complete Overhaul (6 Upgrades)**: 1-Click Advance Next Meeting Rollover + Undo, Excel AutoFilter & Print-Ready PDF (`_xlnm.Print_Titles` + Page X of Y), Issue Scope Filter + 6-Sheet Picker + Priority/Watchers/Before-After Photos, Week-over-Week Delta + Native Excel Bar/Line KPI Chart (Sheet 6), Attendees Team Directory Sync + Role Dropdown (`Auto Dept`) + Rich Hover Tooltips, และ One-Click Bundle Export (LINE/Teams Action Digest + Split Excel ตาม Role/Department) | v20 | `BIMIssueManager-Setup-3.5.0.0.exe` |
+| **v3.4.2.2** | **Settings User Identity Alignment Polish**: จัดสมดุลและแนวจัดวางกล่อง `USER IDENTITY` (Revit & Navisworks) ให้แถวสูงเท่ากัน 34px, Label 124px ซ้าย-ขวาสมมาตร, กึ่งกลางแนวตั้งครบ 6 ช่อง, กรอบ Dropdown ช่อง `Role` คมชัด และโทนช่อง Read-Only สม่ำเสมอ | v20 | `BIMIssueManager-Setup-3.4.2.2.exe` |
+| **v3.4.2.1** | **Menu Hover Tooltip Rendering & UI Alignment Polish**: เปลี่ยน `MenuRichToolTipController` เป็น TopMost Non-Activating Popup เพื่อแก้ปัญหา Hover Tooltip ในเมนู `Tools` / `Import` / `Export` / Revit `Overflow` ไม่แสดงผล, ปรับความสูงปุ่ม `+ Add Preset` / `+ Add Member` เท่าช่องกรอก + Tooltip, แก้คำว่า `"issues"` บังตัวเลขกลาง Dashboard Donut Chart และจัดแนว `Description` / `Comments` / `Post` ชิดขอบเสมอกัน | v20 | `BIMIssueManager-Setup-3.4.2.1.exe` |
+| **v3.4.2.0** | **Hover Tooltips, Notification Popover Option 4 & Role/Identity Governance**: เพิ่ม Hover Tooltip (EN/TH) ครบทุกเมนู Tools/Import/Export และ Revit Overflow, ปรับการ์ดแจ้งเตือนเป็น Option 4 (`Details ›` ขวาบน / Status Pill ล่างซ้าย / `Go to Issue ↗` ล่างขวา + แก้ตัดเวลา `1d a...`), ล็อก `Windows Account` + เพิ่มปุ่ม Admin `Unlink PC`, ปรับ `Role` เป็น Dropdown พร้อม `Department`/`Code` อัตโนมัติแบบ Read-Only ทั้ง Settings และ Team Directory, ตัด `Quick Preset` & `Renumber issues...`, และรวบแก้ Watcher/`@Mentions` จาก v3.4.1.1 | v20 | `BIMIssueManager-Setup-3.4.2.0.exe` |
+| **v3.4.1.0** | **Hybrid Discipline Watchers (Mode C)**: เลือก Watchers เป็นแท็กสายงาน `[MEP]`, `[ST]`, `[AR]`, `[ALL-MEP]`, `[ADMINS]` หรือแตกเป็นรายคนได้ทั้ง Navisworks/Revit + กรอง Watchers ตามสายงานและ Watchers Picker ใน Revit `+ New Issue` | v20 | `BIMIssueManager-Setup-3.4.1.0.exe` |
+| **v3.4.0.0** | **Weekly KPI Trend, Revit `+ New Issue`, Action Digest, `@Mentions` & Clash Auto-Assign Rules**: แท็บ Weekly KPI ใน Dashboard & Sheet 6 Meeting Pack, ปุ่ม `+ New Issue` ใน Revit, ส่งออก Action Digest / Split Excel รายทีม, `@Mention` Autocomplete + แท็บแจ้งเตือน และกฎ Auto-Assign Clash | v20 | `BIMIssueManager-Setup-3.4.0.0.exe` |
+| **v3.3.0.0** | **Before/After Wipe Slider, Meeting Presentation Mode & Clash Auto-Verify**: เทียบภาพก่อน/หลังทั้งใน App และรายงาน HTML, แถบฉายประชุมลอยตัว และตรวจปิด Clash อัตโนมัติแบบ Batch | v20 | `BIMIssueManager-Setup-3.3.0.0.exe` |
+| **v3.2.0.0 – v3.2.14.0** | **Team Directory, Team Admin & Governance, Activity Center & Bell Popover, Unified 3D Pushpinsdesigner, Full Import/Export Overhaul & Smart `.nwf` Auto-Save**: ทำเนียบทีมกลาง, ศูนย์กิจกรรม + กระดิ่งแจ้งเตือน, ออกแบบหมุด 3D, อัปเกรด Excel/BCF/Visual Report/Meeting Pack, Auto-Save `.nwf` และ Draft Recovery | v20 | `BIMIssueManager-Setup-3.2.*.exe` |
 | **v3.1.0.0** | **Real-Name Actor Tracking & Cross-Peer History Sync**: ตั้งค่า Display Name ใน Settings, บันทึก `CreatedBy` / `UpdatedBy` / `ClosedBy` / `ClosedAtUtc` ลงฐานข้อมูล **Schema v20** (พร้อม Backfill อัตโนมัติ), ซิงก์ประวัติ `IssueHistory` ข้ามไฟล์ `.bimsync`, แสดงชื่อผู้สร้าง/ผู้ปิดใน Details + Search ทั้ง Navisworks และ Revit + เพิ่มปุ่ม `History...` ใน Revit | v20 | `BIMIssueManager-Setup-3.1.0.0.exe` / `BIMIssueManager-Revit-Setup-3.1.0.0.exe` |
 | **v3.0.0.0** | **Major Navisworks ↔ Revit Cross-Discipline Workflow**: **Phase A: OneDrive Auto-Sync Channel (`.bimsync`)** + **Phase B: CameraPose (Meters), Revit Element Refs, Schema v19 & แถบ Revit Element IDs Row 0** + **Phase C–D: Revit Add-in (`BIMIssueManager.Revit` — Resolve & Reply), 3D Section Box Zoom, Host/Link Element Highlight, 3D Pushpins (`IDirectContext3DServer`), 1-Click Capture 3D View & Unified + Standalone Installers** | v19 | `BIMIssueManager-Setup-3.0.0.0.exe` / `BIMIssueManager-Revit-Setup-3.0.0.0.exe` |
 | **v2.4.5.3** | ปรับคอลัมน์ตาราง **BIM Meeting Pack** (Tabs 1–3) เต็มชิดขอบขวา + เพิ่มคอลัมน์ลำดับ (`#`) ปุ่ม `+ Add Attendee` และปุ่ม `↑`/`↓` เลื่อนลำดับรันเลขใหม่อัตโนมัติ | v18 | `BIMIssueManager-Setup-2.4.5.3.exe` |
@@ -38,6 +51,91 @@
 ---
 
 ## รายละเอียดแต่ละเวอร์ชัน
+
+### **v3.7.0.0** (2026-12-03) — Direct Cloud Sync (Navisworks ↔ Web Portal / Supabase) & Web Modeler Workflow
+- **Navisworks Direct Cloud Sync (`CloudSyncClient` / `CloudSyncCoordinator`)**:
+  - เพิ่มการเชื่อมต่อตรงจาก Navisworks Desktop (`SyncHubForm`) ไปยัง Web Portal / Supabase ด้วย 1-Click Pairing Code (`bimcloud://v1?url=...&project=...&building=...&token=...`) โดยทำงานร่วมกับ OneDrive Sync ฝั่ง Revit ได้แบบคู่ขนาน
+  - บันทึกการผูกบัญชีใน `<CloudSyncBindings>` ภายใน `settings.xml` (`AppSettingsService.MergeCloudBindings`) พร้อมส่งงาน `.bimsync` อัตโนมัติ (หน่วง 4 วินาที) และดึงอัปเดตจาก Web Modeler ทุก 15 วินาที พร้อม Rich Hover Tooltips (EN/TH) ครบทุกปุ่มและช่องกรอก
+- **Web Portal Dual-Mode Cloud Sync & Modeler UX**:
+  - เพิ่ม Supabase Migration `004_cloud_sync_tokens_and_realtime.sql`, Endpoint `/api/cloud-sync/{tokens,ping,push,pull,web-push}` (ทำงานได้ทั้งโหมด Supabase Cloud Live และ Local Relay `.cloud-sync-dev`), และหน้า `CloudSyncPanel` สำหรับสร้าง/เพิกถอน Pairing Code และดู Sync Feed สด
+  - ยกระดับฝั่ง Modeler & Viewer: Quick-View Pills (`All / My Issues / Watching / InReview / Overdue`), ตัวกรอง `Assignee` & `Priority`, แถบเปลี่ยนครบ 5 สถานะ (รวม `Closed`) สำหรับ Assignee และ Admin, คลิก `#ElementID` เพื่อซูมโฟกัสในโมเดล 3D + คัดลอกเข้า Revit, วางรูป After ด้วย `Ctrl+V` และกระดิ่งแจ้งเตือนทีมสดบน Header
+
+### **v3.6.1.0** (2026-11-28) — Option A+B Activity Timeline Redesign (Navisworks & Revit)
+- **ปรับโฉม `Activity Timeline` ใน `TeamActivityForm.cs` ด้วย GDI+ (`ActivityTimelinePanel`)**:
+  - ใช้ **เส้น Timeline แนวตั้ง + จุดสีแยกหมวดหมู่** (`Brand` น้ำเงิน, `Warn` เหลืองส้ม, `Info` ฟ้าอมเขียว, `Slate` เทา, `Success` เขียว) แทน `TextBox` + อีโมจิ `○`/`●` ที่เรนเดอร์แตก
+  - **จัดกลุ่มตามวันที่** (Date Divider) ลดความซ้ำซ้อนของวันที่หน้าทุกบรรทัด พร้อมย้ายเวลา `HH:mm` ชิดขวาของแต่ละการ์ด
+  - **สไตล์การ์ด Option A+B ครบทุกหมวด (`COMMENT`, `STATUS`, `MEDIA`, `UPDATE`, `CREATED`)**: ติดป้ายหมวดสี + แถบสีด้านซ้าย + ดันข้อความสำคัญขึ้นบรรทัดบน (ไฮไลต์ `@Mention` ในคอมเมนต์, แคปซูลเปลี่ยนสถานะ, แสดงค่าเปลี่ยน `Old → New` สำหรับการแก้ฟิลด์เดี่ยวผ่าน `TeamActivityItem.FieldChangePreviousValue` / `FieldChangeNewValue` จาก `GetRecentTeamActivity`) แล้ววางชื่อผู้กระทำ + Avatar + รหัส `[CODE]` ไว้บรรทัดรอง
+  - เพิ่มแถบกรองในหน้า Preview (**`ทั้งหมด` / `ความคิดเห็น` / `สถานะ & ประวัติ` / `ยุบซ้ำ`**) พร้อม Rich Hover Tooltips (EN/TH) และยุบรายการบันทึก Viewpoint/รูปซ้ำติดกัน รวมถึง Setup ตอนสร้างประเด็น พร้อมปุ่ม **`ดูย่อย` / `ซ่อน`** คลิกกางดูรายครั้งได้ทันที
+- รวมงานจาก `v3.6.0.1` (ปุ่ม `About` บน Navisworks Ribbon) และ `v3.6.0.2` (แก้ปุ่ม `+ Photo (After)` ฝั่ง Revit ไม่ให้ขอบบนขาด)
+
+### **v3.6.0.2** (2026-11-28) — Revit Reply Button Vertical Clipping Fix
+- **ปรับความสูงและ Padding ปุ่มแนบรูป/ส่งคำตอบ (`RevitIssueManagerControl.Layout.cs`)**:
+  - เพิ่มความสูง `replyHost` จาก `52px` เป็น `66px` (`Padding(0, 6, 0, 0)`) และขยายความกว้าง `replyButtonsPanel` เป็น `156px`
+  - ปรับ `_attachPhotoButton` (`+ Photo` / `+ Photo (After)`) และ `_sendReplyButton` (`Send Reply`) ให้สูงเท่ากันที่ `28px` พร้อม `Padding(8, 0, 8, 0)`, `TextAlign = ContentAlignment.MiddleCenter` และ `UseMnemonic = false` เพื่อไม่ให้ตัวอักษรด้านบนถูกตัดทั้งภาษาอังกฤษและภาษาไทย
+
+### **v3.6.0.1** (2026-11-28) — Navisworks Ribbon About Button
+- **ย้าย `About BIM Issue Manager` ไปไว้บนแถบ Ribbon (`BIMIssueManagerRibbon.xaml`, `BIMIssueManagerPlugin.cs`, `IssueManagerControl.cs`)**:
+  - เพิ่มกลุ่ม `Info` (`ID_BIMIssueManager_About` — ปุ่ม `About`) ข้างกลุ่ม `Issues` บนแท็บ `BIM Issue Manager` ของ Autodesk Navisworks พร้อมไอคอน `About16.png` / `About32.png` (ทั้งไฟล์บนดิสก์และ Embedded Resource fallback)
+  - ปรับคำสั่ง `BIMIssueManagerPlugin.ExecuteCommand` / `CanExecuteCommand` และ `ApplyIconToItems` ให้รองรับหลายปุ่มบน Ribbon โดยดึง `ActiveDatabase` จาก `BIMIssueManagerDockPanePlugin` เมื่อเปิด DockPane อยู่ (และเปิดดูคู่มือ/Changelog ได้แม้ยังไม่เปิด DockPane)
+  - นำรายการ `เกี่ยวกับ BIM Issue Manager...` ออกจากเมนู `☰ Tools` เพื่อให้แถบเครื่องมือใน DockPane กระชับขึ้น
+
+### **v3.6.0.0** (2026-11-28) — Explicit Before / After Image Role Tagging (Option B & Schema v21)
+- **ฐานข้อมูล SQLite Schema v21 & Auto-Tagging (`IssueDatabase`, `IssueDatabaseMigrator`)**:
+  - เพิ่มคอลัมน์ `ImageRole` (`'Before'` / `'After'` / `''`) ในตาราง `IssueImages` พร้อม Migration v20→v21 ที่ Backfill รูปเก่าสุดของแต่ละประเด็นเป็น `Before` และรูปใหม่สุดเป็น `After` อัตโนมัติ (อัปเดต `IssueBackupService.ValidateDatabase`)
+  - เมื่อแนบหรือจับภาพใหม่ รูปแรกจะถูกติด Tag `Before` และรูปถัดไปจะถูกติด Tag `After` อัตโนมัติ (คงสิทธิ์ `Before` รูปแรกไว้) พร้อมฟังก์ชัน `SetIssueImageRole` ที่บันทึกประวัติ `ImageRole` และอัปเดต `UpdatedAtUtc`
+- **Unified Before/After Resolution (`IssueImageRoleHelper`) & `.bimsync` Role Sync**:
+  - ใช้ตัวคำนวณกลาง `IssueImageRoleHelper` เพื่อเลือกภาพ `Before` / `After` ให้ตรงกัน 100% ทั้งใน `BeforeAfterImageCompareForm`, `IssueReportDataBuilder` (Print/HTML Visual Report), และ `MeetingPackDataBuilder` (ทั้ง DB หลักและ DB อาคารรองแบบ Read-Only)
+  - ซิงก์ `ImageRole` ผ่านแอตทริบิวต์ `role` ใน `.bimsync` (`sync-manifest.xml`) โดยคงความเข้ากันได้ย้อนหลังกับแพ็กเกจก่อน v21 (ไม่ล้าง Tag เดิมเมื่อไม่มีแอตทริบิวต์ `role`)
+- **Navisworks & Revit Before / After Attach UX & Rich Hover Tooltips**:
+  - **Navisworks (`IssueImagesForm`)**: เพิ่มป้าย `BEFORE` / `AFTER ✓` / `REF` บนการ์ดภาพ, ปุ่ม `Set Before` / `Set After` + เมนูคลิกขวา (`Set Before` / `Set After` / `Clear Role Tag`), ปุ่ม `+ Add File... / + Add After...`, Smart Dynamic Labels (`+ Capture After`) + แถบสถานะคู่ภาพ (`Images.StatusPairReady` / `Images.StatusBeforeOnly`) และรีโหลด Grid/OneDrive Sync ทันทีเมื่อแก้รูปหรือเปลี่ยน Role
+  - **Revit (`RevitImageGalleryForm` & `RevitIssueManagerControl`)**: เพิ่มป้าย `[BEFORE]` / `[AFTER ✓]` ในรายการภาพ, ปุ่ม `Set Before` / `Set After`, สถานะคู่ภาพด้านบน, ปุ่ม `Snapshots (N) · ✓ B/A` และ Smart Dynamic Labels (`Capture 3D (After)` / `Attach After Photo` / `+ Photo (After)`) พร้อม `UiTheme` Rich Hover Tooltips (EN/TH) ครบทุกปุ่ม
+
+### **v3.5.0.0** (2026-11-28) — BIM Meeting Pack Complete Overhaul (6 Upgrades)
+- **#1 เลื่อนรอบประชุมในคลิกเดียว (`Advance to Next Meeting →` + `Undo Rollover`)**:
+  - เก็บสถิติรอบปัจจุบันเป็น Baseline (`PreviousMeetingSnapshot`), ยก `Next Date / Next Time / Next Room` ขึ้นมาเป็นรอบปัจจุบัน, เพิ่มเลข `Meeting #` และ `Cycle` อัตโนมัติแบบคง Zero-Padding (เช่น `BIM-MTG-04` → `BIM-MTG-05`), และเลื่อน `Next Meeting Date` ไปอีก `+7 วัน` พร้อมปุ่ม `↩ Undo Rollover`
+- **#2 Excel AutoFilter & Print-Ready Landscape Setup**:
+  - เปิด AutoFilter อัตโนมัติบนหัวตาราง `Issue Log` (จัดเรียงต่อเนื่องไม่มี merge คั่นกลางเมื่อเปิด AutoFilter) และ `Clash Detection`
+  - ตั้งค่า Print-Ready แนวนอน Fit-1-Page-Wide, ซ้ำหัวตารางทุกหน้า (`_xlnm.Print_Titles`), และใส่หัว/ท้ายกระดาษพร้อมเลขหน้า `Page X of Y`
+- **#3 Issue Scope Filter, 6-Sheet Picker, Priority/Watchers & Before/After Photos**:
+  - เลือกขอบเขต Issue: `All Published`, `Active / Unclosed Only`, `Updated Last 7 Days`, หรือ `Current Main Grid Filter`
+  - หน้า Options โฉมใหม่แบบ 2×2 Cards พร้อม Checkbox เลือกชีตครบทั้ง **6 ชีต** (แก้ไขข้อความเดิมที่ค้างว่า 5 ชีต)
+  - เพิ่มคอลัมน์ **`Priority`**, **`Watchers`** (ดึงตาราง `IssueWatchers` จาก DB อาคารรองแบบ Read-Only ด้วย), และคู่รูป **`Before / After`** ทั้งโหมด `Place in cell` และ `Floating`
+- **#4 Week-over-Week Delta (`+ / -`) & Native Excel Chart (Sheet 6)**:
+  - คำนวณผลต่างเทียบสัปดาห์ก่อน/รอบก่อน (`Closed Δ`, `Unclosed Δ`, `Overdue Δ`, `Clashes Remaining Δ`) ใน Tab 3 Preview Strip, `Executive Overview`, และตาราง Delta บน Sheet 2 (`Minutes of Meeting`)
+  - ฝัง **Native Excel Combo Chart** (`xl/charts/chart1.xml`: Clustered Column สำหรับ `Opened` / `Closed` + Line สำหรับ `Net Backlog`) ลงใน Sheet 6 (`Weekly KPI Trend`) ใช้งานร่วมกับรูป `Place in cell` ได้โดยไม่ชนกัน
+- **#5 `MeetingPackForm` UX Parity (`Team Directory Sync` + `Role Dropdown` + Rich Hover Tooltips)**:
+  - เพิ่มปุ่ม `Sync from Team Directory` ใน Tab 3, เปลี่ยนคอลัมน์ `Role` เป็น Dropdown ตาม Role Presets ที่เติม `Department` แบบ Read-Only ให้อัตโนมัติ, และติด Rich `UiTheme` Hover Tooltips (EN/TH) ครบทุกปุ่มและตัวเลือก
+- **#6 One-Click Bundle Export (`Action Digest` + `Split Excel by Role / Department`)**:
+  - เพิ่มตัวเลือกคัดลอกข้อความ **Action Digest (LINE / Teams)** ลงคลิปบอร์ดอัตโนมัติ (พร้อมปุ่ม `Preview Digest...`) และส่งออกไฟล์ Excel ย่อยแยกตาม **Role / Department** (`_MEP.xlsx`, `_ST.xlsx`, `_AR.xlsx`, ...) แบบ Atomic เขียนไฟล์ปลอดภัย
+
+### **v3.4.2.2** (2026-11-28) — Settings User Identity Alignment Polish
+- **จัดสมดุลฟอร์ม `USER IDENTITY (ISSUE HISTORY & SYNC)` (`SettingsForm.cs` — ใช้ร่วมกันทั้ง Revit & Navisworks)**:
+  - เพิ่มแถว filler เปล่าด้านล่างสุด (`Percent 100F`) พร้อมล็อกทั้ง 3 แถวข้อมูลให้สูงเท่ากัน `34px` (ป้องกันไม่ให้แถวล่าง `Role` / `Department / Team` ยืดผิดสัดส่วน) และลดความสูงการ์ดเป็น `152px` ให้พอดีกระชับ
+  - ตั้งคอลัมน์ Label ซ้าย-ขวาเท่ากัน (`124px` + `Margin(0, 0, 8, 0)`) และคอลัมน์ช่องกรอก `50% / 50%` โดยมีระยะเว้นกลาง `18px`
+  - จัดกึ่งกลางแนวตั้งด้วย `Anchor = Left | Right` ทุกช่อง, เปลี่ยน `Role` Dropdown เป็น `FlatStyle.Standard` ให้มีกรอบขอบชัดเจนตรงแนวกับช่อง TextBox ข้างบน และคุมสีพื้นหลังช่อง Read-Only (`Windows User`, `Code`, `Department / Team`) เป็น `UiTheme.SurfaceAlt` เหมือนกันทั้งหมด
+
+### **v3.4.2.1** (2026-11-28) — Menu Hover Tooltip Rendering & UI Alignment Polish
+- **แก้ไข Hover Tooltip เมนู Dropdown ให้ขึ้นแม่นยำทั้งซ้ายและขวาจอ (`UiTheme.cs`)**:
+  - เปลี่ยน `MenuRichToolTipController` จาก WinForms `ToolTip.Show` (ซึ่งติดปัญหาพิกัด `x` ติดลบและ Z-order หลัง `ContextMenuStrip`) มาเป็น `RichMenuToolTipPopup` แบบ Non-Activating (`WS_EX_NOACTIVATE | WS_EX_TOPMOST | WS_EX_TRANSPARENT`) ใช้ `DrawRichToolTipCard` วาดการ์ด `UiTheme` โดยตรง จึงเด้งขึ้นทันทีทั้งในเมนู `Tools` (ชิดขวาจอ), `Import ▾`, `Export ▾` (Navisworks) และเมนู Overflow (Revit)
+- **ปรับขนาดปุ่ม `+ Add Preset` / `+ Add Member` (`TeamDirectoryManagerForm.cs`)**:
+  - ปรับความสูงและระยะ `Margin` บน-ล่างของปุ่ม `+ Add Preset` และ `+ Add Member` ให้เท่ากับช่อง `ComboBox`/`TextBox` ข้างเคียงพอดี พร้อมเพิ่ม Rich Tooltip `Tip.TeamDir.AddPreset` (EN/TH)
+- **แก้ไข Dashboard Donut Chart (`DashboardCharts.cs`)**:
+  - คำนวณความสูงจริงของตัวเลขรวมและคำว่า `"issues"` แบบ DPI-safe จัดวางกลางวง Donut โดยไม่ตัดส่วนล่างของตัวเลขและไม่ให้ `"issues"` ซ้อนทับตัวเลข
+- **จัดแนวกล่อง `Description`, `Comments` และปุ่ม `Post` (`IssueManagerControl.Layout.cs`)**:
+  - ตัด `Margin` ส่วนเกินด้านซ้าย-ขวาของกล่อง `Description` / `Comments` และตั้งความสูงช่อง `Add a comment...` ให้เท่ากับปุ่ม `Post` ชิดขอบตรงแนวเดียวกัน
+
+### **v3.4.2.0** (2026-11-28) — Hover Tooltips, Notification Popover Option 4 & Role/Identity Governance
+- **Rich `UiTheme` Hover Tooltips ครบทุกเมนู (Navisworks & Revit)**:
+  - เพิ่ม `UiTheme.AttachMenuRichToolTips` สำหรับแถบเมนู dropdown พร้อมคำอธิบาย 2 ภาษา (`Tip.Tools.*`, `Tip.Import.*`, `Tip.Export.*`, `Tip.Revit.*`, `Tip.TeamDir.*`) และแก้การแสดงผลเครื่องหมาย `&&` ในเมนู `Team Directory & Role Presets...`
+- **Activity Notification Popover แบบที่ 4 & แก้บั๊กตัดเวลา (`1d a...`)**:
+  - ย้ายปุ่ม **`Details ›`** ขึ้นมุมขวาบน, แสดง **Status Transition Pill** พร้อมสีสถานะ + เวลาที่แถวล่างซ้าย และจัด **`Go to Issue ↗`** ชิดล่างขวา (ใช้ร่วมกันทั้ง Navisworks และ Revit)
+  - แก้การวัดความกว้างข้อความเวลา (`relWidth`) ให้ตรงกับฟอนต์ที่ใช้จริง (`MicroBoldFont` / `SmallFont`) เพื่อไม่ให้ `1d ago` ถูกตัดเป็น `1d a...`
+- **คุมสิทธิ์ข้อมูลตัวตน (`Role` / `Department` / `Code` / `Windows Account`)**:
+  - **Team Directory (`TeamDirectoryManagerForm`)**: ล็อกคอลัมน์ `Windows Account` เป็น Read-Only, ตัดช่องกรอก `Win User` ออก, เพิ่มปุ่ม **`Unlink PC`** เฉพาะ Team Admin (พร้อมป้องกันการปลดผูกเครื่องตัวเอง), ตัดแถว `Quick Preset` ที่ซ้ำซ้อน, และปรับ **`Role`** เป็น Dropdown (ทั้งในตารางและแถบ `+ Add Member`) โดยดึง `Department` และ `Code` มาเติมอัตโนมัติแบบ Read-Only (พร้อมซิงก์จาก Tab 2 มา Tab 1)
+  - **Settings → Identity & Team (`SettingsForm`)** (ใช้ร่วมกันทั้ง Navisworks และ Revit): ปรับ `Role` เป็น `DropDownList`, ปรับ `Department / Team` และ `Code` เป็น Read-Only ที่ดึงค่าอัตโนมัติจาก Role พร้อม Live Hover Tooltips
+- **ความสะอาดของเมนู Tools & Cross-System Stability**:
+  - นำเมนู **`Renumber issues...`** ออกจากเมนู Tools เพื่อรักษาเลขอ้างอิง Issue ถาวรข้ามรายงานและ OneDrive Sync
+  - รวบการแก้ไขจาก `v3.4.1.1`: Propagate `teamSyncFolder` ตรงแชนเนล, `CanonicalizeWatchers`, แท็บ/ตัวกรอง `@Mentions` ใน `TeamActivityForm` และ Watchers Picker ใน Revit `+ New Issue`
 
 ### **v3.1.0.0** (2026-11-22) — Real-Name Actor Tracking (`CreatedBy` / `ClosedBy`) & Cross-Peer History Sync (Schema v20)
 - **ตั้งค่าชื่อจริงผู้ใช้งาน (User Display Name ใน Settings)**:

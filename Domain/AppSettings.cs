@@ -203,6 +203,7 @@ namespace BIMIssueManager.AddIn.Domain
         public DatabaseStorageMode StorageMode { get; set; } = DatabaseStorageMode.LocalAppData;
         public string SharedStorageRootPath { get; set; } = string.Empty;
         public List<OneDriveSyncBinding> OneDriveSyncBindings { get; set; } = new List<OneDriveSyncBinding>();
+        public List<CloudSyncBinding> CloudSyncBindings { get; set; } = new List<CloudSyncBinding>();
 
         public OneDriveSyncBinding FindOneDriveBinding(Guid databaseId, string modelKeyHash)
         {
@@ -265,6 +266,67 @@ namespace BIMIssueManager.AddIn.Domain
             return removed > 0;
         }
 
+        public CloudSyncBinding FindCloudSyncBinding(Guid databaseId, string modelKeyHash)
+        {
+            if (CloudSyncBindings == null || CloudSyncBindings.Count == 0)
+            {
+                return null;
+            }
+
+            var dbIdStr = databaseId == Guid.Empty ? string.Empty : databaseId.ToString("D");
+            if (!string.IsNullOrEmpty(dbIdStr))
+            {
+                var exactDb = CloudSyncBindings.FirstOrDefault(b =>
+                    b != null && string.Equals(b.DatabaseId, dbIdStr, StringComparison.OrdinalIgnoreCase));
+                if (exactDb != null)
+                {
+                    return exactDb;
+                }
+            }
+
+            if (!string.IsNullOrWhiteSpace(modelKeyHash))
+            {
+                return CloudSyncBindings.FirstOrDefault(b =>
+                    b != null && string.Equals(b.ModelKeyHash, modelKeyHash, StringComparison.OrdinalIgnoreCase));
+            }
+
+            return null;
+        }
+
+        public void UpsertCloudSyncBinding(CloudSyncBinding binding)
+        {
+            if (binding == null)
+            {
+                throw new ArgumentNullException(nameof(binding));
+            }
+
+            if (CloudSyncBindings == null)
+            {
+                CloudSyncBindings = new List<CloudSyncBinding>();
+            }
+
+            CloudSyncBindings.RemoveAll(b =>
+                b == null
+                || (!string.IsNullOrWhiteSpace(binding.DatabaseId) && string.Equals(b.DatabaseId, binding.DatabaseId, StringComparison.OrdinalIgnoreCase))
+                || (!string.IsNullOrWhiteSpace(binding.ModelKeyHash) && string.Equals(b.ModelKeyHash, binding.ModelKeyHash, StringComparison.OrdinalIgnoreCase)));
+            CloudSyncBindings.Add(binding.Clone());
+        }
+
+        public bool RemoveCloudSyncBinding(Guid databaseId, string modelKeyHash)
+        {
+            if (CloudSyncBindings == null || CloudSyncBindings.Count == 0)
+            {
+                return false;
+            }
+
+            var dbIdStr = databaseId == Guid.Empty ? string.Empty : databaseId.ToString("D");
+            var removed = CloudSyncBindings.RemoveAll(b =>
+                b == null
+                || (!string.IsNullOrEmpty(dbIdStr) && string.Equals(b.DatabaseId, dbIdStr, StringComparison.OrdinalIgnoreCase))
+                || (!string.IsNullOrWhiteSpace(modelKeyHash) && string.Equals(b.ModelKeyHash, modelKeyHash, StringComparison.OrdinalIgnoreCase)));
+            return removed > 0;
+        }
+
         public AppSettings Clone()
         {
             return new AppSettings
@@ -303,6 +365,10 @@ namespace BIMIssueManager.AddIn.Domain
                 StorageMode = StorageMode,
                 SharedStorageRootPath = SharedStorageRootPath ?? string.Empty,
                 OneDriveSyncBindings = (OneDriveSyncBindings ?? new List<OneDriveSyncBinding>())
+                    .Where(b => b != null)
+                    .Select(b => b.Clone())
+                    .ToList(),
+                CloudSyncBindings = (CloudSyncBindings ?? new List<CloudSyncBinding>())
                     .Where(b => b != null)
                     .Select(b => b.Clone())
                     .ToList()

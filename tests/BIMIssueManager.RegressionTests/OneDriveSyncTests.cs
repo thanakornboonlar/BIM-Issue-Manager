@@ -803,6 +803,96 @@ namespace BIMIssueManager.RegressionTests
                 Equal(1, dbRvt.GetAll().Count);
                 Equal(liveSibling.Id, dbRvt.GetAll().Single().Id);
             });
+
+            RunPure("CloudSyncBinding parses and round-trips bimcloud://v1 pairing code", () =>
+            {
+                var binding = new CloudSyncBinding
+                {
+                    ApiBaseUrl = "https://bim.example.com/api/cloud-sync/",
+                    ProjectId = "prj-alpha",
+                    BuildingId = "bld-tower-1",
+                    Token = "bimsync_live_999aaa"
+                };
+
+                var code = binding.BuildConnectionCode();
+                True(code.StartsWith("bimcloud://v1?", StringComparison.Ordinal), "Valid pairing code prefix");
+
+                True(CloudSyncBinding.TryParseConnectionCode(code, out var apiUrl, out var projId, out var bldId, out var tok), "Parses round-tripped code");
+                Equal("https://bim.example.com", apiUrl);
+                Equal("prj-alpha", projId);
+                Equal("bld-tower-1", bldId);
+                Equal("bimsync_live_999aaa", tok);
+
+                True(!CloudSyncBinding.TryParseConnectionCode("bimcloud://v1?url=ftp://bad&project=p&building=b&token=t", out _, out _, out _, out _), "Rejects non-http scheme");
+                True(!CloudSyncBinding.TryParseConnectionCode("bimcloud://v1?url=https://x.com&project=p", out _, out _, out _, out _), "Rejects incomplete code");
+            });
+
+            RunFiles("AppSettingsService saves, merges, and removes CloudSyncBindings without clobbering OneDriveSyncBindings", scope =>
+            {
+                var prevCustom = AppSettingsService.CustomSettingsFilePath;
+                AppSettingsService.CustomSettingsFilePath = Path.Combine(scope.Root, "settings.xml");
+                try
+                {
+                    var dbId = Guid.NewGuid().ToString("D");
+                    var baseline = AppSettingsService.Load();
+
+                    // Save OneDrive binding first
+                    var oneDriveEdit = baseline.Clone();
+                    oneDriveEdit.UpsertOneDriveBinding(new OneDriveSyncBinding
+                    {
+                        DatabaseId = dbId,
+                        ModelKeyHash = "HASH-1",
+                        ChannelId = Guid.NewGuid(),
+                        FolderPath = Path.Combine(scope.Root, "OneDriveChannel"),
+                        AutoSyncEnabled = true
+                    });
+                    AppSettingsService.Save(oneDriveEdit, baseline);
+
+                    // Save CloudSync binding using stale baseline — must preserve OneDrive binding!
+                    var cloudEdit = baseline.Clone();
+                    var pushTime = new DateTime(2026, 12, 3, 1, 0, 0, DateTimeKind.Utc);
+                    var pullTime = new DateTime(2026, 12, 3, 1, 5, 0, DateTimeKind.Utc);
+                    cloudEdit.UpsertCloudSyncBinding(new CloudSyncBinding
+                    {
+                        DatabaseId = dbId,
+                        ModelKeyHash = "HASH-1",
+                        ApiBaseUrl = "http://localhost:3000",
+                        ProjectId = "prj-1",
+                        BuildingId = "bld-1",
+                        Token = "bimsync_live_tok1",
+                        Label = "Coord",
+                        AutoSyncEnabled = true,
+                        LastPushWatermarkUtc = pushTime,
+                        LastPullWatermarkUtc = pullTime
+                    });
+                    AppSettingsService.Save(cloudEdit, baseline);
+
+                    var reloaded = AppSettingsService.Load();
+                    Equal(1, reloaded.OneDriveSyncBindings.Count);
+                    Equal(1, reloaded.CloudSyncBindings.Count);
+                    var loadedCloud = reloaded.FindCloudSyncBinding(Guid.Parse(dbId), "HASH-1");
+                    True(loadedCloud != null, "Cloud binding reloaded from settings.xml");
+                    Equal("http://localhost:3000", loadedCloud.ApiBaseUrl);
+                    Equal("prj-1", loadedCloud.ProjectId);
+                    Equal("bld-1", loadedCloud.BuildingId);
+                    Equal("bimsync_live_tok1", loadedCloud.Token);
+                    True(loadedCloud.LastPushWatermarkUtc.HasValue, "LastPushWatermarkUtc persisted");
+                    True(loadedCloud.LastPullWatermarkUtc.HasValue, "LastPullWatermarkUtc persisted");
+
+                    // Remove CloudSync binding cleanly while retaining OneDrive binding
+                    var afterRemove = reloaded.Clone();
+                    True(afterRemove.RemoveCloudSyncBinding(Guid.Parse(dbId), "HASH-1"), "Removed CloudSyncBinding");
+                    AppSettingsService.Save(afterRemove, reloaded);
+
+                    var finalLoad = AppSettingsService.Load();
+                    Equal(1, finalLoad.OneDriveSyncBindings.Count);
+                    Equal(0, finalLoad.CloudSyncBindings.Count);
+                }
+                finally
+                {
+                    AppSettingsService.CustomSettingsFilePath = prevCustom;
+                }
+            });
         }
 
         private static IssueDatabase CreatePeerDatabase(string root, string folderName, string modelKey)

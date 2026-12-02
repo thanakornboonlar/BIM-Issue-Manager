@@ -6,6 +6,7 @@ import type { IssueTimelineEntry } from "@/lib/types";
 interface ActivityTimelineProps {
   entries: IssueTimelineEntry[];
   lang: "th" | "en";
+  canComment?: boolean;
   onPostComment: (body: string) => void;
 }
 
@@ -73,7 +74,7 @@ function formatTimestamp(iso: string): string {
   return `${dd}/${mm} ${hh}:${min}`;
 }
 
-export function ActivityTimeline({ entries, lang, onPostComment }: ActivityTimelineProps) {
+export function ActivityTimeline({ entries, lang, canComment = true, onPostComment }: ActivityTimelineProps) {
   const [filter, setFilter] = useState<"all" | "comments" | "changes">("all");
   const [draft, setDraft] = useState("");
   const isTH = lang === "th";
@@ -176,21 +177,27 @@ export function ActivityTimeline({ entries, lang, onPostComment }: ActivityTimel
         })}
       </div>
 
-      <form onSubmit={handleSubmit} className="mt-2 flex gap-1.5">
-        <input
-          type="text"
-          value={draft}
-          onChange={(e) => setDraft(e.target.value)}
-          placeholder={isTH ? "พิมพ์คอมเมนต์หรือ @Mention..." : "Write a comment or @Mention..."}
-          className="h-7 flex-1 rounded border border-bim-lineStrong px-2.5 text-xs text-bim-ink focus:border-bim-brand focus:outline-none"
-        />
-        <button
-          type="submit"
-          className="h-7 rounded bg-bim-brand px-3 text-xs font-semibold text-white hover:bg-bim-brandDark"
-        >
-          {isTH ? "ส่ง" : "Post"}
-        </button>
-      </form>
+      {canComment ? (
+        <form onSubmit={handleSubmit} className="mt-2 flex gap-1.5">
+          <input
+            type="text"
+            value={draft}
+            onChange={(e) => setDraft(e.target.value)}
+            placeholder={isTH ? "พิมพ์คอมเมนต์หรือ @Mention..." : "Write a comment or @Mention..."}
+            className="h-7 flex-1 rounded border border-bim-lineStrong px-2.5 text-xs text-bim-ink focus:border-bim-brand focus:outline-none"
+          />
+          <button
+            type="submit"
+            className="h-7 rounded bg-bim-brand px-3 text-xs font-semibold text-white hover:bg-bim-brandDark"
+          >
+            {isTH ? "ส่ง" : "Post"}
+          </button>
+        </form>
+      ) : (
+        <div className="mt-2 rounded border border-bim-line bg-bim-surfaceAlt px-2.5 py-1.5 text-center text-[10.5px] font-medium text-bim-ink3">
+          👁 {isTH ? "โหมดอ่านอย่างเดียว — ไม่สามารถส่งคอมเมนต์ได้" : "Read-only access — commenting disabled"}
+        </div>
+      )}
     </div>
   );
 }

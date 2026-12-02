@@ -12,6 +12,7 @@ interface ElementRefsCardProps {
   lang: "th" | "en";
   issueKey: string;
   elementRefs: IssueElementRef[];
+  onFocusElement?: (elementId: number, modelName: string) => void;
 }
 
 const BADGE_STYLE: Record<ElementDisciplineTone, string> = {
@@ -21,7 +22,7 @@ const BADGE_STYLE: Record<ElementDisciplineTone, string> = {
   default: "bg-bim-neutralSoft text-bim-ink2",
 };
 
-export function ElementRefsCard({ lang, issueKey, elementRefs }: ElementRefsCardProps) {
+export function ElementRefsCard({ lang, issueKey, elementRefs, onFocusElement }: ElementRefsCardProps) {
   const isTH = lang === "th";
   const [expanded, setExpanded] = useState(false);
   const [search, setSearch] = useState("");
@@ -206,11 +207,14 @@ export function ElementRefsCard({ lang, issueKey, elementRefs }: ElementRefsCard
                           <button
                             key={id}
                             type="button"
-                            onClick={() => void triggerCopy([id], singleKey)}
+                            onClick={() => {
+                              void triggerCopy([id], singleKey);
+                              onFocusElement?.(id, grp.model);
+                            }}
                             title={
                               isTH
-                                ? `คลิกเพื่อคัดลอก #${id} (${grp.model})`
-                                : `Click to copy #${id} (${grp.model})`
+                                ? `คลิกเพื่อซูมดูใน 3D และคัดลอก #${id} (${grp.model})`
+                                : `Click to focus in 3D & copy #${id} (${grp.model})`
                             }
                             className={`rounded-full border px-2 py-0.5 font-mono text-[10.5px] font-bold transition-colors ${
                               isCopied
@@ -232,8 +236,8 @@ export function ElementRefsCard({ lang, issueKey, elementRefs }: ElementRefsCard
           <div className="text-[10px] text-bim-ink3">
             💡{" "}
             {isTH
-              ? "คลิกที่ #ID เพื่อคัดลอกชิ้นเดียว หรือกด Copy เพื่อวางใน Revit → Select by ID"
-              : "Click any #ID to copy it, or Copy IDs for Revit → Select by ID."}
+              ? "คลิกที่ #ID เพื่อซูมโฟกัสใน 3D + คัดลอก หรือกด Copy เพื่อวางใน Revit → Select by ID"
+              : "Click any #ID to focus in 3D & copy, or Copy IDs for Revit → Select by ID."}
           </div>
         </div>
       )}

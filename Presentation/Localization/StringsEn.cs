@@ -1267,7 +1267,25 @@ namespace BIMIssueManager.AddIn.Presentation.Localization
                 ["Tip.Images.CaptureAfter"] = "Capture After Snapshot\nCapture the active 3D view and automatically tag it as the AFTER resolution photo for Compare, Reports, and Meeting Pack.",
                 ["Tip.Images.AddFile"] = "Add Image from File\nAttach a PNG/JPG/BMP image from disk (tagged Before if first, or After when Before already exists).",
                 ["Tip.Images.SetBefore"] = "Set Selected Image as Before\nPin the selected snapshot as BEFORE (initial issue state) across Compare, Visual Reports, and Meeting Pack.",
-                ["Tip.Images.SetAfter"] = "Set Selected Image as After\nPin the selected snapshot as AFTER (resolution state), even if reference sketches are added later."
+                ["Tip.Images.SetAfter"] = "Set Selected Image as After\nPin the selected snapshot as AFTER (resolution state), even if reference sketches are added later.",
+
+                // v3.7.0.0: Direct Cloud Sync (Navisworks <-> Web Portal / Supabase)
+                ["CloudSync.SectionTitle"] = "Direct Cloud Sync (Navisworks ↔ Web Portal)",
+                ["CloudSync.CodeLabel"] = "Web Portal Pairing Code (bimcloud://v1?...):",
+                ["CloudSync.AutoSyncCheck"] = "Auto-push Navisworks changes && pull Web Modeler updates (15s)",
+                ["CloudSync.ConnectButton"] = "Connect Cloud",
+                ["CloudSync.SyncNowButton"] = "Sync Cloud Now",
+                ["CloudSync.DisconnectButton"] = "Disconnect",
+                ["CloudSync.NotConnected"] = "Not paired — Paste Pairing Code from Web Portal → Sync tab to link Navisworks directly.",
+                ["CloudSync.ConnectedInfo"] = "Connected: {0} ({1} / {2})",
+                ["CloudSync.CodeInvalid"] = "Invalid Cloud Pairing Code. Please copy the full bimcloud://v1?... code from Web Portal → Sync tab.",
+                ["CloudSync.ConnectedNotice"] = "Cloud Sync linked ({0})!\nPulled: {1} added, {2} updated, {3} deleted.",
+                ["CloudSync.SyncedNotice"] = "Cloud Sync complete!\nPulled: {0} added, {1} updated, {2} deleted{3}.",
+                ["Tip.CloudSync.Code"] = "Web Portal Cloud Pairing Code\nPaste the bimcloud://v1?... connection string generated in Web Portal → Sync tab.\n💡 Supports both Supabase Cloud Live and Local Relay servers.",
+                ["Tip.CloudSync.AutoSync"] = "Auto Cloud Sync\nAutomatically push Navisworks edits (4s debounce) and pull Web Modeler statuses / After photos every 15s.",
+                ["Tip.CloudSync.Connect"] = "Connect & Verify Cloud Pairing\nPing the Web Portal Cloud API, pull pending Web updates, and upload published issues.",
+                ["Tip.CloudSync.SyncNow"] = "Sync Cloud Now\nImmediately pull Web Modeler updates (statuses, After photos, comments) and push Navisworks changes.",
+                ["Tip.CloudSync.Disconnect"] = "Disconnect Cloud Sync\nRemove the Cloud Sync pairing from this model without affecting OneDrive or local SQLite."
             };
     }
 }

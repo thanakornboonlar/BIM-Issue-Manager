@@ -94,7 +94,7 @@
     "C:\\Users\\bol12\\.nuget\\packages\\": {}
   },
   "project": {
-    "version": "3.2.12",
+    "version": "3.7.0",
     "restore": {
       "projectUniqueName": "D:\\BIMIssueMangement\\BIMIssueManager.AddIn.csproj",
       "projectName": "BIMIssueManager.AddIn",
@@ -124,7 +124,7 @@
         ]
       },
       "restoreAuditProperties": {
-        "enableAudit": "false",
+        "enableAudit": "true",
         "auditLevel": "low",
         "auditMode": "direct"
       },

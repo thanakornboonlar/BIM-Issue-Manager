@@ -1,0 +1,69 @@
+{
+  "version": 4,
+  "targets": {
+    "net10.0-windows": {}
+  },
+  "libraries": {},
+  "projectFileDependencyGroups": {
+    "net10.0-windows": []
+  },
+  "packageFolders": {
+    "C:\\Users\\bol12\\.nuget\\packages\\": {}
+  },
+  "project": {
+    "version": "3.7.0",
+    "restore": {
+      "projectUniqueName": "D:\\BIMIssueMangement\\Revit\\BIMIssueManager.Revit.csproj",
+      "projectName": "BIMIssueManager.Revit",
+      "projectPath": "D:\\BIMIssueMangement\\Revit\\BIMIssueManager.Revit.csproj",
+      "packagesPath": "C:\\Users\\bol12\\.nuget\\packages\\",
+      "outputPath": "D:\\BIMIssueMangement\\Revit\\obj\\",
+      "projectStyle": "PackageReference",
+      "configFilePaths": [
+        "C:\\Users\\bol12\\AppData\\Roaming\\NuGet\\NuGet.Config"
+      ],
+      "originalTargetFrameworks": [
+        "net10.0-windows"
+      ],
+      "sources": {
+        "https://api.nuget.org/v3/index.json": {}
+      },
+      "frameworks": {
+        "net10.0-windows": {
+          "framework": "net10.0-windows7.0",
+          "targetAlias": "net10.0-windows",
+          "projectReferences": {}
+        }
+      },
+      "warningProperties": {
+        "warnAsError": [
+          "NU1605"
+        ]
+      },
+      "restoreAuditProperties": {
+        "enableAudit": "true",
+        "auditLevel": "low",
+        "auditMode": "all"
+      },
+      "SdkAnalysisLevel": "10.0.400"
+    },
+    "frameworks": {
+      "net10.0-windows": {
+        "framework": "net10.0-windows7.0",
+        "targetAlias": "net10.0-windows",
+        "imports": [
+          "net461",
+          "net462",
+          "net47",
+          "net471",
+          "net472",
+          "net48",
+          "net481"
+        ],
+        "assetTargetFallback": true,
+        "warn": true,
+        "runtimeIdentifierGraphPath": "C:\\Program Files\\dotnet\\sdk\\10.0.404/PortableRuntimeIdentifierGraph.json"
+      }
+    }
+  }
+}

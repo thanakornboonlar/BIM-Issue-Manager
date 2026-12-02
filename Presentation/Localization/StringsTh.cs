@@ -1267,7 +1267,25 @@ namespace BIMIssueManager.AddIn.Presentation.Localization
                 ["Tip.Images.CaptureAfter"] = "จับภาพหลังแก้ (Capture After)\nบันทึกมุมมอง 3D ปัจจุบันและตั้งแท็กเป็นภาพ AFTER อัตโนมัติสำหรับ Compare, Visual Report และ Meeting Pack",
                 ["Tip.Images.AddFile"] = "เพิ่มไฟล์รูปจากเครื่อง\nเลือกไฟล์ PNG/JPG/BMP จากเครื่อง (รูปแรกตั้งเป็น Before อัตโนมัติ รูปถัดไปตั้งเป็น After)",
                 ["Tip.Images.SetBefore"] = "ตั้งรูปที่เลือกเป็น Before\nปักหมุดให้รูปที่เลือกเป็นภาพ BEFORE (สภาพก่อนแก้ไข) ใช้ร่วมกันทั้ง Compare, Visual Report และ Meeting Pack",
-                ["Tip.Images.SetAfter"] = "ตั้งรูปที่เลือกเป็น After\nปักหมุดให้รูปที่เลือกเป็นภาพ AFTER (สภาพหลังแก้ไข) ช่วยให้แนบภาพสเก็ตช์เพิ่มได้โดยไม่ทับภาพ After"
+                ["Tip.Images.SetAfter"] = "ตั้งรูปที่เลือกเป็น After\nปักหมุดให้รูปที่เลือกเป็นภาพ AFTER (สภาพหลังแก้ไข) ช่วยให้แนบภาพสเก็ตช์เพิ่มได้โดยไม่ทับภาพ After",
+
+                // v3.7.0.0: Direct Cloud Sync (Navisworks <-> Web Portal / Supabase)
+                ["CloudSync.SectionTitle"] = "ซิงก์ตรง Cloud (Navisworks ↔ Web Portal)",
+                ["CloudSync.CodeLabel"] = "รหัสเชื่อมต่อ Web Portal (bimcloud://v1?...):",
+                ["CloudSync.AutoSyncCheck"] = "ซิงก์อัตโนมัติ: ส่งงาน Navisworks ขึ้น Cloud และดึงอัปเดตจาก Web Modeler ทุก 15 วินาที",
+                ["CloudSync.ConnectButton"] = "เชื่อม Cloud",
+                ["CloudSync.SyncNowButton"] = "ซิงก์ Cloud ทันที",
+                ["CloudSync.DisconnectButton"] = "ตัดการเชื่อมต่อ",
+                ["CloudSync.NotConnected"] = "ยังไม่เชื่อมต่อ — วาง Pairing Code จากหน้า Web Portal → แท็บ Sync เพื่อเชื่อมต่อตรง",
+                ["CloudSync.ConnectedInfo"] = "เชื่อมต่อแล้ว: {0} ({1} / {2})",
+                ["CloudSync.CodeInvalid"] = "รูปแบบ Pairing Code ไม่ถูกต้อง กรุณาคัดลอกรหัส bimcloud://v1?... จาก Web Portal → แท็บ Sync",
+                ["CloudSync.ConnectedNotice"] = "เชื่อมต่อ Cloud Sync สำเร็จ ({0})!\nดึงเข้าแล้ว: เพิ่ม {1}, อัปเดต {2}, ลบ {3}",
+                ["CloudSync.SyncedNotice"] = "ซิงก์ Cloud Sync เสร็จสิ้น!\nดึงเข้า: เพิ่ม {0}, อัปเดต {1}, ลบ {2}{3}",
+                ["Tip.CloudSync.Code"] = "รหัสเชื่อมต่อ Web Portal Cloud Sync\nวางสตริง bimcloud://v1?... ที่สร้างจากแท็บ Sync ของ Web Portal\n💡 รองรับทั้ง Supabase Cloud Live และ Local Relay",
+                ["Tip.CloudSync.AutoSync"] = "ซิงก์ Cloud อัตโนมัติ\nส่งการแก้ไขจาก Navisworks อัตโนมัติ (หน่วง 4 วินาที) และดึงสถานะ/รูป After จาก Web Modeler ทุก 15 วินาที",
+                ["Tip.CloudSync.Connect"] = "เชื่อมต่อและทดสอบ Cloud Sync\nทดสอบการเชื่อมต่อกับ Web Portal, ดึงงานฝั่งเว็บเข้า Navisworks และส่ง Issue ล่าสุดขึ้น Cloud",
+                ["Tip.CloudSync.SyncNow"] = "ซิงก์ Cloud ทันที\nดึงอัปเดตล่าสุดจาก Web Modeler (สถานะ/รูป After/คอมเมนต์) และส่งข้อมูล Navisworks ขึ้น Cloud ทันที",
+                ["Tip.CloudSync.Disconnect"] = "ตัดการเชื่อมต่อ Cloud Sync\nยกเลิกการผูก Cloud Sync ของโมเดลนี้โดยไม่กระทบ OneDrive หรือ SQLite ในเครื่อง"
             };
     }
 }

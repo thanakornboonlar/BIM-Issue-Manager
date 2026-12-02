@@ -1,0 +1,552 @@
+import crypto from "node:crypto";
+import fs from "node:fs";
+import path from "node:path";
+import { createServiceSupabase } from "./supabase";
+import {
+  buildConnectionCode,
+  type CloudSyncActivityLog,
+  type CloudSyncClientKind,
+  type CloudSyncPackageItem,
+  type CloudSyncTokenPublic,
+} from "./cloud-sync-shared";
+
+interface StoredTokenRecord extends CloudSyncTokenPublic {
+  tokenHash: string;
+}
+
+interface LocalCloudSyncState {
+  tokens: StoredTokenRecord[];
+  packages: CloudSyncPackageItem[];
+  logs: CloudSyncActivityLog[];
+}
+
+export interface CreatePairingTokenInput {
+  projectId: string;
+  buildingId: string;
+  label?: string;
+  createdBy?: string;
+  originUrl?: string;
+}
+
+export interface PushCloudPackageInput {
+  rawToken?: string;
+  skipTokenCheck?: boolean;
+  projectId: string;
+  buildingId: string;
+  sourceClient: CloudSyncClientKind;
+  sourceHostApp?: string;
+  sourceModelName?: string;
+  actor?: string;
+  issueCount?: number;
+  afterCount?: number;
+  summary?: string;
+  packageId?: string;
+  packageBase64: string;
+}
+
+const MAX_LOCAL_PACKAGES = 80;
+const MAX_LOCAL_LOGS = 120;
+
+function resolveDevStoreDir(overrideDir?: string): string {
+  if (overrideDir && overrideDir.trim()) return overrideDir.trim();
+  if (process.env.CLOUD_SYNC_DEV_DIR && process.env.CLOUD_SYNC_DEV_DIR.trim()) {
+    return process.env.CLOUD_SYNC_DEV_DIR.trim();
+  }
+  return path.join(process.cwd(), ".cloud-sync-dev");
+}
+
+function getStateFilePath(devDir: string): string {
+  return path.join(devDir, "cloud-sync-state.json");
+}
+
+function sha256Hex(raw: string): string {
+  return crypto.createHash("sha256").update(raw, "utf8").digest("hex");
+}
+
+function readLocalState(devDir: string): LocalCloudSyncState {
+  const filePath = getStateFilePath(devDir);
+  if (!fs.existsSync(filePath)) {
+    return { tokens: [], packages: [], logs: [] };
+  }
+  try {
+    const raw = fs.readFileSync(filePath, "utf8");
+    const parsed = JSON.parse(raw) as Partial<LocalCloudSyncState>;
+    return {
+      tokens: Array.isArray(parsed.tokens) ? parsed.tokens : [],
+      packages: Array.isArray(parsed.packages) ? parsed.packages : [],
+      logs: Array.isArray(parsed.logs) ? parsed.logs : [],
+    };
+  } catch {
+    return { tokens: [], packages: [], logs: [] };
+  }
+}
+
+function writeLocalStateAtomic(devDir: string, state: LocalCloudSyncState): void {
+  fs.mkdirSync(devDir, { recursive: true });
+  const filePath = getStateFilePath(devDir);
+  const tmpPath = `${filePath}.tmp-${process.pid}-${Date.now()}`;
+  fs.writeFileSync(tmpPath, JSON.stringify(state, null, 2), "utf8");
+  fs.renameSync(tmpPath, filePath);
+}
+
+function toPublicToken(t: StoredTokenRecord): CloudSyncTokenPublic {
+  return {
+    id: t.id,
+    projectId: t.projectId,
+    buildingId: t.buildingId,
+    label: t.label,
+    tokenPrefix: t.tokenPrefix,
+    createdBy: t.createdBy,
+    createdAtUtc: t.createdAtUtc,
+    lastUsedAtUtc: t.lastUsedAtUtc,
+    isActive: t.isActive,
+  };
+}
+
+export async function createPairingToken(
+  input: CreatePairingTokenInput,
+  options?: { devDir?: string; forceLocal?: boolean }
+): Promise<{
+  mode: "supabase" | "local_dev";
+  token: CloudSyncTokenPublic;
+  rawToken: string;
+  connectionCode: string;
+}> {
+  const projectId = input.projectId.trim();
+  const buildingId = input.buildingId.trim();
+  const label = (input.label || "Navisworks Coordinator").trim();
+  const createdBy = (input.createdBy || "Coordinator").trim();
+  const nowUtc = new Date().toISOString();
+  const id = `tok-${Date.now()}-${crypto.randomBytes(3).toString("hex")}`;
+  const rawToken = `bimsync_live_${crypto.randomBytes(16).toString("hex")}`;
+  const tokenHash = sha256Hex(rawToken);
+  const tokenPrefix = `${rawToken.slice(0, 17)}...`;
+  const apiBaseUrl = (input.originUrl || "http://localhost:3000").trim();
+  const connectionCode = buildConnectionCode({
+    apiBaseUrl,
+    projectId,
+    buildingId,
+    token: rawToken,
+  });
+
+  const svc = options?.forceLocal ? null : createServiceSupabase();
+  if (svc) {
+    const { error } = await svc.from("cloud_sync_tokens").insert({
+      id,
+      project_id: projectId,
+      building_id: buildingId,
+      label,
+      token_hash: tokenHash,
+      token_prefix: tokenPrefix,
+      created_by: createdBy,
+      created_at_utc: nowUtc,
+      last_used_at_utc: null,
+      is_active: true,
+    });
+    if (!error) {
+      return {
+        mode: "supabase",
+        token: {
+          id,
+          projectId,
+          buildingId,
+          label,
+          tokenPrefix,
+          createdBy,
+          createdAtUtc: nowUtc,
+          lastUsedAtUtc: null,
+          isActive: true,
+        },
+        rawToken,
+        connectionCode,
+      };
+    }
+  }
+
+  const devDir = resolveDevStoreDir(options?.devDir);
+  const state = readLocalState(devDir);
+  const record: StoredTokenRecord = {
+    id,
+    projectId,
+    buildingId,
+    label,
+    tokenPrefix,
+    tokenHash,
+    createdBy,
+    createdAtUtc: nowUtc,
+    lastUsedAtUtc: null,
+    isActive: true,
+  };
+  state.tokens.unshift(record);
+  writeLocalStateAtomic(devDir, state);
+  return {
+    mode: "local_dev",
+    token: toPublicToken(record),
+    rawToken,
+    connectionCode,
+  };
+}
+
+export async function listPairingTokensAndLogs(
+  projectId: string,
+  buildingId: string,
+  options?: { devDir?: string; forceLocal?: boolean }
+): Promise<{
+  mode: "supabase" | "local_dev";
+  tokens: CloudSyncTokenPublic[];
+  logs: CloudSyncActivityLog[];
+}> {
+  const pId = projectId.trim();
+  const bId = buildingId.trim();
+  const svc = options?.forceLocal ? null : createServiceSupabase();
+  if (svc) {
+    const [tokRes, logRes] = await Promise.all([
+      svc
+        .from("cloud_sync_tokens")
+        .select("id,project_id,building_id,label,token_prefix,created_by,created_at_utc,last_used_at_utc,is_active")
+        .eq("project_id", pId)
+        .eq("building_id", bId)
+        .order("created_at_utc", { ascending: false }),
+      svc
+        .from("cloud_sync_logs")
+        .select("id,project_id,building_id,direction,actor,source_host_app,issue_count,summary,occurred_at_utc")
+        .eq("project_id", pId)
+        .eq("building_id", bId)
+        .order("occurred_at_utc", { ascending: false })
+        .limit(25),
+    ]);
+    if (!tokRes.error && !logRes.error) {
+      return {
+        mode: "supabase",
+        tokens: (tokRes.data ?? []).map((r) => ({
+          id: r.id,
+          projectId: r.project_id,
+          buildingId: r.building_id,
+          label: r.label,
+          tokenPrefix: r.token_prefix,
+          createdBy: r.created_by,
+          createdAtUtc: r.created_at_utc,
+          lastUsedAtUtc: r.last_used_at_utc,
+          isActive: r.is_active,
+        })),
+        logs: (logRes.data ?? []).map((r) => ({
+          id: r.id,
+          projectId: r.project_id,
+          buildingId: r.building_id,
+          direction: r.direction as "navis_to_web" | "web_to_navis",
+          actor: r.actor,
+          sourceHostApp: r.source_host_app,
+          issueCount: r.issue_count,
+          summary: r.summary,
+          occurredAtUtc: r.occurred_at_utc,
+        })),
+      };
+    }
+  }
+
+  const devDir = resolveDevStoreDir(options?.devDir);
+  const state = readLocalState(devDir);
+  return {
+    mode: "local_dev",
+    tokens: state.tokens
+      .filter((t) => t.projectId === pId && t.buildingId === bId)
+      .map(toPublicToken),
+    logs: state.logs
+      .filter((l) => l.projectId === pId && l.buildingId === bId)
+      .slice(0, 25),
+  };
+}
+
+export async function revokePairingToken(
+  tokenId: string,
+  options?: { devDir?: string; forceLocal?: boolean }
+): Promise<{ ok: boolean; mode: "supabase" | "local_dev" }> {
+  const id = tokenId.trim();
+  const svc = options?.forceLocal ? null : createServiceSupabase();
+  if (svc) {
+    const { error } = await svc.from("cloud_sync_tokens").update({ is_active: false }).eq("id", id);
+    if (!error) return { ok: true, mode: "supabase" };
+  }
+
+  const devDir = resolveDevStoreDir(options?.devDir);
+  const state = readLocalState(devDir);
+  let found = false;
+  state.tokens = state.tokens.map((t) => {
+    if (t.id !== id) return t;
+    found = true;
+    return { ...t, isActive: false };
+  });
+  if (found) writeLocalStateAtomic(devDir, state);
+  return { ok: found, mode: "local_dev" };
+}
+
+export async function verifyPairingToken(
+  rawToken: string,
+  expectedProjectId?: string,
+  expectedBuildingId?: string,
+  options?: { devDir?: string; forceLocal?: boolean }
+): Promise<{
+  mode: "supabase" | "local_dev";
+  token: CloudSyncTokenPublic;
+} | null> {
+  const clean = (rawToken || "").trim();
+  if (!clean) return null;
+  const hash = sha256Hex(clean);
+  const nowUtc = new Date().toISOString();
+
+  const svc = options?.forceLocal ? null : createServiceSupabase();
+  if (svc) {
+    const { data, error } = await svc
+      .from("cloud_sync_tokens")
+      .select("id,project_id,building_id,label,token_prefix,created_by,created_at_utc,last_used_at_utc,is_active")
+      .eq("token_hash", hash)
+      .eq("is_active", true)
+      .maybeSingle();
+
+    if (!error && data) {
+      if (expectedProjectId && data.project_id !== expectedProjectId) return null;
+      if (expectedBuildingId && data.building_id !== expectedBuildingId) return null;
+      await svc.from("cloud_sync_tokens").update({ last_used_at_utc: nowUtc }).eq("id", data.id);
+      return {
+        mode: "supabase",
+        token: {
+          id: data.id,
+          projectId: data.project_id,
+          buildingId: data.building_id,
+          label: data.label,
+          tokenPrefix: data.token_prefix,
+          createdBy: data.created_by,
+          createdAtUtc: data.created_at_utc,
+          lastUsedAtUtc: nowUtc,
+          isActive: data.is_active,
+        },
+      };
+    }
+  }
+
+  const devDir = resolveDevStoreDir(options?.devDir);
+  const state = readLocalState(devDir);
+  const match = state.tokens.find((t) => t.tokenHash === hash && t.isActive);
+  if (!match) return null;
+  if (expectedProjectId && match.projectId !== expectedProjectId) return null;
+  if (expectedBuildingId && match.buildingId !== expectedBuildingId) return null;
+
+  match.lastUsedAtUtc = nowUtc;
+  writeLocalStateAtomic(devDir, state);
+  return {
+    mode: "local_dev",
+    token: toPublicToken(match),
+  };
+}
+
+export async function pushCloudSyncPackage(
+  input: PushCloudPackageInput,
+  options?: { devDir?: string; forceLocal?: boolean }
+): Promise<
+  | { ok: true; mode: "supabase" | "local_dev"; packageId: string; createdAtUtc: string }
+  | { ok: false; error: string; status: number }
+> {
+  const projectId = input.projectId.trim();
+  const buildingId = input.buildingId.trim();
+  if (!projectId || !buildingId || !input.packageBase64) {
+    return { ok: false, error: "projectId, buildingId, and packageBase64 are required.", status: 400 };
+  }
+
+  if (!input.skipTokenCheck) {
+    const auth = await verifyPairingToken(input.rawToken || "", projectId, buildingId, options);
+    if (!auth) {
+      return { ok: false, error: "Invalid or revoked Cloud Sync token.", status: 401 };
+    }
+  }
+
+  const nowUtc = new Date().toISOString();
+  const packageId = (input.packageId || `pkg-${Date.now()}-${crypto.randomBytes(3).toString("hex")}`).trim();
+  const direction = input.sourceClient === "navisworks" ? "navis_to_web" : "web_to_navis";
+  const logId = `log-${Date.now()}-${crypto.randomBytes(3).toString("hex")}`;
+  const actor = (input.actor || (input.sourceClient === "navisworks" ? "BIM Coordinator" : "Web Modeler")).trim();
+  const sourceHostApp = (input.sourceHostApp || input.sourceClient).trim();
+  const sourceModelName = (input.sourceModelName || "").trim();
+  const issueCount = Number(input.issueCount ?? 0) || 0;
+  const afterCount = Number(input.afterCount ?? 0) || 0;
+  const summary = (input.summary || `${issueCount} issue(s) synced via ${sourceHostApp}`).trim();
+
+  const svc = options?.forceLocal ? null : createServiceSupabase();
+  if (svc) {
+    const pkgRes = await svc.from("cloud_sync_packages").upsert({
+      package_id: packageId,
+      project_id: projectId,
+      building_id: buildingId,
+      source_client: input.sourceClient,
+      source_host_app: sourceHostApp,
+      source_model_name: sourceModelName,
+      actor,
+      issue_count: issueCount,
+      after_count: afterCount,
+      summary,
+      package_base64: input.packageBase64,
+      created_at_utc: nowUtc,
+    });
+    if (!pkgRes.error) {
+      await svc.from("cloud_sync_logs").insert({
+        id: logId,
+        project_id: projectId,
+        building_id: buildingId,
+        direction,
+        actor,
+        source_host_app: sourceHostApp,
+        issue_count: issueCount,
+        summary,
+        occurred_at_utc: nowUtc,
+      });
+      return { ok: true, mode: "supabase", packageId, createdAtUtc: nowUtc };
+    }
+  }
+
+  const devDir = resolveDevStoreDir(options?.devDir);
+  const state = readLocalState(devDir);
+  const pkgItem: CloudSyncPackageItem = {
+    packageId,
+    projectId,
+    buildingId,
+    sourceClient: input.sourceClient,
+    sourceHostApp,
+    sourceModelName,
+    actor,
+    issueCount,
+    afterCount,
+    summary,
+    packageBase64: input.packageBase64,
+    createdAtUtc: nowUtc,
+  };
+  const existingIdx = state.packages.findIndex((p) => p.packageId === packageId);
+  if (existingIdx >= 0) {
+    state.packages[existingIdx] = pkgItem;
+  } else {
+    state.packages.push(pkgItem);
+  }
+  if (state.packages.length > MAX_LOCAL_PACKAGES) {
+    state.packages = state.packages.slice(state.packages.length - MAX_LOCAL_PACKAGES);
+  }
+
+  state.logs.unshift({
+    id: logId,
+    projectId,
+    buildingId,
+    direction,
+    actor,
+    sourceHostApp,
+    issueCount,
+    summary,
+    occurredAtUtc: nowUtc,
+  });
+  if (state.logs.length > MAX_LOCAL_LOGS) {
+    state.logs = state.logs.slice(0, MAX_LOCAL_LOGS);
+  }
+
+  writeLocalStateAtomic(devDir, state);
+  return { ok: true, mode: "local_dev", packageId, createdAtUtc: nowUtc };
+}
+
+export async function pullCloudSyncPackages(
+  params: {
+    projectId: string;
+    buildingId: string;
+    sinceUtc?: string;
+    excludeClient?: CloudSyncClientKind;
+  },
+  options?: { devDir?: string; forceLocal?: boolean }
+): Promise<{
+  mode: "supabase" | "local_dev";
+  serverTimeUtc: string;
+  packages: CloudSyncPackageItem[];
+  logs: CloudSyncActivityLog[];
+}> {
+  const projectId = params.projectId.trim();
+  const buildingId = params.buildingId.trim();
+  const sinceMs = params.sinceUtc ? Date.parse(params.sinceUtc) : Number.NaN;
+  const serverTimeUtc = new Date().toISOString();
+
+  const svc = options?.forceLocal ? null : createServiceSupabase();
+  if (svc) {
+    let q = svc
+      .from("cloud_sync_packages")
+      .select(
+        "package_id,project_id,building_id,source_client,source_host_app,source_model_name,actor,issue_count,after_count,summary,package_base64,created_at_utc"
+      )
+      .eq("project_id", projectId)
+      .eq("building_id", buildingId)
+      .order("created_at_utc", { ascending: true });
+    if (params.sinceUtc && Number.isFinite(sinceMs)) {
+      q = q.gt("created_at_utc", params.sinceUtc);
+    }
+    if (params.excludeClient) {
+      q = q.neq("source_client", params.excludeClient);
+    }
+    const [pkgRes, logRes] = await Promise.all([
+      q,
+      svc
+        .from("cloud_sync_logs")
+        .select("id,project_id,building_id,direction,actor,source_host_app,issue_count,summary,occurred_at_utc")
+        .eq("project_id", projectId)
+        .eq("building_id", buildingId)
+        .order("occurred_at_utc", { ascending: false })
+        .limit(20),
+    ]);
+    if (!pkgRes.error && !logRes.error) {
+      return {
+        mode: "supabase",
+        serverTimeUtc,
+        packages: (pkgRes.data ?? []).map((r) => ({
+          packageId: r.package_id,
+          projectId: r.project_id,
+          buildingId: r.building_id,
+          sourceClient: r.source_client as CloudSyncClientKind,
+          sourceHostApp: r.source_host_app,
+          sourceModelName: r.source_model_name,
+          actor: r.actor,
+          issueCount: r.issue_count,
+          afterCount: r.after_count,
+          summary: r.summary,
+          packageBase64: r.package_base64,
+          createdAtUtc: r.created_at_utc,
+        })),
+        logs: (logRes.data ?? []).map((r) => ({
+          id: r.id,
+          projectId: r.project_id,
+          buildingId: r.building_id,
+          direction: r.direction as "navis_to_web" | "web_to_navis",
+          actor: r.actor,
+          sourceHostApp: r.source_host_app,
+          issueCount: r.issue_count,
+          summary: r.summary,
+          occurredAtUtc: r.occurred_at_utc,
+        })),
+      };
+    }
+  }
+
+  const devDir = resolveDevStoreDir(options?.devDir);
+  const state = readLocalState(devDir);
+  const packages = state.packages
+    .filter((p) => {
+      if (p.projectId !== projectId || p.buildingId !== buildingId) return false;
+      if (params.excludeClient && p.sourceClient === params.excludeClient) return false;
+      if (Number.isFinite(sinceMs)) {
+        const pkgMs = Date.parse(p.createdAtUtc);
+        if (!Number.isFinite(pkgMs) || pkgMs <= sinceMs) return false;
+      }
+      return true;
+    })
+    .sort((a, b) => Date.parse(a.createdAtUtc) - Date.parse(b.createdAtUtc));
+
+  const logs = state.logs
+    .filter((l) => l.projectId === projectId && l.buildingId === buildingId)
+    .slice(0, 20);
+
+  return {
+    mode: "local_dev",
+    serverTimeUtc,
+    packages,
+    logs,
+  };
+}

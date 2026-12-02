@@ -18,6 +18,14 @@ import {
   saveWorkspaceSnapshot,
   type LocalDbStats,
 } from "@/lib/local-db";
+import {
+  ALL_ISSUE_STATUSES,
+  buildUserIdentityTokens,
+  canAttachOrReplyOnWeb,
+  canChangeIssueStatusOnWeb,
+  isIssueOverdue,
+  resolveIssueParticipantRole,
+} from "@/lib/issue-permissions";
 import type {
   BimIssueModel,
   BuildingWorkspace,
@@ -25,6 +33,7 @@ import type {
   IfcElementIndexEntry,
   IfcGridAxisLine,
   IfcStoreyInfo,
+  IssuePriority,
   IssueStatus,
   ProjectWorkspace,
   WorkspaceTabId,
@@ -34,7 +43,9 @@ import { AuthSignInScreen } from "./AuthSignInScreen";
 import { BeforeAfterWipe } from "./BeforeAfterWipe";
 import { BuildingSelectorPanel } from "./BuildingSelectorPanel";
 import { ClearanceReportPanel } from "./ClearanceReportPanel";
+import { CloudSyncPanel } from "./CloudSyncPanel";
 import { ElementRefsCard } from "./ElementRefsCard";
+import type { CloudSyncPackageItem } from "@/lib/cloud-sync-shared";
 import { GuidedSetupWizard } from "./GuidedSetupWizard";
 import { ProjectHubPanel } from "./ProjectHubPanel";
 import { ProjectMembersModal } from "./ProjectMembersModal";
@@ -174,7 +185,32 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
 
   const [searchQuery, setSearchQuery] = useState("");
   const [statusFilter, setStatusFilter] = useState<"ALL" | IssueStatus>("ALL");
+  const [quickView, setQuickView] = useState<"all" | "my_issues" | "watching" | "in_review" | "overdue">("all");
+  const [assigneeFilter, setAssigneeFilter] = useState<string>("ALL");
+  const [priorityFilter, setPriorityFilter] = useState<"ALL" | IssuePriority>("ALL");
+  const [focusElementRequest, setFocusElementRequest] = useState<{
+    elementId: number;
+    modelName?: string;
+    seq: number;
+  } | null>(null);
+  const [notifMenuOpen, setNotifMenuOpen] = useState(false);
+  const [notifications, setNotifications] = useState<
+    Array<{
+      id: string;
+      issueId: string;
+      displayId: string;
+      title: string;
+      summary: string;
+      actor: string;
+      occurredAtUtc: string;
+      unread: boolean;
+    }>
+  >([]);
   const [syncError, setSyncError] = useState("");
+  const [lastCloudPullUtc, setLastCloudPullUtc] = useState<string | null>(null);
+  const [lastCloudPushUtc, setLastCloudPushUtc] = useState<string | null>(null);
+  const [cloudSyncBusy, setCloudSyncBusy] = useState(false);
+  const seenCloudPackageIdsRef = useRef<Set<string>>(new Set());
   const [localDbHydrated, setLocalDbHydrated] = useState(false);
   const [localDbStatus, setLocalDbStatus] = useState<"loading" | "idle" | "saving" | "saved" | "error">("loading");
   const [localDbStats, setLocalDbStats] = useState<LocalDbStats | null>(null);
@@ -216,6 +252,24 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
     !isReadOnly && (Boolean(authUser?.isDemo) || canManageProjectMembers(authUser, activeProject.id, projectMembers));
   const effectiveReadOnly =
     isReadOnly || (!Boolean(authUser?.isDemo) && !canEditProjectContent(authUser, activeProject.id, projectMembers));
+  const currentProjectRole = authUser?.isDemo
+    ? "SuperAdmin"
+    : userRoleByProject[activeProject.id] ?? "Member";
+  const isProjectAdmin = Boolean(
+    authUser?.isSuperAdmin ||
+      authUser?.isDemo ||
+      currentProjectRole === "ProjectAdmin" ||
+      currentProjectRole === "Coordinator"
+  );
+  const userIdentityTokens = useMemo(
+    () =>
+      buildUserIdentityTokens({
+        displayName: authUser?.displayName,
+        email: authUser?.email,
+        teamMembers: activeProject?.teamMembers,
+      }),
+    [authUser, activeProject]
+  );
 
   const activeBuilding = useMemo<BuildingWorkspace | null>(
     () =>
@@ -587,6 +641,9 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
     setFloorId("__all__");
     setSelectedIssueId(b.issues[0]?.id ?? "");
     setStatusFilter("ALL");
+    setQuickView("all");
+    setAssigneeFilter("ALL");
+    setPriorityFilter("ALL");
     setSearchQuery("");
     setWsTab(gates.isWorkspaceUnlocked ? nextWsTab : "setup");
     setViewLevel("workspace");
@@ -611,6 +668,30 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
     [importedLevels]
   );
 
+  const assigneeOptions = useMemo(() => {
+    const names = new Set<string>();
+    for (const iss of issues) {
+      const a = iss.assignee?.trim();
+      if (a) names.add(a);
+    }
+    return Array.from(names).sort((a, b) => a.localeCompare(b));
+  }, [issues]);
+
+  const quickViewCounts = useMemo(() => {
+    let myIssues = 0;
+    let watching = 0;
+    let inReview = 0;
+    let overdue = 0;
+    for (const iss of issues) {
+      const role = resolveIssueParticipantRole(iss, userIdentityTokens);
+      if (role === "Assignee") myIssues++;
+      if (role === "Watcher") watching++;
+      if (iss.status === "InReview") inReview++;
+      if (isIssueOverdue(iss)) overdue++;
+    }
+    return { all: issues.length, myIssues, watching, inReview, overdue };
+  }, [issues, userIdentityTokens]);
+
   const visibleIssues = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     return issues.filter((i) => {
@@ -622,7 +703,21 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
       } else if (i.floorId && i.floorId !== floorId) {
         return false;
       }
+      if (quickView === "my_issues" && resolveIssueParticipantRole(i, userIdentityTokens) !== "Assignee") {
+        return false;
+      }
+      if (quickView === "watching" && resolveIssueParticipantRole(i, userIdentityTokens) !== "Watcher") {
+        return false;
+      }
+      if (quickView === "in_review" && i.status !== "InReview") {
+        return false;
+      }
+      if (quickView === "overdue" && !isIssueOverdue(i)) {
+        return false;
+      }
       if (statusFilter !== "ALL" && i.status !== statusFilter) return false;
+      if (assigneeFilter !== "ALL" && (i.assignee?.trim() || "Unassigned") !== assigneeFilter) return false;
+      if (priorityFilter !== "ALL" && i.priority !== priorityFilter) return false;
       if (q) {
         const hay = `${i.displayId} ${i.title} ${i.assignee} ${i.level} ${i.location} ${i.elementRefs
           .map((e) => `${e.elementId} ${e.model}`)
@@ -631,7 +726,18 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
       }
       return true;
     });
-  }, [issues, isImported, importedLevelSet, floorId, statusFilter, searchQuery]);
+  }, [
+    issues,
+    isImported,
+    importedLevelSet,
+    floorId,
+    quickView,
+    userIdentityTokens,
+    statusFilter,
+    assigneeFilter,
+    priorityFilter,
+    searchQuery,
+  ]);
 
   const selectedIssue = issues.find((i) => i.id === selectedIssueId) ?? visibleIssues[0] ?? issues[0] ?? null;
 
@@ -843,6 +949,188 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
     a.click();
     URL.revokeObjectURL(url);
   };
+
+  const bytesToBase64Browser = (bytes: Uint8Array): string => {
+    let bin = "";
+    const chunk = 0x8000;
+    for (let i = 0; i < bytes.length; i += chunk) {
+      bin += String.fromCharCode(...bytes.subarray(i, i + chunk));
+    }
+    return btoa(bin);
+  };
+
+  const base64ToBytesBrowser = (b64: string): Uint8Array => {
+    const bin = atob(b64);
+    const out = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) {
+      out[i] = bin.charCodeAt(i);
+    }
+    return out;
+  };
+
+  const pushWebUpdatesToCloud = useCallback(
+    async (
+      projOverride?: ProjectWorkspace,
+      bldOverride?: BuildingWorkspace,
+      summaryOverride?: string
+    ) => {
+      const p = projOverride ?? activeProject;
+      const b = bldOverride ?? activeBuilding;
+      if (!p || !b || effectiveReadOnly) return;
+      setCloudSyncBusy(true);
+      try {
+        const bytes = await exportBimsyncArchive(
+          b.issues,
+          b.lastSync ?? { sourceModelName: `${p.projectCode}_${b.buildingCode}`, sourceHostApp: "BIMUnifiedWebPortal" },
+          p.teamMembers
+        );
+        const afterCount = b.issues.reduce(
+          (sum, iss) => sum + iss.images.filter((im) => im.imageRole === "After").length,
+          0
+        );
+        const res = await fetch("/api/cloud-sync/web-push", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            projectId: p.id,
+            buildingId: b.id,
+            sourceModelName: b.lastSync?.sourceModelName || `${p.projectCode}_${b.buildingCode}`,
+            actor: authUser?.displayName || "Web Modeler",
+            issueCount: b.issues.length,
+            afterCount,
+            summary:
+              summaryOverride ||
+              `Web Portal update (${b.issues.length} issue(s)) by ${authUser?.displayName || "Web Modeler"}`,
+            packageBase64: bytesToBase64Browser(bytes),
+          }),
+        });
+        if (res.ok) {
+          setLastCloudPushUtc(new Date().toISOString());
+        }
+      } catch {
+        // tolerate offline mode cleanly; IndexedDB still persists local edit
+      } finally {
+        setCloudSyncBusy(false);
+      }
+    },
+    [activeProject, activeBuilding, effectiveReadOnly, authUser]
+  );
+
+  const pullCloudUpdatesNow = useCallback(async () => {
+    const p = activeProject;
+    const b = activeBuilding;
+    if (!p || !b) return;
+    setCloudSyncBusy(true);
+    try {
+      const sp = new URLSearchParams({
+        projectId: p.id,
+        buildingId: b.id,
+        client: "web",
+      });
+      const res = await fetch(`/api/cloud-sync/pull?${sp.toString()}`, { cache: "no-store" });
+      if (!res.ok) return;
+      const data = (await res.json()) as { packages?: CloudSyncPackageItem[]; serverTimeUtc?: string };
+      setLastCloudPullUtc(data.serverTimeUtc || new Date().toISOString());
+
+      const unseen = (data.packages ?? []).filter(
+        (pkg) => pkg.packageId && !seenCloudPackageIdsRef.current.has(pkg.packageId)
+      );
+      if (unseen.length === 0) return;
+
+      let mergedIssues = b.issues;
+      let nextTeamMembers = p.teamMembers;
+      let latestSummary = b.lastSync;
+      const newNotifs: Array<{
+        id: string;
+        issueId: string;
+        displayId: string;
+        title: string;
+        summary: string;
+        actor: string;
+        occurredAtUtc: string;
+        unread: boolean;
+      }> = [];
+
+      for (const pkg of unseen) {
+        seenCloudPackageIdsRef.current.add(pkg.packageId);
+        try {
+          const bytes = base64ToBytesBrowser(pkg.packageBase64);
+          const parsed = await parseBimsyncArchive(bytes, b.floors, b.rooms, true);
+          if (parsed.issues.length > 0 || parsed.deletedIssueIds.length > 0) {
+            const prevIds = new Set(mergedIssues.map((x) => x.id));
+            mergedIssues = mergeImportedIssues(mergedIssues, parsed.issues, parsed.deletedIssueIds);
+            for (const inc of parsed.issues.slice(0, 5)) {
+              const isNew = !prevIds.has(inc.id);
+              newNotifs.push({
+                id: `notif-${pkg.packageId}-${inc.id}`,
+                issueId: inc.id,
+                displayId: inc.displayId || inc.id.slice(0, 8),
+                title: inc.title,
+                summary: isNew
+                  ? isTH
+                    ? `🆕 ประเด็นใหม่จาก Navisworks (${pkg.actor || "Coordinator"})`
+                    : `🆕 New issue from Navisworks (${pkg.actor || "Coordinator"})`
+                  : isTH
+                    ? `🔄 อัปเดตจาก Navisworks · สถานะ ${inc.status}`
+                    : `🔄 Updated from Navisworks · Status ${inc.status}`,
+                actor: pkg.actor || "Coordinator",
+                occurredAtUtc: pkg.createdAtUtc,
+                unread: true,
+              });
+            }
+          }
+          if (parsed.teamMembers.length > 0) {
+            nextTeamMembers = parsed.teamMembers;
+          }
+          latestSummary = parsed.summary;
+        } catch {
+          // ignore malformed individual delta package
+        }
+      }
+
+      if (newNotifs.length > 0 || latestSummary !== b.lastSync) {
+        setProjects((prev) =>
+          prev.map((proj) =>
+            proj.id !== p.id
+              ? proj
+              : {
+                  ...proj,
+                  teamMembers: nextTeamMembers,
+                  updatedAtUtc: new Date().toISOString(),
+                  buildings: proj.buildings.map((bld) =>
+                    bld.id !== b.id
+                      ? bld
+                      : {
+                          ...bld,
+                          issues: mergedIssues,
+                          lastSync: latestSummary,
+                          isImportedCoordinateMode: bld.rooms.length === 0,
+                        }
+                  ),
+                }
+          )
+        );
+        if (newNotifs.length > 0) {
+          setNotifications((prev) => [...newNotifs, ...prev].slice(0, 30));
+        }
+      }
+    } catch {
+      // ignore transient poll errors
+    } finally {
+      setCloudSyncBusy(false);
+    }
+  }, [activeProject, activeBuilding, isTH]);
+
+  useEffect(() => {
+    if (!activeBuilding || viewLevel !== "workspace") return;
+    void pullCloudUpdatesNow();
+    const id = setInterval(() => {
+      if (typeof document === "undefined" || document.visibilityState === "visible") {
+        void pullCloudUpdatesNow();
+      }
+    }, 6000);
+    return () => clearInterval(id);
+  }, [activeBuilding?.id, viewLevel, pullCloudUpdatesNow]);
 
   const handleCreateProject = (input: {
     projectCode: string;
@@ -1132,91 +1420,160 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
 
   const handleAttachAfter = (issueId: string, dataUrl?: string) => {
     if (!activeBuilding) return;
+    const target = activeBuilding.issues.find((iss) => iss.id === issueId);
+    if (
+      !canAttachOrReplyOnWeb({
+        issue: target,
+        isReadOnly: effectiveReadOnly,
+        isAdmin: isProjectAdmin,
+        userTokens: userIdentityTokens,
+      })
+    ) {
+      return;
+    }
+    const actorName = authUser?.displayName || "Modeler";
+    const nowUtc = new Date().toISOString();
+    const newImgId = `after-${Date.now()}`;
+    const updatedIssues = activeBuilding.issues.map((iss) => {
+      if (iss.id !== issueId) return iss;
+      const updatedImages = [
+        {
+          id: newImgId,
+          imageRole: "After" as const,
+          displayOrder: 0,
+          createdAtUtc: nowUtc,
+          dataUrl,
+          caption: isTH ? "อัปโหลดภาพ After จาก Web Portal / 3D ✓" : "Attached After snapshot ✓",
+        },
+        ...iss.images.map((im) => ({ ...im, displayOrder: im.displayOrder + 1 })),
+      ];
+      return {
+        ...iss,
+        images: updatedImages,
+        updatedAtUtc: nowUtc,
+        updatedBy: actorName,
+        timeline: [
+          {
+            id: `tl-${Date.now()}`,
+            kind: "Updated" as const,
+            category: "MEDIA" as const,
+            actor: actorName,
+            occurredAtUtc: nowUtc,
+            fieldName: "Images",
+          },
+          ...iss.timeline,
+        ],
+      };
+    });
     updateBuilding(activeProject.id, activeBuilding.id, (b) => ({
       ...b,
-      issues: b.issues.map((iss) => {
-        if (iss.id !== issueId) return iss;
-        const newImgId = `after-${Date.now()}`;
-        const updatedImages = [
-          {
-            id: newImgId,
-            imageRole: "After" as const,
-            displayOrder: 0,
-            createdAtUtc: new Date().toISOString(),
-            dataUrl,
-            caption: isTH ? "อัปโหลดภาพ After จาก Web Portal / 3D ✓" : "Attached After snapshot ✓",
-          },
-          ...iss.images.map((im) => ({ ...im, displayOrder: im.displayOrder + 1 })),
-        ];
-        return {
-          ...iss,
-          images: updatedImages,
-          timeline: [
-            {
-              id: `tl-${Date.now()}`,
-              kind: "Updated",
-              category: "MEDIA",
-              actor: "Thanakorn Boonlar",
-              occurredAtUtc: new Date().toISOString(),
-              fieldName: "Images",
-            },
-            ...iss.timeline,
-          ],
-        };
-      }),
+      issues: updatedIssues,
     }));
+    void pushWebUpdatesToCloud(
+      activeProject,
+      { ...activeBuilding, issues: updatedIssues },
+      `${target?.displayId || issueId}: Attached After snapshot (${actorName})`
+    );
+  };
+
+  const handleChangeIssueStatus = (issueId: string, nextStatus: IssueStatus) => {
+    if (!activeBuilding) return;
+    const target = activeBuilding.issues.find((iss) => iss.id === issueId);
+    if (
+      !target ||
+      target.status === nextStatus ||
+      !canChangeIssueStatusOnWeb({
+        issue: target,
+        isReadOnly: effectiveReadOnly,
+        isAdmin: isProjectAdmin,
+        userTokens: userIdentityTokens,
+      })
+    ) {
+      return;
+    }
+    const actorName = authUser?.displayName || "Modeler";
+    const nowUtc = new Date().toISOString();
+    const nextIssues = activeBuilding.issues.map((iss) =>
+      iss.id !== issueId
+        ? iss
+        : {
+            ...iss,
+            status: nextStatus,
+            updatedAtUtc: nowUtc,
+            updatedBy: actorName,
+            timeline: [
+              {
+                id: `tl-${Date.now()}`,
+                kind: "StatusChanged" as const,
+                category: "STATUS" as const,
+                actor: actorName,
+                occurredAtUtc: nowUtc,
+                previousValue: iss.status,
+                newValue: nextStatus,
+              },
+              ...iss.timeline,
+            ],
+          }
+    );
+    updateBuilding(activeProject.id, activeBuilding.id, (b) => ({
+      ...b,
+      issues: nextIssues,
+    }));
+    void pushWebUpdatesToCloud(
+      activeProject,
+      { ...activeBuilding, issues: nextIssues },
+      `${target.displayId || issueId}: Status ${target.status} -> ${nextStatus} (${actorName})`
+    );
   };
 
   const handleApproveClose = (issueId: string) => {
-    if (!activeBuilding) return;
-    updateBuilding(activeProject.id, activeBuilding.id, (b) => ({
-      ...b,
-      issues: b.issues.map((iss) =>
-        iss.id !== issueId
-          ? iss
-          : {
-              ...iss,
-              status: "Closed",
-              timeline: [
-                {
-                  id: `tl-${Date.now()}`,
-                  kind: "StatusChanged",
-                  category: "STATUS",
-                  actor: authUser?.displayName || "Thanakorn Boonlar",
-                  occurredAtUtc: new Date().toISOString(),
-                  previousValue: iss.status,
-                  newValue: "Closed",
-                },
-                ...iss.timeline,
-              ],
-            }
-      ),
-    }));
+    handleChangeIssueStatus(issueId, "Closed");
   };
 
   const handlePostComment = (issueId: string, body: string) => {
     if (!activeBuilding) return;
+    const target = activeBuilding.issues.find((iss) => iss.id === issueId);
+    if (
+      !canAttachOrReplyOnWeb({
+        issue: target,
+        isReadOnly: effectiveReadOnly,
+        isAdmin: isProjectAdmin,
+        userTokens: userIdentityTokens,
+      })
+    ) {
+      return;
+    }
+    const actorName = authUser?.displayName || "Modeler";
+    const nowUtc = new Date().toISOString();
+    const nextIssues = activeBuilding.issues.map((iss) =>
+      iss.id !== issueId
+        ? iss
+        : {
+            ...iss,
+            updatedAtUtc: nowUtc,
+            updatedBy: actorName,
+            timeline: [
+              {
+                id: `tl-${Date.now()}`,
+                kind: "CommentAdded" as const,
+                category: "COMMENT" as const,
+                actor: actorName,
+                occurredAtUtc: nowUtc,
+                commentBody: body,
+              },
+              ...iss.timeline,
+            ],
+          }
+    );
     updateBuilding(activeProject.id, activeBuilding.id, (b) => ({
       ...b,
-      issues: b.issues.map((iss) =>
-        iss.id !== issueId
-          ? iss
-          : {
-              ...iss,
-              timeline: [
-                {
-                  id: `tl-${Date.now()}`,
-                  kind: "CommentAdded",
-                  category: "COMMENT",
-                  actor: authUser?.displayName || "Thanakorn Boonlar",
-                  occurredAtUtc: new Date().toISOString(),
-                  commentBody: body,
-                },
-                ...iss.timeline,
-              ],
-            }
-      ),
+      issues: nextIssues,
     }));
+    void pushWebUpdatesToCloud(
+      activeProject,
+      { ...activeBuilding, issues: nextIssues },
+      `${target?.displayId || issueId}: Comment by ${actorName}`
+    );
   };
 
   const handleIfcMetadataExtracted = (meta: {
@@ -1872,6 +2229,87 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
               )}
             </div>
           )}
+          {(() => {
+            const unreadCount = notifications.filter((n) => n.unread).length;
+            return (
+              <div className="relative">
+                <button
+                  type="button"
+                  onClick={() => setNotifMenuOpen((v) => !v)}
+                  className="relative flex h-8 items-center gap-1 rounded-md border border-bim-lineStrong bg-bim-surface px-2.5 text-xs font-bold text-bim-ink hover:bg-bim-surfaceAlt"
+                  title={isTH ? "แจ้งเตือน TeamSync ล่าสุด" : "TeamSync Notifications"}
+                >
+                  <span>🔔</span>
+                  {unreadCount > 0 && (
+                    <span className="rounded-full bg-bim-danger px-1.5 py-0.2 text-[9.5px] font-bold text-white">
+                      {unreadCount}
+                    </span>
+                  )}
+                </button>
+
+                {notifMenuOpen && (
+                  <div className="absolute right-0 top-9 z-40 w-80 overflow-hidden rounded-lg border border-bim-lineStrong bg-bim-surface shadow-lg">
+                    <div className="flex items-center justify-between border-b border-bim-line bg-bim-surfaceAlt px-3 py-2">
+                      <span className="text-xs font-bold text-bim-ink">
+                        🔔 {isTH ? `แจ้งเตือนทีม (${unreadCount})` : `Team Notifications (${unreadCount})`}
+                      </span>
+                      {notifications.length > 0 && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setNotifications((prev) => prev.map((n) => ({ ...n, unread: false })))
+                          }
+                          className="text-[10.5px] font-semibold text-bim-brandDark hover:underline"
+                        >
+                          {isTH ? "อ่านทั้งหมดแล้ว" : "Mark all read"}
+                        </button>
+                      )}
+                    </div>
+                    <div className="max-h-72 divide-y divide-bim-line overflow-y-auto">
+                      {notifications.length === 0 ? (
+                        <div className="p-4 text-center text-[11px] text-bim-ink3">
+                          {isTH
+                            ? "ยังไม่มีแจ้งเตือนใหม่จาก Navisworks Cloud Sync"
+                            : "No new Navisworks Cloud Sync notifications"}
+                        </div>
+                      ) : (
+                        notifications.slice(0, 20).map((n) => (
+                          <button
+                            key={n.id}
+                            type="button"
+                            onClick={() => {
+                              setNotifications((prev) =>
+                                prev.map((x) => (x.id === n.id ? { ...x, unread: false } : x))
+                              );
+                              setSelectedIssueId(n.issueId);
+                              if (activeBuilding) {
+                                setViewLevel("workspace");
+                                setWsTab("view3d");
+                              }
+                              setNotifMenuOpen(false);
+                            }}
+                            className={`flex w-full flex-col gap-0.5 px-3 py-2 text-left text-[11px] hover:bg-bim-surfaceAlt ${
+                              n.unread ? "bg-bim-brandSoft/35" : ""
+                            }`}
+                          >
+                            <div className="flex items-center justify-between gap-1">
+                              <span className="font-bold text-bim-brandDark">{n.displayId}</span>
+                              <span className="text-[9.5px] text-bim-ink3">
+                                {n.occurredAtUtc.slice(11, 16)} · {n.actor}
+                              </span>
+                            </div>
+                            <div className="truncate font-semibold text-bim-ink">{n.title}</div>
+                            <div className="text-[10.5px] text-bim-ink2">{n.summary}</div>
+                          </button>
+                        ))
+                      )}
+                    </div>
+                  </div>
+                )}
+              </div>
+            );
+          })()}
+
           <button
             type="button"
             onClick={() => setLang(isTH ? "en" : "th")}
@@ -2052,8 +2490,38 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
                   placeholder={isTH ? "ค้นหา ID, หัวข้อ, ผู้รับผิดชอบ..." : "Search ID, title, assignee..."}
                   className="h-7 w-full rounded border border-bim-lineStrong bg-bim-surface px-2 text-xs text-bim-ink focus:border-bim-brand focus:outline-none"
                 />
+
+                {/* Modeler Quick-View Bar */}
                 <div className="mt-1.5 flex flex-wrap gap-1">
-                  {(["ALL", "Open", "InProgress", "InReview", "Closed"] as const).map((st) => (
+                  {(
+                    [
+                      ["all", isTH ? "ทั้งหมด" : "All", quickViewCounts.all],
+                      ["my_issues", isTH ? "🎯 งานของฉัน" : "🎯 My Issues", quickViewCounts.myIssues],
+                      ["watching", isTH ? "👁 ติดตาม" : "👁 Watching", quickViewCounts.watching],
+                      ["in_review", isTH ? "⏳ รอตรวจ" : "⏳ InReview", quickViewCounts.inReview],
+                      ["overdue", isTH ? "⚠️ เลยกำหนด" : "⚠️ Overdue", quickViewCounts.overdue],
+                    ] as const
+                  ).map(([key, label, cnt]) => (
+                    <button
+                      key={key}
+                      type="button"
+                      onClick={() => setQuickView(key)}
+                      className={`rounded-full border px-2 py-0.5 text-[9.5px] font-bold transition-colors ${
+                        quickView === key
+                          ? key === "overdue"
+                            ? "border-bim-danger bg-bim-dangerSoft text-bim-danger"
+                            : "border-bim-brand bg-bim-brand text-white"
+                          : "border-bim-lineStrong bg-bim-surface text-bim-ink2 hover:bg-bim-surfaceAlt"
+                      }`}
+                    >
+                      {label} ({cnt})
+                    </button>
+                  ))}
+                </div>
+
+                {/* Status Filter Pills */}
+                <div className="mt-1 flex flex-wrap gap-1">
+                  {(["ALL", ...ALL_ISSUE_STATUSES] as const).map((st) => (
                     <button
                       key={st}
                       type="button"
@@ -2064,9 +2532,39 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
                           : "border-bim-lineStrong bg-bim-surface text-bim-ink2 hover:bg-bim-surfaceAlt"
                       }`}
                     >
-                      {st === "ALL" ? (isTH ? "ทั้งหมด" : "All") : st}
+                      {st === "ALL" ? (isTH ? "ทุกสถานะ" : "All Status") : st}
                     </button>
                   ))}
+                </div>
+
+                {/* Assignee & Priority Filters */}
+                <div className="mt-1.5 grid grid-cols-2 gap-1">
+                  <select
+                    value={assigneeFilter}
+                    onChange={(e) => setAssigneeFilter(e.target.value)}
+                    aria-label="Filter by Assignee"
+                    className="h-6 rounded border border-bim-lineStrong bg-bim-surface px-1.5 text-[10px] font-semibold text-bim-ink focus:border-bim-brand focus:outline-none"
+                  >
+                    <option value="ALL">{isTH ? "👤 ผู้รับผิดชอบ: ทั้งหมด" : "👤 Assignee: All"}</option>
+                    {assigneeOptions.map((a) => (
+                      <option key={a} value={a}>
+                        {a}
+                      </option>
+                    ))}
+                  </select>
+                  <select
+                    value={priorityFilter}
+                    onChange={(e) => setPriorityFilter(e.target.value as "ALL" | IssuePriority)}
+                    aria-label="Filter by Priority"
+                    className="h-6 rounded border border-bim-lineStrong bg-bim-surface px-1.5 text-[10px] font-semibold text-bim-ink focus:border-bim-brand focus:outline-none"
+                  >
+                    <option value="ALL">{isTH ? "⚑ ความสำคัญ: ทั้งหมด" : "⚑ Priority: All"}</option>
+                    {(["Critical", "High", "Normal", "Low"] as const).map((pr) => (
+                      <option key={pr} value={pr}>
+                        {pr}
+                      </option>
+                    ))}
+                  </select>
                 </div>
               </div>
 
@@ -2078,6 +2576,8 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
                 ) : (
                   visibleIssues.map((iss) => {
                     const isSel = iss.id === selectedIssue?.id;
+                    const pRole = resolveIssueParticipantRole(iss, userIdentityTokens);
+                    const overdue = isIssueOverdue(iss);
                     return (
                       <button
                         key={iss.id}
@@ -2088,9 +2588,26 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
                         }`}
                       >
                         <div className="flex items-center justify-between gap-1.5">
-                          <span className="text-[11px] font-bold text-bim-brandDark">
-                            {iss.displayId || iss.id.slice(0, 8)}
-                          </span>
+                          <div className="flex items-center gap-1">
+                            <span className="text-[11px] font-bold text-bim-brandDark">
+                              {iss.displayId || iss.id.slice(0, 8)}
+                            </span>
+                            {pRole === "Assignee" && (
+                              <span className="rounded bg-bim-brandSoft px-1 text-[8.5px] font-bold text-bim-brandDark">
+                                🎯
+                              </span>
+                            )}
+                            {pRole === "Watcher" && (
+                              <span className="rounded bg-bim-infoSoft px-1 text-[8.5px] font-bold text-bim-info">
+                                👁
+                              </span>
+                            )}
+                            {overdue && (
+                              <span className="rounded bg-bim-dangerSoft px-1 text-[8.5px] font-bold text-bim-danger">
+                                ⏰
+                              </span>
+                            )}
+                          </div>
                           <span
                             className={`rounded-full px-1.5 py-0.5 text-[9.5px] font-bold ${
                               STATUS_BADGE[iss.status] ?? "bg-bim-neutralSoft text-bim-ink2"
@@ -2140,6 +2657,7 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
                 }))
               }
               onIfcMetadataExtracted={handleIfcMetadataExtracted}
+              focusElementRequest={focusElementRequest}
               onSelectIssue={(issId) => setSelectedIssueId(issId)}
               onCaptureAfter={(dataUrl) => {
                 if (selectedIssue) handleAttachAfter(selectedIssue.id, dataUrl);
@@ -2191,30 +2709,140 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
                       <div className="mt-1 text-[11px] text-bim-ink2">
                         <b>Assignee:</b> {selectedIssue.assignee || "Unassigned"} ·{" "}
                         <b>Watchers:</b> {selectedIssue.watchers.join(", ") || "—"}
+                        {selectedIssue.dueDate && (
+                          <>
+                            {" "}
+                            ·{" "}
+                            <b className={isIssueOverdue(selectedIssue) ? "text-bim-danger" : ""}>
+                              Due: {selectedIssue.dueDate.slice(0, 10)}
+                              {isIssueOverdue(selectedIssue) ? " ⏰" : ""}
+                            </b>
+                          </>
+                        )}
                       </div>
-                      <ElementRefsCard
-                        lang={lang}
-                        issueKey={selectedIssue.id}
-                        elementRefs={selectedIssue.elementRefs}
-                      />
+
+                      {(() => {
+                        const pRole = resolveIssueParticipantRole(selectedIssue, userIdentityTokens);
+                        const canChangeStatus = canChangeIssueStatusOnWeb({
+                          issue: selectedIssue,
+                          isReadOnly: effectiveReadOnly,
+                          isAdmin: isProjectAdmin,
+                          userTokens: userIdentityTokens,
+                        });
+                        const canAttachReply = canAttachOrReplyOnWeb({
+                          issue: selectedIssue,
+                          isReadOnly: effectiveReadOnly,
+                          isAdmin: isProjectAdmin,
+                          userTokens: userIdentityTokens,
+                        });
+
+                        return (
+                          <>
+                            <div className="mt-2 rounded-md border border-bim-line bg-bim-surfaceAlt p-2">
+                              <div className="mb-1 flex items-center justify-between gap-1">
+                                <span className="text-[10px] font-bold uppercase tracking-wide text-bim-ink3">
+                                  {isTH ? "เปลี่ยนสถานะ Issue (Modeler / Admin)" : "Change Issue Status"}
+                                </span>
+                                <span
+                                  className={`rounded-full px-1.5 py-0.5 text-[9px] font-bold ${
+                                    pRole === "Assignee"
+                                      ? "bg-bim-brandSoft text-bim-brandDark"
+                                      : isProjectAdmin
+                                        ? "bg-bim-goldSoft text-bim-gold"
+                                        : pRole === "Watcher"
+                                          ? "bg-bim-infoSoft text-bim-info"
+                                          : "bg-bim-neutralSoft text-bim-ink3"
+                                  }`}
+                                >
+                                  {pRole === "Assignee"
+                                    ? isTH
+                                      ? "🎯 ผู้รับผิดชอบ (Assignee)"
+                                      : "🎯 Assignee"
+                                    : isProjectAdmin
+                                      ? "👑 Admin / Coord"
+                                      : pRole === "Watcher"
+                                        ? isTH
+                                          ? "👁 ผู้ติดตาม (ดู/ตอบกลับ)"
+                                          : "👁 Watcher"
+                                        : isTH
+                                          ? "🔒 อ่านอย่างเดียว"
+                                          : "🔒 View Only"}
+                                </span>
+                              </div>
+                              <div className="grid grid-cols-5 gap-1">
+                                {ALL_ISSUE_STATUSES.map((st) => {
+                                  const isCur = selectedIssue.status === st;
+                                  return (
+                                    <button
+                                      key={st}
+                                      type="button"
+                                      disabled={!canChangeStatus}
+                                      onClick={() => handleChangeIssueStatus(selectedIssue.id, st)}
+                                      className={`rounded border px-1 py-1 text-[9.5px] font-bold transition-colors ${
+                                        isCur
+                                          ? st === "Closed"
+                                            ? "border-bim-success bg-bim-success text-white"
+                                            : "border-bim-brand bg-bim-brand text-white"
+                                          : canChangeStatus
+                                            ? "border-bim-lineStrong bg-bim-surface text-bim-ink2 hover:border-bim-brand hover:text-bim-brandDark"
+                                            : "cursor-not-allowed border-bim-line bg-bim-surfaceAlt text-bim-ink3 opacity-55"
+                                      }`}
+                                    >
+                                      {st}
+                                    </button>
+                                  );
+                                })}
+                              </div>
+                              {!canChangeStatus && (
+                                <div className="mt-1 text-[9.5px] text-bim-ink3">
+                                  {effectiveReadOnly
+                                    ? isTH
+                                      ? "🔒 ลิงก์/สิทธิ์นี้อยู่ในโหมดอ่านอย่างเดียว"
+                                      : "🔒 Read-only view — status locked"
+                                    : isTH
+                                      ? "เฉพาะผู้รับผิดชอบ (Assignee) หรือ BIM Coordinator/Admin เท่านั้นที่เปลี่ยนสถานะได้"
+                                      : "Only the assigned Modeler or Admin/Coordinator can change status"}
+                                </div>
+                              )}
+                            </div>
+
+                            <ElementRefsCard
+                              lang={lang}
+                              issueKey={selectedIssue.id}
+                              elementRefs={selectedIssue.elementRefs}
+                              onFocusElement={(elementId, modelName) =>
+                                setFocusElementRequest((prev) => ({
+                                  elementId,
+                                  modelName,
+                                  seq: (prev?.seq ?? 0) + 1,
+                                }))
+                              }
+                            />
+
+                            <div className="mt-3 space-y-3">
+                              <BeforeAfterWipe
+                                key={selectedIssue.id}
+                                issueTitle={selectedIssue.title}
+                                images={selectedIssue.images}
+                                canClose={canChangeStatus && selectedIssue.status !== "Closed"}
+                                canAttachAfter={canAttachReply}
+                                isDemo={!isImported}
+                                onAttachAfter={(url) => canAttachReply && handleAttachAfter(selectedIssue.id, url)}
+                                onApproveClose={() => canChangeStatus && handleApproveClose(selectedIssue.id)}
+                                lang={lang}
+                              />
+
+                              <ActivityTimeline
+                                entries={selectedIssue.timeline}
+                                lang={lang}
+                                canComment={canAttachReply}
+                                onPostComment={(txt) => canAttachReply && handlePostComment(selectedIssue.id, txt)}
+                              />
+                            </div>
+                          </>
+                        );
+                      })()}
                     </div>
-
-                    <BeforeAfterWipe
-                      key={selectedIssue.id}
-                      issueTitle={selectedIssue.title}
-                      images={selectedIssue.images}
-                      canClose={!effectiveReadOnly && selectedIssue.status !== "Closed"}
-                      isDemo={!isImported}
-                      onAttachAfter={(url) => !effectiveReadOnly && handleAttachAfter(selectedIssue.id, url)}
-                      onApproveClose={() => !effectiveReadOnly && handleApproveClose(selectedIssue.id)}
-                      lang={lang}
-                    />
-
-                    <ActivityTimeline
-                      entries={selectedIssue.timeline}
-                      lang={lang}
-                      onPostComment={(txt) => !effectiveReadOnly && handlePostComment(selectedIssue.id, txt)}
-                    />
                   </>
                 ) : (
                   <div className="rounded-md border border-bim-line bg-bim-surfaceAlt p-6 text-center text-xs text-bim-ink2">
@@ -2328,6 +2956,23 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
                 ))}
               </div>
             </div>
+
+            <CloudSyncPanel
+              lang={lang}
+              projectId={activeProject.id}
+              projectCode={activeProject.projectCode}
+              buildingId={activeBuilding.id}
+              buildingCode={activeBuilding.buildingCode}
+              currentActor={authUser?.displayName || "Coordinator"}
+              canManageTokens={!effectiveReadOnly && isProjectAdmin}
+              canPushToCloud={!effectiveReadOnly}
+              supabaseReady={supabaseReady}
+              lastCloudPullUtc={lastCloudPullUtc}
+              lastCloudPushUtc={lastCloudPushUtc}
+              cloudSyncBusy={cloudSyncBusy}
+              onPullNow={pullCloudUpdatesNow}
+              onPushWebNow={() => pushWebUpdatesToCloud()}
+            />
           </div>
         )}
         </div>

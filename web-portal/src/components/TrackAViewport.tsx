@@ -55,6 +55,7 @@ interface TrackAViewportProps {
   onCaptureAfter: (dataUrl: string) => void;
   onUpdateElementIndex?: (entries: IfcElementIndexEntry[]) => void;
   onIfcMetadataExtracted?: (meta: { gridAxes: IfcGridAxisLine[]; storeys: IfcStoreyInfo[] }) => void;
+  focusElementRequest?: { elementId: number; modelName?: string; seq: number } | null;
 }
 
 interface ViewportContextMenu {
@@ -197,6 +198,7 @@ export default function TrackAViewport({
   onSelectIssue,
   onCaptureAfter,
   onIfcMetadataExtracted,
+  focusElementRequest,
 }: TrackAViewportProps) {
   const isTH = lang === "th";
   const mountRef = useRef<HTMLDivElement | null>(null);
@@ -1362,6 +1364,48 @@ export default function TrackAViewport({
       flyToPoint(fallbackPoint, new THREE.Vector3(4.5, 3.2, 4.5));
     }
   };
+
+  const lastFocusSeqRef = useRef<number>(-1);
+  useEffect(() => {
+    if (!focusElementRequest || focusElementRequest.seq === lastFocusSeqRef.current) return;
+    lastFocusSeqRef.current = focusElementRequest.seq;
+
+    const targetIdStr = String(focusElementRequest.elementId);
+    const modelHint = (focusElementRequest.modelName ?? "").trim().toLowerCase();
+    const modelNameById = new Map(federatedModels.map((m) => [m.id, m.name.toLowerCase()]));
+    const candidates = elementIndex.filter(
+      (entry) => entry.revitElementId === targetIdStr || entry.expressId === focusElementRequest.elementId
+    );
+    const match =
+      (modelHint
+        ? candidates.find((c) => {
+            const mName = modelNameById.get(c.modelId) ?? "";
+            return mName.includes(modelHint) || modelHint.includes(mName);
+          })
+        : undefined) ??
+      candidates[0] ??
+      null;
+
+    const rawPt =
+      selectedIssue && selectedIssue.pinMetersX != null && selectedIssue.pinMetersY != null
+        ? toScenePoint(
+            {
+              x: selectedIssue.pinMetersX,
+              y: selectedIssue.pinMetersY,
+              z: selectedIssue.pinMetersZ ?? 2.8,
+            },
+            originOffset
+          )
+        : null;
+    const fallbackPt = rawPt ? new THREE.Vector3(rawPt.x, rawPt.y, rawPt.z) : null;
+
+    if (match) {
+      setPickedElement(match);
+      handleFocusElement(makeElementKey(match.modelId, match.expressId), fallbackPt);
+    } else if (fallbackPt) {
+      handleFocusElement(null, fallbackPt);
+    }
+  }, [focusElementRequest, elementIndex, federatedModels, selectedIssue, originOffset]);
 
   const handleFocusIssue = () => {
     if (!selectedIssue || selectedIssue.pinMetersX == null || selectedIssue.pinMetersY == null) return;

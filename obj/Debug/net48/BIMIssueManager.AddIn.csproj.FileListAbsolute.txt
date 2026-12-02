@@ -17,3 +17,5 @@ D:\BIMIssueMangement\bin\Debug\net48\CHANGELOG.md
 D:\BIMIssueMangement\bin\Debug\net48\docs\BIMIssueManager-UserManual-EN.pdf
 D:\BIMIssueMangement\bin\Debug\net48\docs\BIMIssueManager-UserManual-TH.pdf
 D:\BIMIssueMangement\obj\Debug\net48\BIMIssueManager.AddIn.sourcelink.json
+D:\BIMIssueMangement\bin\Debug\net48\Images\About16.png
+D:\BIMIssueMangement\bin\Debug\net48\Images\About32.png

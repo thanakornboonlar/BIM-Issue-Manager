@@ -10,6 +10,33 @@ function escXml(raw: unknown): string {
     .replace(/'/g, "&apos;");
 }
 
+const GUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+export function ensureGuid(raw: string, namespacePrefix: string): string {
+  const clean = (raw || "").trim();
+  if (GUID_REGEX.test(clean)) return clean.toLowerCase();
+  const input = `${namespacePrefix}:${clean || "empty"}`;
+  let h1 = 0x811c9dc5;
+  let h2 = 0x9e3779b9;
+  let h3 = 0x85ebca6b;
+  let h4 = 0xc2b2ae35;
+  for (let i = 0; i < input.length; i++) {
+    const c = input.charCodeAt(i);
+    h1 = Math.imul(h1 ^ c, 0x01000193) >>> 0;
+    h2 = Math.imul(h2 ^ (c + i), 0x85ebca6b) >>> 0;
+    h3 = Math.imul(h3 ^ (c * 31 + i), 0xc2b2ae35) >>> 0;
+    h4 = Math.imul(h4 ^ (c + (i << 3)), 0x27d4eb2f) >>> 0;
+  }
+  const hex = (n: number) => (n >>> 0).toString(16).padStart(8, "0");
+  const p1 = hex(h1);
+  const p2 = hex(h2).slice(0, 4);
+  const p3 = `4${hex(h2).slice(5, 8)}`;
+  const variant = ((8 + (h3 & 3)) & 0xf).toString(16);
+  const p4 = `${variant}${hex(h3).slice(1, 4)}`;
+  const p5 = `${hex(h3).slice(4, 8)}${hex(h4)}`;
+  return `${p1}-${p2}-${p3}-${p4}-${p5}`.toLowerCase();
+}
+
 function dataUrlToBinary(dataUrl: string): { ext: string; bytes: Uint8Array } | null {
   const m = /^data:image\/([a-zA-Z0-9+]+);base64,(.+)$/.exec(dataUrl.trim());
   if (!m) return null;
@@ -36,15 +63,18 @@ export async function exportBimsyncArchive(
   teamMembers: TeamMemberModel[] = []
 ): Promise<Uint8Array> {
   const zip = new JSZip();
-  const packageId = summary.packageId || `web-${Date.now()}`;
+  const nowUtc = new Date().toISOString();
+  const packageId = ensureGuid(summary.packageId || `web-${Date.now()}`, "pkg");
   const sourceModelName = summary.sourceModelName || "BIM_Unified_Portal";
   const sourceHostApp = summary.sourceHostApp || "BIMUnifiedWebPortal";
   const coordinateMode = summary.coordinateMode === "ProjectInternal" ? "ProjectInternal" : "Shared";
 
   const lines: string[] = [
     `<?xml version="1.0" encoding="utf-8"?>`,
-    `<BimSyncPackage formatVersion="2" schemaVersion="21" exportedAtUtc="${escXml(new Date().toISOString())}">`,
+    `<BimSyncPackage version="1.0" schemaVersion="21" exportedAtUtc="${escXml(nowUtc)}">`,
     `  <PackageId>${escXml(packageId)}</PackageId>`,
+    `  <CreatedAtUtc>${escXml(nowUtc)}</CreatedAtUtc>`,
+    `  <CreatedBy>${escXml(sourceHostApp)}</CreatedBy>`,
     `  <SourceModelName>${escXml(sourceModelName)}</SourceModelName>`,
     `  <SourceHostApp>${escXml(sourceHostApp)}</SourceHostApp>`,
     `  <CoordinateMode>${escXml(coordinateMode)}</CoordinateMode>`,
@@ -52,7 +82,8 @@ export async function exportBimsyncArchive(
   ];
 
   for (const iss of issues) {
-    lines.push(`    <Issue id="${escXml(iss.id)}" displayId="${escXml(iss.displayId)}">`);
+    const issueGuid = ensureGuid(iss.id, "issue");
+    lines.push(`    <Issue id="${escXml(issueGuid)}" displayId="${escXml(iss.displayId)}">`);
     lines.push(`      <Title>${escXml(iss.title)}</Title>`);
     lines.push(`      <Description>${escXml(iss.description)}</Description>`);
     lines.push(`      <Status>${escXml(iss.status)}</Status>`);
@@ -89,29 +120,32 @@ export async function exportBimsyncArchive(
     }
 
     if (iss.images.length > 0) {
-      lines.push(`      <Images>`);
+      const imageTags: string[] = [];
       for (const im of iss.images) {
-        let relPath = "";
-        if (im.dataUrl) {
-          const decoded = dataUrlToBinary(im.dataUrl);
-          if (decoded) {
-            relPath = `media/${iss.id}/${im.id}.${decoded.ext}`;
-            zip.file(relPath, decoded.bytes);
-          }
-        }
-        lines.push(
-          `        <Image id="${escXml(im.id)}" path="${escXml(relPath)}" createdAtUtc="${escXml(im.createdAtUtc)}" order="${escXml(im.displayOrder)}" role="${escXml(im.imageRole)}" />`
+        if (!im.dataUrl) continue;
+        const decoded = dataUrlToBinary(im.dataUrl);
+        if (!decoded) continue;
+        const imgGuid = ensureGuid(im.id, `img-${issueGuid}`);
+        const relPath = `media/${issueGuid}/${imgGuid}.${decoded.ext}`;
+        zip.file(relPath, decoded.bytes);
+        imageTags.push(
+          `        <Image id="${escXml(imgGuid)}" path="${escXml(relPath)}" createdAtUtc="${escXml(im.createdAtUtc || nowUtc)}" order="${escXml(im.displayOrder)}" role="${escXml(im.imageRole)}" />`
         );
       }
-      lines.push(`      </Images>`);
+      if (imageTags.length > 0) {
+        lines.push(`      <Images>`);
+        lines.push(...imageTags);
+        lines.push(`      </Images>`);
+      }
     }
 
     const comments = iss.timeline.filter((t) => t.category === "COMMENT");
     if (comments.length > 0) {
       lines.push(`      <Comments>`);
       for (const c of comments) {
+        const commentGuid = ensureGuid(c.id, `cmt-${issueGuid}`);
         lines.push(
-          `        <Comment id="${escXml(c.id)}" author="${escXml(c.actor)}" createdAtUtc="${escXml(c.occurredAtUtc)}">${escXml(c.commentBody ?? "")}</Comment>`
+          `        <Comment id="${escXml(commentGuid)}" author="${escXml(c.actor)}" createdAtUtc="${escXml(c.occurredAtUtc || nowUtc)}">${escXml(c.commentBody ?? "")}</Comment>`
         );
       }
       lines.push(`      </Comments>`);
@@ -121,8 +155,9 @@ export async function exportBimsyncArchive(
     if (history.length > 0) {
       lines.push(`      <History>`);
       for (const h of history) {
+        const histGuid = ensureGuid(h.id, `hist-${issueGuid}`);
         lines.push(
-          `        <Entry id="${escXml(h.id)}" action="${escXml(h.kind)}" actor="${escXml(h.actor)}" occurredAtUtc="${escXml(h.occurredAtUtc)}">`
+          `        <Entry id="${escXml(histGuid)}" action="${escXml(h.kind)}" actor="${escXml(h.actor)}" occurredAtUtc="${escXml(h.occurredAtUtc || nowUtc)}">`
         );
         if (h.kind === "StatusChanged") {
           lines.push(
@@ -139,8 +174,9 @@ export async function exportBimsyncArchive(
     }
 
     lines.push(`      <CreatedBy>${escXml(iss.createdBy)}</CreatedBy>`);
+    lines.push(`      <CreatedAtUtc>${escXml(iss.updatedAtUtc || nowUtc)}</CreatedAtUtc>`);
     lines.push(`      <UpdatedBy>${escXml(iss.updatedBy)}</UpdatedBy>`);
-    lines.push(`      <UpdatedAtUtc>${escXml(iss.updatedAtUtc)}</UpdatedAtUtc>`);
+    lines.push(`      <UpdatedAtUtc>${escXml(iss.updatedAtUtc || nowUtc)}</UpdatedAtUtc>`);
     lines.push(`    </Issue>`);
   }
 

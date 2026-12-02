@@ -1,6 +1,6 @@
 # BIM Issue Manager — ประวัติการพัฒนาและฟีเจอร์ใหม่แต่ละเวอร์ชัน (Release Notes)
 
-เอกสารสรุปรายละเอียดฟีเจอร์ใหม่และการอัปเกรดโครงสร้างฐานข้อมูล SQLite ของปลั๊กอิน **BIM Issue Manager** สำหรับ **Autodesk Navisworks Manage 2027 & Autodesk Revit 2025–2027** ตั้งแต่เวอร์ชัน `1.0.0.0` จนถึงเวอร์ชันล่าสุด `3.6.1.0`
+เอกสารสรุปรายละเอียดฟีเจอร์ใหม่และการอัปเกรดโครงสร้างฐานข้อมูล SQLite ของปลั๊กอิน **BIM Issue Manager** สำหรับ **Autodesk Navisworks Manage 2027 & Autodesk Revit 2025–2027** ตั้งแต่เวอร์ชัน `1.0.0.0` จนถึงเวอร์ชันล่าสุด `3.7.0.0`
 
 ---
 
@@ -8,6 +8,7 @@
 
 | Version | ไฮไลต์หลัก | Schema | ตัวติดตั้ง (Installer) |
 |---|---|---:|---|
+| **v3.7.0.0** | **Direct Cloud Sync (Navisworks ↔ Web Portal / Supabase) & Web Modeler Workflow**: เพิ่มการซิงก์ตรงจาก Navisworks Desktop ขึ้น Cloud API (`CloudSyncClient` / `CloudSyncCoordinator` + Pairing Code `bimcloud://v1?...`) ส่งการแก้ไขจาก Navisworks อัตโนมัติ (หน่วง 4 วิ) และดึงอัปเดตสถานะ/รูป After/คอมเมนต์จาก Web Modeler ทุก 15 วิ ควบคู่ OneDrive ฝั่ง Revit; อัปเกรด Web Portal (`004_cloud_sync_tokens_and_realtime.sql`, `/api/cloud-sync/*` Dual-Mode, `CloudSyncPanel`, Quick Views, ตัวกรอง Assignee/Priority, แถบเปลี่ยนครบ 5 สถานะรวม `Closed` สำหรับ Modeler/Admin, ซูม 3D เมื่อคลิก `#ElementID`, วางรูป After ด้วย `Ctrl+V` และกระดิ่งแจ้งเตือนสด) | v21 | `BIMIssueManager-Setup-3.7.0.0.exe` |
 | **v3.6.1.0** | **Activity Timeline Redesign (Option A+B, Shared Navisworks & Revit)**: เส้น Timeline แนวตั้ง (GDI+), จัดกลุ่มแยกตามวันที่, การ์ดติดป้ายหมวดสี (`COMMENT` / `STATUS` / `MEDIA` / `UPDATE` / `CREATED`) + แถบสีซ้าย, ไฮไลต์ `@Mention`, แคปซูลสถานะ `Old → New`, แสดงค่าเปลี่ยนจริงของฟิลด์เดี่ยว (`FieldChangePreviousValue` / `FieldChangeNewValue`), ชิปกรอง `All / Comments / Changes / Compact` + ยุบ Event ซ้ำ/Setup อัตโนมัติ, รวม `v3.6.0.1` และ `v3.6.0.2` | v21 | `BIMIssueManager-Setup-3.6.1.0.exe` |
 | **v3.6.0.2** | **Revit Reply Button Clipping Fix**: เพิ่มความสูงแถบตอบกลับ (`replyHost`) ฝั่ง Revit เป็น `66px` และตั้งปุ่ม `+ Photo (After)` / `Send Reply` สูง `28px` เท่ากัน (`Padding(8,0,8,0)`, `MiddleCenter`, `UseMnemonic=false`) แก้ปัญหาขอบบนตัวอักษรขาดทั้ง EN และ TH | v21 | `BIMIssueManager-Setup-3.6.0.2.exe` |
 | **v3.6.0.1** | **Navisworks Ribbon About Button**: ย้ายปุ่ม **About BIM Issue Manager** ออกจากเมนู `☰ Tools` ไปวางบนแท็บ Ribbon **`BIM Issue Manager` → กลุ่ม `Info`** พร้อมไอคอน UiTheme ขนาด 16×16 / 32×32 เปิดดูข้อมูลเวอร์ชัน สถานะฐานข้อมูล คู่มือ และ Changelog ได้ทันทีแม้ก่อนเปิด DockPane | v21 | `BIMIssueManager-Setup-3.6.0.1.exe` |
@@ -50,6 +51,14 @@
 ---
 
 ## รายละเอียดแต่ละเวอร์ชัน
+
+### **v3.7.0.0** (2026-12-03) — Direct Cloud Sync (Navisworks ↔ Web Portal / Supabase) & Web Modeler Workflow
+- **Navisworks Direct Cloud Sync (`CloudSyncClient` / `CloudSyncCoordinator`)**:
+  - เพิ่มการเชื่อมต่อตรงจาก Navisworks Desktop (`SyncHubForm`) ไปยัง Web Portal / Supabase ด้วย 1-Click Pairing Code (`bimcloud://v1?url=...&project=...&building=...&token=...`) โดยทำงานร่วมกับ OneDrive Sync ฝั่ง Revit ได้แบบคู่ขนาน
+  - บันทึกการผูกบัญชีใน `<CloudSyncBindings>` ภายใน `settings.xml` (`AppSettingsService.MergeCloudBindings`) พร้อมส่งงาน `.bimsync` อัตโนมัติ (หน่วง 4 วินาที) และดึงอัปเดตจาก Web Modeler ทุก 15 วินาที พร้อม Rich Hover Tooltips (EN/TH) ครบทุกปุ่มและช่องกรอก
+- **Web Portal Dual-Mode Cloud Sync & Modeler UX**:
+  - เพิ่ม Supabase Migration `004_cloud_sync_tokens_and_realtime.sql`, Endpoint `/api/cloud-sync/{tokens,ping,push,pull,web-push}` (ทำงานได้ทั้งโหมด Supabase Cloud Live และ Local Relay `.cloud-sync-dev`), และหน้า `CloudSyncPanel` สำหรับสร้าง/เพิกถอน Pairing Code และดู Sync Feed สด
+  - ยกระดับฝั่ง Modeler & Viewer: Quick-View Pills (`All / My Issues / Watching / InReview / Overdue`), ตัวกรอง `Assignee` & `Priority`, แถบเปลี่ยนครบ 5 สถานะ (รวม `Closed`) สำหรับ Assignee และ Admin, คลิก `#ElementID` เพื่อซูมโฟกัสในโมเดล 3D + คัดลอกเข้า Revit, วางรูป After ด้วย `Ctrl+V` และกระดิ่งแจ้งเตือนทีมสดบน Header
 
 ### **v3.6.1.0** (2026-11-28) — Option A+B Activity Timeline Redesign (Navisworks & Revit)
 - **ปรับโฉม `Activity Timeline` ใน `TeamActivityForm.cs` ด้วย GDI+ (`ActivityTimelinePanel`)**:

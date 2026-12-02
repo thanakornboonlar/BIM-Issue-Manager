@@ -78,6 +78,139 @@ namespace BIMIssueManager.AddIn.Domain
         }
     }
 
+    public sealed class CloudSyncBinding
+    {
+        public string DatabaseId { get; set; } = string.Empty;
+        public string ModelKeyHash { get; set; } = string.Empty;
+        public string ApiBaseUrl { get; set; } = string.Empty;
+        public string ProjectId { get; set; } = string.Empty;
+        public string BuildingId { get; set; } = string.Empty;
+        public string Token { get; set; } = string.Empty;
+        public string Label { get; set; } = string.Empty;
+        public bool AutoSyncEnabled { get; set; } = true;
+        public DateTime? LastPushWatermarkUtc { get; set; }
+        public DateTime? LastPullWatermarkUtc { get; set; }
+
+        public CloudSyncBinding Clone()
+        {
+            return new CloudSyncBinding
+            {
+                DatabaseId = DatabaseId ?? string.Empty,
+                ModelKeyHash = ModelKeyHash ?? string.Empty,
+                ApiBaseUrl = NormalizeApiBaseUrl(ApiBaseUrl),
+                ProjectId = ProjectId ?? string.Empty,
+                BuildingId = BuildingId ?? string.Empty,
+                Token = Token ?? string.Empty,
+                Label = Label ?? string.Empty,
+                AutoSyncEnabled = AutoSyncEnabled,
+                LastPushWatermarkUtc = LastPushWatermarkUtc,
+                LastPullWatermarkUtc = LastPullWatermarkUtc
+            };
+        }
+
+        public string BuildConnectionCode()
+        {
+            var baseUrl = NormalizeApiBaseUrl(ApiBaseUrl);
+            if (string.IsNullOrEmpty(baseUrl) || string.IsNullOrWhiteSpace(ProjectId)
+                || string.IsNullOrWhiteSpace(BuildingId) || string.IsNullOrWhiteSpace(Token))
+            {
+                return string.Empty;
+            }
+
+            return "bimcloud://v1?url=" + Uri.EscapeDataString(baseUrl)
+                + "&project=" + Uri.EscapeDataString(ProjectId.Trim())
+                + "&building=" + Uri.EscapeDataString(BuildingId.Trim())
+                + "&token=" + Uri.EscapeDataString(Token.Trim());
+        }
+
+        public static string NormalizeApiBaseUrl(string rawUrl)
+        {
+            var trimmed = (rawUrl ?? string.Empty).Trim().TrimEnd('/');
+            if (trimmed.EndsWith("/api/cloud-sync", StringComparison.OrdinalIgnoreCase))
+            {
+                trimmed = trimmed.Substring(0, trimmed.Length - "/api/cloud-sync".Length).TrimEnd('/');
+            }
+
+            return trimmed;
+        }
+
+        public static bool TryParseConnectionCode(
+            string rawCode,
+            out string apiBaseUrl,
+            out string projectId,
+            out string buildingId,
+            out string token)
+        {
+            apiBaseUrl = string.Empty;
+            projectId = string.Empty;
+            buildingId = string.Empty;
+            token = string.Empty;
+
+            var clean = (rawCode ?? string.Empty).Trim();
+            if (string.IsNullOrEmpty(clean))
+            {
+                return false;
+            }
+
+            string query;
+            if (clean.StartsWith("bimcloud://", StringComparison.OrdinalIgnoreCase))
+            {
+                var qIdx = clean.IndexOf('?');
+                if (qIdx < 0)
+                {
+                    return false;
+                }
+
+                query = clean.Substring(qIdx + 1);
+            }
+            else
+            {
+                var qIdx = clean.IndexOf('?');
+                query = qIdx >= 0 ? clean.Substring(qIdx + 1) : clean;
+            }
+
+            foreach (var part in query.Split(new[] { '&' }, StringSplitOptions.RemoveEmptyEntries))
+            {
+                var eq = part.IndexOf('=');
+                if (eq <= 0)
+                {
+                    continue;
+                }
+
+                var key = Uri.UnescapeDataString(part.Substring(0, eq).Replace("+", " ")).Trim().ToLowerInvariant();
+                var val = Uri.UnescapeDataString(part.Substring(eq + 1).Replace("+", " ")).Trim();
+                switch (key)
+                {
+                    case "url":
+                        apiBaseUrl = NormalizeApiBaseUrl(val);
+                        break;
+                    case "project":
+                    case "projectid":
+                        projectId = val;
+                        break;
+                    case "building":
+                    case "buildingid":
+                        buildingId = val;
+                        break;
+                    case "token":
+                        token = val;
+                        break;
+                }
+            }
+
+            if (string.IsNullOrWhiteSpace(apiBaseUrl)
+                || (!apiBaseUrl.StartsWith("http://", StringComparison.OrdinalIgnoreCase)
+                    && !apiBaseUrl.StartsWith("https://", StringComparison.OrdinalIgnoreCase)))
+            {
+                return false;
+            }
+
+            return !string.IsNullOrWhiteSpace(projectId)
+                && !string.IsNullOrWhiteSpace(buildingId)
+                && !string.IsNullOrWhiteSpace(token);
+        }
+    }
+
     public sealed class ChannelSyncSnapshot
     {
         public ChannelAutoSyncStatus Status { get; set; }

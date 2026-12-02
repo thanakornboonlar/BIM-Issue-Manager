@@ -234,8 +234,10 @@ namespace BIMIssueManager.AddIn.Presentation
         private bool _toolTipDisposed;
         private string _lastToolsButtonTooltip;
         private OneDriveAutoSyncCoordinator _oneDriveSyncCoordinator;
+        private CloudSyncCoordinator _cloudSyncCoordinator;
         private readonly HashSet<Guid> _attemptedElementIdBackfillIds = new HashSet<Guid>();
         private readonly object _oneDriveBindingSaveGate = new object();
+        private readonly object _cloudBindingSaveGate = new object();
         private string _sortColumnName = "Issue ID";
         private bool _sortDescending = true;
         private bool _isReloadingIssues;
@@ -690,6 +692,7 @@ namespace BIMIssueManager.AddIn.Presentation
                 }
 
                 ConfigureOneDriveAutoSync();
+                ConfigureCloudAutoSync();
                 _nwfAutoSaveCoordinator?.RefreshDocumentContext(document?.FileName);
                 UpdateNwfSaveBannerUi();
                 RefreshAutoVerifyBanner(resetDismiss: true);
@@ -809,6 +812,7 @@ namespace BIMIssueManager.AddIn.Presentation
             }
 
             ConfigureOneDriveAutoSync();
+            ConfigureCloudAutoSync();
             _nwfAutoSaveCoordinator?.RefreshDocumentContext(GetActiveDocumentForModel(false)?.FileName);
             UpdateNwfSaveBannerUi();
         }
@@ -911,6 +915,7 @@ namespace BIMIssueManager.AddIn.Presentation
             }
             try { IssuePinOverlayStore.Clear(); } catch { }
             DisposeOneDriveAutoSync();
+            DisposeCloudAutoSync();
             _nwfAutoSaveCoordinator?.Reset();
             try { _presenterForm?.Close(); _presenterForm = null; } catch { }
             _autoVerifyCandidates = null;
@@ -1778,6 +1783,7 @@ namespace BIMIssueManager.AddIn.Presentation
                 catch { }
 
                 try { DisposeOneDriveAutoSync(); } catch { }
+                try { DisposeCloudAutoSync(); } catch { }
                 try { _nwfAutoSaveCoordinator?.Dispose(); } catch { }
                 _nwfAutoSaveCoordinator = null;
                 try { _presenterForm?.Dispose(); } catch { }
@@ -6404,7 +6410,8 @@ namespace BIMIssueManager.AddIn.Presentation
                 _modelKey,
                 _modelDisplayName ?? _modelKey,
                 filtered,
-                _oneDriveSyncCoordinator))
+                _oneDriveSyncCoordinator,
+                _cloudSyncCoordinator))
             {
                 dialog.ShowDialog(this);
                 if (dialog.StorageConfigChanged)
@@ -6418,12 +6425,18 @@ namespace BIMIssueManager.AddIn.Presentation
                         ConfigureOneDriveAutoSync();
                     }
 
+                    if (dialog.CloudConfigChanged)
+                    {
+                        ConfigureCloudAutoSync();
+                    }
+
                     if (dialog.DatabaseModified)
                     {
                         UpdateStorageStatusBadge();
                         SetDocumentControlsEnabled(true);
                         ReloadIssues();
                         _oneDriveSyncCoordinator?.MarkLocalDirtyAndSchedulePush();
+                        _cloudSyncCoordinator?.MarkLocalDirtyAndSchedulePush();
                     }
                 }
             }
@@ -6591,6 +6604,100 @@ namespace BIMIssueManager.AddIn.Presentation
             }
 
             UpdateSyncStatusBadge(snapshot);
+        }
+
+        private void ConfigureCloudAutoSync()
+        {
+            DisposeCloudAutoSync();
+            if (_database == null || _syncService == null)
+            {
+                return;
+            }
+
+            var binding = Loc.GetCurrentSettings().FindCloudSyncBinding(_database.Owner.DatabaseId, _database.ModelKeyHash);
+            if (binding == null
+                || string.IsNullOrWhiteSpace(binding.ApiBaseUrl)
+                || string.IsNullOrWhiteSpace(binding.ProjectId)
+                || string.IsNullOrWhiteSpace(binding.BuildingId)
+                || string.IsNullOrWhiteSpace(binding.Token))
+            {
+                return;
+            }
+
+            var coordinator = new CloudSyncCoordinator(
+                _database,
+                _syncService,
+                binding,
+                _modelKey,
+                _modelDisplayName ?? _modelKey,
+                updated =>
+                {
+                    lock (_cloudBindingSaveGate)
+                    {
+                        var settings = Loc.GetCurrentSettings();
+                        settings.UpsertCloudSyncBinding(updated);
+                        Loc.ApplySettings(settings, true);
+                    }
+                },
+                enableBackgroundTimers: true);
+
+            coordinator.RemoteChangesApplied += OnCloudRemoteChangesApplied;
+            _cloudSyncCoordinator = coordinator;
+        }
+
+        private void DisposeCloudAutoSync()
+        {
+            var coordinator = _cloudSyncCoordinator;
+            _cloudSyncCoordinator = null;
+            if (coordinator != null)
+            {
+                coordinator.RemoteChangesApplied -= OnCloudRemoteChangesApplied;
+                coordinator.Dispose();
+            }
+        }
+
+        private void OnCloudRemoteChangesApplied(object sender, ChannelSyncRunResult runResult)
+        {
+            if (IsControlDisposingOrDisposed() || Environment.HasShutdownStarted)
+            {
+                return;
+            }
+
+            Action applyOnUi = () =>
+            {
+                if (IsControlDisposingOrDisposed() || _database == null)
+                {
+                    return;
+                }
+
+                ReloadIssues();
+                if (_statusInfoLabel != null && runResult != null)
+                {
+                    var conflictSuffix = runResult.ConflictsDeferred > 0
+                        ? " · " + Loc.Format("Channel.StatusConflicts", runResult.ConflictsDeferred)
+                        : string.Empty;
+                    _statusInfoLabel.Text = Loc.Format(
+                        "CloudSync.SyncedNotice",
+                        runResult.AddedCount,
+                        runResult.UpdatedCount,
+                        runResult.DeletedCount,
+                        conflictSuffix);
+                }
+            };
+
+            if (InvokeRequired)
+            {
+                if (!IsHandleCreated)
+                {
+                    return;
+                }
+
+                try { BeginInvoke(applyOnUi); }
+                catch { }
+                return;
+            }
+
+            applyOnUi();
         }
 
         private void OnOneDriveRemoteChangesApplied(object sender, ChannelSyncRunResult runResult)

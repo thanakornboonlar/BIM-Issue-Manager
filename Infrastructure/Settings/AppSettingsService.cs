@@ -285,6 +285,60 @@ namespace BIMIssueManager.AddIn.Infrastructure.Settings
                         });
                     }
                 }
+
+                var cloudBindingsEl = root["CloudSyncBindings"];
+                if (cloudBindingsEl != null)
+                {
+                    foreach (var cEl in cloudBindingsEl.ChildNodes.OfType<XmlElement>())
+                    {
+                        if (!string.Equals(cEl.Name, "CloudBinding", StringComparison.OrdinalIgnoreCase))
+                        {
+                            continue;
+                        }
+
+                        var apiBaseUrl = CloudSyncBinding.NormalizeApiBaseUrl(cEl.GetAttribute("ApiBaseUrl"));
+                        var projectId = (cEl.GetAttribute("ProjectId") ?? string.Empty).Trim();
+                        var buildingId = (cEl.GetAttribute("BuildingId") ?? string.Empty).Trim();
+                        var token = (cEl.GetAttribute("Token") ?? string.Empty).Trim();
+                        if (string.IsNullOrWhiteSpace(apiBaseUrl) || string.IsNullOrWhiteSpace(projectId)
+                            || string.IsNullOrWhiteSpace(buildingId) || string.IsNullOrWhiteSpace(token))
+                        {
+                            continue;
+                        }
+
+                        var autoSync = !bool.TryParse(cEl.GetAttribute("AutoSyncEnabled"), out var parsedAuto) || parsedAuto;
+
+                        DateTime? lastPushUtc = null;
+                        var wmPush = cEl.GetAttribute("LastPushWatermarkUtc");
+                        if (!string.IsNullOrWhiteSpace(wmPush)
+                            && DateTime.TryParse(wmPush, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out var parsedPush))
+                        {
+                            lastPushUtc = parsedPush.Kind == DateTimeKind.Utc ? parsedPush : parsedPush.ToUniversalTime();
+                        }
+
+                        DateTime? lastPullUtc = null;
+                        var wmPull = cEl.GetAttribute("LastPullWatermarkUtc");
+                        if (!string.IsNullOrWhiteSpace(wmPull)
+                            && DateTime.TryParse(wmPull, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out var parsedPull))
+                        {
+                            lastPullUtc = parsedPull.Kind == DateTimeKind.Utc ? parsedPull : parsedPull.ToUniversalTime();
+                        }
+
+                        settings.CloudSyncBindings.Add(new CloudSyncBinding
+                        {
+                            DatabaseId = cEl.GetAttribute("DatabaseId") ?? string.Empty,
+                            ModelKeyHash = cEl.GetAttribute("ModelKeyHash") ?? string.Empty,
+                            ApiBaseUrl = apiBaseUrl,
+                            ProjectId = projectId,
+                            BuildingId = buildingId,
+                            Token = token,
+                            Label = cEl.GetAttribute("Label") ?? string.Empty,
+                            AutoSyncEnabled = autoSync,
+                            LastPushWatermarkUtc = lastPushUtc,
+                            LastPullWatermarkUtc = lastPullUtc
+                        });
+                    }
+                }
             }
             return settings;
         }
@@ -311,8 +365,10 @@ namespace BIMIssueManager.AddIn.Infrastructure.Settings
                 {
                     var latest = ReadSettings(path);
                     MergeBindings(latest, settings, baseline);
+                    MergeCloudBindings(latest, settings, baseline);
                     WriteSettings(path, settings, latest);
                     settings.OneDriveSyncBindings = latest.OneDriveSyncBindings;
+                    settings.CloudSyncBindings = latest.CloudSyncBindings;
                 }
                 finally { mutex.ReleaseMutex(); }
             }
@@ -359,6 +415,68 @@ namespace BIMIssueManager.AddIn.Infrastructure.Settings
         }
 
         private static bool SameModel(OneDriveSyncBinding left, OneDriveSyncBinding right) => left != null &&
+            ((!string.IsNullOrWhiteSpace(right.DatabaseId) && string.Equals(left.DatabaseId, right.DatabaseId, StringComparison.OrdinalIgnoreCase)) ||
+             (!string.IsNullOrWhiteSpace(right.ModelKeyHash) && string.Equals(left.ModelKeyHash, right.ModelKeyHash, StringComparison.OrdinalIgnoreCase)));
+
+        private static void MergeCloudBindings(AppSettings latest, AppSettings proposed, AppSettings baseline)
+        {
+            var oldBindings = baseline?.CloudSyncBindings ?? new System.Collections.Generic.List<CloudSyncBinding>();
+            var newBindings = proposed.CloudSyncBindings ?? new System.Collections.Generic.List<CloudSyncBinding>();
+            foreach (var old in oldBindings.Where(b => b != null))
+            {
+                if (!newBindings.Any(b => SameCloudModel(b, old)))
+                {
+                    latest.CloudSyncBindings.RemoveAll(b =>
+                        SameCloudModel(b, old)
+                        && string.Equals(b.ProjectId, old.ProjectId, StringComparison.OrdinalIgnoreCase)
+                        && string.Equals(b.BuildingId, old.BuildingId, StringComparison.OrdinalIgnoreCase));
+                }
+            }
+
+            foreach (var incoming in newBindings.Where(b => b != null))
+            {
+                var old = oldBindings.FirstOrDefault(b => SameCloudModel(b, incoming));
+                var disk = latest.CloudSyncBindings.FirstOrDefault(b => SameCloudModel(b, incoming));
+                if (old == null
+                    || !string.Equals(old.ApiBaseUrl, incoming.ApiBaseUrl, StringComparison.OrdinalIgnoreCase)
+                    || !string.Equals(old.ProjectId, incoming.ProjectId, StringComparison.Ordinal)
+                    || !string.Equals(old.BuildingId, incoming.BuildingId, StringComparison.Ordinal)
+                    || !string.Equals(old.Token, incoming.Token, StringComparison.Ordinal))
+                {
+                    latest.UpsertCloudSyncBinding(incoming);
+                    continue;
+                }
+
+                if (disk == null
+                    || !string.Equals(disk.ApiBaseUrl, old.ApiBaseUrl, StringComparison.OrdinalIgnoreCase)
+                    || !string.Equals(disk.ProjectId, old.ProjectId, StringComparison.Ordinal)
+                    || !string.Equals(disk.BuildingId, old.BuildingId, StringComparison.Ordinal)
+                    || !string.Equals(disk.Token, old.Token, StringComparison.Ordinal))
+                {
+                    continue;
+                }
+
+                if (old.AutoSyncEnabled != incoming.AutoSyncEnabled)
+                    disk.AutoSyncEnabled = incoming.AutoSyncEnabled;
+                if (old.Label != incoming.Label)
+                    disk.Label = incoming.Label;
+                if (old.LastPushWatermarkUtc != incoming.LastPushWatermarkUtc &&
+                    (!incoming.LastPushWatermarkUtc.HasValue || !disk.LastPushWatermarkUtc.HasValue ||
+                        incoming.LastPushWatermarkUtc.Value > disk.LastPushWatermarkUtc.Value))
+                    disk.LastPushWatermarkUtc = incoming.LastPushWatermarkUtc;
+                if (old.LastPullWatermarkUtc != incoming.LastPullWatermarkUtc &&
+                    (!incoming.LastPullWatermarkUtc.HasValue || !disk.LastPullWatermarkUtc.HasValue ||
+                        incoming.LastPullWatermarkUtc.Value > disk.LastPullWatermarkUtc.Value))
+                    disk.LastPullWatermarkUtc = incoming.LastPullWatermarkUtc;
+                if (old.DatabaseId != incoming.DatabaseId || old.ModelKeyHash != incoming.ModelKeyHash)
+                {
+                    disk.DatabaseId = incoming.DatabaseId;
+                    disk.ModelKeyHash = incoming.ModelKeyHash;
+                }
+            }
+        }
+
+        private static bool SameCloudModel(CloudSyncBinding left, CloudSyncBinding right) => left != null &&
             ((!string.IsNullOrWhiteSpace(right.DatabaseId) && string.Equals(left.DatabaseId, right.DatabaseId, StringComparison.OrdinalIgnoreCase)) ||
              (!string.IsNullOrWhiteSpace(right.ModelKeyHash) && string.Equals(left.ModelKeyHash, right.ModelKeyHash, StringComparison.OrdinalIgnoreCase)));
 
@@ -446,6 +564,42 @@ namespace BIMIssueManager.AddIn.Infrastructure.Settings
                                 "LastPushWatermarkUtc",
                                 binding.LastPushWatermarkUtc.HasValue
                                     ? binding.LastPushWatermarkUtc.Value.ToUniversalTime().ToString("o", CultureInfo.InvariantCulture)
+                                    : string.Empty);
+                            writer.WriteEndElement();
+                        }
+                    }
+                    writer.WriteEndElement();
+                    writer.WriteStartElement("CloudSyncBindings");
+                    if (latest.CloudSyncBindings != null)
+                    {
+                        foreach (var cBinding in latest.CloudSyncBindings)
+                        {
+                            if (cBinding == null || string.IsNullOrWhiteSpace(cBinding.ApiBaseUrl)
+                                || string.IsNullOrWhiteSpace(cBinding.ProjectId)
+                                || string.IsNullOrWhiteSpace(cBinding.BuildingId)
+                                || string.IsNullOrWhiteSpace(cBinding.Token))
+                            {
+                                continue;
+                            }
+
+                            writer.WriteStartElement("CloudBinding");
+                            writer.WriteAttributeString("DatabaseId", cBinding.DatabaseId ?? string.Empty);
+                            writer.WriteAttributeString("ModelKeyHash", cBinding.ModelKeyHash ?? string.Empty);
+                            writer.WriteAttributeString("ApiBaseUrl", CloudSyncBinding.NormalizeApiBaseUrl(cBinding.ApiBaseUrl));
+                            writer.WriteAttributeString("ProjectId", cBinding.ProjectId);
+                            writer.WriteAttributeString("BuildingId", cBinding.BuildingId);
+                            writer.WriteAttributeString("Token", cBinding.Token);
+                            writer.WriteAttributeString("Label", cBinding.Label ?? string.Empty);
+                            writer.WriteAttributeString("AutoSyncEnabled", cBinding.AutoSyncEnabled ? "true" : "false");
+                            writer.WriteAttributeString(
+                                "LastPushWatermarkUtc",
+                                cBinding.LastPushWatermarkUtc.HasValue
+                                    ? cBinding.LastPushWatermarkUtc.Value.ToUniversalTime().ToString("o", CultureInfo.InvariantCulture)
+                                    : string.Empty);
+                            writer.WriteAttributeString(
+                                "LastPullWatermarkUtc",
+                                cBinding.LastPullWatermarkUtc.HasValue
+                                    ? cBinding.LastPullWatermarkUtc.Value.ToUniversalTime().ToString("o", CultureInfo.InvariantCulture)
                                     : string.Empty);
                             writer.WriteEndElement();
                         }

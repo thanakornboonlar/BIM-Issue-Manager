@@ -177,6 +177,12 @@ const localDb = loadTsModule("src/lib/local-db.ts", { "./types": {}, "./auth-rba
 const setupWizardLogic = loadTsModule("src/lib/setup-wizard-logic.ts", { "./types": {} });
 const ifcMeshBatcher = loadTsModule("src/lib/ifc-mesh-batcher.ts");
 const elementRefsHelper = loadTsModule("src/lib/element-refs.ts", { "./types": {} });
+const issuePermissions = loadTsModule("src/lib/issue-permissions.ts", { "./types": {} });
+const cloudSyncShared = loadTsModule("src/lib/cloud-sync-shared.ts");
+const cloudSyncStore = loadTsModule("src/lib/cloud-sync-store.ts", {
+  "./supabase": { createServiceSupabase: () => null },
+  "./cloud-sync-shared": cloudSyncShared,
+});
 
 test("projectMetersToPlanPct returns null for out-of-bounds real-world coordinates instead of clamping to (100,100)", () => {
   const calib = spatialLink.computeTwoPointCalibration(
@@ -1246,6 +1252,205 @@ test("element-refs groups 15 refs by Revit model, deduplicates IDs, infers disci
     elementRefsHelper.formatElementIdsForRevit([4674399, 12666624, 12666624, 13744679]),
     "4674399, 12666624, 13744679"
   );
+});
+
+test("issue-permissions allows Assignees all 5 statuses incl. Closed, limits Watchers, and detects overdue issues", () => {
+  assert.deepEqual(issuePermissions.ALL_ISSUE_STATUSES, [
+    "Open",
+    "InProgress",
+    "Pending",
+    "InReview",
+    "Closed",
+  ]);
+
+  const tokens = issuePermissions.buildUserIdentityTokens({
+    displayName: "Somchai MEP",
+    email: "somchai@bim.local",
+    teamMembers: [
+      { displayName: "Somchai MEP", email: "somchai@bim.local", role: "MEP Modeler", department: "MEP", disciplineCode: "MEP", isAdmin: false },
+    ],
+  });
+
+  const myIssue = { assignee: "Somchai MEP", watchers: ["[ST]"], status: "InReview", dueDate: "2020-01-01" };
+  const watchingIssue = { assignee: "Other Modeler", watchers: ["[MEP]"], status: "Open", dueDate: "2099-12-31" };
+  const closedOverdue = { assignee: "Somchai MEP", watchers: [], status: "Closed", dueDate: "2020-01-01" };
+
+  assert.equal(issuePermissions.resolveIssueParticipantRole(myIssue, tokens), "Assignee");
+  assert.equal(issuePermissions.resolveIssueParticipantRole(watchingIssue, tokens), "Watcher");
+
+  // Assignee can transition to any status incl. Closed; Read-Only blocks all edits
+  assert.equal(issuePermissions.canChangeIssueStatusOnWeb({ issue: myIssue, isReadOnly: false, isAdmin: false, userTokens: tokens }), true);
+  assert.equal(issuePermissions.canChangeIssueStatusOnWeb({ issue: myIssue, isReadOnly: true, isAdmin: false, userTokens: tokens }), false);
+
+  // Watcher cannot change status unless Admin, but can attach After photo & comment
+  assert.equal(issuePermissions.canChangeIssueStatusOnWeb({ issue: watchingIssue, isReadOnly: false, isAdmin: false, userTokens: tokens }), false);
+  assert.equal(issuePermissions.canChangeIssueStatusOnWeb({ issue: watchingIssue, isReadOnly: false, isAdmin: true, userTokens: tokens }), true);
+  assert.equal(issuePermissions.canAttachOrReplyOnWeb({ issue: watchingIssue, isReadOnly: false, isAdmin: false, userTokens: tokens }), true);
+  assert.equal(issuePermissions.canAttachOrReplyOnWeb({ issue: watchingIssue, isReadOnly: true, isAdmin: false, userTokens: tokens }), false);
+
+  assert.equal(issuePermissions.isIssueOverdue(myIssue, "2026-12-03T00:00:00Z"), true);
+  assert.equal(issuePermissions.isIssueOverdue(watchingIssue, "2026-12-03T00:00:00Z"), false);
+  assert.equal(issuePermissions.isIssueOverdue(closedOverdue, "2026-12-03T00:00:00Z"), false);
+});
+
+test("cloud-sync-shared builds/parses bimcloud://v1 codes and rejects malformed inputs", () => {
+  const code = cloudSyncShared.buildConnectionCode({
+    apiBaseUrl: "https://portal.example.com/api/cloud-sync/",
+    projectId: "prj-01",
+    buildingId: "bld-a",
+    token: "bimsync_live_abc123",
+  });
+  assert.ok(code.startsWith("bimcloud://v1?"));
+  const parsed = cloudSyncShared.parseConnectionCode(code);
+  assert.deepEqual(parsed, {
+    apiBaseUrl: "https://portal.example.com",
+    projectId: "prj-01",
+    buildingId: "bld-a",
+    token: "bimsync_live_abc123",
+  });
+
+  assert.equal(cloudSyncShared.parseConnectionCode("bimcloud://v1?project=p1"), null);
+  assert.equal(cloudSyncShared.parseConnectionCode("ftp://bad-host?project=p1&building=b1&token=t1&url=ftp://x"), null);
+});
+
+test("cloud-sync-store creates tokens, relays Navisworks <-> Web packages, and blocks revoked tokens", async () => {
+  const tempDir = fs.mkdtempSync(path.join(fs.realpathSync(process.env.TEMP || "/tmp"), "cloudsync-test-"));
+  try {
+    const created = await cloudSyncStore.createPairingToken(
+      { projectId: "prj-1", buildingId: "bld-1", label: "Coord PC", createdBy: "Ball", originUrl: "http://localhost:3000" },
+      { devDir: tempDir, forceLocal: true }
+    );
+    assert.equal(created.mode, "local_dev");
+    assert.ok(created.rawToken.startsWith("bimsync_live_"));
+    assert.ok(created.connectionCode.includes("prj-1"));
+
+    const verified = await cloudSyncStore.verifyPairingToken(created.rawToken, "prj-1", "bld-1", { devDir: tempDir, forceLocal: true });
+    assert.ok(verified && verified.token.id === created.token.id);
+
+    // Push from Navisworks -> Pull by Web
+    const pushNw = await cloudSyncStore.pushCloudSyncPackage(
+      {
+        rawToken: created.rawToken,
+        projectId: "prj-1",
+        buildingId: "bld-1",
+        sourceClient: "navisworks",
+        actor: "Ball",
+        issueCount: 1,
+        packageId: "pkg-nw-1",
+        packageBase64: Buffer.from("dummy-nw-zip").toString("base64"),
+      },
+      { devDir: tempDir, forceLocal: true }
+    );
+    assert.equal(pushNw.ok, true);
+
+    const webPull = await cloudSyncStore.pullCloudSyncPackages(
+      { projectId: "prj-1", buildingId: "bld-1", excludeClient: "web" },
+      { devDir: tempDir, forceLocal: true }
+    );
+    assert.equal(webPull.packages.length, 1);
+    assert.equal(webPull.packages[0].packageId, "pkg-nw-1");
+
+    // Push from Web -> Pull by Navisworks (excludes web echo? No, excludeClient="navisworks" keeps only web packages!)
+    const pushWeb = await cloudSyncStore.pushCloudSyncPackage(
+      {
+        skipTokenCheck: true,
+        projectId: "prj-1",
+        buildingId: "bld-1",
+        sourceClient: "web",
+        actor: "Somchai",
+        issueCount: 1,
+        packageId: "pkg-web-1",
+        packageBase64: Buffer.from("dummy-web-zip").toString("base64"),
+      },
+      { devDir: tempDir, forceLocal: true }
+    );
+    assert.equal(pushWeb.ok, true);
+
+    const nwPull = await cloudSyncStore.pullCloudSyncPackages(
+      { projectId: "prj-1", buildingId: "bld-1", excludeClient: "navisworks" },
+      { devDir: tempDir, forceLocal: true }
+    );
+    assert.equal(nwPull.packages.length, 1);
+    assert.equal(nwPull.packages[0].packageId, "pkg-web-1");
+
+    // Revoke rejects subsequent Navisworks push
+    await cloudSyncStore.revokePairingToken(created.token.id, { devDir: tempDir, forceLocal: true });
+    const rejected = await cloudSyncStore.pushCloudSyncPackage(
+      {
+        rawToken: created.rawToken,
+        projectId: "prj-1",
+        buildingId: "bld-1",
+        sourceClient: "navisworks",
+        packageBase64: Buffer.from("x").toString("base64"),
+      },
+      { devDir: tempDir, forceLocal: true }
+    );
+    assert.equal(rejected.ok, false);
+    assert.equal(rejected.status, 401);
+  } finally {
+    fs.rmSync(tempDir, { recursive: true, force: true });
+  }
+});
+
+test("bimsync-exporter emits C#-compatible version=\"1.0\" XML with deterministic UUIDs and parses back", async () => {
+  const bytes = await bimsyncExporter.exportBimsyncArchive(
+    [
+      {
+        id: "demo-iss-1",
+        displayId: "ISSUE-001",
+        title: "Pipe Clash",
+        description: "Check duct",
+        status: "InReview",
+        priority: "High",
+        assignee: "Somchai",
+        watchers: ["[MEP]"],
+        level: "L2",
+        location: "Zone A",
+        rootCause: "Coordination",
+        isPublished: true,
+        coordinateMode: "Shared",
+        pinMetersX: 10.5,
+        pinMetersY: 20.25,
+        pinMetersZ: 3.1,
+        elementRefs: [{ role: "Primary", model: "MEP.rvt", elementId: 123456 }],
+        images: [
+          {
+            id: "after-1",
+            imageRole: "After",
+            displayOrder: 0,
+            createdAtUtc: "2026-12-03T00:00:00Z",
+            dataUrl: "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==",
+          },
+        ],
+        timeline: [
+          {
+            id: "cmt-1",
+            kind: "CommentAdded",
+            category: "COMMENT",
+            actor: "Somchai",
+            occurredAtUtc: "2026-12-03T00:05:00Z",
+            commentBody: "Fixed clearance",
+          },
+        ],
+        createdBy: "Coordinator",
+        updatedBy: "Somchai",
+        updatedAtUtc: "2026-12-03T00:06:00Z",
+      },
+    ],
+    { packageId: "web-123", sourceModelName: "TowerA", sourceHostApp: "BIMUnifiedWebPortal" }
+  );
+
+  const zip = await JSZip.loadAsync(bytes);
+  const xml = await zip.file("sync-manifest.xml").async("string");
+  assert.ok(xml.includes('version="1.0"'));
+  assert.match(xml, /<PackageId>[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}<\/PackageId>/);
+  assert.match(xml, /<Issue id="[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}" displayId="ISSUE-001">/);
+
+  const parsed = await bimsyncParser.parseBimsyncArchive(bytes, [], [], true);
+  assert.equal(parsed.issues.length, 1);
+  assert.equal(parsed.issues[0].status, "InReview");
+  assert.equal(parsed.issues[0].images.length, 1);
+  assert.equal(parsed.issues[0].images[0].imageRole, "After");
 });
 
 

@@ -7,6 +7,7 @@ interface BeforeAfterWipeProps {
   issueTitle: string;
   images: IssueImageEntry[];
   canClose: boolean;
+  canAttachAfter?: boolean;
   isDemo?: boolean;
   onAttachAfter: (dataUrl?: string) => void;
   onApproveClose: () => void;
@@ -17,6 +18,7 @@ export function BeforeAfterWipe({
   issueTitle,
   images,
   canClose,
+  canAttachAfter = true,
   isDemo = false,
   onAttachAfter,
   onApproveClose,
@@ -56,6 +58,33 @@ export function BeforeAfterWipe({
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [lightboxUrl]);
 
+  useEffect(() => {
+    if (!canAttachAfter) return;
+    const onPaste = (ev: ClipboardEvent) => {
+      const target = ev.target as HTMLElement | null;
+      if (target && (target.tagName === "INPUT" || target.tagName === "TEXTAREA")) return;
+      const items = ev.clipboardData?.items;
+      if (!items) return;
+      for (const item of Array.from(items)) {
+        if (item.type.startsWith("image/")) {
+          const blob = item.getAsFile();
+          if (!blob) continue;
+          const reader = new FileReader();
+          reader.onload = () => {
+            if (typeof reader.result === "string") {
+              onAttachAfter(reader.result);
+            }
+          };
+          reader.readAsDataURL(blob);
+          ev.preventDefault();
+          break;
+        }
+      }
+    };
+    window.addEventListener("paste", onPaste);
+    return () => window.removeEventListener("paste", onPaste);
+  }, [canAttachAfter, onAttachAfter]);
+
   const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
@@ -93,11 +122,18 @@ export function BeforeAfterWipe({
             <span className="rounded-full bg-bim-successSoft px-2 py-0.5 text-[10px] font-bold text-bim-success">
               ✓ B / A Ready
             </span>
-          ) : (
-            <label className="cursor-pointer rounded bg-bim-brand px-2 py-0.5 text-[10px] font-semibold text-white hover:bg-bim-brandDark">
-              + {isTH ? "แนบรูป After" : "Attach After"}
+          ) : canAttachAfter ? (
+            <label
+              className="cursor-pointer rounded bg-bim-brand px-2 py-0.5 text-[10px] font-semibold text-white hover:bg-bim-brandDark"
+              title={isTH ? "เลือกไฟล์ภาพ หรือกด Ctrl+V เพื่อวางภาพจาก Clipboard" : "Choose image file or press Ctrl+V to paste"}
+            >
+              + {isTH ? "แนบรูป After (Ctrl+V)" : "Attach After (Ctrl+V)"}
               <input type="file" accept="image/*" className="hidden" onChange={handleFileChange} />
             </label>
+          ) : (
+            <span className="rounded-full bg-bim-neutralSoft px-2 py-0.5 text-[10px] font-semibold text-bim-ink3">
+              👁 {isTH ? "อ่านอย่างเดียว" : "Read-Only"}
+            </span>
           )}
         </div>
       </div>
