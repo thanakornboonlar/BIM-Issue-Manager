@@ -34,6 +34,7 @@ import { AuthSignInScreen } from "./AuthSignInScreen";
 import { BeforeAfterWipe } from "./BeforeAfterWipe";
 import { BuildingSelectorPanel } from "./BuildingSelectorPanel";
 import { ClearanceReportPanel } from "./ClearanceReportPanel";
+import { ElementRefsCard } from "./ElementRefsCard";
 import { GuidedSetupWizard } from "./GuidedSetupWizard";
 import { ProjectHubPanel } from "./ProjectHubPanel";
 import { ProjectMembersModal } from "./ProjectMembersModal";
@@ -2191,18 +2192,11 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
                         <b>Assignee:</b> {selectedIssue.assignee || "Unassigned"} ·{" "}
                         <b>Watchers:</b> {selectedIssue.watchers.join(", ") || "—"}
                       </div>
-                      {selectedIssue.elementRefs.length > 0 && (
-                        <div className="mt-1.5 flex flex-wrap gap-1">
-                          {selectedIssue.elementRefs.map((el, i) => (
-                            <span
-                              key={i}
-                              className="max-w-full truncate rounded-full bg-bim-infoSoft px-2 py-0.5 text-[10px] font-bold text-bim-info"
-                            >
-                              #{el.elementId} {el.model}
-                            </span>
-                          ))}
-                        </div>
-                      )}
+                      <ElementRefsCard
+                        lang={lang}
+                        issueKey={selectedIssue.id}
+                        elementRefs={selectedIssue.elementRefs}
+                      />
                     </div>
 
                     <BeforeAfterWipe

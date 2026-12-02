@@ -176,6 +176,7 @@ const roomCsvExport = loadTsModule("src/lib/room-csv-export.ts", { "./room-core"
 const localDb = loadTsModule("src/lib/local-db.ts", { "./types": {}, "./auth-rbac": authRbac });
 const setupWizardLogic = loadTsModule("src/lib/setup-wizard-logic.ts", { "./types": {} });
 const ifcMeshBatcher = loadTsModule("src/lib/ifc-mesh-batcher.ts");
+const elementRefsHelper = loadTsModule("src/lib/element-refs.ts", { "./types": {} });
 
 test("projectMetersToPlanPct returns null for out-of-bounds real-world coordinates instead of clamping to (100,100)", () => {
   const calib = spatialLink.computeTwoPointCalibration(
@@ -1218,6 +1219,33 @@ END-ISO-10303-21;`;
   // Axis 1 runs rotated +90deg -> vertical in BIM X: constant X = 649975, Y varies [1500010..1500020]
   assert.ok(Math.abs(axis1.p1.x - colWorldBimXY.x) < 1e-3);
   assert.ok(Math.abs(axis1.p2.x - colWorldBimXY.x) < 1e-3);
+});
+
+test("element-refs groups 15 refs by Revit model, deduplicates IDs, infers discipline badges, and formats Revit Select-by-ID string", () => {
+  assert.deepEqual(elementRefsHelper.inferModelDisciplineBadge("02-ST_For Shop Drawing.rvt"), { badge: "ST", tone: "st" });
+  assert.deepEqual(elementRefsHelper.inferModelDisciplineBadge("01-SN-FP_For Shop Drawing.rvt"), { badge: "SN-FP", tone: "mep" });
+  assert.deepEqual(elementRefsHelper.inferModelDisciplineBadge("T5C_AR_Main.rvt"), { badge: "AR", tone: "ar" });
+  assert.deepEqual(elementRefsHelper.inferModelDisciplineBadge("T5C_EE_Power.rvt"), { badge: "EE", tone: "mep" });
+
+  const refs = [
+    { role: "Primary", model: "02-ST_For Shop Drawing INTEQC T5C ITG PET CARE_V26_detached.rvt", elementId: 4674399 },
+    { role: "Secondary", model: "01-SN-FP_For Shop Drawing INTEQC T5C ITG PET CARE_V26.rvt", elementId: 12666624 },
+    { role: "Secondary", model: "01-SN-FP_For Shop Drawing INTEQC T5C ITG PET CARE_V26.rvt", elementId: 13744679 },
+    { role: "Secondary", model: "01-SN-FP_For Shop Drawing INTEQC T5C ITG PET CARE_V26.rvt", elementId: 13744679 }, // duplicate ignored
+    { role: "Secondary", model: "01-SN-FP_For Shop Drawing INTEQC T5C ITG PET CARE_V26.rvt", elementId: 13747233 },
+  ];
+
+  const grouped = elementRefsHelper.groupElementRefsByModel(refs);
+  assert.equal(grouped.length, 2);
+  assert.equal(grouped[0].badge, "ST");
+  assert.deepEqual(grouped[0].elementIds, [4674399]);
+  assert.equal(grouped[1].badge, "SN-FP");
+  assert.deepEqual(grouped[1].elementIds, [12666624, 13744679, 13747233]);
+
+  assert.equal(
+    elementRefsHelper.formatElementIdsForRevit([4674399, 12666624, 12666624, 13744679]),
+    "4674399, 12666624, 13744679"
+  );
 });
 
 
