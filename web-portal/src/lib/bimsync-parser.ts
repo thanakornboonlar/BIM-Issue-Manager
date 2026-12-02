@@ -176,6 +176,7 @@ export async function parseBimsyncArchive(
         dataUrl,
       });
     }
+    images.sort((a, b) => a.displayOrder - b.displayOrder);
 
     const timeline: IssueTimelineEntry[] = [];
     const commentsRaw = asArray<Record<string, unknown>>((el.Comments as Record<string, unknown> | undefined)?.Comment as Record<string, unknown>[]);
@@ -192,22 +193,31 @@ export async function parseBimsyncArchive(
 
     const historyRaw = asArray<Record<string, unknown>>((el.History as Record<string, unknown> | undefined)?.Entry as Record<string, unknown>[]);
     for (const h of historyRaw) {
+      const entryId = String(h["@_id"] ?? Math.random().toString(36).slice(2));
       const action = String(h["@_action"] ?? "Updated");
       const actor = String(h["@_actor"] ?? "User");
       const occurredAtUtc = String(h["@_occurredAtUtc"] ?? new Date().toISOString());
       const changes = asArray<Record<string, unknown>>(h.Change as Record<string, unknown>[]);
       if (action === "Created") {
-        timeline.push({ id: String(h["@_id"] ?? Math.random()), kind: "Created", category: "CREATED", actor, occurredAtUtc });
-      } else if (changes.length > 0) {
-        const ch = changes[0];
-        const field = String(ch["@_field"] ?? "");
-        const prev = ch["@_old"] != null ? String(ch["@_old"]) : undefined;
-        const next = ch["@_new"] != null ? String(ch["@_new"]) : undefined;
-        if (field.toLowerCase() === "status") {
-          timeline.push({ id: String(h["@_id"] ?? Math.random()), kind: "StatusChanged", category: "STATUS", actor, occurredAtUtc, previousValue: prev, newValue: next });
-        } else {
-          const isMedia = ["Images", "ImageRole", "Viewpoint", "ViewpointReference"].includes(field);
-          timeline.push({ id: String(h["@_id"] ?? Math.random()), kind: "Updated", category: isMedia ? "MEDIA" : "UPDATE", actor, occurredAtUtc, fieldName: field, previousValue: prev, newValue: next });
+        timeline.push({ id: entryId, kind: "Created", category: "CREATED", actor, occurredAtUtc });
+      } else {
+        for (let cIdx = 0; cIdx < changes.length; cIdx++) {
+          const ch = changes[cIdx];
+          const field = String(ch["@_field"] ?? "").trim();
+          if (field.toLowerCase() === "comment" && commentsRaw.length > 0) {
+            continue;
+          }
+          const rawPrev = ch["@_old"] != null ? String(ch["@_old"]).trim() : "";
+          const rawNext = ch["@_new"] != null ? String(ch["@_new"]).trim() : "";
+          const prev = rawPrev.length > 0 ? rawPrev : undefined;
+          const next = rawNext.length > 0 ? rawNext : undefined;
+          const itemId = `${entryId}-${cIdx}`;
+          if (field.toLowerCase() === "status") {
+            timeline.push({ id: itemId, kind: "StatusChanged", category: "STATUS", actor, occurredAtUtc, previousValue: prev, newValue: next });
+          } else {
+            const isMedia = ["Images", "ImageRole", "Viewpoint", "ViewpointReference"].includes(field);
+            timeline.push({ id: itemId, kind: "Updated", category: isMedia ? "MEDIA" : "UPDATE", actor, occurredAtUtc, fieldName: field, previousValue: prev, newValue: next });
+          }
         }
       }
     }

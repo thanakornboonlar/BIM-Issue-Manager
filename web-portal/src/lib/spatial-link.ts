@@ -45,9 +45,81 @@ export function projectMetersToPlanPct(
   const rawX = calibration.originPctX + (metersX - calibration.x0Meters) * calibration.pctPerMeterX;
   const rawY = calibration.originPctY + (metersY - calibration.y0Meters) * calibration.pctPerMeterY;
 
+  if (rawX < -25 || rawX > 125 || rawY < -25 || rawY > 125) {
+    return null;
+  }
+
   return {
     xPct: Math.max(0, Math.min(100, Math.round(rawX * 1000) / 1000)),
     yPct: Math.max(0, Math.min(100, Math.round(rawY * 1000) / 1000)),
+  };
+}
+
+export interface CoordinateBounds {
+  minX: number;
+  maxX: number;
+  minY: number;
+  maxY: number;
+  spanX: number;
+  spanY: number;
+  mappedCount: number;
+}
+
+/**
+ * Fits real-world 3D PinMeters (X, Y) coordinates into a uniform-aspect 2D plan viewport (8..92%).
+ */
+export function autoFitIssueCoordinateBounds(issues: BimIssueModel[]): {
+  bounds: CoordinateBounds | null;
+  positions: Map<string, { xPct: number; yPct: number }>;
+} {
+  const positions = new Map<string, { xPct: number; yPct: number }>();
+  const mapped = issues.filter(
+    (i) =>
+      i.pinMetersX != null &&
+      i.pinMetersY != null &&
+      Number.isFinite(i.pinMetersX) &&
+      Number.isFinite(i.pinMetersY)
+  );
+
+  if (mapped.length === 0) {
+    return { bounds: null, positions };
+  }
+
+  const xs = mapped.map((i) => i.pinMetersX as number);
+  const ys = mapped.map((i) => i.pinMetersY as number);
+  const minX = Math.min(...xs);
+  const maxX = Math.max(...xs);
+  const minY = Math.min(...ys);
+  const maxY = Math.max(...ys);
+  const spanX = Math.max(maxX - minX, 1);
+  const spanY = Math.max(maxY - minY, 1);
+  const centerX = (minX + maxX) / 2;
+  const centerY = (minY + maxY) / 2;
+  const metersPerSvgUnit = Math.max(spanX / 82, spanY / 48, 0.05);
+
+  for (const iss of mapped) {
+    const mx = iss.pinMetersX as number;
+    const my = iss.pinMetersY as number;
+    const rawXPct = 50 + (mx - centerX) / metersPerSvgUnit;
+    const svgY = 31 - (my - centerY) / metersPerSvgUnit;
+    const rawYPct = svgY / 0.6;
+    positions.set(iss.id, {
+      xPct: Math.max(8, Math.min(92, Math.round(rawXPct * 1000) / 1000)),
+      yPct: Math.max(8, Math.min(92, Math.round(rawYPct * 1000) / 1000)),
+    });
+  }
+
+  return {
+    bounds: {
+      minX,
+      maxX,
+      minY,
+      maxY,
+      spanX,
+      spanY,
+      mappedCount: mapped.length,
+    },
+    positions,
   };
 }
 

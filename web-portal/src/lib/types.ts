@@ -6,6 +6,49 @@ export type ImageRole = "" | "Before" | "After";
 export type RoomClearanceStatus = "Pending" | "In Review" | "Hold" | "Cleared";
 export type ViewerTrack = "ifc_frag" | "aps_nwd";
 
+export interface FloorScaleData {
+  widthM: number;
+  aspect: number;
+  unit: string;
+}
+
+export interface RoomScheduleData {
+  assignee?: string;
+  startDate?: string;
+  dueDate?: string;
+  progress?: number | null;
+  discipline?: string;
+}
+
+export interface OriginOffset {
+  x: number;
+  y: number;
+  z: number;
+  rotDeg: number;
+}
+
+export interface IfcElementIndexEntry {
+  expressId: number;
+  revitElementId?: string;
+  globalId?: string;
+  ifcType: string;
+  name?: string;
+  discipline: string;
+  modelId: string;
+}
+
+export interface FederatedModelEntry {
+  id: string;
+  name: string;
+  discipline: string;
+  versionTag: string;
+  fileHash: string;
+  sizeBytes: number;
+  visible: boolean;
+  elementCount: number;
+  sourceKind: "demo" | "ifc" | "bimfrag";
+}
+
 export interface PlanCalibration {
   /** Floor-plan % X when PinMeters = (x0Meters, y0Meters) */
   originPctX: number;
@@ -34,9 +77,11 @@ export interface FloorModel {
   floorCode: string;
   floorName: string;
   elevationMeters?: number;
+  scale?: FloorScaleData;
   planCalibration?: PlanCalibration;
   viewerTrack: ViewerTrack;
   modelAssetName: string;
+  revision?: number;
 }
 
 export interface RoomModel {
@@ -52,6 +97,8 @@ export interface RoomModel {
   gridLine?: string;
   checkItems: RoomCheckItem[];
   review?: RoomReview;
+  schedule?: RoomScheduleData;
+  area?: Record<string, unknown>;
 }
 
 export interface IssueImageEntry {
@@ -88,6 +135,7 @@ export interface BimIssueModel {
   description: string;
   status: IssueStatus;
   priority: IssuePriority;
+  discipline?: string;
   assignee: string;
   watchers: string[];
   dueDate?: string;

@@ -1,12 +1,40 @@
 "use client";
 
-import React, { useMemo, useState } from "react";
+import dynamic from "next/dynamic";
+import React, { useEffect, useMemo, useState } from "react";
 import { DEMO_FLOORS, DEMO_ISSUES, DEMO_PROJECT, DEMO_ROOMS, DEMO_TEAM } from "@/lib/demo-data";
-import { computeEffectiveRoomStatus } from "@/lib/spatial-link";
+import { DEFAULT_ORIGIN_OFFSET } from "@/lib/coord-3d";
+import { exportBimsyncArchive } from "@/lib/bimsync-exporter";
 import { parseBimsyncArchive } from "@/lib/bimsync-parser";
-import type { BimIssueModel, SyncImportSummary, ViewerTrack } from "@/lib/types";
+import { parseGasRoomPlannerJson } from "@/lib/gas-import";
+import RoomCore, { type RoomCheckItem, type RoomPoint } from "@/lib/room-core";
+import { computeEffectiveRoomStatus } from "@/lib/spatial-link";
+import type {
+  BimIssueModel,
+  FederatedModelEntry,
+  FloorModel,
+  FloorScaleData,
+  IfcElementIndexEntry,
+  IssueStatus,
+  OriginOffset,
+  RoomModel,
+  SyncImportSummary,
+} from "@/lib/types";
 import { ActivityTimeline } from "./ActivityTimeline";
 import { BeforeAfterWipe } from "./BeforeAfterWipe";
+import { ClearanceReportPanel } from "./ClearanceReportPanel";
+import { ModelingSchedulePanel } from "./ModelingSchedulePanel";
+import { ProjectHubPanel } from "./ProjectHubPanel";
+import { RoomPlannerCanvas } from "./RoomPlannerCanvas";
+
+const TrackAViewport = dynamic(() => import("./TrackAViewport"), {
+  ssr: false,
+  loading: () => (
+    <div className="flex min-h-[380px] flex-1 items-center justify-center rounded-lg border border-bim-line bg-bim-surface text-xs text-bim-ink2">
+      ⏳ Loading Three.js &amp; web-ifc 3D Track A Engine...
+    </div>
+  ),
+});
 
 interface UnifiedWorkspaceProps {
   supabaseReady: boolean;
@@ -23,55 +51,127 @@ const STATUS_BADGE: Record<string, string> = {
   Cleared: "bg-bim-successSoft text-bim-success",
 };
 
-const PIN_HEX: Record<string, string> = {
-  Open: "#B42318",
-  InProgress: "#0F6CBD",
-  Pending: "#B45309",
-  InReview: "#9A6700",
-  Closed: "#15803D",
-};
+const DEFAULT_FEDERATED: FederatedModelEntry[] = [
+  {
+    id: "demo-federated",
+    name: "TowerB_Demo.frag",
+    discipline: "FEDERATED",
+    versionTag: "V1",
+    fileHash: "demo",
+    sizeBytes: 4200000,
+    visible: true,
+    elementCount: 7,
+    sourceKind: "demo",
+  },
+];
 
 export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
   const [lang, setLang] = useState<"th" | "en">("th");
-  const [tab, setTab] = useState<"plan2d" | "view3d" | "schedule" | "sync">("plan2d");
+  const [isReadOnly, setIsReadOnly] = useState(false);
+  const [workspaceMode, setWorkspaceMode] = useState<"demo" | "imported">("demo");
+  const [tab, setTab] = useState<"hub" | "plan2d" | "view3d" | "schedule" | "report" | "sync">("plan2d");
   const [drawerMode, setDrawerMode] = useState<"issue" | "room">("issue");
+
+  const [projectCode, setProjectCode] = useState(DEMO_PROJECT.projectCode);
+  const [projectName, setProjectName] = useState(DEMO_PROJECT.projectName);
+  const [floors, setFloors] = useState<FloorModel[]>(DEMO_FLOORS);
+  const [rooms, setRooms] = useState<RoomModel[]>(DEMO_ROOMS);
   const [floorId, setFloorId] = useState(DEMO_FLOORS[0].id);
   const [selectedRoomId, setSelectedRoomId] = useState(DEMO_ROOMS[0].id);
+
   const [issues, setIssues] = useState<BimIssueModel[]>(DEMO_ISSUES);
   const [selectedIssueId, setSelectedIssueId] = useState(DEMO_ISSUES[0].id);
   const [teamMembers, setTeamMembers] = useState(DEMO_TEAM);
+
   const [onlyOpenPins, setOnlyOpenPins] = useState(false);
-  const [viewerTrack, setViewerTrack] = useState<ViewerTrack>("ifc_frag");
-  const [sectionBox, setSectionBox] = useState(true);
+  const [searchQuery, setSearchQuery] = useState("");
+  const [statusFilter, setStatusFilter] = useState<"ALL" | IssueStatus>("ALL");
+  const [uploadedPlanUrl, setUploadedPlanUrl] = useState<string | null>(null);
+  const [planOpacity, setPlanOpacity] = useState(0.85);
+
+  const [federatedModels, setFederatedModels] = useState<FederatedModelEntry[]>(DEFAULT_FEDERATED);
+  const [originOffset, setOriginOffset] = useState<OriginOffset>(DEFAULT_ORIGIN_OFFSET);
+  const [activeRoomCutId, setActiveRoomCutId] = useState<string | null>(null);
+
+  const [newCheckText, setNewCheckText] = useState("");
   const [lastSync, setLastSync] = useState<SyncImportSummary | null>(null);
   const [syncError, setSyncError] = useState<string>("");
 
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const params = new URLSearchParams(window.location.search);
+    if (params.get("mode") === "view") {
+      setIsReadOnly(true);
+    }
+    const pTab = params.get("tab");
+    if (pTab && ["hub", "plan2d", "view3d", "schedule", "report", "sync"].includes(pTab)) {
+      setTab(pTab as typeof tab);
+    }
+  }, []);
+
   const isTH = lang === "th";
-  const floorRooms = useMemo(() => DEMO_ROOMS.filter((r) => r.floorId === floorId), [floorId]);
-  const floorIssues = useMemo(
-    () =>
-      issues.filter(
-        (i) => (i.floorId === floorId || !i.floorId) && (!onlyOpenPins || i.status !== "Closed")
-      ),
-    [issues, floorId, onlyOpenPins]
+  const isImported = workspaceMode === "imported";
+
+  const importedLevels = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const iss of issues) {
+      const lvl = iss.level?.trim() || "(No Level)";
+      counts.set(lvl, (counts.get(lvl) ?? 0) + 1);
+    }
+    return Array.from(counts.entries()).sort((a, b) => a[0].localeCompare(b[0]));
+  }, [issues]);
+
+  const activeFloor = floors.find((f) => f.id === floorId) ?? floors[0] ?? null;
+  const floorRooms = useMemo(
+    () => (isImported ? [] : rooms.filter((r) => r.floorId === floorId)),
+    [isImported, rooms, floorId]
   );
 
-  const selectedRoom = floorRooms.find((r) => r.id === selectedRoomId) ?? floorRooms[0] ?? DEMO_ROOMS[0];
-  const selectedIssue = issues.find((i) => i.id === selectedIssueId) ?? issues[0];
+  const visibleIssues = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    return issues.filter((i) => {
+      if (isImported) {
+        if (floorId !== "__all__") {
+          const issLevel = i.level?.trim() || "(No Level)";
+          if (issLevel !== floorId) return false;
+        }
+      } else if (i.floorId && i.floorId !== floorId) {
+        return false;
+      }
+      if (onlyOpenPins && i.status === "Closed") return false;
+      if (statusFilter !== "ALL" && i.status !== statusFilter) return false;
+      if (q) {
+        const hay = `${i.displayId} ${i.title} ${i.assignee} ${i.level} ${i.location} ${i.elementRefs
+          .map((e) => `${e.elementId} ${e.model}`)
+          .join(" ")}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+  }, [issues, isImported, floorId, onlyOpenPins, statusFilter, searchQuery]);
+
+  const selectedRoom = floorRooms.find((r) => r.id === selectedRoomId) ?? floorRooms[0] ?? null;
+  const selectedIssue = issues.find((i) => i.id === selectedIssueId) ?? visibleIssues[0] ?? issues[0] ?? null;
 
   const handleImportBimsync = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
+    e.target.value = "";
     if (!file) return;
     setSyncError("");
     try {
       const buf = await file.arrayBuffer();
-      const result = await parseBimsyncArchive(buf, DEMO_FLOORS, DEMO_ROOMS, true);
+      const result = await parseBimsyncArchive(buf, [], [], true);
       setLastSync(result.summary);
-      if (result.issues.length > 0) {
-        setIssues(result.issues);
-        setSelectedIssueId(result.issues[0].id);
-        if (result.issues[0].roomId) setSelectedRoomId(result.issues[0].roomId);
-      }
+      setWorkspaceMode("imported");
+      setProjectCode(result.summary.sourceModelName || "BIMSYNC");
+      setProjectName(result.summary.sourceModelName || "Imported .bimsync");
+      setUploadedPlanUrl(null);
+      setFloorId("__all__");
+      setStatusFilter("ALL");
+      setSearchQuery("");
+      setOnlyOpenPins(false);
+      setIssues(result.issues);
+      setSelectedIssueId(result.issues[0]?.id ?? "");
       if (result.teamMembers.length > 0) {
         setTeamMembers(result.teamMembers);
       }
@@ -80,6 +180,79 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
     } catch (err) {
       setSyncError(err instanceof Error ? err.message : "Failed to parse .bimsync package.");
     }
+  };
+
+  const handleImportGasJson = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (!file) return;
+    setSyncError("");
+    try {
+      const txt = await file.text();
+      const imported = parseGasRoomPlannerJson(txt);
+      setWorkspaceMode("demo");
+      setProjectCode(imported.projectCode);
+      setProjectName(imported.projectName);
+      setFloors(imported.floors);
+      setRooms(imported.rooms);
+      setFloorId(imported.floors[0].id);
+      if (imported.rooms[0]) setSelectedRoomId(imported.rooms[0].id);
+      setTab("plan2d");
+      setDrawerMode("room");
+    } catch (err) {
+      setSyncError(err instanceof Error ? err.message : "Failed to parse GAS Room Planner JSON.");
+    }
+  };
+
+  const handleExportBimsync = async () => {
+    const bytes = await exportBimsyncArchive(
+      issues,
+      lastSync ?? { sourceModelName: projectName, sourceHostApp: "BIMUnifiedWebPortal" },
+      teamMembers
+    );
+    const copy = new Uint8Array(bytes.length);
+    copy.set(bytes);
+    const blob = new Blob([copy], { type: "application/octet-stream" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `${projectCode || "bim"}-portal-sync.bimsync`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
+  const handleResetDemo = () => {
+    setWorkspaceMode("demo");
+    setProjectCode(DEMO_PROJECT.projectCode);
+    setProjectName(DEMO_PROJECT.projectName);
+    setFloors(DEMO_FLOORS);
+    setRooms(DEMO_ROOMS);
+    setIssues(DEMO_ISSUES);
+    setSelectedIssueId(DEMO_ISSUES[0].id);
+    setFloorId(DEMO_FLOORS[0].id);
+    setSelectedRoomId(DEMO_ROOMS[0].id);
+    setTeamMembers(DEMO_TEAM);
+    setFederatedModels(DEFAULT_FEDERATED);
+    setLastSync(null);
+    setSyncError("");
+    setUploadedPlanUrl(null);
+    setStatusFilter("ALL");
+    setSearchQuery("");
+    setOnlyOpenPins(false);
+    setDrawerMode("issue");
+  };
+
+  const handleUploadPlanImage = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result === "string") {
+        setUploadedPlanUrl(reader.result);
+      }
+    };
+    reader.readAsDataURL(file);
   };
 
   const handleAttachAfter = (issueId: string, dataUrl?: string) => {
@@ -94,7 +267,7 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
             displayOrder: 0,
             createdAtUtc: new Date().toISOString(),
             dataUrl,
-            caption: isTH ? "อัปโหลดภาพ After จาก Web Portal ✓" : "Uploaded After photo from Web Portal ✓",
+            caption: isTH ? "อัปโหลดภาพ After จาก Web Portal / 3D ✓" : "Attached After snapshot ✓",
           },
           ...iss.images.map((im) => ({ ...im, displayOrder: im.displayOrder + 1 })),
         ];
@@ -165,53 +338,155 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
     );
   };
 
+  const handleUpdateRoomPolygons = (roomId: string, polygons: RoomPoint[][], areaSqm?: number) => {
+    setRooms((prev) =>
+      prev.map((r) => (r.id === roomId ? { ...r, polygons, areaSqm: areaSqm ?? r.areaSqm } : r))
+    );
+  };
+
+  const handleAddRoom = (room: RoomModel) => {
+    setRooms((prev) => [...prev, room]);
+    setSelectedRoomId(room.id);
+    setDrawerMode("room");
+  };
+
+  const handleUpdateFloorScale = (targetFloorId: string, scale: FloorScaleData) => {
+    setFloors((prev) => prev.map((f) => (f.id === targetFloorId ? { ...f, scale } : f)));
+    setRooms((prev) =>
+      prev.map((r) => {
+        if (r.floorId !== targetFloorId) return r;
+        try {
+          const metrics = RoomCore.roomMetrics({ polygons: r.polygons, area: r.area }, scale);
+          return metrics.areaSqm != null ? { ...r, areaSqm: Number(metrics.areaSqm.toFixed(2)) } : r;
+        } catch {
+          return r;
+        }
+      })
+    );
+  };
+
+  const handleAddCheckItem = (roomId: string) => {
+    const txt = newCheckText.trim();
+    if (!txt) return;
+    setRooms((prev) =>
+      prev.map((r) =>
+        r.id !== roomId
+          ? r
+          : {
+              ...r,
+              checkItems: [
+                ...r.checkItems,
+                { id: `chk-${Date.now()}`, text: txt, status: "Pending", assignee: "Thanakorn Boonlar" },
+              ],
+            }
+      )
+    );
+    setNewCheckText("");
+  };
+
+  const handleCycleCheckStatus = (roomId: string, chkId: string) => {
+    const order: RoomCheckItem["status"][] = ["Pending", "Passed", "Issue", "NA"];
+    setRooms((prev) =>
+      prev.map((r) => {
+        if (r.id !== roomId) return r;
+        return {
+          ...r,
+          checkItems: r.checkItems.map((c) => {
+            if (c.id !== chkId) return c;
+            const next = order[(order.indexOf(c.status) + 1) % order.length];
+            const needNote = (next === "Passed" || next === "NA") && !c.note && !c.evidence;
+            return {
+              ...c,
+              status: next,
+              note: needNote ? "Verified on Web Portal" : c.note,
+              updatedAt: new Date().toISOString(),
+            };
+          }),
+        };
+      })
+    );
+  };
+
+  const handleRegisterModel = (model: FederatedModelEntry, _entries: IfcElementIndexEntry[]) => {
+    setFederatedModels((prev) => [
+      ...prev.filter((m) => m.id !== "demo-federated" && m.id !== model.id),
+      model,
+    ]);
+  };
+
+  const handleCopyShareLink = () => {
+    if (typeof window === "undefined") return;
+    const url = new URL(window.location.href);
+    url.searchParams.set("mode", "view");
+    url.searchParams.set("tab", tab);
+    void navigator.clipboard?.writeText(url.toString());
+  };
+
   return (
-    <div className="flex min-h-screen flex-col">
+    <div className="flex min-h-screen flex-col lg:h-screen lg:overflow-hidden">
       {/* HEADER BAR */}
-      <header className="flex flex-wrap items-center justify-between gap-3 border-b border-bim-line bg-bim-surface px-4 py-2">
+      <header className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-bim-line bg-bim-surface px-4 py-2 print:hidden">
         <div className="flex flex-wrap items-center gap-2.5">
           <div className="flex h-8 w-8 items-center justify-center rounded-[24%] bg-bim-brand text-base font-bold text-white">
             B
           </div>
           <div>
             <div className="flex items-center gap-2 text-sm font-bold text-bim-ink">
-              <span>BIM Unified Workspace</span>
-              <span className="rounded-full bg-bim-brandSoft px-2 py-0.5 text-[10px] font-bold text-bim-brandDark">
-                {DEMO_PROJECT.projectCode}
+              <span>BIM Unified Platform</span>
+              <span
+                title={projectName}
+                className="max-w-[180px] truncate rounded-full bg-bim-brandSoft px-2 py-0.5 text-[10px] font-bold text-bim-brandDark"
+              >
+                {projectCode}
               </span>
             </div>
             <div className="text-[11px] text-bim-ink3">
-              BIM-Room-Clash-Planner (2D) × BIM Issue Manager (3D / .bimsync v21)
+              BIM Room Clash Planner (v3.2.0) × 3D Track A (.ifc/.frag) × .bimsync v21
             </div>
           </div>
 
           <select
             value={floorId}
             onChange={(e) => setFloorId(e.target.value)}
-            className="h-8 rounded-md border border-bim-lineStrong bg-bim-surfaceAlt px-2.5 text-xs font-semibold text-bim-ink"
+            className="h-8 max-w-[220px] rounded-md border border-bim-lineStrong bg-bim-surfaceAlt px-2 text-xs font-semibold text-bim-ink"
           >
-            {DEMO_FLOORS.map((fl) => (
-              <option key={fl.id} value={fl.id}>
-                {fl.floorCode} · {fl.floorName}
-              </option>
-            ))}
+            {isImported ? (
+              <>
+                <option value="__all__">
+                  {isTH ? `ทุกชั้น (${issues.length})` : `All Levels (${issues.length})`}
+                </option>
+                {importedLevels.map(([lvl, cnt]) => (
+                  <option key={lvl} value={lvl}>
+                    {lvl} ({cnt})
+                  </option>
+                ))}
+              </>
+            ) : (
+              floors.map((fl) => (
+                <option key={fl.id} value={fl.id}>
+                  {fl.floorCode} · {fl.floorName}
+                </option>
+              ))
+            )}
           </select>
         </div>
 
         <nav className="flex flex-wrap items-center gap-1">
           {(
             [
-              ["plan2d", isTH ? "🗺 แปลน 2D & ประเด็น" : "🗺 2D Plan & Issues"],
-              ["view3d", isTH ? "🧊 โมเดล 3D" : "🧊 3D Model View"],
-              ["schedule", isTH ? "📋 ตารางตรวจห้อง" : "📋 Room Schedule"],
-              ["sync", isTH ? "🔄 ซิงก์ .bimsync & KPI" : "🔄 Sync & KPI"],
+              ["hub", isTH ? "🏢 Hub" : "🏢 Hub"],
+              ["plan2d", isTH ? "🗺 แปลน 2D" : "🗺 2D Planner"],
+              ["view3d", isTH ? "🧊 โมเดล 3D (.ifc)" : "🧊 3D Track A"],
+              ["schedule", isTH ? "📅 Schedule" : "📅 Schedule"],
+              ["report", isTH ? "📄 Report" : "📄 Report"],
+              ["sync", isTH ? "🔄 ซิงก์" : "🔄 Sync"],
             ] as const
           ).map(([key, label]) => (
             <button
               key={key}
               type="button"
               onClick={() => setTab(key)}
-              className={`h-8 rounded-md border px-3 text-xs font-semibold ${
+              className={`h-8 rounded-md border px-2.5 text-xs font-semibold ${
                 tab === key
                   ? "border-[#B7D4F5] bg-bim-brandSoft text-bim-brandDark"
                   : "border-transparent text-bim-ink2 hover:bg-bim-surfaceAlt"
@@ -222,13 +497,28 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
           ))}
         </nav>
 
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-1.5">
+          {!isReadOnly && (
+            <label className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-md bg-bim-brand px-2.5 text-xs font-semibold text-white hover:bg-bim-brandDark">
+              📦 {isTH ? "นำเข้า .bimsync" : "Import .bimsync"}
+              <input type="file" accept=".bimsync,.zip" className="hidden" onChange={handleImportBimsync} />
+            </label>
+          )}
+          {isImported && !isReadOnly && (
+            <button
+              type="button"
+              onClick={handleResetDemo}
+              className="h-8 rounded-md border border-bim-lineStrong bg-bim-surface px-2.5 text-xs font-semibold text-bim-ink2 hover:bg-bim-surfaceAlt"
+            >
+              ↺ Demo
+            </button>
+          )}
           <span
-            className={`rounded-full px-2.5 py-0.5 text-[11px] font-bold ${
+            className={`hidden rounded-full px-2.5 py-0.5 text-[11px] font-bold xl:inline-block ${
               supabaseReady ? "bg-bim-successSoft text-bim-success" : "bg-bim-warnSoft text-bim-warn"
             }`}
           >
-            {supabaseReady ? "● Supabase Live" : "● Local Preview Mode"}
+            {isReadOnly ? "👁 Read-Only Share" : supabaseReady ? "● Supabase Live" : "● Local Preview"}
           </span>
           <button
             type="button"
@@ -241,250 +531,181 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
       </header>
 
       {/* BODY */}
-      <div className="flex-1 p-3 sm:p-4">
+      <div className="flex-1 overflow-y-auto p-3 lg:overflow-hidden">
+        {tab === "hub" && (
+          <ProjectHubPanel
+            lang={lang}
+            isReadOnly={isReadOnly}
+            projectCode={projectCode}
+            projectName={projectName}
+            floors={floors}
+            rooms={rooms}
+            issues={issues}
+            federatedModels={federatedModels}
+            lastSync={lastSync}
+            onImportBimsync={handleImportBimsync}
+            onImportGasJson={handleImportGasJson}
+            onExportBimsync={handleExportBimsync}
+            onJumpTab={(nextTab) => setTab(nextTab)}
+            onCopyShareLink={handleCopyShareLink}
+          />
+        )}
+
         {(tab === "plan2d" || tab === "view3d") && (
-          <div className="grid grid-cols-1 gap-3 lg:grid-cols-[minmax(0,1fr)_430px]">
-            {/* LEFT CANVAS */}
-            <section className="flex flex-col overflow-hidden rounded-lg border border-bim-line bg-bim-surface">
-              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-bim-line bg-bim-surfaceAlt px-3.5 py-2">
-                <div className="text-xs font-bold text-bim-ink">
-                  {tab === "plan2d"
-                    ? isTH
-                      ? "แปลนชั้น 2D (คลิกห้องหรือหมุด Issue เพื่อตรวจสอบ)"
-                      : "2D Floor Plan (Click Room Polygon or Issue Pushpin)"
-                    : isTH
-                      ? "โมเดล 3D (Track A: .ifc/.frag ฟรี หรือ Track B: .nwd APS)"
-                      : "3D Model Viewer (Track A .ifc/.frag Free vs Track B .nwd APS)"}
-                </div>
-                <div className="flex flex-wrap items-center gap-1.5">
-                  {tab === "plan2d" ? (
-                    <>
-                      <button
-                        type="button"
-                        onClick={() => setOnlyOpenPins(!onlyOpenPins)}
-                        className={`h-7 rounded border px-2.5 text-[11px] font-semibold ${
-                          onlyOpenPins
-                            ? "border-bim-brand bg-bim-brandSoft text-bim-brandDark"
-                            : "border-bim-lineStrong bg-bim-surface text-bim-ink2"
-                        }`}
-                      >
-                        {isTH ? "เฉพาะงานค้าง" : "Active Only"}
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setTab("view3d")}
-                        className="h-7 rounded border border-bim-lineStrong bg-bim-surface px-2.5 text-[11px] font-semibold text-bim-ink hover:bg-bim-surfaceAlt"
-                      >
-                        🧊 {isTH ? "เปิด 3D" : "3D View"}
-                      </button>
-                    </>
-                  ) : (
-                    <>
-                      <button
-                        type="button"
-                        onClick={() => setViewerTrack("ifc_frag")}
-                        className={`h-7 rounded border px-2.5 text-[11px] font-semibold ${
-                          viewerTrack === "ifc_frag"
-                            ? "border-bim-brand bg-bim-brandSoft text-bim-brandDark"
-                            : "border-bim-lineStrong bg-bim-surface text-bim-ink2"
-                        }`}
-                      >
-                        .ifc / .frag ($0 Free)
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setViewerTrack("aps_nwd")}
-                        className={`h-7 rounded border px-2.5 text-[11px] font-semibold ${
-                          viewerTrack === "aps_nwd"
-                            ? "border-bim-brand bg-bim-brandSoft text-bim-brandDark"
-                            : "border-bim-lineStrong bg-bim-surface text-bim-ink2"
-                        }`}
-                      >
-                        .nwd (APS)
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setSectionBox(!sectionBox)}
-                        className={`h-7 rounded border px-2.5 text-[11px] font-semibold ${
-                          sectionBox
-                            ? "border-bim-brand bg-bim-brandSoft text-bim-brandDark"
-                            : "border-bim-lineStrong bg-bim-surface text-bim-ink2"
-                        }`}
-                      >
-                        ✂ Section Box
-                      </button>
-                    </>
+          <div className="grid grid-cols-1 gap-3 lg:h-full lg:grid-cols-[270px_minmax(0,1fr)_410px]">
+            {/* LEFT: ISSUE LIST PANEL */}
+            <aside className="flex max-h-[420px] flex-col overflow-hidden rounded-lg border border-bim-line bg-bim-surface lg:h-full lg:max-h-none">
+              <div className="border-b border-bim-line bg-bim-surfaceAlt p-2.5">
+                <div className="mb-1.5 flex items-center justify-between text-xs font-bold text-bim-ink">
+                  <span>
+                    {isTH ? `รายการประเด็น (${visibleIssues.length})` : `Issues (${visibleIssues.length})`}
+                  </span>
+                  {isImported && (
+                    <span className="rounded-full bg-bim-brandSoft px-1.5 py-0.5 text-[9.5px] font-bold text-bim-brandDark">
+                      .bimsync
+                    </span>
                   )}
+                </div>
+                <input
+                  type="text"
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  placeholder={isTH ? "ค้นหา ID, หัวข้อ, ผู้รับผิดชอบ..." : "Search ID, title, assignee..."}
+                  className="h-7 w-full rounded border border-bim-lineStrong bg-bim-surface px-2 text-xs text-bim-ink focus:border-bim-brand focus:outline-none"
+                />
+                <div className="mt-1.5 flex flex-wrap gap-1">
+                  {(["ALL", "Open", "InProgress", "InReview", "Closed"] as const).map((st) => (
+                    <button
+                      key={st}
+                      type="button"
+                      onClick={() => setStatusFilter(st)}
+                      className={`rounded-full border px-2 py-0.5 text-[9.5px] font-bold ${
+                        statusFilter === st
+                          ? "border-bim-brand bg-bim-brandSoft text-bim-brandDark"
+                          : "border-bim-lineStrong bg-bim-surface text-bim-ink2 hover:bg-bim-surfaceAlt"
+                      }`}
+                    >
+                      {st === "ALL" ? (isTH ? "ทั้งหมด" : "All") : st}
+                    </button>
+                  ))}
                 </div>
               </div>
 
-              {tab === "plan2d" ? (
-                <div className="cad-grid-backdrop flex flex-1 items-center justify-center p-4">
-                  <div className="w-full max-w-3xl rounded-md border border-bim-lineStrong bg-white p-2 shadow-lg">
-                    <svg viewBox="0 0 100 62" className="w-full">
-                      {/* Gridlines */}
-                      <g stroke="#CBD5E1" strokeWidth="0.25" strokeDasharray="1 1">
-                        <line x1="5.1" y1="3" x2="5.1" y2="59" />
-                        <line x1="40.5" y1="3" x2="40.5" y2="59" />
-                        <line x1="71.3" y1="3" x2="71.3" y2="59" />
-                        <line x1="94.2" y1="3" x2="94.2" y2="59" />
-                      </g>
-
-                      {floorRooms.map((rm) => {
-                        const rollup = computeEffectiveRoomStatus(rm, issues);
-                        const isSel = rm.id === selectedRoom.id;
-                        const fill =
-                          rollup.effectiveStatus === "Hold"
-                            ? "rgba(253,236,234,0.7)"
-                            : rollup.effectiveStatus === "In Review"
-                              ? "rgba(254,249,195,0.7)"
-                              : "rgba(231,246,236,0.68)";
-                        const stroke =
-                          rollup.effectiveStatus === "Hold"
-                            ? "#B42318"
-                            : rollup.effectiveStatus === "In Review"
-                              ? "#9A6700"
-                              : "#15803D";
-                        const pts = (rm.polygons[0] ?? []).map((p) => `${p.x},${p.y * 0.6}`).join(" ");
-                        const anchor = rm.polygons[0]?.[0] ?? { x: 8, y: 12 };
-                        return (
-                          <g
-                            key={rm.id}
-                            className="cursor-pointer"
-                            onClick={() => {
-                              setSelectedRoomId(rm.id);
-                              setDrawerMode("room");
-                            }}
+              <div className="flex-1 divide-y divide-bim-line overflow-y-auto">
+                {visibleIssues.length === 0 ? (
+                  <div className="p-4 text-center text-xs text-bim-ink3">
+                    {isTH ? "ไม่พบประเด็นที่ตรงเงื่อนไข" : "No matching issues"}
+                  </div>
+                ) : (
+                  visibleIssues.map((iss) => {
+                    const isSel = iss.id === selectedIssue?.id;
+                    return (
+                      <button
+                        key={iss.id}
+                        type="button"
+                        onClick={() => {
+                          setSelectedIssueId(iss.id);
+                          if (iss.roomId) setSelectedRoomId(iss.roomId);
+                          setDrawerMode("issue");
+                        }}
+                        className={`flex w-full flex-col gap-1 px-2.5 py-2 text-left transition-colors ${
+                          isSel ? "bg-bim-brandSoft/55 ring-1 ring-inset ring-bim-brand/40" : "hover:bg-bim-surfaceAlt"
+                        }`}
+                      >
+                        <div className="flex items-center justify-between gap-1.5">
+                          <span className="text-[11px] font-bold text-bim-brandDark">
+                            {iss.displayId || iss.id.slice(0, 8)}
+                          </span>
+                          <span
+                            className={`rounded-full px-1.5 py-0.5 text-[9.5px] font-bold ${
+                              STATUS_BADGE[iss.status] ?? "bg-bim-neutralSoft text-bim-ink2"
+                            }`}
                           >
-                            <polygon
-                              points={pts}
-                              fill={fill}
-                              stroke={isSel ? "#0F172A" : stroke}
-                              strokeWidth={isSel ? 0.55 : 0.35}
-                            />
-                            <text x={anchor.x + 1.5} y={anchor.y * 0.6 + 3.5} fontSize="2.3" fontWeight="700" fill={stroke}>
-                              {rm.code} · {rollup.effectiveStatus}
-                              {rollup.openCount > 0 ? ` (${rollup.openCount})` : " ✓"}
-                            </text>
-                            <text x={anchor.x + 1.5} y={anchor.y * 0.6 + 6.4} fontSize="1.9" fontWeight="600" fill="#0F172A">
-                              {rm.roomName}
-                            </text>
-                          </g>
-                        );
-                      })}
+                            {iss.status}
+                          </span>
+                        </div>
+                        <div className="line-clamp-2 text-xs font-semibold text-bim-ink">{iss.title}</div>
+                        <div className="flex items-center justify-between gap-1 text-[10px] text-bim-ink3">
+                          <span className="truncate">{iss.assignee || "Unassigned"}</span>
+                          <span className="shrink-0">
+                            {iss.images.length > 0 ? `📷 ${iss.images.length}` : ""}
+                            {iss.level ? ` · ${iss.level}` : ""}
+                          </span>
+                        </div>
+                      </button>
+                    );
+                  })
+                )}
+              </div>
+            </aside>
 
-                      {floorIssues.map((iss, idx) => {
-                        const px = iss.pin2dXPct ?? 20 + idx * 14;
-                        const py = (iss.pin2dYPct ?? 35) * 0.6;
-                        const isSel = iss.id === selectedIssue?.id;
-                        const col = PIN_HEX[iss.status] ?? "#0F6CBD";
-                        return (
-                          <g
-                            key={iss.id}
-                            className="cursor-pointer"
-                            onClick={() => {
-                              setSelectedIssueId(iss.id);
-                              if (iss.roomId) setSelectedRoomId(iss.roomId);
-                              setDrawerMode("issue");
-                            }}
-                          >
-                            {isSel && (
-                              <circle
-                                cx={px}
-                                cy={py}
-                                r="3.2"
-                                fill="none"
-                                stroke="#0F6CBD"
-                                strokeWidth="0.45"
-                                strokeDasharray="0.7 0.5"
-                              />
-                            )}
-                            <circle cx={px} cy={py} r="2.2" fill={col} stroke="#FFF" strokeWidth="0.4" />
-                            <text x={px} y={py + 0.7} textAnchor="middle" fill="#FFF" fontSize="1.6" fontWeight="700">
-                              {iss.displayId.replace("ISSUE-", "#") || idx + 1}
-                            </text>
-                          </g>
-                        );
-                      })}
-                    </svg>
-                  </div>
-                </div>
-              ) : (
-                <div className="flex flex-1 flex-col justify-between bg-gradient-to-b from-[#DDE7F2] to-[#E2E8F0] p-4">
-                  <div className="flex items-center justify-between text-xs text-bim-ink2">
-                    <span className="rounded-full bg-bim-brandSoft px-2.5 py-0.5 font-bold text-bim-brandDark">
-                      {viewerTrack === "ifc_frag"
-                        ? "That Open (@thatopen/fragments) · Y-Up Adapter Ready"
-                        : "Autodesk APS Viewer (SVF2) · Z-Up Native"}
-                    </span>
-                    <span className="text-[11px]">
-                      {sectionBox ? "Section Box: ±3.0 m" : "Full Building View"}
-                    </span>
-                  </div>
-                  <svg viewBox="0 0 640 320" className="my-2 max-h-80 w-full">
-                    <polygon
-                      points="120,160 320,70 530,155 330,255"
-                      fill="rgba(255,255,255,0.8)"
-                      stroke={sectionBox ? "#0F6CBD" : "#94A3B8"}
-                      strokeWidth="2"
-                      strokeDasharray={sectionBox ? "6 4" : ""}
-                    />
-                    <line x1="170" y1="125" x2="465" y2="125" stroke="#475569" strokeWidth="16" opacity="0.75" />
-                    <line x1="210" y1="75" x2="395" y2="215" stroke="#0F6CBD" strokeWidth="9" />
-                    {floorIssues.slice(0, 6).map((iss, idx) => {
-                      const pts = [
-                        [295, 125],
-                        [235, 175],
-                        [360, 115],
-                        [445, 140],
-                        [470, 185],
-                        [350, 205],
-                      ][idx];
-                      const col = PIN_HEX[iss.status] ?? "#0F6CBD";
-                      const isSel = iss.id === selectedIssue?.id;
-                      return (
-                        <g
-                          key={iss.id}
-                          className="cursor-pointer"
-                          onClick={() => {
-                            setSelectedIssueId(iss.id);
-                            setDrawerMode("issue");
-                          }}
-                        >
-                          <line x1={pts[0]} y1={pts[1]} x2={pts[0]} y2={pts[1] - 32} stroke={col} strokeWidth="2.5" />
-                          {isSel && (
-                            <circle
-                              cx={pts[0]}
-                              cy={pts[1] - 42}
-                              r="19"
-                              fill="none"
-                              stroke="#0F6CBD"
-                              strokeWidth="2"
-                              strokeDasharray="4 2"
-                            />
-                          )}
-                          <circle cx={pts[0]} cy={pts[1] - 42} r="13" fill={col} stroke="#FFF" strokeWidth="2.5" />
-                          <text x={pts[0]} y={pts[1] - 38} textAnchor="middle" fill="#FFF" fontSize="9" fontWeight="700">
-                            {iss.displayId.replace("ISSUE-", "#") || idx + 1}
-                          </text>
-                        </g>
-                      );
-                    })}
-                  </svg>
-                  <div className="rounded border border-bim-line bg-white/90 px-3 py-1.5 text-[11px] text-bim-ink2">
-                    📍 <b>{selectedIssue?.displayId}</b> · CoordinateMode:{" "}
-                    <code>{selectedIssue?.coordinateMode}</code> · PinMeters:{" "}
-                    <code>
-                      ({selectedIssue?.pinMetersX ?? 0}m, {selectedIssue?.pinMetersY ?? 0}m, {selectedIssue?.pinMetersZ ?? 0}m)
-                    </code>
-                  </div>
-                </div>
-              )}
-            </section>
+            {/* CENTER PANEL: 2D ROOM PLANNER OR 3D TRACK A */}
+            {tab === "plan2d" ? (
+              <RoomPlannerCanvas
+                lang={lang}
+                isReadOnly={isReadOnly}
+                isImported={isImported}
+                activeFloor={activeFloor}
+                rooms={floorRooms}
+                issues={visibleIssues}
+                selectedRoomId={selectedRoom?.id ?? ""}
+                selectedIssueId={selectedIssue?.id ?? ""}
+                onlyOpenPins={onlyOpenPins}
+                uploadedPlanUrl={uploadedPlanUrl}
+                planOpacity={planOpacity}
+                lastModelName={lastSync?.sourceModelName}
+                onToggleOpenPins={() => setOnlyOpenPins(!onlyOpenPins)}
+                onUploadPlanImage={handleUploadPlanImage}
+                onClearPlanImage={() => setUploadedPlanUrl(null)}
+                onChangePlanOpacity={setPlanOpacity}
+                onSelectRoom={(rmId) => {
+                  setSelectedRoomId(rmId);
+                  setDrawerMode("room");
+                }}
+                onSelectIssue={(issId, rmId) => {
+                  setSelectedIssueId(issId);
+                  if (rmId) setSelectedRoomId(rmId);
+                  setDrawerMode("issue");
+                }}
+                onUpdateRoomPolygons={handleUpdateRoomPolygons}
+                onAddRoom={handleAddRoom}
+                onUpdateFloorScale={handleUpdateFloorScale}
+                onOpen3dView={() => setTab("view3d")}
+                onCut3dByRoom={(rmId) => {
+                  setActiveRoomCutId(rmId);
+                  setTab("view3d");
+                }}
+              />
+            ) : (
+              <TrackAViewport
+                lang={lang}
+                isReadOnly={isReadOnly}
+                issues={visibleIssues}
+                selectedIssue={selectedIssue}
+                selectedRoom={selectedRoom}
+                activeRoomCutId={activeRoomCutId}
+                originOffset={originOffset}
+                federatedModels={federatedModels}
+                onChangeOriginOffset={setOriginOffset}
+                onRegisterModel={handleRegisterModel}
+                onToggleModelVisible={(id) =>
+                  setFederatedModels((prev) =>
+                    prev.map((m) => (m.id === id ? { ...m, visible: !m.visible } : m))
+                  )
+                }
+                onSelectIssue={(issId) => {
+                  setSelectedIssueId(issId);
+                  setDrawerMode("issue");
+                }}
+                onCaptureAfter={(dataUrl) => {
+                  if (selectedIssue) handleAttachAfter(selectedIssue.id, dataUrl);
+                }}
+              />
+            )}
 
             {/* RIGHT DRAWER */}
-            <aside className="flex flex-col overflow-hidden rounded-lg border border-bim-line bg-bim-surface">
-              <div className="flex border-b border-bim-line bg-bim-surfaceAlt">
+            <aside className="flex flex-col overflow-hidden rounded-lg border border-bim-line bg-bim-surface lg:h-full">
+              <div className="flex shrink-0 border-b border-bim-line bg-bim-surfaceAlt">
                 <button
                   type="button"
                   onClick={() => setDrawerMode("issue")}
@@ -494,7 +715,7 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
                       : "border-transparent text-bim-ink2"
                   }`}
                 >
-                  📌 {isTH ? "รายละเอียด Issue" : "Issue Detail"} ({selectedIssue?.displayId})
+                  📌 {isTH ? "รายละเอียด Issue" : "Issue Detail"} ({selectedIssue?.displayId || "—"})
                 </button>
                 <button
                   type="button"
@@ -505,7 +726,7 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
                       : "border-transparent text-bim-ink2"
                   }`}
                 >
-                  🏠 {isTH ? "ห้อง & Checklist" : "Room & Checklist"} ({selectedRoom.code})
+                  🏠 {isTH ? "ห้อง & Checklist" : "Room & Checklist"} ({selectedRoom?.code ?? "—"})
                 </button>
               </div>
 
@@ -523,6 +744,11 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
                               🏠 {selectedIssue.roomId.toUpperCase()}
                             </span>
                           )}
+                          {selectedIssue.level && (
+                            <span className="rounded-full bg-bim-neutralSoft px-2 py-0.5 text-[10px] font-bold text-bim-ink2">
+                              📐 {selectedIssue.level}
+                            </span>
+                          )}
                         </div>
                         <span
                           className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
@@ -533,6 +759,11 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
                         </span>
                       </div>
                       <div className="text-sm font-bold text-bim-ink">{selectedIssue.title}</div>
+                      {selectedIssue.description && (
+                        <div className="mt-1 rounded bg-bim-surfaceAlt px-2 py-1.5 text-[11px] text-bim-ink2">
+                          {selectedIssue.description}
+                        </div>
+                      )}
                       <div className="mt-1 text-[11px] text-bim-ink2">
                         <b>Assignee:</b> {selectedIssue.assignee || "Unassigned"} ·{" "}
                         <b>Watchers:</b> {selectedIssue.watchers.join(", ") || "—"}
@@ -542,7 +773,7 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
                           {selectedIssue.elementRefs.map((el, i) => (
                             <span
                               key={i}
-                              className="rounded-full bg-bim-infoSoft px-2 py-0.5 text-[10px] font-bold text-bim-info"
+                              className="max-w-full truncate rounded-full bg-bim-infoSoft px-2 py-0.5 text-[10px] font-bold text-bim-info"
                             >
                               #{el.elementId} {el.model}
                             </span>
@@ -552,21 +783,23 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
                     </div>
 
                     <BeforeAfterWipe
+                      key={selectedIssue.id}
                       issueTitle={selectedIssue.title}
                       images={selectedIssue.images}
-                      canClose={selectedIssue.status !== "Closed"}
-                      onAttachAfter={(url) => handleAttachAfter(selectedIssue.id, url)}
-                      onApproveClose={() => handleApproveClose(selectedIssue.id)}
+                      canClose={!isReadOnly && selectedIssue.status !== "Closed"}
+                      isDemo={!isImported}
+                      onAttachAfter={(url) => !isReadOnly && handleAttachAfter(selectedIssue.id, url)}
+                      onApproveClose={() => !isReadOnly && handleApproveClose(selectedIssue.id)}
                       lang={lang}
                     />
 
                     <ActivityTimeline
                       entries={selectedIssue.timeline}
                       lang={lang}
-                      onPostComment={(txt) => handlePostComment(selectedIssue.id, txt)}
+                      onPostComment={(txt) => !isReadOnly && handlePostComment(selectedIssue.id, txt)}
                     />
                   </>
-                ) : (
+                ) : selectedRoom ? (
                   <>
                     <div>
                       <div className="mb-1 flex items-center justify-between gap-2">
@@ -575,14 +808,24 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
                         </span>
                         {(() => {
                           const ru = computeEffectiveRoomStatus(selectedRoom, issues);
+                          const readyToClear = RoomCore.canClear(selectedRoom);
                           return (
-                            <span
-                              className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
-                                STATUS_BADGE[ru.effectiveStatus] ?? "bg-bim-neutralSoft text-bim-ink2"
-                              }`}
-                            >
-                              {ru.effectiveStatus} {ru.openCount > 0 ? `(${ru.openCount} Open)` : "✓"}
-                            </span>
+                            <div className="flex items-center gap-1">
+                              <span
+                                className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                                  STATUS_BADGE[ru.effectiveStatus] ?? "bg-bim-neutralSoft text-bim-ink2"
+                                }`}
+                              >
+                                {ru.effectiveStatus} {ru.openCount > 0 ? `(${ru.openCount} Open)` : "✓"}
+                              </span>
+                              <span
+                                className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                                  readyToClear ? "bg-bim-successSoft text-bim-success" : "bg-bim-neutralSoft text-bim-ink3"
+                                }`}
+                              >
+                                {readyToClear ? "Clearance Gate ✓" : "Checklist Pending"}
+                              </span>
+                            </div>
                           );
                         })()}
                       </div>
@@ -628,13 +871,17 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
                     </div>
 
                     <div className="rounded-md border border-bim-line bg-bim-surface p-2.5">
-                      <div className="mb-1.5 text-[10px] font-bold uppercase text-bim-ink3">
-                        Inspection Checklist ({selectedRoom.checkItems.length})
+                      <div className="mb-1.5 flex items-center justify-between text-[10px] font-bold uppercase text-bim-ink3">
+                        <span>Inspection Checklist ({selectedRoom.checkItems.length})</span>
+                        <span>{isTH ? "คลิกป้ายสถานะเพื่อสลับ" : "Click status to cycle"}</span>
                       </div>
                       <div className="divide-y divide-bim-line">
                         {selectedRoom.checkItems.map((chk) => (
                           <div key={chk.id} className="flex items-start gap-2 py-1.5 text-xs">
-                            <span
+                            <button
+                              type="button"
+                              disabled={isReadOnly}
+                              onClick={() => handleCycleCheckStatus(selectedRoom.id, chk.id)}
                               className={`shrink-0 rounded-full px-2 py-0.5 text-[10px] font-bold ${
                                 chk.status === "Passed"
                                   ? "bg-bim-successSoft text-bim-success"
@@ -644,7 +891,7 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
                               }`}
                             >
                               {chk.status}
-                            </span>
+                            </button>
                             <div>
                               <div className="font-semibold text-bim-ink">{chk.text}</div>
                               <div className="text-[10.5px] text-bim-ink2">
@@ -654,8 +901,38 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
                           </div>
                         ))}
                       </div>
+                      {!isReadOnly && (
+                        <div className="mt-2 flex gap-1.5">
+                          <input
+                            type="text"
+                            value={newCheckText}
+                            onChange={(e) => setNewCheckText(e.target.value)}
+                            placeholder={isTH ? "เพิ่มหัวข้อตรวจ..." : "Add checklist item..."}
+                            className="h-7 flex-1 rounded border border-bim-lineStrong px-2 text-xs"
+                          />
+                          <button
+                            type="button"
+                            onClick={() => handleAddCheckItem(selectedRoom.id)}
+                            className="h-7 rounded bg-bim-brand px-2.5 text-xs font-semibold text-white"
+                          >
+                            + Add
+                          </button>
+                        </div>
+                      )}
                     </div>
                   </>
+                ) : (
+                  <div className="rounded-md border border-bim-line bg-bim-surfaceAlt p-4 text-center text-xs text-bim-ink2">
+                    <div className="mb-1 text-base">🏠</div>
+                    <div className="font-bold text-bim-ink">
+                      {isTH ? "ยังไม่มีข้อมูลขอบเขตห้อง (Polygon)" : "No room boundaries loaded yet"}
+                    </div>
+                    <p className="mt-1 text-[11px] text-bim-ink3">
+                      {isTH
+                        ? "นำเข้า GAS JSON จาก D:\\BIM Room Clash Planner หรือวาดห้องบนแปลน 2D ได้ทันที"
+                        : "Import GAS JSON or draw room polygons directly on the 2D Planner."}
+                    </p>
+                  </div>
                 )}
               </div>
             </aside>
@@ -663,89 +940,79 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
         )}
 
         {tab === "schedule" && (
-          <div className="overflow-hidden rounded-lg border border-bim-line bg-bim-surface">
-            <div className="border-b border-bim-line bg-bim-surfaceAlt px-4 py-2.5 text-xs font-bold text-bim-ink">
-              {isTH ? "ตารางสรุปความพร้อมห้อง & สถานะ BIM Issue อัตโนมัติ" : "Room Clearance Schedule (Auto-Rollup)"}
-            </div>
-            <div className="overflow-x-auto">
-              <table className="w-full border-collapse text-left text-xs">
-                <thead>
-                  <tr className="bg-[#1E3A5F] text-[11px] font-bold text-white">
-                    <th className="px-3 py-2">Room</th>
-                    <th className="px-3 py-2">Name</th>
-                    <th className="px-3 py-2">Zone</th>
-                    <th className="px-3 py-2">Linked Issues</th>
-                    <th className="px-3 py-2">Effective Status</th>
-                    <th className="px-3 py-2">Action</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {DEMO_ROOMS.map((rm, idx) => {
-                    const ru = computeEffectiveRoomStatus(rm, issues);
-                    return (
-                      <tr key={rm.id} className={idx % 2 === 1 ? "bg-bim-rowAlt" : "bg-bim-surface"}>
-                        <td className="border-b border-bim-line px-3 py-2 font-bold">{rm.code}</td>
-                        <td className="border-b border-bim-line px-3 py-2">{rm.roomName}</td>
-                        <td className="border-b border-bim-line px-3 py-2">{rm.zone}</td>
-                        <td className="border-b border-bim-line px-3 py-2">
-                          {ru.openCount > 0 ? (
-                            <span className="rounded-full bg-bim-dangerSoft px-2 py-0.5 text-[10px] font-bold text-bim-danger">
-                              {ru.openCount} Open
-                            </span>
-                          ) : (
-                            <span className="rounded-full bg-bim-successSoft px-2 py-0.5 text-[10px] font-bold text-bim-success">
-                              0 Open
-                            </span>
-                          )}{" "}
-                          <span className="text-bim-ink3">({ru.totalCount} total)</span>
-                        </td>
-                        <td className="border-b border-bim-line px-3 py-2">
-                          <span
-                            className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
-                              STATUS_BADGE[ru.effectiveStatus] ?? "bg-bim-neutralSoft text-bim-ink2"
-                            }`}
-                          >
-                            {ru.effectiveStatus}
-                          </span>
-                        </td>
-                        <td className="border-b border-bim-line px-3 py-2">
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setSelectedRoomId(rm.id);
-                              setDrawerMode("room");
-                              setTab("plan2d");
-                            }}
-                            className="rounded border border-bim-lineStrong px-2 py-1 text-[11px] font-semibold hover:bg-bim-surfaceAlt"
-                          >
-                            {isTH ? "เปิดบนแปลน 2D" : "Open Plan"}
-                          </button>
-                        </td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-            </div>
-          </div>
+          <ModelingSchedulePanel
+            lang={lang}
+            isReadOnly={isReadOnly}
+            rooms={rooms}
+            onUpdateRoomSchedule={(roomId, patch) =>
+              setRooms((prev) =>
+                prev.map((r) =>
+                  r.id === roomId ? { ...r, schedule: { ...r.schedule, ...patch } } : r
+                )
+              )
+            }
+            onOpenRoomInPlan={(rmId) => {
+              setWorkspaceMode("demo");
+              setSelectedRoomId(rmId);
+              setDrawerMode("room");
+              setTab("plan2d");
+            }}
+          />
+        )}
+
+        {tab === "report" && (
+          <ClearanceReportPanel
+            lang={lang}
+            projectCode={projectCode}
+            projectName={projectName}
+            rooms={rooms}
+            issues={visibleIssues}
+            onInspectIssue={(issId) => {
+              setSelectedIssueId(issId);
+              setDrawerMode("issue");
+              setTab("plan2d");
+            }}
+          />
         )}
 
         {tab === "sync" && (
           <div className="grid grid-cols-1 gap-3 lg:grid-cols-2">
             <div className="rounded-lg border border-bim-line bg-bim-surface p-4">
               <h2 className="text-sm font-bold text-bim-ink">
-                {isTH ? "นำเข้าแพ็กเกจ .bimsync จาก Navisworks / Revit" : "Import .bimsync Package (Navisworks / Revit)"}
+                {isTH ? "Two-Way Sync (.bimsync) & GAS Room Planner Import" : "Two-Way .bimsync & GAS JSON Import"}
               </h2>
               <p className="mt-1 text-xs text-bim-ink2">
                 {isTH
-                  ? "เลือกไฟล์ .bimsync เพื่อทดสอบอ่าน Issue, พิกัด 3D, ElementRefs, ภาพ Before/After และ team_directory.json บนหน้าเว็บทันที"
-                  : "Select any .bimsync archive exported from BIM Issue Manager v3.x to inspect live Issues, Before/After images, and Team Directory."}
+                  ? "รองรับทั้งนำเข้า/ส่งออกแพ็กเกจ .bimsync เพื่อแลกเปลี่ยน Issue + รูป Before/After กับ Navisworks/Revit และนำเข้าไฟล์ JSON จาก D:\\BIM Room Clash Planner"
+                  : "Import/export .bimsync archives with Navisworks/Revit and import D:\\BIM Room Clash Planner JSON exports."}
               </p>
 
-              <label className="mt-3 inline-flex cursor-pointer items-center gap-2 rounded-md bg-bim-brand px-3.5 py-2 text-xs font-semibold text-white hover:bg-bim-brandDark">
-                📦 {isTH ? "เลือกไฟล์ .bimsync..." : "Choose .bimsync file..."}
-                <input type="file" accept=".bimsync,.zip" className="hidden" onChange={handleImportBimsync} />
-              </label>
+              <div className="mt-3 flex flex-wrap items-center gap-2">
+                <label className="inline-flex cursor-pointer items-center gap-2 rounded-md bg-bim-brand px-3.5 py-2 text-xs font-semibold text-white hover:bg-bim-brandDark">
+                  📦 {isTH ? "นำเข้า .bimsync..." : "Import .bimsync..."}
+                  <input type="file" accept=".bimsync,.zip" className="hidden" onChange={handleImportBimsync} />
+                </label>
+                <button
+                  type="button"
+                  onClick={handleExportBimsync}
+                  className="rounded-md border border-bim-brand bg-bim-brandSoft px-3.5 py-2 text-xs font-semibold text-bim-brandDark hover:bg-bim-brand hover:text-white"
+                >
+                  📤 {isTH ? "ส่งออก .bimsync (กลับเข้า BIM)" : "Export .bimsync"}
+                </button>
+                <label className="inline-flex cursor-pointer items-center gap-2 rounded-md border border-bim-lineStrong bg-bim-surface px-3.5 py-2 text-xs font-semibold text-bim-ink hover:bg-bim-surfaceAlt">
+                  📥 {isTH ? "นำเข้า GAS JSON..." : "Import GAS JSON..."}
+                  <input type="file" accept=".json" className="hidden" onChange={handleImportGasJson} />
+                </label>
+                {isImported && (
+                  <button
+                    type="button"
+                    onClick={handleResetDemo}
+                    className="rounded-md border border-bim-lineStrong bg-bim-surface px-3 py-2 text-xs font-semibold text-bim-ink2 hover:bg-bim-surfaceAlt"
+                  >
+                    ↺ {isTH ? "กลับสู่ Demo Workspace" : "Reset to Demo"}
+                  </button>
+                )}
+              </div>
 
               {syncError && (
                 <div className="mt-3 rounded border border-bim-danger/30 bg-bim-dangerSoft p-2.5 text-xs text-bim-danger">

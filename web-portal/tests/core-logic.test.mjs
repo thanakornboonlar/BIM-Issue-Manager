@@ -6,6 +6,7 @@ import { fileURLToPath } from "node:url";
 import { createRequire } from "node:module";
 import JSZip from "jszip";
 import { XMLParser } from "fast-xml-parser";
+import ts from "typescript";
 
 const require = createRequire(import.meta.url);
 const RoomCore = require("../src/lib/room-core.js");
@@ -139,3 +140,261 @@ test("Unified Supabase SQL migration contains core tables and room clearance vie
     assert.ok(sql.includes(snippet), `Missing expected SQL snippet: ${snippet}`);
   }
 });
+
+function loadTsModule(relPath, extraMocks = {}) {
+  const fullPath = path.join(rootDir, relPath);
+  const src = fs.readFileSync(fullPath, "utf8");
+  const { outputText } = ts.transpileModule(src, {
+    compilerOptions: {
+      module: ts.ModuleKind.CommonJS,
+      target: ts.ScriptTarget.ES2022,
+      esModuleInterop: true,
+    },
+  });
+  const mod = { exports: {} };
+  const customRequire = (spec) => {
+    if (spec in extraMocks) return extraMocks[spec];
+    return require(spec);
+  };
+  const fn = new Function("exports", "require", "module", outputText);
+  fn(mod.exports, customRequire, mod);
+  return mod.exports;
+}
+
+const spatialLink = loadTsModule("src/lib/spatial-link.ts", { "./types": {}, "./room-core": RoomCore });
+const bimsyncParser = loadTsModule("src/lib/bimsync-parser.ts", {
+  "./spatial-link": spatialLink,
+  "./types": {},
+});
+const coord3d = loadTsModule("src/lib/coord-3d.ts", { "./types": {} });
+const bimsyncExporter = loadTsModule("src/lib/bimsync-exporter.ts", { "./types": {} });
+const gasImport = loadTsModule("src/lib/gas-import.ts", { "./room-core": RoomCore, "./types": {} });
+
+test("projectMetersToPlanPct returns null for out-of-bounds real-world coordinates instead of clamping to (100,100)", () => {
+  const calib = spatialLink.computeTwoPointCalibration(
+    { metersX: 0, metersY: 24, pctX: 0, pctY: 0 },
+    { metersX: 40, metersY: 0, pctX: 100, pctY: 100 }
+  );
+
+  // Valid in-bounds coordinate works normally
+  const inside = spatialLink.projectMetersToPlanPct(20, 12, calib);
+  assert.deepEqual(inside, { xPct: 50, yPct: 50 });
+
+  // Far-away real-world model coordinate should return null (not clamp to 100,100)
+  const farAway = spatialLink.projectMetersToPlanPct(120, 85, calib);
+  assert.equal(farAway, null);
+});
+
+test("autoFitIssueCoordinateBounds spreads real-world issues within 8..92% with higher Y mapped closer to top (North up)", () => {
+  const sampleIssues = [
+    { id: "a", pinMetersX: 100, pinMetersY: 200 },
+    { id: "b", pinMetersX: 150, pinMetersY: 260 },
+    { id: "c", pinMetersX: 125, pinMetersY: 230 },
+    { id: "no-coords" },
+  ];
+
+  const { bounds, positions } = spatialLink.autoFitIssueCoordinateBounds(sampleIssues);
+  assert.ok(bounds);
+  assert.equal(bounds.mappedCount, 3);
+  assert.equal(bounds.minX, 100);
+  assert.equal(bounds.maxX, 150);
+
+  const posA = positions.get("a");
+  const posB = positions.get("b");
+  const posC = positions.get("c");
+  assert.ok(posA && posB && posC);
+  assert.equal(positions.has("no-coords"), false);
+
+  for (const p of [posA, posB, posC]) {
+    assert.ok(p.xPct >= 8 && p.xPct <= 92, `xPct out of range: ${p.xPct}`);
+    assert.ok(p.yPct >= 8 && p.yPct <= 92, `yPct out of range: ${p.yPct}`);
+  }
+  assert.ok(posB.xPct > posA.xPct, "Higher X should be further right");
+  assert.ok(posB.yPct < posA.yPct, "Higher Y (North) should have smaller SVG yPct (higher on plan)");
+});
+
+test("parseBimsyncArchive deduplicates Comment history entries and sorts images by order", async () => {
+  const manifestXml = `<?xml version="1.0" encoding="utf-8"?>
+<BimSyncPackage PackageId="pkg-1" SourceModelName="INTEQC_PROJECT.rvt" SourceHostApp="Revit" CoordinateMode="Shared">
+  <Issues>
+    <Issue id="iss-1" displayId="ISSUE-030">
+      <Title>โครงปรับโคลง ไม่มียัพพอร์ท ติดตั้ง</Title>
+      <Status>Open</Status>
+      <Priority>High</Priority>
+      <Assignee>Thanakorn Boonlar</Assignee>
+      <PinMetersX>45.2</PinMetersX>
+      <PinMetersY>18.7</PinMetersY>
+      <PinMetersZ>3.5</PinMetersZ>
+      <Images>
+        <Image id="img-2" path="media/shot2.png" order="2" role="" />
+        <Image id="img-0" path="media/shot0.png" order="0" role="Before" />
+      </Images>
+      <Comments>
+        <Comment id="c-1" author="Thanakorn Boonlar" createdAtUtc="2026-12-02T08:50:00Z">@Thanakorn PC. อยู่ตำแหน่งไหน</Comment>
+      </Comments>
+      <History>
+        <Entry id="h-1" action="Updated" actor="Thanakorn Boonlar" occurredAtUtc="2026-12-02T08:50:00Z">
+          <Change field="Comment" old="" new="@Thanakorn PC. อยู่ตำแหน่งไหน" />
+          <Change field="Assignee" old="" new="Thanakorn Boonlar" />
+        </Entry>
+      </History>
+    </Issue>
+  </Issues>
+</BimSyncPackage>`;
+
+  const zip = new JSZip();
+  zip.file("sync-manifest.xml", manifestXml);
+  zip.file("media/shot0.png", Buffer.from([137, 80, 78, 71]));
+  zip.file("media/shot2.png", Buffer.from([137, 80, 78, 71]));
+
+  const buffer = await zip.generateAsync({ type: "uint8array" });
+  const result = await bimsyncParser.parseBimsyncArchive(buffer, [], [], false);
+
+  assert.equal(result.issues.length, 1);
+  const iss = result.issues[0];
+  assert.equal(iss.images[0].id, "img-0");
+  assert.equal(iss.images[1].id, "img-2");
+  // Comment entry + Assignee UPDATE entry only (duplicate Comment UPDATE dropped)
+  assert.equal(iss.timeline.filter((t) => t.category === "COMMENT").length, 1);
+  assert.equal(iss.timeline.filter((t) => t.fieldName === "Comment").length, 0);
+  assert.equal(iss.timeline.filter((t) => t.fieldName === "Assignee").length, 1);
+  assert.equal(iss.timeline.find((t) => t.fieldName === "Assignee")?.previousValue, undefined);
+});
+
+test("SQL migration 002 defines Auth/RLS, share links, and federated 3D columns", () => {
+  const sqlPath = path.join(rootDir, "supabase", "migrations", "002_auth_federated_3d_and_room_parity.sql");
+  const sql = fs.readFileSync(sqlPath, "utf8");
+  for (const snippet of [
+    "CREATE TABLE IF NOT EXISTS project_members",
+    "CREATE TABLE IF NOT EXISTS project_share_links",
+    "file_hash",
+    "version_tag",
+    "ENABLE ROW LEVEL SECURITY",
+    "fn_user_has_project_access",
+  ]) {
+    assert.ok(sql.includes(snippet), `Missing expected SQL snippet in 002: ${snippet}`);
+  }
+});
+
+test("coord-3d transforms Z-Up BIM meters to Y-Up Three.js and back cleanly with offset and rotation", () => {
+  const origin = { x: 100, y: 200, z: 5, rotDeg: 35 };
+  const pin = { x: 142.65, y: 218.4, z: 8.15 };
+  const threePt = coord3d.bimMetersToThree(pin, origin);
+  assert.equal(threePt.y, 3.15);
+
+  const restored = coord3d.threeToBimMeters(threePt, origin);
+  assert.ok(Math.abs(restored.x - pin.x) < 0.002);
+  assert.ok(Math.abs(restored.y - pin.y) < 0.002);
+  assert.ok(Math.abs(restored.z - pin.z) < 0.002);
+});
+
+test("Two-Way .bimsync export -> import round-trips issues, After PNG, timeline, and team directory", async () => {
+  const pngDataUrl =
+    "data:image/png;base64," + Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]).toString("base64");
+  const sampleIssues = [
+    {
+      id: "iss-roundtrip-1",
+      displayId: "ISSUE-099",
+      title: "Duct vs Beam Clash",
+      description: "Shift duct down 120mm",
+      status: "InReview",
+      priority: "High",
+      assignee: "Somchai K.",
+      watchers: ["Thanakorn Boonlar"],
+      level: "Level 02",
+      location: "Grid B-4",
+      rootCause: "Coordination",
+      isPublished: true,
+      coordinateMode: "Shared",
+      pinMetersX: 12.5,
+      pinMetersY: 8.2,
+      pinMetersZ: 3.1,
+      elementRefs: [{ role: "Primary", model: "MEP.rvt", elementId: 90210 }],
+      images: [
+        {
+          id: "img-after-1",
+          imageRole: "After",
+          displayOrder: 0,
+          createdAtUtc: "2026-12-02T10:00:00Z",
+          dataUrl: pngDataUrl,
+        },
+      ],
+      timeline: [
+        {
+          id: "c-10",
+          kind: "CommentAdded",
+          category: "COMMENT",
+          actor: "Somchai K.",
+          occurredAtUtc: "2026-12-02T10:05:00Z",
+          commentBody: "@Thanakorn Verified in 3D Track A",
+        },
+      ],
+      createdBy: "Navisworks",
+      updatedBy: "Somchai K.",
+      updatedAtUtc: "2026-12-02T10:05:00Z",
+    },
+  ];
+  const sampleTeam = [
+    {
+      displayName: "Thanakorn Boonlar",
+      email: "thanakorn@bim.local",
+      role: "BIM Coordinator",
+      department: "BIM",
+      disciplineCode: "BIM",
+      isAdmin: true,
+    },
+  ];
+
+  const bytes = await bimsyncExporter.exportBimsyncArchive(
+    sampleIssues,
+    { sourceModelName: "INTEQC_FED.nwd" },
+    sampleTeam
+  );
+  const parsed = await bimsyncParser.parseBimsyncArchive(bytes, [], [], true);
+
+  assert.equal(parsed.issues.length, 1);
+  assert.equal(parsed.issues[0].displayId, "ISSUE-099");
+  assert.equal(parsed.issues[0].status, "InReview");
+  assert.equal(parsed.issues[0].images.length, 1);
+  assert.equal(parsed.issues[0].images[0].imageRole, "After");
+  assert.ok(parsed.issues[0].images[0].dataUrl?.startsWith("data:image/png;base64,"));
+  assert.equal(parsed.issues[0].timeline[0].commentBody, "@Thanakorn Verified in 3D Track A");
+  assert.equal(parsed.teamMembers.length, 1);
+});
+
+test("parseGasRoomPlannerJson parses GAS v3.2.0 export and validates geometry/schedule via RoomCore", () => {
+  const sampleGasExport = JSON.stringify({
+    project: { ProjectCode: "PRJ-GAS", ProjectName: "GAS Tower" },
+    floors: [
+      {
+        FloorID: "fl-1",
+        FloorCode: "L01",
+        FloorName: "Level 01",
+        ScaleJSON: JSON.stringify({ widthM: 50, aspect: 1.5 }),
+      },
+    ],
+    rooms: [
+      {
+        RoomID: "rm-1",
+        FloorID: "fl-1",
+        Code: "RM-101",
+        RoomName: "Lobby Lounge",
+        Zone: "CIRC",
+        Status: "Pending",
+        PolygonsJSON: JSON.stringify([[{ x: 10, y: 10 }, { x: 30, y: 10 }, { x: 30, y: 30 }, { x: 10, y: 30 }]]),
+        CheckItemsJSON: JSON.stringify([{ id: "c1", text: "Check ceiling", status: "Passed", note: "OK" }]),
+        ScheduleJSON: JSON.stringify({ assignee: "Wichai", startDate: "2026-11-20", dueDate: "2026-12-05", progress: 80, discipline: "AR" }),
+      },
+    ],
+  });
+
+  const res = gasImport.parseGasRoomPlannerJson(sampleGasExport);
+  assert.equal(res.projectCode, "PRJ-GAS");
+  assert.equal(res.floors.length, 1);
+  assert.equal(res.rooms.length, 1);
+  assert.equal(res.rooms[0].code, "RM-101");
+  assert.equal(res.rooms[0].schedule?.progress, 80);
+  assert.ok((res.rooms[0].areaSqm ?? 0) > 0);
+});
+
+

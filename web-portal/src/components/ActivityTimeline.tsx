@@ -61,6 +61,18 @@ const CAT_STYLES: Record<
   },
 };
 
+function formatTimestamp(iso: string): string {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) {
+    return iso.slice(11, 16) || "Now";
+  }
+  const dd = String(d.getDate()).padStart(2, "0");
+  const mm = String(d.getMonth() + 1).padStart(2, "0");
+  const hh = String(d.getHours()).padStart(2, "0");
+  const min = String(d.getMinutes()).padStart(2, "0");
+  return `${dd}/${mm} ${hh}:${min}`;
+}
+
 export function ActivityTimeline({ entries, lang, onPostComment }: ActivityTimelineProps) {
   const [filter, setFilter] = useState<"all" | "comments" | "changes">("all");
   const [draft, setDraft] = useState("");
@@ -117,7 +129,7 @@ export function ActivityTimeline({ entries, lang, onPostComment }: ActivityTimel
       <div className="space-y-1.5">
         {visible.map((ev) => {
           const st = CAT_STYLES[ev.category];
-          const timeText = ev.occurredAtUtc.slice(11, 16) || "Now";
+          const timeText = formatTimestamp(ev.occurredAtUtc);
           return (
             <div key={ev.id} className={`rounded border border-l-[3px] p-2 ${st.border} ${st.bg}`}>
               <div className="flex items-start justify-between gap-2">
@@ -135,8 +147,21 @@ export function ActivityTimeline({ entries, lang, onPostComment }: ActivityTimel
                     )}
                     {ev.category === "UPDATE" && (
                       <span>
-                        {ev.fieldName}: <span className="line-through text-bim-ink3">{ev.previousValue || "Unassigned"}</span> →{" "}
-                        <span className="rounded bg-bim-brandSoft px-1 font-bold text-bim-brandDark">{ev.newValue}</span>
+                        {ev.fieldName}:{" "}
+                        {ev.previousValue ? (
+                          <>
+                            <span className="line-through text-bim-ink3">{ev.previousValue}</span> →{" "}
+                          </>
+                        ) : ev.fieldName?.toLowerCase() === "assignee" ? (
+                          <>
+                            <span className="line-through text-bim-ink3">Unassigned</span> →{" "}
+                          </>
+                        ) : null}
+                        {ev.newValue ? (
+                          <span className="rounded bg-bim-brandSoft px-1 font-bold text-bim-brandDark">{ev.newValue}</span>
+                        ) : (
+                          <span className="italic text-bim-ink3">({isTH ? "ลบออก" : "cleared"})</span>
+                        )}
                       </span>
                     )}
                     {ev.category === "MEDIA" && (isTH ? "แนบรูปภาพ / Viewpoint ล่าสุด" : `Media updated (${ev.fieldName || "Images"})`)}

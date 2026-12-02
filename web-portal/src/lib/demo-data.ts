@@ -16,6 +16,7 @@ export const DEMO_FLOORS: FloorModel[] = [
     floorCode: "L02",
     floorName: "Level 02 — ICU & MEP Zone A",
     elevationMeters: 4.5,
+    scale: { widthM: 54.0, aspect: 1.613, unit: "m" },
     viewerTrack: "ifc_frag",
     modelAssetName: "TowerB_L02_Combined.frag (4.2 MB)",
     planCalibration: {
@@ -73,6 +74,7 @@ export const DEMO_ROOMS: RoomModel[] = [
       { id: "chk-3", text: "Confirm medical gas outlet wall height", status: "Pending", assignee: "Wichai R." },
     ],
     review: { source: "manual", status: "verified", evidence: "Polygon synced from GAS v3.1.0 by Thanakorn Boonlar" },
+    schedule: { assignee: "Somchai K.", startDate: "2026-11-22", dueDate: "2026-12-06", progress: 65, discipline: "MEP" },
   },
   {
     id: "rm-202",
@@ -96,6 +98,7 @@ export const DEMO_ROOMS: RoomModel[] = [
       { id: "chk-4", text: "Ceiling grid vs sprinkler drop alignment", status: "Passed", assignee: "Somchai K.", note: "After photo attached", evidence: "ISSUE-018" },
       { id: "chk-5", text: "Data tray clearance above acoustic ceiling", status: "Passed", assignee: "Somchai K.", note: "Ready for approval", evidence: "ISSUE-018" },
     ],
+    schedule: { assignee: "Wichai R.", startDate: "2026-11-20", dueDate: "2026-12-03", progress: 90, discipline: "AR" },
   },
   {
     id: "rm-203",
@@ -118,6 +121,7 @@ export const DEMO_ROOMS: RoomModel[] = [
     checkItems: [
       { id: "chk-6", text: "Pipe riser penetration through shear wall", status: "Issue", assignee: "Nattapong S.", note: "ISSUE-021 sleeve pending" },
     ],
+    schedule: { assignee: "Nattapong S.", startDate: "2026-11-26", dueDate: "2026-12-12", progress: 45, discipline: "ST" },
   },
   {
     id: "rm-204",
@@ -140,6 +144,7 @@ export const DEMO_ROOMS: RoomModel[] = [
     checkItems: [
       { id: "chk-7", text: "Corridor MEP rack coordination complete", status: "Passed", assignee: "Thanakorn Boonlar", note: "All clashes closed", evidence: "Navisworks v3.6.1.0" },
     ],
+    schedule: { assignee: "Thanakorn Boonlar", startDate: "2026-11-19", dueDate: "2026-11-30", progress: 100, discipline: "MEP" },
   },
   {
     id: "rm-205",
@@ -162,6 +167,7 @@ export const DEMO_ROOMS: RoomModel[] = [
     checkItems: [
       { id: "chk-8", text: "Zero wet piping above MDB panels", status: "Passed", assignee: "Somchai K.", note: "Verified Navisworks & Revit", evidence: "ISSUE-024" },
     ],
+    schedule: { assignee: "Somchai K.", startDate: "2026-11-21", dueDate: "2026-12-01", progress: 100, discipline: "MEP" },
   },
 ];
 
