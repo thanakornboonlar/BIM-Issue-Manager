@@ -19,12 +19,36 @@ import type {
   RoomModel,
 } from "@/lib/types";
 import { ActivityTimeline } from "./ActivityTimeline";
+import { AuthSignInScreen } from "./AuthSignInScreen";
 import { BeforeAfterWipe } from "./BeforeAfterWipe";
 import { BuildingSelectorPanel } from "./BuildingSelectorPanel";
 import { ClearanceReportPanel } from "./ClearanceReportPanel";
 import { ModelingSchedulePanel } from "./ModelingSchedulePanel";
 import { ProjectHubPanel } from "./ProjectHubPanel";
+import { ProjectMembersModal } from "./ProjectMembersModal";
 import { RoomPlannerCanvas } from "./RoomPlannerCanvas";
+import { createBrowserSupabase } from "@/lib/supabase";
+import {
+  BUILTIN_SUPER_ADMIN_EMAILS,
+  canCreateProject,
+  canDeleteProject,
+  canEditProjectContent,
+  canManageBuildingsOrModels,
+  canManageProjectMembers,
+  canRemoveOrDemoteMember,
+  canRemoveSuperAdmin,
+  createInitialProjectMembers,
+  filterAccessibleProjects,
+  getInitials,
+  inferEmailProviderHint,
+  isBuiltInSuperAdminEmail,
+  normalizeEmail,
+  resolveUserProjectRole,
+  type AuthUserSession,
+  type GuestShareLinkRecord,
+  type ProjectMemberRecord,
+  type ProjectRole,
+} from "@/lib/auth-rbac";
 
 const TrackAViewport = dynamic(() => import("./TrackAViewport"), {
   ssr: false,
@@ -98,6 +122,27 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
   const [lang, setLang] = useState<"th" | "en">("th");
   const [isReadOnly, setIsReadOnly] = useState(false);
 
+  // Auth + Option A RBAC state (Global Super Admin + Project TeamAdmin / Assignee / Watcher)
+  const [authUser, setAuthUser] = useState<AuthUserSession | null>(null);
+  const [authChecked, setAuthChecked] = useState<boolean>(!supabaseReady);
+  const [projectMembers, setProjectMembers] = useState<ProjectMemberRecord[]>(() =>
+    createInitialProjectMembers(DEMO_PROJECT.id)
+  );
+  const [superAdminEmails, setSuperAdminEmails] = useState<string[]>([...BUILTIN_SUPER_ADMIN_EMAILS]);
+  const [shareLinks, setShareLinks] = useState<GuestShareLinkRecord[]>([
+    {
+      id: "sl-demo-1",
+      projectId: DEMO_PROJECT.id,
+      token: "hb02-view-demo",
+      label: "Weekly Coordination Review (Read-Only)",
+      expiresAtUtc: "2026-12-31T23:59:59Z",
+      isActive: true,
+    },
+  ]);
+  const [membersModalOpen, setMembersModalOpen] = useState(false);
+  const [membersModalProjectId, setMembersModalProjectId] = useState<string>(DEMO_PROJECT.id);
+  const [userMenuOpen, setUserMenuOpen] = useState(false);
+
   // 3-Level Navigation: 'hub' (Projects) -> 'buildings' (Building Selector) -> 'workspace' (Active Building)
   const [viewLevel, setViewLevel] = useState<"hub" | "buildings" | "workspace">("hub");
   const [wsTab, setWsTab] = useState<"plan2d" | "view3d" | "schedule" | "report" | "sync">("plan2d");
@@ -119,10 +164,41 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
   const [newCheckText, setNewCheckText] = useState("");
   const [syncError, setSyncError] = useState("");
 
-  const activeProject = useMemo(
-    () => projects.find((p) => p.id === activeProjectId) ?? projects[0],
-    [projects, activeProjectId]
+  const accessibleProjects = useMemo(
+    () => filterAccessibleProjects(projects, authUser, projectMembers, isReadOnly),
+    [projects, authUser, projectMembers, isReadOnly]
   );
+
+  const activeProject = useMemo(
+    () =>
+      accessibleProjects.find((p) => p.id === activeProjectId) ??
+      accessibleProjects[0] ??
+      projects[0],
+    [accessibleProjects, projects, activeProjectId]
+  );
+
+  const userRoleByProject = useMemo(() => {
+    const map: Record<string, string> = {};
+    for (const p of projects) {
+      if (isReadOnly) {
+        map[p.id] = "GuestReadOnly";
+      } else if (authUser?.isDemo) {
+        map[p.id] = "SuperAdmin";
+      } else {
+        const r = resolveUserProjectRole(authUser, p.id, projectMembers);
+        if (r) map[p.id] = r;
+      }
+    }
+    return map;
+  }, [projects, authUser, projectMembers, isReadOnly]);
+
+  const effectiveCanCreateProject = !isReadOnly && canCreateProject(authUser);
+  const effectiveCanManageBuildings =
+    !isReadOnly && (Boolean(authUser?.isDemo) || canManageBuildingsOrModels(authUser, activeProject.id, projectMembers));
+  const effectiveCanManageMembers =
+    !isReadOnly && (Boolean(authUser?.isDemo) || canManageProjectMembers(authUser, activeProject.id, projectMembers));
+  const effectiveReadOnly =
+    isReadOnly || (!Boolean(authUser?.isDemo) && !canEditProjectContent(authUser, activeProject.id, projectMembers));
 
   const activeBuilding = useMemo<BuildingWorkspace | null>(
     () =>
@@ -163,6 +239,112 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
       setViewLevel("buildings");
     }
   }, []);
+
+  // Hydrate Supabase Auth session + Option A Super Admin / Project Memberships
+  useEffect(() => {
+    if (!supabaseReady) {
+      setAuthChecked(true);
+      return;
+    }
+
+    const supabase = createBrowserSupabase();
+    if (!supabase) {
+      setAuthChecked(true);
+      return;
+    }
+
+    let cancelled = false;
+
+    const syncSession = async (accessToken: string | null, fallbackUser?: {
+      id: string;
+      email?: string;
+      user_metadata?: Record<string, unknown>;
+      app_metadata?: Record<string, unknown>;
+    } | null) => {
+      if (!accessToken || !fallbackUser) {
+        if (!cancelled) {
+          setAuthUser(null);
+          setAuthChecked(true);
+        }
+        return;
+      }
+
+      try {
+        const res = await fetch("/api/auth/context", {
+          headers: { Authorization: `Bearer ${accessToken}` },
+        });
+        if (res.ok) {
+          const data = (await res.json()) as {
+            configured: boolean;
+            user?: AuthUserSession;
+            isSuperAdmin?: boolean;
+            superAdmins?: string[];
+            memberships?: Array<{
+              id: string;
+              project_id: string;
+              email: string;
+              role: ProjectRole;
+              user_id?: string | null;
+            }>;
+          };
+          if (!cancelled && data.user) {
+            setAuthUser(data.user);
+            if (Array.isArray(data.superAdmins) && data.superAdmins.length > 0) {
+              setSuperAdminEmails(data.superAdmins);
+            }
+            if (Array.isArray(data.memberships) && data.memberships.length > 0) {
+              setProjectMembers(
+                data.memberships.map((m) => ({
+                  id: String(m.id),
+                  projectId: String(m.project_id),
+                  email: String(m.email),
+                  displayName: String(m.email).split("@")[0],
+                  providerHint: inferEmailProviderHint(String(m.email)),
+                  role: m.role,
+                  status: m.user_id ? "Active" : "Invited",
+                  userId: m.user_id ?? null,
+                }))
+              );
+            }
+            setAuthChecked(true);
+            return;
+          }
+        }
+      } catch {
+        // fallback below
+      }
+
+      if (!cancelled) {
+        const em = normalizeEmail(fallbackUser.email ?? "");
+        const providerRaw = String(fallbackUser.app_metadata?.provider ?? "google");
+        const provider = providerRaw === "azure" ? "azure" : "google";
+        setAuthUser({
+          id: fallbackUser.id,
+          email: em,
+          displayName: String(
+            fallbackUser.user_metadata?.full_name || fallbackUser.user_metadata?.name || em.split("@")[0] || "BIM User"
+          ),
+          provider,
+          providerLabel: provider === "azure" ? "Microsoft / M365" : "Google / Gmail",
+          isSuperAdmin: isBuiltInSuperAdminEmail(em) || superAdminEmails.includes(em),
+        });
+        setAuthChecked(true);
+      }
+    };
+
+    void supabase.auth.getSession().then(({ data }) => {
+      void syncSession(data.session?.access_token ?? null, data.session?.user ?? null);
+    });
+
+    const { data: authSub } = supabase.auth.onAuthStateChange((_ev, session) => {
+      void syncSession(session?.access_token ?? null, session?.user ?? null);
+    });
+
+    return () => {
+      cancelled = true;
+      authSub.subscription.unsubscribe();
+    };
+  }, [supabaseReady]);
 
   const isTH = lang === "th";
 
@@ -535,6 +717,7 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
     status: ProjectWorkspace["status"];
     openSelector: boolean;
   }) => {
+    if (!canCreateProject(authUser) && !authUser?.isDemo) return;
     const projId = `prj-${Date.now()}`;
     const newProj: ProjectWorkspace = {
       id: projId,
@@ -549,6 +732,22 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
     };
     const nextProjects = [newProj, ...projects];
     setProjects(nextProjects);
+    if (authUser) {
+      setProjectMembers((prev) => [
+        ...prev,
+        {
+          id: `pm-${Date.now()}`,
+          projectId: projId,
+          email: authUser.email,
+          displayName: authUser.displayName,
+          directoryRole: "Super Admin Creator",
+          providerHint: authUser.providerLabel,
+          role: "TeamAdmin",
+          status: "Active",
+          userId: authUser.id,
+        },
+      ]);
+    }
     if (input.openSelector) {
       setActiveProjectId(projId);
       setActiveBuildingId("");
@@ -557,6 +756,7 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
   };
 
   const handleDeleteProject = (projId: string) => {
+    if (!canDeleteProject(authUser) && !authUser?.isDemo) return;
     if (projects.length <= 1) return;
     const remaining = projects.filter((p) => p.id !== projId);
     setProjects(remaining);
@@ -565,6 +765,154 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
       setActiveBuildingId(remaining[0].buildings[0]?.id ?? "");
       setViewLevel("hub");
     }
+  };
+
+  const handleSignOut = async () => {
+    setUserMenuOpen(false);
+    if (supabaseReady) {
+      const supabase = createBrowserSupabase();
+      if (supabase) await supabase.auth.signOut();
+    }
+    setAuthUser(null);
+    setViewLevel("hub");
+  };
+
+  const handleInviteMember = async (input: {
+    projectId: string;
+    email: string;
+    displayName: string;
+    directoryRole: string;
+    role: ProjectRole;
+  }): Promise<string | null> => {
+    const cleanEmail = normalizeEmail(input.email);
+    if (supabaseReady) {
+      const supabase = createBrowserSupabase();
+      if (supabase) {
+        const { data, error } = await supabase
+          .from("project_members")
+          .insert({
+            project_id: input.projectId,
+            email: cleanEmail,
+            role: input.role,
+          })
+          .select("id, user_id")
+          .single();
+        if (error) return error.message;
+        setProjectMembers((prev) => [
+          ...prev,
+          {
+            id: String(data.id),
+            projectId: input.projectId,
+            email: cleanEmail,
+            displayName: input.displayName,
+            directoryRole: input.directoryRole,
+            providerHint: inferEmailProviderHint(cleanEmail),
+            role: input.role,
+            status: data.user_id ? "Active" : "Invited",
+            userId: data.user_id ?? null,
+          },
+        ]);
+        return null;
+      }
+    }
+
+    setProjectMembers((prev) => [
+      ...prev,
+      {
+        id: `pm-${Date.now()}`,
+        projectId: input.projectId,
+        email: cleanEmail,
+        displayName: input.displayName,
+        directoryRole: input.directoryRole,
+        providerHint: inferEmailProviderHint(cleanEmail),
+        role: input.role,
+        status: "Invited",
+      },
+    ]);
+    return null;
+  };
+
+  const handleChangeMemberRole = async (memberId: string, nextRole: ProjectRole): Promise<string | null> => {
+    const guard = canRemoveOrDemoteMember(projectMembers, memberId, nextRole);
+    if (!guard.allowed) return guard.reason ?? "Action blocked.";
+
+    if (supabaseReady) {
+      const supabase = createBrowserSupabase();
+      if (supabase) {
+        const { error } = await supabase.from("project_members").update({ role: nextRole }).eq("id", memberId);
+        if (error) return error.message;
+      }
+    }
+
+    setProjectMembers((prev) => prev.map((m) => (m.id === memberId ? { ...m, role: nextRole } : m)));
+    return null;
+  };
+
+  const handleRemoveMember = async (memberId: string): Promise<string | null> => {
+    const guard = canRemoveOrDemoteMember(projectMembers, memberId);
+    if (!guard.allowed) return guard.reason ?? "Action blocked.";
+
+    if (supabaseReady) {
+      const supabase = createBrowserSupabase();
+      if (supabase) {
+        const { error } = await supabase.from("project_members").delete().eq("id", memberId);
+        if (error) return error.message;
+      }
+    }
+
+    setProjectMembers((prev) => prev.filter((m) => m.id !== memberId));
+    return null;
+  };
+
+  const handleAddSuperAdmin = async (email: string): Promise<string | null> => {
+    const clean = normalizeEmail(email);
+    if (superAdminEmails.includes(clean)) {
+      return isTH ? "อีเมลนี้เป็น Super Admin อยู่แล้ว" : "Already a Super Admin.";
+    }
+    if (supabaseReady) {
+      const supabase = createBrowserSupabase();
+      if (supabase) {
+        const { error } = await supabase.from("app_admins").insert({ email: clean });
+        if (error) return error.message;
+      }
+    }
+    setSuperAdminEmails((prev) => [...prev, clean]);
+    return null;
+  };
+
+  const handleRemoveSuperAdmin = async (email: string): Promise<string | null> => {
+    const guard = canRemoveSuperAdmin(superAdminEmails, email);
+    if (!guard.allowed) return guard.reason ?? "Action blocked.";
+
+    const clean = normalizeEmail(email);
+    if (supabaseReady) {
+      const supabase = createBrowserSupabase();
+      if (supabase) {
+        const { error } = await supabase.from("app_admins").delete().ilike("email", clean);
+        if (error) return error.message;
+      }
+    }
+    setSuperAdminEmails((prev) => prev.filter((e) => normalizeEmail(e) !== clean));
+    return null;
+  };
+
+  const handleCreateGuestShareLink = (projId: string, label: string) => {
+    const rnd = Math.random().toString(16).slice(2, 10);
+    setShareLinks((prev) => [
+      {
+        id: `sl-${Date.now()}`,
+        projectId: projId,
+        token: `view-${rnd}`,
+        label,
+        expiresAtUtc: "2027-01-31T23:59:59Z",
+        isActive: true,
+      },
+      ...prev,
+    ]);
+  };
+
+  const handleRevokeGuestShareLink = (linkId: string) => {
+    setShareLinks((prev) => prev.filter((l) => l.id !== linkId));
   };
 
   const handleAddBuilding = (
@@ -690,7 +1038,7 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
                   id: `tl-${Date.now()}`,
                   kind: "StatusChanged",
                   category: "STATUS",
-                  actor: "Thanakorn Boonlar",
+                  actor: authUser?.displayName || "Thanakorn Boonlar",
                   occurredAtUtc: new Date().toISOString(),
                   previousValue: iss.status,
                   newValue: "Closed",
@@ -716,7 +1064,7 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
                   id: `tl-${Date.now()}`,
                   kind: "CommentAdded",
                   category: "COMMENT",
-                  actor: "Thanakorn Boonlar",
+                  actor: authUser?.displayName || "Thanakorn Boonlar",
                   occurredAtUtc: new Date().toISOString(),
                   commentBody: body,
                 },
@@ -775,7 +1123,7 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
               ...r,
               checkItems: [
                 ...r.checkItems,
-                { id: `chk-${Date.now()}`, text: txt, status: "Pending", assignee: "Thanakorn Boonlar" },
+                { id: `chk-${Date.now()}`, text: txt, status: "Pending", assignee: authUser?.displayName || "Thanakorn Boonlar" },
               ],
             }
       ),
@@ -835,6 +1183,122 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
 
   const effectiveLevel = viewLevel === "workspace" && !activeBuilding ? "buildings" : viewLevel;
 
+  if (!isReadOnly && supabaseReady && !authChecked) {
+    return (
+      <main className="flex min-h-screen items-center justify-center bg-bim-canvas p-4">
+        <div className="w-full max-w-sm rounded-xl border border-bim-line bg-bim-surface p-6 text-center shadow">
+          <div className="mx-auto mb-3 flex h-10 w-10 items-center justify-center rounded-[24%] bg-bim-brand text-lg font-bold text-white">
+            B
+          </div>
+          <div className="text-sm font-bold text-bim-ink">BIM Issue Manager</div>
+          <div className="mt-1 text-xs text-bim-ink2">
+            {isTH ? "กำลังตรวจสอบสิทธิ์เข้าสู่ระบบ..." : "Verifying authentication session..."}
+          </div>
+        </div>
+      </main>
+    );
+  }
+
+  if (!isReadOnly && !authUser) {
+    return (
+      <AuthSignInScreen
+        lang={lang}
+        supabaseReady={supabaseReady}
+        onToggleLang={() => setLang(isTH ? "en" : "th")}
+        onLocalSignIn={(session) => {
+          setAuthUser(session);
+          setViewLevel("hub");
+        }}
+        onEnterDemoMode={() => {
+          setAuthUser({
+            id: "demo-local-user",
+            email: "offline-demo@local",
+            displayName: "Demo Engineer",
+            provider: "demo",
+            providerLabel: "Offline Demo",
+            isSuperAdmin: true,
+            isDemo: true,
+          });
+          setViewLevel("hub");
+        }}
+      />
+    );
+  }
+
+  if (!isReadOnly && authUser && !authUser.isSuperAdmin && accessibleProjects.length === 0) {
+    return (
+      <main className="flex min-h-screen flex-col bg-bim-canvas">
+        <header className="flex items-center justify-between border-b border-bim-line bg-bim-surface px-4 py-2.5">
+          <div className="flex items-center gap-2">
+            <div className="flex h-8 w-8 items-center justify-center rounded-[24%] bg-bim-brand text-base font-bold text-white">
+              B
+            </div>
+            <span className="text-xs font-bold text-bim-ink">BIM Issue Manager</span>
+          </div>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setLang(isTH ? "en" : "th")}
+              className="h-8 rounded-md border border-bim-lineStrong bg-bim-surface px-2.5 text-xs font-bold text-bim-ink"
+            >
+              {isTH ? "TH / EN" : "EN / TH"}
+            </button>
+            <button
+              type="button"
+              onClick={() => void handleSignOut()}
+              className="h-8 rounded-md border border-bim-danger/30 bg-bim-dangerSoft px-3 text-xs font-semibold text-bim-danger"
+            >
+              {isTH ? "ออกจากระบบ" : "Sign Out"}
+            </button>
+          </div>
+        </header>
+
+        <div className="flex flex-1 items-center justify-center p-4">
+          <div className="w-full max-w-lg rounded-xl border border-bim-lineStrong bg-bim-surface p-7 text-center shadow-md">
+            <div className="mx-auto mb-3 flex h-12 w-12 items-center justify-center rounded-full border border-bim-warn/40 bg-bim-warnSoft text-xl text-bim-warn">
+              ⏳
+            </div>
+            <h1 className="text-base font-bold text-bim-ink">
+              {isTH ? "บัญชีนี้ยังไม่ได้รับสิทธิ์เข้าถึงโปรเจกต์" : "Account authenticated, awaiting project invite"}
+            </h1>
+            <p className="mt-2 text-xs text-bim-ink2">
+              {isTH
+                ? "คุณยืนยันตัวตนสำเร็จแล้ว แต่อีเมลนี้ยังไม่อยู่ในรายชื่อสมาชิก (project_members) หรือ Global Super Admin (app_admins)"
+                : "You signed in successfully, but this email is not listed in project_members or app_admins yet."}
+            </p>
+            <div className="mt-4 inline-flex flex-wrap items-center justify-center gap-2 rounded-lg border border-bim-line bg-bim-surfaceAlt px-3.5 py-2">
+              <code className="text-xs font-bold text-bim-brandDark">{authUser.email}</code>
+              <span className="rounded-full bg-bim-infoSoft px-2 py-0.5 text-[10px] font-bold text-bim-info">
+                {authUser.providerLabel}
+              </span>
+            </div>
+            <p className="mt-3 text-[11.5px] text-bim-ink3">
+              {isTH
+                ? "กรุณาส่งอีเมลนี้ให้ Super Admin หรือ TeamAdmin ของโปรเจกต์เพื่อเชิญเข้าร่วม"
+                : "Share this email with your Super Admin or Project TeamAdmin so they can invite you."}
+            </p>
+            <div className="mt-5 flex flex-wrap justify-center gap-2">
+              <button
+                type="button"
+                onClick={() => void navigator.clipboard?.writeText(authUser.email)}
+                className="h-8 rounded-md bg-bim-brand px-3.5 text-xs font-semibold text-white hover:bg-bim-brandDark"
+              >
+                📋 {isTH ? "คัดลอกอีเมล" : "Copy Email"}
+              </button>
+              <button
+                type="button"
+                onClick={() => void handleSignOut()}
+                className="h-8 rounded-md border border-bim-lineStrong bg-bim-surface px-3.5 text-xs font-semibold text-bim-ink hover:bg-bim-surfaceAlt"
+              >
+                🔄 {isTH ? "เปลี่ยนบัญชี (Switch Account)" : "Switch Account"}
+              </button>
+            </div>
+          </div>
+        </div>
+      </main>
+    );
+  }
+
   return (
     <div className="flex min-h-screen flex-col lg:h-screen lg:overflow-hidden">
       {/* HEADER BAR WITH 3-LEVEL BREADCRUMB */}
@@ -860,7 +1324,7 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
                   : "text-bim-brandDark hover:bg-bim-brandSoft"
               }`}
             >
-              🏢 {isTH ? `โครงการทั้งหมด (${projects.length})` : `Projects (${projects.length})`}
+              🏢 {isTH ? `โครงการทั้งหมด (${accessibleProjects.length})` : `Projects (${accessibleProjects.length})`}
             </button>
 
             {effectiveLevel === "buildings" && (
@@ -959,6 +1423,18 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
               ← {isTH ? "เปลี่ยนอาคาร" : "Switch Building"}
             </button>
           )}
+          {effectiveCanManageMembers && authUser && (
+            <button
+              type="button"
+              onClick={() => {
+                setMembersModalProjectId(activeProject.id);
+                setMembersModalOpen(true);
+              }}
+              className="h-8 rounded-md border border-bim-lineStrong bg-bim-surface px-2.5 text-xs font-semibold text-bim-brandDark hover:bg-bim-brandSoft"
+            >
+              👥 {isTH ? "สมาชิก" : "Members"}
+            </button>
+          )}
           <span
             className={`hidden rounded-full px-2.5 py-0.5 text-[11px] font-bold xl:inline-block ${
               supabaseReady ? "bg-bim-successSoft text-bim-success" : "bg-bim-warnSoft text-bim-warn"
@@ -973,6 +1449,73 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
           >
             {isTH ? "TH / EN" : "EN / TH"}
           </button>
+
+          {authUser && (
+            <div className="relative">
+              <button
+                type="button"
+                onClick={() => setUserMenuOpen((v) => !v)}
+                className="flex h-8 items-center gap-1.5 rounded-full border border-bim-lineStrong bg-bim-surfaceAlt pl-1 pr-2.5 text-xs hover:border-bim-brand hover:bg-bim-brandSoft"
+              >
+                <span className="flex h-6 w-6 items-center justify-center rounded-full bg-bim-brand text-[10px] font-bold text-white">
+                  {getInitials(authUser.displayName || authUser.email)}
+                </span>
+                <span className="hidden max-w-[110px] truncate font-bold text-bim-ink sm:inline">
+                  {authUser.displayName}
+                </span>
+                <span
+                  className={`rounded-full px-1.5 py-0.5 text-[9.5px] font-bold ${
+                    authUser.isSuperAdmin
+                      ? "bg-bim-goldSoft text-bim-gold"
+                      : "bg-bim-brandSoft text-bim-brandDark"
+                  }`}
+                >
+                  {authUser.isSuperAdmin
+                    ? "Super Admin"
+                    : userRoleByProject[activeProject.id] ?? "Member"}
+                </span>
+              </button>
+
+              {userMenuOpen && (
+                <div className="absolute right-0 top-9 z-40 w-60 overflow-hidden rounded-lg border border-bim-lineStrong bg-bim-surface shadow-lg">
+                  <div className="border-b border-bim-line bg-bim-surfaceAlt px-3 py-2">
+                    <div className="truncate text-xs font-bold text-bim-ink">{authUser.displayName}</div>
+                    <div className="truncate text-[10.5px] text-bim-ink2">{authUser.email}</div>
+                    <div className="mt-1 flex flex-wrap gap-1">
+                      <span className="rounded-full bg-bim-infoSoft px-2 py-0.5 text-[9.5px] font-bold text-bim-info">
+                        {authUser.providerLabel}
+                      </span>
+                      {authUser.isSuperAdmin && (
+                        <span className="rounded-full bg-bim-goldSoft px-2 py-0.5 text-[9.5px] font-bold text-bim-gold">
+                          Super Admin
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                  {effectiveCanManageMembers && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setUserMenuOpen(false);
+                        setMembersModalProjectId(activeProject.id);
+                        setMembersModalOpen(true);
+                      }}
+                      className="flex w-full items-center px-3 py-2 text-left text-xs font-medium text-bim-ink hover:bg-bim-brandSoft hover:text-bim-brandDark"
+                    >
+                      👥 {isTH ? "จัดการสมาชิก & สิทธิ์" : "Manage Members & Permissions"}
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => void handleSignOut()}
+                    className="flex w-full items-center px-3 py-2 text-left text-xs font-semibold text-bim-danger hover:bg-bim-dangerSoft"
+                  >
+                    🚪 {isTH ? "ออกจากระบบ / เปลี่ยนบัญชี" : "Sign Out / Switch Account"}
+                  </button>
+                </div>
+              )}
+            </div>
+          )}
         </div>
       </header>
 
@@ -982,17 +1525,23 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
           <ProjectHubPanel
             lang={lang}
             isReadOnly={isReadOnly}
-            projects={projects}
+            canCreateProject={effectiveCanCreateProject}
+            userRoleByProject={userRoleByProject}
+            projects={accessibleProjects}
             activeProjectId={activeProject.id}
             onSelectProject={(projId) => {
               setActiveProjectId(projId);
-              const proj = projects.find((p) => p.id === projId);
+              const proj = accessibleProjects.find((p) => p.id === projId);
               setActiveBuildingId(proj?.buildings[0]?.id ?? "");
               setViewLevel("buildings");
             }}
             onCreateProject={handleCreateProject}
             onUpdateProject={(projId, patch) => updateProject(projId, (p) => ({ ...p, ...patch }))}
             onDeleteProject={handleDeleteProject}
+            onOpenMembers={(projId) => {
+              setMembersModalProjectId(projId);
+              setMembersModalOpen(true);
+            }}
             onImportBimsync={(e) => handleImportBimsync(e)}
             onImportGasJson={(e) => handleImportGasJson(e)}
           />
@@ -1001,7 +1550,7 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
         {effectiveLevel === "buildings" && (
           <BuildingSelectorPanel
             lang={lang}
-            isReadOnly={isReadOnly}
+            isReadOnly={isReadOnly || !effectiveCanManageBuildings}
             project={activeProject}
             activeBuildingId={activeBuildingId}
             onBackToHub={() => setViewLevel("hub")}
@@ -1108,7 +1657,7 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
             {wsTab === "plan2d" ? (
               <RoomPlannerCanvas
                 lang={lang}
-                isReadOnly={isReadOnly}
+                isReadOnly={effectiveReadOnly}
                 isImported={isImported}
                 activeFloor={activeFloor}
                 rooms={floorRooms}
@@ -1147,7 +1696,7 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
               <TrackAViewport
                 key={activeBuilding.id}
                 lang={lang}
-                isReadOnly={isReadOnly}
+                isReadOnly={effectiveReadOnly}
                 issues={visibleIssues}
                 selectedIssue={selectedIssue}
                 selectedRoom={selectedRoom}
@@ -1259,17 +1808,17 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
                       key={selectedIssue.id}
                       issueTitle={selectedIssue.title}
                       images={selectedIssue.images}
-                      canClose={!isReadOnly && selectedIssue.status !== "Closed"}
+                      canClose={!effectiveReadOnly && selectedIssue.status !== "Closed"}
                       isDemo={!isImported}
-                      onAttachAfter={(url) => !isReadOnly && handleAttachAfter(selectedIssue.id, url)}
-                      onApproveClose={() => !isReadOnly && handleApproveClose(selectedIssue.id)}
+                      onAttachAfter={(url) => !effectiveReadOnly && handleAttachAfter(selectedIssue.id, url)}
+                      onApproveClose={() => !effectiveReadOnly && handleApproveClose(selectedIssue.id)}
                       lang={lang}
                     />
 
                     <ActivityTimeline
                       entries={selectedIssue.timeline}
                       lang={lang}
-                      onPostComment={(txt) => !isReadOnly && handlePostComment(selectedIssue.id, txt)}
+                      onPostComment={(txt) => !effectiveReadOnly && handlePostComment(selectedIssue.id, txt)}
                     />
                   </>
                 ) : selectedRoom ? (
@@ -1353,7 +1902,7 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
                           <div key={chk.id} className="flex items-start gap-2 py-1.5 text-xs">
                             <button
                               type="button"
-                              disabled={isReadOnly}
+                              disabled={effectiveReadOnly}
                               onClick={() => handleCycleCheckStatus(selectedRoom.id, chk.id)}
                               className={`shrink-0 rounded-full px-2 py-0.5 text-[10px] font-bold ${
                                 chk.status === "Passed"
@@ -1374,7 +1923,7 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
                           </div>
                         ))}
                       </div>
-                      {!isReadOnly && (
+                      {!effectiveReadOnly && (
                         <div className="mt-2 flex gap-1.5">
                           <input
                             type="text"
@@ -1415,7 +1964,7 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
         {effectiveLevel === "workspace" && activeBuilding && wsTab === "schedule" && (
           <ModelingSchedulePanel
             lang={lang}
-            isReadOnly={isReadOnly}
+            isReadOnly={effectiveReadOnly}
             rooms={rooms}
             onUpdateRoomSchedule={(roomId, patch) =>
               updateBuilding(activeProject.id, activeBuilding.id, (b) => ({
@@ -1532,6 +2081,26 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
           </div>
         )}
       </div>
+
+      {authUser && membersModalOpen && (
+        <ProjectMembersModal
+          lang={lang}
+          isOpen={membersModalOpen}
+          onClose={() => setMembersModalOpen(false)}
+          currentUser={authUser}
+          project={projects.find((p) => p.id === membersModalProjectId) ?? activeProject}
+          members={projectMembers}
+          superAdminEmails={superAdminEmails}
+          shareLinks={shareLinks}
+          onInviteMember={handleInviteMember}
+          onChangeMemberRole={handleChangeMemberRole}
+          onRemoveMember={handleRemoveMember}
+          onAddSuperAdmin={handleAddSuperAdmin}
+          onRemoveSuperAdmin={handleRemoveSuperAdmin}
+          onCreateShareLink={handleCreateGuestShareLink}
+          onRevokeShareLink={handleRevokeGuestShareLink}
+        />
+      )}
     </div>
   );
 }

@@ -169,6 +169,7 @@ const bimsyncParser = loadTsModule("src/lib/bimsync-parser.ts", {
 const coord3d = loadTsModule("src/lib/coord-3d.ts", { "./types": {} });
 const bimsyncExporter = loadTsModule("src/lib/bimsync-exporter.ts", { "./types": {} });
 const gasImport = loadTsModule("src/lib/gas-import.ts", { "./room-core": RoomCore, "./types": {} });
+const authRbac = loadTsModule("src/lib/auth-rbac.ts");
 
 test("projectMetersToPlanPct returns null for out-of-bounds real-world coordinates instead of clamping to (100,100)", () => {
   const calib = spatialLink.computeTwoPointCalibration(
@@ -396,5 +397,152 @@ test("parseGasRoomPlannerJson parses GAS v3.2.0 export and validates geometry/sc
   assert.equal(res.rooms[0].schedule?.progress, 80);
   assert.ok((res.rooms[0].areaSqm ?? 0) > 0);
 });
+
+test("SQL migration 003 defines app_admins, Super Admin RLS helpers, auto-claim RPC, and last-admin trigger", () => {
+  const sqlPath = path.join(rootDir, "supabase", "migrations", "003_super_admin_and_auth_bindings.sql");
+  const sql = fs.readFileSync(sqlPath, "utf8");
+
+  const expected = [
+    "CREATE TABLE IF NOT EXISTS app_admins",
+    "fn_is_super_admin()",
+    "fn_user_has_project_access",
+    "p_projects_super_admin_insert",
+    "fn_claim_my_memberships()",
+    "fn_prevent_last_project_admin_removal()",
+    "trg_prevent_last_project_admin",
+  ];
+  for (const snippet of expected) {
+    assert.ok(sql.includes(snippet), `Missing expected migration 003 snippet: ${snippet}`);
+  }
+});
+
+test("auth-rbac enforces Option A permissions, Last-Admin lockout, Super Admin guard, and email provider detection", () => {
+  const superAdmin = {
+    id: "u-super",
+    email: "thanakorn.bim@gmail.com",
+    displayName: "Thanakorn",
+    provider: "google",
+    providerLabel: "Google",
+    isSuperAdmin: true,
+  };
+  const projectAdmin = {
+    id: "u-admin",
+    email: "kanya.pm@outlook.com",
+    displayName: "Kanya",
+    provider: "azure",
+    providerLabel: "Microsoft",
+    isSuperAdmin: false,
+  };
+  const assignee = {
+    id: "u-assign",
+    email: "wichai.mep@bangkok-eng.co.th",
+    displayName: "Wichai",
+    provider: "azure",
+    providerLabel: "Microsoft 365",
+    isSuperAdmin: false,
+  };
+  const watcher = {
+    id: "u-watch",
+    email: "suda.qa@owner-group.co.th",
+    displayName: "Suda",
+    provider: "azure",
+    providerLabel: "Microsoft 365",
+    isSuperAdmin: false,
+  };
+  const uninvited = {
+    id: "u-outsider",
+    email: "outsider@external.com",
+    displayName: "Outsider",
+    provider: "google",
+    providerLabel: "Google",
+    isSuperAdmin: false,
+  };
+
+  const members = [
+    { id: "m1", projectId: "prj-1", email: "kanya.pm@outlook.com", displayName: "Kanya", providerHint: "Microsoft", role: "TeamAdmin", status: "Active", userId: "u-admin" },
+    { id: "m2", projectId: "prj-1", email: "wichai.mep@bangkok-eng.co.th", displayName: "Wichai", providerHint: "Corporate", role: "Assignee", status: "Active", userId: "u-assign" },
+    { id: "m3", projectId: "prj-1", email: "suda.qa@owner-group.co.th", displayName: "Suda", providerHint: "Corporate", role: "Watcher", status: "Active", userId: "u-watch" },
+  ];
+
+  // Option A: only Super Admin may create or delete projects
+  assert.equal(authRbac.canCreateProject(superAdmin), true);
+  assert.equal(authRbac.canCreateProject(projectAdmin), false);
+  assert.equal(authRbac.canCreateProject(assignee), false);
+  assert.equal(authRbac.canCreateProject(watcher), false);
+  assert.equal(authRbac.canCreateProject(null), false);
+  assert.equal(authRbac.canDeleteProject(superAdmin), true);
+  assert.equal(authRbac.canDeleteProject(projectAdmin), false);
+
+  // Project management permissions
+  assert.equal(authRbac.canManageProjectMembers(superAdmin, "prj-1", members), true);
+  assert.equal(authRbac.canManageProjectMembers(projectAdmin, "prj-1", members), true);
+  assert.equal(authRbac.canManageProjectMembers(assignee, "prj-1", members), false);
+  assert.equal(authRbac.canManageBuildingsOrModels(watcher, "prj-1", members), false);
+
+  // Content edit permissions
+  assert.equal(authRbac.canEditProjectContent(assignee, "prj-1", members), true);
+  assert.equal(authRbac.canEditProjectContent(watcher, "prj-1", members), false);
+  assert.equal(authRbac.canEditProjectContent(uninvited, "prj-1", members), false);
+
+  // Last-TeamAdmin lockout guard
+  assert.equal(authRbac.canRemoveOrDemoteMember(members, "m1").allowed, false);
+  assert.equal(authRbac.canRemoveOrDemoteMember(members, "m1", "Assignee").allowed, false);
+  assert.equal(authRbac.canRemoveOrDemoteMember(members, "m2").allowed, true);
+  const withTwoAdmins = [
+    ...members,
+    { id: "m4", projectId: "prj-1", email: "co-admin@gmail.com", displayName: "CoAdmin", providerHint: "Google", role: "TeamAdmin", status: "Active" },
+  ];
+  assert.equal(authRbac.canRemoveOrDemoteMember(withTwoAdmins, "m1").allowed, true);
+
+  // Last-SuperAdmin lockout guard
+  assert.equal(authRbac.canRemoveSuperAdmin(["thanakorn.bim@gmail.com"], "thanakorn.bim@gmail.com").allowed, false);
+  assert.equal(
+    authRbac.canRemoveSuperAdmin(["thanakorn.bim@gmail.com", "director@company.co.th"], "director@company.co.th").allowed,
+    true
+  );
+
+  // Project filtering per account
+  const allProjects = [{ id: "prj-1" }, { id: "prj-2" }];
+  assert.equal(authRbac.filterAccessibleProjects(allProjects, superAdmin, members, false).length, 2);
+  assert.deepEqual(
+    authRbac.filterAccessibleProjects(allProjects, assignee, members, false).map((p) => p.id),
+    ["prj-1"]
+  );
+  assert.equal(authRbac.filterAccessibleProjects(allProjects, uninvited, members, false).length, 0);
+  assert.equal(authRbac.filterAccessibleProjects(allProjects, null, members, true).length, 2);
+
+  // Provider detection & email parsing
+  assert.equal(authRbac.inferEmailProviderHint("user@gmail.com"), "Google");
+  assert.equal(authRbac.inferEmailProviderHint("pm@outlook.com"), "Microsoft");
+  assert.equal(authRbac.inferEmailProviderHint("lead@company.co.th"), "Corporate (Google / M365)");
+  assert.deepEqual(
+    authRbac.parseSuperAdminEmails(" Admin@Co.TH , second@gmail.com;admin@co.th "),
+    ["admin@co.th", "second@gmail.com"]
+  );
+
+  // Built-in Super Admin accounts (Gmail + Hotmail/Outlook + CN-Thai)
+  const expectedBuiltins = [
+    "thanakorn.boonlar@gmail.com",
+    "bol1.2@hotmail.com",
+    "thanakbo@cn-thai.co.th",
+  ];
+  for (const em of expectedBuiltins) {
+    assert.ok(authRbac.BUILTIN_SUPER_ADMIN_EMAILS.includes(em), `Missing built-in Super Admin: ${em}`);
+    assert.equal(authRbac.isBuiltInSuperAdminEmail(em.toUpperCase()), true);
+  }
+  const mergedSupers = authRbac.getEffectiveSuperAdminEmails("extra@company.co.th", ["db@company.co.th"]);
+  for (const em of [...expectedBuiltins, "extra@company.co.th", "db@company.co.th"]) {
+    assert.ok(mergedSupers.includes(em), `Missing merged Super Admin: ${em}`);
+  }
+
+  const sql003 = fs.readFileSync(
+    path.join(rootDir, "supabase", "migrations", "003_super_admin_and_auth_bindings.sql"),
+    "utf8"
+  );
+  for (const em of expectedBuiltins) {
+    assert.ok(sql003.includes(em), `Migration 003 should seed built-in Super Admin: ${em}`);
+  }
+});
+
 
 

@@ -7,6 +7,8 @@ import type { ProjectWorkspace } from "@/lib/types";
 interface ProjectHubPanelProps {
   lang: "th" | "en";
   isReadOnly: boolean;
+  canCreateProject?: boolean;
+  userRoleByProject?: Record<string, string>;
   projects: ProjectWorkspace[];
   activeProjectId: string;
   onSelectProject: (projectId: string) => void;
@@ -22,6 +24,7 @@ interface ProjectHubPanelProps {
     patch: { projectCode: string; projectName: string; client: string; status: ProjectWorkspace["status"] }
   ) => void;
   onDeleteProject: (projectId: string) => void;
+  onOpenMembers?: (projectId: string) => void;
   onImportBimsync: (e: React.ChangeEvent<HTMLInputElement>) => void;
   onImportGasJson: (e: React.ChangeEvent<HTMLInputElement>) => void;
 }
@@ -36,12 +39,15 @@ const PROJECT_STATUS_PILL: Record<ProjectWorkspace["status"], string> = {
 export function ProjectHubPanel({
   lang,
   isReadOnly,
+  canCreateProject = true,
+  userRoleByProject,
   projects,
   activeProjectId,
   onSelectProject,
   onCreateProject,
   onUpdateProject,
   onDeleteProject,
+  onOpenMembers,
   onImportBimsync,
   onImportGasJson,
 }: ProjectHubPanelProps) {
@@ -162,7 +168,7 @@ export function ProjectHubPanel({
         </div>
 
         <div className="flex flex-wrap items-center gap-1.5">
-          {!isReadOnly && (
+          {!isReadOnly && canCreateProject && (
             <>
               <label className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-md border border-bim-lineStrong bg-bim-surface px-3 text-xs font-semibold text-bim-ink hover:bg-bim-surfaceAlt">
                 📥 {isTH ? "นำเข้า GAS JSON" : "Import GAS JSON"}
@@ -180,6 +186,14 @@ export function ProjectHubPanel({
                 + {isTH ? "สร้างโครงการใหม่" : "Create New Project"}
               </button>
             </>
+          )}
+          {!isReadOnly && !canCreateProject && (
+            <span
+              title={isTH ? "แบบ A: เฉพาะ Global Super Admin สร้างโครงการใหม่ได้" : "Option A: Only Global Super Admins may create new projects"}
+              className="rounded-full border border-bim-line bg-bim-surfaceAlt px-2.5 py-1 text-[11px] font-semibold text-bim-ink3"
+            >
+              🔒 {isTH ? "สร้างโครงการได้เฉพาะ Super Admin" : "Project Creation: Super Admin Only"}
+            </span>
           )}
         </div>
       </div>
@@ -292,6 +306,21 @@ export function ProjectHubPanel({
                         >
                           {proj.status}
                         </span>
+                        {userRoleByProject?.[proj.id] && (
+                          <span
+                            className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                              userRoleByProject[proj.id] === "SuperAdmin"
+                                ? "bg-bim-goldSoft text-bim-gold"
+                                : userRoleByProject[proj.id] === "TeamAdmin"
+                                ? "bg-bim-brandSoft text-bim-brandDark"
+                                : userRoleByProject[proj.id] === "Assignee"
+                                ? "bg-bim-infoSoft text-bim-info"
+                                : "bg-bim-neutralSoft text-bim-ink2"
+                            }`}
+                          >
+                            {userRoleByProject[proj.id]}
+                          </span>
+                        )}
                       </div>
                       <h2 className="mt-1.5 truncate text-sm font-bold text-bim-ink" title={proj.projectName}>
                         {proj.projectName}
@@ -303,36 +332,52 @@ export function ProjectHubPanel({
 
                     {!isReadOnly && (
                       <div className="flex shrink-0 items-center gap-1" onClick={(e) => e.stopPropagation()}>
-                        <button
-                          type="button"
-                          onClick={(e) => openEditModal(proj, e)}
-                          title={isTH ? "แก้ไขโครงการ" : "Edit project"}
-                          className="rounded border border-bim-lineStrong bg-bim-surface px-1.5 py-0.5 text-[10.5px] font-semibold text-bim-ink2 hover:bg-bim-surfaceAlt"
-                        >
-                          ✏️
-                        </button>
-                        {projects.length > 1 &&
-                          (confirmDeleteId === proj.id ? (
+                        {onOpenMembers &&
+                          (userRoleByProject?.[proj.id] === "SuperAdmin" ||
+                            userRoleByProject?.[proj.id] === "TeamAdmin") && (
                             <button
                               type="button"
-                              onClick={() => {
-                                onDeleteProject(proj.id);
-                                setConfirmDeleteId(null);
-                              }}
-                              className="rounded bg-bim-danger px-2 py-0.5 text-[10px] font-bold text-white"
+                              onClick={() => onOpenMembers(proj.id)}
+                              title={isTH ? "จัดการสมาชิกและสิทธิ์เข้าถึง" : "Manage members & permissions"}
+                              className="rounded border border-bim-lineStrong bg-bim-surface px-1.5 py-0.5 text-[10.5px] font-semibold text-bim-brandDark hover:bg-bim-brandSoft"
                             >
-                              {isTH ? "ยืนยันลบ" : "Confirm"}
+                              👥
                             </button>
-                          ) : (
+                          )}
+                        {canCreateProject && (
+                          <>
                             <button
                               type="button"
-                              onClick={() => setConfirmDeleteId(proj.id)}
-                              title={isTH ? "ลบโครงการ" : "Delete project"}
-                              className="rounded border border-bim-lineStrong bg-bim-surface px-1.5 py-0.5 text-[10.5px] text-bim-danger hover:bg-bim-dangerSoft"
+                              onClick={(e) => openEditModal(proj, e)}
+                              title={isTH ? "แก้ไขโครงการ" : "Edit project"}
+                              className="rounded border border-bim-lineStrong bg-bim-surface px-1.5 py-0.5 text-[10.5px] font-semibold text-bim-ink2 hover:bg-bim-surfaceAlt"
                             >
-                              🗑
+                              ✏️
                             </button>
-                          ))}
+                            {projects.length > 1 &&
+                              (confirmDeleteId === proj.id ? (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    onDeleteProject(proj.id);
+                                    setConfirmDeleteId(null);
+                                  }}
+                                  className="rounded bg-bim-danger px-2 py-0.5 text-[10px] font-bold text-white"
+                                >
+                                  {isTH ? "ยืนยันลบ" : "Confirm"}
+                                </button>
+                              ) : (
+                                <button
+                                  type="button"
+                                  onClick={() => setConfirmDeleteId(proj.id)}
+                                  title={isTH ? "ลบโครงการ" : "Delete project"}
+                                  className="rounded border border-bim-lineStrong bg-bim-surface px-1.5 py-0.5 text-[10.5px] text-bim-danger hover:bg-bim-dangerSoft"
+                                >
+                                  🗑
+                                </button>
+                              ))}
+                          </>
+                        )}
                       </div>
                     )}
                   </div>
