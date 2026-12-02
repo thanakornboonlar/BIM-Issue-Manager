@@ -184,7 +184,8 @@ export default function TrackAViewport({
   });
   const [sectionBoxOn, setSectionBoxOn] = useState(false);
   const [isolateOn, setIsolateOn] = useState(false);
-  const [measureOn, setMeasureOn] = useState(false);
+  const [navPreset, setNavPreset] = useState<"revit_cad" | "sketchup">("revit_cad");
+  const [activeTool, setActiveTool] = useState<"select" | "orbit" | "pan" | "measure">("select");
   const [measurePts, setMeasurePts] = useState<THREE.Vector3[]>([]);
   const [measureDistM, setMeasureDistM] = useState<number | null>(null);
   const [pickedElement, setPickedElement] = useState<IfcElementIndexEntry | null>(null);
@@ -197,6 +198,59 @@ export default function TrackAViewport({
   issuesRef.current = issues;
   const originRef = useRef(originOffset);
   originRef.current = originOffset;
+  const navPresetRef = useRef(navPreset);
+  navPresetRef.current = navPreset;
+  const activeToolRef = useRef(activeTool);
+  activeToolRef.current = activeTool;
+  const lastMiddleDownRef = useRef<number>(0);
+  const leftDownPosRef = useRef<{ x: number; y: number } | null>(null);
+
+  const raycastSurfaceAtClient = useCallback((clientX: number, clientY: number) => {
+    const renderer = rendererRef.current;
+    const cam = cameraRef.current;
+    const modelsRoot = modelsRootRef.current;
+    if (!renderer || !cam || !modelsRoot) return null;
+
+    const rect = renderer.domElement.getBoundingClientRect();
+    const ndc = new THREE.Vector2(
+      ((clientX - rect.left) / Math.max(1, rect.width)) * 2 - 1,
+      -((clientY - rect.top) / Math.max(1, rect.height)) * 2 + 1
+    );
+    const ray = new THREE.Raycaster();
+    ray.setFromCamera(ndc, cam);
+    const hits = ray.intersectObjects(modelsRoot.children, true).filter((h) => h.object.visible);
+    return hits.length > 0 ? hits[0] : null;
+  }, []);
+
+  const handleZoomExtents = useCallback(() => {
+    const cam = cameraRef.current;
+    const ctrl = controlsRef.current;
+    const modelsRoot = modelsRootRef.current;
+    if (!cam || !ctrl || !modelsRoot) return;
+
+    const box = new THREE.Box3();
+    modelsRoot.traverse((obj) => {
+      if (obj instanceof THREE.Mesh && obj.visible) {
+        box.expandByObject(obj);
+      }
+    });
+
+    if (box.isEmpty()) {
+      ctrl.target.set(11, 2.0, -8);
+      cam.position.set(24, 16, 12);
+      ctrl.update();
+      return;
+    }
+
+    const center = new THREE.Vector3();
+    const size = new THREE.Vector3();
+    box.getCenter(center);
+    box.getSize(size);
+    const dist = Math.max(size.x, size.y, size.z, 8) * 1.15;
+    ctrl.target.copy(center);
+    cam.position.copy(center).add(new THREE.Vector3(dist * 0.85, dist * 0.6, dist * 0.85));
+    ctrl.update();
+  }, []);
 
   const projectPinsToScreen = useCallback(() => {
     const cam = cameraRef.current;
@@ -249,9 +303,88 @@ export default function TrackAViewport({
     const controls = new OrbitControls(camera, renderer.domElement);
     controls.enableDamping = true;
     controls.dampingFactor = 0.08;
+    controls.screenSpacePanning = true;
+    controls.zoomToCursor = true;
+    controls.minPolarAngle = 0.05;
+    controls.maxPolarAngle = Math.PI - 0.05;
+    controls.mouseButtons = {
+      LEFT: null,
+      MIDDLE: THREE.MOUSE.PAN,
+      RIGHT: THREE.MOUSE.ROTATE,
+    };
     controls.target.set(11, 2.0, -8);
     controls.update();
     controlsRef.current = controls;
+
+    const dom = renderer.domElement;
+
+    const onPointerDownCapture = (e: PointerEvent) => {
+      if (e.button === 0) {
+        leftDownPosRef.current = { x: e.clientX, y: e.clientY };
+        if (activeToolRef.current === "orbit") {
+          const hit = raycastSurfaceAtClient(e.clientX, e.clientY);
+          if (hit) controls.target.copy(hit.point);
+        }
+        return;
+      }
+
+      if (e.button === 1) {
+        e.preventDefault();
+        const now = performance.now();
+        if (now - lastMiddleDownRef.current < 320) {
+          lastMiddleDownRef.current = 0;
+          e.stopPropagation();
+          if (navPresetRef.current === "revit_cad") {
+            handleZoomExtents();
+          } else {
+            const hit = raycastSurfaceAtClient(e.clientX, e.clientY);
+            if (hit) {
+              const offset = camera.position.clone().sub(controls.target);
+              controls.target.copy(hit.point);
+              camera.position.copy(hit.point).add(offset);
+              controls.update();
+            } else {
+              handleZoomExtents();
+            }
+          }
+          return;
+        }
+        lastMiddleDownRef.current = now;
+
+        const middleRotate =
+          navPresetRef.current === "revit_cad" ? e.shiftKey : !e.shiftKey;
+        controls.mouseButtons.MIDDLE = middleRotate
+          ? THREE.MOUSE.ROTATE
+          : THREE.MOUSE.PAN;
+        if (middleRotate) {
+          const hit = raycastSurfaceAtClient(e.clientX, e.clientY);
+          if (hit) controls.target.copy(hit.point);
+        }
+        return;
+      }
+
+      if (e.button === 2) {
+        if (navPresetRef.current === "revit_cad") {
+          const hit = raycastSurfaceAtClient(e.clientX, e.clientY);
+          if (hit) controls.target.copy(hit.point);
+        }
+      }
+    };
+
+    const onMouseDownBlockMiddle = (e: MouseEvent) => {
+      if (e.button === 1) e.preventDefault();
+    };
+    const onAuxClick = (e: MouseEvent) => {
+      if (e.button === 1) e.preventDefault();
+    };
+    const onContextMenu = (e: MouseEvent) => {
+      e.preventDefault();
+    };
+
+    dom.addEventListener("pointerdown", onPointerDownCapture, { capture: true });
+    dom.addEventListener("mousedown", onMouseDownBlockMiddle);
+    dom.addEventListener("auxclick", onAuxClick);
+    dom.addEventListener("contextmenu", onContextMenu);
 
     // Lighting + Reference CAD Grid
     const hemi = new THREE.HemisphereLight(0xffffff, 0x94a3b8, 1.05);
@@ -301,13 +434,86 @@ export default function TrackAViewport({
     return () => {
       cancelAnimationFrame(animRef.current);
       resizeObserver.disconnect();
+      dom.removeEventListener("pointerdown", onPointerDownCapture, { capture: true });
+      dom.removeEventListener("mousedown", onMouseDownBlockMiddle);
+      dom.removeEventListener("auxclick", onAuxClick);
+      dom.removeEventListener("contextmenu", onContextMenu);
       controls.dispose();
       renderer.dispose();
       if (renderer.domElement.parentNode === container) {
         container.removeChild(renderer.domElement);
       }
     };
-  }, [projectPinsToScreen]);
+  }, [projectPinsToScreen, raycastSurfaceAtClient, handleZoomExtents]);
+
+  // Sync mouse button mapping with selected Nav Preset + Left-click Tool
+  useEffect(() => {
+    const ctrl = controlsRef.current;
+    if (!ctrl) return;
+    ctrl.mouseButtons = {
+      LEFT:
+        activeTool === "orbit"
+          ? THREE.MOUSE.ROTATE
+          : activeTool === "pan"
+            ? THREE.MOUSE.PAN
+            : null,
+      MIDDLE: navPreset === "revit_cad" ? THREE.MOUSE.PAN : THREE.MOUSE.ROTATE,
+      RIGHT: navPreset === "revit_cad" ? THREE.MOUSE.ROTATE : THREE.MOUSE.PAN,
+    };
+  }, [navPreset, activeTool]);
+
+  // SketchUp / Revit keyboard shortcuts (Space, O, H, T, Shift+Z, Escape)
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === "INPUT" ||
+          target.tagName === "TEXTAREA" ||
+          target.tagName === "SELECT" ||
+          target.isContentEditable)
+      ) {
+        return;
+      }
+
+      if (e.code === "Space") {
+        e.preventDefault();
+        setActiveTool("select");
+        return;
+      }
+
+      const keyLower = e.key.toLowerCase();
+      if (e.shiftKey && keyLower === "z") {
+        e.preventDefault();
+        handleZoomExtents();
+        return;
+      }
+      if (!e.ctrlKey && !e.metaKey && !e.altKey) {
+        if (keyLower === "o") {
+          setActiveTool("orbit");
+          return;
+        }
+        if (keyLower === "h") {
+          setActiveTool("pan");
+          return;
+        }
+        if (keyLower === "t") {
+          setActiveTool("measure");
+          return;
+        }
+      }
+      if (e.key === "Escape") {
+        if (measureGroupRef.current) measureGroupRef.current.clear();
+        setMeasurePts([]);
+        setMeasureDistM(null);
+        setIsolateOn(false);
+        setActiveTool("select");
+      }
+    };
+
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [handleZoomExtents]);
 
   // Sync Layer Visibility, Isolate/X-Ray, and 6-Plane Section Box
   useEffect(() => {
@@ -672,23 +878,21 @@ export default function TrackAViewport({
   };
 
   const handleCanvasClick = (e: React.MouseEvent<HTMLDivElement>) => {
-    const renderer = rendererRef.current;
-    const cam = cameraRef.current;
-    const modelsRoot = modelsRootRef.current;
-    if (!renderer || !cam || !modelsRoot) return;
+    if (e.button !== 0) return;
+    if (activeTool !== "select" && activeTool !== "measure") return;
 
-    const rect = renderer.domElement.getBoundingClientRect();
-    const ndc = new THREE.Vector2(
-      ((e.clientX - rect.left) / Math.max(1, rect.width)) * 2 - 1,
-      -((e.clientY - rect.top) / Math.max(1, rect.height)) * 2 + 1
-    );
-    const ray = new THREE.Raycaster();
-    ray.setFromCamera(ndc, cam);
-    const hits = ray.intersectObjects(modelsRoot.children, true).filter((h) => h.object.visible);
-    if (hits.length === 0) return;
+    if (leftDownPosRef.current) {
+      const moved = Math.hypot(
+        e.clientX - leftDownPosRef.current.x,
+        e.clientY - leftDownPosRef.current.y
+      );
+      if (moved > 5) return;
+    }
 
-    const hit = hits[0];
-    if (measureOn && measureGroupRef.current) {
+    const hit = raycastSurfaceAtClient(e.clientX, e.clientY);
+    if (!hit) return;
+
+    if (activeTool === "measure" && measureGroupRef.current) {
       const pt = hit.point.clone();
       const nextPts = measurePts.length >= 2 ? [pt] : [...measurePts, pt];
       setMeasurePts(nextPts);
@@ -773,6 +977,42 @@ export default function TrackAViewport({
         </div>
 
         <div className="flex flex-wrap items-center gap-1.5">
+          {/* Navigation Mode Toggle: Revit/CAD vs SketchUp */}
+          <div className="flex overflow-hidden rounded border border-bim-lineStrong bg-bim-surface">
+            <button
+              type="button"
+              onClick={() => setNavPreset("revit_cad")}
+              title={
+                isTH
+                  ? "Revit / CAD: ปุ่มกลาง=Pan · Shift+กลาง/ขวา=Orbit · ซ้าย=Select"
+                  : "Revit / CAD: Middle=Pan · Shift+Mid/Right=Orbit · Left=Select"
+              }
+              className={`h-7 px-2 text-[10.5px] font-bold ${
+                navPreset === "revit_cad"
+                  ? "bg-bim-brandSoft text-bim-brandDark"
+                  : "text-bim-ink2 hover:bg-bim-surfaceAlt"
+              }`}
+            >
+              🖱 Revit/CAD
+            </button>
+            <button
+              type="button"
+              onClick={() => setNavPreset("sketchup")}
+              title={
+                isTH
+                  ? "SketchUp: ปุ่มกลาง=Orbit · Shift+กลาง/ขวา=Pan · ซ้าย=Select"
+                  : "SketchUp: Middle=Orbit · Shift+Mid/Right=Pan · Left=Select"
+              }
+              className={`h-7 border-l border-bim-lineStrong px-2 text-[10.5px] font-bold ${
+                navPreset === "sketchup"
+                  ? "bg-bim-brandSoft text-bim-brandDark"
+                  : "text-bim-ink2 hover:bg-bim-surfaceAlt"
+              }`}
+            >
+              🖱 SketchUp
+            </button>
+          </div>
+
           {!isReadOnly && (
             <label className="inline-flex h-7 cursor-pointer items-center gap-1 rounded border border-bim-lineStrong bg-bim-surface px-2 text-[11px] font-semibold text-bim-ink hover:bg-bim-surfaceAlt">
               📦 {isTH ? "เปิดไฟล์ .ifc / .bimfrag" : "Load .ifc / .bimfrag"}
@@ -801,25 +1041,6 @@ export default function TrackAViewport({
           >
             🎯 Isolate
           </button>
-          <button
-            type="button"
-            onClick={() => {
-              const next = !measureOn;
-              setMeasureOn(next);
-              if (!next && measureGroupRef.current) {
-                measureGroupRef.current.clear();
-                setMeasurePts([]);
-                setMeasureDistM(null);
-              }
-            }}
-            className={`h-7 rounded border px-2 text-[11px] font-semibold ${
-              measureOn
-                ? "border-bim-warn bg-bim-warnSoft text-bim-warn"
-                : "border-bim-lineStrong bg-bim-surface text-bim-ink2"
-            }`}
-          >
-            📏 Measure
-          </button>
           {!isReadOnly && selectedIssue && (
             <button
               type="button"
@@ -832,7 +1053,7 @@ export default function TrackAViewport({
         </div>
       </div>
 
-      {/* Discipline + Camera + Federated Models Strip */}
+      {/* Discipline + Tool Shortcuts + Camera Strip */}
       <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-bim-line bg-white px-3 py-1.5 text-[11px]">
         <div className="flex flex-wrap items-center gap-1">
           {["AR", "ST", "MEP", "HVAC", "FP"].map((d) => (
@@ -867,22 +1088,88 @@ export default function TrackAViewport({
         </div>
 
         <div className="flex flex-wrap items-center gap-1">
-          <button type="button" onClick={() => handleCameraPreset("iso")} className="rounded border border-bim-lineStrong px-2 py-0.5 text-[10px] font-semibold hover:bg-bim-surfaceAlt">
+          {/* Left-click Tool Selector with Keyboard Shortcuts */}
+          <button
+            type="button"
+            onClick={() => setActiveTool("select")}
+            title="Select Tool (Space)"
+            className={`rounded border px-2 py-0.5 text-[10px] font-bold ${
+              activeTool === "select"
+                ? "border-bim-brand bg-bim-brandSoft text-bim-brandDark"
+                : "border-bim-lineStrong hover:bg-bim-surfaceAlt"
+            }`}
+          >
+            🖱 Select (Space)
+          </button>
+          <button
+            type="button"
+            onClick={() => setActiveTool("orbit")}
+            title="Orbit Tool (O)"
+            className={`rounded border px-2 py-0.5 text-[10px] font-bold ${
+              activeTool === "orbit"
+                ? "border-bim-brand bg-bim-brandSoft text-bim-brandDark"
+                : "border-bim-lineStrong hover:bg-bim-surfaceAlt"
+            }`}
+          >
+            🔄 Orbit (O)
+          </button>
+          <button
+            type="button"
+            onClick={() => setActiveTool("pan")}
+            title="Pan Tool (H)"
+            className={`rounded border px-2 py-0.5 text-[10px] font-bold ${
+              activeTool === "pan"
+                ? "border-bim-brand bg-bim-brandSoft text-bim-brandDark"
+                : "border-bim-lineStrong hover:bg-bim-surfaceAlt"
+            }`}
+          >
+            ✋ Pan (H)
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              const next = activeTool === "measure" ? "select" : "measure";
+              setActiveTool(next);
+              if (next === "select" && measureGroupRef.current) {
+                measureGroupRef.current.clear();
+                setMeasurePts([]);
+                setMeasureDistM(null);
+              }
+            }}
+            title="Tape Measure Tool (T)"
+            className={`rounded border px-2 py-0.5 text-[10px] font-bold ${
+              activeTool === "measure"
+                ? "border-bim-warn bg-bim-warnSoft text-bim-warn"
+                : "border-bim-lineStrong hover:bg-bim-surfaceAlt"
+            }`}
+          >
+            📏 Measure (T)
+          </button>
+          <button
+            type="button"
+            onClick={handleZoomExtents}
+            title="Zoom Extents (Shift+Z)"
+            className="rounded border border-bim-lineStrong px-2 py-0.5 text-[10px] font-semibold hover:bg-bim-surfaceAlt"
+          >
+            ⛶ Fit (Shift+Z)
+          </button>
+          <span className="mx-0.5 text-bim-lineStrong">|</span>
+          <button type="button" onClick={() => handleCameraPreset("iso")} className="rounded border border-bim-lineStrong px-1.5 py-0.5 text-[10px] font-semibold hover:bg-bim-surfaceAlt">
             Iso
           </button>
-          <button type="button" onClick={() => handleCameraPreset("top")} className="rounded border border-bim-lineStrong px-2 py-0.5 text-[10px] font-semibold hover:bg-bim-surfaceAlt">
+          <button type="button" onClick={() => handleCameraPreset("top")} className="rounded border border-bim-lineStrong px-1.5 py-0.5 text-[10px] font-semibold hover:bg-bim-surfaceAlt">
             Top
           </button>
-          <button type="button" onClick={() => handleCameraPreset("front")} className="rounded border border-bim-lineStrong px-2 py-0.5 text-[10px] font-semibold hover:bg-bim-surfaceAlt">
+          <button type="button" onClick={() => handleCameraPreset("front")} className="rounded border border-bim-lineStrong px-1.5 py-0.5 text-[10px] font-semibold hover:bg-bim-surfaceAlt">
             Front
           </button>
           <button type="button" onClick={handleFocusIssue} className="rounded border border-bim-brand bg-bim-brandSoft px-2 py-0.5 text-[10px] font-bold text-bim-brandDark">
-            🎯 Focus Issue
+            🎯 Focus
           </button>
-          <button type="button" onClick={() => setShowOriginCalib(!showOriginCalib)} className="rounded border border-bim-lineStrong px-2 py-0.5 text-[10px] font-semibold hover:bg-bim-surfaceAlt">
+          <button type="button" onClick={() => setShowOriginCalib(!showOriginCalib)} className="rounded border border-bim-lineStrong px-1.5 py-0.5 text-[10px] font-semibold hover:bg-bim-surfaceAlt">
             🧭 Origin
           </button>
-          <button type="button" onClick={handleExportBimfrag} className="rounded border border-bim-lineStrong px-2 py-0.5 text-[10px] font-semibold hover:bg-bim-surfaceAlt">
+          <button type="button" onClick={handleExportBimfrag} className="rounded border border-bim-lineStrong px-1.5 py-0.5 text-[10px] font-semibold hover:bg-bim-surfaceAlt">
             💾 Index
           </button>
         </div>
@@ -915,7 +1202,17 @@ export default function TrackAViewport({
 
       {/* WebGL2 Canvas + Synchronized 3D Issue Pushpin Overlay */}
       <div className="relative min-h-[280px] flex-1 overflow-hidden">
-        <div ref={mountRef} onClick={handleCanvasClick} className="h-full w-full cursor-grab active:cursor-grabbing" />
+        <div
+          ref={mountRef}
+          onClick={handleCanvasClick}
+          className={`h-full w-full ${
+            activeTool === "measure"
+              ? "cursor-crosshair"
+              : activeTool === "orbit" || activeTool === "pan"
+                ? "cursor-grab active:cursor-grabbing"
+                : "cursor-default"
+          }`}
+        />
 
         {screenPins.map((sp) => {
           if (!sp.visible) return null;
@@ -968,8 +1265,11 @@ export default function TrackAViewport({
         </div>
         <div className="font-mono text-[10.5px]">
           {selectedIssue?.pinMetersX != null
-            ? `BIM Z-Up (${selectedIssue.pinMetersX.toFixed(2)}, ${(selectedIssue.pinMetersY ?? 0).toFixed(2)}, ${(selectedIssue.pinMetersZ ?? 0).toFixed(2)}m)`
-            : "Orbit: Drag · Pan: Right-Drag · Zoom: Wheel"}
+            ? `BIM Z-Up (${selectedIssue.pinMetersX.toFixed(2)}, ${(selectedIssue.pinMetersY ?? 0).toFixed(2)}, ${(selectedIssue.pinMetersZ ?? 0).toFixed(2)}m) · `
+            : ""}
+          {navPreset === "revit_cad"
+            ? "Revit/CAD: Mid=Pan · Shift+Mid/Right=Orbit · Dbl-Mid=Fit"
+            : "SketchUp: Mid=Orbit · Shift+Mid/Right=Pan · Dbl-Mid=Center"}
         </div>
       </div>
     </section>
