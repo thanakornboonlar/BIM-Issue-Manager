@@ -21,6 +21,7 @@ import { buildRoomsCsv, sortRoomsByZone, sortRoomsTopToBottom } from "@/lib/room
 import RoomCore, { type RoomCheckItem, type RoomPoint } from "@/lib/room-core";
 import { computeEffectiveRoomStatus } from "@/lib/spatial-link";
 import type {
+  BimIssueModel,
   BuildingWorkspace,
   FederatedModelEntry,
   FloorScaleData,
@@ -280,10 +281,17 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
           if (resolvedProj) setActiveProjectId(resolvedProj.id);
           if (resolvedBld) {
             setActiveBuildingId(resolvedBld.id);
-            const hasFloor =
-              snap.nav.floorId === "__all__" ||
-              resolvedBld.floors.some((f) => f.id === snap.nav.floorId);
-            setFloorId(hasFloor ? snap.nav.floorId : resolvedBld.floors[0]?.id ?? "__all__");
+            const useImportedLevels = Boolean(resolvedBld.isImportedCoordinateMode && resolvedBld.rooms.length === 0);
+            if (useImportedLevels) {
+              const validLevels = new Set(resolvedBld.issues.map((i) => i.level?.trim() || "(No Level)"));
+              const restoredValid = snap.nav.floorId === "__all__" || validLevels.has(snap.nav.floorId);
+              setFloorId(restoredValid ? snap.nav.floorId : "__all__");
+            } else {
+              const hasFloor =
+                snap.nav.floorId === "__all__" ||
+                resolvedBld.floors.some((f) => f.id === snap.nav.floorId);
+              setFloorId(hasFloor ? snap.nav.floorId : resolvedBld.floors[0]?.id ?? "__all__");
+            }
             const hasRoom = resolvedBld.rooms.some((r) => r.id === snap.nav.selectedRoomId);
             setSelectedRoomId(hasRoom ? snap.nav.selectedRoomId : resolvedBld.rooms[0]?.id ?? "");
             const hasIssue = resolvedBld.issues.some((i) => i.id === snap.nav.selectedIssueId);
@@ -589,7 +597,8 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
     }
     setActiveProjectId(p.id);
     setActiveBuildingId(b.id);
-    setFloorId(b.isImportedCoordinateMode && b.floors.length === 0 ? "__all__" : b.floors[0]?.id ?? "__all__");
+    const useImportedLevels = Boolean(b.isImportedCoordinateMode && b.rooms.length === 0);
+    setFloorId(useImportedLevels ? "__all__" : b.floors[0]?.id ?? "__all__");
     setSelectedRoomId(b.rooms[0]?.id ?? "");
     setSelectedIssueId(b.issues[0]?.id ?? "");
     setStatusFilter("ALL");
@@ -610,6 +619,11 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
     return Array.from(counts.entries()).sort((a, b) => a[0].localeCompare(b[0]));
   }, [issues]);
 
+  const importedLevelSet = useMemo(
+    () => new Set(importedLevels.map(([lvl]) => lvl)),
+    [importedLevels]
+  );
+
   const activeFloor = floors.find((f) => f.id === floorId) ?? floors[0] ?? null;
   const floorRooms = useMemo(() => {
     if (rooms.length === 0) return [];
@@ -620,8 +634,10 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
   const visibleIssues = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     return issues.filter((i) => {
-      if (isImported || floorId === "__all__") {
-        if (floorId !== "__all__") {
+      if (floorId === "__all__") {
+        // show all issues across levels
+      } else if (isImported) {
+        if (importedLevelSet.has(floorId)) {
           const issLevel = i.level?.trim() || "(No Level)";
           if (issLevel !== floorId) return false;
         }
@@ -638,7 +654,7 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
       }
       return true;
     });
-  }, [issues, isImported, floorId, onlyOpenPins, statusFilter, searchQuery]);
+  }, [issues, isImported, importedLevelSet, floorId, onlyOpenPins, statusFilter, searchQuery]);
 
   const selectedRoom = floorRooms.find((r) => r.id === selectedRoomId) ?? floorRooms[0] ?? null;
   const selectedIssue = issues.find((i) => i.id === selectedIssueId) ?? visibleIssues[0] ?? issues[0] ?? null;
@@ -650,6 +666,22 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
     setManualAreaInput(manual != null ? String(manual) : "");
   }, [selectedRoom?.id, selectedRoom?.area]);
 
+  const mergeImportedIssues = (
+    existing: BimIssueModel[],
+    incoming: BimIssueModel[],
+    deletedIds: string[]
+  ): BimIssueModel[] => {
+    const deletedSet = new Set(deletedIds);
+    const byId = new Map<string, BimIssueModel>();
+    for (const iss of existing) {
+      if (!deletedSet.has(iss.id)) byId.set(iss.id, iss);
+    }
+    for (const inc of incoming) {
+      if (!deletedSet.has(inc.id)) byId.set(inc.id, inc);
+    }
+    return Array.from(byId.values());
+  };
+
   const handleImportBimsync = async (
     e: React.ChangeEvent<HTMLInputElement>,
     target?: { projectId: string; buildingId?: string }
@@ -658,6 +690,10 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
     e.target.value = "";
     if (!file) return;
     setSyncError("");
+
+    const emptyDeltaWarning = isTH
+      ? "แพ็กเกจ .bimsync นี้ไม่มีรายการ Issue อยู่เลย (อาจเป็นแพ็กเกจเปลี่ยนแปลงย่อยแบบว่าง — แนะนำให้ Export แบบ Full Package จาก Navisworks/Revit)"
+      : "This .bimsync package contains 0 issues (possibly an empty incremental delta — export a Full Package from Navisworks/Revit).";
 
     try {
       const buf = await file.arrayBuffer();
@@ -668,6 +704,14 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
         const tgtBld = tgtProj?.buildings.find((b) => b.id === target.buildingId);
         if (tgtProj && tgtBld) {
           const result = await parseBimsyncArchive(buf, tgtBld.floors, tgtBld.rooms, true);
+          const isEmptyPackage = result.issues.length === 0 && result.deletedIssueIds.length === 0;
+          if (isEmptyPackage) {
+            setSyncError(emptyDeltaWarning);
+          }
+          const nextIssues = isEmptyPackage
+            ? tgtBld.issues
+            : mergeImportedIssues(tgtBld.issues, result.issues, result.deletedIssueIds);
+
           const nextProjects = projects.map((p) =>
             p.id !== tgtProj.id
               ? p
@@ -680,7 +724,7 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
                       ? b
                       : {
                           ...b,
-                          issues: result.issues,
+                          issues: nextIssues,
                           lastSync: result.summary,
                           isImportedCoordinateMode: b.rooms.length === 0,
                         }
@@ -688,12 +732,15 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
                 }
           );
           setProjects(nextProjects);
-          switchToBuilding(tgtProj.id, tgtBld.id, "plan2d", nextProjects);
+          switchToBuilding(tgtProj.id, tgtBld.id, wsTab === "view3d" ? "view3d" : "plan2d", nextProjects);
           return;
         }
       }
 
       const previewParse = await parseBimsyncArchive(buf, [], [], true);
+      if (previewParse.issues.length === 0) {
+        setSyncError(emptyDeltaWarning);
+      }
       const modelName = (previewParse.summary.sourceModelName || file.name.replace(/\.bimsync$/i, "")).trim();
 
       // Case B: Targeted existing Project (create new Building inside that Project)
@@ -742,6 +789,11 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
           primaryBld.rooms.length > 0
             ? await parseBimsyncArchive(buf, primaryBld.floors, primaryBld.rooms, true)
             : previewParse;
+        const isEmptyReparse =
+          reparsed.issues.length === 0 && reparsed.deletedIssueIds.length === 0;
+        const nextIssues = isEmptyReparse
+          ? primaryBld.issues
+          : mergeImportedIssues(primaryBld.issues, reparsed.issues, reparsed.deletedIssueIds);
 
         const nextProjects = projects.map((p) =>
           p.id !== existing.id
@@ -755,7 +807,7 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
                     ? b
                     : {
                         ...b,
-                        issues: reparsed.issues,
+                        issues: nextIssues,
                         lastSync: reparsed.summary,
                         isImportedCoordinateMode: b.rooms.length === 0,
                       }
@@ -2353,7 +2405,20 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
       </header>
 
       {/* MAIN BODY BY NAVIGATION LEVEL */}
-      <div className="flex-1 overflow-y-auto p-3 lg:overflow-hidden">
+      <div className="flex flex-1 flex-col overflow-y-auto p-3 lg:overflow-hidden">
+        {syncError && (
+          <div className="mb-2 flex shrink-0 items-center justify-between gap-2 rounded-md border border-bim-danger/40 bg-bim-dangerSoft px-3 py-2 text-xs font-medium text-bim-danger">
+            <span>⚠️ {syncError}</span>
+            <button
+              type="button"
+              onClick={() => setSyncError("")}
+              className="shrink-0 rounded px-1.5 py-0.5 font-bold hover:bg-bim-surface/60"
+            >
+              ✕
+            </button>
+          </div>
+        )}
+        <div className="min-h-0 flex-1">
         {effectiveLevel === "hub" && (
           <ProjectHubPanel
             lang={lang}
@@ -3279,6 +3344,7 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
             </div>
           </div>
         )}
+        </div>
       </div>
 
       {authUser && membersModalOpen && (

@@ -238,7 +238,10 @@ export default function TrackAViewport({
   const [cutOffsetM, setCutOffsetM] = useState(1.2);
   const [cutStoreyName, setCutStoreyName] = useState("");
   const [sceneReady, setSceneReady] = useState(false);
+  const [sceneAnchorVersion, setSceneAnchorVersion] = useState(0);
+  const [ifcError, setIfcError] = useState("");
   const restoredModelIdsRef = useRef<Set<string>>(new Set());
+  const sceneAnchorRef = useRef<{ x: number; y: number; z: number }>({ x: 0, y: 0, z: 0 });
 
   const issuesRef = useRef(issues);
   issuesRef.current = issues;
@@ -386,35 +389,100 @@ export default function TrackAViewport({
     return hits.length > 0 ? hits[0] : null;
   }, []);
 
+  const toScenePoint = useCallback(
+    (bimPt: { x: number; y: number; z: number }, offset: OriginOffset) => {
+      const p = bimMetersToThree(bimPt, offset);
+      const anc = sceneAnchorRef.current;
+      return { x: p.x - anc.x, y: p.y - anc.y, z: p.z - anc.z };
+    },
+    []
+  );
+
+  const fromScenePoint = useCallback(
+    (scenePt: { x: number; y: number; z: number }, offset: OriginOffset) => {
+      const anc = sceneAnchorRef.current;
+      return threeToBimMeters(
+        { x: scenePt.x + anc.x, y: scenePt.y + anc.y, z: scenePt.z + anc.z },
+        offset
+      );
+    },
+    []
+  );
+
+  const computeRobustBounds = useCallback((root: THREE.Object3D): THREE.Box3 => {
+    const items: Array<{ box: THREE.Box3; center: THREE.Vector3 }> = [];
+    root.traverse((obj) => {
+      if (!(obj instanceof THREE.Mesh) || !obj.visible) return;
+      const b = new THREE.Box3().setFromObject(obj);
+      if (b.isEmpty()) return;
+      const c = new THREE.Vector3();
+      b.getCenter(c);
+      if (!Number.isFinite(c.x) || !Number.isFinite(c.y) || !Number.isFinite(c.z)) return;
+      items.push({ box: b, center: c });
+    });
+    const out = new THREE.Box3();
+    if (items.length === 0) return out;
+    if (items.length <= 3) {
+      for (const it of items) out.union(it.box);
+      return out;
+    }
+
+    const xs = items.map((i) => i.center.x).sort((a, b) => a - b);
+    const ys = items.map((i) => i.center.y).sort((a, b) => a - b);
+    const zs = items.map((i) => i.center.z).sort((a, b) => a - b);
+    const mid = Math.floor(items.length / 2);
+    const medCenter = new THREE.Vector3(xs[mid], ys[mid], zs[mid]);
+
+    const dists = items.map((i) => i.center.distanceTo(medCenter)).sort((a, b) => a - b);
+    const medDist = dists[mid];
+    const cutoff = Math.max(500, medDist * 20);
+
+    for (const it of items) {
+      if (it.center.distanceTo(medCenter) <= cutoff) {
+        out.union(it.box);
+      }
+    }
+    if (out.isEmpty()) {
+      for (const it of items) out.union(it.box);
+    }
+    return out;
+  }, []);
+
+  const frameCameraToRoot = useCallback(
+    (root: THREE.Object3D, cam: THREE.PerspectiveCamera, ctrl: OrbitControls) => {
+      const box = computeRobustBounds(root);
+      if (box.isEmpty()) {
+        ctrl.target.set(11, 2.0, -8);
+        cam.position.set(24, 16, 12);
+        cam.near = 0.1;
+        cam.far = 5000;
+        cam.updateProjectionMatrix();
+        ctrl.update();
+        return;
+      }
+
+      const center = new THREE.Vector3();
+      const size = new THREE.Vector3();
+      box.getCenter(center);
+      box.getSize(size);
+      const dist = Math.max(size.x, size.y, size.z, 8) * 1.15;
+      cam.near = Math.max(0.05, Math.min(2, dist / 2000));
+      cam.far = Math.max(5000, dist * 40);
+      cam.updateProjectionMatrix();
+      ctrl.target.copy(center);
+      cam.position.copy(center).add(new THREE.Vector3(dist * 0.85, dist * 0.6, dist * 0.85));
+      ctrl.update();
+    },
+    [computeRobustBounds]
+  );
+
   const handleZoomExtents = useCallback(() => {
     const cam = cameraRef.current;
     const ctrl = controlsRef.current;
     const modelsRoot = modelsRootRef.current;
     if (!cam || !ctrl || !modelsRoot) return;
-
-    const box = new THREE.Box3();
-    modelsRoot.traverse((obj) => {
-      if (obj instanceof THREE.Mesh && obj.visible) {
-        box.expandByObject(obj);
-      }
-    });
-
-    if (box.isEmpty()) {
-      ctrl.target.set(11, 2.0, -8);
-      cam.position.set(24, 16, 12);
-      ctrl.update();
-      return;
-    }
-
-    const center = new THREE.Vector3();
-    const size = new THREE.Vector3();
-    box.getCenter(center);
-    box.getSize(size);
-    const dist = Math.max(size.x, size.y, size.z, 8) * 1.15;
-    ctrl.target.copy(center);
-    cam.position.copy(center).add(new THREE.Vector3(dist * 0.85, dist * 0.6, dist * 0.85));
-    ctrl.update();
-  }, []);
+    frameCameraToRoot(modelsRoot, cam, ctrl);
+  }, [frameCameraToRoot]);
 
   const projectPinsToScreen = useCallback(() => {
     const cam = cameraRef.current;
@@ -427,7 +495,7 @@ export default function TrackAViewport({
     const list: ScreenPin[] = [];
     for (const iss of issuesRef.current) {
       if (iss.pinMetersX == null || iss.pinMetersY == null) continue;
-      const p3 = bimMetersToThree(
+      const p3 = toScenePoint(
         { x: iss.pinMetersX, y: iss.pinMetersY, z: iss.pinMetersZ ?? 2.8 },
         originRef.current
       );
@@ -442,7 +510,7 @@ export default function TrackAViewport({
       });
     }
     setScreenPins(list);
-  }, []);
+  }, [toScenePoint]);
 
   // Initialize Three.js WebGL2 Scene cleanly once
   useEffect(() => {
@@ -747,6 +815,7 @@ export default function TrackAViewport({
     return () => {
       setSceneReady(false);
       restoredModelIdsRef.current.clear();
+      sceneAnchorRef.current = { x: 0, y: 0, z: 0 };
       cancelAnimationFrame(animRef.current);
       resizeObserver.disconnect();
       dom.removeEventListener("pointerdown", onPointerDownCapture, { capture: true });
@@ -896,7 +965,7 @@ export default function TrackAViewport({
         cy = selectedMeshCenterRef.current.y;
         cz = selectedMeshCenterRef.current.z;
       } else if (selectedIssue?.pinMetersX != null && selectedIssue?.pinMetersY != null) {
-        const p3 = bimMetersToThree(
+        const p3 = toScenePoint(
           { x: selectedIssue.pinMetersX, y: selectedIssue.pinMetersY, z: selectedIssue.pinMetersZ ?? 2.5 },
           originOffset
         );
@@ -986,7 +1055,7 @@ export default function TrackAViewport({
         obj.material = origMat;
       }
     });
-  }, [activeDisciplines, federatedModels, hiddenElementKeys, sectionBoxOn, isolateOn, selectedIssue, pickedElement, originOffset, activeRoomCutId, selectedRoom]);
+  }, [activeDisciplines, federatedModels, hiddenElementKeys, sectionBoxOn, isolateOn, selectedIssue, pickedElement, originOffset, activeRoomCutId, selectedRoom, sceneAnchorVersion, toScenePoint]);
 
   // Render 3D IfcGrid lines + canvas-sprite AxisTag bubbles (A, B, 1, 2)
   useEffect(() => {
@@ -1039,8 +1108,8 @@ export default function TrackAViewport({
     };
 
     for (const ax of ifcGridAxes) {
-      const a = bimMetersToThree({ x: ax.p1.x, y: ax.p1.y, z: yGrid }, originOffset);
-      const b = bimMetersToThree({ x: ax.p2.x, y: ax.p2.y, z: yGrid }, originOffset);
+      const a = toScenePoint({ x: ax.p1.x, y: ax.p1.y, z: yGrid }, originOffset);
+      const b = toScenePoint({ x: ax.p2.x, y: ax.p2.y, z: yGrid }, originOffset);
       const p1 = new THREE.Vector3(a.x, a.y, a.z);
       const p2 = new THREE.Vector3(b.x, b.y, b.z);
 
@@ -1059,7 +1128,7 @@ export default function TrackAViewport({
       const sp1 = makeBubbleSprite(ax.tag, p1);
       if (sp1) grp.add(sp1);
     }
-  }, [show3dGrids, ifcGridAxes, cutElevationM, originOffset]);
+  }, [show3dGrids, ifcGridAxes, cutElevationM, originOffset, sceneAnchorVersion, toScenePoint]);
 
   // Helper: Focus Camera on Selected Issue or Preset
   const flyToPoint = (target: THREE.Vector3, offset: THREE.Vector3) => {
@@ -1099,7 +1168,7 @@ export default function TrackAViewport({
 
   const handleFocusIssue = () => {
     if (!selectedIssue || selectedIssue.pinMetersX == null || selectedIssue.pinMetersY == null) return;
-    const p3 = bimMetersToThree(
+    const p3 = toScenePoint(
       {
         x: selectedIssue.pinMetersX,
         y: selectedIssue.pinMetersY,
@@ -1140,117 +1209,249 @@ export default function TrackAViewport({
       COORDINATE_TO_ORIGIN: false,
     });
 
+    interface RawMeshItem {
+      pos: Float32Array;
+      norm: Float32Array;
+      idxCopy: Uint32Array;
+      matArr: number[];
+      worldCenter: { x: number; y: number; z: number };
+      r: number;
+      g: number;
+      b: number;
+      opacity: number;
+      discipline: string;
+      expId: number;
+      revitTag: string;
+      ifcTypeName: string;
+      elemName: string;
+    }
+
+    const rawMeshes: RawMeshItem[] = [];
     const modelGroup = new THREE.Group();
     modelGroup.name = modelId;
     const extractedIndex: IfcElementIndexEntry[] = [];
     const seenExpressIds = new Set<number>();
+    let extractedMeta: { gridAxes: IfcGridAxisLine[]; storeys: IfcStoreyInfo[] } | null = null;
 
-    ifcApi.StreamAllMeshes(
-      modelHandle,
-      (flatMesh) => {
-        const expId = flatMesh.expressID;
-        let ifcTypeName = "IfcProduct";
-        let revitTag = "";
-        let globalId = "";
-        let elemName = "";
+    try {
+      ifcApi.StreamAllMeshes(
+        modelHandle,
+        (flatMesh) => {
+          const expId = flatMesh.expressID;
+          let ifcTypeName = "IfcProduct";
+          let revitTag = "";
+          let globalId = "";
+          let elemName = "";
 
-        if (!seenExpressIds.has(expId)) {
-          seenExpressIds.add(expId);
-          try {
-            const line = ifcApi.GetLine(modelHandle, expId, false) as Record<string, unknown> | undefined;
-            if (line) {
-              ifcTypeName = String((line.type as string | number) ?? "IfcProduct");
-              const tagObj = line.Tag as { value?: unknown } | undefined;
-              const gidObj = line.GlobalId as { value?: unknown } | undefined;
-              const nameObj = line.Name as { value?: unknown } | undefined;
-              if (tagObj?.value != null) revitTag = String(tagObj.value);
-              if (gidObj?.value != null) globalId = String(gidObj.value);
-              if (nameObj?.value != null) elemName = String(nameObj.value);
+          if (!seenExpressIds.has(expId)) {
+            seenExpressIds.add(expId);
+            try {
+              const line = ifcApi.GetLine(modelHandle, expId, false) as Record<string, unknown> | undefined;
+              if (line) {
+                const typeCode = Number(line.type);
+                if (Number.isFinite(typeCode)) {
+                  try {
+                    const resolvedName = ifcApi.GetNameFromTypeCode(typeCode);
+                    if (resolvedName) ifcTypeName = resolvedName;
+                  } catch {
+                    ifcTypeName = String(typeCode);
+                  }
+                } else if (line.type != null) {
+                  ifcTypeName = String(line.type);
+                }
+                const tagObj = line.Tag as { value?: unknown } | undefined;
+                const gidObj = line.GlobalId as { value?: unknown } | undefined;
+                const nameObj = line.Name as { value?: unknown } | undefined;
+                if (tagObj?.value != null) revitTag = String(tagObj.value);
+                if (gidObj?.value != null) globalId = String(gidObj.value);
+                if (nameObj?.value != null) elemName = String(nameObj.value);
+              }
+            } catch {
+              // ignore optional metadata error
             }
-          } catch {
-            // ignore optional metadata error
-          }
-        }
-
-        const discipline = inferDiscipline(ifcTypeName);
-        if (!extractedIndex.some((e) => e.expressId === expId)) {
-          extractedIndex.push({
-            expressId: expId,
-            revitElementId: revitTag || undefined,
-            globalId: globalId || undefined,
-            ifcType: ifcTypeName,
-            name: elemName || undefined,
-            discipline,
-            modelId,
-          });
-        }
-
-        const count = flatMesh.geometries.size();
-        for (let i = 0; i < count; i++) {
-          const placed = flatMesh.geometries.get(i);
-          const geom = ifcApi.GetGeometry(modelHandle, placed.geometryExpressID);
-          const verts = ifcApi.GetVertexArray(geom.GetVertexData(), geom.GetVertexDataSize());
-          const indices = ifcApi.GetIndexArray(geom.GetIndexData(), geom.GetIndexDataSize());
-
-          const numVerts = Math.floor(verts.length / 6);
-          const pos = new Float32Array(numVerts * 3);
-          const norm = new Float32Array(numVerts * 3);
-          for (let v = 0; v < numVerts; v++) {
-            pos[v * 3] = verts[v * 6];
-            pos[v * 3 + 1] = verts[v * 6 + 1];
-            pos[v * 3 + 2] = verts[v * 6 + 2];
-            norm[v * 3] = verts[v * 6 + 3];
-            norm[v * 3 + 1] = verts[v * 6 + 4];
-            norm[v * 3 + 2] = verts[v * 6 + 5];
           }
 
-          const bufGeom = new THREE.BufferGeometry();
-          bufGeom.setAttribute("position", new THREE.BufferAttribute(pos, 3));
-          bufGeom.setAttribute("normal", new THREE.BufferAttribute(norm, 3));
-          bufGeom.setIndex(new THREE.BufferAttribute(indices, 1));
+          const discipline = inferDiscipline(ifcTypeName);
+          if (!extractedIndex.some((e) => e.expressId === expId)) {
+            extractedIndex.push({
+              expressId: expId,
+              revitElementId: revitTag || undefined,
+              globalId: globalId || undefined,
+              ifcType: ifcTypeName,
+              name: elemName || undefined,
+              discipline,
+              modelId,
+            });
+          }
 
-          const col = placed.color;
-          const mat = new THREE.MeshStandardMaterial({
-            color: new THREE.Color(col.x, col.y, col.z),
-            transparent: col.w < 0.99,
-            opacity: col.w,
-            roughness: 0.65,
-            side: THREE.DoubleSide,
-          });
+          const count = flatMesh.geometries.size();
+          for (let i = 0; i < count; i++) {
+            const placed = flatMesh.geometries.get(i);
+            const geom = ifcApi.GetGeometry(modelHandle, placed.geometryExpressID);
+            try {
+              const verts = ifcApi.GetVertexArray(geom.GetVertexData(), geom.GetVertexDataSize());
+              const indices = ifcApi.GetIndexArray(geom.GetIndexData(), geom.GetIndexDataSize());
 
-          const mesh = new THREE.Mesh(bufGeom, mat);
-          mesh.applyMatrix4(new THREE.Matrix4().fromArray(placed.flatTransformation));
-          mesh.userData = {
-            modelId,
-            discipline,
-            expressId: expId,
-            revitElementId: revitTag,
-            ifcType: ifcTypeName,
-            name: elemName,
-            origMaterial: mat,
-          };
-          modelGroup.add(mesh);
-          geom.delete();
-        }
-        flatMesh.delete();
-      },
-      true
-    );
+              const numVerts = Math.floor(verts.length / 6);
+              if (numVerts === 0 || indices.length === 0) continue;
 
-    const { gridAxes, storeys } = extractIfcGridsAndStoreys(ifcApi, modelHandle, {
-      IFCGRID: WebIFC.IFCGRID,
-      IFCBUILDINGSTOREY: WebIFC.IFCBUILDINGSTOREY,
-      IFCSIUNIT: WebIFC.IFCSIUNIT,
-    });
+              const pos = new Float32Array(numVerts * 3);
+              const norm = new Float32Array(numVerts * 3);
+              let minLx = Infinity, minLy = Infinity, minLz = Infinity;
+              let maxLx = -Infinity, maxLy = -Infinity, maxLz = -Infinity;
+              for (let v = 0; v < numVerts; v++) {
+                const vx = verts[v * 6];
+                const vy = verts[v * 6 + 1];
+                const vz = verts[v * 6 + 2];
+                pos[v * 3] = vx;
+                pos[v * 3 + 1] = vy;
+                pos[v * 3 + 2] = vz;
+                if (vx < minLx) minLx = vx;
+                if (vx > maxLx) maxLx = vx;
+                if (vy < minLy) minLy = vy;
+                if (vy > maxLy) maxLy = vy;
+                if (vz < minLz) minLz = vz;
+                if (vz > maxLz) maxLz = vz;
+                norm[v * 3] = verts[v * 6 + 3];
+                norm[v * 3 + 1] = verts[v * 6 + 4];
+                norm[v * 3 + 2] = verts[v * 6 + 5];
+              }
 
-    ifcApi.CloseModel(modelHandle);
-    ifcApi.Dispose();
+              const idxCopy = new Uint32Array(indices);
+              const matArr = Array.from(placed.flatTransformation);
+              const lx = (minLx + maxLx) * 0.5;
+              const ly = (minLy + maxLy) * 0.5;
+              const lz = (minLz + maxLz) * 0.5;
+              const worldCenter = {
+                x: matArr[0] * lx + matArr[4] * ly + matArr[8] * lz + matArr[12],
+                y: matArr[1] * lx + matArr[5] * ly + matArr[9] * lz + matArr[13],
+                z: matArr[2] * lx + matArr[6] * ly + matArr[10] * lz + matArr[14],
+              };
 
-    if (gridAxes.length > 0 || storeys.length > 0) {
-      onIfcMetadataExtracted?.({ gridAxes, storeys });
-      if (storeys.length > 0) {
-        setCutElevationM(storeys[0].elevationMeters);
-        setCutStoreyName(storeys[0].name);
+              const col = placed.color;
+              const rawAlpha = col && typeof col.w === "number" && Number.isFinite(col.w) ? col.w : 1;
+              const opacity = rawAlpha > 0.05 ? rawAlpha : 1;
+              const r = col && Number.isFinite(col.x) ? col.x : 0.78;
+              const g = col && Number.isFinite(col.y) ? col.y : 0.82;
+              const b = col && Number.isFinite(col.z) ? col.z : 0.86;
+
+              rawMeshes.push({
+                pos,
+                norm,
+                idxCopy,
+                matArr,
+                worldCenter,
+                r,
+                g,
+                b,
+                opacity,
+                discipline,
+                expId,
+                revitTag,
+                ifcTypeName,
+                elemName,
+              });
+            } finally {
+              if (typeof (geom as { delete?: () => void }).delete === "function") {
+                (geom as { delete: () => void }).delete();
+              }
+            }
+          }
+          const fmAny = flatMesh as { delete?: () => void; geometries?: { delete?: () => void } };
+          if (typeof fmAny.geometries?.delete === "function") fmAny.geometries.delete();
+          if (typeof fmAny.delete === "function") fmAny.delete();
+        },
+        true
+      );
+
+      const { gridAxes, storeys } = extractIfcGridsAndStoreys(ifcApi, modelHandle, {
+        IFCGRID: WebIFC.IFCGRID,
+        IFCBUILDINGSTOREY: WebIFC.IFCBUILDINGSTOREY,
+        IFCSIUNIT: WebIFC.IFCSIUNIT,
+      });
+      extractedMeta = { gridAxes, storeys };
+    } finally {
+      try {
+        ifcApi.CloseModel(modelHandle);
+      } catch {
+        // ignore if already closed
+      }
+      try {
+        ifcApi.Dispose();
+      } catch {
+        // ignore dispose error
+      }
+    }
+
+    if (rawMeshes.length === 0) {
+      throw new Error(
+        isTH
+          ? `ไม่พบเรขาคณิต 3D ในไฟล์ ${modelName} (ตรวจสอบใน Revit ว่า 3D View เปิด Elements ไว้ก่อน Export IFC)`
+          : `No 3D mesh geometry found in ${modelName} (check visible 3D elements before exporting IFC).`
+      );
+    }
+
+    // Compute Float64 median world center across all streamed meshes to rebase Shared Coordinates cleanly
+    const xs = rawMeshes.map((m) => m.worldCenter.x).sort((a, b) => a - b);
+    const ys = rawMeshes.map((m) => m.worldCenter.y).sort((a, b) => a - b);
+    const zs = rawMeshes.map((m) => m.worldCenter.z).sort((a, b) => a - b);
+    const mid = Math.floor(rawMeshes.length / 2);
+    const medX = xs[mid];
+    const medY = ys[mid];
+    const medZ = zs[mid];
+
+    const hasExistingRealModel = modelsRoot.children.some((c) => c.name !== "model-demo-federated");
+    const ancCur = sceneAnchorRef.current;
+    if (
+      !hasExistingRealModel &&
+      ancCur.x === 0 &&
+      ancCur.y === 0 &&
+      ancCur.z === 0 &&
+      Math.hypot(medX, medY, medZ) > 500
+    ) {
+      sceneAnchorRef.current = { x: medX, y: medY, z: medZ };
+      setSceneAnchorVersion((v) => v + 1);
+    }
+
+    const anc = sceneAnchorRef.current;
+    for (const rm of rawMeshes) {
+      const bufGeom = new THREE.BufferGeometry();
+      bufGeom.setAttribute("position", new THREE.BufferAttribute(rm.pos, 3));
+      bufGeom.setAttribute("normal", new THREE.BufferAttribute(rm.norm, 3));
+      bufGeom.setIndex(new THREE.BufferAttribute(rm.idxCopy, 1));
+
+      const mat = new THREE.MeshStandardMaterial({
+        color: new THREE.Color(rm.r, rm.g, rm.b),
+        transparent: rm.opacity < 0.99,
+        opacity: rm.opacity,
+        roughness: 0.65,
+        side: THREE.DoubleSide,
+      });
+
+      const rebasedMat = rm.matArr.slice();
+      rebasedMat[12] -= anc.x;
+      rebasedMat[13] -= anc.y;
+      rebasedMat[14] -= anc.z;
+
+      const mesh = new THREE.Mesh(bufGeom, mat);
+      mesh.applyMatrix4(new THREE.Matrix4().fromArray(rebasedMat));
+      mesh.userData = {
+        modelId,
+        discipline: rm.discipline,
+        expressId: rm.expId,
+        revitElementId: rm.revitTag,
+        ifcType: rm.ifcTypeName,
+        name: rm.elemName,
+        origMaterial: mat,
+      };
+      modelGroup.add(mesh);
+    }
+
+    if (extractedMeta && (extractedMeta.gridAxes.length > 0 || extractedMeta.storeys.length > 0)) {
+      onIfcMetadataExtracted?.(extractedMeta);
+      if (extractedMeta.storeys.length > 0) {
+        setCutElevationM(extractedMeta.storeys[0].elevationMeters);
+        setCutStoreyName(extractedMeta.storeys[0].name);
       }
     }
 
@@ -1281,18 +1482,8 @@ export default function TrackAViewport({
       await clearOldFragVersions(modelName, fileHash);
     }
 
-    // Frame loaded model bounding box
-    const box = new THREE.Box3().setFromObject(modelGroup);
-    if (!box.isEmpty()) {
-      const center = new THREE.Vector3();
-      const size = new THREE.Vector3();
-      box.getCenter(center);
-      box.getSize(size);
-      const dist = Math.max(size.x, size.y, size.z, 10) * 1.15;
-      ctrl.target.copy(center);
-      cam.position.copy(center).add(new THREE.Vector3(dist, dist * 0.7, dist));
-      ctrl.update();
-    }
+    // Frame loaded model bounding box (outlier-resilient + dynamic camera near/far)
+    frameCameraToRoot(modelsRoot, cam, ctrl);
 
     setElementIndex((prev) => [...prev.filter((e) => e.modelId !== "demo-federated"), ...extractedIndex]);
     if (!options?.skipRegister) {
@@ -1364,6 +1555,7 @@ export default function TrackAViewport({
     e.target.value = "";
     if (!file) return;
 
+    setIfcError("");
     setLoadingMsg(isTH ? `กำลังโหลด ${file.name}...` : `Loading ${file.name}...`);
     try {
       const buf = await file.arrayBuffer();
@@ -1386,7 +1578,10 @@ export default function TrackAViewport({
       }
       setLoadingMsg("");
     } catch (err) {
-      setLoadingMsg(err instanceof Error ? err.message : "Failed to load .ifc/.bimfrag");
+      console.error("[TrackAViewport] IFC load failed:", err);
+      const msg = err instanceof Error ? err.message : "Failed to load .ifc/.bimfrag";
+      setIfcError(msg);
+      setLoadingMsg("");
     }
   };
 
@@ -1479,15 +1674,10 @@ export default function TrackAViewport({
     const modelsRoot = modelsRootRef.current;
     if (!renderer || !scene || !cam || !modelsRoot || !onGenerate2dPlanFrom3d) return;
 
-    const box = new THREE.Box3();
-    modelsRoot.traverse((obj) => {
-      if (obj instanceof THREE.Mesh && obj.visible) {
-        box.expandByObject(obj);
-      }
-    });
+    const box = computeRobustBounds(modelsRoot);
     for (const ax of ifcGridAxes) {
-      const p1 = bimMetersToThree({ x: ax.p1.x, y: ax.p1.y, z: elevationM }, originOffset);
-      const p2 = bimMetersToThree({ x: ax.p2.x, y: ax.p2.y, z: elevationM }, originOffset);
+      const p1 = toScenePoint({ x: ax.p1.x, y: ax.p1.y, z: elevationM }, originOffset);
+      const p2 = toScenePoint({ x: ax.p2.x, y: ax.p2.y, z: elevationM }, originOffset);
       box.expandByPoint(new THREE.Vector3(p1.x, p1.y, p1.z));
       box.expandByPoint(new THREE.Vector3(p2.x, p2.y, p2.z));
     }
@@ -1540,8 +1730,8 @@ export default function TrackAViewport({
       }
     });
 
-    const cutTopY = elevationM + Math.max(0.2, cutHeightM);
-    const cutBotY = elevationM - 0.35;
+    const cutTopY = elevationM - sceneAnchorRef.current.y + Math.max(0.2, cutHeightM);
+    const cutBotY = elevationM - sceneAnchorRef.current.y - 0.35;
     const planClipPlanes = [
       new THREE.Plane(new THREE.Vector3(0, -1, 0), cutTopY),
       new THREE.Plane(new THREE.Vector3(0, 1, 0), -cutBotY),
@@ -1571,12 +1761,12 @@ export default function TrackAViewport({
       renderer.render(scene, orthoCam);
       const imageDataUrl = renderer.domElement.toDataURL("image/png");
 
-      const topLeftBim = threeToBimMeters(
-        { x: center.x - halfW, y: elevationM, z: center.z - halfH },
+      const topLeftBim = fromScenePoint(
+        { x: center.x - halfW, y: elevationM - sceneAnchorRef.current.y, z: center.z - halfH },
         originOffset
       );
-      const botRightBim = threeToBimMeters(
-        { x: center.x + halfW, y: elevationM, z: center.z + halfH },
+      const botRightBim = fromScenePoint(
+        { x: center.x + halfW, y: elevationM - sceneAnchorRef.current.y, z: center.z + halfH },
         originOffset
       );
       const boundsMeters = {
@@ -1737,6 +1927,19 @@ export default function TrackAViewport({
           )}
         </div>
       </div>
+
+      {ifcError && (
+        <div className="flex shrink-0 items-center justify-between gap-2 border-b border-bim-danger/30 bg-bim-dangerSoft px-3 py-1.5 text-xs font-medium text-bim-danger">
+          <span>❌ {ifcError}</span>
+          <button
+            type="button"
+            onClick={() => setIfcError("")}
+            className="shrink-0 rounded px-1.5 py-0.5 font-bold hover:bg-white/70"
+          >
+            ✕
+          </button>
+        </div>
+      )}
 
       {/* Discipline + Camera Strip */}
       <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-bim-line bg-white px-3 py-1.5 text-[11px]">

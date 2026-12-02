@@ -67,6 +67,7 @@ export interface ParsedBimsyncPackage {
   summary: SyncImportSummary;
   issues: BimIssueModel[];
   teamMembers: TeamMemberModel[];
+  deletedIssueIds: string[];
 }
 
 /**
@@ -79,12 +80,14 @@ export async function parseBimsyncArchive(
   includeImageDataUrls = true
 ): Promise<ParsedBimsyncPackage> {
   const zip = await JSZip.loadAsync(bytes);
-  const manifestFile = zip.file("sync-manifest.xml");
+  const manifestFile =
+    zip.file("sync-manifest.xml") ??
+    Object.values(zip.files).find((f) => !f.dir && f.name.toLowerCase().endsWith("sync-manifest.xml"));
   if (!manifestFile) {
     throw new Error("The .bimsync archive is missing sync-manifest.xml.");
   }
 
-  const xmlText = await manifestFile.async("string");
+  const xmlText = (await manifestFile.async("string")).replace(/^\uFEFF/, "");
   const parser = new XMLParser({
     ignoreAttributes: false,
     attributeNamePrefix: "@_",
@@ -92,7 +95,7 @@ export async function parseBimsyncArchive(
   });
 
   const parsed = parser.parse(xmlText);
-  const pkg = parsed?.BimSyncPackage;
+  const pkg = parsed?.BimSyncPackage ?? parsed?.SyncPackage;
   if (!pkg) {
     throw new Error("Invalid sync-manifest.xml root element.");
   }
@@ -120,14 +123,19 @@ export async function parseBimsyncArchive(
   }
 
   const rawIssues = asArray<Record<string, unknown>>(pkg?.Issues?.Issue);
-  const tombstones = asArray<Record<string, unknown>>(pkg?.Tombstones?.DeletedIssue);
+  const tombstones = asArray<Record<string, unknown>>(
+    pkg?.Tombstones?.DeletedIssue ?? pkg?.DeletedIssues?.DeletedIssue
+  );
+  const deletedIssueIds = tombstones
+    .map((t) => String(t["@_id"] ?? t.Id ?? "").trim())
+    .filter(Boolean);
   const issues: BimIssueModel[] = [];
   let totalImages = 0;
   let beforeCount = 0;
   let afterCount = 0;
 
   for (const el of rawIssues) {
-    const id = String(el["@_id"] ?? "").trim();
+    const id = String(el["@_id"] ?? el.Id ?? "").trim();
     if (!id) continue;
 
     const watchersRaw = el.Watchers as Record<string, unknown> | string | undefined;
@@ -225,7 +233,7 @@ export async function parseBimsyncArchive(
 
     const issueDraft: BimIssueModel = {
       id,
-      displayId: String(el["@_displayId"] ?? ""),
+      displayId: String(el["@_displayId"] ?? el.DisplayId ?? ""),
       title: String(el.Title ?? "Untitled Issue"),
       description: String(el.Description ?? ""),
       status: parseStatus(el.Status),
@@ -238,9 +246,9 @@ export async function parseBimsyncArchive(
       rootCause: String(el.RootCause ?? ""),
       isPublished: String(el.IsPublished ?? "true").toLowerCase() !== "false",
       coordinateMode: String(el.CoordinateMode ?? pkg.CoordinateMode ?? "Shared") === "ProjectInternal" ? "ProjectInternal" : "Shared",
-      pinMetersX: numOrUndefined(el.PinMetersX),
-      pinMetersY: numOrUndefined(el.PinMetersY),
-      pinMetersZ: numOrUndefined(el.PinMetersZ),
+      pinMetersX: numOrUndefined(el.PinMetersX ?? el.PinX),
+      pinMetersY: numOrUndefined(el.PinMetersY ?? el.PinY),
+      pinMetersZ: numOrUndefined(el.PinMetersZ ?? el.PinZ),
       elementRefs,
       images,
       timeline,
@@ -273,5 +281,6 @@ export async function parseBimsyncArchive(
     },
     issues,
     teamMembers,
+    deletedIssueIds,
   };
 }

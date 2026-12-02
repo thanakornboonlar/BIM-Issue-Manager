@@ -823,6 +823,117 @@ test("local-db persists, validates, measures stats, and clears workspace snapsho
   assert.equal(afterClear, null);
 });
 
+test("parseBimsyncArchive handles UTF-8 BOM, nested manifest path, tombstones, and legacy PinX fallback", async () => {
+  const bomManifest =
+    "\uFEFF" +
+    `<?xml version="1.0" encoding="utf-8"?>
+<BimSyncPackage version="2.0">
+  <PackageId>pkg-bom-1</PackageId>
+  <SourceModelName>ITG-T5.nwd</SourceModelName>
+  <SourceHostApp>Navisworks</SourceHostApp>
+  <CoordinateMode>Shared</CoordinateMode>
+  <Issues>
+    <Issue id="iss-legacy-1" displayId="ISS-001">
+      <Title>Valve interference</Title>
+      <Status>Open</Status>
+      <Priority>High</Priority>
+      <Level>Level 02</Level>
+      <PinX>650012.5</PinX>
+      <PinY>1500024.25</PinY>
+      <PinZ>4.2</PinZ>
+    </Issue>
+  </Issues>
+  <Tombstones>
+    <DeletedIssue id="iss-deleted-9" displayId="ISS-009">Removed old clash</DeletedIssue>
+  </Tombstones>
+</BimSyncPackage>`;
+
+  const zip = new JSZip();
+  zip.file("nested/Sync-Manifest.xml", bomManifest);
+  const bytes = await zip.generateAsync({ type: "uint8array" });
+
+  const parsed = await bimsyncParser.parseBimsyncArchive(bytes, [], [], false);
+  assert.equal(parsed.issues.length, 1);
+  assert.equal(parsed.issues[0].pinMetersX, 650012.5);
+  assert.equal(parsed.issues[0].pinMetersY, 1500024.25);
+  assert.equal(parsed.issues[0].pinMetersZ, 4.2);
+  assert.deepEqual(parsed.deletedIssueIds, ["iss-deleted-9"]);
+  assert.equal(parsed.summary.tombstoneCount, 1);
+});
+
+test("web-ifc streams Shared-Coordinate IFC4 mesh without flatMesh.delete() crash and rebases in Float64", async () => {
+  const WebIFC = require("web-ifc");
+  const api = new WebIFC.IfcAPI();
+  await api.Init(undefined, true);
+  const ifc = `ISO-10303-21;
+HEADER;
+FILE_DESCRIPTION(('ViewDefinition [ReferenceView_V1.2]'),'2;1');
+FILE_NAME('test.ifc','2026-12-02T00:00:00',(''),(''),'Revit','Revit','');
+FILE_SCHEMA(('IFC4'));
+ENDSEC;
+DATA;
+#1=IFCPROJECT('0001',$,'Proj',$,$,$,$,(#10),#15);
+#10=IFCGEOMETRICREPRESENTATIONCONTEXT($,'Model',3,1.E-05,#11,$);
+#11=IFCAXIS2PLACEMENT3D(#12,$,$);
+#12=IFCCARTESIANPOINT((0.,0.,0.));
+#15=IFCUNITASSIGNMENT((#16));
+#16=IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.);
+#20=IFCSITE('0002',$,'Site',$,$,#21,$,$,.ELEMENT.,$,$,$,$,$);
+#21=IFCLOCALPLACEMENT($,#22);
+#22=IFCAXIS2PLACEMENT3D(#23,$,$);
+#23=IFCCARTESIANPOINT((650000000.,1500000000.,0.));
+#30=IFCWALL('0003',$,'Wall1',$,$,#31,#40,'12345',.STANDARD.);
+#31=IFCLOCALPLACEMENT(#21,#32);
+#32=IFCAXIS2PLACEMENT3D(#33,$,$);
+#33=IFCCARTESIANPOINT((0.,0.,0.));
+#40=IFCPRODUCTDEFINITIONSHAPE($,$,(#41));
+#41=IFCSHAPEREPRESENTATION(#10,'Body','SweptSolid',(#42));
+#42=IFCEXTRUDEDAREASOLID(#43,#44,#45,3000.);
+#43=IFCRECTANGLEPROFILEDEF(.AREA.,$,#46,5000.,200.);
+#44=IFCAXIS2PLACEMENT3D(#12,$,$);
+#45=IFCDIRECTION((0.,0.,1.));
+#46=IFCAXIS2PLACEMENT2D(#47,$);
+#47=IFCCARTESIANPOINT((0.,0.));
+#50=IFCRELAGGREGATES('0004',$,$,$,#1,(#20));
+#51=IFCRELCONTAINEDINSPATIALSTRUCTURE('0005',$,$,$,(#30),#20);
+ENDSEC;
+END-ISO-10303-21;`;
+
+  const mid = api.OpenModel(new TextEncoder().encode(ifc), { COORDINATE_TO_ORIGIN: false });
+  let meshCount = 0;
+  let typeName = "";
+  let rebased = [0, 0, 0];
+  try {
+    api.StreamAllMeshes(
+      mid,
+      (fm) => {
+        const line = api.GetLine(mid, fm.expressID, false);
+        typeName = api.GetNameFromTypeCode(Number(line.type));
+        const p = fm.geometries.get(0);
+        const g = api.GetGeometry(mid, p.geometryExpressID);
+        const v = api.GetVertexArray(g.GetVertexData(), g.GetVertexDataSize());
+        const idx = new Uint32Array(api.GetIndexArray(g.GetIndexData(), g.GetIndexDataSize()));
+        assert.ok(v.length > 0 && idx.length > 0);
+        const m = Array.from(p.flatTransformation);
+        const anc = { x: 650000, y: 1.5, z: -1500000 };
+        rebased = [m[12] - anc.x, m[13] - anc.y, m[14] - anc.z];
+        if (typeof g.delete === "function") g.delete();
+        meshCount++;
+      },
+      true
+    );
+  } finally {
+    api.CloseModel(mid);
+    api.Dispose();
+  }
+
+  assert.equal(meshCount, 1);
+  assert.equal(typeName.toUpperCase(), "IFCWALL");
+  assert.ok(Math.abs(rebased[0]) < 1e-6);
+  assert.ok(Math.abs(rebased[1]) < 1e-6);
+  assert.ok(Math.abs(rebased[2]) < 1e-6);
+});
+
 
 
 
