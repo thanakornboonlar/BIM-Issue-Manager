@@ -33,6 +33,7 @@ import type {
   BimIssueModel,
   BuildingWorkspace,
   FederatedModelEntry,
+  FloorModel,
   IfcElementIndexEntry,
   IfcGridAxisLine,
   IfcStoreyInfo,
@@ -114,6 +115,16 @@ const DEFAULT_FEDERATED: FederatedModelEntry[] = [
     sourceKind: "demo",
   },
 ];
+
+function dedupeBuildingFloors(floors: FloorModel[]): FloorModel[] {
+  const seen = new Set<string>();
+  return floors.map((fl, idx) => {
+    const base = fl.id || `fl-${idx}`;
+    const uniqueId = seen.has(base) ? `${base}-${idx}` : base;
+    seen.add(uniqueId);
+    return uniqueId === fl.id ? fl : { ...fl, id: uniqueId };
+  });
+}
 
 function createInitialProjects(): ProjectWorkspace[] {
   return [
@@ -352,13 +363,20 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
         setCachedModelCount(frags.length);
 
         if (snap) {
-          setProjects(snap.projects);
+          const normalizedProjects = snap.projects.map((p) => ({
+            ...p,
+            buildings: p.buildings.map((b) => ({
+              ...b,
+              floors: dedupeBuildingFloors(b.floors),
+            })),
+          }));
+          setProjects(normalizedProjects);
           if (snap.projectMembers.length > 0) setProjectMembers(snap.projectMembers);
           if (snap.shareLinks.length > 0) setShareLinks(snap.shareLinks);
           if (snap.superAdminEmails.length > 0) setSuperAdminEmails(snap.superAdminEmails);
 
           const targetProjId = pProj || snap.nav.activeProjectId;
-          const resolvedProj = snap.projects.find((p) => p.id === targetProjId) ?? snap.projects[0];
+          const resolvedProj = normalizedProjects.find((p) => p.id === targetProjId) ?? normalizedProjects[0];
           const targetBldId = pBld || snap.nav.activeBuildingId;
           const resolvedBld =
             resolvedProj?.buildings.find((b) => b.id === targetBldId) ?? resolvedProj?.buildings[0];
@@ -1846,7 +1864,7 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
         const generatedFromIfc = mergedStoreys
           .filter((st) => !preservedNames.has(st.name.toLowerCase()))
           .map((st, idx) => ({
-            id: `fl-${b.id}-ifc-${st.expressId || idx}`,
+            id: `fl-${b.id}-ifc-${idx}-${st.expressId || 0}`,
             buildingId: b.id,
             floorCode:
               st.name
@@ -1858,7 +1876,7 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
             viewerTrack: "ifc_frag" as const,
             modelAssetName: res.model.name,
           }));
-        nextFloors = [...preservedFloors, ...generatedFromIfc];
+        nextFloors = dedupeBuildingFloors([...preservedFloors, ...generatedFromIfc]);
       }
       if (nextFloors.length === 0) {
         nextFloors = [
@@ -2248,8 +2266,8 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
                   </>
                 ) : (
                   <>
-                    {floors.map((fl) => (
-                      <option key={fl.id} value={fl.id}>
+                    {floors.map((fl, idx) => (
+                      <option key={`${fl.id}-${idx}`} value={fl.id}>
                         {fl.floorCode} · {fl.floorName}
                       </option>
                     ))}

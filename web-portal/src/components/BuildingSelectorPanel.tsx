@@ -304,9 +304,9 @@ export function BuildingSelectorPanel({
                   <div className="flex flex-wrap items-center gap-1">
                     <span className="text-[10px] font-bold uppercase text-bim-ink3">Floors:</span>
                     {bld.floors.length > 0 ? (
-                      bld.floors.slice(0, 6).map((fl) => (
+                      bld.floors.slice(0, 6).map((fl, idx) => (
                         <span
-                          key={fl.id}
+                          key={`${fl.id}-${idx}`}
                           className="rounded-full bg-bim-neutralSoft px-2 py-0.5 text-[10px] font-semibold text-bim-ink2"
                         >
                           {fl.floorCode}
