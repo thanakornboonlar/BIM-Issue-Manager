@@ -170,6 +170,7 @@ const coord3d = loadTsModule("src/lib/coord-3d.ts", { "./types": {} });
 const bimsyncExporter = loadTsModule("src/lib/bimsync-exporter.ts", { "./types": {} });
 const gasImport = loadTsModule("src/lib/gas-import.ts", { "./room-core": RoomCore, "./types": {} });
 const authRbac = loadTsModule("src/lib/auth-rbac.ts");
+const viewCubeMath = loadTsModule("src/lib/viewcube-math.ts");
 
 test("projectMetersToPlanPct returns null for out-of-bounds real-world coordinates instead of clamping to (100,100)", () => {
   const calib = spatialLink.computeTwoPointCalibration(
@@ -542,6 +543,31 @@ test("auth-rbac enforces Option A permissions, Last-Admin lockout, Super Admin g
   for (const em of expectedBuiltins) {
     assert.ok(sql003.includes(em), `Migration 003 should seed built-in Super Admin: ${em}`);
   }
+});
+
+test("viewcube-math converts matrixWorldInverse cleanly without scientific notation and aligns compass directions", () => {
+  const identity = [
+    1, 1e-16, 0, 0,
+    -1e-15, 1, 0, 0,
+    0, 0, 1, 0,
+    12, -5, 8, 1,
+  ];
+  const cssIdentity = viewCubeMath.threeMatrixInverseToCss3d(identity);
+  assert.equal(cssIdentity, "matrix3d(1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1)");
+  assert.equal(cssIdentity.includes("e-"), false);
+
+  // Shortest angle delta stays within [-PI, PI] across wrap boundary
+  const deltaWrap = viewCubeMath.shortestAngleDelta(Math.PI - 0.1, -Math.PI + 0.1);
+  assert.ok(Math.abs(deltaWrap - 0.2) < 1e-6);
+  const deltaWrapBack = viewCubeMath.shortestAngleDelta(-Math.PI + 0.1, Math.PI - 0.1);
+  assert.ok(Math.abs(deltaWrapBack + 0.2) < 1e-6);
+
+  // Canonical directions align with coord-3d (+X East, +Y Up, -Z North, +Z South)
+  assert.ok(viewCubeMath.VIEWCUBE_DIRECTIONS.NORTH.z < 0);
+  assert.ok(viewCubeMath.VIEWCUBE_DIRECTIONS.SOUTH.z > 0);
+  assert.ok(viewCubeMath.VIEWCUBE_DIRECTIONS.EAST.x > 0);
+  assert.ok(viewCubeMath.VIEWCUBE_DIRECTIONS.WEST.x < 0);
+  assert.ok(viewCubeMath.VIEWCUBE_DIRECTIONS.TOP.y > 0.99);
 });
 
 

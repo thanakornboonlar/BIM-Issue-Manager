@@ -6,6 +6,13 @@ import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import JSZip from "jszip";
 import { bimMetersToThree, DEFAULT_ORIGIN_OFFSET } from "@/lib/coord-3d";
 import { clearOldFragVersions, computeSha256Hex, getCachedFrag, putCachedFrag } from "@/lib/frag-cache";
+import {
+  normalizeDir,
+  shortestAngleDelta,
+  threeMatrixInverseToCss3d,
+  type Vec3,
+} from "@/lib/viewcube-math";
+import { ViewCubeOverlay } from "./ViewCubeOverlay";
 import type {
   BimIssueModel,
   FederatedModelEntry,
@@ -223,6 +230,55 @@ export default function TrackAViewport({
   const selectedMeshCenterRef = useRef<THREE.Vector3 | null>(null);
   const pivotMarkerRef = useRef<THREE.Mesh | null>(null);
   const pressedKeysRef = useRef<Set<string>>(new Set());
+  const viewCubeTransformRef = useRef<HTMLDivElement | null>(null);
+  const cameraAnimRef = useRef<{
+    startTheta: number;
+    endTheta: number;
+    startPhi: number;
+    endPhi: number;
+    dist: number;
+    startTime: number;
+    durationMs: number;
+  } | null>(null);
+
+  const animateToDirection = useCallback((dir: Vec3) => {
+    const cam = cameraRef.current;
+    const ctrl = controlsRef.current;
+    if (!cam || !ctrl) return;
+
+    const unit = normalizeDir(dir);
+    const curOffset = cam.position.clone().sub(ctrl.target);
+    const dist = Math.max(2, curOffset.length());
+    const curSph = new THREE.Spherical().setFromVector3(
+      curOffset.lengthSq() > 1e-6 ? curOffset : new THREE.Vector3(10, 10, 10)
+    );
+    const tgtSph = new THREE.Spherical().setFromVector3(new THREE.Vector3(unit.x, unit.y, unit.z));
+
+    cameraAnimRef.current = {
+      startTheta: curSph.theta,
+      endTheta: curSph.theta + shortestAngleDelta(curSph.theta, tgtSph.theta),
+      startPhi: curSph.phi,
+      endPhi: Math.max(0.06, Math.min(Math.PI - 0.06, tgtSph.phi)),
+      dist,
+      startTime: performance.now(),
+      durationMs: 260,
+    };
+  }, []);
+
+  const handleViewCubeDragOrbit = useCallback((dx: number, dy: number) => {
+    const cam = cameraRef.current;
+    const ctrl = controlsRef.current;
+    if (!cam || !ctrl) return;
+
+    cameraAnimRef.current = null;
+    const offset = cam.position.clone().sub(ctrl.target);
+    const sph = new THREE.Spherical().setFromVector3(offset);
+    sph.theta -= dx * 0.012;
+    sph.phi = Math.max(0.06, Math.min(Math.PI - 0.06, sph.phi - dy * 0.012));
+    offset.setFromSpherical(sph);
+    cam.position.copy(ctrl.target).add(offset);
+    ctrl.update();
+  }, []);
 
   const selectHitObject = useCallback(
     (hit: THREE.Intersection): { element: IfcElementIndexEntry | null; center: THREE.Vector3 } => {
@@ -415,6 +471,10 @@ export default function TrackAViewport({
 
     const onPointerDownCapture = (e: PointerEvent) => {
       setContextMenu(null);
+      if (cameraAnimRef.current) {
+        cameraAnimRef.current = null;
+        controls.enableDamping = true;
+      }
 
       if (e.button === 0) {
         leftDownPosRef.current = { x: e.clientX, y: e.clientY };
@@ -480,6 +540,10 @@ export default function TrackAViewport({
     };
     const onWheelCloseMenu = () => {
       setContextMenu(null);
+      if (cameraAnimRef.current) {
+        cameraAnimRef.current = null;
+        controls.enableDamping = true;
+      }
     };
     const onContextMenu = (e: MouseEvent) => {
       e.preventDefault();
@@ -585,9 +649,28 @@ export default function TrackAViewport({
     const animate = () => {
       animRef.current = requestAnimationFrame(animate);
 
+      const anim = cameraAnimRef.current;
+      if (anim) {
+        const elapsed = performance.now() - anim.startTime;
+        const t = Math.min(1, elapsed / anim.durationMs);
+        const eased = 1 - Math.pow(1 - t, 3);
+        const theta = anim.startTheta + (anim.endTheta - anim.startTheta) * eased;
+        const phi = anim.startPhi + (anim.endPhi - anim.startPhi) * eased;
+        const sph = new THREE.Spherical(anim.dist, phi, theta);
+        const offset = new THREE.Vector3().setFromSpherical(sph);
+        controls.enableDamping = false;
+        camera.position.copy(controls.target).add(offset);
+        if (t >= 1) {
+          cameraAnimRef.current = null;
+          controls.enableDamping = true;
+        }
+      }
+
       // Navisworks Walk / Fly via WASD / QE / Arrow Keys
       const keys = pressedKeysRef.current;
       if (keys.size > 0) {
+        cameraAnimRef.current = null;
+        controls.enableDamping = true;
         const speed = 0.16;
         camera.getWorldDirection(walkForward);
         walkForward.y = 0;
@@ -619,6 +702,12 @@ export default function TrackAViewport({
       }
 
       controls.update();
+      camera.updateMatrixWorld();
+      if (viewCubeTransformRef.current) {
+        viewCubeTransformRef.current.style.transform = threeMatrixInverseToCss3d(
+          camera.matrixWorldInverse.elements
+        );
+      }
       renderer.render(scene, camera);
       projectPinsToScreen();
     };
@@ -1435,6 +1524,17 @@ export default function TrackAViewport({
             📏 Distance: {measureDistM} m
           </div>
         )}
+
+        <ViewCubeOverlay
+          lang={lang}
+          cubeTransformRef={viewCubeTransformRef}
+          onSelectDirection={(dir) => animateToDirection(dir)}
+          onDragOrbit={handleViewCubeDragOrbit}
+          onResetHome={() => {
+            cameraAnimRef.current = null;
+            handleZoomExtents();
+          }}
+        />
 
         {contextMenu && (
           <div
