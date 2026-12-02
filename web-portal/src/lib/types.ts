@@ -180,3 +180,29 @@ export interface SyncImportSummary {
   teamMemberCount: number;
   tombstoneCount: number;
 }
+
+export interface BuildingWorkspace {
+  id: string;
+  buildingCode: string;
+  buildingName: string;
+  floors: FloorModel[];
+  rooms: RoomModel[];
+  issues: BimIssueModel[];
+  federatedModels: FederatedModelEntry[];
+  originOffset: OriginOffset;
+  uploadedPlanUrl: string | null;
+  lastSync: SyncImportSummary | null;
+  isImportedCoordinateMode: boolean;
+}
+
+export interface ProjectWorkspace {
+  id: string;
+  projectCode: string;
+  projectName: string;
+  client: string;
+  status: "Active" | "Planning" | "Completed" | "Archived";
+  buildings: BuildingWorkspace[];
+  teamMembers: TeamMemberModel[];
+  createdAtUtc: string;
+  updatedAtUtc: string;
+}
