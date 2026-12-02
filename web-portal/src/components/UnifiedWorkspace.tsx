@@ -216,6 +216,39 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
   const [localDbStats, setLocalDbStats] = useState<LocalDbStats | null>(null);
   const [cachedModelCount, setCachedModelCount] = useState(0);
   const [localDbMenuOpen, setLocalDbMenuOpen] = useState(false);
+  const [switcherMenuOpen, setSwitcherMenuOpen] = useState(false);
+  const headerRef = useRef<HTMLElement | null>(null);
+
+  const closeAllHeaderPopovers = useCallback(() => {
+    setSwitcherMenuOpen(false);
+    setLocalDbMenuOpen(false);
+    setNotifMenuOpen(false);
+    setUserMenuOpen(false);
+  }, []);
+
+  const toggleHeaderPopover = useCallback((target: "switcher" | "localdb" | "notif" | "user") => {
+    setSwitcherMenuOpen((v) => (target === "switcher" ? !v : false));
+    setLocalDbMenuOpen((v) => (target === "localdb" ? !v : false));
+    setNotifMenuOpen((v) => (target === "notif" ? !v : false));
+    setUserMenuOpen((v) => (target === "user" ? !v : false));
+  }, []);
+
+  useEffect(() => {
+    const handleDocMouseDown = (ev: MouseEvent) => {
+      if (headerRef.current && !headerRef.current.contains(ev.target as Node)) {
+        closeAllHeaderPopovers();
+      }
+    };
+    const handleKeyDown = (ev: KeyboardEvent) => {
+      if (ev.key === "Escape") closeAllHeaderPopovers();
+    };
+    document.addEventListener("mousedown", handleDocMouseDown);
+    window.addEventListener("keydown", handleKeyDown);
+    return () => {
+      document.removeEventListener("mousedown", handleDocMouseDown);
+      window.removeEventListener("keydown", handleKeyDown);
+    };
+  }, [closeAllHeaderPopovers]);
 
   const accessibleProjects = useMemo(
     () => filterAccessibleProjects(projects, authUser, projectMembers, isReadOnly),
@@ -1933,182 +1966,287 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
 
   return (
     <div className="flex min-h-screen flex-col lg:h-screen lg:overflow-hidden">
-      {/* HEADER BAR WITH 3-LEVEL BREADCRUMB */}
-      <header className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-bim-line bg-bim-surface px-4 py-2 print:hidden">
-        <div className="flex flex-wrap items-center gap-2">
+      {/* HEADER BAR — OPTION 1: SINGLE-BAR CLEAN SWITCHER */}
+      <header
+        ref={headerRef}
+        className="flex min-h-[46px] shrink-0 flex-wrap items-center justify-between gap-2 border-b border-bim-line bg-bim-surface px-3.5 py-1.5 print:hidden"
+      >
+        {/* LEFT: Brand Logo + Unified Project/Building Switcher + Floor Selector */}
+        <div className="flex min-w-0 flex-wrap items-center gap-2">
           <button
             type="button"
-            onClick={() => setViewLevel("hub")}
+            onClick={() => {
+              closeAllHeaderPopovers();
+              setViewLevel("hub");
+            }}
             title={isTH ? "กลับหน้า Project Hub" : "Go to Project Hub"}
-            className="flex h-8 w-8 items-center justify-center rounded-[24%] bg-bim-brand text-base font-bold text-white"
+            className="flex h-8 w-8 shrink-0 items-center justify-center rounded-[24%] bg-bim-brand text-base font-bold text-white hover:bg-bim-brandDark"
           >
             B
           </button>
 
-          {/* Interactive Breadcrumb */}
-          <nav className="flex flex-wrap items-center gap-1 text-xs">
-            <button
-              type="button"
-              onClick={() => setViewLevel("hub")}
-              className={`rounded-md px-2 py-1 font-semibold ${
-                effectiveLevel === "hub"
-                  ? "bg-bim-brandSoft font-bold text-bim-brandDark"
-                  : "text-bim-brandDark hover:bg-bim-brandSoft"
-              }`}
-            >
+          {effectiveLevel === "hub" && (
+            <span className="rounded-md bg-bim-brandSoft px-2.5 py-1 text-xs font-bold text-bim-brandDark">
               🏢 {isTH ? `โครงการทั้งหมด (${accessibleProjects.length})` : `Projects (${accessibleProjects.length})`}
-            </button>
+            </span>
+          )}
 
-            {effectiveLevel === "buildings" && (
-              <>
-                <span className="text-bim-ink3">›</span>
-                <span className="rounded-md bg-bim-surfaceAlt px-2 py-1 font-bold text-bim-ink">
-                  🏗 {activeProject.projectCode} · {activeProject.projectName} ({isTH ? "เลือกอาคาร" : "Select Building"})
-                </span>
-              </>
-            )}
-
-            {effectiveLevel === "workspace" && activeBuilding && (
-              <>
-                <span className="text-bim-ink3">›</span>
-                <button
-                  type="button"
-                  onClick={() => setViewLevel("buildings")}
-                  className="max-w-[150px] truncate rounded-md px-2 py-1 font-semibold text-bim-brandDark hover:bg-bim-brandSoft"
-                >
-                  {activeProject.projectCode}
-                </button>
-                <span className="text-bim-ink3">›</span>
-                <span className="max-w-[180px] truncate rounded-md bg-bim-surfaceAlt px-2 py-1 font-bold text-bim-ink">
-                  🏛 {activeBuilding.buildingCode} · {activeBuilding.buildingName}
-                </span>
-              </>
-            )}
-          </nav>
+          {effectiveLevel === "buildings" && (
+            <nav className="flex flex-wrap items-center gap-1 text-xs">
+              <button
+                type="button"
+                onClick={() => setViewLevel("hub")}
+                className="rounded-md px-2 py-1 font-semibold text-bim-brandDark hover:bg-bim-brandSoft"
+              >
+                🏢 {isTH ? `โครงการทั้งหมด (${accessibleProjects.length})` : `Projects (${accessibleProjects.length})`}
+              </button>
+              <span className="text-bim-ink3">›</span>
+              <span className="rounded-md bg-bim-surfaceAlt px-2.5 py-1 font-bold text-bim-ink">
+                🏗 {activeProject.projectCode} · {activeProject.projectName}
+              </span>
+            </nav>
+          )}
 
           {effectiveLevel === "workspace" && activeBuilding && (
-            <select
-              value={floorId}
-              onChange={(e) => setFloorId(e.target.value)}
-              className="h-8 max-w-[190px] rounded-md border border-bim-lineStrong bg-bim-surfaceAlt px-2 text-xs font-semibold text-bim-ink"
-            >
-              {isImported || floors.length === 0 ? (
-                <>
-                  <option value="__all__">
-                    {isTH ? `ทุกชั้น (${issues.length})` : `All Levels (${issues.length})`}
-                  </option>
-                  {importedLevels.map(([lvl, cnt]) => (
-                    <option key={lvl} value={lvl}>
-                      {lvl} ({cnt})
+            <>
+              <div className="relative">
+                <button
+                  type="button"
+                  onClick={() => toggleHeaderPopover("switcher")}
+                  title={isTH ? "สลับอาคาร หรือกลับหน้าโครงการทั้งหมด" : "Switch building or open Project Hub"}
+                  className="flex h-8 max-w-[290px] items-center gap-1.5 rounded-md border border-bim-lineStrong bg-bim-surface px-2.5 text-xs hover:border-bim-brand hover:bg-bim-surfaceAlt"
+                >
+                  <span className="shrink-0 font-bold text-bim-brandDark">{activeProject.projectCode}</span>
+                  <span className="shrink-0 text-bim-ink3">/</span>
+                  <span className="truncate font-bold text-bim-ink">
+                    {activeBuilding.buildingCode} · {activeBuilding.buildingName}
+                  </span>
+                  <span className="shrink-0 text-[10px] text-bim-ink3">▾</span>
+                </button>
+
+                {switcherMenuOpen && (
+                  <div className="absolute left-0 top-9 z-40 w-72 overflow-hidden rounded-lg border border-bim-lineStrong bg-bim-surface shadow-lg">
+                    <div className="flex items-center justify-between border-b border-bim-line bg-bim-surfaceAlt px-3 py-2">
+                      <span className="text-[10.5px] font-bold uppercase tracking-wide text-bim-ink3">
+                        {isTH ? `สลับอาคารใน ${activeProject.projectCode}` : `Switch Building (${activeProject.projectCode})`}
+                      </span>
+                      <span className="rounded-full bg-bim-brandSoft px-1.5 py-0.5 text-[9.5px] font-bold text-bim-brandDark">
+                        {activeProject.buildings.length}
+                      </span>
+                    </div>
+                    <div className="max-h-56 divide-y divide-bim-line/60 overflow-y-auto p-1">
+                      {activeProject.buildings.map((bld) => {
+                        const isCur = bld.id === activeBuilding.id;
+                        return (
+                          <button
+                            key={bld.id}
+                            type="button"
+                            onClick={() => {
+                              setSwitcherMenuOpen(false);
+                              switchToBuilding(activeProject.id, bld.id, wsTab);
+                            }}
+                            className={`flex w-full items-center justify-between gap-2 rounded-md px-2.5 py-1.5 text-left text-xs ${
+                              isCur
+                                ? "bg-bim-brandSoft font-bold text-bim-brandDark"
+                                : "text-bim-ink hover:bg-bim-surfaceAlt"
+                            }`}
+                          >
+                            <span className="truncate">
+                              🏛 <b>{bld.buildingCode}</b> · {bld.buildingName}
+                            </span>
+                            <span className="shrink-0 text-[10px] text-bim-ink3">
+                              {isCur ? "✓" : `${bld.issues.length}`}
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                    <div className="border-t border-bim-line bg-bim-surfaceAlt p-1">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSwitcherMenuOpen(false);
+                          setViewLevel("buildings");
+                        }}
+                        className="flex w-full items-center justify-between rounded-md px-2.5 py-1.5 text-left text-xs font-semibold text-bim-ink hover:bg-bim-surface"
+                      >
+                        <span>🏗 {isTH ? "ดูหน้าเลือกอาคารทั้งหมด..." : "All Buildings..."}</span>
+                        <span className="text-bim-ink3">↗</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSwitcherMenuOpen(false);
+                          setViewLevel("hub");
+                        }}
+                        className="flex w-full items-center justify-between rounded-md px-2.5 py-1.5 text-left text-xs font-semibold text-bim-brandDark hover:bg-bim-surface"
+                      >
+                        <span>
+                          🏢{" "}
+                          {isTH
+                            ? `กลับหน้า Project Hub (${accessibleProjects.length})`
+                            : `Back to Project Hub (${accessibleProjects.length})`}
+                        </span>
+                        <span className="text-bim-ink3">↗</span>
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </div>
+
+              <select
+                value={floorId}
+                onChange={(e) => setFloorId(e.target.value)}
+                aria-label={isTH ? "เลือกชั้น" : "Select Level"}
+                className="h-8 max-w-[165px] rounded-md border border-bim-lineStrong bg-bim-surfaceAlt px-2 text-xs font-semibold text-bim-ink focus:border-bim-brand focus:outline-none"
+              >
+                {isImported || floors.length === 0 ? (
+                  <>
+                    <option value="__all__">
+                      {isTH ? `📐 ทุกชั้น (${issues.length})` : `📐 All Levels (${issues.length})`}
                     </option>
-                  ))}
-                </>
-              ) : (
-                <>
-                  {floors.map((fl) => (
-                    <option key={fl.id} value={fl.id}>
-                      {fl.floorCode} · {fl.floorName}
-                    </option>
-                  ))}
-                  <option value="__all__">{isTH ? "ทุกชั้น" : "All Floors"}</option>
-                </>
-              )}
-            </select>
+                    {importedLevels.map(([lvl, cnt]) => (
+                      <option key={lvl} value={lvl}>
+                        {lvl} ({cnt})
+                      </option>
+                    ))}
+                  </>
+                ) : (
+                  <>
+                    {floors.map((fl) => (
+                      <option key={fl.id} value={fl.id}>
+                        {fl.floorCode} · {fl.floorName}
+                      </option>
+                    ))}
+                    <option value="__all__">{isTH ? "📐 ทุกชั้น" : "📐 All Floors"}</option>
+                  </>
+                )}
+              </select>
+            </>
           )}
         </div>
 
-        {/* Workspace Module Tabs (Level 3 only) */}
+        {/* CENTER: Segmented Workspace Module Tabs (Level 3 only) */}
         {effectiveLevel === "workspace" && activeBuilding && (
-          <nav className="flex flex-wrap items-center gap-1">
-            {(
-              [
-                ["setup", isTH ? "🧭 ตั้งค่าทีละขั้น" : "🧭 Setup Wizard"],
-                ["view3d", isTH ? "🧊 โมเดล 3D (.ifc)" : "🧊 3D Track A"],
-                ["report", isTH ? "📄 Report" : "📄 Report"],
-                ["sync", isTH ? "🔄 ซิงก์" : "🔄 Sync"],
-              ] as const
-            ).map(([key, label]) => {
-              const lockedByWizard =
-                key !== "setup" && Boolean(activeBuildingGates && !activeBuildingGates.isWorkspaceUnlocked);
-              return (
+          <nav className="flex items-center gap-1.5">
+            <div className="inline-flex items-center gap-0.5 rounded-lg border border-bim-line bg-bim-surfaceAlt p-0.5">
+              {activeBuildingGates && !activeBuildingGates.isWorkspaceUnlocked && (
                 <button
-                  key={key}
                   type="button"
                   onClick={() => {
-                    if (lockedByWizard) {
-                      setWsTab("setup");
-                      setSyncError(
-                        isTH
-                          ? `🔒 กรุณาทำ Setup Wizard (Step ${activeBuildingGates?.maxUnlockedStep ?? 1}/4) ให้ครบก่อนเปิดหน้า 3D เพื่อป้องกัน Error`
-                          : `🔒 Complete the Guided Setup Wizard (Step ${activeBuildingGates?.maxUnlockedStep ?? 1}/4) before opening 3D tabs.`
-                      );
-                      return;
-                    }
                     setSyncError("");
-                    setWsTab(key);
+                    setWsTab("setup");
                   }}
-                  title={
-                    lockedByWizard
-                      ? isTH
-                        ? "ล็อก: ต้องตั้งค่าใน Setup Wizard ให้เสร็จก่อน"
-                        : "Locked until Setup Wizard finishes"
-                      : undefined
-                  }
-                  className={`flex h-8 items-center gap-1 rounded-md border px-2.5 text-xs font-semibold ${
-                    wsTab === key
-                      ? "border-[#B7D4F5] bg-bim-brandSoft text-bim-brandDark"
-                      : lockedByWizard
-                        ? "cursor-not-allowed border-transparent text-bim-ink3 opacity-60"
-                        : "border-transparent text-bim-ink2 hover:bg-bim-surfaceAlt"
+                  className={`flex h-7 items-center gap-1 rounded-md px-2.5 text-xs font-semibold ${
+                    wsTab === "setup"
+                      ? "border border-[#B7D4F5] bg-bim-surface font-bold text-bim-brandDark shadow-sm"
+                      : "text-bim-warn hover:bg-bim-surface/70"
                   }`}
                 >
-                  <span>{lockedByWizard ? `🔒 ${label}` : label}</span>
-                  {key === "setup" && activeBuildingGates && !activeBuildingGates.isWorkspaceUnlocked && (
-                    <span className="rounded-full bg-bim-warnSoft px-1.5 py-0.5 text-[9.5px] font-bold text-bim-warn">
-                      {activeBuildingGates.maxUnlockedStep}/4
-                    </span>
-                  )}
+                  <span>🧭 {isTH ? "ตั้งค่า" : "Setup"}</span>
+                  <span className="rounded-full bg-bim-warnSoft px-1.5 py-0.2 text-[9.5px] font-bold text-bim-warn">
+                    {activeBuildingGates.maxUnlockedStep}/4
+                  </span>
                 </button>
-              );
-            })}
+              )}
+
+              {(
+                [
+                  ["view3d", isTH ? "🧊 3D & ประเด็น" : "🧊 3D & Issues", true],
+                  ["report", isTH ? "📄 รายงาน" : "📄 Report", true],
+                  ["sync", isTH ? "🔄 ซิงก์" : "🔄 Sync", isProjectAdmin || wsTab === "sync"],
+                ] as const
+              )
+                .filter(([, , show]) => show)
+                .map(([key, label]) => {
+                  const lockedByWizard = Boolean(activeBuildingGates && !activeBuildingGates.isWorkspaceUnlocked);
+                  const active = wsTab === key;
+                  return (
+                    <button
+                      key={key}
+                      type="button"
+                      onClick={() => {
+                        if (lockedByWizard) {
+                          setWsTab("setup");
+                          setSyncError(
+                            isTH
+                              ? `🔒 กรุณาทำ Setup Wizard (Step ${activeBuildingGates?.maxUnlockedStep ?? 1}/4) ให้ครบก่อนเปิดหน้า 3D เพื่อป้องกัน Error`
+                              : `🔒 Complete the Guided Setup Wizard (Step ${activeBuildingGates?.maxUnlockedStep ?? 1}/4) before opening 3D tabs.`
+                          );
+                          return;
+                        }
+                        setSyncError("");
+                        setWsTab(key);
+                      }}
+                      title={
+                        lockedByWizard
+                          ? isTH
+                            ? "ล็อก: ต้องตั้งค่าใน Setup Wizard ให้เสร็จก่อน"
+                            : "Locked until Setup Wizard finishes"
+                          : undefined
+                      }
+                      className={`flex h-7 items-center gap-1.5 rounded-md px-2.5 text-xs transition-colors ${
+                        active
+                          ? "border border-[#B7D4F5] bg-bim-surface font-bold text-bim-brandDark shadow-sm"
+                          : lockedByWizard
+                            ? "cursor-not-allowed text-bim-ink3 opacity-60"
+                            : "font-semibold text-bim-ink2 hover:bg-bim-surface/70 hover:text-bim-ink"
+                      }`}
+                    >
+                      <span>{lockedByWizard ? `🔒 ${label}` : label}</span>
+                      {key === "sync" && !lockedByWizard && (
+                        <span
+                          className={`h-1.5 w-1.5 rounded-full ${
+                            cloudSyncBusy ? "bg-bim-brand" : "bg-bim-success"
+                          }`}
+                        />
+                      )}
+                    </button>
+                  );
+                })}
+            </div>
+
+            {isProjectAdmin && activeBuildingGates?.isWorkspaceUnlocked && (
+              <button
+                type="button"
+                onClick={() => {
+                  setSyncError("");
+                  setWsTab("setup");
+                }}
+                title={isTH ? "Setup Wizard (ตั้งค่าอาคาร / อัปโหลด IFC)" : "Setup Wizard (Building & IFC Config)"}
+                className={`flex h-8 w-8 items-center justify-center rounded-md border text-xs transition-colors ${
+                  wsTab === "setup"
+                    ? "border-bim-brand bg-bim-brandSoft text-bim-brandDark"
+                    : "border-bim-lineStrong bg-bim-surface text-bim-ink2 hover:border-bim-brand hover:text-bim-ink"
+                }`}
+              >
+                ⚙️
+              </button>
+            )}
           </nav>
         )}
 
-        <div className="flex flex-wrap items-center gap-1.5">
-          {effectiveLevel === "workspace" && (
-            <button
-              type="button"
-              onClick={() => setViewLevel("buildings")}
-              className="h-8 rounded-md border border-bim-lineStrong bg-bim-surface px-2.5 text-xs font-semibold text-bim-ink hover:bg-bim-surfaceAlt"
-            >
-              ← {isTH ? "เปลี่ยนอาคาร" : "Switch Building"}
-            </button>
-          )}
-          {effectiveCanManageMembers && authUser && (
-            <button
-              type="button"
-              onClick={() => {
-                setMembersModalProjectId(activeProject.id);
-                setMembersModalOpen(true);
-              }}
-              className="h-8 rounded-md border border-bim-lineStrong bg-bim-surface px-2.5 text-xs font-semibold text-bim-brandDark hover:bg-bim-brandSoft"
-            >
-              👥 {isTH ? "สมาชิก" : "Members"}
-            </button>
-          )}
-          {isReadOnly || supabaseReady ? (
-            <span
-              className={`hidden rounded-full px-2.5 py-0.5 text-[11px] font-bold xl:inline-block ${
-                supabaseReady ? "bg-bim-successSoft text-bim-success" : "bg-bim-warnSoft text-bim-warn"
-              }`}
-            >
-              {isReadOnly ? "👁 Read-Only Share" : "● Supabase Live"}
+        {/* RIGHT: Compact Status/DB + Bell + Lang + Unified User Profile */}
+        <div className="flex items-center gap-1.5">
+          {isReadOnly ? (
+            <span className="inline-flex h-8 items-center rounded-full border border-bim-warn/30 bg-bim-warnSoft px-2.5 text-[11px] font-bold text-bim-warn">
+              👁 Read-Only
             </span>
+          ) : supabaseReady ? (
+            <button
+              type="button"
+              onClick={() => void pullCloudUpdatesNow()}
+              title={isTH ? "Supabase Cloud เชื่อมต่อแล้ว — คลิกเพื่อดึงข้อมูลล่าสุด" : "Supabase Live — Click to pull latest"}
+              className="inline-flex h-8 items-center gap-1.5 rounded-full border border-bim-success/30 bg-bim-successSoft px-2.5 text-[11px] font-bold text-bim-success hover:brightness-95"
+            >
+              <span className="h-2 w-2 rounded-full bg-bim-success" />
+              <span className="hidden sm:inline">{cloudSyncBusy ? "Syncing..." : "Cloud Live"}</span>
+            </button>
           ) : (
             <div className="relative">
               <button
                 type="button"
-                onClick={() => setLocalDbMenuOpen((v) => !v)}
+                onClick={() => toggleHeaderPopover("localdb")}
                 className={`flex h-8 items-center gap-1.5 rounded-full border px-2.5 text-[11px] font-bold transition-colors ${
                   localDbStatus === "error"
                     ? "border-bim-danger/40 bg-bim-dangerSoft text-bim-danger"
@@ -2116,26 +2254,29 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
                       ? "border-bim-success/30 bg-bim-successSoft text-bim-success"
                       : "border-bim-info/30 bg-bim-infoSoft text-bim-info"
                 }`}
-                title={isTH ? "สถานะฐานข้อมูลจำลอง IndexedDB (Dev Mode)" : "Local IndexedDB Status (Dev Mode)"}
+                title={isTH ? "สถานะ Cloud Sync & IndexedDB (คลิกดูรายละเอียด)" : "Cloud Sync & Local DB Status"}
               >
-                <span>💾 IndexedDB</span>
+                <span
+                  className={`h-2 w-2 rounded-full ${
+                    localDbStatus === "error"
+                      ? "bg-bim-danger"
+                      : localDbStatus === "saving" || cloudSyncBusy
+                        ? "bg-bim-brand"
+                        : "bg-bim-success"
+                  }`}
+                />
                 <span className="hidden sm:inline">
-                  ·{" "}
-                  {localDbStatus === "saving"
+                  {cloudSyncBusy || localDbStatus === "saving"
                     ? isTH
                       ? "กำลังบันทึก..."
-                      : "Saving..."
-                    : localDbStatus === "saved"
+                      : "Syncing..."
+                    : localDbStatus === "error"
                       ? isTH
-                        ? "บันทึกแล้ว"
-                        : "Saved"
-                      : localDbStatus === "error"
-                        ? isTH
-                          ? "บันทึกล้มเหลว"
-                          : "Error"
-                        : isTH
-                          ? "โหมด Dev"
-                          : "Dev Ready"}
+                        ? "มีข้อผิดพลาด"
+                        : "Error"
+                      : isTH
+                        ? "Cloud พร้อม"
+                        : "Ready"}
                 </span>
               </button>
 
@@ -2143,7 +2284,7 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
                 <div className="absolute right-0 top-9 z-40 w-72 overflow-hidden rounded-lg border border-bim-lineStrong bg-bim-surface shadow-lg">
                   <div className="flex items-center justify-between border-b border-bim-line bg-bim-surfaceAlt px-3 py-2">
                     <div className="text-xs font-bold text-bim-ink">
-                      {isTH ? "Local IndexedDB Storage (Dev)" : "Local IndexedDB Storage (Dev)"}
+                      {isTH ? "Cloud Sync & Local Cache" : "Cloud Sync & Local Cache"}
                     </div>
                     <button
                       type="button"
@@ -2155,6 +2296,16 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
                   </div>
                   <div className="space-y-2 p-3 text-[11px]">
                     <div className="rounded border border-bim-line bg-bim-surfaceAlt p-2 text-[10.5px] text-bim-ink2">
+                      <div>
+                        Cloud Sync:{" "}
+                        <b className="text-bim-ink">
+                          {lastCloudPullUtc
+                            ? `Pull ${new Date(lastCloudPullUtc).toLocaleTimeString()}`
+                            : isTH
+                              ? "พร้อมเชื่อมต่อ"
+                              : "Ready"}
+                        </b>
+                      </div>
                       <div>
                         DB: <code className="font-semibold text-bim-ink">bim-unified-local-db</code>
                       </div>
@@ -2216,32 +2367,35 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
                       >
                         💾 {isTH ? "บันทึกทันที" : "Save Now"}
                       </button>
-                      <button
-                        type="button"
-                        onClick={() => void handleResetLocalDb()}
-                        className="flex-1 rounded border border-bim-danger/40 bg-bim-dangerSoft py-1.5 text-[11px] font-bold text-bim-danger hover:bg-bim-danger hover:text-white"
-                      >
-                        ↺ {isTH ? "รีเซ็ต Demo" : "Reset Demo"}
-                      </button>
+                      {activeBuilding && (
+                        <button
+                          type="button"
+                          onClick={() => void pullCloudUpdatesNow()}
+                          className="flex-1 rounded border border-bim-lineStrong bg-bim-surfaceAlt py-1.5 text-[11px] font-bold text-bim-ink hover:border-bim-brand"
+                        >
+                          ↻ {isTH ? "ดึง Cloud" : "Pull Cloud"}
+                        </button>
+                      )}
                     </div>
                   </div>
                 </div>
               )}
             </div>
           )}
+
           {(() => {
             const unreadCount = notifications.filter((n) => n.unread).length;
             return (
               <div className="relative">
                 <button
                   type="button"
-                  onClick={() => setNotifMenuOpen((v) => !v)}
-                  className="relative flex h-8 items-center gap-1 rounded-md border border-bim-lineStrong bg-bim-surface px-2.5 text-xs font-bold text-bim-ink hover:bg-bim-surfaceAlt"
+                  onClick={() => toggleHeaderPopover("notif")}
+                  className="relative flex h-8 w-8 items-center justify-center rounded-md border border-bim-lineStrong bg-bim-surface text-xs font-bold text-bim-ink hover:border-bim-brand hover:bg-bim-brandSoft"
                   title={isTH ? "แจ้งเตือน TeamSync ล่าสุด" : "TeamSync Notifications"}
                 >
                   <span>🔔</span>
                   {unreadCount > 0 && (
-                    <span className="rounded-full bg-bim-danger px-1.5 py-0.2 text-[9.5px] font-bold text-white">
+                    <span className="absolute -right-1 -top-1 flex h-4 min-w-[16px] items-center justify-center rounded-full border border-bim-surface bg-bim-danger px-1 text-[9px] font-bold text-white">
                       {unreadCount}
                     </span>
                   )}
@@ -2313,22 +2467,23 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
           <button
             type="button"
             onClick={() => setLang(isTH ? "en" : "th")}
-            className="h-8 rounded-md border border-bim-lineStrong bg-bim-surface px-2.5 text-xs font-bold text-bim-ink hover:bg-bim-surfaceAlt"
+            title={isTH ? "สลับภาษา TH / EN" : "Switch Language EN / TH"}
+            className="h-8 rounded-md border border-bim-lineStrong bg-bim-surfaceAlt px-2 text-[11px] font-bold text-bim-ink hover:border-bim-brand hover:bg-bim-surface"
           >
-            {isTH ? "TH / EN" : "EN / TH"}
+            {isTH ? "TH" : "EN"}
           </button>
 
           {authUser && (
             <div className="relative">
               <button
                 type="button"
-                onClick={() => setUserMenuOpen((v) => !v)}
-                className="flex h-8 items-center gap-1.5 rounded-full border border-bim-lineStrong bg-bim-surfaceAlt pl-1 pr-2.5 text-xs hover:border-bim-brand hover:bg-bim-brandSoft"
+                onClick={() => toggleHeaderPopover("user")}
+                className="flex h-8 items-center gap-1.5 rounded-full border border-bim-lineStrong bg-bim-surfaceAlt pl-1 pr-2 text-xs hover:border-bim-brand hover:bg-bim-brandSoft"
               >
-                <span className="flex h-6 w-6 items-center justify-center rounded-full bg-bim-brand text-[10px] font-bold text-white">
+                <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-bim-brand text-[10px] font-bold text-white">
                   {getInitials(authUser.displayName || authUser.email)}
                 </span>
-                <span className="hidden max-w-[110px] truncate font-bold text-bim-ink sm:inline">
+                <span className="hidden max-w-[110px] truncate font-bold text-bim-ink xl:inline">
                   {authUser.displayName}
                 </span>
                 <span
@@ -2342,6 +2497,7 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
                     ? "Super Admin"
                     : userRoleByProject[activeProject.id] ?? "Member"}
                 </span>
+                <span className="text-[9px] text-bim-ink3">▾</span>
               </button>
 
               {userMenuOpen && (
@@ -2373,10 +2529,26 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
                       👥 {isTH ? "จัดการสมาชิก & สิทธิ์" : "Manage Members & Permissions"}
                     </button>
                   )}
+                  {effectiveLevel === "workspace" && isProjectAdmin && activeBuilding && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setUserMenuOpen(false);
+                        setSyncError("");
+                        setWsTab("setup");
+                      }}
+                      className="flex w-full items-center px-3 py-2 text-left text-xs font-medium text-bim-ink hover:bg-bim-brandSoft hover:text-bim-brandDark"
+                    >
+                      🧭 {isTH ? "Setup Wizard (ตั้งค่าอาคาร)" : "Setup Wizard (Building Config)"}
+                    </button>
+                  )}
                   {!isReadOnly && !supabaseReady && (
                     <button
                       type="button"
-                      onClick={() => void handleResetLocalDb()}
+                      onClick={() => {
+                        setUserMenuOpen(false);
+                        void handleResetLocalDb();
+                      }}
                       className="flex w-full items-center px-3 py-2 text-left text-xs font-medium text-bim-warn hover:bg-bim-warnSoft"
                     >
                       ↺ {isTH ? "รีเซ็ตข้อมูล Demo (IndexedDB)" : "Reset Local DB (Demo)"}
