@@ -14,7 +14,7 @@ export interface LocalWorkspaceNavState {
   selectedRoomId: string;
   selectedIssueId: string;
   viewLevel: "hub" | "buildings" | "workspace";
-  wsTab: "plan2d" | "view3d" | "schedule" | "report" | "sync";
+  wsTab: "setup" | "view3d" | "report" | "sync";
   lang: "th" | "en";
 }
 
@@ -45,7 +45,7 @@ export interface LocalDbKeyValueAdapter {
 }
 
 const VALID_VIEW_LEVELS = new Set(["hub", "buildings", "workspace"]);
-const VALID_WS_TABS = new Set(["plan2d", "view3d", "schedule", "report", "sync"]);
+const VALID_WS_TABS = new Set(["setup", "view3d", "report", "sync"]);
 
 export function buildWorkspaceSnapshot(
   input: Omit<LocalWorkspaceSnapshot, "schemaVersion" | "savedAtUtc"> & { savedAtUtc?: string }
@@ -93,7 +93,7 @@ export function validateWorkspaceSnapshot(raw: unknown): LocalWorkspaceSnapshot 
       : "hub",
     wsTab: VALID_WS_TABS.has(String(rawNav.wsTab))
       ? (rawNav.wsTab as LocalWorkspaceNavState["wsTab"])
-      : "plan2d",
+      : "view3d",
     lang: rawNav.lang === "en" ? "en" : "th",
   };
 

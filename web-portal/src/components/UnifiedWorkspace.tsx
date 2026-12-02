@@ -2,13 +2,14 @@
 
 import dynamic from "next/dynamic";
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { DEMO_FLOORS, DEMO_ISSUES, DEMO_PROJECT, DEMO_ROOMS, DEMO_TEAM } from "@/lib/demo-data";
+import { DEMO_FLOORS, DEMO_ISSUES, DEMO_PROJECT, DEMO_TEAM } from "@/lib/demo-data";
 import { DEFAULT_ORIGIN_OFFSET } from "@/lib/coord-3d";
 import { exportBimsyncArchive } from "@/lib/bimsync-exporter";
-import { parseBimsyncArchive } from "@/lib/bimsync-parser";
+import { parseBimsyncArchive, type ParsedBimsyncPackage } from "@/lib/bimsync-parser";
 import { clearAllCachedFrags, listCachedFrags } from "@/lib/frag-cache";
-import { parseGasRoomPlannerJson } from "@/lib/gas-import";
 import { DEFAULT_DEMO_GRID_AXES, DEFAULT_DEMO_STOREYS } from "@/lib/ifc-grid-plan";
+import type { IfcPreflightResult } from "@/lib/ifc-preflight";
+import { evaluateWizardGates } from "@/lib/setup-wizard-logic";
 import {
   buildWorkspaceSnapshot,
   clearWorkspaceSnapshot,
@@ -17,31 +18,25 @@ import {
   saveWorkspaceSnapshot,
   type LocalDbStats,
 } from "@/lib/local-db";
-import { buildRoomsCsv, sortRoomsByZone, sortRoomsTopToBottom } from "@/lib/room-csv-export";
-import RoomCore, { type RoomCheckItem, type RoomPoint } from "@/lib/room-core";
-import { computeEffectiveRoomStatus } from "@/lib/spatial-link";
 import type {
   BimIssueModel,
   BuildingWorkspace,
   FederatedModelEntry,
-  FloorScaleData,
-  GeneratedFloorPlanPayload,
   IfcElementIndexEntry,
   IfcGridAxisLine,
   IfcStoreyInfo,
   IssueStatus,
   ProjectWorkspace,
-  RoomModel,
+  WorkspaceTabId,
 } from "@/lib/types";
 import { ActivityTimeline } from "./ActivityTimeline";
 import { AuthSignInScreen } from "./AuthSignInScreen";
 import { BeforeAfterWipe } from "./BeforeAfterWipe";
 import { BuildingSelectorPanel } from "./BuildingSelectorPanel";
 import { ClearanceReportPanel } from "./ClearanceReportPanel";
-import { ModelingSchedulePanel } from "./ModelingSchedulePanel";
+import { GuidedSetupWizard } from "./GuidedSetupWizard";
 import { ProjectHubPanel } from "./ProjectHubPanel";
 import { ProjectMembersModal } from "./ProjectMembersModal";
-import { RoomPlannerCanvas } from "./RoomPlannerCanvas";
 import { createBrowserSupabase } from "@/lib/supabase";
 import {
   BUILTIN_SUPER_ADMIN_EMAILS,
@@ -120,13 +115,20 @@ function createInitialProjects(): ProjectWorkspace[] {
           buildingCode: "BLD-A",
           buildingName: "Main Clinical Tower",
           floors: DEMO_FLOORS,
-          rooms: DEMO_ROOMS,
+          rooms: [],
           issues: DEMO_ISSUES,
           federatedModels: DEFAULT_FEDERATED,
           originOffset: DEFAULT_ORIGIN_OFFSET,
           uploadedPlanUrl: null,
           lastSync: null,
           isImportedCoordinateMode: false,
+          setupState: {
+            coordinateMode: "Shared",
+            floorSourceMode: "manual",
+            step1Confirmed: true,
+            bimsyncSkipped: false,
+            launched: true,
+          },
         },
       ],
     },
@@ -160,30 +162,18 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
 
   // 3-Level Navigation: 'hub' (Projects) -> 'buildings' (Building Selector) -> 'workspace' (Active Building)
   const [viewLevel, setViewLevel] = useState<"hub" | "buildings" | "workspace">("hub");
-  const [wsTab, setWsTab] = useState<"plan2d" | "view3d" | "schedule" | "report" | "sync">("plan2d");
-  const [drawerMode, setDrawerMode] = useState<"issue" | "room">("issue");
+  const [wsTab, setWsTab] = useState<WorkspaceTabId>("view3d");
 
   const [projects, setProjects] = useState<ProjectWorkspace[]>(createInitialProjects);
   const [activeProjectId, setActiveProjectId] = useState<string>(DEMO_PROJECT.id);
   const [activeBuildingId, setActiveBuildingId] = useState<string>("bld-main");
 
-  const [floorId, setFloorId] = useState<string>(DEMO_FLOORS[0].id);
-  const [selectedRoomId, setSelectedRoomId] = useState<string>(DEMO_ROOMS[0].id);
+  const [floorId, setFloorId] = useState<string>("__all__");
   const [selectedIssueId, setSelectedIssueId] = useState<string>(DEMO_ISSUES[0].id);
 
-  const [onlyOpenPins, setOnlyOpenPins] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
   const [statusFilter, setStatusFilter] = useState<"ALL" | IssueStatus>("ALL");
-  const [planOpacity, setPlanOpacity] = useState(0.85);
-  const [activeRoomCutId, setActiveRoomCutId] = useState<string | null>(null);
-  const [newCheckText, setNewCheckText] = useState("");
   const [syncError, setSyncError] = useState("");
-  const [multiPartTargetRoomId, setMultiPartTargetRoomId] = useState<string | null>(null);
-  const [manualAreaInput, setManualAreaInput] = useState("");
-  const [historyVersion, setHistoryVersion] = useState(0);
-  const floorHistoryRef = useRef<
-    Record<string, { undo: Array<{ rooms: RoomModel[]; floors: BuildingWorkspace["floors"] }>; redo: Array<{ rooms: RoomModel[]; floors: BuildingWorkspace["floors"] }> }>
-  >({});
   const [localDbHydrated, setLocalDbHydrated] = useState(false);
   const [localDbStatus, setLocalDbStatus] = useState<"loading" | "idle" | "saving" | "saved" | "error">("loading");
   const [localDbStats, setLocalDbStats] = useState<LocalDbStats | null>(null);
@@ -235,13 +225,11 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
   );
 
   const floors = activeBuilding?.floors ?? [];
-  const rooms = activeBuilding?.rooms ?? [];
   const issues = activeBuilding?.issues ?? [];
   const federatedModels = activeBuilding?.federatedModels ?? [];
   const originOffset = activeBuilding?.originOffset ?? DEFAULT_ORIGIN_OFFSET;
-  const uploadedPlanUrl = activeBuilding?.uploadedPlanUrl ?? null;
   const lastSync = activeBuilding?.lastSync ?? null;
-  const isImported = Boolean(activeBuilding?.isImportedCoordinateMode && rooms.length === 0);
+  const isImported = Boolean(activeBuilding?.isImportedCoordinateMode || (activeBuilding?.lastSync != null));
   const teamMembers = activeProject.teamMembers;
 
   useEffect(() => {
@@ -281,7 +269,7 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
           if (resolvedProj) setActiveProjectId(resolvedProj.id);
           if (resolvedBld) {
             setActiveBuildingId(resolvedBld.id);
-            const useImportedLevels = Boolean(resolvedBld.isImportedCoordinateMode && resolvedBld.rooms.length === 0);
+            const useImportedLevels = Boolean(resolvedBld.isImportedCoordinateMode || resolvedBld.lastSync != null);
             if (useImportedLevels) {
               const validLevels = new Set(resolvedBld.issues.map((i) => i.level?.trim() || "(No Level)"));
               const restoredValid = snap.nav.floorId === "__all__" || validLevels.has(snap.nav.floorId);
@@ -290,10 +278,8 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
               const hasFloor =
                 snap.nav.floorId === "__all__" ||
                 resolvedBld.floors.some((f) => f.id === snap.nav.floorId);
-              setFloorId(hasFloor ? snap.nav.floorId : resolvedBld.floors[0]?.id ?? "__all__");
+              setFloorId(hasFloor ? snap.nav.floorId : "__all__");
             }
-            const hasRoom = resolvedBld.rooms.some((r) => r.id === snap.nav.selectedRoomId);
-            setSelectedRoomId(hasRoom ? snap.nav.selectedRoomId : resolvedBld.rooms[0]?.id ?? "");
             const hasIssue = resolvedBld.issues.some((i) => i.id === snap.nav.selectedIssueId);
             setSelectedIssueId(hasIssue ? snap.nav.selectedIssueId : resolvedBld.issues[0]?.id ?? "");
           }
@@ -306,7 +292,9 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
             setViewLevel(snap.nav.viewLevel);
           }
 
-          if (pTab && ["plan2d", "view3d", "schedule", "report", "sync"].includes(pTab)) {
+          if (pTab === "plan2d" || pTab === "schedule") {
+            setWsTab("view3d");
+          } else if (pTab && ["setup", "view3d", "report", "sync"].includes(pTab)) {
             setWsTab(pTab as typeof wsTab);
           } else {
             setWsTab(snap.nav.wsTab);
@@ -318,7 +306,9 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
         } else {
           if (pProj) setActiveProjectId(pProj);
           if (pBld) setActiveBuildingId(pBld);
-          if (pTab && ["plan2d", "view3d", "schedule", "report", "sync"].includes(pTab)) {
+          if (pTab === "plan2d" || pTab === "schedule") {
+            setWsTab("view3d");
+          } else if (pTab && ["setup", "view3d", "report", "sync"].includes(pTab)) {
             setWsTab(pTab as typeof wsTab);
           }
           if (pProj && pBld) {
@@ -353,7 +343,7 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
           activeProjectId,
           activeBuildingId,
           floorId,
-          selectedRoomId,
+          selectedRoomId: "",
           selectedIssueId,
           viewLevel,
           wsTab,
@@ -381,7 +371,6 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
     activeProjectId,
     activeBuildingId,
     floorId,
-    selectedRoomId,
     selectedIssueId,
     viewLevel,
     wsTab,
@@ -405,7 +394,6 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
     activeProjectId,
     activeBuildingId,
     floorId,
-    selectedRoomId,
     selectedIssueId,
     viewLevel,
     wsTab,
@@ -417,8 +405,8 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
     if (typeof window !== "undefined") {
       const ok = window.confirm(
         isTH
-          ? "ต้องการล้างข้อมูลที่บันทึกไว้ใน IndexedDB (โปรเจกต์ ห้อง แปลน 2D Issues และโมเดล 3D IFC) แล้วรีเซ็ตกลับเป็นข้อมูล Demo เริ่มต้นหรือไม่?"
-          : "Clear all local IndexedDB workspace data (projects, rooms, 2D plans, issues, cached 3D IFCs) and reset to Demo data?"
+          ? "ต้องการล้างข้อมูลที่บันทึกไว้ใน IndexedDB (โปรเจกต์ Issues และโมเดล 3D IFC) แล้วรีเซ็ตกลับเป็นข้อมูล Demo เริ่มต้นหรือไม่?"
+          : "Clear all local IndexedDB workspace data (projects, issues, cached 3D IFCs) and reset to Demo data?"
       );
       if (!ok) return;
     }
@@ -439,15 +427,12 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
       },
     ]);
     setSuperAdminEmails([...BUILTIN_SUPER_ADMIN_EMAILS]);
-    floorHistoryRef.current = {};
-    setHistoryVersion((v) => v + 1);
     setActiveProjectId(DEMO_PROJECT.id);
     setActiveBuildingId("bld-main");
-    setFloorId(DEMO_FLOORS[0].id);
-    setSelectedRoomId(DEMO_ROOMS[0].id);
+    setFloorId("__all__");
     setSelectedIssueId(DEMO_ISSUES[0].id);
     setViewLevel("hub");
-    setWsTab("plan2d");
+    setWsTab("view3d");
     setCachedModelCount(0);
     setLocalDbStats(null);
     setLocalDbStatus("idle");
@@ -583,7 +568,7 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
   const switchToBuilding = (
     projId: string,
     bldId: string,
-    nextWsTab: "plan2d" | "view3d" | "schedule" | "report" | "sync" = "plan2d",
+    nextWsTab: WorkspaceTabId = "view3d",
     overrideProjList?: ProjectWorkspace[]
   ) => {
     const src = overrideProjList ?? projects;
@@ -595,20 +580,21 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
       setViewLevel("buildings");
       return;
     }
+    const gates = evaluateWizardGates(b);
     setActiveProjectId(p.id);
     setActiveBuildingId(b.id);
-    const useImportedLevels = Boolean(b.isImportedCoordinateMode && b.rooms.length === 0);
-    setFloorId(useImportedLevels ? "__all__" : b.floors[0]?.id ?? "__all__");
-    setSelectedRoomId(b.rooms[0]?.id ?? "");
+    setFloorId("__all__");
     setSelectedIssueId(b.issues[0]?.id ?? "");
     setStatusFilter("ALL");
     setSearchQuery("");
-    setOnlyOpenPins(false);
-    setActiveRoomCutId(null);
-    setDrawerMode(b.issues.length > 0 ? "issue" : "room");
-    setWsTab(nextWsTab);
+    setWsTab(gates.isWorkspaceUnlocked ? nextWsTab : "setup");
     setViewLevel("workspace");
   };
+
+  const activeBuildingGates = useMemo(
+    () => (activeBuilding ? evaluateWizardGates(activeBuilding) : null),
+    [activeBuilding]
+  );
 
   const importedLevels = useMemo(() => {
     const counts = new Map<string, number>();
@@ -624,27 +610,17 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
     [importedLevels]
   );
 
-  const activeFloor = floors.find((f) => f.id === floorId) ?? floors[0] ?? null;
-  const floorRooms = useMemo(() => {
-    if (rooms.length === 0) return [];
-    if (floorId === "__all__") return rooms;
-    return rooms.filter((r) => r.floorId === floorId);
-  }, [rooms, floorId]);
-
   const visibleIssues = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     return issues.filter((i) => {
       if (floorId === "__all__") {
         // show all issues across levels
-      } else if (isImported) {
-        if (importedLevelSet.has(floorId)) {
-          const issLevel = i.level?.trim() || "(No Level)";
-          if (issLevel !== floorId) return false;
-        }
+      } else if (isImported || importedLevelSet.has(floorId)) {
+        const issLevel = i.level?.trim() || "(No Level)";
+        if (issLevel !== floorId) return false;
       } else if (i.floorId && i.floorId !== floorId) {
         return false;
       }
-      if (onlyOpenPins && i.status === "Closed") return false;
       if (statusFilter !== "ALL" && i.status !== statusFilter) return false;
       if (q) {
         const hay = `${i.displayId} ${i.title} ${i.assignee} ${i.level} ${i.location} ${i.elementRefs
@@ -654,17 +630,9 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
       }
       return true;
     });
-  }, [issues, isImported, importedLevelSet, floorId, onlyOpenPins, statusFilter, searchQuery]);
+  }, [issues, isImported, importedLevelSet, floorId, statusFilter, searchQuery]);
 
-  const selectedRoom = floorRooms.find((r) => r.id === selectedRoomId) ?? floorRooms[0] ?? null;
   const selectedIssue = issues.find((i) => i.id === selectedIssueId) ?? visibleIssues[0] ?? issues[0] ?? null;
-
-  useEffect(() => {
-    const manual = selectedRoom?.area && typeof selectedRoom.area === "object"
-      ? (selectedRoom.area as { manualSqm?: unknown }).manualSqm
-      : null;
-    setManualAreaInput(manual != null ? String(manual) : "");
-  }, [selectedRoom?.id, selectedRoom?.area]);
 
   const mergeImportedIssues = (
     existing: BimIssueModel[],
@@ -732,7 +700,7 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
                 }
           );
           setProjects(nextProjects);
-          switchToBuilding(tgtProj.id, tgtBld.id, wsTab === "view3d" ? "view3d" : "plan2d", nextProjects);
+          switchToBuilding(tgtProj.id, tgtBld.id, "view3d", nextProjects);
           return;
         }
       }
@@ -772,7 +740,7 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
                 }
           );
           setProjects(nextProjects);
-          switchToBuilding(tgtProj.id, newBldId, "plan2d", nextProjects);
+          switchToBuilding(tgtProj.id, newBldId, "view3d", nextProjects);
           return;
         }
       }
@@ -815,7 +783,7 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
               }
         );
         setProjects(nextProjects);
-        switchToBuilding(existing.id, primaryBld.id, "plan2d", nextProjects);
+        switchToBuilding(existing.id, primaryBld.id, "view3d", nextProjects);
         return;
       }
 
@@ -849,108 +817,9 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
 
       const nextProjects = [newProj, ...projects];
       setProjects(nextProjects);
-      switchToBuilding(newProjId, newBldId, "plan2d", nextProjects);
+      switchToBuilding(newProjId, newBldId, "view3d", nextProjects);
     } catch (err) {
       setSyncError(err instanceof Error ? err.message : "Failed to parse .bimsync package.");
-    }
-  };
-
-  const handleImportGasJson = async (
-    e: React.ChangeEvent<HTMLInputElement>,
-    targetProjectId?: string
-  ) => {
-    const file = e.target.files?.[0];
-    e.target.value = "";
-    if (!file) return;
-    setSyncError("");
-
-    try {
-      const txt = await file.text();
-      const imported = parseGasRoomPlannerJson(txt);
-
-      if (targetProjectId) {
-        const tgtProj = projects.find((p) => p.id === targetProjectId);
-        if (tgtProj) {
-          const newBldId = `bld-gas-${Date.now()}`;
-          const newBld: BuildingWorkspace = {
-            id: newBldId,
-            buildingCode: `BLD-${tgtProj.buildings.length + 1}`,
-            buildingName: imported.projectName,
-            floors: imported.floors,
-            rooms: imported.rooms,
-            issues: [],
-            federatedModels: [],
-            originOffset: DEFAULT_ORIGIN_OFFSET,
-            uploadedPlanUrl: null,
-            lastSync: null,
-            isImportedCoordinateMode: false,
-          };
-          const nextProjects = projects.map((p) =>
-            p.id !== tgtProj.id
-              ? p
-              : { ...p, updatedAtUtc: new Date().toISOString(), buildings: [...p.buildings, newBld] }
-          );
-          setProjects(nextProjects);
-          switchToBuilding(tgtProj.id, newBldId, "plan2d", nextProjects);
-          return;
-        }
-      }
-
-      const existing = projects.find(
-        (p) => p.projectCode.toLowerCase() === imported.projectCode.toLowerCase()
-      );
-      if (existing && existing.buildings.length > 0) {
-        const bld = existing.buildings[0];
-        const nextProjects = projects.map((p) =>
-          p.id !== existing.id
-            ? p
-            : {
-                ...p,
-                projectName: imported.projectName,
-                updatedAtUtc: new Date().toISOString(),
-                buildings: p.buildings.map((b, i) =>
-                  i !== 0 ? b : { ...b, floors: imported.floors, rooms: imported.rooms, isImportedCoordinateMode: false }
-                ),
-              }
-        );
-        setProjects(nextProjects);
-        switchToBuilding(existing.id, bld.id, "plan2d", nextProjects);
-        return;
-      }
-
-      const newProjId = `prj-gas-${Date.now()}`;
-      const newBldId = `bld-gas-${Date.now()}`;
-      const newProj: ProjectWorkspace = {
-        id: newProjId,
-        projectCode: imported.projectCode,
-        projectName: imported.projectName,
-        client: "D:\\BIM Room Clash Planner",
-        status: "Active",
-        teamMembers: DEMO_TEAM,
-        createdAtUtc: new Date().toISOString(),
-        updatedAtUtc: new Date().toISOString(),
-        buildings: [
-          {
-            id: newBldId,
-            buildingCode: "BLD-1",
-            buildingName: imported.projectName,
-            floors: imported.floors,
-            rooms: imported.rooms,
-            issues: [],
-            federatedModels: [],
-            originOffset: DEFAULT_ORIGIN_OFFSET,
-            uploadedPlanUrl: null,
-            lastSync: null,
-            isImportedCoordinateMode: false,
-          },
-        ],
-      };
-
-      const nextProjects = [newProj, ...projects];
-      setProjects(nextProjects);
-      switchToBuilding(newProjId, newBldId, "plan2d", nextProjects);
-    } catch (err) {
-      setSyncError(err instanceof Error ? err.message : "Failed to parse GAS Room Planner JSON.");
     }
   };
 
@@ -982,7 +851,29 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
     openSelector: boolean;
   }) => {
     if (!canCreateProject(authUser) && !authUser?.isDemo) return;
-    const projId = `prj-${Date.now()}`;
+    const nowMs = Date.now();
+    const projId = `prj-${nowMs}`;
+    const firstBldId = `bld-${nowMs}`;
+    const draftBuilding: BuildingWorkspace = {
+      id: firstBldId,
+      buildingCode: "BLD-A",
+      buildingName: `${input.projectName} — Main`,
+      floors: [],
+      rooms: [],
+      issues: [],
+      federatedModels: [],
+      originOffset: DEFAULT_ORIGIN_OFFSET,
+      uploadedPlanUrl: null,
+      lastSync: null,
+      isImportedCoordinateMode: false,
+      setupState: {
+        coordinateMode: "Shared",
+        floorSourceMode: "auto_ifc",
+        step1Confirmed: false,
+        bimsyncSkipped: false,
+        launched: false,
+      },
+    };
     const newProj: ProjectWorkspace = {
       id: projId,
       projectCode: input.projectCode,
@@ -992,7 +883,7 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
       teamMembers: DEMO_TEAM,
       createdAtUtc: new Date().toISOString(),
       updatedAtUtc: new Date().toISOString(),
-      buildings: [],
+      buildings: [draftBuilding],
     };
     const nextProjects = [newProj, ...projects];
     setProjects(nextProjects);
@@ -1000,7 +891,7 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
       setProjectMembers((prev) => [
         ...prev,
         {
-          id: `pm-${Date.now()}`,
+          id: `pm-${nowMs}`,
           projectId: projId,
           email: authUser.email,
           displayName: authUser.displayName,
@@ -1013,9 +904,7 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
       ]);
     }
     if (input.openSelector) {
-      setActiveProjectId(projId);
-      setActiveBuildingId("");
-      setViewLevel("buildings");
+      switchToBuilding(projId, firstBldId, "setup", nextProjects);
     }
   };
 
@@ -1204,6 +1093,13 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
       uploadedPlanUrl: null,
       lastSync: null,
       isImportedCoordinateMode: false,
+      setupState: {
+        coordinateMode: "Shared",
+        floorSourceMode: "auto_ifc",
+        step1Confirmed: false,
+        bimsyncSkipped: false,
+        launched: false,
+      },
     };
 
     const nextProjects = projects.map((p) =>
@@ -1213,7 +1109,7 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
     );
     setProjects(nextProjects);
     if (input.openImmediately) {
-      switchToBuilding(projId, bldId, "plan2d", nextProjects);
+      switchToBuilding(projId, bldId, "setup", nextProjects);
     }
   };
 
@@ -1231,28 +1127,6 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
         setViewLevel("buildings");
       }
     }
-  };
-
-  const handleUploadPlanImage = (e: React.ChangeEvent<HTMLInputElement>) => {
-    if (!activeBuilding) return;
-    const file = e.target.files?.[0];
-    e.target.value = "";
-    if (!file) return;
-    const reader = new FileReader();
-    reader.onload = () => {
-      if (typeof reader.result === "string") {
-        const imgData = reader.result;
-        const targetFlId = activeFloor?.id;
-        updateBuilding(activeProject.id, activeBuilding.id, (b) => ({
-          ...b,
-          uploadedPlanUrl: imgData,
-          floors: targetFlId
-            ? b.floors.map((f) => (f.id === targetFlId ? { ...f, planImageUrl: imgData } : f))
-            : b.floors,
-        }));
-      }
-    };
-    reader.readAsDataURL(file);
   };
 
   const handleAttachAfter = (issueId: string, dataUrl?: string) => {
@@ -1344,488 +1218,6 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
     }));
   };
 
-  const getBuildingHistory = (buildingId: string) => {
-    if (!floorHistoryRef.current[buildingId]) {
-      floorHistoryRef.current[buildingId] = { undo: [], redo: [] };
-    }
-    return floorHistoryRef.current[buildingId];
-  };
-
-  const pushFloorUndo = (building: BuildingWorkspace) => {
-    const hist = getBuildingHistory(building.id);
-    const snap = JSON.parse(
-      JSON.stringify({ rooms: building.rooms, floors: building.floors })
-    ) as { rooms: RoomModel[]; floors: BuildingWorkspace["floors"] };
-    hist.undo.push(snap);
-    if (hist.undo.length > 50) hist.undo.shift();
-    hist.redo = [];
-    setHistoryVersion((v) => v + 1);
-  };
-
-  const canUndoFloor = useMemo(() => {
-    if (!activeBuilding) return false;
-    void historyVersion;
-    return (floorHistoryRef.current[activeBuilding.id]?.undo.length ?? 0) > 0;
-  }, [activeBuilding, historyVersion]);
-
-  const canRedoFloor = useMemo(() => {
-    if (!activeBuilding) return false;
-    void historyVersion;
-    return (floorHistoryRef.current[activeBuilding.id]?.redo.length ?? 0) > 0;
-  }, [activeBuilding, historyVersion]);
-
-  const handleUndoFloor = useCallback(() => {
-    if (!activeBuilding || effectiveReadOnly) return;
-    const hist = floorHistoryRef.current[activeBuilding.id];
-    if (!hist || hist.undo.length === 0) return;
-    const prev = hist.undo.pop()!;
-    const currentSnap = JSON.parse(
-      JSON.stringify({ rooms: activeBuilding.rooms, floors: activeBuilding.floors })
-    ) as { rooms: RoomModel[]; floors: BuildingWorkspace["floors"] };
-    hist.redo.push(currentSnap);
-    updateBuilding(activeProject.id, activeBuilding.id, (b) => ({
-      ...b,
-      rooms: prev.rooms,
-      floors: prev.floors,
-    }));
-    setHistoryVersion((v) => v + 1);
-  }, [activeBuilding, activeProject?.id, effectiveReadOnly]);
-
-  const handleRedoFloor = useCallback(() => {
-    if (!activeBuilding || effectiveReadOnly) return;
-    const hist = floorHistoryRef.current[activeBuilding.id];
-    if (!hist || hist.redo.length === 0) return;
-    const next = hist.redo.pop()!;
-    const currentSnap = JSON.parse(
-      JSON.stringify({ rooms: activeBuilding.rooms, floors: activeBuilding.floors })
-    ) as { rooms: RoomModel[]; floors: BuildingWorkspace["floors"] };
-    hist.undo.push(currentSnap);
-    updateBuilding(activeProject.id, activeBuilding.id, (b) => ({
-      ...b,
-      rooms: next.rooms,
-      floors: next.floors,
-    }));
-    setHistoryVersion((v) => v + 1);
-  }, [activeBuilding, activeProject?.id, effectiveReadOnly]);
-
-  useEffect(() => {
-    if (typeof window === "undefined") return;
-    const onKeyDown = (ev: KeyboardEvent) => {
-      if (viewLevel !== "workspace" || wsTab !== "plan2d" || effectiveReadOnly) return;
-      const target = ev.target as HTMLElement | null;
-      const tag = target?.tagName?.toLowerCase();
-      if (tag === "input" || tag === "textarea" || tag === "select" || target?.isContentEditable) {
-        return;
-      }
-      if ((ev.ctrlKey || ev.metaKey) && !ev.altKey) {
-        const key = ev.key.toLowerCase();
-        if (key === "z" && !ev.shiftKey) {
-          ev.preventDefault();
-          handleUndoFloor();
-        } else if (key === "y" || (key === "z" && ev.shiftKey)) {
-          ev.preventDefault();
-          handleRedoFloor();
-        }
-      }
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [viewLevel, wsTab, effectiveReadOnly, handleUndoFloor, handleRedoFloor]);
-
-  const computeAreaWithFallback = (
-    room: RoomModel,
-    polygons: RoomPoint[][],
-    scale: FloorScaleData | undefined,
-    explicitAreaSqm?: number
-  ) => {
-    if (typeof explicitAreaSqm === "number" && Number.isFinite(explicitAreaSqm)) {
-      return Number(explicitAreaSqm.toFixed(2));
-    }
-    try {
-      const m = RoomCore.roomMetrics({ polygons, area: room.area }, scale ?? null);
-      if (m.areaSqm != null && Number.isFinite(m.areaSqm)) {
-        return Number(m.areaSqm.toFixed(2));
-      }
-    } catch {
-      // ignore invalid polygon
-    }
-    return room.areaSqm;
-  };
-
-  const handleUpdateRoomPolygons = (
-    roomId: string,
-    polygons: RoomPoint[][],
-    areaSqm?: number,
-    recordUndo = true
-  ) => {
-    if (!activeBuilding || effectiveReadOnly) return;
-    if (recordUndo) pushFloorUndo(activeBuilding);
-    updateBuilding(activeProject.id, activeBuilding.id, (b) => ({
-      ...b,
-      rooms: b.rooms.map((r) => {
-        if (r.id !== roomId) return r;
-        const flScale = b.floors.find((f) => f.id === r.floorId)?.scale;
-        return {
-          ...r,
-          polygons,
-          areaSqm: computeAreaWithFallback(r, polygons, flScale, areaSqm),
-        };
-      }),
-    }));
-  };
-
-  const handleAddRoom = (room: RoomModel) => {
-    if (!activeBuilding || effectiveReadOnly) return;
-    pushFloorUndo(activeBuilding);
-    updateBuilding(activeProject.id, activeBuilding.id, (b) => ({
-      ...b,
-      rooms: [...b.rooms, room],
-    }));
-    setSelectedRoomId(room.id);
-    setDrawerMode("room");
-  };
-
-  const handleFinishAddRoomPart = (roomId: string, ring: RoomPoint[]) => {
-    if (!activeBuilding || effectiveReadOnly || ring.length < 3) {
-      setMultiPartTargetRoomId(null);
-      return;
-    }
-    pushFloorUndo(activeBuilding);
-    updateBuilding(activeProject.id, activeBuilding.id, (b) => ({
-      ...b,
-      rooms: b.rooms.map((r) => {
-        if (r.id !== roomId) return r;
-        const nextPolygons = [...(r.polygons ?? []), ring];
-        const flScale = b.floors.find((f) => f.id === r.floorId)?.scale;
-        return {
-          ...r,
-          polygons: nextPolygons,
-          areaSqm: computeAreaWithFallback(r, nextPolygons, flScale),
-        };
-      }),
-    }));
-    setMultiPartTargetRoomId(null);
-  };
-
-  const handleRemoveRoomPart = (roomId: string, partIndex: number) => {
-    if (!activeBuilding || effectiveReadOnly) return;
-    const room = activeBuilding.rooms.find((r) => r.id === roomId);
-    if (!room || (room.polygons?.length ?? 0) <= 1) return;
-    pushFloorUndo(activeBuilding);
-    updateBuilding(activeProject.id, activeBuilding.id, (b) => ({
-      ...b,
-      rooms: b.rooms.map((r) => {
-        if (r.id !== roomId) return r;
-        const nextPolygons = r.polygons.filter((_, idx) => idx !== partIndex);
-        const flScale = b.floors.find((f) => f.id === r.floorId)?.scale;
-        return {
-          ...r,
-          polygons: nextPolygons,
-          areaSqm: computeAreaWithFallback(r, nextPolygons, flScale),
-        };
-      }),
-    }));
-  };
-
-  const handleUpdateRoomMeta = (
-    roomId: string,
-    patch: Partial<RoomModel>,
-    recordUndo = false
-  ) => {
-    if (!activeBuilding || effectiveReadOnly) return;
-    if (recordUndo) pushFloorUndo(activeBuilding);
-    updateBuilding(activeProject.id, activeBuilding.id, (b) => ({
-      ...b,
-      rooms: b.rooms.map((r) => (r.id === roomId ? { ...r, ...patch } : r)),
-    }));
-  };
-
-  const handleDeleteRoom = (roomId: string) => {
-    if (!activeBuilding || effectiveReadOnly) return;
-    pushFloorUndo(activeBuilding);
-    const remaining = activeBuilding.rooms.filter((r) => r.id !== roomId);
-    updateBuilding(activeProject.id, activeBuilding.id, (b) => ({
-      ...b,
-      rooms: b.rooms.filter((r) => r.id !== roomId),
-    }));
-    if (multiPartTargetRoomId === roomId) setMultiPartTargetRoomId(null);
-    if (selectedRoomId === roomId) {
-      const nextOnFloor = remaining.find((r) => r.floorId === floorId) ?? remaining[0];
-      setSelectedRoomId(nextOnFloor?.id ?? "");
-    }
-  };
-
-  const handleApplyManualArea = (roomId: string, rawVal?: string) => {
-    if (!activeBuilding || effectiveReadOnly) return;
-    const str = (rawVal ?? manualAreaInput).trim();
-    pushFloorUndo(activeBuilding);
-    updateBuilding(activeProject.id, activeBuilding.id, (b) => ({
-      ...b,
-      rooms: b.rooms.map((r) => {
-        if (r.id !== roomId) return r;
-        const flScale = b.floors.find((f) => f.id === r.floorId)?.scale;
-        if (!str) {
-          const nextArea = { ...(r.area ?? {}) };
-          delete nextArea.manualSqm;
-          let autoSqm: number | undefined = undefined;
-          try {
-            const m = RoomCore.roomMetrics({ polygons: r.polygons, area: nextArea }, flScale ?? null);
-            if (m.areaSqm != null && Number.isFinite(m.areaSqm)) autoSqm = Number(m.areaSqm.toFixed(2));
-          } catch {
-            // ignore
-          }
-          return { ...r, area: nextArea, areaSqm: autoSqm };
-        }
-        const parsed = Number.parseFloat(str);
-        if (!Number.isFinite(parsed) || parsed <= 0) return r;
-        const rounded = Number(parsed.toFixed(2));
-        return {
-          ...r,
-          area: { ...(r.area ?? {}), manualSqm: rounded },
-          areaSqm: rounded,
-        };
-      }),
-    }));
-  };
-
-  const handleUpdateFloorScale = (targetFloorId: string, scale: FloorScaleData) => {
-    if (!activeBuilding || effectiveReadOnly) return;
-    pushFloorUndo(activeBuilding);
-    updateBuilding(activeProject.id, activeBuilding.id, (b) => ({
-      ...b,
-      floors: b.floors.map((f) => (f.id === targetFloorId ? { ...f, scale } : f)),
-      rooms: b.rooms.map((r) => {
-        if (r.floorId !== targetFloorId) return r;
-        return {
-          ...r,
-          areaSqm: computeAreaWithFallback(r, r.polygons, scale),
-        };
-      }),
-    }));
-  };
-
-  const handleClearFloorScale = (targetFloorId: string) => {
-    if (!activeBuilding || effectiveReadOnly) return;
-    pushFloorUndo(activeBuilding);
-    updateBuilding(activeProject.id, activeBuilding.id, (b) => ({
-      ...b,
-      floors: b.floors.map((f) => (f.id === targetFloorId ? { ...f, scale: undefined } : f)),
-      rooms: b.rooms.map((r) => {
-        if (r.floorId !== targetFloorId) return r;
-        const manual = r.area && typeof r.area.manualSqm === "number" ? r.area.manualSqm : undefined;
-        return { ...r, areaSqm: manual };
-      }),
-    }));
-  };
-
-  const handleSortRooms = (mode: "topToBottom" | "byZone") => {
-    if (!activeBuilding || effectiveReadOnly) return;
-    pushFloorUndo(activeBuilding);
-    updateBuilding(activeProject.id, activeBuilding.id, (b) => {
-      const targetRooms =
-        floorId === "__all__" ? b.rooms : b.rooms.filter((r) => r.floorId === floorId);
-      const otherRooms =
-        floorId === "__all__" ? [] : b.rooms.filter((r) => r.floorId !== floorId);
-      const sorted = mode === "byZone" ? sortRoomsByZone(targetRooms) : sortRoomsTopToBottom(targetRooms);
-      return { ...b, rooms: [...otherRooms, ...sorted] };
-    });
-  };
-
-  const handleExportRoomsCsv = (scope: "floor" | "building" | "project") => {
-    if (!activeBuilding || typeof window === "undefined") return;
-    const rows: Array<{
-      projectCode: string;
-      buildingCode: string;
-      floorName: string;
-      room: RoomModel;
-      scale?: FloorScaleData;
-    }> = [];
-
-    if (scope === "project") {
-      for (const bld of activeProject.buildings) {
-        const flMap = new Map(bld.floors.map((fl) => [fl.id, fl]));
-        for (const r of bld.rooms) {
-          const fl = flMap.get(r.floorId);
-          rows.push({
-            projectCode: activeProject.projectCode,
-            buildingCode: bld.buildingCode,
-            floorName: fl?.floorName ?? r.floorId,
-            room: r,
-            scale: fl?.scale,
-          });
-        }
-      }
-    } else {
-      const flMap = new Map(activeBuilding.floors.map((fl) => [fl.id, fl]));
-      const targetRooms =
-        scope === "floor" && floorId !== "__all__"
-          ? activeBuilding.rooms.filter((r) => r.floorId === floorId)
-          : activeBuilding.rooms;
-      for (const r of targetRooms) {
-        const fl = flMap.get(r.floorId);
-        rows.push({
-          projectCode: activeProject.projectCode,
-          buildingCode: activeBuilding.buildingCode,
-          floorName: fl?.floorName ?? r.floorId,
-          room: r,
-          scale: fl?.scale,
-        });
-      }
-    }
-
-    const csv = buildRoomsCsv(rows);
-    const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = `rooms-${activeProject.projectCode}-${scope}-${new Date().toISOString().slice(0, 10)}.csv`;
-    a.click();
-    setTimeout(() => URL.revokeObjectURL(url), 1000);
-  };
-
-  const handleAddFloor = () => {
-    if (!activeBuilding || effectiveReadOnly) return;
-    const nextNum = activeBuilding.floors.length + 1;
-    const namePrompt =
-      typeof window !== "undefined"
-        ? window.prompt(
-            isTH ? "ชื่อชั้นใหม่ (เช่น ชั้น 03 - L03):" : "New floor name (e.g. Level 03):",
-            `Level ${String(nextNum).padStart(2, "0")}`
-          )
-        : `Level ${String(nextNum).padStart(2, "0")}`;
-    const trimmed = namePrompt?.trim();
-    if (!trimmed) return;
-    pushFloorUndo(activeBuilding);
-    const newFloorId = `fl-${Date.now()}`;
-    const codeMatch = trimmed.match(/[A-Za-z0-9]+/)?.[0] ?? `L${String(nextNum).padStart(2, "0")}`;
-    updateBuilding(activeProject.id, activeBuilding.id, (b) => ({
-      ...b,
-      floors: [
-        ...b.floors,
-        {
-          id: newFloorId,
-          buildingId: b.id,
-          floorCode: codeMatch.toUpperCase().slice(0, 8),
-          floorName: trimmed,
-          viewerTrack: "ifc_frag",
-          modelAssetName: `${codeMatch}.ifc`,
-        },
-      ],
-    }));
-    setFloorId(newFloorId);
-  };
-
-  const handleRenameFloor = (nextName: string) => {
-    if (!activeBuilding || effectiveReadOnly || !activeFloor) return;
-    const trimmed = nextName.trim();
-    if (!trimmed) return;
-    pushFloorUndo(activeBuilding);
-    updateBuilding(activeProject.id, activeBuilding.id, (b) => ({
-      ...b,
-      floors: b.floors.map((f) => (f.id === activeFloor.id ? { ...f, floorName: trimmed } : f)),
-    }));
-  };
-
-  const handleDeleteFloor = () => {
-    if (!activeBuilding || effectiveReadOnly || !activeFloor) return;
-    if (activeBuilding.floors.length <= 1) return;
-    const remainingFloors = activeBuilding.floors.filter((f) => f.id !== activeFloor.id);
-    pushFloorUndo(activeBuilding);
-    updateBuilding(activeProject.id, activeBuilding.id, (b) => ({
-      ...b,
-      floors: remainingFloors,
-      rooms: b.rooms.filter((r) => r.floorId !== activeFloor.id),
-    }));
-    setFloorId(remainingFloors[0]?.id ?? "__all__");
-  };
-
-  const handleAddCheckItem = (roomId: string) => {
-    if (!activeBuilding || effectiveReadOnly) return;
-    const txt = newCheckText.trim();
-    if (!txt) return;
-    updateBuilding(activeProject.id, activeBuilding.id, (b) => ({
-      ...b,
-      rooms: b.rooms.map((r) =>
-        r.id !== roomId
-          ? r
-          : {
-              ...r,
-              checkItems: [
-                ...r.checkItems,
-                {
-                  id: `chk-${Date.now()}`,
-                  text: txt,
-                  status: "Pending",
-                  assignee: authUser?.displayName || "Thanakorn Boonlar",
-                  note: "",
-                  evidence: "",
-                  updatedAt: new Date().toISOString(),
-                },
-              ],
-            }
-      ),
-    }));
-    setNewCheckText("");
-  };
-
-  const handleCycleCheckStatus = (roomId: string, chkId: string) => {
-    if (!activeBuilding || effectiveReadOnly) return;
-    const order: RoomCheckItem["status"][] = ["Pending", "Passed", "Issue", "NA"];
-    updateBuilding(activeProject.id, activeBuilding.id, (b) => ({
-      ...b,
-      rooms: b.rooms.map((r) => {
-        if (r.id !== roomId) return r;
-        return {
-          ...r,
-          checkItems: r.checkItems.map((c) => {
-            if (c.id !== chkId) return c;
-            const next = order[(order.indexOf(c.status) + 1) % order.length];
-            const needNote = (next === "Passed" || next === "NA") && !c.note && !c.evidence;
-            return {
-              ...c,
-              status: next,
-              note: needNote ? "Verified on Web Portal" : c.note,
-              updatedAt: new Date().toISOString(),
-            };
-          }),
-        };
-      }),
-    }));
-  };
-
-  const handleUpdateCheckItem = (
-    roomId: string,
-    chkId: string,
-    patch: Partial<RoomCheckItem>
-  ) => {
-    if (!activeBuilding || effectiveReadOnly) return;
-    updateBuilding(activeProject.id, activeBuilding.id, (b) => ({
-      ...b,
-      rooms: b.rooms.map((r) =>
-        r.id !== roomId
-          ? r
-          : {
-              ...r,
-              checkItems: r.checkItems.map((c) =>
-                c.id === chkId ? { ...c, ...patch, updatedAt: new Date().toISOString() } : c
-              ),
-            }
-      ),
-    }));
-  };
-
-  const handleDeleteCheckItem = (roomId: string, chkId: string) => {
-    if (!activeBuilding || effectiveReadOnly) return;
-    updateBuilding(activeProject.id, activeBuilding.id, (b) => ({
-      ...b,
-      rooms: b.rooms.map((r) =>
-        r.id !== roomId
-          ? r
-          : { ...r, checkItems: r.checkItems.filter((c) => c.id !== chkId) }
-      ),
-    }));
-  };
-
   const handleIfcMetadataExtracted = (meta: {
     gridAxes: IfcGridAxisLine[];
     storeys: IfcStoreyInfo[];
@@ -1838,66 +1230,204 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
     }));
   };
 
-  const handleGenerate2dPlanFrom3d = (plan: GeneratedFloorPlanPayload) => {
+  const handleWizardUpdateStep1 = (patch: {
+    buildingCode: string;
+    buildingName: string;
+    coordinateMode: "Shared" | "ProjectInternal";
+    floorSourceMode: "auto_ifc" | "manual";
+    step1Confirmed: boolean;
+  }) => {
     if (!activeBuilding || effectiveReadOnly) return;
-    pushFloorUndo(activeBuilding);
+    updateBuilding(activeProject.id, activeBuilding.id, (b) => ({
+      ...b,
+      buildingCode: patch.buildingCode,
+      buildingName: patch.buildingName,
+      floors:
+        patch.floorSourceMode === "manual" && b.floors.length === 0
+          ? [
+              {
+                id: `fl-${b.id}-1`,
+                buildingId: b.id,
+                floorCode: "L01",
+                floorName: "Level 01",
+                elevationMeters: 0,
+                viewerTrack: "ifc_frag",
+                modelAssetName: "",
+                revision: 1,
+              },
+            ]
+          : b.floors,
+      setupState: {
+        coordinateMode: patch.coordinateMode,
+        floorSourceMode: patch.floorSourceMode,
+        step1Confirmed: patch.step1Confirmed,
+        bimsyncSkipped: b.setupState?.bimsyncSkipped ?? false,
+        launched: b.setupState?.launched ?? false,
+        completedAtUtc: b.setupState?.completedAtUtc,
+      },
+    }));
+  };
 
-    const existingFloor =
-      (plan.storeyName
-        ? activeBuilding.floors.find(
-            (f) => f.floorName.toLowerCase() === plan.storeyName!.toLowerCase()
-          )
-        : undefined) ??
-      activeFloor ??
-      activeBuilding.floors[0];
-
-    const targetFloorId = existingFloor?.id ?? `fl-ifc-${Date.now()}`;
-
+  const handleWizardApplyIfcPreflight = (
+    res: IfcPreflightResult,
+    floorSourceMode: "auto_ifc" | "manual"
+  ) => {
+    if (!activeBuilding || effectiveReadOnly) return;
     updateBuilding(activeProject.id, activeBuilding.id, (b) => {
-      const hasTarget = b.floors.some((f) => f.id === targetFloorId);
-      const nextFloors = hasTarget
-        ? b.floors.map((f) =>
-            f.id === targetFloorId
-              ? {
-                  ...f,
-                  elevationMeters: plan.elevationMeters,
-                  scale: plan.scale,
-                  planCalibration: plan.calibration,
-                  planImageUrl: plan.imageDataUrl,
-                }
-              : f
-          )
-        : [
-            ...b.floors,
-            {
-              id: targetFloorId,
-              buildingId: b.id,
-              floorCode: plan.storeyName?.slice(0, 8).toUpperCase() || "IFC",
-              floorName: plan.storeyName || `Level (${plan.elevationMeters.toFixed(1)}m)`,
-              elevationMeters: plan.elevationMeters,
-              scale: plan.scale,
-              planCalibration: plan.calibration,
-              planImageUrl: plan.imageDataUrl,
-              viewerTrack: "ifc_frag" as const,
-              modelAssetName: "SectionCut.ifc",
-            },
-          ];
+      const nextModels = [
+        ...b.federatedModels.filter((m) => m.sourceKind !== "demo" && m.id !== res.model.id),
+        res.model,
+      ];
+
+      // Merge grid axes safely by id/tag
+      const existingGrids = b.ifcGridAxes ?? [];
+      const seenGridTags = new Set(existingGrids.map((g) => `${g.tag}|${g.p1.x},${g.p1.y}`));
+      const mergedGrids = [
+        ...existingGrids,
+        ...res.gridAxes.filter((g) => !seenGridTags.has(`${g.tag}|${g.p1.x},${g.p1.y}`)),
+      ];
+
+      // Merge storeys
+      const existingStoreys = b.ifcStoreys ?? [];
+      const seenStoreyNames = new Set(existingStoreys.map((s) => s.name.toLowerCase()));
+      const mergedStoreys = [
+        ...existingStoreys,
+        ...res.storeys.filter((s) => !seenStoreyNames.has(s.name.toLowerCase())),
+      ].sort((a, z) => a.elevationMeters - z.elevationMeters);
+
+      // Union bounds in BIM meters
+      let nextBounds = b.ifcBoundsMeters;
+      if (res.boundsMeters) {
+        nextBounds = nextBounds
+          ? {
+              minX: Math.min(nextBounds.minX, res.boundsMeters.minX),
+              maxX: Math.max(nextBounds.maxX, res.boundsMeters.maxX),
+              minY: Math.min(nextBounds.minY, res.boundsMeters.minY),
+              maxY: Math.max(nextBounds.maxY, res.boundsMeters.maxY),
+              minZ: Math.min(nextBounds.minZ, res.boundsMeters.minZ),
+              maxZ: Math.max(nextBounds.maxZ, res.boundsMeters.maxZ),
+            }
+          : res.boundsMeters;
+      }
+
+      // Sync floors safely if floorSourceMode === "auto_ifc"
+      let nextFloors = b.floors;
+      if (floorSourceMode === "auto_ifc" && mergedStoreys.length > 0) {
+        const preservedFloors = b.floors.filter(
+          (f) => Boolean(f.planImageUrl) || b.rooms.some((r) => r.floorId === f.id)
+        );
+        const preservedNames = new Set(preservedFloors.map((f) => f.floorName.toLowerCase()));
+        const generatedFromIfc = mergedStoreys
+          .filter((st) => !preservedNames.has(st.name.toLowerCase()))
+          .map((st, idx) => ({
+            id: `fl-${b.id}-ifc-${st.expressId || idx}`,
+            buildingId: b.id,
+            floorCode:
+              st.name
+                .replace(/[^A-Za-z0-9ก-ฮ]+/g, "")
+                .slice(0, 8)
+                .toUpperCase() || `L${String(idx + 1).padStart(2, "0")}`,
+            floorName: st.name,
+            elevationMeters: st.elevationMeters,
+            viewerTrack: "ifc_frag" as const,
+            modelAssetName: res.model.name,
+          }));
+        nextFloors = [...preservedFloors, ...generatedFromIfc];
+      }
+      if (nextFloors.length === 0) {
+        nextFloors = [
+          {
+            id: `fl-${b.id}-fallback-1`,
+            buildingId: b.id,
+            floorCode: "L01",
+            floorName: "Level 01",
+            elevationMeters: 0,
+            viewerTrack: "ifc_frag" as const,
+            modelAssetName: res.model.name,
+          },
+        ];
+      }
 
       return {
         ...b,
-        uploadedPlanUrl: plan.imageDataUrl,
-        ifcGridAxes: plan.gridAxes.length > 0 ? plan.gridAxes : b.ifcGridAxes,
+        federatedModels: nextModels,
+        ifcGridAxes: mergedGrids,
+        ifcStoreys: mergedStoreys,
+        ifcBoundsMeters: nextBounds,
+        ifcMeshCount: (b.ifcMeshCount ?? 0) + res.meshCount,
+        ifcUnitLabel: res.unitLabel,
         floors: nextFloors,
-        rooms: b.rooms.map((r) =>
-          r.floorId === targetFloorId
-            ? { ...r, areaSqm: computeAreaWithFallback(r, r.polygons, plan.scale) }
-            : r
-        ),
       };
     });
+  };
 
-    setFloorId(targetFloorId);
-    setWsTab("plan2d");
+  const handleWizardRemoveIfcModels = () => {
+    if (!activeBuilding || effectiveReadOnly) return;
+    updateBuilding(activeProject.id, activeBuilding.id, (b) => ({
+      ...b,
+      federatedModels: [],
+      ifcGridAxes: [],
+      ifcStoreys: [],
+      ifcBoundsMeters: undefined,
+      ifcMeshCount: 0,
+      ifcUnitLabel: undefined,
+    }));
+  };
+
+  const handleWizardApplyBimsyncImport = (parsed: ParsedBimsyncPackage) => {
+    if (!activeBuilding || effectiveReadOnly) return;
+    updateBuilding(activeProject.id, activeBuilding.id, (b) => ({
+      ...b,
+      issues: mergeImportedIssues(b.issues, parsed.issues, parsed.deletedIssueIds),
+      lastSync: parsed.summary,
+      isImportedCoordinateMode: true,
+      setupState: {
+        coordinateMode: b.setupState?.coordinateMode ?? parsed.summary.coordinateMode,
+        floorSourceMode: b.setupState?.floorSourceMode ?? "auto_ifc",
+        step1Confirmed: b.setupState?.step1Confirmed ?? true,
+        bimsyncSkipped: false,
+        launched: b.setupState?.launched ?? false,
+        completedAtUtc: b.setupState?.completedAtUtc,
+      },
+    }));
+    if (parsed.teamMembers.length > 0) {
+      updateProject(activeProject.id, (p) => ({ ...p, teamMembers: parsed.teamMembers }));
+    }
+    setFloorId("__all__");
+  };
+
+  const handleWizardSetBimsyncSkipped = (skipped: boolean) => {
+    if (!activeBuilding || effectiveReadOnly) return;
+    updateBuilding(activeProject.id, activeBuilding.id, (b) => ({
+      ...b,
+      setupState: {
+        coordinateMode: b.setupState?.coordinateMode ?? "Shared",
+        floorSourceMode: b.setupState?.floorSourceMode ?? "auto_ifc",
+        step1Confirmed: b.setupState?.step1Confirmed ?? true,
+        bimsyncSkipped: skipped,
+        launched: b.setupState?.launched ?? false,
+        completedAtUtc: b.setupState?.completedAtUtc,
+      },
+    }));
+  };
+
+  const handleWizardLaunchWorkspace = () => {
+    if (!activeBuilding) return;
+    updateBuilding(activeProject.id, activeBuilding.id, (b) => ({
+      ...b,
+      isImportedCoordinateMode: b.issues.length > 0,
+      setupState: {
+        coordinateMode: b.setupState?.coordinateMode ?? "Shared",
+        floorSourceMode: b.setupState?.floorSourceMode ?? "auto_ifc",
+        step1Confirmed: true,
+        bimsyncSkipped: b.setupState?.bimsyncSkipped ?? false,
+        launched: true,
+        completedAtUtc: new Date().toISOString(),
+      },
+    }));
+    setFloorId("__all__");
+    setSelectedIssueId(activeBuilding.issues[0]?.id ?? "");
+    setWsTab("view3d");
   };
 
   const handleRegisterModel = (model: FederatedModelEntry, _entries: IfcElementIndexEntry[]) => {
@@ -2134,26 +1664,55 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
           <nav className="flex flex-wrap items-center gap-1">
             {(
               [
-                ["plan2d", isTH ? "🗺 แปลน 2D" : "🗺 2D Planner"],
+                ["setup", isTH ? "🧭 ตั้งค่าทีละขั้น" : "🧭 Setup Wizard"],
                 ["view3d", isTH ? "🧊 โมเดล 3D (.ifc)" : "🧊 3D Track A"],
-                ["schedule", isTH ? "📅 Schedule" : "📅 Schedule"],
                 ["report", isTH ? "📄 Report" : "📄 Report"],
                 ["sync", isTH ? "🔄 ซิงก์" : "🔄 Sync"],
               ] as const
-            ).map(([key, label]) => (
-              <button
-                key={key}
-                type="button"
-                onClick={() => setWsTab(key)}
-                className={`h-8 rounded-md border px-2.5 text-xs font-semibold ${
-                  wsTab === key
-                    ? "border-[#B7D4F5] bg-bim-brandSoft text-bim-brandDark"
-                    : "border-transparent text-bim-ink2 hover:bg-bim-surfaceAlt"
-                }`}
-              >
-                {label}
-              </button>
-            ))}
+            ).map(([key, label]) => {
+              const lockedByWizard =
+                key !== "setup" && Boolean(activeBuildingGates && !activeBuildingGates.isWorkspaceUnlocked);
+              return (
+                <button
+                  key={key}
+                  type="button"
+                  onClick={() => {
+                    if (lockedByWizard) {
+                      setWsTab("setup");
+                      setSyncError(
+                        isTH
+                          ? `🔒 กรุณาทำ Setup Wizard (Step ${activeBuildingGates?.maxUnlockedStep ?? 1}/4) ให้ครบก่อนเปิดหน้า 3D เพื่อป้องกัน Error`
+                          : `🔒 Complete the Guided Setup Wizard (Step ${activeBuildingGates?.maxUnlockedStep ?? 1}/4) before opening 3D tabs.`
+                      );
+                      return;
+                    }
+                    setSyncError("");
+                    setWsTab(key);
+                  }}
+                  title={
+                    lockedByWizard
+                      ? isTH
+                        ? "ล็อก: ต้องตั้งค่าใน Setup Wizard ให้เสร็จก่อน"
+                        : "Locked until Setup Wizard finishes"
+                      : undefined
+                  }
+                  className={`flex h-8 items-center gap-1 rounded-md border px-2.5 text-xs font-semibold ${
+                    wsTab === key
+                      ? "border-[#B7D4F5] bg-bim-brandSoft text-bim-brandDark"
+                      : lockedByWizard
+                        ? "cursor-not-allowed border-transparent text-bim-ink3 opacity-60"
+                        : "border-transparent text-bim-ink2 hover:bg-bim-surfaceAlt"
+                  }`}
+                >
+                  <span>{lockedByWizard ? `🔒 ${label}` : label}</span>
+                  {key === "setup" && activeBuildingGates && !activeBuildingGates.isWorkspaceUnlocked && (
+                    <span className="rounded-full bg-bim-warnSoft px-1.5 py-0.5 text-[9.5px] font-bold text-bim-warn">
+                      {activeBuildingGates.maxUnlockedStep}/4
+                    </span>
+                  )}
+                </button>
+              );
+            })}
           </nav>
         )}
 
@@ -2255,14 +1814,8 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
                         </div>
                       </div>
                       <div className="rounded border border-bim-line bg-bim-surface px-2 py-1">
-                        <div className="text-[9.5px] text-bim-ink3">Rooms / Issues</div>
+                        <div className="text-[9.5px] text-bim-ink3">BIM Issues</div>
                         <div className="font-bold text-bim-ink">
-                          {localDbStats?.roomCount ??
-                            projects.reduce(
-                              (s, p) => s + p.buildings.reduce((sb, b) => sb + b.rooms.length, 0),
-                              0
-                            )}{" "}
-                          /{" "}
                           {localDbStats?.issueCount ??
                             projects.reduce(
                               (s, p) => s + p.buildings.reduce((sb, b) => sb + b.issues.length, 0),
@@ -2441,7 +1994,6 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
               setMembersModalOpen(true);
             }}
             onImportBimsync={(e) => handleImportBimsync(e)}
-            onImportGasJson={(e) => handleImportGasJson(e)}
           />
         )}
 
@@ -2459,13 +2011,27 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
             }
             onDeleteBuilding={handleDeleteBuilding}
             onImportBimsync={handleImportBimsync}
-            onImportGasJson={handleImportGasJson}
             onExportBimsync={(projId, bldId) => handleExportBimsync(projId, bldId)}
             onCopyShareLink={(projId, bldId) => handleCopyShareLink(projId, bldId)}
           />
         )}
 
-        {effectiveLevel === "workspace" && activeBuilding && (wsTab === "plan2d" || wsTab === "view3d") && (
+        {effectiveLevel === "workspace" && activeBuilding && wsTab === "setup" && (
+          <GuidedSetupWizard
+            lang={lang}
+            isReadOnly={effectiveReadOnly}
+            project={activeProject}
+            building={activeBuilding}
+            onUpdateStep1={handleWizardUpdateStep1}
+            onApplyIfcPreflight={handleWizardApplyIfcPreflight}
+            onRemoveIfcModels={handleWizardRemoveIfcModels}
+            onApplyBimsyncImport={handleWizardApplyBimsyncImport}
+            onSetBimsyncSkipped={handleWizardSetBimsyncSkipped}
+            onLaunchWorkspace={handleWizardLaunchWorkspace}
+          />
+        )}
+
+        {effectiveLevel === "workspace" && activeBuilding && wsTab === "view3d" && (
           <div className="grid grid-cols-1 gap-3 lg:h-full lg:grid-cols-[270px_minmax(0,1fr)_410px]">
             {/* LEFT: ISSUE LIST PANEL */}
             <aside className="flex max-h-[420px] flex-col overflow-hidden rounded-lg border border-bim-line bg-bim-surface lg:h-full lg:max-h-none">
@@ -2515,11 +2081,7 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
                       <button
                         key={iss.id}
                         type="button"
-                        onClick={() => {
-                          setSelectedIssueId(iss.id);
-                          if (iss.roomId) setSelectedRoomId(iss.roomId);
-                          setDrawerMode("issue");
-                        }}
+                        onClick={() => setSelectedIssueId(iss.id)}
                         className={`flex w-full flex-col gap-1 px-2.5 py-2 text-left transition-colors ${
                           isSel ? "bg-bim-brandSoft/55 ring-1 ring-inset ring-bim-brand/40" : "hover:bg-bim-surfaceAlt"
                         }`}
@@ -2551,131 +2113,57 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
               </div>
             </aside>
 
-            {/* CENTER PANEL: 2D ROOM PLANNER OR 3D TRACK A */}
-            {wsTab === "plan2d" ? (
-              <RoomPlannerCanvas
-                lang={lang}
-                isReadOnly={effectiveReadOnly}
-                isImported={isImported}
-                activeFloor={activeFloor}
-                rooms={floorRooms}
-                issues={visibleIssues}
-                selectedRoomId={selectedRoom?.id ?? ""}
-                selectedIssueId={selectedIssue?.id ?? ""}
-                onlyOpenPins={onlyOpenPins}
-                uploadedPlanUrl={activeFloor?.planImageUrl ?? uploadedPlanUrl}
-                planOpacity={planOpacity}
-                lastModelName={lastSync?.sourceModelName}
-                ifcGridAxes={activeBuilding.ifcGridAxes ?? DEFAULT_DEMO_GRID_AXES}
-                canUndo={canUndoFloor}
-                canRedo={canRedoFloor}
-                multiPartTargetRoomId={multiPartTargetRoomId}
-                onToggleOpenPins={() => setOnlyOpenPins(!onlyOpenPins)}
-                onUploadPlanImage={handleUploadPlanImage}
-                onClearPlanImage={() =>
-                  updateBuilding(activeProject.id, activeBuilding.id, (b) => ({
-                    ...b,
-                    uploadedPlanUrl: null,
-                    floors: activeFloor
-                      ? b.floors.map((f) => (f.id === activeFloor.id ? { ...f, planImageUrl: null } : f))
-                      : b.floors,
-                  }))
-                }
-                onChangePlanOpacity={setPlanOpacity}
-                onSelectRoom={(rmId) => {
-                  setSelectedRoomId(rmId);
-                  setDrawerMode("room");
-                }}
-                onSelectIssue={(issId, rmId) => {
-                  setSelectedIssueId(issId);
-                  if (rmId) setSelectedRoomId(rmId);
-                  setDrawerMode("issue");
-                }}
-                onUpdateRoomPolygons={handleUpdateRoomPolygons}
-                onAddRoom={handleAddRoom}
-                onFinishAddRoomPart={handleFinishAddRoomPart}
-                onCancelMultiPart={() => setMultiPartTargetRoomId(null)}
-                onUpdateFloorScale={handleUpdateFloorScale}
-                onClearFloorScale={handleClearFloorScale}
-                onUndo={handleUndoFloor}
-                onRedo={handleRedoFloor}
-                onSortRooms={handleSortRooms}
-                onExportCsv={handleExportRoomsCsv}
-                onAddFloor={handleAddFloor}
-                onRenameFloor={handleRenameFloor}
-                onDeleteFloor={handleDeleteFloor}
-                onOpen3dView={() => setWsTab("view3d")}
-                onCut3dByRoom={(rmId) => {
-                  setActiveRoomCutId(rmId);
-                  setWsTab("view3d");
-                }}
-              />
-            ) : (
-              <TrackAViewport
-                key={activeBuilding.id}
-                lang={lang}
-                isReadOnly={effectiveReadOnly}
-                issues={visibleIssues}
-                selectedIssue={selectedIssue}
-                selectedRoom={selectedRoom}
-                activeRoomCutId={activeRoomCutId}
-                originOffset={originOffset}
-                federatedModels={federatedModels}
-                ifcGridAxes={activeBuilding.ifcGridAxes ?? DEFAULT_DEMO_GRID_AXES}
-                ifcStoreys={activeBuilding.ifcStoreys ?? DEFAULT_DEMO_STOREYS}
-                onChangeOriginOffset={(next) =>
-                  updateBuilding(activeProject.id, activeBuilding.id, (b) => ({ ...b, originOffset: next }))
-                }
-                onRegisterModel={handleRegisterModel}
-                onToggleModelVisible={(id) =>
-                  updateBuilding(activeProject.id, activeBuilding.id, (b) => ({
-                    ...b,
-                    federatedModels: b.federatedModels.map((m) =>
-                      m.id === id ? { ...m, visible: !m.visible } : m
-                    ),
-                  }))
-                }
-                onIfcMetadataExtracted={handleIfcMetadataExtracted}
-                onGenerate2dPlanFrom3d={handleGenerate2dPlanFrom3d}
-                onSelectIssue={(issId) => {
-                  setSelectedIssueId(issId);
-                  setDrawerMode("issue");
-                }}
-                onCaptureAfter={(dataUrl) => {
-                  if (selectedIssue) handleAttachAfter(selectedIssue.id, dataUrl);
-                }}
-              />
-            )}
+            {/* CENTER PANEL: 3D TRACK A */}
+            <TrackAViewport
+              key={activeBuilding.id}
+              lang={lang}
+              isReadOnly={effectiveReadOnly}
+              issues={visibleIssues}
+              selectedIssue={selectedIssue}
+              selectedRoom={null}
+              activeRoomCutId={null}
+              originOffset={originOffset}
+              federatedModels={federatedModels}
+              ifcGridAxes={activeBuilding.ifcGridAxes ?? DEFAULT_DEMO_GRID_AXES}
+              ifcStoreys={activeBuilding.ifcStoreys ?? DEFAULT_DEMO_STOREYS}
+              onChangeOriginOffset={(next) =>
+                updateBuilding(activeProject.id, activeBuilding.id, (b) => ({ ...b, originOffset: next }))
+              }
+              onRegisterModel={handleRegisterModel}
+              onToggleModelVisible={(id) =>
+                updateBuilding(activeProject.id, activeBuilding.id, (b) => ({
+                  ...b,
+                  federatedModels: b.federatedModels.map((m) =>
+                    m.id === id ? { ...m, visible: !m.visible } : m
+                  ),
+                }))
+              }
+              onIfcMetadataExtracted={handleIfcMetadataExtracted}
+              onSelectIssue={(issId) => setSelectedIssueId(issId)}
+              onCaptureAfter={(dataUrl) => {
+                if (selectedIssue) handleAttachAfter(selectedIssue.id, dataUrl);
+              }}
+            />
 
-            {/* RIGHT DRAWER */}
+            {/* RIGHT DRAWER: ISSUE DETAIL ONLY */}
             <aside className="flex flex-col overflow-hidden rounded-lg border border-bim-line bg-bim-surface lg:h-full">
-              <div className="flex shrink-0 border-b border-bim-line bg-bim-surfaceAlt">
-                <button
-                  type="button"
-                  onClick={() => setDrawerMode("issue")}
-                  className={`flex-1 border-b-2 py-2.5 text-xs font-bold ${
-                    drawerMode === "issue"
-                      ? "border-bim-brand bg-bim-surface text-bim-brandDark"
-                      : "border-transparent text-bim-ink2"
-                  }`}
-                >
+              <div className="flex shrink-0 items-center justify-between border-b border-bim-line bg-bim-surfaceAlt px-3 py-2.5">
+                <span className="text-xs font-bold text-bim-brandDark">
                   📌 {isTH ? "รายละเอียด Issue" : "Issue Detail"} ({selectedIssue?.displayId || "—"})
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setDrawerMode("room")}
-                  className={`flex-1 border-b-2 py-2.5 text-xs font-bold ${
-                    drawerMode === "room"
-                      ? "border-bim-brand bg-bim-surface text-bim-brandDark"
-                      : "border-transparent text-bim-ink2"
-                  }`}
-                >
-                  🏠 {isTH ? "ห้อง & Checklist" : "Room & Checklist"} ({selectedRoom?.code ?? "—"})
-                </button>
+                </span>
+                {selectedIssue && (
+                  <span
+                    className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                      STATUS_BADGE[selectedIssue.status] ?? "bg-bim-neutralSoft text-bim-ink2"
+                    }`}
+                  >
+                    {selectedIssue.status}
+                  </span>
+                )}
               </div>
 
               <div className="flex-1 space-y-3 overflow-y-auto p-3">
-                {drawerMode === "issue" && selectedIssue ? (
+                {selectedIssue ? (
                   <>
                     <div>
                       <div className="mb-1 flex flex-wrap items-center justify-between gap-1.5">
@@ -2683,23 +2171,14 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
                           <span className="rounded-full bg-bim-brandSoft px-2 py-0.5 text-[10px] font-bold text-bim-brandDark">
                             {selectedIssue.displayId}
                           </span>
-                          {selectedIssue.roomId && (
-                            <span className="rounded-full bg-bim-neutralSoft px-2 py-0.5 text-[10px] font-bold text-bim-ink2">
-                              🏠 {selectedIssue.roomId.toUpperCase()}
-                            </span>
-                          )}
                           {selectedIssue.level && (
                             <span className="rounded-full bg-bim-neutralSoft px-2 py-0.5 text-[10px] font-bold text-bim-ink2">
                               📐 {selectedIssue.level}
                             </span>
                           )}
                         </div>
-                        <span
-                          className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
-                            STATUS_BADGE[selectedIssue.status] ?? "bg-bim-neutralSoft text-bim-ink2"
-                          }`}
-                        >
-                          {selectedIssue.status}
+                        <span className="rounded-full bg-bim-surfaceAlt px-2 py-0.5 text-[10px] font-semibold text-bim-ink2">
+                          {selectedIssue.priority}
                         </span>
                       </div>
                       <div className="text-sm font-bold text-bim-ink">{selectedIssue.title}</div>
@@ -2743,480 +2222,16 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
                       onPostComment={(txt) => !effectiveReadOnly && handlePostComment(selectedIssue.id, txt)}
                     />
                   </>
-                ) : selectedRoom ? (
-                  <>
-                    {/* ROOM HEADER + STATUS & VERIFICATION BADGES */}
-                    <div>
-                      <div className="mb-1.5 flex items-center justify-between gap-2">
-                        <span className="rounded-full bg-bim-brandSoft px-2 py-0.5 text-[10px] font-bold text-bim-brandDark">
-                          {selectedRoom.code} · {selectedRoom.zone}
-                        </span>
-                        {(() => {
-                          const ru = computeEffectiveRoomStatus(selectedRoom, issues);
-                          const readyToClear = RoomCore.canClear({
-                            ...selectedRoom,
-                            checkItems: selectedRoom.checkItems.map((c) => ({
-                              ...c,
-                              note: c.note ?? "",
-                              evidence: c.evidence ?? "",
-                            })),
-                          });
-                          return (
-                            <div className="flex flex-wrap items-center gap-1">
-                              <span
-                                className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
-                                  STATUS_BADGE[ru.effectiveStatus] ?? "bg-bim-neutralSoft text-bim-ink2"
-                                }`}
-                              >
-                                {ru.effectiveStatus} {ru.openCount > 0 ? `(${ru.openCount} Open)` : "✓"}
-                              </span>
-                              <span
-                                className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
-                                  readyToClear ? "bg-bim-successSoft text-bim-success" : "bg-bim-neutralSoft text-bim-ink3"
-                                }`}
-                              >
-                                {readyToClear ? "Clearance Gate ✓" : "Checklist Pending"}
-                              </span>
-                            </div>
-                          );
-                        })()}
-                      </div>
-                      <div className="text-sm font-bold text-bim-ink">{selectedRoom.roomName}</div>
-                      <div className="mt-0.5 text-[11px] text-bim-ink2">
-                        Area: {selectedRoom.areaSqm != null ? `${selectedRoom.areaSqm} m²` : "—"}
-                        {selectedRoom.area && typeof selectedRoom.area.manualSqm === "number"
-                          ? isTH
-                            ? " (กำหนดเอง)"
-                            : " (manual)"
-                          : ""}
-                        {" · "}Grid: {selectedRoom.gridLine || "—"}
-                        {selectedRoom.phase ? ` · ${selectedRoom.phase}` : ""}
-                      </div>
-                    </div>
-
-                    {/* ROOM INSPECTOR EDITOR */}
-                    <div className="space-y-2 rounded-md border border-bim-line bg-bim-surfaceAlt p-2.5 text-xs">
-                      <div className="flex items-center justify-between">
-                        <span className="text-[10px] font-bold uppercase text-bim-ink3">
-                          {isTH ? "แก้ไขข้อมูลห้อง (Room Inspector)" : "Room Inspector"}
-                        </span>
-                        <div className="flex items-center gap-1">
-                          <button
-                            type="button"
-                            disabled={effectiveReadOnly}
-                            onClick={() => {
-                              const nextVerified = selectedRoom.review?.status === "verified" ? "unreviewed" : "verified";
-                              handleUpdateRoomMeta(selectedRoom.id, {
-                                review: {
-                                  ...(selectedRoom.review ?? {}),
-                                  status: nextVerified,
-                                  reviewedAt: new Date().toISOString(),
-                                },
-                              });
-                            }}
-                            className={`rounded border px-2 py-0.5 text-[10px] font-bold ${
-                              selectedRoom.review?.status === "verified"
-                                ? "border-bim-success bg-bim-successSoft text-bim-success"
-                                : "border-bim-lineStrong bg-bim-surface text-bim-ink2 hover:border-bim-brand"
-                            } disabled:opacity-50`}
-                          >
-                            {selectedRoom.review?.status === "verified"
-                              ? isTH
-                                ? "✓ ยืนยันขอบเขตแล้ว"
-                                : "✓ Verified"
-                              : isTH
-                                ? "ยืนยันขอบเขต"
-                                : "Verify Boundary"}
-                          </button>
-                        </div>
-                      </div>
-
-                      <div className="grid grid-cols-2 gap-1.5">
-                        <label className="block">
-                          <span className="mb-0.5 block text-[10px] font-semibold text-bim-ink3">
-                            {isTH ? "รหัสห้อง (Code)" : "Code"}
-                          </span>
-                          <input
-                            type="text"
-                            disabled={effectiveReadOnly}
-                            value={selectedRoom.code}
-                            onChange={(e) => handleUpdateRoomMeta(selectedRoom.id, { code: e.target.value })}
-                            className="h-7 w-full rounded border border-bim-lineStrong bg-bim-surface px-2 text-xs font-semibold text-bim-ink disabled:bg-bim-surfaceAlt"
-                          />
-                        </label>
-                        <label className="block">
-                          <span className="mb-0.5 block text-[10px] font-semibold text-bim-ink3">Zone</span>
-                          <input
-                            type="text"
-                            disabled={effectiveReadOnly}
-                            value={selectedRoom.zone}
-                            onChange={(e) => handleUpdateRoomMeta(selectedRoom.id, { zone: e.target.value })}
-                            className="h-7 w-full rounded border border-bim-lineStrong bg-bim-surface px-2 text-xs text-bim-ink disabled:bg-bim-surfaceAlt"
-                          />
-                        </label>
-                      </div>
-
-                      <label className="block">
-                        <span className="mb-0.5 block text-[10px] font-semibold text-bim-ink3">
-                          {isTH ? "ชื่อห้อง (Room Name)" : "Room Name"}
-                        </span>
-                        <input
-                          type="text"
-                          disabled={effectiveReadOnly}
-                          value={selectedRoom.roomName}
-                          onChange={(e) => handleUpdateRoomMeta(selectedRoom.id, { roomName: e.target.value })}
-                          className="h-7 w-full rounded border border-bim-lineStrong bg-bim-surface px-2 text-xs text-bim-ink disabled:bg-bim-surfaceAlt"
-                        />
-                      </label>
-
-                      <div className="grid grid-cols-3 gap-1.5">
-                        <label className="block">
-                          <span className="mb-0.5 block text-[10px] font-semibold text-bim-ink3">Grid Line</span>
-                          <input
-                            type="text"
-                            disabled={effectiveReadOnly}
-                            value={selectedRoom.gridLine ?? ""}
-                            placeholder="A-C / 2-4"
-                            onChange={(e) => handleUpdateRoomMeta(selectedRoom.id, { gridLine: e.target.value })}
-                            className="h-7 w-full rounded border border-bim-lineStrong bg-bim-surface px-2 text-xs text-bim-ink disabled:bg-bim-surfaceAlt"
-                          />
-                        </label>
-                        <label className="block">
-                          <span className="mb-0.5 block text-[10px] font-semibold text-bim-ink3">Phase</span>
-                          <input
-                            type="text"
-                            disabled={effectiveReadOnly}
-                            value={selectedRoom.phase ?? ""}
-                            placeholder="Phase 1"
-                            onChange={(e) => handleUpdateRoomMeta(selectedRoom.id, { phase: e.target.value })}
-                            className="h-7 w-full rounded border border-bim-lineStrong bg-bim-surface px-2 text-xs text-bim-ink disabled:bg-bim-surfaceAlt"
-                          />
-                        </label>
-                        <label className="block">
-                          <span className="mb-0.5 block text-[10px] font-semibold text-bim-ink3">
-                            {isTH ? "สถานะห้อง" : "Status"}
-                          </span>
-                          <select
-                            disabled={effectiveReadOnly}
-                            value={selectedRoom.manualStatus}
-                            onChange={(e) =>
-                              handleUpdateRoomMeta(
-                                selectedRoom.id,
-                                { manualStatus: e.target.value as RoomModel["manualStatus"] },
-                                true
-                              )
-                            }
-                            className="h-7 w-full rounded border border-bim-lineStrong bg-bim-surface px-1.5 text-[11px] font-semibold text-bim-ink disabled:bg-bim-surfaceAlt"
-                          >
-                            <option value="Pending">Pending</option>
-                            <option value="In Review">In Review</option>
-                            <option value="Hold">Hold</option>
-                            <option value="Cleared">Cleared</option>
-                          </select>
-                        </label>
-                      </div>
-
-                      {/* Color Picker + Presets */}
-                      <div>
-                        <span className="mb-1 block text-[10px] font-semibold text-bim-ink3">
-                          {isTH ? "สีห้อง (Color)" : "Room Color"}
-                        </span>
-                        <div className="flex flex-wrap items-center gap-1.5">
-                          <input
-                            type="color"
-                            disabled={effectiveReadOnly}
-                            value={selectedRoom.color || "#0F6CBD"}
-                            onChange={(e) => handleUpdateRoomMeta(selectedRoom.id, { color: e.target.value })}
-                            className="h-6 w-8 cursor-pointer rounded border border-bim-lineStrong bg-bim-surface p-0.5 disabled:opacity-50"
-                          />
-                          {["#0F6CBD", "#15803D", "#B45309", "#B42318", "#0E7490", "#7C3AED", "#475569"].map(
-                            (clr) => (
-                              <button
-                                key={clr}
-                                type="button"
-                                disabled={effectiveReadOnly}
-                                onClick={() => handleUpdateRoomMeta(selectedRoom.id, { color: clr }, true)}
-                                title={clr}
-                                className={`h-5 w-5 rounded-full border ${
-                                  selectedRoom.color?.toLowerCase() === clr.toLowerCase()
-                                    ? "scale-110 border-bim-ink ring-2 ring-bim-brandSoft"
-                                    : "border-bim-lineStrong"
-                                } disabled:opacity-50`}
-                                style={{ backgroundColor: clr }}
-                              />
-                            )
-                          )}
-                        </div>
-                      </div>
-
-                      {/* Manual Area Override */}
-                      <div>
-                        <span className="mb-1 block text-[10px] font-semibold text-bim-ink3">
-                          {isTH ? "พื้นที่ห้อง (ตร.ม. — กำหนดเอง/อัตโนมัติ)" : "Area Override (m²)"}
-                        </span>
-                        <div className="flex items-center gap-1">
-                          <input
-                            type="number"
-                            step="0.01"
-                            min="0"
-                            disabled={effectiveReadOnly}
-                            value={manualAreaInput}
-                            onChange={(e) => setManualAreaInput(e.target.value)}
-                            placeholder={selectedRoom.areaSqm != null ? String(selectedRoom.areaSqm) : "Auto"}
-                            className="h-7 flex-1 rounded border border-bim-lineStrong bg-bim-surface px-2 text-xs text-bim-ink disabled:bg-bim-surfaceAlt"
-                          />
-                          <button
-                            type="button"
-                            disabled={effectiveReadOnly}
-                            onClick={() => handleApplyManualArea(selectedRoom.id)}
-                            className="h-7 rounded border border-bim-brand bg-bim-brandSoft px-2 text-[11px] font-bold text-bim-brandDark hover:bg-bim-brand hover:text-white disabled:opacity-50"
-                          >
-                            {isTH ? "ตั้งค่า" : "Apply"}
-                          </button>
-                          <button
-                            type="button"
-                            disabled={effectiveReadOnly}
-                            onClick={() => {
-                              setManualAreaInput("");
-                              handleApplyManualArea(selectedRoom.id, "");
-                            }}
-                            className="h-7 rounded border border-bim-lineStrong bg-bim-surface px-2 text-[11px] text-bim-ink2 hover:border-bim-brand disabled:opacity-50"
-                          >
-                            Auto
-                          </button>
-                        </div>
-                      </div>
-
-                      {/* Multi-part Polygon Controls + Delete Room */}
-                      <div className="border-t border-bim-line pt-2">
-                        <div className="mb-1 flex items-center justify-between">
-                          <span className="text-[10px] font-semibold text-bim-ink3">
-                            {isTH
-                              ? `รูปหลายส่วน (${selectedRoom.polygons?.length ?? 1} ส่วน)`
-                              : `Polygon Parts (${selectedRoom.polygons?.length ?? 1})`}
-                          </span>
-                          {!effectiveReadOnly && (
-                            <button
-                              type="button"
-                              onClick={() => {
-                                if (multiPartTargetRoomId === selectedRoom.id) {
-                                  setMultiPartTargetRoomId(null);
-                                } else {
-                                  setMultiPartTargetRoomId(selectedRoom.id);
-                                  setWsTab("plan2d");
-                                }
-                              }}
-                              className={`rounded border px-2 py-0.5 text-[10px] font-bold ${
-                                multiPartTargetRoomId === selectedRoom.id
-                                  ? "border-bim-warn bg-bim-warnSoft text-bim-warn"
-                                  : "border-bim-brand bg-bim-surface text-bim-brandDark hover:bg-bim-brandSoft"
-                              }`}
-                            >
-                              {multiPartTargetRoomId === selectedRoom.id
-                                ? isTH
-                                  ? "✕ ยกเลิกวาดส่วนเพิ่ม"
-                                  : "✕ Cancel Part"
-                                : isTH
-                                  ? "+ เพิ่มส่วน"
-                                  : "+ Add Part"}
-                            </button>
-                          )}
-                        </div>
-                        <div className="flex flex-wrap gap-1">
-                          {(selectedRoom.polygons ?? []).map((ptList, idx) => (
-                            <span
-                              key={idx}
-                              className="inline-flex items-center gap-1 rounded border border-bim-lineStrong bg-bim-surface px-1.5 py-0.5 text-[10px] text-bim-ink2"
-                            >
-                              Part {idx + 1} ({ptList.length}pt)
-                              {!effectiveReadOnly && (selectedRoom.polygons?.length ?? 0) > 1 && (
-                                <button
-                                  type="button"
-                                  onClick={() => handleRemoveRoomPart(selectedRoom.id, idx)}
-                                  className="font-bold text-bim-danger hover:underline"
-                                  title={isTH ? "ลบส่วนนี้" : "Remove part"}
-                                >
-                                  ×
-                                </button>
-                              )}
-                            </span>
-                          ))}
-                        </div>
-                        {!effectiveReadOnly && (
-                          <div className="mt-2 flex justify-end">
-                            <button
-                              type="button"
-                              onClick={() => handleDeleteRoom(selectedRoom.id)}
-                              className="rounded border border-bim-danger/40 bg-bim-dangerSoft px-2.5 py-1 text-[10.5px] font-bold text-bim-danger hover:bg-bim-danger hover:text-white"
-                            >
-                              {isTH ? "🗑 ลบห้องนี้" : "🗑 Delete Room"}
-                            </button>
-                          </div>
-                        )}
-                      </div>
-                    </div>
-
-                    {/* LINKED BIM ISSUES */}
-                    <div className="rounded-md border border-bim-line bg-bim-surfaceAlt p-2.5">
-                      <div className="mb-2 text-[10px] font-bold uppercase text-bim-ink3">
-                        {isTH ? "BIM Issues ในห้องนี้ (Auto-Link)" : "Linked BIM Issues"}
-                      </div>
-                      <div className="space-y-1.5">
-                        {issues
-                          .filter((i) => i.roomId === selectedRoom.id)
-                          .map((ri) => (
-                            <button
-                              key={ri.id}
-                              type="button"
-                              onClick={() => {
-                                setSelectedIssueId(ri.id);
-                                setDrawerMode("issue");
-                              }}
-                              className="flex w-full items-center justify-between rounded border border-bim-line bg-bim-surface px-2.5 py-2 text-left hover:border-bim-brand"
-                            >
-                              <div className="min-w-0 pr-2">
-                                <div className="truncate text-xs font-bold text-bim-ink">
-                                  {ri.displayId} · {ri.title}
-                                </div>
-                                <div className="text-[10.5px] text-bim-ink2">{ri.assignee || "Unassigned"}</div>
-                              </div>
-                              <span
-                                className={`shrink-0 rounded-full px-2 py-0.5 text-[10px] font-bold ${
-                                  STATUS_BADGE[ri.status] ?? "bg-bim-neutralSoft text-bim-ink2"
-                                }`}
-                              >
-                                {ri.status}
-                              </span>
-                            </button>
-                          ))}
-                      </div>
-                    </div>
-
-                    {/* 5-FIELD INSPECTION CHECKLIST CARDS */}
-                    <div className="rounded-md border border-bim-line bg-bim-surface p-2.5">
-                      <div className="mb-2 flex items-center justify-between text-[10px] font-bold uppercase text-bim-ink3">
-                        <span>Inspection Checklist ({selectedRoom.checkItems.length})</span>
-                        <span>{isTH ? "คลิกสถานะเพื่อสลับ" : "Click status to cycle"}</span>
-                      </div>
-                      <div className="space-y-2">
-                        {selectedRoom.checkItems.map((chk) => (
-                          <div
-                            key={chk.id}
-                            className="space-y-1.5 rounded border border-bim-line bg-bim-surfaceAlt p-2 text-xs"
-                          >
-                            <div className="flex items-center justify-between gap-1.5">
-                              <button
-                                type="button"
-                                disabled={effectiveReadOnly}
-                                onClick={() => handleCycleCheckStatus(selectedRoom.id, chk.id)}
-                                className={`shrink-0 rounded-full px-2 py-0.5 text-[10px] font-bold ${
-                                  chk.status === "Passed"
-                                    ? "bg-bim-successSoft text-bim-success"
-                                    : chk.status === "Issue"
-                                      ? "bg-bim-dangerSoft text-bim-danger"
-                                      : chk.status === "NA"
-                                        ? "bg-bim-neutralSoft text-bim-ink3"
-                                        : "bg-bim-warnSoft text-bim-warn"
-                                }`}
-                              >
-                                {chk.status}
-                              </button>
-                              <input
-                                type="text"
-                                disabled={effectiveReadOnly}
-                                value={chk.text}
-                                onChange={(e) =>
-                                  handleUpdateCheckItem(selectedRoom.id, chk.id, { text: e.target.value })
-                                }
-                                className="h-6 min-w-0 flex-1 rounded border border-bim-lineStrong bg-bim-surface px-1.5 text-xs font-semibold text-bim-ink disabled:bg-bim-surfaceAlt"
-                              />
-                              {!effectiveReadOnly && (
-                                <button
-                                  type="button"
-                                  onClick={() => handleDeleteCheckItem(selectedRoom.id, chk.id)}
-                                  className="shrink-0 rounded px-1.5 py-0.5 text-[11px] font-bold text-bim-danger hover:bg-bim-dangerSoft"
-                                  title={isTH ? "ลบหัวข้อตรวจ" : "Delete item"}
-                                >
-                                  ×
-                                </button>
-                              )}
-                            </div>
-                            <div className="grid grid-cols-2 gap-1">
-                              <input
-                                type="text"
-                                disabled={effectiveReadOnly}
-                                value={chk.assignee ?? ""}
-                                placeholder={isTH ? "ผู้รับผิดชอบ" : "Assignee"}
-                                onChange={(e) =>
-                                  handleUpdateCheckItem(selectedRoom.id, chk.id, { assignee: e.target.value })
-                                }
-                                className="h-6 rounded border border-bim-line bg-bim-surface px-1.5 text-[11px] text-bim-ink2 disabled:bg-bim-surfaceAlt"
-                              />
-                              <input
-                                type="date"
-                                disabled={effectiveReadOnly}
-                                value={chk.dueDate ?? ""}
-                                onChange={(e) =>
-                                  handleUpdateCheckItem(selectedRoom.id, chk.id, { dueDate: e.target.value })
-                                }
-                                className="h-6 rounded border border-bim-line bg-bim-surface px-1.5 text-[11px] text-bim-ink2 disabled:bg-bim-surfaceAlt"
-                              />
-                            </div>
-                            <div className="grid grid-cols-2 gap-1">
-                              <input
-                                type="text"
-                                disabled={effectiveReadOnly}
-                                value={chk.note ?? ""}
-                                placeholder={isTH ? "หมายเหตุ (Note)" : "Note"}
-                                onChange={(e) =>
-                                  handleUpdateCheckItem(selectedRoom.id, chk.id, { note: e.target.value })
-                                }
-                                className="h-6 rounded border border-bim-line bg-bim-surface px-1.5 text-[11px] text-bim-ink2 disabled:bg-bim-surfaceAlt"
-                              />
-                              <input
-                                type="text"
-                                disabled={effectiveReadOnly}
-                                value={chk.evidence ?? ""}
-                                placeholder={isTH ? "หลักฐาน / อ้างอิง" : "Evidence / Ref"}
-                                onChange={(e) =>
-                                  handleUpdateCheckItem(selectedRoom.id, chk.id, { evidence: e.target.value })
-                                }
-                                className="h-6 rounded border border-bim-line bg-bim-surface px-1.5 text-[11px] text-bim-ink2 disabled:bg-bim-surfaceAlt"
-                              />
-                            </div>
-                          </div>
-                        ))}
-                      </div>
-                      {!effectiveReadOnly && (
-                        <div className="mt-2 flex gap-1.5">
-                          <input
-                            type="text"
-                            value={newCheckText}
-                            onChange={(e) => setNewCheckText(e.target.value)}
-                            placeholder={isTH ? "เพิ่มหัวข้อตรวจ..." : "Add checklist item..."}
-                            className="h-7 flex-1 rounded border border-bim-lineStrong px-2 text-xs"
-                          />
-                          <button
-                            type="button"
-                            onClick={() => handleAddCheckItem(selectedRoom.id)}
-                            className="h-7 rounded bg-bim-brand px-2.5 text-xs font-semibold text-white"
-                          >
-                            + Add
-                          </button>
-                        </div>
-                      )}
-                    </div>
-                  </>
                 ) : (
-                  <div className="rounded-md border border-bim-line bg-bim-surfaceAlt p-4 text-center text-xs text-bim-ink2">
-                    <div className="mb-1 text-base">🏠</div>
+                  <div className="rounded-md border border-bim-line bg-bim-surfaceAlt p-6 text-center text-xs text-bim-ink2">
+                    <div className="mb-1 text-lg">📌</div>
                     <div className="font-bold text-bim-ink">
-                      {isTH ? "ยังไม่มีข้อมูลห้องในอาคารนี้" : "No rooms in this building yet"}
+                      {isTH ? "ยังไม่ได้เลือก Issue" : "No Issue Selected"}
                     </div>
                     <p className="mt-1 text-[11px] text-bim-ink3">
                       {isTH
-                        ? "คุณสามารถกด '+ วาดห้อง' บนแปลน 2D หรือใช้ '🤖 AI ตรวจแปลน' เพิ่มห้องเข้าอาคารนี้ได้เลย"
-                        : "Use '+ Draw Room' on the 2D Planner or 'AI Floor Scan' to add rooms to this building."}
+                        ? "เลือกประเด็นจากรายการด้านซ้าย หรือคลิกหมุดในโมเดล 3D เพื่อดูรายละเอียด ภาพ Before/After และประวัติการทำงาน"
+                        : "Select an issue from the list or click a 3D pushpin to inspect details, Before/After photos, and activity timeline."}
                     </p>
                   </div>
                 )}
@@ -3225,38 +2240,15 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
           </div>
         )}
 
-        {effectiveLevel === "workspace" && activeBuilding && wsTab === "schedule" && (
-          <ModelingSchedulePanel
-            lang={lang}
-            isReadOnly={effectiveReadOnly}
-            rooms={rooms}
-            onUpdateRoomSchedule={(roomId, patch) =>
-              updateBuilding(activeProject.id, activeBuilding.id, (b) => ({
-                ...b,
-                rooms: b.rooms.map((r) =>
-                  r.id === roomId ? { ...r, schedule: { ...r.schedule, ...patch } } : r
-                ),
-              }))
-            }
-            onOpenRoomInPlan={(rmId) => {
-              setSelectedRoomId(rmId);
-              setDrawerMode("room");
-              setWsTab("plan2d");
-            }}
-          />
-        )}
-
         {effectiveLevel === "workspace" && activeBuilding && wsTab === "report" && (
           <ClearanceReportPanel
             lang={lang}
             projectCode={`${activeProject.projectCode} / ${activeBuilding.buildingCode}`}
             projectName={`${activeProject.projectName} — ${activeBuilding.buildingName}`}
-            rooms={rooms}
             issues={visibleIssues}
             onInspectIssue={(issId) => {
               setSelectedIssueId(issId);
-              setDrawerMode("issue");
-              setWsTab("plan2d");
+              setWsTab("view3d");
             }}
           />
         )}
@@ -3265,7 +2257,7 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
           <div className="grid grid-cols-1 gap-3 lg:grid-cols-2">
             <div className="rounded-lg border border-bim-line bg-bim-surface p-4">
               <h2 className="text-sm font-bold text-bim-ink">
-                {isTH ? "Two-Way Sync (.bimsync) & GAS Room Planner Import" : "Two-Way .bimsync & GAS JSON Import"}
+                {isTH ? "Two-Way Sync (.bimsync)" : "Two-Way Sync (.bimsync)"}
               </h2>
               <p className="mt-1 text-xs text-bim-ink2">
                 {isTH

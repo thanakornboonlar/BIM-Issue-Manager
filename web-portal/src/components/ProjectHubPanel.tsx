@@ -1,7 +1,6 @@
 "use client";
 
 import React, { useMemo, useState } from "react";
-import { computeEffectiveRoomStatus } from "@/lib/spatial-link";
 import type { ProjectWorkspace } from "@/lib/types";
 
 interface ProjectHubPanelProps {
@@ -26,7 +25,6 @@ interface ProjectHubPanelProps {
   onDeleteProject: (projectId: string) => void;
   onOpenMembers?: (projectId: string) => void;
   onImportBimsync: (e: React.ChangeEvent<HTMLInputElement>) => void;
-  onImportGasJson: (e: React.ChangeEvent<HTMLInputElement>) => void;
 }
 
 const PROJECT_STATUS_PILL: Record<ProjectWorkspace["status"], string> = {
@@ -49,7 +47,6 @@ export function ProjectHubPanel({
   onDeleteProject,
   onOpenMembers,
   onImportBimsync,
-  onImportGasJson,
 }: ProjectHubPanelProps) {
   const isTH = lang === "th";
   const [search, setSearch] = useState("");
@@ -68,24 +65,21 @@ export function ProjectHubPanel({
 
   const totals = useMemo(() => {
     let totalBuildings = 0;
-    let totalRooms = 0;
-    let clearedRooms = 0;
-    let holdRooms = 0;
+    let totalModels = 0;
+    let totalIssues = 0;
+    let closedIssues = 0;
     let openIssues = 0;
 
     for (const p of projects) {
       totalBuildings += p.buildings.length;
       for (const b of p.buildings) {
-        totalRooms += b.rooms.length;
-        for (const rm of b.rooms) {
-          const st = computeEffectiveRoomStatus(rm, b.issues).effectiveStatus;
-          if (st === "Cleared") clearedRooms++;
-          if (st === "Hold") holdRooms++;
-        }
+        totalModels += b.federatedModels.filter((m) => m.sourceKind !== "demo").length;
+        totalIssues += b.issues.length;
+        closedIssues += b.issues.filter((i) => i.status === "Closed").length;
         openIssues += b.issues.filter((i) => i.status !== "Closed").length;
       }
     }
-    return { totalBuildings, totalRooms, clearedRooms, holdRooms, openIssues };
+    return { totalBuildings, totalModels, totalIssues, closedIssues, openIssues };
   }, [projects]);
 
   const filteredProjects = useMemo(() => {
@@ -171,10 +165,6 @@ export function ProjectHubPanel({
           {!isReadOnly && canCreateProject && (
             <>
               <label className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-md border border-bim-lineStrong bg-bim-surface px-3 text-xs font-semibold text-bim-ink hover:bg-bim-surfaceAlt">
-                📥 {isTH ? "นำเข้า GAS JSON" : "Import GAS JSON"}
-                <input type="file" accept=".json" className="hidden" onChange={onImportGasJson} />
-              </label>
-              <label className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-md border border-bim-lineStrong bg-bim-surface px-3 text-xs font-semibold text-bim-ink hover:bg-bim-surfaceAlt">
                 📦 {isTH ? "นำเข้า .bimsync" : "Import .bimsync"}
                 <input type="file" accept=".bimsync,.zip" className="hidden" onChange={onImportBimsync} />
               </label>
@@ -216,12 +206,12 @@ export function ProjectHubPanel({
           </div>
           <div className="rounded-lg border border-bim-line bg-bim-surface p-3 shadow-sm">
             <div className="text-[10px] font-bold uppercase text-bim-ink3">
-              {isTH ? "ห้องตรวจรวม (Cleared / Hold)" : "Rooms (Cleared / Hold)"}
+              {isTH ? "โมเดล 3D (.ifc) / Issues ปิดแล้ว" : "3D Models / Closed Issues"}
             </div>
             <div className="mt-1 text-xl font-bold text-bim-brandDark">
-              {totals.totalRooms}{" "}
+              {totals.totalModels}{" "}
               <span className="text-xs font-semibold text-bim-ink2">
-                ({totals.clearedRooms} ✓ / {totals.holdRooms} Hold)
+                ({totals.closedIssues}/{totals.totalIssues} Closed)
               </span>
             </div>
           </div>
@@ -269,22 +259,13 @@ export function ProjectHubPanel({
           <div className="grid grid-cols-1 items-start gap-3 md:grid-cols-2 xl:grid-cols-3">
             {filteredProjects.map((proj) => {
               const isSelectedProj = proj.id === activeProjectId;
-              const projRooms = proj.buildings.flatMap((b) => b.rooms);
               const projIssues = proj.buildings.flatMap((b) => b.issues);
-              const projCleared = proj.buildings.reduce(
-                (acc, b) =>
-                  acc +
-                  b.rooms.filter((rm) => computeEffectiveRoomStatus(rm, b.issues).effectiveStatus === "Cleared").length,
-                0
-              );
               const projOpenIss = projIssues.filter((i) => i.status !== "Closed").length;
               const projClosedIss = projIssues.length - projOpenIss;
               const pct =
-                projRooms.length > 0
-                  ? Math.round((projCleared / projRooms.length) * 100)
-                  : projIssues.length > 0
-                    ? Math.round((projClosedIss / projIssues.length) * 100)
-                    : 0;
+                projIssues.length > 0
+                  ? Math.round((projClosedIss / projIssues.length) * 100)
+                  : 0;
 
               return (
                 <div
@@ -386,27 +367,19 @@ export function ProjectHubPanel({
                   <div>
                     <div className="mb-1 flex justify-between text-[11px]">
                       <span className="text-bim-ink2">
-                        {projRooms.length > 0
-                          ? isTH
-                            ? "ความคืบหน้าตรวจห้องรวม"
-                            : "Overall Room Clearance"
-                          : isTH
-                            ? "ความคืบหน้าปิด Issues"
-                            : "Issue Resolution"}
+                        {isTH ? "ความคืบหน้าปิด Issues" : "Issue Resolution"}
                       </span>
                       <b className="text-bim-ink">
-                        {projRooms.length > 0
-                          ? `${pct}% (${projCleared}/${projRooms.length})`
-                          : projIssues.length > 0
-                            ? `${pct}% (${projClosedIss}/${projIssues.length})`
-                            : isTH
-                              ? "ยังไม่มีข้อมูล"
-                              : "Empty"}
+                        {projIssues.length > 0
+                          ? `${pct}% (${projClosedIss}/${projIssues.length})`
+                          : isTH
+                            ? "ยังไม่มีข้อมูล"
+                            : "Empty"}
                       </b>
                     </div>
                     <div className="h-2 w-full overflow-hidden rounded-full bg-bim-neutralSoft">
                       <div
-                        className={`h-full rounded-full ${pct === 100 && (projRooms.length > 0 || projIssues.length > 0) ? "bg-bim-success" : "bg-bim-brand"}`}
+                        className={`h-full rounded-full ${pct === 100 && projIssues.length > 0 ? "bg-bim-success" : "bg-bim-brand"}`}
                         style={{ width: `${pct}%` }}
                       />
                     </div>

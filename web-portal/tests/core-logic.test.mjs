@@ -174,6 +174,8 @@ const viewCubeMath = loadTsModule("src/lib/viewcube-math.ts");
 const ifcGridPlan = loadTsModule("src/lib/ifc-grid-plan.ts", { "./types": {} });
 const roomCsvExport = loadTsModule("src/lib/room-csv-export.ts", { "./room-core": RoomCore, "./types": {} });
 const localDb = loadTsModule("src/lib/local-db.ts", { "./types": {}, "./auth-rbac": authRbac });
+const setupWizardLogic = loadTsModule("src/lib/setup-wizard-logic.ts", { "./types": {} });
+const ifcMeshBatcher = loadTsModule("src/lib/ifc-mesh-batcher.ts");
 
 test("projectMetersToPlanPct returns null for out-of-bounds real-world coordinates instead of clamping to (100,100)", () => {
   const calib = spatialLink.computeTwoPointCalibration(
@@ -779,7 +781,7 @@ test("local-db persists, validates, measures stats, and clears workspace snapsho
       selectedRoomId: "rm-1",
       selectedIssueId: "iss-1",
       viewLevel: "workspace",
-      wsTab: "plan2d",
+      wsTab: "view3d",
       lang: "th",
     },
   });
@@ -796,8 +798,20 @@ test("local-db persists, validates, measures stats, and clears workspace snapsho
   assert.equal(loaded.projects[0].buildings[0].ifcGridAxes?.length, 1);
   assert.equal(loaded.projectMembers[0].email, "thanakorn.boonlar@gmail.com");
   assert.equal(loaded.shareLinks[0].token, "tok-1");
-  assert.equal(loaded.nav.wsTab, "plan2d");
+  assert.equal(loaded.nav.wsTab, "view3d");
   assert.equal(loaded.nav.viewLevel, "workspace");
+
+  // Legacy 2D/Schedule tab values migrate safely to view3d instead of invalidating IndexedDB snapshots
+  const migratedPlan2d = localDb.validateWorkspaceSnapshot({
+    ...snapshot,
+    nav: { ...snapshot.nav, wsTab: "plan2d" },
+  });
+  assert.equal(migratedPlan2d?.nav.wsTab, "view3d");
+  const migratedSchedule = localDb.validateWorkspaceSnapshot({
+    ...snapshot,
+    nav: { ...snapshot.nav, wsTab: "schedule" },
+  });
+  assert.equal(migratedSchedule?.nav.wsTab, "view3d");
 
   // Validation rejects corrupt, empty-projects, or mismatched schemaVersion payloads
   assert.equal(localDb.validateWorkspaceSnapshot(null), null);
@@ -932,6 +946,186 @@ END-ISO-10303-21;`;
   assert.ok(Math.abs(rebased[0]) < 1e-6);
   assert.ok(Math.abs(rebased[1]) < 1e-6);
   assert.ok(Math.abs(rebased[2]) < 1e-6);
+});
+
+test("setup-wizard-logic enforces strict 4-step sequential gates and Strict 3A .bimsync preflight", () => {
+  const baseBuilding = {
+    id: "bld-test",
+    buildingCode: "BLD-T5",
+    buildingName: "ITG-T5 Main",
+    floors: [
+      {
+        id: "fl-1",
+        buildingId: "bld-test",
+        floorCode: "L01",
+        floorName: "Level 01",
+        viewerTrack: "ifc_frag",
+        modelAssetName: "",
+      },
+    ],
+    rooms: [],
+    issues: [],
+    federatedModels: [],
+    originOffset: { x: 0, y: 0, z: 0, rotDeg: 0 },
+    uploadedPlanUrl: null,
+    lastSync: null,
+    isImportedCoordinateMode: false,
+    setupState: {
+      coordinateMode: "Shared",
+      floorSourceMode: "auto_ifc",
+      step1Confirmed: false,
+      bimsyncSkipped: false,
+      launched: false,
+    },
+  };
+
+  // Fresh building locks Steps 2..4 and workspace
+  let g = setupWizardLogic.evaluateWizardGates(baseBuilding);
+  assert.equal(g.maxUnlockedStep, 1);
+  assert.equal(g.isWorkspaceUnlocked, false);
+
+  // Confirm Step 1 -> unlocks Step 2 only
+  const afterStep1 = {
+    ...baseBuilding,
+    setupState: { ...baseBuilding.setupState, step1Confirmed: true },
+  };
+  g = setupWizardLogic.evaluateWizardGates(afterStep1);
+  assert.equal(g.step1Pass, true);
+  assert.equal(g.maxUnlockedStep, 2);
+
+  // Load real IFC (meshes > 0 + bounds) -> unlocks Step 3 (.bimsync) directly without 2D floor calibration
+  const afterStep2 = {
+    ...afterStep1,
+    ifcMeshCount: 420,
+    ifcBoundsMeters: { minX: 650000, maxX: 650060, minY: 1500000, maxY: 1500040, minZ: 0, maxZ: 12 },
+    federatedModels: [
+      {
+        id: "mdl-1",
+        name: "T5_AR.ifc",
+        discipline: "FEDERATED",
+        versionTag: "V1",
+        fileHash: "abc",
+        sizeBytes: 1024,
+        visible: true,
+        elementCount: 100,
+        sourceKind: "ifc",
+      },
+    ],
+  };
+  g = setupWizardLogic.evaluateWizardGates(afterStep2);
+  assert.equal(g.step2Pass, true);
+  assert.equal(g.maxUnlockedStep, 3);
+
+  // Strict 3A Preflight checks in Step 3:
+  const emptyPreflight = setupWizardLogic.checkBimsyncPreflight(
+    { summary: { packageId: "p1", sourceModelName: "M", sourceHostApp: "Navisworks", coordinateMode: "Shared", issueCount: 0, imageCount: 0, beforeCount: 0, afterCount: 0, teamMemberCount: 0, tombstoneCount: 0 }, issues: [] },
+    afterStep2
+  );
+  assert.equal(emptyPreflight.ok, false);
+  assert.equal(emptyPreflight.blockReason, "empty_delta");
+
+  const mismatchPreflight = setupWizardLogic.checkBimsyncPreflight(
+    {
+      summary: { packageId: "p2", sourceModelName: "M", sourceHostApp: "Revit", coordinateMode: "ProjectInternal", issueCount: 1, imageCount: 0, beforeCount: 0, afterCount: 0, teamMemberCount: 0, tombstoneCount: 0 },
+      issues: [{ id: "i1", displayId: "ISS-01", title: "Clash", status: "Open", priority: "High", assignee: "A", level: "Level 01", location: "", watchers: [], elementRefs: [], images: [], timeline: [], updatedAtUtc: "2026-12-02T00:00:00Z", pinMetersX: 650020, pinMetersY: 1500020 }],
+    },
+    afterStep2
+  );
+  assert.equal(mismatchPreflight.ok, false);
+  assert.equal(mismatchPreflight.blockReason, "coord_mode_mismatch");
+
+  const outOfBoundsPreflight = setupWizardLogic.checkBimsyncPreflight(
+    {
+      summary: { packageId: "p3", sourceModelName: "M", sourceHostApp: "Navisworks", coordinateMode: "Shared", issueCount: 1, imageCount: 0, beforeCount: 0, afterCount: 0, teamMemberCount: 0, tombstoneCount: 0 },
+      issues: [{ id: "i1", displayId: "ISS-01", title: "Clash", status: "Open", priority: "High", assignee: "A", level: "Level 01", location: "", watchers: [], elementRefs: [], images: [], timeline: [], updatedAtUtc: "2026-12-02T00:00:00Z", pinMetersX: 12, pinMetersY: 15 }],
+    },
+    afterStep2
+  );
+  assert.equal(outOfBoundsPreflight.ok, false);
+  assert.equal(outOfBoundsPreflight.blockReason, "out_of_bounds");
+  assert.equal(outOfBoundsPreflight.matchPct, 0);
+
+  const validPreflight = setupWizardLogic.checkBimsyncPreflight(
+    {
+      summary: { packageId: "p4", sourceModelName: "M", sourceHostApp: "Navisworks", coordinateMode: "Shared", issueCount: 1, imageCount: 1, beforeCount: 1, afterCount: 0, teamMemberCount: 2, tombstoneCount: 0 },
+      issues: [{ id: "i1", displayId: "ISS-01", title: "Clash", status: "Open", priority: "High", assignee: "A", level: "Level 01", location: "", watchers: [], elementRefs: [], images: [], timeline: [], updatedAtUtc: "2026-12-02T00:00:00Z", pinMetersX: 650030, pinMetersY: 1500020 }],
+    },
+    afterStep2
+  );
+  assert.equal(validPreflight.ok, true);
+  assert.equal(validPreflight.blockReason, null);
+  assert.equal(validPreflight.matchPct, 100);
+
+  // Synced issues -> unlocks Step 4; Launching unlocks workspace
+  const afterStep3 = {
+    ...afterStep2,
+    lastSync: validPreflight,
+    issues: [{ id: "i1" }],
+  };
+  g = setupWizardLogic.evaluateWizardGates(afterStep3);
+  assert.equal(g.step3Pass, true);
+  assert.equal(g.maxUnlockedStep, 4);
+  assert.equal(g.isWorkspaceUnlocked, false);
+
+  const afterLaunch = {
+    ...afterStep3,
+    setupState: { ...afterStep3.setupState, launched: true },
+  };
+  g = setupWizardLogic.evaluateWizardGates(afterLaunch);
+  assert.equal(g.step4Pass, true);
+  assert.equal(g.isWorkspaceUnlocked, true);
+});
+
+test("ifc-mesh-batcher merges same-material meshes, separates mirrored geometry, supports O(log N) face picking & hide/isolate", () => {
+  const mkTri = (expId, tx, detSign = 1) => ({
+    pos: new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0]),
+    norm: new Float32Array([0, 0, 1, 0, 0, 1, 0, 0, 1]),
+    idxCopy: new Uint32Array([0, 1, 2]),
+    matArr: [detSign, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, tx, 2, -100, 1],
+    r: 0.5,
+    g: 0.5,
+    b: 0.5,
+    opacity: 1,
+    discipline: "ST",
+    expId,
+    revitTag: String(expId * 10),
+    ifcTypeName: "IFCBEAM",
+    elemName: `Beam-${expId}`,
+  });
+
+  const anchor = { x: 1000, y: 0, z: -100 };
+  const batches = ifcMeshBatcher.batchIfcSubMeshes(
+    [mkTri(101, 1005, 1), mkTri(102, 1015, 1), mkTri(103, 1025, -1)],
+    anchor
+  );
+
+  // Two batches: FrontSide (101 + 102 merged) and DoubleSide (mirrored 103)
+  assert.equal(batches.length, 2);
+  const front = batches.find((b) => !b.doubleSided);
+  const mirrored = batches.find((b) => b.doubleSided);
+  assert.ok(front && mirrored);
+  assert.equal(front.elementRanges.length, 2);
+  assert.equal(front.indices.length, 6);
+  // First vertex of beam 101 shifted by 1005 - 1000 = 5
+  assert.ok(Math.abs(front.positions[0] - 5) < 1e-5);
+  assert.ok(Math.abs(front.positions[2] - 0) < 1e-5);
+
+  // O(log N) binary search picking by faceIndex
+  const hit0 = ifcMeshBatcher.findElementRangeByFaceIndex(front.elementRanges, 0);
+  const hit1 = ifcMeshBatcher.findElementRangeByFaceIndex(front.elementRanges, 1);
+  assert.equal(hit0?.expressId, 101);
+  assert.equal(hit1?.expressId, 102);
+
+  // Hide filtering omits expressId 101
+  const filtered = ifcMeshBatcher.buildFilteredIndices(front.indices, front.elementRanges, new Set([101]));
+  assert.equal(filtered.length, 3);
+  assert.deepEqual(Array.from(filtered), [3, 4, 5]);
+
+  // Slice extraction isolates expressId 102
+  const slice = ifcMeshBatcher.extractElementSliceIndices(front.indices, front.elementRanges, new Set([102]));
+  assert.deepEqual(Array.from(slice), [3, 4, 5]);
+  const overlay = ifcMeshBatcher.buildStandaloneOverlayArrays(front.positions, front.normals, slice);
+  assert.equal(overlay.positions.length, 9);
 });
 
 

@@ -7,11 +7,19 @@ import JSZip from "jszip";
 import { bimMetersToThree, DEFAULT_ORIGIN_OFFSET, threeToBimMeters } from "@/lib/coord-3d";
 import { clearOldFragVersions, computeSha256Hex, getCachedFrag, putCachedFrag } from "@/lib/frag-cache";
 import {
-  computePlanCalibrationFromBounds,
   DEFAULT_DEMO_GRID_AXES,
   DEFAULT_DEMO_STOREYS,
   extractIfcGridsAndStoreys,
 } from "@/lib/ifc-grid-plan";
+import {
+  batchIfcSubMeshes,
+  buildFilteredIndices,
+  buildStandaloneOverlayArrays,
+  extractElementSliceIndices,
+  findElementRangeByFaceIndex,
+  type BatchedElementRange,
+  type RawIfcSubMesh,
+} from "@/lib/ifc-mesh-batcher";
 import {
   normalizeDir,
   shortestAngleDelta,
@@ -22,7 +30,6 @@ import { ViewCubeOverlay } from "./ViewCubeOverlay";
 import type {
   BimIssueModel,
   FederatedModelEntry,
-  GeneratedFloorPlanPayload,
   IfcElementIndexEntry,
   IfcGridAxisLine,
   IfcStoreyInfo,
@@ -48,14 +55,6 @@ interface TrackAViewportProps {
   onCaptureAfter: (dataUrl: string) => void;
   onUpdateElementIndex?: (entries: IfcElementIndexEntry[]) => void;
   onIfcMetadataExtracted?: (meta: { gridAxes: IfcGridAxisLine[]; storeys: IfcStoreyInfo[] }) => void;
-  onGenerate2dPlanFrom3d?: (plan: GeneratedFloorPlanPayload) => void;
-}
-
-interface ScreenPin {
-  issue: BimIssueModel;
-  x: number;
-  y: number;
-  visible: boolean;
 }
 
 interface ViewportContextMenu {
@@ -198,7 +197,6 @@ export default function TrackAViewport({
   onSelectIssue,
   onCaptureAfter,
   onIfcMetadataExtracted,
-  onGenerate2dPlanFrom3d,
 }: TrackAViewportProps) {
   const isTH = lang === "th";
   const mountRef = useRef<HTMLDivElement | null>(null);
@@ -209,9 +207,14 @@ export default function TrackAViewport({
   const modelsRootRef = useRef<THREE.Group | null>(null);
   const gridLinesGroupRef = useRef<THREE.Group | null>(null);
   const measureGroupRef = useRef<THREE.Group | null>(null);
+  const highlightGroupRef = useRef<THREE.Group | null>(null);
+  const ghostMatRef = useRef<THREE.MeshLambertMaterial | null>(null);
+  const highlightMatRef = useRef<THREE.MeshLambertMaterial | null>(null);
   const sectionHelperRef = useRef<THREE.Box3Helper | null>(null);
   const clipPlanesRef = useRef<THREE.Plane[]>([]);
   const animRef = useRef<number>(0);
+  const needsRenderRef = useRef<boolean>(true);
+  const pinElsRef = useRef<Map<string, HTMLButtonElement>>(new Map());
 
   const [activeDisciplines, setActiveDisciplines] = useState<Record<string, boolean>>({
     AR: true,
@@ -230,13 +233,17 @@ export default function TrackAViewport({
   const [contextMenu, setContextMenu] = useState<ViewportContextMenu | null>(null);
   const [elementIndex, setElementIndex] = useState<IfcElementIndexEntry[]>([]);
   const [loadingMsg, setLoadingMsg] = useState("");
-  const [screenPins, setScreenPins] = useState<ScreenPin[]>([]);
   const [showOriginCalib, setShowOriginCalib] = useState(false);
+
+  const pinnedIssues = useMemo(
+    () => issues.filter((i) => i.pinMetersX != null && i.pinMetersY != null),
+    [issues]
+  );
+
+  const requestRender = useCallback(() => {
+    needsRenderRef.current = true;
+  }, []);
   const [show3dGrids, setShow3dGrids] = useState(true);
-  const [cutPlanOpen, setCutPlanOpen] = useState(false);
-  const [cutElevationM, setCutElevationM] = useState(0);
-  const [cutOffsetM, setCutOffsetM] = useState(1.2);
-  const [cutStoreyName, setCutStoreyName] = useState("");
   const [sceneReady, setSceneReady] = useState(false);
   const [sceneAnchorVersion, setSceneAnchorVersion] = useState(0);
   const [ifcError, setIfcError] = useState("");
@@ -291,26 +298,33 @@ export default function TrackAViewport({
       startTime: performance.now(),
       durationMs: 260,
     };
-  }, []);
+    requestRender();
+  }, [requestRender]);
 
-  const handleViewCubeDragOrbit = useCallback((dx: number, dy: number) => {
-    const cam = cameraRef.current;
-    const ctrl = controlsRef.current;
-    if (!cam || !ctrl) return;
+  const handleViewCubeDragOrbit = useCallback(
+    (dx: number, dy: number) => {
+      const cam = cameraRef.current;
+      const ctrl = controlsRef.current;
+      if (!cam || !ctrl) return;
 
-    cameraAnimRef.current = null;
-    const offset = cam.position.clone().sub(ctrl.target);
-    const sph = new THREE.Spherical().setFromVector3(offset);
-    sph.theta -= dx * 0.012;
-    sph.phi = Math.max(0.06, Math.min(Math.PI - 0.06, sph.phi - dy * 0.012));
-    offset.setFromSpherical(sph);
-    cam.position.copy(ctrl.target).add(offset);
-    ctrl.update();
-  }, []);
+      cameraAnimRef.current = null;
+      const offset = cam.position.clone().sub(ctrl.target);
+      const sph = new THREE.Spherical().setFromVector3(offset);
+      sph.theta -= dx * 0.012;
+      sph.phi = Math.max(0.06, Math.min(Math.PI - 0.06, sph.phi - dy * 0.012));
+      offset.setFromSpherical(sph);
+      cam.position.copy(ctrl.target).add(offset);
+      ctrl.update();
+      requestRender();
+    },
+    [requestRender]
+  );
 
   const selectHitObject = useCallback(
     (hit: THREE.Intersection): { element: IfcElementIndexEntry | null; center: THREE.Vector3 } => {
       const ud = hit.object.userData as {
+        isBatched?: boolean;
+        elementRanges?: BatchedElementRange[];
         expressId?: number;
         revitElementId?: string;
         ifcType?: string;
@@ -318,6 +332,25 @@ export default function TrackAViewport({
         discipline?: string;
         modelId?: string;
       };
+
+      if (ud.isBatched && ud.elementRanges && hit.faceIndex != null) {
+        const match = findElementRangeByFaceIndex(ud.elementRanges, hit.faceIndex);
+        if (match) {
+          const center = new THREE.Vector3(match.center.x, match.center.y, match.center.z);
+          selectedMeshCenterRef.current = center.clone();
+          const entry: IfcElementIndexEntry = {
+            expressId: match.expressId,
+            revitElementId: match.revitElementId || undefined,
+            ifcType: match.ifcType || "IfcProduct",
+            name: match.name || undefined,
+            discipline: ud.discipline || "AR",
+            modelId: ud.modelId || "demo-federated",
+          };
+          setPickedElement(entry);
+          return { element: entry, center };
+        }
+      }
+
       const box = new THREE.Box3().setFromObject(hit.object);
       const center = new THREE.Vector3();
       if (!box.isEmpty()) {
@@ -413,6 +446,18 @@ export default function TrackAViewport({
     const items: Array<{ box: THREE.Box3; center: THREE.Vector3 }> = [];
     root.traverse((obj) => {
       if (!(obj instanceof THREE.Mesh) || !obj.visible) return;
+      const ud = obj.userData as { isBatched?: boolean; elementRanges?: BatchedElementRange[] };
+      if (ud.isBatched && ud.elementRanges && ud.elementRanges.length > 0) {
+        for (const r of ud.elementRanges) {
+          if (!Number.isFinite(r.center.x)) continue;
+          const b = new THREE.Box3(
+            new THREE.Vector3(r.boundsMin.x, r.boundsMin.y, r.boundsMin.z),
+            new THREE.Vector3(r.boundsMax.x, r.boundsMax.y, r.boundsMax.z)
+          );
+          items.push({ box: b, center: new THREE.Vector3(r.center.x, r.center.y, r.center.z) });
+        }
+        return;
+      }
       const b = new THREE.Box3().setFromObject(obj);
       if (b.isEmpty()) return;
       const c = new THREE.Vector3();
@@ -458,6 +503,7 @@ export default function TrackAViewport({
         cam.far = 5000;
         cam.updateProjectionMatrix();
         ctrl.update();
+        requestRender();
         return;
       }
 
@@ -472,8 +518,9 @@ export default function TrackAViewport({
       ctrl.target.copy(center);
       cam.position.copy(center).add(new THREE.Vector3(dist * 0.85, dist * 0.6, dist * 0.85));
       ctrl.update();
+      requestRender();
     },
-    [computeRobustBounds]
+    [computeRobustBounds, requestRender]
   );
 
   const handleZoomExtents = useCallback(() => {
@@ -492,24 +539,29 @@ export default function TrackAViewport({
     const height = renderer.domElement.clientHeight;
     if (width <= 0 || height <= 0) return;
 
-    const list: ScreenPin[] = [];
+    const projVec = new THREE.Vector3();
     for (const iss of issuesRef.current) {
-      if (iss.pinMetersX == null || iss.pinMetersY == null) continue;
+      const el = pinElsRef.current.get(iss.id);
+      if (!el) continue;
+      if (iss.pinMetersX == null || iss.pinMetersY == null) {
+        el.style.display = "none";
+        continue;
+      }
       const p3 = toScenePoint(
         { x: iss.pinMetersX, y: iss.pinMetersY, z: iss.pinMetersZ ?? 2.8 },
         originRef.current
       );
-      const vec = new THREE.Vector3(p3.x, p3.y, p3.z);
-      vec.project(cam);
-      const visible = vec.z >= -1 && vec.z <= 1;
-      list.push({
-        issue: iss,
-        x: (vec.x * 0.5 + 0.5) * width,
-        y: (-vec.y * 0.5 + 0.5) * height,
-        visible,
-      });
+      projVec.set(p3.x, p3.y, p3.z).project(cam);
+      const visible = projVec.z >= -1 && projVec.z <= 1;
+      if (!visible) {
+        el.style.display = "none";
+        continue;
+      }
+      const x = (projVec.x * 0.5 + 0.5) * width;
+      const y = (-projVec.y * 0.5 + 0.5) * height;
+      el.style.display = "";
+      el.style.transform = `translate3d(${x.toFixed(1)}px, ${y.toFixed(1)}px, 0) translate(-50%, -100%)`;
     }
-    setScreenPins(list);
   }, [toScenePoint]);
 
   // Initialize Three.js WebGL2 Scene cleanly once
@@ -525,8 +577,12 @@ export default function TrackAViewport({
     camera.position.set(24, 16, 12);
     cameraRef.current = camera;
 
-    const renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true });
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    const renderer = new THREE.WebGLRenderer({
+      antialias: true,
+      powerPreference: "high-performance",
+      preserveDrawingBuffer: false,
+    });
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
     renderer.setSize(container.clientWidth, container.clientHeight);
     renderer.localClippingEnabled = true;
     rendererRef.current = renderer;
@@ -548,17 +604,24 @@ export default function TrackAViewport({
     controls.update();
     controlsRef.current = controls;
 
+    const markDirty = () => {
+      needsRenderRef.current = true;
+    };
+    controls.addEventListener("change", markDirty);
+
     const dom = renderer.domElement;
 
     const showPivotAt = (pt: THREE.Vector3) => {
       if (!pivotMarkerRef.current) return;
       pivotMarkerRef.current.position.copy(pt);
       pivotMarkerRef.current.visible = true;
+      needsRenderRef.current = true;
     };
 
     const hidePivot = () => {
       if (pivotMarkerRef.current) {
         pivotMarkerRef.current.visible = false;
+        needsRenderRef.current = true;
       }
     };
 
@@ -726,10 +789,32 @@ export default function TrackAViewport({
     scene.add(measureGroup);
     measureGroupRef.current = measureGroup;
 
+    const highlightGroup = new THREE.Group();
+    highlightGroup.name = "bim-highlight-overlay";
+    scene.add(highlightGroup);
+    highlightGroupRef.current = highlightGroup;
+
+    const ghostMat = new THREE.MeshLambertMaterial({
+      color: 0xcbd5e1,
+      transparent: true,
+      opacity: 0.14,
+      depthWrite: false,
+    });
+    ghostMatRef.current = ghostMat;
+
+    const highlightMat = new THREE.MeshLambertMaterial({
+      color: 0x0f6cbd,
+      emissive: 0x0b5aa0,
+      emissiveIntensity: 0.4,
+      side: THREE.DoubleSide,
+    });
+    highlightMatRef.current = highlightMat;
+
     // Default Built-In Federated Demo Scene
     const demo = buildDemoBimGroup();
     modelsRoot.add(demo.group);
     setElementIndex(demo.indexEntries);
+    needsRenderRef.current = true;
 
     const resizeObserver = new ResizeObserver(() => {
       if (!container || !renderer || !camera) return;
@@ -738,18 +823,22 @@ export default function TrackAViewport({
       camera.aspect = w / h;
       camera.updateProjectionMatrix();
       renderer.setSize(w, h);
+      needsRenderRef.current = true;
     });
     resizeObserver.observe(container);
 
     const walkForward = new THREE.Vector3();
     const walkRight = new THREE.Vector3();
     const walkUp = new THREE.Vector3(0, 1, 0);
+    const moveVec = new THREE.Vector3();
 
     const animate = () => {
       animRef.current = requestAnimationFrame(animate);
 
       const anim = cameraAnimRef.current;
+      let animActive = false;
       if (anim) {
+        animActive = true;
         const elapsed = performance.now() - anim.startTime;
         const t = Math.min(1, elapsed / anim.durationMs);
         const eased = 1 - Math.pow(1 - t, 3);
@@ -767,6 +856,7 @@ export default function TrackAViewport({
 
       // Navisworks Walk / Fly via WASD / QE / Arrow Keys
       const keys = pressedKeysRef.current;
+      let walked = false;
       if (keys.size > 0) {
         cameraAnimRef.current = null;
         controls.enableDamping = true;
@@ -780,19 +870,26 @@ export default function TrackAViewport({
         }
         walkRight.crossVectors(walkForward, walkUp).normalize();
 
-        const move = new THREE.Vector3();
-        if (keys.has("KeyW") || keys.has("ArrowUp")) move.addScaledVector(walkForward, speed);
-        if (keys.has("KeyS") || keys.has("ArrowDown")) move.addScaledVector(walkForward, -speed);
-        if (keys.has("KeyD") || keys.has("ArrowRight")) move.addScaledVector(walkRight, speed);
-        if (keys.has("KeyA") || keys.has("ArrowLeft")) move.addScaledVector(walkRight, -speed);
-        if (keys.has("KeyE") || keys.has("PageUp")) move.y += speed;
-        if (keys.has("KeyQ") || keys.has("PageDown")) move.y -= speed;
+        moveVec.set(0, 0, 0);
+        if (keys.has("KeyW") || keys.has("ArrowUp")) moveVec.addScaledVector(walkForward, speed);
+        if (keys.has("KeyS") || keys.has("ArrowDown")) moveVec.addScaledVector(walkForward, -speed);
+        if (keys.has("KeyD") || keys.has("ArrowRight")) moveVec.addScaledVector(walkRight, speed);
+        if (keys.has("KeyA") || keys.has("ArrowLeft")) moveVec.addScaledVector(walkRight, -speed);
+        if (keys.has("KeyE") || keys.has("PageUp")) moveVec.y += speed;
+        if (keys.has("KeyQ") || keys.has("PageDown")) moveVec.y -= speed;
 
-        if (move.lengthSq() > 0) {
-          camera.position.add(move);
-          controls.target.add(move);
+        if (moveVec.lengthSq() > 0) {
+          camera.position.add(moveVec);
+          controls.target.add(moveVec);
+          walked = true;
         }
       }
+
+      const ctrlMoved = controls.update();
+      if (!needsRenderRef.current && !animActive && !walked && !ctrlMoved) {
+        return;
+      }
+      needsRenderRef.current = false;
 
       if (pivotMarkerRef.current?.visible) {
         const dist = camera.position.distanceTo(pivotMarkerRef.current.position);
@@ -800,7 +897,6 @@ export default function TrackAViewport({
         pivotMarkerRef.current.scale.setScalar(s);
       }
 
-      controls.update();
       camera.updateMatrixWorld();
       if (viewCubeTransformRef.current) {
         viewCubeTransformRef.current.style.transform = threeMatrixInverseToCss3d(
@@ -818,6 +914,12 @@ export default function TrackAViewport({
       sceneAnchorRef.current = { x: 0, y: 0, z: 0 };
       cancelAnimationFrame(animRef.current);
       resizeObserver.disconnect();
+      controls.removeEventListener("change", markDirty);
+      ghostMat.dispose();
+      highlightMat.dispose();
+      ghostMatRef.current = null;
+      highlightMatRef.current = null;
+      highlightGroupRef.current = null;
       dom.removeEventListener("pointerdown", onPointerDownCapture, { capture: true });
       dom.removeEventListener("mousedown", onMouseDownBlockMiddle);
       dom.removeEventListener("auxclick", onAuxClick);
@@ -995,17 +1097,113 @@ export default function TrackAViewport({
     }
     clipPlanesRef.current = activePlanes;
 
+    const ghostMat = ghostMatRef.current;
+    const highlightMat = highlightMatRef.current;
+    if (ghostMat) {
+      ghostMat.clippingPlanes = activePlanes;
+      ghostMat.needsUpdate = true;
+    }
+    if (highlightMat) {
+      highlightMat.clippingPlanes = activePlanes;
+      highlightMat.needsUpdate = true;
+    }
+
+    const highlightGroup = highlightGroupRef.current;
+    if (highlightGroup) {
+      for (const child of highlightGroup.children) {
+        if (child instanceof THREE.Mesh) {
+          child.geometry.dispose();
+        }
+      }
+      highlightGroup.clear();
+    }
+
+    const hiddenByModel = new Map<string, Set<number>>();
+    for (const hk of hiddenSet) {
+      const colonIdx = hk.lastIndexOf(":");
+      if (colonIdx <= 0) continue;
+      const mid = hk.slice(0, colonIdx);
+      const eid = Number(hk.slice(colonIdx + 1));
+      if (!Number.isFinite(eid)) continue;
+      let s = hiddenByModel.get(mid);
+      if (!s) {
+        s = new Set<number>();
+        hiddenByModel.set(mid, s);
+      }
+      s.add(eid);
+    }
+
+    const hasIsolateTarget = isolateOn && (targetRefIds.size > 0 || Boolean(pickedElement));
+
     modelsRoot.traverse((obj) => {
       if (!(obj instanceof THREE.Mesh)) return;
       const ud = obj.userData as {
+        isBatched?: boolean;
         modelId?: string;
         discipline?: string;
         expressId?: number;
         revitElementId?: string;
         origMaterial?: THREE.Material;
+        origIndices?: Uint32Array;
+        elementRanges?: BatchedElementRange[];
+        lastHiddenKey?: string;
       };
       const discOk = ud.discipline ? activeDisciplines[ud.discipline] !== false : true;
       const modOk = ud.modelId && modelVis.has(ud.modelId) ? modelVis.get(ud.modelId) !== false : true;
+
+      if (ud.isBatched && ud.origIndices && ud.elementRanges) {
+        const hiddenForModel = hiddenByModel.get(ud.modelId || "") ?? new Set<number>();
+        const hiddenKey = hiddenForModel.size === 0 ? "" : Array.from(hiddenForModel).sort((a, b) => a - b).join(",");
+        if (ud.lastHiddenKey !== hiddenKey) {
+          ud.lastHiddenKey = hiddenKey;
+          const filtered = buildFilteredIndices(ud.origIndices, ud.elementRanges, hiddenForModel);
+          obj.geometry.setIndex(new THREE.BufferAttribute(filtered, 1));
+        }
+        obj.visible = discOk && modOk;
+
+        const origMat = ud.origMaterial;
+        if (origMat instanceof THREE.MeshStandardMaterial || origMat instanceof THREE.MeshLambertMaterial) {
+          origMat.clippingPlanes = activePlanes;
+          origMat.needsUpdate = true;
+        }
+        obj.material = hasIsolateTarget && ghostMat ? ghostMat : origMat ?? obj.material;
+
+        // Render lightweight standalone highlight overlay ONLY for target/picked elements in this visible batch
+        if (obj.visible && highlightGroup && highlightMat && (hasIsolateTarget || pickedElement)) {
+          const targetExpressIds = new Set<number>();
+          for (const r of ud.elementRanges) {
+            if (hiddenForModel.has(r.expressId)) continue;
+            const isPicked = Boolean(
+              pickedElement && pickedElement.expressId === r.expressId && pickedElement.modelId === ud.modelId
+            );
+            const isTarget =
+              isPicked ||
+              (r.revitElementId && targetRefIds.has(r.revitElementId)) ||
+              targetRefIds.has(String(r.expressId));
+            if (isTarget) targetExpressIds.add(r.expressId);
+          }
+          if (targetExpressIds.size > 0) {
+            const sliceIdx = extractElementSliceIndices(ud.origIndices, ud.elementRanges, targetExpressIds);
+            if (sliceIdx.length > 0) {
+              const posAttr = obj.geometry.getAttribute("position") as THREE.BufferAttribute;
+              const normAttr = obj.geometry.getAttribute("normal") as THREE.BufferAttribute;
+              const { positions, normals } = buildStandaloneOverlayArrays(
+                posAttr.array as Float32Array,
+                normAttr.array as Float32Array,
+                sliceIdx
+              );
+              const ovGeom = new THREE.BufferGeometry();
+              ovGeom.setAttribute("position", new THREE.BufferAttribute(positions, 3));
+              ovGeom.setAttribute("normal", new THREE.BufferAttribute(normals, 3));
+              const ovMesh = new THREE.Mesh(ovGeom, highlightMat);
+              ovMesh.renderOrder = 2;
+              highlightGroup.add(ovMesh);
+            }
+          }
+        }
+        return;
+      }
+
       const elemKey = makeElementKey(ud.modelId, ud.expressId);
       const notHidden = elemKey ? !hiddenSet.has(elemKey) : true;
       obj.visible = discOk && modOk && notHidden;
@@ -1021,32 +1219,14 @@ export default function TrackAViewport({
         (ud.revitElementId && targetRefIds.has(ud.revitElementId)) ||
         (ud.expressId != null && targetRefIds.has(String(ud.expressId)));
 
-      if (isolateOn && (targetRefIds.size > 0 || pickedElement)) {
-        if (isTarget) {
-          const hl = new THREE.MeshStandardMaterial({
-            color: 0x0f6cbd,
-            emissive: 0x0b5aa0,
-            emissiveIntensity: 0.35,
-            clippingPlanes: activePlanes,
-          });
-          obj.material = hl;
-        } else {
-          const ghost = new THREE.MeshStandardMaterial({
-            color: 0xcbd5e1,
-            transparent: true,
-            opacity: 0.12,
-            depthWrite: false,
-            clippingPlanes: activePlanes,
-          });
-          obj.material = ghost;
+      if (hasIsolateTarget) {
+        if (isTarget && highlightMat) {
+          obj.material = highlightMat;
+        } else if (ghostMat) {
+          obj.material = ghostMat;
         }
-      } else if (isPicked) {
-        obj.material = new THREE.MeshStandardMaterial({
-          color: 0x0f6cbd,
-          emissive: 0x0b5aa0,
-          emissiveIntensity: 0.22,
-          clippingPlanes: activePlanes,
-        });
+      } else if (isPicked && highlightMat) {
+        obj.material = highlightMat;
       } else {
         if (origMat instanceof THREE.MeshStandardMaterial || origMat instanceof THREE.MeshLambertMaterial) {
           origMat.clippingPlanes = activePlanes;
@@ -1055,7 +1235,8 @@ export default function TrackAViewport({
         obj.material = origMat;
       }
     });
-  }, [activeDisciplines, federatedModels, hiddenElementKeys, sectionBoxOn, isolateOn, selectedIssue, pickedElement, originOffset, activeRoomCutId, selectedRoom, sceneAnchorVersion, toScenePoint]);
+    requestRender();
+  }, [activeDisciplines, federatedModels, hiddenElementKeys, sectionBoxOn, isolateOn, selectedIssue, pickedElement, originOffset, activeRoomCutId, selectedRoom, sceneAnchorVersion, toScenePoint, requestRender]);
 
   // Render 3D IfcGrid lines + canvas-sprite AxisTag bubbles (A, B, 1, 2)
   useEffect(() => {
@@ -1078,7 +1259,7 @@ export default function TrackAViewport({
 
     if (!show3dGrids || ifcGridAxes.length === 0) return;
 
-    const yGrid = Math.max(-0.2, cutElevationM);
+    const yGrid = Math.max(-0.2, ifcStoreys[0]?.elevationMeters ?? 0);
     const makeBubbleSprite = (tag: string, pos: THREE.Vector3) => {
       const canvas = document.createElement("canvas");
       canvas.width = 64;
@@ -1128,7 +1309,12 @@ export default function TrackAViewport({
       const sp1 = makeBubbleSprite(ax.tag, p1);
       if (sp1) grp.add(sp1);
     }
-  }, [show3dGrids, ifcGridAxes, cutElevationM, originOffset, sceneAnchorVersion, toScenePoint]);
+    requestRender();
+  }, [show3dGrids, ifcGridAxes, ifcStoreys, originOffset, sceneAnchorVersion, toScenePoint, requestRender]);
+
+  useEffect(() => {
+    requestRender();
+  }, [pinnedIssues, selectedIssue?.id, requestRender]);
 
   // Helper: Focus Camera on Selected Issue or Preset
   const flyToPoint = (target: THREE.Vector3, offset: THREE.Vector3) => {
@@ -1138,6 +1324,7 @@ export default function TrackAViewport({
     ctrl.target.copy(target);
     cam.position.copy(target).add(offset);
     ctrl.update();
+    requestRender();
   };
 
   const handleFocusElement = (targetElementKey: string | null, fallbackPoint: THREE.Vector3 | null) => {
@@ -1146,7 +1333,21 @@ export default function TrackAViewport({
       const box = new THREE.Box3();
       modelsRoot.traverse((obj) => {
         if (!(obj instanceof THREE.Mesh) || !obj.visible) return;
-        const ud = obj.userData as { modelId?: string; expressId?: number };
+        const ud = obj.userData as {
+          isBatched?: boolean;
+          modelId?: string;
+          expressId?: number;
+          elementRanges?: BatchedElementRange[];
+        };
+        if (ud.isBatched && ud.elementRanges) {
+          for (const r of ud.elementRanges) {
+            if (makeElementKey(ud.modelId, r.expressId) === targetElementKey) {
+              box.expandByPoint(new THREE.Vector3(r.boundsMin.x, r.boundsMin.y, r.boundsMin.z));
+              box.expandByPoint(new THREE.Vector3(r.boundsMax.x, r.boundsMax.y, r.boundsMax.z));
+            }
+          }
+          return;
+        }
         if (makeElementKey(ud.modelId, ud.expressId) === targetElementKey) {
           box.expandByObject(obj);
         }
@@ -1414,45 +1615,34 @@ export default function TrackAViewport({
     }
 
     const anc = sceneAnchorRef.current;
-    for (const rm of rawMeshes) {
+    const batches = batchIfcSubMeshes(rawMeshes as RawIfcSubMesh[], anc);
+    for (const b of batches) {
       const bufGeom = new THREE.BufferGeometry();
-      bufGeom.setAttribute("position", new THREE.BufferAttribute(rm.pos, 3));
-      bufGeom.setAttribute("normal", new THREE.BufferAttribute(rm.norm, 3));
-      bufGeom.setIndex(new THREE.BufferAttribute(rm.idxCopy, 1));
+      bufGeom.setAttribute("position", new THREE.BufferAttribute(b.positions, 3));
+      bufGeom.setAttribute("normal", new THREE.BufferAttribute(b.normals, 3));
+      bufGeom.setIndex(new THREE.BufferAttribute(b.indices, 1));
 
-      const mat = new THREE.MeshStandardMaterial({
-        color: new THREE.Color(rm.r, rm.g, rm.b),
-        transparent: rm.opacity < 0.99,
-        opacity: rm.opacity,
-        roughness: 0.65,
-        side: THREE.DoubleSide,
+      const mat = new THREE.MeshLambertMaterial({
+        color: new THREE.Color(b.r, b.g, b.b),
+        transparent: b.opacity < 0.99,
+        opacity: b.opacity,
+        side: b.doubleSided ? THREE.DoubleSide : THREE.FrontSide,
       });
 
-      const rebasedMat = rm.matArr.slice();
-      rebasedMat[12] -= anc.x;
-      rebasedMat[13] -= anc.y;
-      rebasedMat[14] -= anc.z;
-
       const mesh = new THREE.Mesh(bufGeom, mat);
-      mesh.applyMatrix4(new THREE.Matrix4().fromArray(rebasedMat));
       mesh.userData = {
+        isBatched: true,
         modelId,
-        discipline: rm.discipline,
-        expressId: rm.expId,
-        revitElementId: rm.revitTag,
-        ifcType: rm.ifcTypeName,
-        name: rm.elemName,
+        discipline: b.discipline,
         origMaterial: mat,
+        origIndices: b.indices,
+        elementRanges: b.elementRanges,
       };
       modelGroup.add(mesh);
     }
 
     if (extractedMeta && (extractedMeta.gridAxes.length > 0 || extractedMeta.storeys.length > 0)) {
       onIfcMetadataExtracted?.(extractedMeta);
-      if (extractedMeta.storeys.length > 0) {
-        setCutElevationM(extractedMeta.storeys[0].elevationMeters);
-        setCutStoreyName(extractedMeta.storeys[0].name);
-      }
     }
 
     // Remove demo placeholder once real federated IFC loads
@@ -1651,10 +1841,12 @@ export default function TrackAViewport({
       } else {
         setMeasureDistM(null);
       }
+      requestRender();
       return;
     }
 
     selectHitObject(hit);
+    requestRender();
   };
 
   const handleCaptureSnapshot = () => {
@@ -1665,142 +1857,6 @@ export default function TrackAViewport({
     renderer.render(scene, cam);
     const dataUrl = renderer.domElement.toDataURL("image/png");
     onCaptureAfter(dataUrl);
-  };
-
-  const handleCapture2dFloorPlan = (elevationM: number, cutHeightM: number, storeyName?: string) => {
-    const renderer = rendererRef.current;
-    const scene = sceneRef.current;
-    const cam = cameraRef.current;
-    const modelsRoot = modelsRootRef.current;
-    if (!renderer || !scene || !cam || !modelsRoot || !onGenerate2dPlanFrom3d) return;
-
-    const box = computeRobustBounds(modelsRoot);
-    for (const ax of ifcGridAxes) {
-      const p1 = toScenePoint({ x: ax.p1.x, y: ax.p1.y, z: elevationM }, originOffset);
-      const p2 = toScenePoint({ x: ax.p2.x, y: ax.p2.y, z: elevationM }, originOffset);
-      box.expandByPoint(new THREE.Vector3(p1.x, p1.y, p1.z));
-      box.expandByPoint(new THREE.Vector3(p2.x, p2.y, p2.z));
-    }
-
-    if (box.isEmpty()) {
-      box.setFromCenterAndSize(new THREE.Vector3(12, 2, -9), new THREE.Vector3(24, 6, 18));
-    }
-
-    const center = new THREE.Vector3();
-    const size = new THREE.Vector3();
-    box.getCenter(center);
-    box.getSize(size);
-
-    const aspect = 100 / 62;
-    const rawW = Math.max(4, size.x) * 1.14;
-    const rawH = Math.max(4, size.z) * 1.14;
-    let worldW = rawW;
-    let worldH = rawH;
-    if (worldW / worldH < aspect) {
-      worldW = worldH * aspect;
-    } else {
-      worldH = worldW / aspect;
-    }
-
-    const halfW = worldW / 2;
-    const halfH = worldH / 2;
-    const orthoCam = new THREE.OrthographicCamera(
-      -halfW,
-      halfW,
-      halfH,
-      -halfH,
-      0.1,
-      Math.max(200, size.y + 120)
-    );
-    orthoCam.position.set(center.x, box.max.y + 40, center.z);
-    orthoCam.up.set(0, 0, -1);
-    orthoCam.lookAt(center.x, 0, center.z);
-    orthoCam.updateMatrixWorld();
-
-    // Save scene state before temporary top section cut
-    const prevBg = scene.background;
-    const prevPivotVis = pivotMarkerRef.current?.visible ?? false;
-    const prevSecVis = sectionHelperRef.current?.visible ?? false;
-    const prevGridVis = gridLinesGroupRef.current?.visible ?? true;
-    const hiddenHelpers: THREE.Object3D[] = [];
-    scene.traverse((o) => {
-      if (o instanceof THREE.GridHelper && o.visible) {
-        o.visible = false;
-        hiddenHelpers.push(o);
-      }
-    });
-
-    const cutTopY = elevationM - sceneAnchorRef.current.y + Math.max(0.2, cutHeightM);
-    const cutBotY = elevationM - sceneAnchorRef.current.y - 0.35;
-    const planClipPlanes = [
-      new THREE.Plane(new THREE.Vector3(0, -1, 0), cutTopY),
-      new THREE.Plane(new THREE.Vector3(0, 1, 0), -cutBotY),
-    ];
-
-    const savedMaterials: Array<{ mat: THREE.Material; planes: THREE.Plane[] | null }> = [];
-    modelsRoot.traverse((obj) => {
-      if (!(obj instanceof THREE.Mesh)) return;
-      const mat = obj.material;
-      if (mat instanceof THREE.Material) {
-        savedMaterials.push({ mat, planes: mat.clippingPlanes ?? null });
-        mat.clippingPlanes = planClipPlanes;
-        mat.needsUpdate = true;
-      }
-    });
-
-    const prevSize = new THREE.Vector2();
-    renderer.getSize(prevSize);
-
-    try {
-      scene.background = new THREE.Color(0xffffff);
-      if (pivotMarkerRef.current) pivotMarkerRef.current.visible = false;
-      if (sectionHelperRef.current) sectionHelperRef.current.visible = false;
-      if (gridLinesGroupRef.current) gridLinesGroupRef.current.visible = false;
-
-      renderer.setSize(1613, 1000, false);
-      renderer.render(scene, orthoCam);
-      const imageDataUrl = renderer.domElement.toDataURL("image/png");
-
-      const topLeftBim = fromScenePoint(
-        { x: center.x - halfW, y: elevationM - sceneAnchorRef.current.y, z: center.z - halfH },
-        originOffset
-      );
-      const botRightBim = fromScenePoint(
-        { x: center.x + halfW, y: elevationM - sceneAnchorRef.current.y, z: center.z + halfH },
-        originOffset
-      );
-      const boundsMeters = {
-        minX: Math.min(topLeftBim.x, botRightBim.x),
-        maxX: Math.max(topLeftBim.x, botRightBim.x),
-        minY: Math.min(topLeftBim.y, botRightBim.y),
-        maxY: Math.max(topLeftBim.y, botRightBim.y),
-      };
-      const { calibration, scale } = computePlanCalibrationFromBounds(boundsMeters, aspect);
-
-      setCutPlanOpen(false);
-      onGenerate2dPlanFrom3d({
-        imageDataUrl,
-        elevationMeters: elevationM,
-        cutHeightMeters: cutHeightM,
-        boundsMeters,
-        calibration,
-        scale,
-        gridAxes: ifcGridAxes,
-        storeyName: storeyName || cutStoreyName || undefined,
-      });
-    } finally {
-      scene.background = prevBg;
-      if (pivotMarkerRef.current) pivotMarkerRef.current.visible = prevPivotVis;
-      if (sectionHelperRef.current) sectionHelperRef.current.visible = prevSecVis;
-      if (gridLinesGroupRef.current) gridLinesGroupRef.current.visible = prevGridVis;
-      for (const h of hiddenHelpers) h.visible = true;
-      for (const entry of savedMaterials) {
-        entry.mat.clippingPlanes = entry.planes;
-        entry.mat.needsUpdate = true;
-      }
-      renderer.setSize(Math.max(1, prevSize.x), Math.max(1, prevSize.y), false);
-      renderer.render(scene, cam);
-    }
   };
 
   const matchedIndexEntry = useMemo(() => {
@@ -1894,20 +1950,6 @@ export default function TrackAViewport({
           >
             ⊞ Grids ({ifcGridAxes.length})
           </button>
-          {!isReadOnly && onGenerate2dPlanFrom3d && (
-            <button
-              type="button"
-              onClick={() => setCutPlanOpen((v) => !v)}
-              title={isTH ? "ตัดแปลน 2D จากโมเดล .ifc พร้อม Grid Line และพิกัดตรง 3D" : "Generate calibrated 2D Floor Plan cut from 3D (.ifc)"}
-              className={`h-7 rounded border px-2 text-[11px] font-semibold ${
-                cutPlanOpen
-                  ? "border-bim-brand bg-bim-brandSoft text-bim-brandDark"
-                  : "border-bim-lineStrong bg-bim-surface text-bim-brandDark hover:bg-bim-brandSoft"
-              }`}
-            >
-              📐 {isTH ? "ตัดแปลน 2D" : "Cut 2D Plan"}
-            </button>
-          )}
           <button
             type="button"
             onClick={handleZoomExtents}
@@ -2032,71 +2074,6 @@ export default function TrackAViewport({
         </div>
       )}
 
-      {cutPlanOpen && onGenerate2dPlanFrom3d && (
-        <div className="flex shrink-0 flex-wrap items-center gap-2 border-b border-bim-line bg-bim-brandSoft px-3 py-1.5 text-[11px]">
-          <span className="font-bold text-bim-brandDark">
-            📐 {isTH ? "ตัดแปลน 2D จาก 3D (.ifc):" : "2D Orthographic Section Cut:"}
-          </span>
-          {ifcStoreys.length > 0 && (
-            <label className="flex items-center gap-1">
-              <span className="text-bim-ink2">{isTH ? "ชั้น (.ifc):" : "Storey:"}</span>
-              <select
-                value={cutElevationM}
-                onChange={(e) => {
-                  const elev = Number(e.target.value);
-                  setCutElevationM(elev);
-                  const found = ifcStoreys.find((s) => Math.abs(s.elevationMeters - elev) < 1e-3);
-                  setCutStoreyName(found?.name ?? "");
-                }}
-                className="h-6 rounded border border-bim-lineStrong bg-white px-1.5 text-[11px] font-semibold text-bim-ink"
-              >
-                {ifcStoreys.map((s) => (
-                  <option key={s.expressId} value={s.elevationMeters}>
-                    {s.name} ({s.elevationMeters.toFixed(2)}m)
-                  </option>
-                ))}
-              </select>
-            </label>
-          )}
-          <label className="flex items-center gap-1">
-            <span>{isTH ? "ระดับฐาน (m):" : "Base Z (m):"}</span>
-            <input
-              type="number"
-              step="0.2"
-              value={cutElevationM}
-              onChange={(e) => setCutElevationM(Number(e.target.value))}
-              className="h-6 w-16 rounded border border-bim-lineStrong bg-white px-1.5 text-[11px]"
-            />
-          </label>
-          <label className="flex items-center gap-1">
-            <span>{isTH ? "ความสูงตัด (+m):" : "Cut Offset (+m):"}</span>
-            <input
-              type="number"
-              step="0.2"
-              min="0.3"
-              max="5"
-              value={cutOffsetM}
-              onChange={(e) => setCutOffsetM(Number(e.target.value))}
-              className="h-6 w-16 rounded border border-bim-lineStrong bg-white px-1.5 text-[11px]"
-            />
-          </label>
-          <button
-            type="button"
-            onClick={() => handleCapture2dFloorPlan(cutElevationM, cutOffsetM, cutStoreyName)}
-            className="h-6 rounded bg-bim-brand px-2.5 text-[11px] font-semibold text-white hover:bg-bim-brandDark"
-          >
-            ✓ {isTH ? "สร้างแปลน 2D + Grid Line" : "Generate 2D Plan + Grids"}
-          </button>
-          <button
-            type="button"
-            onClick={() => setCutPlanOpen(false)}
-            className="h-6 rounded border border-bim-lineStrong bg-white px-2 text-[11px]"
-          >
-            ✕
-          </button>
-        </div>
-      )}
-
       {/* WebGL2 Canvas + Synchronized 3D Issue Pushpin Overlay */}
       <div className="relative min-h-[280px] flex-1 overflow-hidden">
         <div
@@ -2105,30 +2082,33 @@ export default function TrackAViewport({
           className={`h-full w-full ${measureOn ? "cursor-crosshair" : "cursor-default"}`}
         />
 
-        {screenPins.map((sp) => {
-          if (!sp.visible) return null;
-          const isSel = sp.issue.id === selectedIssue?.id;
-          const bg = PIN_COLOR_HEX[sp.issue.status] ?? "#0F6CBD";
+        {pinnedIssues.map((iss) => {
+          const isSel = iss.id === selectedIssue?.id;
+          const bg = PIN_COLOR_HEX[iss.status] ?? "#0F6CBD";
           return (
             <button
-              key={sp.issue.id}
+              key={iss.id}
+              ref={(el) => {
+                if (el) pinElsRef.current.set(iss.id, el);
+                else pinElsRef.current.delete(iss.id);
+              }}
               type="button"
               onClick={(ev) => {
                 ev.stopPropagation();
-                onSelectIssue(sp.issue.id);
+                onSelectIssue(iss.id);
               }}
-              title={`${sp.issue.displayId} · ${sp.issue.title}`}
+              title={`${iss.displayId} · ${iss.title}`}
               style={{
-                left: `${sp.x}px`,
-                top: `${sp.y}px`,
+                left: 0,
+                top: 0,
+                display: "none",
                 backgroundColor: bg,
-                transform: "translate(-50%, -100%)",
               }}
               className={`absolute z-10 rounded-full border-2 border-white px-1.5 py-0.5 text-[10px] font-bold text-white shadow ${
                 isSel ? "ring-2 ring-bim-brand ring-offset-1" : "opacity-90 hover:opacity-100"
               }`}
             >
-              {sp.issue.displayId.replace(/^ISSUE-0*/i, "#") || "•"}
+              {iss.displayId.replace(/^ISSUE-0*/i, "#") || "•"}
             </button>
           );
         })}

@@ -5,6 +5,25 @@ export type IssuePriority = "Low" | "Normal" | "High" | "Critical";
 export type ImageRole = "" | "Before" | "After";
 export type RoomClearanceStatus = "Pending" | "In Review" | "Hold" | "Cleared";
 export type ViewerTrack = "ifc_frag" | "aps_nwd";
+export type WorkspaceTabId = "setup" | "view3d" | "report" | "sync";
+
+export interface IfcBoundsMeters {
+  minX: number;
+  maxX: number;
+  minY: number;
+  maxY: number;
+  minZ: number;
+  maxZ: number;
+}
+
+export interface BuildingSetupState {
+  coordinateMode: "Shared" | "ProjectInternal";
+  floorSourceMode: "auto_ifc" | "manual";
+  step1Confirmed: boolean;
+  bimsyncSkipped: boolean;
+  launched: boolean;
+  completedAtUtc?: string;
+}
 
 export interface FloorScaleData {
   widthM: number;
@@ -223,6 +242,10 @@ export interface BuildingWorkspace {
   federatedModels: FederatedModelEntry[];
   ifcGridAxes?: IfcGridAxisLine[];
   ifcStoreys?: IfcStoreyInfo[];
+  ifcBoundsMeters?: IfcBoundsMeters;
+  ifcMeshCount?: number;
+  ifcUnitLabel?: string;
+  setupState?: BuildingSetupState;
   originOffset: OriginOffset;
   uploadedPlanUrl: string | null;
   lastSync: SyncImportSummary | null;
