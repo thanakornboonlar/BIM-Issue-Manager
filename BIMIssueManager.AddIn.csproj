@@ -44,12 +44,16 @@
     <Compile Remove="installer\**" />
     <Compile Remove="tests\**" />
     <Compile Remove="Revit\**" />
+    <Compile Remove="web-portal\**" />
     <EmbeddedResource Remove="tests\**" />
     <EmbeddedResource Remove="Revit\**" />
+    <EmbeddedResource Remove="web-portal\**" />
     <Page Remove="tests\**" />
     <Page Remove="Revit\**" />
+    <Page Remove="web-portal\**" />
     <None Remove="installer\**" />
     <None Remove="Revit\**" />
+    <None Remove="web-portal\**" />
     <EmbeddedResource Remove="installer\**" />
     <Page Remove="installer\**" />
     <Page Remove="en-US\**" />

@@ -1,0 +1,267 @@
+import JSZip from "jszip";
+import { XMLParser } from "fast-xml-parser";
+import { autoMatchIssueToRoom } from "./spatial-link";
+import type {
+  BimIssueModel,
+  FloorModel,
+  ImageRole,
+  IssueElementRef,
+  IssueImageEntry,
+  IssuePriority,
+  IssueStatus,
+  IssueTimelineEntry,
+  RoomModel,
+  SyncImportSummary,
+  TeamMemberModel,
+} from "./types";
+
+const ARRAY_TAGS = new Set([
+  "Issue",
+  "Image",
+  "Comment",
+  "Attachment",
+  "Entry",
+  "Change",
+  "Field",
+  "Ref",
+  "DeletedIssue",
+  "Watcher",
+]);
+
+function parseStatus(raw: unknown): IssueStatus {
+  const s = String(raw ?? "").trim().replace(/\s+/g, "").toLowerCase();
+  if (s === "inprogress") return "InProgress";
+  if (s === "pending") return "Pending";
+  if (s === "inreview") return "InReview";
+  if (s === "closed" || s === "resolved") return "Closed";
+  return "Open";
+}
+
+function parsePriority(raw: unknown): IssuePriority {
+  const p = String(raw ?? "").trim().toLowerCase();
+  if (p === "critical") return "Critical";
+  if (p === "high") return "High";
+  if (p === "low") return "Low";
+  return "Normal";
+}
+
+function parseImageRole(raw: unknown): ImageRole {
+  const r = String(raw ?? "").trim().toLowerCase();
+  if (r === "before") return "Before";
+  if (r === "after") return "After";
+  return "";
+}
+
+function numOrUndefined(raw: unknown): number | undefined {
+  if (raw == null || raw === "") return undefined;
+  const n = Number(raw);
+  return Number.isFinite(n) ? n : undefined;
+}
+
+function asArray<T>(val: T | T[] | undefined): T[] {
+  if (val == null) return [];
+  return Array.isArray(val) ? val : [val];
+}
+
+export interface ParsedBimsyncPackage {
+  summary: SyncImportSummary;
+  issues: BimIssueModel[];
+  teamMembers: TeamMemberModel[];
+}
+
+/**
+ * Parses a .bimsync ZIP archive exported by Navisworks or Revit BIM Issue Manager v3.x.
+ */
+export async function parseBimsyncArchive(
+  bytes: ArrayBuffer | Uint8Array,
+  floors: FloorModel[] = [],
+  rooms: RoomModel[] = [],
+  includeImageDataUrls = true
+): Promise<ParsedBimsyncPackage> {
+  const zip = await JSZip.loadAsync(bytes);
+  const manifestFile = zip.file("sync-manifest.xml");
+  if (!manifestFile) {
+    throw new Error("The .bimsync archive is missing sync-manifest.xml.");
+  }
+
+  const xmlText = await manifestFile.async("string");
+  const parser = new XMLParser({
+    ignoreAttributes: false,
+    attributeNamePrefix: "@_",
+    isArray: (name) => ARRAY_TAGS.has(name),
+  });
+
+  const parsed = parser.parse(xmlText);
+  const pkg = parsed?.BimSyncPackage;
+  if (!pkg) {
+    throw new Error("Invalid sync-manifest.xml root element.");
+  }
+
+  // Optional team_directory.json bundled in .bimsync packages
+  const teamMembers: TeamMemberModel[] = [];
+  const dirFile = zip.file("team_directory.json");
+  if (dirFile) {
+    try {
+      const dirJson = JSON.parse(await dirFile.async("string"));
+      for (const m of asArray<Record<string, unknown>>(dirJson?.Members || dirJson?.members)) {
+        if (!m || !m.DisplayName) continue;
+        teamMembers.push({
+          displayName: String(m.DisplayName),
+          email: String(m.Email ?? ""),
+          role: String(m.Role ?? ""),
+          department: String(m.Department ?? ""),
+          disciplineCode: String(m.DisciplineCode ?? ""),
+          isAdmin: Boolean(m.IsAdmin),
+        });
+      }
+    } catch {
+      // Ignore malformed optional team_directory.json
+    }
+  }
+
+  const rawIssues = asArray<Record<string, unknown>>(pkg?.Issues?.Issue);
+  const tombstones = asArray<Record<string, unknown>>(pkg?.Tombstones?.DeletedIssue);
+  const issues: BimIssueModel[] = [];
+  let totalImages = 0;
+  let beforeCount = 0;
+  let afterCount = 0;
+
+  for (const el of rawIssues) {
+    const id = String(el["@_id"] ?? "").trim();
+    if (!id) continue;
+
+    const watchersRaw = el.Watchers as Record<string, unknown> | string | undefined;
+    let watchers: string[] = [];
+    if (typeof watchersRaw === "string") {
+      watchers = watchersRaw.split(/[;,]/).map((s) => s.trim()).filter(Boolean);
+    } else if (watchersRaw && typeof watchersRaw === "object") {
+      watchers = asArray<unknown>(watchersRaw.Watcher).map((w) => String(w ?? "").trim()).filter(Boolean);
+    }
+
+    const refsRaw = asArray<Record<string, unknown>>((el.ElementRefs as Record<string, unknown> | undefined)?.Ref as Record<string, unknown>[]);
+    const elementRefs: IssueElementRef[] = refsRaw
+      .map((r) => ({
+        role: String(r["@_role"] ?? "Primary"),
+        model: String(r["@_model"] ?? ""),
+        elementId: Number(r["@_elementId"] ?? 0),
+      }))
+      .filter((r) => r.elementId > 0);
+
+    const imgsRaw = asArray<Record<string, unknown>>((el.Images as Record<string, unknown> | undefined)?.Image as Record<string, unknown>[]);
+    const images: IssueImageEntry[] = [];
+    for (let idx = 0; idx < imgsRaw.length; idx++) {
+      const im = imgsRaw[idx];
+      const imgId = String(im["@_id"] ?? `${id}-img-${idx}`);
+      const role = parseImageRole(im["@_role"]);
+      if (role === "Before") beforeCount++;
+      if (role === "After") afterCount++;
+      totalImages++;
+
+      let dataUrl: string | undefined;
+      const archiveRel = String(im["@_path"] ?? "").replace(/\\/g, "/");
+      if (includeImageDataUrls && archiveRel) {
+        const entry = zip.file(archiveRel) || zip.file(archiveRel.replace(/^\/+/, ""));
+        if (entry) {
+          const b64 = await entry.async("base64");
+          const ext = archiveRel.toLowerCase().endsWith(".jpg") || archiveRel.toLowerCase().endsWith(".jpeg") ? "jpeg" : "png";
+          dataUrl = `data:image/${ext};base64,${b64}`;
+        }
+      }
+
+      images.push({
+        id: imgId,
+        imageRole: role,
+        displayOrder: Number(im["@_order"] ?? idx),
+        createdAtUtc: String(im["@_createdAtUtc"] ?? new Date().toISOString()),
+        dataUrl,
+      });
+    }
+
+    const timeline: IssueTimelineEntry[] = [];
+    const commentsRaw = asArray<Record<string, unknown>>((el.Comments as Record<string, unknown> | undefined)?.Comment as Record<string, unknown>[]);
+    for (const c of commentsRaw) {
+      timeline.push({
+        id: String(c["@_id"] ?? Math.random().toString(36).slice(2)),
+        kind: "CommentAdded",
+        category: "COMMENT",
+        actor: String(c["@_author"] ?? "User"),
+        occurredAtUtc: String(c["@_createdAtUtc"] ?? new Date().toISOString()),
+        commentBody: String(c["#text"] ?? c ?? ""),
+      });
+    }
+
+    const historyRaw = asArray<Record<string, unknown>>((el.History as Record<string, unknown> | undefined)?.Entry as Record<string, unknown>[]);
+    for (const h of historyRaw) {
+      const action = String(h["@_action"] ?? "Updated");
+      const actor = String(h["@_actor"] ?? "User");
+      const occurredAtUtc = String(h["@_occurredAtUtc"] ?? new Date().toISOString());
+      const changes = asArray<Record<string, unknown>>(h.Change as Record<string, unknown>[]);
+      if (action === "Created") {
+        timeline.push({ id: String(h["@_id"] ?? Math.random()), kind: "Created", category: "CREATED", actor, occurredAtUtc });
+      } else if (changes.length > 0) {
+        const ch = changes[0];
+        const field = String(ch["@_field"] ?? "");
+        const prev = ch["@_old"] != null ? String(ch["@_old"]) : undefined;
+        const next = ch["@_new"] != null ? String(ch["@_new"]) : undefined;
+        if (field.toLowerCase() === "status") {
+          timeline.push({ id: String(h["@_id"] ?? Math.random()), kind: "StatusChanged", category: "STATUS", actor, occurredAtUtc, previousValue: prev, newValue: next });
+        } else {
+          const isMedia = ["Images", "ImageRole", "Viewpoint", "ViewpointReference"].includes(field);
+          timeline.push({ id: String(h["@_id"] ?? Math.random()), kind: "Updated", category: isMedia ? "MEDIA" : "UPDATE", actor, occurredAtUtc, fieldName: field, previousValue: prev, newValue: next });
+        }
+      }
+    }
+    timeline.sort((a, b) => b.occurredAtUtc.localeCompare(a.occurredAtUtc));
+
+    const issueDraft: BimIssueModel = {
+      id,
+      displayId: String(el["@_displayId"] ?? ""),
+      title: String(el.Title ?? "Untitled Issue"),
+      description: String(el.Description ?? ""),
+      status: parseStatus(el.Status),
+      priority: parsePriority(el.Priority),
+      assignee: String(el.Assignee ?? ""),
+      watchers,
+      dueDate: el.DueDate ? String(el.DueDate) : undefined,
+      level: String(el.Level ?? ""),
+      location: String(el.Location ?? ""),
+      rootCause: String(el.RootCause ?? ""),
+      isPublished: String(el.IsPublished ?? "true").toLowerCase() !== "false",
+      coordinateMode: String(el.CoordinateMode ?? pkg.CoordinateMode ?? "Shared") === "ProjectInternal" ? "ProjectInternal" : "Shared",
+      pinMetersX: numOrUndefined(el.PinMetersX),
+      pinMetersY: numOrUndefined(el.PinMetersY),
+      pinMetersZ: numOrUndefined(el.PinMetersZ),
+      elementRefs,
+      images,
+      timeline,
+      createdBy: String(el.CreatedBy ?? ""),
+      updatedBy: String(el.UpdatedBy ?? ""),
+      updatedAtUtc: String(el.UpdatedAtUtc ?? new Date().toISOString()),
+    };
+
+    const match = autoMatchIssueToRoom(issueDraft, floors, rooms);
+    issueDraft.floorId = match.floorId;
+    issueDraft.roomId = match.roomId;
+    issueDraft.pin2dXPct = match.xPct;
+    issueDraft.pin2dYPct = match.yPct;
+
+    issues.push(issueDraft);
+  }
+
+  return {
+    summary: {
+      packageId: String(pkg.PackageId ?? ""),
+      sourceModelName: String(pkg.SourceModelName ?? ""),
+      sourceHostApp: String(pkg.SourceHostApp ?? "Navisworks"),
+      coordinateMode: String(pkg.CoordinateMode ?? "Shared") === "ProjectInternal" ? "ProjectInternal" : "Shared",
+      issueCount: issues.length,
+      imageCount: totalImages,
+      beforeCount,
+      afterCount,
+      teamMemberCount: teamMembers.length,
+      tombstoneCount: tombstones.length,
+    },
+    issues,
+    teamMembers,
+  };
+}

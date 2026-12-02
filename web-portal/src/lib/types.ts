@@ -1,0 +1,134 @@
+import type { RoomCheckItem, RoomPoint, RoomReview } from "./room-core";
+
+export type IssueStatus = "Open" | "InProgress" | "Pending" | "InReview" | "Closed";
+export type IssuePriority = "Low" | "Normal" | "High" | "Critical";
+export type ImageRole = "" | "Before" | "After";
+export type RoomClearanceStatus = "Pending" | "In Review" | "Hold" | "Cleared";
+export type ViewerTrack = "ifc_frag" | "aps_nwd";
+
+export interface PlanCalibration {
+  /** Floor-plan % X when PinMeters = (x0Meters, y0Meters) */
+  originPctX: number;
+  /** Floor-plan % Y when PinMeters = (x0Meters, y0Meters) */
+  originPctY: number;
+  x0Meters: number;
+  y0Meters: number;
+  /** Percentage of plan width per meter (+X Right) */
+  pctPerMeterX: number;
+  /** Percentage of plan height per meter (negative for Z-Up top-down Y inversion) */
+  pctPerMeterY: number;
+}
+
+export interface ProjectSummary {
+  id: string;
+  projectCode: string;
+  projectName: string;
+  client: string;
+  status: string;
+  channelId?: string;
+}
+
+export interface FloorModel {
+  id: string;
+  buildingId: string;
+  floorCode: string;
+  floorName: string;
+  elevationMeters?: number;
+  planCalibration?: PlanCalibration;
+  viewerTrack: ViewerTrack;
+  modelAssetName: string;
+}
+
+export interface RoomModel {
+  id: string;
+  floorId: string;
+  code: string;
+  roomName: string;
+  zone: string;
+  color: string;
+  polygons: RoomPoint[][];
+  manualStatus: RoomClearanceStatus;
+  areaSqm?: number;
+  gridLine?: string;
+  checkItems: RoomCheckItem[];
+  review?: RoomReview;
+}
+
+export interface IssueImageEntry {
+  id: string;
+  imageRole: ImageRole;
+  displayOrder: number;
+  createdAtUtc: string;
+  dataUrl?: string;
+  caption?: string;
+}
+
+export interface IssueTimelineEntry {
+  id: string;
+  kind: "Created" | "StatusChanged" | "CommentAdded" | "Updated";
+  category: "COMMENT" | "STATUS" | "MEDIA" | "UPDATE" | "CREATED";
+  actor: string;
+  occurredAtUtc: string;
+  previousValue?: string;
+  newValue?: string;
+  commentBody?: string;
+  fieldName?: string;
+}
+
+export interface IssueElementRef {
+  role: string;
+  model: string;
+  elementId: number;
+}
+
+export interface BimIssueModel {
+  id: string;
+  displayId: string;
+  title: string;
+  description: string;
+  status: IssueStatus;
+  priority: IssuePriority;
+  assignee: string;
+  watchers: string[];
+  dueDate?: string;
+  level: string;
+  location: string;
+  rootCause: string;
+  isPublished: boolean;
+  coordinateMode: "Shared" | "ProjectInternal";
+  pinMetersX?: number;
+  pinMetersY?: number;
+  pinMetersZ?: number;
+  pin2dXPct?: number;
+  pin2dYPct?: number;
+  floorId?: string;
+  roomId?: string;
+  elementRefs: IssueElementRef[];
+  images: IssueImageEntry[];
+  timeline: IssueTimelineEntry[];
+  createdBy: string;
+  updatedBy: string;
+  updatedAtUtc: string;
+}
+
+export interface TeamMemberModel {
+  displayName: string;
+  email: string;
+  role: string;
+  department: string;
+  disciplineCode: string;
+  isAdmin: boolean;
+}
+
+export interface SyncImportSummary {
+  packageId: string;
+  sourceModelName: string;
+  sourceHostApp: string;
+  coordinateMode: "Shared" | "ProjectInternal";
+  issueCount: number;
+  imageCount: number;
+  beforeCount: number;
+  afterCount: number;
+  teamMemberCount: number;
+  tombstoneCount: number;
+}

@@ -1,4 +1,7 @@
 bin/Release/
 obj/Release/
 graphify-out/
+web-portal/node_modules/
+web-portal/.next/
+web-portal/.env*.local
 
