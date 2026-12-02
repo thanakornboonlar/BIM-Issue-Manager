@@ -10,6 +10,10 @@ export interface FloorScaleData {
   widthM: number;
   aspect: number;
   unit: string;
+  p1?: RoomPoint | null;
+  p2?: RoomPoint | null;
+  refMeters?: number | null;
+  ortho?: boolean;
 }
 
 export interface RoomScheduleData {
@@ -71,6 +75,32 @@ export interface ProjectSummary {
   channelId?: string;
 }
 
+export interface IfcGridAxisLine {
+  id: string;
+  tag: string;
+  axisGroup: "U" | "V" | "W";
+  /** Start and end points in BIM Z-Up meters (X, Y) */
+  p1: { x: number; y: number };
+  p2: { x: number; y: number };
+}
+
+export interface IfcStoreyInfo {
+  expressId: number;
+  name: string;
+  elevationMeters: number;
+}
+
+export interface GeneratedFloorPlanPayload {
+  imageDataUrl: string;
+  elevationMeters: number;
+  cutHeightMeters: number;
+  boundsMeters: { minX: number; maxX: number; minY: number; maxY: number };
+  calibration: PlanCalibration;
+  scale: FloorScaleData;
+  gridAxes: IfcGridAxisLine[];
+  storeyName?: string;
+}
+
 export interface FloorModel {
   id: string;
   buildingId: string;
@@ -79,6 +109,7 @@ export interface FloorModel {
   elevationMeters?: number;
   scale?: FloorScaleData;
   planCalibration?: PlanCalibration;
+  planImageUrl?: string | null;
   viewerTrack: ViewerTrack;
   modelAssetName: string;
   revision?: number;
@@ -95,6 +126,7 @@ export interface RoomModel {
   manualStatus: RoomClearanceStatus;
   areaSqm?: number;
   gridLine?: string;
+  phase?: string;
   checkItems: RoomCheckItem[];
   review?: RoomReview;
   schedule?: RoomScheduleData;
@@ -189,6 +221,8 @@ export interface BuildingWorkspace {
   rooms: RoomModel[];
   issues: BimIssueModel[];
   federatedModels: FederatedModelEntry[];
+  ifcGridAxes?: IfcGridAxisLine[];
+  ifcStoreys?: IfcStoreyInfo[];
   originOffset: OriginOffset;
   uploadedPlanUrl: string | null;
   lastSync: SyncImportSummary | null;

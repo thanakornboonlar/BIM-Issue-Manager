@@ -171,6 +171,9 @@ const bimsyncExporter = loadTsModule("src/lib/bimsync-exporter.ts", { "./types":
 const gasImport = loadTsModule("src/lib/gas-import.ts", { "./room-core": RoomCore, "./types": {} });
 const authRbac = loadTsModule("src/lib/auth-rbac.ts");
 const viewCubeMath = loadTsModule("src/lib/viewcube-math.ts");
+const ifcGridPlan = loadTsModule("src/lib/ifc-grid-plan.ts", { "./types": {} });
+const roomCsvExport = loadTsModule("src/lib/room-csv-export.ts", { "./room-core": RoomCore, "./types": {} });
+const localDb = loadTsModule("src/lib/local-db.ts", { "./types": {}, "./auth-rbac": authRbac });
 
 test("projectMetersToPlanPct returns null for out-of-bounds real-world coordinates instead of clamping to (100,100)", () => {
   const calib = spatialLink.computeTwoPointCalibration(
@@ -569,6 +572,257 @@ test("viewcube-math converts matrixWorldInverse cleanly without scientific notat
   assert.ok(viewCubeMath.VIEWCUBE_DIRECTIONS.WEST.x < 0);
   assert.ok(viewCubeMath.VIEWCUBE_DIRECTIONS.TOP.y > 0.99);
 });
+
+test("ifc-grid-plan extracts millimeter IfcGrid axes with ObjectPlacement and computes calibrated 2D bounds", () => {
+  const IFCGRID = 3009269134;
+  const IFCBUILDINGSTOREY = 3124254112;
+  const IFCSIUNIT = 448429030;
+
+  const lines = new Map([
+    [1, { UnitType: { value: "LENGTHUNIT" }, Name: { value: "METRE" }, Prefix: { value: "MILLI" } }],
+    [10, { LongName: { value: "Level 02" }, Elevation: { value: 3600 } }],
+    [11, { Name: { value: "Level 01" }, Elevation: { value: 0 } }],
+    [20, { Coordinates: [{ value: 1000 }, { value: 2000 }] }],
+    [21, { Location: { value: 20 } }],
+    [22, { RelativePlacement: { value: 21 } }],
+    [30, { Coordinates: [{ value: 0 }, { value: 0 }] }],
+    [31, { Coordinates: [{ value: 0 }, { value: 20000 }] }],
+    [32, { Points: [{ value: 30 }, { value: 31 }] }],
+    [33, { AxisTag: { value: "A" }, AxisCurve: { value: 32 } }],
+    [40, { Coordinates: [{ value: 0 }, { value: 5000 }] }],
+    [41, { Coordinates: [{ value: 15000 }, { value: 5000 }] }],
+    [42, { Points: [{ value: 40 }, { value: 41 }] }],
+    [43, { AxisTag: { value: "1" }, AxisCurve: { value: 42 } }],
+    [50, { ObjectPlacement: { value: 22 }, UAxes: [{ value: 33 }], VAxes: [{ value: 43 }] }],
+  ]);
+
+  const mockIfcApi = {
+    GetLineIDsWithType: (_modelId, type) => {
+      if (type === IFCSIUNIT) return [1];
+      if (type === IFCBUILDINGSTOREY) return [10, 11];
+      if (type === IFCGRID) return [50];
+      return [];
+    },
+    GetLine: (_modelId, id) => lines.get(id) ?? null,
+  };
+
+  const { gridAxes, storeys, unitScale } = ifcGridPlan.extractIfcGridsAndStoreys(mockIfcApi, 0, {
+    IFCGRID,
+    IFCBUILDINGSTOREY,
+    IFCSIUNIT,
+  });
+
+  assert.equal(unitScale, 0.001);
+  assert.equal(storeys.length, 2);
+  assert.equal(storeys[0].name, "Level 01");
+  assert.equal(storeys[0].elevationMeters, 0);
+  assert.equal(storeys[1].name, "Level 02");
+  assert.equal(storeys[1].elevationMeters, 3.6);
+
+  assert.equal(gridAxes.length, 2);
+  assert.equal(gridAxes[0].tag, "A");
+  assert.deepEqual(gridAxes[0].p1, { x: 1, y: 2 });
+  assert.deepEqual(gridAxes[0].p2, { x: 1, y: 22 });
+  assert.equal(gridAxes[1].tag, "1");
+  assert.deepEqual(gridAxes[1].p1, { x: 1, y: 7 });
+  assert.deepEqual(gridAxes[1].p2, { x: 16, y: 7 });
+
+  const { calibration, scale } = ifcGridPlan.computePlanCalibrationFromBounds(
+    { minX: 1, maxX: 16, minY: 2, maxY: 22 },
+    1.613
+  );
+  assert.equal(scale.widthM, 15);
+  assert.equal(scale.ortho, true);
+
+  const projA = ifcGridPlan.projectGridAxisToPlanPct(gridAxes[0], calibration);
+  assert.deepEqual(projA.p1, { xPct: 0, yPct: 100 });
+  assert.deepEqual(projA.p2, { xPct: 0, yPct: 0 });
+});
+
+test("room-csv-export sorts rooms cleanly and builds RFC4180 CSV with UTF-8 BOM", () => {
+  const mkRoom = (id, zone, code, x, y, name, checkStatus = "Passed") => ({
+    id,
+    floorId: "fl-1",
+    code,
+    roomName: name,
+    zone,
+    color: "#0F6CBD",
+    polygons: [[{ x, y }, { x: x + 10, y }, { x: x + 10, y: y + 8 }, { x, y: y + 8 }]],
+    manualStatus: "Pending",
+    areaSqm: 24.5,
+    gridLine: "A-B / 1-2",
+    phase: "Phase 1",
+    checkItems: [{ id: "c1", text: "HVAC", status: checkStatus, note: "Verified" }],
+  });
+
+  const rBottom = mkRoom("r1", "Zone A", "RM-102", 10, 40, "X-Ray");
+  const rTopRight = mkRoom("r2", "Zone B", "RM-103", 50, 10, "CT Room");
+  const rTopLeft = mkRoom("r3", "Zone A", "RM-101", 10, 10, 'Room "A", Special');
+
+  const topDown = roomCsvExport.sortRoomsTopToBottom([rBottom, rTopRight, rTopLeft]);
+  assert.deepEqual(topDown.map((r) => r.code), ["RM-101", "RM-103", "RM-102"]);
+
+  const byZone = roomCsvExport.sortRoomsByZone([rBottom, rTopRight, rTopLeft]);
+  assert.deepEqual(byZone.map((r) => r.code), ["RM-101", "RM-102", "RM-103"]);
+
+  const csv = roomCsvExport.buildRoomsCsv([
+    { projectCode: "HOSP-01", buildingCode: "BLD-A", floorName: "Level 01", room: rTopLeft },
+  ]);
+  assert.ok(csv.startsWith("\uFEFFProject,Building,Floor,Zone,Code,RoomName,AreaSqm,GridLine,Phase,Status,ChecklistSummary"));
+  assert.ok(csv.includes('"Room ""A"", Special"'));
+  assert.ok(csv.includes("24.5"));
+});
+
+test("local-db persists, validates, measures stats, and clears workspace snapshots across reloads", async () => {
+  const mem = localDb.createMemoryKvAdapter();
+
+  const snapshot = localDb.buildWorkspaceSnapshot({
+    savedAtUtc: "2026-12-02T14:00:00.000Z",
+    projects: [
+      {
+        id: "proj-1",
+        projectCode: "PRJ-01",
+        projectName: "Hospital Wing",
+        client: "MOH",
+        status: "Active",
+        teamMembers: [],
+        createdAtUtc: "2026-12-01T00:00:00Z",
+        updatedAtUtc: "2026-12-02T14:00:00Z",
+        buildings: [
+          {
+            id: "bld-1",
+            buildingCode: "BLD-A",
+            buildingName: "Main Tower",
+            floors: [
+              {
+                id: "fl-1",
+                buildingId: "bld-1",
+                floorCode: "L01",
+                floorName: "Level 01",
+                planImageUrl: "data:image/png;base64,iVBORw0KGgo=",
+                viewerTrack: "ifc_frag",
+                modelAssetName: "ARCH.ifc",
+              },
+            ],
+            rooms: [
+              {
+                id: "rm-1",
+                floorId: "fl-1",
+                code: "RM-101",
+                roomName: "OR-01",
+                zone: "Zone A",
+                color: "#0F6CBD",
+                polygons: [[{ x: 10, y: 10 }, { x: 30, y: 10 }, { x: 30, y: 30 }, { x: 10, y: 30 }]],
+                manualStatus: "Pending",
+                areaSqm: 42.5,
+                checkItems: [],
+              },
+            ],
+            issues: [
+              {
+                id: "iss-1",
+                displayId: "ISS-001",
+                title: "Duct clash with beam",
+                status: "Open",
+                priority: "High",
+                assignee: "Thanakorn",
+                reporter: "QA",
+                level: "Level 01",
+                location: "Grid A-1",
+                floorId: "fl-1",
+                roomId: "rm-1",
+                images: [],
+                timeline: [],
+                elementRefs: [],
+                createdAtUtc: "2026-12-01T00:00:00Z",
+                updatedAtUtc: "2026-12-02T00:00:00Z",
+              },
+            ],
+            federatedModels: [],
+            ifcGridAxes: [
+              { id: "g1", tag: "A", axisGroup: "U", p1: { x: 0, y: 0 }, p2: { x: 0, y: 20 } },
+            ],
+            originOffset: { x: 0, y: 0, z: 0, rotDeg: 0 },
+            uploadedPlanUrl: "data:image/png;base64,iVBORw0KGgo=",
+            lastSync: null,
+            isImportedCoordinateMode: false,
+          },
+        ],
+      },
+    ],
+    projectMembers: [
+      {
+        id: "pm-1",
+        projectId: "proj-1",
+        email: "thanakorn.boonlar@gmail.com",
+        displayName: "Thanakorn",
+        providerHint: "Google / Gmail",
+        role: "TeamAdmin",
+        status: "Active",
+      },
+    ],
+    shareLinks: [
+      {
+        id: "sl-1",
+        projectId: "proj-1",
+        token: "tok-1",
+        label: "Guest Review",
+        expiresAtUtc: "2026-12-31T23:59:59Z",
+        isActive: true,
+      },
+    ],
+    superAdminEmails: ["thanakorn.boonlar@gmail.com"],
+    nav: {
+      activeProjectId: "proj-1",
+      activeBuildingId: "bld-1",
+      floorId: "fl-1",
+      selectedRoomId: "rm-1",
+      selectedIssueId: "iss-1",
+      viewLevel: "workspace",
+      wsTab: "plan2d",
+      lang: "th",
+    },
+  });
+
+  const savedOk = await localDb.saveWorkspaceSnapshot(snapshot, mem);
+  assert.equal(savedOk, true);
+
+  const loaded = await localDb.loadWorkspaceSnapshot(mem);
+  assert.ok(loaded);
+  assert.equal(loaded.projects.length, 1);
+  assert.equal(loaded.projects[0].buildings[0].floors[0].planImageUrl, "data:image/png;base64,iVBORw0KGgo=");
+  assert.equal(loaded.projects[0].buildings[0].rooms[0].code, "RM-101");
+  assert.equal(loaded.projects[0].buildings[0].issues[0].displayId, "ISS-001");
+  assert.equal(loaded.projects[0].buildings[0].ifcGridAxes?.length, 1);
+  assert.equal(loaded.projectMembers[0].email, "thanakorn.boonlar@gmail.com");
+  assert.equal(loaded.shareLinks[0].token, "tok-1");
+  assert.equal(loaded.nav.wsTab, "plan2d");
+  assert.equal(loaded.nav.viewLevel, "workspace");
+
+  // Validation rejects corrupt, empty-projects, or mismatched schemaVersion payloads
+  assert.equal(localDb.validateWorkspaceSnapshot(null), null);
+  assert.equal(localDb.validateWorkspaceSnapshot({ ...snapshot, projects: [] }), null);
+  assert.equal(localDb.validateWorkspaceSnapshot({ ...snapshot, schemaVersion: 999 }), null);
+
+  // Stats computation
+  const stats = localDb.computeSnapshotStats(loaded);
+  assert.equal(stats.hasSnapshot, true);
+  assert.equal(stats.projectCount, 1);
+  assert.equal(stats.buildingCount, 1);
+  assert.equal(stats.roomCount, 1);
+  assert.equal(stats.issueCount, 1);
+  assert.ok(stats.approxBytes > 100);
+
+  const emptyStats = localDb.computeSnapshotStats(null);
+  assert.equal(emptyStats.hasSnapshot, false);
+  assert.equal(emptyStats.approxBytes, 0);
+
+  // Clear removes persisted snapshot
+  await localDb.clearWorkspaceSnapshot(mem);
+  const afterClear = await localDb.loadWorkspaceSnapshot(mem);
+  assert.equal(afterClear, null);
+});
+
 
 
 

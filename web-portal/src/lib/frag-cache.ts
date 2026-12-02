@@ -79,6 +79,49 @@ export async function clearOldFragVersions(modelKey: string, activeHash: string)
   });
 }
 
+export async function listCachedFrags(): Promise<
+  Array<{ fileHash: string; modelKey: string; name: string; sizeBytes: number; cachedAtUtc: string }>
+> {
+  const db = await openCacheDb();
+  if (!db) return [];
+  return new Promise((resolve) => {
+    try {
+      const tx = db.transaction(STORE_NAME, "readonly");
+      const req = tx.objectStore(STORE_NAME).getAll();
+      req.onsuccess = () => {
+        const rows = Array.isArray(req.result) ? (req.result as CachedFragEntry[]) : [];
+        resolve(
+          rows.map((r) => ({
+            fileHash: r.fileHash,
+            modelKey: r.modelKey,
+            name: r.name,
+            sizeBytes: r.sizeBytes,
+            cachedAtUtc: r.cachedAtUtc,
+          }))
+        );
+      };
+      req.onerror = () => resolve([]);
+    } catch {
+      resolve([]);
+    }
+  });
+}
+
+export async function clearAllCachedFrags(): Promise<void> {
+  const db = await openCacheDb();
+  if (!db) return;
+  await new Promise<void>((resolve) => {
+    try {
+      const tx = db.transaction(STORE_NAME, "readwrite");
+      tx.objectStore(STORE_NAME).clear();
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => resolve();
+    } catch {
+      resolve();
+    }
+  });
+}
+
 export async function computeSha256Hex(buffer: ArrayBuffer): Promise<string> {
   if (typeof crypto !== "undefined" && crypto.subtle) {
     const digest = await crypto.subtle.digest("SHA-256", buffer);

@@ -1,19 +1,33 @@
 "use client";
 
 import dynamic from "next/dynamic";
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { DEMO_FLOORS, DEMO_ISSUES, DEMO_PROJECT, DEMO_ROOMS, DEMO_TEAM } from "@/lib/demo-data";
 import { DEFAULT_ORIGIN_OFFSET } from "@/lib/coord-3d";
 import { exportBimsyncArchive } from "@/lib/bimsync-exporter";
 import { parseBimsyncArchive } from "@/lib/bimsync-parser";
+import { clearAllCachedFrags, listCachedFrags } from "@/lib/frag-cache";
 import { parseGasRoomPlannerJson } from "@/lib/gas-import";
+import { DEFAULT_DEMO_GRID_AXES, DEFAULT_DEMO_STOREYS } from "@/lib/ifc-grid-plan";
+import {
+  buildWorkspaceSnapshot,
+  clearWorkspaceSnapshot,
+  computeSnapshotStats,
+  loadWorkspaceSnapshot,
+  saveWorkspaceSnapshot,
+  type LocalDbStats,
+} from "@/lib/local-db";
+import { buildRoomsCsv, sortRoomsByZone, sortRoomsTopToBottom } from "@/lib/room-csv-export";
 import RoomCore, { type RoomCheckItem, type RoomPoint } from "@/lib/room-core";
 import { computeEffectiveRoomStatus } from "@/lib/spatial-link";
 import type {
   BuildingWorkspace,
   FederatedModelEntry,
   FloorScaleData,
+  GeneratedFloorPlanPayload,
   IfcElementIndexEntry,
+  IfcGridAxisLine,
+  IfcStoreyInfo,
   IssueStatus,
   ProjectWorkspace,
   RoomModel,
@@ -163,6 +177,17 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
   const [activeRoomCutId, setActiveRoomCutId] = useState<string | null>(null);
   const [newCheckText, setNewCheckText] = useState("");
   const [syncError, setSyncError] = useState("");
+  const [multiPartTargetRoomId, setMultiPartTargetRoomId] = useState<string | null>(null);
+  const [manualAreaInput, setManualAreaInput] = useState("");
+  const [historyVersion, setHistoryVersion] = useState(0);
+  const floorHistoryRef = useRef<
+    Record<string, { undo: Array<{ rooms: RoomModel[]; floors: BuildingWorkspace["floors"] }>; redo: Array<{ rooms: RoomModel[]; floors: BuildingWorkspace["floors"] }> }>
+  >({});
+  const [localDbHydrated, setLocalDbHydrated] = useState(false);
+  const [localDbStatus, setLocalDbStatus] = useState<"loading" | "idle" | "saving" | "saved" | "error">("loading");
+  const [localDbStats, setLocalDbStats] = useState<LocalDbStats | null>(null);
+  const [cachedModelCount, setCachedModelCount] = useState(0);
+  const [localDbMenuOpen, setLocalDbMenuOpen] = useState(false);
 
   const accessibleProjects = useMemo(
     () => filterAccessibleProjects(projects, authUser, projectMembers, isReadOnly),
@@ -219,7 +244,13 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
   const teamMembers = activeProject.teamMembers;
 
   useEffect(() => {
-    if (typeof window === "undefined") return;
+    if (typeof window === "undefined") {
+      setLocalDbHydrated(true);
+      setLocalDbStatus("idle");
+      return;
+    }
+
+    let cancelled = false;
     const params = new URLSearchParams(window.location.search);
     if (params.get("mode") === "view") {
       setIsReadOnly(true);
@@ -228,17 +259,191 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
     const pBld = params.get("building");
     const pTab = params.get("tab");
 
-    if (pProj) setActiveProjectId(pProj);
-    if (pBld) setActiveBuildingId(pBld);
-    if (pTab && ["plan2d", "view3d", "schedule", "report", "sync"].includes(pTab)) {
-      setWsTab(pTab as typeof wsTab);
-    }
-    if (pProj && pBld) {
-      setViewLevel("workspace");
-    } else if (pProj) {
-      setViewLevel("buildings");
-    }
+    (async () => {
+      try {
+        const [snap, frags] = await Promise.all([loadWorkspaceSnapshot(), listCachedFrags()]);
+        if (cancelled) return;
+        setCachedModelCount(frags.length);
+
+        if (snap) {
+          setProjects(snap.projects);
+          if (snap.projectMembers.length > 0) setProjectMembers(snap.projectMembers);
+          if (snap.shareLinks.length > 0) setShareLinks(snap.shareLinks);
+          if (snap.superAdminEmails.length > 0) setSuperAdminEmails(snap.superAdminEmails);
+
+          const targetProjId = pProj || snap.nav.activeProjectId;
+          const resolvedProj = snap.projects.find((p) => p.id === targetProjId) ?? snap.projects[0];
+          const targetBldId = pBld || snap.nav.activeBuildingId;
+          const resolvedBld =
+            resolvedProj?.buildings.find((b) => b.id === targetBldId) ?? resolvedProj?.buildings[0];
+
+          if (resolvedProj) setActiveProjectId(resolvedProj.id);
+          if (resolvedBld) {
+            setActiveBuildingId(resolvedBld.id);
+            const hasFloor =
+              snap.nav.floorId === "__all__" ||
+              resolvedBld.floors.some((f) => f.id === snap.nav.floorId);
+            setFloorId(hasFloor ? snap.nav.floorId : resolvedBld.floors[0]?.id ?? "__all__");
+            const hasRoom = resolvedBld.rooms.some((r) => r.id === snap.nav.selectedRoomId);
+            setSelectedRoomId(hasRoom ? snap.nav.selectedRoomId : resolvedBld.rooms[0]?.id ?? "");
+            const hasIssue = resolvedBld.issues.some((i) => i.id === snap.nav.selectedIssueId);
+            setSelectedIssueId(hasIssue ? snap.nav.selectedIssueId : resolvedBld.issues[0]?.id ?? "");
+          }
+
+          if (pProj && pBld) {
+            setViewLevel("workspace");
+          } else if (pProj) {
+            setViewLevel("buildings");
+          } else {
+            setViewLevel(snap.nav.viewLevel);
+          }
+
+          if (pTab && ["plan2d", "view3d", "schedule", "report", "sync"].includes(pTab)) {
+            setWsTab(pTab as typeof wsTab);
+          } else {
+            setWsTab(snap.nav.wsTab);
+          }
+
+          setLang(snap.nav.lang);
+          setLocalDbStats(computeSnapshotStats(snap));
+          setLocalDbStatus("saved");
+        } else {
+          if (pProj) setActiveProjectId(pProj);
+          if (pBld) setActiveBuildingId(pBld);
+          if (pTab && ["plan2d", "view3d", "schedule", "report", "sync"].includes(pTab)) {
+            setWsTab(pTab as typeof wsTab);
+          }
+          if (pProj && pBld) {
+            setViewLevel("workspace");
+          } else if (pProj) {
+            setViewLevel("buildings");
+          }
+          setLocalDbStatus("idle");
+        }
+      } catch {
+        if (!cancelled) setLocalDbStatus("error");
+      } finally {
+        if (!cancelled) setLocalDbHydrated(true);
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
   }, []);
+
+  const persistCurrentSnapshotNow = useCallback(async () => {
+    if (isReadOnly) return;
+    setLocalDbStatus("saving");
+    try {
+      const snap = buildWorkspaceSnapshot({
+        projects,
+        projectMembers,
+        shareLinks,
+        superAdminEmails,
+        nav: {
+          activeProjectId,
+          activeBuildingId,
+          floorId,
+          selectedRoomId,
+          selectedIssueId,
+          viewLevel,
+          wsTab,
+          lang,
+        },
+      });
+      const ok = await saveWorkspaceSnapshot(snap);
+      const frags = await listCachedFrags();
+      setCachedModelCount(frags.length);
+      if (ok) {
+        setLocalDbStats(computeSnapshotStats(snap));
+        setLocalDbStatus("saved");
+      } else {
+        setLocalDbStatus("error");
+      }
+    } catch {
+      setLocalDbStatus("error");
+    }
+  }, [
+    isReadOnly,
+    projects,
+    projectMembers,
+    shareLinks,
+    superAdminEmails,
+    activeProjectId,
+    activeBuildingId,
+    floorId,
+    selectedRoomId,
+    selectedIssueId,
+    viewLevel,
+    wsTab,
+    lang,
+  ]);
+
+  useEffect(() => {
+    if (!localDbHydrated || isReadOnly) return;
+    setLocalDbStatus("saving");
+    const timer = window.setTimeout(() => {
+      void persistCurrentSnapshotNow();
+    }, 450);
+    return () => window.clearTimeout(timer);
+  }, [
+    localDbHydrated,
+    isReadOnly,
+    projects,
+    projectMembers,
+    shareLinks,
+    superAdminEmails,
+    activeProjectId,
+    activeBuildingId,
+    floorId,
+    selectedRoomId,
+    selectedIssueId,
+    viewLevel,
+    wsTab,
+    lang,
+    persistCurrentSnapshotNow,
+  ]);
+
+  const handleResetLocalDb = async () => {
+    if (typeof window !== "undefined") {
+      const ok = window.confirm(
+        isTH
+          ? "ต้องการล้างข้อมูลที่บันทึกไว้ใน IndexedDB (โปรเจกต์ ห้อง แปลน 2D Issues และโมเดล 3D IFC) แล้วรีเซ็ตกลับเป็นข้อมูล Demo เริ่มต้นหรือไม่?"
+          : "Clear all local IndexedDB workspace data (projects, rooms, 2D plans, issues, cached 3D IFCs) and reset to Demo data?"
+      );
+      if (!ok) return;
+    }
+    setLocalDbMenuOpen(false);
+    setUserMenuOpen(false);
+    await clearWorkspaceSnapshot();
+    await clearAllCachedFrags();
+    setProjects(createInitialProjects());
+    setProjectMembers(createInitialProjectMembers(DEMO_PROJECT.id));
+    setShareLinks([
+      {
+        id: "sl-demo-1",
+        projectId: DEMO_PROJECT.id,
+        token: "hb02-view-demo",
+        label: "Weekly Coordination Review (Read-Only)",
+        expiresAtUtc: "2026-12-31T23:59:59Z",
+        isActive: true,
+      },
+    ]);
+    setSuperAdminEmails([...BUILTIN_SUPER_ADMIN_EMAILS]);
+    floorHistoryRef.current = {};
+    setHistoryVersion((v) => v + 1);
+    setActiveProjectId(DEMO_PROJECT.id);
+    setActiveBuildingId("bld-main");
+    setFloorId(DEMO_FLOORS[0].id);
+    setSelectedRoomId(DEMO_ROOMS[0].id);
+    setSelectedIssueId(DEMO_ISSUES[0].id);
+    setViewLevel("hub");
+    setWsTab("plan2d");
+    setCachedModelCount(0);
+    setLocalDbStats(null);
+    setLocalDbStatus("idle");
+  };
 
   // Hydrate Supabase Auth session + Option A Super Admin / Project Memberships
   useEffect(() => {
@@ -437,6 +642,13 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
 
   const selectedRoom = floorRooms.find((r) => r.id === selectedRoomId) ?? floorRooms[0] ?? null;
   const selectedIssue = issues.find((i) => i.id === selectedIssueId) ?? visibleIssues[0] ?? issues[0] ?? null;
+
+  useEffect(() => {
+    const manual = selectedRoom?.area && typeof selectedRoom.area === "object"
+      ? (selectedRoom.area as { manualSqm?: unknown }).manualSqm
+      : null;
+    setManualAreaInput(manual != null ? String(manual) : "");
+  }, [selectedRoom?.id, selectedRoom?.area]);
 
   const handleImportBimsync = async (
     e: React.ChangeEvent<HTMLInputElement>,
@@ -977,9 +1189,14 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
     const reader = new FileReader();
     reader.onload = () => {
       if (typeof reader.result === "string") {
+        const imgData = reader.result;
+        const targetFlId = activeFloor?.id;
         updateBuilding(activeProject.id, activeBuilding.id, (b) => ({
           ...b,
-          uploadedPlanUrl: reader.result as string,
+          uploadedPlanUrl: imgData,
+          floors: targetFlId
+            ? b.floors.map((f) => (f.id === targetFlId ? { ...f, planImageUrl: imgData } : f))
+            : b.floors,
         }));
       }
     };
@@ -1075,16 +1292,139 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
     }));
   };
 
-  const handleUpdateRoomPolygons = (roomId: string, polygons: RoomPoint[][], areaSqm?: number) => {
-    if (!activeBuilding) return;
+  const getBuildingHistory = (buildingId: string) => {
+    if (!floorHistoryRef.current[buildingId]) {
+      floorHistoryRef.current[buildingId] = { undo: [], redo: [] };
+    }
+    return floorHistoryRef.current[buildingId];
+  };
+
+  const pushFloorUndo = (building: BuildingWorkspace) => {
+    const hist = getBuildingHistory(building.id);
+    const snap = JSON.parse(
+      JSON.stringify({ rooms: building.rooms, floors: building.floors })
+    ) as { rooms: RoomModel[]; floors: BuildingWorkspace["floors"] };
+    hist.undo.push(snap);
+    if (hist.undo.length > 50) hist.undo.shift();
+    hist.redo = [];
+    setHistoryVersion((v) => v + 1);
+  };
+
+  const canUndoFloor = useMemo(() => {
+    if (!activeBuilding) return false;
+    void historyVersion;
+    return (floorHistoryRef.current[activeBuilding.id]?.undo.length ?? 0) > 0;
+  }, [activeBuilding, historyVersion]);
+
+  const canRedoFloor = useMemo(() => {
+    if (!activeBuilding) return false;
+    void historyVersion;
+    return (floorHistoryRef.current[activeBuilding.id]?.redo.length ?? 0) > 0;
+  }, [activeBuilding, historyVersion]);
+
+  const handleUndoFloor = useCallback(() => {
+    if (!activeBuilding || effectiveReadOnly) return;
+    const hist = floorHistoryRef.current[activeBuilding.id];
+    if (!hist || hist.undo.length === 0) return;
+    const prev = hist.undo.pop()!;
+    const currentSnap = JSON.parse(
+      JSON.stringify({ rooms: activeBuilding.rooms, floors: activeBuilding.floors })
+    ) as { rooms: RoomModel[]; floors: BuildingWorkspace["floors"] };
+    hist.redo.push(currentSnap);
     updateBuilding(activeProject.id, activeBuilding.id, (b) => ({
       ...b,
-      rooms: b.rooms.map((r) => (r.id === roomId ? { ...r, polygons, areaSqm: areaSqm ?? r.areaSqm } : r)),
+      rooms: prev.rooms,
+      floors: prev.floors,
+    }));
+    setHistoryVersion((v) => v + 1);
+  }, [activeBuilding, activeProject?.id, effectiveReadOnly]);
+
+  const handleRedoFloor = useCallback(() => {
+    if (!activeBuilding || effectiveReadOnly) return;
+    const hist = floorHistoryRef.current[activeBuilding.id];
+    if (!hist || hist.redo.length === 0) return;
+    const next = hist.redo.pop()!;
+    const currentSnap = JSON.parse(
+      JSON.stringify({ rooms: activeBuilding.rooms, floors: activeBuilding.floors })
+    ) as { rooms: RoomModel[]; floors: BuildingWorkspace["floors"] };
+    hist.undo.push(currentSnap);
+    updateBuilding(activeProject.id, activeBuilding.id, (b) => ({
+      ...b,
+      rooms: next.rooms,
+      floors: next.floors,
+    }));
+    setHistoryVersion((v) => v + 1);
+  }, [activeBuilding, activeProject?.id, effectiveReadOnly]);
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const onKeyDown = (ev: KeyboardEvent) => {
+      if (viewLevel !== "workspace" || wsTab !== "plan2d" || effectiveReadOnly) return;
+      const target = ev.target as HTMLElement | null;
+      const tag = target?.tagName?.toLowerCase();
+      if (tag === "input" || tag === "textarea" || tag === "select" || target?.isContentEditable) {
+        return;
+      }
+      if ((ev.ctrlKey || ev.metaKey) && !ev.altKey) {
+        const key = ev.key.toLowerCase();
+        if (key === "z" && !ev.shiftKey) {
+          ev.preventDefault();
+          handleUndoFloor();
+        } else if (key === "y" || (key === "z" && ev.shiftKey)) {
+          ev.preventDefault();
+          handleRedoFloor();
+        }
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [viewLevel, wsTab, effectiveReadOnly, handleUndoFloor, handleRedoFloor]);
+
+  const computeAreaWithFallback = (
+    room: RoomModel,
+    polygons: RoomPoint[][],
+    scale: FloorScaleData | undefined,
+    explicitAreaSqm?: number
+  ) => {
+    if (typeof explicitAreaSqm === "number" && Number.isFinite(explicitAreaSqm)) {
+      return Number(explicitAreaSqm.toFixed(2));
+    }
+    try {
+      const m = RoomCore.roomMetrics({ polygons, area: room.area }, scale ?? null);
+      if (m.areaSqm != null && Number.isFinite(m.areaSqm)) {
+        return Number(m.areaSqm.toFixed(2));
+      }
+    } catch {
+      // ignore invalid polygon
+    }
+    return room.areaSqm;
+  };
+
+  const handleUpdateRoomPolygons = (
+    roomId: string,
+    polygons: RoomPoint[][],
+    areaSqm?: number,
+    recordUndo = true
+  ) => {
+    if (!activeBuilding || effectiveReadOnly) return;
+    if (recordUndo) pushFloorUndo(activeBuilding);
+    updateBuilding(activeProject.id, activeBuilding.id, (b) => ({
+      ...b,
+      rooms: b.rooms.map((r) => {
+        if (r.id !== roomId) return r;
+        const flScale = b.floors.find((f) => f.id === r.floorId)?.scale;
+        return {
+          ...r,
+          polygons,
+          areaSqm: computeAreaWithFallback(r, polygons, flScale, areaSqm),
+        };
+      }),
     }));
   };
 
   const handleAddRoom = (room: RoomModel) => {
-    if (!activeBuilding) return;
+    if (!activeBuilding || effectiveReadOnly) return;
+    pushFloorUndo(activeBuilding);
     updateBuilding(activeProject.id, activeBuilding.id, (b) => ({
       ...b,
       rooms: [...b.rooms, room],
@@ -1093,25 +1433,262 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
     setDrawerMode("room");
   };
 
+  const handleFinishAddRoomPart = (roomId: string, ring: RoomPoint[]) => {
+    if (!activeBuilding || effectiveReadOnly || ring.length < 3) {
+      setMultiPartTargetRoomId(null);
+      return;
+    }
+    pushFloorUndo(activeBuilding);
+    updateBuilding(activeProject.id, activeBuilding.id, (b) => ({
+      ...b,
+      rooms: b.rooms.map((r) => {
+        if (r.id !== roomId) return r;
+        const nextPolygons = [...(r.polygons ?? []), ring];
+        const flScale = b.floors.find((f) => f.id === r.floorId)?.scale;
+        return {
+          ...r,
+          polygons: nextPolygons,
+          areaSqm: computeAreaWithFallback(r, nextPolygons, flScale),
+        };
+      }),
+    }));
+    setMultiPartTargetRoomId(null);
+  };
+
+  const handleRemoveRoomPart = (roomId: string, partIndex: number) => {
+    if (!activeBuilding || effectiveReadOnly) return;
+    const room = activeBuilding.rooms.find((r) => r.id === roomId);
+    if (!room || (room.polygons?.length ?? 0) <= 1) return;
+    pushFloorUndo(activeBuilding);
+    updateBuilding(activeProject.id, activeBuilding.id, (b) => ({
+      ...b,
+      rooms: b.rooms.map((r) => {
+        if (r.id !== roomId) return r;
+        const nextPolygons = r.polygons.filter((_, idx) => idx !== partIndex);
+        const flScale = b.floors.find((f) => f.id === r.floorId)?.scale;
+        return {
+          ...r,
+          polygons: nextPolygons,
+          areaSqm: computeAreaWithFallback(r, nextPolygons, flScale),
+        };
+      }),
+    }));
+  };
+
+  const handleUpdateRoomMeta = (
+    roomId: string,
+    patch: Partial<RoomModel>,
+    recordUndo = false
+  ) => {
+    if (!activeBuilding || effectiveReadOnly) return;
+    if (recordUndo) pushFloorUndo(activeBuilding);
+    updateBuilding(activeProject.id, activeBuilding.id, (b) => ({
+      ...b,
+      rooms: b.rooms.map((r) => (r.id === roomId ? { ...r, ...patch } : r)),
+    }));
+  };
+
+  const handleDeleteRoom = (roomId: string) => {
+    if (!activeBuilding || effectiveReadOnly) return;
+    pushFloorUndo(activeBuilding);
+    const remaining = activeBuilding.rooms.filter((r) => r.id !== roomId);
+    updateBuilding(activeProject.id, activeBuilding.id, (b) => ({
+      ...b,
+      rooms: b.rooms.filter((r) => r.id !== roomId),
+    }));
+    if (multiPartTargetRoomId === roomId) setMultiPartTargetRoomId(null);
+    if (selectedRoomId === roomId) {
+      const nextOnFloor = remaining.find((r) => r.floorId === floorId) ?? remaining[0];
+      setSelectedRoomId(nextOnFloor?.id ?? "");
+    }
+  };
+
+  const handleApplyManualArea = (roomId: string, rawVal?: string) => {
+    if (!activeBuilding || effectiveReadOnly) return;
+    const str = (rawVal ?? manualAreaInput).trim();
+    pushFloorUndo(activeBuilding);
+    updateBuilding(activeProject.id, activeBuilding.id, (b) => ({
+      ...b,
+      rooms: b.rooms.map((r) => {
+        if (r.id !== roomId) return r;
+        const flScale = b.floors.find((f) => f.id === r.floorId)?.scale;
+        if (!str) {
+          const nextArea = { ...(r.area ?? {}) };
+          delete nextArea.manualSqm;
+          let autoSqm: number | undefined = undefined;
+          try {
+            const m = RoomCore.roomMetrics({ polygons: r.polygons, area: nextArea }, flScale ?? null);
+            if (m.areaSqm != null && Number.isFinite(m.areaSqm)) autoSqm = Number(m.areaSqm.toFixed(2));
+          } catch {
+            // ignore
+          }
+          return { ...r, area: nextArea, areaSqm: autoSqm };
+        }
+        const parsed = Number.parseFloat(str);
+        if (!Number.isFinite(parsed) || parsed <= 0) return r;
+        const rounded = Number(parsed.toFixed(2));
+        return {
+          ...r,
+          area: { ...(r.area ?? {}), manualSqm: rounded },
+          areaSqm: rounded,
+        };
+      }),
+    }));
+  };
+
   const handleUpdateFloorScale = (targetFloorId: string, scale: FloorScaleData) => {
-    if (!activeBuilding) return;
+    if (!activeBuilding || effectiveReadOnly) return;
+    pushFloorUndo(activeBuilding);
     updateBuilding(activeProject.id, activeBuilding.id, (b) => ({
       ...b,
       floors: b.floors.map((f) => (f.id === targetFloorId ? { ...f, scale } : f)),
       rooms: b.rooms.map((r) => {
         if (r.floorId !== targetFloorId) return r;
-        try {
-          const metrics = RoomCore.roomMetrics({ polygons: r.polygons, area: r.area }, scale);
-          return metrics.areaSqm != null ? { ...r, areaSqm: Number(metrics.areaSqm.toFixed(2)) } : r;
-        } catch {
-          return r;
-        }
+        return {
+          ...r,
+          areaSqm: computeAreaWithFallback(r, r.polygons, scale),
+        };
       }),
     }));
   };
 
+  const handleClearFloorScale = (targetFloorId: string) => {
+    if (!activeBuilding || effectiveReadOnly) return;
+    pushFloorUndo(activeBuilding);
+    updateBuilding(activeProject.id, activeBuilding.id, (b) => ({
+      ...b,
+      floors: b.floors.map((f) => (f.id === targetFloorId ? { ...f, scale: undefined } : f)),
+      rooms: b.rooms.map((r) => {
+        if (r.floorId !== targetFloorId) return r;
+        const manual = r.area && typeof r.area.manualSqm === "number" ? r.area.manualSqm : undefined;
+        return { ...r, areaSqm: manual };
+      }),
+    }));
+  };
+
+  const handleSortRooms = (mode: "topToBottom" | "byZone") => {
+    if (!activeBuilding || effectiveReadOnly) return;
+    pushFloorUndo(activeBuilding);
+    updateBuilding(activeProject.id, activeBuilding.id, (b) => {
+      const targetRooms =
+        floorId === "__all__" ? b.rooms : b.rooms.filter((r) => r.floorId === floorId);
+      const otherRooms =
+        floorId === "__all__" ? [] : b.rooms.filter((r) => r.floorId !== floorId);
+      const sorted = mode === "byZone" ? sortRoomsByZone(targetRooms) : sortRoomsTopToBottom(targetRooms);
+      return { ...b, rooms: [...otherRooms, ...sorted] };
+    });
+  };
+
+  const handleExportRoomsCsv = (scope: "floor" | "building" | "project") => {
+    if (!activeBuilding || typeof window === "undefined") return;
+    const rows: Array<{
+      projectCode: string;
+      buildingCode: string;
+      floorName: string;
+      room: RoomModel;
+      scale?: FloorScaleData;
+    }> = [];
+
+    if (scope === "project") {
+      for (const bld of activeProject.buildings) {
+        const flMap = new Map(bld.floors.map((fl) => [fl.id, fl]));
+        for (const r of bld.rooms) {
+          const fl = flMap.get(r.floorId);
+          rows.push({
+            projectCode: activeProject.projectCode,
+            buildingCode: bld.buildingCode,
+            floorName: fl?.floorName ?? r.floorId,
+            room: r,
+            scale: fl?.scale,
+          });
+        }
+      }
+    } else {
+      const flMap = new Map(activeBuilding.floors.map((fl) => [fl.id, fl]));
+      const targetRooms =
+        scope === "floor" && floorId !== "__all__"
+          ? activeBuilding.rooms.filter((r) => r.floorId === floorId)
+          : activeBuilding.rooms;
+      for (const r of targetRooms) {
+        const fl = flMap.get(r.floorId);
+        rows.push({
+          projectCode: activeProject.projectCode,
+          buildingCode: activeBuilding.buildingCode,
+          floorName: fl?.floorName ?? r.floorId,
+          room: r,
+          scale: fl?.scale,
+        });
+      }
+    }
+
+    const csv = buildRoomsCsv(rows);
+    const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `rooms-${activeProject.projectCode}-${scope}-${new Date().toISOString().slice(0, 10)}.csv`;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  };
+
+  const handleAddFloor = () => {
+    if (!activeBuilding || effectiveReadOnly) return;
+    const nextNum = activeBuilding.floors.length + 1;
+    const namePrompt =
+      typeof window !== "undefined"
+        ? window.prompt(
+            isTH ? "ชื่อชั้นใหม่ (เช่น ชั้น 03 - L03):" : "New floor name (e.g. Level 03):",
+            `Level ${String(nextNum).padStart(2, "0")}`
+          )
+        : `Level ${String(nextNum).padStart(2, "0")}`;
+    const trimmed = namePrompt?.trim();
+    if (!trimmed) return;
+    pushFloorUndo(activeBuilding);
+    const newFloorId = `fl-${Date.now()}`;
+    const codeMatch = trimmed.match(/[A-Za-z0-9]+/)?.[0] ?? `L${String(nextNum).padStart(2, "0")}`;
+    updateBuilding(activeProject.id, activeBuilding.id, (b) => ({
+      ...b,
+      floors: [
+        ...b.floors,
+        {
+          id: newFloorId,
+          buildingId: b.id,
+          floorCode: codeMatch.toUpperCase().slice(0, 8),
+          floorName: trimmed,
+          viewerTrack: "ifc_frag",
+          modelAssetName: `${codeMatch}.ifc`,
+        },
+      ],
+    }));
+    setFloorId(newFloorId);
+  };
+
+  const handleRenameFloor = (nextName: string) => {
+    if (!activeBuilding || effectiveReadOnly || !activeFloor) return;
+    const trimmed = nextName.trim();
+    if (!trimmed) return;
+    pushFloorUndo(activeBuilding);
+    updateBuilding(activeProject.id, activeBuilding.id, (b) => ({
+      ...b,
+      floors: b.floors.map((f) => (f.id === activeFloor.id ? { ...f, floorName: trimmed } : f)),
+    }));
+  };
+
+  const handleDeleteFloor = () => {
+    if (!activeBuilding || effectiveReadOnly || !activeFloor) return;
+    if (activeBuilding.floors.length <= 1) return;
+    const remainingFloors = activeBuilding.floors.filter((f) => f.id !== activeFloor.id);
+    pushFloorUndo(activeBuilding);
+    updateBuilding(activeProject.id, activeBuilding.id, (b) => ({
+      ...b,
+      floors: remainingFloors,
+      rooms: b.rooms.filter((r) => r.floorId !== activeFloor.id),
+    }));
+    setFloorId(remainingFloors[0]?.id ?? "__all__");
+  };
+
   const handleAddCheckItem = (roomId: string) => {
-    if (!activeBuilding) return;
+    if (!activeBuilding || effectiveReadOnly) return;
     const txt = newCheckText.trim();
     if (!txt) return;
     updateBuilding(activeProject.id, activeBuilding.id, (b) => ({
@@ -1123,7 +1700,15 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
               ...r,
               checkItems: [
                 ...r.checkItems,
-                { id: `chk-${Date.now()}`, text: txt, status: "Pending", assignee: authUser?.displayName || "Thanakorn Boonlar" },
+                {
+                  id: `chk-${Date.now()}`,
+                  text: txt,
+                  status: "Pending",
+                  assignee: authUser?.displayName || "Thanakorn Boonlar",
+                  note: "",
+                  evidence: "",
+                  updatedAt: new Date().toISOString(),
+                },
               ],
             }
       ),
@@ -1132,7 +1717,7 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
   };
 
   const handleCycleCheckStatus = (roomId: string, chkId: string) => {
-    if (!activeBuilding) return;
+    if (!activeBuilding || effectiveReadOnly) return;
     const order: RoomCheckItem["status"][] = ["Pending", "Passed", "Issue", "NA"];
     updateBuilding(activeProject.id, activeBuilding.id, (b) => ({
       ...b,
@@ -1154,6 +1739,113 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
         };
       }),
     }));
+  };
+
+  const handleUpdateCheckItem = (
+    roomId: string,
+    chkId: string,
+    patch: Partial<RoomCheckItem>
+  ) => {
+    if (!activeBuilding || effectiveReadOnly) return;
+    updateBuilding(activeProject.id, activeBuilding.id, (b) => ({
+      ...b,
+      rooms: b.rooms.map((r) =>
+        r.id !== roomId
+          ? r
+          : {
+              ...r,
+              checkItems: r.checkItems.map((c) =>
+                c.id === chkId ? { ...c, ...patch, updatedAt: new Date().toISOString() } : c
+              ),
+            }
+      ),
+    }));
+  };
+
+  const handleDeleteCheckItem = (roomId: string, chkId: string) => {
+    if (!activeBuilding || effectiveReadOnly) return;
+    updateBuilding(activeProject.id, activeBuilding.id, (b) => ({
+      ...b,
+      rooms: b.rooms.map((r) =>
+        r.id !== roomId
+          ? r
+          : { ...r, checkItems: r.checkItems.filter((c) => c.id !== chkId) }
+      ),
+    }));
+  };
+
+  const handleIfcMetadataExtracted = (meta: {
+    gridAxes: IfcGridAxisLine[];
+    storeys: IfcStoreyInfo[];
+  }) => {
+    if (!activeBuilding) return;
+    updateBuilding(activeProject.id, activeBuilding.id, (b) => ({
+      ...b,
+      ifcGridAxes: meta.gridAxes.length > 0 ? meta.gridAxes : b.ifcGridAxes,
+      ifcStoreys: meta.storeys.length > 0 ? meta.storeys : b.ifcStoreys,
+    }));
+  };
+
+  const handleGenerate2dPlanFrom3d = (plan: GeneratedFloorPlanPayload) => {
+    if (!activeBuilding || effectiveReadOnly) return;
+    pushFloorUndo(activeBuilding);
+
+    const existingFloor =
+      (plan.storeyName
+        ? activeBuilding.floors.find(
+            (f) => f.floorName.toLowerCase() === plan.storeyName!.toLowerCase()
+          )
+        : undefined) ??
+      activeFloor ??
+      activeBuilding.floors[0];
+
+    const targetFloorId = existingFloor?.id ?? `fl-ifc-${Date.now()}`;
+
+    updateBuilding(activeProject.id, activeBuilding.id, (b) => {
+      const hasTarget = b.floors.some((f) => f.id === targetFloorId);
+      const nextFloors = hasTarget
+        ? b.floors.map((f) =>
+            f.id === targetFloorId
+              ? {
+                  ...f,
+                  elevationMeters: plan.elevationMeters,
+                  scale: plan.scale,
+                  planCalibration: plan.calibration,
+                  planImageUrl: plan.imageDataUrl,
+                }
+              : f
+          )
+        : [
+            ...b.floors,
+            {
+              id: targetFloorId,
+              buildingId: b.id,
+              floorCode: plan.storeyName?.slice(0, 8).toUpperCase() || "IFC",
+              floorName: plan.storeyName || `Level (${plan.elevationMeters.toFixed(1)}m)`,
+              elevationMeters: plan.elevationMeters,
+              scale: plan.scale,
+              planCalibration: plan.calibration,
+              planImageUrl: plan.imageDataUrl,
+              viewerTrack: "ifc_frag" as const,
+              modelAssetName: "SectionCut.ifc",
+            },
+          ];
+
+      return {
+        ...b,
+        uploadedPlanUrl: plan.imageDataUrl,
+        ifcGridAxes: plan.gridAxes.length > 0 ? plan.gridAxes : b.ifcGridAxes,
+        floors: nextFloors,
+        rooms: b.rooms.map((r) =>
+          r.floorId === targetFloorId
+            ? { ...r, areaSqm: computeAreaWithFallback(r, r.polygons, plan.scale) }
+            : r
+        ),
+      };
+    });
+
+    setFloorId(targetFloorId);
+    setWsTab("plan2d");
   };
 
   const handleRegisterModel = (model: FederatedModelEntry, _entries: IfcElementIndexEntry[]) => {
@@ -1435,13 +2127,145 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
               👥 {isTH ? "สมาชิก" : "Members"}
             </button>
           )}
-          <span
-            className={`hidden rounded-full px-2.5 py-0.5 text-[11px] font-bold xl:inline-block ${
-              supabaseReady ? "bg-bim-successSoft text-bim-success" : "bg-bim-warnSoft text-bim-warn"
-            }`}
-          >
-            {isReadOnly ? "👁 Read-Only Share" : supabaseReady ? "● Supabase Live" : "● Local Preview"}
-          </span>
+          {isReadOnly || supabaseReady ? (
+            <span
+              className={`hidden rounded-full px-2.5 py-0.5 text-[11px] font-bold xl:inline-block ${
+                supabaseReady ? "bg-bim-successSoft text-bim-success" : "bg-bim-warnSoft text-bim-warn"
+              }`}
+            >
+              {isReadOnly ? "👁 Read-Only Share" : "● Supabase Live"}
+            </span>
+          ) : (
+            <div className="relative">
+              <button
+                type="button"
+                onClick={() => setLocalDbMenuOpen((v) => !v)}
+                className={`flex h-8 items-center gap-1.5 rounded-full border px-2.5 text-[11px] font-bold transition-colors ${
+                  localDbStatus === "error"
+                    ? "border-bim-danger/40 bg-bim-dangerSoft text-bim-danger"
+                    : localDbStatus === "saved"
+                      ? "border-bim-success/30 bg-bim-successSoft text-bim-success"
+                      : "border-bim-info/30 bg-bim-infoSoft text-bim-info"
+                }`}
+                title={isTH ? "สถานะฐานข้อมูลจำลอง IndexedDB (Dev Mode)" : "Local IndexedDB Status (Dev Mode)"}
+              >
+                <span>💾 IndexedDB</span>
+                <span className="hidden sm:inline">
+                  ·{" "}
+                  {localDbStatus === "saving"
+                    ? isTH
+                      ? "กำลังบันทึก..."
+                      : "Saving..."
+                    : localDbStatus === "saved"
+                      ? isTH
+                        ? "บันทึกแล้ว"
+                        : "Saved"
+                      : localDbStatus === "error"
+                        ? isTH
+                          ? "บันทึกล้มเหลว"
+                          : "Error"
+                        : isTH
+                          ? "โหมด Dev"
+                          : "Dev Ready"}
+                </span>
+              </button>
+
+              {localDbMenuOpen && (
+                <div className="absolute right-0 top-9 z-40 w-72 overflow-hidden rounded-lg border border-bim-lineStrong bg-bim-surface shadow-lg">
+                  <div className="flex items-center justify-between border-b border-bim-line bg-bim-surfaceAlt px-3 py-2">
+                    <div className="text-xs font-bold text-bim-ink">
+                      {isTH ? "Local IndexedDB Storage (Dev)" : "Local IndexedDB Storage (Dev)"}
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setLocalDbMenuOpen(false)}
+                      className="rounded px-1.5 text-xs font-bold text-bim-ink3 hover:bg-bim-neutralSoft hover:text-bim-ink"
+                    >
+                      ✕
+                    </button>
+                  </div>
+                  <div className="space-y-2 p-3 text-[11px]">
+                    <div className="rounded border border-bim-line bg-bim-surfaceAlt p-2 text-[10.5px] text-bim-ink2">
+                      <div>
+                        DB: <code className="font-semibold text-bim-ink">bim-unified-local-db</code>
+                      </div>
+                      <div>
+                        3D Cache: <code className="font-semibold text-bim-ink">bim-frag-cache</code>
+                      </div>
+                    </div>
+                    <div className="grid grid-cols-2 gap-1.5 text-bim-ink2">
+                      <div className="rounded border border-bim-line bg-bim-surface px-2 py-1">
+                        <div className="text-[9.5px] text-bim-ink3">Projects / Buildings</div>
+                        <div className="font-bold text-bim-ink">
+                          {localDbStats?.projectCount ?? projects.length} /{" "}
+                          {localDbStats?.buildingCount ??
+                            projects.reduce((s, p) => s + p.buildings.length, 0)}
+                        </div>
+                      </div>
+                      <div className="rounded border border-bim-line bg-bim-surface px-2 py-1">
+                        <div className="text-[9.5px] text-bim-ink3">Rooms / Issues</div>
+                        <div className="font-bold text-bim-ink">
+                          {localDbStats?.roomCount ??
+                            projects.reduce(
+                              (s, p) => s + p.buildings.reduce((sb, b) => sb + b.rooms.length, 0),
+                              0
+                            )}{" "}
+                          /{" "}
+                          {localDbStats?.issueCount ??
+                            projects.reduce(
+                              (s, p) => s + p.buildings.reduce((sb, b) => sb + b.issues.length, 0),
+                              0
+                            )}
+                        </div>
+                      </div>
+                      <div className="rounded border border-bim-line bg-bim-surface px-2 py-1">
+                        <div className="text-[9.5px] text-bim-ink3">
+                          {isTH ? "โมเดล 3D IFC แคช" : "Cached 3D IFCs"}
+                        </div>
+                        <div className="font-bold text-bim-ink">{cachedModelCount}</div>
+                      </div>
+                      <div className="rounded border border-bim-line bg-bim-surface px-2 py-1">
+                        <div className="text-[9.5px] text-bim-ink3">
+                          {isTH ? "ขนาด Snapshot" : "Snapshot Size"}
+                        </div>
+                        <div className="font-bold text-bim-ink">
+                          {localDbStats
+                            ? localDbStats.approxBytes >= 1024 * 1024
+                              ? `${(localDbStats.approxBytes / (1024 * 1024)).toFixed(2)} MB`
+                              : `${Math.max(1, Math.round(localDbStats.approxBytes / 1024))} KB`
+                            : "—"}
+                        </div>
+                      </div>
+                    </div>
+                    <div className="text-[10px] text-bim-ink3">
+                      {isTH ? "บันทึกล่าสุด:" : "Last Saved:"}{" "}
+                      {localDbStats?.savedAtUtc
+                        ? new Date(localDbStats.savedAtUtc).toLocaleTimeString()
+                        : isTH
+                          ? "ยังไม่บันทึก"
+                          : "Not yet"}
+                    </div>
+                    <div className="flex gap-1.5 pt-1">
+                      <button
+                        type="button"
+                        onClick={() => void persistCurrentSnapshotNow()}
+                        className="flex-1 rounded border border-bim-brand bg-bim-brandSoft py-1.5 text-[11px] font-bold text-bim-brandDark hover:bg-bim-brand hover:text-white"
+                      >
+                        💾 {isTH ? "บันทึกทันที" : "Save Now"}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => void handleResetLocalDb()}
+                        className="flex-1 rounded border border-bim-danger/40 bg-bim-dangerSoft py-1.5 text-[11px] font-bold text-bim-danger hover:bg-bim-danger hover:text-white"
+                      >
+                        ↺ {isTH ? "รีเซ็ต Demo" : "Reset Demo"}
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
           <button
             type="button"
             onClick={() => setLang(isTH ? "en" : "th")}
@@ -1503,6 +2327,15 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
                       className="flex w-full items-center px-3 py-2 text-left text-xs font-medium text-bim-ink hover:bg-bim-brandSoft hover:text-bim-brandDark"
                     >
                       👥 {isTH ? "จัดการสมาชิก & สิทธิ์" : "Manage Members & Permissions"}
+                    </button>
+                  )}
+                  {!isReadOnly && !supabaseReady && (
+                    <button
+                      type="button"
+                      onClick={() => void handleResetLocalDb()}
+                      className="flex w-full items-center px-3 py-2 text-left text-xs font-medium text-bim-warn hover:bg-bim-warnSoft"
+                    >
+                      ↺ {isTH ? "รีเซ็ตข้อมูล Demo (IndexedDB)" : "Reset Local DB (Demo)"}
                     </button>
                   )}
                   <button
@@ -1665,13 +2498,23 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
                 selectedRoomId={selectedRoom?.id ?? ""}
                 selectedIssueId={selectedIssue?.id ?? ""}
                 onlyOpenPins={onlyOpenPins}
-                uploadedPlanUrl={uploadedPlanUrl}
+                uploadedPlanUrl={activeFloor?.planImageUrl ?? uploadedPlanUrl}
                 planOpacity={planOpacity}
                 lastModelName={lastSync?.sourceModelName}
+                ifcGridAxes={activeBuilding.ifcGridAxes ?? DEFAULT_DEMO_GRID_AXES}
+                canUndo={canUndoFloor}
+                canRedo={canRedoFloor}
+                multiPartTargetRoomId={multiPartTargetRoomId}
                 onToggleOpenPins={() => setOnlyOpenPins(!onlyOpenPins)}
                 onUploadPlanImage={handleUploadPlanImage}
                 onClearPlanImage={() =>
-                  updateBuilding(activeProject.id, activeBuilding.id, (b) => ({ ...b, uploadedPlanUrl: null }))
+                  updateBuilding(activeProject.id, activeBuilding.id, (b) => ({
+                    ...b,
+                    uploadedPlanUrl: null,
+                    floors: activeFloor
+                      ? b.floors.map((f) => (f.id === activeFloor.id ? { ...f, planImageUrl: null } : f))
+                      : b.floors,
+                  }))
                 }
                 onChangePlanOpacity={setPlanOpacity}
                 onSelectRoom={(rmId) => {
@@ -1685,7 +2528,17 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
                 }}
                 onUpdateRoomPolygons={handleUpdateRoomPolygons}
                 onAddRoom={handleAddRoom}
+                onFinishAddRoomPart={handleFinishAddRoomPart}
+                onCancelMultiPart={() => setMultiPartTargetRoomId(null)}
                 onUpdateFloorScale={handleUpdateFloorScale}
+                onClearFloorScale={handleClearFloorScale}
+                onUndo={handleUndoFloor}
+                onRedo={handleRedoFloor}
+                onSortRooms={handleSortRooms}
+                onExportCsv={handleExportRoomsCsv}
+                onAddFloor={handleAddFloor}
+                onRenameFloor={handleRenameFloor}
+                onDeleteFloor={handleDeleteFloor}
                 onOpen3dView={() => setWsTab("view3d")}
                 onCut3dByRoom={(rmId) => {
                   setActiveRoomCutId(rmId);
@@ -1703,6 +2556,8 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
                 activeRoomCutId={activeRoomCutId}
                 originOffset={originOffset}
                 federatedModels={federatedModels}
+                ifcGridAxes={activeBuilding.ifcGridAxes ?? DEFAULT_DEMO_GRID_AXES}
+                ifcStoreys={activeBuilding.ifcStoreys ?? DEFAULT_DEMO_STOREYS}
                 onChangeOriginOffset={(next) =>
                   updateBuilding(activeProject.id, activeBuilding.id, (b) => ({ ...b, originOffset: next }))
                 }
@@ -1715,6 +2570,8 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
                     ),
                   }))
                 }
+                onIfcMetadataExtracted={handleIfcMetadataExtracted}
+                onGenerate2dPlanFrom3d={handleGenerate2dPlanFrom3d}
                 onSelectIssue={(issId) => {
                   setSelectedIssueId(issId);
                   setDrawerMode("issue");
@@ -1823,16 +2680,24 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
                   </>
                 ) : selectedRoom ? (
                   <>
+                    {/* ROOM HEADER + STATUS & VERIFICATION BADGES */}
                     <div>
-                      <div className="mb-1 flex items-center justify-between gap-2">
+                      <div className="mb-1.5 flex items-center justify-between gap-2">
                         <span className="rounded-full bg-bim-brandSoft px-2 py-0.5 text-[10px] font-bold text-bim-brandDark">
                           {selectedRoom.code} · {selectedRoom.zone}
                         </span>
                         {(() => {
                           const ru = computeEffectiveRoomStatus(selectedRoom, issues);
-                          const readyToClear = RoomCore.canClear(selectedRoom);
+                          const readyToClear = RoomCore.canClear({
+                            ...selectedRoom,
+                            checkItems: selectedRoom.checkItems.map((c) => ({
+                              ...c,
+                              note: c.note ?? "",
+                              evidence: c.evidence ?? "",
+                            })),
+                          });
                           return (
-                            <div className="flex items-center gap-1">
+                            <div className="flex flex-wrap items-center gap-1">
                               <span
                                 className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
                                   STATUS_BADGE[ru.effectiveStatus] ?? "bg-bim-neutralSoft text-bim-ink2"
@@ -1853,10 +2718,280 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
                       </div>
                       <div className="text-sm font-bold text-bim-ink">{selectedRoom.roomName}</div>
                       <div className="mt-0.5 text-[11px] text-bim-ink2">
-                        Area: {selectedRoom.areaSqm ?? "—"} m² · Grid: {selectedRoom.gridLine || "—"}
+                        Area: {selectedRoom.areaSqm != null ? `${selectedRoom.areaSqm} m²` : "—"}
+                        {selectedRoom.area && typeof selectedRoom.area.manualSqm === "number"
+                          ? isTH
+                            ? " (กำหนดเอง)"
+                            : " (manual)"
+                          : ""}
+                        {" · "}Grid: {selectedRoom.gridLine || "—"}
+                        {selectedRoom.phase ? ` · ${selectedRoom.phase}` : ""}
                       </div>
                     </div>
 
+                    {/* ROOM INSPECTOR EDITOR */}
+                    <div className="space-y-2 rounded-md border border-bim-line bg-bim-surfaceAlt p-2.5 text-xs">
+                      <div className="flex items-center justify-between">
+                        <span className="text-[10px] font-bold uppercase text-bim-ink3">
+                          {isTH ? "แก้ไขข้อมูลห้อง (Room Inspector)" : "Room Inspector"}
+                        </span>
+                        <div className="flex items-center gap-1">
+                          <button
+                            type="button"
+                            disabled={effectiveReadOnly}
+                            onClick={() => {
+                              const nextVerified = selectedRoom.review?.status === "verified" ? "unreviewed" : "verified";
+                              handleUpdateRoomMeta(selectedRoom.id, {
+                                review: {
+                                  ...(selectedRoom.review ?? {}),
+                                  status: nextVerified,
+                                  reviewedAt: new Date().toISOString(),
+                                },
+                              });
+                            }}
+                            className={`rounded border px-2 py-0.5 text-[10px] font-bold ${
+                              selectedRoom.review?.status === "verified"
+                                ? "border-bim-success bg-bim-successSoft text-bim-success"
+                                : "border-bim-lineStrong bg-bim-surface text-bim-ink2 hover:border-bim-brand"
+                            } disabled:opacity-50`}
+                          >
+                            {selectedRoom.review?.status === "verified"
+                              ? isTH
+                                ? "✓ ยืนยันขอบเขตแล้ว"
+                                : "✓ Verified"
+                              : isTH
+                                ? "ยืนยันขอบเขต"
+                                : "Verify Boundary"}
+                          </button>
+                        </div>
+                      </div>
+
+                      <div className="grid grid-cols-2 gap-1.5">
+                        <label className="block">
+                          <span className="mb-0.5 block text-[10px] font-semibold text-bim-ink3">
+                            {isTH ? "รหัสห้อง (Code)" : "Code"}
+                          </span>
+                          <input
+                            type="text"
+                            disabled={effectiveReadOnly}
+                            value={selectedRoom.code}
+                            onChange={(e) => handleUpdateRoomMeta(selectedRoom.id, { code: e.target.value })}
+                            className="h-7 w-full rounded border border-bim-lineStrong bg-bim-surface px-2 text-xs font-semibold text-bim-ink disabled:bg-bim-surfaceAlt"
+                          />
+                        </label>
+                        <label className="block">
+                          <span className="mb-0.5 block text-[10px] font-semibold text-bim-ink3">Zone</span>
+                          <input
+                            type="text"
+                            disabled={effectiveReadOnly}
+                            value={selectedRoom.zone}
+                            onChange={(e) => handleUpdateRoomMeta(selectedRoom.id, { zone: e.target.value })}
+                            className="h-7 w-full rounded border border-bim-lineStrong bg-bim-surface px-2 text-xs text-bim-ink disabled:bg-bim-surfaceAlt"
+                          />
+                        </label>
+                      </div>
+
+                      <label className="block">
+                        <span className="mb-0.5 block text-[10px] font-semibold text-bim-ink3">
+                          {isTH ? "ชื่อห้อง (Room Name)" : "Room Name"}
+                        </span>
+                        <input
+                          type="text"
+                          disabled={effectiveReadOnly}
+                          value={selectedRoom.roomName}
+                          onChange={(e) => handleUpdateRoomMeta(selectedRoom.id, { roomName: e.target.value })}
+                          className="h-7 w-full rounded border border-bim-lineStrong bg-bim-surface px-2 text-xs text-bim-ink disabled:bg-bim-surfaceAlt"
+                        />
+                      </label>
+
+                      <div className="grid grid-cols-3 gap-1.5">
+                        <label className="block">
+                          <span className="mb-0.5 block text-[10px] font-semibold text-bim-ink3">Grid Line</span>
+                          <input
+                            type="text"
+                            disabled={effectiveReadOnly}
+                            value={selectedRoom.gridLine ?? ""}
+                            placeholder="A-C / 2-4"
+                            onChange={(e) => handleUpdateRoomMeta(selectedRoom.id, { gridLine: e.target.value })}
+                            className="h-7 w-full rounded border border-bim-lineStrong bg-bim-surface px-2 text-xs text-bim-ink disabled:bg-bim-surfaceAlt"
+                          />
+                        </label>
+                        <label className="block">
+                          <span className="mb-0.5 block text-[10px] font-semibold text-bim-ink3">Phase</span>
+                          <input
+                            type="text"
+                            disabled={effectiveReadOnly}
+                            value={selectedRoom.phase ?? ""}
+                            placeholder="Phase 1"
+                            onChange={(e) => handleUpdateRoomMeta(selectedRoom.id, { phase: e.target.value })}
+                            className="h-7 w-full rounded border border-bim-lineStrong bg-bim-surface px-2 text-xs text-bim-ink disabled:bg-bim-surfaceAlt"
+                          />
+                        </label>
+                        <label className="block">
+                          <span className="mb-0.5 block text-[10px] font-semibold text-bim-ink3">
+                            {isTH ? "สถานะห้อง" : "Status"}
+                          </span>
+                          <select
+                            disabled={effectiveReadOnly}
+                            value={selectedRoom.manualStatus}
+                            onChange={(e) =>
+                              handleUpdateRoomMeta(
+                                selectedRoom.id,
+                                { manualStatus: e.target.value as RoomModel["manualStatus"] },
+                                true
+                              )
+                            }
+                            className="h-7 w-full rounded border border-bim-lineStrong bg-bim-surface px-1.5 text-[11px] font-semibold text-bim-ink disabled:bg-bim-surfaceAlt"
+                          >
+                            <option value="Pending">Pending</option>
+                            <option value="In Review">In Review</option>
+                            <option value="Hold">Hold</option>
+                            <option value="Cleared">Cleared</option>
+                          </select>
+                        </label>
+                      </div>
+
+                      {/* Color Picker + Presets */}
+                      <div>
+                        <span className="mb-1 block text-[10px] font-semibold text-bim-ink3">
+                          {isTH ? "สีห้อง (Color)" : "Room Color"}
+                        </span>
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <input
+                            type="color"
+                            disabled={effectiveReadOnly}
+                            value={selectedRoom.color || "#0F6CBD"}
+                            onChange={(e) => handleUpdateRoomMeta(selectedRoom.id, { color: e.target.value })}
+                            className="h-6 w-8 cursor-pointer rounded border border-bim-lineStrong bg-bim-surface p-0.5 disabled:opacity-50"
+                          />
+                          {["#0F6CBD", "#15803D", "#B45309", "#B42318", "#0E7490", "#7C3AED", "#475569"].map(
+                            (clr) => (
+                              <button
+                                key={clr}
+                                type="button"
+                                disabled={effectiveReadOnly}
+                                onClick={() => handleUpdateRoomMeta(selectedRoom.id, { color: clr }, true)}
+                                title={clr}
+                                className={`h-5 w-5 rounded-full border ${
+                                  selectedRoom.color?.toLowerCase() === clr.toLowerCase()
+                                    ? "scale-110 border-bim-ink ring-2 ring-bim-brandSoft"
+                                    : "border-bim-lineStrong"
+                                } disabled:opacity-50`}
+                                style={{ backgroundColor: clr }}
+                              />
+                            )
+                          )}
+                        </div>
+                      </div>
+
+                      {/* Manual Area Override */}
+                      <div>
+                        <span className="mb-1 block text-[10px] font-semibold text-bim-ink3">
+                          {isTH ? "พื้นที่ห้อง (ตร.ม. — กำหนดเอง/อัตโนมัติ)" : "Area Override (m²)"}
+                        </span>
+                        <div className="flex items-center gap-1">
+                          <input
+                            type="number"
+                            step="0.01"
+                            min="0"
+                            disabled={effectiveReadOnly}
+                            value={manualAreaInput}
+                            onChange={(e) => setManualAreaInput(e.target.value)}
+                            placeholder={selectedRoom.areaSqm != null ? String(selectedRoom.areaSqm) : "Auto"}
+                            className="h-7 flex-1 rounded border border-bim-lineStrong bg-bim-surface px-2 text-xs text-bim-ink disabled:bg-bim-surfaceAlt"
+                          />
+                          <button
+                            type="button"
+                            disabled={effectiveReadOnly}
+                            onClick={() => handleApplyManualArea(selectedRoom.id)}
+                            className="h-7 rounded border border-bim-brand bg-bim-brandSoft px-2 text-[11px] font-bold text-bim-brandDark hover:bg-bim-brand hover:text-white disabled:opacity-50"
+                          >
+                            {isTH ? "ตั้งค่า" : "Apply"}
+                          </button>
+                          <button
+                            type="button"
+                            disabled={effectiveReadOnly}
+                            onClick={() => {
+                              setManualAreaInput("");
+                              handleApplyManualArea(selectedRoom.id, "");
+                            }}
+                            className="h-7 rounded border border-bim-lineStrong bg-bim-surface px-2 text-[11px] text-bim-ink2 hover:border-bim-brand disabled:opacity-50"
+                          >
+                            Auto
+                          </button>
+                        </div>
+                      </div>
+
+                      {/* Multi-part Polygon Controls + Delete Room */}
+                      <div className="border-t border-bim-line pt-2">
+                        <div className="mb-1 flex items-center justify-between">
+                          <span className="text-[10px] font-semibold text-bim-ink3">
+                            {isTH
+                              ? `รูปหลายส่วน (${selectedRoom.polygons?.length ?? 1} ส่วน)`
+                              : `Polygon Parts (${selectedRoom.polygons?.length ?? 1})`}
+                          </span>
+                          {!effectiveReadOnly && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                if (multiPartTargetRoomId === selectedRoom.id) {
+                                  setMultiPartTargetRoomId(null);
+                                } else {
+                                  setMultiPartTargetRoomId(selectedRoom.id);
+                                  setWsTab("plan2d");
+                                }
+                              }}
+                              className={`rounded border px-2 py-0.5 text-[10px] font-bold ${
+                                multiPartTargetRoomId === selectedRoom.id
+                                  ? "border-bim-warn bg-bim-warnSoft text-bim-warn"
+                                  : "border-bim-brand bg-bim-surface text-bim-brandDark hover:bg-bim-brandSoft"
+                              }`}
+                            >
+                              {multiPartTargetRoomId === selectedRoom.id
+                                ? isTH
+                                  ? "✕ ยกเลิกวาดส่วนเพิ่ม"
+                                  : "✕ Cancel Part"
+                                : isTH
+                                  ? "+ เพิ่มส่วน"
+                                  : "+ Add Part"}
+                            </button>
+                          )}
+                        </div>
+                        <div className="flex flex-wrap gap-1">
+                          {(selectedRoom.polygons ?? []).map((ptList, idx) => (
+                            <span
+                              key={idx}
+                              className="inline-flex items-center gap-1 rounded border border-bim-lineStrong bg-bim-surface px-1.5 py-0.5 text-[10px] text-bim-ink2"
+                            >
+                              Part {idx + 1} ({ptList.length}pt)
+                              {!effectiveReadOnly && (selectedRoom.polygons?.length ?? 0) > 1 && (
+                                <button
+                                  type="button"
+                                  onClick={() => handleRemoveRoomPart(selectedRoom.id, idx)}
+                                  className="font-bold text-bim-danger hover:underline"
+                                  title={isTH ? "ลบส่วนนี้" : "Remove part"}
+                                >
+                                  ×
+                                </button>
+                              )}
+                            </span>
+                          ))}
+                        </div>
+                        {!effectiveReadOnly && (
+                          <div className="mt-2 flex justify-end">
+                            <button
+                              type="button"
+                              onClick={() => handleDeleteRoom(selectedRoom.id)}
+                              className="rounded border border-bim-danger/40 bg-bim-dangerSoft px-2.5 py-1 text-[10.5px] font-bold text-bim-danger hover:bg-bim-danger hover:text-white"
+                            >
+                              {isTH ? "🗑 ลบห้องนี้" : "🗑 Delete Room"}
+                            </button>
+                          </div>
+                        )}
+                      </div>
+                    </div>
+
+                    {/* LINKED BIM ISSUES */}
                     <div className="rounded-md border border-bim-line bg-bim-surfaceAlt p-2.5">
                       <div className="mb-2 text-[10px] font-bold uppercase text-bim-ink3">
                         {isTH ? "BIM Issues ในห้องนี้ (Auto-Link)" : "Linked BIM Issues"}
@@ -1892,33 +3027,97 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
                       </div>
                     </div>
 
+                    {/* 5-FIELD INSPECTION CHECKLIST CARDS */}
                     <div className="rounded-md border border-bim-line bg-bim-surface p-2.5">
-                      <div className="mb-1.5 flex items-center justify-between text-[10px] font-bold uppercase text-bim-ink3">
+                      <div className="mb-2 flex items-center justify-between text-[10px] font-bold uppercase text-bim-ink3">
                         <span>Inspection Checklist ({selectedRoom.checkItems.length})</span>
-                        <span>{isTH ? "คลิกป้ายสถานะเพื่อสลับ" : "Click status to cycle"}</span>
+                        <span>{isTH ? "คลิกสถานะเพื่อสลับ" : "Click status to cycle"}</span>
                       </div>
-                      <div className="divide-y divide-bim-line">
+                      <div className="space-y-2">
                         {selectedRoom.checkItems.map((chk) => (
-                          <div key={chk.id} className="flex items-start gap-2 py-1.5 text-xs">
-                            <button
-                              type="button"
-                              disabled={effectiveReadOnly}
-                              onClick={() => handleCycleCheckStatus(selectedRoom.id, chk.id)}
-                              className={`shrink-0 rounded-full px-2 py-0.5 text-[10px] font-bold ${
-                                chk.status === "Passed"
-                                  ? "bg-bim-successSoft text-bim-success"
-                                  : chk.status === "Issue"
-                                    ? "bg-bim-dangerSoft text-bim-danger"
-                                    : "bg-bim-warnSoft text-bim-warn"
-                              }`}
-                            >
-                              {chk.status}
-                            </button>
-                            <div>
-                              <div className="font-semibold text-bim-ink">{chk.text}</div>
-                              <div className="text-[10.5px] text-bim-ink2">
-                                {chk.assignee} {chk.note ? `· ${chk.note}` : ""}
-                              </div>
+                          <div
+                            key={chk.id}
+                            className="space-y-1.5 rounded border border-bim-line bg-bim-surfaceAlt p-2 text-xs"
+                          >
+                            <div className="flex items-center justify-between gap-1.5">
+                              <button
+                                type="button"
+                                disabled={effectiveReadOnly}
+                                onClick={() => handleCycleCheckStatus(selectedRoom.id, chk.id)}
+                                className={`shrink-0 rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                                  chk.status === "Passed"
+                                    ? "bg-bim-successSoft text-bim-success"
+                                    : chk.status === "Issue"
+                                      ? "bg-bim-dangerSoft text-bim-danger"
+                                      : chk.status === "NA"
+                                        ? "bg-bim-neutralSoft text-bim-ink3"
+                                        : "bg-bim-warnSoft text-bim-warn"
+                                }`}
+                              >
+                                {chk.status}
+                              </button>
+                              <input
+                                type="text"
+                                disabled={effectiveReadOnly}
+                                value={chk.text}
+                                onChange={(e) =>
+                                  handleUpdateCheckItem(selectedRoom.id, chk.id, { text: e.target.value })
+                                }
+                                className="h-6 min-w-0 flex-1 rounded border border-bim-lineStrong bg-bim-surface px-1.5 text-xs font-semibold text-bim-ink disabled:bg-bim-surfaceAlt"
+                              />
+                              {!effectiveReadOnly && (
+                                <button
+                                  type="button"
+                                  onClick={() => handleDeleteCheckItem(selectedRoom.id, chk.id)}
+                                  className="shrink-0 rounded px-1.5 py-0.5 text-[11px] font-bold text-bim-danger hover:bg-bim-dangerSoft"
+                                  title={isTH ? "ลบหัวข้อตรวจ" : "Delete item"}
+                                >
+                                  ×
+                                </button>
+                              )}
+                            </div>
+                            <div className="grid grid-cols-2 gap-1">
+                              <input
+                                type="text"
+                                disabled={effectiveReadOnly}
+                                value={chk.assignee ?? ""}
+                                placeholder={isTH ? "ผู้รับผิดชอบ" : "Assignee"}
+                                onChange={(e) =>
+                                  handleUpdateCheckItem(selectedRoom.id, chk.id, { assignee: e.target.value })
+                                }
+                                className="h-6 rounded border border-bim-line bg-bim-surface px-1.5 text-[11px] text-bim-ink2 disabled:bg-bim-surfaceAlt"
+                              />
+                              <input
+                                type="date"
+                                disabled={effectiveReadOnly}
+                                value={chk.dueDate ?? ""}
+                                onChange={(e) =>
+                                  handleUpdateCheckItem(selectedRoom.id, chk.id, { dueDate: e.target.value })
+                                }
+                                className="h-6 rounded border border-bim-line bg-bim-surface px-1.5 text-[11px] text-bim-ink2 disabled:bg-bim-surfaceAlt"
+                              />
+                            </div>
+                            <div className="grid grid-cols-2 gap-1">
+                              <input
+                                type="text"
+                                disabled={effectiveReadOnly}
+                                value={chk.note ?? ""}
+                                placeholder={isTH ? "หมายเหตุ (Note)" : "Note"}
+                                onChange={(e) =>
+                                  handleUpdateCheckItem(selectedRoom.id, chk.id, { note: e.target.value })
+                                }
+                                className="h-6 rounded border border-bim-line bg-bim-surface px-1.5 text-[11px] text-bim-ink2 disabled:bg-bim-surfaceAlt"
+                              />
+                              <input
+                                type="text"
+                                disabled={effectiveReadOnly}
+                                value={chk.evidence ?? ""}
+                                placeholder={isTH ? "หลักฐาน / อ้างอิง" : "Evidence / Ref"}
+                                onChange={(e) =>
+                                  handleUpdateCheckItem(selectedRoom.id, chk.id, { evidence: e.target.value })
+                                }
+                                className="h-6 rounded border border-bim-line bg-bim-surface px-1.5 text-[11px] text-bim-ink2 disabled:bg-bim-surfaceAlt"
+                              />
                             </div>
                           </div>
                         ))}

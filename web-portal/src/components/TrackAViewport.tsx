@@ -4,8 +4,14 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import JSZip from "jszip";
-import { bimMetersToThree, DEFAULT_ORIGIN_OFFSET } from "@/lib/coord-3d";
+import { bimMetersToThree, DEFAULT_ORIGIN_OFFSET, threeToBimMeters } from "@/lib/coord-3d";
 import { clearOldFragVersions, computeSha256Hex, getCachedFrag, putCachedFrag } from "@/lib/frag-cache";
+import {
+  computePlanCalibrationFromBounds,
+  DEFAULT_DEMO_GRID_AXES,
+  DEFAULT_DEMO_STOREYS,
+  extractIfcGridsAndStoreys,
+} from "@/lib/ifc-grid-plan";
 import {
   normalizeDir,
   shortestAngleDelta,
@@ -16,7 +22,10 @@ import { ViewCubeOverlay } from "./ViewCubeOverlay";
 import type {
   BimIssueModel,
   FederatedModelEntry,
+  GeneratedFloorPlanPayload,
   IfcElementIndexEntry,
+  IfcGridAxisLine,
+  IfcStoreyInfo,
   OriginOffset,
   RoomModel,
 } from "@/lib/types";
@@ -30,12 +39,16 @@ interface TrackAViewportProps {
   activeRoomCutId: string | null;
   originOffset: OriginOffset;
   federatedModels: FederatedModelEntry[];
+  ifcGridAxes?: IfcGridAxisLine[];
+  ifcStoreys?: IfcStoreyInfo[];
   onChangeOriginOffset: (next: OriginOffset) => void;
   onRegisterModel: (model: FederatedModelEntry, indexEntries: IfcElementIndexEntry[]) => void;
   onToggleModelVisible: (modelId: string) => void;
   onSelectIssue: (issueId: string) => void;
   onCaptureAfter: (dataUrl: string) => void;
   onUpdateElementIndex?: (entries: IfcElementIndexEntry[]) => void;
+  onIfcMetadataExtracted?: (meta: { gridAxes: IfcGridAxisLine[]; storeys: IfcStoreyInfo[] }) => void;
+  onGenerate2dPlanFrom3d?: (plan: GeneratedFloorPlanPayload) => void;
 }
 
 interface ScreenPin {
@@ -177,11 +190,15 @@ export default function TrackAViewport({
   activeRoomCutId,
   originOffset,
   federatedModels,
+  ifcGridAxes = DEFAULT_DEMO_GRID_AXES,
+  ifcStoreys = DEFAULT_DEMO_STOREYS,
   onChangeOriginOffset,
   onRegisterModel,
   onToggleModelVisible,
   onSelectIssue,
   onCaptureAfter,
+  onIfcMetadataExtracted,
+  onGenerate2dPlanFrom3d,
 }: TrackAViewportProps) {
   const isTH = lang === "th";
   const mountRef = useRef<HTMLDivElement | null>(null);
@@ -190,6 +207,7 @@ export default function TrackAViewport({
   const cameraRef = useRef<THREE.PerspectiveCamera | null>(null);
   const controlsRef = useRef<OrbitControls | null>(null);
   const modelsRootRef = useRef<THREE.Group | null>(null);
+  const gridLinesGroupRef = useRef<THREE.Group | null>(null);
   const measureGroupRef = useRef<THREE.Group | null>(null);
   const sectionHelperRef = useRef<THREE.Box3Helper | null>(null);
   const clipPlanesRef = useRef<THREE.Plane[]>([]);
@@ -214,6 +232,13 @@ export default function TrackAViewport({
   const [loadingMsg, setLoadingMsg] = useState("");
   const [screenPins, setScreenPins] = useState<ScreenPin[]>([]);
   const [showOriginCalib, setShowOriginCalib] = useState(false);
+  const [show3dGrids, setShow3dGrids] = useState(true);
+  const [cutPlanOpen, setCutPlanOpen] = useState(false);
+  const [cutElevationM, setCutElevationM] = useState(0);
+  const [cutOffsetM, setCutOffsetM] = useState(1.2);
+  const [cutStoreyName, setCutStoreyName] = useState("");
+  const [sceneReady, setSceneReady] = useState(false);
+  const restoredModelIdsRef = useRef<Set<string>>(new Set());
 
   const issuesRef = useRef(issues);
   issuesRef.current = issues;
@@ -622,6 +647,12 @@ export default function TrackAViewport({
     const modelsRoot = new THREE.Group();
     scene.add(modelsRoot);
     modelsRootRef.current = modelsRoot;
+    setSceneReady(true);
+
+    const gridLinesGroup = new THREE.Group();
+    gridLinesGroup.name = "ifc-grid-lines";
+    scene.add(gridLinesGroup);
+    gridLinesGroupRef.current = gridLinesGroup;
 
     const measureGroup = new THREE.Group();
     scene.add(measureGroup);
@@ -714,6 +745,8 @@ export default function TrackAViewport({
     animate();
 
     return () => {
+      setSceneReady(false);
+      restoredModelIdsRef.current.clear();
       cancelAnimationFrame(animRef.current);
       resizeObserver.disconnect();
       dom.removeEventListener("pointerdown", onPointerDownCapture, { capture: true });
@@ -955,6 +988,79 @@ export default function TrackAViewport({
     });
   }, [activeDisciplines, federatedModels, hiddenElementKeys, sectionBoxOn, isolateOn, selectedIssue, pickedElement, originOffset, activeRoomCutId, selectedRoom]);
 
+  // Render 3D IfcGrid lines + canvas-sprite AxisTag bubbles (A, B, 1, 2)
+  useEffect(() => {
+    const grp = gridLinesGroupRef.current;
+    if (!grp) return;
+
+    // Dispose old grid geometries/materials/textures cleanly
+    grp.traverse((obj) => {
+      if (obj instanceof THREE.Line) {
+        obj.geometry.dispose();
+        if (Array.isArray(obj.material)) obj.material.forEach((m) => m.dispose());
+        else obj.material.dispose();
+      } else if (obj instanceof THREE.Sprite) {
+        const mat = obj.material as THREE.SpriteMaterial;
+        mat.map?.dispose();
+        mat.dispose();
+      }
+    });
+    grp.clear();
+
+    if (!show3dGrids || ifcGridAxes.length === 0) return;
+
+    const yGrid = Math.max(-0.2, cutElevationM);
+    const makeBubbleSprite = (tag: string, pos: THREE.Vector3) => {
+      const canvas = document.createElement("canvas");
+      canvas.width = 64;
+      canvas.height = 64;
+      const ctx = canvas.getContext("2d");
+      if (!ctx) return null;
+      ctx.beginPath();
+      ctx.arc(32, 32, 26, 0, Math.PI * 2);
+      ctx.fillStyle = "#FFFFFF";
+      ctx.fill();
+      ctx.lineWidth = 4;
+      ctx.strokeStyle = "#0F6CBD";
+      ctx.stroke();
+      ctx.fillStyle = "#0B5AA0";
+      ctx.font = "bold 28px Segoe UI, sans-serif";
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillText(tag.slice(0, 4), 32, 33);
+
+      const tex = new THREE.CanvasTexture(canvas);
+      const mat = new THREE.SpriteMaterial({ map: tex, depthTest: false });
+      const sp = new THREE.Sprite(mat);
+      sp.position.copy(pos);
+      sp.scale.set(1.2, 1.2, 1.2);
+      sp.renderOrder = 990;
+      return sp;
+    };
+
+    for (const ax of ifcGridAxes) {
+      const a = bimMetersToThree({ x: ax.p1.x, y: ax.p1.y, z: yGrid }, originOffset);
+      const b = bimMetersToThree({ x: ax.p2.x, y: ax.p2.y, z: yGrid }, originOffset);
+      const p1 = new THREE.Vector3(a.x, a.y, a.z);
+      const p2 = new THREE.Vector3(b.x, b.y, b.z);
+
+      const geom = new THREE.BufferGeometry().setFromPoints([p1, p2]);
+      const mat = new THREE.LineDashedMaterial({
+        color: 0x0f6cbd,
+        dashSize: 0.8,
+        gapSize: 0.4,
+        transparent: true,
+        opacity: 0.72,
+      });
+      const line = new THREE.Line(geom, mat);
+      line.computeLineDistances();
+      grp.add(line);
+
+      const sp1 = makeBubbleSprite(ax.tag, p1);
+      if (sp1) grp.add(sp1);
+    }
+  }, [show3dGrids, ifcGridAxes, cutElevationM, originOffset]);
+
   // Helper: Focus Camera on Selected Issue or Preset
   const flyToPoint = (target: THREE.Vector3, offset: THREE.Vector3) => {
     const cam = cameraRef.current;
@@ -1013,7 +1119,13 @@ export default function TrackAViewport({
   };
 
   // Load real .ifc or .bimfrag file into Three.js + IndexedDB
-  const mountParsedIfc = async (modelId: string, modelName: string, fileHash: string, buffer: ArrayBuffer) => {
+  const mountParsedIfc = async (
+    modelId: string,
+    modelName: string,
+    fileHash: string,
+    buffer: ArrayBuffer,
+    options?: { skipRegister?: boolean; skipCacheWrite?: boolean; initialVisible?: boolean }
+  ) => {
     const modelsRoot = modelsRootRef.current;
     const cam = cameraRef.current;
     const ctrl = controlsRef.current;
@@ -1125,30 +1237,49 @@ export default function TrackAViewport({
       true
     );
 
+    const { gridAxes, storeys } = extractIfcGridsAndStoreys(ifcApi, modelHandle, {
+      IFCGRID: WebIFC.IFCGRID,
+      IFCBUILDINGSTOREY: WebIFC.IFCBUILDINGSTOREY,
+      IFCSIUNIT: WebIFC.IFCSIUNIT,
+    });
+
     ifcApi.CloseModel(modelHandle);
     ifcApi.Dispose();
+
+    if (gridAxes.length > 0 || storeys.length > 0) {
+      onIfcMetadataExtracted?.({ gridAxes, storeys });
+      if (storeys.length > 0) {
+        setCutElevationM(storeys[0].elevationMeters);
+        setCutStoreyName(storeys[0].name);
+      }
+    }
 
     // Remove demo placeholder once real federated IFC loads
     const demoGroup = modelsRoot.getObjectByName("model-demo-federated");
     if (demoGroup) {
       modelsRoot.remove(demoGroup);
     }
+    if (options?.initialVisible === false) {
+      modelGroup.visible = false;
+    }
     modelsRoot.add(modelGroup);
 
     // Cache IFC payload in IndexedDB keyed by fileHash for instant repeat visits
-    await putCachedFrag({
-      fileHash,
-      modelKey: modelName,
-      name: modelName,
-      discipline: "FEDERATED",
-      versionTag: "V1",
-      sizeBytes: buffer.byteLength,
-      sourceKind: "ifc",
-      ifcBytes: buffer,
-      elementIndex: extractedIndex,
-      cachedAtUtc: new Date().toISOString(),
-    });
-    await clearOldFragVersions(modelName, fileHash);
+    if (!options?.skipCacheWrite) {
+      await putCachedFrag({
+        fileHash,
+        modelKey: modelName,
+        name: modelName,
+        discipline: "FEDERATED",
+        versionTag: "V1",
+        sizeBytes: buffer.byteLength,
+        sourceKind: "ifc",
+        ifcBytes: buffer,
+        elementIndex: extractedIndex,
+        cachedAtUtc: new Date().toISOString(),
+      });
+      await clearOldFragVersions(modelName, fileHash);
+    }
 
     // Frame loaded model bounding box
     const box = new THREE.Box3().setFromObject(modelGroup);
@@ -1164,21 +1295,69 @@ export default function TrackAViewport({
     }
 
     setElementIndex((prev) => [...prev.filter((e) => e.modelId !== "demo-federated"), ...extractedIndex]);
-    onRegisterModel(
-      {
-        id: modelId,
-        name: modelName,
-        discipline: "FEDERATED",
-        versionTag: `V${federatedModels.length + 1}`,
-        fileHash,
-        sizeBytes: buffer.byteLength,
-        visible: true,
-        elementCount: extractedIndex.length,
-        sourceKind: "ifc",
-      },
-      extractedIndex
-    );
+    if (!options?.skipRegister) {
+      onRegisterModel(
+        {
+          id: modelId,
+          name: modelName,
+          discipline: "FEDERATED",
+          versionTag: `V${federatedModels.length + 1}`,
+          fileHash,
+          sizeBytes: buffer.byteLength,
+          visible: true,
+          elementCount: extractedIndex.length,
+          sourceKind: "ifc",
+        },
+        extractedIndex
+      );
+    }
   };
+
+  const mountParsedIfcRef = useRef(mountParsedIfc);
+  mountParsedIfcRef.current = mountParsedIfc;
+
+  // Auto-restore persisted IFC models from IndexedDB when reopening workspace
+  useEffect(() => {
+    if (!sceneReady || !modelsRootRef.current) return;
+    const pending = federatedModels.filter(
+      (m) =>
+        m.sourceKind !== "demo" &&
+        Boolean(m.fileHash) &&
+        !restoredModelIdsRef.current.has(m.id) &&
+        !modelsRootRef.current?.getObjectByName(m.id)
+    );
+    if (pending.length === 0) return;
+
+    let cancelled = false;
+    (async () => {
+      for (const mdl of pending) {
+        if (cancelled) break;
+        restoredModelIdsRef.current.add(mdl.id);
+        try {
+          const cached = await getCachedFrag(mdl.fileHash);
+          if (!cancelled && cached?.ifcBytes) {
+            setLoadingMsg(
+              isTH
+                ? `กำลังคืนค่า ${mdl.name} จาก IndexedDB...`
+                : `Restoring ${mdl.name} from IndexedDB...`
+            );
+            await mountParsedIfcRef.current(mdl.id, mdl.name, mdl.fileHash, cached.ifcBytes, {
+              skipRegister: true,
+              skipCacheWrite: true,
+              initialVisible: mdl.visible,
+            });
+          }
+        } catch {
+          // ignore corrupted or missing cache entry
+        }
+      }
+      if (!cancelled) setLoadingMsg("");
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [sceneReady, federatedModels, isTH]);
 
   const handleUploadIfcOrFrag = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -1293,6 +1472,147 @@ export default function TrackAViewport({
     onCaptureAfter(dataUrl);
   };
 
+  const handleCapture2dFloorPlan = (elevationM: number, cutHeightM: number, storeyName?: string) => {
+    const renderer = rendererRef.current;
+    const scene = sceneRef.current;
+    const cam = cameraRef.current;
+    const modelsRoot = modelsRootRef.current;
+    if (!renderer || !scene || !cam || !modelsRoot || !onGenerate2dPlanFrom3d) return;
+
+    const box = new THREE.Box3();
+    modelsRoot.traverse((obj) => {
+      if (obj instanceof THREE.Mesh && obj.visible) {
+        box.expandByObject(obj);
+      }
+    });
+    for (const ax of ifcGridAxes) {
+      const p1 = bimMetersToThree({ x: ax.p1.x, y: ax.p1.y, z: elevationM }, originOffset);
+      const p2 = bimMetersToThree({ x: ax.p2.x, y: ax.p2.y, z: elevationM }, originOffset);
+      box.expandByPoint(new THREE.Vector3(p1.x, p1.y, p1.z));
+      box.expandByPoint(new THREE.Vector3(p2.x, p2.y, p2.z));
+    }
+
+    if (box.isEmpty()) {
+      box.setFromCenterAndSize(new THREE.Vector3(12, 2, -9), new THREE.Vector3(24, 6, 18));
+    }
+
+    const center = new THREE.Vector3();
+    const size = new THREE.Vector3();
+    box.getCenter(center);
+    box.getSize(size);
+
+    const aspect = 100 / 62;
+    const rawW = Math.max(4, size.x) * 1.14;
+    const rawH = Math.max(4, size.z) * 1.14;
+    let worldW = rawW;
+    let worldH = rawH;
+    if (worldW / worldH < aspect) {
+      worldW = worldH * aspect;
+    } else {
+      worldH = worldW / aspect;
+    }
+
+    const halfW = worldW / 2;
+    const halfH = worldH / 2;
+    const orthoCam = new THREE.OrthographicCamera(
+      -halfW,
+      halfW,
+      halfH,
+      -halfH,
+      0.1,
+      Math.max(200, size.y + 120)
+    );
+    orthoCam.position.set(center.x, box.max.y + 40, center.z);
+    orthoCam.up.set(0, 0, -1);
+    orthoCam.lookAt(center.x, 0, center.z);
+    orthoCam.updateMatrixWorld();
+
+    // Save scene state before temporary top section cut
+    const prevBg = scene.background;
+    const prevPivotVis = pivotMarkerRef.current?.visible ?? false;
+    const prevSecVis = sectionHelperRef.current?.visible ?? false;
+    const prevGridVis = gridLinesGroupRef.current?.visible ?? true;
+    const hiddenHelpers: THREE.Object3D[] = [];
+    scene.traverse((o) => {
+      if (o instanceof THREE.GridHelper && o.visible) {
+        o.visible = false;
+        hiddenHelpers.push(o);
+      }
+    });
+
+    const cutTopY = elevationM + Math.max(0.2, cutHeightM);
+    const cutBotY = elevationM - 0.35;
+    const planClipPlanes = [
+      new THREE.Plane(new THREE.Vector3(0, -1, 0), cutTopY),
+      new THREE.Plane(new THREE.Vector3(0, 1, 0), -cutBotY),
+    ];
+
+    const savedMaterials: Array<{ mat: THREE.Material; planes: THREE.Plane[] | null }> = [];
+    modelsRoot.traverse((obj) => {
+      if (!(obj instanceof THREE.Mesh)) return;
+      const mat = obj.material;
+      if (mat instanceof THREE.Material) {
+        savedMaterials.push({ mat, planes: mat.clippingPlanes ?? null });
+        mat.clippingPlanes = planClipPlanes;
+        mat.needsUpdate = true;
+      }
+    });
+
+    const prevSize = new THREE.Vector2();
+    renderer.getSize(prevSize);
+
+    try {
+      scene.background = new THREE.Color(0xffffff);
+      if (pivotMarkerRef.current) pivotMarkerRef.current.visible = false;
+      if (sectionHelperRef.current) sectionHelperRef.current.visible = false;
+      if (gridLinesGroupRef.current) gridLinesGroupRef.current.visible = false;
+
+      renderer.setSize(1613, 1000, false);
+      renderer.render(scene, orthoCam);
+      const imageDataUrl = renderer.domElement.toDataURL("image/png");
+
+      const topLeftBim = threeToBimMeters(
+        { x: center.x - halfW, y: elevationM, z: center.z - halfH },
+        originOffset
+      );
+      const botRightBim = threeToBimMeters(
+        { x: center.x + halfW, y: elevationM, z: center.z + halfH },
+        originOffset
+      );
+      const boundsMeters = {
+        minX: Math.min(topLeftBim.x, botRightBim.x),
+        maxX: Math.max(topLeftBim.x, botRightBim.x),
+        minY: Math.min(topLeftBim.y, botRightBim.y),
+        maxY: Math.max(topLeftBim.y, botRightBim.y),
+      };
+      const { calibration, scale } = computePlanCalibrationFromBounds(boundsMeters, aspect);
+
+      setCutPlanOpen(false);
+      onGenerate2dPlanFrom3d({
+        imageDataUrl,
+        elevationMeters: elevationM,
+        cutHeightMeters: cutHeightM,
+        boundsMeters,
+        calibration,
+        scale,
+        gridAxes: ifcGridAxes,
+        storeyName: storeyName || cutStoreyName || undefined,
+      });
+    } finally {
+      scene.background = prevBg;
+      if (pivotMarkerRef.current) pivotMarkerRef.current.visible = prevPivotVis;
+      if (sectionHelperRef.current) sectionHelperRef.current.visible = prevSecVis;
+      if (gridLinesGroupRef.current) gridLinesGroupRef.current.visible = prevGridVis;
+      for (const h of hiddenHelpers) h.visible = true;
+      for (const entry of savedMaterials) {
+        entry.mat.clippingPlanes = entry.planes;
+        entry.mat.needsUpdate = true;
+      }
+      renderer.setSize(Math.max(1, prevSize.x), Math.max(1, prevSize.y), false);
+      renderer.render(scene, cam);
+    }
+  };
+
   const matchedIndexEntry = useMemo(() => {
     if (!selectedIssue) return pickedElement;
     const refIds = new Set(selectedIssue.elementRefs.map((r) => String(r.elementId)));
@@ -1372,6 +1692,32 @@ export default function TrackAViewport({
           >
             📏 Measure (M)
           </button>
+          <button
+            type="button"
+            onClick={() => setShow3dGrids((v) => !v)}
+            title={isTH ? "แสดง/ซ่อนเส้น Grid Line จาก .ifc ใน 3D" : "Toggle IFC Grid Lines in 3D"}
+            className={`h-7 rounded border px-2 text-[11px] font-semibold ${
+              show3dGrids
+                ? "border-bim-brand bg-bim-brandSoft text-bim-brandDark"
+                : "border-bim-lineStrong bg-bim-surface text-bim-ink2"
+            }`}
+          >
+            ⊞ Grids ({ifcGridAxes.length})
+          </button>
+          {!isReadOnly && onGenerate2dPlanFrom3d && (
+            <button
+              type="button"
+              onClick={() => setCutPlanOpen((v) => !v)}
+              title={isTH ? "ตัดแปลน 2D จากโมเดล .ifc พร้อม Grid Line และพิกัดตรง 3D" : "Generate calibrated 2D Floor Plan cut from 3D (.ifc)"}
+              className={`h-7 rounded border px-2 text-[11px] font-semibold ${
+                cutPlanOpen
+                  ? "border-bim-brand bg-bim-brandSoft text-bim-brandDark"
+                  : "border-bim-lineStrong bg-bim-surface text-bim-brandDark hover:bg-bim-brandSoft"
+              }`}
+            >
+              📐 {isTH ? "ตัดแปลน 2D" : "Cut 2D Plan"}
+            </button>
+          )}
           <button
             type="button"
             onClick={handleZoomExtents}
@@ -1479,6 +1825,71 @@ export default function TrackAViewport({
             className="h-6 rounded border border-bim-lineStrong bg-white px-2 text-[10.5px] font-semibold"
           >
             Reset
+          </button>
+        </div>
+      )}
+
+      {cutPlanOpen && onGenerate2dPlanFrom3d && (
+        <div className="flex shrink-0 flex-wrap items-center gap-2 border-b border-bim-line bg-bim-brandSoft px-3 py-1.5 text-[11px]">
+          <span className="font-bold text-bim-brandDark">
+            📐 {isTH ? "ตัดแปลน 2D จาก 3D (.ifc):" : "2D Orthographic Section Cut:"}
+          </span>
+          {ifcStoreys.length > 0 && (
+            <label className="flex items-center gap-1">
+              <span className="text-bim-ink2">{isTH ? "ชั้น (.ifc):" : "Storey:"}</span>
+              <select
+                value={cutElevationM}
+                onChange={(e) => {
+                  const elev = Number(e.target.value);
+                  setCutElevationM(elev);
+                  const found = ifcStoreys.find((s) => Math.abs(s.elevationMeters - elev) < 1e-3);
+                  setCutStoreyName(found?.name ?? "");
+                }}
+                className="h-6 rounded border border-bim-lineStrong bg-white px-1.5 text-[11px] font-semibold text-bim-ink"
+              >
+                {ifcStoreys.map((s) => (
+                  <option key={s.expressId} value={s.elevationMeters}>
+                    {s.name} ({s.elevationMeters.toFixed(2)}m)
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
+          <label className="flex items-center gap-1">
+            <span>{isTH ? "ระดับฐาน (m):" : "Base Z (m):"}</span>
+            <input
+              type="number"
+              step="0.2"
+              value={cutElevationM}
+              onChange={(e) => setCutElevationM(Number(e.target.value))}
+              className="h-6 w-16 rounded border border-bim-lineStrong bg-white px-1.5 text-[11px]"
+            />
+          </label>
+          <label className="flex items-center gap-1">
+            <span>{isTH ? "ความสูงตัด (+m):" : "Cut Offset (+m):"}</span>
+            <input
+              type="number"
+              step="0.2"
+              min="0.3"
+              max="5"
+              value={cutOffsetM}
+              onChange={(e) => setCutOffsetM(Number(e.target.value))}
+              className="h-6 w-16 rounded border border-bim-lineStrong bg-white px-1.5 text-[11px]"
+            />
+          </label>
+          <button
+            type="button"
+            onClick={() => handleCapture2dFloorPlan(cutElevationM, cutOffsetM, cutStoreyName)}
+            className="h-6 rounded bg-bim-brand px-2.5 text-[11px] font-semibold text-white hover:bg-bim-brandDark"
+          >
+            ✓ {isTH ? "สร้างแปลน 2D + Grid Line" : "Generate 2D Plan + Grids"}
+          </button>
+          <button
+            type="button"
+            onClick={() => setCutPlanOpen(false)}
+            className="h-6 rounded border border-bim-lineStrong bg-white px-2 text-[11px]"
+          >
+            ✕
           </button>
         </div>
       )}
