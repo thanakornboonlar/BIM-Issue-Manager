@@ -771,10 +771,6 @@ export default function TrackAViewport({
     dir2.position.set(-25, 20, -30);
     scene.add(dir2);
 
-    const grid = new THREE.GridHelper(80, 40, 0x94a3b8, 0xcbd5e1);
-    grid.position.y = -0.31;
-    scene.add(grid);
-
     const modelsRoot = new THREE.Group();
     scene.add(modelsRoot);
     modelsRootRef.current = modelsRoot;
