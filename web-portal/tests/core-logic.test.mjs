@@ -1128,6 +1128,98 @@ test("ifc-mesh-batcher merges same-material meshes, separates mirrored geometry,
   assert.equal(overlay.positions.length, 9);
 });
 
+test("extractIfcGridsAndStoreys honors IfcDirection.DirectionRatios and nested 3D placements matching web-ifc 3D column coordinates", async () => {
+  const WebIFC = require("web-ifc");
+  const api = new WebIFC.IfcAPI();
+  await api.Init(undefined, true);
+  const ifc = `ISO-10303-21;
+HEADER;
+FILE_DESCRIPTION(('ViewDefinition [ReferenceView_V1.2]'),'2;1');
+FILE_NAME('rotated-grid.ifc','2026-12-02T00:00:00',(''),(''),'Revit','Revit','');
+FILE_SCHEMA(('IFC4'));
+ENDSEC;
+DATA;
+#1=IFCPROJECT('0001',$,'RotProj',$,$,$,$,(#10),#15);
+#10=IFCGEOMETRICREPRESENTATIONCONTEXT($,'Model',3,1.E-05,#11,$);
+#11=IFCAXIS2PLACEMENT3D(#12,$,$);
+#12=IFCCARTESIANPOINT((0.,0.,0.));
+#15=IFCUNITASSIGNMENT((#16));
+#16=IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.);
+#19=IFCDIRECTION((0.,1.,0.));
+#18=IFCDIRECTION((0.,0.,1.));
+#20=IFCSITE('0002',$,'SiteRot',$,$,#21,$,$,.ELEMENT.,$,$,$,$,$);
+#21=IFCLOCALPLACEMENT($,#22);
+#22=IFCAXIS2PLACEMENT3D(#23,#18,#19);
+#23=IFCCARTESIANPOINT((650000000.,1500000000.,0.));
+#25=IFCBUILDING('0003',$,'BldOff',$,$,#26,$,$,.ELEMENT.,$,$,$);
+#26=IFCLOCALPLACEMENT(#21,#27);
+#27=IFCAXIS2PLACEMENT3D(#28,$,$);
+#28=IFCCARTESIANPOINT((10000.,20000.,0.));
+#30=IFCCOLUMN('0004',$,'Col-A1',$,$,#31,#40,'C1',.COLUMN.);
+#31=IFCLOCALPLACEMENT(#26,#32);
+#32=IFCAXIS2PLACEMENT3D(#33,$,$);
+#33=IFCCARTESIANPOINT((4000.,5000.,0.));
+#40=IFCPRODUCTDEFINITIONSHAPE($,$,(#41));
+#41=IFCSHAPEREPRESENTATION(#10,'Body','SweptSolid',(#42));
+#42=IFCEXTRUDEDAREASOLID(#43,#44,#45,3000.);
+#43=IFCRECTANGLEPROFILEDEF(.AREA.,$,#46,400.,400.);
+#44=IFCAXIS2PLACEMENT3D(#12,$,$);
+#45=IFCDIRECTION((0.,0.,1.));
+#46=IFCAXIS2PLACEMENT2D(#47,$);
+#47=IFCCARTESIANPOINT((0.,0.));
+#60=IFCGRID('0005',$,'MainGrid',$,$,#26,$,(#61),(#65),$);
+#61=IFCGRIDAXIS('A',#62,.T.);
+#62=IFCPOLYLINE((#63,#64));
+#63=IFCCARTESIANPOINT((4000.,0.));
+#64=IFCCARTESIANPOINT((4000.,10000.));
+#65=IFCGRIDAXIS('1',#66,.T.);
+#66=IFCPOLYLINE((#67,#68));
+#67=IFCCARTESIANPOINT((0.,5000.));
+#68=IFCCARTESIANPOINT((10000.,5000.));
+#70=IFCRELAGGREGATES('0006',$,$,$,#1,(#20));
+#71=IFCRELAGGREGATES('0007',$,$,$,#20,(#25));
+#72=IFCRELCONTAINEDINSPATIALSTRUCTURE('0008',$,$,$,(#30,#60),#25);
+ENDSEC;
+END-ISO-10303-21;`;
+
+  const mid = api.OpenModel(new TextEncoder().encode(ifc), { COORDINATE_TO_ORIGIN: false });
+  let colWorldBimXY = null;
+  let gridRes = null;
+  try {
+    api.StreamAllMeshes(
+      mid,
+      (fm) => {
+        const p = fm.geometries.get(0);
+        const m = Array.from(p.flatTransformation);
+        // web-ifc transforms IFC Z-Up to Three.js Y-Up: (X_three = X_bim, Z_three = -Y_bim)
+        colWorldBimXY = { x: m[12], y: -m[14] };
+      },
+      true
+    );
+    gridRes = ifcGridPlan.extractIfcGridsAndStoreys(api, mid, {
+      IFCGRID: WebIFC.IFCGRID,
+      IFCBUILDINGSTOREY: WebIFC.IFCBUILDINGSTOREY,
+      IFCSIUNIT: WebIFC.IFCSIUNIT,
+    });
+  } finally {
+    api.CloseModel(mid);
+    api.Dispose();
+  }
+
+  assert.ok(colWorldBimXY && gridRes);
+  assert.equal(gridRes.gridAxes.length, 2);
+  const axisA = gridRes.gridAxes.find((a) => a.tag === "A");
+  const axis1 = gridRes.gridAxes.find((a) => a.tag === "1");
+  assert.ok(axisA && axis1);
+
+  // Axis A runs rotated +90deg -> horizontal in BIM Y: X varies [649990..650000], constant Y = 1500014
+  assert.ok(Math.abs(axisA.p1.y - colWorldBimXY.y) < 1e-3);
+  assert.ok(Math.abs(axisA.p2.y - colWorldBimXY.y) < 1e-3);
+  // Axis 1 runs rotated +90deg -> vertical in BIM X: constant X = 649975, Y varies [1500010..1500020]
+  assert.ok(Math.abs(axis1.p1.x - colWorldBimXY.x) < 1e-3);
+  assert.ok(Math.abs(axis1.p2.x - colWorldBimXY.x) < 1e-3);
+});
+
 
 
 
