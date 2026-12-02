@@ -277,7 +277,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
                             null,
                             since,
                             includeImages: true,
-                            includeAttachments: false,
+                            includeAttachments: true,
                             includeTombstones: true,
                             modelDisplayName: _modelDisplayName,
                             modelKey: _modelKey,

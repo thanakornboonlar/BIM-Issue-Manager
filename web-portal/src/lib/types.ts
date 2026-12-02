@@ -179,6 +179,37 @@ export interface IssueElementRef {
   elementId: number;
 }
 
+export interface IssueAttachmentEntry {
+  id: string;
+  fileName: string;
+  fileSizeBytes: number;
+  createdAtUtc: string;
+  mimeType?: string;
+  dataUrl?: string;
+}
+
+export interface IssueCameraPose {
+  isPerspective: boolean;
+  fov: number;
+  posX: number;
+  posY: number;
+  posZ: number;
+  dirX: number;
+  dirY: number;
+  dirZ: number;
+  upX: number;
+  upY: number;
+  upZ: number;
+  sectionBox?: {
+    minX: number;
+    minY: number;
+    minZ: number;
+    maxX: number;
+    maxY: number;
+    maxZ: number;
+  };
+}
+
 export interface BimIssueModel {
   id: string;
   displayId: string;
@@ -204,6 +235,9 @@ export interface BimIssueModel {
   roomId?: string;
   elementRefs: IssueElementRef[];
   images: IssueImageEntry[];
+  attachments?: IssueAttachmentEntry[];
+  cameraPose?: IssueCameraPose;
+  deletedImageIds?: string[];
   timeline: IssueTimelineEntry[];
   createdBy: string;
   updatedBy: string;

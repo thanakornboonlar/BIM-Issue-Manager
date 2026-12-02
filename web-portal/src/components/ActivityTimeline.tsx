@@ -1,12 +1,14 @@
 "use client";
 
-import React, { useState } from "react";
-import type { IssueTimelineEntry } from "@/lib/types";
+import React, { useMemo, useRef, useState } from "react";
+import { extractMentionQuery } from "@/lib/issue-permissions";
+import type { IssueTimelineEntry, TeamMemberModel } from "@/lib/types";
 
 interface ActivityTimelineProps {
   entries: IssueTimelineEntry[];
   lang: "th" | "en";
   canComment?: boolean;
+  teamMembers?: TeamMemberModel[];
   onPostComment: (body: string) => void;
 }
 
@@ -74,10 +76,41 @@ function formatTimestamp(iso: string): string {
   return `${dd}/${mm} ${hh}:${min}`;
 }
 
-export function ActivityTimeline({ entries, lang, canComment = true, onPostComment }: ActivityTimelineProps) {
+export function ActivityTimeline({
+  entries,
+  lang,
+  canComment = true,
+  teamMembers = [],
+  onPostComment,
+}: ActivityTimelineProps) {
   const [filter, setFilter] = useState<"all" | "comments" | "changes">("all");
   const [draft, setDraft] = useState("");
+  const [mentionIdx, setMentionIdx] = useState(0);
+  const inputRef = useRef<HTMLInputElement | null>(null);
   const isTH = lang === "th";
+
+  const mentionQuery = useMemo(() => extractMentionQuery(draft), [draft]);
+  const mentionSuggestions = useMemo(() => {
+    if (mentionQuery === null) return [];
+    const q = mentionQuery.trim().toLowerCase();
+    return teamMembers
+      .filter((m) => {
+        if (!q) return true;
+        return (
+          m.displayName.toLowerCase().includes(q) ||
+          m.disciplineCode.toLowerCase().includes(q) ||
+          m.role.toLowerCase().includes(q)
+        );
+      })
+      .slice(0, 6);
+  }, [mentionQuery, teamMembers]);
+
+  const insertMention = (member: TeamMemberModel) => {
+    const nextDraft = draft.replace(/@([^\s@]*)$/, `@${member.displayName} `);
+    setDraft(nextDraft);
+    setMentionIdx(0);
+    inputRef.current?.focus();
+  };
 
   const visible = entries.filter((e) => {
     if (filter === "comments") return e.category === "COMMENT";
@@ -178,21 +211,77 @@ export function ActivityTimeline({ entries, lang, canComment = true, onPostComme
       </div>
 
       {canComment ? (
-        <form onSubmit={handleSubmit} className="mt-2 flex gap-1.5">
-          <input
-            type="text"
-            value={draft}
-            onChange={(e) => setDraft(e.target.value)}
-            placeholder={isTH ? "พิมพ์คอมเมนต์หรือ @Mention..." : "Write a comment or @Mention..."}
-            className="h-7 flex-1 rounded border border-bim-lineStrong px-2.5 text-xs text-bim-ink focus:border-bim-brand focus:outline-none"
-          />
-          <button
-            type="submit"
-            className="h-7 rounded bg-bim-brand px-3 text-xs font-semibold text-white hover:bg-bim-brandDark"
-          >
-            {isTH ? "ส่ง" : "Post"}
-          </button>
-        </form>
+        <div className="relative mt-2">
+          {mentionSuggestions.length > 0 && (
+            <div className="absolute bottom-full left-0 right-12 z-30 mb-1 overflow-hidden rounded-lg border border-bim-lineStrong bg-bim-surface p-1 shadow-lg">
+              <div className="border-b border-bim-line px-2 py-1 text-[9.5px] font-bold uppercase tracking-wide text-bim-ink3">
+                {isTH ? "เลือกทีมเพื่อ @Mention" : "Pick teammate to @Mention"}
+              </div>
+              {mentionSuggestions.map((m, idx) => (
+                <button
+                  key={`${m.displayName}-${m.email}`}
+                  type="button"
+                  onMouseDown={(ev) => {
+                    ev.preventDefault();
+                    insertMention(m);
+                  }}
+                  className={`flex w-full items-center justify-between gap-2 rounded px-2 py-1 text-left text-[11px] ${
+                    idx === mentionIdx
+                      ? "bg-bim-brandSoft font-bold text-bim-brandDark"
+                      : "text-bim-ink hover:bg-bim-surfaceAlt"
+                  }`}
+                >
+                  <span className="truncate">
+                    <b>@{m.displayName}</b>{" "}
+                    <span className="text-[10px] text-bim-ink3">· {m.role}</span>
+                  </span>
+                  {m.disciplineCode && (
+                    <span className="shrink-0 rounded bg-bim-brandSoft px-1.5 py-0.5 text-[9px] font-bold text-bim-brandDark">
+                      [{m.disciplineCode}]
+                    </span>
+                  )}
+                </button>
+              ))}
+            </div>
+          )}
+
+          <form onSubmit={handleSubmit} className="flex gap-1.5">
+            <input
+              ref={inputRef}
+              type="text"
+              value={draft}
+              onChange={(e) => {
+                setDraft(e.target.value);
+                setMentionIdx(0);
+              }}
+              onKeyDown={(e) => {
+                if (mentionSuggestions.length === 0) return;
+                if (e.key === "ArrowDown") {
+                  e.preventDefault();
+                  setMentionIdx((i) => (i + 1) % mentionSuggestions.length);
+                } else if (e.key === "ArrowUp") {
+                  e.preventDefault();
+                  setMentionIdx((i) => (i - 1 + mentionSuggestions.length) % mentionSuggestions.length);
+                } else if (e.key === "Enter" || e.key === "Tab") {
+                  e.preventDefault();
+                  const chosen = mentionSuggestions[mentionIdx] ?? mentionSuggestions[0];
+                  if (chosen) insertMention(chosen);
+                } else if (e.key === "Escape") {
+                  e.preventDefault();
+                  setDraft((d) => d.replace(/@([^\s@]*)$/, "$1"));
+                }
+              }}
+              placeholder={isTH ? "พิมพ์ @ เพื่อแท็กทีม หรือเขียนคอมเมนต์..." : "Type @ to mention teammate or comment..."}
+              className="h-7 flex-1 rounded border border-bim-lineStrong px-2.5 text-xs text-bim-ink focus:border-bim-brand focus:outline-none"
+            />
+            <button
+              type="submit"
+              className="h-7 rounded bg-bim-brand px-3 text-xs font-semibold text-white hover:bg-bim-brandDark"
+            >
+              {isTH ? "ส่ง" : "Post"}
+            </button>
+          </form>
+        </div>
       ) : (
         <div className="mt-2 rounded border border-bim-line bg-bim-surfaceAlt px-2.5 py-1.5 text-center text-[10.5px] font-medium text-bim-ink3">
           👁 {isTH ? "โหมดอ่านอย่างเดียว — ไม่สามารถส่งคอมเมนต์ได้" : "Read-only access — commenting disabled"}

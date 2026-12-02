@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useEffect, useMemo, useState } from "react";
-import type { IssueImageEntry } from "@/lib/types";
+import type { ImageRole, IssueImageEntry } from "@/lib/types";
 
 interface BeforeAfterWipeProps {
   issueTitle: string;
@@ -10,6 +10,8 @@ interface BeforeAfterWipeProps {
   canAttachAfter?: boolean;
   isDemo?: boolean;
   onAttachAfter: (dataUrl?: string) => void;
+  onSetImageRole?: (imageId: string, role: ImageRole) => void;
+  onDeleteImage?: (imageId: string) => void;
   onApproveClose: () => void;
   lang: "th" | "en";
 }
@@ -21,13 +23,26 @@ export function BeforeAfterWipe({
   canAttachAfter = true,
   isDemo = false,
   onAttachAfter,
+  onSetImageRole,
+  onDeleteImage,
   onApproveClose,
   lang,
 }: BeforeAfterWipeProps) {
   const [wipePct, setWipePct] = useState(52);
   const [activeIdx, setActiveIdx] = useState(0);
+  const [selectedThumbId, setSelectedThumbId] = useState<string | null>(null);
   const [lightboxUrl, setLightboxUrl] = useState<string | null>(null);
   const isTH = lang === "th";
+
+  const orderedImages = useMemo(
+    () => [...images].sort((a, b) => a.displayOrder - b.displayOrder),
+    [images]
+  );
+
+  const selectedThumb = useMemo(
+    () => orderedImages.find((i) => i.id === selectedThumbId) ?? orderedImages[0] ?? null,
+    [orderedImages, selectedThumbId]
+  );
 
   const afterImg = useMemo(
     () => images.find((i) => i.imageRole === "After"),
@@ -257,24 +272,88 @@ export function BeforeAfterWipe({
         </>
       )}
 
-      {beforeCandidates.length > 1 && (
-        <div className="mt-1.5 flex flex-wrap gap-1.5">
-          {beforeCandidates.map((img, i) => (
-            <button
-              key={img.id}
-              type="button"
-              onClick={() => setActiveIdx(i)}
-              className={`overflow-hidden rounded border p-0.5 ${
-                i === activeIdx ? "border-bim-brand ring-1 ring-bim-brand" : "border-bim-lineStrong opacity-80 hover:opacity-100"
-              }`}
-            >
-              {img.dataUrl ? (
-                <img src={img.dataUrl} alt={`Shot ${i + 1}`} className="h-9 w-14 object-cover" />
-              ) : (
-                <span className="inline-block px-2 py-1 text-[10px] font-semibold">#{i + 1}</span>
+      {orderedImages.length > 0 && (
+        <div className="mt-2">
+          <div className="flex flex-wrap gap-1.5">
+            {orderedImages.map((img, i) => {
+              const isSelected = selectedThumb?.id === img.id;
+              const roleBadge =
+                img.imageRole === "Before"
+                  ? { label: "BEFORE", cls: "bg-bim-dangerSoft text-bim-danger" }
+                  : img.imageRole === "After"
+                    ? { label: "AFTER ✓", cls: "bg-bim-successSoft text-bim-success" }
+                    : { label: "REF", cls: "bg-bim-neutralSoft text-bim-ink2" };
+              const beforePos = beforeCandidates.findIndex((c) => c.id === img.id);
+
+              return (
+                <button
+                  key={img.id}
+                  type="button"
+                  onClick={() => {
+                    setSelectedThumbId(img.id);
+                    if (beforePos >= 0) setActiveIdx(beforePos);
+                  }}
+                  className={`flex w-[74px] flex-col gap-0.5 overflow-hidden rounded border p-0.5 text-left ${
+                    isSelected
+                      ? "border-bim-brand bg-bim-brandSoft/40 ring-1 ring-bim-brand"
+                      : "border-bim-lineStrong bg-bim-surfaceAlt opacity-85 hover:opacity-100"
+                  }`}
+                >
+                  <span className={`block w-full rounded px-1 py-0.2 text-center text-[8.5px] font-bold ${roleBadge.cls}`}>
+                    {roleBadge.label}
+                  </span>
+                  {img.dataUrl ? (
+                    <img src={img.dataUrl} alt={`Shot ${i + 1}`} className="h-9 w-full rounded object-cover" />
+                  ) : (
+                    <span className="flex h-9 w-full items-center justify-center rounded bg-bim-ink text-[10px] font-semibold text-white">
+                      #{i + 1}
+                    </span>
+                  )}
+                </button>
+              );
+            })}
+          </div>
+
+          {canAttachAfter && selectedThumb && (onSetImageRole || onDeleteImage) && (
+            <div className="mt-1.5 flex flex-wrap items-center gap-1">
+              {onSetImageRole && (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => onSetImageRole(selectedThumb.id, "Before")}
+                    className={`rounded border px-2 py-0.5 text-[10px] font-bold ${
+                      selectedThumb.imageRole === "Before"
+                        ? "border-bim-danger bg-bim-dangerSoft text-bim-danger"
+                        : "border-bim-lineStrong bg-bim-surface text-bim-ink2 hover:border-bim-brand"
+                    }`}
+                  >
+                    📌 {isTH ? "ตั้งเป็น Before" : "Set Before"}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onSetImageRole(selectedThumb.id, "After")}
+                    className={`rounded border px-2 py-0.5 text-[10px] font-bold ${
+                      selectedThumb.imageRole === "After"
+                        ? "border-bim-success bg-bim-successSoft text-bim-success"
+                        : "border-bim-lineStrong bg-bim-surface text-bim-ink2 hover:border-bim-brand"
+                    }`}
+                  >
+                    ✓ {isTH ? "ตั้งเป็น After" : "Set After"}
+                  </button>
+                </>
               )}
-            </button>
-          ))}
+              {onDeleteImage && (
+                <button
+                  type="button"
+                  onClick={() => onDeleteImage(selectedThumb.id)}
+                  className="ml-auto rounded border border-bim-danger/30 bg-bim-dangerSoft px-2 py-0.5 text-[10px] font-bold text-bim-danger hover:bg-bim-danger hover:text-white"
+                  title={isTH ? "ลบรูปที่เลือก" : "Delete selected photo"}
+                >
+                  🗑 {isTH ? "ลบรูป" : "Delete"}
+                </button>
+              )}
+            </div>
+          )}
         </div>
       )}
 

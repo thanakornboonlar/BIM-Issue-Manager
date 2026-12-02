@@ -225,7 +225,9 @@ export default function TrackAViewport({
     HVAC: true,
     FP: true,
   });
-  const [sectionBoxOn, setSectionBoxOn] = useState(false);
+  const [sectionBoxMode, setSectionBoxMode] = useState<"off" | "1.5m" | "3m" | "5m" | "fit">("off");
+  const [sectionBoxMenuOpen, setSectionBoxMenuOpen] = useState(false);
+  const sectionBoxOn = sectionBoxMode !== "off";
   const [isolateOn, setIsolateOn] = useState(false);
   const [measureOn, setMeasureOn] = useState(false);
   const [measurePts, setMeasurePts] = useState<THREE.Vector3[]>([]);
@@ -386,7 +388,8 @@ export default function TrackAViewport({
     setMeasureDistM(null);
     setMeasureOn(false);
     setIsolateOn(false);
-    setSectionBoxOn(false);
+    setSectionBoxMode("off");
+    setSectionBoxMenuOpen(false);
     setHiddenElementKeys([]);
     setPickedElement(null);
     selectedMeshCenterRef.current = null;
@@ -999,7 +1002,7 @@ export default function TrackAViewport({
       if (e.ctrlKey || e.metaKey || e.altKey) return;
       const keyLower = e.key.toLowerCase();
       if (keyLower === "b") {
-        setSectionBoxOn((v) => !v);
+        setSectionBoxMode((m) => (m === "off" ? "3m" : "off"));
       } else if (keyLower === "i") {
         setIsolateOn((v) => !v);
       } else if (keyLower === "m") {
@@ -1053,34 +1056,70 @@ export default function TrackAViewport({
     }
 
     if (sectionBoxOn) {
+      let halfX = sectionBoxMode === "1.5m" ? 1.5 : sectionBoxMode === "5m" ? 5.0 : 3.0;
+      let halfY = sectionBoxMode === "1.5m" ? 1.5 : sectionBoxMode === "5m" ? 4.2 : 2.8;
+      let halfZ = halfX;
       let cx = 11;
       let cy = 2.5;
       let cz = -8;
-      let halfX = 3.2;
-      let halfY = 2.8;
-      let halfZ = 3.2;
+      let fittedBox: THREE.Box3 | null = null;
 
-      if (pickedElement && selectedMeshCenterRef.current) {
-        cx = selectedMeshCenterRef.current.x;
-        cy = selectedMeshCenterRef.current.y;
-        cz = selectedMeshCenterRef.current.z;
-      } else if (selectedIssue?.pinMetersX != null && selectedIssue?.pinMetersY != null) {
-        const p3 = toScenePoint(
-          { x: selectedIssue.pinMetersX, y: selectedIssue.pinMetersY, z: selectedIssue.pinMetersZ ?? 2.5 },
-          originOffset
-        );
-        cx = p3.x;
-        cy = p3.y;
-        cz = p3.z;
-      } else if (activeRoomCutId && selectedRoom) {
-        halfX = 5.0;
-        halfZ = 5.0;
+      if (sectionBoxMode === "fit" && selectedIssue && selectedIssue.elementRefs.length > 0 && modelsRootRef.current) {
+        const refIdSet = new Set(selectedIssue.elementRefs.map((r) => String(r.elementId)));
+        const elemBox = new THREE.Box3();
+        modelsRootRef.current.traverse((obj) => {
+          if (!(obj instanceof THREE.Mesh) || !obj.visible) return;
+          const ud = obj.userData as {
+            isBatched?: boolean;
+            expressId?: number;
+            revitElementId?: string;
+            elementRanges?: BatchedElementRange[];
+          };
+          if (ud.isBatched && ud.elementRanges) {
+            for (const r of ud.elementRanges) {
+              if ((r.revitElementId && refIdSet.has(r.revitElementId)) || refIdSet.has(String(r.expressId))) {
+                elemBox.expandByPoint(new THREE.Vector3(r.boundsMin.x, r.boundsMin.y, r.boundsMin.z));
+                elemBox.expandByPoint(new THREE.Vector3(r.boundsMax.x, r.boundsMax.y, r.boundsMax.z));
+              }
+            }
+          } else if (
+            (ud.revitElementId && refIdSet.has(ud.revitElementId)) ||
+            (ud.expressId != null && refIdSet.has(String(ud.expressId)))
+          ) {
+            elemBox.expandByObject(obj);
+          }
+        });
+        if (!elemBox.isEmpty()) {
+          elemBox.expandByScalar(0.6);
+          fittedBox = elemBox;
+        }
       }
 
-      const box = new THREE.Box3(
-        new THREE.Vector3(cx - halfX, cy - halfY, cz - halfZ),
-        new THREE.Vector3(cx + halfX, cy + halfY, cz + halfZ)
-      );
+      if (!fittedBox) {
+        if (pickedElement && selectedMeshCenterRef.current) {
+          cx = selectedMeshCenterRef.current.x;
+          cy = selectedMeshCenterRef.current.y;
+          cz = selectedMeshCenterRef.current.z;
+        } else if (selectedIssue?.pinMetersX != null && selectedIssue?.pinMetersY != null) {
+          const p3 = toScenePoint(
+            { x: selectedIssue.pinMetersX, y: selectedIssue.pinMetersY, z: selectedIssue.pinMetersZ ?? 2.5 },
+            originOffset
+          );
+          cx = p3.x;
+          cy = p3.y;
+          cz = p3.z;
+        } else if (activeRoomCutId && selectedRoom && sectionBoxMode === "3m") {
+          halfX = 5.0;
+          halfZ = 5.0;
+        }
+      }
+
+      const box =
+        fittedBox ??
+        new THREE.Box3(
+          new THREE.Vector3(cx - halfX, cy - halfY, cz - halfZ),
+          new THREE.Vector3(cx + halfX, cy + halfY, cz + halfZ)
+        );
       activePlanes = [
         new THREE.Plane(new THREE.Vector3(1, 0, 0), -box.min.x),
         new THREE.Plane(new THREE.Vector3(-1, 0, 0), box.max.x),
@@ -1234,7 +1273,7 @@ export default function TrackAViewport({
       }
     });
     requestRender();
-  }, [activeDisciplines, federatedModels, hiddenElementKeys, sectionBoxOn, isolateOn, selectedIssue, pickedElement, originOffset, activeRoomCutId, selectedRoom, sceneAnchorVersion, toScenePoint, requestRender]);
+  }, [activeDisciplines, federatedModels, hiddenElementKeys, sectionBoxOn, sectionBoxMode, isolateOn, selectedIssue, pickedElement, originOffset, activeRoomCutId, selectedRoom, sceneAnchorVersion, toScenePoint, requestRender]);
 
   // Render 3D IfcGrid lines + canvas-sprite AxisTag bubbles (A, B, 1, 2)
   useEffect(() => {
@@ -1406,6 +1445,30 @@ export default function TrackAViewport({
       handleFocusElement(null, fallbackPt);
     }
   }, [focusElementRequest, elementIndex, federatedModels, selectedIssue, originOffset]);
+
+  const handleRestoreNavisCamera = () => {
+    const camPose = selectedIssue?.cameraPose;
+    const cam = cameraRef.current;
+    const ctrl = controlsRef.current;
+    if (!camPose || !cam || !ctrl) {
+      handleFocusIssue();
+      return;
+    }
+    const sceneEyeRaw = toScenePoint({ x: camPose.posX, y: camPose.posY, z: camPose.posZ }, originOffset);
+    const lookDist = 6.0;
+    const sceneTargetRaw = toScenePoint(
+      {
+        x: camPose.posX + camPose.dirX * lookDist,
+        y: camPose.posY + camPose.dirY * lookDist,
+        z: camPose.posZ + camPose.dirZ * lookDist,
+      },
+      originOffset
+    );
+    cam.position.set(sceneEyeRaw.x, sceneEyeRaw.y, sceneEyeRaw.z);
+    ctrl.target.set(sceneTargetRaw.x, sceneTargetRaw.y, sceneTargetRaw.z);
+    ctrl.update();
+    requestRender();
+  };
 
   const handleFocusIssue = () => {
     if (!selectedIssue || selectedIssue.pinMetersX == null || selectedIssue.pinMetersY == null) return;
@@ -1934,18 +1997,72 @@ export default function TrackAViewport({
               <input type="file" accept=".ifc,.bimfrag,.zip" className="hidden" onChange={handleUploadIfcOrFrag} />
             </label>
           )}
-          <button
-            type="button"
-            onClick={() => setSectionBoxOn(!sectionBoxOn)}
-            title="Section Box (B)"
-            className={`h-7 rounded border px-2 text-[11px] font-semibold ${
-              sectionBoxOn
-                ? "border-bim-brand bg-bim-brandSoft text-bim-brandDark"
-                : "border-bim-lineStrong bg-bim-surface text-bim-ink2"
-            }`}
-          >
-            ✂ Section Box (B)
-          </button>
+          <div className="relative inline-flex">
+            <button
+              type="button"
+              onClick={() => setSectionBoxMode((m) => (m === "off" ? "3m" : "off"))}
+              title={isTH ? "สลับ Section Box (B)" : "Toggle Section Box (B)"}
+              className={`h-7 rounded-l border border-r-0 px-2 text-[11px] font-semibold ${
+                sectionBoxOn
+                  ? "border-bim-brand bg-bim-brandSoft text-bim-brandDark"
+                  : "border-bim-lineStrong bg-bim-surface text-bim-ink2"
+              }`}
+            >
+              ✂ Section{sectionBoxOn ? `: ${sectionBoxMode === "fit" ? "Fit" : "±" + sectionBoxMode}` : " (B)"}
+            </button>
+            <button
+              type="button"
+              onClick={() => setSectionBoxMenuOpen((v) => !v)}
+              title={isTH ? "เลือกระยะ Section Box" : "Choose Section Box Extent"}
+              className={`h-7 rounded-r border px-1.5 text-[10px] font-bold ${
+                sectionBoxOn
+                  ? "border-bim-brand bg-bim-brandSoft text-bim-brandDark"
+                  : "border-bim-lineStrong bg-bim-surface text-bim-ink2"
+              }`}
+            >
+              ▾
+            </button>
+            {sectionBoxMenuOpen && (
+              <div className="absolute left-0 top-8 z-40 w-48 overflow-hidden rounded-lg border border-bim-lineStrong bg-bim-surface p-1 text-[11px] shadow-lg">
+                {(
+                  [
+                    ["1.5m", isTH ? "✂ แคบรอบจุดชน (±1.5 m)" : "✂ Tight Box (±1.5 m)"],
+                    ["3m", isTH ? "✂ มาตรฐาน (±3.0 m)" : "✂ Standard Box (±3.0 m)"],
+                    ["5m", isTH ? "✂ บริบทรอบห้อง (±5.0 m)" : "✂ Wide Context (±5.0 m)"],
+                    ["fit", isTH ? "📦 ครอบพอดีชิ้นงาน (Fit)" : "📦 Fit Issue Elements"],
+                  ] as const
+                ).map(([mode, lbl]) => (
+                  <button
+                    key={mode}
+                    type="button"
+                    onClick={() => {
+                      setSectionBoxMode(mode);
+                      setSectionBoxMenuOpen(false);
+                    }}
+                    className={`flex w-full items-center justify-between rounded px-2 py-1 text-left font-semibold ${
+                      sectionBoxMode === mode
+                        ? "bg-bim-brandSoft text-bim-brandDark"
+                        : "text-bim-ink hover:bg-bim-surfaceAlt"
+                    }`}
+                  >
+                    <span>{lbl}</span>
+                    {sectionBoxMode === mode && <span>✓</span>}
+                  </button>
+                ))}
+                <div className="my-1 h-px bg-bim-line" />
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSectionBoxMode("off");
+                    setSectionBoxMenuOpen(false);
+                  }}
+                  className="flex w-full items-center rounded px-2 py-1 text-left font-semibold text-bim-danger hover:bg-bim-dangerSoft"
+                >
+                  ✕ {isTH ? "ปิด Section Box" : "Turn Off Section Box"}
+                </button>
+              </div>
+            )}
+          </div>
           <button
             type="button"
             onClick={() => setIsolateOn(!isolateOn)}
@@ -2080,6 +2197,16 @@ export default function TrackAViewport({
           <button type="button" onClick={handleFocusIssue} className="rounded border border-bim-brand bg-bim-brandSoft px-2 py-0.5 text-[10px] font-bold text-bim-brandDark">
             🎯 Focus Issue
           </button>
+          {selectedIssue?.cameraPose && (
+            <button
+              type="button"
+              onClick={handleRestoreNavisCamera}
+              title={isTH ? "สลับไปยังมุมกล้องที่ Navisworks บันทึกไว้" : "Jump to Navisworks saved CameraPose"}
+              className="rounded border border-bim-lineStrong bg-bim-surface px-2 py-0.5 text-[10px] font-bold text-bim-ink hover:border-bim-brand hover:text-bim-brandDark"
+            >
+              🎥 {isTH ? "มุมกล้อง Navis" : "Navis Cam"}
+            </button>
+          )}
           <button type="button" onClick={() => setShowOriginCalib(!showOriginCalib)} className="rounded border border-bim-lineStrong px-2 py-0.5 text-[10px] font-semibold hover:bg-bim-surfaceAlt">
             🧭 Origin
           </button>
@@ -2237,7 +2364,7 @@ export default function TrackAViewport({
               type="button"
               role="menuitem"
               onClick={() => {
-                setSectionBoxOn((v) => !v);
+                setSectionBoxMode((m) => (m === "off" ? "3m" : "off"));
                 setContextMenu(null);
               }}
               className={`flex w-full items-center justify-between px-3 py-1.5 text-left font-medium hover:bg-bim-brandSoft hover:text-bim-brandDark ${

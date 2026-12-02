@@ -1453,6 +1453,94 @@ test("bimsync-exporter emits C#-compatible version=\"1.0\" XML with deterministi
   assert.equal(parsed.issues[0].images[0].imageRole, "After");
 });
 
+test("issue-permissions handles @Mention detection, @email false-positive guard, query extraction, and sorting", () => {
+  assert.equal(issuePermissions.extractMentionQuery("Hello @Som"), "Som");
+  assert.equal(issuePermissions.extractMentionQuery("user@domain.com"), null);
+  assert.equal(issuePermissions.extractMentionQuery("Check @"), "");
+
+  const tokens = ["Somchai MEP", "somchai", "MEP"];
+  assert.equal(issuePermissions.detectMentionMatch("Please check @Somchai MEP ASAP", tokens), true);
+  assert.equal(issuePermissions.detectMentionMatch("Email somchai@bim.local for detail", tokens), false);
+
+  const sample = [
+    { id: "1", priority: "Low", dueDate: "2026-12-20", updatedAtUtc: "2026-12-01T10:00:00Z" },
+    { id: "2", priority: "Critical", dueDate: "2026-12-10", updatedAtUtc: "2026-12-02T10:00:00Z" },
+    { id: "3", priority: "High", dueDate: "2026-12-05", updatedAtUtc: "2026-12-03T09:00:00Z" },
+  ];
+  assert.deepEqual(issuePermissions.sortIssues(sample, "due").map((x) => x.id), ["3", "2", "1"]);
+  assert.deepEqual(issuePermissions.sortIssues(sample, "priority").map((x) => x.id), ["2", "3", "1"]);
+  assert.deepEqual(issuePermissions.sortIssues(sample, "updated").map((x) => x.id), ["3", "2", "1"]);
+});
+
+test("bimsync-exporter and parser round-trip CameraPose, Attachments, and DeletedImages tombstones", async () => {
+  const bytes = await bimsyncExporter.exportBimsyncArchive(
+    [
+      {
+        id: "iss-cam-att",
+        displayId: "ISSUE-007",
+        title: "Beam Penetration",
+        description: "",
+        status: "Open",
+        priority: "High",
+        assignee: "Somchai",
+        watchers: [],
+        level: "L02",
+        location: "Grid A-1",
+        rootCause: "Design Conflict",
+        isPublished: true,
+        coordinateMode: "Shared",
+        pinMetersX: 12,
+        pinMetersY: 8,
+        pinMetersZ: 3,
+        cameraPose: {
+          isPerspective: true,
+          fov: 45,
+          posX: 15,
+          posY: 10,
+          posZ: 4,
+          dirX: -0.7,
+          dirY: -0.7,
+          dirZ: 0,
+          upX: 0,
+          upY: 0,
+          upZ: 1,
+        },
+        attachments: [
+          {
+            id: "att-1",
+            fileName: "ShopDWG_R01.pdf",
+            fileSizeBytes: 5,
+            createdAtUtc: "2026-12-03T00:00:00Z",
+            mimeType: "application/pdf",
+            dataUrl: "data:application/pdf;base64,SGVsbG8=",
+          },
+        ],
+        deletedImageIds: ["old-img-99"],
+        elementRefs: [],
+        images: [],
+        timeline: [],
+        createdBy: "Coord",
+        updatedBy: "Coord",
+        updatedAtUtc: "2026-12-03T01:00:00Z",
+      },
+    ],
+    { packageId: "web-cam-att" }
+  );
+
+  const zip = await JSZip.loadAsync(bytes);
+  const xml = await zip.file("sync-manifest.xml").async("string");
+  assert.ok(xml.includes("<DeletedImages>"));
+  assert.ok(xml.includes('name="ShopDWG_R01.pdf"'));
+
+  const parsed = await bimsyncParser.parseBimsyncArchive(bytes, [], [], true);
+  assert.equal(parsed.issues.length, 1);
+  assert.ok(parsed.issues[0].cameraPose);
+  assert.equal(parsed.issues[0].cameraPose.posX, 15);
+  assert.equal(parsed.issues[0].attachments?.length, 1);
+  assert.equal(parsed.issues[0].attachments[0].fileName, "ShopDWG_R01.pdf");
+  assert.ok(parsed.issues[0].attachments[0].dataUrl?.startsWith("data:application/pdf;base64,"));
+});
+
 
 
 

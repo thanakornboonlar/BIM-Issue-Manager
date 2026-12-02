@@ -5,6 +5,8 @@ import type {
   BimIssueModel,
   FloorModel,
   ImageRole,
+  IssueAttachmentEntry,
+  IssueCameraPose,
   IssueElementRef,
   IssueImageEntry,
   IssuePriority,
@@ -14,6 +16,88 @@ import type {
   SyncImportSummary,
   TeamMemberModel,
 } from "./types";
+
+const MAX_INLINE_ATTACHMENT_BYTES = 10 * 1024 * 1024;
+
+function inferAttachmentMimeType(fileName: string): string {
+  const lower = (fileName || "").toLowerCase();
+  if (lower.endsWith(".pdf")) return "application/pdf";
+  if (lower.endsWith(".xlsx") || lower.endsWith(".xls")) return "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
+  if (lower.endsWith(".csv")) return "text/csv";
+  if (lower.endsWith(".png")) return "image/png";
+  if (lower.endsWith(".jpg") || lower.endsWith(".jpeg")) return "image/jpeg";
+  if (lower.endsWith(".txt")) return "text/plain";
+  return "application/octet-stream";
+}
+
+function parseCameraElement(camEl: unknown): IssueCameraPose | undefined {
+  if (!camEl || typeof camEl !== "object") return undefined;
+  const c = camEl as Record<string, unknown>;
+  const pos = c.Position as Record<string, unknown> | undefined;
+  const dir = c.Direction as Record<string, unknown> | undefined;
+  const up = c.Up as Record<string, unknown> | undefined;
+  if (!pos || !dir || !up) return undefined;
+
+  const posX = numOrUndefined(pos["@_x"]);
+  const posY = numOrUndefined(pos["@_y"]);
+  const posZ = numOrUndefined(pos["@_z"]);
+  const dirX = numOrUndefined(dir["@_x"]);
+  const dirY = numOrUndefined(dir["@_y"]);
+  const dirZ = numOrUndefined(dir["@_z"]);
+  const upX = numOrUndefined(up["@_x"]);
+  const upY = numOrUndefined(up["@_y"]);
+  const upZ = numOrUndefined(up["@_z"]);
+
+  if (
+    posX === undefined ||
+    posY === undefined ||
+    posZ === undefined ||
+    dirX === undefined ||
+    dirY === undefined ||
+    dirZ === undefined ||
+    upX === undefined ||
+    upY === undefined ||
+    upZ === undefined
+  ) {
+    return undefined;
+  }
+
+  let sectionBox: IssueCameraPose["sectionBox"];
+  const sb = c.SectionBox as Record<string, unknown> | undefined;
+  if (sb) {
+    const minX = numOrUndefined(sb["@_minX"]);
+    const minY = numOrUndefined(sb["@_minY"]);
+    const minZ = numOrUndefined(sb["@_minZ"]);
+    const maxX = numOrUndefined(sb["@_maxX"]);
+    const maxY = numOrUndefined(sb["@_maxY"]);
+    const maxZ = numOrUndefined(sb["@_maxZ"]);
+    if (
+      minX !== undefined &&
+      minY !== undefined &&
+      minZ !== undefined &&
+      maxX !== undefined &&
+      maxY !== undefined &&
+      maxZ !== undefined
+    ) {
+      sectionBox = { minX, minY, minZ, maxX, maxY, maxZ };
+    }
+  }
+
+  return {
+    isPerspective: String(c["@_isPerspective"] ?? "true").toLowerCase() !== "false",
+    fov: numOrUndefined(c["@_fov"]) ?? 45,
+    posX,
+    posY,
+    posZ,
+    dirX,
+    dirY,
+    dirZ,
+    upX,
+    upY,
+    upZ,
+    sectionBox,
+  };
+}
 
 const ARRAY_TAGS = new Set([
   "Issue",
@@ -186,6 +270,43 @@ export async function parseBimsyncArchive(
     }
     images.sort((a, b) => a.displayOrder - b.displayOrder);
 
+    const attsRaw = asArray<Record<string, unknown>>(
+      (el.Attachments as Record<string, unknown> | undefined)?.Attachment as Record<string, unknown>[]
+    );
+    const attachments: IssueAttachmentEntry[] = [];
+    for (let aIdx = 0; aIdx < attsRaw.length; aIdx++) {
+      const att = attsRaw[aIdx];
+      const attId = String(att["@_id"] ?? `${id}-att-${aIdx}`);
+      const fileName = String(att["@_name"] ?? `Attachment_${aIdx + 1}`);
+      const fileSizeBytes = Number(att["@_size"] ?? 0) || 0;
+      const createdAtUtc = String(att["@_createdAtUtc"] ?? new Date().toISOString());
+      const archiveRel = String(att["@_path"] ?? "").replace(/\\/g, "/");
+      const mimeType = inferAttachmentMimeType(fileName);
+
+      let dataUrl: string | undefined;
+      if (includeImageDataUrls && archiveRel && fileSizeBytes <= MAX_INLINE_ATTACHMENT_BYTES) {
+        const entry = zip.file(archiveRel) || zip.file(archiveRel.replace(/^\/+/, ""));
+        if (entry) {
+          const rawBytes = await entry.async("uint8array");
+          if (rawBytes.byteLength <= MAX_INLINE_ATTACHMENT_BYTES) {
+            const b64 = await entry.async("base64");
+            dataUrl = `data:${mimeType};base64,${b64}`;
+          }
+        }
+      }
+
+      attachments.push({
+        id: attId,
+        fileName,
+        fileSizeBytes,
+        createdAtUtc,
+        mimeType,
+        dataUrl,
+      });
+    }
+
+    const cameraPose = parseCameraElement(el.Camera);
+
     const timeline: IssueTimelineEntry[] = [];
     const commentsRaw = asArray<Record<string, unknown>>((el.Comments as Record<string, unknown> | undefined)?.Comment as Record<string, unknown>[]);
     for (const c of commentsRaw) {
@@ -251,6 +372,8 @@ export async function parseBimsyncArchive(
       pinMetersZ: numOrUndefined(el.PinMetersZ ?? el.PinZ),
       elementRefs,
       images,
+      attachments: attachments.length > 0 ? attachments : undefined,
+      cameraPose,
       timeline,
       createdBy: String(el.CreatedBy ?? ""),
       updatedBy: String(el.UpdatedBy ?? ""),

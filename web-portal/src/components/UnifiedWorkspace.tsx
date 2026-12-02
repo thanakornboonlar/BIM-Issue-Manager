@@ -23,8 +23,11 @@ import {
   buildUserIdentityTokens,
   canAttachOrReplyOnWeb,
   canChangeIssueStatusOnWeb,
+  detectMentionMatch,
   isIssueOverdue,
   resolveIssueParticipantRole,
+  sortIssues,
+  type IssueSortMode,
 } from "@/lib/issue-permissions";
 import type {
   BimIssueModel,
@@ -33,12 +36,14 @@ import type {
   IfcElementIndexEntry,
   IfcGridAxisLine,
   IfcStoreyInfo,
+  ImageRole,
   IssuePriority,
   IssueStatus,
   ProjectWorkspace,
   WorkspaceTabId,
 } from "@/lib/types";
 import { ActivityTimeline } from "./ActivityTimeline";
+import { AttachmentsCard } from "./AttachmentsCard";
 import { AuthSignInScreen } from "./AuthSignInScreen";
 import { BeforeAfterWipe } from "./BeforeAfterWipe";
 import { BuildingSelectorPanel } from "./BuildingSelectorPanel";
@@ -188,12 +193,15 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
   const [quickView, setQuickView] = useState<"all" | "my_issues" | "watching" | "in_review" | "overdue">("all");
   const [assigneeFilter, setAssigneeFilter] = useState<string>("ALL");
   const [priorityFilter, setPriorityFilter] = useState<"ALL" | IssuePriority>("ALL");
+  const [rootCauseFilter, setRootCauseFilter] = useState<string>("ALL");
+  const [sortMode, setSortMode] = useState<IssueSortMode>("updated");
   const [focusElementRequest, setFocusElementRequest] = useState<{
     elementId: number;
     modelName?: string;
     seq: number;
   } | null>(null);
   const [notifMenuOpen, setNotifMenuOpen] = useState(false);
+  const [notifTab, setNotifTab] = useState<"all" | "unread" | "mentions">("all");
   const [notifications, setNotifications] = useState<
     Array<{
       id: string;
@@ -204,6 +212,7 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
       actor: string;
       occurredAtUtc: string;
       unread: boolean;
+      isMention?: boolean;
     }>
   >([]);
   const [syncError, setSyncError] = useState("");
@@ -677,6 +686,8 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
     setQuickView("all");
     setAssigneeFilter("ALL");
     setPriorityFilter("ALL");
+    setRootCauseFilter("ALL");
+    setSortMode("updated");
     setSearchQuery("");
     setWsTab(gates.isWorkspaceUnlocked ? nextWsTab : "setup");
     setViewLevel("workspace");
@@ -710,6 +721,15 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
     return Array.from(names).sort((a, b) => a.localeCompare(b));
   }, [issues]);
 
+  const rootCauseOptions = useMemo(() => {
+    const set = new Set<string>();
+    for (const iss of issues) {
+      const rc = iss.rootCause?.trim();
+      if (rc) set.add(rc);
+    }
+    return Array.from(set).sort((a, b) => a.localeCompare(b));
+  }, [issues]);
+
   const quickViewCounts = useMemo(() => {
     let myIssues = 0;
     let watching = 0;
@@ -727,7 +747,7 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
 
   const visibleIssues = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
-    return issues.filter((i) => {
+    const filtered = issues.filter((i) => {
       if (floorId === "__all__") {
         // show all issues across levels
       } else if (isImported || importedLevelSet.has(floorId)) {
@@ -751,14 +771,16 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
       if (statusFilter !== "ALL" && i.status !== statusFilter) return false;
       if (assigneeFilter !== "ALL" && (i.assignee?.trim() || "Unassigned") !== assigneeFilter) return false;
       if (priorityFilter !== "ALL" && i.priority !== priorityFilter) return false;
+      if (rootCauseFilter !== "ALL" && (i.rootCause?.trim() || "") !== rootCauseFilter) return false;
       if (q) {
-        const hay = `${i.displayId} ${i.title} ${i.assignee} ${i.level} ${i.location} ${i.elementRefs
+        const hay = `${i.displayId} ${i.title} ${i.assignee} ${i.level} ${i.location} ${i.rootCause} ${i.elementRefs
           .map((e) => `${e.elementId} ${e.model}`)
           .join(" ")}`.toLowerCase();
         if (!hay.includes(q)) return false;
       }
       return true;
     });
+    return sortIssues(filtered, sortMode);
   }, [
     issues,
     isImported,
@@ -769,6 +791,8 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
     statusFilter,
     assigneeFilter,
     priorityFilter,
+    rootCauseFilter,
+    sortMode,
     searchQuery,
   ]);
 
@@ -1082,6 +1106,7 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
         actor: string;
         occurredAtUtc: string;
         unread: boolean;
+        isMention?: boolean;
       }> = [];
 
       for (const pkg of unseen) {
@@ -1094,21 +1119,28 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
             mergedIssues = mergeImportedIssues(mergedIssues, parsed.issues, parsed.deletedIssueIds);
             for (const inc of parsed.issues.slice(0, 5)) {
               const isNew = !prevIds.has(inc.id);
+              const latestComment = inc.timeline.find((t) => t.category === "COMMENT");
+              const isMention = Boolean(
+                latestComment?.commentBody && detectMentionMatch(latestComment.commentBody, userIdentityTokens)
+              );
               newNotifs.push({
                 id: `notif-${pkg.packageId}-${inc.id}`,
                 issueId: inc.id,
                 displayId: inc.displayId || inc.id.slice(0, 8),
                 title: inc.title,
-                summary: isNew
-                  ? isTH
-                    ? `🆕 ประเด็นใหม่จาก Navisworks (${pkg.actor || "Coordinator"})`
-                    : `🆕 New issue from Navisworks (${pkg.actor || "Coordinator"})`
-                  : isTH
-                    ? `🔄 อัปเดตจาก Navisworks · สถานะ ${inc.status}`
-                    : `🔄 Updated from Navisworks · Status ${inc.status}`,
+                summary: isMention && latestComment?.commentBody
+                  ? `@Mention: ${latestComment.commentBody}`
+                  : isNew
+                    ? isTH
+                      ? `🆕 ประเด็นใหม่จาก Navisworks (${pkg.actor || "Coordinator"})`
+                      : `🆕 New issue from Navisworks (${pkg.actor || "Coordinator"})`
+                    : isTH
+                      ? `🔄 อัปเดตจาก Navisworks · สถานะ ${inc.status}`
+                      : `🔄 Updated from Navisworks · Status ${inc.status}`,
                 actor: pkg.actor || "Coordinator",
                 occurredAtUtc: pkg.createdAtUtc,
                 unread: true,
+                isMention,
               });
             }
           }
@@ -1561,6 +1593,109 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
 
   const handleApproveClose = (issueId: string) => {
     handleChangeIssueStatus(issueId, "Closed");
+  };
+
+  const handleSetImageRole = (issueId: string, imageId: string, role: ImageRole) => {
+    if (!activeBuilding) return;
+    const target = activeBuilding.issues.find((iss) => iss.id === issueId);
+    if (
+      !canAttachOrReplyOnWeb({
+        issue: target,
+        isReadOnly: effectiveReadOnly,
+        isAdmin: isProjectAdmin,
+        userTokens: userIdentityTokens,
+      })
+    ) {
+      return;
+    }
+    const actorName = authUser?.displayName || "Modeler";
+    const nowUtc = new Date().toISOString();
+    const updatedIssues = activeBuilding.issues.map((iss) => {
+      if (iss.id !== issueId) return iss;
+      const updatedImages = iss.images.map((im) => {
+        if (im.id === imageId) return { ...im, imageRole: role };
+        if (role !== "" && im.imageRole === role) return { ...im, imageRole: "" as ImageRole };
+        return im;
+      });
+      return {
+        ...iss,
+        images: updatedImages,
+        updatedAtUtc: nowUtc,
+        updatedBy: actorName,
+        timeline: [
+          {
+            id: `tl-${Date.now()}`,
+            kind: "Updated" as const,
+            category: "MEDIA" as const,
+            actor: actorName,
+            occurredAtUtc: nowUtc,
+            fieldName: "ImageRole",
+            newValue: role || "None",
+          },
+          ...iss.timeline,
+        ],
+      };
+    });
+    updateBuilding(activeProject.id, activeBuilding.id, (b) => ({
+      ...b,
+      issues: updatedIssues,
+    }));
+    void pushWebUpdatesToCloud(
+      activeProject,
+      { ...activeBuilding, issues: updatedIssues },
+      `${target?.displayId || issueId}: Set image role ${role || "None"} (${actorName})`
+    );
+  };
+
+  const handleDeleteImage = (issueId: string, imageId: string) => {
+    if (!activeBuilding) return;
+    const target = activeBuilding.issues.find((iss) => iss.id === issueId);
+    if (
+      !canAttachOrReplyOnWeb({
+        issue: target,
+        isReadOnly: effectiveReadOnly,
+        isAdmin: isProjectAdmin,
+        userTokens: userIdentityTokens,
+      })
+    ) {
+      return;
+    }
+    const actorName = authUser?.displayName || "Modeler";
+    const nowUtc = new Date().toISOString();
+    const updatedIssues = activeBuilding.issues.map((iss) => {
+      if (iss.id !== issueId) return iss;
+      const deletedSet = new Set(iss.deletedImageIds ?? []);
+      deletedSet.add(imageId);
+      return {
+        ...iss,
+        images: iss.images.filter((im) => im.id !== imageId),
+        deletedImageIds: Array.from(deletedSet),
+        updatedAtUtc: nowUtc,
+        updatedBy: actorName,
+        timeline: [
+          {
+            id: `tl-${Date.now()}`,
+            kind: "Updated" as const,
+            category: "MEDIA" as const,
+            actor: actorName,
+            occurredAtUtc: nowUtc,
+            fieldName: "Images",
+            previousValue: "1 photo",
+            newValue: "Removed",
+          },
+          ...iss.timeline,
+        ],
+      };
+    });
+    updateBuilding(activeProject.id, activeBuilding.id, (b) => ({
+      ...b,
+      issues: updatedIssues,
+    }));
+    void pushWebUpdatesToCloud(
+      activeProject,
+      { ...activeBuilding, issues: updatedIssues },
+      `${target?.displayId || issueId}: Removed photo (${actorName})`
+    );
   };
 
   const handlePostComment = (issueId: string, body: string) => {
@@ -2385,6 +2520,12 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
 
           {(() => {
             const unreadCount = notifications.filter((n) => n.unread).length;
+            const mentionCount = notifications.filter((n) => n.isMention).length;
+            const filteredNotifs = notifications.filter((n) => {
+              if (notifTab === "unread") return n.unread;
+              if (notifTab === "mentions") return Boolean(n.isMention);
+              return true;
+            });
             return (
               <div className="relative">
                 <button
@@ -2419,15 +2560,37 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
                         </button>
                       )}
                     </div>
+                    <div className="flex items-center gap-1 border-b border-bim-line bg-bim-rowAlt px-3 py-1.5">
+                      {(
+                        [
+                          ["all", isTH ? `ทั้งหมด (${notifications.length})` : `All (${notifications.length})`],
+                          ["unread", isTH ? `ยังไม่อ่าน (${unreadCount})` : `Unread (${unreadCount})`],
+                          ["mentions", `[@Mentions] (${mentionCount})`],
+                        ] as const
+                      ).map(([tabKey, tabLabel]) => (
+                        <button
+                          key={tabKey}
+                          type="button"
+                          onClick={() => setNotifTab(tabKey)}
+                          className={`rounded-full border px-2 py-0.5 text-[9.5px] font-bold ${
+                            notifTab === tabKey
+                              ? "border-bim-brand bg-bim-brand text-white"
+                              : "border-bim-lineStrong bg-bim-surface text-bim-ink2 hover:bg-bim-surfaceAlt"
+                          }`}
+                        >
+                          {tabLabel}
+                        </button>
+                      ))}
+                    </div>
                     <div className="max-h-72 divide-y divide-bim-line overflow-y-auto">
-                      {notifications.length === 0 ? (
+                      {filteredNotifs.length === 0 ? (
                         <div className="p-4 text-center text-[11px] text-bim-ink3">
                           {isTH
-                            ? "ยังไม่มีแจ้งเตือนใหม่จาก Navisworks Cloud Sync"
-                            : "No new Navisworks Cloud Sync notifications"}
+                            ? "ไม่มีรายการแจ้งเตือนในหมวดนี้"
+                            : "No notifications in this tab"}
                         </div>
                       ) : (
-                        notifications.slice(0, 20).map((n) => (
+                        filteredNotifs.slice(0, 20).map((n) => (
                           <button
                             key={n.id}
                             type="button"
@@ -2447,7 +2610,14 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
                             }`}
                           >
                             <div className="flex items-center justify-between gap-1">
-                              <span className="font-bold text-bim-brandDark">{n.displayId}</span>
+                              <span className="flex items-center gap-1">
+                                <span className="font-bold text-bim-brandDark">{n.displayId}</span>
+                                {n.isMention && (
+                                  <span className="rounded bg-bim-brandSoft px-1 text-[9px] font-bold text-bim-brandDark">
+                                    @Mention
+                                  </span>
+                                )}
+                              </span>
                               <span className="text-[9.5px] text-bim-ink3">
                                 {n.occurredAtUtc.slice(11, 16)} · {n.actor}
                               </span>
@@ -2738,6 +2908,33 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
                     ))}
                   </select>
                 </div>
+
+                {/* Sort & Root Cause Row */}
+                <div className="mt-1 grid grid-cols-2 gap-1">
+                  <select
+                    value={sortMode}
+                    onChange={(e) => setSortMode(e.target.value as IssueSortMode)}
+                    aria-label="Sort Issues"
+                    className="h-6 rounded border border-bim-lineStrong bg-bim-surface px-1.5 text-[10px] font-semibold text-bim-ink focus:border-bim-brand focus:outline-none"
+                  >
+                    <option value="updated">{isTH ? "⇅ เรียง: อัปเดตล่าสุด" : "⇅ Sort: Updated"}</option>
+                    <option value="due">{isTH ? "⇅ เรียง: Due ใกล้สุด" : "⇅ Sort: Due Date"}</option>
+                    <option value="priority">{isTH ? "⇅ เรียง: Priority สูง" : "⇅ Sort: Priority"}</option>
+                  </select>
+                  <select
+                    value={rootCauseFilter}
+                    onChange={(e) => setRootCauseFilter(e.target.value)}
+                    aria-label="Filter by Root Cause"
+                    className="h-6 rounded border border-bim-lineStrong bg-bim-surface px-1.5 text-[10px] font-semibold text-bim-ink focus:border-bim-brand focus:outline-none"
+                  >
+                    <option value="ALL">{isTH ? "🔍 สาเหตุ: ทั้งหมด" : "🔍 Root Cause: All"}</option>
+                    {rootCauseOptions.map((rc) => (
+                      <option key={rc} value={rc}>
+                        {rc}
+                      </option>
+                    ))}
+                  </select>
+                </div>
               </div>
 
               <div className="flex-1 divide-y divide-bim-line overflow-y-auto">
@@ -2878,19 +3075,31 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
                           {selectedIssue.description}
                         </div>
                       )}
-                      <div className="mt-1 text-[11px] text-bim-ink2">
-                        <b>Assignee:</b> {selectedIssue.assignee || "Unassigned"} ·{" "}
-                        <b>Watchers:</b> {selectedIssue.watchers.join(", ") || "—"}
-                        {selectedIssue.dueDate && (
-                          <>
-                            {" "}
-                            ·{" "}
-                            <b className={isIssueOverdue(selectedIssue) ? "text-bim-danger" : ""}>
-                              Due: {selectedIssue.dueDate.slice(0, 10)}
+                      <div className="mt-1.5 grid grid-cols-2 gap-x-2 gap-y-1 rounded border border-bim-line bg-bim-surfaceAlt px-2 py-1.5 text-[10.5px] text-bim-ink2">
+                        <div className="truncate">
+                          <b>Assignee:</b> {selectedIssue.assignee || "Unassigned"}
+                        </div>
+                        <div className="truncate">
+                          <b>Watchers:</b> {selectedIssue.watchers.join(", ") || "—"}
+                        </div>
+                        <div className="truncate">
+                          <b>Location:</b> {selectedIssue.location || "—"}
+                        </div>
+                        <div className="truncate">
+                          <b>Root Cause:</b> {selectedIssue.rootCause || "—"}
+                        </div>
+                        <div className="truncate">
+                          <b>Created By:</b> {selectedIssue.createdBy || "—"}
+                        </div>
+                        <div className="truncate">
+                          <b>Updated:</b> {selectedIssue.updatedBy || "—"}
+                          {selectedIssue.dueDate && (
+                            <span className={isIssueOverdue(selectedIssue) ? " font-bold text-bim-danger" : ""}>
+                              {" "}· Due {selectedIssue.dueDate.slice(0, 10)}
                               {isIssueOverdue(selectedIssue) ? " ⏰" : ""}
-                            </b>
-                          </>
-                        )}
+                            </span>
+                          )}
+                        </div>
                       </div>
 
                       {(() => {
@@ -2992,6 +3201,8 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
                             />
 
                             <div className="mt-3 space-y-3">
+                              <AttachmentsCard lang={lang} attachments={selectedIssue.attachments} />
+
                               <BeforeAfterWipe
                                 key={selectedIssue.id}
                                 issueTitle={selectedIssue.title}
@@ -3000,6 +3211,8 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
                                 canAttachAfter={canAttachReply}
                                 isDemo={!isImported}
                                 onAttachAfter={(url) => canAttachReply && handleAttachAfter(selectedIssue.id, url)}
+                                onSetImageRole={(imgId, role) => canAttachReply && handleSetImageRole(selectedIssue.id, imgId, role)}
+                                onDeleteImage={(imgId) => canAttachReply && handleDeleteImage(selectedIssue.id, imgId)}
                                 onApproveClose={() => canChangeStatus && handleApproveClose(selectedIssue.id)}
                                 lang={lang}
                               />
@@ -3008,6 +3221,7 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
                                 entries={selectedIssue.timeline}
                                 lang={lang}
                                 canComment={canAttachReply}
+                                teamMembers={teamMembers}
                                 onPostComment={(txt) => canAttachReply && handlePostComment(selectedIssue.id, txt)}
                               />
                             </div>

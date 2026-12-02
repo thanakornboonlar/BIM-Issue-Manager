@@ -37,6 +37,31 @@ export function ensureGuid(raw: string, namespacePrefix: string): string {
   return `${p1}-${p2}-${p3}-${p4}-${p5}`.toLowerCase();
 }
 
+function anyDataUrlToBinary(dataUrl: string): { ext: string; bytes: Uint8Array } | null {
+  const m = /^data:([^;]+);base64,(.+)$/.exec(dataUrl.trim());
+  if (!m) return null;
+  const mime = m[1].toLowerCase();
+  const ext = mime.includes("pdf")
+    ? "pdf"
+    : mime.includes("spreadsheet")
+      ? "xlsx"
+      : mime.includes("png")
+        ? "png"
+        : mime.includes("jpeg") || mime.includes("jpg")
+          ? "jpg"
+          : "bin";
+  const b64 = m[2];
+  if (typeof Buffer !== "undefined") {
+    return { ext, bytes: Uint8Array.from(Buffer.from(b64, "base64")) };
+  }
+  const binStr = atob(b64);
+  const arr = new Uint8Array(binStr.length);
+  for (let i = 0; i < binStr.length; i++) {
+    arr[i] = binStr.charCodeAt(i);
+  }
+  return { ext, bytes: arr };
+}
+
 function dataUrlToBinary(dataUrl: string): { ext: string; bytes: Uint8Array } | null {
   const m = /^data:image\/([a-zA-Z0-9+]+);base64,(.+)$/.exec(dataUrl.trim());
   if (!m) return null;
@@ -109,6 +134,23 @@ export async function exportBimsyncArchive(
     if (iss.pinMetersY != null) lines.push(`      <PinMetersY>${iss.pinMetersY}</PinMetersY>`);
     if (iss.pinMetersZ != null) lines.push(`      <PinMetersZ>${iss.pinMetersZ}</PinMetersZ>`);
 
+    if (iss.cameraPose) {
+      const c = iss.cameraPose;
+      lines.push(
+        `      <Camera isPerspective="${c.isPerspective ? "true" : "false"}" fov="${c.fov}" viewToWorldScale="1">`
+      );
+      lines.push(`        <Position x="${c.posX}" y="${c.posY}" z="${c.posZ}" />`);
+      lines.push(`        <Direction x="${c.dirX}" y="${c.dirY}" z="${c.dirZ}" />`);
+      lines.push(`        <Up x="${c.upX}" y="${c.upY}" z="${c.upZ}" />`);
+      if (c.sectionBox) {
+        const sb = c.sectionBox;
+        lines.push(
+          `        <SectionBox minX="${sb.minX}" minY="${sb.minY}" minZ="${sb.minZ}" maxX="${sb.maxX}" maxY="${sb.maxY}" maxZ="${sb.maxZ}" />`
+        );
+      }
+      lines.push(`      </Camera>`);
+    }
+
     if (iss.elementRefs.length > 0) {
       lines.push(`      <ElementRefs>`);
       for (const ref of iss.elementRefs) {
@@ -137,6 +179,35 @@ export async function exportBimsyncArchive(
         lines.push(...imageTags);
         lines.push(`      </Images>`);
       }
+    }
+
+    if (iss.attachments && iss.attachments.length > 0) {
+      const attTags: string[] = [];
+      for (const att of iss.attachments) {
+        if (!att.dataUrl) continue;
+        const decoded = anyDataUrlToBinary(att.dataUrl);
+        if (!decoded) continue;
+        const attGuid = ensureGuid(att.id, `att-${issueGuid}`);
+        const safeName = (att.fileName || `attachment.${decoded.ext}`).replace(/[^a-zA-Z0-9._-]/g, "_");
+        const relPath = `attachments/${issueGuid}/${attGuid}_${safeName}`;
+        zip.file(relPath, decoded.bytes);
+        attTags.push(
+          `        <Attachment id="${escXml(attGuid)}" name="${escXml(att.fileName)}" path="${escXml(relPath)}" size="${att.fileSizeBytes || decoded.bytes.byteLength}" createdAtUtc="${escXml(att.createdAtUtc || nowUtc)}" />`
+        );
+      }
+      if (attTags.length > 0) {
+        lines.push(`      <Attachments>`);
+        lines.push(...attTags);
+        lines.push(`      </Attachments>`);
+      }
+    }
+
+    if (iss.deletedImageIds && iss.deletedImageIds.length > 0) {
+      lines.push(`      <DeletedImages>`);
+      for (const delImgId of iss.deletedImageIds) {
+        lines.push(`        <Media id="${escXml(ensureGuid(delImgId, `img-${issueGuid}`))}" />`);
+      }
+      lines.push(`      </DeletedImages>`);
     }
 
     const comments = iss.timeline.filter((t) => t.category === "COMMENT");

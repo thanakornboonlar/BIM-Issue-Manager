@@ -13,7 +13,7 @@ using System.Reflection;
 [assembly: System.Reflection.AssemblyCompanyAttribute("Best Ball")]
 [assembly: System.Reflection.AssemblyConfigurationAttribute("Debug")]
 [assembly: System.Reflection.AssemblyFileVersionAttribute("3.7.0.0")]
-[assembly: System.Reflection.AssemblyInformationalVersionAttribute("3.7.0.0+d9102337bdffb0d47d0e123e42de9cdfde95b840")]
+[assembly: System.Reflection.AssemblyInformationalVersionAttribute("3.7.0.0+904c53d578b818a82a6c43e5bd01d90d2b0bb6e1")]
 [assembly: System.Reflection.AssemblyProductAttribute("BIM Issue Manager")]
 [assembly: System.Reflection.AssemblyTitleAttribute("BIMIssueManager.AddIn")]
 [assembly: System.Reflection.AssemblyVersionAttribute("3.7.0.0")]

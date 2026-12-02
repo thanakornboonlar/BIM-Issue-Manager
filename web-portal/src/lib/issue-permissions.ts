@@ -114,3 +114,67 @@ export const ALL_ISSUE_STATUSES: IssueStatus[] = [
   "InReview",
   "Closed",
 ];
+
+export type IssueSortMode = "updated" | "due" | "priority";
+
+const PRIORITY_WEIGHT: Record<string, number> = {
+  Critical: 4,
+  High: 3,
+  Normal: 2,
+  Low: 1,
+};
+
+export function sortIssues(issues: BimIssueModel[], mode: IssueSortMode): BimIssueModel[] {
+  const list = [...issues];
+  if (mode === "due") {
+    list.sort((a, b) => {
+      const da = a.dueDate?.trim().slice(0, 10) || "9999-12-31";
+      const db = b.dueDate?.trim().slice(0, 10) || "9999-12-31";
+      const cmp = da.localeCompare(db);
+      if (cmp !== 0) return cmp;
+      return (PRIORITY_WEIGHT[b.priority] ?? 0) - (PRIORITY_WEIGHT[a.priority] ?? 0);
+    });
+    return list;
+  }
+
+  if (mode === "priority") {
+    list.sort((a, b) => {
+      const diff = (PRIORITY_WEIGHT[b.priority] ?? 0) - (PRIORITY_WEIGHT[a.priority] ?? 0);
+      if (diff !== 0) return diff;
+      return (b.updatedAtUtc || "").localeCompare(a.updatedAtUtc || "");
+    });
+    return list;
+  }
+
+  list.sort((a, b) => (b.updatedAtUtc || "").localeCompare(a.updatedAtUtc || ""));
+  return list;
+}
+
+export function extractMentionQuery(draft: string): string | null {
+  const m = /(?:^|\s)@([^\s@]{0,40})$/.exec(draft || "");
+  return m ? m[1] : null;
+}
+
+export function detectMentionMatch(text: string, userTokens: string[]): boolean {
+  if (!text || !userTokens || userTokens.length === 0) return false;
+  const cleanedTokens = userTokens.map((t) => t.trim().toLowerCase()).filter((t) => t.length >= 2);
+  if (cleanedTokens.length === 0) return false;
+
+  // Match @ tokens preceded by start-of-string or whitespace (so user@email.com is ignored)
+  const mentionRegex = /(?:^|[\s(])@(\[?[A-Za-z0-9_ก-๙]+(?:\s+[A-Za-z0-9_.ก-๙]{1,24})?\]?)/g;
+  let match: RegExpExecArray | null;
+  while ((match = mentionRegex.exec(text)) !== null) {
+    const rawMention = match[1].toLowerCase().replace(/^\[|\]$/g, "").trim();
+    for (const tok of cleanedTokens) {
+      if (
+        rawMention === tok ||
+        rawMention.startsWith(tok + " ") ||
+        tok.startsWith(rawMention + " ") ||
+        (tok.length >= 3 && rawMention.includes(tok))
+      ) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
