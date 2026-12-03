@@ -7,6 +7,7 @@ using System.Linq;
 using System.Text;
 using System.Windows.Forms;
 using BIMIssueManager.AddIn.Domain;
+using BIMIssueManager.AddIn.Infrastructure.Auth;
 using BIMIssueManager.AddIn.Infrastructure.SQLite;
 using BIMIssueManager.AddIn.Infrastructure.Sync;
 using BIMIssueManager.AddIn.Presentation.Localization;
@@ -1498,6 +1499,32 @@ namespace BIMIssueManager.AddIn.Presentation
             }
         }
 
+        private bool EnsureSignedInForCloudSync(string candidatePortalUrl)
+        {
+            if (DesktopAuthService.TryGetActiveSession(out _))
+            {
+                return true;
+            }
+
+            var answer = MessageBox.Show(
+                this,
+                Loc.Get("Auth.CloudSignInRequired"),
+                Text,
+                MessageBoxButtons.YesNo,
+                MessageBoxIcon.Information);
+            if (answer != DialogResult.Yes)
+            {
+                return false;
+            }
+
+            using (var dlg = new DesktopSignInForm("Navisworks", candidatePortalUrl))
+            {
+                dlg.ShowDialog(this);
+            }
+
+            return DesktopAuthService.TryGetActiveSession(out _);
+        }
+
         private void ConnectCloudButton_Click(object sender, EventArgs e)
         {
             if (!CloudSyncBinding.TryParseConnectionCode(
@@ -1508,6 +1535,11 @@ namespace BIMIssueManager.AddIn.Presentation
                 out var token))
             {
                 MessageBox.Show(this, Loc.Get("CloudSync.CodeInvalid"), Text, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                return;
+            }
+
+            if (!EnsureSignedInForCloudSync(apiBaseUrl))
+            {
                 return;
             }
 
@@ -1608,6 +1640,11 @@ namespace BIMIssueManager.AddIn.Presentation
         {
             var binding = GetCurrentCloudBinding();
             if (binding == null)
+            {
+                return;
+            }
+
+            if (!EnsureSignedInForCloudSync(binding.ApiBaseUrl))
             {
                 return;
             }

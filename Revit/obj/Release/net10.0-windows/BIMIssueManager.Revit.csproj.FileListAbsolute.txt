@@ -26,7 +26,6 @@ d:\BIMIssueMangement\Revit\bin\Release\net10.0-windows\System.Net.Requests.dll
 d:\BIMIssueMangement\Revit\bin\Release\net10.0-windows\System.Net.HttpListener.dll
 d:\BIMIssueMangement\Revit\bin\Release\net10.0-windows\System.Net.NameResolution.dll
 d:\BIMIssueMangement\Revit\bin\Release\net10.0-windows\System.Net.WebClient.dll
-d:\BIMIssueMangement\Revit\bin\Release\net10.0-windows\System.Net.Http.dll
 d:\BIMIssueMangement\Revit\bin\Release\net10.0-windows\System.Net.WebHeaderCollection.dll
 d:\BIMIssueMangement\Revit\bin\Release\net10.0-windows\System.Net.WebProxy.dll
 d:\BIMIssueMangement\Revit\bin\Release\net10.0-windows\System.Net.Mail.dll

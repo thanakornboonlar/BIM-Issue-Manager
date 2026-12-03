@@ -202,6 +202,7 @@ namespace BIMIssueManager.AddIn.Domain
         public string UserDisciplineCode { get; set; } = string.Empty;
         public DatabaseStorageMode StorageMode { get; set; } = DatabaseStorageMode.LocalAppData;
         public string SharedStorageRootPath { get; set; } = string.Empty;
+        public string CloudPortalUrl { get; set; } = string.Empty;
         public List<OneDriveSyncBinding> OneDriveSyncBindings { get; set; } = new List<OneDriveSyncBinding>();
         public List<CloudSyncBinding> CloudSyncBindings { get; set; } = new List<CloudSyncBinding>();
 
@@ -364,6 +365,7 @@ namespace BIMIssueManager.AddIn.Domain
                 UserDisciplineCode = UserDisciplineCode ?? string.Empty,
                 StorageMode = StorageMode,
                 SharedStorageRootPath = SharedStorageRootPath ?? string.Empty,
+                CloudPortalUrl = CloudPortalUrl ?? string.Empty,
                 OneDriveSyncBindings = (OneDriveSyncBindings ?? new List<OneDriveSyncBinding>())
                     .Where(b => b != null)
                     .Select(b => b.Clone())

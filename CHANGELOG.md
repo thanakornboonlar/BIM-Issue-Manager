@@ -1,6 +1,6 @@
 # BIM Issue Manager — ประวัติการพัฒนาและฟีเจอร์ใหม่แต่ละเวอร์ชัน (Release Notes)
 
-เอกสารสรุปรายละเอียดฟีเจอร์ใหม่และการอัปเกรดโครงสร้างฐานข้อมูล SQLite ของปลั๊กอิน **BIM Issue Manager** สำหรับ **Autodesk Navisworks Manage 2027 & Autodesk Revit 2025–2027** ตั้งแต่เวอร์ชัน `1.0.0.0` จนถึงเวอร์ชันล่าสุด `3.7.1.1`
+เอกสารสรุปรายละเอียดฟีเจอร์ใหม่และการอัปเกรดโครงสร้างฐานข้อมูล SQLite ของปลั๊กอิน **BIM Issue Manager** สำหรับ **Autodesk Navisworks Manage 2027 & Autodesk Revit 2025–2027** ตั้งแต่เวอร์ชัน `1.0.0.0` จนถึงเวอร์ชันล่าสุด `3.8.0.0`
 
 ---
 
@@ -8,6 +8,7 @@
 
 | Version | ไฮไลต์หลัก | Schema | ตัวติดตั้ง (Installer) |
 |---|---|---:|---|
+| **v3.8.0.0** | **Unified Login Hub (Web + Navisworks + Revit) & Locked Owner Super Admins**: ระบบล็อกอินรวมศูนย์ด้วย Browser Device Code (`DesktopSignInForm`, `/auth/desktop`, Migration `006`) แชร์ Session เข้ารหัส Windows DPAPI ร่วมกันระหว่าง Navisworks และ Revit พร้อม Offline Grace 14 วัน, ปุ่มบัญชีบน Header + แถบ Cloud Account ใน Settings พร้อม Rich Tooltip EN/TH, โหมด A บังคับ Sign-In เฉพาะตอนเชื่อม/ซิงก์ Cloud Sync (Local SQLite/OneDrive ยังใช้ออฟไลน์ได้), รองรับ Email OTP + Google + Microsoft OAuth บน Web Portal, และล็อก 3 อีเมลผู้สร้างระบบไม่ให้ถูกลบหรือปลดสิทธิ์ครบทั้ง 4 ชั้น (`PostgreSQL Trigger`, `Server API`, `RBAC`, `Desktop`) | v21 | `BIMIssueManager-Setup-3.8.0.0.exe` |
 | **v3.7.1.1** | **Cloud Sync Contiguous Watermark & Server-Side Auth/R2 Security Hardening**: แก้ `CloudSyncCoordinator` (`CloudPullWatermarkTracker`) ให้หยุดเลื่อน Watermark เมื่อมีแพ็กเกจนำเข้าล้มเหลวเพื่อให้ลองใหม่รอบถัดไปได้โดยไม่ข้ามข้อมูล; และปิดช่องโหว่ Web Portal API (`/api/cloud-sync/*`, `/api/cloud-models`, `/api/storage/signed-upload`) ด้วยการตรวจ Supabase JWT + สิทธิ์โครงการ, ผูก R2 `storageKey` + HMAC upload receipt + `HEAD` verification และบังคับ Fail Closed เมื่อ Supabase เขียนไม่สำเร็จ | v21 | `BIMIssueManager-Setup-3.7.1.1.exe` |
 | **v3.7.1.0** | **Cloudflare R2 Presigned Cloud Sync (`.bimsync` & Daily `.ifc`) + Web Portal Option B UX**: อัปเกรด Navisworks (`CloudSyncClient` / `CloudSyncCoordinator`) และ Web Portal (`/api/cloud-sync/presign`) ให้รับ-ส่งไฟล์ `.bimsync` ขนาดใหญ่ (เช่น TOWER 5 C `10.7+ MB`) ตรงผ่าน Cloudflare R2 โดยไม่ติดเพดาน 4.5 MB ของ Serverless และไม่ทำให้ Database บวม; เพิ่ม Migration `005` + `/api/cloud-models` สำหรับอัปเดตโมเดล `.ifc` รายวันพร้อมโหลดลง IndexedDB อัตโนมัติ; และปรับ Web Portal UI ด้วยเมนูคลิกขวาการ์ด Issue, แถบกรองสถานะ 1 แถว, Dropdown แบบ `OutlinedSelect`, Stepper และไฮไลต์ Clash Side A/B ใน 3D | v21 | `BIMIssueManager-Setup-3.7.1.0.exe` |
 | **v3.7.0.0** | **Direct Cloud Sync (Navisworks ↔ Web Portal / Supabase) & Web Modeler Workflow**: เพิ่มการซิงก์ตรงจาก Navisworks Desktop ขึ้น Cloud API (`CloudSyncClient` / `CloudSyncCoordinator` + Pairing Code `bimcloud://v1?...`) ส่งการแก้ไขจาก Navisworks อัตโนมัติ (หน่วง 4 วิ) และดึงอัปเดตสถานะ/รูป After/คอมเมนต์จาก Web Modeler ทุก 15 วิ ควบคู่ OneDrive ฝั่ง Revit; อัปเกรด Web Portal (`004_cloud_sync_tokens_and_realtime.sql`, `/api/cloud-sync/*` Dual-Mode, `CloudSyncPanel`, Quick Views, ตัวกรอง Assignee/Priority, แถบเปลี่ยนครบ 5 สถานะรวม `Closed` สำหรับ Modeler/Admin, ซูม 3D เมื่อคลิก `#ElementID`, วางรูป After ด้วย `Ctrl+V` และกระดิ่งแจ้งเตือนสด) | v21 | `BIMIssueManager-Setup-3.7.0.0.exe` |
@@ -53,6 +54,14 @@
 ---
 
 ## รายละเอียดแต่ละเวอร์ชัน
+
+### **v3.8.0.0** (2026-12-03) — Unified Login Hub (Web + Navisworks + Revit) & Locked Owner Super Admins
+- **Web Portal Unified Auth & Locked Super Admins**:
+  - เพิ่ม Supabase Migration `006_unified_login_and_owner_lock.sql` (`is_locked_owner` + Trigger `trg_protect_locked_super_admins`, ตาราง `desktop_auth_sessions` และ `desktop_user_tokens`) ป้องกันการลบ/แก้/ปลดล็อก 3 อีเมลผู้สร้างระบบแม้ผ่าน `service_role`
+  - รองรับ 3 ช่องทางบน [AuthSignInScreen.tsx](web-portal/src/components/AuthSignInScreen.tsx) (Email OTP, Google, Microsoft/M365), เพิ่มหน้าอนุมัติอุปกรณ์ `/auth/desktop`, Endpoint `/api/auth/admins` และ `/api/auth/desktop/{start,approve,poll,me,logout}` พร้อมตรวจ `X-BIM-Desktop-Token` ใน `/api/cloud-sync/push` และแก้ไข `hasRequiredProjectRole` (`writer` ไม่รวม `Watcher`)
+- **Shared Desktop Auth (`Navisworks` & `Revit`) + Mode A Gate**:
+  - เพิ่ม `BuiltinSuperAdminRegistry`, `DesktopAuthSession`, `DesktopAuthStore` (เข้ารหัส Windows DPAPI `CurrentUser` ที่ `%LocalAppData%\BIMIssueManager\auth-session.dat`), `DesktopAuthClient`, `DesktopAuthService` (Offline Grace 14 วัน) และ `DesktopSignInForm` แชร์ใช้ชุดเดียวกันทั้ง Navisworks และ Revit
+  - เพิ่มปุ่มบัญชีบน Header ทั้ง [IssueManagerControl](Presentation/IssueManagerControl.cs) และ [RevitIssueManagerControl](Revit/Presentation/RevitIssueManagerControl.cs), แถบ Cloud Account ใน [SettingsForm](Presentation/SettingsForm.cs), Gate โหมด A ใน [SyncHubForm](Presentation/SyncHubForm.cs) (คงการทำงานออฟไลน์สำหรับ Local SQLite/OneDrive) และป้องกัน `AppSettings.UserEmail` ไม่ให้ยกระดับสิทธิ์ Admin โดยไม่มี Session ที่ยืนยันแล้ว
 
 ### **v3.7.1.1** (2026-12-03) — Cloud Sync Contiguous Watermark & Server-Side Auth/R2 Security Hardening
 - **Navisworks Cloud Sync Reliability (`CloudPullWatermarkTracker`)**:

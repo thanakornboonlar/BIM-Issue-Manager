@@ -236,6 +236,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.Settings
                 }
 
                 settings.SharedStorageRootPath = root["SharedStorageRootPath"]?.InnerText ?? string.Empty;
+                settings.CloudPortalUrl = root["CloudPortalUrl"]?.InnerText?.Trim() ?? string.Empty;
 
                 var bindingsEl = root["OneDriveSyncBindings"];
                 if (bindingsEl != null)
@@ -543,6 +544,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.Settings
                     writer.WriteElementString("UserDisciplineCode", settings.UserDisciplineCode ?? string.Empty);
                     writer.WriteElementString("StorageMode", settings.StorageMode.ToString());
                     writer.WriteElementString("SharedStorageRootPath", settings.SharedStorageRootPath ?? string.Empty);
+                    writer.WriteElementString("CloudPortalUrl", settings.CloudPortalUrl ?? string.Empty);
                     writer.WriteStartElement("OneDriveSyncBindings");
                     if (latest.OneDriveSyncBindings != null)
                     {

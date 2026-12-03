@@ -8,6 +8,7 @@ using System.Runtime.Serialization;
 using System.Runtime.Serialization.Json;
 using System.Text;
 using BIMIssueManager.AddIn.Domain;
+using BIMIssueManager.AddIn.Infrastructure.Auth;
 
 namespace BIMIssueManager.AddIn.Infrastructure.Sync
 {
@@ -485,6 +486,12 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
             if (!string.IsNullOrEmpty(clean))
             {
                 req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", clean);
+            }
+
+            if (DesktopAuthService.TryGetActiveSession(out var session)
+                && !string.IsNullOrWhiteSpace(session.DesktopToken))
+            {
+                req.Headers.TryAddWithoutValidation("X-BIM-Desktop-Token", session.DesktopToken.Trim());
             }
         }
 

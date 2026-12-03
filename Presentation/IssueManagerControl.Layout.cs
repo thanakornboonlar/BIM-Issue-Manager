@@ -51,6 +51,7 @@ namespace BIMIssueManager.AddIn.Presentation
             public bool IsActive { get; set; }
         }
 
+        private Button _accountButton;
         private Button _languageToggleButton;
         private Control _newIssueGroup;
         private FlowLayoutPanel _toolbarLeftFlow;
@@ -285,6 +286,28 @@ namespace BIMIssueManager.AddIn.Presentation
                 _activityBellButton.Margin = new Padding(0, 0, 6, 0);
             }
 
+            _accountButton = new Button
+            {
+                AutoSize = true,
+                AutoSizeMode = AutoSizeMode.GrowAndShrink,
+                MinimumSize = new Size(56, 24),
+                MaximumSize = new Size(170, 24),
+                FlatStyle = FlatStyle.Flat,
+                Font = UiTheme.SmallBoldFont,
+                ForeColor = UiTheme.BrandDark,
+                BackColor = UiTheme.Surface,
+                Cursor = Cursors.Hand,
+                TabStop = false,
+                UseMnemonic = false,
+                Margin = new Padding(0, 3, 6, 3),
+                Padding = new Padding(8, 1, 8, 1),
+                Text = Loc.Get("Auth.HeaderSignInPill")
+            };
+            _accountButton.FlatAppearance.BorderColor = UiTheme.LineStrong;
+            _accountButton.FlatAppearance.BorderSize = 1;
+            _accountButton.FlatAppearance.MouseOverBackColor = UiTheme.BrandSoft;
+            _accountButton.Click += (sender, args) => OpenDesktopSignInDialog();
+
             _languageToggleButton = new Button
             {
                 AutoSize = true,
@@ -320,6 +343,7 @@ namespace BIMIssueManager.AddIn.Presentation
             {
                 headerRightPanel.Controls.Add(_activityBellButton);
             }
+            headerRightPanel.Controls.Add(_accountButton);
             headerRightPanel.Controls.Add(_languageToggleButton);
 
             layout.Controls.Add(_modelLabel, 0, 0);

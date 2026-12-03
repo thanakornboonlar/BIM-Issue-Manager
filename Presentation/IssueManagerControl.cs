@@ -12,6 +12,7 @@ using Autodesk.Navisworks.Api;
 using BIMIssueManager.AddIn.Domain;
 using BIMIssueManager.AddIn.Infrastructure.Activity;
 using BIMIssueManager.AddIn.Infrastructure.Attachments;
+using BIMIssueManager.AddIn.Infrastructure.Auth;
 using BIMIssueManager.AddIn.Infrastructure.Backup;
 using BIMIssueManager.AddIn.Infrastructure.Bcf;
 using BIMIssueManager.AddIn.Infrastructure.Clash;
@@ -553,6 +554,8 @@ namespace BIMIssueManager.AddIn.Presentation
             ConfigureViewMenu();
 
             BuildLayout();
+            DesktopAuthService.Initialize();
+            DesktopAuthService.SessionChanged += OnDesktopAuthSessionChanged;
             Loc.LanguageChanged += OnLanguageChanged;
             ApplyLocalization();
 
@@ -1514,6 +1517,8 @@ namespace BIMIssueManager.AddIn.Presentation
                     _toolTip.SetToolTip(_languageToggleButton, Loc.Get("Header.LangToggleTooltip"));
                 }
 
+                UpdateAccountBadge();
+
                 if (_database == null)
                 {
                     UpdateModelDisplay(Loc.Get("Header.NoDocument"));
@@ -1653,6 +1658,7 @@ namespace BIMIssueManager.AddIn.Presentation
                 }
             }
 
+            SetTip(_accountButton, "Tip.Auth.HeaderButton");
             SetTip(_languageToggleButton, "Header.LangToggleTooltip");
             SetTip(_newButton, "Tip.NewIssue");
             SetTip(_newDropdownButton, "Tip.NewIssue");
@@ -1770,6 +1776,7 @@ namespace BIMIssueManager.AddIn.Presentation
                 _isDisposing = true;
                 try { UnwatchActiveDocument(); } catch { }
                 try { WatchDocumentSaves(null); } catch { }
+                try { DesktopAuthService.SessionChanged -= OnDesktopAuthSessionChanged; } catch { }
                 try { Loc.LanguageChanged -= OnLanguageChanged; } catch { }
 
                 try
@@ -6466,9 +6473,12 @@ namespace BIMIssueManager.AddIn.Presentation
             var syncFolder = _oneDriveSyncCoordinator?.Binding?.FolderPath;
             var dirDoc = TeamDirectoryService.Load(syncFolder);
             var self = TeamDirectoryService.FindSelfMember(dirDoc, winUser);
+            DesktopAuthService.TryGetActiveSession(out var cloudSession);
             return new[]
             {
                 Loc.ResolveActorName(),
+                cloudSession?.DisplayName,
+                cloudSession?.Email,
                 settings?.UserDisplayName,
                 settings?.UserEmail,
                 self?.DisplayName,
@@ -6483,6 +6493,77 @@ namespace BIMIssueManager.AddIn.Presentation
             .Select(token => token.Trim())
             .Distinct(StringComparer.OrdinalIgnoreCase)
             .ToArray();
+        }
+
+        private void OpenDesktopSignInDialog()
+        {
+            using (var dlg = new DesktopSignInForm("Navisworks"))
+            {
+                dlg.ShowDialog(FindForm());
+                if (dlg.SessionChangedByDialog)
+                {
+                    UpdateAccountBadge();
+                    ShowSelectedIssue();
+                }
+            }
+        }
+
+        private void OnDesktopAuthSessionChanged(object sender, EventArgs e)
+        {
+            if (IsControlDisposingOrDisposed())
+            {
+                return;
+            }
+
+            if (InvokeRequired)
+            {
+                try { BeginInvoke(new Action(() => OnDesktopAuthSessionChanged(sender, e))); } catch { }
+                return;
+            }
+
+            UpdateAccountBadge();
+            ShowSelectedIssue();
+        }
+
+        private void UpdateAccountBadge()
+        {
+            if (_accountButton == null || _accountButton.IsDisposed)
+            {
+                return;
+            }
+
+            if (DesktopAuthService.TryGetActiveSession(out var session))
+            {
+                var labelSource = !string.IsNullOrWhiteSpace(session.DisplayName)
+                    ? session.DisplayName.Trim()
+                    : (session.Email ?? string.Empty).Split('@')[0];
+                if (labelSource.Length > 18)
+                {
+                    labelSource = labelSource.Substring(0, 17) + "…";
+                }
+
+                if (session.EffectiveIsSuperAdmin)
+                {
+                    _accountButton.Text = "★ " + labelSource;
+                    _accountButton.BackColor = UiTheme.GoldSoft;
+                    _accountButton.ForeColor = UiTheme.Gold;
+                    _accountButton.FlatAppearance.BorderColor = UiTheme.Gold;
+                }
+                else
+                {
+                    _accountButton.Text = "● " + labelSource;
+                    _accountButton.BackColor = UiTheme.BrandSoft;
+                    _accountButton.ForeColor = UiTheme.BrandDark;
+                    _accountButton.FlatAppearance.BorderColor = UiTheme.Brand;
+                }
+            }
+            else
+            {
+                _accountButton.Text = Loc.Get("Auth.HeaderSignInPill");
+                _accountButton.BackColor = UiTheme.Surface;
+                _accountButton.ForeColor = UiTheme.BrandDark;
+                _accountButton.FlatAppearance.BorderColor = UiTheme.LineStrong;
+            }
         }
 
         private bool IsCurrentUserTeamAdmin()

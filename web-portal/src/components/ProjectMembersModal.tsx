@@ -1,11 +1,13 @@
 "use client";
 
 import React, { useMemo, useState } from "react";
+import { Lock } from "lucide-react";
 import {
   canRemoveOrDemoteMember,
   canRemoveSuperAdmin,
   getInitials,
   inferEmailProviderHint,
+  isBuiltInSuperAdminEmail,
   normalizeEmail,
   type AuthUserSession,
   type GuestShareLinkRecord,
@@ -177,6 +179,15 @@ export function ProjectMembersModal({
 
   const handleDeleteSuper = async (email: string) => {
     setFeedbackMsg(null);
+    if (isBuiltInSuperAdminEmail(email)) {
+      setFeedbackMsg({
+        kind: "err",
+        text: isTH
+          ? "บัญชีผู้สร้างระบบหลักทั้ง 3 อีเมลถูกล็อกถาวร ไม่สามารถถอดสิทธิ์ได้"
+          : "System Owner Super Admin is permanently locked and cannot be removed.",
+      });
+      return;
+    }
     const guard = canRemoveSuperAdmin(superAdminEmails, email);
     if (!guard.allowed) {
       setFeedbackMsg({
@@ -555,23 +566,39 @@ export function ProjectMembersModal({
               </form>
 
               <div className="divide-y divide-bim-line rounded-lg border border-bim-line bg-bim-surface">
-                {superAdminEmails.map((em) => (
-                  <div key={em} className="flex items-center justify-between px-3 py-2.5 text-xs">
-                    <div className="flex items-center gap-2">
-                      <span className="rounded-full bg-bim-goldSoft px-2 py-0.5 text-[10px] font-bold text-bim-gold">
-                        Super Admin
-                      </span>
-                      <span className="font-mono font-semibold text-bim-ink">{em}</span>
+                {superAdminEmails.map((em) => {
+                  const lockedOwner = isBuiltInSuperAdminEmail(em);
+                  return (
+                    <div key={em} className="flex items-center justify-between px-3 py-2.5 text-xs">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="rounded-full bg-bim-goldSoft px-2 py-0.5 text-[10px] font-bold text-bim-gold">
+                          Super Admin
+                        </span>
+                        <span className="font-mono font-semibold text-bim-ink">{em}</span>
+                        {lockedOwner && (
+                          <span className="inline-flex items-center gap-1 rounded-full border border-bim-gold/30 bg-bim-goldSoft px-2 py-0.5 text-[10px] font-bold text-bim-gold">
+                            <Lock className="h-2.5 w-2.5" />
+                            <span>{isTH ? "ผู้สร้างระบบ · ล็อกถาวร" : "System Owner · Locked"}</span>
+                          </span>
+                        )}
+                      </div>
+                      {lockedOwner ? (
+                        <span className="inline-flex items-center gap-1 rounded border border-bim-line bg-bim-surfaceAlt px-2 py-1 text-[10.5px] font-semibold text-bim-ink3">
+                          <Lock className="h-3 w-3" />
+                          <span>{isTH ? "ล็อกถาวร" : "Locked"}</span>
+                        </span>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => void handleDeleteSuper(em)}
+                          className="h-7 cursor-pointer rounded border border-bim-danger/30 bg-bim-dangerSoft px-2 text-[11px] font-semibold text-bim-danger"
+                        >
+                          {isTH ? "นำออก" : "Remove"}
+                        </button>
+                      )}
                     </div>
-                    <button
-                      type="button"
-                      onClick={() => void handleDeleteSuper(em)}
-                      className="h-7 rounded border border-bim-danger/30 bg-bim-dangerSoft px-2 text-[11px] font-semibold text-bim-danger"
-                    >
-                      {isTH ? "นำออก" : "Remove"}
-                    </button>
-                  </div>
-                ))}
+                  );
+                })}
               </div>
             </div>
           )}

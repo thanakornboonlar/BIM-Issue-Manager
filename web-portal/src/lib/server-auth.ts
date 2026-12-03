@@ -1,7 +1,11 @@
+import type { SupabaseClient } from "@supabase/supabase-js";
 import type { NextRequest } from "next/server";
 import {
+  formatProviderLabel,
   getEffectiveSuperAdminEmails,
+  isBuiltInSuperAdminEmail,
   normalizeEmail,
+  type AuthProviderKind,
   type ProjectRole,
 } from "./auth-rbac";
 import { createServiceSupabase, isSupabaseConfigured } from "./supabase";
@@ -12,8 +16,27 @@ export interface AuthenticatedWebUser {
   id: string;
   email: string;
   displayName: string;
+  provider?: AuthProviderKind;
+  providerLabel?: string;
   isSuperAdmin: boolean;
+  isLockedOwner: boolean;
   projectRole: ProjectRole | null;
+}
+
+export interface UserMembershipRow {
+  id: string;
+  project_id: string;
+  email: string;
+  role: ProjectRole;
+  user_id?: string | null;
+  created_at_utc?: string;
+}
+
+export interface ResolvedUserAuthDirectory {
+  isSuperAdmin: boolean;
+  isLockedOwner: boolean;
+  allSuperAdminEmails: string[];
+  memberships: UserMembershipRow[];
 }
 
 export type ServerAuthResult =
@@ -57,7 +80,93 @@ export function hasRequiredProjectRole(
   if (isSuperAdmin) return true;
   if (!role) return false;
   if (minRole === "admin") return role === "TeamAdmin";
+  if (minRole === "writer") return role === "TeamAdmin" || role === "Assignee";
   return role === "TeamAdmin" || role === "Assignee" || role === "Watcher";
+}
+
+export async function resolveUserMembershipsAndAdmin(
+  supabase: SupabaseClient,
+  userId: string,
+  email: string,
+  options?: { autoBind?: boolean; displayName?: string }
+): Promise<{ ok: true; data: ResolvedUserAuthDirectory } | { ok: false; error: string }> {
+  const cleanEmail = normalizeEmail(email || "");
+  const { data: adminRows, error: adminErr } = await supabase
+    .from("app_admins")
+    .select("id, email, user_id, display_name");
+
+  if (adminErr) {
+    return {
+      ok: false,
+      error: `Failed to verify admin directory: ${adminErr.message}`,
+    };
+  }
+
+  const dbAdminEmails = (adminRows ?? [])
+    .map((r) => normalizeEmail(String(r.email ?? "")))
+    .filter(Boolean);
+  const allSuperAdminEmails = getEffectiveSuperAdminEmails(
+    process.env.SUPER_ADMIN_EMAILS,
+    dbAdminEmails
+  );
+  const isLockedOwner = Boolean(cleanEmail && isBuiltInSuperAdminEmail(cleanEmail));
+  const isSuperAdmin =
+    isLockedOwner ||
+    Boolean(cleanEmail && allSuperAdminEmails.includes(cleanEmail)) ||
+    Boolean((adminRows ?? []).some((r) => r.user_id && r.user_id === userId));
+
+  if (options?.autoBind && cleanEmail && userId) {
+    if (isSuperAdmin) {
+      await supabase.from("app_admins").upsert(
+        {
+          email: cleanEmail,
+          user_id: userId,
+          display_name: options.displayName || cleanEmail.split("@")[0] || "BIM Admin",
+        },
+        { onConflict: "email" }
+      );
+    } else {
+      await supabase
+        .from("app_admins")
+        .update({ user_id: userId })
+        .ilike("email", cleanEmail)
+        .is("user_id", null);
+    }
+
+    await supabase
+      .from("project_members")
+      .update({ user_id: userId })
+      .ilike("email", cleanEmail)
+      .is("user_id", null);
+  }
+
+  const memberFilter = cleanEmail
+    ? `user_id.eq.${userId},email.ilike.${cleanEmail}`
+    : `user_id.eq.${userId}`;
+  const membersQuery = supabase
+    .from("project_members")
+    .select("id, project_id, email, role, user_id, created_at_utc");
+
+  const { data: memberRows, error: memberErr } = isSuperAdmin
+    ? await membersQuery
+    : await membersQuery.or(memberFilter);
+
+  if (memberErr) {
+    return {
+      ok: false,
+      error: `Failed to verify project membership: ${memberErr.message}`,
+    };
+  }
+
+  return {
+    ok: true,
+    data: {
+      isSuperAdmin,
+      isLockedOwner,
+      allSuperAdminEmails,
+      memberships: (memberRows ?? []) as UserMembershipRow[],
+    },
+  };
 }
 
 export function extractBearerToken(req: NextRequest): string {
@@ -91,7 +200,10 @@ export async function authenticateWebRequest(
         id: "local-dev-user",
         email: "local-dev@bim.local",
         displayName: "Local Dev Coordinator",
+        provider: "email",
+        providerLabel: "Local Dev",
         isSuperAdmin: true,
+        isLockedOwner: false,
         projectRole: "TeamAdmin",
       },
     };
@@ -123,52 +235,24 @@ export async function authenticateWebRequest(
       email.split("@")[0] ||
       "BIM User"
   ).trim();
+  const providerMeta = formatProviderLabel(String(user.app_metadata?.provider ?? "email"));
 
-  const { data: adminRows, error: adminErr } = await supabase
-    .from("app_admins")
-    .select("email, user_id");
-  if (adminErr) {
+  const resolved = await resolveUserMembershipsAndAdmin(supabase, user.id, email);
+  if (!resolved.ok) {
     return {
       ok: false,
       status: 502,
-      error: `Failed to verify admin directory: ${adminErr.message}`,
+      error: resolved.error,
     };
   }
 
-  const dbAdminEmails = (adminRows ?? [])
-    .map((r) => normalizeEmail(String(r.email ?? "")))
-    .filter(Boolean);
-  const allSuperAdmins = getEffectiveSuperAdminEmails(
-    process.env.SUPER_ADMIN_EMAILS,
-    dbAdminEmails
-  );
-  const isSuperAdmin =
-    Boolean(email && allSuperAdmins.includes(email)) ||
-    Boolean((adminRows ?? []).some((r) => r.user_id && r.user_id === user.id));
+  const { isSuperAdmin, isLockedOwner, memberships } = resolved.data;
 
   let projectRole: ProjectRole | null = null;
   const cleanProjectId = (opts?.projectId || "").trim();
 
   if (cleanProjectId && !isSuperAdmin) {
-    const memberFilter = email
-      ? `user_id.eq.${user.id},email.ilike.${email}`
-      : `user_id.eq.${user.id}`;
-    const { data: memberRows, error: memberErr } = await supabase
-      .from("project_members")
-      .select("project_id, role")
-      .or(memberFilter);
-
-    if (memberErr) {
-      return {
-        ok: false,
-        status: 502,
-        error: `Failed to verify project membership: ${memberErr.message}`,
-      };
-    }
-
-    const match = (memberRows ?? []).find(
-      (r) => String(r.project_id) === cleanProjectId
-    );
+    const match = memberships.find((r) => String(r.project_id) === cleanProjectId);
     projectRole = (match?.role as ProjectRole | undefined) ?? null;
 
     if (!hasRequiredProjectRole(projectRole, false, opts?.minRole ?? "member")) {
@@ -190,7 +274,10 @@ export async function authenticateWebRequest(
       id: user.id,
       email,
       displayName,
+      provider: providerMeta.provider,
+      providerLabel: providerMeta.providerLabel,
       isSuperAdmin,
+      isLockedOwner,
       projectRole: isSuperAdmin ? "TeamAdmin" : projectRole,
     },
   };

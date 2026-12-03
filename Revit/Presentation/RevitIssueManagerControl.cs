@@ -10,6 +10,7 @@ using System.Windows.Forms;
 using BIMIssueManager.AddIn.Domain;
 using BIMIssueManager.AddIn.Infrastructure.Activity;
 using BIMIssueManager.AddIn.Infrastructure.Attachments;
+using BIMIssueManager.AddIn.Infrastructure.Auth;
 using BIMIssueManager.AddIn.Infrastructure.Images;
 using BIMIssueManager.AddIn.Infrastructure.Spatial;
 using BIMIssueManager.AddIn.Infrastructure.SQLite;
@@ -98,6 +99,8 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
                 RefreshFilteredList();
             };
             PopulateFilterCombos();
+            DesktopAuthService.Initialize();
+            DesktopAuthService.SessionChanged += OnDesktopAuthSessionChanged;
             ApplyLocalizedTexts();
             ApplyResponsiveLayouts();
 
@@ -573,10 +576,13 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
         private string[] ResolveCurrentUserIdentityTokens()
         {
             var settings = Loc.GetCurrentSettings();
+            DesktopAuthService.TryGetActiveSession(out var cloudSession);
             var tokens = new List<string>
             {
                 Environment.UserName,
                 Loc.ResolveActorName(),
+                cloudSession?.DisplayName,
+                cloudSession?.Email,
                 settings?.UserDisplayName,
                 settings?.UserEmail
             };
@@ -2302,6 +2308,7 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
             {
                 _languageToggleButton.Text = Loc.ShortLanguageCode;
             }
+            UpdateAccountBadge();
             if (_newIssueButton != null) _newIssueButton.Text = Loc.Get("RevitNew.Button");
             _syncNowButton.Text = Loc.Get("Revit.SyncNowButton");
             _oneDriveButton.Text = Loc.Get("Revit.OneDriveFolderButton");
@@ -2354,6 +2361,7 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
                 }
             }
 
+            SetTip(_accountButton, "Tip.Auth.HeaderButton");
             SetTip(_languageToggleButton, "Header.LangToggleTooltip");
             SetTip(_coordBadge, "Tip.Revit.CoordBadge");
             SetTip(_syncBadge, "Tip.Revit.SyncBadge");
@@ -2807,10 +2815,86 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
             }
         }
 
+        private void OpenDesktopSignInDialog()
+        {
+            using (var dlg = new DesktopSignInForm("Revit"))
+            {
+                dlg.ShowDialog(FindForm());
+                if (dlg.SessionChangedByDialog)
+                {
+                    UpdateAccountBadge();
+                    UpdateQuickPillCounts();
+                    RenderSelectedIssueDetails();
+                    ArrangeHeaderBadges();
+                }
+            }
+        }
+
+        private void OnDesktopAuthSessionChanged(object sender, EventArgs e)
+        {
+            if (IsDisposed || Disposing)
+            {
+                return;
+            }
+
+            if (InvokeRequired)
+            {
+                try { BeginInvoke(new Action(() => OnDesktopAuthSessionChanged(sender, e))); } catch { }
+                return;
+            }
+
+            UpdateAccountBadge();
+            UpdateQuickPillCounts();
+            RenderSelectedIssueDetails();
+            ArrangeHeaderBadges();
+        }
+
+        private void UpdateAccountBadge()
+        {
+            if (_accountButton == null || _accountButton.IsDisposed)
+            {
+                return;
+            }
+
+            if (DesktopAuthService.TryGetActiveSession(out var session))
+            {
+                var labelSource = !string.IsNullOrWhiteSpace(session.DisplayName)
+                    ? session.DisplayName.Trim()
+                    : (session.Email ?? string.Empty).Split('@')[0];
+                if (labelSource.Length > 14)
+                {
+                    labelSource = labelSource.Substring(0, 13) + "…";
+                }
+
+                if (session.EffectiveIsSuperAdmin)
+                {
+                    _accountButton.Text = "★ " + labelSource;
+                    _accountButton.BackColor = UiTheme.GoldSoft;
+                    _accountButton.ForeColor = UiTheme.Gold;
+                    _accountButton.FlatAppearance.BorderColor = UiTheme.Gold;
+                }
+                else
+                {
+                    _accountButton.Text = "● " + labelSource;
+                    _accountButton.BackColor = UiTheme.BrandSoft;
+                    _accountButton.ForeColor = UiTheme.BrandDark;
+                    _accountButton.FlatAppearance.BorderColor = UiTheme.Brand;
+                }
+            }
+            else
+            {
+                _accountButton.Text = Loc.Get("Auth.HeaderSignInPill");
+                _accountButton.BackColor = UiTheme.Surface;
+                _accountButton.ForeColor = UiTheme.BrandDark;
+                _accountButton.FlatAppearance.BorderColor = UiTheme.LineStrong;
+            }
+        }
+
         protected override void Dispose(bool disposing)
         {
             if (disposing)
             {
+                try { DesktopAuthService.SessionChanged -= OnDesktopAuthSessionChanged; } catch { }
                 Loc.LanguageChanged -= OnLanguageChanged;
                 _sectionBoxMenu?.Dispose();
                 _sectionBoxMenu = null;

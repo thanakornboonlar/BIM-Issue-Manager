@@ -1,4 +1,4 @@
-export type AuthProviderKind = "google" | "azure" | "demo";
+export type AuthProviderKind = "google" | "azure" | "email" | "demo";
 export type ProjectRole = "TeamAdmin" | "Assignee" | "Watcher";
 export type EffectiveRole = "SuperAdmin" | ProjectRole | "GuestReadOnly";
 
@@ -9,6 +9,7 @@ export interface AuthUserSession {
   provider: AuthProviderKind;
   providerLabel: string;
   isSuperAdmin: boolean;
+  isLockedOwner?: boolean;
   isDemo?: boolean;
 }
 
@@ -58,6 +59,27 @@ export function normalizeEmail(email: string): string {
 export function isBuiltInSuperAdminEmail(email: string): boolean {
   const clean = normalizeEmail(email);
   return BUILTIN_SUPER_ADMIN_EMAILS.some((e) => e === clean);
+}
+
+export function isLockedOwnerSuperAdmin(email: string): boolean {
+  return isBuiltInSuperAdminEmail(email);
+}
+
+export function formatProviderLabel(providerRaw: string): {
+  provider: AuthProviderKind;
+  providerLabel: string;
+} {
+  const clean = (providerRaw || "").trim().toLowerCase();
+  if (clean === "azure") {
+    return { provider: "azure", providerLabel: "Microsoft / M365" };
+  }
+  if (clean === "email") {
+    return { provider: "email", providerLabel: "Email OTP" };
+  }
+  if (clean === "demo") {
+    return { provider: "demo", providerLabel: "Demo" };
+  }
+  return { provider: "google", providerLabel: "Google / Gmail" };
 }
 
 export function parseSuperAdminEmails(raw?: string): string[] {
@@ -196,6 +218,12 @@ export function canRemoveSuperAdmin(
   targetEmail: string
 ): { allowed: boolean; reason?: string } {
   const cleanTarget = normalizeEmail(targetEmail);
+  if (isBuiltInSuperAdminEmail(cleanTarget)) {
+    return {
+      allowed: false,
+      reason: "System Owner Super Admin is permanently locked and cannot be removed.",
+    };
+  }
   const normalizedList = Array.from(new Set(superAdminEmails.map(normalizeEmail).filter(Boolean)));
   if (!normalizedList.includes(cleanTarget)) {
     return { allowed: false, reason: "Super Admin email not found." };

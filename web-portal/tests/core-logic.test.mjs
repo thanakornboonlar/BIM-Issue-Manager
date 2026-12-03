@@ -196,6 +196,11 @@ const cloudModelsStore = loadTsModule("src/lib/cloud-models-store.ts", {
   "./r2-storage": r2Storage,
   "./server-auth": serverAuth,
 });
+const desktopAuthStore = loadTsModule("src/lib/desktop-auth-store.ts", {
+  "./auth-rbac": authRbac,
+  "./server-auth": serverAuth,
+  "./supabase": { createServiceSupabase: () => null },
+});
 
 test("projectMetersToPlanPct returns null for out-of-bounds real-world coordinates instead of clamping to (100,100)", () => {
   const calib = spatialLink.computeTwoPointCalibration(
@@ -1955,6 +1960,112 @@ test("server-auth and cloud stores fail closed on production/Supabase write erro
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
+});
+
+test("locked Super Admin owner protection, writer role guard, and desktop device-code auth flow", async () => {
+  // 1. All 3 system owner Super Admin emails are permanently locked against removal
+  const fourAdmins = [
+    "thanakorn.boonlar@gmail.com",
+    "bol1.2@hotmail.com",
+    "thanakbo@cn-thai.co.th",
+    "co-admin@example.com",
+  ];
+  for (const ownerEmail of [
+    "thanakorn.boonlar@gmail.com",
+    "  BOL1.2@HOTMAIL.COM ",
+    "Thanakbo@CN-Thai.co.th",
+  ]) {
+    assert.equal(authRbac.isLockedOwnerSuperAdmin(ownerEmail), true);
+    const guard = authRbac.canRemoveSuperAdmin(fourAdmins, ownerEmail);
+    assert.equal(guard.allowed, false);
+    assert.match(guard.reason || "", /permanently locked/i);
+  }
+
+  // Non-owner Super Admin CAN still be removed when >1 exists
+  assert.equal(authRbac.canRemoveSuperAdmin(fourAdmins, "co-admin@example.com").allowed, true);
+
+  // 2. Writer role check excludes Watcher, allows Assignee / TeamAdmin / SuperAdmin
+  assert.equal(serverAuth.hasRequiredProjectRole("Watcher", false, "writer"), false);
+  assert.equal(serverAuth.hasRequiredProjectRole("Assignee", false, "writer"), true);
+  assert.equal(serverAuth.hasRequiredProjectRole("TeamAdmin", false, "writer"), true);
+  assert.equal(serverAuth.hasRequiredProjectRole(null, true, "writer"), true);
+
+  // 3. Provider labels map email, google, azure cleanly
+  assert.equal(authRbac.formatProviderLabel("email").provider, "email");
+  assert.equal(authRbac.formatProviderLabel("azure").provider, "azure");
+  assert.equal(authRbac.formatProviderLabel("google").provider, "google");
+
+  // 4. Desktop device-code auth end-to-end flow (one-time handoff + verify + revoke + deny)
+  const started = await desktopAuthStore.startDesktopAuthSession({
+    hostApp: "Navisworks",
+    machineName: "BIM-WS-01",
+    windowsUser: "DOMAIN\\thanakbo",
+    origin: "https://bim.example.com",
+  });
+  assert.ok(started.deviceCode.length >= 32);
+  assert.match(started.userCode, /^BIM-[23456789ABCDEFGHJKLMNPQRSTUVWXYZ]{4}$/);
+  assert.equal(
+    started.verificationUrl,
+    `https://bim.example.com/auth/desktop?code=${encodeURIComponent(started.userCode)}`
+  );
+
+  const preview = await desktopAuthStore.previewDesktopAuthSession(started.userCode);
+  assert.equal(preview?.status, "pending");
+  assert.equal(preview?.hostApp, "Navisworks");
+
+  await desktopAuthStore.approveOrDenyDesktopAuthSession({
+    userCode: started.userCode,
+    decision: "approve",
+    user: {
+      id: "uid-owner-1",
+      email: "thanakorn.boonlar@gmail.com",
+      displayName: "Thanakorn Boonlar",
+      provider: "email",
+      isSuperAdmin: true,
+      isLockedOwner: true,
+    },
+  });
+
+  const poll1 = await desktopAuthStore.pollDesktopAuthSession(started.deviceCode);
+  assert.equal(poll1.status, "approved");
+  assert.ok(poll1.desktopToken.startsWith("bim_desk_"));
+  assert.equal(poll1.user.isSuperAdmin, true);
+  assert.equal(poll1.user.isLockedOwner, true);
+  assert.equal(poll1.user.email, "thanakorn.boonlar@gmail.com");
+
+  // Second poll MUST NOT leak token again
+  const poll2 = await desktopAuthStore.pollDesktopAuthSession(started.deviceCode);
+  assert.equal(poll2.status, "consumed");
+
+  // Verify token + revoke token
+  const verified = await desktopAuthStore.verifyDesktopToken(poll1.desktopToken);
+  assert.equal(verified?.user.email, "thanakorn.boonlar@gmail.com");
+  assert.equal(verified?.user.isLockedOwner, true);
+
+  const revoked = await desktopAuthStore.revokeDesktopToken(poll1.desktopToken);
+  assert.equal(revoked, true);
+  const afterRevoke = await desktopAuthStore.verifyDesktopToken(poll1.desktopToken);
+  assert.equal(afterRevoke, null);
+
+  // Deny flow
+  const startedDeny = await desktopAuthStore.startDesktopAuthSession({
+    hostApp: "Revit",
+    origin: "http://localhost:3000",
+  });
+  await desktopAuthStore.approveOrDenyDesktopAuthSession({
+    userCode: startedDeny.userCode,
+    decision: "deny",
+    user: {
+      id: "uid-user-2",
+      email: "modeler@example.com",
+      displayName: "Modeler",
+      provider: "google",
+      isSuperAdmin: false,
+      isLockedOwner: false,
+    },
+  });
+  const pollDeny = await desktopAuthStore.pollDesktopAuthSession(startedDeny.deviceCode);
+  assert.equal(pollDeny.status, "denied");
 });
 
 

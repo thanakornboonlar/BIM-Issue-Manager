@@ -5,6 +5,7 @@ using System.Globalization;
 using System.Linq;
 using System.Windows.Forms;
 using BIMIssueManager.AddIn.Domain;
+using BIMIssueManager.AddIn.Infrastructure.Auth;
 using BIMIssueManager.AddIn.Infrastructure.Sync;
 using BIMIssueManager.AddIn.Presentation.Localization;
 
@@ -158,6 +159,8 @@ namespace BIMIssueManager.AddIn.Presentation
         private TextBox _selfCodeTextBox;
         private Label _teamDirectoryCaptionLabel;
         private Label _teamGovernanceHintLabel;
+        private Label _cloudAccountStatusLabel;
+        private Button _cloudAccountButton;
         private Button _manageTeamButton;
         private DataGridView _teamReadOnlyGrid;
         private IList<RoleDirectoryEntry> _cachedRolePresets = new List<RoleDirectoryEntry>();
@@ -1486,7 +1489,7 @@ namespace BIMIssueManager.AddIn.Presentation
                 RowCount = 2
             };
             layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100F));
-            layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 152F));
+            layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 184F));
             layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100F));
 
             // 1. Self Profile Card (editable in both Revit and Navisworks)
@@ -1504,6 +1507,7 @@ namespace BIMIssueManager.AddIn.Presentation
             selfGrid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50F));
             selfGrid.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 124F));
             selfGrid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50F));
+            selfGrid.RowStyles.Add(new RowStyle(SizeType.Absolute, 34F));
             for (var r = 0; r < 3; r++)
             {
                 selfGrid.RowStyles.Add(new RowStyle(SizeType.Absolute, 34F));
@@ -1607,6 +1611,46 @@ namespace BIMIssueManager.AddIn.Presentation
             selfGrid.Controls.Add(_selfRoleComboBox, 1, 2);
             selfGrid.Controls.Add(_selfDeptLabel, 2, 2);
             selfGrid.Controls.Add(_selfDeptTextBox, 3, 2);
+
+            var cloudStrip = new TableLayoutPanel
+            {
+                BackColor = UiTheme.SurfaceAlt,
+                ColumnCount = 2,
+                Dock = DockStyle.Fill,
+                Margin = new Padding(0, 4, 0, 0),
+                Padding = new Padding(8, 2, 4, 2),
+                RowCount = 1
+            };
+            cloudStrip.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100F));
+            cloudStrip.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+            cloudStrip.RowStyles.Add(new RowStyle(SizeType.Percent, 100F));
+
+            _cloudAccountStatusLabel = new Label
+            {
+                AutoEllipsis = true,
+                Dock = DockStyle.Fill,
+                Font = UiTheme.SmallBoldFont,
+                ForeColor = UiTheme.Ink2,
+                TextAlign = ContentAlignment.MiddleLeft,
+                UseMnemonic = false
+            };
+
+            _cloudAccountButton = new Button
+            {
+                Anchor = AnchorStyles.Right,
+                AutoSize = true,
+                AutoSizeMode = AutoSizeMode.GrowAndShrink,
+                Margin = new Padding(8, 0, 0, 0),
+                UseMnemonic = false
+            };
+            UiTheme.StyleActionButton(_cloudAccountButton);
+            _cloudAccountButton.Padding = new Padding(10, 1, 10, 1);
+            _cloudAccountButton.Click += (s, e) => OpenCloudAccountFromSettings();
+
+            cloudStrip.Controls.Add(_cloudAccountStatusLabel, 0, 0);
+            cloudStrip.Controls.Add(_cloudAccountButton, 1, 0);
+            selfGrid.Controls.Add(cloudStrip, 0, 3);
+            selfGrid.SetColumnSpan(cloudStrip, 4);
 
             selfContainer.Controls.Add(selfGrid, 0, 1);
 
@@ -2491,6 +2535,68 @@ namespace BIMIssueManager.AddIn.Presentation
             }
         }
 
+        private void OpenCloudAccountFromSettings()
+        {
+#if BIM_REVIT_ADDIN
+            const string host = "Revit";
+#else
+            const string host = "Navisworks";
+#endif
+            using (var dlg = new DesktopSignInForm(host))
+            {
+                dlg.ShowDialog(this);
+                if (dlg.SessionChangedByDialog && DesktopAuthService.TryGetActiveSession(out var session))
+                {
+                    _updatingTeamControls = true;
+                    try
+                    {
+                        if (!string.IsNullOrWhiteSpace(session.DisplayName))
+                        {
+                            _selectedUserDisplayName = session.DisplayName;
+                            if (_teamDisplayNameTextBox != null) _teamDisplayNameTextBox.Text = session.DisplayName;
+                        }
+                        if (!string.IsNullOrWhiteSpace(session.Email))
+                        {
+                            _selectedUserEmail = session.Email;
+                            if (_selfEmailTextBox != null) _selfEmailTextBox.Text = session.Email;
+                        }
+                    }
+                    finally
+                    {
+                        _updatingTeamControls = false;
+                    }
+                }
+            }
+
+            UpdatePreviewAndLabels();
+        }
+
+        private void RefreshCloudAccountStripLabels(System.Collections.Generic.IReadOnlyDictionary<string, string> dict)
+        {
+            if (_cloudAccountStatusLabel == null)
+            {
+                return;
+            }
+
+            if (DesktopAuthService.TryGetActiveSession(out var session))
+            {
+                var roleSuffix = session.EffectiveIsSuperAdmin
+                    ? " · ★ Super Admin (Locked)"
+                    : string.Empty;
+                _cloudAccountStatusLabel.Text = string.Format(
+                    CultureInfo.CurrentCulture,
+                    dict["Auth.SettingsSignedInFormat"],
+                    session.Email,
+                    roleSuffix);
+                _cloudAccountStatusLabel.ForeColor = session.EffectiveIsSuperAdmin ? UiTheme.Gold : UiTheme.BrandDark;
+            }
+            else
+            {
+                _cloudAccountStatusLabel.Text = dict["Auth.SettingsNotSignedIn"];
+                _cloudAccountStatusLabel.ForeColor = UiTheme.Ink2;
+            }
+        }
+
         private void UpdatePreviewAndLabels()
         {
             bool thai = _selectedLanguage == AppLanguage.Thai;
@@ -2515,6 +2621,12 @@ namespace BIMIssueManager.AddIn.Presentation
             if (_selfDeptTextBox != null) _toolTip.SetToolTip(_selfDeptTextBox, dict["Tip.TeamDir.DeptAuto"]);
             if (_selfCodeTextBox != null) _toolTip.SetToolTip(_selfCodeTextBox, dict["Tip.TeamDir.CodeInput"]);
             if (_teamDirectoryCaptionLabel != null) _teamDirectoryCaptionLabel.Text = dict["Settings.TabTeam"];
+            if (_cloudAccountButton != null)
+            {
+                _cloudAccountButton.Text = dict["Auth.SettingsAccountButton"];
+                _toolTip.SetToolTip(_cloudAccountButton, dict["Tip.Auth.SettingsAccount"]);
+            }
+            RefreshCloudAccountStripLabels(dict);
             if (_manageTeamButton != null) _manageTeamButton.Text = dict["Settings.ManageTeamButton"];
             if (_teamGovernanceHintLabel != null)
             {

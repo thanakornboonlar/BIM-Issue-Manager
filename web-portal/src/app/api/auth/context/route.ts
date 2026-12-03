@@ -1,5 +1,11 @@
 import { NextRequest, NextResponse } from "next/server";
-import { getEffectiveSuperAdminEmails, normalizeEmail } from "@/lib/auth-rbac";
+import {
+  BUILTIN_SUPER_ADMIN_EMAILS,
+  formatProviderLabel,
+  getEffectiveSuperAdminEmails,
+  normalizeEmail,
+} from "@/lib/auth-rbac";
+import { resolveUserMembershipsAndAdmin } from "@/lib/server-auth";
 import { createServiceSupabase } from "@/lib/supabase";
 
 export async function GET(req: NextRequest) {
@@ -10,6 +16,7 @@ export async function GET(req: NextRequest) {
       isSuperAdmin: false,
       memberships: [],
       superAdmins: getEffectiveSuperAdminEmails(process.env.SUPER_ADMIN_EMAILS),
+      lockedOwnerEmails: [...BUILTIN_SUPER_ADMIN_EMAILS],
     });
   }
 
@@ -26,55 +33,24 @@ export async function GET(req: NextRequest) {
 
   const user = userData.user;
   const email = normalizeEmail(user.email ?? "");
+  const providerMeta = formatProviderLabel(String(user.app_metadata?.provider ?? "email"));
+  const displayName = String(
+    user.user_metadata?.full_name ||
+      user.user_metadata?.name ||
+      email.split("@")[0] ||
+      "BIM User"
+  );
 
-  // Check app_admins table, SUPER_ADMIN_EMAILS env, and built-in owner accounts
-  const { data: adminRows } = await supabase
-    .from("app_admins")
-    .select("id, email, user_id, display_name");
+  const resolved = await resolveUserMembershipsAndAdmin(supabase, user.id, email, {
+    autoBind: true,
+    displayName,
+  });
 
-  const dbAdminEmails = (adminRows ?? []).map((r) => normalizeEmail(String(r.email ?? ""))).filter(Boolean);
-  const allSuperAdminEmails = getEffectiveSuperAdminEmails(process.env.SUPER_ADMIN_EMAILS, dbAdminEmails);
-  const isSuperAdmin =
-    Boolean(email && allSuperAdminEmails.includes(email)) ||
-    Boolean((adminRows ?? []).some((r) => r.user_id && r.user_id === user.id));
-
-  const providerRaw = String(user.app_metadata?.provider ?? "google");
-  const provider = providerRaw === "azure" ? "azure" : "google";
-  const displayName =
-    String(user.user_metadata?.full_name || user.user_metadata?.name || email.split("@")[0] || "BIM User");
-
-  // Auto-bind pre-invited / built-in Super Admin rows so Supabase RLS passes seamlessly
-  if (email) {
-    if (isSuperAdmin) {
-      await supabase
-        .from("app_admins")
-        .upsert(
-          { email, user_id: user.id, display_name: displayName },
-          { onConflict: "email" }
-        );
-    } else {
-      await supabase
-        .from("app_admins")
-        .update({ user_id: user.id })
-        .ilike("email", email)
-        .is("user_id", null);
-    }
-
-    await supabase
-      .from("project_members")
-      .update({ user_id: user.id })
-      .ilike("email", email)
-      .is("user_id", null);
+  if (!resolved.ok) {
+    return NextResponse.json({ error: resolved.error }, { status: 502 });
   }
 
-  // Load memberships for this user (or all project members if Super Admin)
-  const membersQuery = supabase
-    .from("project_members")
-    .select("id, project_id, email, role, user_id, created_at_utc");
-
-  const { data: memberRows } = isSuperAdmin
-    ? await membersQuery
-    : await membersQuery.or(`user_id.eq.${user.id},email.ilike.${email}`);
+  const { isSuperAdmin, isLockedOwner, allSuperAdminEmails, memberships } = resolved.data;
 
   return NextResponse.json({
     configured: true,
@@ -82,12 +58,14 @@ export async function GET(req: NextRequest) {
       id: user.id,
       email,
       displayName,
-      provider,
-      providerLabel: provider === "azure" ? "Microsoft / M365" : "Google / Gmail",
+      provider: providerMeta.provider,
+      providerLabel: providerMeta.providerLabel,
       isSuperAdmin,
+      isLockedOwner,
     },
     isSuperAdmin,
     superAdmins: isSuperAdmin ? allSuperAdminEmails : [],
-    memberships: memberRows ?? [],
+    lockedOwnerEmails: [...BUILTIN_SUPER_ADMIN_EMAILS],
+    memberships,
   });
 }

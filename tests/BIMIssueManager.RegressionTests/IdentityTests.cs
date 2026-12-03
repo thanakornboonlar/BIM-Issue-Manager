@@ -6,12 +6,14 @@ using System.IO;
 using System.IO.Compression;
 using System.Linq;
 using BIMIssueManager.AddIn.Domain;
+using BIMIssueManager.AddIn.Infrastructure.Auth;
 using BIMIssueManager.AddIn.Infrastructure.Backup;
 using BIMIssueManager.AddIn.Infrastructure.Bcf;
 using BIMIssueManager.AddIn.Infrastructure.Excel;
 using BIMIssueManager.AddIn.Infrastructure.Images;
 using BIMIssueManager.AddIn.Infrastructure.SQLite;
 using BIMIssueManager.AddIn.Infrastructure.Sync;
+using BIMIssueManager.AddIn.Presentation.Localization;
 
 namespace BIMIssueManager.RegressionTests
 {
@@ -440,6 +442,118 @@ namespace BIMIssueManager.RegressionTests
                 finally {IssueSyncService.CleanupAnalysis(analysis);}
                 using (var archive = ZipFile.Open(path,ZipArchiveMode.Update)) AddText(archive,"additional.txt","changed");
                 Throws<InvalidDataException>(() => service.AnalyzePackage(path,key,"test-model"));
+            });
+            RunPure("BuiltinSuperAdminRegistry validates locked owner emails case-insensitively", () =>
+            {
+                True(BuiltinSuperAdminRegistry.IsLockedOwnerSuperAdmin("thanakorn.boonlar@gmail.com"), "gmail owner");
+                True(BuiltinSuperAdminRegistry.IsLockedOwnerSuperAdmin("  BOL1.2@HOTMAIL.COM "), "hotmail owner");
+                True(BuiltinSuperAdminRegistry.IsLockedOwnerSuperAdmin("Thanakbo@CN-Thai.co.th"), "corporate owner");
+                True(!BuiltinSuperAdminRegistry.IsLockedOwnerSuperAdmin("someone@cn-thai.co.th"), "non-owner");
+            });
+            RunFiles("DesktopAuthStore DPAPI encrypts round-trip and fails closed on corrupt bytes", scope =>
+            {
+                var authPath = Path.Combine(scope.Root, "auth-session.dat");
+                var nowUtc = DateTime.UtcNow;
+                var session = new DesktopAuthSession
+                {
+                    PortalBaseUrl = "https://bim.example.com",
+                    DesktopToken = "bim_desk_testtoken123456",
+                    UserId = "uid-1",
+                    Email = "thanakorn.boonlar@gmail.com",
+                    DisplayName = "Thanakorn Boonlar",
+                    Provider = "email",
+                    ProviderLabel = "Email OTP",
+                    IsSuperAdmin = true,
+                    IsLockedOwner = true,
+                    SignedInAtUtc = nowUtc.ToString("O"),
+                    LastVerifiedAtUtc = nowUtc.ToString("O"),
+                    ExpiresAtUtc = nowUtc.AddDays(30).ToString("O")
+                };
+
+                DesktopAuthStore.Save(session, authPath);
+                True(File.Exists(authPath), "dpapi file written");
+
+                var rawText = File.ReadAllText(authPath);
+                True(!rawText.Contains("bim_desk_testtoken123456"), "token must be DPAPI encrypted, not plaintext");
+
+                var loaded = DesktopAuthStore.Load(authPath);
+                True(loaded != null, "loaded dpapi session");
+                Equal("thanakorn.boonlar@gmail.com", loaded.Email);
+                Equal("bim_desk_testtoken123456", loaded.DesktopToken);
+                True(loaded.EffectiveIsSuperAdmin, "effective super admin");
+
+                File.WriteAllBytes(authPath, new byte[] { 1, 2, 3, 4, 5, 6 });
+                True(DesktopAuthStore.Load(authPath) == null, "corrupt file fails closed");
+
+                DesktopAuthStore.Delete(authPath);
+                True(!File.Exists(authPath), "dpapi file deleted");
+            });
+            RunPure("TeamDirectoryService grants Super Admin ONLY from valid verified DesktopAuthSession", () =>
+            {
+                var doc = new TeamDirectoryDocument
+                {
+                    Members =
+                    {
+                        new TeamMemberEntry
+                        {
+                            Id = "u_other",
+                            DisplayName = "Other Coordinator",
+                            Email = "other-coord@example.com",
+                            WindowsUser = @"OTHERPC\SomeoneElse",
+                            IsAdmin = true
+                        }
+                    }
+                };
+
+                var prevSettings = Loc.GetCurrentSettings().Clone();
+                try
+                {
+                    // 1. Typing owner email in AppSettings WITHOUT verified session must NOT grant admin
+                    DesktopAuthService.SetSessionOverrideForTest(null, enableOverride: true);
+                    var spoofedSettings = prevSettings.Clone();
+                    spoofedSettings.UserEmail = "thanakorn.boonlar@gmail.com";
+                    Loc.ApplySettings(spoofedSettings, persist: false);
+                    True(!TeamDirectoryService.IsCurrentUserAdmin(doc),
+                        "unverified AppSettings.UserEmail must never elevate admin");
+
+                    // 2. Verified active DesktopAuthSession for owner email grants admin
+                    var nowUtc = DateTime.UtcNow;
+                    DesktopAuthService.SetSessionOverrideForTest(new DesktopAuthSession
+                    {
+                        PortalBaseUrl = "https://bim.example.com",
+                        DesktopToken = "bim_desk_valid",
+                        Email = "bol1.2@hotmail.com",
+                        DisplayName = "Thanakorn Boonlar",
+                        IsSuperAdmin = true,
+                        IsLockedOwner = true,
+                        SignedInAtUtc = nowUtc.ToString("O"),
+                        LastVerifiedAtUtc = nowUtc.ToString("O"),
+                        ExpiresAtUtc = nowUtc.AddDays(30).ToString("O")
+                    }, enableOverride: true);
+                    True(TeamDirectoryService.IsCurrentUserAdmin(doc),
+                        "verified DesktopAuthSession owner grants admin");
+
+                    // 3. Offline grace >14 days or expired token does NOT grant admin
+                    DesktopAuthService.SetSessionOverrideForTest(new DesktopAuthSession
+                    {
+                        PortalBaseUrl = "https://bim.example.com",
+                        DesktopToken = "bim_desk_stale",
+                        Email = "thanakbo@cn-thai.co.th",
+                        DisplayName = "Thanakorn Boonlar",
+                        IsSuperAdmin = true,
+                        IsLockedOwner = true,
+                        SignedInAtUtc = nowUtc.AddDays(-20).ToString("O"),
+                        LastVerifiedAtUtc = nowUtc.AddDays(-15).ToString("O"),
+                        ExpiresAtUtc = nowUtc.AddDays(10).ToString("O")
+                    }, enableOverride: true);
+                    True(!TeamDirectoryService.IsCurrentUserAdmin(doc),
+                        "session past 14-day offline grace must not grant admin");
+                }
+                finally
+                {
+                    DesktopAuthService.SetSessionOverrideForTest(null, enableOverride: false);
+                    Loc.ApplySettings(prevSettings, persist: false);
+                }
             });
         }
     }

@@ -3,6 +3,14 @@
 import React, { useEffect, useState } from "react";
 import { createBrowserSupabase } from "@/lib/supabase";
 
+function resolveSafeNextPath(candidate: string | null | undefined): string {
+  const clean = (candidate || "").trim();
+  if (clean.startsWith("/") && !clean.startsWith("//")) {
+    return clean;
+  }
+  return "/";
+}
+
 export default function AuthCallbackPage() {
   const [statusMsg, setStatusMsg] = useState("กำลังยืนยันตัวตนและจับคู่สิทธิ์ทีม BIM...");
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -13,15 +21,34 @@ export default function AuthCallbackPage() {
     async function completeOAuth() {
       try {
         const params = new URLSearchParams(window.location.search);
-        const err = params.get("error_description") || params.get("error");
-        if (err) {
-          if (active) setErrorMsg(err);
+        const hashParams = new URLSearchParams(window.location.hash.replace(/^#/, ""));
+        const queryNext = params.get("next");
+        const storedNext = window.sessionStorage.getItem("bim_post_auth_redirect");
+        const targetNext = resolveSafeNextPath(queryNext || storedNext);
+        window.sessionStorage.removeItem("bim_post_auth_redirect");
+
+        const errCode = params.get("error_code") || hashParams.get("error_code") || "";
+        const err =
+          params.get("error_description") ||
+          params.get("error") ||
+          hashParams.get("error_description") ||
+          hashParams.get("error");
+        if (err || errCode) {
+          if (active) {
+            if (errCode === "otp_expired") {
+              setErrorMsg(
+                "ลิงก์ยืนยันทางอีเมลหมดอายุหรือถูกระบบความปลอดภัยอีเมล (Outlook/Safe Links) สแกนใช้ล่วงหน้าแล้ว — กรุณากลับไปขอรหัสแล้วพิมพ์ \"รหัส OTP ตัวเลข 6 หลัก\" แทนการคลิกลิงก์ (Email link expired / pre-scanned by Safe Links. Enter the 6-digit OTP code on the sign-in screen instead.)"
+              );
+            } else {
+              setErrorMsg(err || errCode);
+            }
+          }
           return;
         }
 
         const supabase = createBrowserSupabase();
         if (!supabase) {
-          window.location.replace("/");
+          window.location.replace(targetNext);
           return;
         }
 
@@ -32,6 +59,9 @@ export default function AuthCallbackPage() {
             if (active) setErrorMsg(exErr.message);
             return;
           }
+        } else if (hashParams.get("access_token")) {
+          // Ensure @supabase/supabase-js parses and persists the implicit/magic-link hash session
+          await supabase.auth.getSession();
         }
 
         // Bind any pending pre-invited email rows in app_admins / project_members to auth.uid()
@@ -42,8 +72,8 @@ export default function AuthCallbackPage() {
         }
 
         if (active) {
-          setStatusMsg("ยืนยันตัวตนสำเร็จ กำลังเข้าสู่ระบบ...");
-          window.location.replace("/");
+          setStatusMsg("ยืนยันตัวตนสำเร็จ กำลังพาไปยังหน้าถัดไป...");
+          window.location.replace(targetNext);
         }
       } catch (ex) {
         if (active) {
@@ -73,7 +103,7 @@ export default function AuthCallbackPage() {
             <button
               type="button"
               onClick={() => window.location.replace("/")}
-              className="mt-4 h-8 rounded-md bg-bim-brand px-4 text-xs font-semibold text-white hover:bg-bim-brandDark"
+              className="mt-4 h-8 cursor-pointer rounded-md bg-bim-brand px-4 text-xs font-semibold text-white hover:bg-bim-brandDark"
             >
               กลับหน้าเข้าสู่ระบบ (Back to Sign In)
             </button>

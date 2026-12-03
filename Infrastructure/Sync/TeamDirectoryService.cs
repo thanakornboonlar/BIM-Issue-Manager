@@ -7,6 +7,7 @@ using System.Linq;
 using System.Text;
 using System.Threading;
 using BIMIssueManager.AddIn.Domain;
+using BIMIssueManager.AddIn.Infrastructure.Auth;
 using BIMIssueManager.AddIn.Infrastructure.Settings;
 using BIMIssueManager.AddIn.Infrastructure.SQLite;
 using BIMIssueManager.AddIn.Presentation.Localization;
@@ -332,13 +333,33 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
             var useSettingsFallback = currentWindowsUserOverride == null
                 && displayNameOverride == null
                 && emailOverride == null;
+
+            DesktopAuthSession activeCloudSession = null;
+            if (useSettingsFallback
+                && DesktopAuthService.TryGetActiveSession(out var verifiedSession))
+            {
+                activeCloudSession = verifiedSession;
+                if (activeCloudSession.EffectiveIsSuperAdmin)
+                {
+                    return true;
+                }
+            }
+
             var settings = useSettingsFallback ? Loc.GetCurrentSettings() : null;
             var displayName = (displayNameOverride ?? settings?.UserDisplayName ?? string.Empty).Trim();
-            var email = (emailOverride ?? settings?.UserEmail ?? string.Empty).Trim();
+            var email = (emailOverride ?? (activeCloudSession?.Email ?? settings?.UserEmail) ?? string.Empty).Trim();
             var legacyUser = useSettingsFallback ? Environment.MachineName + "\\" + Environment.UserName : null;
 
             foreach (var admin in admins)
             {
+                if (activeCloudSession != null
+                    && !string.IsNullOrWhiteSpace(activeCloudSession.Email)
+                    && !string.IsNullOrWhiteSpace(admin.Email)
+                    && string.Equals(admin.Email.Trim(), activeCloudSession.Email.Trim(), StringComparison.OrdinalIgnoreCase))
+                {
+                    return true;
+                }
+
                 if (!string.IsNullOrWhiteSpace(admin.WindowsUser))
                 {
                     if (MatchesWindowsUser(admin.WindowsUser, winUser) || MatchesWindowsUser(admin.WindowsUser, legacyUser))

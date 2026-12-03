@@ -9,10 +9,10 @@
     <LangVersion>latest</LangVersion>
     <Platforms>x64</Platforms>
     <PlatformTarget>x64</PlatformTarget>
-    <Version>3.7.1.1</Version>
-    <AssemblyVersion>3.7.1.1</AssemblyVersion>
-    <FileVersion>3.7.1.1</FileVersion>
-    <InformationalVersion>3.7.1.1</InformationalVersion>
+    <Version>3.8.0.0</Version>
+    <AssemblyVersion>3.8.0.0</AssemblyVersion>
+    <FileVersion>3.8.0.0</FileVersion>
+    <InformationalVersion>3.8.0.0</InformationalVersion>
     <EnableDefaultCompileItems>true</EnableDefaultCompileItems>
     <DisableImplicitFrameworkReferences>true</DisableImplicitFrameworkReferences>
     <SkipResolvePackageAssets>true</SkipResolvePackageAssets>
@@ -32,6 +32,7 @@
     <Compile Include="..\Domain\ClashTestSnapshot.cs" Link="Core\Domain\ClashTestSnapshot.cs" />
     <Compile Include="..\Domain\ContentIdentity.cs" Link="Core\Domain\ContentIdentity.cs" />
     <Compile Include="..\Domain\CustomFieldDefinition.cs" Link="Core\Domain\CustomFieldDefinition.cs" />
+    <Compile Include="..\Domain\DesktopAuthModels.cs" Link="Core\Domain\DesktopAuthModels.cs" />
     <Compile Include="..\Domain\IHostViewerBridge.cs" Link="Core\Domain\IHostViewerBridge.cs" />
     <Compile Include="..\Domain\ImportIdentity.cs" Link="Core\Domain\ImportIdentity.cs" />
     <Compile Include="..\Domain\Issue.cs" Link="Core\Domain\Issue.cs" />
@@ -50,6 +51,9 @@
     <Compile Include="..\Domain\WatcherDisciplineResolver.cs" Link="Core\Domain\WatcherDisciplineResolver.cs" />
 
     <Compile Include="..\Infrastructure\Activity\ActivityReadStateStore.cs" Link="Core\Infrastructure\Activity\ActivityReadStateStore.cs" />
+    <Compile Include="..\Infrastructure\Auth\DesktopAuthClient.cs" Link="Core\Infrastructure\Auth\DesktopAuthClient.cs" />
+    <Compile Include="..\Infrastructure\Auth\DesktopAuthService.cs" Link="Core\Infrastructure\Auth\DesktopAuthService.cs" />
+    <Compile Include="..\Infrastructure\Auth\DesktopAuthStore.cs" Link="Core\Infrastructure\Auth\DesktopAuthStore.cs" />
     <Compile Include="..\Infrastructure\Attachments\IssueAttachmentService.cs" Link="Core\Infrastructure\Attachments\IssueAttachmentService.cs" />
     <Compile Include="..\Infrastructure\Backup\IssueBackupService.cs" Link="Core\Infrastructure\Backup\IssueBackupService.cs" />
     <Compile Include="..\Infrastructure\CustomFields\CustomFieldXmlService.cs" Link="Core\Infrastructure\CustomFields\CustomFieldXmlService.cs" />
@@ -76,6 +80,7 @@
     <Compile Include="..\Presentation\Localization\StringsEn.cs" Link="Core\Presentation\Localization\StringsEn.cs" />
     <Compile Include="..\Presentation\Localization\StringsTh.cs" Link="Core\Presentation\Localization\StringsTh.cs" />
     <Compile Include="..\Presentation\DashboardCharts.cs" Link="Core\Presentation\DashboardCharts.cs" />
+    <Compile Include="..\Presentation\DesktopSignInForm.cs" Link="Core\Presentation\DesktopSignInForm.cs" />
     <Compile Include="..\Presentation\IssueAttachmentsForm.cs" Link="Core\Presentation\IssueAttachmentsForm.cs" />
     <Compile Include="..\Presentation\BeforeAfterImageCompareForm.cs" Link="Core\Presentation\BeforeAfterImageCompareForm.cs" />
     <Compile Include="..\Presentation\IssueCardListBox.cs" Link="Core\Presentation\IssueCardListBox.cs" />
@@ -172,7 +177,9 @@
     <Reference Include="$(NetCoreDir)\System.Linq.Queryable.dll"><Private>false</Private></Reference>
     <Reference Include="$(NetCoreDir)\System.Memory.dll"><Private>false</Private></Reference>
     <Reference Include="$(NetCoreDir)\System.Net.dll"><Private>false</Private></Reference>
+    <Reference Include="$(NetCoreDir)\System.Net.Http.dll"><Private>false</Private></Reference>
     <Reference Include="$(NetCoreDir)\System.Net.Primitives.dll"><Private>false</Private></Reference>
+    <Reference Include="$(NetCoreDir)\System.Net.ServicePoint.dll"><Private>false</Private></Reference>
     <Reference Include="$(NetCoreDir)\System.Numerics.Vectors.dll"><Private>false</Private></Reference>
     <Reference Include="$(NetCoreDir)\System.ObjectModel.dll"><Private>false</Private></Reference>
     <Reference Include="$(NetCoreDir)\System.Private.CoreLib.dll"><Private>false</Private></Reference>

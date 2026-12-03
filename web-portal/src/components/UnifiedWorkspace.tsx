@@ -88,6 +88,7 @@ import {
   canRemoveSuperAdmin,
   createInitialProjectMembers,
   filterAccessibleProjects,
+  formatProviderLabel,
   getInitials,
   inferEmailProviderHint,
   isBuiltInSuperAdminEmail,
@@ -678,17 +679,19 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
 
       if (!cancelled) {
         const em = normalizeEmail(fallbackUser.email ?? "");
-        const providerRaw = String(fallbackUser.app_metadata?.provider ?? "google");
-        const provider = providerRaw === "azure" ? "azure" : "google";
+        const providerRaw = String(fallbackUser.app_metadata?.provider ?? "email");
+        const providerMeta = formatProviderLabel(providerRaw);
+        const isLockedOwner = isBuiltInSuperAdminEmail(em);
         setAuthUser({
           id: fallbackUser.id,
           email: em,
           displayName: String(
             fallbackUser.user_metadata?.full_name || fallbackUser.user_metadata?.name || em.split("@")[0] || "BIM User"
           ),
-          provider,
-          providerLabel: provider === "azure" ? "Microsoft / M365" : "Google / Gmail",
-          isSuperAdmin: isBuiltInSuperAdminEmail(em) || superAdminEmails.includes(em),
+          provider: providerMeta.provider,
+          providerLabel: providerMeta.providerLabel,
+          isSuperAdmin: isLockedOwner || superAdminEmails.includes(em),
+          isLockedOwner,
         });
         setAuthChecked(true);
       }
@@ -1660,10 +1663,25 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
       return isTH ? "อีเมลนี้เป็น Super Admin อยู่แล้ว" : "Already a Super Admin.";
     }
     if (supabaseReady) {
-      const supabase = createBrowserSupabase();
-      if (supabase) {
-        const { error } = await supabase.from("app_admins").insert({ email: clean });
-        if (error) return error.message;
+      const token = authAccessTokenRef.current;
+      if (!token) {
+        return isTH ? "กรุณาเข้าสู่ระบบใหม่อีกครั้ง" : "Please sign in again.";
+      }
+      const res = await fetch("/api/auth/admins", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({ email: clean }),
+      });
+      const data = (await res.json()) as { error?: string; superAdmins?: string[] };
+      if (!res.ok) {
+        return data.error || "Failed to add Super Admin.";
+      }
+      if (Array.isArray(data.superAdmins)) {
+        setSuperAdminEmails(data.superAdmins);
+        return null;
       }
     }
     setSuperAdminEmails((prev) => [...prev, clean]);
@@ -1676,10 +1694,25 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
 
     const clean = normalizeEmail(email);
     if (supabaseReady) {
-      const supabase = createBrowserSupabase();
-      if (supabase) {
-        const { error } = await supabase.from("app_admins").delete().ilike("email", clean);
-        if (error) return error.message;
+      const token = authAccessTokenRef.current;
+      if (!token) {
+        return isTH ? "กรุณาเข้าสู่ระบบใหม่อีกครั้ง" : "Please sign in again.";
+      }
+      const res = await fetch("/api/auth/admins", {
+        method: "DELETE",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({ email: clean }),
+      });
+      const data = (await res.json()) as { error?: string; superAdmins?: string[] };
+      if (!res.ok) {
+        return data.error || "Failed to remove Super Admin.";
+      }
+      if (Array.isArray(data.superAdmins)) {
+        setSuperAdminEmails(data.superAdmins);
+        return null;
       }
     }
     setSuperAdminEmails((prev) => prev.filter((e) => normalizeEmail(e) !== clean));

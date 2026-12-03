@@ -1,5 +1,7 @@
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 
+let browserSupabaseSingleton: SupabaseClient | null = null;
+
 export function isSupabaseConfigured(): boolean {
   const url = process.env.NEXT_PUBLIC_SUPABASE_URL ?? "";
   const key = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY ?? "";
@@ -8,10 +10,17 @@ export function isSupabaseConfigured(): boolean {
 
 export function createBrowserSupabase(): SupabaseClient | null {
   if (!isSupabaseConfigured()) return null;
-  return createClient(
+  if (typeof window !== "undefined" && browserSupabaseSingleton) {
+    return browserSupabaseSingleton;
+  }
+  const client = createClient(
     process.env.NEXT_PUBLIC_SUPABASE_URL!,
     process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!
   );
+  if (typeof window !== "undefined") {
+    browserSupabaseSingleton = client;
+  }
+  return client;
 }
 
 export function createServiceSupabase(): SupabaseClient | null {
