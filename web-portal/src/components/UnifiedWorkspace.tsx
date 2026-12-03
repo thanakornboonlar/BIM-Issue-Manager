@@ -260,6 +260,8 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
   const [lastCloudPushUtc, setLastCloudPushUtc] = useState<string | null>(null);
   const [cloudSyncBusy, setCloudSyncBusy] = useState(false);
   const seenCloudPackageIdsRef = useRef<Set<string>>(new Set());
+  const cloudPullInFlightRef = useRef(false);
+  const cloudModelsInFlightRef = useRef(false);
   const [localDbHydrated, setLocalDbHydrated] = useState(false);
   const [localDbStatus, setLocalDbStatus] = useState<"loading" | "idle" | "saving" | "saved" | "error">("loading");
   const [localDbStats, setLocalDbStats] = useState<LocalDbStats | null>(null);
@@ -713,24 +715,35 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
 
   const isTH = lang === "th";
 
-  const updateProject = (projId: string, updater: (p: ProjectWorkspace) => ProjectWorkspace) => {
+  const updateProject = useCallback((projId: string, updater: (p: ProjectWorkspace) => ProjectWorkspace) => {
     setProjects((prev) =>
-      prev.map((p) =>
-        p.id === projId ? { ...updater(p), updatedAtUtc: new Date().toISOString() } : p
-      )
+      prev.map((p) => {
+        if (p.id !== projId) return p;
+        const next = updater(p);
+        return next === p ? p : { ...next, updatedAtUtc: new Date().toISOString() };
+      })
     );
-  };
+  }, []);
 
-  const updateBuilding = (
-    projId: string,
-    bldId: string,
-    updater: (b: BuildingWorkspace) => BuildingWorkspace
-  ) => {
-    updateProject(projId, (p) => ({
-      ...p,
-      buildings: p.buildings.map((b) => (b.id === bldId ? updater(b) : b)),
-    }));
-  };
+  const updateBuilding = useCallback(
+    (
+      projId: string,
+      bldId: string,
+      updater: (b: BuildingWorkspace) => BuildingWorkspace
+    ) => {
+      updateProject(projId, (p) => {
+        let changed = false;
+        const nextBuildings = p.buildings.map((b) => {
+          if (b.id !== bldId) return b;
+          const next = updater(b);
+          if (next !== b) changed = true;
+          return next;
+        });
+        return changed ? { ...p, buildings: nextBuildings } : p;
+      });
+    },
+    [updateProject]
+  );
 
   const switchToBuilding = (
     projId: string,
@@ -1265,31 +1278,43 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
     [activeProject, activeBuilding, effectiveReadOnly, authUser]
   );
 
-  const pullCloudUpdatesNow = useCallback(async () => {
-    const p = activeProject;
-    const b = activeBuilding;
-    if (!p || !b) return;
-    setCloudSyncBusy(true);
-    try {
-      const sp = new URLSearchParams({
-        projectId: p.id,
-        buildingId: b.id,
-        client: "web",
-      });
-      const res = await fetch(`/api/cloud-sync/pull?${sp.toString()}`, {
-        cache: "no-store",
-        headers: authAccessTokenRef.current
-          ? { Authorization: `Bearer ${authAccessTokenRef.current}` }
-          : undefined,
-      });
-      if (!res.ok) return;
-      const data = (await res.json()) as { packages?: CloudSyncPackageItem[]; serverTimeUtc?: string };
-      setLastCloudPullUtc(data.serverTimeUtc || new Date().toISOString());
+  const pullCloudUpdatesNow = useCallback(
+    async ({ silent = false }: { silent?: boolean } = {}) => {
+      const p = activeProject;
+      const b = activeBuilding;
+      if (!p || !b || cloudPullInFlightRef.current) return;
+      cloudPullInFlightRef.current = true;
+      let showedBusy = !silent;
+      if (showedBusy) {
+        setCloudSyncBusy(true);
+      }
+      try {
+        const sp = new URLSearchParams({
+          projectId: p.id,
+          buildingId: b.id,
+          client: "web",
+        });
+        const res = await fetch(`/api/cloud-sync/pull?${sp.toString()}`, {
+          cache: "no-store",
+          headers: authAccessTokenRef.current
+            ? { Authorization: `Bearer ${authAccessTokenRef.current}` }
+            : undefined,
+        });
+        if (!res.ok) return;
+        const data = (await res.json()) as { packages?: CloudSyncPackageItem[]; serverTimeUtc?: string };
 
-      const unseen = (data.packages ?? []).filter(
-        (pkg) => pkg.packageId && !seenCloudPackageIdsRef.current.has(pkg.packageId)
-      );
-      if (unseen.length === 0) return;
+        const unseen = (data.packages ?? []).filter(
+          (pkg) => pkg.packageId && !seenCloudPackageIdsRef.current.has(pkg.packageId)
+        );
+        if (!silent || unseen.length > 0) {
+          setLastCloudPullUtc(data.serverTimeUtc || new Date().toISOString());
+        }
+        if (unseen.length === 0) return;
+
+        if (!showedBusy) {
+          showedBusy = true;
+          setCloudSyncBusy(true);
+        }
 
       let mergedIssues = b.issues;
       let nextTeamMembers = p.teamMembers;
@@ -1386,17 +1411,23 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
           setNotifications((prev) => [...newNotifs, ...prev].slice(0, 30));
         }
       }
-    } catch {
-      // ignore transient poll errors
-    } finally {
-      setCloudSyncBusy(false);
-    }
-  }, [activeProject, activeBuilding, isTH]);
+      } catch {
+        // ignore transient poll errors
+      } finally {
+        cloudPullInFlightRef.current = false;
+        if (showedBusy) {
+          setCloudSyncBusy(false);
+        }
+      }
+    },
+    [activeProject, activeBuilding, isTH, userIdentityTokens]
+  );
 
   const pullCloudModelsNow = useCallback(async () => {
     const p = activeProject;
     const b = activeBuilding;
-    if (!p || !b) return;
+    if (!p || !b || cloudModelsInFlightRef.current) return;
+    cloudModelsInFlightRef.current = true;
     try {
       const sp = new URLSearchParams({ projectId: p.id, buildingId: b.id });
       const res = await fetch(`/api/cloud-models?${sp.toString()}`, {
@@ -1467,21 +1498,32 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
       });
     } catch {
       // keep existing local models when offline
+    } finally {
+      cloudModelsInFlightRef.current = false;
     }
   }, [activeProject, activeBuilding, updateBuilding]);
 
+  const pullCloudUpdatesRef = useRef(pullCloudUpdatesNow);
+  const pullCloudModelsRef = useRef(pullCloudModelsNow);
   useEffect(() => {
-    if (!activeBuilding || viewLevel !== "workspace") return;
-    void pullCloudUpdatesNow();
-    void pullCloudModelsNow();
+    pullCloudUpdatesRef.current = pullCloudUpdatesNow;
+  }, [pullCloudUpdatesNow]);
+  useEffect(() => {
+    pullCloudModelsRef.current = pullCloudModelsNow;
+  }, [pullCloudModelsNow]);
+
+  useEffect(() => {
+    if (!activeProject?.id || !activeBuilding?.id || viewLevel !== "workspace") return;
+    void pullCloudUpdatesRef.current({ silent: true });
+    void pullCloudModelsRef.current();
     const id = setInterval(() => {
       if (typeof document === "undefined" || document.visibilityState === "visible") {
-        void pullCloudUpdatesNow();
-        void pullCloudModelsNow();
+        void pullCloudUpdatesRef.current({ silent: true });
+        void pullCloudModelsRef.current();
       }
-    }, 6000);
+    }, 15000);
     return () => clearInterval(id);
-  }, [activeBuilding?.id, viewLevel, pullCloudUpdatesNow, pullCloudModelsNow]);
+  }, [activeProject?.id, activeBuilding?.id, viewLevel]);
 
   const handleCreateProject = (input: {
     projectCode: string;
@@ -2876,7 +2918,7 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
           ) : supabaseReady ? (
             <button
               type="button"
-              onClick={() => void pullCloudUpdatesNow()}
+              onClick={() => void pullCloudUpdatesNow({ silent: false })}
               title={isTH ? "Supabase Cloud เชื่อมต่อแล้ว — คลิกเพื่อดึงข้อมูลล่าสุด" : "Supabase Live — Click to pull latest"}
               className="inline-flex h-8 items-center gap-1.5 rounded-full border border-bim-success/30 bg-bim-successSoft px-2.5 text-[11px] font-bold text-bim-success hover:brightness-95"
             >
@@ -3900,7 +3942,7 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
               lastCloudPullUtc={lastCloudPullUtc}
               lastCloudPushUtc={lastCloudPushUtc}
               cloudSyncBusy={cloudSyncBusy}
-              onPullNow={pullCloudUpdatesNow}
+              onPullNow={() => pullCloudUpdatesNow({ silent: false })}
               onPushWebNow={() => pushWebUpdatesToCloud()}
             />
           </div>
