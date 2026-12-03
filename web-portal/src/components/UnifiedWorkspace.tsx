@@ -33,6 +33,7 @@ import {
   X,
 } from "lucide-react";
 import { getStatusBadgeClass, ISSUE_STATUS_THEME } from "@/lib/status-theme";
+import { CompactStatusFilter } from "./ui/CompactStatusFilter";
 import { IssueCardContextMenu } from "./ui/IssueCardContextMenu";
 import { OutlinedSelect } from "./ui/OutlinedSelect";
 import type { ViewportCommandAction } from "./TrackAViewport";
@@ -2986,7 +2987,7 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
           <div className="grid grid-cols-1 gap-3 lg:h-full lg:grid-cols-[270px_minmax(0,1fr)_410px]">
             {/* LEFT: ISSUE LIST PANEL */}
             <aside className="flex max-h-[420px] flex-col overflow-hidden rounded-lg border border-bim-line bg-bim-surface lg:h-full lg:max-h-none">
-              <div className="border-b border-bim-line bg-bim-surfaceAlt p-2.5">
+              <div className="relative z-20 border-b border-bim-line bg-bim-surfaceAlt p-2.5">
                 <div className="mb-1.5 flex items-center justify-between gap-1 text-xs font-bold text-bim-ink">
                   <span>
                     {isTH ? `รายการประเด็น (${visibleIssues.length})` : `Issues (${visibleIssues.length})`}
@@ -3057,37 +3058,13 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
                   </div>
                 </div>
 
-                {/* Group 2: Status */}
-                <div className="mt-2 border-t border-bim-line pt-1.5">
-                  <div className="mb-1 text-[9.5px] font-bold uppercase tracking-wider text-bim-ink3">
-                    {isTH ? "สถานะ" : "Status"}
-                  </div>
-                  <div className="flex flex-wrap gap-1">
-                    {(["ALL", ...ALL_ISSUE_STATUSES] as const).map((st) => {
-                      const active = statusFilter === st;
-                      const stTheme = st === "ALL" ? null : ISSUE_STATUS_THEME[st];
-                      const activeCls = stTheme
-                        ? stTheme.pillActiveClass
-                        : "border-bim-brand bg-bim-brandSoft text-bim-brandDark";
-                      return (
-                        <button
-                          key={st}
-                          type="button"
-                          onClick={() => setStatusFilter(st)}
-                          className={`inline-flex cursor-pointer items-center gap-1 rounded-full border px-2 py-1 text-[10.5px] font-bold transition-colors ${
-                            active
-                              ? activeCls
-                              : "border-bim-lineStrong bg-bim-surface text-bim-ink2 hover:bg-bim-surfaceAlt"
-                          }`}
-                        >
-                          {stTheme && <span className={`h-1.5 w-1.5 rounded-full ${stTheme.dotClass}`} />}
-                          <span>{st === "ALL" ? (isTH ? "ทั้งหมด" : "All") : st}</span>
-                          <span className="font-mono opacity-75">({statusCounts[st]})</span>
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
+                {/* Group 2: Status (Compact 1-Row Segmented + Secondary Popover) */}
+                <CompactStatusFilter
+                  lang={lang}
+                  value={statusFilter}
+                  counts={statusCounts}
+                  onChange={setStatusFilter}
+                />
 
                 {/* Group 3: Filter & Sort */}
                 <div className="mt-2 border-t border-bim-line pt-1.5">
