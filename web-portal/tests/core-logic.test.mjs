@@ -180,9 +180,15 @@ const elementRefsHelper = loadTsModule("src/lib/element-refs.ts", { "./types": {
 const issuePermissions = loadTsModule("src/lib/issue-permissions.ts", { "./types": {} });
 const statusThemeHelper = loadTsModule("src/lib/status-theme.ts", { "./types": {} });
 const cloudSyncShared = loadTsModule("src/lib/cloud-sync-shared.ts");
+const r2Storage = loadTsModule("src/lib/r2-storage.ts");
 const cloudSyncStore = loadTsModule("src/lib/cloud-sync-store.ts", {
   "./supabase": { createServiceSupabase: () => null },
   "./cloud-sync-shared": cloudSyncShared,
+  "./r2-storage": r2Storage,
+});
+const cloudModelsStore = loadTsModule("src/lib/cloud-models-store.ts", {
+  "./supabase": { createServiceSupabase: () => null },
+  "./r2-storage": r2Storage,
 });
 
 test("projectMetersToPlanPct returns null for out-of-bounds real-world coordinates instead of clamping to (100,100)", () => {
@@ -1647,6 +1653,135 @@ test("issue-permissions resolves ?issue= deep-link by displayId or id and format
   assert.equal(minimalUrl, "http://localhost:3000/?tab=view3d&issue=ISS-0001");
 
   assert.equal(elementRefsHelper.formatElementIdsForRevit([123, 456, 123, NaN]), "123, 456");
+});
+
+test("r2-storage normalizes endpoint/accountId, builds safe keys, and signs deterministic AWS SigV4 presigned URLs", () => {
+  assert.equal(
+    r2Storage.normalizeR2AccountId("https://052fecff7b5a5f012efbe6501f1f170a.r2.cloudflarestorage.com/"),
+    "052fecff7b5a5f012efbe6501f1f170a"
+  );
+  assert.equal(r2Storage.normalizeR2AccountId("abc123"), "abc123");
+
+  assert.equal(
+    r2Storage.buildBimsyncR2Key("prj 01", "../bld-5c", "pkg-1"),
+    "bimsync-packages/prj_01/bld-5c/pkg-1.bimsync"
+  );
+  assert.equal(
+    r2Storage.buildModelR2Key("prj-1", "bld-5c", "ITG-T5C-MEP (V2).ifc"),
+    "models/prj-1/bld-5c/ITG-T5C-MEP_V2_.ifc"
+  );
+
+  const testCfg = {
+    accountId: "052fecff7b5a5f012efbe6501f1f170a",
+    accessKeyId: "test-access-key",
+    secretAccessKey: "test-secret-key",
+    bucketName: "bim-issue-manager-files",
+  };
+  const fixedDate = new Date("2026-12-03T08:00:00.000Z");
+  const putUrl = r2Storage.createR2PresignedUrl({
+    method: "PUT",
+    key: "bimsync-packages/prj-1/bld-5c/pkg-1.bimsync",
+    expiresInSeconds: 900,
+    config: testCfg,
+    nowDate: fixedDate,
+  });
+  assert.ok(putUrl && putUrl.startsWith("https://052fecff7b5a5f012efbe6501f1f170a.r2.cloudflarestorage.com/bim-issue-manager-files/bimsync-packages/prj-1/bld-5c/pkg-1.bimsync?"));
+  const parsedUrl = new URL(putUrl);
+  assert.equal(parsedUrl.searchParams.get("X-Amz-Algorithm"), "AWS4-HMAC-SHA256");
+  assert.equal(parsedUrl.searchParams.get("X-Amz-Date"), "20261203T080000Z");
+  assert.equal(parsedUrl.searchParams.get("X-Amz-Expires"), "900");
+  assert.equal(parsedUrl.searchParams.get("X-Amz-SignedHeaders"), "host");
+  assert.equal(parsedUrl.searchParams.get("X-Amz-Credential"), "test-access-key/20261203/auto/s3/aws4_request");
+  assert.match(parsedUrl.searchParams.get("X-Amz-Signature") || "", /^[0-9a-f]{64}$/);
+
+  const headUrl = r2Storage.createR2PresignedUrl({
+    method: "HEAD",
+    key: "",
+    expiresInSeconds: 120,
+    config: testCfg,
+    nowDate: fixedDate,
+  });
+  assert.ok(headUrl && new URL(headUrl).pathname === "/bim-issue-manager-files");
+});
+
+test("cloud-sync-store and cloud-models-store support R2 storageProvider pointers and daily IFC version replacement", async () => {
+  const os = await import("node:os");
+  const tmpDir = fs.mkdtempSync(path.join(os.default.tmpdir(), "bim-r2-sync-"));
+  try {
+    const pushRes = await cloudSyncStore.pushCloudSyncPackage(
+      {
+        skipTokenCheck: true,
+        projectId: "prj-t5c",
+        buildingId: "bld-t5c",
+        sourceClient: "web",
+        packageId: "pkg-r2-1",
+        storageProvider: "r2",
+        storageKey: "bimsync-packages/prj-t5c/bld-t5c/pkg-r2-1.bimsync",
+        byteSize: 11250000,
+        issueCount: 30,
+      },
+      { devDir: tmpDir, forceLocal: true }
+    );
+    assert.equal(pushRes.ok, true);
+    assert.equal(pushRes.storageProvider, "r2");
+
+    const pullForNavis = await cloudSyncStore.pullCloudSyncPackages(
+      { projectId: "prj-t5c", buildingId: "bld-t5c", excludeClient: "navisworks" },
+      { devDir: tmpDir, forceLocal: true }
+    );
+    assert.equal(pullForNavis.packages.length, 1);
+    assert.equal(pullForNavis.packages[0].storageProvider, "r2");
+    assert.equal(pullForNavis.packages[0].storageKey, "bimsync-packages/prj-t5c/bld-t5c/pkg-r2-1.bimsync");
+    assert.equal(pullForNavis.packages[0].packageBase64, "");
+    assert.equal(pullForNavis.packages[0].byteSize, 11250000);
+
+    // Daily IFC upload #1 then #2 with same fileName replaces hash cleanly without duplicate slot
+    await cloudModelsStore.upsertCloudBuildingModel(
+      {
+        projectId: "prj-t5c",
+        buildingId: "bld-t5c",
+        fileName: "T5C-MEP.ifc",
+        storageKey: "models/prj-t5c/bld-t5c/T5C-MEP.ifc",
+        fileHash: "hash-day-1",
+        sizeBytes: 42000000,
+        versionTag: "2026-12-03",
+      },
+      { devDir: tmpDir, forceLocal: true }
+    );
+    await cloudModelsStore.upsertCloudBuildingModel(
+      {
+        projectId: "prj-t5c",
+        buildingId: "bld-t5c",
+        fileName: "T5C-MEP.ifc",
+        storageKey: "models/prj-t5c/bld-t5c/T5C-MEP.ifc",
+        fileHash: "hash-day-2",
+        sizeBytes: 42500000,
+        versionTag: "2026-12-04",
+      },
+      { devDir: tmpDir, forceLocal: true }
+    );
+
+    const listed = await cloudModelsStore.listCloudBuildingModels("prj-t5c", "bld-t5c", {
+      devDir: tmpDir,
+      forceLocal: true,
+    });
+    assert.equal(listed.models.length, 1);
+    assert.equal(listed.models[0].fileHash, "hash-day-2");
+    assert.equal(listed.models[0].versionTag, "2026-12-04");
+
+    const deact = await cloudModelsStore.deactivateCloudBuildingModel(listed.models[0].id, {
+      devDir: tmpDir,
+      forceLocal: true,
+    });
+    assert.equal(deact.ok, true);
+    const afterDeact = await cloudModelsStore.listCloudBuildingModels("prj-t5c", "bld-t5c", {
+      devDir: tmpDir,
+      forceLocal: true,
+    });
+    assert.equal(afterDeact.models.length, 0);
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
 });
 
 

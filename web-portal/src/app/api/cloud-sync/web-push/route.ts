@@ -15,6 +15,9 @@ export async function POST(req: NextRequest) {
       summary?: string;
       packageId?: string;
       packageBase64?: string;
+      storageProvider?: "r2" | "inline";
+      storageKey?: string;
+      byteSize?: number;
     };
 
     const res = await pushCloudSyncPackage({
@@ -30,6 +33,9 @@ export async function POST(req: NextRequest) {
       summary: body.summary,
       packageId: body.packageId,
       packageBase64: body.packageBase64 || "",
+      storageProvider: body.storageProvider,
+      storageKey: body.storageKey,
+      byteSize: body.byteSize,
     });
 
     if (!res.ok) {

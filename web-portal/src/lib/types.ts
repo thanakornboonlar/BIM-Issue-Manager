@@ -70,6 +70,10 @@ export interface FederatedModelEntry {
   visible: boolean;
   elementCount: number;
   sourceKind: "demo" | "ifc" | "bimfrag";
+  r2Key?: string;
+  downloadUrl?: string;
+  uploadedBy?: string;
+  updatedAtUtc?: string;
 }
 
 export interface PlanCalibration {

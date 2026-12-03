@@ -2,6 +2,7 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { createServiceSupabase } from "./supabase";
+import { createR2PresignedUrl, isR2Configured } from "./r2-storage";
 import {
   buildConnectionCode,
   type CloudSyncActivityLog,
@@ -41,7 +42,10 @@ export interface PushCloudPackageInput {
   afterCount?: number;
   summary?: string;
   packageId?: string;
-  packageBase64: string;
+  packageBase64?: string;
+  storageProvider?: "r2" | "inline";
+  storageKey?: string;
+  byteSize?: number;
 }
 
 const MAX_LOCAL_PACKAGES = 80;
@@ -343,13 +347,22 @@ export async function pushCloudSyncPackage(
   input: PushCloudPackageInput,
   options?: { devDir?: string; forceLocal?: boolean }
 ): Promise<
-  | { ok: true; mode: "supabase" | "local_dev"; packageId: string; createdAtUtc: string }
+  | { ok: true; mode: "supabase" | "local_dev"; packageId: string; createdAtUtc: string; storageProvider: "r2" | "inline" }
   | { ok: false; error: string; status: number }
 > {
   const projectId = input.projectId.trim();
   const buildingId = input.buildingId.trim();
-  if (!projectId || !buildingId || !input.packageBase64) {
-    return { ok: false, error: "projectId, buildingId, and packageBase64 are required.", status: 400 };
+  const cleanStorageKey = (input.storageKey || "").trim();
+  const cleanBase64 = (input.packageBase64 || "").trim();
+  const storageProvider: "r2" | "inline" =
+    input.storageProvider === "r2" && cleanStorageKey ? "r2" : "inline";
+
+  if (!projectId || !buildingId || (storageProvider === "inline" && !cleanBase64)) {
+    return {
+      ok: false,
+      error: "projectId, buildingId, and either storageKey (r2) or packageBase64 are required.",
+      status: 400,
+    };
   }
 
   if (!input.skipTokenCheck) {
@@ -368,11 +381,14 @@ export async function pushCloudSyncPackage(
   const sourceModelName = (input.sourceModelName || "").trim();
   const issueCount = Number(input.issueCount ?? 0) || 0;
   const afterCount = Number(input.afterCount ?? 0) || 0;
+  const byteSize =
+    Number(input.byteSize ?? 0) ||
+    (cleanBase64 ? Math.floor((cleanBase64.length * 3) / 4) : 0);
   const summary = (input.summary || `${issueCount} issue(s) synced via ${sourceHostApp}`).trim();
 
   const svc = options?.forceLocal ? null : createServiceSupabase();
   if (svc) {
-    const pkgRes = await svc.from("cloud_sync_packages").upsert({
+    let pkgRes = await svc.from("cloud_sync_packages").upsert({
       package_id: packageId,
       project_id: projectId,
       building_id: buildingId,
@@ -383,9 +399,29 @@ export async function pushCloudSyncPackage(
       issue_count: issueCount,
       after_count: afterCount,
       summary,
-      package_base64: input.packageBase64,
+      package_base64: storageProvider === "r2" ? "" : cleanBase64,
+      storage_provider: storageProvider,
+      storage_key: storageProvider === "r2" ? cleanStorageKey : null,
+      byte_size: byteSize,
       created_at_utc: nowUtc,
     });
+    if (pkgRes.error && storageProvider === "inline" && cleanBase64) {
+      // Graceful fallback if SQL migration 005 hasn't added storage_provider/storage_key yet
+      pkgRes = await svc.from("cloud_sync_packages").upsert({
+        package_id: packageId,
+        project_id: projectId,
+        building_id: buildingId,
+        source_client: input.sourceClient,
+        source_host_app: sourceHostApp,
+        source_model_name: sourceModelName,
+        actor,
+        issue_count: issueCount,
+        after_count: afterCount,
+        summary,
+        package_base64: cleanBase64,
+        created_at_utc: nowUtc,
+      });
+    }
     if (!pkgRes.error) {
       await svc.from("cloud_sync_logs").insert({
         id: logId,
@@ -398,7 +434,7 @@ export async function pushCloudSyncPackage(
         summary,
         occurred_at_utc: nowUtc,
       });
-      return { ok: true, mode: "supabase", packageId, createdAtUtc: nowUtc };
+      return { ok: true, mode: "supabase", packageId, createdAtUtc: nowUtc, storageProvider };
     }
   }
 
@@ -415,7 +451,10 @@ export async function pushCloudSyncPackage(
     issueCount,
     afterCount,
     summary,
-    packageBase64: input.packageBase64,
+    packageBase64: storageProvider === "r2" ? "" : cleanBase64,
+    storageProvider,
+    ...(storageProvider === "r2" ? { storageKey: cleanStorageKey } : {}),
+    byteSize,
     createdAtUtc: nowUtc,
   };
   const existingIdx = state.packages.findIndex((p) => p.packageId === packageId);
@@ -444,7 +483,7 @@ export async function pushCloudSyncPackage(
   }
 
   writeLocalStateAtomic(devDir, state);
-  return { ok: true, mode: "local_dev", packageId, createdAtUtc: nowUtc };
+  return { ok: true, mode: "local_dev", packageId, createdAtUtc: nowUtc, storageProvider };
 }
 
 export async function pullCloudSyncPackages(
@@ -468,22 +507,27 @@ export async function pullCloudSyncPackages(
 
   const svc = options?.forceLocal ? null : createServiceSupabase();
   if (svc) {
-    let q = svc
-      .from("cloud_sync_packages")
-      .select(
-        "package_id,project_id,building_id,source_client,source_host_app,source_model_name,actor,issue_count,after_count,summary,package_base64,created_at_utc"
-      )
-      .eq("project_id", projectId)
-      .eq("building_id", buildingId)
-      .order("created_at_utc", { ascending: true });
-    if (params.sinceUtc && Number.isFinite(sinceMs)) {
-      q = q.gt("created_at_utc", params.sinceUtc);
-    }
-    if (params.excludeClient) {
-      q = q.neq("source_client", params.excludeClient);
-    }
-    const [pkgRes, logRes] = await Promise.all([
-      q,
+    const buildPkgQuery = (withStorageCols: boolean) => {
+      const cols = withStorageCols
+        ? "package_id,project_id,building_id,source_client,source_host_app,source_model_name,actor,issue_count,after_count,summary,package_base64,storage_provider,storage_key,byte_size,created_at_utc"
+        : "package_id,project_id,building_id,source_client,source_host_app,source_model_name,actor,issue_count,after_count,summary,package_base64,created_at_utc";
+      let q = svc
+        .from("cloud_sync_packages")
+        .select(cols)
+        .eq("project_id", projectId)
+        .eq("building_id", buildingId)
+        .order("created_at_utc", { ascending: true });
+      if (params.sinceUtc && Number.isFinite(sinceMs)) {
+        q = q.gt("created_at_utc", params.sinceUtc);
+      }
+      if (params.excludeClient) {
+        q = q.neq("source_client", params.excludeClient);
+      }
+      return q;
+    };
+
+    const [pkgResInitial, logRes] = await Promise.all([
+      buildPkgQuery(true),
       svc
         .from("cloud_sync_logs")
         .select("id,project_id,building_id,direction,actor,source_host_app,issue_count,summary,occurred_at_utc")
@@ -492,24 +536,60 @@ export async function pullCloudSyncPackages(
         .order("occurred_at_utc", { ascending: false })
         .limit(20),
     ]);
+    const pkgRes = pkgResInitial.error ? await buildPkgQuery(false) : pkgResInitial;
+
     if (!pkgRes.error && !logRes.error) {
+      const r2Ready = isR2Configured();
+      type RawPkgRow = {
+        package_id: string;
+        project_id: string;
+        building_id: string;
+        source_client: string;
+        source_host_app: string;
+        source_model_name: string;
+        actor: string;
+        issue_count: number;
+        after_count: number;
+        summary: string;
+        package_base64: string;
+        storage_provider?: string;
+        storage_key?: string | null;
+        byte_size?: number | null;
+        created_at_utc: string;
+      };
+      const rows = (pkgRes.data ?? []) as unknown as RawPkgRow[];
       return {
         mode: "supabase",
         serverTimeUtc,
-        packages: (pkgRes.data ?? []).map((r) => ({
-          packageId: r.package_id,
-          projectId: r.project_id,
-          buildingId: r.building_id,
-          sourceClient: r.source_client as CloudSyncClientKind,
-          sourceHostApp: r.source_host_app,
-          sourceModelName: r.source_model_name,
-          actor: r.actor,
-          issueCount: r.issue_count,
-          afterCount: r.after_count,
-          summary: r.summary,
-          packageBase64: r.package_base64,
-          createdAtUtc: r.created_at_utc,
-        })),
+        packages: rows.map((r) => {
+          const sp = r.storage_provider === "r2" && r.storage_key ? "r2" : "inline";
+          const dlUrl =
+            sp === "r2" && r.storage_key && r2Ready
+              ? createR2PresignedUrl({
+                  method: "GET",
+                  key: r.storage_key,
+                  expiresInSeconds: 900,
+                }) ?? undefined
+              : undefined;
+          return {
+            packageId: r.package_id,
+            projectId: r.project_id,
+            buildingId: r.building_id,
+            sourceClient: r.source_client as CloudSyncClientKind,
+            sourceHostApp: r.source_host_app,
+            sourceModelName: r.source_model_name,
+            actor: r.actor,
+            issueCount: r.issue_count,
+            afterCount: r.after_count,
+            summary: r.summary,
+            packageBase64: r.package_base64 || "",
+            storageProvider: sp,
+            ...(r.storage_key ? { storageKey: r.storage_key } : {}),
+            ...(typeof r.byte_size === "number" ? { byteSize: r.byte_size } : {}),
+            ...(dlUrl ? { downloadUrl: dlUrl } : {}),
+            createdAtUtc: r.created_at_utc,
+          };
+        }),
         logs: (logRes.data ?? []).map((r) => ({
           id: r.id,
           projectId: r.project_id,
@@ -527,6 +607,7 @@ export async function pullCloudSyncPackages(
 
   const devDir = resolveDevStoreDir(options?.devDir);
   const state = readLocalState(devDir);
+  const r2Ready = isR2Configured();
   const packages = state.packages
     .filter((p) => {
       if (p.projectId !== projectId || p.buildingId !== buildingId) return false;
@@ -537,7 +618,18 @@ export async function pullCloudSyncPackages(
       }
       return true;
     })
-    .sort((a, b) => Date.parse(a.createdAtUtc) - Date.parse(b.createdAtUtc));
+    .sort((a, b) => Date.parse(a.createdAtUtc) - Date.parse(b.createdAtUtc))
+    .map((p) => {
+      if (p.storageProvider === "r2" && p.storageKey && r2Ready) {
+        const dlUrl = createR2PresignedUrl({
+          method: "GET",
+          key: p.storageKey,
+          expiresInSeconds: 900,
+        });
+        return dlUrl ? { ...p, downloadUrl: dlUrl } : p;
+      }
+      return p;
+    });
 
   const logs = state.logs
     .filter((l) => l.projectId === projectId && l.buildingId === buildingId)

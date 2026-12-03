@@ -1140,24 +1140,95 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
           (sum, iss) => sum + iss.images.filter((im) => im.imageRole === "After").length,
           0
         );
-        const res = await fetch("/api/cloud-sync/web-push", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            projectId: p.id,
-            buildingId: b.id,
-            sourceModelName: b.lastSync?.sourceModelName || `${p.projectCode}_${b.buildingCode}`,
-            actor: authUser?.displayName || "Web Modeler",
-            issueCount: b.issues.length,
-            afterCount,
-            summary:
-              summaryOverride ||
-              `Web Portal update (${b.issues.length} issue(s)) by ${authUser?.displayName || "Web Modeler"}`,
-            packageBase64: bytesToBase64Browser(bytes),
-          }),
-        });
-        if (res.ok) {
-          setLastCloudPushUtc(new Date().toISOString());
+
+        let pushedViaR2 = false;
+        let presignedPackageId: string | undefined;
+        try {
+          const preRes = await fetch("/api/cloud-sync/presign", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              projectId: p.id,
+              buildingId: b.id,
+              client: "web",
+            }),
+          });
+          if (preRes.ok) {
+            const preData = (await preRes.json()) as {
+              mode?: "r2" | "inline";
+              packageId?: string;
+              storageKey?: string;
+              uploadUrl?: string;
+            };
+            presignedPackageId = preData.packageId;
+            if (preData.mode === "r2" && preData.uploadUrl && preData.storageKey) {
+              const rawBlob = new Blob([bytes.buffer as ArrayBuffer], {
+                type: "application/octet-stream",
+              });
+              const putRes = await fetch(preData.uploadUrl, {
+                method: "PUT",
+                body: rawBlob,
+              });
+              if (putRes.ok) {
+                const commitRes = await fetch("/api/cloud-sync/web-push", {
+                  method: "POST",
+                  headers: { "Content-Type": "application/json" },
+                  body: JSON.stringify({
+                    projectId: p.id,
+                    buildingId: b.id,
+                    packageId: preData.packageId,
+                    sourceModelName: b.lastSync?.sourceModelName || `${p.projectCode}_${b.buildingCode}`,
+                    actor: authUser?.displayName || "Web Modeler",
+                    issueCount: b.issues.length,
+                    afterCount,
+                    summary:
+                      summaryOverride ||
+                      `Web Portal update (${b.issues.length} issue(s)) by ${authUser?.displayName || "Web Modeler"}`,
+                    storageProvider: "r2",
+                    storageKey: preData.storageKey,
+                    byteSize: bytes.byteLength,
+                  }),
+                });
+                if (commitRes.ok) {
+                  pushedViaR2 = true;
+                  setLastCloudPushUtc(new Date().toISOString());
+                }
+              }
+            }
+          }
+        } catch {
+          // fall back to inline JSON payload below when small enough
+        }
+
+        if (!pushedViaR2) {
+          if (bytes.byteLength > 3 * 1024 * 1024) {
+            setSyncError(
+              lang === "th"
+                ? `แพ็กเกจ .bimsync (${(bytes.byteLength / 1024 / 1024).toFixed(1)} MB) ใหญ่เกินขีดจำกัด API (โปรดตรวจสอบ Cloudflare R2 / CORS)`
+                : `Cloud Sync package (${(bytes.byteLength / 1024 / 1024).toFixed(1)} MB) exceeds serverless API limit (verify Cloudflare R2 / CORS).`
+            );
+            return;
+          }
+          const res = await fetch("/api/cloud-sync/web-push", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              projectId: p.id,
+              buildingId: b.id,
+              packageId: presignedPackageId,
+              sourceModelName: b.lastSync?.sourceModelName || `${p.projectCode}_${b.buildingCode}`,
+              actor: authUser?.displayName || "Web Modeler",
+              issueCount: b.issues.length,
+              afterCount,
+              summary:
+                summaryOverride ||
+                `Web Portal update (${b.issues.length} issue(s)) by ${authUser?.displayName || "Web Modeler"}`,
+              packageBase64: bytesToBase64Browser(bytes),
+            }),
+          });
+          if (res.ok) {
+            setLastCloudPushUtc(new Date().toISOString());
+          }
         }
       } catch {
         // tolerate offline mode cleanly; IndexedDB still persists local edit
@@ -1207,7 +1278,17 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
       for (const pkg of unseen) {
         seenCloudPackageIdsRef.current.add(pkg.packageId);
         try {
-          const bytes = base64ToBytesBrowser(pkg.packageBase64);
+          let bytes: Uint8Array | null = null;
+          if (pkg.downloadUrl) {
+            const dlRes = await fetch(pkg.downloadUrl);
+            if (dlRes.ok) {
+              bytes = new Uint8Array(await dlRes.arrayBuffer());
+            }
+          }
+          if (!bytes && pkg.packageBase64) {
+            bytes = base64ToBytesBrowser(pkg.packageBase64);
+          }
+          if (!bytes) continue;
           const parsed = await parseBimsyncArchive(bytes, b.floors, b.rooms, true);
           if (parsed.issues.length > 0 || parsed.deletedIssueIds.length > 0) {
             const prevIds = new Set(mergedIssues.map((x) => x.id));
@@ -1281,16 +1362,90 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
     }
   }, [activeProject, activeBuilding, isTH]);
 
+  const pullCloudModelsNow = useCallback(async () => {
+    const p = activeProject;
+    const b = activeBuilding;
+    if (!p || !b) return;
+    try {
+      const sp = new URLSearchParams({ projectId: p.id, buildingId: b.id });
+      const res = await fetch(`/api/cloud-models?${sp.toString()}`, { cache: "no-store" });
+      if (!res.ok) return;
+      const data = (await res.json()) as {
+        models?: Array<{
+          id: string;
+          fileName: string;
+          discipline: string;
+          sourceKind: "ifc" | "bimfrag";
+          storageKey: string;
+          fileHash: string;
+          sizeBytes: number;
+          versionTag: string;
+          uploadedBy: string;
+          updatedAtUtc: string;
+          downloadUrl?: string;
+        }>;
+      };
+      const remoteList = data.models ?? [];
+      if (remoteList.length === 0) return;
+
+      updateBuilding(p.id, b.id, (curBld) => {
+        let changed = false;
+        const nextModels = [...curBld.federatedModels.filter((m) => m.id !== "demo-federated")];
+        for (const rm of remoteList) {
+          const modelId = rm.fileHash ? `mdl-${rm.fileHash.slice(0, 10)}` : rm.id;
+          const existingIdx = nextModels.findIndex(
+            (m) => m.name.toLowerCase() === rm.fileName.toLowerCase() || m.id === modelId
+          );
+          const nextEntry: FederatedModelEntry = {
+            id: modelId,
+            name: rm.fileName,
+            discipline: rm.discipline || "FEDERATED",
+            versionTag: rm.versionTag || "Cloud",
+            fileHash: rm.fileHash,
+            sizeBytes: rm.sizeBytes,
+            visible: existingIdx >= 0 ? nextModels[existingIdx].visible : true,
+            elementCount: existingIdx >= 0 ? nextModels[existingIdx].elementCount : 0,
+            sourceKind: rm.sourceKind,
+            r2Key: rm.storageKey,
+            downloadUrl: rm.downloadUrl,
+            uploadedBy: rm.uploadedBy,
+            updatedAtUtc: rm.updatedAtUtc,
+          };
+          if (existingIdx >= 0) {
+            const cur = nextModels[existingIdx];
+            if (
+              cur.fileHash !== nextEntry.fileHash ||
+              cur.r2Key !== nextEntry.r2Key ||
+              (!cur.downloadUrl && Boolean(nextEntry.downloadUrl))
+            ) {
+              nextModels[existingIdx] = nextEntry;
+              changed = true;
+            }
+          } else {
+            nextModels.push(nextEntry);
+            changed = true;
+          }
+        }
+        if (!changed) return curBld;
+        return { ...curBld, federatedModels: nextModels };
+      });
+    } catch {
+      // keep existing local models when offline
+    }
+  }, [activeProject, activeBuilding, updateBuilding]);
+
   useEffect(() => {
     if (!activeBuilding || viewLevel !== "workspace") return;
     void pullCloudUpdatesNow();
+    void pullCloudModelsNow();
     const id = setInterval(() => {
       if (typeof document === "undefined" || document.visibilityState === "visible") {
         void pullCloudUpdatesNow();
+        void pullCloudModelsNow();
       }
     }, 6000);
     return () => clearInterval(id);
-  }, [activeBuilding?.id, viewLevel, pullCloudUpdatesNow]);
+  }, [activeBuilding?.id, viewLevel, pullCloudUpdatesNow, pullCloudModelsNow]);
 
   const handleCreateProject = (input: {
     projectCode: string;
@@ -2125,11 +2280,120 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
     updateBuilding(activeProject.id, activeBuilding.id, (b) => ({
       ...b,
       federatedModels: [
-        ...b.federatedModels.filter((m) => m.id !== "demo-federated" && m.id !== model.id),
+        ...b.federatedModels.filter(
+          (m) =>
+            m.id !== "demo-federated" &&
+            m.id !== model.id &&
+            m.name.toLowerCase() !== model.name.toLowerCase()
+        ),
         model,
       ],
     }));
   };
+
+  const handlePublishModelToCloudR2 = useCallback(
+    async (
+      file: File,
+      meta: {
+        modelId: string;
+        fileName: string;
+        discipline: string;
+        sourceKind: "ifc" | "bimfrag";
+        fileHash: string;
+      }
+    ) => {
+      const p = activeProject;
+      const b = activeBuilding;
+      if (!p || !b || effectiveReadOnly || !effectiveCanManageBuildings) return;
+      try {
+        const preRes = await fetch("/api/cloud-models", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            action: "presign",
+            projectId: p.id,
+            buildingId: b.id,
+            fileName: meta.fileName,
+          }),
+        });
+        if (!preRes.ok) return;
+        const preData = (await preRes.json()) as {
+          ok?: boolean;
+          storageKey?: string;
+          uploadUrl?: string;
+        };
+        if (!preData.ok || !preData.uploadUrl || !preData.storageKey) return;
+
+        const putRes = await fetch(preData.uploadUrl, {
+          method: "PUT",
+          body: file,
+        });
+        if (!putRes.ok) {
+          showActionToast(
+            isTH
+              ? `อัปโหลด ${meta.fileName} ขึ้น R2 ไม่สำเร็จ (HTTP ${putRes.status})`
+              : `R2 upload failed for ${meta.fileName} (HTTP ${putRes.status})`
+          );
+          return;
+        }
+
+        const commitRes = await fetch("/api/cloud-models", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            action: "commit",
+            id: meta.modelId,
+            projectId: p.id,
+            buildingId: b.id,
+            fileName: meta.fileName,
+            discipline: meta.discipline,
+            sourceKind: meta.sourceKind,
+            storageKey: preData.storageKey,
+            fileHash: meta.fileHash,
+            sizeBytes: file.size,
+            versionTag: new Date().toISOString().slice(0, 10),
+            uploadedBy: authUser?.displayName || "Coordinator",
+          }),
+        });
+        if (commitRes.ok) {
+          const committed = (await commitRes.json()) as {
+            model?: { storageKey: string; downloadUrl?: string; updatedAtUtc: string; versionTag: string };
+          };
+          updateBuilding(p.id, b.id, (curBld) => ({
+            ...curBld,
+            federatedModels: curBld.federatedModels.map((m) =>
+              m.name.toLowerCase() === meta.fileName.toLowerCase()
+                ? {
+                    ...m,
+                    r2Key: committed.model?.storageKey ?? preData.storageKey,
+                    downloadUrl: committed.model?.downloadUrl,
+                    versionTag: committed.model?.versionTag ?? m.versionTag,
+                    updatedAtUtc: committed.model?.updatedAtUtc,
+                  }
+                : m
+            ),
+          }));
+          showActionToast(
+            isTH
+              ? `อัปโหลด ${meta.fileName} ขึ้น Cloudflare R2 แล้ว (ทีมจะซิงก์อัตโนมัติ)`
+              : `Uploaded ${meta.fileName} to Cloudflare R2`
+          );
+        }
+      } catch {
+        // local mount already succeeded in IndexedDB
+      }
+    },
+    [
+      activeProject,
+      activeBuilding,
+      effectiveReadOnly,
+      effectiveCanManageBuildings,
+      authUser,
+      isTH,
+      showActionToast,
+      updateBuilding,
+    ]
+  );
 
   const handleCopyShareLink = (projId = activeProject.id, bldId?: string) => {
     if (typeof window === "undefined") return;
@@ -3233,6 +3497,11 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
               onIfcMetadataExtracted={handleIfcMetadataExtracted}
               focusElementRequest={focusElementRequest}
               viewportCommand={viewportCommand}
+              onPublishModelToCloud={
+                !effectiveReadOnly && effectiveCanManageBuildings
+                  ? handlePublishModelToCloudR2
+                  : undefined
+              }
               onSelectIssue={(issId) => setSelectedIssueId(issId)}
               onCaptureAfter={(dataUrl) => {
                 if (selectedIssue) handleAttachAfter(selectedIssue.id, dataUrl);

@@ -36,6 +36,10 @@ export interface CloudSyncPackageItem {
   afterCount: number;
   summary: string;
   packageBase64: string;
+  storageProvider?: "r2" | "inline";
+  storageKey?: string;
+  byteSize?: number;
+  downloadUrl?: string;
   createdAtUtc: string;
 }
 

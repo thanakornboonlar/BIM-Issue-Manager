@@ -80,6 +80,16 @@ interface TrackAViewportProps {
   onIfcMetadataExtracted?: (meta: { gridAxes: IfcGridAxisLine[]; storeys: IfcStoreyInfo[] }) => void;
   focusElementRequest?: { elementId: number; modelName?: string; seq: number } | null;
   viewportCommand?: { action: ViewportCommandAction; issueId: string; seq: number } | null;
+  onPublishModelToCloud?: (
+    file: File,
+    meta: {
+      modelId: string;
+      fileName: string;
+      discipline: string;
+      sourceKind: "ifc" | "bimfrag";
+      fileHash: string;
+    }
+  ) => Promise<void>;
 }
 
 export type ViewportCommandAction =
@@ -231,6 +241,7 @@ export default function TrackAViewport({
   onIfcMetadataExtracted,
   focusElementRequest,
   viewportCommand,
+  onPublishModelToCloud,
 }: TrackAViewportProps) {
   const isTH = lang === "th";
   const mountRef = useRef<HTMLDivElement | null>(null);
@@ -1934,15 +1945,24 @@ export default function TrackAViewport({
   const mountParsedIfcRef = useRef(mountParsedIfc);
   mountParsedIfcRef.current = mountParsedIfc;
 
-  // Auto-restore persisted IFC models from IndexedDB when reopening workspace
+  // Auto-restore persisted IFC models from IndexedDB or download daily updates from Cloudflare R2
   useEffect(() => {
     if (!sceneReady || !modelsRootRef.current) return;
+    const modelsRoot = modelsRootRef.current;
+    const activeIds = new Set(federatedModels.map((m) => m.id));
+    for (const child of [...modelsRoot.children]) {
+      if (child.name && child.name !== "demo-federated" && !activeIds.has(child.name)) {
+        modelsRoot.remove(child);
+        restoredModelIdsRef.current.delete(child.name);
+      }
+    }
+
     const pending = federatedModels.filter(
       (m) =>
         m.sourceKind !== "demo" &&
         Boolean(m.fileHash) &&
         !restoredModelIdsRef.current.has(m.id) &&
-        !modelsRootRef.current?.getObjectByName(m.id)
+        !modelsRoot.getObjectByName(m.id)
     );
     if (pending.length === 0) return;
 
@@ -1964,9 +1984,41 @@ export default function TrackAViewport({
               skipCacheWrite: true,
               initialVisible: mdl.visible,
             });
+          } else if (!cancelled && mdl.downloadUrl) {
+            setLoadingMsg(
+              isTH
+                ? `กำลังดาวน์โหลด ${mdl.name} เวอร์ชันล่าสุดจาก Cloud...`
+                : `Downloading latest ${mdl.name} from Cloud...`
+            );
+            const resp = await fetch(mdl.downloadUrl);
+            if (resp.ok && !cancelled) {
+              let remoteBuf = await resp.arrayBuffer();
+              if (
+                mdl.sourceKind === "bimfrag" ||
+                mdl.name.toLowerCase().endsWith(".bimfrag") ||
+                mdl.name.toLowerCase().endsWith(".zip")
+              ) {
+                const zip = await JSZip.loadAsync(remoteBuf);
+                const ifcEntry = Object.values(zip.files).find((f) =>
+                  f.name.toLowerCase().endsWith(".ifc")
+                );
+                if (ifcEntry) {
+                  remoteBuf = await ifcEntry.async("arraybuffer");
+                }
+              }
+              if (!cancelled) {
+                await mountParsedIfcRef.current(mdl.id, mdl.name, mdl.fileHash, remoteBuf, {
+                  skipRegister: true,
+                  skipCacheWrite: false,
+                  initialVisible: mdl.visible,
+                });
+              }
+            } else {
+              restoredModelIdsRef.current.delete(mdl.id);
+            }
           }
         } catch {
-          // ignore corrupted or missing cache entry
+          restoredModelIdsRef.current.delete(mdl.id);
         }
       }
       if (!cancelled) setLoadingMsg("");
@@ -1989,8 +2041,10 @@ export default function TrackAViewport({
       const fileHash = await computeSha256Hex(buf);
       const cached = await getCachedFrag(fileHash);
       const modelId = `mdl-${fileHash.slice(0, 10)}`;
+      const isBimfrag =
+        file.name.toLowerCase().endsWith(".bimfrag") || file.name.toLowerCase().endsWith(".zip");
 
-      if (file.name.toLowerCase().endsWith(".bimfrag") || file.name.toLowerCase().endsWith(".zip")) {
+      if (isBimfrag) {
         const zip = await JSZip.loadAsync(buf);
         const ifcEntry = Object.values(zip.files).find((f) => f.name.toLowerCase().endsWith(".ifc"));
         if (ifcEntry) {
@@ -2002,6 +2056,21 @@ export default function TrackAViewport({
       } else {
         const useBuf = cached?.ifcBytes ?? buf;
         await mountParsedIfc(modelId, file.name, fileHash, useBuf);
+      }
+
+      if (onPublishModelToCloud) {
+        setLoadingMsg(
+          isTH
+            ? `กำลังอัปโหลด ${file.name} ขึ้น Cloudflare R2...`
+            : `Syncing ${file.name} to Cloudflare R2...`
+        );
+        await onPublishModelToCloud(file, {
+          modelId,
+          fileName: file.name,
+          discipline: "FEDERATED",
+          sourceKind: isBimfrag ? "bimfrag" : "ifc",
+          fileHash,
+        });
       }
       setLoadingMsg("");
     } catch (err) {
