@@ -1,0 +1,7 @@
+.cloud-sync-dev
+.env*.local
+tests
+design-system
+supabase
+scripts
+tsconfig.tsbuildinfo
