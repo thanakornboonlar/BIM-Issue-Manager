@@ -3,11 +3,9 @@
 import React, { useEffect, useState } from "react";
 import {
   ArrowRight,
-  FlaskConical,
   Info,
   KeyRound,
   Link2,
-  Lock,
   Mail,
   ShieldCheck,
   X,
@@ -28,7 +26,6 @@ interface AuthSignInScreenProps {
   supabaseReady: boolean;
   onToggleLang: () => void;
   onLocalSignIn: (session: AuthUserSession) => void;
-  onEnterDemoMode: () => void;
   postAuthRedirect?: string;
   onAuthSuccess?: () => void;
 }
@@ -38,7 +35,6 @@ export function AuthSignInScreen({
   supabaseReady,
   onToggleLang,
   onLocalSignIn,
-  onEnterDemoMode,
   postAuthRedirect,
   onAuthSuccess,
 }: AuthSignInScreenProps) {
@@ -47,7 +43,6 @@ export function AuthSignInScreen({
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [infoMsg, setInfoMsg] = useState<string | null>(null);
   const [previewProviderModal, setPreviewProviderModal] = useState<"google" | "azure" | null>(null);
-  const [guestTipOpen, setGuestTipOpen] = useState(false);
 
   // Email OTP state
   const [otpEmail, setOtpEmail] = useState("");
@@ -339,24 +334,23 @@ export function AuthSignInScreen({
               </h1>
               <p className="mt-1.5 text-xs leading-relaxed text-bim-ink2">
                 {isTH
-                  ? "เข้าสู่ระบบด้วย Email OTP (รหัส 6 หลัก), Google หรือ Microsoft ได้ทันที ระบบผูกสิทธิ์ Super Admin (3 เมลผู้สร้างระบบล็อกถาวร) / TeamAdmin / Assignee อัตโนมัติ"
-                  : "Sign in with a 6-digit Email OTP, Google, or Microsoft account. Permissions resolve automatically for Locked System Owner Super Admins, TeamAdmins, and Assignees."}
+                  ? "เข้าสู่ระบบด้วย Email OTP (รหัส 6 หลัก), Google หรือ Microsoft ได้ทันที ระบบจะผูกสิทธิ์ตามโครงการของคุณให้อัตโนมัติ"
+                  : "Sign in with a 6-digit Email OTP, Google, or Microsoft account. Your project permissions resolve automatically."}
               </p>
 
               <div className="mt-4 space-y-2.5">
                 <div className="flex items-start gap-2.5 rounded-lg border border-bim-line bg-bim-surface p-2.5">
-                  <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded bg-bim-goldSoft text-bim-gold">
+                  <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded bg-bim-brandSoft text-bim-brand">
                     <ShieldCheck className="h-4 w-4" />
                   </span>
                   <div>
-                    <div className="flex items-center gap-1.5 text-xs font-bold text-bim-ink">
-                      <span>{isTH ? "System Owner Super Admin (ล็อกถาวร)" : "System Owner Super Admin (Locked)"}</span>
-                      <Lock className="h-3 w-3 text-bim-gold" />
+                    <div className="text-xs font-bold text-bim-ink">
+                      {isTH ? "จัดการสิทธิ์ตามบทบาทในโครงการ" : "Role-Based Project Access"}
                     </div>
                     <div className="text-[11px] text-bim-ink2">
                       {isTH
-                        ? "ผู้สร้างระบบ 3 อีเมลหลักถูกล็อกสิทธิ์ใน DB ไม่สามารถถูกลบหรือลดสิทธิ์ได้ ใช้จัดการได้ทุกโปรเจกต์ทั้ง Web และ Add-in"
-                        : "3 built-in owner emails are permanently locked at database and RBAC layers with full access across Web, Navisworks, and Revit."}
+                        ? "เข้าถึงเฉพาะโครงการที่ได้รับเชิญ พร้อมแบ่งสิทธิ์ชัดเจนระหว่าง TeamAdmin, Assignee และ Watcher ทั้งบน Web และ Add-in"
+                        : "Access only your invited projects with clear TeamAdmin, Assignee, and Watcher permissions across Web and Add-in."}
                     </div>
                   </div>
                 </div>
@@ -367,12 +361,12 @@ export function AuthSignInScreen({
                   </span>
                   <div>
                     <div className="text-xs font-bold text-bim-ink">
-                      {isTH ? "ซิงก์ตรงกับ Navisworks & Revit (โหมด A)" : "Synced with Navisworks & Revit (Mode A)"}
+                      {isTH ? "เชื่อมต่องานตรงกับ Navisworks และ Revit" : "Seamless Navisworks & Revit Sync"}
                     </div>
                     <div className="text-[11px] text-bim-ink2">
                       {isTH
-                        ? "ใช้บัญชีกลางสำหรับ Cloud Sync และ R2 ส่วนงาน Local SQLite / OneDrive ยังทำงานออฟไลน์ได้ตามปกติ"
-                        : "Cloud account signs Cloud Sync & R2 requests while Local SQLite & OneDrive workflows stay available offline."}
+                        ? "ใช้บัญชีเดียวเพื่อซิงก์ Issue, รูปภาพ Before/After และโมเดล 3D ขึ้น Cloud ส่วนการทำงานในเครื่องและ OneDrive ยังใช้แบบออฟไลน์ได้ตามปกติ"
+                        : "Use one account to sync issues, Before/After snapshots, and 3D models via Cloud while local and OneDrive workflows remain available offline."}
                     </div>
                   </div>
                 </div>
@@ -588,7 +582,7 @@ export function AuthSignInScreen({
               <div className="flex items-center gap-1.5 font-bold text-bim-info">
                 <Info className="h-3.5 w-3.5 shrink-0" />
                 <span>
-                  {isTH ? "คำแนะนำสำหรับเมลบริษัท (@cn-thai.co.th / คู่สัญญา)" : "Tip for Corporate & Subcontractor Emails"}
+                  {isTH ? "คำแนะนำสำหรับเมลบริษัทและคู่สัญญา" : "Tip for Corporate & Subcontractor Emails"}
                 </span>
               </div>
               <div className="mt-0.5 text-bim-ink2">
@@ -597,39 +591,6 @@ export function AuthSignInScreen({
                   : "Any email works immediately with Email OTP above; Google and Microsoft OAuth bind seamlessly to the same email identity."}
               </div>
             </div>
-
-            <div className="my-3.5 flex items-center gap-2 text-[11px] text-bim-ink3">
-              <div className="h-px flex-1 bg-bim-line" />
-              <span>{isTH ? "หรือเข้าใช้งานแบบอื่น" : "Or alternative access"}</span>
-              <div className="h-px flex-1 bg-bim-line" />
-            </div>
-
-            <div className="grid grid-cols-2 gap-2">
-              <button
-                type="button"
-                onClick={() => setGuestTipOpen((v) => !v)}
-                className="inline-flex h-8 cursor-pointer items-center justify-center gap-1.5 rounded-md border border-bim-lineStrong bg-bim-surface px-2.5 text-xs font-semibold text-bim-ink hover:bg-bim-surfaceAlt"
-              >
-                <Link2 className="h-3.5 w-3.5 text-bim-brand" />
-                <span>Guest Link</span>
-              </button>
-              <button
-                type="button"
-                onClick={onEnterDemoMode}
-                className="inline-flex h-8 cursor-pointer items-center justify-center gap-1.5 rounded-md border border-bim-lineStrong bg-bim-surface px-2.5 text-xs font-semibold text-bim-ink hover:bg-bim-surfaceAlt"
-              >
-                <FlaskConical className="h-3.5 w-3.5 text-bim-ink2" />
-                <span>Demo Mode (Offline)</span>
-              </button>
-            </div>
-
-            {guestTipOpen && (
-              <div className="mt-2.5 rounded-md border border-bim-line bg-bim-surfaceAlt px-3 py-2 text-[11px] text-bim-ink2">
-                {isTH
-                  ? "สำหรับผู้ชมภายนอก ให้เปิดลิงก์จาก Admin ที่มีพารามิเตอร์ ?mode=view&project=... เพื่อดูแบบ Read-Only โดยไม่ต้อง Login"
-                  : "External reviewers can open a Read-Only share URL (?mode=view&project=...) generated by a Project Admin without signing in."}
-              </div>
-            )}
           </div>
         </div>
       </div>

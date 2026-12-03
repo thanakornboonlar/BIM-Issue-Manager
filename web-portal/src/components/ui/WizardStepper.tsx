@@ -22,7 +22,7 @@ interface WizardStepperProps {
 export function WizardStepper({ steps, onSelectStep, className = "" }: WizardStepperProps) {
   return (
     <div
-      className={`rounded-xl border border-bim-line bg-bim-surface px-3 py-4 shadow-sm ${className}`.trim()}
+      className={`isolate rounded-xl border border-bim-line bg-bim-surface px-3 py-4 shadow-sm ${className}`.trim()}
     >
       <div className="grid grid-cols-2 gap-y-4 sm:grid-cols-4 sm:gap-y-0">
         {steps.map((step, idx) => {

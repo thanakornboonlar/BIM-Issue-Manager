@@ -1,6 +1,37 @@
 export type AuthProviderKind = "google" | "azure" | "email" | "demo";
 export type ProjectRole = "TeamAdmin" | "Assignee" | "Watcher";
 export type EffectiveRole = "SuperAdmin" | ProjectRole | "GuestReadOnly";
+export type AvatarToneId = "brand" | "teal" | "emerald" | "slate";
+
+export const AVATAR_TONE_HEX: Record<AvatarToneId, string> = {
+  brand: "#0369A1",
+  teal: "#0E7490",
+  emerald: "#15803D",
+  slate: "#334155",
+};
+
+export interface UserNotificationPrefs {
+  mentions: boolean;
+  assigned: boolean;
+  statusChanges: boolean;
+}
+
+export const DEFAULT_USER_NOTIF_PREFS: UserNotificationPrefs = {
+  mentions: true,
+  assigned: true,
+  statusChanges: true,
+};
+
+export const USER_JOB_ROLE_OPTIONS = [
+  "BIM Manager",
+  "BIM Coordinator",
+  "MEP Engineer",
+  "Structural Engineer",
+  "Architect",
+  "Site Engineer",
+  "Project Manager",
+  "QA/QC",
+] as const;
 
 export interface AuthUserSession {
   id: string;
@@ -11,6 +42,11 @@ export interface AuthUserSession {
   isSuperAdmin: boolean;
   isLockedOwner?: boolean;
   isDemo?: boolean;
+  jobRole?: string;
+  company?: string;
+  avatarTone?: AvatarToneId;
+  defaultLang?: "th" | "en";
+  notifPrefs?: UserNotificationPrefs;
 }
 
 export interface ProjectMemberRecord {
@@ -125,6 +161,102 @@ export function getInitials(nameOrEmail: string): string {
     return (words[0][0] + words[1][0]).toUpperCase();
   }
   return clean.slice(0, 2).toUpperCase();
+}
+
+export interface ParsedUserProfileMetadata {
+  displayName?: string;
+  jobRole?: string;
+  company?: string;
+  avatarTone: AvatarToneId;
+  defaultLang: "th" | "en";
+  notifPrefs: UserNotificationPrefs;
+}
+
+const VALID_AVATAR_TONES = new Set<string>(["brand", "teal", "emerald", "slate"]);
+
+function clampString(val: unknown, maxLen: number): string {
+  if (typeof val !== "string") return "";
+  return val.trim().slice(0, maxLen);
+}
+
+function parseNotifPrefs(raw: unknown): UserNotificationPrefs {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+    return { ...DEFAULT_USER_NOTIF_PREFS };
+  }
+  const obj = raw as Record<string, unknown>;
+  return {
+    mentions: typeof obj.mentions === "boolean" ? obj.mentions : true,
+    assigned: typeof obj.assigned === "boolean" ? obj.assigned : true,
+    statusChanges: typeof obj.statusChanges === "boolean" ? obj.statusChanges : true,
+  };
+}
+
+export function parseUserProfileMetadata(
+  raw?: Record<string, unknown> | null
+): ParsedUserProfileMetadata {
+  const meta = raw && typeof raw === "object" && !Array.isArray(raw) ? raw : {};
+  const rawName = clampString(meta.full_name ?? meta.name ?? meta.displayName, 80);
+  const jobRole = clampString(meta.job_role ?? meta.jobRole, 80);
+  const company = clampString(meta.company, 120);
+  const rawTone = clampString(meta.avatar_tone ?? meta.avatarTone, 20).toLowerCase();
+  const avatarTone: AvatarToneId = VALID_AVATAR_TONES.has(rawTone)
+    ? (rawTone as AvatarToneId)
+    : "brand";
+  const rawLang = clampString(meta.default_lang ?? meta.defaultLang, 8).toLowerCase();
+  const defaultLang: "th" | "en" = rawLang === "en" ? "en" : "th";
+  const notifPrefs = parseNotifPrefs(meta.notif_prefs ?? meta.notifPrefs);
+
+  return {
+    displayName: rawName || undefined,
+    jobRole: jobRole || undefined,
+    company: company || undefined,
+    avatarTone,
+    defaultLang,
+    notifPrefs,
+  };
+}
+
+export interface SanitizedProfilePatchPayload {
+  displayName: string;
+  jobRole: string;
+  company: string;
+  avatarTone: AvatarToneId;
+  defaultLang: "th" | "en";
+  notifPrefs: UserNotificationPrefs;
+}
+
+export function sanitizeProfilePatchInput(
+  body: unknown
+): { ok: true; data: SanitizedProfilePatchPayload } | { ok: false; error: string } {
+  if (!body || typeof body !== "object" || Array.isArray(body)) {
+    return { ok: false, error: "Invalid request payload." };
+  }
+  const obj = body as Record<string, unknown>;
+  const displayName = clampString(obj.displayName ?? obj.full_name, 80);
+  if (!displayName) {
+    return { ok: false, error: "Display name is required (1-80 characters)." };
+  }
+
+  const parsed = parseUserProfileMetadata({
+    full_name: displayName,
+    job_role: obj.jobRole ?? obj.job_role,
+    company: obj.company,
+    avatar_tone: obj.avatarTone ?? obj.avatar_tone,
+    default_lang: obj.defaultLang ?? obj.default_lang,
+    notif_prefs: obj.notifPrefs ?? obj.notif_prefs,
+  });
+
+  return {
+    ok: true,
+    data: {
+      displayName,
+      jobRole: parsed.jobRole ?? "",
+      company: parsed.company ?? "",
+      avatarTone: parsed.avatarTone,
+      defaultLang: parsed.defaultLang,
+      notifPrefs: parsed.notifPrefs,
+    },
+  };
 }
 
 export function resolveUserProjectRole(

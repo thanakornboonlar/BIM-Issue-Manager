@@ -201,6 +201,7 @@ const desktopAuthStore = loadTsModule("src/lib/desktop-auth-store.ts", {
   "./server-auth": serverAuth,
   "./supabase": { createServiceSupabase: () => null },
 });
+const modelManagerUtils = loadTsModule("src/lib/model-manager-utils.ts");
 
 test("projectMetersToPlanPct returns null for out-of-bounds real-world coordinates instead of clamping to (100,100)", () => {
   const calib = spatialLink.computeTwoPointCalibration(
@@ -2268,6 +2269,253 @@ test("strict 3-owner app_admins binding, mandatory desktop sync auth, and approv
   assert.match(sql007, /fn_is_super_admin/i);
   assert.match(sql007, /aa\.is_locked_owner = true/i);
 });
+
+test("model-manager-utils and cloud-models-store support Option 2 Add/Replace by new filename and explicit deactivation", async () => {
+  // 1. Discipline inference & next version suggestion
+  assert.equal(modelManagerUtils.inferModelDisciplineFromFileName("T5_AR_R01.ifc"), "AR");
+  assert.equal(modelManagerUtils.inferModelDisciplineFromFileName("Tower5_STRUCT_V2.ifc"), "ST");
+  assert.equal(modelManagerUtils.inferModelDisciplineFromFileName("B1_MEP_R03.bimfrag"), "MEP");
+  assert.equal(modelManagerUtils.inferModelDisciplineFromFileName("B1_Fire_FP.ifc"), "FP");
+  assert.equal(modelManagerUtils.inferModelDisciplineFromFileName("CombinedModel.ifc"), "FEDERATED");
+
+  assert.equal(modelManagerUtils.suggestNextVersionTag("V1"), "V2");
+  assert.equal(modelManagerUtils.suggestNextVersionTag("R01"), "R02");
+  assert.equal(modelManagerUtils.suggestNextVersionTag("custom"), "V2");
+  assert.equal(modelManagerUtils.formatBytesShort(2 * 1024 * 1024), "2.0 MB");
+
+  // 2. Suggested replace target matching (stem, exact, unique discipline, unrelated null)
+  const existingModels = [
+    { id: "mdl-ar", name: "T5_AR_R01.ifc", discipline: "AR", versionTag: "V1", fileHash: "h1", sizeBytes: 100, visible: true, elementCount: 10, sourceKind: "ifc" },
+    { id: "mdl-mep", name: "T5_MEP_R01.ifc", discipline: "MEP", versionTag: "V1", fileHash: "h2", sizeBytes: 200, visible: true, elementCount: 20, sourceKind: "ifc" },
+  ];
+  assert.equal(modelManagerUtils.findSuggestedReplaceTarget("T5_MEP_R02.ifc", existingModels)?.id, "mdl-mep");
+  assert.equal(modelManagerUtils.findSuggestedReplaceTarget("T5_AR_R01.ifc", existingModels)?.id, "mdl-ar");
+  assert.equal(modelManagerUtils.findSuggestedReplaceTarget("NewWing_AR.ifc", existingModels)?.id, "mdl-ar");
+  assert.equal(modelManagerUtils.findSuggestedReplaceTarget("T5_FP_R01.ifc", existingModels), null);
+
+  // 3. Replacing an existing cloud model with a DIFFERENT filename deactivates the old record cleanly
+  const os = await import("node:os");
+  const tmpDir = fs.mkdtempSync(path.join(os.default.tmpdir(), "bim-model-replace-"));
+  try {
+    const oldSave = await cloudModelsStore.upsertCloudBuildingModel(
+      {
+        projectId: "prj-1",
+        buildingId: "bld-1",
+        fileName: "T5_MEP_R01.ifc",
+        discipline: "MEP",
+        storageKey: "models/prj-1/bld-1/T5_MEP_R01.ifc",
+        fileHash: "hash-r01",
+        versionTag: "V1",
+      },
+      { devDir: tmpDir, forceLocal: true }
+    );
+    await cloudModelsStore.upsertCloudBuildingModel(
+      {
+        projectId: "prj-2",
+        buildingId: "bld-9",
+        fileName: "T5_MEP_R01.ifc",
+        discipline: "MEP",
+        storageKey: "models/prj-2/bld-9/T5_MEP_R01.ifc",
+        fileHash: "hash-other",
+        versionTag: "V1",
+      },
+      { devDir: tmpDir, forceLocal: true }
+    );
+
+    await cloudModelsStore.upsertCloudBuildingModel(
+      {
+        projectId: "prj-1",
+        buildingId: "bld-1",
+        fileName: "T5_MEP_R02.ifc",
+        discipline: "MEP",
+        storageKey: "models/prj-1/bld-1/T5_MEP_R02.ifc",
+        fileHash: "hash-r02",
+        versionTag: "V2",
+        replaceModelId: oldSave.model.id,
+        replaceFileName: "T5_MEP_R01.ifc",
+      },
+      { devDir: tmpDir, forceLocal: true }
+    );
+
+    const b1List = await cloudModelsStore.listCloudBuildingModels("prj-1", "bld-1", {
+      devDir: tmpDir,
+      forceLocal: true,
+    });
+    assert.equal(b1List.models.length, 1);
+    assert.equal(b1List.models[0].fileName, "T5_MEP_R02.ifc");
+    assert.equal(b1List.models[0].versionTag, "V2");
+
+    // Other project with same filename MUST remain untouched
+    const b9List = await cloudModelsStore.listCloudBuildingModels("prj-2", "bld-9", {
+      devDir: tmpDir,
+      forceLocal: true,
+    });
+    assert.equal(b9List.models.length, 1);
+    assert.equal(b9List.models[0].fileName, "T5_MEP_R01.ifc");
+
+    // Delete fallback by fileName deactivates cleanly
+    const delRes = await cloudModelsStore.deactivateCloudBuildingModelByFileName(
+      "prj-1",
+      "bld-1",
+      "T5_MEP_R02.ifc",
+      { devDir: tmpDir, forceLocal: true }
+    );
+    assert.equal(delRes.ok, true);
+    const b1AfterDel = await cloudModelsStore.listCloudBuildingModels("prj-1", "bld-1", {
+      devDir: tmpDir,
+      forceLocal: true,
+    });
+    assert.equal(b1AfterDel.models.length, 0);
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test("User Profile metadata parser & sanitizer enforce bounds and strip privilege fields", () => {
+  // Defaults on empty/missing metadata
+  const defaults = authRbac.parseUserProfileMetadata(null);
+  assert.equal(defaults.displayName, undefined);
+  assert.equal(defaults.avatarTone, "brand");
+  assert.equal(defaults.defaultLang, "th");
+  assert.deepEqual(defaults.notifPrefs, {
+    mentions: true,
+    assigned: true,
+    statusChanges: true,
+  });
+
+  // Invalid tone / lang clamp back to safe defaults; long fields clamp cleanly
+  const clamped = authRbac.parseUserProfileMetadata({
+    full_name: "  BestBall   ",
+    job_role: "BIM Manager",
+    company: "CN-Thai",
+    avatar_tone: "hacker_red",
+    default_lang: "fr",
+    notif_prefs: { mentions: false, assigned: "yes", statusChanges: true },
+  });
+  assert.equal(clamped.displayName, "BestBall");
+  assert.equal(clamped.jobRole, "BIM Manager");
+  assert.equal(clamped.company, "CN-Thai");
+  assert.equal(clamped.avatarTone, "brand");
+  assert.equal(clamped.defaultLang, "th");
+  assert.deepEqual(clamped.notifPrefs, {
+    mentions: false,
+    assigned: true,
+    statusChanges: true,
+  });
+
+  // Patch sanitizer rejects blank displayName & non-object payload
+  const blankErr = authRbac.sanitizeProfilePatchInput({ displayName: "   " });
+  assert.equal(blankErr.ok, false);
+  const arrErr = authRbac.sanitizeProfilePatchInput([]);
+  assert.equal(arrErr.ok, false);
+
+  // Patch sanitizer strips injected privilege/email fields
+  const validPatch = authRbac.sanitizeProfilePatchInput({
+    displayName: "Thanakorn B.",
+    jobRole: "MEP Engineer",
+    company: "BKK Studio",
+    avatarTone: "emerald",
+    defaultLang: "en",
+    notifPrefs: { mentions: true, assigned: false, statusChanges: false },
+    email: "spoof@evil.com",
+    isSuperAdmin: true,
+    isLockedOwner: true,
+    app_metadata: { role: "owner" },
+  });
+  assert.equal(validPatch.ok, true);
+  assert.deepEqual(Object.keys(validPatch.data).sort(), [
+    "avatarTone",
+    "company",
+    "defaultLang",
+    "displayName",
+    "jobRole",
+    "notifPrefs",
+  ]);
+  assert.equal(validPatch.data.avatarTone, "emerald");
+  assert.equal(validPatch.data.defaultLang, "en");
+  assert.equal(validPatch.data.notifPrefs.assigned, false);
+});
+
+test("Desktop device list & revocation strictly isolate tokens per authenticated userId", async () => {
+  const issueTokenFor = async (opts) => {
+    const started = await desktopAuthStore.startDesktopAuthSession({
+      hostApp: opts.hostApp,
+      machineName: opts.machineName,
+      windowsUser: opts.windowsUser,
+      origin: "https://bim.example.com",
+    });
+    await desktopAuthStore.approveOrDenyDesktopAuthSession({
+      userCode: started.userCode,
+      decision: "approve",
+      user: {
+        id: opts.userId,
+        email: opts.email,
+        displayName: opts.displayName,
+        provider: "google",
+        isSuperAdmin: false,
+        isLockedOwner: false,
+      },
+    });
+    const polled = await desktopAuthStore.pollDesktopAuthSession(started.deviceCode);
+    assert.equal(polled.status, "approved");
+    return polled.desktopToken;
+  };
+
+  const tokA1 = await issueTokenFor({
+    hostApp: "Navisworks",
+    machineName: "WS-ALPHA-01",
+    windowsUser: "CORP\\userA",
+    userId: "uid-prof-a",
+    email: "usera@example.com",
+    displayName: "User A",
+  });
+  const tokA2 = await issueTokenFor({
+    hostApp: "Revit",
+    machineName: "WS-ALPHA-02",
+    windowsUser: "CORP\\userA",
+    userId: "uid-prof-a",
+    email: "usera@example.com",
+    displayName: "User A",
+  });
+  const tokB1 = await issueTokenFor({
+    hostApp: "Navisworks",
+    machineName: "WS-BETA-01",
+    windowsUser: "CORP\\userB",
+    userId: "uid-prof-b",
+    email: "userb@example.com",
+    displayName: "User B",
+  });
+
+  const listA = await desktopAuthStore.listUserDesktopTokens("uid-prof-a");
+  assert.equal(listA.length, 2);
+  for (const dev of listA) {
+    assert.equal("token_hash" in dev, false);
+    assert.equal("tokenHash" in dev, false);
+    assert.equal(dev.isRevoked, false);
+    assert.equal(dev.isExpired, false);
+  }
+
+  const targetA1 = listA.find((d) => d.machineName === "WS-ALPHA-01");
+  assert.ok(targetA1);
+
+  // Cross-user revocation MUST fail cleanly and keep User A's token valid
+  const crossRevoke = await desktopAuthStore.revokeDesktopTokenById("uid-prof-b", targetA1.id);
+  assert.equal(crossRevoke, false);
+  assert.ok(await desktopAuthStore.verifyDesktopToken(tokA1));
+
+  // Owner revocation succeeds and immediately blocks token verification
+  const ownRevoke = await desktopAuthStore.revokeDesktopTokenById("uid-prof-a", targetA1.id);
+  assert.equal(ownRevoke, true);
+  assert.equal(await desktopAuthStore.verifyDesktopToken(tokA1), null);
+  assert.ok(await desktopAuthStore.verifyDesktopToken(tokA2));
+
+  // Revoke All revokes remaining User A tokens without touching User B's token
+  const revokedCount = await desktopAuthStore.revokeAllUserDesktopTokens("uid-prof-a");
+  assert.equal(revokedCount, 1);
+  assert.equal(await desktopAuthStore.verifyDesktopToken(tokA2), null);
+  assert.ok(await desktopAuthStore.verifyDesktopToken(tokB1));
+});
+
 
 
 

@@ -976,3 +976,156 @@ export async function authenticateDesktopSyncRequest(
     verifiedActor: verified.user.displayName || verified.user.email,
   };
 }
+
+export interface DesktopDeviceSummary {
+  id: string;
+  hostApp: string;
+  machineName: string;
+  windowsUser: string;
+  tokenPrefix: string;
+  isRevoked: boolean;
+  isExpired: boolean;
+  createdAtUtc: string;
+  lastUsedAtUtc: string | null;
+  expiresAtUtc: string;
+}
+
+function mapDesktopDeviceSummaryRow(row: {
+  id: string;
+  host_app?: string | null;
+  machine_name?: string | null;
+  windows_user?: string | null;
+  token_prefix?: string | null;
+  is_revoked?: boolean | null;
+  created_at_utc?: string | null;
+  last_used_at_utc?: string | null;
+  expires_at_utc?: string | null;
+}): DesktopDeviceSummary {
+  const expiresAtUtc = String(row.expires_at_utc || "");
+  const expiresMs = Date.parse(expiresAtUtc);
+  const isExpired = !Number.isFinite(expiresMs) || expiresMs <= Date.now();
+  return {
+    id: String(row.id),
+    hostApp: String(row.host_app || "Navisworks"),
+    machineName: String(row.machine_name || ""),
+    windowsUser: String(row.windows_user || ""),
+    tokenPrefix: String(row.token_prefix || ""),
+    isRevoked: Boolean(row.is_revoked),
+    isExpired,
+    createdAtUtc: String(row.created_at_utc || ""),
+    lastUsedAtUtc: row.last_used_at_utc ? String(row.last_used_at_utc) : null,
+    expiresAtUtc,
+  };
+}
+
+export async function listUserDesktopTokens(
+  userId: string
+): Promise<DesktopDeviceSummary[]> {
+  const cleanUserId = (userId || "").trim();
+  if (!cleanUserId) return [];
+
+  const backend = assertSupabaseOrLocalDev();
+
+  if (backend.mode === "local_dev") {
+    return getMemStore()
+      .tokens.filter((t) => t.user_id === cleanUserId)
+      .slice()
+      .sort((a, b) => {
+        const ta = a.last_used_at_utc || a.created_at_utc || "";
+        const tb = b.last_used_at_utc || b.created_at_utc || "";
+        return tb.localeCompare(ta);
+      })
+      .slice(0, 50)
+      .map(mapDesktopDeviceSummaryRow);
+  }
+
+  const { data, error } = await backend.supabase
+    .from("desktop_user_tokens")
+    .select(
+      "id, host_app, machine_name, windows_user, token_prefix, is_revoked, created_at_utc, last_used_at_utc, expires_at_utc"
+    )
+    .eq("user_id", cleanUserId)
+    .order("created_at_utc", { ascending: false })
+    .limit(50);
+
+  if (error) {
+    throw new DesktopAuthError(
+      `Failed to list user desktop tokens: ${error.message}`,
+      502
+    );
+  }
+
+  return (data ?? []).map(mapDesktopDeviceSummaryRow);
+}
+
+export async function revokeDesktopTokenById(
+  userId: string,
+  tokenId: string
+): Promise<boolean> {
+  const cleanUserId = (userId || "").trim();
+  const cleanTokenId = (tokenId || "").trim();
+  if (!cleanUserId || !cleanTokenId) return false;
+
+  const backend = assertSupabaseOrLocalDev();
+
+  if (backend.mode === "local_dev") {
+    const row = getMemStore().tokens.find(
+      (t) => t.id === cleanTokenId && t.user_id === cleanUserId
+    );
+    if (!row) return false;
+    row.is_revoked = true;
+    return true;
+  }
+
+  const { data, error } = await backend.supabase
+    .from("desktop_user_tokens")
+    .update({ is_revoked: true })
+    .eq("id", cleanTokenId)
+    .eq("user_id", cleanUserId)
+    .select("id");
+
+  if (error) {
+    throw new DesktopAuthError(
+      `Failed to revoke desktop token: ${error.message}`,
+      502
+    );
+  }
+
+  return Boolean(data && data.length > 0);
+}
+
+export async function revokeAllUserDesktopTokens(
+  userId: string
+): Promise<number> {
+  const cleanUserId = (userId || "").trim();
+  if (!cleanUserId) return 0;
+
+  const backend = assertSupabaseOrLocalDev();
+
+  if (backend.mode === "local_dev") {
+    let count = 0;
+    for (const row of getMemStore().tokens) {
+      if (row.user_id === cleanUserId && !row.is_revoked) {
+        row.is_revoked = true;
+        count++;
+      }
+    }
+    return count;
+  }
+
+  const { data, error } = await backend.supabase
+    .from("desktop_user_tokens")
+    .update({ is_revoked: true })
+    .eq("user_id", cleanUserId)
+    .eq("is_revoked", false)
+    .select("id");
+
+  if (error) {
+    throw new DesktopAuthError(
+      `Failed to revoke all desktop tokens: ${error.message}`,
+      502
+    );
+  }
+
+  return (data ?? []).length;
+}

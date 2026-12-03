@@ -62,6 +62,7 @@ export interface IfcElementIndexEntry {
 
 export interface FederatedModelEntry {
   id: string;
+  cloudId?: string;
   name: string;
   discipline: string;
   versionTag: string;

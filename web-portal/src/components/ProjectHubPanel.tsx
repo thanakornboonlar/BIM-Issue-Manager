@@ -24,7 +24,6 @@ interface ProjectHubPanelProps {
   ) => void;
   onDeleteProject: (projectId: string) => void;
   onOpenMembers?: (projectId: string) => void;
-  onImportBimsync: (e: React.ChangeEvent<HTMLInputElement>) => void;
 }
 
 const PROJECT_STATUS_PILL: Record<ProjectWorkspace["status"], string> = {
@@ -46,7 +45,6 @@ export function ProjectHubPanel({
   onUpdateProject,
   onDeleteProject,
   onOpenMembers,
-  onImportBimsync,
 }: ProjectHubPanelProps) {
   const isTH = lang === "th";
   const [search, setSearch] = useState("");
@@ -163,19 +161,13 @@ export function ProjectHubPanel({
 
         <div className="flex flex-wrap items-center gap-1.5">
           {!isReadOnly && canCreateProject && (
-            <>
-              <label className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-md border border-bim-lineStrong bg-bim-surface px-3 text-xs font-semibold text-bim-ink hover:bg-bim-surfaceAlt">
-                📦 {isTH ? "นำเข้า .bimsync" : "Import .bimsync"}
-                <input type="file" accept=".bimsync,.zip" className="hidden" onChange={onImportBimsync} />
-              </label>
-              <button
-                type="button"
-                onClick={openCreateModal}
-                className="h-8 rounded-md bg-bim-brand px-3.5 text-xs font-semibold text-white hover:bg-bim-brandDark"
-              >
-                + {isTH ? "สร้างโครงการใหม่" : "Create New Project"}
-              </button>
-            </>
+            <button
+              type="button"
+              onClick={openCreateModal}
+              className="h-8 rounded-md bg-bim-brand px-3.5 text-xs font-semibold text-white hover:bg-bim-brandDark"
+            >
+              + {isTH ? "สร้างโครงการใหม่" : "Create New Project"}
+            </button>
           )}
           {!isReadOnly && !canCreateProject && (
             <span

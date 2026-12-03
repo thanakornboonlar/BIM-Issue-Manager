@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import {
   deactivateCloudBuildingModel,
+  deactivateCloudBuildingModelByFileName,
   getCloudBuildingModelById,
   listCloudBuildingModels,
   upsertCloudBuildingModel,
@@ -63,6 +64,8 @@ export async function POST(req: NextRequest) {
       sizeBytes?: number;
       versionTag?: string;
       uploadedBy?: string;
+      replaceModelId?: string;
+      replaceFileName?: string;
     };
 
     const projectId = (body.projectId || "").trim();
@@ -171,6 +174,8 @@ export async function POST(req: NextRequest) {
       sizeBytes: verifiedSizeBytes,
       versionTag: body.versionTag,
       uploadedBy: auth.user.displayName || auth.user.email || "Coordinator",
+      replaceModelId: body.replaceModelId,
+      replaceFileName: body.replaceFileName,
     });
 
     if (!saved.ok) {
@@ -191,8 +196,24 @@ export async function POST(req: NextRequest) {
 
 export async function DELETE(req: NextRequest) {
   const id = (req.nextUrl.searchParams.get("id") || "").trim();
-  if (!id) {
-    return NextResponse.json({ ok: false, error: "Missing model id." }, { status: 400 });
+  const projectId = (req.nextUrl.searchParams.get("projectId") || "").trim();
+  const buildingId = (req.nextUrl.searchParams.get("buildingId") || "").trim();
+  const fileName = (req.nextUrl.searchParams.get("fileName") || "").trim();
+
+  if (!id && !(projectId && buildingId && fileName)) {
+    return NextResponse.json(
+      { ok: false, error: "Missing model id or (projectId, buildingId, fileName)." },
+      { status: 400 }
+    );
+  }
+
+  if (!id && projectId && buildingId && fileName) {
+    const auth = await authenticateWebRequest(req, { projectId, minRole: "admin" });
+    if (!auth.ok) {
+      return NextResponse.json({ ok: false, error: auth.error }, { status: auth.status });
+    }
+    const res = await deactivateCloudBuildingModelByFileName(projectId, buildingId, fileName);
+    return NextResponse.json(res, { status: res.ok ? 200 : (res.status ?? 404) });
   }
 
   const caller = await authenticateWebRequest(req);

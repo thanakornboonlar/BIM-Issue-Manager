@@ -4,6 +4,7 @@ import {
   formatProviderLabel,
   getEffectiveSuperAdminEmails,
   normalizeEmail,
+  parseUserProfileMetadata,
 } from "@/lib/auth-rbac";
 import { resolveUserMembershipsAndAdmin } from "@/lib/server-auth";
 import { createServiceSupabase } from "@/lib/supabase";
@@ -34,12 +35,11 @@ export async function GET(req: NextRequest) {
   const user = userData.user;
   const email = normalizeEmail(user.email ?? "");
   const providerMeta = formatProviderLabel(String(user.app_metadata?.provider ?? "email"));
-  const displayName = String(
-    user.user_metadata?.full_name ||
-      user.user_metadata?.name ||
-      email.split("@")[0] ||
-      "BIM User"
+  const profileMeta = parseUserProfileMetadata(
+    user.user_metadata as Record<string, unknown> | undefined
   );
+  const displayName =
+    profileMeta.displayName || email.split("@")[0] || "BIM User";
 
   const resolved = await resolveUserMembershipsAndAdmin(supabase, user.id, email, {
     autoBind: true,
@@ -62,6 +62,11 @@ export async function GET(req: NextRequest) {
       providerLabel: providerMeta.providerLabel,
       isSuperAdmin,
       isLockedOwner,
+      jobRole: profileMeta.jobRole,
+      company: profileMeta.company,
+      avatarTone: profileMeta.avatarTone,
+      defaultLang: profileMeta.defaultLang,
+      notifPrefs: profileMeta.notifPrefs,
     },
     isSuperAdmin,
     superAdmins: isSuperAdmin ? allSuperAdminEmails : [],

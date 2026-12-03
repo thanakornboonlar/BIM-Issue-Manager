@@ -26,10 +26,14 @@ import {
   Compass,
   Eye,
   FileText,
+  Layers,
   Lock,
+  LogOut,
   RefreshCw,
   RotateCcw,
   Settings,
+  User,
+  Users,
   X,
 } from "lucide-react";
 import { getStatusBadgeClass, ISSUE_STATUS_THEME } from "@/lib/status-theme";
@@ -76,8 +80,10 @@ import type { CloudSyncPackageItem } from "@/lib/cloud-sync-shared";
 import { GuidedSetupWizard } from "./GuidedSetupWizard";
 import { ProjectHubPanel } from "./ProjectHubPanel";
 import { ProjectMembersModal } from "./ProjectMembersModal";
+import { UserProfileModal } from "./UserProfileModal";
 import { createBrowserSupabase } from "@/lib/supabase";
 import {
+  AVATAR_TONE_HEX,
   BUILTIN_SUPER_ADMIN_EMAILS,
   canCreateProject,
   canDeleteProject,
@@ -92,6 +98,7 @@ import {
   inferEmailProviderHint,
   isBuiltInSuperAdminEmail,
   normalizeEmail,
+  parseUserProfileMetadata,
   resolveUserProjectRole,
   type AuthUserSession,
   type GuestShareLinkRecord,
@@ -199,6 +206,8 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
   const [membersModalOpen, setMembersModalOpen] = useState(false);
   const [membersModalProjectId, setMembersModalProjectId] = useState<string>(DEMO_PROJECT.id);
   const [userMenuOpen, setUserMenuOpen] = useState(false);
+  const [profileModalOpen, setProfileModalOpen] = useState(false);
+  const profileLangAppliedRef = useRef(false);
 
   // 3-Level Navigation: 'hub' (Projects) -> 'buildings' (Building Selector) -> 'workspace' (Active Building)
   const [viewLevel, setViewLevel] = useState<"hub" | "buildings" | "workspace">("hub");
@@ -653,6 +662,10 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
           };
           if (!cancelled && data.user) {
             setAuthUser(data.user);
+            if (!profileLangAppliedRef.current && (data.user.defaultLang === "th" || data.user.defaultLang === "en")) {
+              profileLangAppliedRef.current = true;
+              setLang(data.user.defaultLang);
+            }
             if (Array.isArray(data.superAdmins) && data.superAdmins.length > 0) {
               setSuperAdminEmails(data.superAdmins);
             }
@@ -683,16 +696,24 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
         const providerRaw = String(fallbackUser.app_metadata?.provider ?? "email");
         const providerMeta = formatProviderLabel(providerRaw);
         const isLockedOwner = isBuiltInSuperAdminEmail(em);
+        const profileMeta = parseUserProfileMetadata(fallbackUser.user_metadata);
+        if (!profileLangAppliedRef.current) {
+          profileLangAppliedRef.current = true;
+          setLang(profileMeta.defaultLang);
+        }
         setAuthUser({
           id: fallbackUser.id,
           email: em,
-          displayName: String(
-            fallbackUser.user_metadata?.full_name || fallbackUser.user_metadata?.name || em.split("@")[0] || "BIM User"
-          ),
+          displayName: profileMeta.displayName || em.split("@")[0] || "BIM User",
           provider: providerMeta.provider,
           providerLabel: providerMeta.providerLabel,
           isSuperAdmin: isLockedOwner || superAdminEmails.includes(em),
           isLockedOwner,
+          jobRole: profileMeta.jobRole,
+          company: profileMeta.company,
+          avatarTone: profileMeta.avatarTone,
+          defaultLang: profileMeta.defaultLang,
+          notifPrefs: profileMeta.notifPrefs,
         });
         setAuthChecked(true);
       }
@@ -869,7 +890,44 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
     return counts;
   }, [issues, matchesIssueFloorScope, matchesQuickView]);
 
+  const floorFilterOptions = useMemo(() => {
+    if (isImported || floors.length === 0) {
+      return [
+        {
+          value: "__all__",
+          label: isTH ? `ทุกชั้น (${issues.length})` : `All Levels (${issues.length})`,
+        },
+        ...importedLevels.map(([lvl, cnt]) => ({
+          value: lvl,
+          label: `${lvl} (${cnt})`,
+        })),
+      ];
+    }
+    const seenIds = new Set<string>();
+    const uniqueFloors = floors.filter((fl) => {
+      if (!fl.id || seenIds.has(fl.id)) return false;
+      seenIds.add(fl.id);
+      return true;
+    });
+    return [
+      {
+        value: "__all__",
+        label: isTH ? `ทุกชั้น (${issues.length})` : `All Floors (${issues.length})`,
+      },
+      ...uniqueFloors.map((fl) => ({
+        value: fl.id,
+        label: `${fl.floorCode} · ${fl.floorName}`,
+      })),
+    ];
+  }, [isImported, floors, importedLevels, issues.length, isTH]);
+
+  const activeFloorFilterLabel = useMemo(() => {
+    if (floorId === "__all__") return "";
+    return floorFilterOptions.find((opt) => opt.value === floorId)?.label ?? floorId;
+  }, [floorId, floorFilterOptions]);
+
   const hasActiveIssueFilters =
+    floorId !== "__all__" ||
     quickView !== "all" ||
     statusFilter !== "ALL" ||
     assigneeFilter !== "ALL" ||
@@ -878,6 +936,7 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
     searchQuery.trim() !== "";
 
   const handleResetIssueFilters = useCallback(() => {
+    setFloorId("__all__");
     setSearchQuery("");
     setQuickView("all");
     setStatusFilter("ALL");
@@ -1452,18 +1511,37 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
         }>;
       };
       const remoteList = data.models ?? [];
-      if (remoteList.length === 0) return;
 
       updateBuilding(p.id, b.id, (curBld) => {
         let changed = false;
-        const nextModels = [...curBld.federatedModels.filter((m) => m.id !== "demo-federated")];
+        const remoteCloudIds = new Set(remoteList.map((r) => r.id));
+        const remoteNamesLower = new Set(remoteList.map((r) => r.fileName.toLowerCase()));
+
+        // Prune cloud-synced models that were deactivated/replaced in Supabase while keeping local-only models
+        const nextModels = curBld.federatedModels.filter((m) => {
+          if (m.id === "demo-federated") {
+            if (remoteList.length > 0) changed = true;
+            return remoteList.length === 0;
+          }
+          if (!m.r2Key) return true;
+          const stillActive =
+            (m.cloudId && remoteCloudIds.has(m.cloudId)) ||
+            remoteNamesLower.has(m.name.toLowerCase());
+          if (!stillActive) changed = true;
+          return stillActive;
+        });
+
         for (const rm of remoteList) {
           const modelId = rm.fileHash ? `mdl-${rm.fileHash.slice(0, 10)}` : rm.id;
           const existingIdx = nextModels.findIndex(
-            (m) => m.name.toLowerCase() === rm.fileName.toLowerCase() || m.id === modelId
+            (m) =>
+              (m.cloudId && m.cloudId === rm.id) ||
+              m.name.toLowerCase() === rm.fileName.toLowerCase() ||
+              m.id === modelId
           );
           const nextEntry: FederatedModelEntry = {
             id: modelId,
+            cloudId: rm.id,
             name: rm.fileName,
             discipline: rm.discipline || "FEDERATED",
             versionTag: rm.versionTag || "Cloud",
@@ -1480,8 +1558,12 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
           if (existingIdx >= 0) {
             const cur = nextModels[existingIdx];
             if (
+              cur.id !== nextEntry.id ||
+              cur.cloudId !== nextEntry.cloudId ||
               cur.fileHash !== nextEntry.fileHash ||
               cur.r2Key !== nextEntry.r2Key ||
+              cur.versionTag !== nextEntry.versionTag ||
+              cur.discipline !== nextEntry.discipline ||
               (!cur.downloadUrl && Boolean(nextEntry.downloadUrl))
             ) {
               nextModels[existingIdx] = nextEntry;
@@ -2332,20 +2414,85 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
     setWsTab("view3d");
   };
 
-  const handleRegisterModel = (model: FederatedModelEntry, _entries: IfcElementIndexEntry[]) => {
+  const handleRegisterModel = (
+    model: FederatedModelEntry,
+    _entries: IfcElementIndexEntry[],
+    replaceModelId?: string
+  ) => {
     if (!activeBuilding) return;
-    updateBuilding(activeProject.id, activeBuilding.id, (b) => ({
-      ...b,
-      federatedModels: [
-        ...b.federatedModels.filter(
-          (m) =>
-            m.id !== "demo-federated" &&
-            m.id !== model.id &&
-            m.name.toLowerCase() !== model.name.toLowerCase()
-        ),
-        model,
-      ],
+    updateBuilding(activeProject.id, activeBuilding.id, (b) => {
+      const cleaned = b.federatedModels.filter((m) => m.id !== "demo-federated");
+      if (replaceModelId) {
+        const targetIdx = cleaned.findIndex((m) => m.id === replaceModelId);
+        if (targetIdx >= 0) {
+          const prevTarget = cleaned[targetIdx];
+          const replacedEntry: FederatedModelEntry = {
+            ...model,
+            visible: prevTarget.visible,
+          };
+          const out: FederatedModelEntry[] = [];
+          for (let i = 0; i < cleaned.length; i++) {
+            if (i === targetIdx) {
+              out.push(replacedEntry);
+              continue;
+            }
+            const cur = cleaned[i];
+            if (cur.id === model.id || cur.name.toLowerCase() === model.name.toLowerCase()) {
+              continue;
+            }
+            out.push(cur);
+          }
+          return { ...b, federatedModels: out };
+        }
+      }
+
+      return {
+        ...b,
+        federatedModels: [
+          ...cleaned.filter(
+            (m) =>
+              m.id !== model.id &&
+              m.name.toLowerCase() !== model.name.toLowerCase()
+          ),
+          model,
+        ],
+      };
+    });
+  };
+
+  const handleRemoveModel = async (model: FederatedModelEntry) => {
+    const p = activeProject;
+    const b = activeBuilding;
+    if (!p || !b) return;
+    updateBuilding(p.id, b.id, (curBld) => ({
+      ...curBld,
+      federatedModels: curBld.federatedModels.filter((m) => m.id !== model.id),
     }));
+
+    if (!effectiveReadOnly && effectiveCanManageBuildings && (model.cloudId || model.r2Key)) {
+      const authHdrs: Record<string, string> = authAccessTokenRef.current
+        ? { Authorization: `Bearer ${authAccessTokenRef.current}` }
+        : {};
+      try {
+        const sp = model.cloudId
+          ? new URLSearchParams({ id: model.cloudId })
+          : new URLSearchParams({
+              projectId: p.id,
+              buildingId: b.id,
+              fileName: model.name,
+            });
+        await fetch(`/api/cloud-models?${sp.toString()}`, {
+          method: "DELETE",
+          headers: authHdrs,
+        });
+      } catch {
+        // local removal already applied
+      }
+    }
+
+    showActionToast(
+      isTH ? `ลบโมเดล ${model.name} แล้ว` : `Removed model ${model.name}`
+    );
   };
 
   const handlePublishModelToCloudR2 = useCallback(
@@ -2355,101 +2502,125 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
         modelId: string;
         fileName: string;
         discipline: string;
+        versionTag?: string;
         sourceKind: "ifc" | "bimfrag";
         fileHash: string;
+        replaceModelId?: string;
+        replaceFileName?: string;
       }
     ) => {
       const p = activeProject;
       const b = activeBuilding;
       if (!p || !b || effectiveReadOnly || !effectiveCanManageBuildings) return;
+      if (!supabaseReady && !authAccessTokenRef.current) return;
       const authHdrs: Record<string, string> = authAccessTokenRef.current
         ? { Authorization: `Bearer ${authAccessTokenRef.current}` }
         : {};
-      try {
-        const preRes = await fetch("/api/cloud-models", {
-          method: "POST",
-          headers: { "Content-Type": "application/json", ...authHdrs },
-          body: JSON.stringify({
-            action: "presign",
-            projectId: p.id,
-            buildingId: b.id,
-            fileName: meta.fileName,
-          }),
-        });
-        if (!preRes.ok) return;
-        const preData = (await preRes.json()) as {
-          ok?: boolean;
-          storageKey?: string;
-          uploadUrl?: string;
-          uploadReceipt?: string;
-        };
-        if (!preData.ok || !preData.uploadUrl || !preData.storageKey) return;
 
-        const putRes = await fetch(preData.uploadUrl, {
-          method: "PUT",
-          body: file,
-        });
-        if (!putRes.ok) {
-          showActionToast(
-            isTH
-              ? `อัปโหลด ${meta.fileName} ขึ้น R2 ไม่สำเร็จ (HTTP ${putRes.status})`
-              : `R2 upload failed for ${meta.fileName} (HTTP ${putRes.status})`
-          );
+      const preRes = await fetch("/api/cloud-models", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", ...authHdrs },
+        body: JSON.stringify({
+          action: "presign",
+          projectId: p.id,
+          buildingId: b.id,
+          fileName: meta.fileName,
+        }),
+      });
+      if (!preRes.ok) {
+        if (preRes.status === 503) {
+          // R2 storage not configured on server; local IndexedDB model stays active
           return;
         }
-
-        const commitRes = await fetch("/api/cloud-models", {
-          method: "POST",
-          headers: { "Content-Type": "application/json", ...authHdrs },
-          body: JSON.stringify({
-            action: "commit",
-            id: meta.modelId,
-            projectId: p.id,
-            buildingId: b.id,
-            fileName: meta.fileName,
-            discipline: meta.discipline,
-            sourceKind: meta.sourceKind,
-            storageKey: preData.storageKey,
-            uploadReceipt: preData.uploadReceipt,
-            fileHash: meta.fileHash,
-            sizeBytes: file.size,
-            versionTag: new Date().toISOString().slice(0, 10),
-            uploadedBy: authUser?.displayName || "Coordinator",
-          }),
-        });
-        if (commitRes.ok) {
-          const committed = (await commitRes.json()) as {
-            model?: { storageKey: string; downloadUrl?: string; updatedAtUtc: string; versionTag: string };
-          };
-          updateBuilding(p.id, b.id, (curBld) => ({
-            ...curBld,
-            federatedModels: curBld.federatedModels.map((m) =>
-              m.name.toLowerCase() === meta.fileName.toLowerCase()
-                ? {
-                    ...m,
-                    r2Key: committed.model?.storageKey ?? preData.storageKey,
-                    downloadUrl: committed.model?.downloadUrl,
-                    versionTag: committed.model?.versionTag ?? m.versionTag,
-                    updatedAtUtc: committed.model?.updatedAtUtc,
-                  }
-                : m
-            ),
-          }));
-          showActionToast(
-            isTH
-              ? `อัปโหลด ${meta.fileName} ขึ้น Cloudflare R2 แล้ว (ทีมจะซิงก์อัตโนมัติ)`
-              : `Uploaded ${meta.fileName} to Cloudflare R2`
-          );
-        }
-      } catch {
-        // local mount already succeeded in IndexedDB
+        const preErr = (await preRes.json().catch(() => ({}))) as { error?: string };
+        throw new Error(preErr.error || `Model presign failed (HTTP ${preRes.status})`);
       }
+      const preData = (await preRes.json()) as {
+        ok?: boolean;
+        storageKey?: string;
+        uploadUrl?: string;
+        uploadReceipt?: string;
+      };
+      if (!preData.ok || !preData.uploadUrl || !preData.storageKey) {
+        throw new Error("Server did not return a valid R2 upload URL.");
+      }
+
+      const putRes = await fetch(preData.uploadUrl, {
+        method: "PUT",
+        body: file,
+      });
+      if (!putRes.ok) {
+        const msg = isTH
+          ? `อัปโหลด ${meta.fileName} ขึ้น R2 ไม่สำเร็จ (HTTP ${putRes.status})`
+          : `R2 upload failed for ${meta.fileName} (HTTP ${putRes.status})`;
+        showActionToast(msg);
+        throw new Error(msg);
+      }
+
+      const commitRes = await fetch("/api/cloud-models", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", ...authHdrs },
+        body: JSON.stringify({
+          action: "commit",
+          id: meta.modelId,
+          projectId: p.id,
+          buildingId: b.id,
+          fileName: meta.fileName,
+          discipline: meta.discipline,
+          sourceKind: meta.sourceKind,
+          storageKey: preData.storageKey,
+          uploadReceipt: preData.uploadReceipt,
+          fileHash: meta.fileHash,
+          sizeBytes: file.size,
+          versionTag: meta.versionTag || new Date().toISOString().slice(0, 10),
+          uploadedBy: authUser?.displayName || "Coordinator",
+          replaceModelId: meta.replaceModelId,
+          replaceFileName: meta.replaceFileName,
+        }),
+      });
+      if (!commitRes.ok) {
+        const commitErr = (await commitRes.json().catch(() => ({}))) as { error?: string };
+        throw new Error(commitErr.error || `Failed to save cloud model metadata (HTTP ${commitRes.status})`);
+      }
+
+      const committed = (await commitRes.json()) as {
+        model?: {
+          id?: string;
+          storageKey: string;
+          downloadUrl?: string;
+          updatedAtUtc: string;
+          versionTag: string;
+          discipline?: string;
+        };
+      };
+      updateBuilding(p.id, b.id, (curBld) => ({
+        ...curBld,
+        federatedModels: curBld.federatedModels.map((m) =>
+          m.id === meta.modelId || m.name.toLowerCase() === meta.fileName.toLowerCase()
+            ? {
+                ...m,
+                cloudId: committed.model?.id ?? m.cloudId,
+                r2Key: committed.model?.storageKey ?? preData.storageKey,
+                downloadUrl: committed.model?.downloadUrl,
+                versionTag: committed.model?.versionTag ?? m.versionTag,
+                discipline: committed.model?.discipline ?? m.discipline,
+                updatedAtUtc: committed.model?.updatedAtUtc,
+              }
+            : m
+        ),
+      }));
+      showActionToast(
+        isTH
+          ? `อัปโหลด ${meta.fileName} ขึ้น Cloudflare R2 แล้ว (ทีมจะซิงก์อัตโนมัติ)`
+          : `Uploaded ${meta.fileName} to Cloudflare R2`
+      );
     },
     [
       activeProject,
       activeBuilding,
       effectiveReadOnly,
       effectiveCanManageBuildings,
+      supabaseReady,
       authUser,
       isTH,
       showActionToast,
@@ -2497,18 +2668,6 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
         onToggleLang={() => setLang(isTH ? "en" : "th")}
         onLocalSignIn={(session) => {
           setAuthUser(session);
-          setViewLevel("hub");
-        }}
-        onEnterDemoMode={() => {
-          setAuthUser({
-            id: "demo-local-user",
-            email: "offline-demo@local",
-            displayName: "Demo Engineer",
-            provider: "demo",
-            providerLabel: "Offline Demo",
-            isSuperAdmin: true,
-            isDemo: true,
-          });
           setViewLevel("hub");
         }}
       />
@@ -2590,11 +2749,11 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
   }
 
   return (
-    <div className="flex min-h-screen flex-col lg:h-screen lg:overflow-hidden">
+    <div className="flex min-h-screen flex-col lg:h-screen lg:overflow-hidden print:h-auto print:overflow-visible">
       {/* HEADER BAR — OPTION 1: SINGLE-BAR CLEAN SWITCHER */}
       <header
         ref={headerRef}
-        className="flex min-h-[52px] shrink-0 flex-wrap items-center justify-between gap-2 border-b border-bim-line bg-white/90 px-4 py-1.5 backdrop-blur-md print:hidden"
+        className="relative z-30 flex min-h-[52px] shrink-0 flex-wrap items-center justify-between gap-2 border-b border-bim-line bg-white/90 px-4 py-1.5 backdrop-blur-md print:hidden"
       >
         {/* LEFT: Brand Logo + Unified Project/Building Switcher + Floor Selector */}
         <div className="flex min-w-0 flex-wrap items-center gap-2">
@@ -2718,35 +2877,6 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
                   </div>
                 )}
               </div>
-
-              <select
-                value={floorId}
-                onChange={(e) => setFloorId(e.target.value)}
-                aria-label={isTH ? "เลือกชั้น" : "Select Level"}
-                className="h-9 max-w-[165px] cursor-pointer rounded-md border border-bim-lineStrong bg-bim-surfaceAlt px-2 text-xs font-semibold text-bim-ink focus:border-bim-brand focus:outline-none"
-              >
-                {isImported || floors.length === 0 ? (
-                  <>
-                    <option value="__all__">
-                      {isTH ? `📐 ทุกชั้น (${issues.length})` : `📐 All Levels (${issues.length})`}
-                    </option>
-                    {importedLevels.map(([lvl, cnt]) => (
-                      <option key={lvl} value={lvl}>
-                        {lvl} ({cnt})
-                      </option>
-                    ))}
-                  </>
-                ) : (
-                  <>
-                    {floors.map((fl, idx) => (
-                      <option key={`${fl.id}-${idx}`} value={fl.id}>
-                        {fl.floorCode} · {fl.floorName}
-                      </option>
-                    ))}
-                    <option value="__all__">{isTH ? "📐 ทุกชั้น" : "📐 All Floors"}</option>
-                  </>
-                )}
-              </select>
             </>
           )}
         </div>
@@ -3145,9 +3275,15 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
               <button
                 type="button"
                 onClick={() => toggleHeaderPopover("user")}
-                className="flex h-8 items-center gap-1.5 rounded-full border border-bim-lineStrong bg-bim-surfaceAlt pl-1 pr-2 text-xs hover:border-bim-brand hover:bg-bim-brandSoft"
+                className="flex h-8 cursor-pointer items-center gap-1.5 rounded-full border border-bim-lineStrong bg-bim-surfaceAlt pl-1 pr-2 text-xs hover:border-bim-brand hover:bg-bim-brandSoft"
               >
-                <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-bim-brand text-[10px] font-bold text-white">
+                <span
+                  className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-[10px] font-bold text-white transition-colors"
+                  style={{
+                    backgroundColor:
+                      AVATAR_TONE_HEX[authUser.avatarTone ?? "brand"] ?? AVATAR_TONE_HEX.brand,
+                  }}
+                >
                   {getInitials(authUser.displayName || authUser.email)}
                 </span>
                 <span className="hidden max-w-[110px] truncate font-bold text-bim-ink xl:inline">
@@ -3168,11 +3304,16 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
               </button>
 
               {userMenuOpen && (
-                <div className="absolute right-0 top-9 z-40 w-60 overflow-hidden rounded-lg border border-bim-lineStrong bg-bim-surface shadow-lg">
-                  <div className="border-b border-bim-line bg-bim-surfaceAlt px-3 py-2">
+                <div className="absolute right-0 top-9 z-40 w-64 overflow-hidden rounded-lg border border-bim-lineStrong bg-bim-surface shadow-lg">
+                  <div className="border-b border-bim-line bg-bim-surfaceAlt px-3 py-2.5">
                     <div className="truncate text-xs font-bold text-bim-ink">{authUser.displayName}</div>
                     <div className="truncate text-[10.5px] text-bim-ink2">{authUser.email}</div>
-                    <div className="mt-1 flex flex-wrap gap-1">
+                    {(authUser.jobRole || authUser.company) && (
+                      <div className="mt-0.5 truncate text-[10.5px] text-bim-ink3">
+                        {[authUser.jobRole, authUser.company].filter(Boolean).join(" · ")}
+                      </div>
+                    )}
+                    <div className="mt-1.5 flex flex-wrap gap-1">
                       <span className="rounded-full bg-bim-infoSoft px-2 py-0.5 text-[9.5px] font-bold text-bim-info">
                         {authUser.providerLabel}
                       </span>
@@ -3183,6 +3324,17 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
                       )}
                     </div>
                   </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setUserMenuOpen(false);
+                      setProfileModalOpen(true);
+                    }}
+                    className="flex w-full cursor-pointer items-center gap-2 border-b border-bim-line px-3 py-2 text-left text-xs font-semibold text-bim-ink hover:bg-bim-brandSoft hover:text-bim-brandDark"
+                  >
+                    <User className="h-3.5 w-3.5 shrink-0 text-bim-brand" strokeWidth={2} />
+                    <span>{isTH ? "โปรไฟล์ & บัญชีของฉัน" : "My Profile & Account"}</span>
+                  </button>
                   {effectiveCanManageMembers && (
                     <button
                       type="button"
@@ -3191,9 +3343,10 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
                         setMembersModalProjectId(activeProject.id);
                         setMembersModalOpen(true);
                       }}
-                      className="flex w-full items-center px-3 py-2 text-left text-xs font-medium text-bim-ink hover:bg-bim-brandSoft hover:text-bim-brandDark"
+                      className="flex w-full cursor-pointer items-center gap-2 px-3 py-2 text-left text-xs font-medium text-bim-ink hover:bg-bim-brandSoft hover:text-bim-brandDark"
                     >
-                      👥 {isTH ? "จัดการสมาชิก & สิทธิ์" : "Manage Members & Permissions"}
+                      <Users className="h-3.5 w-3.5 shrink-0 text-bim-ink2" strokeWidth={2} />
+                      <span>{isTH ? "จัดการสมาชิก & สิทธิ์" : "Manage Members & Permissions"}</span>
                     </button>
                   )}
                   {effectiveLevel === "workspace" && isProjectAdmin && activeBuilding && (
@@ -3204,9 +3357,10 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
                         setSyncError("");
                         setWsTab("setup");
                       }}
-                      className="flex w-full items-center px-3 py-2 text-left text-xs font-medium text-bim-ink hover:bg-bim-brandSoft hover:text-bim-brandDark"
+                      className="flex w-full cursor-pointer items-center gap-2 px-3 py-2 text-left text-xs font-medium text-bim-ink hover:bg-bim-brandSoft hover:text-bim-brandDark"
                     >
-                      🧭 {isTH ? "Setup Wizard (ตั้งค่าอาคาร)" : "Setup Wizard (Building Config)"}
+                      <Compass className="h-3.5 w-3.5 shrink-0 text-bim-ink2" strokeWidth={2} />
+                      <span>{isTH ? "Setup Wizard (ตั้งค่าอาคาร)" : "Setup Wizard (Building Config)"}</span>
                     </button>
                   )}
                   {!isReadOnly && !supabaseReady && (
@@ -3216,17 +3370,19 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
                         setUserMenuOpen(false);
                         void handleResetLocalDb();
                       }}
-                      className="flex w-full items-center px-3 py-2 text-left text-xs font-medium text-bim-warn hover:bg-bim-warnSoft"
+                      className="flex w-full cursor-pointer items-center gap-2 px-3 py-2 text-left text-xs font-medium text-bim-warn hover:bg-bim-warnSoft"
                     >
-                      ↺ {isTH ? "รีเซ็ตข้อมูล Demo (IndexedDB)" : "Reset Local DB (Demo)"}
+                      <RotateCcw className="h-3.5 w-3.5 shrink-0" strokeWidth={2} />
+                      <span>{isTH ? "รีเซ็ตข้อมูล Demo (IndexedDB)" : "Reset Local DB (Demo)"}</span>
                     </button>
                   )}
                   <button
                     type="button"
                     onClick={() => void handleSignOut()}
-                    className="flex w-full items-center px-3 py-2 text-left text-xs font-semibold text-bim-danger hover:bg-bim-dangerSoft"
+                    className="flex w-full cursor-pointer items-center gap-2 border-t border-bim-line px-3 py-2 text-left text-xs font-semibold text-bim-danger hover:bg-bim-dangerSoft"
                   >
-                    🚪 {isTH ? "ออกจากระบบ / เปลี่ยนบัญชี" : "Sign Out / Switch Account"}
+                    <LogOut className="h-3.5 w-3.5 shrink-0" strokeWidth={2} />
+                    <span>{isTH ? "ออกจากระบบ / เปลี่ยนบัญชี" : "Sign Out / Switch Account"}</span>
                   </button>
                 </div>
               )}
@@ -3236,7 +3392,7 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
       </header>
 
       {/* MAIN BODY BY NAVIGATION LEVEL */}
-      <div className="flex flex-1 flex-col overflow-y-auto p-3 lg:overflow-hidden">
+      <div className="flex flex-1 flex-col overflow-y-auto p-3 lg:overflow-hidden print:overflow-visible print:p-0">
         {syncError && (
           <div className="mb-2 flex shrink-0 items-center justify-between gap-2 rounded-md border border-bim-danger/40 bg-bim-dangerSoft px-3 py-2 text-xs font-medium text-bim-danger">
             <span>⚠️ {syncError}</span>
@@ -3249,7 +3405,7 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
             </button>
           </div>
         )}
-        <div className="min-h-0 flex-1">
+        <div className="flex min-h-0 flex-1 flex-col print:overflow-visible">
         {effectiveLevel === "hub" && (
           <ProjectHubPanel
             lang={lang}
@@ -3271,7 +3427,6 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
               setMembersModalProjectId(projId);
               setMembersModalOpen(true);
             }}
-            onImportBimsync={(e) => handleImportBimsync(e)}
           />
         )}
 
@@ -3398,6 +3553,17 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
                     {isTH ? "ตัวกรอง & เรียงลำดับ" : "Filter & Sort"}
                   </div>
                   <div className="grid grid-cols-2 gap-1.5">
+                    <OutlinedSelect
+                      className="col-span-2"
+                      label={isTH ? "ชั้น / ระดับ (Level)" : "Level / Floor"}
+                      ariaLabel={isTH ? "เลือกชั้น" : "Select Level"}
+                      value={floorId}
+                      onChange={setFloorId}
+                      active={floorId !== "__all__"}
+                      clearable
+                      onClear={() => setFloorId("__all__")}
+                      options={floorFilterOptions}
+                    />
                     <OutlinedSelect
                       label={isTH ? "ผู้รับผิดชอบ" : "Assignee"}
                       ariaLabel="Filter by Assignee"
@@ -3536,6 +3702,7 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
               key={activeBuilding.id}
               lang={lang}
               isReadOnly={effectiveReadOnly}
+              canManageModels={!effectiveReadOnly && effectiveCanManageBuildings}
               issues={visibleIssues}
               selectedIssue={selectedIssue}
               selectedRoom={null}
@@ -3548,6 +3715,9 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
                 updateBuilding(activeProject.id, activeBuilding.id, (b) => ({ ...b, originOffset: next }))
               }
               onRegisterModel={handleRegisterModel}
+              onRemoveModel={
+                !effectiveReadOnly && effectiveCanManageBuildings ? handleRemoveModel : undefined
+              }
               onToggleModelVisible={(id) =>
                 updateBuilding(activeProject.id, activeBuilding.id, (b) => ({
                   ...b,
@@ -3783,20 +3953,45 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
         )}
 
         {effectiveLevel === "workspace" && activeBuilding && wsTab === "report" && (
-          <ClearanceReportPanel
-            lang={lang}
-            projectCode={`${activeProject.projectCode} / ${activeBuilding.buildingCode}`}
-            projectName={`${activeProject.projectName} — ${activeBuilding.buildingName}`}
-            issues={visibleIssues}
-            onInspectIssue={(issId) => {
-              setSelectedIssueId(issId);
-              setWsTab("view3d");
-            }}
-          />
+          <div className="flex h-full min-h-0 flex-1 flex-col gap-2 print:h-auto">
+            {floorId !== "__all__" && (
+              <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 rounded-lg border border-bim-brand/25 bg-bim-brandSoft px-3 py-2 text-xs text-bim-brandDark print:hidden">
+                <div className="flex items-center gap-2 font-semibold">
+                  <Layers className="h-3.5 w-3.5 shrink-0" strokeWidth={2} />
+                  <span>
+                    {isTH
+                      ? `รายงานกำลังกรองเฉพาะชั้น: ${activeFloorFilterLabel}`
+                      : `Report filtered by level: ${activeFloorFilterLabel}`}
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setFloorId("__all__")}
+                  className="inline-flex h-7 cursor-pointer items-center gap-1 rounded border border-bim-brand/30 bg-white px-2.5 text-[11px] font-bold text-bim-brandDark hover:bg-bim-surfaceAlt"
+                >
+                  <X className="h-3 w-3" strokeWidth={2.2} />
+                  <span>{isTH ? "แสดงทุกชั้น" : "Show All Levels"}</span>
+                </button>
+              </div>
+            )}
+            <div className="flex min-h-0 flex-1 flex-col print:overflow-visible">
+              <ClearanceReportPanel
+                lang={lang}
+                projectCode={`${activeProject.projectCode} / ${activeBuilding.buildingCode}`}
+                projectName={`${activeProject.projectName} — ${activeBuilding.buildingName}`}
+                issues={visibleIssues}
+                onInspectIssue={(issId) => {
+                  setSelectedIssueId(issId);
+                  setWsTab("view3d");
+                }}
+              />
+            </div>
+          </div>
         )}
 
         {effectiveLevel === "workspace" && activeBuilding && wsTab === "sync" && (
-          <div className="grid grid-cols-1 gap-3 lg:grid-cols-2">
+          <div className="h-full min-h-0 flex-1 overflow-y-auto pr-0.5">
+            <div className="grid grid-cols-1 gap-3 lg:grid-cols-2">
             <div className="rounded-lg border border-bim-line bg-bim-surface p-4">
               <h2 className="text-sm font-bold text-bim-ink">
                 {isTH ? "Two-Way Sync (.bimsync)" : "Two-Way Sync (.bimsync)"}
@@ -3894,6 +4089,7 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
               onPullNow={() => pullCloudUpdatesNow({ silent: false })}
               onPushWebNow={() => pushWebUpdatesToCloud()}
             />
+            </div>
           </div>
         )}
         </div>
@@ -4129,6 +4325,43 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
           onRemoveSuperAdmin={handleRemoveSuperAdmin}
           onCreateShareLink={handleCreateGuestShareLink}
           onRevokeShareLink={handleRevokeGuestShareLink}
+        />
+      )}
+
+      {authUser && profileModalOpen && (
+        <UserProfileModal
+          isOpen={profileModalOpen}
+          onClose={() => setProfileModalOpen(false)}
+          lang={lang}
+          authUser={authUser}
+          authAccessToken={authAccessToken}
+          supabaseReady={supabaseReady}
+          projects={accessibleProjects}
+          activeProjectId={activeProject.id}
+          userRoleByProject={userRoleByProject}
+          onProfileSaved={(updated, nextLang) => {
+            setAuthUser((prev) => (prev ? { ...prev, ...updated } : prev));
+            if (nextLang === "th" || nextLang === "en") {
+              profileLangAppliedRef.current = true;
+              setLang(nextLang);
+            }
+            showActionToast(
+              (nextLang ?? lang) === "th"
+                ? "บันทึกโปรไฟล์เรียบร้อยแล้ว"
+                : "Profile saved"
+            );
+          }}
+          onOpenProject={(projId) => {
+            const target = accessibleProjects.find((p) => p.id === projId);
+            if (target && target.buildings.length === 1) {
+              switchToBuilding(projId, target.buildings[0].id);
+            } else {
+              setActiveProjectId(projId);
+              setActiveBuildingId(target?.buildings[0]?.id ?? "");
+              setViewLevel("buildings");
+            }
+          }}
+          onSignOut={() => void handleSignOut()}
         />
       )}
     </div>

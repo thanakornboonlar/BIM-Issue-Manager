@@ -205,7 +205,6 @@ function DesktopApproveInner() {
           supabaseReady={supabaseReady}
           onToggleLang={() => setLang((l) => (l === "th" ? "en" : "th"))}
           onLocalSignIn={(s) => setLocalSession(s)}
-          onEnterDemoMode={() => {}}
           postAuthRedirect={returnUrl}
           onAuthSuccess={() => void loadApprovalContext()}
         />

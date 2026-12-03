@@ -38,15 +38,19 @@ import {
   Layers,
   MapPin,
   Maximize2,
+  MoreVertical,
+  RefreshCw,
   RotateCcw,
   Ruler,
   Scissors,
+  Trash2,
   Upload,
   Video,
   X,
 } from "lucide-react";
 import { ViewCubeOverlay } from "./ViewCubeOverlay";
-import { Button, getButtonClasses } from "./ui/Button";
+import { IfcModelUploadModal } from "./IfcModelUploadModal";
+import { Button } from "./ui/Button";
 import { RichTooltip } from "./ui/RichTooltip";
 import { SplitButton } from "./ui/SplitButton";
 import { splitIssueRefIdsBySide } from "@/lib/element-refs";
@@ -63,6 +67,7 @@ import type {
 interface TrackAViewportProps {
   lang: "th" | "en";
   isReadOnly: boolean;
+  canManageModels?: boolean;
   issues: BimIssueModel[];
   selectedIssue: BimIssueModel | null;
   selectedRoom: RoomModel | null;
@@ -72,7 +77,12 @@ interface TrackAViewportProps {
   ifcGridAxes?: IfcGridAxisLine[];
   ifcStoreys?: IfcStoreyInfo[];
   onChangeOriginOffset: (next: OriginOffset) => void;
-  onRegisterModel: (model: FederatedModelEntry, indexEntries: IfcElementIndexEntry[]) => void;
+  onRegisterModel: (
+    model: FederatedModelEntry,
+    indexEntries: IfcElementIndexEntry[],
+    replaceModelId?: string
+  ) => void;
+  onRemoveModel?: (model: FederatedModelEntry) => Promise<void> | void;
   onToggleModelVisible: (modelId: string) => void;
   onSelectIssue: (issueId: string) => void;
   onCaptureAfter: (dataUrl: string) => void;
@@ -86,8 +96,11 @@ interface TrackAViewportProps {
       modelId: string;
       fileName: string;
       discipline: string;
+      versionTag?: string;
       sourceKind: "ifc" | "bimfrag";
       fileHash: string;
+      replaceModelId?: string;
+      replaceFileName?: string;
     }
   ) => Promise<void>;
 }
@@ -225,6 +238,7 @@ function buildDemoBimGroup(): { group: THREE.Group; indexEntries: IfcElementInde
 export default function TrackAViewport({
   lang,
   isReadOnly,
+  canManageModels,
   issues,
   selectedIssue,
   selectedRoom,
@@ -235,6 +249,7 @@ export default function TrackAViewport({
   ifcStoreys = DEFAULT_DEMO_STOREYS,
   onChangeOriginOffset,
   onRegisterModel,
+  onRemoveModel,
   onToggleModelVisible,
   onSelectIssue,
   onCaptureAfter,
@@ -244,6 +259,7 @@ export default function TrackAViewport({
   onPublishModelToCloud,
 }: TrackAViewportProps) {
   const isTH = lang === "th";
+  const allowManageModels = canManageModels ?? !isReadOnly;
   const mountRef = useRef<HTMLDivElement | null>(null);
   const rendererRef = useRef<THREE.WebGLRenderer | null>(null);
   const sceneRef = useRef<THREE.Scene | null>(null);
@@ -284,6 +300,12 @@ export default function TrackAViewport({
   const [elementIndex, setElementIndex] = useState<IfcElementIndexEntry[]>([]);
   const [loadingMsg, setLoadingMsg] = useState("");
   const [showOriginCalib, setShowOriginCalib] = useState(false);
+  const [modelModalState, setModelModalState] = useState<{
+    open: boolean;
+    mode: "add" | "replace";
+    targetId?: string | null;
+  }>({ open: false, mode: "add", targetId: null });
+  const [modelPillMenuId, setModelPillMenuId] = useState<string | null>(null);
 
   const pinnedIssues = useMemo(
     () => issues.filter((i) => i.pinMetersX != null && i.pinMetersY != null),
@@ -1636,13 +1658,57 @@ export default function TrackAViewport({
     if (preset === "front") flyToPoint(target, new THREE.Vector3(0, 2, 22));
   };
 
+  const disposeAndRemoveModelGroup = useCallback((modelsRoot: THREE.Group, targetName: string) => {
+    const existing = modelsRoot.getObjectByName(targetName);
+    if (!existing) return;
+    existing.traverse((obj) => {
+      const mesh = obj as THREE.Mesh;
+      if (mesh.geometry && typeof mesh.geometry.dispose === "function") {
+        mesh.geometry.dispose();
+      }
+      const mat = mesh.material;
+      if (Array.isArray(mat)) {
+        mat.forEach((m) => m?.dispose?.());
+      } else if (mat && typeof mat.dispose === "function") {
+        mat.dispose();
+      }
+    });
+    modelsRoot.remove(existing);
+  }, []);
+
+  useEffect(() => {
+    if (!modelPillMenuId) return;
+    const onDocMouseDown = (ev: MouseEvent) => {
+      const el = ev.target as HTMLElement | null;
+      if (el?.closest?.("[data-model-pill-menu]")) return;
+      setModelPillMenuId(null);
+    };
+    const onKeyDown = (ev: KeyboardEvent) => {
+      if (ev.key === "Escape") setModelPillMenuId(null);
+    };
+    document.addEventListener("mousedown", onDocMouseDown);
+    window.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.removeEventListener("mousedown", onDocMouseDown);
+      window.removeEventListener("keydown", onKeyDown);
+    };
+  }, [modelPillMenuId]);
+
   // Load real .ifc or .bimfrag file into Three.js + IndexedDB
   const mountParsedIfc = async (
     modelId: string,
     modelName: string,
     fileHash: string,
     buffer: ArrayBuffer,
-    options?: { skipRegister?: boolean; skipCacheWrite?: boolean; initialVisible?: boolean }
+    options?: {
+      skipRegister?: boolean;
+      skipCacheWrite?: boolean;
+      initialVisible?: boolean;
+      discipline?: string;
+      versionTag?: string;
+      replaceModelId?: string;
+      sourceKind?: "ifc" | "bimfrag";
+    }
   ) => {
     const modelsRoot = modelsRootRef.current;
     const cam = cameraRef.current;
@@ -1893,15 +1959,19 @@ export default function TrackAViewport({
       onIfcMetadataExtracted?.(extractedMeta);
     }
 
-    // Remove demo placeholder once real federated IFC loads
-    const demoGroup = modelsRoot.getObjectByName("model-demo-federated");
-    if (demoGroup) {
-      modelsRoot.remove(demoGroup);
+    // Remove demo placeholder and any replaced/same-id model group cleanly
+    disposeAndRemoveModelGroup(modelsRoot, "model-demo-federated");
+    if (options?.replaceModelId && options.replaceModelId !== modelId) {
+      disposeAndRemoveModelGroup(modelsRoot, options.replaceModelId);
+      restoredModelIdsRef.current.delete(options.replaceModelId);
     }
+    disposeAndRemoveModelGroup(modelsRoot, modelId);
+
     if (options?.initialVisible === false) {
       modelGroup.visible = false;
     }
     modelsRoot.add(modelGroup);
+    restoredModelIdsRef.current.add(modelId);
 
     // Cache IFC payload in IndexedDB keyed by fileHash for instant repeat visits
     if (!options?.skipCacheWrite) {
@@ -1909,10 +1979,10 @@ export default function TrackAViewport({
         fileHash,
         modelKey: modelName,
         name: modelName,
-        discipline: "FEDERATED",
-        versionTag: "V1",
+        discipline: options?.discipline || "FEDERATED",
+        versionTag: options?.versionTag || "V1",
         sizeBytes: buffer.byteLength,
-        sourceKind: "ifc",
+        sourceKind: options?.sourceKind || "ifc",
         ifcBytes: buffer,
         elementIndex: extractedIndex,
         cachedAtUtc: new Date().toISOString(),
@@ -1922,22 +1992,41 @@ export default function TrackAViewport({
 
     // Frame loaded model bounding box (outlier-resilient + dynamic camera near/far)
     frameCameraToRoot(modelsRoot, cam, ctrl);
+    requestRender();
 
-    setElementIndex((prev) => [...prev.filter((e) => e.modelId !== "demo-federated"), ...extractedIndex]);
+    setElementIndex((prev) => [
+      ...prev.filter(
+        (e) =>
+          e.modelId !== "demo-federated" &&
+          e.modelId !== modelId &&
+          (!options?.replaceModelId || e.modelId !== options.replaceModelId)
+      ),
+      ...extractedIndex,
+    ]);
+    if (
+      pickedElementRef.current &&
+      options?.replaceModelId &&
+      pickedElementRef.current.modelId === options.replaceModelId
+    ) {
+      setPickedElement(null);
+      selectedMeshCenterRef.current = null;
+    }
+
     if (!options?.skipRegister) {
       onRegisterModel(
         {
           id: modelId,
           name: modelName,
-          discipline: "FEDERATED",
-          versionTag: `V${federatedModels.length + 1}`,
+          discipline: options?.discipline || "FEDERATED",
+          versionTag: options?.versionTag || `V${federatedModels.length + 1}`,
           fileHash,
           sizeBytes: buffer.byteLength,
-          visible: true,
+          visible: options?.initialVisible ?? true,
           elementCount: extractedIndex.length,
-          sourceKind: "ifc",
+          sourceKind: options?.sourceKind || "ifc",
         },
-        extractedIndex
+        extractedIndex,
+        options?.replaceModelId
       );
     }
   };
@@ -1951,9 +2040,10 @@ export default function TrackAViewport({
     const modelsRoot = modelsRootRef.current;
     const activeIds = new Set(federatedModels.map((m) => m.id));
     for (const child of [...modelsRoot.children]) {
-      if (child.name && child.name !== "demo-federated" && !activeIds.has(child.name)) {
-        modelsRoot.remove(child);
+      if (child.name && child.name !== "model-demo-federated" && child.name !== "demo-federated" && !activeIds.has(child.name)) {
+        disposeAndRemoveModelGroup(modelsRoot, child.name);
         restoredModelIdsRef.current.delete(child.name);
+        requestRender();
       }
     }
 
@@ -2029,12 +2119,22 @@ export default function TrackAViewport({
     };
   }, [sceneReady, federatedModels, isTH]);
 
-  const handleUploadIfcOrFrag = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    e.target.value = "";
-    if (!file) return;
+  const handleModalModelSubmit = async (payload: {
+    file: File;
+    mode: "add" | "replace";
+    targetModelId?: string;
+    discipline: string;
+    versionTag: string;
+    onStep: (step: 1 | 2 | 3) => void;
+  }) => {
+    const { file, mode, targetModelId, discipline, versionTag, onStep } = payload;
+    const replaceTarget =
+      mode === "replace" && targetModelId
+        ? federatedModels.find((m) => m.id === targetModelId)
+        : undefined;
 
     setIfcError("");
+    onStep(1);
     setLoadingMsg(isTH ? `กำลังโหลด ${file.name}...` : `Loading ${file.name}...`);
     try {
       const buf = await file.arrayBuffer();
@@ -2043,21 +2143,35 @@ export default function TrackAViewport({
       const modelId = `mdl-${fileHash.slice(0, 10)}`;
       const isBimfrag =
         file.name.toLowerCase().endsWith(".bimfrag") || file.name.toLowerCase().endsWith(".zip");
+      const sourceKind: "ifc" | "bimfrag" = isBimfrag ? "bimfrag" : "ifc";
 
       if (isBimfrag) {
         const zip = await JSZip.loadAsync(buf);
         const ifcEntry = Object.values(zip.files).find((f) => f.name.toLowerCase().endsWith(".ifc"));
         if (ifcEntry) {
           const innerBuf = await ifcEntry.async("arraybuffer");
-          await mountParsedIfc(modelId, file.name, fileHash, innerBuf);
+          await mountParsedIfc(modelId, file.name, fileHash, innerBuf, {
+            discipline,
+            versionTag,
+            replaceModelId: replaceTarget?.id,
+            initialVisible: replaceTarget?.visible ?? true,
+            sourceKind,
+          });
         } else {
           throw new Error(".bimfrag archive missing embedded model geometry.");
         }
       } else {
         const useBuf = cached?.ifcBytes ?? buf;
-        await mountParsedIfc(modelId, file.name, fileHash, useBuf);
+        await mountParsedIfc(modelId, file.name, fileHash, useBuf, {
+          discipline,
+          versionTag,
+          replaceModelId: replaceTarget?.id,
+          initialVisible: replaceTarget?.visible ?? true,
+          sourceKind,
+        });
       }
 
+      onStep(2);
       if (onPublishModelToCloud) {
         setLoadingMsg(
           isTH
@@ -2067,18 +2181,48 @@ export default function TrackAViewport({
         await onPublishModelToCloud(file, {
           modelId,
           fileName: file.name,
-          discipline: "FEDERATED",
-          sourceKind: isBimfrag ? "bimfrag" : "ifc",
+          discipline,
+          versionTag,
+          sourceKind,
           fileHash,
+          replaceModelId: replaceTarget?.cloudId || replaceTarget?.id,
+          replaceFileName: replaceTarget?.name,
         });
       }
+
+      onStep(3);
       setLoadingMsg("");
     } catch (err) {
       console.error("[TrackAViewport] IFC load failed:", err);
       const msg = err instanceof Error ? err.message : "Failed to load .ifc/.bimfrag";
       setIfcError(msg);
       setLoadingMsg("");
+      throw err instanceof Error ? err : new Error(msg);
     }
+  };
+
+  const handleDeleteModelEntry = async (mdl: FederatedModelEntry) => {
+    setModelPillMenuId(null);
+    const confirmed =
+      typeof window === "undefined" ||
+      window.confirm(
+        isTH
+          ? `ต้องการลบโมเดล "${mdl.name}" ออกจากอาคารนี้หรือไม่?\n(การลบจะถอดไฟล์นี้ออกจากรายการ Cloud ของทีมด้วย)`
+          : `Remove model "${mdl.name}" from this building?\n(This also deactivates it for the team in Cloud.)`
+      );
+    if (!confirmed) return;
+
+    if (modelsRootRef.current) {
+      disposeAndRemoveModelGroup(modelsRootRef.current, mdl.id);
+      restoredModelIdsRef.current.delete(mdl.id);
+      requestRender();
+    }
+    setElementIndex((prev) => prev.filter((e) => e.modelId !== mdl.id));
+    if (pickedElement?.modelId === mdl.id) {
+      setPickedElement(null);
+      selectedMeshCenterRef.current = null;
+    }
+    await onRemoveModel?.(mdl);
   };
 
   const handleExportBimfrag = async () => {
@@ -2201,10 +2345,7 @@ export default function TrackAViewport({
         <div className="flex flex-wrap items-center gap-1.5">
           <span className="inline-flex items-center gap-1.5 text-xs font-bold text-bim-ink">
             <Box className="h-4 w-4 text-bim-brand" strokeWidth={2} />
-            <span>{isTH ? "โมเดล 3D Track A (.ifc / .frag)" : "3D Track A (.ifc / .frag)"}</span>
-          </span>
-          <span className="rounded-full bg-bim-successSoft px-2 py-0.5 font-mono text-[10px] font-bold text-bim-success">
-            WebGL2 $0
+            <span>{isTH ? "โมเดล 3D" : "3D View"}</span>
           </span>
           {loadingMsg && (
             <span className="rounded-full bg-bim-brandSoft px-2 py-0.5 text-[10px] font-bold text-bim-brandDark">
@@ -2214,21 +2355,38 @@ export default function TrackAViewport({
         </div>
 
         <div className="flex flex-wrap items-center gap-1.5">
-          {!isReadOnly && (
-            <RichTooltip
-              title={isTH ? "โหลดไฟล์โมเดล 3D (.ifc / .bimfrag)" : "Load 3D Model (.ifc / .bimfrag)"}
-              description={
-                isTH
-                  ? "อัปโหลดและสตรีมไฟล์ IFC หรือแคช .bimfrag เข้าสู่พื้นที่ทำงาน"
-                  : "Upload and stream IFC geometry or .bimfrag cache into the 3D scene."
-              }
-            >
-              <label className={getButtonClasses({ variant: "secondary", size: "sm" })}>
-                <Upload className="h-3.5 w-3.5 shrink-0" strokeWidth={1.9} />
-                <span>{isTH ? "เปิดไฟล์ .ifc / .bimfrag" : "Load .ifc / .bimfrag"}</span>
-                <input type="file" accept=".ifc,.bimfrag,.zip" className="hidden" onChange={handleUploadIfcOrFrag} />
-              </label>
-            </RichTooltip>
+          {allowManageModels && (
+            <>
+              <RichTooltip
+                title={isTH ? "เพิ่ม / แทนที่โมเดล 3D (.ifc / .bimfrag)" : "Upload or Replace 3D Model (.ifc / .bimfrag)"}
+                description={
+                  isTH
+                    ? "เปิดหน้าต่างจัดการเพื่อเพิ่มโมเดลใหม่หรือแทนที่ไฟล์เดิมพร้อมซิงก์ Cloud R2"
+                    : "Open the model upload dialog to add a new layer or replace an existing revision."
+                }
+                hint={
+                  isTH
+                    ? "💡 คลิกปุ่ม ⋮ บนแถบชื่อโมเดลด้านล่างเพื่อแทนที่ไฟล์นั้นโดยตรง"
+                    : "💡 Use the ⋮ menu on any model pill below to replace it directly"
+                }
+              >
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  onClick={() =>
+                    setModelModalState({
+                      open: true,
+                      mode: hasRealIfcModels ? "replace" : "add",
+                      targetId: federatedModels.find((m) => m.sourceKind !== "demo")?.id ?? null,
+                    })
+                  }
+                >
+                  <Upload className="h-3.5 w-3.5 shrink-0" strokeWidth={1.9} />
+                  <span>+ IFC</span>
+                </Button>
+              </RichTooltip>
+              <span className="mx-0.5 h-4 w-px bg-bim-line" aria-hidden="true" />
+            </>
           )}
 
           <RichTooltip
@@ -2241,7 +2399,7 @@ export default function TrackAViewport({
             hint={isTH ? "คีย์ลัด: B · คลิกลูกศร ▾ เพื่อเลือกระยะ" : "Shortcut: B · Use ▾ to pick box extent"}
           >
             <SplitButton
-              label={`Section${sectionBoxOn ? `: ${sectionBoxMode === "fit" ? "Fit" : "±" + sectionBoxMode}` : " (B)"}`}
+              label={`Section${sectionBoxOn ? `: ${sectionBoxMode === "fit" ? "Fit" : "±" + sectionBoxMode}` : ""}`}
               icon={<Scissors className="h-3.5 w-3.5 shrink-0" strokeWidth={1.9} />}
               active={sectionBoxOn}
               selectedValue={sectionBoxOn ? sectionBoxMode : undefined}
@@ -2282,7 +2440,7 @@ export default function TrackAViewport({
               }
               onClick={() => setHighlightClashOn((v) => !v)}
             >
-              <span>{isTH ? "ไฮไลต์" : "Highlight"} (H)</span>
+              <span>{isTH ? "ไฮไลต์" : "Highlight"}</span>
             </Button>
           </RichTooltip>
 
@@ -2296,7 +2454,7 @@ export default function TrackAViewport({
             hint={isTH ? "คีย์ลัด: I (สลับ) · Esc (รีเซ็ต)" : "Shortcut: I (Toggle) · Esc (Reset)"}
           >
             <SplitButton
-              label={`Isolate${isolateOn ? (isolateMode === "hide" ? ": Hide" : ": Dim") : " (I)"}`}
+              label={`Isolate${isolateOn ? (isolateMode === "hide" ? ": Hide" : ": Dim") : ""}`}
               icon={<Crosshair className="h-3.5 w-3.5 shrink-0" strokeWidth={1.9} />}
               active={isolateOn}
               selectedValue={isolateOn ? isolateMode : undefined}
@@ -2322,6 +2480,7 @@ export default function TrackAViewport({
           >
             <button
               type="button"
+              aria-label={isTH ? "วัดระยะ (M)" : "Measure (M)"}
               onClick={() => {
                 const next = !measureOn;
                 setMeasureOn(next);
@@ -2331,19 +2490,22 @@ export default function TrackAViewport({
                   setMeasureDistM(null);
                 }
               }}
-              className={`inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-md border px-2.5 text-xs font-semibold transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-bim-brand/40 ${
+              className={`inline-flex h-8 w-8 cursor-pointer items-center justify-center rounded-md border p-0 text-xs font-semibold transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-bim-brand/40 ${
                 measureOn
                   ? "border-bim-warn bg-bim-warnSoft font-bold text-bim-warn"
                   : "border-bim-lineStrong bg-bim-surface text-bim-ink2 hover:border-bim-brand hover:bg-bim-surfaceAlt hover:text-bim-ink"
               }`}
             >
               <Ruler className="h-3.5 w-3.5 shrink-0" strokeWidth={1.9} />
-              <span>Measure (M)</span>
             </button>
           </RichTooltip>
 
           <RichTooltip
-            title={isTH ? "แสดง/ซ่อนเส้น Grid Line 3D" : "Toggle 3D IFC Grid Lines"}
+            title={
+              isTH
+                ? `แสดง/ซ่อนเส้น Grid Line 3D (${ifcGridAxes.length} เส้น)`
+                : `Toggle 3D IFC Grid Lines (${ifcGridAxes.length})`
+            }
             description={
               isTH
                 ? "เปิดหรือปิดเส้นกริตและป้ายอ้างอิงแกนเสาจากไฟล์ .ifc"
@@ -2354,12 +2516,15 @@ export default function TrackAViewport({
               variant="toggle"
               active={show3dGrids}
               size="sm"
-              leftIcon={<Grid3x3 className="h-3.5 w-3.5 shrink-0" strokeWidth={1.9} />}
+              className="w-8 !px-0"
+              aria-label={isTH ? `Grids (${ifcGridAxes.length})` : `Grids (${ifcGridAxes.length})`}
               onClick={() => setShow3dGrids((v) => !v)}
             >
-              <span>Grids ({ifcGridAxes.length})</span>
+              <Grid3x3 className="h-3.5 w-3.5 shrink-0" strokeWidth={1.9} />
             </Button>
           </RichTooltip>
+
+          <span className="mx-0.5 h-4 w-px bg-bim-line" aria-hidden="true" />
 
           <RichTooltip
             title={isTH ? "บินกล้องไปยังจุดเกิด Issue" : "Focus Camera on Issue"}
@@ -2374,11 +2539,12 @@ export default function TrackAViewport({
             <Button
               variant="secondary"
               size="sm"
-              leftIcon={<MapPin className="h-3.5 w-3.5 shrink-0" strokeWidth={1.9} />}
+              className="w-8 !px-0"
+              aria-label={isTH ? "Focus Issue (F)" : "Focus Issue (F)"}
               disabled={!selectedIssue || selectedIssue.pinMetersX == null || selectedIssue.pinMetersY == null}
               onClick={handleFocusIssue}
             >
-              <span>Focus Issue (F)</span>
+              <MapPin className="h-3.5 w-3.5 shrink-0" strokeWidth={1.9} />
             </Button>
           </RichTooltip>
 
@@ -2395,10 +2561,11 @@ export default function TrackAViewport({
               <Button
                 variant="secondary"
                 size="sm"
-                leftIcon={<Video className="h-3.5 w-3.5 shrink-0" strokeWidth={1.9} />}
+                className="w-8 !px-0"
+                aria-label={isTH ? "มุมกล้อง Navisworks" : "Navisworks Camera"}
                 onClick={handleRestoreNavisCamera}
               >
-                <span>{isTH ? "มุมกล้อง Navis" : "Navis Cam"}</span>
+                <Video className="h-3.5 w-3.5 shrink-0" strokeWidth={1.9} />
               </Button>
             </RichTooltip>
           )}
@@ -2416,10 +2583,11 @@ export default function TrackAViewport({
             <Button
               variant="secondary"
               size="sm"
-              leftIcon={<Maximize2 className="h-3.5 w-3.5 shrink-0" strokeWidth={1.9} />}
+              className="w-8 !px-0"
+              aria-label={isTH ? "Zoom All (Home)" : "Zoom All (Home)"}
               onClick={handleZoomExtents}
             >
-              <span>Zoom All (Home)</span>
+              <Maximize2 className="h-3.5 w-3.5 shrink-0" strokeWidth={1.9} />
             </Button>
           </RichTooltip>
 
@@ -2439,7 +2607,7 @@ export default function TrackAViewport({
                 leftIcon={<Camera className="h-3.5 w-3.5 shrink-0" strokeWidth={2} />}
                 onClick={handleCaptureSnapshot}
               >
-                <span>{isTH ? "แคปเป็นภาพ After" : "Capture After"}</span>
+                <span>{isTH ? "แคป After" : "Capture After"}</span>
               </Button>
             </RichTooltip>
           )}
@@ -2480,26 +2648,110 @@ export default function TrackAViewport({
                 {d}
               </button>
             ))}
-          {federatedModels.map((m) => (
-            <button
-              key={m.id}
-              type="button"
-              onClick={() => onToggleModelVisible(m.id)}
-              title={`${m.name} (${m.versionTag})`}
-              className={`inline-flex h-7 max-w-[165px] cursor-pointer items-center gap-1.5 truncate rounded-md border px-2 text-[11px] font-semibold transition-colors ${
-                m.visible
-                  ? "border-bim-success/50 bg-bim-successSoft text-bim-success"
-                  : "border-bim-line bg-bim-surfaceAlt text-bim-ink3"
-              }`}
-            >
-              {m.visible ? (
-                <Eye className="h-3.5 w-3.5 shrink-0" strokeWidth={1.9} />
-              ) : (
-                <EyeOff className="h-3.5 w-3.5 shrink-0" strokeWidth={1.9} />
-              )}
-              <span className="truncate">{m.name}</span>
-            </button>
-          ))}
+          {federatedModels.map((m) => {
+            const canEditPill = allowManageModels && m.sourceKind !== "demo" && m.id !== "demo-federated";
+            const menuOpen = modelPillMenuId === m.id;
+            return (
+              <div key={m.id} data-model-pill-menu="true" className="relative inline-flex items-center">
+                <div
+                  className={`inline-flex h-7 items-center rounded-md border transition-colors ${
+                    m.visible
+                      ? "border-bim-success/50 bg-bim-successSoft text-bim-success"
+                      : "border-bim-line bg-bim-surfaceAlt text-bim-ink3"
+                  }`}
+                >
+                  <button
+                    type="button"
+                    onClick={() => onToggleModelVisible(m.id)}
+                    title={`${m.name} (${m.discipline || "FEDERATED"} · ${m.versionTag})`}
+                    className="inline-flex h-full max-w-[195px] cursor-pointer items-center gap-1.5 px-2 text-[11px] font-semibold"
+                  >
+                    {m.visible ? (
+                      <Eye className="h-3.5 w-3.5 shrink-0" strokeWidth={1.9} />
+                    ) : (
+                      <EyeOff className="h-3.5 w-3.5 shrink-0" strokeWidth={1.9} />
+                    )}
+                    <span className="truncate">{m.name}</span>
+                    {m.versionTag && (
+                      <span className="rounded bg-white/80 px-1 font-mono text-[9.5px] font-bold text-bim-ink2">
+                        {m.versionTag}
+                      </span>
+                    )}
+                  </button>
+                  {canEditPill && (
+                    <button
+                      type="button"
+                      onClick={(ev) => {
+                        ev.stopPropagation();
+                        setModelPillMenuId((cur) => (cur === m.id ? null : m.id));
+                      }}
+                      aria-label={isTH ? `ตัวเลือกโมเดล ${m.name}` : `Model options for ${m.name}`}
+                      className="inline-flex h-full cursor-pointer items-center border-l border-current/20 px-1 hover:bg-black/5"
+                    >
+                      <MoreVertical className="h-3 w-3 shrink-0" strokeWidth={2} />
+                    </button>
+                  )}
+                </div>
+
+                {menuOpen && canEditPill && (
+                  <div
+                    role="menu"
+                    className="absolute left-0 top-8 z-40 w-52 overflow-hidden rounded-lg border border-bim-lineStrong bg-bim-surface py-1 text-xs shadow-lg"
+                  >
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        setModelPillMenuId(null);
+                        setModelModalState({
+                          open: true,
+                          mode: "replace",
+                          targetId: m.id,
+                        });
+                      }}
+                      className="flex w-full cursor-pointer items-center gap-2 px-3 py-1.5 text-left font-semibold text-bim-ink hover:bg-bim-brandSoft hover:text-bim-brandDark"
+                    >
+                      <RefreshCw className="h-3.5 w-3.5 shrink-0 text-bim-warn" strokeWidth={2} />
+                      <span>{isTH ? "แทนที่โมเดลนี้..." : "Replace this model..."}</span>
+                    </button>
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        setModelPillMenuId(null);
+                        onToggleModelVisible(m.id);
+                      }}
+                      className="flex w-full cursor-pointer items-center gap-2 px-3 py-1.5 text-left font-semibold text-bim-ink2 hover:bg-bim-surfaceAlt"
+                    >
+                      {m.visible ? (
+                        <EyeOff className="h-3.5 w-3.5 shrink-0" strokeWidth={1.9} />
+                      ) : (
+                        <Eye className="h-3.5 w-3.5 shrink-0" strokeWidth={1.9} />
+                      )}
+                      <span>
+                        {m.visible
+                          ? isTH
+                            ? "ซ่อนโมเดลชั่วคราว"
+                            : "Hide model"
+                          : isTH
+                            ? "แสดงโมเดล"
+                            : "Show model"}
+                      </span>
+                    </button>
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => void handleDeleteModelEntry(m)}
+                      className="flex w-full cursor-pointer items-center gap-2 border-t border-bim-line px-3 py-1.5 text-left font-semibold text-bim-danger hover:bg-bim-dangerSoft"
+                    >
+                      <Trash2 className="h-3.5 w-3.5 shrink-0" strokeWidth={1.9} />
+                      <span>{isTH ? "ลบโมเดลออกจากอาคาร" : "Remove from building"}</span>
+                    </button>
+                  </div>
+                )}
+              </div>
+            );
+          })}
           {hiddenElementKeys.length > 0 && (
             <button
               type="button"
@@ -2846,6 +3098,17 @@ export default function TrackAViewport({
           Navisworks: Mid/Right-Drag=Pan · Shift+Mid/Right-Drag=Orbit · Right-Click=Menu · Wheel=Zoom · Dbl-Mid/Home=Fit · WASD/QE=Walk
         </div>
       </div>
+
+      <IfcModelUploadModal
+        lang={lang}
+        isOpen={modelModalState.open}
+        initialMode={modelModalState.mode}
+        initialTargetId={modelModalState.targetId}
+        models={federatedModels}
+        cloudSyncEnabled={Boolean(onPublishModelToCloud)}
+        onClose={() => setModelModalState((s) => ({ ...s, open: false }))}
+        onSubmit={handleModalModelSubmit}
+      />
     </section>
   );
 }
