@@ -85,7 +85,6 @@ import {
   canManageBuildingsOrModels,
   canManageProjectMembers,
   canRemoveOrDemoteMember,
-  canRemoveSuperAdmin,
   createInitialProjectMembers,
   filterAccessibleProjects,
   formatProviderLabel,
@@ -1699,66 +1698,16 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
     return null;
   };
 
-  const handleAddSuperAdmin = async (email: string): Promise<string | null> => {
-    const clean = normalizeEmail(email);
-    if (superAdminEmails.includes(clean)) {
-      return isTH ? "อีเมลนี้เป็น Super Admin อยู่แล้ว" : "Already a Super Admin.";
-    }
-    if (supabaseReady) {
-      const token = authAccessTokenRef.current;
-      if (!token) {
-        return isTH ? "กรุณาเข้าสู่ระบบใหม่อีกครั้ง" : "Please sign in again.";
-      }
-      const res = await fetch("/api/auth/admins", {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          Authorization: `Bearer ${token}`,
-        },
-        body: JSON.stringify({ email: clean }),
-      });
-      const data = (await res.json()) as { error?: string; superAdmins?: string[] };
-      if (!res.ok) {
-        return data.error || "Failed to add Super Admin.";
-      }
-      if (Array.isArray(data.superAdmins)) {
-        setSuperAdminEmails(data.superAdmins);
-        return null;
-      }
-    }
-    setSuperAdminEmails((prev) => [...prev, clean]);
-    return null;
+  const handleAddSuperAdmin = async (_email: string): Promise<string | null> => {
+    return isTH
+      ? "รายชื่อ Global Super Admin ถูกล็อกถาวรเฉพาะ 3 อีเมลผู้สร้างระบบเท่านั้น"
+      : "Global Super Admin access is permanently locked to the 3 system owner accounts.";
   };
 
-  const handleRemoveSuperAdmin = async (email: string): Promise<string | null> => {
-    const guard = canRemoveSuperAdmin(superAdminEmails, email);
-    if (!guard.allowed) return guard.reason ?? "Action blocked.";
-
-    const clean = normalizeEmail(email);
-    if (supabaseReady) {
-      const token = authAccessTokenRef.current;
-      if (!token) {
-        return isTH ? "กรุณาเข้าสู่ระบบใหม่อีกครั้ง" : "Please sign in again.";
-      }
-      const res = await fetch("/api/auth/admins", {
-        method: "DELETE",
-        headers: {
-          "Content-Type": "application/json",
-          Authorization: `Bearer ${token}`,
-        },
-        body: JSON.stringify({ email: clean }),
-      });
-      const data = (await res.json()) as { error?: string; superAdmins?: string[] };
-      if (!res.ok) {
-        return data.error || "Failed to remove Super Admin.";
-      }
-      if (Array.isArray(data.superAdmins)) {
-        setSuperAdminEmails(data.superAdmins);
-        return null;
-      }
-    }
-    setSuperAdminEmails((prev) => prev.filter((e) => normalizeEmail(e) !== clean));
-    return null;
+  const handleRemoveSuperAdmin = async (_email: string): Promise<string | null> => {
+    return isTH
+      ? "รายชื่อ Global Super Admin ถูกล็อกถาวรเฉพาะ 3 อีเมลผู้สร้างระบบเท่านั้น"
+      : "Global Super Admin access is permanently locked to the 3 system owner accounts.";
   };
 
   const handleCreateGuestShareLink = (projId: string, label: string) => {

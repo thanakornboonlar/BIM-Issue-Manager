@@ -1,8 +1,8 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { NextRequest } from "next/server";
 import {
+  BUILTIN_SUPER_ADMIN_EMAILS,
   formatProviderLabel,
-  getEffectiveSuperAdminEmails,
   isBuiltInSuperAdminEmail,
   normalizeEmail,
   type AuthProviderKind,
@@ -84,6 +84,47 @@ export function hasRequiredProjectRole(
   return role === "TeamAdmin" || role === "Assignee" || role === "Watcher";
 }
 
+export interface SuperAdminRowLike {
+  id?: string;
+  email?: string | null;
+  user_id?: string | null;
+  is_locked_owner?: boolean | null;
+}
+
+export function matchesSuperAdminRow<T extends SuperAdminRowLike>(
+  adminRows: T[],
+  userId: string,
+  email: string
+): { matchedRow: T | null; isSuperAdmin: boolean; isLockedOwner: boolean } {
+  const cleanEmail = normalizeEmail(email || "");
+  const cleanUserId = (userId || "").trim();
+  if (!cleanEmail || !cleanUserId || !isBuiltInSuperAdminEmail(cleanEmail)) {
+    return { matchedRow: null, isSuperAdmin: false, isLockedOwner: false };
+  }
+
+  const matchedRow =
+    adminRows.find((r) => {
+      const rowEmail = normalizeEmail(String(r.email ?? ""));
+      if (rowEmail !== cleanEmail || !isBuiltInSuperAdminEmail(rowEmail)) {
+        return false;
+      }
+      if (r.is_locked_owner === false) {
+        return false;
+      }
+      const rowUid = r.user_id ? String(r.user_id).trim() : "";
+      if (rowUid && rowUid !== cleanUserId) {
+        return false;
+      }
+      return true;
+    }) ?? null;
+
+  return {
+    matchedRow,
+    isSuperAdmin: Boolean(matchedRow),
+    isLockedOwner: Boolean(matchedRow),
+  };
+}
+
 export async function resolveUserMembershipsAndAdmin(
   supabase: SupabaseClient,
   userId: string,
@@ -93,7 +134,7 @@ export async function resolveUserMembershipsAndAdmin(
   const cleanEmail = normalizeEmail(email || "");
   const { data: adminRows, error: adminErr } = await supabase
     .from("app_admins")
-    .select("id, email, user_id, display_name");
+    .select("id, email, user_id, display_name, is_locked_owner");
 
   if (adminErr) {
     return {
@@ -102,35 +143,34 @@ export async function resolveUserMembershipsAndAdmin(
     };
   }
 
-  const dbAdminEmails = (adminRows ?? [])
-    .map((r) => normalizeEmail(String(r.email ?? "")))
-    .filter(Boolean);
-  const allSuperAdminEmails = getEffectiveSuperAdminEmails(
-    process.env.SUPER_ADMIN_EMAILS,
-    dbAdminEmails
+  const allSuperAdminEmails = [...BUILTIN_SUPER_ADMIN_EMAILS];
+  const { matchedRow, isSuperAdmin, isLockedOwner } = matchesSuperAdminRow(
+    (adminRows ?? []) as Array<{
+      id?: string;
+      email?: string | null;
+      user_id?: string | null;
+      display_name?: string | null;
+      is_locked_owner?: boolean | null;
+    }>,
+    userId,
+    cleanEmail
   );
-  const isLockedOwner = Boolean(cleanEmail && isBuiltInSuperAdminEmail(cleanEmail));
-  const isSuperAdmin =
-    isLockedOwner ||
-    Boolean(cleanEmail && allSuperAdminEmails.includes(cleanEmail)) ||
-    Boolean((adminRows ?? []).some((r) => r.user_id && r.user_id === userId));
 
   if (options?.autoBind && cleanEmail && userId) {
-    if (isSuperAdmin) {
-      await supabase.from("app_admins").upsert(
-        {
-          email: cleanEmail,
-          user_id: userId,
-          display_name: options.displayName || cleanEmail.split("@")[0] || "BIM Admin",
-        },
-        { onConflict: "email" }
-      );
-    } else {
-      await supabase
-        .from("app_admins")
-        .update({ user_id: userId })
-        .ilike("email", cleanEmail)
-        .is("user_id", null);
+    if (matchedRow && !matchedRow.user_id) {
+      if (matchedRow.id) {
+        await supabase
+          .from("app_admins")
+          .update({ user_id: userId })
+          .eq("id", matchedRow.id)
+          .is("user_id", null);
+      } else {
+        await supabase
+          .from("app_admins")
+          .update({ user_id: userId })
+          .ilike("email", cleanEmail)
+          .is("user_id", null);
+      }
     }
 
     await supabase

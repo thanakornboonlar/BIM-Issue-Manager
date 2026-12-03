@@ -1501,9 +1501,31 @@ namespace BIMIssueManager.AddIn.Presentation
 
         private bool EnsureSignedInForCloudSync(string candidatePortalUrl)
         {
-            if (DesktopAuthService.TryGetActiveSession(out _))
+            if (DesktopAuthService.TryGetActiveSessionForPortal(candidatePortalUrl, out _))
             {
                 return true;
+            }
+
+            if (DesktopAuthService.TryGetActiveSession(out var currentSession))
+            {
+                var switchAnswer = MessageBox.Show(
+                    this,
+                    Loc.Format("Auth.CloudPortalMismatch", currentSession.PortalBaseUrl, candidatePortalUrl),
+                    Text,
+                    MessageBoxButtons.YesNo,
+                    MessageBoxIcon.Warning);
+                if (switchAnswer != DialogResult.Yes)
+                {
+                    return false;
+                }
+
+                DesktopAuthService.SignOut();
+                using (var dlg = new DesktopSignInForm("Navisworks", candidatePortalUrl))
+                {
+                    dlg.ShowDialog(this);
+                }
+
+                return DesktopAuthService.TryGetActiveSessionForPortal(candidatePortalUrl, out _);
             }
 
             var answer = MessageBox.Show(
@@ -1522,7 +1544,7 @@ namespace BIMIssueManager.AddIn.Presentation
                 dlg.ShowDialog(this);
             }
 
-            return DesktopAuthService.TryGetActiveSession(out _);
+            return DesktopAuthService.TryGetActiveSessionForPortal(candidatePortalUrl, out _);
         }
 
         private void ConnectCloudButton_Click(object sender, EventArgs e)

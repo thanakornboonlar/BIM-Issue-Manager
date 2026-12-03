@@ -1312,6 +1312,7 @@ namespace BIMIssueManager.AddIn.Presentation.Localization
                 ["Auth.DeniedNotice"] = "Desktop sign-in request was denied in the browser.",
                 ["Auth.HeaderSignInPill"] = "Sign In",
                 ["Auth.CloudSignInRequired"] = "Cloud Sync requires signing in to your BIM Web Portal account (Mode A).\n\nWould you like to sign in via browser now?\n(Local SQLite & OneDrive sync remain available offline without signing in.)",
+                ["Auth.CloudPortalMismatch"] = "Your Desktop account is currently signed in to:\n{0}\n\nThis Cloud Sync Connection Code targets a different portal:\n{1}\n\nSign out of the current portal and sign in to the target portal now?",
                 ["Auth.SettingsNotSignedIn"] = "Cloud Account: Not signed in (Local & OneDrive offline mode active)",
                 ["Auth.SettingsSignedInFormat"] = "Cloud Account: {0}{1}",
                 ["Auth.SettingsAccountButton"] = "Cloud Account...",

@@ -1312,6 +1312,7 @@ namespace BIMIssueManager.AddIn.Presentation.Localization
                 ["Auth.DeniedNotice"] = "คำขอเชื่อมต่อถูกปฏิเสธจากฝั่งเบราว์เซอร์",
                 ["Auth.HeaderSignInPill"] = "เข้าสู่ระบบ",
                 ["Auth.CloudSignInRequired"] = "การซิงก์ขึ้น Cloud ต้องเข้าสู่ระบบด้วยบัญชีก่อน (โหมด A)\n\nต้องการเปิดหน้าเข้าสู่ระบบผ่านเบราว์เซอร์ตอนนี้เลยหรือไม่?\n(หมายเหตุ: ฐานข้อมูล Local SQLite และ OneDrive ยังทำงานออฟไลน์ได้ตามปกติ)",
+                ["Auth.CloudPortalMismatch"] = "บัญชี Desktop ของคุณกำลังเข้าสู่ระบบอยู่กับ Portal:\n{0}\n\nแต่ Connection Code นี้ชี้ไปยัง Portal อีกตัวหนึ่ง:\n{1}\n\nต้องการออกจากระบบเดิมแล้วเข้าสู่ระบบกับ Portal ปลายทางใหม่ตอนนี้หรือไม่?",
                 ["Auth.SettingsNotSignedIn"] = "บัญชี Cloud: ยังไม่ได้เข้าสู่ระบบ (ใช้งานแบบ Local / OneDrive ออฟไลน์)",
                 ["Auth.SettingsSignedInFormat"] = "บัญชี Cloud: {0}{1}",
                 ["Auth.SettingsAccountButton"] = "บัญชี Cloud...",

@@ -1,6 +1,7 @@
 import crypto from "node:crypto";
 import { NextRequest, NextResponse } from "next/server";
 import { CloudStoreError, verifyPairingToken } from "@/lib/cloud-sync-store";
+import { authenticateDesktopSyncRequest } from "@/lib/desktop-auth-store";
 import {
   buildBimsyncR2Key,
   createR2PresignedUrl,
@@ -49,6 +50,18 @@ export async function POST(req: NextRequest) {
           { status: 401 }
         );
       }
+
+      const desktopAuth = await authenticateDesktopSyncRequest(req, {
+        projectId,
+        minRole: "writer",
+      });
+      if (!desktopAuth.ok) {
+        return NextResponse.json(
+          { ok: false, error: desktopAuth.error },
+          { status: desktopAuth.status }
+        );
+      }
+      userId = desktopAuth.user.id;
     } else {
       const auth = await authenticateWebRequest(req, { projectId, minRole: "writer" });
       if (!auth.ok) {

@@ -12,6 +12,7 @@
     <Reference Include="System.Drawing" />
     <Reference Include="System.IO.Compression" />
     <Reference Include="System.IO.Compression.FileSystem" />
+    <Reference Include="System.Net.Http" />
     <Reference Include="System.Windows.Forms" />
     <Reference Include="Autodesk.Navisworks.Api">
       <HintPath>$(NavisworksDirectory)\Autodesk.Navisworks.Api.dll</HintPath>

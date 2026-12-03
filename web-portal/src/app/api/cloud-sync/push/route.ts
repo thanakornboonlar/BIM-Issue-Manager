@@ -4,7 +4,7 @@ import {
   pushCloudSyncPackage,
   verifyPairingToken,
 } from "@/lib/cloud-sync-store";
-import { verifyDesktopToken } from "@/lib/desktop-auth-store";
+import { authenticateDesktopSyncRequest } from "@/lib/desktop-auth-store";
 import {
   isR2Configured,
   isValidBimsyncR2Key,
@@ -54,6 +54,14 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: "Invalid or revoked Cloud Sync token." }, { status: 401 });
     }
 
+    const desktopAuth = await authenticateDesktopSyncRequest(req, {
+      projectId,
+      minRole: "writer",
+    });
+    if (!desktopAuth.ok) {
+      return NextResponse.json({ error: desktopAuth.error }, { status: desktopAuth.status });
+    }
+
     const storageProvider = body.storageProvider === "r2" ? "r2" : "inline";
     const cleanKey = (body.storageKey || "").trim();
     let verifiedByteSize = body.byteSize;
@@ -79,20 +87,6 @@ export async function POST(req: NextRequest) {
       }
     }
 
-    let verifiedActor: string | undefined;
-    const desktopHeader = (req.headers.get("x-bim-desktop-token") || "").trim();
-    if (desktopHeader) {
-      try {
-        const verifiedDesktop = await verifyDesktopToken(desktopHeader);
-        if (verifiedDesktop) {
-          verifiedActor =
-            verifiedDesktop.user.displayName || verifiedDesktop.user.email || undefined;
-        }
-      } catch {
-        // Fallback to pairing token / body actor if desktop identity verify transiently unavailable
-      }
-    }
-
     const res = await pushCloudSyncPackage({
       skipTokenCheck: true,
       projectId,
@@ -100,7 +94,7 @@ export async function POST(req: NextRequest) {
       sourceClient: "navisworks",
       sourceHostApp: body.sourceHostApp || "Autodesk Navisworks",
       sourceModelName: body.sourceModelName || "",
-      actor: verifiedActor || body.actor || verifiedToken.token.label || "BIM Coordinator",
+      actor: desktopAuth.verifiedActor,
       issueCount: body.issueCount,
       afterCount: body.afterCount,
       summary: body.summary,

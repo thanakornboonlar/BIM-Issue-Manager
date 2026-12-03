@@ -153,6 +153,43 @@ namespace BIMIssueManager.AddIn.Domain
                 r != null && string.Equals(r.ProjectId, projectId.Trim(), StringComparison.OrdinalIgnoreCase));
             return match?.Role ?? string.Empty;
         }
+
+        public static bool IsSamePortalOrigin(string urlA, string urlB)
+        {
+            var cleanA = (urlA ?? string.Empty).Trim();
+            var cleanB = (urlB ?? string.Empty).Trim();
+            if (string.IsNullOrEmpty(cleanA) || string.IsNullOrEmpty(cleanB))
+            {
+                return false;
+            }
+
+            if (!Uri.TryCreate(cleanA, UriKind.Absolute, out var uriA)
+                || !Uri.TryCreate(cleanB, UriKind.Absolute, out var uriB))
+            {
+                return false;
+            }
+
+            if (!IsHttpOrHttps(uriA) || !IsHttpOrHttps(uriB))
+            {
+                return false;
+            }
+
+            return string.Equals(uriA.Scheme, uriB.Scheme, StringComparison.OrdinalIgnoreCase)
+                && string.Equals(uriA.Host, uriB.Host, StringComparison.OrdinalIgnoreCase)
+                && uriA.Port == uriB.Port;
+        }
+
+        public bool MatchesPortalOrigin(string targetUrl)
+        {
+            return IsSamePortalOrigin(PortalBaseUrl, targetUrl);
+        }
+
+        private static bool IsHttpOrHttps(Uri uri)
+        {
+            return uri != null
+                && (string.Equals(uri.Scheme, Uri.UriSchemeHttp, StringComparison.OrdinalIgnoreCase)
+                    || string.Equals(uri.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase));
+        }
     }
 
     [DataContract]

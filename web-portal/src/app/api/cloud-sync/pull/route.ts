@@ -4,6 +4,7 @@ import {
   pullCloudSyncPackages,
   verifyPairingToken,
 } from "@/lib/cloud-sync-store";
+import { authenticateDesktopSyncRequest } from "@/lib/desktop-auth-store";
 import { authenticateWebRequest } from "@/lib/server-auth";
 
 export const dynamic = "force-dynamic";
@@ -32,6 +33,13 @@ export async function GET(req: NextRequest) {
       const verified = await verifyPairingToken(rawToken, projectId, buildingId);
       if (!verified) {
         return NextResponse.json({ error: "Invalid or revoked pairing token." }, { status: 401 });
+      }
+      const desktopAuth = await authenticateDesktopSyncRequest(req, {
+        projectId,
+        minRole: "member",
+      });
+      if (!desktopAuth.ok) {
+        return NextResponse.json({ error: desktopAuth.error }, { status: desktopAuth.status });
       }
     } else {
       const auth = await authenticateWebRequest(req, { projectId, minRole: "member" });

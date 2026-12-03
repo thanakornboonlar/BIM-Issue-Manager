@@ -525,11 +525,11 @@ test("auth-rbac enforces Option A permissions, Last-Admin lockout, Super Admin g
   ];
   assert.equal(authRbac.canRemoveOrDemoteMember(withTwoAdmins, "m1").allowed, true);
 
-  // Last-SuperAdmin lockout guard
-  assert.equal(authRbac.canRemoveSuperAdmin(["thanakorn.bim@gmail.com"], "thanakorn.bim@gmail.com").allowed, false);
+  // Strict 3-owner SuperAdmin lockout guard (no external additions or removals allowed)
+  assert.equal(authRbac.canRemoveSuperAdmin(["thanakorn.boonlar@gmail.com"], "thanakorn.boonlar@gmail.com").allowed, false);
   assert.equal(
-    authRbac.canRemoveSuperAdmin(["thanakorn.bim@gmail.com", "director@company.co.th"], "director@company.co.th").allowed,
-    true
+    authRbac.canRemoveSuperAdmin(["thanakorn.boonlar@gmail.com", "director@company.co.th"], "director@company.co.th").allowed,
+    false
   );
 
   // Project filtering per account
@@ -562,9 +562,9 @@ test("auth-rbac enforces Option A permissions, Last-Admin lockout, Super Admin g
     assert.equal(authRbac.isBuiltInSuperAdminEmail(em.toUpperCase()), true);
   }
   const mergedSupers = authRbac.getEffectiveSuperAdminEmails("extra@company.co.th", ["db@company.co.th"]);
-  for (const em of [...expectedBuiltins, "extra@company.co.th", "db@company.co.th"]) {
-    assert.ok(mergedSupers.includes(em), `Missing merged Super Admin: ${em}`);
-  }
+  assert.deepEqual(mergedSupers, expectedBuiltins);
+  assert.equal(mergedSupers.includes("extra@company.co.th"), false);
+  assert.equal(mergedSupers.includes("db@company.co.th"), false);
 
   const sql003 = fs.readFileSync(
     path.join(rootDir, "supabase", "migrations", "003_super_admin_and_auth_bindings.sql"),
@@ -1981,8 +1981,8 @@ test("locked Super Admin owner protection, writer role guard, and desktop device
     assert.match(guard.reason || "", /permanently locked/i);
   }
 
-  // Non-owner Super Admin CAN still be removed when >1 exists
-  assert.equal(authRbac.canRemoveSuperAdmin(fourAdmins, "co-admin@example.com").allowed, true);
+  // Non-owner Super Admin cannot be added or removed once directory is locked to 3 system owners
+  assert.equal(authRbac.canRemoveSuperAdmin(fourAdmins, "co-admin@example.com").allowed, false);
 
   // 2. Writer role check excludes Watcher, allows Assignee / TeamAdmin / SuperAdmin
   assert.equal(serverAuth.hasRequiredProjectRole("Watcher", false, "writer"), false);
@@ -2066,6 +2066,207 @@ test("locked Super Admin owner protection, writer role guard, and desktop device
   });
   const pollDeny = await desktopAuthStore.pollDesktopAuthSession(startedDeny.deviceCode);
   assert.equal(pollDeny.status, "denied");
+});
+
+test("strict 3-owner app_admins binding, mandatory desktop sync auth, and approved-session expiry revocation", async () => {
+  // 1. Same-row email + user_id binding for app_admins (no OR loophole, no non-owners)
+  const sampleAdminRows = [
+    {
+      id: "row-1",
+      email: "thanakorn.boonlar@gmail.com",
+      user_id: "uid-owner-1",
+      is_locked_owner: true,
+    },
+    {
+      id: "row-2",
+      email: "bol1.2@hotmail.com",
+      user_id: null,
+      is_locked_owner: true,
+    },
+    {
+      id: "row-3",
+      email: "thanakbo@cn-thai.co.th",
+      user_id: "uid-owner-3",
+      is_locked_owner: false,
+    },
+    {
+      id: "row-4",
+      email: "outsider@company.co.th",
+      user_id: "uid-outsider",
+      is_locked_owner: true,
+    },
+  ];
+
+  // Bound owner matches exact email + user_id
+  assert.equal(
+    serverAuth.matchesSuperAdminRow(sampleAdminRows, "uid-owner-1", "thanakorn.boonlar@gmail.com").isSuperAdmin,
+    true
+  );
+  // Unbound locked owner allowed for initial bind
+  assert.equal(
+    serverAuth.matchesSuperAdminRow(sampleAdminRows, "uid-first-login", "bol1.2@hotmail.com").isSuperAdmin,
+    true
+  );
+  // Changed email with old uid must NOT keep Super Admin
+  assert.equal(
+    serverAuth.matchesSuperAdminRow(sampleAdminRows, "uid-owner-1", "other@gmail.com").isSuperAdmin,
+    false
+  );
+  // Already bound owner email with mismatched uid must NOT grant Super Admin
+  assert.equal(
+    serverAuth.matchesSuperAdminRow(sampleAdminRows, "uid-impersonator", "thanakorn.boonlar@gmail.com").isSuperAdmin,
+    false
+  );
+  // Locked flag disabled or non-owner email must NOT grant Super Admin
+  assert.equal(
+    serverAuth.matchesSuperAdminRow(sampleAdminRows, "uid-owner-3", "thanakbo@cn-thai.co.th").isSuperAdmin,
+    false
+  );
+  assert.equal(
+    serverAuth.matchesSuperAdminRow(sampleAdminRows, "uid-outsider", "outsider@company.co.th").isSuperAdmin,
+    false
+  );
+
+  // 2. authenticateDesktopSyncRequest strictly enforces desktop token + project role
+  const mkHeaders = (tok) =>
+    new Headers(tok ? { "x-bim-desktop-token": tok } : {});
+
+  const noHeader = await desktopAuthStore.authenticateDesktopSyncRequest(
+    { headers: mkHeaders("") },
+    { projectId: "prj-1", minRole: "writer" }
+  );
+  assert.equal(noHeader.ok, false);
+  assert.equal(noHeader.status, 401);
+
+  const badToken = await desktopAuthStore.authenticateDesktopSyncRequest(
+    { headers: mkHeaders("bim_desk_invalid") },
+    {
+      projectId: "prj-1",
+      minRole: "writer",
+      verifyDesktopTokenFn: async () => null,
+    }
+  );
+  assert.equal(badToken.ok, false);
+  assert.equal(badToken.status, 401);
+
+  const watcherProfile = {
+    tokenId: "t1",
+    expiresAtUtc: new Date(Date.now() + 60_000).toISOString(),
+    user: {
+      id: "u-watch",
+      email: "watcher@example.com",
+      displayName: "Watcher User",
+      provider: "google",
+      providerLabel: "Google / Gmail",
+      isSuperAdmin: false,
+      isLockedOwner: false,
+      projectRoles: [{ projectId: "prj-1", role: "Watcher" }],
+    },
+  };
+  const watcherPush = await desktopAuthStore.authenticateDesktopSyncRequest(
+    { headers: mkHeaders("bim_desk_watch") },
+    {
+      projectId: "prj-1",
+      minRole: "writer",
+      verifyDesktopTokenFn: async () => watcherProfile,
+    }
+  );
+  assert.equal(watcherPush.ok, false);
+  assert.equal(watcherPush.status, 403);
+
+  const watcherPull = await desktopAuthStore.authenticateDesktopSyncRequest(
+    { headers: mkHeaders("bim_desk_watch") },
+    {
+      projectId: "prj-1",
+      minRole: "member",
+      verifyDesktopTokenFn: async () => watcherProfile,
+    }
+  );
+  assert.equal(watcherPull.ok, true);
+
+  const assigneePush = await desktopAuthStore.authenticateDesktopSyncRequest(
+    { headers: mkHeaders("bim_desk_assign") },
+    {
+      projectId: "prj-1",
+      minRole: "writer",
+      verifyDesktopTokenFn: async () => ({
+        ...watcherProfile,
+        user: {
+          ...watcherProfile.user,
+          id: "u-assign",
+          displayName: "Modeler One",
+          projectRoles: [{ projectId: "prj-1", role: "Assignee" }],
+        },
+      }),
+    }
+  );
+  assert.equal(assigneePush.ok, true);
+  assert.equal(assigneePush.verifiedActor, "Modeler One");
+
+  // 3. Approved desktop auth session expires cleanly past 10 minutes AND revokes unclaimed token
+  const memTokensBefore = globalThis.__bimDesktopAuthMem?.tokens?.length ?? 0;
+  const expiredApprovePoll = await desktopAuthStore.startDesktopAuthSession({
+    hostApp: "Navisworks",
+    origin: "https://bim.example.com",
+  });
+  await desktopAuthStore.approveOrDenyDesktopAuthSession({
+    userCode: expiredApprovePoll.userCode,
+    decision: "approve",
+    user: {
+      id: "uid-owner-1",
+      email: "thanakorn.boonlar@gmail.com",
+      displayName: "Thanakorn Boonlar",
+      provider: "email",
+      isSuperAdmin: true,
+      isLockedOwner: true,
+    },
+  });
+  const issuedTok1 = globalThis.__bimDesktopAuthMem.tokens[memTokensBefore];
+  assert.equal(issuedTok1.is_revoked, false);
+
+  const pastExpiryMs = Date.parse(expiredApprovePoll.expiresAtUtc) + 1000;
+  const pollPastExpiry = await desktopAuthStore.pollDesktopAuthSession(
+    expiredApprovePoll.deviceCode,
+    { nowMs: pastExpiryMs }
+  );
+  assert.equal(pollPastExpiry.status, "expired");
+  assert.equal(issuedTok1.is_revoked, true);
+
+  // previewDesktopAuthSession past expiry on an approved session also expires and revokes
+  const expiredApprovePreview = await desktopAuthStore.startDesktopAuthSession({
+    hostApp: "Revit",
+    origin: "https://bim.example.com",
+  });
+  await desktopAuthStore.approveOrDenyDesktopAuthSession({
+    userCode: expiredApprovePreview.userCode,
+    decision: "approve",
+    user: {
+      id: "uid-owner-2",
+      email: "bol1.2@hotmail.com",
+      displayName: "Thanakorn Boonlar",
+      provider: "azure",
+      isSuperAdmin: true,
+      isLockedOwner: true,
+    },
+  });
+  const issuedTok2 = globalThis.__bimDesktopAuthMem.tokens[memTokensBefore + 1];
+  assert.equal(issuedTok2.is_revoked, false);
+  const previewPastExpiry = await desktopAuthStore.previewDesktopAuthSession(
+    expiredApprovePreview.userCode,
+    { nowMs: Date.parse(expiredApprovePreview.expiresAtUtc) + 1000 }
+  );
+  assert.equal(previewPastExpiry?.status, "expired");
+  assert.equal(issuedTok2.is_revoked, true);
+
+  // 4. Migration 007 locks app_admins strictly and enforces same-row email+uid binding
+  const sql007 = fs.readFileSync(
+    path.join(rootDir, "supabase", "migrations", "007_strict_owner_lock_and_desktop_expiry.sql"),
+    "utf8"
+  );
+  assert.match(sql007, /before insert or update or delete on public\.app_admins/i);
+  assert.match(sql007, /revoke insert, update, delete on table public\.app_admins from anon, authenticated/i);
+  assert.match(sql007, /fn_is_super_admin/i);
+  assert.match(sql007, /aa\.is_locked_owner = true/i);
 });
 
 

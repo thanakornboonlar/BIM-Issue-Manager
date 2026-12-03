@@ -12,9 +12,12 @@ import {
   type AuthProviderKind,
   type ProjectRole,
 } from "./auth-rbac";
+import type { NextRequest } from "next/server";
 import {
+  hasRequiredProjectRole,
   isLocalDevFallbackAllowed,
   resolveUserMembershipsAndAdmin,
+  type MinimumProjectRole,
 } from "./server-auth";
 import { createServiceSupabase } from "./supabase";
 
@@ -271,20 +274,36 @@ export async function startDesktopAuthSession(input: {
 }
 
 export async function previewDesktopAuthSession(
-  rawUserCode: string
+  rawUserCode: string,
+  opts?: { nowMs?: number }
 ): Promise<DesktopSessionPreview | null> {
   const userCode = normalizeUserCode(rawUserCode);
   if (!userCode) return null;
 
   const backend = assertSupabaseOrLocalDev();
-  const nowMs = Date.now();
+  const nowMs = typeof opts?.nowMs === "number" ? opts.nowMs : Date.now();
 
   if (backend.mode === "local_dev") {
-    const row = getMemStore().sessions.find((s) => s.user_code === userCode);
+    const mem = getMemStore();
+    const row = mem.sessions.find((s) => s.user_code === userCode);
     if (!row) return null;
-    const isExpired =
-      row.status === "pending" && Date.parse(row.expires_at_utc) <= nowMs;
-    if (isExpired) row.status = "expired";
+    if (
+      (row.status === "pending" || row.status === "approved") &&
+      Date.parse(row.expires_at_utc) <= nowMs
+    ) {
+      if (row.status === "approved" && row.encrypted_handoff_token) {
+        try {
+          const staleToken = decryptHandoffToken(row.encrypted_handoff_token);
+          const staleHash = sha256Hex(staleToken);
+          const tokRow = mem.tokens.find((t) => t.token_hash === staleHash);
+          if (tokRow) tokRow.is_revoked = true;
+        } catch {
+          // ignore malformed local handoff payload
+        }
+        row.encrypted_handoff_token = null;
+      }
+      row.status = "expired";
+    }
     return {
       userCode: row.user_code,
       hostApp: row.host_app,
@@ -297,7 +316,9 @@ export async function previewDesktopAuthSession(
 
   const { data, error } = await backend.supabase
     .from("desktop_auth_sessions")
-    .select("id, user_code, host_app, machine_name, windows_user, status, expires_at_utc")
+    .select(
+      "id, user_code, host_app, machine_name, windows_user, status, expires_at_utc, encrypted_handoff_token"
+    )
     .eq("user_code", userCode)
     .order("created_at_utc", { ascending: false })
     .limit(1);
@@ -313,13 +334,28 @@ export async function previewDesktopAuthSession(
   if (!row) return null;
 
   let status = row.status as DesktopSessionPreview["status"];
-  if (status === "pending" && Date.parse(String(row.expires_at_utc)) <= nowMs) {
+  if (
+    (status === "pending" || status === "approved") &&
+    Date.parse(String(row.expires_at_utc)) <= nowMs
+  ) {
+    const previousStatus = status;
     status = "expired";
     await backend.supabase
       .from("desktop_auth_sessions")
-      .update({ status: "expired" })
+      .update({ status: "expired", encrypted_handoff_token: null })
       .eq("id", row.id)
-      .eq("status", "pending");
+      .eq("status", previousStatus);
+    if (previousStatus === "approved" && row.encrypted_handoff_token) {
+      try {
+        const staleToken = decryptHandoffToken(String(row.encrypted_handoff_token));
+        await backend.supabase
+          .from("desktop_user_tokens")
+          .update({ is_revoked: true })
+          .eq("token_hash", sha256Hex(staleToken));
+      } catch {
+        // best-effort token revocation
+      }
+    }
   }
 
   return {
@@ -355,9 +391,8 @@ export async function approveOrDenyDesktopAuthSession(input: {
   const tokenExpiresAtUtc = new Date(now.getTime() + DESKTOP_TOKEN_TTL_MS).toISOString();
   const cleanEmail = normalizeEmail(input.user.email);
   const provider = input.user.provider ?? "email";
-  const isLockedOwner =
-    input.user.isLockedOwner || isBuiltInSuperAdminEmail(cleanEmail);
-  const isSuperAdmin = input.user.isSuperAdmin || isLockedOwner;
+  const isLockedOwner = isBuiltInSuperAdminEmail(cleanEmail);
+  const isSuperAdmin = isLockedOwner;
 
   if (backend.mode === "local_dev") {
     const mem = getMemStore();
@@ -521,6 +556,10 @@ export async function approveOrDenyDesktopAuthSession(input: {
     .select("id");
 
   if (appErr) {
+    await backend.supabase
+      .from("desktop_user_tokens")
+      .update({ is_revoked: true })
+      .eq("token_hash", tokenHash);
     throw new DesktopAuthError(
       `Failed to approve desktop session: ${appErr.message}`,
       502
@@ -528,6 +567,10 @@ export async function approveOrDenyDesktopAuthSession(input: {
   }
 
   if (!updatedRows || updatedRows.length === 0) {
+    await backend.supabase
+      .from("desktop_user_tokens")
+      .update({ is_revoked: true })
+      .eq("token_hash", tokenHash);
     throw new DesktopAuthError(
       "Desktop sign-in session was already processed.",
       409
@@ -538,7 +581,8 @@ export async function approveOrDenyDesktopAuthSession(input: {
 }
 
 export async function pollDesktopAuthSession(
-  rawDeviceCode: string
+  rawDeviceCode: string,
+  opts?: { nowMs?: number }
 ): Promise<DesktopPollResult> {
   const cleanCode = (rawDeviceCode || "").trim();
   if (!cleanCode) {
@@ -547,16 +591,28 @@ export async function pollDesktopAuthSession(
 
   const backend = assertSupabaseOrLocalDev();
   const deviceCodeHash = sha256Hex(cleanCode);
-  const now = new Date();
-  const nowMs = now.getTime();
-  const nowIso = now.toISOString();
+  const nowMs = typeof opts?.nowMs === "number" ? opts.nowMs : Date.now();
+  const nowIso = new Date(nowMs).toISOString();
 
   if (backend.mode === "local_dev") {
-    const row = getMemStore().sessions.find(
-      (s) => s.device_code_hash === deviceCodeHash
-    );
+    const mem = getMemStore();
+    const row = mem.sessions.find((s) => s.device_code_hash === deviceCodeHash);
     if (!row) return { status: "expired" };
-    if (row.status === "pending" && Date.parse(row.expires_at_utc) <= nowMs) {
+    if (
+      (row.status === "pending" || row.status === "approved") &&
+      Date.parse(row.expires_at_utc) <= nowMs
+    ) {
+      if (row.status === "approved" && row.encrypted_handoff_token) {
+        try {
+          const staleToken = decryptHandoffToken(row.encrypted_handoff_token);
+          const staleHash = sha256Hex(staleToken);
+          const tokRow = mem.tokens.find((t) => t.token_hash === staleHash);
+          if (tokRow) tokRow.is_revoked = true;
+        } catch {
+          // ignore malformed local handoff payload
+        }
+        row.encrypted_handoff_token = null;
+      }
       row.status = "expired";
     }
     if (row.status === "pending") {
@@ -574,9 +630,8 @@ export async function pollDesktopAuthSession(
 
     const cleanEmail = normalizeEmail(row.email || "");
     const providerMeta = formatProviderLabel(row.provider || "email");
-    const isLockedOwner =
-      row.is_locked_owner || isBuiltInSuperAdminEmail(cleanEmail);
-    const isSuperAdmin = row.is_super_admin || isLockedOwner;
+    const isLockedOwner = isBuiltInSuperAdminEmail(cleanEmail);
+    const isSuperAdmin = isLockedOwner;
 
     return {
       status: "approved",
@@ -631,6 +686,24 @@ export async function pollDesktopAuthSession(
   if (currentStatus === "consumed") return { status: "consumed" };
   if (currentStatus !== "approved" || !row.encrypted_handoff_token) {
     return { status: "consumed" };
+  }
+
+  if (Date.parse(String(row.expires_at_utc)) <= nowMs) {
+    await backend.supabase
+      .from("desktop_auth_sessions")
+      .update({ status: "expired", encrypted_handoff_token: null })
+      .eq("id", row.id)
+      .eq("status", "approved");
+    try {
+      const staleToken = decryptHandoffToken(String(row.encrypted_handoff_token));
+      await backend.supabase
+        .from("desktop_user_tokens")
+        .update({ is_revoked: true })
+        .eq("token_hash", sha256Hex(staleToken));
+    } catch {
+      // best-effort token revocation
+    }
+    return { status: "expired" };
   }
 
   // Atomically consume the one-time handoff payload
@@ -711,9 +784,8 @@ export async function verifyDesktopToken(
     row.last_used_at_utc = nowIso;
     const providerMeta = formatProviderLabel(row.provider || "email");
     const cleanEmail = normalizeEmail(row.email);
-    const isLockedOwner =
-      Boolean(row.is_locked_owner) || isBuiltInSuperAdminEmail(cleanEmail);
-    const isSuperAdmin = Boolean(row.is_super_admin) || isLockedOwner;
+    const isLockedOwner = isBuiltInSuperAdminEmail(cleanEmail);
+    const isSuperAdmin = isLockedOwner;
     return {
       tokenId: row.id,
       expiresAtUtc: row.expires_at_utc,
@@ -817,4 +889,90 @@ export async function revokeDesktopToken(rawToken: string): Promise<boolean> {
   }
 
   return Boolean(data && data.length > 0);
+}
+
+export type DesktopSyncAuthResult =
+  | { ok: true; user: DesktopAuthUserProfile; verifiedActor: string }
+  | { ok: false; status: number; error: string };
+
+export async function authenticateDesktopSyncRequest(
+  req: Pick<NextRequest, "headers">,
+  opts: {
+    projectId: string;
+    minRole: MinimumProjectRole;
+    desktopTokenOverride?: string;
+    verifyDesktopTokenFn?: (token: string) => Promise<VerifiedDesktopTokenResult | null>;
+  }
+): Promise<DesktopSyncAuthResult> {
+  const desktopToken = (
+    typeof opts.desktopTokenOverride === "string"
+      ? opts.desktopTokenOverride
+      : req.headers.get("x-bim-desktop-token") || ""
+  ).trim();
+
+  if (!desktopToken) {
+    return {
+      ok: false,
+      status: 401,
+      error:
+        "Desktop sign-in is required for Cloud Sync. Please sign in to your BIM account in Navisworks / Revit.",
+    };
+  }
+
+  let verified: VerifiedDesktopTokenResult | null;
+  try {
+    const verifyFn = opts.verifyDesktopTokenFn ?? verifyDesktopToken;
+    verified = await verifyFn(desktopToken);
+  } catch (err) {
+    if (err instanceof DesktopAuthError) {
+      return { ok: false, status: err.status, error: err.message };
+    }
+    return {
+      ok: false,
+      status: 502,
+      error:
+        err instanceof Error
+          ? err.message
+          : "Failed to verify Desktop sign-in session.",
+    };
+  }
+
+  if (!verified) {
+    return {
+      ok: false,
+      status: 401,
+      error:
+        "Invalid, expired, or revoked Desktop sign-in session. Please sign in again.",
+    };
+  }
+
+  const cleanProjectId = (opts.projectId || "").trim();
+  const projectRole =
+    verified.user.projectRoles.find((r) => r.projectId === cleanProjectId)
+      ?.role ?? null;
+
+  if (
+    !hasRequiredProjectRole(
+      projectRole,
+      verified.user.isSuperAdmin,
+      opts.minRole
+    )
+  ) {
+    return {
+      ok: false,
+      status: 403,
+      error:
+        opts.minRole === "admin"
+          ? "TeamAdmin or SuperAdmin role is required for this Cloud Sync operation."
+          : opts.minRole === "writer"
+            ? "Assignee, TeamAdmin, or SuperAdmin permission is required to push Cloud Sync updates."
+            : "You do not have access permissions for this project.",
+    };
+  }
+
+  return {
+    ok: true,
+    user: verified.user,
+    verifiedActor: verified.user.displayName || verified.user.email,
+  };
 }

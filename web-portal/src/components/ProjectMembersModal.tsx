@@ -3,11 +3,10 @@
 import React, { useMemo, useState } from "react";
 import { Lock } from "lucide-react";
 import {
+  BUILTIN_SUPER_ADMIN_EMAILS,
   canRemoveOrDemoteMember,
-  canRemoveSuperAdmin,
   getInitials,
   inferEmailProviderHint,
-  isBuiltInSuperAdminEmail,
   normalizeEmail,
   type AuthUserSession,
   type GuestShareLinkRecord,
@@ -34,8 +33,8 @@ interface ProjectMembersModalProps {
   }) => Promise<string | null> | string | null;
   onChangeMemberRole: (memberId: string, nextRole: ProjectRole) => Promise<string | null> | string | null;
   onRemoveMember: (memberId: string) => Promise<string | null> | string | null;
-  onAddSuperAdmin: (email: string) => Promise<string | null> | string | null;
-  onRemoveSuperAdmin: (email: string) => Promise<string | null> | string | null;
+  onAddSuperAdmin?: (email: string) => Promise<string | null> | string | null;
+  onRemoveSuperAdmin?: (email: string) => Promise<string | null> | string | null;
   onCreateShareLink: (projectId: string, label: string) => void;
   onRevokeShareLink: (linkId: string) => void;
 }
@@ -52,8 +51,6 @@ export function ProjectMembersModal({
   onInviteMember,
   onChangeMemberRole,
   onRemoveMember,
-  onAddSuperAdmin,
-  onRemoveSuperAdmin,
   onCreateShareLink,
   onRevokeShareLink,
 }: ProjectMembersModalProps) {
@@ -62,7 +59,6 @@ export function ProjectMembersModal({
   const [inviteEmail, setInviteEmail] = useState("");
   const [inviteRole, setInviteRole] = useState<ProjectRole>("Assignee");
   const [inviteDirRole, setInviteDirRole] = useState("Auto match by email");
-  const [newSuperAdminEmail, setNewSuperAdminEmail] = useState("");
   const [newShareLabel, setNewShareLabel] = useState("");
   const [copiedTokenId, setCopiedTokenId] = useState<string | null>(null);
   const [feedbackMsg, setFeedbackMsg] = useState<{ kind: "err" | "ok"; text: string } | null>(null);
@@ -155,49 +151,6 @@ export function ProjectMembersModal({
     if (err) {
       setFeedbackMsg({ kind: "err", text: err });
     }
-  };
-
-  const handleAddSuper = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setFeedbackMsg(null);
-    const clean = normalizeEmail(newSuperAdminEmail);
-    if (!clean || !clean.includes("@")) {
-      setFeedbackMsg({ kind: "err", text: isTH ? "กรุณากรอกอีเมลให้ถูกต้อง" : "Enter a valid email." });
-      return;
-    }
-    const err = await onAddSuperAdmin(clean);
-    if (err) {
-      setFeedbackMsg({ kind: "err", text: err });
-    } else {
-      setNewSuperAdminEmail("");
-      setFeedbackMsg({
-        kind: "ok",
-        text: isTH ? `เพิ่ม Super Admin: ${clean}` : `Added Super Admin: ${clean}`,
-      });
-    }
-  };
-
-  const handleDeleteSuper = async (email: string) => {
-    setFeedbackMsg(null);
-    if (isBuiltInSuperAdminEmail(email)) {
-      setFeedbackMsg({
-        kind: "err",
-        text: isTH
-          ? "บัญชีผู้สร้างระบบหลักทั้ง 3 อีเมลถูกล็อกถาวร ไม่สามารถถอดสิทธิ์ได้"
-          : "System Owner Super Admin is permanently locked and cannot be removed.",
-      });
-      return;
-    }
-    const guard = canRemoveSuperAdmin(superAdminEmails, email);
-    if (!guard.allowed) {
-      setFeedbackMsg({
-        kind: "err",
-        text: isTH ? "ไม่สามารถลบ Super Admin คนสุดท้ายของระบบได้" : guard.reason ?? "Action blocked.",
-      });
-      return;
-    }
-    const err = await onRemoveSuperAdmin(email);
-    if (err) setFeedbackMsg({ kind: "err", text: err });
   };
 
   const handleCopyShareUrl = (link: GuestShareLinkRecord) => {
@@ -534,71 +487,39 @@ export function ProjectMembersModal({
 
           {activeTab === "superadmins" && currentUser.isSuperAdmin && (
             <div className="space-y-3">
-              <div className="rounded-lg border border-bim-gold/40 bg-bim-goldSoft px-3 py-2 text-[11.5px] text-bim-gold">
-                👑{" "}
-                {isTH
-                  ? "แบบ A: เฉพาะ Global Super Admin ที่สร้าง/ลบ Project ใหม่ และแต่งตั้ง Super Admin ท่านอื่นได้ (ระบบป้องกันการลบ Super Admin คนสุดท้าย)"
-                  : "Option A: Only Global Super Admins can create/delete projects or manage other Super Admins (last Super Admin is protected)."}
+              <div className="flex items-start gap-2 rounded-lg border border-bim-gold/40 bg-bim-goldSoft px-3 py-2.5 text-[11.5px] text-bim-gold">
+                <Lock className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+                <span>
+                  {isTH
+                    ? "บัญชี Global Super Admin ถูกล็อกถาวรเฉพาะอีเมลผู้สร้างระบบทั้ง 3 บัญชีเท่านั้น ไม่สามารถเพิ่ม ลบ หรือแก้ไขรายชื่อได้"
+                    : "Global Super Admin access is permanently locked to the 3 system owner accounts and cannot be added, edited, or removed."}
+                </span>
               </div>
 
-              <form
-                onSubmit={(e) => void handleAddSuper(e)}
-                className="flex flex-wrap items-end gap-2 rounded-lg border border-bim-line bg-bim-surfaceAlt p-3"
-              >
-                <div className="min-w-[240px] flex-1">
-                  <label className="mb-1 block text-[10px] font-bold uppercase text-bim-ink2">
-                    {isTH ? "เพิ่มอีเมล SUPER ADMIN ใหม่ (app_admins)" : "ADD GLOBAL SUPER ADMIN EMAIL"}
-                  </label>
-                  <input
-                    type="email"
-                    value={newSuperAdminEmail}
-                    onChange={(e) => setNewSuperAdminEmail(e.target.value)}
-                    placeholder="director@company.co.th"
-                    className="h-8 w-full rounded-md border border-bim-lineStrong bg-bim-surface px-2.5 text-xs text-bim-ink"
-                  />
-                </div>
-                <button
-                  type="submit"
-                  className="h-8 rounded-md bg-bim-brand px-3.5 text-xs font-semibold text-white hover:bg-bim-brandDark"
-                >
-                  + {isTH ? "เพิ่ม Super Admin" : "Add Super Admin"}
-                </button>
-              </form>
-
               <div className="divide-y divide-bim-line rounded-lg border border-bim-line bg-bim-surface">
-                {superAdminEmails.map((em) => {
-                  const lockedOwner = isBuiltInSuperAdminEmail(em);
-                  return (
-                    <div key={em} className="flex items-center justify-between px-3 py-2.5 text-xs">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <span className="rounded-full bg-bim-goldSoft px-2 py-0.5 text-[10px] font-bold text-bim-gold">
-                          Super Admin
-                        </span>
-                        <span className="font-mono font-semibold text-bim-ink">{em}</span>
-                        {lockedOwner && (
-                          <span className="inline-flex items-center gap-1 rounded-full border border-bim-gold/30 bg-bim-goldSoft px-2 py-0.5 text-[10px] font-bold text-bim-gold">
-                            <Lock className="h-2.5 w-2.5" />
-                            <span>{isTH ? "ผู้สร้างระบบ · ล็อกถาวร" : "System Owner · Locked"}</span>
-                          </span>
-                        )}
-                      </div>
-                      {lockedOwner ? (
-                        <span className="inline-flex items-center gap-1 rounded border border-bim-line bg-bim-surfaceAlt px-2 py-1 text-[10.5px] font-semibold text-bim-ink3">
-                          <Lock className="h-3 w-3" />
-                          <span>{isTH ? "ล็อกถาวร" : "Locked"}</span>
-                        </span>
-                      ) : (
-                        <button
-                          type="button"
-                          onClick={() => void handleDeleteSuper(em)}
-                          className="h-7 cursor-pointer rounded border border-bim-danger/30 bg-bim-dangerSoft px-2 text-[11px] font-semibold text-bim-danger"
-                        >
-                          {isTH ? "นำออก" : "Remove"}
-                        </button>
-                      )}
+                {Array.from(
+                  new Set([
+                    ...BUILTIN_SUPER_ADMIN_EMAILS,
+                    ...superAdminEmails.map(normalizeEmail).filter((em) => BUILTIN_SUPER_ADMIN_EMAILS.some((b) => b === em)),
+                  ])
+                ).map((em) => (
+                  <div key={em} className="flex items-center justify-between px-3 py-2.5 text-xs">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="rounded-full bg-bim-goldSoft px-2 py-0.5 text-[10px] font-bold text-bim-gold">
+                        Super Admin
+                      </span>
+                      <span className="font-mono font-semibold text-bim-ink">{em}</span>
+                      <span className="inline-flex items-center gap-1 rounded-full border border-bim-gold/30 bg-bim-goldSoft px-2 py-0.5 text-[10px] font-bold text-bim-gold">
+                        <Lock className="h-2.5 w-2.5" />
+                        <span>{isTH ? "ผู้สร้างระบบ · ล็อกถาวร" : "System Owner · Locked"}</span>
+                      </span>
                     </div>
-                  );
-                })}
+                    <span className="inline-flex items-center gap-1 rounded border border-bim-line bg-bim-surfaceAlt px-2 py-1 text-[10.5px] font-semibold text-bim-ink3">
+                      <Lock className="h-3 w-3" />
+                      <span>{isTH ? "ล็อกถาวร" : "Locked"}</span>
+                    </span>
+                  </div>
+                ))}
               </div>
             </div>
           )}

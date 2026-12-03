@@ -95,15 +95,8 @@ export function parseSuperAdminEmails(raw?: string): string[] {
   return out;
 }
 
-export function getEffectiveSuperAdminEmails(envRaw?: string, dbEmails?: string[]): string[] {
-  const merged = new Set<string>();
-  for (const email of BUILTIN_SUPER_ADMIN_EMAILS) merged.add(normalizeEmail(email));
-  for (const email of parseSuperAdminEmails(envRaw)) merged.add(email);
-  for (const email of dbEmails ?? []) {
-    const clean = normalizeEmail(email);
-    if (clean && clean.includes("@")) merged.add(clean);
-  }
-  return Array.from(merged);
+export function getEffectiveSuperAdminEmails(_envRaw?: string, _dbEmails?: string[]): string[] {
+  return [...BUILTIN_SUPER_ADMIN_EMAILS];
 }
 
 export function inferEmailProviderHint(
@@ -214,27 +207,13 @@ export function canRemoveOrDemoteMember(
 }
 
 export function canRemoveSuperAdmin(
-  superAdminEmails: string[],
-  targetEmail: string
+  _superAdminEmails: string[],
+  _targetEmail: string
 ): { allowed: boolean; reason?: string } {
-  const cleanTarget = normalizeEmail(targetEmail);
-  if (isBuiltInSuperAdminEmail(cleanTarget)) {
-    return {
-      allowed: false,
-      reason: "System Owner Super Admin is permanently locked and cannot be removed.",
-    };
-  }
-  const normalizedList = Array.from(new Set(superAdminEmails.map(normalizeEmail).filter(Boolean)));
-  if (!normalizedList.includes(cleanTarget)) {
-    return { allowed: false, reason: "Super Admin email not found." };
-  }
-  if (normalizedList.length <= 1) {
-    return {
-      allowed: false,
-      reason: "Cannot remove the last Super Admin.",
-    };
-  }
-  return { allowed: true };
+  return {
+    allowed: false,
+    reason: "System Owner Super Admin is permanently locked and cannot be removed.",
+  };
 }
 
 export function filterAccessibleProjects<T extends { id: string }>(

@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { verifyPairingToken } from "@/lib/cloud-sync-store";
+import { authenticateDesktopSyncRequest } from "@/lib/desktop-auth-store";
 
 export const dynamic = "force-dynamic";
 
@@ -24,12 +25,24 @@ export async function GET(req: NextRequest) {
     );
   }
 
+  const desktopAuth = await authenticateDesktopSyncRequest(req, {
+    projectId: verified.token.projectId,
+    minRole: "member",
+  });
+  if (!desktopAuth.ok) {
+    return NextResponse.json(
+      { ok: false, error: desktopAuth.error },
+      { status: desktopAuth.status }
+    );
+  }
+
   return NextResponse.json({
     ok: true,
     mode: verified.mode,
     projectId: verified.token.projectId,
     buildingId: verified.token.buildingId,
     label: verified.token.label,
+    verifiedUser: desktopAuth.user.email,
     serverTimeUtc: new Date().toISOString(),
   });
 }

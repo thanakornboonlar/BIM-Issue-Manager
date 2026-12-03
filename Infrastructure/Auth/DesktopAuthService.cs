@@ -81,6 +81,20 @@ namespace BIMIssueManager.AddIn.Infrastructure.Auth
             }
         }
 
+        public static bool TryGetActiveSessionForPortal(string targetUrl, out DesktopAuthSession session)
+        {
+            if (TryGetActiveSession(out var active)
+                && active != null
+                && active.MatchesPortalOrigin(targetUrl))
+            {
+                session = active;
+                return true;
+            }
+
+            session = null;
+            return false;
+        }
+
         public static DesktopAuthSession GetCurrentSessionSnapshot()
         {
             TryGetActiveSession(out var session);

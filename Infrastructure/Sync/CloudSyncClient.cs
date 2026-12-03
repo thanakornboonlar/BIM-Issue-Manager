@@ -480,7 +480,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
             }
         }
 
-        private static void ApplyAuth(HttpRequestMessage req, string token)
+        internal static void ApplyAuth(HttpRequestMessage req, string token)
         {
             var clean = (token ?? string.Empty).Trim();
             if (!string.IsNullOrEmpty(clean))
@@ -488,7 +488,8 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
                 req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", clean);
             }
 
-            if (DesktopAuthService.TryGetActiveSession(out var session)
+            if (req?.RequestUri != null
+                && DesktopAuthService.TryGetActiveSessionForPortal(req.RequestUri.AbsoluteUri, out var session)
                 && !string.IsNullOrWhiteSpace(session.DesktopToken))
             {
                 req.Headers.TryAddWithoutValidation("X-BIM-Desktop-Token", session.DesktopToken.Trim());

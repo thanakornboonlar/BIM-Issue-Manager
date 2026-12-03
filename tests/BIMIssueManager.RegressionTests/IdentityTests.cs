@@ -5,6 +5,7 @@ using System.Globalization;
 using System.IO;
 using System.IO.Compression;
 using System.Linq;
+using System.Net.Http;
 using BIMIssueManager.AddIn.Domain;
 using BIMIssueManager.AddIn.Infrastructure.Auth;
 using BIMIssueManager.AddIn.Infrastructure.Backup;
@@ -553,6 +554,61 @@ namespace BIMIssueManager.RegressionTests
                 {
                     DesktopAuthService.SetSessionOverrideForTest(null, enableOverride: false);
                     Loc.ApplySettings(prevSettings, persist: false);
+                }
+            });
+            RunPure("DesktopAuthSession origin matching and CloudSyncClient.ApplyAuth portal-origin binding", () =>
+            {
+                // 1. IsSamePortalOrigin normalizes case and default port, rejects scheme/host/port mismatch
+                True(DesktopAuthSession.IsSamePortalOrigin("https://bim.example.com", "HTTPS://BIM.EXAMPLE.COM:443/api/cloud-sync/push"),
+                    "same https origin with explicit :443 should match");
+                True(DesktopAuthSession.IsSamePortalOrigin("http://localhost:3000", "http://localhost:3000/api/cloud-sync/pull"),
+                    "same localhost:3000 origin should match");
+                True(!DesktopAuthSession.IsSamePortalOrigin("https://bim.example.com", "http://bim.example.com/api/cloud-sync/push"),
+                    "scheme mismatch must be rejected");
+                True(!DesktopAuthSession.IsSamePortalOrigin("https://bim.example.com", "https://evil.example.com/api/cloud-sync/push"),
+                    "host mismatch must be rejected");
+                True(!DesktopAuthSession.IsSamePortalOrigin("http://localhost:3000", "http://localhost:3001/api/cloud-sync/push"),
+                    "port mismatch must be rejected");
+
+                // 2. CloudSyncClient.ApplyAuth attaches X-BIM-Desktop-Token ONLY to matching PortalBaseUrl origin
+                var nowUtc = DateTime.UtcNow;
+                DesktopAuthService.SetSessionOverrideForTest(new DesktopAuthSession
+                {
+                    PortalBaseUrl = "https://bim.example.com",
+                    DesktopToken = "bim_desk_secret_123",
+                    Email = "thanakorn.boonlar@gmail.com",
+                    DisplayName = "Thanakorn Boonlar",
+                    IsSuperAdmin = true,
+                    IsLockedOwner = true,
+                    SignedInAtUtc = nowUtc.ToString("O"),
+                    LastVerifiedAtUtc = nowUtc.ToString("O"),
+                    ExpiresAtUtc = nowUtc.AddDays(30).ToString("O")
+                }, enableOverride: true);
+
+                try
+                {
+                    using (var sameReq = new HttpRequestMessage(HttpMethod.Post, "https://bim.example.com/api/cloud-sync/push"))
+                    {
+                        CloudSyncClient.ApplyAuth(sameReq, "pair-tok-1");
+                        True(sameReq.Headers.Contains("Authorization"),
+                            "pairing Authorization header should be attached");
+                        True(sameReq.Headers.TryGetValues("X-BIM-Desktop-Token", out var vals)
+                            && string.Equals(vals.FirstOrDefault(), "bim_desk_secret_123", StringComparison.Ordinal),
+                            "matching portal origin should receive X-BIM-Desktop-Token");
+                    }
+
+                    using (var otherReq = new HttpRequestMessage(HttpMethod.Post, "https://evil.example.com/api/cloud-sync/push"))
+                    {
+                        CloudSyncClient.ApplyAuth(otherReq, "pair-tok-2");
+                        True(otherReq.Headers.Contains("Authorization"),
+                            "pairing Authorization header should still be attached");
+                        True(!otherReq.Headers.Contains("X-BIM-Desktop-Token"),
+                            "different portal origin must NOT receive X-BIM-Desktop-Token");
+                    }
+                }
+                finally
+                {
+                    DesktopAuthService.SetSessionOverrideForTest(null, enableOverride: false);
                 }
             });
         }
