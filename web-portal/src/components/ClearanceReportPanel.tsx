@@ -1,8 +1,11 @@
 "use client";
 
 import React, { useEffect, useMemo, useState } from "react";
+import { Box, Download, FileText, Printer } from "lucide-react";
 import { sortIssues } from "@/lib/issue-permissions";
 import type { BimIssueModel, IssueImageEntry } from "@/lib/types";
+import { Button } from "./ui/Button";
+import { StatusBadge } from "./ui/StatusBadge";
 
 interface ClearanceReportPanelProps {
   lang: "th" | "en";
@@ -11,14 +14,6 @@ interface ClearanceReportPanelProps {
   issues: BimIssueModel[];
   onInspectIssue: (issueId: string) => void;
 }
-
-const REPORT_STATUS_BADGE: Record<string, string> = {
-  Open: "bg-bim-infoSoft text-bim-info",
-  InProgress: "bg-bim-warnSoft text-bim-warn",
-  Pending: "bg-bim-successSoft text-bim-success",
-  InReview: "bg-bim-goldSoft text-bim-gold",
-  Closed: "bg-bim-neutralSoft text-bim-ink2",
-};
 
 interface LightboxState {
   issueDisplayId: string;
@@ -158,24 +153,27 @@ export function ClearanceReportPanel({
   return (
     <div className="flex h-full flex-col overflow-hidden rounded-lg border border-bim-line bg-bim-surface">
       <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-bim-line bg-bim-surfaceAlt px-4 py-2.5 print:hidden">
-        <span className="text-xs font-bold text-bim-ink">
-          📄 {isTH ? "รายงานสรุปประเด็น 3D BIM Issues" : "3D BIM Issues Summary Report"}
+        <span className="inline-flex items-center gap-1.5 text-xs font-bold text-bim-ink">
+          <FileText className="h-4 w-4 text-bim-brand" strokeWidth={2} />
+          <span>{isTH ? "รายงานสรุปประเด็น 3D BIM Issues" : "3D BIM Issues Summary Report"}</span>
         </span>
         <div className="flex items-center gap-2">
-          <button
-            type="button"
+          <Button
+            variant="secondary"
+            size="md"
+            leftIcon={<Download className="h-4 w-4 shrink-0" strokeWidth={1.9} />}
             onClick={handleDownloadCsv}
-            className="h-8 rounded-md border border-bim-lineStrong bg-bim-surface px-3 text-xs font-semibold text-bim-ink hover:bg-bim-surfaceAlt"
           >
-            ⬇ Export CSV
-          </button>
-          <button
-            type="button"
+            Export CSV
+          </Button>
+          <Button
+            variant="primary"
+            size="md"
+            leftIcon={<Printer className="h-4 w-4 shrink-0" strokeWidth={1.9} />}
             onClick={() => window.print()}
-            className="h-8 rounded-md bg-bim-brand px-3 text-xs font-semibold text-white hover:bg-bim-brandDark"
           >
-            🖨 {isTH ? "พิมพ์ / Export PDF" : "Print / PDF"}
-          </button>
+            {isTH ? "พิมพ์ / Export PDF" : "Print / PDF"}
+          </Button>
         </div>
       </div>
 
@@ -200,19 +198,19 @@ export function ClearanceReportPanel({
           <div className="my-4 grid grid-cols-2 gap-3 sm:grid-cols-4">
             <div className="rounded-md border border-bim-line bg-bim-surfaceAlt p-3">
               <div className="text-[10px] font-bold uppercase text-bim-ink3">Total Issues</div>
-              <div className="mt-1 text-xl font-bold text-bim-ink">{issues.length}</div>
+              <div className="mt-1 font-mono text-2xl font-bold tabular-nums text-bim-ink">{issues.length}</div>
             </div>
             <div className="rounded-md border border-bim-line bg-bim-dangerSoft p-3">
               <div className="text-[10px] font-bold uppercase text-bim-danger">Open / Active</div>
-              <div className="mt-1 text-xl font-bold text-bim-danger">{openActiveCount}</div>
+              <div className="mt-1 font-mono text-2xl font-bold tabular-nums text-bim-danger">{openActiveCount}</div>
             </div>
             <div className="rounded-md border border-bim-line bg-bim-goldSoft p-3">
               <div className="text-[10px] font-bold uppercase text-bim-gold">In Review</div>
-              <div className="mt-1 text-xl font-bold text-bim-gold">{inReviewCount}</div>
+              <div className="mt-1 font-mono text-2xl font-bold tabular-nums text-bim-gold">{inReviewCount}</div>
             </div>
             <div className="rounded-md border border-bim-line bg-bim-successSoft p-3">
               <div className="text-[10px] font-bold uppercase text-bim-success">Closed</div>
-              <div className="mt-1 text-xl font-bold text-bim-success">{closedCount}</div>
+              <div className="mt-1 font-mono text-2xl font-bold tabular-nums text-bim-success">{closedCount}</div>
             </div>
           </div>
 
@@ -222,22 +220,20 @@ export function ClearanceReportPanel({
             </h3>
             <table className="w-full border-collapse text-left text-xs">
               <thead>
-                <tr className="bg-[#1E3A5F] text-[11px] font-bold text-white">
-                  <th className="px-3 py-2">ID</th>
-                  <th className="px-3 py-2">{isTH ? "รูปภาพ" : "Snapshot"}</th>
-                  <th className="px-3 py-2">Title</th>
-                  <th className="px-3 py-2">Status</th>
-                  <th className="px-3 py-2">Priority</th>
-                  <th className="px-3 py-2">Level</th>
-                  <th className="px-3 py-2">Assignee</th>
-                  <th className="px-3 py-2 print:hidden">Action</th>
+                <tr className="bg-[#0F172A] text-[11px] font-bold text-white">
+                  <th className="px-3 py-2.5">ID</th>
+                  <th className="px-3 py-2.5">{isTH ? "รูปภาพ" : "Snapshot"}</th>
+                  <th className="px-3 py-2.5">Title</th>
+                  <th className="px-3 py-2.5">Status</th>
+                  <th className="px-3 py-2.5">Priority</th>
+                  <th className="px-3 py-2.5">Level</th>
+                  <th className="px-3 py-2.5">Assignee</th>
+                  <th className="px-3 py-2.5 print:hidden">Action</th>
                 </tr>
               </thead>
               <tbody>
                 {sortedIssues.map((iss, idx) => {
                   const thumbs = pickReportThumbnails(iss.images);
-                  const statusBadgeCls =
-                    REPORT_STATUS_BADGE[iss.status] ?? "bg-bim-neutralSoft text-bim-ink2";
                   return (
                     <tr
                       key={iss.id}
@@ -245,7 +241,7 @@ export function ClearanceReportPanel({
                         idx % 2 === 1 ? "bg-bim-rowAlt" : "bg-bim-surface"
                       }`}
                     >
-                      <td className="whitespace-nowrap border-b border-bim-line px-3 py-2.5 font-bold text-bim-brandDark">
+                      <td className="whitespace-nowrap border-b border-bim-line px-3 py-2.5 font-mono font-bold tabular-nums text-bim-brandDark">
                         {iss.displayId}
                       </td>
                       <td className="border-b border-bim-line px-3 py-2">
@@ -308,21 +304,20 @@ export function ClearanceReportPanel({
                       </td>
                       <td className="border-b border-bim-line px-3 py-2.5 text-bim-ink">{iss.title}</td>
                       <td className="whitespace-nowrap border-b border-bim-line px-3 py-2.5">
-                        <span className={`inline-block rounded-full px-2 py-0.5 text-[10px] font-bold ${statusBadgeCls}`}>
-                          {iss.status}
-                        </span>
+                        <StatusBadge status={iss.status} showDot />
                       </td>
                       <td className="whitespace-nowrap border-b border-bim-line px-3 py-2.5">{iss.priority}</td>
                       <td className="border-b border-bim-line px-3 py-2.5">{iss.level || "—"}</td>
                       <td className="border-b border-bim-line px-3 py-2.5">{iss.assignee || "Unassigned"}</td>
                       <td className="whitespace-nowrap border-b border-bim-line px-3 py-2.5 print:hidden">
-                        <button
-                          type="button"
+                        <Button
+                          variant="secondary"
+                          size="xs"
+                          leftIcon={<Box className="h-3 w-3 shrink-0" strokeWidth={1.9} />}
                           onClick={() => onInspectIssue(iss.id)}
-                          className="rounded border border-bim-lineStrong px-2 py-0.5 text-[11px] font-semibold hover:bg-bim-surfaceAlt"
                         >
                           {isTH ? "ดูใน 3D" : "Inspect in 3D"}
-                        </button>
+                        </Button>
                       </td>
                     </tr>
                   );

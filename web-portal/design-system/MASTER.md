@@ -81,8 +81,10 @@
 2. **100% Lucide SVG Icons (Zero Emojis as UI Icons):**
    - Replace Unicode emojis (`🎯 📍 📸 ✂ 📏`) on interactive buttons/toolbars with `lucide-react` icons (`14px` in `h-7`/`h-8` controls, `16px` in `h-9`/`h-10` controls, `strokeWidth={1.85}`).
 3. **Bilingual Rich Hover Tooltip (`<RichTooltip />`):**
-   - Every toolbar button, split-button, and status switcher exposes a 3-part tooltip (`Title` + `Description` + optional `Shortcut Hint` in TH/EN) instead of raw browser `title="..."`.
-4. **Next.js App Router & Accessibility Checklist:**
+   - Every toolbar button, split-button, and status switcher exposes a 3-part tooltip (`Title` + `Description` + optional `Shortcut Hint` in TH/EN) instead of raw browser `title="..."`, with a **`550ms` hover delay** (`8000ms` auto-hide, immediate dismiss on mouseleave or click).
+4. **Sidebar Floating-Label Dropdowns (`<OutlinedSelect />`):**
+   - Filter & Sort selects inside the left sidebar use a `34px` Material-style notched floating-border label (`Assignee`, `Priority`, `Sort`, `Root Cause`) with a clean `×` quick-clear button when an active filter is applied.
+5. **Next.js App Router & Accessibility Checklist:**
    - Keep `page.tsx` / layout shells as Server Components where feasible; push `'use client'` down to interactive leaf components.
    - All clickable elements carry `cursor-pointer` and `transition-colors duration-150`.
    - Visible keyboard focus rings (`focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-700/40`).

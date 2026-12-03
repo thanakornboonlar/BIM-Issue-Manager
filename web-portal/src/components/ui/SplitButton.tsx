@@ -1,0 +1,131 @@
+"use client";
+
+import React, { useEffect, useRef, useState } from "react";
+import { Check, ChevronDown, X } from "lucide-react";
+
+export interface SplitButtonItem {
+  value: string;
+  label: string;
+  icon?: React.ReactNode;
+}
+
+interface SplitButtonProps {
+  label: string;
+  icon?: React.ReactNode;
+  active?: boolean;
+  items: readonly SplitButtonItem[];
+  selectedValue?: string;
+  onMainClick: () => void;
+  onSelectItem: (value: string) => void;
+  offLabel?: string;
+  onOffClick?: () => void;
+  mainTitle?: string;
+  caretTitle?: string;
+}
+
+export function SplitButton({
+  label,
+  icon,
+  active = false,
+  items,
+  selectedValue,
+  onMainClick,
+  onSelectItem,
+  offLabel,
+  onOffClick,
+  mainTitle,
+  caretTitle,
+}: SplitButtonProps) {
+  const [open, setOpen] = useState(false);
+  const rootRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    const onPointerDown = (e: MouseEvent) => {
+      if (rootRef.current && !rootRef.current.contains(e.target as Node)) {
+        setOpen(false);
+      }
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setOpen(false);
+    };
+    window.addEventListener("mousedown", onPointerDown);
+    window.addEventListener("keydown", onKeyDown);
+    return () => {
+      window.removeEventListener("mousedown", onPointerDown);
+      window.removeEventListener("keydown", onKeyDown);
+    };
+  }, [open]);
+
+  const toneCls = active
+    ? "border-bim-brand bg-bim-brandSoft font-bold text-bim-brandDark"
+    : "border-bim-lineStrong bg-bim-surface font-semibold text-bim-ink2 hover:border-bim-brand hover:bg-bim-surfaceAlt hover:text-bim-ink";
+
+  return (
+    <div ref={rootRef} className="relative inline-flex">
+      <button
+        type="button"
+        onClick={onMainClick}
+        title={mainTitle}
+        className={`inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-l-md border border-r-0 px-2.5 text-xs whitespace-nowrap transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-bim-brand/40 ${toneCls}`}
+      >
+        {icon}
+        <span>{label}</span>
+      </button>
+      <button
+        type="button"
+        onClick={() => setOpen((v) => !v)}
+        title={caretTitle}
+        aria-expanded={open}
+        className={`inline-flex h-8 cursor-pointer items-center justify-center rounded-r-md border px-1.5 transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-bim-brand/40 ${toneCls}`}
+      >
+        <ChevronDown className="h-3.5 w-3.5" strokeWidth={2} />
+      </button>
+
+      {open && (
+        <div className="absolute left-0 top-9 z-40 w-52 overflow-hidden rounded-lg border border-bim-lineStrong bg-white/95 p-1 text-xs shadow-xl backdrop-blur-md">
+          {items.map((item) => {
+            const isSelected = selectedValue === item.value;
+            return (
+              <button
+                key={item.value}
+                type="button"
+                onClick={() => {
+                  onSelectItem(item.value);
+                  setOpen(false);
+                }}
+                className={`flex w-full cursor-pointer items-center justify-between gap-2 rounded-md px-2.5 py-1.5 text-left font-semibold transition-colors ${
+                  isSelected
+                    ? "bg-bim-brandSoft text-bim-brandDark"
+                    : "text-bim-ink hover:bg-bim-surfaceAlt"
+                }`}
+              >
+                <span className="inline-flex items-center gap-1.5 truncate">
+                  {item.icon}
+                  <span className="truncate">{item.label}</span>
+                </span>
+                {isSelected && <Check className="h-3.5 w-3.5 shrink-0" strokeWidth={2.2} />}
+              </button>
+            );
+          })}
+          {offLabel && onOffClick && (
+            <>
+              <div className="my-1 h-px bg-bim-line" />
+              <button
+                type="button"
+                onClick={() => {
+                  onOffClick();
+                  setOpen(false);
+                }}
+                className="flex w-full cursor-pointer items-center gap-1.5 rounded-md px-2.5 py-1.5 text-left font-semibold text-bim-danger transition-colors hover:bg-bim-dangerSoft"
+              >
+                <X className="h-3.5 w-3.5 shrink-0" strokeWidth={2.2} />
+                <span>{offLabel}</span>
+              </button>
+            </>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}

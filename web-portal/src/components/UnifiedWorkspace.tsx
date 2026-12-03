@@ -19,6 +19,18 @@ import {
   type LocalDbStats,
 } from "@/lib/local-db";
 import {
+  Box,
+  Compass,
+  Eye,
+  FileText,
+  Lock,
+  RefreshCw,
+  RotateCcw,
+  Settings,
+} from "lucide-react";
+import { getStatusBadgeClass, ISSUE_STATUS_THEME } from "@/lib/status-theme";
+import { OutlinedSelect } from "./ui/OutlinedSelect";
+import {
   ALL_ISSUE_STATUSES,
   buildUserIdentityTokens,
   canAttachOrReplyOnWeb,
@@ -90,69 +102,6 @@ const TrackAViewport = dynamic(() => import("./TrackAViewport"), {
 interface UnifiedWorkspaceProps {
   supabaseReady: boolean;
 }
-
-const STATUS_BADGE: Record<string, string> = {
-  Open: "bg-bim-infoSoft text-bim-info",
-  Hold: "bg-bim-dangerSoft text-bim-danger",
-  InProgress: "bg-bim-warnSoft text-bim-warn",
-  Pending: "bg-bim-successSoft text-bim-success",
-  InReview: "bg-bim-goldSoft text-bim-gold",
-  "In Review": "bg-bim-goldSoft text-bim-gold",
-  Closed: "bg-bim-neutralSoft text-bim-ink2",
-  Cleared: "bg-bim-neutralSoft text-bim-ink2",
-};
-
-const STATUS_FILTER_PILL_STYLES: Record<
-  "ALL" | IssueStatus,
-  { dot?: string; active: string }
-> = {
-  ALL: {
-    active: "border-bim-brand bg-bim-brandSoft text-bim-brandDark",
-  },
-  Open: {
-    dot: "bg-bim-info",
-    active: "border-bim-info bg-bim-infoSoft text-bim-info",
-  },
-  InProgress: {
-    dot: "bg-bim-warn",
-    active: "border-bim-warn bg-bim-warnSoft text-bim-warn",
-  },
-  Pending: {
-    dot: "bg-bim-success",
-    active: "border-bim-success bg-bim-successSoft text-bim-success",
-  },
-  InReview: {
-    dot: "bg-bim-gold",
-    active: "border-bim-gold bg-bim-goldSoft text-bim-gold",
-  },
-  Closed: {
-    dot: "bg-bim-ink2",
-    active: "border-bim-ink2 bg-bim-neutralSoft text-bim-ink2",
-  },
-};
-
-const STATUS_ACTION_BUTTON_STYLES: Record<IssueStatus, { active: string; hover: string }> = {
-  Open: {
-    active: "border-bim-info bg-bim-info text-white",
-    hover: "hover:border-bim-info hover:bg-bim-infoSoft hover:text-bim-info",
-  },
-  InProgress: {
-    active: "border-bim-warn bg-bim-warn text-white",
-    hover: "hover:border-bim-warn hover:bg-bim-warnSoft hover:text-bim-warn",
-  },
-  Pending: {
-    active: "border-bim-success bg-bim-success text-white",
-    hover: "hover:border-bim-success hover:bg-bim-successSoft hover:text-bim-success",
-  },
-  InReview: {
-    active: "border-bim-gold bg-bim-gold text-white",
-    hover: "hover:border-bim-gold hover:bg-bim-goldSoft hover:text-bim-gold",
-  },
-  Closed: {
-    active: "border-bim-ink2 bg-bim-ink2 text-white",
-    hover: "hover:border-bim-ink2 hover:bg-bim-neutralSoft hover:text-bim-ink",
-  },
-};
 
 const DEFAULT_FEDERATED: FederatedModelEntry[] = [
   {
@@ -2211,7 +2160,7 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
       {/* HEADER BAR — OPTION 1: SINGLE-BAR CLEAN SWITCHER */}
       <header
         ref={headerRef}
-        className="flex min-h-[46px] shrink-0 flex-wrap items-center justify-between gap-2 border-b border-bim-line bg-bim-surface px-3.5 py-1.5 print:hidden"
+        className="flex min-h-[52px] shrink-0 flex-wrap items-center justify-between gap-2 border-b border-bim-line bg-white/90 px-4 py-1.5 backdrop-blur-md print:hidden"
       >
         {/* LEFT: Brand Logo + Unified Project/Building Switcher + Floor Selector */}
         <div className="flex min-w-0 flex-wrap items-center gap-2">
@@ -2222,7 +2171,7 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
               setViewLevel("hub");
             }}
             title={isTH ? "กลับหน้า Project Hub" : "Go to Project Hub"}
-            className="flex h-8 w-8 shrink-0 items-center justify-center rounded-[24%] bg-bim-brand text-base font-bold text-white hover:bg-bim-brandDark"
+            className="flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-[24%] bg-bim-brand text-base font-bold text-white shadow-sm transition-colors hover:bg-bim-brandDark"
           >
             B
           </button>
@@ -2256,7 +2205,7 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
                   type="button"
                   onClick={() => toggleHeaderPopover("switcher")}
                   title={isTH ? "สลับอาคาร หรือกลับหน้าโครงการทั้งหมด" : "Switch building or open Project Hub"}
-                  className="flex h-8 max-w-[290px] items-center gap-1.5 rounded-md border border-bim-lineStrong bg-bim-surface px-2.5 text-xs hover:border-bim-brand hover:bg-bim-surfaceAlt"
+                  className="flex h-9 max-w-[290px] cursor-pointer items-center gap-1.5 rounded-md border border-bim-lineStrong bg-bim-surface px-2.5 text-xs transition-colors hover:border-bim-brand hover:bg-bim-surfaceAlt"
                 >
                   <span className="shrink-0 font-bold text-bim-brandDark">{activeProject.projectCode}</span>
                   <span className="shrink-0 text-bim-ink3">/</span>
@@ -2340,7 +2289,7 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
                 value={floorId}
                 onChange={(e) => setFloorId(e.target.value)}
                 aria-label={isTH ? "เลือกชั้น" : "Select Level"}
-                className="h-8 max-w-[165px] rounded-md border border-bim-lineStrong bg-bim-surfaceAlt px-2 text-xs font-semibold text-bim-ink focus:border-bim-brand focus:outline-none"
+                className="h-9 max-w-[165px] cursor-pointer rounded-md border border-bim-lineStrong bg-bim-surfaceAlt px-2 text-xs font-semibold text-bim-ink focus:border-bim-brand focus:outline-none"
               >
                 {isImported || floors.length === 0 ? (
                   <>
@@ -2379,14 +2328,15 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
                     setSyncError("");
                     setWsTab("setup");
                   }}
-                  className={`flex h-7 items-center gap-1 rounded-md px-2.5 text-xs font-semibold ${
+                  className={`flex h-8 cursor-pointer items-center gap-1.5 rounded-md px-2.5 text-xs font-semibold transition-colors ${
                     wsTab === "setup"
                       ? "border border-[#B7D4F5] bg-bim-surface font-bold text-bim-brandDark shadow-sm"
                       : "text-bim-warn hover:bg-bim-surface/70"
                   }`}
                 >
-                  <span>🧭 {isTH ? "ตั้งค่า" : "Setup"}</span>
-                  <span className="rounded-full bg-bim-warnSoft px-1.5 py-0.2 text-[9.5px] font-bold text-bim-warn">
+                  <Compass className="h-3.5 w-3.5 shrink-0" strokeWidth={1.9} />
+                  <span>{isTH ? "ตั้งค่า" : "Setup"}</span>
+                  <span className="rounded-full bg-bim-warnSoft px-1.5 py-0.5 text-[9.5px] font-bold text-bim-warn">
                     {activeBuildingGates.maxUnlockedStep}/4
                   </span>
                 </button>
@@ -2394,13 +2344,13 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
 
               {(
                 [
-                  ["view3d", isTH ? "🧊 3D & ประเด็น" : "🧊 3D & Issues", true],
-                  ["report", isTH ? "📄 รายงาน" : "📄 Report", true],
-                  ["sync", isTH ? "🔄 ซิงก์" : "🔄 Sync", isProjectAdmin || wsTab === "sync"],
+                  ["view3d", isTH ? "3D & ประเด็น" : "3D & Issues", Box, true],
+                  ["report", isTH ? "รายงาน" : "Report", FileText, true],
+                  ["sync", isTH ? "ซิงก์" : "Sync", RefreshCw, isProjectAdmin || wsTab === "sync"],
                 ] as const
               )
-                .filter(([, , show]) => show)
-                .map(([key, label]) => {
+                .filter(([, , , show]) => show)
+                .map(([key, label, TabIcon]) => {
                   const lockedByWizard = Boolean(activeBuildingGates && !activeBuildingGates.isWorkspaceUnlocked);
                   const active = wsTab === key;
                   return (
@@ -2427,15 +2377,20 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
                             : "Locked until Setup Wizard finishes"
                           : undefined
                       }
-                      className={`flex h-7 items-center gap-1.5 rounded-md px-2.5 text-xs transition-colors ${
+                      className={`flex h-8 items-center gap-1.5 rounded-md px-2.5 text-xs transition-colors ${
                         active
-                          ? "border border-[#B7D4F5] bg-bim-surface font-bold text-bim-brandDark shadow-sm"
+                          ? "cursor-pointer border border-[#B7D4F5] bg-bim-surface font-bold text-bim-brandDark shadow-sm"
                           : lockedByWizard
                             ? "cursor-not-allowed text-bim-ink3 opacity-60"
-                            : "font-semibold text-bim-ink2 hover:bg-bim-surface/70 hover:text-bim-ink"
+                            : "cursor-pointer font-semibold text-bim-ink2 hover:bg-bim-surface/70 hover:text-bim-ink"
                       }`}
                     >
-                      <span>{lockedByWizard ? `🔒 ${label}` : label}</span>
+                      {lockedByWizard ? (
+                        <Lock className="h-3.5 w-3.5 shrink-0" strokeWidth={1.9} />
+                      ) : (
+                        <TabIcon className="h-3.5 w-3.5 shrink-0" strokeWidth={1.9} />
+                      )}
+                      <span>{label}</span>
                       {key === "sync" && !lockedByWizard && (
                         <span
                           className={`h-1.5 w-1.5 rounded-full ${
@@ -2456,13 +2411,13 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
                   setWsTab("setup");
                 }}
                 title={isTH ? "Setup Wizard (ตั้งค่าอาคาร / อัปโหลด IFC)" : "Setup Wizard (Building & IFC Config)"}
-                className={`flex h-8 w-8 items-center justify-center rounded-md border text-xs transition-colors ${
+                className={`flex h-8 w-8 cursor-pointer items-center justify-center rounded-md border text-xs transition-colors ${
                   wsTab === "setup"
                     ? "border-bim-brand bg-bim-brandSoft text-bim-brandDark"
                     : "border-bim-lineStrong bg-bim-surface text-bim-ink2 hover:border-bim-brand hover:text-bim-ink"
                 }`}
               >
-                ⚙️
+                <Settings className="h-4 w-4" strokeWidth={1.9} />
               </button>
             )}
           </nav>
@@ -2471,8 +2426,9 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
         {/* RIGHT: Compact Status/DB + Bell + Lang + Unified User Profile */}
         <div className="flex items-center gap-1.5">
           {isReadOnly ? (
-            <span className="inline-flex h-8 items-center rounded-full border border-bim-warn/30 bg-bim-warnSoft px-2.5 text-[11px] font-bold text-bim-warn">
-              👁 Read-Only
+            <span className="inline-flex h-8 items-center gap-1.5 rounded-full border border-bim-warn/30 bg-bim-warnSoft px-2.5 text-[11px] font-bold text-bim-warn">
+              <Eye className="h-3.5 w-3.5" strokeWidth={2} />
+              <span>Read-Only</span>
             </span>
           ) : supabaseReady ? (
             <button
@@ -2933,9 +2889,10 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
                       <button
                         type="button"
                         onClick={handleResetIssueFilters}
-                        className="text-[10px] font-bold text-bim-brand hover:underline"
+                        className="inline-flex cursor-pointer items-center gap-1 text-[10.5px] font-bold text-bim-brand hover:underline"
                       >
-                        ↺ {isTH ? "ล้างตัวกรอง" : "Reset"}
+                        <RotateCcw className="h-3 w-3" strokeWidth={2} />
+                        <span>{isTH ? "ล้างตัวกรอง" : "Reset"}</span>
                       </button>
                     )}
                     <span className="max-w-[110px] truncate rounded-full bg-bim-brandSoft px-1.5 py-0.5 text-[9.5px] font-bold text-bim-brandDark">
@@ -2948,12 +2905,12 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
                   value={searchQuery}
                   onChange={(e) => setSearchQuery(e.target.value)}
                   placeholder={isTH ? "ค้นหา ID, หัวข้อ, ผู้รับผิดชอบ..." : "Search ID, title, assignee..."}
-                  className="h-7 w-full rounded border border-bim-lineStrong bg-bim-surface px-2 text-xs text-bim-ink focus:border-bim-brand focus:outline-none"
+                  className="h-8 w-full rounded-md border border-bim-lineStrong bg-bim-surface px-2.5 text-xs text-bim-ink focus:border-bim-brand focus:outline-none"
                 />
 
                 {/* Group 1: View */}
                 <div className="mt-2">
-                  <div className="mb-1 text-[9px] font-bold uppercase tracking-wider text-bim-ink3">
+                  <div className="mb-1 text-[9.5px] font-bold uppercase tracking-wider text-bim-ink3">
                     {isTH ? "มุมมอง" : "View"}
                   </div>
                   <div className="grid grid-cols-2 gap-1">
@@ -2971,7 +2928,7 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
                           key={key}
                           type="button"
                           onClick={() => setQuickView(key)}
-                          className={`flex items-center justify-between rounded-md border px-2 py-1 text-[10px] font-bold transition-colors ${
+                          className={`flex min-h-[30px] cursor-pointer items-center justify-between rounded-md border px-2 py-1 text-[11px] font-bold transition-colors ${
                             active
                               ? key === "overdue"
                                 ? "border-bim-danger bg-bim-danger text-white"
@@ -2981,7 +2938,7 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
                         >
                           <span className="truncate">{label}</span>
                           <span
-                            className={`ml-1 shrink-0 rounded px-1 text-[9px] font-bold ${
+                            className={`ml-1 shrink-0 rounded px-1 font-mono text-[9.5px] font-bold ${
                               active ? "bg-white/20 text-white" : "bg-bim-neutralSoft text-bim-ink2"
                             }`}
                           >
@@ -2995,27 +2952,30 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
 
                 {/* Group 2: Status */}
                 <div className="mt-2 border-t border-bim-line pt-1.5">
-                  <div className="mb-1 text-[9px] font-bold uppercase tracking-wider text-bim-ink3">
+                  <div className="mb-1 text-[9.5px] font-bold uppercase tracking-wider text-bim-ink3">
                     {isTH ? "สถานะ" : "Status"}
                   </div>
                   <div className="flex flex-wrap gap-1">
                     {(["ALL", ...ALL_ISSUE_STATUSES] as const).map((st) => {
-                      const pillStyle = STATUS_FILTER_PILL_STYLES[st];
                       const active = statusFilter === st;
+                      const stTheme = st === "ALL" ? null : ISSUE_STATUS_THEME[st];
+                      const activeCls = stTheme
+                        ? stTheme.pillActiveClass
+                        : "border-bim-brand bg-bim-brandSoft text-bim-brandDark";
                       return (
                         <button
                           key={st}
                           type="button"
                           onClick={() => setStatusFilter(st)}
-                          className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[9.5px] font-bold transition-colors ${
+                          className={`inline-flex cursor-pointer items-center gap-1 rounded-full border px-2 py-1 text-[10.5px] font-bold transition-colors ${
                             active
-                              ? pillStyle.active
+                              ? activeCls
                               : "border-bim-lineStrong bg-bim-surface text-bim-ink2 hover:bg-bim-surfaceAlt"
                           }`}
                         >
-                          {pillStyle.dot && <span className={`h-1.5 w-1.5 rounded-full ${pillStyle.dot}`} />}
+                          {stTheme && <span className={`h-1.5 w-1.5 rounded-full ${stTheme.dotClass}`} />}
                           <span>{st === "ALL" ? (isTH ? "ทั้งหมด" : "All") : st}</span>
-                          <span className="opacity-75">({statusCounts[st]})</span>
+                          <span className="font-mono opacity-75">({statusCounts[st]})</span>
                         </button>
                       );
                     })}
@@ -3024,72 +2984,64 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
 
                 {/* Group 3: Filter & Sort */}
                 <div className="mt-2 border-t border-bim-line pt-1.5">
-                  <div className="mb-1 text-[9px] font-bold uppercase tracking-wider text-bim-ink3">
+                  <div className="mb-1 text-[9.5px] font-bold uppercase tracking-wider text-bim-ink3">
                     {isTH ? "ตัวกรอง & เรียงลำดับ" : "Filter & Sort"}
                   </div>
-                  <div className="grid grid-cols-2 gap-1">
-                    <select
+                  <div className="grid grid-cols-2 gap-1.5">
+                    <OutlinedSelect
+                      label={isTH ? "ผู้รับผิดชอบ" : "Assignee"}
+                      ariaLabel="Filter by Assignee"
                       value={assigneeFilter}
-                      onChange={(e) => setAssigneeFilter(e.target.value)}
-                      aria-label="Filter by Assignee"
-                      className={`h-6 rounded border px-1.5 text-[10px] font-semibold focus:border-bim-brand focus:outline-none ${
-                        assigneeFilter !== "ALL"
-                          ? "border-bim-brand bg-bim-brandSoft/50 text-bim-brandDark"
-                          : "border-bim-lineStrong bg-bim-surface text-bim-ink"
-                      }`}
-                    >
-                      <option value="ALL">{isTH ? "👤 ผู้รับผิดชอบ: ทั้งหมด" : "👤 Assignee: All"}</option>
-                      {assigneeOptions.map((a) => (
-                        <option key={a} value={a}>
-                          {a}
-                        </option>
-                      ))}
-                    </select>
-                    <select
+                      onChange={setAssigneeFilter}
+                      active={assigneeFilter !== "ALL"}
+                      clearable
+                      onClear={() => setAssigneeFilter("ALL")}
+                      options={[
+                        { value: "ALL", label: isTH ? "ทั้งหมด" : "All" },
+                        ...assigneeOptions.map((a) => ({ value: a, label: a })),
+                      ]}
+                    />
+                    <OutlinedSelect
+                      label={isTH ? "ความสำคัญ" : "Priority"}
+                      ariaLabel="Filter by Priority"
                       value={priorityFilter}
-                      onChange={(e) => setPriorityFilter(e.target.value as "ALL" | IssuePriority)}
-                      aria-label="Filter by Priority"
-                      className={`h-6 rounded border px-1.5 text-[10px] font-semibold focus:border-bim-brand focus:outline-none ${
-                        priorityFilter !== "ALL"
-                          ? "border-bim-brand bg-bim-brandSoft/50 text-bim-brandDark"
-                          : "border-bim-lineStrong bg-bim-surface text-bim-ink"
-                      }`}
-                    >
-                      <option value="ALL">{isTH ? "⚑ ความสำคัญ: ทั้งหมด" : "⚑ Priority: All"}</option>
-                      {(["Critical", "High", "Normal", "Low"] as const).map((pr) => (
-                        <option key={pr} value={pr}>
-                          {pr}
-                        </option>
-                      ))}
-                    </select>
-                    <select
+                      onChange={(v) => setPriorityFilter(v as "ALL" | IssuePriority)}
+                      active={priorityFilter !== "ALL"}
+                      clearable
+                      onClear={() => setPriorityFilter("ALL")}
+                      options={[
+                        { value: "ALL", label: isTH ? "ทั้งหมด" : "All" },
+                        ...(["Critical", "High", "Normal", "Low"] as const).map((pr) => ({
+                          value: pr,
+                          label: pr,
+                        })),
+                      ]}
+                    />
+                    <OutlinedSelect
+                      label={isTH ? "เรียงตาม (Sort)" : "Sort"}
+                      ariaLabel="Sort Issues"
                       value={sortMode}
-                      onChange={(e) => setSortMode(e.target.value as IssueSortMode)}
-                      aria-label="Sort Issues"
-                      className="h-6 rounded border border-bim-lineStrong bg-bim-surface px-1.5 text-[10px] font-semibold text-bim-ink focus:border-bim-brand focus:outline-none"
-                    >
-                      <option value="issueNo">{isTH ? "⇅ เรียง: Issue No." : "⇅ Sort: Issue No."}</option>
-                      <option value="updated">{isTH ? "⇅ เรียง: อัปเดตล่าสุด" : "⇅ Sort: Updated"}</option>
-                      <option value="due">{isTH ? "⇅ เรียง: Due ใกล้สุด" : "⇅ Sort: Due Date"}</option>
-                      <option value="priority">{isTH ? "⇅ เรียง: Priority สูง" : "⇅ Sort: Priority"}</option>
-                    </select>
-                    <select
+                      onChange={(v) => setSortMode(v as IssueSortMode)}
+                      options={[
+                        { value: "issueNo", label: "Issue No." },
+                        { value: "updated", label: isTH ? "อัปเดตล่าสุด" : "Updated" },
+                        { value: "due", label: isTH ? "Due ใกล้สุด" : "Due Date" },
+                        { value: "priority", label: isTH ? "Priority สูง" : "Priority" },
+                      ]}
+                    />
+                    <OutlinedSelect
+                      label={isTH ? "สาเหตุ" : "Root Cause"}
+                      ariaLabel="Filter by Root Cause"
                       value={rootCauseFilter}
-                      onChange={(e) => setRootCauseFilter(e.target.value)}
-                      aria-label="Filter by Root Cause"
-                      className={`h-6 rounded border px-1.5 text-[10px] font-semibold focus:border-bim-brand focus:outline-none ${
-                        rootCauseFilter !== "ALL"
-                          ? "border-bim-brand bg-bim-brandSoft/50 text-bim-brandDark"
-                          : "border-bim-lineStrong bg-bim-surface text-bim-ink"
-                      }`}
-                    >
-                      <option value="ALL">{isTH ? "🔍 สาเหตุ: ทั้งหมด" : "🔍 Root Cause: All"}</option>
-                      {rootCauseOptions.map((rc) => (
-                        <option key={rc} value={rc}>
-                          {rc}
-                        </option>
-                      ))}
-                    </select>
+                      onChange={setRootCauseFilter}
+                      active={rootCauseFilter !== "ALL"}
+                      clearable
+                      onClear={() => setRootCauseFilter("ALL")}
+                      options={[
+                        { value: "ALL", label: isTH ? "ทั้งหมด" : "All" },
+                        ...rootCauseOptions.map((rc) => ({ value: rc, label: rc })),
+                      ]}
+                    />
                   </div>
                 </div>
               </div>
@@ -3115,7 +3067,7 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
                       >
                         <div className="flex items-center justify-between gap-1.5">
                           <div className="flex items-center gap-1">
-                            <span className="text-[11px] font-bold text-bim-brandDark">
+                            <span className="font-mono text-[11px] font-bold tabular-nums text-bim-brandDark">
                               {iss.displayId || iss.id.slice(0, 8)}
                             </span>
                             {pRole === "Assignee" && (
@@ -3135,9 +3087,7 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
                             )}
                           </div>
                           <span
-                            className={`rounded-full px-1.5 py-0.5 text-[9.5px] font-bold ${
-                              STATUS_BADGE[iss.status] ?? "bg-bim-neutralSoft text-bim-ink2"
-                            }`}
+                            className={`rounded-full px-1.5 py-0.5 text-[9.5px] font-bold ${getStatusBadgeClass(iss.status)}`}
                           >
                             {iss.status}
                           </span>
@@ -3198,9 +3148,7 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
                 </span>
                 {selectedIssue && (
                   <span
-                    className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
-                      STATUS_BADGE[selectedIssue.status] ?? "bg-bim-neutralSoft text-bim-ink2"
-                    }`}
+                    className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${getStatusBadgeClass(selectedIssue.status)}`}
                   >
                     {selectedIssue.status}
                   </span>
@@ -3213,7 +3161,7 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
                     <div>
                       <div className="mb-1 flex flex-wrap items-center justify-between gap-1.5">
                         <div className="flex items-center gap-1.5">
-                          <span className="rounded-full bg-bim-brandSoft px-2 py-0.5 text-[10px] font-bold text-bim-brandDark">
+                          <span className="rounded-full bg-bim-brandSoft px-2 py-0.5 font-mono text-[10px] font-bold tabular-nums text-bim-brandDark">
                             {selectedIssue.displayId}
                           </span>
                           {selectedIssue.level && (
@@ -3310,18 +3258,18 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
                               <div className="grid grid-cols-5 gap-1">
                                 {ALL_ISSUE_STATUSES.map((st) => {
                                   const isCur = selectedIssue.status === st;
-                                  const stStyle = STATUS_ACTION_BUTTON_STYLES[st];
+                                  const stTheme = ISSUE_STATUS_THEME[st];
                                   return (
                                     <button
                                       key={st}
                                       type="button"
                                       disabled={!canChangeStatus}
                                       onClick={() => handleChangeIssueStatus(selectedIssue.id, st)}
-                                      className={`rounded border px-1 py-1 text-[9.5px] font-bold transition-colors ${
+                                      className={`h-9 rounded-md border px-1 text-[10.5px] font-bold transition-colors ${
                                         isCur
-                                          ? stStyle.active
+                                          ? stTheme.actionActiveClass
                                           : canChangeStatus
-                                            ? `border-bim-lineStrong bg-bim-surface text-bim-ink2 ${stStyle.hover}`
+                                            ? `cursor-pointer border-bim-lineStrong bg-bim-surface text-bim-ink2 ${stTheme.actionHoverClass}`
                                             : "cursor-not-allowed border-bim-line bg-bim-surfaceAlt text-bim-ink3 opacity-55"
                                       }`}
                                     >

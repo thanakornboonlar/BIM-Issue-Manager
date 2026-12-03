@@ -178,6 +178,7 @@ const setupWizardLogic = loadTsModule("src/lib/setup-wizard-logic.ts", { "./type
 const ifcMeshBatcher = loadTsModule("src/lib/ifc-mesh-batcher.ts");
 const elementRefsHelper = loadTsModule("src/lib/element-refs.ts", { "./types": {} });
 const issuePermissions = loadTsModule("src/lib/issue-permissions.ts", { "./types": {} });
+const statusThemeHelper = loadTsModule("src/lib/status-theme.ts", { "./types": {} });
 const cloudSyncShared = loadTsModule("src/lib/cloud-sync-shared.ts");
 const cloudSyncStore = loadTsModule("src/lib/cloud-sync-store.ts", {
   "./supabase": { createServiceSupabase: () => null },
@@ -1590,6 +1591,34 @@ test("element-refs classifies Primary/SideA/ClashA (Red) vs Secondary/SideB/Clas
   ]);
   assert.deepEqual(Array.from(singleModelPrimary.sideAIds), ["111", "333"]);
   assert.deepEqual(Array.from(singleModelPrimary.sideBIds), []);
+});
+
+test("status-theme defines all 5 IssueStatus & 4 IssuePriority entries and resolves legacy badges", () => {
+  const statuses = ["Open", "InProgress", "Pending", "InReview", "Closed"];
+  for (const st of statuses) {
+    const entry = statusThemeHelper.ISSUE_STATUS_THEME[st];
+    assert.ok(entry, `Missing ISSUE_STATUS_THEME entry for ${st}`);
+    assert.ok(entry.dotClass.length > 0);
+    assert.ok(entry.badgeClass.length > 0);
+    assert.ok(entry.pillActiveClass.length > 0);
+    assert.ok(entry.actionActiveClass.length > 0);
+    assert.ok(entry.actionHoverClass.length > 0);
+    assert.equal(statusThemeHelper.getStatusBadgeClass(st), entry.badgeClass);
+  }
+
+  for (const pr of ["Critical", "High", "Normal", "Low"]) {
+    assert.ok(statusThemeHelper.ISSUE_PRIORITY_THEME[pr]?.badgeClass);
+  }
+
+  assert.equal(
+    statusThemeHelper.getStatusBadgeClass("In Review"),
+    statusThemeHelper.ISSUE_STATUS_THEME.InReview.badgeClass
+  );
+  assert.equal(
+    statusThemeHelper.getStatusBadgeClass("Cleared"),
+    statusThemeHelper.ISSUE_STATUS_THEME.Closed.badgeClass
+  );
+  assert.ok(statusThemeHelper.getStatusBadgeClass("Unknown").includes("bg-bim-neutralSoft"));
 });
 
 

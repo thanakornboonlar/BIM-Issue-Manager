@@ -26,7 +26,29 @@ import {
   threeMatrixInverseToCss3d,
   type Vec3,
 } from "@/lib/viewcube-math";
+import {
+  Box,
+  Camera,
+  Compass,
+  Crosshair,
+  Database,
+  Eye,
+  EyeOff,
+  Grid3x3,
+  Layers,
+  MapPin,
+  Maximize2,
+  RotateCcw,
+  Ruler,
+  Scissors,
+  Upload,
+  Video,
+  X,
+} from "lucide-react";
 import { ViewCubeOverlay } from "./ViewCubeOverlay";
+import { Button, getButtonClasses } from "./ui/Button";
+import { RichTooltip } from "./ui/RichTooltip";
+import { SplitButton } from "./ui/SplitButton";
 import { splitIssueRefIdsBySide } from "@/lib/element-refs";
 import type {
   BimIssueModel,
@@ -229,11 +251,9 @@ export default function TrackAViewport({
     FP: true,
   });
   const [sectionBoxMode, setSectionBoxMode] = useState<"off" | "1.5m" | "3m" | "5m" | "fit">("off");
-  const [sectionBoxMenuOpen, setSectionBoxMenuOpen] = useState(false);
   const sectionBoxOn = sectionBoxMode !== "off";
   const [highlightClashOn, setHighlightClashOn] = useState(true);
   const [isolateMode, setIsolateMode] = useState<"off" | "dim" | "hide">("off");
-  const [isolateMenuOpen, setIsolateMenuOpen] = useState(false);
   const isolateOn = isolateMode !== "off";
   const [measureOn, setMeasureOn] = useState(false);
   const [measurePts, setMeasurePts] = useState<THREE.Vector3[]>([]);
@@ -400,9 +420,7 @@ export default function TrackAViewport({
     setMeasureDistM(null);
     setMeasureOn(false);
     setIsolateMode("off");
-    setIsolateMenuOpen(false);
     setSectionBoxMode("off");
-    setSectionBoxMenuOpen(false);
     setHiddenElementKeys([]);
     setPickedElement(null);
     selectedMeshCenterRef.current = null;
@@ -2080,10 +2098,11 @@ export default function TrackAViewport({
       {/* Toolbar */}
       <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-bim-line bg-bim-surfaceAlt px-3 py-2">
         <div className="flex flex-wrap items-center gap-1.5">
-          <span className="text-xs font-bold text-bim-ink">
-            🧊 {isTH ? "โมเดล 3D Track A (.ifc / .frag)" : "3D Track A (.ifc / .frag)"}
+          <span className="inline-flex items-center gap-1.5 text-xs font-bold text-bim-ink">
+            <Box className="h-4 w-4 text-bim-brand" strokeWidth={2} />
+            <span>{isTH ? "โมเดล 3D Track A (.ifc / .frag)" : "3D Track A (.ifc / .frag)"}</span>
           </span>
-          <span className="rounded-full bg-bim-successSoft px-2 py-0.5 text-[10px] font-bold text-bim-success">
+          <span className="rounded-full bg-bim-successSoft px-2 py-0.5 font-mono text-[10px] font-bold text-bim-success">
             WebGL2 $0
           </span>
           {loadingMsg && (
@@ -2095,253 +2114,254 @@ export default function TrackAViewport({
 
         <div className="flex flex-wrap items-center gap-1.5">
           {!isReadOnly && (
-            <label className="inline-flex h-7 cursor-pointer items-center gap-1 rounded border border-bim-lineStrong bg-bim-surface px-2 text-[11px] font-semibold text-bim-ink hover:bg-bim-surfaceAlt">
-              📦 {isTH ? "เปิดไฟล์ .ifc / .bimfrag" : "Load .ifc / .bimfrag"}
-              <input type="file" accept=".ifc,.bimfrag,.zip" className="hidden" onChange={handleUploadIfcOrFrag} />
-            </label>
-          )}
-          <div className="relative inline-flex">
-            <button
-              type="button"
-              onClick={() => setSectionBoxMode((m) => (m === "off" ? "3m" : "off"))}
-              title={isTH ? "สลับ Section Box (B)" : "Toggle Section Box (B)"}
-              className={`h-7 rounded-l border border-r-0 px-2 text-[11px] font-semibold ${
-                sectionBoxOn
-                  ? "border-bim-brand bg-bim-brandSoft text-bim-brandDark"
-                  : "border-bim-lineStrong bg-bim-surface text-bim-ink2"
-              }`}
-            >
-              ✂ Section{sectionBoxOn ? `: ${sectionBoxMode === "fit" ? "Fit" : "±" + sectionBoxMode}` : " (B)"}
-            </button>
-            <button
-              type="button"
-              onClick={() => setSectionBoxMenuOpen((v) => !v)}
-              title={isTH ? "เลือกระยะ Section Box" : "Choose Section Box Extent"}
-              className={`h-7 rounded-r border px-1.5 text-[10px] font-bold ${
-                sectionBoxOn
-                  ? "border-bim-brand bg-bim-brandSoft text-bim-brandDark"
-                  : "border-bim-lineStrong bg-bim-surface text-bim-ink2"
-              }`}
-            >
-              ▾
-            </button>
-            {sectionBoxMenuOpen && (
-              <div className="absolute left-0 top-8 z-40 w-48 overflow-hidden rounded-lg border border-bim-lineStrong bg-bim-surface p-1 text-[11px] shadow-lg">
-                {(
-                  [
-                    ["1.5m", isTH ? "✂ แคบรอบจุดชน (±1.5 m)" : "✂ Tight Box (±1.5 m)"],
-                    ["3m", isTH ? "✂ มาตรฐาน (±3.0 m)" : "✂ Standard Box (±3.0 m)"],
-                    ["5m", isTH ? "✂ บริบทรอบห้อง (±5.0 m)" : "✂ Wide Context (±5.0 m)"],
-                    ["fit", isTH ? "📦 ครอบพอดีชิ้นงาน (Fit)" : "📦 Fit Issue Elements"],
-                  ] as const
-                ).map(([mode, lbl]) => (
-                  <button
-                    key={mode}
-                    type="button"
-                    onClick={() => {
-                      setSectionBoxMode(mode);
-                      setSectionBoxMenuOpen(false);
-                    }}
-                    className={`flex w-full items-center justify-between rounded px-2 py-1 text-left font-semibold ${
-                      sectionBoxMode === mode
-                        ? "bg-bim-brandSoft text-bim-brandDark"
-                        : "text-bim-ink hover:bg-bim-surfaceAlt"
-                    }`}
-                  >
-                    <span>{lbl}</span>
-                    {sectionBoxMode === mode && <span>✓</span>}
-                  </button>
-                ))}
-                <div className="my-1 h-px bg-bim-line" />
-                <button
-                  type="button"
-                  onClick={() => {
-                    setSectionBoxMode("off");
-                    setSectionBoxMenuOpen(false);
-                  }}
-                  className="flex w-full items-center rounded px-2 py-1 text-left font-semibold text-bim-danger hover:bg-bim-dangerSoft"
-                >
-                  ✕ {isTH ? "ปิด Section Box" : "Turn Off Section Box"}
-                </button>
-              </div>
-            )}
-          </div>
-          <button
-            type="button"
-            onClick={() => setHighlightClashOn((v) => !v)}
-            title={
-              isTH
-                ? "ไฮไลต์ชิ้นงานคู่ชน Side A (แดง) / Side B (เขียว) อัตโนมัติ (H)"
-                : "Auto-Highlight Issue Elements: Side A (Red) / Side B (Green) (H)"
-            }
-            className={`inline-flex h-7 items-center gap-1 rounded border px-2 text-[11px] font-semibold ${
-              highlightClashOn
-                ? "border-bim-brand bg-bim-brandSoft text-bim-brandDark"
-                : "border-bim-lineStrong bg-bim-surface text-bim-ink2"
-            }`}
-          >
-            <span>🎨 {isTH ? "ไฮไลต์" : "Highlight"} (H)</span>
-            {highlightClashOn && (
-              <span className="inline-flex items-center gap-0.5">
-                <span className="h-2 w-2 rounded-full bg-[#DC2626]" />
-                <span className="h-2 w-2 rounded-full bg-[#16A34A]" />
-              </span>
-            )}
-          </button>
-
-          <div className="relative inline-flex">
-            <button
-              type="button"
-              onClick={() => setIsolateMode((m) => (m === "off" ? "dim" : "off"))}
-              title={
+            <RichTooltip
+              title={isTH ? "โหลดไฟล์โมเดล 3D (.ifc / .bimfrag)" : "Load 3D Model (.ifc / .bimfrag)"}
+              description={
                 isTH
-                  ? "Isolate ชิ้นงานที่เกี่ยวข้อง: Dim (โปร่งแสง) / Hide (ซ่อนชิ้นอื่น) (I / Reset: Esc)"
-                  : "Isolate Issue Elements: Dim / Hide Others (I / Reset: Esc)"
+                  ? "อัปโหลดและสตรีมไฟล์ IFC หรือแคช .bimfrag เข้าสู่พื้นที่ทำงาน"
+                  : "Upload and stream IFC geometry or .bimfrag cache into the 3D scene."
               }
-              className={`h-7 rounded-l border border-r-0 px-2 text-[11px] font-semibold ${
-                isolateOn
-                  ? "border-bim-brand bg-bim-brandSoft text-bim-brandDark"
-                  : "border-bim-lineStrong bg-bim-surface text-bim-ink2"
-              }`}
             >
-              🎯 Isolate{isolateOn ? (isolateMode === "hide" ? ": Hide" : ": Dim") : " (I)"}
-            </button>
-            <button
-              type="button"
-              onClick={() => setIsolateMenuOpen((v) => !v)}
-              title={isTH ? "เลือกโหมด Isolate (Dim / Hide)" : "Choose Isolate Mode (Dim / Hide)"}
-              className={`h-7 rounded-r border px-1.5 text-[10px] font-bold ${
-                isolateOn
-                  ? "border-bim-brand bg-bim-brandSoft text-bim-brandDark"
-                  : "border-bim-lineStrong bg-bim-surface text-bim-ink2"
-              }`}
-            >
-              ▾
-            </button>
-            {isolateMenuOpen && (
-              <div className="absolute left-0 top-8 z-40 w-48 overflow-hidden rounded-lg border border-bim-lineStrong bg-bim-surface p-1 text-[11px] shadow-lg">
-                {(
-                  [
-                    ["dim", isTH ? "👻 Dim ชิ้นอื่น (โปร่งแสง)" : "👻 Dim Others (Ghost)"],
-                    ["hide", isTH ? "🙈 Hide ซ่อนชิ้นอื่นทั้งหมด" : "🙈 Hide Others"],
-                  ] as const
-                ).map(([mode, lbl]) => (
-                  <button
-                    key={mode}
-                    type="button"
-                    onClick={() => {
-                      setIsolateMode(mode);
-                      setIsolateMenuOpen(false);
-                    }}
-                    className={`flex w-full items-center justify-between rounded px-2 py-1 text-left font-semibold ${
-                      isolateMode === mode
-                        ? "bg-bim-brandSoft text-bim-brandDark"
-                        : "text-bim-ink hover:bg-bim-surfaceAlt"
-                    }`}
-                  >
-                    <span>{lbl}</span>
-                    {isolateMode === mode && <span>✓</span>}
-                  </button>
-                ))}
-                <div className="my-1 h-px bg-bim-line" />
-                <button
-                  type="button"
-                  onClick={() => {
-                    setIsolateMode("off");
-                    setIsolateMenuOpen(false);
-                  }}
-                  className="flex w-full items-center rounded px-2 py-1 text-left font-semibold text-bim-danger hover:bg-bim-dangerSoft"
-                >
-                  ✕ {isTH ? "ปิด Isolate (แสดงปกติ)" : "Exit Isolate"}
-                </button>
-              </div>
-            )}
-          </div>
-          <button
-            type="button"
-            onClick={() => {
-              const next = !measureOn;
-              setMeasureOn(next);
-              if (!next && measureGroupRef.current) {
-                measureGroupRef.current.clear();
-                setMeasurePts([]);
-                setMeasureDistM(null);
-              }
-            }}
-            title="Measure Point-to-Point (M)"
-            className={`h-7 rounded border px-2 text-[11px] font-semibold ${
-              measureOn
-                ? "border-bim-warn bg-bim-warnSoft text-bim-warn"
-                : "border-bim-lineStrong bg-bim-surface text-bim-ink2"
-            }`}
-          >
-            📏 Measure (M)
-          </button>
-          <button
-            type="button"
-            onClick={() => setShow3dGrids((v) => !v)}
-            title={isTH ? "แสดง/ซ่อนเส้น Grid Line จาก .ifc ใน 3D" : "Toggle IFC Grid Lines in 3D"}
-            className={`h-7 rounded border px-2 text-[11px] font-semibold ${
-              show3dGrids
-                ? "border-bim-brand bg-bim-brandSoft text-bim-brandDark"
-                : "border-bim-lineStrong bg-bim-surface text-bim-ink2"
-            }`}
-          >
-            ⊞ Grids ({ifcGridAxes.length})
-          </button>
-          <button
-            type="button"
-            onClick={handleFocusIssue}
-            disabled={!selectedIssue || selectedIssue.pinMetersX == null || selectedIssue.pinMetersY == null}
-            title={isTH ? "บินกล้องไปยังตำแหน่ง Issue ที่เลือก (F)" : "Focus camera on selected issue (F)"}
-            className="h-7 rounded border border-bim-lineStrong bg-bim-surface px-2 text-[11px] font-semibold text-bim-ink2 hover:border-bim-brand hover:bg-bim-brandSoft hover:text-bim-brandDark disabled:cursor-not-allowed disabled:opacity-45"
-          >
-            📍 Focus Issue (F)
-          </button>
-          {selectedIssue?.cameraPose && (
-            <button
-              type="button"
-              onClick={handleRestoreNavisCamera}
-              title={isTH ? "สลับไปยังมุมกล้องที่ Navisworks บันทึกไว้" : "Jump to Navisworks saved CameraPose"}
-              className="h-7 rounded border border-bim-lineStrong bg-bim-surface px-2 text-[11px] font-semibold text-bim-ink hover:border-bim-brand hover:text-bim-brandDark"
-            >
-              🎥 {isTH ? "มุมกล้อง Navis" : "Navis Cam"}
-            </button>
+              <label className={getButtonClasses({ variant: "secondary", size: "sm" })}>
+                <Upload className="h-3.5 w-3.5 shrink-0" strokeWidth={1.9} />
+                <span>{isTH ? "เปิดไฟล์ .ifc / .bimfrag" : "Load .ifc / .bimfrag"}</span>
+                <input type="file" accept=".ifc,.bimfrag,.zip" className="hidden" onChange={handleUploadIfcOrFrag} />
+              </label>
+            </RichTooltip>
           )}
-          <button
-            type="button"
-            onClick={handleZoomExtents}
-            title="Zoom All (Home or Double-Click Middle)"
-            className="h-7 rounded border border-bim-lineStrong bg-bim-surface px-2 text-[11px] font-semibold text-bim-ink2 hover:bg-bim-surfaceAlt"
+
+          <RichTooltip
+            title={isTH ? "Section Box ตัดดูพื้นที่เกิดปัญหา" : "3D Section Box Clipping"}
+            description={
+              isTH
+                ? "เปิดกล่องตัดรอบหมุด Issue หรือครอบพอดีชิ้นงานที่ชนกัน"
+                : "Clip surrounding geometry around the selected issue pin or clashing elements."
+            }
+            hint={isTH ? "คีย์ลัด: B · คลิกลูกศร ▾ เพื่อเลือกระยะ" : "Shortcut: B · Use ▾ to pick box extent"}
           >
-            ⛶ Zoom All (Home)
-          </button>
-          {!isReadOnly && selectedIssue && (
+            <SplitButton
+              label={`Section${sectionBoxOn ? `: ${sectionBoxMode === "fit" ? "Fit" : "±" + sectionBoxMode}` : " (B)"}`}
+              icon={<Scissors className="h-3.5 w-3.5 shrink-0" strokeWidth={1.9} />}
+              active={sectionBoxOn}
+              selectedValue={sectionBoxOn ? sectionBoxMode : undefined}
+              items={[
+                { value: "1.5m", label: isTH ? "แคบรอบจุดชน (±1.5 m)" : "Tight Box (±1.5 m)" },
+                { value: "3m", label: isTH ? "มาตรฐาน (±3.0 m)" : "Standard Box (±3.0 m)" },
+                { value: "5m", label: isTH ? "บริบทรอบห้อง (±5.0 m)" : "Wide Context (±5.0 m)" },
+                { value: "fit", label: isTH ? "ครอบพอดีชิ้นงาน (Fit)" : "Fit Issue Elements" },
+              ]}
+              onMainClick={() => setSectionBoxMode((m) => (m === "off" ? "3m" : "off"))}
+              onSelectItem={(v) => setSectionBoxMode(v as "1.5m" | "3m" | "5m" | "fit")}
+              offLabel={isTH ? "ปิด Section Box" : "Turn Off Section Box"}
+              onOffClick={() => setSectionBoxMode("off")}
+            />
+          </RichTooltip>
+
+          <RichTooltip
+            title={isTH ? "ไฮไลต์คู่ชน Clash Side A / Side B" : "Clash Pair Highlight (Side A / Side B)"}
+            description={
+              isTH
+                ? "แสดงสีแดง (#DC2626) สำหรับชิ้นหลัก Side A และสีเขียว (#16A34A) สำหรับชิ้นคู่ชน Side B"
+                : "Highlights Side A primary elements in Red and Side B secondary elements in Green."
+            }
+            hint={isTH ? "คีย์ลัด: กด H เพื่อสลับ เปิด/ปิด" : "Shortcut: Press H to toggle"}
+          >
+            <Button
+              variant="toggle"
+              active={highlightClashOn}
+              size="sm"
+              leftIcon={<Layers className="h-3.5 w-3.5 shrink-0" strokeWidth={1.9} />}
+              rightIcon={
+                highlightClashOn ? (
+                  <span className="inline-flex items-center gap-0.5">
+                    <span className="h-2 w-2 rounded-full bg-[#DC2626]" />
+                    <span className="h-2 w-2 rounded-full bg-[#16A34A]" />
+                  </span>
+                ) : undefined
+              }
+              onClick={() => setHighlightClashOn((v) => !v)}
+            >
+              <span>{isTH ? "ไฮไลต์" : "Highlight"} (H)</span>
+            </Button>
+          </RichTooltip>
+
+          <RichTooltip
+            title={isTH ? "แยกดูเฉพาะชิ้นงานของ Issue" : "Isolate Issue Elements"}
+            description={
+              isTH
+                ? "เลือก Dim เพื่อทำชิ้นอื่นโปร่งแสง หรือ Hide เพื่อซ่อนชิ้นงานอื่นทั้งหมดชั่วคราว"
+                : "Dim surrounding geometry (ghost) or Hide non-issue elements completely."
+            }
+            hint={isTH ? "คีย์ลัด: I (สลับ) · Esc (รีเซ็ต)" : "Shortcut: I (Toggle) · Esc (Reset)"}
+          >
+            <SplitButton
+              label={`Isolate${isolateOn ? (isolateMode === "hide" ? ": Hide" : ": Dim") : " (I)"}`}
+              icon={<Crosshair className="h-3.5 w-3.5 shrink-0" strokeWidth={1.9} />}
+              active={isolateOn}
+              selectedValue={isolateOn ? isolateMode : undefined}
+              items={[
+                { value: "dim", label: isTH ? "Dim ชิ้นอื่น (โปร่งแสง)" : "Dim Others (Ghost)" },
+                { value: "hide", label: isTH ? "Hide ซ่อนชิ้นอื่นทั้งหมด" : "Hide Others" },
+              ]}
+              onMainClick={() => setIsolateMode((m) => (m === "off" ? "dim" : "off"))}
+              onSelectItem={(v) => setIsolateMode(v as "dim" | "hide")}
+              offLabel={isTH ? "ปิด Isolate (แสดงปกติ)" : "Exit Isolate"}
+              onOffClick={() => setIsolateMode("off")}
+            />
+          </RichTooltip>
+
+          <RichTooltip
+            title={isTH ? "วัดระยะ 2 จุดบนโมเดล 3D" : "Measure Point-to-Point"}
+            description={
+              isTH
+                ? "คลิก 2 จุดบนพื้นผิวชิ้นงาน 3D เพื่อวัดระยะเคลียร์เป็นเมตร"
+                : "Click two points on 3D geometry to measure clearance in meters."
+            }
+            hint={isTH ? "คีย์ลัด: กด M" : "Shortcut: Press M"}
+          >
             <button
               type="button"
-              onClick={handleCaptureSnapshot}
-              className="h-7 rounded bg-bim-brand px-2.5 text-[11px] font-semibold text-white hover:bg-bim-brandDark"
+              onClick={() => {
+                const next = !measureOn;
+                setMeasureOn(next);
+                if (!next && measureGroupRef.current) {
+                  measureGroupRef.current.clear();
+                  setMeasurePts([]);
+                  setMeasureDistM(null);
+                }
+              }}
+              className={`inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-md border px-2.5 text-xs font-semibold transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-bim-brand/40 ${
+                measureOn
+                  ? "border-bim-warn bg-bim-warnSoft font-bold text-bim-warn"
+                  : "border-bim-lineStrong bg-bim-surface text-bim-ink2 hover:border-bim-brand hover:bg-bim-surfaceAlt hover:text-bim-ink"
+              }`}
             >
-              📸 {isTH ? "แคปเป็นภาพ After" : "Capture After"}
+              <Ruler className="h-3.5 w-3.5 shrink-0" strokeWidth={1.9} />
+              <span>Measure (M)</span>
             </button>
+          </RichTooltip>
+
+          <RichTooltip
+            title={isTH ? "แสดง/ซ่อนเส้น Grid Line 3D" : "Toggle 3D IFC Grid Lines"}
+            description={
+              isTH
+                ? "เปิดหรือปิดเส้นกริตและป้ายอ้างอิงแกนเสาจากไฟล์ .ifc"
+                : "Show or hide extracted IFC structural grid axes in 3D space."
+            }
+          >
+            <Button
+              variant="toggle"
+              active={show3dGrids}
+              size="sm"
+              leftIcon={<Grid3x3 className="h-3.5 w-3.5 shrink-0" strokeWidth={1.9} />}
+              onClick={() => setShow3dGrids((v) => !v)}
+            >
+              <span>Grids ({ifcGridAxes.length})</span>
+            </Button>
+          </RichTooltip>
+
+          <RichTooltip
+            title={isTH ? "บินกล้องไปยังจุดเกิด Issue" : "Focus Camera on Issue"}
+            description={
+              isTH
+                ? "เลื่อนกล้องเข้าหาตำแหน่งหมุด 3D ของ Issue ที่กำลังเลือกอยู่"
+                : "Smoothly flies the 3D camera directly to the selected issue pin."
+            }
+            hint={isTH ? "คีย์ลัด: กด F" : "Shortcut: Press F"}
+            align="right"
+          >
+            <Button
+              variant="secondary"
+              size="sm"
+              leftIcon={<MapPin className="h-3.5 w-3.5 shrink-0" strokeWidth={1.9} />}
+              disabled={!selectedIssue || selectedIssue.pinMetersX == null || selectedIssue.pinMetersY == null}
+              onClick={handleFocusIssue}
+            >
+              <span>Focus Issue (F)</span>
+            </Button>
+          </RichTooltip>
+
+          {selectedIssue?.cameraPose && (
+            <RichTooltip
+              title={isTH ? "มุมกล้องที่ Navisworks บันทึกไว้" : "Jump to Navisworks CameraPose"}
+              description={
+                isTH
+                  ? "กู้คืนมุมมองและจุดเล็งกล้องเดียวกับภาพต้นฉบับใน Navisworks"
+                  : "Restores exact saved Navisworks camera eye and direction vectors."
+              }
+              align="right"
+            >
+              <Button
+                variant="secondary"
+                size="sm"
+                leftIcon={<Video className="h-3.5 w-3.5 shrink-0" strokeWidth={1.9} />}
+                onClick={handleRestoreNavisCamera}
+              >
+                <span>{isTH ? "มุมกล้อง Navis" : "Navis Cam"}</span>
+              </Button>
+            </RichTooltip>
+          )}
+
+          <RichTooltip
+            title={isTH ? "ซูมเต็มโมเดลทั้งหมด" : "Zoom All (Fit Model)"}
+            description={
+              isTH
+                ? "ขยายกล้องให้เห็นโมเดลทั้งหมดในหน้าจอ (กดปุ่มกลางเมาส์ 2 ครั้งได้)"
+                : "Frame all visible federated models in the viewport."
+            }
+            hint={isTH ? "คีย์ลัด: Home" : "Shortcut: Home"}
+            align="right"
+          >
+            <Button
+              variant="secondary"
+              size="sm"
+              leftIcon={<Maximize2 className="h-3.5 w-3.5 shrink-0" strokeWidth={1.9} />}
+              onClick={handleZoomExtents}
+            >
+              <span>Zoom All (Home)</span>
+            </Button>
+          </RichTooltip>
+
+          {!isReadOnly && selectedIssue && (
+            <RichTooltip
+              title={isTH ? "บันทึกภาพหน้าจอ 3D เป็นภาพ After" : "Capture 3D View as After Photo"}
+              description={
+                isTH
+                  ? "แคปมุมกล้อง 3D ปัจจุบันแนบลงใน Issue เป็นหลักฐานหลังแก้ไข"
+                  : "Captures current 3D canvas as the After verification photo on this issue."
+              }
+              align="right"
+            >
+              <Button
+                variant="primary"
+                size="sm"
+                leftIcon={<Camera className="h-3.5 w-3.5 shrink-0" strokeWidth={2} />}
+                onClick={handleCaptureSnapshot}
+              >
+                <span>{isTH ? "แคปเป็นภาพ After" : "Capture After"}</span>
+              </Button>
+            </RichTooltip>
           )}
         </div>
       </div>
 
       {ifcError && (
-        <div className="flex shrink-0 items-center justify-between gap-2 border-b border-bim-danger/30 bg-bim-dangerSoft px-3 py-1.5 text-xs font-medium text-bim-danger">
-          <span>❌ {ifcError}</span>
+        <div
+          role="alert"
+          className="flex shrink-0 items-center justify-between gap-2 border-b border-bim-danger/30 bg-bim-dangerSoft px-3 py-1.5 text-xs font-medium text-bim-danger"
+        >
+          <span>{ifcError}</span>
           <button
             type="button"
             onClick={() => setIfcError("")}
-            className="shrink-0 rounded px-1.5 py-0.5 font-bold hover:bg-white/70"
+            className="shrink-0 cursor-pointer rounded px-1.5 py-0.5 font-bold hover:bg-white/70"
           >
-            ✕
+            <X className="h-3.5 w-3.5" strokeWidth={2.2} />
           </button>
         </div>
       )}
 
-      {/* Discipline + Camera Strip */}
+      {/* Model Visibility + Camera Presets Strip */}
       <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-bim-line bg-white px-3 py-1.5 text-[11px]">
         <div className="flex flex-wrap items-center gap-1">
           {!hasRealIfcModels &&
@@ -2350,7 +2370,7 @@ export default function TrackAViewport({
                 key={d}
                 type="button"
                 onClick={() => setActiveDisciplines((p) => ({ ...p, [d]: !p[d] }))}
-                className={`rounded-full border px-2 py-0.5 text-[10px] font-bold ${
+                className={`h-7 cursor-pointer rounded-full border px-2.5 text-[10.5px] font-bold transition-colors ${
                   activeDisciplines[d]
                     ? "border-bim-brand bg-bim-brandSoft text-bim-brandDark"
                     : "border-bim-lineStrong bg-bim-neutralSoft text-bim-ink3 line-through"
@@ -2365,13 +2385,18 @@ export default function TrackAViewport({
               type="button"
               onClick={() => onToggleModelVisible(m.id)}
               title={`${m.name} (${m.versionTag})`}
-              className={`max-w-[140px] truncate rounded border px-2 py-0.5 text-[10px] font-semibold ${
+              className={`inline-flex h-7 max-w-[165px] cursor-pointer items-center gap-1.5 truncate rounded-md border px-2 text-[11px] font-semibold transition-colors ${
                 m.visible
-                  ? "border-bim-success bg-bim-successSoft text-bim-success"
+                  ? "border-bim-success/50 bg-bim-successSoft text-bim-success"
                   : "border-bim-line bg-bim-surfaceAlt text-bim-ink3"
               }`}
             >
-              {m.visible ? "👁" : "🚫"} {m.name}
+              {m.visible ? (
+                <Eye className="h-3.5 w-3.5 shrink-0" strokeWidth={1.9} />
+              ) : (
+                <EyeOff className="h-3.5 w-3.5 shrink-0" strokeWidth={1.9} />
+              )}
+              <span className="truncate">{m.name}</span>
             </button>
           ))}
           {hiddenElementKeys.length > 0 && (
@@ -2379,28 +2404,46 @@ export default function TrackAViewport({
               type="button"
               onClick={() => setHiddenElementKeys([])}
               title={isTH ? "แสดงชิ้นงานที่ถูกซ่อนทั้งหมด (Esc)" : "Unhide all hidden elements (Esc)"}
-              className="rounded border border-bim-warn bg-bim-warnSoft px-2 py-0.5 text-[10px] font-bold text-bim-warn hover:bg-bim-surfaceAlt"
+              className="inline-flex h-7 cursor-pointer items-center gap-1 rounded-md border border-bim-warn bg-bim-warnSoft px-2 text-[11px] font-bold text-bim-warn hover:bg-bim-surfaceAlt"
             >
-              👁 {isTH ? "แสดงที่ซ่อนทั้งหมด" : "Unhide All"} ({hiddenElementKeys.length})
+              <RotateCcw className="h-3 w-3 shrink-0" strokeWidth={2} />
+              <span>
+                {isTH ? "แสดงที่ซ่อนทั้งหมด" : "Unhide All"} ({hiddenElementKeys.length})
+              </span>
             </button>
           )}
         </div>
 
         <div className="flex flex-wrap items-center gap-1">
-          <button type="button" onClick={() => handleCameraPreset("iso")} className="rounded border border-bim-lineStrong px-2 py-0.5 text-[10px] font-semibold hover:bg-bim-surfaceAlt">
-            Iso
+          {(["iso", "top", "front"] as const).map((preset) => (
+            <button
+              key={preset}
+              type="button"
+              onClick={() => handleCameraPreset(preset)}
+              className="h-7 cursor-pointer rounded-md border border-bim-lineStrong bg-bim-surface px-2.5 text-[11px] font-semibold capitalize text-bim-ink2 transition-colors hover:border-bim-brand hover:bg-bim-surfaceAlt hover:text-bim-brandDark"
+            >
+              {preset}
+            </button>
+          ))}
+          <button
+            type="button"
+            onClick={() => setShowOriginCalib(!showOriginCalib)}
+            className={`inline-flex h-7 cursor-pointer items-center gap-1 rounded-md border px-2.5 text-[11px] font-semibold transition-colors ${
+              showOriginCalib
+                ? "border-bim-brand bg-bim-brandSoft text-bim-brandDark"
+                : "border-bim-lineStrong bg-bim-surface text-bim-ink2 hover:border-bim-brand hover:bg-bim-surfaceAlt"
+            }`}
+          >
+            <Compass className="h-3.5 w-3.5 shrink-0" strokeWidth={1.9} />
+            <span>Origin</span>
           </button>
-          <button type="button" onClick={() => handleCameraPreset("top")} className="rounded border border-bim-lineStrong px-2 py-0.5 text-[10px] font-semibold hover:bg-bim-surfaceAlt">
-            Top
-          </button>
-          <button type="button" onClick={() => handleCameraPreset("front")} className="rounded border border-bim-lineStrong px-2 py-0.5 text-[10px] font-semibold hover:bg-bim-surfaceAlt">
-            Front
-          </button>
-          <button type="button" onClick={() => setShowOriginCalib(!showOriginCalib)} className="rounded border border-bim-lineStrong px-2 py-0.5 text-[10px] font-semibold hover:bg-bim-surfaceAlt">
-            🧭 Origin
-          </button>
-          <button type="button" onClick={handleExportBimfrag} className="rounded border border-bim-lineStrong px-2 py-0.5 text-[10px] font-semibold hover:bg-bim-surfaceAlt">
-            💾 Index
+          <button
+            type="button"
+            onClick={handleExportBimfrag}
+            className="inline-flex h-7 cursor-pointer items-center gap-1 rounded-md border border-bim-lineStrong bg-bim-surface px-2.5 text-[11px] font-semibold text-bim-ink2 transition-colors hover:border-bim-brand hover:bg-bim-surfaceAlt hover:text-bim-brandDark"
+          >
+            <Database className="h-3.5 w-3.5 shrink-0" strokeWidth={1.9} />
+            <span>Index</span>
           </button>
         </div>
       </div>
@@ -2470,8 +2513,22 @@ export default function TrackAViewport({
         })}
 
         {measureDistM != null && (
-          <div className="absolute left-3 top-3 z-20 rounded-md border border-bim-warn bg-bim-warnSoft px-3 py-1 text-xs font-bold text-bim-warn shadow">
-            📏 Distance: {measureDistM} m
+          <div className="absolute left-3 top-3 z-20 inline-flex items-center gap-1.5 rounded-full border border-bim-warn/40 bg-white/85 px-3 py-1 text-xs font-bold text-bim-warn shadow backdrop-blur-md">
+            <Ruler className="h-3.5 w-3.5 shrink-0" strokeWidth={2} />
+            <span className="font-mono tabular-nums">{measureDistM} m</span>
+          </div>
+        )}
+
+        {highlightClashOn && (selectedIssue?.elementRefs?.length ?? 0) > 0 && (
+          <div className="pointer-events-none absolute bottom-3 left-3 z-20 inline-flex items-center gap-3 rounded-full border border-bim-lineStrong bg-white/85 px-3 py-1 text-[10.5px] font-bold text-bim-ink shadow-sm backdrop-blur-md">
+            <span className="inline-flex items-center gap-1.5">
+              <span className="h-2 w-2 rounded-full bg-[#DC2626]" />
+              <span>Side A</span>
+            </span>
+            <span className="inline-flex items-center gap-1.5">
+              <span className="h-2 w-2 rounded-full bg-[#16A34A]" />
+              <span>Side B</span>
+            </span>
           </div>
         )}
 
