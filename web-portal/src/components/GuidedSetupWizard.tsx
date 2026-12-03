@@ -1,7 +1,9 @@
 "use client";
 
 import React, { useEffect, useState } from "react";
+import { Box, RefreshCw, Rocket, Settings } from "lucide-react";
 import { parseBimsyncArchive, type ParsedBimsyncPackage } from "@/lib/bimsync-parser";
+import { WizardStepper } from "./ui/WizardStepper";
 import { analyzeAndCacheIfcFile, type IfcPreflightResult } from "@/lib/ifc-preflight";
 import {
   checkBimsyncPreflight,
@@ -291,71 +293,46 @@ export function GuidedSetupWizard({
         </div>
       </div>
 
-      {/* 4-STEP LOCKED STEPPER */}
-      <div className="rounded-lg border border-bim-line bg-bim-surface p-2.5">
-        <div className="grid grid-cols-1 gap-2 lg:grid-cols-4">
-          {STEPS_META.map((st) => {
-            const passMap: Record<number, boolean> = {
-              1: gates.step1Pass,
-              2: gates.step2Pass,
-              3: gates.step3Pass,
-              4: gates.step4Pass,
-            };
-            const isActive = st.id === currentStep;
-            const isLocked = st.id > gates.maxUnlockedStep;
-            const isDone = st.id <= gates.maxUnlockedStep && passMap[st.id] && !isActive;
+      {/* 4-STEP MUI COLORLIB HORIZONTAL STEPPER (BIM OCEAN) */}
+      <WizardStepper
+        steps={STEPS_META.map((st) => {
+          const passMap: Record<number, boolean> = {
+            1: gates.step1Pass,
+            2: gates.step2Pass,
+            3: gates.step3Pass,
+            4: gates.step4Pass,
+          };
+          const isActive = st.id === currentStep;
+          const isLocked = st.id > gates.maxUnlockedStep;
+          const isDone = st.id <= gates.maxUnlockedStep && passMap[st.id] && !isActive;
 
-            return (
-              <button
-                key={st.id}
-                type="button"
-                onClick={() => handleStepTabClick(st.id)}
-                className={`flex items-center gap-2.5 rounded-md border px-2.5 py-2 text-left transition-colors ${
-                  isActive
-                    ? "border-bim-brand bg-bim-brandSoft ring-1 ring-bim-brand/25"
-                    : isDone
-                      ? "border-bim-success/35 bg-bim-successSoft hover:border-bim-success"
-                      : isLocked
-                        ? "cursor-not-allowed border-bim-line bg-bim-neutralSoft opacity-80"
-                        : "border-bim-line bg-bim-surfaceAlt hover:border-bim-brand"
-                }`}
-              >
-                <span
-                  className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-[11px] font-bold ${
-                    isActive
-                      ? "bg-bim-brand text-white"
-                      : isDone
-                        ? "bg-bim-success text-white"
-                        : isLocked
-                          ? "border border-bim-lineStrong bg-bim-surface text-bim-ink3"
-                          : "bg-bim-brandSoft text-bim-brandDark"
-                  }`}
-                >
-                  {isDone ? "✓" : isLocked ? "🔒" : st.id}
-                </span>
-                <div className="min-w-0 flex-1">
-                  <div className="truncate text-[11.5px] font-bold text-bim-ink">
-                    {isTH ? st.th : st.en}
-                  </div>
-                  <div className="truncate text-[10px] text-bim-ink2">
-                    {isLocked
-                      ? isTH
-                        ? "ล็อก: ทำขั้นก่อนหน้าก่อน"
-                        : "Locked: finish prior step"
-                      : isDone
-                        ? isTH
-                          ? "ผ่านแล้ว (คลิกดู/แก้ได้)"
-                          : "Passed (click to view)"
-                        : isTH
-                          ? st.subTh
-                          : st.subEn}
-                  </div>
-                </div>
-              </button>
-            );
-          })}
-        </div>
-      </div>
+          const iconMap = {
+            1: <Settings className="h-[19px] w-[19px]" strokeWidth={2} />,
+            2: <Box className="h-[19px] w-[19px]" strokeWidth={2} />,
+            3: <RefreshCw className="h-[19px] w-[19px]" strokeWidth={2} />,
+            4: <Rocket className="h-[19px] w-[19px]" strokeWidth={2} />,
+          };
+
+          return {
+            id: st.id,
+            title: isTH ? st.th : st.en,
+            subtitle: isLocked
+              ? isTH
+                ? "ล็อก: ทำขั้นก่อนหน้าก่อน"
+                : "Locked: finish prior step"
+              : isDone
+                ? isTH
+                  ? "ผ่านแล้ว (คลิกดู/แก้ได้)"
+                  : "Passed (click to view)"
+                : isTH
+                  ? st.subTh
+                  : st.subEn,
+            icon: iconMap[st.id],
+            state: isActive ? "active" : isDone ? "done" : isLocked ? "locked" : "upcoming",
+          };
+        })}
+        onSelectStep={(id) => handleStepTabClick(id as 1 | 2 | 3 | 4)}
+      />
 
       {/* TOAST BANNER */}
       {toastMsg && (
