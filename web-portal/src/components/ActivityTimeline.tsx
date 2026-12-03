@@ -1,7 +1,13 @@
 "use client";
 
 import React, { useMemo, useRef, useState } from "react";
+import { ChevronDown, ChevronUp, Eye, User } from "lucide-react";
 import { extractMentionQuery } from "@/lib/issue-permissions";
+import {
+  consolidateTimelineEntries,
+  DEFAULT_VISIBLE_TIMELINE_COUNT,
+  splitMentionTokens,
+} from "@/lib/timeline-utils";
 import type { IssueTimelineEntry, TeamMemberModel } from "@/lib/types";
 
 interface ActivityTimelineProps {
@@ -10,22 +16,6 @@ interface ActivityTimelineProps {
   canComment?: boolean;
   teamMembers?: TeamMemberModel[];
   onPostComment: (body: string) => void;
-}
-
-function renderMentions(text: string) {
-  const parts = text.split(/(@[A-Za-z0-9_.ก-๙]+(?:\s+[A-Za-zก-๙]\.?)?)/g);
-  return parts.map((part, idx) =>
-    part.startsWith("@") ? (
-      <span
-        key={idx}
-        className="rounded bg-bim-brandSoft px-1 font-bold text-bim-brandDark"
-      >
-        {part}
-      </span>
-    ) : (
-      <React.Fragment key={idx}>{part}</React.Fragment>
-    )
-  );
 }
 
 const CAT_STYLES: Record<
@@ -84,10 +74,16 @@ export function ActivityTimeline({
   onPostComment,
 }: ActivityTimelineProps) {
   const [filter, setFilter] = useState<"all" | "comments" | "changes">("all");
+  const [expanded, setExpanded] = useState(false);
   const [draft, setDraft] = useState("");
   const [mentionIdx, setMentionIdx] = useState(0);
   const inputRef = useRef<HTMLInputElement | null>(null);
   const isTH = lang === "th";
+
+  const teamMemberNames = useMemo(
+    () => teamMembers.map((m) => m.displayName).filter(Boolean),
+    [teamMembers]
+  );
 
   const mentionQuery = useMemo(() => extractMentionQuery(draft), [draft]);
   const mentionSuggestions = useMemo(() => {
@@ -112,11 +108,20 @@ export function ActivityTimeline({
     inputRef.current?.focus();
   };
 
-  const visible = entries.filter((e) => {
-    if (filter === "comments") return e.category === "COMMENT";
-    if (filter === "changes") return e.category !== "COMMENT";
-    return true;
-  });
+  const consolidated = useMemo(() => {
+    const filtered = entries.filter((e) => {
+      if (filter === "comments") return e.category === "COMMENT";
+      if (filter === "changes") return e.category !== "COMMENT";
+      return true;
+    });
+    return consolidateTimelineEntries(filtered);
+  }, [entries, filter]);
+
+  const hasOverflow = consolidated.length > DEFAULT_VISIBLE_TIMELINE_COUNT;
+  const visible = expanded
+    ? consolidated
+    : consolidated.slice(0, DEFAULT_VISIBLE_TIMELINE_COUNT);
+  const hiddenCount = Math.max(0, consolidated.length - visible.length);
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -129,16 +134,21 @@ export function ActivityTimeline({
   return (
     <div className="rounded-md border border-bim-line bg-bim-surface p-2.5">
       <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
-        <span className="text-[10px] font-bold uppercase tracking-wide text-bim-ink3">
-          {isTH ? `ไทม์ไลน์กิจกรรม Option A+B (${visible.length})` : `Activity Timeline Option A+B (${visible.length})`}
+        <span className="text-[10.5px] font-bold uppercase tracking-wide text-bim-ink3">
+          {isTH
+            ? `ประวัติกิจกรรม (${consolidated.length})`
+            : `Activity Timeline (${consolidated.length})`}
         </span>
         <div className="flex items-center gap-1">
           {(["all", "comments", "changes"] as const).map((mode) => (
             <button
               key={mode}
               type="button"
-              onClick={() => setFilter(mode)}
-              className={`rounded-full border px-2 py-0.5 text-[10px] font-bold ${
+              onClick={() => {
+                setFilter(mode);
+                setExpanded(false);
+              }}
+              className={`cursor-pointer rounded-full border px-2 py-0.5 text-[10px] font-bold transition-colors ${
                 filter === mode
                   ? "border-bim-brand bg-bim-brandSoft text-bim-brandDark"
                   : "border-bim-lineStrong bg-bim-surface text-bim-ink2 hover:bg-bim-surfaceAlt"
@@ -165,18 +175,44 @@ export function ActivityTimeline({
           const st = CAT_STYLES[ev.category];
           const timeText = formatTimestamp(ev.occurredAtUtc);
           return (
-            <div key={ev.id} className={`rounded border border-l-[3px] p-2 ${st.border} ${st.bg}`}>
+            <div
+              key={ev.id}
+              className={`rounded border border-l-[3px] px-2.5 py-1.5 ${st.border} ${st.bg}`}
+            >
               <div className="flex items-start justify-between gap-2">
                 <div className="flex min-w-0 flex-wrap items-center gap-1.5">
-                  <span className={`rounded px-1.5 py-0.5 text-[9.5px] font-bold ${st.badgeBg} ${st.badgeFg}`}>
+                  <span
+                    className={`rounded px-1.5 py-0.5 text-[9.5px] font-bold ${st.badgeBg} ${st.badgeFg}`}
+                  >
                     {ev.category}
                   </span>
-                  <div className="text-[11.5px] font-semibold text-bim-ink">
-                    {ev.category === "COMMENT" && renderMentions(ev.commentBody ?? "")}
+                  <div className="min-w-0 text-[11.5px] font-semibold text-bim-ink">
+                    {ev.category === "COMMENT" &&
+                      splitMentionTokens(ev.commentBody ?? "", teamMemberNames).map(
+                        (part, idx) =>
+                          part.isMention ? (
+                            <span
+                              key={idx}
+                              className="rounded bg-bim-brandSoft px-1 font-bold text-bim-brandDark"
+                            >
+                              {part.text}
+                            </span>
+                          ) : (
+                            <React.Fragment key={idx}>{part.text}</React.Fragment>
+                          )
+                      )}
                     {ev.category === "STATUS" && (
-                      <span>
-                        <span className="text-bim-ink2">{ev.previousValue || "Open"}</span> →{" "}
-                        <span className="font-bold text-bim-brandDark">{ev.newValue || "InReview"}</span>
+                      <span className="inline-flex flex-wrap items-center gap-1">
+                        <span className="text-bim-ink2">{ev.previousValue || "Open"}</span>
+                        <span>→</span>
+                        <span className="font-bold text-bim-brandDark">
+                          {ev.newValue || "InReview"}
+                        </span>
+                        {ev.groupedCount > 1 && (
+                          <span className="rounded bg-bim-warnSoft px-1 py-0.5 text-[9.5px] font-bold text-bim-warn">
+                            {ev.groupedCount} {isTH ? "ขั้น" : "steps"}
+                          </span>
+                        )}
                       </span>
                     )}
                     {ev.category === "UPDATE" && (
@@ -184,7 +220,10 @@ export function ActivityTimeline({
                         {ev.fieldName}:{" "}
                         {ev.previousValue ? (
                           <>
-                            <span className="line-through text-bim-ink3">{ev.previousValue}</span> →{" "}
+                            <span className="line-through text-bim-ink3">
+                              {ev.previousValue}
+                            </span>{" "}
+                            →{" "}
                           </>
                         ) : ev.fieldName?.toLowerCase() === "assignee" ? (
                           <>
@@ -192,23 +231,79 @@ export function ActivityTimeline({
                           </>
                         ) : null}
                         {ev.newValue ? (
-                          <span className="rounded bg-bim-brandSoft px-1 font-bold text-bim-brandDark">{ev.newValue}</span>
+                          <span className="rounded bg-bim-brandSoft px-1 font-bold text-bim-brandDark">
+                            {ev.newValue}
+                          </span>
                         ) : (
-                          <span className="italic text-bim-ink3">({isTH ? "ลบออก" : "cleared"})</span>
+                          <span className="italic text-bim-ink3">
+                            ({isTH ? "ลบออก" : "cleared"})
+                          </span>
+                        )}
+                        {ev.groupedCount > 1 && (
+                          <span className="ml-1 rounded bg-bim-neutralSoft px-1 py-0.5 text-[9.5px] font-bold text-bim-ink2">
+                            ×{ev.groupedCount}
+                          </span>
                         )}
                       </span>
                     )}
-                    {ev.category === "MEDIA" && (isTH ? "แนบรูปภาพ / Viewpoint ล่าสุด" : `Media updated (${ev.fieldName || "Images"})`)}
-                    {ev.category === "CREATED" && (isTH ? "สร้างประเด็นใหม่" : "Created issue")}
+                    {ev.category === "MEDIA" &&
+                      (ev.groupedCount > 1
+                        ? isTH
+                          ? `แนบรูปภาพ / Viewpoint (×${ev.groupedCount})`
+                          : `${ev.groupedCount} media updates (${ev.fieldName || "Images"})`
+                        : isTH
+                          ? "แนบรูปภาพ / Viewpoint ล่าสุด"
+                          : `Media updated (${ev.fieldName || "Images"})`)}
+                    {ev.category === "CREATED" &&
+                      (isTH ? "สร้างประเด็นใหม่" : "Created issue")}
                   </div>
                 </div>
-                <span className="shrink-0 text-[10px] font-semibold text-bim-ink3">{timeText}</span>
+                <span className="shrink-0 font-mono text-[10px] font-semibold tabular-nums text-bim-ink3">
+                  {timeText}
+                </span>
               </div>
-              <div className="mt-1 text-[10.5px] font-medium text-bim-ink2">👤 {ev.actor || "Team"}</div>
+              <div className="mt-1 flex items-center gap-1 text-[10.5px] font-medium text-bim-ink2">
+                <User className="h-3 w-3 shrink-0 text-bim-ink3" strokeWidth={2} />
+                <span className="truncate">{ev.actor || "Team"}</span>
+              </div>
             </div>
           );
         })}
+
+        {visible.length === 0 && (
+          <div className="rounded border border-dashed border-bim-line bg-bim-surfaceAlt/50 px-3 py-2 text-center text-[11px] text-bim-ink3">
+            {isTH ? "ยังไม่มีประวัติในหมวดนี้" : "No timeline entries in this filter"}
+          </div>
+        )}
       </div>
+
+      {hasOverflow && (
+        <button
+          type="button"
+          onClick={() => setExpanded((v) => !v)}
+          className="mt-2 flex h-7 w-full cursor-pointer items-center justify-center gap-1 rounded border border-bim-lineStrong bg-bim-surfaceAlt text-[11px] font-semibold text-bim-brandDark transition-colors hover:border-bim-brand hover:bg-bim-brandSoft"
+        >
+          {expanded ? (
+            <>
+              <ChevronUp className="h-3.5 w-3.5 shrink-0" strokeWidth={2} />
+              <span>
+                {isTH
+                  ? `ย่อรายการ (แสดง ${DEFAULT_VISIBLE_TIMELINE_COUNT} ล่าสุด)`
+                  : `Show less (latest ${DEFAULT_VISIBLE_TIMELINE_COUNT})`}
+              </span>
+            </>
+          ) : (
+            <>
+              <ChevronDown className="h-3.5 w-3.5 shrink-0" strokeWidth={2} />
+              <span>
+                {isTH
+                  ? `แสดงเพิ่มเติม (อีก ${hiddenCount} รายการ)`
+                  : `Show more (${hiddenCount} more)`}
+              </span>
+            </>
+          )}
+        </button>
+      )}
 
       {canComment ? (
         <div className="relative mt-2">
@@ -225,7 +320,7 @@ export function ActivityTimeline({
                     ev.preventDefault();
                     insertMention(m);
                   }}
-                  className={`flex w-full items-center justify-between gap-2 rounded px-2 py-1 text-left text-[11px] ${
+                  className={`flex w-full cursor-pointer items-center justify-between gap-2 rounded px-2 py-1 text-left text-[11px] ${
                     idx === mentionIdx
                       ? "bg-bim-brandSoft font-bold text-bim-brandDark"
                       : "text-bim-ink hover:bg-bim-surfaceAlt"
@@ -261,7 +356,9 @@ export function ActivityTimeline({
                   setMentionIdx((i) => (i + 1) % mentionSuggestions.length);
                 } else if (e.key === "ArrowUp") {
                   e.preventDefault();
-                  setMentionIdx((i) => (i - 1 + mentionSuggestions.length) % mentionSuggestions.length);
+                  setMentionIdx(
+                    (i) => (i - 1 + mentionSuggestions.length) % mentionSuggestions.length
+                  );
                 } else if (e.key === "Enter" || e.key === "Tab") {
                   e.preventDefault();
                   const chosen = mentionSuggestions[mentionIdx] ?? mentionSuggestions[0];
@@ -271,20 +368,29 @@ export function ActivityTimeline({
                   setDraft((d) => d.replace(/@([^\s@]*)$/, "$1"));
                 }
               }}
-              placeholder={isTH ? "พิมพ์ @ เพื่อแท็กทีม หรือเขียนคอมเมนต์..." : "Type @ to mention teammate or comment..."}
-              className="h-7 flex-1 rounded border border-bim-lineStrong px-2.5 text-xs text-bim-ink focus:border-bim-brand focus:outline-none"
+              placeholder={
+                isTH
+                  ? "พิมพ์ @ เพื่อแท็กทีม หรือเขียนคอมเมนต์..."
+                  : "Type @ to mention teammate or comment..."
+              }
+              className="h-8 flex-1 rounded border border-bim-lineStrong px-2.5 text-xs text-bim-ink focus:border-bim-brand focus:outline-none"
             />
             <button
               type="submit"
-              className="h-7 rounded bg-bim-brand px-3 text-xs font-semibold text-white hover:bg-bim-brandDark"
+              className="h-8 cursor-pointer rounded bg-bim-brand px-3 text-xs font-semibold text-white transition-colors hover:bg-bim-brandDark"
             >
               {isTH ? "ส่ง" : "Post"}
             </button>
           </form>
         </div>
       ) : (
-        <div className="mt-2 rounded border border-bim-line bg-bim-surfaceAlt px-2.5 py-1.5 text-center text-[10.5px] font-medium text-bim-ink3">
-          👁 {isTH ? "โหมดอ่านอย่างเดียว — ไม่สามารถส่งคอมเมนต์ได้" : "Read-only access — commenting disabled"}
+        <div className="mt-2 flex items-center justify-center gap-1.5 rounded border border-bim-line bg-bim-surfaceAlt px-2.5 py-1.5 text-[10.5px] font-medium text-bim-ink3">
+          <Eye className="h-3.5 w-3.5 shrink-0" strokeWidth={2} />
+          <span>
+            {isTH
+              ? "โหมดอ่านอย่างเดียว — ไม่สามารถส่งคอมเมนต์ได้"
+              : "Read-only access — commenting disabled"}
+          </span>
         </div>
       )}
     </div>

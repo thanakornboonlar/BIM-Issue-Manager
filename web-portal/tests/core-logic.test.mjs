@@ -202,6 +202,8 @@ const desktopAuthStore = loadTsModule("src/lib/desktop-auth-store.ts", {
   "./supabase": { createServiceSupabase: () => null },
 });
 const modelManagerUtils = loadTsModule("src/lib/model-manager-utils.ts");
+const timelineUtils = loadTsModule("src/lib/timeline-utils.ts", { "./types": {} });
+const sectionBoxUtils = loadTsModule("src/lib/section-box-utils.ts");
 
 test("projectMetersToPlanPct returns null for out-of-bounds real-world coordinates instead of clamping to (100,100)", () => {
   const calib = spatialLink.computeTwoPointCalibration(
@@ -2515,6 +2517,173 @@ test("Desktop device list & revocation strictly isolate tokens per authenticated
   assert.equal(await desktopAuthStore.verifyDesktopToken(tokA2), null);
   assert.ok(await desktopAuthStore.verifyDesktopToken(tokB1));
 });
+
+test("timelineUtils consolidates burst MEDIA/STATUS/UPDATE entries while preserving COMMENT and full @mentions", () => {
+  const sampleEntries = [
+    // Burst of 2 chained STATUS transitions within 5 min by same actor -> Open -> Pending (groupedCount: 2)
+    {
+      id: "e-s2",
+      category: "STATUS",
+      actor: "Thanakorn Boonlar (CN-Thai M365)",
+      previousValue: "InProgress",
+      newValue: "Pending",
+      occurredAtUtc: "2026-12-03T01:59:45Z",
+    },
+    {
+      id: "e-s1",
+      category: "STATUS",
+      actor: "Thanakorn Boonlar (CN-Thai M365)",
+      previousValue: "Open",
+      newValue: "InProgress",
+      occurredAtUtc: "2026-12-03T01:59:10Z",
+    },
+    // Back-to-back COMMENTS at exact same timestamp MUST NEVER merge
+    {
+      id: "e-c2",
+      category: "COMMENT",
+      actor: "Thanakorn Boonlar",
+      commentBody: "@Thanakorn Boonlar อยู่ตำแหน่งไหน",
+      occurredAtUtc: "2026-11-28T22:58:20Z",
+    },
+    {
+      id: "e-c1",
+      category: "COMMENT",
+      actor: "Thanakorn Boonlar",
+      commentBody: "@Thanakorn PC. อยู่ตำแหน่งไหน",
+      occurredAtUtc: "2026-11-28T22:58:00Z",
+    },
+    // Burst of 3 MEDIA updates within 10 min by same actor -> groupedCount: 3
+    {
+      id: "e-m3",
+      category: "MEDIA",
+      actor: "Thanakorn Boonlar",
+      fieldName: "Images",
+      occurredAtUtc: "2026-11-28T19:21:40Z",
+    },
+    {
+      id: "e-m2",
+      category: "MEDIA",
+      actor: "Thanakorn Boonlar",
+      fieldName: "Images",
+      occurredAtUtc: "2026-11-28T19:21:10Z",
+    },
+    {
+      id: "e-m1",
+      category: "MEDIA",
+      actor: "Thanakorn Boonlar",
+      fieldName: "Images",
+      occurredAtUtc: "2026-11-28T19:20:00Z",
+    },
+    // Older MEDIA > 10 min earlier MUST remain separate
+    {
+      id: "e-m0",
+      category: "MEDIA",
+      actor: "Thanakorn Boonlar",
+      fieldName: "Images",
+      occurredAtUtc: "2026-11-26T21:29:10Z",
+    },
+    {
+      id: "e-cr",
+      category: "CREATED",
+      actor: "Thanakorn Boonlar",
+      occurredAtUtc: "2026-11-26T21:29:00Z",
+    },
+  ];
+
+  const grouped = timelineUtils.consolidateTimelineEntries(sampleEntries);
+  assert.equal(grouped.length, 6);
+
+  assert.equal(grouped[0].category, "STATUS");
+  assert.equal(grouped[0].previousValue, "Open");
+  assert.equal(grouped[0].newValue, "Pending");
+  assert.equal(grouped[0].groupedCount, 2);
+
+  assert.equal(grouped[1].category, "COMMENT");
+  assert.equal(grouped[2].category, "COMMENT");
+  assert.equal(grouped[3].category, "MEDIA");
+  assert.equal(grouped[3].groupedCount, 3);
+  assert.equal(grouped[4].category, "MEDIA");
+  assert.equal(grouped[4].groupedCount, 1);
+  assert.equal(grouped[5].category, "CREATED");
+
+  // Full @mention token highlighting without partial cutoff or swallowing Thai prose
+  const p1 = timelineUtils.splitMentionTokens(
+    "@Thanakorn Boonlar อยู่ตำแหน่งไหน",
+    ["Thanakorn Boonlar"]
+  );
+  assert.deepEqual(p1, [
+    { text: "@Thanakorn Boonlar", isMention: true },
+    { text: " อยู่ตำแหน่งไหน", isMention: false },
+  ]);
+
+  const p2 = timelineUtils.splitMentionTokens(
+    "@Thanakorn PC. please check user@company.com",
+    ["Thanakorn PC."]
+  );
+  assert.deepEqual(p2, [
+    { text: "@Thanakorn PC.", isMention: true },
+    { text: " please check user@company.com", isMention: false },
+  ]);
+});
+
+test("sectionBoxUtils clips raycast hits outside 6-plane Section Box and keeps anchor locked", () => {
+  // Construct 6 inward-facing planes matching Three.js Plane(normal, constant) where dot(n,p)+c >= 0 is inside
+  const min = { x: 10, y: 0, z: -12 };
+  const max = { x: 16, y: 5, z: -6 };
+  const planes = [
+    { distanceToPoint: (p) => p.x - min.x },
+    { distanceToPoint: (p) => max.x - p.x },
+    { distanceToPoint: (p) => p.y - min.y },
+    { distanceToPoint: (p) => max.y - p.y },
+    { distanceToPoint: (p) => p.z - min.z },
+    { distanceToPoint: (p) => max.z - p.z },
+  ];
+
+  // Empty planes -> always inside (Section Box off)
+  assert.equal(
+    sectionBoxUtils.isPointInsideClipPlanes({ x: 999, y: -50, z: 400 }, []),
+    true
+  );
+
+  // Inside & boundary within epsilon -> true
+  assert.equal(
+    sectionBoxUtils.isPointInsideClipPlanes({ x: 13, y: 2.5, z: -9 }, planes),
+    true
+  );
+  assert.equal(
+    sectionBoxUtils.isPointInsideClipPlanes({ x: 10 - 5e-5, y: 5, z: -6 }, planes),
+    true
+  );
+
+  // Outside each of the 6 faces -> false
+  assert.equal(sectionBoxUtils.isPointInsideClipPlanes({ x: 9.9, y: 2.5, z: -9 }, planes), false);
+  assert.equal(sectionBoxUtils.isPointInsideClipPlanes({ x: 16.1, y: 2.5, z: -9 }, planes), false);
+  assert.equal(sectionBoxUtils.isPointInsideClipPlanes({ x: 13, y: -0.1, z: -9 }, planes), false);
+  assert.equal(sectionBoxUtils.isPointInsideClipPlanes({ x: 13, y: 5.1, z: -9 }, planes), false);
+  assert.equal(sectionBoxUtils.isPointInsideClipPlanes({ x: 13, y: 2.5, z: -12.1 }, planes), false);
+  assert.equal(sectionBoxUtils.isPointInsideClipPlanes({ x: 13, y: 2.5, z: -5.9 }, planes), false);
+
+  // Anchor resolution locks to Issue pin unless explicitly anchored at point
+  assert.deepEqual(
+    sectionBoxUtils.resolveSectionBoxCenter({
+      anchor: { kind: "issue" },
+      issuePinScenePoint: { x: 12, y: 3, z: -8 },
+      fallbackCenter: { x: 0, y: 0, z: 0 },
+    }),
+    { x: 12, y: 3, z: -8 }
+  );
+
+  assert.deepEqual(
+    sectionBoxUtils.resolveSectionBoxCenter({
+      anchor: { kind: "point", center: { x: 20, y: 4, z: -15 } },
+      issuePinScenePoint: { x: 12, y: 3, z: -8 },
+      fallbackCenter: { x: 0, y: 0, z: 0 },
+    }),
+    { x: 20, y: 4, z: -15 }
+  );
+});
+
+
 
 
 

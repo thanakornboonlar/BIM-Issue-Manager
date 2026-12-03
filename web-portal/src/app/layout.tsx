@@ -2,9 +2,9 @@ import type { Metadata } from "next";
 import "./globals.css";
 
 export const metadata: Metadata = {
-  title: "BIM Unified Workspace — Issue Manager × Room Clash Planner",
+  title: "BIM Issue Manager",
   description:
-    "Unified 2D Room Clash Planner and 3D BIM Issue Manager Web Portal (Vercel + Supabase + .bimsync Schema v21)",
+    "BIM Issue Manager Web Portal — 3D IFC Clash & Issue Tracking with Navisworks & Revit Cloud Sync",
 };
 
 export default function RootLayout({

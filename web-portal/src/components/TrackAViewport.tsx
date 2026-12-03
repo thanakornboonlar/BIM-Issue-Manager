@@ -54,6 +54,11 @@ import { Button } from "./ui/Button";
 import { RichTooltip } from "./ui/RichTooltip";
 import { SplitButton } from "./ui/SplitButton";
 import { splitIssueRefIdsBySide } from "@/lib/element-refs";
+import {
+  isPointInsideClipPlanes,
+  resolveSectionBoxCenter,
+  type SectionBoxAnchor,
+} from "@/lib/section-box-utils";
 import type {
   BimIssueModel,
   FederatedModelEntry,
@@ -287,6 +292,7 @@ export default function TrackAViewport({
     FP: true,
   });
   const [sectionBoxMode, setSectionBoxMode] = useState<"off" | "1.5m" | "3m" | "5m" | "fit">("off");
+  const [sectionBoxAnchor, setSectionBoxAnchor] = useState<SectionBoxAnchor>({ kind: "issue" });
   const sectionBoxOn = sectionBoxMode !== "off";
   const [highlightClashOn, setHighlightClashOn] = useState(true);
   const [isolateMode, setIsolateMode] = useState<"off" | "dim" | "hide">("off");
@@ -329,6 +335,14 @@ export default function TrackAViewport({
   const handleFocusIssueRef = useRef<() => void>(() => {});
   const handleRestoreNavisCameraRef = useRef<() => void>(() => {});
   const handleCaptureSnapshotRef = useRef<() => void>(() => {});
+  const sectionBoxModeRef = useRef(sectionBoxMode);
+  sectionBoxModeRef.current = sectionBoxMode;
+  const activateSectionBoxRef = useRef<
+    (
+      nextMode: "off" | "1.5m" | "3m" | "5m" | "fit",
+      opts?: { preferPoint?: { x: number; y: number; z: number } | null }
+    ) => void
+  >(() => {});
   const lastViewportCmdSeqRef = useRef(0);
 
   const issuesRef = useRef(issues);
@@ -459,6 +473,63 @@ export default function TrackAViewport({
     []
   );
 
+  const activateSectionBox = useCallback(
+    (
+      nextMode: "off" | "1.5m" | "3m" | "5m" | "fit",
+      opts?: { preferPoint?: { x: number; y: number; z: number } | null }
+    ) => {
+      if (nextMode === "off") {
+        setSectionBoxMode("off");
+        setSectionBoxAnchor({ kind: "issue" });
+        return;
+      }
+
+      if (opts?.preferPoint) {
+        setSectionBoxAnchor({
+          kind: "point",
+          center: {
+            x: opts.preferPoint.x,
+            y: opts.preferPoint.y,
+            z: opts.preferPoint.z,
+          },
+        });
+        setSectionBoxMode(nextMode);
+        return;
+      }
+
+      const wasOff = sectionBoxModeRef.current === "off";
+      if (wasOff || nextMode === "fit") {
+        const hasIssuePin =
+          selectedIssue?.pinMetersX != null && selectedIssue?.pinMetersY != null;
+        const hasIssueRefsForFit =
+          nextMode === "fit" && Boolean(selectedIssue?.elementRefs?.length);
+
+        if (hasIssuePin || hasIssueRefsForFit) {
+          setSectionBoxAnchor({ kind: "issue" });
+        } else if (pickedElementRef.current && selectedMeshCenterRef.current) {
+          setSectionBoxAnchor({
+            kind: "point",
+            center: {
+              x: selectedMeshCenterRef.current.x,
+              y: selectedMeshCenterRef.current.y,
+              z: selectedMeshCenterRef.current.z,
+            },
+          });
+        } else {
+          setSectionBoxAnchor({ kind: "issue" });
+        }
+      }
+
+      setSectionBoxMode(nextMode);
+    },
+    [selectedIssue]
+  );
+  activateSectionBoxRef.current = activateSectionBox;
+
+  useEffect(() => {
+    setSectionBoxAnchor({ kind: "issue" });
+  }, [selectedIssue?.id]);
+
   const handleResetView = useCallback(() => {
     if (measureGroupRef.current) measureGroupRef.current.clear();
     setMeasurePts([]);
@@ -466,6 +537,7 @@ export default function TrackAViewport({
     setMeasureOn(false);
     setIsolateMode("off");
     setSectionBoxMode("off");
+    setSectionBoxAnchor({ kind: "issue" });
     setHiddenElementKeys([]);
     setPickedElement(null);
     selectedMeshCenterRef.current = null;
@@ -499,7 +571,19 @@ export default function TrackAViewport({
     );
     const ray = new THREE.Raycaster();
     ray.setFromCamera(ndc, cam);
-    const hits = ray.intersectObjects(modelsRoot.children, true).filter((h) => h.object.visible);
+    const planes = clipPlanesRef.current;
+    const isObjectVisibleInTree = (obj: THREE.Object3D): boolean => {
+      let cur: THREE.Object3D | null = obj;
+      while (cur) {
+        if (!cur.visible) return false;
+        if (cur === modelsRoot) break;
+        cur = cur.parent;
+      }
+      return true;
+    };
+    const hits = ray
+      .intersectObjects(modelsRoot.children, true)
+      .filter((h) => isObjectVisibleInTree(h.object) && isPointInsideClipPlanes(h.point, planes));
     return hits.length > 0 ? hits[0] : null;
   }, []);
 
@@ -1107,7 +1191,8 @@ export default function TrackAViewport({
       if (e.ctrlKey || e.metaKey || e.altKey) return;
       const keyLower = e.key.toLowerCase();
       if (keyLower === "b") {
-        setSectionBoxMode((m) => (m === "off" ? "3m" : "off"));
+        const cur = sectionBoxModeRef.current;
+        activateSectionBoxRef.current(cur === "off" ? "3m" : "off");
       } else if (keyLower === "f") {
         handleFocusIssueRef.current();
       } else if (keyLower === "h") {
@@ -1173,7 +1258,13 @@ export default function TrackAViewport({
       let cz = -8;
       let fittedBox: THREE.Box3 | null = null;
 
-      if (sectionBoxMode === "fit" && selectedIssue && selectedIssue.elementRefs.length > 0 && modelsRootRef.current) {
+      if (
+        sectionBoxMode === "fit" &&
+        sectionBoxAnchor.kind === "issue" &&
+        selectedIssue &&
+        selectedIssue.elementRefs.length > 0 &&
+        modelsRootRef.current
+      ) {
         const refIdSet = new Set(selectedIssue.elementRefs.map((r) => String(r.elementId)));
         const elemBox = new THREE.Box3();
         modelsRootRef.current.traverse((obj) => {
@@ -1205,19 +1296,34 @@ export default function TrackAViewport({
       }
 
       if (!fittedBox) {
-        if (pickedElement && selectedMeshCenterRef.current) {
-          cx = selectedMeshCenterRef.current.x;
-          cy = selectedMeshCenterRef.current.y;
-          cz = selectedMeshCenterRef.current.z;
-        } else if (selectedIssue?.pinMetersX != null && selectedIssue?.pinMetersY != null) {
-          const p3 = toScenePoint(
-            { x: selectedIssue.pinMetersX, y: selectedIssue.pinMetersY, z: selectedIssue.pinMetersZ ?? 2.5 },
-            originOffset
-          );
-          cx = p3.x;
-          cy = p3.y;
-          cz = p3.z;
-        } else if (activeRoomCutId && selectedRoom && sectionBoxMode === "3m") {
+        const issuePinScenePoint =
+          selectedIssue?.pinMetersX != null && selectedIssue?.pinMetersY != null
+            ? toScenePoint(
+                {
+                  x: selectedIssue.pinMetersX,
+                  y: selectedIssue.pinMetersY,
+                  z: selectedIssue.pinMetersZ ?? 2.5,
+                },
+                originOffset
+              )
+            : null;
+
+        const resolvedCenter = resolveSectionBoxCenter({
+          anchor: sectionBoxAnchor,
+          issuePinScenePoint,
+          fallbackCenter: { x: cx, y: cy, z: cz },
+        });
+        cx = resolvedCenter.x;
+        cy = resolvedCenter.y;
+        cz = resolvedCenter.z;
+
+        if (
+          sectionBoxAnchor.kind === "issue" &&
+          !issuePinScenePoint &&
+          activeRoomCutId &&
+          selectedRoom &&
+          sectionBoxMode === "3m"
+        ) {
           halfX = 5.0;
           halfZ = 5.0;
         }
@@ -1427,6 +1533,7 @@ export default function TrackAViewport({
     hiddenElementKeys,
     sectionBoxOn,
     sectionBoxMode,
+    sectionBoxAnchor,
     highlightClashOn,
     isolateOn,
     isolateMode,
@@ -2322,6 +2429,7 @@ export default function TrackAViewport({
     } else if (viewportCommand.action === "isolateDim") {
       setIsolateMode("dim");
     } else if (viewportCommand.action === "section3m") {
+      setSectionBoxAnchor({ kind: "issue" });
       setSectionBoxMode("3m");
     } else if (viewportCommand.action === "captureAfter") {
       requestAnimationFrame(() => handleCaptureSnapshotRef.current());
@@ -2409,10 +2517,10 @@ export default function TrackAViewport({
                 { value: "5m", label: isTH ? "บริบทรอบห้อง (±5.0 m)" : "Wide Context (±5.0 m)" },
                 { value: "fit", label: isTH ? "ครอบพอดีชิ้นงาน (Fit)" : "Fit Issue Elements" },
               ]}
-              onMainClick={() => setSectionBoxMode((m) => (m === "off" ? "3m" : "off"))}
-              onSelectItem={(v) => setSectionBoxMode(v as "1.5m" | "3m" | "5m" | "fit")}
+              onMainClick={() => activateSectionBox(sectionBoxOn ? "off" : "3m")}
+              onSelectItem={(v) => activateSectionBox(v as "1.5m" | "3m" | "5m" | "fit")}
               offLabel={isTH ? "ปิด Section Box" : "Turn Off Section Box"}
-              onOffClick={() => setSectionBoxMode("off")}
+              onOffClick={() => activateSectionBox("off")}
             />
           </RichTooltip>
 
@@ -2978,7 +3086,19 @@ export default function TrackAViewport({
               type="button"
               role="menuitem"
               onClick={() => {
-                setSectionBoxMode((m) => (m === "off" ? "3m" : "off"));
+                if (sectionBoxOn) {
+                  activateSectionBox("off");
+                } else {
+                  const pt =
+                    contextMenu.targetElementKey && contextMenu.focusPoint
+                      ? {
+                          x: contextMenu.focusPoint.x,
+                          y: contextMenu.focusPoint.y,
+                          z: contextMenu.focusPoint.z,
+                        }
+                      : null;
+                  activateSectionBox("3m", { preferPoint: pt });
+                }
                 setContextMenu(null);
               }}
               className={`flex w-full items-center justify-between px-3 py-1.5 text-left font-medium hover:bg-bim-brandSoft hover:text-bim-brandDark ${

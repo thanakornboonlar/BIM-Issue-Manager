@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useEffect, useRef } from "react";
+import { Home } from "lucide-react";
 import { VIEWCUBE_DIRECTIONS, type Vec3 } from "@/lib/viewcube-math";
 
 interface ViewCubeOverlayProps {
@@ -208,14 +209,14 @@ export function ViewCubeOverlay({
 
   return (
     <div
-      className="pointer-events-auto absolute right-3 top-3 z-20 h-[104px] w-[104px] select-none opacity-85 transition-opacity hover:opacity-100"
+      className="group pointer-events-auto absolute right-3 top-3 z-20 h-[104px] w-[104px] select-none opacity-85 transition-opacity hover:opacity-100"
       onContextMenu={(e) => {
         e.preventDefault();
         e.stopPropagation();
       }}
       onClick={(e) => e.stopPropagation()}
     >
-      {/* Home View Button (Autodesk ViewCube Style) */}
+      {/* Home View Button (Autodesk ViewCube Style — Hover Reveal + Frosted Glass SVG) */}
       <button
         type="button"
         onClick={(e) => {
@@ -224,9 +225,10 @@ export function ViewCubeOverlay({
         }}
         onPointerDown={(e) => e.stopPropagation()}
         title={isTH ? "กลับมุมมองหลัก / Zoom All (Home)" : "Home View / Zoom All (Home)"}
-        className="absolute left-0 top-0 z-30 flex h-5 w-5 items-center justify-center rounded border border-bim-lineStrong bg-bim-surface/90 text-[10px] text-bim-ink2 shadow-sm hover:border-bim-brand hover:bg-bim-brandSoft hover:text-bim-brandDark"
+        aria-label={isTH ? "กลับมุมมองหลัก / Zoom All" : "Home View / Zoom All"}
+        className="pointer-events-none absolute left-0 top-0 z-30 flex h-6 w-6 cursor-pointer items-center justify-center rounded-md border border-bim-lineStrong bg-white/90 text-bim-ink2 opacity-0 shadow-sm backdrop-blur-md transition-all duration-150 group-hover:pointer-events-auto group-hover:opacity-100 hover:border-bim-brand hover:bg-bim-brandSoft hover:text-bim-brandDark focus-visible:pointer-events-auto focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-bim-brand"
       >
-        🏠
+        <Home className="h-3.5 w-3.5" strokeWidth={2} />
       </button>
 
       {/* Interactive 3D Perspective Container (Drag to Orbit, Click Face/Edge/Corner to Snap) */}

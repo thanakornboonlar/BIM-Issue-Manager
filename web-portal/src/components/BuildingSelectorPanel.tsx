@@ -1,6 +1,16 @@
 "use client";
 
 import React, { useState } from "react";
+import {
+  ArrowRight,
+  Check,
+  Compass,
+  FileText,
+  Link2,
+  Lock,
+  Pencil,
+  Trash2,
+} from "lucide-react";
 import { evaluateWizardGates } from "@/lib/setup-wizard-logic";
 import type { ProjectWorkspace, WorkspaceTabId } from "@/lib/types";
 
@@ -29,11 +39,6 @@ interface BuildingSelectorPanelProps {
     patch: { buildingCode: string; buildingName: string }
   ) => void;
   onDeleteBuilding: (projectId: string, buildingId: string) => void;
-  onImportBimsync: (
-    e: React.ChangeEvent<HTMLInputElement>,
-    target?: { projectId: string; buildingId?: string }
-  ) => void;
-  onExportBimsync: (projectId: string, buildingId: string) => void;
   onCopyShareLink: (projectId: string, buildingId?: string) => void;
 }
 
@@ -54,8 +59,6 @@ export function BuildingSelectorPanel({
   onAddBuilding,
   onUpdateBuilding,
   onDeleteBuilding,
-  onImportBimsync,
-  onExportBimsync,
   onCopyShareLink,
 }: BuildingSelectorPanelProps) {
   const isTH = lang === "th";
@@ -252,8 +255,9 @@ export function BuildingSelectorPanel({
                           {openIssues} Open Issues
                         </span>
                         {!gates.isWorkspaceUnlocked && (
-                          <span className="rounded-full bg-bim-warnSoft px-2 py-0.5 text-[10px] font-bold text-bim-warn">
-                            🧭 Step {gates.maxUnlockedStep}/4
+                          <span className="inline-flex items-center gap-1 rounded-full bg-bim-warnSoft px-2 py-0.5 text-[10px] font-bold text-bim-warn">
+                            <Compass className="h-3 w-3 shrink-0" strokeWidth={2} />
+                            <span>Step {gates.maxUnlockedStep}/4</span>
                           </span>
                         )}
                       </div>
@@ -271,9 +275,10 @@ export function BuildingSelectorPanel({
                           type="button"
                           onClick={() => openEditModal(bld.id, bld.buildingCode, bld.buildingName)}
                           title={isTH ? "แก้ไขชื่ออาคาร" : "Edit building"}
-                          className="rounded border border-bim-lineStrong bg-bim-surface px-1.5 py-0.5 text-[10.5px] text-bim-ink2 hover:bg-bim-surfaceAlt"
+                          aria-label={isTH ? "แก้ไขชื่ออาคาร" : "Edit building"}
+                          className="flex h-7 w-7 cursor-pointer items-center justify-center rounded border border-bim-lineStrong bg-bim-surface text-bim-ink2 transition-colors hover:bg-bim-surfaceAlt hover:text-bim-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-bim-brand"
                         >
-                          ✏️
+                          <Pencil className="h-3.5 w-3.5" strokeWidth={1.9} />
                         </button>
                         {confirmDeleteBldId === bld.id ? (
                           <button
@@ -282,7 +287,7 @@ export function BuildingSelectorPanel({
                               onDeleteBuilding(project.id, bld.id);
                               setConfirmDeleteBldId(null);
                             }}
-                            className="rounded bg-bim-danger px-2 py-0.5 text-[10px] font-bold text-white"
+                            className="h-7 cursor-pointer rounded bg-bim-danger px-2 text-[10px] font-bold text-white"
                           >
                             {isTH ? "ยืนยัน" : "Confirm"}
                           </button>
@@ -291,9 +296,10 @@ export function BuildingSelectorPanel({
                             type="button"
                             onClick={() => setConfirmDeleteBldId(bld.id)}
                             title={isTH ? "ลบอาคาร" : "Delete building"}
-                            className="rounded border border-bim-lineStrong bg-bim-surface px-1.5 py-0.5 text-[10.5px] text-bim-danger hover:bg-bim-dangerSoft"
+                            aria-label={isTH ? "ลบอาคาร" : "Delete building"}
+                            className="flex h-7 w-7 cursor-pointer items-center justify-center rounded border border-bim-lineStrong bg-bim-surface text-bim-danger transition-colors hover:bg-bim-dangerSoft focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-bim-brand"
                           >
-                            🗑
+                            <Trash2 className="h-3.5 w-3.5" strokeWidth={1.9} />
                           </button>
                         )}
                       </div>
@@ -337,88 +343,57 @@ export function BuildingSelectorPanel({
                     </div>
                   </div>
 
-                  {/* Primary CTA + Quick Jump */}
-                  <button
-                    type="button"
-                    onClick={() => onOpenWorkspace(bld.id, gates.isWorkspaceUnlocked ? "view3d" : "setup")}
-                    className={`h-8 w-full rounded-md text-xs font-semibold text-white ${
-                      gates.isWorkspaceUnlocked
-                        ? "bg-bim-brand hover:bg-bim-brandDark"
-                        : "bg-bim-warn hover:brightness-95"
-                    }`}
-                  >
-                    {gates.isWorkspaceUnlocked
-                      ? isTH
-                        ? "เปิดพื้นที่ทำงาน 3D BIM →"
-                        : "Open 3D BIM Workspace →"
-                      : isTH
-                        ? `🧭 ตั้งค่าทีละขั้นตอนต่อ (Step ${gates.maxUnlockedStep}/4) →`
-                        : `🧭 Continue Guided Setup (Step ${gates.maxUnlockedStep}/4) →`}
-                  </button>
-
-                  {gates.isWorkspaceUnlocked ? (
-                    <div className="grid grid-cols-3 gap-1">
-                      <button
-                        type="button"
-                        onClick={() => onOpenWorkspace(bld.id, "setup")}
-                        title={isTH ? "เปิดตัวช่วยตั้งค่า 4 ขั้นตอน" : "Open 4-Step Setup Wizard"}
-                        className="rounded border border-bim-lineStrong bg-bim-surfaceAlt py-1 text-[10.5px] font-semibold text-bim-brandDark hover:bg-bim-brandSoft"
-                      >
-                        🧭 Setup
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => onOpenWorkspace(bld.id, "view3d")}
-                        className="rounded border border-bim-brand bg-bim-brandSoft py-1 text-[10.5px] font-semibold text-bim-brandDark hover:bg-bim-brand hover:text-white"
-                      >
-                        🧊 3D BIM
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => onOpenWorkspace(bld.id, "report")}
-                        className="rounded border border-bim-lineStrong bg-bim-surface py-1 text-[10.5px] font-semibold text-bim-ink hover:bg-bim-surfaceAlt"
-                      >
-                        📄 Report
-                      </button>
-                    </div>
-                  ) : (
-                    <div className="rounded border border-bim-line bg-bim-surfaceAlt px-2.5 py-1.5 text-[10.5px] text-bim-ink2">
-                      🔒{" "}
-                      {isTH
-                        ? "หน้า 3D ล็อกไว้จนกว่าจะตั้งค่าครบ 4 ขั้นตอนใน Setup Wizard เพื่อป้องกัน Error"
-                        : "3D tabs are locked until 4-step Guided Setup completes."}
+                  {!gates.isWorkspaceUnlocked && (
+                    <div className="flex items-center gap-2 rounded-md border border-bim-line bg-bim-surfaceAlt px-2.5 py-1.5 text-[11px] text-bim-ink2">
+                      <Lock className="h-3.5 w-3.5 shrink-0 text-bim-ink3" strokeWidth={2} />
+                      <span>
+                        {isTH
+                          ? "หน้า 3D ล็อกไว้จนกว่าจะตั้งค่าครบ 4 ขั้นตอนใน Setup Wizard"
+                          : "3D tabs are locked until 4-step Guided Setup completes."}
+                      </span>
                     </div>
                   )}
 
-                  {/* Building Footer: Sync & Share */}
-                  <div className="flex flex-wrap items-center justify-between gap-1.5 border-t border-bim-line pt-2 text-[10.5px]">
-                    {!isReadOnly ? (
-                      <div className="flex items-center gap-1">
-                        {gates.isWorkspaceUnlocked && (
-                          <label
-                            title={isTH ? "นำเข้า .bimsync เข้าสู่อาคารนี้" : "Import .bimsync into this building"}
-                            className="cursor-pointer rounded border border-bim-lineStrong bg-bim-surfaceAlt px-2 py-1 font-semibold text-bim-ink hover:border-bim-brand"
-                          >
-                            📦 Import .bimsync
-                            <input
-                              type="file"
-                              accept=".bimsync,.zip"
-                              className="hidden"
-                              onChange={(e) => onImportBimsync(e, { projectId: project.id, buildingId: bld.id })}
-                            />
-                          </label>
-                        )}
-                        <button
-                          type="button"
-                          onClick={() => onExportBimsync(project.id, bld.id)}
-                          className="rounded border border-bim-lineStrong bg-bim-surface px-2 py-1 font-semibold text-bim-ink2 hover:bg-bim-surfaceAlt"
-                        >
-                          📤 Export
-                        </button>
-                      </div>
-                    ) : (
-                      <span />
+                  {/* Option A: Single Clean Action Row */}
+                  <div className="mt-auto flex items-center gap-1.5 border-t border-bim-line pt-2.5">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        onOpenWorkspace(bld.id, gates.isWorkspaceUnlocked ? "view3d" : "setup")
+                      }
+                      className={`inline-flex h-9 flex-1 cursor-pointer items-center justify-center gap-1.5 rounded-lg px-3 text-xs font-semibold text-white transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-bim-brand focus-visible:ring-offset-1 ${
+                        gates.isWorkspaceUnlocked
+                          ? "bg-bim-brand hover:bg-bim-brandDark"
+                          : "bg-bim-warn hover:brightness-95"
+                      }`}
+                    >
+                      {!gates.isWorkspaceUnlocked && (
+                        <Compass className="h-3.5 w-3.5 shrink-0" strokeWidth={2} />
+                      )}
+                      <span className="truncate">
+                        {gates.isWorkspaceUnlocked
+                          ? isTH
+                            ? "เปิดพื้นที่ทำงาน 3D BIM"
+                            : "Open 3D BIM"
+                          : isTH
+                            ? `ตั้งค่าต่อ (Step ${gates.maxUnlockedStep}/4)`
+                            : `Continue Setup (Step ${gates.maxUnlockedStep}/4)`}
+                      </span>
+                      <ArrowRight className="h-3.5 w-3.5 shrink-0" strokeWidth={2} />
+                    </button>
+
+                    {gates.isWorkspaceUnlocked && (
+                      <button
+                        type="button"
+                        onClick={() => onOpenWorkspace(bld.id, "report")}
+                        title={isTH ? "เปิดหน้ารายงานของอาคารนี้" : "Open building report"}
+                        className="inline-flex h-9 shrink-0 cursor-pointer items-center gap-1.5 rounded-lg border border-bim-lineStrong bg-bim-surface px-3 text-xs font-semibold text-bim-ink transition-colors hover:bg-bim-surfaceAlt focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-bim-brand"
+                      >
+                        <FileText className="h-3.5 w-3.5 shrink-0 text-bim-ink2" strokeWidth={1.9} />
+                        <span>{isTH ? "รายงาน" : "Report"}</span>
+                      </button>
                     )}
+
                     <button
                       type="button"
                       onClick={() => {
@@ -426,9 +401,23 @@ export function BuildingSelectorPanel({
                         setCopiedKey(bld.id);
                         setTimeout(() => setCopiedKey(null), 2500);
                       }}
-                      className="rounded border border-bim-lineStrong bg-bim-surface px-2 py-1 font-semibold text-bim-brandDark hover:bg-bim-brandSoft"
+                      title={
+                        copiedKey === bld.id
+                          ? isTH
+                            ? "คัดลอกลิงก์แล้ว"
+                            : "Copied share link"
+                          : isTH
+                            ? "คัดลอกลิงก์อาคารนี้"
+                            : "Copy building share link"
+                      }
+                      aria-label={isTH ? "คัดลอกลิงก์อาคารนี้" : "Copy building share link"}
+                      className="flex h-9 w-9 shrink-0 cursor-pointer items-center justify-center rounded-lg border border-bim-lineStrong bg-bim-surface text-bim-brandDark transition-colors hover:border-bim-brand hover:bg-bim-brandSoft focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-bim-brand"
                     >
-                      🔗 {copiedKey === bld.id ? (isTH ? "คัดลอก ✓" : "Copied ✓") : "Share"}
+                      {copiedKey === bld.id ? (
+                        <Check className="h-4 w-4 text-bim-success" strokeWidth={2.2} />
+                      ) : (
+                        <Link2 className="h-4 w-4" strokeWidth={2} />
+                      )}
                     </button>
                   </div>
                 </div>

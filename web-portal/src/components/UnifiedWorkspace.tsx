@@ -3443,8 +3443,6 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
               updateBuilding(projId, bldId, (b) => ({ ...b, ...patch }))
             }
             onDeleteBuilding={handleDeleteBuilding}
-            onImportBimsync={handleImportBimsync}
-            onExportBimsync={(projId, bldId) => handleExportBimsync(projId, bldId)}
             onCopyShareLink={(projId, bldId) => handleCopyShareLink(projId, bldId)}
           />
         )}
@@ -3908,7 +3906,7 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
                               <AttachmentsCard lang={lang} attachments={selectedIssue.attachments} />
 
                               <BeforeAfterWipe
-                                key={selectedIssue.id}
+                                key={`wipe-${selectedIssue.id}`}
                                 issueTitle={selectedIssue.title}
                                 images={selectedIssue.images}
                                 canClose={canChangeStatus && selectedIssue.status !== "Closed"}
@@ -3922,6 +3920,7 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
                               />
 
                               <ActivityTimeline
+                                key={`timeline-${selectedIssue.id}`}
                                 entries={selectedIssue.timeline}
                                 lang={lang}
                                 canComment={canAttachReply}
