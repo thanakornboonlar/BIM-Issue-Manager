@@ -20,6 +20,9 @@ import {
 } from "@/lib/local-db";
 import {
   Box,
+  CheckCircle2,
+  ChevronLeft,
+  ChevronRight,
   Compass,
   Eye,
   FileText,
@@ -27,16 +30,21 @@ import {
   RefreshCw,
   RotateCcw,
   Settings,
+  X,
 } from "lucide-react";
 import { getStatusBadgeClass, ISSUE_STATUS_THEME } from "@/lib/status-theme";
+import { IssueCardContextMenu } from "./ui/IssueCardContextMenu";
 import { OutlinedSelect } from "./ui/OutlinedSelect";
+import type { ViewportCommandAction } from "./TrackAViewport";
 import {
   ALL_ISSUE_STATUSES,
+  buildIssueDeepLinkUrl,
   buildUserIdentityTokens,
   canAttachOrReplyOnWeb,
   canChangeIssueStatusOnWeb,
   detectMentionMatch,
   isIssueOverdue,
+  resolveIssueIdFromQuery,
   resolveIssueParticipantRole,
   sortIssues,
   type IssueSortMode,
@@ -212,6 +220,22 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
     modelName?: string;
     seq: number;
   } | null>(null);
+  const [cardContextMenu, setCardContextMenu] = useState<{
+    issueId: string;
+    x: number;
+    y: number;
+  } | null>(null);
+  const [viewportCommand, setViewportCommand] = useState<{
+    action: ViewportCommandAction;
+    issueId: string;
+    seq: number;
+  } | null>(null);
+  const [actionToast, setActionToast] = useState<string | null>(null);
+  const toastTimerRef = useRef<number | null>(null);
+  const [quickGallery, setQuickGallery] = useState<{
+    issueId: string;
+    index: number;
+  } | null>(null);
   const [notifMenuOpen, setNotifMenuOpen] = useState(false);
   const [notifTab, setNotifTab] = useState<"all" | "unread" | "mentions">("all");
   const [notifications, setNotifications] = useState<
@@ -356,6 +380,7 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
     const pProj = params.get("project");
     const pBld = params.get("building");
     const pTab = params.get("tab");
+    const pIssue = params.get("issue");
 
     (async () => {
       try {
@@ -396,8 +421,14 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
                 resolvedBld.floors.some((f) => f.id === snap.nav.floorId);
               setFloorId(hasFloor ? snap.nav.floorId : "__all__");
             }
-            const hasIssue = resolvedBld.issues.some((i) => i.id === snap.nav.selectedIssueId);
-            setSelectedIssueId(hasIssue ? snap.nav.selectedIssueId : resolvedBld.issues[0]?.id ?? "");
+            const matchedDeepLinkId = resolveIssueIdFromQuery(resolvedBld.issues, pIssue);
+            if (matchedDeepLinkId) {
+              setFloorId("__all__");
+              setSelectedIssueId(matchedDeepLinkId);
+            } else {
+              const hasIssue = resolvedBld.issues.some((i) => i.id === snap.nav.selectedIssueId);
+              setSelectedIssueId(hasIssue ? snap.nav.selectedIssueId : resolvedBld.issues[0]?.id ?? "");
+            }
           }
 
           if (pProj && pBld) {
@@ -422,6 +453,13 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
         } else {
           if (pProj) setActiveProjectId(pProj);
           if (pBld) setActiveBuildingId(pBld);
+          if (pIssue) {
+            const matchedDemoIssueId = resolveIssueIdFromQuery(DEMO_ISSUES, pIssue);
+            if (matchedDemoIssueId) {
+              setFloorId("__all__");
+              setSelectedIssueId(matchedDemoIssueId);
+            }
+          }
           if (pTab === "plan2d" || pTab === "schedule") {
             setWsTab("view3d");
           } else if (pTab && ["setup", "view3d", "report", "sync"].includes(pTab)) {
@@ -1538,6 +1576,75 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
       }
     }
   };
+
+  const showActionToast = useCallback((msg: string) => {
+    setActionToast(msg);
+    if (toastTimerRef.current != null) {
+      window.clearTimeout(toastTimerRef.current);
+    }
+    toastTimerRef.current = window.setTimeout(() => {
+      setActionToast(null);
+      toastTimerRef.current = null;
+    }, 2200);
+  }, []);
+
+  useEffect(() => {
+    if (!quickGallery) return;
+    const onKey = (ev: KeyboardEvent) => {
+      if (ev.key === "Escape") {
+        setQuickGallery(null);
+      } else if (ev.key === "ArrowLeft") {
+        setQuickGallery((prev) => (prev ? { ...prev, index: prev.index - 1 } : null));
+      } else if (ev.key === "ArrowRight") {
+        setQuickGallery((prev) => (prev ? { ...prev, index: prev.index + 1 } : null));
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [quickGallery]);
+
+  useEffect(() => {
+    return () => {
+      if (toastTimerRef.current != null) {
+        window.clearTimeout(toastTimerRef.current);
+      }
+    };
+  }, []);
+
+  const copyToClipboard = useCallback(
+    async (text: string, successMsg: string) => {
+      try {
+        if (navigator.clipboard?.writeText) {
+          await navigator.clipboard.writeText(text);
+        } else {
+          const ta = document.createElement("textarea");
+          ta.value = text;
+          ta.style.position = "fixed";
+          ta.style.opacity = "0";
+          document.body.appendChild(ta);
+          ta.select();
+          document.execCommand("copy");
+          document.body.removeChild(ta);
+        }
+        showActionToast(successMsg);
+      } catch {
+        showActionToast(lang === "th" ? "คัดลอกไม่สำเร็จ" : "Copy failed");
+      }
+    },
+    [lang, showActionToast]
+  );
+
+  const dispatchViewportCommand = useCallback(
+    (issueId: string, action: ViewportCommandAction) => {
+      setSelectedIssueId(issueId);
+      setViewportCommand((prev) => ({
+        action,
+        issueId,
+        seq: (prev?.seq ?? 0) + 1,
+      }));
+    },
+    []
+  );
 
   const handleAttachAfter = (issueId: string, dataUrl?: string) => {
     if (!activeBuilding) return;
@@ -3054,6 +3161,7 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
                 ) : (
                   visibleIssues.map((iss) => {
                     const isSel = iss.id === selectedIssue?.id;
+                    const isMenuTarget = cardContextMenu?.issueId === iss.id;
                     const pRole = resolveIssueParticipantRole(iss, userIdentityTokens);
                     const overdue = isIssueOverdue(iss);
                     return (
@@ -3061,8 +3169,21 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
                         key={iss.id}
                         type="button"
                         onClick={() => setSelectedIssueId(iss.id)}
-                        className={`flex w-full flex-col gap-1 px-2.5 py-2 text-left transition-colors ${
-                          isSel ? "bg-bim-brandSoft/55 ring-1 ring-inset ring-bim-brand/40" : "hover:bg-bim-surfaceAlt"
+                        onContextMenu={(e) => {
+                          e.preventDefault();
+                          setSelectedIssueId(iss.id);
+                          setCardContextMenu({
+                            issueId: iss.id,
+                            x: e.clientX,
+                            y: e.clientY,
+                          });
+                        }}
+                        className={`flex w-full cursor-pointer flex-col gap-1 px-2.5 py-2 text-left transition-colors ${
+                          isSel
+                            ? "bg-bim-brandSoft/55 ring-1 ring-inset ring-bim-brand/40"
+                            : isMenuTarget
+                              ? "bg-bim-surfaceAlt ring-1 ring-inset ring-bim-brand/30"
+                              : "hover:bg-bim-surfaceAlt"
                         }`}
                       >
                         <div className="flex items-center justify-between gap-1.5">
@@ -3134,6 +3255,7 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
               }
               onIfcMetadataExtracted={handleIfcMetadataExtracted}
               focusElementRequest={focusElementRequest}
+              viewportCommand={viewportCommand}
               onSelectIssue={(issId) => setSelectedIssueId(issId)}
               onCaptureAfter={(dataUrl) => {
                 if (selectedIssue) handleAttachAfter(selectedIssue.id, dataUrl);
@@ -3467,6 +3589,219 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
         )}
         </div>
       </div>
+
+      {cardContextMenu &&
+        activeBuilding &&
+        (() => {
+          const ctxIssue = activeBuilding.issues.find((i) => i.id === cardContextMenu.issueId);
+          if (!ctxIssue) return null;
+          const pRole = resolveIssueParticipantRole(ctxIssue, userIdentityTokens);
+          const canChangeStatus = canChangeIssueStatusOnWeb({
+            issue: ctxIssue,
+            isReadOnly: effectiveReadOnly,
+            isAdmin: isProjectAdmin,
+            userTokens: userIdentityTokens,
+          });
+          const canAttachReply = canAttachOrReplyOnWeb({
+            issue: ctxIssue,
+            isReadOnly: effectiveReadOnly,
+            isAdmin: isProjectAdmin,
+            userTokens: userIdentityTokens,
+          });
+          const roleLabel =
+            effectiveReadOnly
+              ? isTH
+                ? "ดูอย่างเดียว"
+                : "Read Only"
+              : pRole === "Watcher"
+                ? isTH
+                  ? "ผู้ติดตาม"
+                  : "Watcher"
+                : isTH
+                  ? "ดูอย่างเดียว"
+                  : "View Only";
+
+          return (
+            <IssueCardContextMenu
+              issue={ctxIssue}
+              x={cardContextMenu.x}
+              y={cardContextMenu.y}
+              lang={lang}
+              canChangeStatus={canChangeStatus}
+              canAttachReply={canAttachReply}
+              isReadOnly={effectiveReadOnly}
+              roleLabel={roleLabel}
+              onClose={() => setCardContextMenu(null)}
+              onFocus3D={() => {
+                dispatchViewportCommand(ctxIssue.id, "focus");
+              }}
+              onNavisCamera={() => {
+                dispatchViewportCommand(ctxIssue.id, "navisCam");
+              }}
+              onIsolateDim={() => {
+                dispatchViewportCommand(ctxIssue.id, "isolateDim");
+              }}
+              onSectionBox3m={() => {
+                dispatchViewportCommand(ctxIssue.id, "section3m");
+              }}
+              onChangeStatus={(nextStatus) => {
+                handleChangeIssueStatus(ctxIssue.id, nextStatus);
+                showActionToast(
+                  isTH
+                    ? `เปลี่ยนสถานะ ${ctxIssue.displayId} → ${nextStatus}`
+                    : `Updated ${ctxIssue.displayId} → ${nextStatus}`
+                );
+              }}
+              onCopyRevitIds={(formattedIds) => {
+                void copyToClipboard(
+                  formattedIds,
+                  isTH ? `คัดลอก Revit IDs แล้ว (${formattedIds})` : `Copied Revit IDs (${formattedIds})`
+                );
+              }}
+              onCopyIdTitle={() => {
+                const text = `${ctxIssue.displayId || ctxIssue.id.slice(0, 8)} · ${ctxIssue.title}`;
+                void copyToClipboard(
+                  text,
+                  isTH ? `คัดลอก ${ctxIssue.displayId || "รหัส + หัวข้อ"} แล้ว` : `Copied ${ctxIssue.displayId || "ID + Title"}`
+                );
+              }}
+              onCopyIssueLink={() => {
+                const origin = typeof window !== "undefined" ? window.location.origin : "";
+                const pathname = typeof window !== "undefined" ? window.location.pathname : "/";
+                const url = buildIssueDeepLinkUrl(origin, pathname, {
+                  projectId: activeProject.id,
+                  buildingId: activeBuilding.id,
+                  issueKey: ctxIssue.displayId || ctxIssue.id,
+                });
+                void copyToClipboard(
+                  url,
+                  isTH ? `คัดลอกลิงก์ ${ctxIssue.displayId} แล้ว` : `Copied link for ${ctxIssue.displayId}`
+                );
+              }}
+              onViewBeforeAfter={() => {
+                const validImgs = ctxIssue.images.filter((img) => Boolean(img.dataUrl));
+                if (validImgs.length === 0) return;
+                setQuickGallery({ issueId: ctxIssue.id, index: 0 });
+              }}
+              onCaptureAfter={() => {
+                dispatchViewportCommand(ctxIssue.id, "captureAfter");
+                showActionToast(
+                  isTH ? `บันทึกภาพ After ให้ ${ctxIssue.displayId} แล้ว` : `Captured 3D After for ${ctxIssue.displayId}`
+                );
+              }}
+            />
+          );
+        })()}
+
+      {quickGallery &&
+        activeBuilding &&
+        (() => {
+          const galIssue = activeBuilding.issues.find((i) => i.id === quickGallery.issueId);
+          const imgs = galIssue?.images.filter((img) => Boolean(img.dataUrl)) ?? [];
+          if (!galIssue || imgs.length === 0) return null;
+          const safeIdx = ((quickGallery.index % imgs.length) + imgs.length) % imgs.length;
+          const curImg = imgs[safeIdx];
+          return (
+            <div
+              role="dialog"
+              aria-modal="true"
+              aria-label={isTH ? "ดูภาพประกอบ Issue" : "Issue Snapshot Gallery"}
+              onClick={() => setQuickGallery(null)}
+              onKeyDown={(e) => {
+                if (e.key === "Escape") setQuickGallery(null);
+              }}
+              className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/75 p-4 backdrop-blur-sm"
+            >
+              <div
+                onClick={(e) => e.stopPropagation()}
+                className="relative flex max-h-[88vh] w-full max-w-4xl flex-col overflow-hidden rounded-xl border border-bim-line bg-white shadow-2xl"
+              >
+                <div className="flex items-center justify-between gap-3 border-b border-bim-line bg-bim-surfaceAlt px-4 py-2.5">
+                  <div className="flex min-w-0 items-center gap-2">
+                    <span className="font-mono text-xs font-bold tabular-nums text-bim-brandDark">
+                      {galIssue.displayId}
+                    </span>
+                    <span className="rounded-full bg-bim-brandSoft px-2 py-0.5 text-[10px] font-bold text-bim-brandDark">
+                      {curImg.imageRole}
+                    </span>
+                    <span className="truncate text-xs font-semibold text-bim-ink">
+                      {galIssue.title}
+                    </span>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <span className="font-mono text-[11px] font-semibold tabular-nums text-bim-ink3">
+                      {safeIdx + 1} / {imgs.length}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setQuickGallery(null)}
+                      className="cursor-pointer rounded-lg p-1 text-bim-ink2 transition-colors hover:bg-bim-line/60 hover:text-bim-ink"
+                      aria-label={isTH ? "ปิด" : "Close"}
+                    >
+                      <X className="h-4 w-4" strokeWidth={2} />
+                    </button>
+                  </div>
+                </div>
+
+                <div className="relative flex flex-1 items-center justify-center bg-slate-900/95 p-4">
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  <img
+                    src={curImg.dataUrl}
+                    alt={curImg.caption || `${galIssue.displayId} ${curImg.imageRole}`}
+                    className="max-h-[68vh] w-auto max-w-full rounded object-contain shadow-lg"
+                  />
+                  {imgs.length > 1 && (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setQuickGallery({
+                            issueId: galIssue.id,
+                            index: (safeIdx - 1 + imgs.length) % imgs.length,
+                          })
+                        }
+                        aria-label={isTH ? "ภาพก่อนหน้า" : "Previous image"}
+                        className="absolute left-3 top-1/2 -translate-y-1/2 cursor-pointer rounded-full border border-white/20 bg-white/90 p-2 text-bim-ink shadow-md backdrop-blur-md transition-colors hover:bg-white"
+                      >
+                        <ChevronLeft className="h-4 w-4" strokeWidth={2} />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setQuickGallery({
+                            issueId: galIssue.id,
+                            index: (safeIdx + 1) % imgs.length,
+                          })
+                        }
+                        aria-label={isTH ? "ภาพถัดไป" : "Next image"}
+                        className="absolute right-3 top-1/2 -translate-y-1/2 cursor-pointer rounded-full border border-white/20 bg-white/90 p-2 text-bim-ink shadow-md backdrop-blur-md transition-colors hover:bg-white"
+                      >
+                        <ChevronRight className="h-4 w-4" strokeWidth={2} />
+                      </button>
+                    </>
+                  )}
+                </div>
+
+                {curImg.caption && (
+                  <div className="border-t border-bim-line bg-bim-surfaceAlt px-4 py-2 text-xs text-bim-ink2">
+                    {curImg.caption}
+                  </div>
+                )}
+              </div>
+            </div>
+          );
+        })()}
+
+      {actionToast && (
+        <div
+          role="status"
+          aria-live="polite"
+          className="fixed bottom-4 right-4 z-50 inline-flex items-center gap-2 rounded-lg border border-slate-700/60 bg-slate-900/95 px-3.5 py-2 text-xs font-semibold text-white shadow-lg backdrop-blur-md"
+        >
+          <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-400" strokeWidth={2} />
+          <span>{actionToast}</span>
+        </div>
+      )}
 
       {authUser && membersModalOpen && (
         <ProjectMembersModal

@@ -190,3 +190,34 @@ export function detectMentionMatch(text: string, userTokens: string[]): boolean 
   }
   return false;
 }
+
+export function resolveIssueIdFromQuery(
+  issues: Array<{ id: string; displayId?: string | null }>,
+  queryIssue: string | null | undefined
+): string | null {
+  const key = (queryIssue || "").trim();
+  if (!key) return null;
+  const keyLower = key.toLowerCase();
+
+  const byDisplayId = issues.find(
+    (iss) => (iss.displayId || "").trim().toLowerCase() === keyLower
+  );
+  if (byDisplayId) return byDisplayId.id;
+
+  const byId = issues.find((iss) => iss.id.trim().toLowerCase() === keyLower);
+  return byId ? byId.id : null;
+}
+
+export function buildIssueDeepLinkUrl(
+  origin: string,
+  pathname: string,
+  opts: { projectId?: string; buildingId?: string; issueKey: string }
+): string {
+  const params = new URLSearchParams();
+  if (opts.projectId?.trim()) params.set("project", opts.projectId.trim());
+  if (opts.buildingId?.trim()) params.set("building", opts.buildingId.trim());
+  params.set("tab", "view3d");
+  if (opts.issueKey.trim()) params.set("issue", opts.issueKey.trim());
+  const qs = params.toString();
+  return `${origin}${pathname}${qs ? `?${qs}` : ""}`;
+}

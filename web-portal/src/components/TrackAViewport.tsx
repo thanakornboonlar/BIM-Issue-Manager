@@ -79,7 +79,15 @@ interface TrackAViewportProps {
   onUpdateElementIndex?: (entries: IfcElementIndexEntry[]) => void;
   onIfcMetadataExtracted?: (meta: { gridAxes: IfcGridAxisLine[]; storeys: IfcStoreyInfo[] }) => void;
   focusElementRequest?: { elementId: number; modelName?: string; seq: number } | null;
+  viewportCommand?: { action: ViewportCommandAction; issueId: string; seq: number } | null;
 }
+
+export type ViewportCommandAction =
+  | "focus"
+  | "navisCam"
+  | "isolateDim"
+  | "section3m"
+  | "captureAfter";
 
 interface ViewportContextMenu {
   x: number;
@@ -222,6 +230,7 @@ export default function TrackAViewport({
   onCaptureAfter,
   onIfcMetadataExtracted,
   focusElementRequest,
+  viewportCommand,
 }: TrackAViewportProps) {
   const isTH = lang === "th";
   const mountRef = useRef<HTMLDivElement | null>(null);
@@ -285,6 +294,9 @@ export default function TrackAViewport({
   const restoredModelIdsRef = useRef<Set<string>>(new Set());
   const sceneAnchorRef = useRef<{ x: number; y: number; z: number }>({ x: 0, y: 0, z: 0 });
   const handleFocusIssueRef = useRef<() => void>(() => {});
+  const handleRestoreNavisCameraRef = useRef<() => void>(() => {});
+  const handleCaptureSnapshotRef = useRef<() => void>(() => {});
+  const lastViewportCmdSeqRef = useRef(0);
 
   const issuesRef = useRef(issues);
   issuesRef.current = issues;
@@ -1603,6 +1615,7 @@ export default function TrackAViewport({
     flyToPoint(new THREE.Vector3(p3.x, p3.y, p3.z), new THREE.Vector3(5.5, 4.0, 5.5));
   };
   handleFocusIssueRef.current = handleFocusIssue;
+  handleRestoreNavisCameraRef.current = handleRestoreNavisCamera;
 
   const handleCameraPreset = (preset: "iso" | "top" | "front") => {
     const ctrl = controlsRef.current;
@@ -2082,6 +2095,25 @@ export default function TrackAViewport({
     const dataUrl = renderer.domElement.toDataURL("image/png");
     onCaptureAfter(dataUrl);
   };
+  handleCaptureSnapshotRef.current = handleCaptureSnapshot;
+
+  useEffect(() => {
+    if (!viewportCommand || viewportCommand.seq === lastViewportCmdSeqRef.current) return;
+    if (!selectedIssue || selectedIssue.id !== viewportCommand.issueId) return;
+    lastViewportCmdSeqRef.current = viewportCommand.seq;
+
+    if (viewportCommand.action === "focus") {
+      handleFocusIssueRef.current();
+    } else if (viewportCommand.action === "navisCam") {
+      handleRestoreNavisCameraRef.current();
+    } else if (viewportCommand.action === "isolateDim") {
+      setIsolateMode("dim");
+    } else if (viewportCommand.action === "section3m") {
+      setSectionBoxMode("3m");
+    } else if (viewportCommand.action === "captureAfter") {
+      requestAnimationFrame(() => handleCaptureSnapshotRef.current());
+    }
+  }, [viewportCommand, selectedIssue]);
 
   const matchedIndexEntry = useMemo(() => {
     if (!selectedIssue) return pickedElement;

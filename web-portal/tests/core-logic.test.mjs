@@ -1621,6 +1621,34 @@ test("status-theme defines all 5 IssueStatus & 4 IssuePriority entries and resol
   assert.ok(statusThemeHelper.getStatusBadgeClass("Unknown").includes("bg-bim-neutralSoft"));
 });
 
+test("issue-permissions resolves ?issue= deep-link by displayId or id and formats deep-link URLs cleanly", () => {
+  const sampleIssues = [
+    { id: "uuid-101", displayId: "ISS-0001" },
+    { id: "uuid-102", displayId: "ISS-0010" },
+  ];
+
+  assert.equal(issuePermissions.resolveIssueIdFromQuery(sampleIssues, "iss-0001"), "uuid-101");
+  assert.equal(issuePermissions.resolveIssueIdFromQuery(sampleIssues, "  ISS-0010 "), "uuid-102");
+  assert.equal(issuePermissions.resolveIssueIdFromQuery(sampleIssues, "uuid-102"), "uuid-102");
+  assert.equal(issuePermissions.resolveIssueIdFromQuery(sampleIssues, "ISS-9999"), null);
+  assert.equal(issuePermissions.resolveIssueIdFromQuery(sampleIssues, "   "), null);
+  assert.equal(issuePermissions.resolveIssueIdFromQuery(sampleIssues, null), null);
+
+  const fullUrl = issuePermissions.buildIssueDeepLinkUrl("https://bim.example.com", "/workspace", {
+    projectId: "proj-1",
+    buildingId: "bld-5c",
+    issueKey: "ISS-0010",
+  });
+  assert.equal(fullUrl, "https://bim.example.com/workspace?project=proj-1&building=bld-5c&tab=view3d&issue=ISS-0010");
+
+  const minimalUrl = issuePermissions.buildIssueDeepLinkUrl("http://localhost:3000", "/", {
+    issueKey: "ISS-0001",
+  });
+  assert.equal(minimalUrl, "http://localhost:3000/?tab=view3d&issue=ISS-0001");
+
+  assert.equal(elementRefsHelper.formatElementIdsForRevit([123, 456, 123, NaN]), "123, 456");
+});
+
 
 
 
