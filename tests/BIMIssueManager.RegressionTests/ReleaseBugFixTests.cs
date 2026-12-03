@@ -437,6 +437,36 @@ namespace BIMIssueManager.RegressionTests
                 var emptyPkg = new CloudPullPackageDto { PackageId = "pkg-empty" };
                 True(CloudSyncClient.ResolvePackageBytes(emptyPkg) == null, "Empty pull package returns null");
             });
+
+            RunPure("CloudPullWatermarkTracker halts watermark on transient failure and ignores ServerTimeUtc until clean", () =>
+            {
+                var t0 = new DateTime(2026, 12, 3, 8, 0, 0, DateTimeKind.Utc);
+                var t1 = t0.AddMinutes(5);
+                var t2 = t0.AddMinutes(10);
+                var t3 = t0.AddMinutes(15);
+                var srv = t0.AddMinutes(20);
+
+                var tracker = new CloudPullWatermarkTracker(t0);
+                tracker.RecordSuccess(t1);
+                Equal(t1, tracker.CurrentWatermarkUtc);
+
+                // Package 2 fails temporarily -> watermark must remain at t1 even if package 3 or ServerTimeUtc is newer
+                tracker.RecordFailure("pkg-2", "Simulated SQLite lock");
+                tracker.RecordSuccess(t3);
+                tracker.FinalizeWithServerTime(srv);
+
+                True(tracker.HasFailure, "Tracker records failure");
+                Equal("pkg-2", tracker.FailedPackageIds.Single());
+                Equal(t1, tracker.CurrentWatermarkUtc);
+
+                // Clean cycle with all successes advances to ServerTimeUtc
+                var cleanTracker = new CloudPullWatermarkTracker(t1);
+                cleanTracker.RecordSuccess(t2);
+                cleanTracker.RecordSuccess(t3);
+                cleanTracker.FinalizeWithServerTime(srv);
+                True(!cleanTracker.HasFailure, "Clean tracker has no failure");
+                Equal(srv, cleanTracker.CurrentWatermarkUtc);
+            });
         }
 
         private static OneDriveSyncBinding NewBinding(Guid databaseId, string folder) => new OneDriveSyncBinding

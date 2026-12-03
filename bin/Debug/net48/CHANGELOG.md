@@ -1,6 +1,6 @@
 # BIM Issue Manager — ประวัติการพัฒนาและฟีเจอร์ใหม่แต่ละเวอร์ชัน (Release Notes)
 
-เอกสารสรุปรายละเอียดฟีเจอร์ใหม่และการอัปเกรดโครงสร้างฐานข้อมูล SQLite ของปลั๊กอิน **BIM Issue Manager** สำหรับ **Autodesk Navisworks Manage 2027 & Autodesk Revit 2025–2027** ตั้งแต่เวอร์ชัน `1.0.0.0` จนถึงเวอร์ชันล่าสุด `3.7.0.0`
+เอกสารสรุปรายละเอียดฟีเจอร์ใหม่และการอัปเกรดโครงสร้างฐานข้อมูล SQLite ของปลั๊กอิน **BIM Issue Manager** สำหรับ **Autodesk Navisworks Manage 2027 & Autodesk Revit 2025–2027** ตั้งแต่เวอร์ชัน `1.0.0.0` จนถึงเวอร์ชันล่าสุด `3.7.1.0`
 
 ---
 
@@ -8,6 +8,7 @@
 
 | Version | ไฮไลต์หลัก | Schema | ตัวติดตั้ง (Installer) |
 |---|---|---:|---|
+| **v3.7.1.0** | **Cloudflare R2 Presigned Cloud Sync (`.bimsync` & Daily `.ifc`) + Web Portal Option B UX**: อัปเกรด Navisworks (`CloudSyncClient` / `CloudSyncCoordinator`) และ Web Portal (`/api/cloud-sync/presign`) ให้รับ-ส่งไฟล์ `.bimsync` ขนาดใหญ่ (เช่น TOWER 5 C `10.7+ MB`) ตรงผ่าน Cloudflare R2 โดยไม่ติดเพดาน 4.5 MB ของ Serverless และไม่ทำให้ Database บวม; เพิ่ม Migration `005` + `/api/cloud-models` สำหรับอัปเดตโมเดล `.ifc` รายวันพร้อมโหลดลง IndexedDB อัตโนมัติ; และปรับ Web Portal UI ด้วยเมนูคลิกขวาการ์ด Issue, แถบกรองสถานะ 1 แถว, Dropdown แบบ `OutlinedSelect`, Stepper และไฮไลต์ Clash Side A/B ใน 3D | v21 | `BIMIssueManager-Setup-3.7.1.0.exe` |
 | **v3.7.0.0** | **Direct Cloud Sync (Navisworks ↔ Web Portal / Supabase) & Web Modeler Workflow**: เพิ่มการซิงก์ตรงจาก Navisworks Desktop ขึ้น Cloud API (`CloudSyncClient` / `CloudSyncCoordinator` + Pairing Code `bimcloud://v1?...`) ส่งการแก้ไขจาก Navisworks อัตโนมัติ (หน่วง 4 วิ) และดึงอัปเดตสถานะ/รูป After/คอมเมนต์จาก Web Modeler ทุก 15 วิ ควบคู่ OneDrive ฝั่ง Revit; อัปเกรด Web Portal (`004_cloud_sync_tokens_and_realtime.sql`, `/api/cloud-sync/*` Dual-Mode, `CloudSyncPanel`, Quick Views, ตัวกรอง Assignee/Priority, แถบเปลี่ยนครบ 5 สถานะรวม `Closed` สำหรับ Modeler/Admin, ซูม 3D เมื่อคลิก `#ElementID`, วางรูป After ด้วย `Ctrl+V` และกระดิ่งแจ้งเตือนสด) | v21 | `BIMIssueManager-Setup-3.7.0.0.exe` |
 | **v3.6.1.0** | **Activity Timeline Redesign (Option A+B, Shared Navisworks & Revit)**: เส้น Timeline แนวตั้ง (GDI+), จัดกลุ่มแยกตามวันที่, การ์ดติดป้ายหมวดสี (`COMMENT` / `STATUS` / `MEDIA` / `UPDATE` / `CREATED`) + แถบสีซ้าย, ไฮไลต์ `@Mention`, แคปซูลสถานะ `Old → New`, แสดงค่าเปลี่ยนจริงของฟิลด์เดี่ยว (`FieldChangePreviousValue` / `FieldChangeNewValue`), ชิปกรอง `All / Comments / Changes / Compact` + ยุบ Event ซ้ำ/Setup อัตโนมัติ, รวม `v3.6.0.1` และ `v3.6.0.2` | v21 | `BIMIssueManager-Setup-3.6.1.0.exe` |
 | **v3.6.0.2** | **Revit Reply Button Clipping Fix**: เพิ่มความสูงแถบตอบกลับ (`replyHost`) ฝั่ง Revit เป็น `66px` และตั้งปุ่ม `+ Photo (After)` / `Send Reply` สูง `28px` เท่ากัน (`Padding(8,0,8,0)`, `MiddleCenter`, `UseMnemonic=false`) แก้ปัญหาขอบบนตัวอักษรขาดทั้ง EN และ TH | v21 | `BIMIssueManager-Setup-3.6.0.2.exe` |
@@ -51,6 +52,14 @@
 ---
 
 ## รายละเอียดแต่ละเวอร์ชัน
+
+### **v3.7.1.0** (2026-12-03) — Cloudflare R2 Presigned Cloud Sync (`.bimsync` & Daily `.ifc`) & Web Portal Option B UX
+- **Navisworks ↔ Cloudflare R2 Direct Transfer (`CloudSyncClient` / `CloudSyncCoordinator`)**:
+  - เพิ่มการขอ Presigned URL (`POST /api/cloud-sync/presign`) ก่อนอัปโหลด เพื่อยิงไฟล์ `.bimsync` ขนาดใหญ่ (เช่น TOWER 5 C `10.7+ MB`) ตรงเข้า Cloudflare R2 (`PUT`) แล้วส่งเฉพาะ Metadata (`storageProvider: "r2"`, `storageKey`, `byteSize`) เข้า `/api/cloud-sync/push` ลดภาระ Supabase PostgreSQL และผ่านเพดาน 4.5 MB ของ Vercel Serverless (ยังรองรับการซิงก์แบบ Inline Base64 ย้อนหลังอัตโนมัติ)
+  - อัปเกรดขา Pull (`ResolvePackageBytes`) ให้ดาวน์โหลดไฟล์จาก Presigned `downloadUrl` ของ R2 และเก็บ Watermark อย่างปลอดภัยหากโหลดไม่สำเร็จ
+- **Web Portal Daily `.ifc` Sync & Option B UX Upgrades**:
+  - เพิ่ม `src/lib/r2-storage.ts` (Zero-dependency AWS SigV4 Presigner), Supabase Migration `005_r2_object_storage_sync.sql` (`cloud_building_models` + `GRANT` API Privileges) และ `/api/cloud-models` ให้ Coordinator อัปเดต `.ifc` รายวันขึ้น R2 และให้ทีมดาวน์โหลดเวอร์ชันล่าสุดลง IndexedDB อัตโนมัติ
+  - ปรับ UI Web Portal ตาม Design System Option B: เมนูคลิกขวาบนการ์ด Issue (`IssueCardContextMenu`) พร้อม `?issue=` deep-link และ Lightbox ภาพ Before/After, แถบกรองสถานะแถวเดียว `CompactStatusFilter` (แก้จุดสี Tailwind purge), Dropdown `OutlinedSelect`, Stepper `WizardStepper` และแก้ไขการไฮไลต์ 3D Clash Side A (แดง) vs Side B (เขียว)
 
 ### **v3.7.0.0** (2026-12-03) — Direct Cloud Sync (Navisworks ↔ Web Portal / Supabase) & Web Modeler Workflow
 - **Navisworks Direct Cloud Sync (`CloudSyncClient` / `CloudSyncCoordinator`)**:

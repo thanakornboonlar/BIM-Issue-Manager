@@ -10,6 +10,7 @@ interface CloudSyncPanelProps {
   buildingId: string;
   buildingCode: string;
   currentActor: string;
+  accessToken?: string | null;
   canManageTokens: boolean;
   canPushToCloud: boolean;
   supabaseReady: boolean;
@@ -27,6 +28,7 @@ export function CloudSyncPanel({
   buildingId,
   buildingCode,
   currentActor,
+  accessToken,
   canManageTokens,
   canPushToCloud,
   supabaseReady,
@@ -49,7 +51,10 @@ export function CloudSyncPanel({
   const refreshTokens = useCallback(async () => {
     try {
       const sp = new URLSearchParams({ projectId, buildingId });
-      const res = await fetch(`/api/cloud-sync/tokens?${sp.toString()}`, { cache: "no-store" });
+      const res = await fetch(`/api/cloud-sync/tokens?${sp.toString()}`, {
+        cache: "no-store",
+        headers: accessToken ? { Authorization: `Bearer ${accessToken}` } : undefined,
+      });
       if (!res.ok) return;
       const data = (await res.json()) as {
         mode?: "supabase" | "local_dev";
@@ -62,7 +67,7 @@ export function CloudSyncPanel({
     } catch {
       // keep existing UI state on transient error
     }
-  }, [projectId, buildingId]);
+  }, [projectId, buildingId, accessToken]);
 
   useEffect(() => {
     void refreshTokens();
@@ -78,7 +83,10 @@ export function CloudSyncPanel({
       const originUrl = typeof window !== "undefined" ? window.location.origin : "";
       const res = await fetch("/api/cloud-sync/tokens", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: {
+          "Content-Type": "application/json",
+          ...(accessToken ? { Authorization: `Bearer ${accessToken}` } : {}),
+        },
         body: JSON.stringify({
           projectId,
           buildingId,
@@ -109,6 +117,7 @@ export function CloudSyncPanel({
     if (!canManageTokens) return;
     await fetch(`/api/cloud-sync/tokens?tokenId=${encodeURIComponent(tokenId)}`, {
       method: "DELETE",
+      headers: accessToken ? { Authorization: `Bearer ${accessToken}` } : undefined,
     });
     await refreshTokens();
   };

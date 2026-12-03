@@ -1,4 +1,4 @@
-import { createHash, createHmac } from "node:crypto";
+import { createHash, createHmac, timingSafeEqual } from "node:crypto";
 
 export interface R2Config {
   accountId: string;
@@ -65,6 +65,141 @@ export function buildModelR2Key(
   const b = sanitizeR2Segment(buildingId, "building");
   const f = sanitizeR2Segment(fileName, `model-${Date.now()}.ifc`);
   return `models/${p}/${b}/${f}`;
+}
+
+export function isValidBimsyncR2Key(
+  storageKey: string,
+  projectId: string,
+  buildingId: string
+): boolean {
+  const clean = (storageKey || "").trim();
+  if (!clean || clean.includes("..") || clean.includes("\\")) return false;
+  const p = sanitizeR2Segment(projectId, "project");
+  const b = sanitizeR2Segment(buildingId, "building");
+  const prefix = `bimsync-packages/${p}/${b}/`;
+  if (!clean.startsWith(prefix) || !clean.toLowerCase().endsWith(".bimsync")) {
+    return false;
+  }
+  const rest = clean.slice(prefix.length);
+  return rest.length > ".bimsync".length && !rest.includes("/");
+}
+
+export function isValidModelR2Key(
+  storageKey: string,
+  projectId: string,
+  buildingId: string,
+  fileName: string
+): boolean {
+  const clean = (storageKey || "").trim();
+  if (!clean || clean.includes("..") || clean.includes("\\")) return false;
+  return clean === buildModelR2Key(projectId, buildingId, fileName);
+}
+
+export interface UploadReceiptPayload {
+  scope: "bimsync" | "model";
+  projectId: string;
+  buildingId: string;
+  storageKey: string;
+  fileName?: string;
+  packageId?: string;
+  userId?: string;
+  expUtcMs?: number;
+}
+
+function getReceiptSigningSecret(secretOverride?: string): string {
+  if (secretOverride && secretOverride.trim()) return secretOverride.trim();
+  const r2Secret = (process.env.R2_SECRET_ACCESS_KEY || "").trim();
+  if (r2Secret) return r2Secret;
+  const supaSecret = (process.env.SUPABASE_SERVICE_ROLE_KEY || "").trim();
+  if (supaSecret && !supaSecret.includes("YOUR_SUPABASE")) return supaSecret;
+  return "bim-local-dev-receipt-secret";
+}
+
+function canonicalReceiptString(p: {
+  scope: "bimsync" | "model";
+  projectId: string;
+  buildingId: string;
+  storageKey: string;
+  fileName: string;
+  packageId: string;
+  expUtcMs: number;
+}): string {
+  return [
+    p.scope,
+    p.projectId,
+    p.buildingId,
+    p.storageKey,
+    p.fileName,
+    p.packageId,
+    String(p.expUtcMs),
+  ].join("\n");
+}
+
+export function signUploadReceipt(
+  payload: UploadReceiptPayload,
+  secretOverride?: string
+): string {
+  const expUtcMs =
+    typeof payload.expUtcMs === "number" && Number.isFinite(payload.expUtcMs)
+      ? Math.floor(payload.expUtcMs)
+      : Date.now() + 30 * 60 * 1000;
+  const normalized = {
+    scope: payload.scope,
+    projectId: payload.projectId.trim(),
+    buildingId: payload.buildingId.trim(),
+    storageKey: payload.storageKey.trim(),
+    fileName: (payload.fileName || "").trim(),
+    packageId: (payload.packageId || "").trim(),
+    expUtcMs,
+  };
+  const sig = createHmac("sha256", getReceiptSigningSecret(secretOverride))
+    .update(canonicalReceiptString(normalized), "utf8")
+    .digest("hex");
+  return `${expUtcMs}.${sig}`;
+}
+
+export function verifyUploadReceipt(
+  receipt: string,
+  expected: {
+    scope: "bimsync" | "model";
+    projectId: string;
+    buildingId: string;
+    storageKey: string;
+    fileName?: string;
+    packageId?: string;
+  },
+  secretOverride?: string,
+  nowMs?: number
+): boolean {
+  const raw = (receipt || "").trim();
+  const dotIdx = raw.indexOf(".");
+  if (dotIdx <= 0) return false;
+  const expStr = raw.slice(0, dotIdx);
+  const sigHex = raw.slice(dotIdx + 1);
+  if (!/^\d+$/.test(expStr) || !/^[0-9a-f]{64}$/i.test(sigHex)) return false;
+
+  const expUtcMs = Number(expStr);
+  const currentMs = typeof nowMs === "number" ? nowMs : Date.now();
+  if (!Number.isFinite(expUtcMs) || expUtcMs < currentMs) return false;
+
+  const expectedSigHex = createHmac("sha256", getReceiptSigningSecret(secretOverride))
+    .update(
+      canonicalReceiptString({
+        scope: expected.scope,
+        projectId: expected.projectId.trim(),
+        buildingId: expected.buildingId.trim(),
+        storageKey: expected.storageKey.trim(),
+        fileName: (expected.fileName || "").trim(),
+        packageId: (expected.packageId || "").trim(),
+        expUtcMs,
+      }),
+      "utf8"
+    )
+    .digest("hex");
+
+  const a = Buffer.from(sigHex.toLowerCase(), "utf8");
+  const b = Buffer.from(expectedSigHex.toLowerCase(), "utf8");
+  return a.length === b.length && timingSafeEqual(a, b);
 }
 
 function encodeRfc3986(value: string): string {
@@ -190,6 +325,51 @@ export async function verifyR2Connection(configOverride?: R2Config | null): Prom
       ok: false,
       bucket: cfg.bucketName,
       error: err instanceof Error ? err.message : "Network error contacting R2.",
+    };
+  }
+}
+
+export async function verifyR2ObjectExists(
+  key: string,
+  configOverride?: R2Config | null
+): Promise<{
+  ok: boolean;
+  status?: number;
+  contentLength?: number;
+  error?: string;
+}> {
+  const cleanKey = (key || "").trim();
+  if (!cleanKey) {
+    return { ok: false, status: 400, error: "Empty R2 object key." };
+  }
+  const cfg = configOverride ?? getR2Config();
+  if (!cfg) {
+    return { ok: false, status: 503, error: "R2 storage is not configured." };
+  }
+  const headUrl = createR2PresignedUrl({
+    method: "HEAD",
+    key: cleanKey,
+    expiresInSeconds: 120,
+    config: cfg,
+  });
+  if (!headUrl) {
+    return { ok: false, status: 500, error: "Failed to sign R2 HEAD URL." };
+  }
+  try {
+    const res = await fetch(headUrl, { method: "HEAD", cache: "no-store" });
+    const rawLen = res.headers.get("content-length");
+    const parsedLen = rawLen != null && /^\d+$/.test(rawLen) ? Number(rawLen) : undefined;
+    return {
+      ok: res.ok,
+      status: res.status,
+      ...(typeof parsedLen === "number" ? { contentLength: parsedLen } : {}),
+      ...(res.ok ? {} : { error: `R2 object check failed (HTTP ${res.status})` }),
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      status: 502,
+      error: err instanceof Error ? err.message : "Network error checking R2 object.",
     };
   }
 }

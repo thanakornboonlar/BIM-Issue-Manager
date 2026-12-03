@@ -181,14 +181,20 @@ const issuePermissions = loadTsModule("src/lib/issue-permissions.ts", { "./types
 const statusThemeHelper = loadTsModule("src/lib/status-theme.ts", { "./types": {} });
 const cloudSyncShared = loadTsModule("src/lib/cloud-sync-shared.ts");
 const r2Storage = loadTsModule("src/lib/r2-storage.ts");
+const serverAuth = loadTsModule("src/lib/server-auth.ts", {
+  "./auth-rbac": authRbac,
+  "./supabase": { createServiceSupabase: () => null, isSupabaseConfigured: () => false },
+});
 const cloudSyncStore = loadTsModule("src/lib/cloud-sync-store.ts", {
   "./supabase": { createServiceSupabase: () => null },
   "./cloud-sync-shared": cloudSyncShared,
   "./r2-storage": r2Storage,
+  "./server-auth": serverAuth,
 });
 const cloudModelsStore = loadTsModule("src/lib/cloud-models-store.ts", {
   "./supabase": { createServiceSupabase: () => null },
   "./r2-storage": r2Storage,
+  "./server-auth": serverAuth,
 });
 
 test("projectMetersToPlanPct returns null for out-of-bounds real-world coordinates instead of clamping to (100,100)", () => {
@@ -1779,6 +1785,173 @@ test("cloud-sync-store and cloud-models-store support R2 storageProvider pointer
       forceLocal: true,
     });
     assert.equal(afterDeact.models.length, 0);
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test("r2-storage key validation and HMAC upload receipts prevent cross-project key spoofing and expiry bypass", () => {
+  assert.equal(
+    r2Storage.isValidBimsyncR2Key("bimsync-packages/prj-1/bld-1/pkg-abc.bimsync", "prj-1", "bld-1"),
+    true
+  );
+  assert.equal(
+    r2Storage.isValidBimsyncR2Key("bimsync-packages/prj-OTHER/bld-1/pkg-abc.bimsync", "prj-1", "bld-1"),
+    false
+  );
+  assert.equal(
+    r2Storage.isValidBimsyncR2Key("bimsync-packages/prj-1/bld-1/sub/pkg-abc.bimsync", "prj-1", "bld-1"),
+    false
+  );
+  assert.equal(
+    r2Storage.isValidModelR2Key("models/prj-1/bld-1/T5C-MEP.ifc", "prj-1", "bld-1", "T5C-MEP.ifc"),
+    true
+  );
+  assert.equal(
+    r2Storage.isValidModelR2Key("models/prj-OTHER/bld-1/T5C-MEP.ifc", "prj-1", "bld-1", "T5C-MEP.ifc"),
+    false
+  );
+
+  const nowMs = 1_796_290_000_000;
+  const receipt = r2Storage.signUploadReceipt(
+    {
+      scope: "model",
+      projectId: "prj-1",
+      buildingId: "bld-1",
+      storageKey: "models/prj-1/bld-1/T5C-MEP.ifc",
+      fileName: "T5C-MEP.ifc",
+      expUtcMs: nowMs + 60_000,
+    },
+    "unit-test-secret"
+  );
+
+  assert.equal(
+    r2Storage.verifyUploadReceipt(
+      receipt,
+      {
+        scope: "model",
+        projectId: "prj-1",
+        buildingId: "bld-1",
+        storageKey: "models/prj-1/bld-1/T5C-MEP.ifc",
+        fileName: "T5C-MEP.ifc",
+      },
+      "unit-test-secret",
+      nowMs + 1000
+    ),
+    true
+  );
+  // Wrong project / expired receipt must fail
+  assert.equal(
+    r2Storage.verifyUploadReceipt(
+      receipt,
+      {
+        scope: "model",
+        projectId: "prj-2",
+        buildingId: "bld-1",
+        storageKey: "models/prj-1/bld-1/T5C-MEP.ifc",
+        fileName: "T5C-MEP.ifc",
+      },
+      "unit-test-secret",
+      nowMs + 1000
+    ),
+    false
+  );
+  assert.equal(
+    r2Storage.verifyUploadReceipt(
+      receipt,
+      {
+        scope: "model",
+        projectId: "prj-1",
+        buildingId: "bld-1",
+        storageKey: "models/prj-1/bld-1/T5C-MEP.ifc",
+        fileName: "T5C-MEP.ifc",
+      },
+      "unit-test-secret",
+      nowMs + 120_000
+    ),
+    false
+  );
+});
+
+test("server-auth and cloud stores fail closed on production/Supabase write errors without local_dev fallback", async () => {
+  assert.equal(serverAuth.hasRequiredProjectRole("Watcher", false, "member"), true);
+  assert.equal(serverAuth.hasRequiredProjectRole("Watcher", false, "admin"), false);
+  assert.equal(serverAuth.hasRequiredProjectRole("TeamAdmin", false, "admin"), true);
+  assert.equal(serverAuth.hasRequiredProjectRole(null, true, "admin"), true);
+  assert.equal(serverAuth.hasRequiredProjectRole(null, false, "member"), false);
+
+  assert.equal(serverAuth.isLocalDevFallbackAllowed({ NODE_ENV: "production" }, false), false);
+  assert.equal(
+    serverAuth.isLocalDevFallbackAllowed({ NODE_ENV: "production", ALLOW_LOCAL_DEV_FALLBACK: "true" }, false),
+    true
+  );
+  assert.equal(serverAuth.isLocalDevFallbackAllowed({ NODE_ENV: "development" }, false), true);
+  assert.equal(serverAuth.isLocalDevFallbackAllowed({ NODE_ENV: "development" }, true), false);
+
+  const failingSupabase = {
+    from: () => ({
+      upsert: async () => ({ error: { message: "simulated postgres outage" } }),
+      insert: async () => ({ error: { message: "simulated postgres outage" } }),
+      update: () => ({ eq: async () => ({ error: { message: "simulated postgres outage" } }) }),
+      select: () => ({
+        eq: () => ({
+          eq: () => ({
+            eq: () => ({
+              order: async () => ({ data: null, error: { message: "simulated query failure" } }),
+            }),
+            order: async () => ({ data: null, error: { message: "simulated query failure" } }),
+          }),
+        }),
+      }),
+    }),
+  };
+
+  const os = await import("node:os");
+  const tmpDir = fs.mkdtempSync(path.join(os.default.tmpdir(), "bim-fail-closed-"));
+  try {
+    // 1. Failing Supabase write must return ok:false 502 and MUST NOT create local_dev file
+    const pushFail = await cloudSyncStore.pushCloudSyncPackage(
+      {
+        skipTokenCheck: true,
+        projectId: "prj-t5c",
+        buildingId: "bld-t5c",
+        sourceClient: "web",
+        packageBase64: "AQID",
+      },
+      { devDir: tmpDir, supabaseOverride: failingSupabase }
+    );
+    assert.equal(pushFail.ok, false);
+    assert.equal(pushFail.status, 502);
+    assert.equal(fs.existsSync(path.join(tmpDir, "cloud-sync-state.json")), false);
+
+    // 2. Unconfigured Supabase in production (allowLocalFallbackOverride: false) returns 503 and writes nothing
+    const pushUnconf = await cloudSyncStore.pushCloudSyncPackage(
+      {
+        skipTokenCheck: true,
+        projectId: "prj-t5c",
+        buildingId: "bld-t5c",
+        sourceClient: "web",
+        packageBase64: "AQID",
+      },
+      { devDir: tmpDir, supabaseOverride: null, allowLocalFallbackOverride: false }
+    );
+    assert.equal(pushUnconf.ok, false);
+    assert.equal(pushUnconf.status, 503);
+    assert.equal(fs.existsSync(path.join(tmpDir, "cloud-sync-state.json")), false);
+
+    // 3. Failing Supabase on cloud-models upsert must return ok:false 502 and write nothing locally
+    const modelFail = await cloudModelsStore.upsertCloudBuildingModel(
+      {
+        projectId: "prj-t5c",
+        buildingId: "bld-t5c",
+        fileName: "T5C-MEP.ifc",
+        storageKey: "models/prj-t5c/bld-t5c/T5C-MEP.ifc",
+      },
+      { devDir: tmpDir, supabaseOverride: failingSupabase }
+    );
+    assert.equal(modelFail.ok, false);
+    assert.equal(modelFail.status, 502);
+    assert.equal(fs.existsSync(path.join(tmpDir, "cloud-models-state.json")), false);
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }

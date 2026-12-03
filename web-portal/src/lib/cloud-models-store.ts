@@ -2,6 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { createServiceSupabase } from "./supabase";
 import { createR2PresignedUrl, isR2Configured } from "./r2-storage";
+import { isLocalDevFallbackAllowed } from "./server-auth";
 
 export interface CloudBuildingModelRecord {
   id: string;
@@ -20,8 +21,31 @@ export interface CloudBuildingModelRecord {
   downloadUrl?: string;
 }
 
+export interface CloudModelsStoreOptions {
+  devDir?: string;
+  forceLocal?: boolean;
+  supabaseOverride?: ReturnType<typeof createServiceSupabase>;
+  allowLocalFallbackOverride?: boolean;
+}
+
 interface LocalCloudModelsState {
   models: CloudBuildingModelRecord[];
+}
+
+function resolveSupabase(options?: CloudModelsStoreOptions) {
+  if (options?.forceLocal) return null;
+  if (options && "supabaseOverride" in options) {
+    return options.supabaseOverride ?? null;
+  }
+  return createServiceSupabase();
+}
+
+function canUseLocalDevStore(options?: CloudModelsStoreOptions): boolean {
+  if (options?.forceLocal) return true;
+  if (typeof options?.allowLocalFallbackOverride === "boolean") {
+    return options.allowLocalFallbackOverride;
+  }
+  return isLocalDevFallbackAllowed();
 }
 
 function resolveModelsStatePath(overrideDir?: string): string {
@@ -61,19 +85,91 @@ function attachPresignedDownload(m: CloudBuildingModelRecord): CloudBuildingMode
   return downloadUrl ? { ...m, downloadUrl } : m;
 }
 
+function mapSupabaseModelRow(r: Record<string, unknown>): CloudBuildingModelRecord {
+  return attachPresignedDownload({
+    id: String(r.id ?? ""),
+    projectId: String(r.project_id ?? ""),
+    buildingId: String(r.building_id ?? ""),
+    fileName: String(r.file_name ?? ""),
+    discipline: String(r.discipline ?? "FEDERATED"),
+    sourceKind: (r.source_kind === "bimfrag" ? "bimfrag" : "ifc") as "ifc" | "bimfrag",
+    storageKey: String(r.storage_key ?? ""),
+    fileHash: String(r.file_hash ?? ""),
+    sizeBytes: Number(r.size_bytes ?? 0),
+    versionTag: String(r.version_tag ?? ""),
+    uploadedBy: String(r.uploaded_by ?? ""),
+    updatedAtUtc: String(r.updated_at_utc ?? ""),
+    isActive: Boolean(r.is_active),
+  });
+}
+
+export async function getCloudBuildingModelById(
+  modelId: string,
+  options?: CloudModelsStoreOptions
+): Promise<{
+  ok: boolean;
+  status?: number;
+  error?: string;
+  model: CloudBuildingModelRecord | null;
+}> {
+  const id = modelId.trim();
+  if (!id) return { ok: true, model: null };
+
+  const svc = resolveSupabase(options);
+  if (svc) {
+    const { data, error } = await svc
+      .from("cloud_building_models")
+      .select(
+        "id,project_id,building_id,file_name,discipline,source_kind,storage_key,file_hash,size_bytes,version_tag,uploaded_by,updated_at_utc,is_active"
+      )
+      .eq("id", id)
+      .maybeSingle();
+
+    if (error) {
+      return {
+        ok: false,
+        status: 502,
+        error: `Failed to look up cloud model in Supabase: ${error.message}`,
+        model: null,
+      };
+    }
+    return {
+      ok: true,
+      model: data ? mapSupabaseModelRow(data as Record<string, unknown>) : null,
+    };
+  }
+
+  if (!canUseLocalDevStore(options)) {
+    return {
+      ok: false,
+      status: 503,
+      error: "Supabase cloud database is not configured.",
+      model: null,
+    };
+  }
+
+  const local = readLocalModelsState(options?.devDir);
+  return { ok: true, model: local.models.find((m) => m.id === id) ?? null };
+}
+
 export async function listCloudBuildingModels(
   projectId: string,
   buildingId: string,
-  options?: { devDir?: string; forceLocal?: boolean }
+  options?: CloudModelsStoreOptions
 ): Promise<{
+  ok: boolean;
   mode: "supabase" | "local_dev";
+  status?: number;
+  error?: string;
   models: CloudBuildingModelRecord[];
 }> {
   const pId = projectId.trim();
   const bId = buildingId.trim();
-  if (!pId || !bId) return { mode: "local_dev", models: [] };
+  if (!pId || !bId) {
+    return { ok: false, mode: "local_dev", status: 400, error: "projectId and buildingId required.", models: [] };
+  }
 
-  const svc = options?.forceLocal ? null : createServiceSupabase();
+  const svc = resolveSupabase(options);
   if (svc) {
     const { data, error } = await svc
       .from("cloud_building_models")
@@ -85,26 +181,28 @@ export async function listCloudBuildingModels(
       .eq("is_active", true)
       .order("updated_at_utc", { ascending: false });
 
-    if (!error) {
-      const models = (data ?? []).map((r) =>
-        attachPresignedDownload({
-          id: r.id,
-          projectId: r.project_id,
-          buildingId: r.building_id,
-          fileName: r.file_name,
-          discipline: r.discipline,
-          sourceKind: (r.source_kind === "bimfrag" ? "bimfrag" : "ifc") as "ifc" | "bimfrag",
-          storageKey: r.storage_key,
-          fileHash: r.file_hash,
-          sizeBytes: Number(r.size_bytes ?? 0),
-          versionTag: r.version_tag,
-          uploadedBy: r.uploaded_by,
-          updatedAtUtc: r.updated_at_utc,
-          isActive: Boolean(r.is_active),
-        })
-      );
-      return { mode: "supabase", models };
+    if (error) {
+      return {
+        ok: false,
+        mode: "supabase",
+        status: 502,
+        error: `Failed to query cloud_building_models in Supabase: ${error.message}`,
+        models: [],
+      };
     }
+
+    const models = (data ?? []).map((r) => mapSupabaseModelRow(r as Record<string, unknown>));
+    return { ok: true, mode: "supabase", models };
+  }
+
+  if (!canUseLocalDevStore(options)) {
+    return {
+      ok: false,
+      mode: "supabase",
+      status: 503,
+      error: "Supabase cloud database is not configured (local_dev fallback disabled).",
+      models: [],
+    };
   }
 
   const local = readLocalModelsState(options?.devDir);
@@ -113,7 +211,7 @@ export async function listCloudBuildingModels(
     .sort((a, b) => Date.parse(b.updatedAtUtc) - Date.parse(a.updatedAtUtc))
     .map(attachPresignedDownload);
 
-  return { mode: "local_dev", models };
+  return { ok: true, mode: "local_dev", models };
 }
 
 export async function upsertCloudBuildingModel(
@@ -130,10 +228,11 @@ export async function upsertCloudBuildingModel(
     versionTag?: string;
     uploadedBy?: string;
   },
-  options?: { devDir?: string; forceLocal?: boolean }
+  options?: CloudModelsStoreOptions
 ): Promise<{
   ok: boolean;
   mode: "supabase" | "local_dev";
+  status?: number;
   model?: CloudBuildingModelRecord;
   error?: string;
 }> {
@@ -142,11 +241,14 @@ export async function upsertCloudBuildingModel(
   const fileName = input.fileName.trim();
   const storageKey = input.storageKey.trim();
   if (!projectId || !buildingId || !fileName || !storageKey) {
-    return { ok: false, mode: "local_dev", error: "Missing required cloud model fields." };
+    return { ok: false, mode: "local_dev", status: 400, error: "Missing required cloud model fields." };
   }
 
   const nowUtc = new Date().toISOString();
-  const id = (input.id || `cmod-${projectId}-${buildingId}-${fileName.toLowerCase().replace(/[^a-z0-9]+/g, "-")}`).slice(0, 120);
+  const id = (
+    input.id ||
+    `cmod-${projectId}-${buildingId}-${fileName.toLowerCase().replace(/[^a-z0-9]+/g, "-")}`
+  ).slice(0, 120);
   const record: CloudBuildingModelRecord = attachPresignedDownload({
     id,
     projectId,
@@ -163,7 +265,7 @@ export async function upsertCloudBuildingModel(
     isActive: true,
   });
 
-  const svc = options?.forceLocal ? null : createServiceSupabase();
+  const svc = resolveSupabase(options);
   if (svc) {
     const { error } = await svc.from("cloud_building_models").upsert(
       {
@@ -183,9 +285,24 @@ export async function upsertCloudBuildingModel(
       },
       { onConflict: "project_id,building_id,file_name" }
     );
-    if (!error) {
-      return { ok: true, mode: "supabase", model: record };
+    if (error) {
+      return {
+        ok: false,
+        mode: "supabase",
+        status: 502,
+        error: `Failed to save cloud model metadata in Supabase: ${error.message}`,
+      };
     }
+    return { ok: true, mode: "supabase", model: record };
+  }
+
+  if (!canUseLocalDevStore(options)) {
+    return {
+      ok: false,
+      mode: "supabase",
+      status: 503,
+      error: "Supabase cloud database is not configured (local_dev fallback disabled).",
+    };
   }
 
   const state = readLocalModelsState(options?.devDir);
@@ -206,18 +323,35 @@ export async function upsertCloudBuildingModel(
 
 export async function deactivateCloudBuildingModel(
   modelId: string,
-  options?: { devDir?: string; forceLocal?: boolean }
-): Promise<{ ok: boolean; mode: "supabase" | "local_dev" }> {
+  options?: CloudModelsStoreOptions
+): Promise<{ ok: boolean; mode: "supabase" | "local_dev"; status?: number; error?: string }> {
   const id = modelId.trim();
-  if (!id) return { ok: false, mode: "local_dev" };
+  if (!id) return { ok: false, mode: "local_dev", status: 400, error: "Missing model id." };
 
-  const svc = options?.forceLocal ? null : createServiceSupabase();
+  const svc = resolveSupabase(options);
   if (svc) {
     const { error } = await svc
       .from("cloud_building_models")
       .update({ is_active: false, updated_at_utc: new Date().toISOString() })
       .eq("id", id);
-    if (!error) return { ok: true, mode: "supabase" };
+    if (error) {
+      return {
+        ok: false,
+        mode: "supabase",
+        status: 502,
+        error: `Failed to deactivate cloud model in Supabase: ${error.message}`,
+      };
+    }
+    return { ok: true, mode: "supabase" };
+  }
+
+  if (!canUseLocalDevStore(options)) {
+    return {
+      ok: false,
+      mode: "supabase",
+      status: 503,
+      error: "Supabase cloud database is not configured (local_dev fallback disabled).",
+    };
   }
 
   const state = readLocalModelsState(options?.devDir);
@@ -228,5 +362,5 @@ export async function deactivateCloudBuildingModel(
     return { ...m, isActive: false };
   });
   if (changed) writeLocalModelsStateAtomic(state, options?.devDir);
-  return { ok: changed, mode: "local_dev" };
+  return { ok: changed, mode: "local_dev", status: changed ? 200 : 404 };
 }

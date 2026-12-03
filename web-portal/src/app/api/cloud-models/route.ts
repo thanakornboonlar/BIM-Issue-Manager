@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import {
   deactivateCloudBuildingModel,
+  getCloudBuildingModelById,
   listCloudBuildingModels,
   upsertCloudBuildingModel,
 } from "@/lib/cloud-models-store";
@@ -8,7 +9,12 @@ import {
   buildModelR2Key,
   createR2PresignedUrl,
   isR2Configured,
+  isValidModelR2Key,
+  signUploadReceipt,
+  verifyR2ObjectExists,
+  verifyUploadReceipt,
 } from "@/lib/r2-storage";
+import { authenticateWebRequest } from "@/lib/server-auth";
 
 export const dynamic = "force-dynamic";
 
@@ -21,11 +27,23 @@ export async function GET(req: NextRequest) {
       { status: 400 }
     );
   }
+
+  const auth = await authenticateWebRequest(req, { projectId, minRole: "member" });
+  if (!auth.ok) {
+    return NextResponse.json({ ok: false, error: auth.error }, { status: auth.status });
+  }
+
   const result = await listCloudBuildingModels(projectId, buildingId);
+  if (!result.ok) {
+    return NextResponse.json(
+      { ok: false, error: result.error || "Failed to list cloud models." },
+      { status: result.status ?? 502 }
+    );
+  }
+
   return NextResponse.json({
-    ok: true,
-    r2Configured: isR2Configured(),
     ...result,
+    r2Configured: isR2Configured(),
   });
 }
 
@@ -40,6 +58,7 @@ export async function POST(req: NextRequest) {
       discipline?: string;
       sourceKind?: "ifc" | "bimfrag";
       storageKey?: string;
+      uploadReceipt?: string;
       fileHash?: string;
       sizeBytes?: number;
       versionTag?: string;
@@ -55,6 +74,11 @@ export async function POST(req: NextRequest) {
         { ok: false, error: "projectId, buildingId, and fileName are required." },
         { status: 400 }
       );
+    }
+
+    const auth = await authenticateWebRequest(req, { projectId, minRole: "admin" });
+    if (!auth.ok) {
+      return NextResponse.json({ ok: false, error: auth.error }, { status: auth.status });
     }
 
     if (body.action === "presign") {
@@ -77,20 +101,62 @@ export async function POST(req: NextRequest) {
           { status: 500 }
         );
       }
+
+      const uploadReceipt = signUploadReceipt({
+        scope: "model",
+        projectId,
+        buildingId,
+        storageKey,
+        fileName,
+        userId: auth.user.id,
+      });
+
       return NextResponse.json({
         ok: true,
         r2Configured: true,
         storageKey,
         uploadUrl,
+        uploadReceipt,
         expiresInSeconds,
       });
     }
 
-    if (!body.storageKey?.trim()) {
+    const expectedKey = buildModelR2Key(projectId, buildingId, fileName);
+    const providedKey = (body.storageKey || "").trim();
+    if (!providedKey || !isValidModelR2Key(providedKey, projectId, buildingId, fileName)) {
       return NextResponse.json(
-        { ok: false, error: "storageKey is required when committing cloud model." },
-        { status: 400 }
+        { ok: false, error: "storageKey does not match server-issued project/building/model path." },
+        { status: 403 }
       );
+    }
+
+    if (
+      !verifyUploadReceipt(body.uploadReceipt || "", {
+        scope: "model",
+        projectId,
+        buildingId,
+        storageKey: expectedKey,
+        fileName,
+      })
+    ) {
+      return NextResponse.json(
+        { ok: false, error: "Invalid or expired model upload receipt." },
+        { status: 403 }
+      );
+    }
+
+    let verifiedSizeBytes = body.sizeBytes;
+    if (isR2Configured()) {
+      const objCheck = await verifyR2ObjectExists(expectedKey);
+      if (!objCheck.ok) {
+        return NextResponse.json(
+          { ok: false, error: objCheck.error || "Uploaded model file was not found in Cloudflare R2." },
+          { status: 400 }
+        );
+      }
+      if (typeof objCheck.contentLength === "number" && objCheck.contentLength > 0) {
+        verifiedSizeBytes = objCheck.contentLength;
+      }
     }
 
     const saved = await upsertCloudBuildingModel({
@@ -100,15 +166,18 @@ export async function POST(req: NextRequest) {
       fileName,
       discipline: body.discipline,
       sourceKind: body.sourceKind,
-      storageKey: body.storageKey,
+      storageKey: expectedKey,
       fileHash: body.fileHash,
-      sizeBytes: body.sizeBytes,
+      sizeBytes: verifiedSizeBytes,
       versionTag: body.versionTag,
-      uploadedBy: body.uploadedBy,
+      uploadedBy: auth.user.displayName || auth.user.email || "Coordinator",
     });
 
     if (!saved.ok) {
-      return NextResponse.json({ ok: false, error: saved.error }, { status: 400 });
+      return NextResponse.json(
+        { ok: false, error: saved.error },
+        { status: saved.status ?? 400 }
+      );
     }
 
     return NextResponse.json(saved);
@@ -125,6 +194,31 @@ export async function DELETE(req: NextRequest) {
   if (!id) {
     return NextResponse.json({ ok: false, error: "Missing model id." }, { status: 400 });
   }
+
+  const caller = await authenticateWebRequest(req);
+  if (!caller.ok) {
+    return NextResponse.json({ ok: false, error: caller.error }, { status: caller.status });
+  }
+
+  const lookup = await getCloudBuildingModelById(id);
+  if (!lookup.ok) {
+    return NextResponse.json(
+      { ok: false, error: lookup.error || "Failed to look up cloud model." },
+      { status: lookup.status ?? 502 }
+    );
+  }
+  if (!lookup.model) {
+    return NextResponse.json({ ok: false, error: "Cloud model not found." }, { status: 404 });
+  }
+
+  const auth = await authenticateWebRequest(req, {
+    projectId: lookup.model.projectId,
+    minRole: "admin",
+  });
+  if (!auth.ok) {
+    return NextResponse.json({ ok: false, error: auth.error }, { status: auth.status });
+  }
+
   const res = await deactivateCloudBuildingModel(id);
-  return NextResponse.json(res, { status: res.ok ? 200 : 404 });
+  return NextResponse.json(res, { status: res.ok ? 200 : (res.status ?? 404) });
 }

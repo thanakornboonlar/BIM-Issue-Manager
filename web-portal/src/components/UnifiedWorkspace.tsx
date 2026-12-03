@@ -179,6 +179,8 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
 
   // Auth + Option A RBAC state (Global Super Admin + Project TeamAdmin / Assignee / Watcher)
   const [authUser, setAuthUser] = useState<AuthUserSession | null>(null);
+  const [authAccessToken, setAuthAccessToken] = useState<string | null>(null);
+  const authAccessTokenRef = useRef<string | null>(null);
   const [authChecked, setAuthChecked] = useState<boolean>(!supabaseReady);
   const [projectMembers, setProjectMembers] = useState<ProjectMemberRecord[]>(() =>
     createInitialProjectMembers(DEMO_PROJECT.id)
@@ -616,10 +618,17 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
     } | null) => {
       if (!accessToken || !fallbackUser) {
         if (!cancelled) {
+          authAccessTokenRef.current = null;
+          setAuthAccessToken(null);
           setAuthUser(null);
           setAuthChecked(true);
         }
         return;
+      }
+
+      if (!cancelled) {
+        authAccessTokenRef.current = accessToken;
+        setAuthAccessToken(accessToken);
       }
 
       try {
@@ -1143,10 +1152,13 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
 
         let pushedViaR2 = false;
         let presignedPackageId: string | undefined;
+        const authHdrs: Record<string, string> = authAccessTokenRef.current
+          ? { Authorization: `Bearer ${authAccessTokenRef.current}` }
+          : {};
         try {
           const preRes = await fetch("/api/cloud-sync/presign", {
             method: "POST",
-            headers: { "Content-Type": "application/json" },
+            headers: { "Content-Type": "application/json", ...authHdrs },
             body: JSON.stringify({
               projectId: p.id,
               buildingId: b.id,
@@ -1159,6 +1171,7 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
               packageId?: string;
               storageKey?: string;
               uploadUrl?: string;
+              uploadReceipt?: string;
             };
             presignedPackageId = preData.packageId;
             if (preData.mode === "r2" && preData.uploadUrl && preData.storageKey) {
@@ -1172,7 +1185,7 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
               if (putRes.ok) {
                 const commitRes = await fetch("/api/cloud-sync/web-push", {
                   method: "POST",
-                  headers: { "Content-Type": "application/json" },
+                  headers: { "Content-Type": "application/json", ...authHdrs },
                   body: JSON.stringify({
                     projectId: p.id,
                     buildingId: b.id,
@@ -1186,12 +1199,19 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
                       `Web Portal update (${b.issues.length} issue(s)) by ${authUser?.displayName || "Web Modeler"}`,
                     storageProvider: "r2",
                     storageKey: preData.storageKey,
+                    uploadReceipt: preData.uploadReceipt,
                     byteSize: bytes.byteLength,
                   }),
                 });
                 if (commitRes.ok) {
                   pushedViaR2 = true;
                   setLastCloudPushUtc(new Date().toISOString());
+                } else {
+                  const errBody = (await commitRes.json().catch(() => ({}))) as { error?: string };
+                  if (commitRes.status >= 400 && errBody.error) {
+                    setSyncError(errBody.error);
+                    return;
+                  }
                 }
               }
             }
@@ -1211,7 +1231,7 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
           }
           const res = await fetch("/api/cloud-sync/web-push", {
             method: "POST",
-            headers: { "Content-Type": "application/json" },
+            headers: { "Content-Type": "application/json", ...authHdrs },
             body: JSON.stringify({
               projectId: p.id,
               buildingId: b.id,
@@ -1228,6 +1248,9 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
           });
           if (res.ok) {
             setLastCloudPushUtc(new Date().toISOString());
+          } else {
+            const errBody = (await res.json().catch(() => ({}))) as { error?: string };
+            if (errBody.error) setSyncError(errBody.error);
           }
         }
       } catch {
@@ -1250,7 +1273,12 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
         buildingId: b.id,
         client: "web",
       });
-      const res = await fetch(`/api/cloud-sync/pull?${sp.toString()}`, { cache: "no-store" });
+      const res = await fetch(`/api/cloud-sync/pull?${sp.toString()}`, {
+        cache: "no-store",
+        headers: authAccessTokenRef.current
+          ? { Authorization: `Bearer ${authAccessTokenRef.current}` }
+          : undefined,
+      });
       if (!res.ok) return;
       const data = (await res.json()) as { packages?: CloudSyncPackageItem[]; serverTimeUtc?: string };
       setLastCloudPullUtc(data.serverTimeUtc || new Date().toISOString());
@@ -1368,7 +1396,12 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
     if (!p || !b) return;
     try {
       const sp = new URLSearchParams({ projectId: p.id, buildingId: b.id });
-      const res = await fetch(`/api/cloud-models?${sp.toString()}`, { cache: "no-store" });
+      const res = await fetch(`/api/cloud-models?${sp.toString()}`, {
+        cache: "no-store",
+        headers: authAccessTokenRef.current
+          ? { Authorization: `Bearer ${authAccessTokenRef.current}` }
+          : undefined,
+      });
       if (!res.ok) return;
       const data = (await res.json()) as {
         models?: Array<{
@@ -2305,10 +2338,13 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
       const p = activeProject;
       const b = activeBuilding;
       if (!p || !b || effectiveReadOnly || !effectiveCanManageBuildings) return;
+      const authHdrs: Record<string, string> = authAccessTokenRef.current
+        ? { Authorization: `Bearer ${authAccessTokenRef.current}` }
+        : {};
       try {
         const preRes = await fetch("/api/cloud-models", {
           method: "POST",
-          headers: { "Content-Type": "application/json" },
+          headers: { "Content-Type": "application/json", ...authHdrs },
           body: JSON.stringify({
             action: "presign",
             projectId: p.id,
@@ -2321,6 +2357,7 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
           ok?: boolean;
           storageKey?: string;
           uploadUrl?: string;
+          uploadReceipt?: string;
         };
         if (!preData.ok || !preData.uploadUrl || !preData.storageKey) return;
 
@@ -2339,7 +2376,7 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
 
         const commitRes = await fetch("/api/cloud-models", {
           method: "POST",
-          headers: { "Content-Type": "application/json" },
+          headers: { "Content-Type": "application/json", ...authHdrs },
           body: JSON.stringify({
             action: "commit",
             id: meta.modelId,
@@ -2349,6 +2386,7 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
             discipline: meta.discipline,
             sourceKind: meta.sourceKind,
             storageKey: preData.storageKey,
+            uploadReceipt: preData.uploadReceipt,
             fileHash: meta.fileHash,
             sizeBytes: file.size,
             versionTag: new Date().toISOString().slice(0, 10),
@@ -3822,6 +3860,7 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
               buildingId={activeBuilding.id}
               buildingCode={activeBuilding.buildingCode}
               currentActor={authUser?.displayName || "Coordinator"}
+              accessToken={authAccessToken}
               canManageTokens={!effectiveReadOnly && isProjectAdmin}
               canPushToCloud={!effectiveReadOnly}
               supabaseReady={supabaseReady}

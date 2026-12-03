@@ -1,5 +1,14 @@
 import { NextRequest, NextResponse } from "next/server";
-import { pushCloudSyncPackage } from "@/lib/cloud-sync-store";
+import {
+  CloudStoreError,
+  pushCloudSyncPackage,
+  verifyPairingToken,
+} from "@/lib/cloud-sync-store";
+import {
+  isR2Configured,
+  isValidBimsyncR2Key,
+  verifyR2ObjectExists,
+} from "@/lib/r2-storage";
 
 export const dynamic = "force-dynamic";
 
@@ -30,22 +39,61 @@ export async function POST(req: NextRequest) {
       byteSize?: number;
     };
 
+    const projectId = (body.projectId || "").trim();
+    const buildingId = (body.buildingId || "").trim();
+    if (!projectId || !buildingId) {
+      return NextResponse.json(
+        { error: "projectId and buildingId are required." },
+        { status: 400 }
+      );
+    }
+
+    const verifiedToken = await verifyPairingToken(rawToken, projectId, buildingId);
+    if (!verifiedToken) {
+      return NextResponse.json({ error: "Invalid or revoked Cloud Sync token." }, { status: 401 });
+    }
+
+    const storageProvider = body.storageProvider === "r2" ? "r2" : "inline";
+    const cleanKey = (body.storageKey || "").trim();
+    let verifiedByteSize = body.byteSize;
+
+    if (storageProvider === "r2") {
+      if (!isValidBimsyncR2Key(cleanKey, projectId, buildingId)) {
+        return NextResponse.json(
+          { error: "Invalid R2 storageKey for this project/building." },
+          { status: 403 }
+        );
+      }
+      if (isR2Configured()) {
+        const objCheck = await verifyR2ObjectExists(cleanKey);
+        if (!objCheck.ok) {
+          return NextResponse.json(
+            { error: objCheck.error || "Uploaded .bimsync object not found in R2." },
+            { status: 400 }
+          );
+        }
+        if (typeof objCheck.contentLength === "number" && objCheck.contentLength > 0) {
+          verifiedByteSize = objCheck.contentLength;
+        }
+      }
+    }
+
     const res = await pushCloudSyncPackage({
-      rawToken,
-      projectId: body.projectId || "",
-      buildingId: body.buildingId || "",
+      skipTokenCheck: true,
+      projectId,
+      buildingId,
       sourceClient: "navisworks",
       sourceHostApp: body.sourceHostApp || "Autodesk Navisworks",
       sourceModelName: body.sourceModelName || "",
-      actor: body.actor || "BIM Coordinator",
+      actor: body.actor || verifiedToken.token.label || "BIM Coordinator",
       issueCount: body.issueCount,
       afterCount: body.afterCount,
       summary: body.summary,
       packageId: body.packageId,
       packageBase64: body.packageBase64 || "",
-      storageProvider: body.storageProvider,
-      storageKey: body.storageKey,
-      byteSize: body.byteSize,
+      storageProvider,
+      storageKey: cleanKey,
+      byteSize: verifiedByteSize,
     });
 
     if (!res.ok) {
@@ -53,6 +101,9 @@ export async function POST(req: NextRequest) {
     }
     return NextResponse.json(res);
   } catch (err) {
+    if (err instanceof CloudStoreError) {
+      return NextResponse.json({ error: err.message }, { status: err.status });
+    }
     return NextResponse.json(
       { error: err instanceof Error ? err.message : "Failed to accept Cloud Sync package." },
       { status: 400 }

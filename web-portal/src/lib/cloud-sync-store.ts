@@ -3,6 +3,39 @@ import fs from "node:fs";
 import path from "node:path";
 import { createServiceSupabase } from "./supabase";
 import { createR2PresignedUrl, isR2Configured } from "./r2-storage";
+import { isLocalDevFallbackAllowed } from "./server-auth";
+
+export class CloudStoreError extends Error {
+  status: number;
+  constructor(status: number, message: string) {
+    super(message);
+    this.name = "CloudStoreError";
+    this.status = status;
+  }
+}
+
+export interface CloudStoreOptions {
+  devDir?: string;
+  forceLocal?: boolean;
+  supabaseOverride?: ReturnType<typeof createServiceSupabase>;
+  allowLocalFallbackOverride?: boolean;
+}
+
+function resolveSupabase(options?: CloudStoreOptions) {
+  if (options?.forceLocal) return null;
+  if (options && "supabaseOverride" in options) {
+    return options.supabaseOverride ?? null;
+  }
+  return createServiceSupabase();
+}
+
+function canUseLocalDevStore(options?: CloudStoreOptions): boolean {
+  if (options?.forceLocal) return true;
+  if (typeof options?.allowLocalFallbackOverride === "boolean") {
+    return options.allowLocalFallbackOverride;
+  }
+  return isLocalDevFallbackAllowed();
+}
 import {
   buildConnectionCode,
   type CloudSyncActivityLog,
@@ -109,7 +142,7 @@ function toPublicToken(t: StoredTokenRecord): CloudSyncTokenPublic {
 
 export async function createPairingToken(
   input: CreatePairingTokenInput,
-  options?: { devDir?: string; forceLocal?: boolean }
+  options?: CloudStoreOptions
 ): Promise<{
   mode: "supabase" | "local_dev";
   token: CloudSyncTokenPublic;
@@ -133,7 +166,7 @@ export async function createPairingToken(
     token: rawToken,
   });
 
-  const svc = options?.forceLocal ? null : createServiceSupabase();
+  const svc = resolveSupabase(options);
   if (svc) {
     const { error } = await svc.from("cloud_sync_tokens").insert({
       id,
@@ -147,24 +180,29 @@ export async function createPairingToken(
       last_used_at_utc: null,
       is_active: true,
     });
-    if (!error) {
-      return {
-        mode: "supabase",
-        token: {
-          id,
-          projectId,
-          buildingId,
-          label,
-          tokenPrefix,
-          createdBy,
-          createdAtUtc: nowUtc,
-          lastUsedAtUtc: null,
-          isActive: true,
-        },
-        rawToken,
-        connectionCode,
-      };
+    if (error) {
+      throw new CloudStoreError(502, `Failed to persist pairing token in Supabase: ${error.message}`);
     }
+    return {
+      mode: "supabase",
+      token: {
+        id,
+        projectId,
+        buildingId,
+        label,
+        tokenPrefix,
+        createdBy,
+        createdAtUtc: nowUtc,
+        lastUsedAtUtc: null,
+        isActive: true,
+      },
+      rawToken,
+      connectionCode,
+    };
+  }
+
+  if (!canUseLocalDevStore(options)) {
+    throw new CloudStoreError(503, "Supabase cloud database is not configured.");
   }
 
   const devDir = resolveDevStoreDir(options?.devDir);
@@ -191,10 +229,51 @@ export async function createPairingToken(
   };
 }
 
+export async function getPairingTokenById(
+  tokenId: string,
+  options?: CloudStoreOptions
+): Promise<CloudSyncTokenPublic | null> {
+  const id = tokenId.trim();
+  if (!id) return null;
+
+  const svc = resolveSupabase(options);
+  if (svc) {
+    const { data, error } = await svc
+      .from("cloud_sync_tokens")
+      .select("id,project_id,building_id,label,token_prefix,created_by,created_at_utc,last_used_at_utc,is_active")
+      .eq("id", id)
+      .maybeSingle();
+    if (error) {
+      throw new CloudStoreError(502, `Failed to look up pairing token: ${error.message}`);
+    }
+    if (!data) return null;
+    return {
+      id: data.id,
+      projectId: data.project_id,
+      buildingId: data.building_id,
+      label: data.label,
+      tokenPrefix: data.token_prefix,
+      createdBy: data.created_by,
+      createdAtUtc: data.created_at_utc,
+      lastUsedAtUtc: data.last_used_at_utc,
+      isActive: data.is_active,
+    };
+  }
+
+  if (!canUseLocalDevStore(options)) {
+    throw new CloudStoreError(503, "Supabase cloud database is not configured.");
+  }
+
+  const devDir = resolveDevStoreDir(options?.devDir);
+  const state = readLocalState(devDir);
+  const found = state.tokens.find((t) => t.id === id);
+  return found ? toPublicToken(found) : null;
+}
+
 export async function listPairingTokensAndLogs(
   projectId: string,
   buildingId: string,
-  options?: { devDir?: string; forceLocal?: boolean }
+  options?: CloudStoreOptions
 ): Promise<{
   mode: "supabase" | "local_dev";
   tokens: CloudSyncTokenPublic[];
@@ -202,7 +281,7 @@ export async function listPairingTokensAndLogs(
 }> {
   const pId = projectId.trim();
   const bId = buildingId.trim();
-  const svc = options?.forceLocal ? null : createServiceSupabase();
+  const svc = resolveSupabase(options);
   if (svc) {
     const [tokRes, logRes] = await Promise.all([
       svc
@@ -219,33 +298,41 @@ export async function listPairingTokensAndLogs(
         .order("occurred_at_utc", { ascending: false })
         .limit(25),
     ]);
-    if (!tokRes.error && !logRes.error) {
-      return {
-        mode: "supabase",
-        tokens: (tokRes.data ?? []).map((r) => ({
-          id: r.id,
-          projectId: r.project_id,
-          buildingId: r.building_id,
-          label: r.label,
-          tokenPrefix: r.token_prefix,
-          createdBy: r.created_by,
-          createdAtUtc: r.created_at_utc,
-          lastUsedAtUtc: r.last_used_at_utc,
-          isActive: r.is_active,
-        })),
-        logs: (logRes.data ?? []).map((r) => ({
-          id: r.id,
-          projectId: r.project_id,
-          buildingId: r.building_id,
-          direction: r.direction as "navis_to_web" | "web_to_navis",
-          actor: r.actor,
-          sourceHostApp: r.source_host_app,
-          issueCount: r.issue_count,
-          summary: r.summary,
-          occurredAtUtc: r.occurred_at_utc,
-        })),
-      };
+    if (tokRes.error || logRes.error) {
+      throw new CloudStoreError(
+        502,
+        `Failed to query Supabase Cloud Sync tokens/logs: ${(tokRes.error || logRes.error)?.message}`
+      );
     }
+    return {
+      mode: "supabase",
+      tokens: (tokRes.data ?? []).map((r) => ({
+        id: r.id,
+        projectId: r.project_id,
+        buildingId: r.building_id,
+        label: r.label,
+        tokenPrefix: r.token_prefix,
+        createdBy: r.created_by,
+        createdAtUtc: r.created_at_utc,
+        lastUsedAtUtc: r.last_used_at_utc,
+        isActive: r.is_active,
+      })),
+      logs: (logRes.data ?? []).map((r) => ({
+        id: r.id,
+        projectId: r.project_id,
+        buildingId: r.building_id,
+        direction: r.direction as "navis_to_web" | "web_to_navis",
+        actor: r.actor,
+        sourceHostApp: r.source_host_app,
+        issueCount: r.issue_count,
+        summary: r.summary,
+        occurredAtUtc: r.occurred_at_utc,
+      })),
+    };
+  }
+
+  if (!canUseLocalDevStore(options)) {
+    throw new CloudStoreError(503, "Supabase cloud database is not configured.");
   }
 
   const devDir = resolveDevStoreDir(options?.devDir);
@@ -263,13 +350,20 @@ export async function listPairingTokensAndLogs(
 
 export async function revokePairingToken(
   tokenId: string,
-  options?: { devDir?: string; forceLocal?: boolean }
+  options?: CloudStoreOptions
 ): Promise<{ ok: boolean; mode: "supabase" | "local_dev" }> {
   const id = tokenId.trim();
-  const svc = options?.forceLocal ? null : createServiceSupabase();
+  const svc = resolveSupabase(options);
   if (svc) {
     const { error } = await svc.from("cloud_sync_tokens").update({ is_active: false }).eq("id", id);
-    if (!error) return { ok: true, mode: "supabase" };
+    if (error) {
+      throw new CloudStoreError(502, `Failed to revoke pairing token in Supabase: ${error.message}`);
+    }
+    return { ok: true, mode: "supabase" };
+  }
+
+  if (!canUseLocalDevStore(options)) {
+    throw new CloudStoreError(503, "Supabase cloud database is not configured.");
   }
 
   const devDir = resolveDevStoreDir(options?.devDir);
@@ -288,7 +382,7 @@ export async function verifyPairingToken(
   rawToken: string,
   expectedProjectId?: string,
   expectedBuildingId?: string,
-  options?: { devDir?: string; forceLocal?: boolean }
+  options?: CloudStoreOptions
 ): Promise<{
   mode: "supabase" | "local_dev";
   token: CloudSyncTokenPublic;
@@ -298,7 +392,7 @@ export async function verifyPairingToken(
   const hash = sha256Hex(clean);
   const nowUtc = new Date().toISOString();
 
-  const svc = options?.forceLocal ? null : createServiceSupabase();
+  const svc = resolveSupabase(options);
   if (svc) {
     const { data, error } = await svc
       .from("cloud_sync_tokens")
@@ -307,25 +401,33 @@ export async function verifyPairingToken(
       .eq("is_active", true)
       .maybeSingle();
 
-    if (!error && data) {
-      if (expectedProjectId && data.project_id !== expectedProjectId) return null;
-      if (expectedBuildingId && data.building_id !== expectedBuildingId) return null;
-      await svc.from("cloud_sync_tokens").update({ last_used_at_utc: nowUtc }).eq("id", data.id);
-      return {
-        mode: "supabase",
-        token: {
-          id: data.id,
-          projectId: data.project_id,
-          buildingId: data.building_id,
-          label: data.label,
-          tokenPrefix: data.token_prefix,
-          createdBy: data.created_by,
-          createdAtUtc: data.created_at_utc,
-          lastUsedAtUtc: nowUtc,
-          isActive: data.is_active,
-        },
-      };
+    if (error) {
+      throw new CloudStoreError(502, `Failed to verify pairing token in Supabase: ${error.message}`);
     }
+    if (!data) {
+      return null;
+    }
+    if (expectedProjectId && data.project_id !== expectedProjectId) return null;
+    if (expectedBuildingId && data.building_id !== expectedBuildingId) return null;
+    await svc.from("cloud_sync_tokens").update({ last_used_at_utc: nowUtc }).eq("id", data.id);
+    return {
+      mode: "supabase",
+      token: {
+        id: data.id,
+        projectId: data.project_id,
+        buildingId: data.building_id,
+        label: data.label,
+        tokenPrefix: data.token_prefix,
+        createdBy: data.created_by,
+        createdAtUtc: data.created_at_utc,
+        lastUsedAtUtc: nowUtc,
+        isActive: data.is_active,
+      },
+    };
+  }
+
+  if (!canUseLocalDevStore(options)) {
+    throw new CloudStoreError(503, "Supabase cloud database is not configured.");
   }
 
   const devDir = resolveDevStoreDir(options?.devDir);
@@ -345,7 +447,7 @@ export async function verifyPairingToken(
 
 export async function pushCloudSyncPackage(
   input: PushCloudPackageInput,
-  options?: { devDir?: string; forceLocal?: boolean }
+  options?: CloudStoreOptions
 ): Promise<
   | { ok: true; mode: "supabase" | "local_dev"; packageId: string; createdAtUtc: string; storageProvider: "r2" | "inline" }
   | { ok: false; error: string; status: number }
@@ -386,7 +488,7 @@ export async function pushCloudSyncPackage(
     (cleanBase64 ? Math.floor((cleanBase64.length * 3) / 4) : 0);
   const summary = (input.summary || `${issueCount} issue(s) synced via ${sourceHostApp}`).trim();
 
-  const svc = options?.forceLocal ? null : createServiceSupabase();
+  const svc = resolveSupabase(options);
   if (svc) {
     let pkgRes = await svc.from("cloud_sync_packages").upsert({
       package_id: packageId,
@@ -405,8 +507,13 @@ export async function pushCloudSyncPackage(
       byte_size: byteSize,
       created_at_utc: nowUtc,
     });
-    if (pkgRes.error && storageProvider === "inline" && cleanBase64) {
-      // Graceful fallback if SQL migration 005 hasn't added storage_provider/storage_key yet
+    if (
+      pkgRes.error &&
+      storageProvider === "inline" &&
+      cleanBase64 &&
+      /column|schema cache/i.test(pkgRes.error.message || "")
+    ) {
+      // Narrow backward-compat fallback only when DB hasn't run migration 005 yet
       pkgRes = await svc.from("cloud_sync_packages").upsert({
         package_id: packageId,
         project_id: projectId,
@@ -422,20 +529,41 @@ export async function pushCloudSyncPackage(
         created_at_utc: nowUtc,
       });
     }
-    if (!pkgRes.error) {
-      await svc.from("cloud_sync_logs").insert({
-        id: logId,
-        project_id: projectId,
-        building_id: buildingId,
-        direction,
-        actor,
-        source_host_app: sourceHostApp,
-        issue_count: issueCount,
-        summary,
-        occurred_at_utc: nowUtc,
-      });
-      return { ok: true, mode: "supabase", packageId, createdAtUtc: nowUtc, storageProvider };
+    if (pkgRes.error) {
+      return {
+        ok: false,
+        status: 502,
+        error: `Failed to save Cloud Sync package in Supabase: ${pkgRes.error.message}`,
+      };
     }
+
+    const logRes = await svc.from("cloud_sync_logs").insert({
+      id: logId,
+      project_id: projectId,
+      building_id: buildingId,
+      direction,
+      actor,
+      source_host_app: sourceHostApp,
+      issue_count: issueCount,
+      summary,
+      occurred_at_utc: nowUtc,
+    });
+    if (logRes.error) {
+      return {
+        ok: false,
+        status: 502,
+        error: `Package saved, but failed to append Cloud Sync log in Supabase: ${logRes.error.message}`,
+      };
+    }
+    return { ok: true, mode: "supabase", packageId, createdAtUtc: nowUtc, storageProvider };
+  }
+
+  if (!canUseLocalDevStore(options)) {
+    return {
+      ok: false,
+      status: 503,
+      error: "Supabase cloud database is not configured (local_dev fallback disabled).",
+    };
   }
 
   const devDir = resolveDevStoreDir(options?.devDir);
@@ -493,7 +621,7 @@ export async function pullCloudSyncPackages(
     sinceUtc?: string;
     excludeClient?: CloudSyncClientKind;
   },
-  options?: { devDir?: string; forceLocal?: boolean }
+  options?: CloudStoreOptions
 ): Promise<{
   mode: "supabase" | "local_dev";
   serverTimeUtc: string;
@@ -505,7 +633,7 @@ export async function pullCloudSyncPackages(
   const sinceMs = params.sinceUtc ? Date.parse(params.sinceUtc) : Number.NaN;
   const serverTimeUtc = new Date().toISOString();
 
-  const svc = options?.forceLocal ? null : createServiceSupabase();
+  const svc = resolveSupabase(options);
   if (svc) {
     const buildPkgQuery = (withStorageCols: boolean) => {
       const cols = withStorageCols
@@ -536,73 +664,85 @@ export async function pullCloudSyncPackages(
         .order("occurred_at_utc", { ascending: false })
         .limit(20),
     ]);
-    const pkgRes = pkgResInitial.error ? await buildPkgQuery(false) : pkgResInitial;
+    const pkgRes =
+      pkgResInitial.error && /column|schema cache/i.test(pkgResInitial.error.message || "")
+        ? await buildPkgQuery(false)
+        : pkgResInitial;
 
-    if (!pkgRes.error && !logRes.error) {
-      const r2Ready = isR2Configured();
-      type RawPkgRow = {
-        package_id: string;
-        project_id: string;
-        building_id: string;
-        source_client: string;
-        source_host_app: string;
-        source_model_name: string;
-        actor: string;
-        issue_count: number;
-        after_count: number;
-        summary: string;
-        package_base64: string;
-        storage_provider?: string;
-        storage_key?: string | null;
-        byte_size?: number | null;
-        created_at_utc: string;
-      };
-      const rows = (pkgRes.data ?? []) as unknown as RawPkgRow[];
-      return {
-        mode: "supabase",
-        serverTimeUtc,
-        packages: rows.map((r) => {
-          const sp = r.storage_provider === "r2" && r.storage_key ? "r2" : "inline";
-          const dlUrl =
-            sp === "r2" && r.storage_key && r2Ready
-              ? createR2PresignedUrl({
-                  method: "GET",
-                  key: r.storage_key,
-                  expiresInSeconds: 900,
-                }) ?? undefined
-              : undefined;
-          return {
-            packageId: r.package_id,
-            projectId: r.project_id,
-            buildingId: r.building_id,
-            sourceClient: r.source_client as CloudSyncClientKind,
-            sourceHostApp: r.source_host_app,
-            sourceModelName: r.source_model_name,
-            actor: r.actor,
-            issueCount: r.issue_count,
-            afterCount: r.after_count,
-            summary: r.summary,
-            packageBase64: r.package_base64 || "",
-            storageProvider: sp,
-            ...(r.storage_key ? { storageKey: r.storage_key } : {}),
-            ...(typeof r.byte_size === "number" ? { byteSize: r.byte_size } : {}),
-            ...(dlUrl ? { downloadUrl: dlUrl } : {}),
-            createdAtUtc: r.created_at_utc,
-          };
-        }),
-        logs: (logRes.data ?? []).map((r) => ({
-          id: r.id,
+    if (pkgRes.error || logRes.error) {
+      throw new CloudStoreError(
+        502,
+        `Failed to query Supabase Cloud Sync packages: ${(pkgRes.error || logRes.error)?.message}`
+      );
+    }
+
+    const r2Ready = isR2Configured();
+    type RawPkgRow = {
+      package_id: string;
+      project_id: string;
+      building_id: string;
+      source_client: string;
+      source_host_app: string;
+      source_model_name: string;
+      actor: string;
+      issue_count: number;
+      after_count: number;
+      summary: string;
+      package_base64: string;
+      storage_provider?: string;
+      storage_key?: string | null;
+      byte_size?: number | null;
+      created_at_utc: string;
+    };
+    const rows = (pkgRes.data ?? []) as unknown as RawPkgRow[];
+    return {
+      mode: "supabase",
+      serverTimeUtc,
+      packages: rows.map((r) => {
+        const sp = r.storage_provider === "r2" && r.storage_key ? "r2" : "inline";
+        const dlUrl =
+          sp === "r2" && r.storage_key && r2Ready
+            ? createR2PresignedUrl({
+                method: "GET",
+                key: r.storage_key,
+                expiresInSeconds: 900,
+              }) ?? undefined
+            : undefined;
+        return {
+          packageId: r.package_id,
           projectId: r.project_id,
           buildingId: r.building_id,
-          direction: r.direction as "navis_to_web" | "web_to_navis",
-          actor: r.actor,
+          sourceClient: r.source_client as CloudSyncClientKind,
           sourceHostApp: r.source_host_app,
+          sourceModelName: r.source_model_name,
+          actor: r.actor,
           issueCount: r.issue_count,
+          afterCount: r.after_count,
           summary: r.summary,
-          occurredAtUtc: r.occurred_at_utc,
-        })),
-      };
-    }
+          packageBase64: r.package_base64 || "",
+          storageProvider: sp,
+          ...(r.storage_key ? { storageKey: r.storage_key } : {}),
+          ...(typeof r.byte_size === "number" ? { byteSize: r.byte_size } : {}),
+          ...(dlUrl ? { downloadUrl: dlUrl } : {}),
+          createdAtUtc: r.created_at_utc,
+        };
+      }),
+      logs: (logRes.data ?? []).map((r) => ({
+        id: r.id,
+        projectId: r.project_id,
+        buildingId: r.building_id,
+        direction: r.direction as "navis_to_web" | "web_to_navis",
+        actor: r.actor,
+        sourceHostApp: r.source_host_app,
+        issueCount: r.issue_count,
+        summary: r.summary,
+        occurredAtUtc: r.occurred_at_utc,
+      })),
+    };
+  }
+
+  if (!canUseLocalDevStore(options)) {
+    throw new CloudStoreError(503, "Supabase cloud database is not configured.");
   }
 
   const devDir = resolveDevStoreDir(options?.devDir);

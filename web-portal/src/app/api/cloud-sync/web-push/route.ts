@@ -1,5 +1,12 @@
 import { NextRequest, NextResponse } from "next/server";
-import { pushCloudSyncPackage } from "@/lib/cloud-sync-store";
+import { CloudStoreError, pushCloudSyncPackage } from "@/lib/cloud-sync-store";
+import {
+  isR2Configured,
+  isValidBimsyncR2Key,
+  verifyR2ObjectExists,
+  verifyUploadReceipt,
+} from "@/lib/r2-storage";
+import { authenticateWebRequest } from "@/lib/server-auth";
 
 export const dynamic = "force-dynamic";
 
@@ -17,25 +24,79 @@ export async function POST(req: NextRequest) {
       packageBase64?: string;
       storageProvider?: "r2" | "inline";
       storageKey?: string;
+      uploadReceipt?: string;
       byteSize?: number;
     };
 
+    const projectId = (body.projectId || "").trim();
+    const buildingId = (body.buildingId || "").trim();
+    if (!projectId || !buildingId) {
+      return NextResponse.json(
+        { ok: false, error: "projectId and buildingId are required." },
+        { status: 400 }
+      );
+    }
+
+    const auth = await authenticateWebRequest(req, { projectId, minRole: "writer" });
+    if (!auth.ok) {
+      return NextResponse.json({ ok: false, error: auth.error }, { status: auth.status });
+    }
+
+    const storageProvider = body.storageProvider === "r2" ? "r2" : "inline";
+    const cleanKey = (body.storageKey || "").trim();
+    let verifiedByteSize = body.byteSize;
+
+    if (storageProvider === "r2") {
+      if (!isValidBimsyncR2Key(cleanKey, projectId, buildingId)) {
+        return NextResponse.json(
+          { ok: false, error: "Invalid R2 storageKey for this project/building." },
+          { status: 403 }
+        );
+      }
+      if (
+        !verifyUploadReceipt(body.uploadReceipt || "", {
+          scope: "bimsync",
+          projectId,
+          buildingId,
+          storageKey: cleanKey,
+          packageId: body.packageId,
+        })
+      ) {
+        return NextResponse.json(
+          { ok: false, error: "Invalid or expired R2 upload receipt." },
+          { status: 403 }
+        );
+      }
+      if (isR2Configured()) {
+        const objCheck = await verifyR2ObjectExists(cleanKey);
+        if (!objCheck.ok) {
+          return NextResponse.json(
+            { ok: false, error: objCheck.error || "Uploaded .bimsync object not found in R2." },
+            { status: 400 }
+          );
+        }
+        if (typeof objCheck.contentLength === "number" && objCheck.contentLength > 0) {
+          verifiedByteSize = objCheck.contentLength;
+        }
+      }
+    }
+
     const res = await pushCloudSyncPackage({
       skipTokenCheck: true,
-      projectId: body.projectId || "",
-      buildingId: body.buildingId || "",
+      projectId,
+      buildingId,
       sourceClient: "web",
       sourceHostApp: "BIMUnifiedWebPortal",
       sourceModelName: body.sourceModelName || "",
-      actor: body.actor || "Web Modeler",
+      actor: auth.user.displayName || auth.user.email || "Web Modeler",
       issueCount: body.issueCount,
       afterCount: body.afterCount,
       summary: body.summary,
       packageId: body.packageId,
       packageBase64: body.packageBase64 || "",
-      storageProvider: body.storageProvider,
-      storageKey: body.storageKey,
-      byteSize: body.byteSize,
+      storageProvider,
+      storageKey: cleanKey,
+      byteSize: verifiedByteSize,
     });
 
     if (!res.ok) {
@@ -43,6 +104,9 @@ export async function POST(req: NextRequest) {
     }
     return NextResponse.json(res);
   } catch (err) {
+    if (err instanceof CloudStoreError) {
+      return NextResponse.json({ error: err.message }, { status: err.status });
+    }
     return NextResponse.json(
       { error: err instanceof Error ? err.message : "Failed to push Web Portal changes." },
       { status: 400 }

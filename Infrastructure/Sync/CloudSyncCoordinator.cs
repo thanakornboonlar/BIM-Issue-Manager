@@ -154,41 +154,48 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
             {
                 var bindingUpdated = false;
 
-                // 1. Pull pending packages from Web Portal / Modeler
+                // 1. Pull pending packages from Web Portal / Modeler with contiguous watermark tracking
                 var pullResp = CloudSyncClient.PullPackages(_binding, _binding.LastPullWatermarkUtc);
-                DateTime? newestPullUtc = _binding.LastPullWatermarkUtc;
-
-                foreach (var pkg in pullResp.Packages ?? new List<CloudPullPackageDto>())
-                {
-                    if (pkg == null
-                        || (string.IsNullOrWhiteSpace(pkg.DownloadUrl) && string.IsNullOrWhiteSpace(pkg.PackageBase64)))
+                var watermarkTracker = new CloudPullWatermarkTracker(_binding.LastPullWatermarkUtc);
+                var orderedPackages = (pullResp.Packages ?? new List<CloudPullPackageDto>())
+                    .Where(pkg => pkg != null)
+                    .Select((pkg, idx) => new
                     {
+                        Package = pkg,
+                        Index = idx,
+                        CreatedUtc = TryParseUtc(pkg.CreatedAtUtc)
+                    })
+                    .OrderBy(item => item.CreatedUtc ?? DateTime.MaxValue)
+                    .ThenBy(item => item.Index)
+                    .ToList();
+
+                foreach (var entry in orderedPackages)
+                {
+                    var pkg = entry.Package;
+                    var pkgId = string.IsNullOrWhiteSpace(pkg.PackageId) ? "#" + entry.Index : pkg.PackageId;
+
+                    if (string.IsNullOrWhiteSpace(pkg.DownloadUrl) && string.IsNullOrWhiteSpace(pkg.PackageBase64))
+                    {
+                        watermarkTracker.RecordFailure(pkgId, "Cloud package payload is empty.");
                         continue;
                     }
 
                     byte[] bytes;
                     try
                     {
-                        // Download from R2 presigned URL (network/HTTP failures throw to outer catch so watermark isn't advanced)
+                        // Network/HTTP failures propagate to outer catch; corrupt base64 records failure so watermark halts
                         bytes = CloudSyncClient.ResolvePackageBytes(pkg);
                     }
-                    catch (FormatException)
+                    catch (FormatException ex)
                     {
+                        watermarkTracker.RecordFailure(pkgId, ex.Message);
                         continue;
                     }
 
                     if (bytes == null || bytes.Length == 0)
                     {
+                        watermarkTracker.RecordFailure(pkgId, "Resolved package payload is empty.");
                         continue;
-                    }
-
-                    if (DateTime.TryParse(pkg.CreatedAtUtc, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out var createdUtc))
-                    {
-                        var utc = createdUtc.Kind == DateTimeKind.Utc ? createdUtc : createdUtc.ToUniversalTime();
-                        if (!newestPullUtc.HasValue || utc > newestPullUtc.Value)
-                        {
-                            newestPullUtc = utc;
-                        }
                     }
 
                     var tempPkg = Path.Combine(
@@ -206,41 +213,43 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
                             _binding.LastPullWatermarkUtc);
                         analysis.CrossModelApproved = true;
 
-                        if (_database.TryGetSyncPackageDigest(analysis.Manifest.PackageId, out var existingDigest)
+                        var alreadyImported = _database.TryGetSyncPackageDigest(analysis.Manifest.PackageId, out var existingDigest)
                             && string.Equals(existingDigest, analysis.ContentDigest, StringComparison.Ordinal)
-                            && _database.HasCompletedSyncImport(analysis.Manifest.PackageId))
-                        {
-                            continue;
-                        }
+                            && _database.HasCompletedSyncImport(analysis.Manifest.PackageId);
 
-                        var actionableCount = analysis.Items.Count(item =>
-                            item.Included && item.Decision != SyncResolutionDecision.Skip);
-                        var conflictCount = analysis.Items.Count(item =>
-                            item.Kind == SyncItemActionKind.Conflict);
-                        if (actionableCount > 0)
+                        if (!alreadyImported)
                         {
-                            var mergeResult = _syncService.ApplyMerge(analysis, isPartialAutoApply: conflictCount > 0);
-                            runResult.PackagesApplied++;
-                            runResult.AddedCount += mergeResult.AddedCount;
-                            runResult.UpdatedCount += mergeResult.UpdatedCount;
-                            runResult.DeletedCount += mergeResult.DeletedCount;
-                            runResult.CommentsAppended += mergeResult.CommentsAppended;
-                            runResult.ImagesAdded += mergeResult.ImagesAdded;
-                            runResult.AttachmentsAdded += mergeResult.AttachmentsAdded;
-                            foreach (var actor in mergeResult.ActorHighlights)
+                            var actionableCount = analysis.Items.Count(item =>
+                                item.Included && item.Decision != SyncResolutionDecision.Skip);
+                            var conflictCount = analysis.Items.Count(item =>
+                                item.Kind == SyncItemActionKind.Conflict);
+                            if (actionableCount > 0)
                             {
-                                if (!runResult.ActorHighlights.Contains(actor, StringComparer.OrdinalIgnoreCase))
+                                var mergeResult = _syncService.ApplyMerge(analysis, isPartialAutoApply: conflictCount > 0);
+                                runResult.PackagesApplied++;
+                                runResult.AddedCount += mergeResult.AddedCount;
+                                runResult.UpdatedCount += mergeResult.UpdatedCount;
+                                runResult.DeletedCount += mergeResult.DeletedCount;
+                                runResult.CommentsAppended += mergeResult.CommentsAppended;
+                                runResult.ImagesAdded += mergeResult.ImagesAdded;
+                                runResult.AttachmentsAdded += mergeResult.AttachmentsAdded;
+                                foreach (var actor in mergeResult.ActorHighlights)
                                 {
-                                    runResult.ActorHighlights.Add(actor);
+                                    if (!runResult.ActorHighlights.Contains(actor, StringComparer.OrdinalIgnoreCase))
+                                    {
+                                        runResult.ActorHighlights.Add(actor);
+                                    }
                                 }
                             }
+
+                            runResult.ConflictsDeferred += conflictCount;
                         }
 
-                        runResult.ConflictsDeferred += conflictCount;
+                        watermarkTracker.RecordSuccess(entry.CreatedUtc);
                     }
-                    catch
+                    catch (Exception ex)
                     {
-                        // Skip malformed package safely so healthy queue continues
+                        watermarkTracker.RecordFailure(pkgId, ex.Message);
                     }
                     finally
                     {
@@ -249,18 +258,12 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
                     }
                 }
 
-                if (DateTime.TryParse(pullResp.ServerTimeUtc, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out var srvUtc))
-                {
-                    var u = srvUtc.Kind == DateTimeKind.Utc ? srvUtc : srvUtc.ToUniversalTime();
-                    if (!newestPullUtc.HasValue || u > newestPullUtc.Value)
-                    {
-                        newestPullUtc = u;
-                    }
-                }
+                watermarkTracker.FinalizeWithServerTime(TryParseUtc(pullResp.ServerTimeUtc));
 
-                if (newestPullUtc.HasValue && (!_binding.LastPullWatermarkUtc.HasValue || newestPullUtc.Value > _binding.LastPullWatermarkUtc.Value))
+                if (watermarkTracker.CurrentWatermarkUtc.HasValue
+                    && (!_binding.LastPullWatermarkUtc.HasValue || watermarkTracker.CurrentWatermarkUtc.Value > _binding.LastPullWatermarkUtc.Value))
                 {
-                    _binding.LastPullWatermarkUtc = newestPullUtc;
+                    _binding.LastPullWatermarkUtc = watermarkTracker.CurrentWatermarkUtc;
                     bindingUpdated = true;
                 }
 
@@ -334,10 +337,21 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
                     _persistBinding?.Invoke(_binding.Clone());
                 }
 
+                if (watermarkTracker.HasFailure)
+                {
+                    runResult.ErrorMessage = string.Format(
+                        CultureInfo.InvariantCulture,
+                        "Failed to import {0} cloud package(s); will retry next sync ({1}).",
+                        watermarkTracker.FailedPackageIds.Count,
+                        watermarkTracker.FirstErrorMessage);
+                }
+
                 var finalStatus = !_binding.AutoSyncEnabled
                     ? ChannelAutoSyncStatus.Disabled
-                    : (runResult.ConflictsDeferred > 0 ? ChannelAutoSyncStatus.Conflict : ChannelAutoSyncStatus.Synced);
-                PublishSnapshot(finalStatus, DateTime.UtcNow, string.Empty);
+                    : (watermarkTracker.HasFailure
+                        ? ChannelAutoSyncStatus.Error
+                        : (runResult.ConflictsDeferred > 0 ? ChannelAutoSyncStatus.Conflict : ChannelAutoSyncStatus.Synced));
+                PublishSnapshot(finalStatus, DateTime.UtcNow, runResult.ErrorMessage ?? string.Empty);
 
                 if (runResult.AddedCount + runResult.UpdatedCount + runResult.DeletedCount
                     + runResult.CommentsAppended + runResult.ImagesAdded + runResult.AttachmentsAdded > 0)
@@ -423,6 +437,21 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
             }
         }
 
+        private static DateTime? TryParseUtc(string rawUtc)
+        {
+            if (string.IsNullOrWhiteSpace(rawUtc))
+            {
+                return null;
+            }
+
+            if (DateTime.TryParse(rawUtc, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out var parsed))
+            {
+                return parsed.Kind == DateTimeKind.Utc ? parsed : parsed.ToUniversalTime();
+            }
+
+            return null;
+        }
+
         public void Dispose()
         {
             if (_disposed)
@@ -434,6 +463,69 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
             _database.LocalDataMutated -= OnLocalDataMutated;
             _pushDebounceTimer?.Dispose();
             _pullPollTimer?.Dispose();
+        }
+    }
+
+    /// <summary>
+    /// Tracks contiguous pull watermark progression so transient package import failures
+    /// never advance the sync cursor past an unapplied package.
+    /// </summary>
+    internal sealed class CloudPullWatermarkTracker
+    {
+        public DateTime? CurrentWatermarkUtc { get; private set; }
+        public bool HasFailure { get; private set; }
+        public List<string> FailedPackageIds { get; } = new List<string>();
+        public string FirstErrorMessage { get; private set; } = string.Empty;
+
+        public CloudPullWatermarkTracker(DateTime? initialWatermarkUtc)
+        {
+            CurrentWatermarkUtc = initialWatermarkUtc;
+        }
+
+        public void RecordSuccess(DateTime? packageCreatedUtc)
+        {
+            if (HasFailure || !packageCreatedUtc.HasValue)
+            {
+                return;
+            }
+
+            var utc = packageCreatedUtc.Value.Kind == DateTimeKind.Utc
+                ? packageCreatedUtc.Value
+                : packageCreatedUtc.Value.ToUniversalTime();
+            if (!CurrentWatermarkUtc.HasValue || utc > CurrentWatermarkUtc.Value)
+            {
+                CurrentWatermarkUtc = utc;
+            }
+        }
+
+        public void RecordFailure(string packageId, string errorMessage)
+        {
+            HasFailure = true;
+            if (!string.IsNullOrWhiteSpace(packageId) && !FailedPackageIds.Contains(packageId))
+            {
+                FailedPackageIds.Add(packageId);
+            }
+
+            if (string.IsNullOrEmpty(FirstErrorMessage))
+            {
+                FirstErrorMessage = errorMessage ?? "Package import failed.";
+            }
+        }
+
+        public void FinalizeWithServerTime(DateTime? serverTimeUtc)
+        {
+            if (HasFailure || !serverTimeUtc.HasValue)
+            {
+                return;
+            }
+
+            var utc = serverTimeUtc.Value.Kind == DateTimeKind.Utc
+                ? serverTimeUtc.Value
+                : serverTimeUtc.Value.ToUniversalTime();
+            if (!CurrentWatermarkUtc.HasValue || utc > CurrentWatermarkUtc.Value)
+            {
+                CurrentWatermarkUtc = utc;
+            }
         }
     }
 }

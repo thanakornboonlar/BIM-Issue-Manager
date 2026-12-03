@@ -1,15 +1,27 @@
-import { NextResponse } from "next/server";
+import { NextRequest, NextResponse } from "next/server";
+import { authenticateWebRequest } from "@/lib/server-auth";
 import { createServiceSupabase } from "@/lib/supabase";
 
 const ALLOWED_BUCKETS = new Set(["bim-models", "floor-plans", "issue-media"]);
 
-export async function POST(request: Request) {
+export async function POST(request: NextRequest) {
   try {
     const body = (await request.json()) as {
+      projectId?: string;
       bucket?: string;
       objectPath?: string;
       contentType?: string;
     };
+
+    const projectId = (body.projectId || "").trim() || undefined;
+    const auth = await authenticateWebRequest(request, {
+      projectId,
+      minRole: "writer",
+    });
+    if (!auth.ok) {
+      return NextResponse.json({ ok: false, error: auth.error }, { status: auth.status });
+    }
+
     const bucket = ALLOWED_BUCKETS.has(body.bucket ?? "") ? body.bucket! : "bim-models";
     const cleanPath = String(body.objectPath ?? "")
       .replace(/\.\./g, "")
