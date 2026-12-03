@@ -396,6 +396,47 @@ namespace BIMIssueManager.RegressionTests
                 True(sta.Join(TimeSpan.FromSeconds(15)), "Activity form test completed");
                 if (failure != null) throw failure;
             });
+
+            RunPure("CloudSyncClient R2 Presigned DTO serialization and ResolvePackageBytes", () =>
+            {
+                var presignReqJson = CloudSyncClient.Serialize(new CloudPresignRequestDto
+                {
+                    ProjectId = "prj-t5c",
+                    BuildingId = "bld-t5c",
+                    PackageId = "pkg-1",
+                    Client = "navisworks"
+                });
+                True(presignReqJson.Contains("\"projectId\":\"prj-t5c\""), "Presign projectId serialized");
+                True(presignReqJson.Contains("\"client\":\"navisworks\""), "Presign client serialized");
+
+                var presignResp = CloudSyncClient.TryDeserialize<CloudPresignResponseDto>(
+                    "{\"ok\":true,\"mode\":\"r2\",\"packageId\":\"pkg-1\",\"storageKey\":\"bimsync-packages/prj-t5c/bld-t5c/pkg-1.bimsync\",\"uploadUrl\":\"https://example.r2.cloudflarestorage.com/put\"}");
+                True(presignResp != null && presignResp.Ok, "Presign response ok");
+                Equal("r2", presignResp.Mode);
+                Equal("bimsync-packages/prj-t5c/bld-t5c/pkg-1.bimsync", presignResp.StorageKey);
+
+                var pushJson = CloudSyncClient.Serialize(new CloudPushRequestDto
+                {
+                    ProjectId = "prj-t5c",
+                    BuildingId = "bld-t5c",
+                    PackageId = "pkg-1",
+                    PackageBase64 = string.Empty,
+                    StorageProvider = "r2",
+                    StorageKey = "bimsync-packages/prj-t5c/bld-t5c/pkg-1.bimsync",
+                    ByteSize = 11250000
+                });
+                True(pushJson.Contains("\"storageProvider\":\"r2\""), "Push carries storageProvider r2");
+                True(pushJson.Contains("\"byteSize\":11250000"), "Push carries byteSize");
+
+                var sampleBytes = new byte[] { 80, 75, 3, 4 };
+                var inlinePkg = CloudSyncClient.TryDeserialize<CloudPullPackageDto>(
+                    "{\"packageId\":\"pkg-2\",\"storageProvider\":\"inline\",\"packageBase64\":\"" + Convert.ToBase64String(sampleBytes) + "\"}");
+                var resolved = CloudSyncClient.ResolvePackageBytes(inlinePkg);
+                True(resolved != null && resolved.SequenceEqual(sampleBytes), "Inline base64 resolves cleanly");
+
+                var emptyPkg = new CloudPullPackageDto { PackageId = "pkg-empty" };
+                True(CloudSyncClient.ResolvePackageBytes(emptyPkg) == null, "Empty pull package returns null");
+            });
         }
 
         private static OneDriveSyncBinding NewBinding(Guid databaseId, string folder) => new OneDriveSyncBinding

@@ -37,6 +37,44 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
     }
 
     [DataContract]
+    internal sealed class CloudPresignRequestDto
+    {
+        [DataMember(Name = "projectId")]
+        public string ProjectId { get; set; } = string.Empty;
+
+        [DataMember(Name = "buildingId")]
+        public string BuildingId { get; set; } = string.Empty;
+
+        [DataMember(Name = "packageId")]
+        public string PackageId { get; set; } = string.Empty;
+
+        [DataMember(Name = "client")]
+        public string Client { get; set; } = "navisworks";
+    }
+
+    [DataContract]
+    internal sealed class CloudPresignResponseDto
+    {
+        [DataMember(Name = "ok")]
+        public bool Ok { get; set; }
+
+        [DataMember(Name = "mode")]
+        public string Mode { get; set; } = string.Empty;
+
+        [DataMember(Name = "packageId")]
+        public string PackageId { get; set; } = string.Empty;
+
+        [DataMember(Name = "storageKey")]
+        public string StorageKey { get; set; } = string.Empty;
+
+        [DataMember(Name = "uploadUrl")]
+        public string UploadUrl { get; set; } = string.Empty;
+
+        [DataMember(Name = "error")]
+        public string Error { get; set; } = string.Empty;
+    }
+
+    [DataContract]
     internal sealed class CloudPushRequestDto
     {
         [DataMember(Name = "projectId")]
@@ -68,6 +106,15 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
 
         [DataMember(Name = "packageBase64")]
         public string PackageBase64 { get; set; } = string.Empty;
+
+        [DataMember(Name = "storageProvider", EmitDefaultValue = false)]
+        public string StorageProvider { get; set; }
+
+        [DataMember(Name = "storageKey", EmitDefaultValue = false)]
+        public string StorageKey { get; set; }
+
+        [DataMember(Name = "byteSize", EmitDefaultValue = false)]
+        public long ByteSize { get; set; }
     }
 
     [DataContract]
@@ -122,6 +169,18 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
         [DataMember(Name = "packageBase64")]
         public string PackageBase64 { get; set; } = string.Empty;
 
+        [DataMember(Name = "storageProvider")]
+        public string StorageProvider { get; set; } = string.Empty;
+
+        [DataMember(Name = "storageKey")]
+        public string StorageKey { get; set; } = string.Empty;
+
+        [DataMember(Name = "byteSize")]
+        public long ByteSize { get; set; }
+
+        [DataMember(Name = "downloadUrl")]
+        public string DownloadUrl { get; set; } = string.Empty;
+
         [DataMember(Name = "createdAtUtc")]
         public string CreatedAtUtc { get; set; } = string.Empty;
     }
@@ -149,6 +208,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
     internal static class CloudSyncClient
     {
         private static readonly HttpClient SharedHttp;
+        private static readonly HttpClient SharedTransferHttp;
 
         static CloudSyncClient()
         {
@@ -156,6 +216,10 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
             SharedHttp = new HttpClient
             {
                 Timeout = TimeSpan.FromSeconds(30)
+            };
+            SharedTransferHttp = new HttpClient
+            {
+                Timeout = TimeSpan.FromMinutes(3)
             };
         }
 
@@ -207,6 +271,52 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
             }
 
             var bytes = File.ReadAllBytes(packageFilePath);
+            var resolvedPackageId = (packageId ?? string.Empty).Trim();
+            var presign = TryPresignUpload(binding, resolvedPackageId);
+
+            string storageProvider = null;
+            string storageKey = null;
+            string packageBase64;
+            long byteSize = bytes.LongLength;
+
+            if (presign != null
+                && presign.Ok
+                && string.Equals(presign.Mode, "r2", StringComparison.OrdinalIgnoreCase)
+                && !string.IsNullOrWhiteSpace(presign.UploadUrl)
+                && !string.IsNullOrWhiteSpace(presign.StorageKey))
+            {
+                if (!string.IsNullOrWhiteSpace(presign.PackageId))
+                {
+                    resolvedPackageId = presign.PackageId.Trim();
+                }
+
+                // Direct binary PUT to Cloudflare R2 presigned URL (no Bearer header — only host is signed)
+                using (var putReq = new HttpRequestMessage(HttpMethod.Put, presign.UploadUrl))
+                using (var rawContent = new ByteArrayContent(bytes))
+                {
+                    rawContent.Headers.ContentType = new MediaTypeHeaderValue("application/octet-stream");
+                    putReq.Content = rawContent;
+                    using (var putResp = SharedTransferHttp.SendAsync(putReq).GetAwaiter().GetResult())
+                    {
+                        if (!putResp.IsSuccessStatusCode)
+                        {
+                            var putErr = putResp.Content.ReadAsStringAsync().GetAwaiter().GetResult();
+                            throw new InvalidOperationException(
+                                "R2 direct upload failed: HTTP " + (int)putResp.StatusCode + " " + putResp.ReasonPhrase
+                                + (string.IsNullOrWhiteSpace(putErr) ? string.Empty : " - " + putErr));
+                        }
+                    }
+                }
+
+                storageProvider = "r2";
+                storageKey = presign.StorageKey.Trim();
+                packageBase64 = string.Empty;
+            }
+            else
+            {
+                packageBase64 = Convert.ToBase64String(bytes);
+            }
+
             var payload = new CloudPushRequestDto
             {
                 ProjectId = binding.ProjectId,
@@ -217,8 +327,11 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
                 IssueCount = issueCount,
                 AfterCount = afterCount,
                 Summary = summary ?? string.Empty,
-                PackageId = packageId ?? string.Empty,
-                PackageBase64 = Convert.ToBase64String(bytes)
+                PackageId = resolvedPackageId,
+                PackageBase64 = packageBase64,
+                StorageProvider = storageProvider,
+                StorageKey = storageKey,
+                ByteSize = byteSize
             };
 
             var baseUrl = CloudSyncBinding.NormalizeApiBaseUrl(binding.ApiBaseUrl);
@@ -244,6 +357,85 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
                     return dto;
                 }
             }
+        }
+
+        internal static CloudPresignResponseDto TryPresignUpload(CloudSyncBinding binding, string packageId)
+        {
+            if (binding == null)
+            {
+                throw new ArgumentNullException(nameof(binding));
+            }
+
+            var baseUrl = CloudSyncBinding.NormalizeApiBaseUrl(binding.ApiBaseUrl);
+            var url = baseUrl + "/api/cloud-sync/presign";
+            var reqDto = new CloudPresignRequestDto
+            {
+                ProjectId = binding.ProjectId ?? string.Empty,
+                BuildingId = binding.BuildingId ?? string.Empty,
+                PackageId = packageId ?? string.Empty,
+                Client = "navisworks"
+            };
+            var json = Serialize(reqDto);
+
+            using (var req = new HttpRequestMessage(HttpMethod.Post, url))
+            {
+                ApplyAuth(req, binding.Token);
+                req.Content = new StringContent(json, Encoding.UTF8, "application/json");
+                using (var resp = SharedHttp.SendAsync(req).GetAwaiter().GetResult())
+                {
+                    if (resp.StatusCode == HttpStatusCode.NotFound)
+                    {
+                        return null;
+                    }
+
+                    var body = resp.Content.ReadAsStringAsync().GetAwaiter().GetResult();
+                    var dto = TryDeserialize<CloudPresignResponseDto>(body);
+                    if (resp.StatusCode == HttpStatusCode.Unauthorized || resp.StatusCode == HttpStatusCode.Forbidden)
+                    {
+                        var authErr = dto != null && !string.IsNullOrWhiteSpace(dto.Error)
+                            ? dto.Error
+                            : ("HTTP " + (int)resp.StatusCode + " " + resp.ReasonPhrase);
+                        throw new InvalidOperationException("Cloud presign unauthorized: " + authErr);
+                    }
+
+                    if (!resp.IsSuccessStatusCode)
+                    {
+                        return null;
+                    }
+
+                    return dto;
+                }
+            }
+        }
+
+        internal static byte[] ResolvePackageBytes(CloudPullPackageDto pkg)
+        {
+            if (pkg == null)
+            {
+                return null;
+            }
+
+            if (!string.IsNullOrWhiteSpace(pkg.DownloadUrl))
+            {
+                using (var req = new HttpRequestMessage(HttpMethod.Get, pkg.DownloadUrl))
+                using (var resp = SharedTransferHttp.SendAsync(req).GetAwaiter().GetResult())
+                {
+                    if (!resp.IsSuccessStatusCode)
+                    {
+                        throw new InvalidOperationException(
+                            "R2 package download failed: HTTP " + (int)resp.StatusCode + " " + resp.ReasonPhrase);
+                    }
+
+                    return resp.Content.ReadAsByteArrayAsync().GetAwaiter().GetResult();
+                }
+            }
+
+            if (!string.IsNullOrWhiteSpace(pkg.PackageBase64))
+            {
+                return Convert.FromBase64String(pkg.PackageBase64);
+            }
+
+            return null;
         }
 
         public static CloudPullResponseDto PullPackages(CloudSyncBinding binding, DateTime? sinceUtc)

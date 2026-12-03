@@ -65,3 +65,14 @@ begin
     end;
   end if;
 end $$;
+
+-- 4. Grant explicit Data API privileges to service_role and authenticated
+-- (Required on fresh Supabase projects where "Grant API access to new tables automatically" is off;
+-- row-level security policies still enforce strict per-user access for authenticated clients.)
+grant usage on schema public to anon, authenticated, service_role;
+grant all privileges on all tables in schema public to service_role;
+grant all privileges on all sequences in schema public to service_role;
+grant select, insert, update, delete on all tables in schema public to authenticated;
+grant usage, select on all sequences in schema public to authenticated;
+alter default privileges in schema public grant all privileges on tables to service_role;
+alter default privileges in schema public grant select, insert, update, delete on tables to authenticated;

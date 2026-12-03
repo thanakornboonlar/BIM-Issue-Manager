@@ -160,7 +160,24 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
 
                 foreach (var pkg in pullResp.Packages ?? new List<CloudPullPackageDto>())
                 {
-                    if (string.IsNullOrWhiteSpace(pkg?.PackageBase64))
+                    if (pkg == null
+                        || (string.IsNullOrWhiteSpace(pkg.DownloadUrl) && string.IsNullOrWhiteSpace(pkg.PackageBase64)))
+                    {
+                        continue;
+                    }
+
+                    byte[] bytes;
+                    try
+                    {
+                        // Download from R2 presigned URL (network/HTTP failures throw to outer catch so watermark isn't advanced)
+                        bytes = CloudSyncClient.ResolvePackageBytes(pkg);
+                    }
+                    catch (FormatException)
+                    {
+                        continue;
+                    }
+
+                    if (bytes == null || bytes.Length == 0)
                     {
                         continue;
                     }
@@ -172,16 +189,6 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
                         {
                             newestPullUtc = utc;
                         }
-                    }
-
-                    byte[] bytes;
-                    try
-                    {
-                        bytes = Convert.FromBase64String(pkg.PackageBase64);
-                    }
-                    catch
-                    {
-                        continue;
                     }
 
                     var tempPkg = Path.Combine(
