@@ -1,6 +1,6 @@
 # BIM Issue Manager — ประวัติการพัฒนาและฟีเจอร์ใหม่แต่ละเวอร์ชัน (Release Notes)
 
-เอกสารสรุปรายละเอียดฟีเจอร์ใหม่และการอัปเกรดโครงสร้างฐานข้อมูล SQLite ของปลั๊กอิน **BIM Issue Manager** สำหรับ **Autodesk Navisworks Manage 2027 & Autodesk Revit 2025–2027** ตั้งแต่เวอร์ชัน `1.0.0.0` จนถึงเวอร์ชันล่าสุด `3.7.1.0`
+เอกสารสรุปรายละเอียดฟีเจอร์ใหม่และการอัปเกรดโครงสร้างฐานข้อมูล SQLite ของปลั๊กอิน **BIM Issue Manager** สำหรับ **Autodesk Navisworks Manage 2027 & Autodesk Revit 2025–2027** ตั้งแต่เวอร์ชัน `1.0.0.0` จนถึงเวอร์ชันล่าสุด `3.7.1.1`
 
 ---
 
@@ -8,6 +8,7 @@
 
 | Version | ไฮไลต์หลัก | Schema | ตัวติดตั้ง (Installer) |
 |---|---|---:|---|
+| **v3.7.1.1** | **Cloud Sync Contiguous Watermark & Server-Side Auth/R2 Security Hardening**: แก้ `CloudSyncCoordinator` (`CloudPullWatermarkTracker`) ให้หยุดเลื่อน Watermark เมื่อมีแพ็กเกจนำเข้าล้มเหลวเพื่อให้ลองใหม่รอบถัดไปได้โดยไม่ข้ามข้อมูล; และปิดช่องโหว่ Web Portal API (`/api/cloud-sync/*`, `/api/cloud-models`, `/api/storage/signed-upload`) ด้วยการตรวจ Supabase JWT + สิทธิ์โครงการ, ผูก R2 `storageKey` + HMAC upload receipt + `HEAD` verification และบังคับ Fail Closed เมื่อ Supabase เขียนไม่สำเร็จ | v21 | `BIMIssueManager-Setup-3.7.1.1.exe` |
 | **v3.7.1.0** | **Cloudflare R2 Presigned Cloud Sync (`.bimsync` & Daily `.ifc`) + Web Portal Option B UX**: อัปเกรด Navisworks (`CloudSyncClient` / `CloudSyncCoordinator`) และ Web Portal (`/api/cloud-sync/presign`) ให้รับ-ส่งไฟล์ `.bimsync` ขนาดใหญ่ (เช่น TOWER 5 C `10.7+ MB`) ตรงผ่าน Cloudflare R2 โดยไม่ติดเพดาน 4.5 MB ของ Serverless และไม่ทำให้ Database บวม; เพิ่ม Migration `005` + `/api/cloud-models` สำหรับอัปเดตโมเดล `.ifc` รายวันพร้อมโหลดลง IndexedDB อัตโนมัติ; และปรับ Web Portal UI ด้วยเมนูคลิกขวาการ์ด Issue, แถบกรองสถานะ 1 แถว, Dropdown แบบ `OutlinedSelect`, Stepper และไฮไลต์ Clash Side A/B ใน 3D | v21 | `BIMIssueManager-Setup-3.7.1.0.exe` |
 | **v3.7.0.0** | **Direct Cloud Sync (Navisworks ↔ Web Portal / Supabase) & Web Modeler Workflow**: เพิ่มการซิงก์ตรงจาก Navisworks Desktop ขึ้น Cloud API (`CloudSyncClient` / `CloudSyncCoordinator` + Pairing Code `bimcloud://v1?...`) ส่งการแก้ไขจาก Navisworks อัตโนมัติ (หน่วง 4 วิ) และดึงอัปเดตสถานะ/รูป After/คอมเมนต์จาก Web Modeler ทุก 15 วิ ควบคู่ OneDrive ฝั่ง Revit; อัปเกรด Web Portal (`004_cloud_sync_tokens_and_realtime.sql`, `/api/cloud-sync/*` Dual-Mode, `CloudSyncPanel`, Quick Views, ตัวกรอง Assignee/Priority, แถบเปลี่ยนครบ 5 สถานะรวม `Closed` สำหรับ Modeler/Admin, ซูม 3D เมื่อคลิก `#ElementID`, วางรูป After ด้วย `Ctrl+V` และกระดิ่งแจ้งเตือนสด) | v21 | `BIMIssueManager-Setup-3.7.0.0.exe` |
 | **v3.6.1.0** | **Activity Timeline Redesign (Option A+B, Shared Navisworks & Revit)**: เส้น Timeline แนวตั้ง (GDI+), จัดกลุ่มแยกตามวันที่, การ์ดติดป้ายหมวดสี (`COMMENT` / `STATUS` / `MEDIA` / `UPDATE` / `CREATED`) + แถบสีซ้าย, ไฮไลต์ `@Mention`, แคปซูลสถานะ `Old → New`, แสดงค่าเปลี่ยนจริงของฟิลด์เดี่ยว (`FieldChangePreviousValue` / `FieldChangeNewValue`), ชิปกรอง `All / Comments / Changes / Compact` + ยุบ Event ซ้ำ/Setup อัตโนมัติ, รวม `v3.6.0.1` และ `v3.6.0.2` | v21 | `BIMIssueManager-Setup-3.6.1.0.exe` |
@@ -52,6 +53,13 @@
 ---
 
 ## รายละเอียดแต่ละเวอร์ชัน
+
+### **v3.7.1.1** (2026-12-03) — Cloud Sync Contiguous Watermark & Server-Side Auth/R2 Security Hardening
+- **Navisworks Cloud Sync Reliability (`CloudPullWatermarkTracker`)**:
+  - แก้ `CloudSyncCoordinator.ExecuteSyncInternal` ให้เรียงแพ็กเกจตามเวลาและเลื่อน `LastPullWatermarkUtc` เฉพาะเมื่อวิเคราะห์และ `ApplyMerge` สำเร็จเรียงตามลำดับ — หากมีแพ็กเกจที่ล้มเหลวชั่วคราว (เช่น ไฟล์ถูกล็อก/SQLite busy) จะหยุด Watermark ไว้ก่อนแพ็กเกจนั้น, ไม่เอา `ServerTimeUtc` มาทับ และแจ้งสถานะ `Error` เพื่อลองใหม่รอบถัดไปโดยไม่ข้ามข้อมูล
+- **Web Portal Server Auth, R2 Key Binding & Fail-Closed Persistence**:
+  - เพิ่ม `src/lib/server-auth.ts` ตรวจ Supabase JWT และสิทธิ์ `TeamAdmin` / `Assignee` / `Watcher` / `SuperAdmin` บน `/api/cloud-sync/{presign,web-push,pull,tokens}`, `/api/cloud-models` และ `/api/storage/signed-upload` พร้อมบันทึก `actor`/`uploadedBy` จาก session จริง
+  - เพิ่ม `isValidBimsyncR2Key`, `isValidModelR2Key`, HMAC `signUploadReceipt` / `verifyUploadReceipt` และ `verifyR2ObjectExists` ป้องกันการปลอม `storageKey` ข้ามโครงการ และปรับ `cloud-sync-store` / `cloud-models-store` ให้ Fail Closed (`502`/`503`) เมื่อ Supabase เขียนไม่สำเร็จโดยไม่ไหลลง `local_dev` บน Production
 
 ### **v3.7.1.0** (2026-12-03) — Cloudflare R2 Presigned Cloud Sync (`.bimsync` & Daily `.ifc`) & Web Portal Option B UX
 - **Navisworks ↔ Cloudflare R2 Direct Transfer (`CloudSyncClient` / `CloudSyncCoordinator`)**:
