@@ -1,8 +1,12 @@
 # Workspace Rules — BIM Issue Manager
 
-## Mandatory UI Mockup Rule (All Models)
+## Mandatory UI Mockup & Design System Rule (All Models)
 
-When creating, updating, or prototyping **any UI mockup** (HTML artifact, generative UI widget, interactive prototype, or WinForms layout preview) in this workspace, **always use the exact UI theme and design conventions from [BIMIssueManager-Design.md](./BIMIssueManager-Design.md) (Section 4.4) and [Presentation/UiTheme.cs](./Presentation/UiTheme.cs)**:
+Always match the UI design system to the target platform:
+
+### A. Desktop Add-ins (Navisworks `Presentation/` & Revit `Revit/Presentation/` — WinForms)
+
+When creating, updating, or prototyping **Desktop WinForms UI or WinForms mockups**, **always use the exact UI theme and design conventions from [BIMIssueManager-Design.md](./BIMIssueManager-Design.md) (Section 4.4) and [Presentation/UiTheme.cs](./Presentation/UiTheme.cs)**:
 
 - **Color Tokens (`Presentation/UiTheme.cs`)**:
   - `Canvas`: `#EEF2F7`
@@ -24,7 +28,19 @@ When creating, updating, or prototyping **any UI mockup** (HTML artifact, genera
   - Brand logo mark: white `"B"` inside `#0F6CBD` rounded square (`24%` radius).
   - Status, priority, and activity states must always pair color with clear pill/text labels (never color alone); overdue dates use `Danger` (`#B42318`) bold.
   - Maintain consistent WinForms-compatible control proportions (`30px` filter/toolbar controls, `1px` flat borders, rounded pills, right-aligned primary action + Cancel).
-- Before building a new mockup, verify exact design rules and component patterns in [BIMIssueManager-Design.md](./BIMIssueManager-Design.md) and [Presentation/UiTheme.cs](./Presentation/UiTheme.cs).
+- Before building a new Desktop mockup, verify exact design rules and component patterns in [BIMIssueManager-Design.md](./BIMIssueManager-Design.md) and [Presentation/UiTheme.cs](./Presentation/UiTheme.cs).
+
+### B. Web Portal (`web-portal/` — Next.js + Tailwind CSS)
+
+When designing, prototyping, or modifying **any Web Portal UI or Web mockup**, read and follow the **UI/UX Pro Max** skill ([SKILL.md](./.agent/skills/ui-ux-pro-max/SKILL.md)), [web-portal/design-system/MASTER.md](./web-portal/design-system/MASTER.md), and any matching page override in [web-portal/design-system/pages/](./web-portal/design-system/pages/):
+
+- **Style & Light-Mode Tokens (Option B — Modern Engineering SaaS)**:
+  - Swiss Precision SaaS cards (`#FFFFFF` over `#F8FAFC` Canvas, `#F1F5F9` SurfaceAlt, `#E2E8F0`/`#CBD5E1` borders) + subtle Frosted Glass (`bg-white/85 backdrop-blur-md`) reserved for sticky topbars, 3D HUD overlays, and Rich Tooltips.
+  - Typography: `Plus Jakarta Sans` + `Noto Sans Thai` (`line-height: 1.5`), `JetBrains Mono` / monospace (`tabular-nums`) for Issue IDs and Element IDs.
+  - Primary CTA & Brand Accent: `#0369A1` (`hover #075985`, soft `#E0F2FE`); primary dark ink `#020617` / `#0F172A`, secondary `#334155`, muted `#64748B`.
+  - BIM Status semantics (always color + label/dot, WCAG ≥ 4.5:1): `Open` (`#0E7490`/`#ECFEFF`), `InProgress` (`#B45309`/`#FFFBEB`), `Pending` (`#15803D`/`#F0FDF4`), `InReview` (`#A16207`/`#FEFCE8`), `Closed` (`#475569`/`#F1F5F9`), `Critical`/`Overdue`/`Danger` (`#DC2626`/`#FEF2F2`); 3D Clash Highlight Side A Red (`#DC2626`) vs. Side B Green (`#16A34A`).
+- **Thai-Friendly Web Control Height Scale**: `XS 28px (h-7)` compact sidebar filters, `SM 32px (h-8)` 3D toolbar/search, `MD 36px (h-9)` form inputs/modal actions, `LG 40px (h-10)` primary page CTAs (`52px` topbar).
+- **Icons, States & Accessibility**: Use `lucide-react` SVG icons only (never emojis as UI buttons/icons); keep one-shot actions neutral until hovered and reserve soft-brand fills for active toggles; pair interactive controls with bilingual (`EN/TH`) 3-part Rich Tooltips; enforce `cursor-pointer`, visible `focus-visible` rings, `prefers-reduced-motion`, and Next.js App Router client-leaf patterns.
 
 ## Mandatory Hover Tooltip Rule (All Models)
 

@@ -1,0 +1,28 @@
+# Workspace 3D Page Overrides (`workspace-3d.md`)
+
+> **LOGIC:** Extends and overrides `web-portal/design-system/MASTER.md` for `UnifiedWorkspace.tsx` and `TrackAViewport.tsx`.
+
+---
+
+## Layout & Proportions
+
+- **Viewport-Locked Workspace:** Full-width (`max-w-none`), desktop height `calc(100vh - 52px)` with independent scroll in the Left Issue Sidebar (`320px`) and Right Issue Detail Drawer (`360px`), keeping the center Three.js Canvas responsive (`min-w-0 flex-1`).
+- **Top Sticky Navbar (`52px`):** Frosted glass (`bg-white/90 backdrop-blur-md border-b border-slate-200`) containing Brand mark (`30×30px`, white `"B"` in `#0369A1`, `rounded-[24%]`), Project/Level selectors (`h-9`), View Tabs (`Setup`, `3D & Issues`, `Report`, `Sync`), Cloud status indicator, Notification bell, Language toggle (`TH/EN`), and User avatar pill.
+
+## 3D Viewport Toolbar (`TrackAViewport.tsx`)
+
+- **Row 1 (Tools Left + Camera Right):**
+  - Tool group: `Load .ifc/.bimfrag`, `Section (Split ▾)`, `Highlight (H)`, `Isolate (Split ▾)`, `Measure (M)`, `Grids (N)`, plus Camera group on the right: `Focus Issue (F)` (neutral resting!), `Navis Cam` (when `cameraPose` exists), `Zoom All (Home)`, and primary CTA `Capture After` (`#0369A1`).
+  - All buttons use `h-8` (`32px`) + `14px` Lucide SVG icons + `<RichTooltip />`.
+- **Row 2 (Model Visibility & Presets):**
+  - Left: Only uploaded `.ifc` model visibility pills (`Eye` / `EyeOff` icon + filename). Hardcoded `AR/ST/MEP/HVAC/FP` pills are hidden when real `.ifc` files are loaded.
+  - Right: `Iso`, `Top`, `Front`, `Origin`, `Index`.
+- **3D Clash Highlight & Section HUD:**
+  - Side A Primary Red (`#DC2626`) vs. Side B Secondary Green (`#16A34A`); floating ViewCube / Section / Measure readout pills use `bg-white/85 backdrop-blur-md border border-slate-200 shadow-sm`.
+
+## Left Sidebar Filters (`UnifiedWorkspace.tsx`)
+
+- **3 Separated Groups (`FilterGroup`):**
+  1. `View` (`2×2` grid, `h-7`/`min-h-[30px]`): `All`, `My Issues`, `Watching`, `Overdue`.
+  2. `Status` (`rounded-full` pills with `6px` color dot + count): `All`, `Open`, `InProgress`, `Pending`, `InReview`, `Closed`.
+  3. `Filter & Sort` (`2×2` grid of `h-7` selects): `Assignee`, `Priority`, `Sort (default: Issue No.)`, `Root Cause` + top-right `Reset` ghost button when any filter is active.
