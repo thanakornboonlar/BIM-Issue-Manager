@@ -7,6 +7,7 @@ import {
   Cloud,
   FileBox,
   Layers,
+  Loader2,
   RefreshCw,
   Upload,
   X,
@@ -18,6 +19,10 @@ import {
   MODEL_DISCIPLINE_OPTIONS,
   suggestNextVersionTag,
 } from "@/lib/model-manager-utils";
+import {
+  formatUploadProgressLabel,
+  type CloudUploadProgress,
+} from "@/lib/r2-client-upload";
 import type { FederatedModelEntry } from "@/lib/types";
 
 interface IfcModelUploadModalProps {
@@ -35,6 +40,7 @@ interface IfcModelUploadModalProps {
     discipline: string;
     versionTag: string;
     onStep: (step: 1 | 2 | 3) => void;
+    onUploadProgress: (p: CloudUploadProgress) => void;
   }) => Promise<void>;
 }
 
@@ -63,6 +69,7 @@ export function IfcModelUploadModal({
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
   const [dragOver, setDragOver] = useState(false);
   const [busyStep, setBusyStep] = useState<0 | 1 | 2 | 3>(0);
+  const [uploadProgress, setUploadProgress] = useState<CloudUploadProgress | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   useEffect(() => {
@@ -84,8 +91,19 @@ export function IfcModelUploadModal({
     setSelectedFile(null);
     setDragOver(false);
     setBusyStep(0);
+    setUploadProgress(null);
     setErrorMsg(null);
   }, [isOpen, initialMode, initialTargetId, realModels]);
+
+  useEffect(() => {
+    if (!isOpen || busyStep === 0) return;
+    const handleBeforeUnload = (e: BeforeUnloadEvent) => {
+      e.preventDefault();
+      e.returnValue = "";
+    };
+    window.addEventListener("beforeunload", handleBeforeUnload);
+    return () => window.removeEventListener("beforeunload", handleBeforeUnload);
+  }, [isOpen, busyStep]);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -172,6 +190,7 @@ export function IfcModelUploadModal({
     if (!selectedFile || isBusy) return;
     if (mode === "replace" && !targetModel) return;
     setErrorMsg(null);
+    setUploadProgress(null);
     try {
       await onSubmit({
         file: selectedFile,
@@ -180,10 +199,12 @@ export function IfcModelUploadModal({
         discipline: discipline.trim() || "FEDERATED",
         versionTag: versionTag.trim() || (mode === "replace" ? "V2" : "V1"),
         onStep: (step) => setBusyStep(step),
+        onUploadProgress: (p) => setUploadProgress(p),
       });
       onClose();
     } catch (err) {
       setBusyStep(0);
+      setUploadProgress(null);
       setErrorMsg(
         err instanceof Error
           ? err.message
@@ -496,30 +517,102 @@ export function IfcModelUploadModal({
 
           {/* 3-Step Upload & Parse Progress */}
           {busyStep > 0 && (
-            <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-3">
-              {stepMeta.map((s) => {
-                const done = busyStep > s.id;
-                const active = busyStep === s.id;
-                return (
-                  <div
-                    key={s.id}
-                    className={`flex items-center gap-1.5 rounded-md border px-2.5 py-1.5 text-[11px] font-semibold ${
-                      done
-                        ? "border-bim-success/30 bg-bim-successSoft text-bim-success"
-                        : active
-                          ? "border-bim-brand bg-bim-brandSoft text-bim-brandDark"
-                          : "border-bim-line bg-bim-surfaceAlt text-bim-ink3"
-                    }`}
-                  >
-                    {done ? (
-                      <Check className="h-3.5 w-3.5 shrink-0" strokeWidth={2.5} />
-                    ) : (
-                      <span className="font-mono">{s.id}</span>
-                    )}
-                    <span className="truncate">{s.label}</span>
+            <div className="space-y-2">
+              <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-3">
+                {stepMeta.map((s) => {
+                  const done = busyStep > s.id;
+                  const active = busyStep === s.id;
+                  return (
+                    <div
+                      key={s.id}
+                      className={`flex items-center gap-1.5 rounded-md border px-2.5 py-1.5 text-[11px] font-semibold ${
+                        done
+                          ? "border-bim-success/30 bg-bim-successSoft text-bim-success"
+                          : active
+                            ? "border-bim-brand bg-bim-brandSoft text-bim-brandDark"
+                            : "border-bim-line bg-bim-surfaceAlt text-bim-ink3"
+                      }`}
+                    >
+                      {done ? (
+                        <Check className="h-3.5 w-3.5 shrink-0" strokeWidth={2.5} />
+                      ) : active ? (
+                        <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin" strokeWidth={2.2} />
+                      ) : (
+                        <span className="font-mono">{s.id}</span>
+                      )}
+                      <span className="truncate">{s.label}</span>
+                    </div>
+                  );
+                })}
+              </div>
+
+              <div
+                role="status"
+                aria-live="polite"
+                className="space-y-2 rounded-lg border border-bim-brand/30 bg-bim-brandSoft/50 p-3"
+              >
+                <div className="flex items-center justify-between gap-2 text-[11px] font-semibold text-bim-brandDark">
+                  <div className="flex min-w-0 items-center gap-1.5">
+                    <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin" strokeWidth={2.2} />
+                    <span className="truncate">
+                      {busyStep === 1
+                        ? isTH
+                          ? "กำลังอ่านไฟล์ .ifc และเตรียมฉาก 3D..."
+                          : "Parsing .ifc geometry and 3D scene..."
+                        : busyStep === 2
+                          ? uploadProgress?.stage === "uploading"
+                            ? isTH
+                              ? `กำลังอัปโหลดขึ้น Cloudflare R2 — ${uploadProgress.percent}%`
+                              : `Uploading to Cloudflare R2 — ${uploadProgress.percent}%`
+                            : uploadProgress?.stage === "saving"
+                              ? isTH
+                                ? "กำลังบันทึกข้อมูลลง Supabase..."
+                                : "Saving metadata to Supabase..."
+                              : isTH
+                                ? "กำลังเตรียมลิงก์อัปโหลด Cloudflare R2..."
+                                : "Preparing Cloudflare R2 upload link..."
+                          : isTH
+                            ? "กำลังอัปเดตฉาก 3D..."
+                            : "Updating 3D viewport..."}
+                    </span>
                   </div>
-                );
-              })}
+                  {busyStep === 2 && uploadProgress?.stage === "uploading" && (
+                    <span className="shrink-0 font-mono text-[11px] font-bold tabular-nums text-bim-brandDark">
+                      {formatUploadProgressLabel(uploadProgress.loadedBytes, uploadProgress.totalBytes)}
+                    </span>
+                  )}
+                </div>
+
+                <div className="h-2 w-full overflow-hidden rounded-full border border-bim-brand/20 bg-white/90">
+                  <div
+                    className={`h-full rounded-full bg-bim-brand transition-all duration-150 ${
+                      busyStep === 2 && uploadProgress?.stage === "uploading" ? "" : "animate-pulse"
+                    }`}
+                    style={{
+                      width: `${
+                        busyStep === 1
+                          ? 20
+                          : busyStep === 2
+                            ? uploadProgress?.stage === "uploading"
+                              ? Math.max(4, uploadProgress.percent)
+                              : uploadProgress?.stage === "saving"
+                                ? 95
+                                : 25
+                            : 100
+                      }%`,
+                    }}
+                  />
+                </div>
+
+                <div className="flex items-center gap-1.5 text-[10.5px] font-semibold text-bim-warn">
+                  <AlertTriangle className="h-3.5 w-3.5 shrink-0" strokeWidth={2} />
+                  <span>
+                    {isTH
+                      ? "กรุณาอย่าปิดหรือรีเฟรชแท็บระหว่างอัปโหลด"
+                      : "Please do not close or refresh this tab while uploading."}
+                  </span>
+                </div>
+              </div>
             </div>
           )}
         </div>

@@ -1,0 +1,1198 @@
+import { randomUUID } from "node:crypto";
+import fs from "node:fs";
+import path from "node:path";
+import {
+  inferEmailProviderHint,
+  normalizeEmail,
+  type ProjectMemberRecord,
+  type ProjectRole,
+} from "./auth-rbac";
+import { DEFAULT_ORIGIN_OFFSET } from "./coord-3d";
+import { listCloudBuildingModels } from "./cloud-models-store";
+import {
+  createR2PresignedUrl,
+  deleteR2Objects,
+  isR2Configured,
+} from "./r2-storage";
+import { isLocalDevFallbackAllowed } from "./server-auth";
+import { createServiceSupabase } from "./supabase";
+import type {
+  BuildingSetupState,
+  BuildingWorkspace,
+  FederatedModelEntry,
+  FloorModel,
+  IfcBoundsMeters,
+  IfcGridAxisLine,
+  IfcStoreyInfo,
+  OriginOffset,
+  ProjectWorkspace,
+  TeamMemberModel,
+} from "./types";
+
+export interface CloudWorkspaceStoreOptions {
+  devDir?: string;
+  forceLocal?: boolean;
+  supabaseOverride?: ReturnType<typeof createServiceSupabase>;
+  allowLocalFallbackOverride?: boolean;
+}
+
+interface LocalCloudWorkspaceState {
+  projects: ProjectWorkspace[];
+  projectMembers: ProjectMemberRecord[];
+  packageKeys: Array<{ projectId: string; buildingId: string; storageKey: string }>;
+}
+
+function resolveSupabase(options?: CloudWorkspaceStoreOptions) {
+  if (options?.forceLocal) return null;
+  if (options && "supabaseOverride" in options) {
+    return options.supabaseOverride ?? null;
+  }
+  return createServiceSupabase();
+}
+
+function canUseLocalDevStore(options?: CloudWorkspaceStoreOptions): boolean {
+  if (options?.forceLocal) return true;
+  if (typeof options?.allowLocalFallbackOverride === "boolean") {
+    return options.allowLocalFallbackOverride;
+  }
+  return isLocalDevFallbackAllowed();
+}
+
+function resolveWorkspaceStatePath(overrideDir?: string): string {
+  const dir =
+    overrideDir?.trim() ||
+    process.env.CLOUD_SYNC_DEV_DIR?.trim() ||
+    path.join(process.cwd(), ".cloud-sync-dev");
+  return path.join(dir, "cloud-workspace-state.json");
+}
+
+function readLocalWorkspaceState(overrideDir?: string): LocalCloudWorkspaceState {
+  const filePath = resolveWorkspaceStatePath(overrideDir);
+  if (!fs.existsSync(filePath)) {
+    return { projects: [], projectMembers: [], packageKeys: [] };
+  }
+  try {
+    const parsed = JSON.parse(
+      fs.readFileSync(filePath, "utf8")
+    ) as Partial<LocalCloudWorkspaceState>;
+    return {
+      projects: Array.isArray(parsed.projects) ? parsed.projects : [],
+      projectMembers: Array.isArray(parsed.projectMembers) ? parsed.projectMembers : [],
+      packageKeys: Array.isArray(parsed.packageKeys) ? parsed.packageKeys : [],
+    };
+  } catch {
+    return { projects: [], projectMembers: [], packageKeys: [] };
+  }
+}
+
+function writeLocalWorkspaceStateAtomic(
+  state: LocalCloudWorkspaceState,
+  overrideDir?: string
+): void {
+  const filePath = resolveWorkspaceStatePath(overrideDir);
+  fs.mkdirSync(path.dirname(filePath), { recursive: true });
+  const tmpPath = `${filePath}.tmp-${process.pid}-${Date.now()}`;
+  fs.writeFileSync(tmpPath, JSON.stringify(state, null, 2), "utf8");
+  fs.renameSync(tmpPath, filePath);
+}
+
+function parseJsonObject<T>(val: unknown, fallback: T): T {
+  if (val && typeof val === "object" && !Array.isArray(val)) {
+    return val as T;
+  }
+  if (typeof val === "string" && val.trim()) {
+    try {
+      const parsed = JSON.parse(val);
+      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+        return parsed as T;
+      }
+    } catch {
+      return fallback;
+    }
+  }
+  return fallback;
+}
+
+function parseJsonArray<T>(val: unknown): T[] {
+  if (Array.isArray(val)) return val as T[];
+  if (typeof val === "string" && val.trim()) {
+    try {
+      const parsed = JSON.parse(val);
+      if (Array.isArray(parsed)) return parsed as T[];
+    } catch {
+      return [];
+    }
+  }
+  return [];
+}
+
+function normalizeSetupState(raw: unknown): BuildingSetupState {
+  const obj = parseJsonObject<Partial<BuildingSetupState>>(raw, {});
+  return {
+    coordinateMode:
+      obj.coordinateMode === "ProjectInternal" ? "ProjectInternal" : "Shared",
+    floorSourceMode: obj.floorSourceMode === "manual" ? "manual" : "auto_ifc",
+    step1Confirmed: Boolean(obj.step1Confirmed),
+    bimsyncSkipped: Boolean(obj.bimsyncSkipped),
+    launched: Boolean(obj.launched),
+    ...(obj.completedAtUtc ? { completedAtUtc: String(obj.completedAtUtc) } : {}),
+  };
+}
+
+function normalizeOriginOffset(raw: unknown): OriginOffset {
+  const obj = parseJsonObject<Partial<OriginOffset>>(raw, {});
+  return {
+    x: Number.isFinite(Number(obj.x)) ? Number(obj.x) : DEFAULT_ORIGIN_OFFSET.x,
+    y: Number.isFinite(Number(obj.y)) ? Number(obj.y) : DEFAULT_ORIGIN_OFFSET.y,
+    z: Number.isFinite(Number(obj.z)) ? Number(obj.z) : DEFAULT_ORIGIN_OFFSET.z,
+    rotDeg: Number.isFinite(Number(obj.rotDeg))
+      ? Number(obj.rotDeg)
+      : DEFAULT_ORIGIN_OFFSET.rotDeg,
+  };
+}
+
+function mapCloudModelToFederated(r: Record<string, unknown>): FederatedModelEntry {
+  const id = String(r.id ?? "");
+  const storageKey = String(r.storage_key ?? "");
+  const fileHash = String(r.file_hash ?? "");
+  const downloadUrl =
+    storageKey && isR2Configured()
+      ? createR2PresignedUrl({
+          method: "GET",
+          key: storageKey,
+          expiresInSeconds: 1800,
+        }) ?? undefined
+      : undefined;
+
+  return {
+    id: fileHash ? `mdl-${fileHash.slice(0, 10)}` : id,
+    cloudId: id,
+    name: String(r.file_name ?? ""),
+    discipline: String(r.discipline ?? "FEDERATED"),
+    versionTag: String(r.version_tag ?? "V1"),
+    fileHash,
+    sizeBytes: Number(r.size_bytes ?? 0),
+    visible: true,
+    elementCount: 0,
+    sourceKind: r.source_kind === "bimfrag" ? "bimfrag" : "ifc",
+    ...(downloadUrl ? { downloadUrl } : {}),
+  };
+}
+
+function mapSupabaseBuildingRow(
+  r: Record<string, unknown>,
+  modelsByBuildingId: Map<string, FederatedModelEntry[]>
+): BuildingWorkspace {
+  const id = String(r.id ?? "");
+  const rawBounds = parseJsonObject<IfcBoundsMeters | null>(r.ifc_bounds_json, null);
+  const hasValidBounds =
+    rawBounds != null &&
+    Number.isFinite(Number(rawBounds.minX)) &&
+    Number.isFinite(Number(rawBounds.maxX));
+
+  return {
+    id,
+    buildingCode: String(r.building_code ?? "BLD-A"),
+    buildingName: String(r.building_name ?? "Main Building"),
+    floors: [],
+    rooms: [],
+    issues: [],
+    federatedModels: modelsByBuildingId.get(id) ?? [],
+    ifcGridAxes: parseJsonArray<IfcGridAxisLine>(r.ifc_grid_axes_json),
+    ifcStoreys: parseJsonArray<IfcStoreyInfo>(r.ifc_storeys_json),
+    ...(hasValidBounds ? { ifcBoundsMeters: rawBounds } : {}),
+    ifcMeshCount: Number(r.ifc_mesh_count ?? 0),
+    ...(r.ifc_unit_label ? { ifcUnitLabel: String(r.ifc_unit_label) } : {}),
+    setupState: normalizeSetupState(r.setup_state_json),
+    originOffset: normalizeOriginOffset(r.origin_offset_json),
+    uploadedPlanUrl: null,
+    lastSync: null,
+    isImportedCoordinateMode: false,
+  };
+}
+
+export async function listCloudWorkspace(
+  params: { userId: string; email: string; isSuperAdmin: boolean },
+  options?: CloudWorkspaceStoreOptions
+): Promise<{
+  ok: boolean;
+  mode: "supabase" | "local_dev";
+  status?: number;
+  error?: string;
+  projects: ProjectWorkspace[];
+  projectMembers: ProjectMemberRecord[];
+}> {
+  const cleanUserId = (params.userId || "").trim();
+  const cleanEmail = normalizeEmail(params.email || "");
+  const svc = resolveSupabase(options);
+
+  if (svc) {
+    let allowedProjectIds: string[] | null = null;
+
+    if (!params.isSuperAdmin) {
+      const matchedIds = new Set<string>();
+      if (cleanUserId) {
+        const byUid = await svc
+          .from("project_members")
+          .select("project_id")
+          .eq("user_id", cleanUserId);
+        if (byUid.error) {
+          return {
+            ok: false,
+            mode: "supabase",
+            status: 502,
+            error: `Failed to read memberships: ${byUid.error.message}`,
+            projects: [],
+            projectMembers: [],
+          };
+        }
+        for (const r of byUid.data ?? []) {
+          if (r.project_id) matchedIds.add(String(r.project_id));
+        }
+      }
+      if (cleanEmail) {
+        const byEmail = await svc
+          .from("project_members")
+          .select("project_id")
+          .ilike("email", cleanEmail);
+        if (byEmail.error) {
+          return {
+            ok: false,
+            mode: "supabase",
+            status: 502,
+            error: `Failed to read memberships by email: ${byEmail.error.message}`,
+            projects: [],
+            projectMembers: [],
+          };
+        }
+        for (const r of byEmail.data ?? []) {
+          if (r.project_id) matchedIds.add(String(r.project_id));
+        }
+      }
+
+      allowedProjectIds = Array.from(matchedIds);
+      if (allowedProjectIds.length === 0) {
+        return { ok: true, mode: "supabase", projects: [], projectMembers: [] };
+      }
+    }
+
+    let projQuery = svc
+      .from("projects")
+      .select(
+        "id,project_code,project_name,client,status,team_members_json,created_at_utc,updated_at_utc"
+      )
+      .order("created_at_utc", { ascending: false });
+
+    if (allowedProjectIds) {
+      projQuery = projQuery.in("id", allowedProjectIds);
+    }
+
+    const { data: projRows, error: projErr } = await projQuery;
+    if (projErr) {
+      return {
+        ok: false,
+        mode: "supabase",
+        status: 502,
+        error: `Failed to list projects: ${projErr.message}`,
+        projects: [],
+        projectMembers: [],
+      };
+    }
+
+    const projectIds = (projRows ?? []).map((p) => String(p.id));
+    if (projectIds.length === 0) {
+      return { ok: true, mode: "supabase", projects: [], projectMembers: [] };
+    }
+
+    const [bldRes, memRes, mdlRes] = await Promise.all([
+      svc
+        .from("buildings")
+        .select(
+          "id,project_id,building_code,building_name,sort_order,setup_state_json,origin_offset_json,ifc_grid_axes_json,ifc_storeys_json,ifc_bounds_json,ifc_mesh_count,ifc_unit_label,updated_at_utc"
+        )
+        .in("project_id", projectIds)
+        .order("sort_order", { ascending: true })
+        .order("updated_at_utc", { ascending: true }),
+      svc
+        .from("project_members")
+        .select("id,project_id,user_id,email,role,created_at_utc")
+        .in("project_id", projectIds)
+        .order("created_at_utc", { ascending: true }),
+      svc
+        .from("cloud_building_models")
+        .select(
+          "id,project_id,building_id,file_name,discipline,source_kind,storage_key,file_hash,size_bytes,version_tag,updated_at_utc,is_active"
+        )
+        .in("project_id", projectIds)
+        .eq("is_active", true)
+        .order("updated_at_utc", { ascending: false }),
+    ]);
+
+    if (bldRes.error) {
+      return {
+        ok: false,
+        mode: "supabase",
+        status: 502,
+        error: `Failed to list buildings: ${bldRes.error.message}`,
+        projects: [],
+        projectMembers: [],
+      };
+    }
+
+    const modelsByBld = new Map<string, FederatedModelEntry[]>();
+    if (!mdlRes.error) {
+      for (const mr of mdlRes.data ?? []) {
+        const bId = String(mr.building_id ?? "");
+        if (!bId) continue;
+        const list = modelsByBld.get(bId) ?? [];
+        list.push(mapCloudModelToFederated(mr as Record<string, unknown>));
+        modelsByBld.set(bId, list);
+      }
+    }
+
+    const buildingsByProj = new Map<string, BuildingWorkspace[]>();
+    for (const br of bldRes.data ?? []) {
+      const pId = String(br.project_id ?? "");
+      if (!pId) continue;
+      const list = buildingsByProj.get(pId) ?? [];
+      list.push(mapSupabaseBuildingRow(br as Record<string, unknown>, modelsByBld));
+      buildingsByProj.set(pId, list);
+    }
+
+    const projects: ProjectWorkspace[] = (projRows ?? []).map((pr) => {
+      const id = String(pr.id);
+      const rawStatus = String(pr.status ?? "Active");
+      const status: ProjectWorkspace["status"] =
+        rawStatus === "Planning" ||
+        rawStatus === "Completed" ||
+        rawStatus === "Archived"
+          ? rawStatus
+          : "Active";
+
+      return {
+        id,
+        projectCode: String(pr.project_code ?? ""),
+        projectName: String(pr.project_name ?? ""),
+        client: String(pr.client ?? ""),
+        status,
+        buildings: buildingsByProj.get(id) ?? [],
+        teamMembers: parseJsonArray<TeamMemberModel>(pr.team_members_json),
+        createdAtUtc: String(pr.created_at_utc ?? new Date().toISOString()),
+        updatedAtUtc: String(pr.updated_at_utc ?? new Date().toISOString()),
+      };
+    });
+
+    const projectMembers: ProjectMemberRecord[] = (memRes.data ?? []).map((mr) => {
+      const email = normalizeEmail(String(mr.email ?? ""));
+      const rawRole = String(mr.role ?? "Assignee");
+      const role: ProjectRole =
+        rawRole === "TeamAdmin" || rawRole === "Watcher" ? rawRole : "Assignee";
+      return {
+        id: String(mr.id),
+        projectId: String(mr.project_id),
+        email,
+        displayName: email.split("@")[0] || email,
+        providerHint: inferEmailProviderHint(email),
+        role,
+        status: mr.user_id ? "Active" : "Invited",
+        userId: mr.user_id ? String(mr.user_id) : null,
+      };
+    });
+
+    return { ok: true, mode: "supabase", projects, projectMembers };
+  }
+
+  if (!canUseLocalDevStore(options)) {
+    return {
+      ok: false,
+      mode: "supabase",
+      status: 503,
+      error: "Supabase cloud database is not configured.",
+      projects: [],
+      projectMembers: [],
+    };
+  }
+
+  const state = readLocalWorkspaceState(options?.devDir);
+  let visibleProjects = state.projects;
+  if (!params.isSuperAdmin) {
+    const allowedIds = new Set(
+      state.projectMembers
+        .filter(
+          (m) =>
+            (cleanUserId && m.userId === cleanUserId) ||
+            (cleanEmail && normalizeEmail(m.email) === cleanEmail)
+        )
+        .map((m) => m.projectId)
+    );
+    visibleProjects = state.projects.filter((p) => allowedIds.has(p.id));
+  }
+
+  // Hydrate any local cloud models stored in local_dev cloud-models-state.json
+  const hydratedProjects: ProjectWorkspace[] = await Promise.all(
+    visibleProjects.map(async (p) => {
+      const buildings = await Promise.all(
+        p.buildings.map(async (b) => {
+          const mRes = await listCloudBuildingModels(p.id, b.id, options);
+          if (!mRes.ok || mRes.models.length === 0) return b;
+          const fed: FederatedModelEntry[] = mRes.models.map((m) => ({
+            id: m.fileHash ? `mdl-${m.fileHash.slice(0, 10)}` : m.id,
+            cloudId: m.id,
+            name: m.fileName,
+            discipline: m.discipline,
+            versionTag: m.versionTag || "V1",
+            fileHash: m.fileHash,
+            sizeBytes: m.sizeBytes,
+            visible: true,
+            elementCount: 0,
+            sourceKind: m.sourceKind,
+            ...(m.downloadUrl ? { downloadUrl: m.downloadUrl } : {}),
+          }));
+          return { ...b, federatedModels: fed };
+        })
+      );
+      return { ...p, buildings };
+    })
+  );
+
+  const visibleIds = new Set(hydratedProjects.map((p) => p.id));
+  return {
+    ok: true,
+    mode: "local_dev",
+    projects: hydratedProjects,
+    projectMembers: state.projectMembers.filter((m) => visibleIds.has(m.projectId)),
+  };
+}
+
+export async function createCloudProject(
+  input: {
+    projectCode: string;
+    projectName: string;
+    client?: string;
+    status?: ProjectWorkspace["status"];
+    creatorUserId: string;
+    creatorEmail: string;
+    creatorDisplayName: string;
+    creatorRole?: string;
+    creatorCompany?: string;
+  },
+  options?: CloudWorkspaceStoreOptions
+): Promise<{
+  ok: boolean;
+  mode: "supabase" | "local_dev";
+  status?: number;
+  error?: string;
+  project?: ProjectWorkspace;
+  creatorMember?: ProjectMemberRecord;
+}> {
+  const projectCode = (input.projectCode || "").trim().slice(0, 64);
+  const projectName = (input.projectName || "").trim().slice(0, 160);
+  if (!projectCode || !projectName) {
+    return {
+      ok: false,
+      mode: "local_dev",
+      status: 400,
+      error: "projectCode and projectName are required.",
+    };
+  }
+
+  const client = (input.client || "").trim().slice(0, 160);
+  const status: ProjectWorkspace["status"] =
+    input.status === "Planning" ||
+    input.status === "Completed" ||
+    input.status === "Archived"
+      ? input.status
+      : "Active";
+
+  const projId = randomUUID();
+  const bldId = randomUUID();
+  const memberId = randomUUID();
+  const nowUtc = new Date().toISOString();
+  const cleanEmail = normalizeEmail(input.creatorEmail || "");
+  const actorName = (input.creatorDisplayName || cleanEmail || "Super Admin").trim();
+
+  const teamMembers: TeamMemberModel[] = cleanEmail
+    ? [
+        {
+          displayName: actorName,
+          email: cleanEmail,
+          role: input.creatorRole?.trim() || "BIM Coordinator",
+          department: input.creatorCompany?.trim() || "BIM",
+          disciplineCode: "BIM",
+          isAdmin: true,
+        },
+      ]
+    : [];
+
+  const initialSetupState: BuildingSetupState = {
+    coordinateMode: "Shared",
+    floorSourceMode: "auto_ifc",
+    step1Confirmed: false,
+    bimsyncSkipped: false,
+    launched: false,
+  };
+
+  const initialBuilding: BuildingWorkspace = {
+    id: bldId,
+    buildingCode: "BLD-A",
+    buildingName: `${projectName} — Main`,
+    floors: [],
+    rooms: [],
+    issues: [],
+    federatedModels: [],
+    originOffset: DEFAULT_ORIGIN_OFFSET,
+    uploadedPlanUrl: null,
+    lastSync: null,
+    isImportedCoordinateMode: false,
+    setupState: initialSetupState,
+  };
+
+  const project: ProjectWorkspace = {
+    id: projId,
+    projectCode,
+    projectName,
+    client,
+    status,
+    buildings: [initialBuilding],
+    teamMembers,
+    createdAtUtc: nowUtc,
+    updatedAtUtc: nowUtc,
+  };
+
+  const creatorMember: ProjectMemberRecord | undefined = cleanEmail
+    ? {
+        id: memberId,
+        projectId: projId,
+        email: cleanEmail,
+        displayName: actorName,
+        directoryRole: "Super Admin Creator",
+        providerHint: inferEmailProviderHint(cleanEmail),
+        role: "TeamAdmin",
+        status: "Active",
+        userId: input.creatorUserId || null,
+      }
+    : undefined;
+
+  const svc = resolveSupabase(options);
+  if (svc) {
+    const { error: pErr } = await svc.from("projects").insert({
+      id: projId,
+      project_code: projectCode,
+      project_name: projectName,
+      client,
+      status,
+      team_members_json: teamMembers,
+      created_at_utc: nowUtc,
+      updated_at_utc: nowUtc,
+      updated_by: actorName,
+    });
+    if (pErr) {
+      return {
+        ok: false,
+        mode: "supabase",
+        status: 502,
+        error: `Failed to create project in Supabase: ${pErr.message}`,
+      };
+    }
+
+    const { error: bErr } = await svc.from("buildings").insert({
+      id: bldId,
+      project_id: projId,
+      building_code: initialBuilding.buildingCode,
+      building_name: initialBuilding.buildingName,
+      sort_order: 1,
+      setup_state_json: initialSetupState,
+      origin_offset_json: DEFAULT_ORIGIN_OFFSET,
+      updated_at_utc: nowUtc,
+      updated_by: actorName,
+    });
+    if (bErr) {
+      await svc.from("projects").delete().eq("id", projId);
+      return {
+        ok: false,
+        mode: "supabase",
+        status: 502,
+        error: `Failed to create initial building in Supabase: ${bErr.message}`,
+      };
+    }
+
+    if (creatorMember) {
+      const { error: mErr } = await svc.from("project_members").insert({
+        id: memberId,
+        project_id: projId,
+        user_id: input.creatorUserId || null,
+        email: cleanEmail,
+        role: "TeamAdmin",
+      });
+      if (mErr) {
+        await svc.from("projects").delete().eq("id", projId);
+        return {
+          ok: false,
+          mode: "supabase",
+          status: 502,
+          error: `Failed to attach project creator membership: ${mErr.message}`,
+        };
+      }
+    }
+
+    return { ok: true, mode: "supabase", project, creatorMember };
+  }
+
+  if (!canUseLocalDevStore(options)) {
+    return {
+      ok: false,
+      mode: "supabase",
+      status: 503,
+      error: "Supabase cloud database is not configured.",
+    };
+  }
+
+  const state = readLocalWorkspaceState(options?.devDir);
+  state.projects.unshift(project);
+  if (creatorMember) state.projectMembers.push(creatorMember);
+  writeLocalWorkspaceStateAtomic(state, options?.devDir);
+  return { ok: true, mode: "local_dev", project, creatorMember };
+}
+
+export async function updateCloudProject(
+  projectId: string,
+  patch: {
+    projectCode?: string;
+    projectName?: string;
+    client?: string;
+    status?: ProjectWorkspace["status"];
+    teamMembers?: TeamMemberModel[];
+  },
+  actor: string,
+  options?: CloudWorkspaceStoreOptions
+): Promise<{
+  ok: boolean;
+  mode: "supabase" | "local_dev";
+  status?: number;
+  error?: string;
+}> {
+  const id = (projectId || "").trim();
+  if (!id) {
+    return { ok: false, mode: "local_dev", status: 400, error: "projectId is required." };
+  }
+  const nowUtc = new Date().toISOString();
+
+  const svc = resolveSupabase(options);
+  if (svc) {
+    const dbPatch: Record<string, unknown> = {
+      updated_at_utc: nowUtc,
+      updated_by: actor || "Coordinator",
+    };
+    if (typeof patch.projectCode === "string" && patch.projectCode.trim()) {
+      dbPatch.project_code = patch.projectCode.trim().slice(0, 64);
+    }
+    if (typeof patch.projectName === "string" && patch.projectName.trim()) {
+      dbPatch.project_name = patch.projectName.trim().slice(0, 160);
+    }
+    if (typeof patch.client === "string") {
+      dbPatch.client = patch.client.trim().slice(0, 160);
+    }
+    if (patch.status) {
+      dbPatch.status = patch.status;
+    }
+    if (Array.isArray(patch.teamMembers)) {
+      dbPatch.team_members_json = patch.teamMembers;
+    }
+
+    const { error } = await svc.from("projects").update(dbPatch).eq("id", id);
+    if (error) {
+      return {
+        ok: false,
+        mode: "supabase",
+        status: 502,
+        error: `Failed to update project in Supabase: ${error.message}`,
+      };
+    }
+    return { ok: true, mode: "supabase" };
+  }
+
+  if (!canUseLocalDevStore(options)) {
+    return {
+      ok: false,
+      mode: "supabase",
+      status: 503,
+      error: "Supabase cloud database is not configured.",
+    };
+  }
+
+  const state = readLocalWorkspaceState(options?.devDir);
+  let found = false;
+  state.projects = state.projects.map((p) => {
+    if (p.id !== id) return p;
+    found = true;
+    return {
+      ...p,
+      ...(typeof patch.projectCode === "string" && patch.projectCode.trim()
+        ? { projectCode: patch.projectCode.trim() }
+        : {}),
+      ...(typeof patch.projectName === "string" && patch.projectName.trim()
+        ? { projectName: patch.projectName.trim() }
+        : {}),
+      ...(typeof patch.client === "string" ? { client: patch.client.trim() } : {}),
+      ...(patch.status ? { status: patch.status } : {}),
+      ...(Array.isArray(patch.teamMembers) ? { teamMembers: patch.teamMembers } : {}),
+      updatedAtUtc: nowUtc,
+    };
+  });
+  if (found) writeLocalWorkspaceStateAtomic(state, options?.devDir);
+  return { ok: found, mode: "local_dev", status: found ? 200 : 404 };
+}
+
+export async function deleteCloudProject(
+  projectId: string,
+  options?: CloudWorkspaceStoreOptions
+): Promise<{
+  ok: boolean;
+  mode: "supabase" | "local_dev";
+  status?: number;
+  error?: string;
+  deletedR2Count?: number;
+}> {
+  const id = (projectId || "").trim();
+  if (!id) {
+    return { ok: false, mode: "local_dev", status: 400, error: "projectId is required." };
+  }
+
+  const svc = resolveSupabase(options);
+  if (svc) {
+    const [mdlKeysRes, pkgKeysRes] = await Promise.all([
+      svc.from("cloud_building_models").select("storage_key").eq("project_id", id),
+      svc.from("cloud_sync_packages").select("storage_key").eq("project_id", id),
+    ]);
+
+    const r2Keys: string[] = [];
+    for (const r of mdlKeysRes.data ?? []) {
+      if (r.storage_key) r2Keys.push(String(r.storage_key));
+    }
+    for (const r of pkgKeysRes.data ?? []) {
+      if (r.storage_key) r2Keys.push(String(r.storage_key));
+    }
+
+    await Promise.all([
+      svc.from("cloud_building_models").delete().eq("project_id", id),
+      svc.from("cloud_sync_packages").delete().eq("project_id", id),
+      svc.from("cloud_sync_tokens").delete().eq("project_id", id),
+      svc.from("cloud_sync_logs").delete().eq("project_id", id),
+    ]);
+
+    const { error: delErr } = await svc.from("projects").delete().eq("id", id);
+    if (delErr) {
+      return {
+        ok: false,
+        mode: "supabase",
+        status: 502,
+        error: `Failed to delete project in Supabase: ${delErr.message}`,
+      };
+    }
+
+    let deletedR2Count = 0;
+    if (r2Keys.length > 0 && isR2Configured()) {
+      const r2Res = await deleteR2Objects(r2Keys);
+      deletedR2Count = r2Res.deletedCount;
+    }
+    return { ok: true, mode: "supabase", deletedR2Count };
+  }
+
+  if (!canUseLocalDevStore(options)) {
+    return {
+      ok: false,
+      mode: "supabase",
+      status: 503,
+      error: "Supabase cloud database is not configured.",
+    };
+  }
+
+  const state = readLocalWorkspaceState(options?.devDir);
+  const target = state.projects.find((p) => p.id === id);
+  if (!target) {
+    return { ok: false, mode: "local_dev", status: 404, error: "Project not found." };
+  }
+
+  const r2Keys = state.packageKeys
+    .filter((k) => k.projectId === id && k.storageKey)
+    .map((k) => k.storageKey);
+  state.projects = state.projects.filter((p) => p.id !== id);
+  state.projectMembers = state.projectMembers.filter((m) => m.projectId !== id);
+  state.packageKeys = state.packageKeys.filter((k) => k.projectId !== id);
+  writeLocalWorkspaceStateAtomic(state, options?.devDir);
+
+  let deletedR2Count = 0;
+  if (r2Keys.length > 0 && isR2Configured()) {
+    const r2Res = await deleteR2Objects(r2Keys);
+    deletedR2Count = r2Res.deletedCount;
+  }
+
+  return { ok: true, mode: "local_dev", deletedR2Count };
+}
+
+export async function createCloudBuilding(
+  projectId: string,
+  input: {
+    buildingCode: string;
+    buildingName: string;
+    floorCodes?: string[];
+  },
+  actor: string,
+  options?: CloudWorkspaceStoreOptions
+): Promise<{
+  ok: boolean;
+  mode: "supabase" | "local_dev";
+  status?: number;
+  error?: string;
+  building?: BuildingWorkspace;
+}> {
+  const pId = (projectId || "").trim();
+  const buildingCode = (input.buildingCode || "").trim().slice(0, 64);
+  const buildingName = (input.buildingName || "").trim().slice(0, 160);
+  if (!pId || !buildingCode || !buildingName) {
+    return {
+      ok: false,
+      mode: "local_dev",
+      status: 400,
+      error: "projectId, buildingCode, and buildingName are required.",
+    };
+  }
+
+  const bldId = randomUUID();
+  const nowUtc = new Date().toISOString();
+  const setupState: BuildingSetupState = {
+    coordinateMode: "Shared",
+    floorSourceMode: "auto_ifc",
+    step1Confirmed: false,
+    bimsyncSkipped: false,
+    launched: false,
+  };
+
+  const floors: FloorModel[] = (input.floorCodes ?? [])
+    .map((fc) => fc.trim())
+    .filter(Boolean)
+    .map((fc, idx) => ({
+      id: `fl-${bldId}-${idx + 1}`,
+      buildingId: bldId,
+      floorCode: fc,
+      floorName: fc,
+      viewerTrack: "ifc_frag",
+      modelAssetName: "",
+      revision: 1,
+    }));
+
+  const building: BuildingWorkspace = {
+    id: bldId,
+    buildingCode,
+    buildingName,
+    floors,
+    rooms: [],
+    issues: [],
+    federatedModels: [],
+    originOffset: DEFAULT_ORIGIN_OFFSET,
+    uploadedPlanUrl: null,
+    lastSync: null,
+    isImportedCoordinateMode: false,
+    setupState,
+  };
+
+  const svc = resolveSupabase(options);
+  if (svc) {
+    const { data: existingBlds } = await svc
+      .from("buildings")
+      .select("id")
+      .eq("project_id", pId);
+    const nextSort = (existingBlds?.length ?? 0) + 1;
+
+    const { error } = await svc.from("buildings").insert({
+      id: bldId,
+      project_id: pId,
+      building_code: buildingCode,
+      building_name: buildingName,
+      sort_order: nextSort,
+      setup_state_json: setupState,
+      origin_offset_json: DEFAULT_ORIGIN_OFFSET,
+      updated_at_utc: nowUtc,
+      updated_by: actor || "Coordinator",
+    });
+    if (error) {
+      return {
+        ok: false,
+        mode: "supabase",
+        status: 502,
+        error: `Failed to create building in Supabase: ${error.message}`,
+      };
+    }
+    return { ok: true, mode: "supabase", building };
+  }
+
+  if (!canUseLocalDevStore(options)) {
+    return {
+      ok: false,
+      mode: "supabase",
+      status: 503,
+      error: "Supabase cloud database is not configured.",
+    };
+  }
+
+  const state = readLocalWorkspaceState(options?.devDir);
+  let found = false;
+  state.projects = state.projects.map((p) => {
+    if (p.id !== pId) return p;
+    found = true;
+    return { ...p, updatedAtUtc: nowUtc, buildings: [...p.buildings, building] };
+  });
+  if (!found) {
+    return { ok: false, mode: "local_dev", status: 404, error: "Project not found." };
+  }
+  writeLocalWorkspaceStateAtomic(state, options?.devDir);
+  return { ok: true, mode: "local_dev", building };
+}
+
+export interface BuildingMetadataPatch {
+  buildingCode?: string;
+  buildingName?: string;
+  setupState?: BuildingSetupState;
+  originOffset?: OriginOffset;
+  ifcGridAxes?: IfcGridAxisLine[];
+  ifcStoreys?: IfcStoreyInfo[];
+  ifcBoundsMeters?: IfcBoundsMeters | null;
+  ifcMeshCount?: number;
+  ifcUnitLabel?: string;
+}
+
+export async function updateCloudBuilding(
+  projectId: string,
+  buildingId: string,
+  patch: BuildingMetadataPatch,
+  actor: string,
+  options?: CloudWorkspaceStoreOptions
+): Promise<{
+  ok: boolean;
+  mode: "supabase" | "local_dev";
+  status?: number;
+  error?: string;
+}> {
+  const pId = (projectId || "").trim();
+  const bId = (buildingId || "").trim();
+  if (!pId || !bId) {
+    return {
+      ok: false,
+      mode: "local_dev",
+      status: 400,
+      error: "projectId and buildingId are required.",
+    };
+  }
+
+  const nowUtc = new Date().toISOString();
+  const svc = resolveSupabase(options);
+  if (svc) {
+    const dbPatch: Record<string, unknown> = {
+      updated_at_utc: nowUtc,
+      updated_by: actor || "Coordinator",
+    };
+    if (typeof patch.buildingCode === "string" && patch.buildingCode.trim()) {
+      dbPatch.building_code = patch.buildingCode.trim().slice(0, 64);
+    }
+    if (typeof patch.buildingName === "string" && patch.buildingName.trim()) {
+      dbPatch.building_name = patch.buildingName.trim().slice(0, 160);
+    }
+    if (patch.setupState) dbPatch.setup_state_json = patch.setupState;
+    if (patch.originOffset) dbPatch.origin_offset_json = patch.originOffset;
+    if (Array.isArray(patch.ifcGridAxes)) dbPatch.ifc_grid_axes_json = patch.ifcGridAxes;
+    if (Array.isArray(patch.ifcStoreys)) dbPatch.ifc_storeys_json = patch.ifcStoreys;
+    if ("ifcBoundsMeters" in patch) dbPatch.ifc_bounds_json = patch.ifcBoundsMeters ?? null;
+    if (typeof patch.ifcMeshCount === "number") dbPatch.ifc_mesh_count = patch.ifcMeshCount;
+    if (typeof patch.ifcUnitLabel === "string") dbPatch.ifc_unit_label = patch.ifcUnitLabel;
+
+    const { error } = await svc
+      .from("buildings")
+      .update(dbPatch)
+      .eq("id", bId)
+      .eq("project_id", pId);
+    if (error) {
+      return {
+        ok: false,
+        mode: "supabase",
+        status: 502,
+        error: `Failed to update building in Supabase: ${error.message}`,
+      };
+    }
+    return { ok: true, mode: "supabase" };
+  }
+
+  if (!canUseLocalDevStore(options)) {
+    return {
+      ok: false,
+      mode: "supabase",
+      status: 503,
+      error: "Supabase cloud database is not configured.",
+    };
+  }
+
+  const state = readLocalWorkspaceState(options?.devDir);
+  let found = false;
+  state.projects = state.projects.map((p) => {
+    if (p.id !== pId) return p;
+    return {
+      ...p,
+      updatedAtUtc: nowUtc,
+      buildings: p.buildings.map((b) => {
+        if (b.id !== bId) return b;
+        found = true;
+        return {
+          ...b,
+          ...(typeof patch.buildingCode === "string" && patch.buildingCode.trim()
+            ? { buildingCode: patch.buildingCode.trim() }
+            : {}),
+          ...(typeof patch.buildingName === "string" && patch.buildingName.trim()
+            ? { buildingName: patch.buildingName.trim() }
+            : {}),
+          ...(patch.setupState ? { setupState: patch.setupState } : {}),
+          ...(patch.originOffset ? { originOffset: patch.originOffset } : {}),
+          ...(Array.isArray(patch.ifcGridAxes) ? { ifcGridAxes: patch.ifcGridAxes } : {}),
+          ...(Array.isArray(patch.ifcStoreys) ? { ifcStoreys: patch.ifcStoreys } : {}),
+          ...("ifcBoundsMeters" in patch
+            ? { ifcBoundsMeters: patch.ifcBoundsMeters ?? undefined }
+            : {}),
+          ...(typeof patch.ifcMeshCount === "number"
+            ? { ifcMeshCount: patch.ifcMeshCount }
+            : {}),
+          ...(typeof patch.ifcUnitLabel === "string"
+            ? { ifcUnitLabel: patch.ifcUnitLabel }
+            : {}),
+        };
+      }),
+    };
+  });
+  if (found) writeLocalWorkspaceStateAtomic(state, options?.devDir);
+  return { ok: found, mode: "local_dev", status: found ? 200 : 404 };
+}
+
+export async function deleteCloudBuilding(
+  projectId: string,
+  buildingId: string,
+  options?: CloudWorkspaceStoreOptions
+): Promise<{
+  ok: boolean;
+  mode: "supabase" | "local_dev";
+  status?: number;
+  error?: string;
+  deletedR2Count?: number;
+}> {
+  const pId = (projectId || "").trim();
+  const bId = (buildingId || "").trim();
+  if (!pId || !bId) {
+    return {
+      ok: false,
+      mode: "local_dev",
+      status: 400,
+      error: "projectId and buildingId are required.",
+    };
+  }
+
+  const svc = resolveSupabase(options);
+  if (svc) {
+    const [mdlKeysRes, pkgKeysRes] = await Promise.all([
+      svc
+        .from("cloud_building_models")
+        .select("storage_key")
+        .eq("project_id", pId)
+        .eq("building_id", bId),
+      svc
+        .from("cloud_sync_packages")
+        .select("storage_key")
+        .eq("project_id", pId)
+        .eq("building_id", bId),
+    ]);
+
+    const r2Keys: string[] = [];
+    for (const r of mdlKeysRes.data ?? []) {
+      if (r.storage_key) r2Keys.push(String(r.storage_key));
+    }
+    for (const r of pkgKeysRes.data ?? []) {
+      if (r.storage_key) r2Keys.push(String(r.storage_key));
+    }
+
+    await Promise.all([
+      svc
+        .from("cloud_building_models")
+        .delete()
+        .eq("project_id", pId)
+        .eq("building_id", bId),
+      svc
+        .from("cloud_sync_packages")
+        .delete()
+        .eq("project_id", pId)
+        .eq("building_id", bId),
+      svc
+        .from("cloud_sync_tokens")
+        .delete()
+        .eq("project_id", pId)
+        .eq("building_id", bId),
+      svc
+        .from("cloud_sync_logs")
+        .delete()
+        .eq("project_id", pId)
+        .eq("building_id", bId),
+    ]);
+
+    const { error } = await svc
+      .from("buildings")
+      .delete()
+      .eq("id", bId)
+      .eq("project_id", pId);
+    if (error) {
+      return {
+        ok: false,
+        mode: "supabase",
+        status: 502,
+        error: `Failed to delete building in Supabase: ${error.message}`,
+      };
+    }
+
+    let deletedR2Count = 0;
+    if (r2Keys.length > 0 && isR2Configured()) {
+      const r2Res = await deleteR2Objects(r2Keys);
+      deletedR2Count = r2Res.deletedCount;
+    }
+    return { ok: true, mode: "supabase", deletedR2Count };
+  }
+
+  if (!canUseLocalDevStore(options)) {
+    return {
+      ok: false,
+      mode: "supabase",
+      status: 503,
+      error: "Supabase cloud database is not configured.",
+    };
+  }
+
+  const state = readLocalWorkspaceState(options?.devDir);
+  let found = false;
+  state.projects = state.projects.map((p) => {
+    if (p.id !== pId) return p;
+    const before = p.buildings.length;
+    const nextBlds = p.buildings.filter((b) => b.id !== bId);
+    if (nextBlds.length !== before) found = true;
+    return { ...p, updatedAtUtc: new Date().toISOString(), buildings: nextBlds };
+  });
+  if (!found) {
+    return { ok: false, mode: "local_dev", status: 404, error: "Building not found." };
+  }
+
+  const r2Keys = state.packageKeys
+    .filter((k) => k.projectId === pId && k.buildingId === bId && k.storageKey)
+    .map((k) => k.storageKey);
+  state.packageKeys = state.packageKeys.filter(
+    (k) => !(k.projectId === pId && k.buildingId === bId)
+  );
+  writeLocalWorkspaceStateAtomic(state, options?.devDir);
+
+  let deletedR2Count = 0;
+  if (r2Keys.length > 0 && isR2Configured()) {
+    const r2Res = await deleteR2Objects(r2Keys);
+    deletedR2Count = r2Res.deletedCount;
+  }
+  return { ok: true, mode: "local_dev", deletedR2Count };
+}

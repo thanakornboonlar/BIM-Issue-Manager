@@ -204,6 +204,16 @@ const desktopAuthStore = loadTsModule("src/lib/desktop-auth-store.ts", {
 const modelManagerUtils = loadTsModule("src/lib/model-manager-utils.ts");
 const timelineUtils = loadTsModule("src/lib/timeline-utils.ts", { "./types": {} });
 const sectionBoxUtils = loadTsModule("src/lib/section-box-utils.ts");
+const r2ClientUpload = loadTsModule("src/lib/r2-client-upload.ts");
+const cloudWorkspaceStore = loadTsModule("src/lib/cloud-workspace-store.ts", {
+  "./auth-rbac": authRbac,
+  "./coord-3d": coord3d,
+  "./cloud-models-store": cloudModelsStore,
+  "./r2-storage": r2Storage,
+  "./server-auth": serverAuth,
+  "./supabase": { createServiceSupabase: () => null },
+  "./types": {},
+});
 
 test("projectMetersToPlanPct returns null for out-of-bounds real-world coordinates instead of clamping to (100,100)", () => {
   const calib = spatialLink.computeTwoPointCalibration(
@@ -2682,6 +2692,230 @@ test("sectionBoxUtils clips raycast hits outside 6-plane Section Box and keeps a
     { x: 20, y: 4, z: -15 }
   );
 });
+
+test("r2Storage deleteR2Object & deleteR2Objects sign DELETE requests and handle 204/404", async () => {
+  const cfg = {
+    accountId: "abc123def456",
+    accessKeyId: "test-access-key",
+    secretAccessKey: "test-secret-key",
+    bucketName: "bim-test-bucket",
+  };
+
+  const calls = [];
+  const origFetch = globalThis.fetch;
+  globalThis.fetch = async (url, init) => {
+    calls.push({ url: String(url), method: init?.method });
+    if (String(url).includes("missing.ifc")) {
+      return new Response(null, { status: 404 });
+    }
+    return new Response(null, { status: 204 });
+  };
+
+  try {
+    const emptyRes = await r2Storage.deleteR2Object("", cfg);
+    assert.equal(emptyRes.ok, false);
+
+    const single = await r2Storage.deleteR2Object("models/p1/b1/AR.ifc", cfg);
+    assert.equal(single.ok, true);
+    assert.equal(calls.length, 1);
+    assert.equal(calls[0].method, "DELETE");
+    assert.match(calls[0].url, /^https:\/\/abc123def456\.r2\.cloudflarestorage\.com\/bim-test-bucket\/models\/p1\/b1\/AR\.ifc\?/);
+    assert.match(calls[0].url, /X-Amz-Signature=[0-9a-f]{64}/);
+
+    const batch = await r2Storage.deleteR2Objects(
+      ["models/p1/b1/AR.ifc", "models/p1/b1/AR.ifc", "models/p1/b1/missing.ifc", ""],
+      cfg
+    );
+    assert.equal(batch.deletedCount, 2);
+    assert.deepEqual(batch.failedKeys, []);
+    assert.equal(calls.length, 3);
+  } finally {
+    globalThis.fetch = origFetch;
+  }
+});
+
+test("cloudWorkspaceStore supports 0-start CRUD, RBAC project isolation, metadata persistence, and cascade delete", async () => {
+  const tmpDir = fs.mkdtempSync(path.join(rootDir, ".tmp-cloud-ws-"));
+  try {
+    // 1. Clean 0-project start
+    const initList = await cloudWorkspaceStore.listCloudWorkspace(
+      { userId: "uid-super", email: "thanakorn.boonlar@gmail.com", isSuperAdmin: true },
+      { devDir: tmpDir, forceLocal: true }
+    );
+    assert.equal(initList.ok, true);
+    assert.equal(initList.projects.length, 0);
+
+    // 2. Create project -> UUID project + BLD-A + creator membership
+    const created = await cloudWorkspaceStore.createCloudProject(
+      {
+        projectCode: "11879",
+        projectName: "TOWER 5 PET FOOD",
+        client: "INTEQC",
+        status: "Active",
+        creatorUserId: "uid-super",
+        creatorEmail: "thanakorn.boonlar@gmail.com",
+        creatorDisplayName: "BestBall",
+      },
+      { devDir: tmpDir, forceLocal: true }
+    );
+    assert.equal(created.ok, true);
+    assert.ok(created.project);
+    assert.match(created.project.id, /^[0-9a-f-]{36}$/i);
+    assert.equal(created.project.buildings.length, 1);
+
+    const projId = created.project.id;
+    const bldAId = created.project.buildings[0].id;
+
+    // 3. RBAC isolation: uninvited outsider sees 0 projects; SuperAdmin sees 1
+    const outsiderList = await cloudWorkspaceStore.listCloudWorkspace(
+      { userId: "uid-outsider", email: "outsider@example.com", isSuperAdmin: false },
+      { devDir: tmpDir, forceLocal: true }
+    );
+    assert.equal(outsiderList.projects.length, 0);
+
+    const adminList = await cloudWorkspaceStore.listCloudWorkspace(
+      { userId: "uid-super", email: "thanakorn.boonlar@gmail.com", isSuperAdmin: true },
+      { devDir: tmpDir, forceLocal: true }
+    );
+    assert.equal(adminList.projects.length, 1);
+
+    // 4. Create second building + update setupState & originOffset
+    const bldBRes = await cloudWorkspaceStore.createCloudBuilding(
+      projId,
+      { buildingCode: "T5C", buildingName: "TOWER 5 C", floorCodes: ["L01"] },
+      "BestBall",
+      { devDir: tmpDir, forceLocal: true }
+    );
+    assert.equal(bldBRes.ok, true);
+    const bldBId = bldBRes.building.id;
+
+    const updBld = await cloudWorkspaceStore.updateCloudBuilding(
+      projId,
+      bldBId,
+      {
+        setupState: {
+          coordinateMode: "Shared",
+          floorSourceMode: "auto_ifc",
+          step1Confirmed: true,
+          bimsyncSkipped: false,
+          launched: true,
+        },
+        originOffset: { x: 100, y: 200, z: 5, rotDeg: 15 },
+      },
+      "BestBall",
+      { devDir: tmpDir, forceLocal: true }
+    );
+    assert.equal(updBld.ok, true);
+
+    const afterUpd = await cloudWorkspaceStore.listCloudWorkspace(
+      { userId: "uid-super", email: "thanakorn.boonlar@gmail.com", isSuperAdmin: true },
+      { devDir: tmpDir, forceLocal: true }
+    );
+    const reloadedB = afterUpd.projects[0].buildings.find((b) => b.id === bldBId);
+    assert.equal(reloadedB?.setupState?.launched, true);
+    assert.deepEqual(reloadedB?.originOffset, { x: 100, y: 200, z: 5, rotDeg: 15 });
+
+    // 5. Delete building + delete project cleanly back to 0
+    const delBld = await cloudWorkspaceStore.deleteCloudBuilding(projId, bldAId, {
+      devDir: tmpDir,
+      forceLocal: true,
+    });
+    assert.equal(delBld.ok, true);
+
+    const delProj = await cloudWorkspaceStore.deleteCloudProject(projId, {
+      devDir: tmpDir,
+      forceLocal: true,
+    });
+    assert.equal(delProj.ok, true);
+
+    const afterAllDel = await cloudWorkspaceStore.listCloudWorkspace(
+      { userId: "uid-super", email: "thanakorn.boonlar@gmail.com", isSuperAdmin: true },
+      { devDir: tmpDir, forceLocal: true }
+    );
+    assert.equal(afterAllDel.projects.length, 0);
+
+    // 6. Verify UnifiedWorkspace no longer uses @/lib/local-db or DEMO_PROJECT
+    const wsSrc = fs.readFileSync(
+      path.join(rootDir, "src/components/UnifiedWorkspace.tsx"),
+      "utf8"
+    );
+    assert.equal(wsSrc.includes("@/lib/local-db"), false);
+    assert.equal(wsSrc.includes("bim-unified-local-db"), false);
+    assert.equal(wsSrc.includes("DEMO_PROJECT"), false);
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test("r2ClientUpload helpers compute MB/percent and emit XHR progress events", async () => {
+  assert.equal(r2ClientUpload.computeUploadPercent(50, 100), 50);
+  assert.equal(r2ClientUpload.computeUploadPercent(150, 100), 100);
+  assert.equal(r2ClientUpload.computeUploadPercent(0, 0), 0);
+  assert.equal(r2ClientUpload.computeUploadPercent(-10, 100), 0);
+
+  assert.equal(r2ClientUpload.formatUploadMb(23.3 * 1024 * 1024), "23.3 MB");
+  assert.equal(r2ClientUpload.formatUploadMb(0), "0.0 MB");
+  assert.equal(
+    r2ClientUpload.formatUploadProgressLabel(5 * 1024 * 1024, 10 * 1024 * 1024),
+    "5.0 MB / 10.0 MB"
+  );
+
+  const origXhr = globalThis.XMLHttpRequest;
+  const mockStatusRef = { status: 200 };
+  class MockXMLHttpRequest {
+    constructor() {
+      this.status = 0;
+      this.upload = { onprogress: null };
+      this.onload = null;
+      this.onerror = null;
+      this.onabort = null;
+      this.method = "";
+      this.url = "";
+    }
+    open(method, url) {
+      this.method = method;
+      this.url = url;
+    }
+    send(body) {
+      assert.equal(this.method, "PUT");
+      const size = body.size ?? 100;
+      this.upload.onprogress?.({ lengthComputable: true, loaded: size / 2, total: size });
+      this.status = mockStatusRef.status;
+      this.onload?.();
+    }
+  }
+
+  try {
+    globalThis.XMLHttpRequest = MockXMLHttpRequest;
+    const events = [];
+    const blob = new Blob([new Uint8Array(100)], { type: "application/octet-stream" });
+
+    const okRes = await r2ClientUpload.uploadFileToPresignedUrl(
+      "https://r2.example.com/presigned",
+      blob,
+      (p) => events.push(p.percent)
+    );
+    assert.deepEqual(okRes, { ok: true, status: 200 });
+    assert.deepEqual(events, [50, 100]);
+
+    mockStatusRef.status = 403;
+    const errEvents = [];
+    const failRes = await r2ClientUpload.uploadFileToPresignedUrl(
+      "https://r2.example.com/presigned",
+      blob,
+      (p) => errEvents.push(p.percent)
+    );
+    assert.deepEqual(failRes, { ok: false, status: 403 });
+    assert.deepEqual(errEvents, [50]);
+  } finally {
+    if (origXhr === undefined) {
+      delete globalThis.XMLHttpRequest;
+    } else {
+      globalThis.XMLHttpRequest = origXhr;
+    }
+  }
+});
+
 
 
 

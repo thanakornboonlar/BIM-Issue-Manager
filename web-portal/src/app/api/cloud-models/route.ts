@@ -9,6 +9,7 @@ import {
 import {
   buildModelR2Key,
   createR2PresignedUrl,
+  deleteR2Object,
   isR2Configured,
   isValidModelR2Key,
   signUploadReceipt,
@@ -162,6 +163,23 @@ export async function POST(req: NextRequest) {
       }
     }
 
+    let oldStorageKeyToDelete = "";
+    if (body.replaceModelId || body.replaceFileName) {
+      const existingList = await listCloudBuildingModels(projectId, buildingId);
+      if (existingList.ok) {
+        const repId = (body.replaceModelId || "").trim();
+        const repFile = (body.replaceFileName || "").trim().toLowerCase();
+        const oldTarget = existingList.models.find(
+          (m) =>
+            (repId && m.id === repId) ||
+            (repFile && m.fileName.toLowerCase() === repFile)
+        );
+        if (oldTarget?.storageKey && oldTarget.storageKey !== expectedKey) {
+          oldStorageKeyToDelete = oldTarget.storageKey;
+        }
+      }
+    }
+
     const saved = await upsertCloudBuildingModel({
       id: body.id,
       projectId,
@@ -177,6 +195,10 @@ export async function POST(req: NextRequest) {
       replaceModelId: body.replaceModelId,
       replaceFileName: body.replaceFileName,
     });
+
+    if (saved.ok && oldStorageKeyToDelete && isR2Configured()) {
+      void deleteR2Object(oldStorageKeyToDelete);
+    }
 
     if (!saved.ok) {
       return NextResponse.json(
@@ -212,7 +234,18 @@ export async function DELETE(req: NextRequest) {
     if (!auth.ok) {
       return NextResponse.json({ ok: false, error: auth.error }, { status: auth.status });
     }
+    let storageKeyToDelete = "";
+    const existing = await listCloudBuildingModels(projectId, buildingId);
+    if (existing.ok) {
+      const match = existing.models.find(
+        (m) => m.fileName.toLowerCase() === fileName.toLowerCase()
+      );
+      if (match?.storageKey) storageKeyToDelete = match.storageKey;
+    }
     const res = await deactivateCloudBuildingModelByFileName(projectId, buildingId, fileName);
+    if (res.ok && storageKeyToDelete && isR2Configured()) {
+      await deleteR2Object(storageKeyToDelete);
+    }
     return NextResponse.json(res, { status: res.ok ? 200 : (res.status ?? 404) });
   }
 
@@ -241,5 +274,8 @@ export async function DELETE(req: NextRequest) {
   }
 
   const res = await deactivateCloudBuildingModel(id);
+  if (res.ok && lookup.model.storageKey && isR2Configured()) {
+    await deleteR2Object(lookup.model.storageKey);
+  }
   return NextResponse.json(res, { status: res.ok ? 200 : (res.status ?? 404) });
 }

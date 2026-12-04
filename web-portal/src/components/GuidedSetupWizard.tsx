@@ -1,10 +1,28 @@
 "use client";
 
 import React, { useEffect, useState } from "react";
-import { Box, RefreshCw, Rocket, Settings } from "lucide-react";
+import {
+  AlertTriangle,
+  Box,
+  Check,
+  CheckCircle2,
+  CloudUpload,
+  Loader2,
+  Lock,
+  RefreshCw,
+  Rocket,
+  Settings,
+  Trash2,
+} from "lucide-react";
 import { parseBimsyncArchive, type ParsedBimsyncPackage } from "@/lib/bimsync-parser";
 import { WizardStepper } from "./ui/WizardStepper";
 import { analyzeAndCacheIfcFile, type IfcPreflightResult } from "@/lib/ifc-preflight";
+import {
+  formatUploadMb,
+  formatUploadProgressLabel,
+  type CloudUploadProgress,
+  type IfcUploadProgressInfo,
+} from "@/lib/r2-client-upload";
 import {
   checkBimsyncPreflight,
   evaluateWizardGates,
@@ -27,7 +45,12 @@ interface GuidedSetupWizardProps {
     floorSourceMode: "auto_ifc" | "manual";
     step1Confirmed: boolean;
   }) => void;
-  onApplyIfcPreflight: (res: IfcPreflightResult, floorSourceMode: "auto_ifc" | "manual") => void;
+  onApplyIfcPreflight: (
+    res: IfcPreflightResult,
+    floorSourceMode: "auto_ifc" | "manual",
+    sourceFile?: File,
+    onProgress?: (p: CloudUploadProgress) => void
+  ) => Promise<void> | void;
   onRemoveIfcModels: () => void;
   onApplyBimsyncImport: (parsed: ParsedBimsyncPackage) => void;
   onSetBimsyncSkipped: (skipped: boolean) => void;
@@ -97,7 +120,9 @@ export function GuidedSetupWizard({
   );
 
   const [ifcBusy, setIfcBusy] = useState(false);
+  const [ifcUploadProgress, setIfcUploadProgress] = useState<IfcUploadProgressInfo | null>(null);
   const [ifcError, setIfcError] = useState("");
+  const [ifcSuccessMsg, setIfcSuccessMsg] = useState("");
   const [lastAnchorText, setLastAnchorText] = useState("");
 
   const [bimsyncBusy, setBimsyncBusy] = useState(false);
@@ -116,7 +141,21 @@ export function GuidedSetupWizard({
     setCurrentStep(nextGates.maxUnlockedStep);
     setPreflightReport(null);
     setIfcError("");
+    setIfcSuccessMsg("");
+    setIfcUploadProgress(null);
   }, [building.id]);
+
+  useEffect(() => {
+    if (!ifcBusy && !bimsyncBusy) return;
+    const handleBeforeUnload = (e: BeforeUnloadEvent) => {
+      e.preventDefault();
+      e.returnValue = "";
+    };
+    window.addEventListener("beforeunload", handleBeforeUnload);
+    return () => {
+      window.removeEventListener("beforeunload", handleBeforeUnload);
+    };
+  }, [ifcBusy, bimsyncBusy]);
 
   const appendLog = (kind: AuditLogEntry["kind"], msg: string) => {
     const time = new Date().toLocaleTimeString(isTH ? "th-TH" : "en-US", { hour12: false });
@@ -131,6 +170,14 @@ export function GuidedSetupWizard({
   };
 
   const handleStepTabClick = (targetStep: 1 | 2 | 3 | 4) => {
+    if (ifcBusy) {
+      triggerToast(
+        isTH
+          ? "⏳ กรุณารอให้อัปโหลดไฟล์ .ifc เสร็จก่อนเปลี่ยนขั้น"
+          : "⏳ Please wait for the .ifc upload to finish before switching steps."
+      );
+      return;
+    }
     if (targetStep > gates.maxUnlockedStep) {
       const blocking = STEPS_META[gates.maxUnlockedStep - 1];
       const msg = isTH
@@ -166,14 +213,27 @@ export function GuidedSetupWizard({
   const handleIfcUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const files = Array.from(e.target.files ?? []);
     e.target.value = "";
-    if (files.length === 0 || isReadOnly) return;
+    if (files.length === 0 || isReadOnly || ifcBusy) return;
 
     setIfcBusy(true);
     setIfcError("");
+    setIfcSuccessMsg("");
     let runningCount = building.federatedModels.filter((m) => m.sourceKind !== "demo").length;
+    const uploadedSummary: { name: string; sizeBytes: number }[] = [];
 
     try {
-      for (const file of files) {
+      for (let idx = 0; idx < files.length; idx++) {
+        const file = files[idx];
+        setIfcUploadProgress({
+          stage: "preflight",
+          fileName: file.name,
+          fileIndex: idx + 1,
+          fileCount: files.length,
+          loadedBytes: 0,
+          totalBytes: file.size,
+          percent: 0,
+        });
+
         const res = await analyzeAndCacheIfcFile(file, runningCount);
         if (res.meshCount === 0) {
           const errMsg = isTH
@@ -183,7 +243,20 @@ export function GuidedSetupWizard({
           appendLog("BLOCK", errMsg);
           continue;
         }
-        onApplyIfcPreflight(res, floorSourceMode);
+
+        await onApplyIfcPreflight(res, floorSourceMode, file, (p) => {
+          setIfcUploadProgress({
+            stage: p.stage,
+            fileName: file.name,
+            fileIndex: idx + 1,
+            fileCount: files.length,
+            loadedBytes: p.loadedBytes,
+            totalBytes: p.totalBytes,
+            percent: p.percent,
+          });
+        });
+
+        uploadedSummary.push({ name: file.name, sizeBytes: file.size });
         runningCount++;
         const anchorDist = Math.hypot(res.anchorThree.x, res.anchorThree.y, res.anchorThree.z);
         setLastAnchorText(
@@ -195,24 +268,40 @@ export function GuidedSetupWizard({
           appendLog(
             "WARN",
             isTH
-              ? `โหลด ${file.name} สำเร็จ (${res.meshCount.toLocaleString()} Meshes) แต่ไม่พบ IfcGrid`
-              : `Loaded ${file.name} (${res.meshCount.toLocaleString()} meshes), 0 IfcGrid lines found.`
+              ? `อัปโหลด ${file.name} ขึ้น Cloud R2 สำเร็จ (${res.meshCount.toLocaleString()} Meshes) แต่ไม่พบ IfcGrid`
+              : `Uploaded ${file.name} to Cloud R2 (${res.meshCount.toLocaleString()} meshes), 0 IfcGrid lines found.`
           );
         } else {
           appendLog(
             "PASS",
             isTH
-              ? `Pre-Flight IFC ผ่าน: ${file.name} (${res.meshCount.toLocaleString()} Meshes, ${res.storeys.length} Storeys, ${res.gridAxes.length} Grid Axes)`
-              : `IFC Pre-Flight passed: ${file.name} (${res.meshCount.toLocaleString()} meshes, ${res.storeys.length} storeys, ${res.gridAxes.length} grids)`
+              ? `อัปโหลด & Pre-Flight IFC ผ่าน (Cloud R2): ${file.name} (${res.meshCount.toLocaleString()} Meshes, ${res.storeys.length} Storeys, ${res.gridAxes.length} Grid Axes)`
+              : `Uploaded & IFC Pre-Flight passed (Cloud R2): ${file.name} (${res.meshCount.toLocaleString()} meshes, ${res.storeys.length} storeys, ${res.gridAxes.length} grids)`
           );
         }
       }
+
+      if (uploadedSummary.length > 0) {
+        const totalBytes = uploadedSummary.reduce((sum, item) => sum + item.sizeBytes, 0);
+        const successText =
+          uploadedSummary.length === 1
+            ? isTH
+              ? `อัปโหลด ${uploadedSummary[0].name} ขึ้น Cloud R2 สำเร็จ (${formatUploadMb(uploadedSummary[0].sizeBytes)})`
+              : `Uploaded ${uploadedSummary[0].name} to Cloud R2 (${formatUploadMb(uploadedSummary[0].sizeBytes)})`
+            : isTH
+              ? `อัปโหลด ${uploadedSummary.length} ไฟล์ขึ้น Cloud R2 สำเร็จ (รวม ${formatUploadMb(totalBytes)})`
+              : `Uploaded ${uploadedSummary.length} files to Cloud R2 (total ${formatUploadMb(totalBytes)})`;
+        setIfcSuccessMsg(successText);
+        triggerToast(`✓ ${successText}`);
+      }
     } catch (err) {
-      const msg = err instanceof Error ? err.message : "Failed to inspect IFC file.";
+      const msg = err instanceof Error ? err.message : "Failed to inspect or upload IFC file.";
       setIfcError(msg);
       appendLog("BLOCK", msg);
+      triggerToast(`❌ ${msg}`);
     } finally {
       setIfcBusy(false);
+      setIfcUploadProgress(null);
     }
   };
 
@@ -534,21 +623,32 @@ export function GuidedSetupWizard({
                     : "Step 2: Import 3D .ifc & Pre-Flight Check"}
                 </span>
                 <span
-                  className={`rounded-full px-2.5 py-0.5 text-[10px] font-bold ${
-                    gates.step2Pass
-                      ? "bg-bim-successSoft text-bim-success"
-                      : ifcError
-                        ? "bg-bim-dangerSoft text-bim-danger"
-                        : "bg-bim-warnSoft text-bim-warn"
+                  className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[10px] font-bold ${
+                    ifcBusy
+                      ? "bg-bim-brandSoft text-bim-brandDark"
+                      : gates.step2Pass
+                        ? "bg-bim-successSoft text-bim-success"
+                        : ifcError
+                          ? "bg-bim-dangerSoft text-bim-danger"
+                          : "bg-bim-warnSoft text-bim-warn"
                   }`}
                 >
-                  {gates.step2Pass
-                    ? "✓ IFC Pre-Flight Passed"
-                    : ifcError
-                      ? "✕ Blocked (IFC Error)"
-                      : isTH
-                        ? "⏳ รออัปโหลดไฟล์ .ifc"
-                        : "⏳ Awaiting .ifc"}
+                  {ifcBusy ? (
+                    <>
+                      <Loader2 className="h-3 w-3 animate-spin" strokeWidth={2.2} />
+                      <span>
+                        {isTH ? "กำลังอัปโหลดขึ้น Cloud R2..." : "Uploading to Cloud R2..."}
+                      </span>
+                    </>
+                  ) : gates.step2Pass ? (
+                    "✓ IFC Pre-Flight Passed"
+                  ) : ifcError ? (
+                    "✕ Blocked (IFC Error)"
+                  ) : isTH ? (
+                    "⏳ รออัปโหลดไฟล์ .ifc"
+                  ) : (
+                    "⏳ Awaiting .ifc"
+                  )}
                 </span>
               </div>
 
@@ -563,32 +663,58 @@ export function GuidedSetupWizard({
                     </div>
                     <div className="mt-0.5 text-[11px] text-bim-ink2">
                       {isTH
-                        ? "ระบบจะตรวจ Mesh Count, หน่วย, IfcBuildingStorey, IfcGrid, Auto-Rebase Shared Coordinates และบันทึกลง IndexedDB"
-                        : "Validates meshes, units, storeys, grids, Float64 bounds, and caches to IndexedDB."}
+                        ? "ระบบจะตรวจ Mesh Count, หน่วย, IfcBuildingStorey, IfcGrid, Auto-Rebase Shared Coordinates และอัปโหลดขึ้น Cloud R2 + แคช 3D อัตโนมัติ"
+                        : "Validates meshes, units, storeys, grids, Float64 bounds, and uploads to Cloud R2 with 3D read-only cache."}
                     </div>
                   </div>
                   <div className="flex items-center gap-2">
                     {realIfcModels.length > 0 && !isReadOnly && (
                       <button
                         type="button"
+                        disabled={ifcBusy}
                         onClick={() => {
                           onRemoveIfcModels();
                           setLastAnchorText("");
+                          setIfcSuccessMsg("");
+                          setIfcError("");
                           appendLog("WARN", isTH ? "ล้างรายการ .ifc เพื่ออัปโหลดใหม่" : "Cleared IFC models for re-upload");
                         }}
-                        className="h-8 rounded border border-bim-lineStrong bg-bim-surface px-2.5 text-xs font-semibold text-bim-ink2 hover:border-bim-danger hover:text-bim-danger"
+                        className="inline-flex h-8 cursor-pointer items-center gap-1 rounded border border-bim-lineStrong bg-bim-surface px-2.5 text-xs font-semibold text-bim-ink2 hover:border-bim-danger hover:text-bim-danger disabled:cursor-not-allowed disabled:opacity-45"
                       >
-                        🗑 {isTH ? "ล้างไฟล์เดิม" : "Clear"}
+                        <Trash2 className="h-3.5 w-3.5" strokeWidth={2} />
+                        <span>{isTH ? "ล้างไฟล์เดิม" : "Clear"}</span>
                       </button>
                     )}
-                    <label className="inline-flex h-8 cursor-pointer items-center rounded-md bg-bim-brand px-3.5 text-xs font-bold text-white hover:bg-bim-brandDark">
-                      {ifcBusy
-                        ? isTH
-                          ? "⏳ กำลังตรวจ .ifc..."
-                          : "⏳ Analyzing .ifc..."
-                        : isTH
-                          ? "เลือกไฟล์ .ifc"
-                          : "Choose .ifc"}
+                    <label
+                      className={`inline-flex h-8 items-center gap-1.5 rounded-md bg-bim-brand px-3.5 text-xs font-bold text-white transition-colors ${
+                        isReadOnly || ifcBusy
+                          ? "cursor-not-allowed opacity-75"
+                          : "cursor-pointer hover:bg-bim-brandDark"
+                      }`}
+                    >
+                      {ifcBusy ? (
+                        <>
+                          <Loader2 className="h-3.5 w-3.5 animate-spin" strokeWidth={2.2} />
+                          <span className="tabular-nums">
+                            {ifcUploadProgress?.stage === "uploading"
+                              ? isTH
+                                ? `กำลังอัปโหลด ${ifcUploadProgress.percent}%...`
+                                : `Uploading ${ifcUploadProgress.percent}%...`
+                              : ifcUploadProgress?.stage === "saving"
+                                ? isTH
+                                  ? "กำลังบันทึก Supabase..."
+                                  : "Saving metadata..."
+                                : isTH
+                                  ? "กำลังตรวจ .ifc..."
+                                  : "Analyzing .ifc..."}
+                          </span>
+                        </>
+                      ) : (
+                        <>
+                          <CloudUpload className="h-3.5 w-3.5" strokeWidth={2} />
+                          <span>{isTH ? "เลือกไฟล์ .ifc" : "Choose .ifc"}</span>
+                        </>
+                      )}
                       <input
                         type="file"
                         multiple
@@ -600,6 +726,157 @@ export function GuidedSetupWizard({
                     </label>
                   </div>
                 </div>
+
+                {ifcBusy && ifcUploadProgress && (
+                  <div
+                    role="status"
+                    aria-live="polite"
+                    className="space-y-2.5 rounded-lg border border-bim-brand/40 bg-bim-brandSoft/50 p-3.5"
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex min-w-0 items-center gap-2">
+                        <Loader2 className="h-4 w-4 shrink-0 animate-spin text-bim-brand" strokeWidth={2.2} />
+                        <span className="truncate font-mono text-xs font-bold text-bim-ink">
+                          {ifcUploadProgress.fileName}
+                        </span>
+                        {ifcUploadProgress.fileCount > 1 && (
+                          <span className="shrink-0 rounded-full border border-bim-brand/30 bg-white px-2 py-0.5 text-[10px] font-bold tabular-nums text-bim-brandDark">
+                            {isTH
+                              ? `ไฟล์ที่ ${ifcUploadProgress.fileIndex} / ${ifcUploadProgress.fileCount}`
+                              : `File ${ifcUploadProgress.fileIndex} / ${ifcUploadProgress.fileCount}`}
+                          </span>
+                        )}
+                      </div>
+                      <span className="font-mono text-xs font-bold tabular-nums text-bim-brandDark">
+                        {ifcUploadProgress.stage === "uploading"
+                          ? `${ifcUploadProgress.percent}% · ${formatUploadProgressLabel(
+                              ifcUploadProgress.loadedBytes,
+                              ifcUploadProgress.totalBytes
+                            )}`
+                          : formatUploadMb(ifcUploadProgress.totalBytes)}
+                      </span>
+                    </div>
+
+                    <div className="text-[11px] font-semibold text-bim-brandDark">
+                      {ifcUploadProgress.stage === "preflight"
+                        ? isTH
+                          ? "ขั้น 1/3: กำลังตรวจ Pre-Flight & เรขาคณิต 3D (web-ifc)..."
+                          : "Step 1/3: Running 3D geometry Pre-Flight (web-ifc)..."
+                        : ifcUploadProgress.stage === "presign"
+                          ? isTH
+                            ? "ขั้น 2/3: กำลังเตรียมลิงก์อัปโหลด Cloudflare R2..."
+                            : "Step 2/3: Preparing Cloudflare R2 upload link..."
+                          : ifcUploadProgress.stage === "uploading"
+                            ? isTH
+                              ? `ขั้น 2/3: กำลังอัปโหลดขึ้น Cloudflare R2 — ${ifcUploadProgress.percent}% (${formatUploadProgressLabel(
+                                  ifcUploadProgress.loadedBytes,
+                                  ifcUploadProgress.totalBytes
+                                )})`
+                              : `Step 2/3: Uploading to Cloudflare R2 — ${ifcUploadProgress.percent}% (${formatUploadProgressLabel(
+                                  ifcUploadProgress.loadedBytes,
+                                  ifcUploadProgress.totalBytes
+                                )})`
+                            : isTH
+                              ? "ขั้น 3/3: กำลังบันทึกข้อมูลลง Supabase..."
+                              : "Step 3/3: Saving model metadata to Supabase..."}
+                    </div>
+
+                    <div className="h-2 w-full overflow-hidden rounded-full border border-bim-brand/20 bg-white/90">
+                      <div
+                        className={`h-full rounded-full bg-bim-brand transition-all duration-150 ${
+                          ifcUploadProgress.stage === "uploading" ? "" : "animate-pulse"
+                        }`}
+                        style={{
+                          width: `${
+                            ifcUploadProgress.stage === "preflight"
+                              ? 15
+                              : ifcUploadProgress.stage === "presign"
+                                ? 22
+                                : ifcUploadProgress.stage === "uploading"
+                                  ? Math.max(4, ifcUploadProgress.percent)
+                                  : 100
+                          }%`,
+                        }}
+                      />
+                    </div>
+
+                    <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-3">
+                      {(
+                        [
+                          {
+                            id: 1,
+                            label: isTH ? "1. ตรวจ Pre-Flight" : "1. 3D Pre-Flight",
+                            done: ifcUploadProgress.stage !== "preflight",
+                            active: ifcUploadProgress.stage === "preflight",
+                          },
+                          {
+                            id: 2,
+                            label: isTH ? "2. อัปโหลด Cloud R2" : "2. Upload Cloud R2",
+                            done: ifcUploadProgress.stage === "saving",
+                            active:
+                              ifcUploadProgress.stage === "presign" ||
+                              ifcUploadProgress.stage === "uploading",
+                          },
+                          {
+                            id: 3,
+                            label: isTH ? "3. บันทึก Supabase" : "3. Save Supabase",
+                            done: false,
+                            active: ifcUploadProgress.stage === "saving",
+                          },
+                        ] as const
+                      ).map((stepItem) => (
+                        <div
+                          key={stepItem.id}
+                          className={`flex items-center gap-1.5 rounded-md border px-2.5 py-1 text-[10.5px] font-semibold ${
+                            stepItem.done
+                              ? "border-bim-success/30 bg-bim-successSoft text-bim-success"
+                              : stepItem.active
+                                ? "border-bim-brand bg-white text-bim-brandDark shadow-xs"
+                                : "border-bim-line bg-white/60 text-bim-ink3"
+                          }`}
+                        >
+                          {stepItem.done ? (
+                            <Check className="h-3.5 w-3.5 shrink-0" strokeWidth={2.5} />
+                          ) : stepItem.active ? (
+                            <Loader2 className="h-3 w-3 shrink-0 animate-spin" strokeWidth={2.2} />
+                          ) : (
+                            <span className="font-mono text-[10px]">{stepItem.id}</span>
+                          )}
+                          <span className="truncate">{stepItem.label}</span>
+                        </div>
+                      ))}
+                    </div>
+
+                    <div className="flex items-center gap-1.5 rounded border border-bim-warn/30 bg-bim-warnSoft/80 px-2.5 py-1.5 text-[11px] font-semibold text-bim-warn">
+                      <AlertTriangle className="h-3.5 w-3.5 shrink-0" strokeWidth={2} />
+                      <span>
+                        {isTH
+                          ? "กรุณาอย่าปิดหรือรีเฟรชหน้านี้จนกว่าการอัปโหลดจะเสร็จสมบูรณ์"
+                          : "Please do not close or refresh this tab until the upload completes."}
+                      </span>
+                    </div>
+                  </div>
+                )}
+
+                {ifcSuccessMsg && !ifcBusy && !ifcError && (
+                  <div
+                    role="status"
+                    className="flex items-center justify-between gap-2 rounded-md border border-bim-success/40 bg-bim-successSoft px-3 py-2 text-xs font-semibold text-bim-success"
+                  >
+                    <div className="flex items-center gap-2">
+                      <CheckCircle2 className="h-4 w-4 shrink-0" strokeWidth={2.2} />
+                      <span>{ifcSuccessMsg}</span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setIfcSuccessMsg("")}
+                      aria-label={isTH ? "ปิดข้อความ" : "Dismiss"}
+                      className="cursor-pointer rounded px-1.5 text-xs font-bold hover:bg-white/60"
+                    >
+                      ✕
+                    </button>
+                  </div>
+                )}
 
                 {ifcError && (
                   <div className="rounded-md border border-bim-danger/40 bg-bim-dangerSoft p-3 text-xs text-bim-danger">
@@ -632,7 +909,7 @@ export function GuidedSetupWizard({
                       </thead>
                       <tbody className="divide-y divide-bim-line">
                         <tr>
-                          <td className="px-3 py-2 font-bold">{isTH ? "โมเดล 3D ที่แคชแล้ว" : "Cached 3D Models"}</td>
+                          <td className="px-3 py-2 font-bold">{isTH ? "โมเดล 3D บน Cloud" : "Cloud 3D Models"}</td>
                           <td className="px-3 py-2">
                             <div className="flex flex-wrap gap-1">
                               {realIfcModels.map((m) => (
@@ -644,7 +921,7 @@ export function GuidedSetupWizard({
                           </td>
                           <td className="px-3 py-2">
                             <span className="rounded-full bg-bim-successSoft px-2 py-0.5 text-[10px] font-bold text-bim-success">
-                              ✓ IndexedDB
+                              ✓ Cloud R2
                             </span>
                           </td>
                         </tr>
@@ -719,26 +996,48 @@ export function GuidedSetupWizard({
               <div className="flex flex-wrap items-center justify-between gap-2 border-t border-bim-line bg-bim-surfaceAlt px-4 py-2.5 text-xs">
                 <button
                   type="button"
+                  disabled={ifcBusy}
                   onClick={() => handleStepTabClick(1)}
-                  className="h-8 rounded-md border border-bim-lineStrong bg-bim-surface px-3 text-xs font-semibold text-bim-ink hover:bg-bim-brandSoft"
+                  className="h-8 cursor-pointer rounded-md border border-bim-lineStrong bg-bim-surface px-3 text-xs font-semibold text-bim-ink hover:bg-bim-brandSoft disabled:cursor-not-allowed disabled:opacity-45"
                 >
                   ← {isTH ? "ย้อนกลับ Step 1" : "Back to Step 1"}
                 </button>
                 <div className="flex items-center gap-2">
-                  <span className={gates.step2Pass ? "font-semibold text-bim-success" : "text-bim-ink3"}>
-                    {gates.step2Pass
-                      ? isTH
-                        ? "✓ พร้อมซิงก์ .bimsync ในขั้นถัดไป"
-                        : "✓ Ready for .bimsync sync"
-                      : isTH
-                        ? "🔒 ต้องโหลด .ifc สำเร็จก่อน"
-                        : "🔒 Valid IFC required"}
+                  <span
+                    className={
+                      ifcBusy
+                        ? "inline-flex items-center gap-1 font-semibold text-bim-brandDark"
+                        : gates.step2Pass
+                          ? "font-semibold text-bim-success"
+                          : "inline-flex items-center gap-1 text-bim-ink3"
+                    }
+                  >
+                    {ifcBusy ? (
+                      <>
+                        <Lock className="h-3.5 w-3.5" strokeWidth={2} />
+                        <span>
+                          {isTH
+                            ? "กำลังอัปโหลดโมเดลขึ้น Cloud R2 กรุณารอสักครู่..."
+                            : "Uploading model to Cloud R2, please wait..."}
+                        </span>
+                      </>
+                    ) : gates.step2Pass ? (
+                      isTH ? (
+                        "✓ พร้อมซิงก์ .bimsync ในขั้นถัดไป"
+                      ) : (
+                        "✓ Ready for .bimsync sync"
+                      )
+                    ) : isTH ? (
+                      "🔒 ต้องโหลด .ifc สำเร็จก่อน"
+                    ) : (
+                      "🔒 Valid IFC required"
+                    )}
                   </span>
                   <button
                     type="button"
-                    disabled={!gates.step2Pass}
+                    disabled={!gates.step2Pass || ifcBusy}
                     onClick={() => setCurrentStep(3)}
-                    className="h-8 rounded-md bg-bim-brand px-4 text-xs font-bold text-white hover:bg-bim-brandDark disabled:opacity-45"
+                    className="h-8 cursor-pointer rounded-md bg-bim-brand px-4 text-xs font-bold text-white hover:bg-bim-brandDark disabled:cursor-not-allowed disabled:opacity-45"
                   >
                     {isTH ? "ยืนยันโมเดล 3D & ไปขั้นที่ 3 →" : "Confirm 3D & Step 3 →"}
                   </button>
@@ -958,7 +1257,7 @@ export function GuidedSetupWizard({
                   <div className="rounded-md border border-bim-success/35 bg-bim-successSoft p-3">
                     <div className="flex items-center justify-between font-bold text-bim-ink">
                       <span>2. {isTH ? "โมเดล 3D (.ifc)" : "3D IFC Models"}</span>
-                      <span className="text-[10px] text-bim-success">✓ Cached</span>
+                      <span className="text-[10px] text-bim-success">✓ Cloud R2</span>
                     </div>
                     <div className="mt-1 font-semibold">
                       {realIfcModels.length} files · {(building.ifcMeshCount ?? 0).toLocaleString()} meshes

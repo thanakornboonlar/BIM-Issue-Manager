@@ -373,3 +373,77 @@ export async function verifyR2ObjectExists(
     };
   }
 }
+
+export async function deleteR2Object(
+  key: string,
+  configOverride?: R2Config | null
+): Promise<{
+  ok: boolean;
+  status?: number;
+  error?: string;
+}> {
+  const cleanKey = (key || "").trim();
+  if (!cleanKey) {
+    return { ok: false, status: 400, error: "Empty R2 object key." };
+  }
+  const cfg = configOverride ?? getR2Config();
+  if (!cfg) {
+    return { ok: false, status: 503, error: "R2 storage is not configured." };
+  }
+  const deleteUrl = createR2PresignedUrl({
+    method: "DELETE",
+    key: cleanKey,
+    expiresInSeconds: 120,
+    config: cfg,
+  });
+  if (!deleteUrl) {
+    return { ok: false, status: 500, error: "Failed to sign R2 DELETE URL." };
+  }
+  try {
+    const res = await fetch(deleteUrl, { method: "DELETE", cache: "no-store" });
+    const ok = res.ok || res.status === 204 || res.status === 404;
+    return {
+      ok,
+      status: res.status,
+      ...(ok ? {} : { error: `R2 object delete failed (HTTP ${res.status})` }),
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      status: 502,
+      error: err instanceof Error ? err.message : "Network error deleting R2 object.",
+    };
+  }
+}
+
+export async function deleteR2Objects(
+  keys: string[],
+  configOverride?: R2Config | null
+): Promise<{ deletedCount: number; failedKeys: string[] }> {
+  const uniqueKeys = Array.from(
+    new Set(keys.map((k) => (k || "").trim()).filter(Boolean))
+  );
+  if (uniqueKeys.length === 0) {
+    return { deletedCount: 0, failedKeys: [] };
+  }
+
+  const cfg = configOverride ?? getR2Config();
+  if (!cfg) {
+    return { deletedCount: 0, failedKeys: uniqueKeys };
+  }
+
+  let deletedCount = 0;
+  const failedKeys: string[] = [];
+  const batchSize = 6;
+  for (let i = 0; i < uniqueKeys.length; i += batchSize) {
+    const batch = uniqueKeys.slice(i, i + batchSize);
+    const results = await Promise.all(
+      batch.map(async (k) => ({ key: k, res: await deleteR2Object(k, cfg) }))
+    );
+    for (const item of results) {
+      if (item.res.ok) deletedCount++;
+      else failedKeys.push(item.key);
+    }
+  }
+  return { deletedCount, failedKeys };
+}

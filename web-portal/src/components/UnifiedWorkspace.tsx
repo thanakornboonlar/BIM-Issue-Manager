@@ -2,7 +2,6 @@
 
 import dynamic from "next/dynamic";
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { DEMO_FLOORS, DEMO_ISSUES, DEMO_PROJECT, DEMO_TEAM } from "@/lib/demo-data";
 import { DEFAULT_ORIGIN_OFFSET } from "@/lib/coord-3d";
 import { exportBimsyncArchive } from "@/lib/bimsync-exporter";
 import { parseBimsyncArchive, type ParsedBimsyncPackage } from "@/lib/bimsync-parser";
@@ -10,14 +9,8 @@ import { clearAllCachedFrags, listCachedFrags } from "@/lib/frag-cache";
 import { DEFAULT_DEMO_GRID_AXES, DEFAULT_DEMO_STOREYS } from "@/lib/ifc-grid-plan";
 import type { IfcPreflightResult } from "@/lib/ifc-preflight";
 import { evaluateWizardGates } from "@/lib/setup-wizard-logic";
-import {
-  buildWorkspaceSnapshot,
-  clearWorkspaceSnapshot,
-  computeSnapshotStats,
-  loadWorkspaceSnapshot,
-  saveWorkspaceSnapshot,
-  type LocalDbStats,
-} from "@/lib/local-db";
+import type { BuildingMetadataPatch } from "@/lib/cloud-workspace-store";
+import { uploadFileToPresignedUrl, type CloudUploadProgress } from "@/lib/r2-client-upload";
 import {
   Box,
   CheckCircle2,
@@ -66,6 +59,7 @@ import type {
   IssuePriority,
   IssueStatus,
   ProjectWorkspace,
+  TeamMemberModel,
   WorkspaceTabId,
 } from "@/lib/types";
 import { ActivityTimeline } from "./ActivityTimeline";
@@ -91,7 +85,6 @@ import {
   canManageBuildingsOrModels,
   canManageProjectMembers,
   canRemoveOrDemoteMember,
-  createInitialProjectMembers,
   filterAccessibleProjects,
   formatProviderLabel,
   getInitials,
@@ -119,20 +112,6 @@ interface UnifiedWorkspaceProps {
   supabaseReady: boolean;
 }
 
-const DEFAULT_FEDERATED: FederatedModelEntry[] = [
-  {
-    id: "demo-federated",
-    name: "TowerB_Demo.frag",
-    discipline: "FEDERATED",
-    versionTag: "V1",
-    fileHash: "demo",
-    sizeBytes: 4200000,
-    visible: true,
-    elementCount: 7,
-    sourceKind: "demo",
-  },
-];
-
 function dedupeBuildingFloors(floors: FloorModel[]): FloorModel[] {
   const seen = new Set<string>();
   return floors.map((fl, idx) => {
@@ -141,43 +120,6 @@ function dedupeBuildingFloors(floors: FloorModel[]): FloorModel[] {
     seen.add(uniqueId);
     return uniqueId === fl.id ? fl : { ...fl, id: uniqueId };
   });
-}
-
-function createInitialProjects(): ProjectWorkspace[] {
-  return [
-    {
-      id: DEMO_PROJECT.id,
-      projectCode: DEMO_PROJECT.projectCode,
-      projectName: DEMO_PROJECT.projectName,
-      client: DEMO_PROJECT.client,
-      status: "Active",
-      teamMembers: DEMO_TEAM,
-      createdAtUtc: "2026-12-01T00:00:00Z",
-      updatedAtUtc: "2026-12-02T00:00:00Z",
-      buildings: [
-        {
-          id: "bld-main",
-          buildingCode: "BLD-A",
-          buildingName: "Main Clinical Tower",
-          floors: DEMO_FLOORS,
-          rooms: [],
-          issues: DEMO_ISSUES,
-          federatedModels: DEFAULT_FEDERATED,
-          originOffset: DEFAULT_ORIGIN_OFFSET,
-          uploadedPlanUrl: null,
-          lastSync: null,
-          isImportedCoordinateMode: false,
-          setupState: {
-            coordinateMode: "Shared",
-            floorSourceMode: "manual",
-            step1Confirmed: true,
-            bimsyncSkipped: false,
-            launched: true,
-          },
-        },
-      ],
-    },
-  ];
 }
 
 export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
@@ -189,22 +131,11 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
   const [authAccessToken, setAuthAccessToken] = useState<string | null>(null);
   const authAccessTokenRef = useRef<string | null>(null);
   const [authChecked, setAuthChecked] = useState<boolean>(!supabaseReady);
-  const [projectMembers, setProjectMembers] = useState<ProjectMemberRecord[]>(() =>
-    createInitialProjectMembers(DEMO_PROJECT.id)
-  );
+  const [projectMembers, setProjectMembers] = useState<ProjectMemberRecord[]>([]);
   const [superAdminEmails, setSuperAdminEmails] = useState<string[]>([...BUILTIN_SUPER_ADMIN_EMAILS]);
-  const [shareLinks, setShareLinks] = useState<GuestShareLinkRecord[]>([
-    {
-      id: "sl-demo-1",
-      projectId: DEMO_PROJECT.id,
-      token: "hb02-view-demo",
-      label: "Weekly Coordination Review (Read-Only)",
-      expiresAtUtc: "2026-12-31T23:59:59Z",
-      isActive: true,
-    },
-  ]);
+  const [shareLinks, setShareLinks] = useState<GuestShareLinkRecord[]>([]);
   const [membersModalOpen, setMembersModalOpen] = useState(false);
-  const [membersModalProjectId, setMembersModalProjectId] = useState<string>(DEMO_PROJECT.id);
+  const [membersModalProjectId, setMembersModalProjectId] = useState<string>("");
   const [userMenuOpen, setUserMenuOpen] = useState(false);
   const [profileModalOpen, setProfileModalOpen] = useState(false);
   const profileLangAppliedRef = useRef(false);
@@ -213,12 +144,12 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
   const [viewLevel, setViewLevel] = useState<"hub" | "buildings" | "workspace">("hub");
   const [wsTab, setWsTab] = useState<WorkspaceTabId>("view3d");
 
-  const [projects, setProjects] = useState<ProjectWorkspace[]>(createInitialProjects);
-  const [activeProjectId, setActiveProjectId] = useState<string>(DEMO_PROJECT.id);
-  const [activeBuildingId, setActiveBuildingId] = useState<string>("bld-main");
+  const [projects, setProjects] = useState<ProjectWorkspace[]>([]);
+  const [activeProjectId, setActiveProjectId] = useState<string>("");
+  const [activeBuildingId, setActiveBuildingId] = useState<string>("");
 
   const [floorId, setFloorId] = useState<string>("__all__");
-  const [selectedIssueId, setSelectedIssueId] = useState<string>(DEMO_ISSUES[0].id);
+  const [selectedIssueId, setSelectedIssueId] = useState<string>("");
 
   const [searchQuery, setSearchQuery] = useState("");
   const [statusFilter, setStatusFilter] = useState<"ALL" | IssueStatus>("ALL");
@@ -270,13 +201,33 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
   const seenCloudPackageIdsRef = useRef<Set<string>>(new Set());
   const cloudPullInFlightRef = useRef(false);
   const cloudModelsInFlightRef = useRef(false);
-  const [localDbHydrated, setLocalDbHydrated] = useState(false);
-  const [localDbStatus, setLocalDbStatus] = useState<"loading" | "idle" | "saving" | "saved" | "error">("loading");
-  const [localDbStats, setLocalDbStats] = useState<LocalDbStats | null>(null);
+  const cloudWorkspaceInFlightRef = useRef(false);
+  const initialUrlParamsRef = useRef<{
+    project?: string | null;
+    building?: string | null;
+    tab?: string | null;
+    issue?: string | null;
+  } | null>(null);
+  const appliedUrlDeepLinkRef = useRef(false);
+  const [cloudWorkspaceStatus, setCloudWorkspaceStatus] = useState<
+    "loading" | "idle" | "saving" | "saved" | "error"
+  >("idle");
+  const [cloudLastSyncUtc, setCloudLastSyncUtc] = useState<string | null>(null);
   const [cachedModelCount, setCachedModelCount] = useState(0);
   const [localDbMenuOpen, setLocalDbMenuOpen] = useState(false);
   const [switcherMenuOpen, setSwitcherMenuOpen] = useState(false);
   const headerRef = useRef<HTMLElement | null>(null);
+
+  const showActionToast = useCallback((msg: string) => {
+    setActionToast(msg);
+    if (toastTimerRef.current != null) {
+      window.clearTimeout(toastTimerRef.current);
+    }
+    toastTimerRef.current = window.setTimeout(() => {
+      setActionToast(null);
+      toastTimerRef.current = null;
+    }, 2200);
+  }, []);
 
   const closeAllHeaderPopovers = useCallback(() => {
     setSwitcherMenuOpen(false);
@@ -314,11 +265,12 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
     [projects, authUser, projectMembers, isReadOnly]
   );
 
-  const activeProject = useMemo(
+  const activeProject = useMemo<ProjectWorkspace | null>(
     () =>
       accessibleProjects.find((p) => p.id === activeProjectId) ??
       accessibleProjects[0] ??
-      projects[0],
+      projects[0] ??
+      null,
     [accessibleProjects, projects, activeProjectId]
   );
 
@@ -339,14 +291,22 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
 
   const effectiveCanCreateProject = !isReadOnly && canCreateProject(authUser);
   const effectiveCanManageBuildings =
-    !isReadOnly && (Boolean(authUser?.isDemo) || canManageBuildingsOrModels(authUser, activeProject.id, projectMembers));
+    !isReadOnly &&
+    Boolean(activeProject) &&
+    (Boolean(authUser?.isDemo) || canManageBuildingsOrModels(authUser, activeProject!.id, projectMembers));
   const effectiveCanManageMembers =
-    !isReadOnly && (Boolean(authUser?.isDemo) || canManageProjectMembers(authUser, activeProject.id, projectMembers));
+    !isReadOnly &&
+    Boolean(activeProject) &&
+    (Boolean(authUser?.isDemo) || canManageProjectMembers(authUser, activeProject!.id, projectMembers));
   const effectiveReadOnly =
-    isReadOnly || (!Boolean(authUser?.isDemo) && !canEditProjectContent(authUser, activeProject.id, projectMembers));
+    isReadOnly ||
+    !activeProject ||
+    (!Boolean(authUser?.isDemo) && !canEditProjectContent(authUser, activeProject.id, projectMembers));
   const currentProjectRole = authUser?.isDemo
     ? "SuperAdmin"
-    : userRoleByProject[activeProject.id] ?? "Member";
+    : activeProject
+      ? userRoleByProject[activeProject.id] ?? "Member"
+      : "Member";
   const isProjectAdmin = Boolean(
     authUser?.isSuperAdmin ||
       authUser?.isDemo ||
@@ -365,8 +325,8 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
 
   const activeBuilding = useMemo<BuildingWorkspace | null>(
     () =>
-      activeProject.buildings.find((b) => b.id === activeBuildingId) ??
-      activeProject.buildings[0] ??
+      activeProject?.buildings.find((b) => b.id === activeBuildingId) ??
+      activeProject?.buildings[0] ??
       null,
     [activeProject, activeBuildingId]
   );
@@ -377,234 +337,161 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
   const originOffset = activeBuilding?.originOffset ?? DEFAULT_ORIGIN_OFFSET;
   const lastSync = activeBuilding?.lastSync ?? null;
   const isImported = Boolean(activeBuilding?.isImportedCoordinateMode || (activeBuilding?.lastSync != null));
-  const teamMembers = activeProject.teamMembers;
+  const teamMembers = activeProject?.teamMembers ?? [];
 
   useEffect(() => {
-    if (typeof window === "undefined") {
-      setLocalDbHydrated(true);
-      setLocalDbStatus("idle");
-      return;
-    }
+    if (typeof window === "undefined") return;
 
-    let cancelled = false;
     const params = new URLSearchParams(window.location.search);
     if (params.get("mode") === "view") {
       setIsReadOnly(true);
     }
-    const pProj = params.get("project");
-    const pBld = params.get("building");
-    const pTab = params.get("tab");
-    const pIssue = params.get("issue");
-
-    (async () => {
-      try {
-        const [snap, frags] = await Promise.all([loadWorkspaceSnapshot(), listCachedFrags()]);
-        if (cancelled) return;
-        setCachedModelCount(frags.length);
-
-        if (snap) {
-          const normalizedProjects = snap.projects.map((p) => ({
-            ...p,
-            buildings: p.buildings.map((b) => ({
-              ...b,
-              floors: dedupeBuildingFloors(b.floors),
-            })),
-          }));
-          setProjects(normalizedProjects);
-          if (snap.projectMembers.length > 0) setProjectMembers(snap.projectMembers);
-          if (snap.shareLinks.length > 0) setShareLinks(snap.shareLinks);
-          if (snap.superAdminEmails.length > 0) setSuperAdminEmails(snap.superAdminEmails);
-
-          const targetProjId = pProj || snap.nav.activeProjectId;
-          const resolvedProj = normalizedProjects.find((p) => p.id === targetProjId) ?? normalizedProjects[0];
-          const targetBldId = pBld || snap.nav.activeBuildingId;
-          const resolvedBld =
-            resolvedProj?.buildings.find((b) => b.id === targetBldId) ?? resolvedProj?.buildings[0];
-
-          if (resolvedProj) setActiveProjectId(resolvedProj.id);
-          if (resolvedBld) {
-            setActiveBuildingId(resolvedBld.id);
-            const useImportedLevels = Boolean(resolvedBld.isImportedCoordinateMode || resolvedBld.lastSync != null);
-            if (useImportedLevels) {
-              const validLevels = new Set(resolvedBld.issues.map((i) => i.level?.trim() || "(No Level)"));
-              const restoredValid = snap.nav.floorId === "__all__" || validLevels.has(snap.nav.floorId);
-              setFloorId(restoredValid ? snap.nav.floorId : "__all__");
-            } else {
-              const hasFloor =
-                snap.nav.floorId === "__all__" ||
-                resolvedBld.floors.some((f) => f.id === snap.nav.floorId);
-              setFloorId(hasFloor ? snap.nav.floorId : "__all__");
-            }
-            const matchedDeepLinkId = resolveIssueIdFromQuery(resolvedBld.issues, pIssue);
-            if (matchedDeepLinkId) {
-              setFloorId("__all__");
-              setSelectedIssueId(matchedDeepLinkId);
-            } else {
-              const hasIssue = resolvedBld.issues.some((i) => i.id === snap.nav.selectedIssueId);
-              setSelectedIssueId(hasIssue ? snap.nav.selectedIssueId : resolvedBld.issues[0]?.id ?? "");
-            }
-          }
-
-          if (pProj && pBld) {
-            setViewLevel("workspace");
-          } else if (pProj) {
-            setViewLevel("buildings");
-          } else {
-            setViewLevel(snap.nav.viewLevel);
-          }
-
-          if (pTab === "plan2d" || pTab === "schedule") {
-            setWsTab("view3d");
-          } else if (pTab && ["setup", "view3d", "report", "sync"].includes(pTab)) {
-            setWsTab(pTab as typeof wsTab);
-          } else {
-            setWsTab(snap.nav.wsTab);
-          }
-
-          setLang(snap.nav.lang);
-          setLocalDbStats(computeSnapshotStats(snap));
-          setLocalDbStatus("saved");
-        } else {
-          if (pProj) setActiveProjectId(pProj);
-          if (pBld) setActiveBuildingId(pBld);
-          if (pIssue) {
-            const matchedDemoIssueId = resolveIssueIdFromQuery(DEMO_ISSUES, pIssue);
-            if (matchedDemoIssueId) {
-              setFloorId("__all__");
-              setSelectedIssueId(matchedDemoIssueId);
-            }
-          }
-          if (pTab === "plan2d" || pTab === "schedule") {
-            setWsTab("view3d");
-          } else if (pTab && ["setup", "view3d", "report", "sync"].includes(pTab)) {
-            setWsTab(pTab as typeof wsTab);
-          }
-          if (pProj && pBld) {
-            setViewLevel("workspace");
-          } else if (pProj) {
-            setViewLevel("buildings");
-          }
-          setLocalDbStatus("idle");
-        }
-      } catch {
-        if (!cancelled) setLocalDbStatus("error");
-      } finally {
-        if (!cancelled) setLocalDbHydrated(true);
-      }
-    })();
-
-    return () => {
-      cancelled = true;
+    initialUrlParamsRef.current = {
+      project: params.get("project"),
+      building: params.get("building"),
+      tab: params.get("tab"),
+      issue: params.get("issue"),
     };
+
+    void listCachedFrags()
+      .then((frags) => setCachedModelCount(frags.length))
+      .catch(() => {});
   }, []);
 
-  const persistCurrentSnapshotNow = useCallback(async () => {
-    if (isReadOnly) return;
-    setLocalDbStatus("saving");
-    try {
-      const snap = buildWorkspaceSnapshot({
-        projects,
-        projectMembers,
-        shareLinks,
-        superAdminEmails,
-        nav: {
-          activeProjectId,
-          activeBuildingId,
-          floorId,
-          selectedRoomId: "",
-          selectedIssueId,
-          viewLevel,
-          wsTab,
-          lang,
-        },
-      });
-      const ok = await saveWorkspaceSnapshot(snap);
-      const frags = await listCachedFrags();
-      setCachedModelCount(frags.length);
-      if (ok) {
-        setLocalDbStats(computeSnapshotStats(snap));
-        setLocalDbStatus("saved");
-      } else {
-        setLocalDbStatus("error");
+  const loadCloudWorkspaceNow = useCallback(
+    async (tokenOverride?: string | null) => {
+      if (cloudWorkspaceInFlightRef.current) return;
+      const tok = tokenOverride ?? authAccessTokenRef.current;
+      if (supabaseReady && !tok) return;
+
+      cloudWorkspaceInFlightRef.current = true;
+      setCloudWorkspaceStatus("loading");
+      try {
+        const res = await fetch("/api/projects", {
+          cache: "no-store",
+          headers: tok ? { Authorization: `Bearer ${tok}` } : undefined,
+        });
+        if (!res.ok) {
+          const errBody = (await res.json().catch(() => ({}))) as { error?: string };
+          if (errBody.error) setSyncError(errBody.error);
+          setCloudWorkspaceStatus("error");
+          return;
+        }
+
+        const data = (await res.json()) as {
+          ok?: boolean;
+          projects?: ProjectWorkspace[];
+          projectMembers?: ProjectMemberRecord[];
+        };
+        if (!data.ok || !Array.isArray(data.projects)) {
+          setCloudWorkspaceStatus("error");
+          return;
+        }
+
+        const incomingProjects = data.projects.map((p) => ({
+          ...p,
+          buildings: p.buildings.map((b) => ({
+            ...b,
+            floors: dedupeBuildingFloors(b.floors),
+          })),
+        }));
+
+        // Preserve any already-pulled issues / lastSync on matching buildings so background refresh stays seamless
+        setProjects((prevProjects) => {
+          const prevBldMap = new Map<string, BuildingWorkspace>();
+          for (const pp of prevProjects) {
+            for (const pb of pp.buildings) {
+              prevBldMap.set(pb.id, pb);
+            }
+          }
+          return incomingProjects.map((np) => ({
+            ...np,
+            buildings: np.buildings.map((nb) => {
+              const prevBld = prevBldMap.get(nb.id);
+              if (!prevBld) return nb;
+              return {
+                ...nb,
+                issues: prevBld.issues.length > 0 ? prevBld.issues : nb.issues,
+                lastSync: prevBld.lastSync ?? nb.lastSync,
+                isImportedCoordinateMode:
+                  prevBld.isImportedCoordinateMode || nb.isImportedCoordinateMode,
+                federatedModels:
+                  nb.federatedModels.length > 0
+                    ? nb.federatedModels.map((nm) => {
+                        const prevMdl = prevBld.federatedModels.find(
+                          (pm) =>
+                            (pm.cloudId && pm.cloudId === nm.cloudId) ||
+                            pm.name.toLowerCase() === nm.name.toLowerCase()
+                        );
+                        return prevMdl
+                          ? {
+                              ...nm,
+                              visible: prevMdl.visible,
+                              elementCount: prevMdl.elementCount || nm.elementCount,
+                            }
+                          : nm;
+                      })
+                    : prevBld.federatedModels,
+              };
+            }),
+          }));
+        });
+
+        if (Array.isArray(data.projectMembers)) {
+          setProjectMembers(data.projectMembers);
+        }
+
+        // Apply URL deep-links once when first hydrated
+        const urlInit = initialUrlParamsRef.current;
+        if (!appliedUrlDeepLinkRef.current) {
+          appliedUrlDeepLinkRef.current = true;
+          const pProj = urlInit?.project;
+          const pBld = urlInit?.building;
+          const pTab = urlInit?.tab;
+          const resolvedProj =
+            (pProj ? incomingProjects.find((p) => p.id === pProj) : null) ??
+            incomingProjects[0] ??
+            null;
+          const resolvedBld =
+            (pBld ? resolvedProj?.buildings.find((b) => b.id === pBld) : null) ??
+            resolvedProj?.buildings[0] ??
+            null;
+          if (resolvedProj) setActiveProjectId(resolvedProj.id);
+          if (resolvedBld) setActiveBuildingId(resolvedBld.id);
+
+          if (pProj && pBld) {
+            setViewLevel("workspace");
+          } else if (pProj) {
+            setViewLevel("buildings");
+          }
+          if (pTab === "plan2d" || pTab === "schedule") {
+            setWsTab("view3d");
+          } else if (pTab && ["setup", "view3d", "report", "sync"].includes(pTab)) {
+            setWsTab(pTab as typeof wsTab);
+          }
+        }
+
+        setCloudLastSyncUtc(new Date().toISOString());
+        setCloudWorkspaceStatus("saved");
+      } catch {
+        setCloudWorkspaceStatus("error");
+      } finally {
+        cloudWorkspaceInFlightRef.current = false;
       }
-    } catch {
-      setLocalDbStatus("error");
-    }
-  }, [
-    isReadOnly,
-    projects,
-    projectMembers,
-    shareLinks,
-    superAdminEmails,
-    activeProjectId,
-    activeBuildingId,
-    floorId,
-    selectedIssueId,
-    viewLevel,
-    wsTab,
-    lang,
-  ]);
+    },
+    [supabaseReady]
+  );
 
-  useEffect(() => {
-    if (!localDbHydrated || isReadOnly) return;
-    setLocalDbStatus("saving");
-    const timer = window.setTimeout(() => {
-      void persistCurrentSnapshotNow();
-    }, 450);
-    return () => window.clearTimeout(timer);
-  }, [
-    localDbHydrated,
-    isReadOnly,
-    projects,
-    projectMembers,
-    shareLinks,
-    superAdminEmails,
-    activeProjectId,
-    activeBuildingId,
-    floorId,
-    selectedIssueId,
-    viewLevel,
-    wsTab,
-    lang,
-    persistCurrentSnapshotNow,
-  ]);
-
-  const handleResetLocalDb = async () => {
-    if (typeof window !== "undefined") {
-      const ok = window.confirm(
-        isTH
-          ? "ต้องการล้างข้อมูลที่บันทึกไว้ใน IndexedDB (โปรเจกต์ Issues และโมเดล 3D IFC) แล้วรีเซ็ตกลับเป็นข้อมูล Demo เริ่มต้นหรือไม่?"
-          : "Clear all local IndexedDB workspace data (projects, issues, cached 3D IFCs) and reset to Demo data?"
-      );
-      if (!ok) return;
-    }
+  const handleClear3dCacheOnly = useCallback(async () => {
     setLocalDbMenuOpen(false);
-    setUserMenuOpen(false);
-    await clearWorkspaceSnapshot();
     await clearAllCachedFrags();
-    setProjects(createInitialProjects());
-    setProjectMembers(createInitialProjectMembers(DEMO_PROJECT.id));
-    setShareLinks([
-      {
-        id: "sl-demo-1",
-        projectId: DEMO_PROJECT.id,
-        token: "hb02-view-demo",
-        label: "Weekly Coordination Review (Read-Only)",
-        expiresAtUtc: "2026-12-31T23:59:59Z",
-        isActive: true,
-      },
-    ]);
-    setSuperAdminEmails([...BUILTIN_SUPER_ADMIN_EMAILS]);
-    setActiveProjectId(DEMO_PROJECT.id);
-    setActiveBuildingId("bld-main");
-    setFloorId("__all__");
-    setSelectedIssueId(DEMO_ISSUES[0].id);
-    setViewLevel("hub");
-    setWsTab("view3d");
     setCachedModelCount(0);
-    setLocalDbStats(null);
-    setLocalDbStatus("idle");
-  };
+    showActionToast(
+      lang === "th"
+        ? "ล้างแคชโมเดล 3D ในเครื่องเรียบร้อย (ข้อมูลบน Cloud ยังอยู่ครบ)"
+        : "Cleared local 3D model cache (Cloud data unchanged)"
+    );
+  }, [lang, showActionToast]);
 
   // Hydrate Supabase Auth session + Option A Super Admin / Project Memberships
   useEffect(() => {
@@ -684,6 +571,7 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
               );
             }
             setAuthChecked(true);
+            void loadCloudWorkspaceNow(accessToken);
             return;
           }
         }
@@ -716,6 +604,7 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
           notifPrefs: profileMeta.notifPrefs,
         });
         setAuthChecked(true);
+        void loadCloudWorkspaceNow(accessToken);
       }
     };
 
@@ -731,7 +620,13 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
       cancelled = true;
       authSub.subscription.unsubscribe();
     };
-  }, [supabaseReady]);
+  }, [supabaseReady, loadCloudWorkspaceNow]);
+
+  useEffect(() => {
+    if (!supabaseReady && (authUser || isReadOnly)) {
+      void loadCloudWorkspaceNow(null);
+    }
+  }, [supabaseReady, authUser, isReadOnly, loadCloudWorkspaceNow]);
 
   const isTH = lang === "th";
 
@@ -773,6 +668,10 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
   ) => {
     const src = overrideProjList ?? projects;
     const p = src.find((x) => x.id === projId) ?? src[0];
+    if (!p) {
+      setViewLevel("hub");
+      return;
+    }
     const b = p.buildings.find((x) => x.id === bldId) ?? p.buildings[0];
     if (!b) {
       setActiveProjectId(p.id);
@@ -1137,7 +1036,7 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
         projectName: modelName,
         client: `${previewParse.summary.sourceHostApp} (.bimsync)`,
         status: "Active",
-        teamMembers: previewParse.teamMembers.length > 0 ? previewParse.teamMembers : DEMO_TEAM,
+        teamMembers: previewParse.teamMembers,
         createdAtUtc: new Date().toISOString(),
         updatedAtUtc: new Date().toISOString(),
         buildings: [
@@ -1165,8 +1064,9 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
     }
   };
 
-  const handleExportBimsync = async (projId = activeProject.id, bldId = activeBuilding?.id ?? "") => {
+  const handleExportBimsync = async (projId = activeProject?.id ?? "", bldId = activeBuilding?.id ?? "") => {
     const p = projects.find((x) => x.id === projId) ?? activeProject;
+    if (!p) return;
     const b = p.buildings.find((x) => x.id === bldId) ?? activeBuilding;
     if (!b) return;
     const bytes = await exportBimsyncArchive(
@@ -1606,7 +1506,76 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
     return () => clearInterval(id);
   }, [activeProject?.id, activeBuilding?.id, viewLevel]);
 
-  const handleCreateProject = (input: {
+  const persistProjectToCloud = useCallback(
+    async (
+      projId: string,
+      patch: {
+        projectCode?: string;
+        projectName?: string;
+        client?: string;
+        status?: ProjectWorkspace["status"];
+        teamMembers?: TeamMemberModel[];
+      }
+    ) => {
+      if (isReadOnly) return;
+      const tok = authAccessTokenRef.current;
+      if (supabaseReady && !tok) return;
+      setCloudWorkspaceStatus("saving");
+      try {
+        const res = await fetch("/api/projects", {
+          method: "PATCH",
+          headers: {
+            "Content-Type": "application/json",
+            ...(tok ? { Authorization: `Bearer ${tok}` } : {}),
+          },
+          body: JSON.stringify({ projectId: projId, ...patch }),
+        });
+        if (!res.ok) {
+          const errBody = (await res.json().catch(() => ({}))) as { error?: string };
+          if (errBody.error) setSyncError(errBody.error);
+          setCloudWorkspaceStatus("error");
+          return;
+        }
+        setCloudLastSyncUtc(new Date().toISOString());
+        setCloudWorkspaceStatus("saved");
+      } catch {
+        setCloudWorkspaceStatus("error");
+      }
+    },
+    [isReadOnly, supabaseReady]
+  );
+
+  const persistBuildingToCloud = useCallback(
+    async (projId: string, bldId: string, patch: BuildingMetadataPatch) => {
+      if (isReadOnly) return;
+      const tok = authAccessTokenRef.current;
+      if (supabaseReady && !tok) return;
+      setCloudWorkspaceStatus("saving");
+      try {
+        const res = await fetch("/api/buildings", {
+          method: "PATCH",
+          headers: {
+            "Content-Type": "application/json",
+            ...(tok ? { Authorization: `Bearer ${tok}` } : {}),
+          },
+          body: JSON.stringify({ projectId: projId, buildingId: bldId, ...patch }),
+        });
+        if (!res.ok) {
+          const errBody = (await res.json().catch(() => ({}))) as { error?: string };
+          if (errBody.error) setSyncError(errBody.error);
+          setCloudWorkspaceStatus("error");
+          return;
+        }
+        setCloudLastSyncUtc(new Date().toISOString());
+        setCloudWorkspaceStatus("saved");
+      } catch {
+        setCloudWorkspaceStatus("error");
+      }
+    },
+    [isReadOnly, supabaseReady]
+  );
+
+  const handleCreateProject = async (input: {
     projectCode: string;
     projectName: string;
     client: string;
@@ -1614,81 +1583,118 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
     openSelector: boolean;
   }) => {
     if (!canCreateProject(authUser) && !authUser?.isDemo) return;
-    const nowMs = Date.now();
-    const projId = `prj-${nowMs}`;
-    const firstBldId = `bld-${nowMs}`;
-    const draftBuilding: BuildingWorkspace = {
-      id: firstBldId,
-      buildingCode: "BLD-A",
-      buildingName: `${input.projectName} — Main`,
-      floors: [],
-      rooms: [],
-      issues: [],
-      federatedModels: [],
-      originOffset: DEFAULT_ORIGIN_OFFSET,
-      uploadedPlanUrl: null,
-      lastSync: null,
-      isImportedCoordinateMode: false,
-      setupState: {
-        coordinateMode: "Shared",
-        floorSourceMode: "auto_ifc",
-        step1Confirmed: false,
-        bimsyncSkipped: false,
-        launched: false,
-      },
-    };
-    const newProj: ProjectWorkspace = {
-      id: projId,
-      projectCode: input.projectCode,
-      projectName: input.projectName,
-      client: input.client,
-      status: input.status,
-      teamMembers: DEMO_TEAM,
-      createdAtUtc: new Date().toISOString(),
-      updatedAtUtc: new Date().toISOString(),
-      buildings: [draftBuilding],
-    };
-    const nextProjects = [newProj, ...projects];
-    setProjects(nextProjects);
-    if (authUser) {
-      setProjectMembers((prev) => [
-        ...prev,
-        {
-          id: `pm-${nowMs}`,
-          projectId: projId,
-          email: authUser.email,
-          displayName: authUser.displayName,
-          directoryRole: "Super Admin Creator",
-          providerHint: authUser.providerLabel,
-          role: "TeamAdmin",
-          status: "Active",
-          userId: authUser.id,
+    const tok = authAccessTokenRef.current;
+    if (supabaseReady && !tok) return;
+
+    setCloudWorkspaceStatus("saving");
+    try {
+      const res = await fetch("/api/projects", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          ...(tok ? { Authorization: `Bearer ${tok}` } : {}),
         },
-      ]);
-    }
-    if (input.openSelector) {
-      switchToBuilding(projId, firstBldId, "setup", nextProjects);
+        body: JSON.stringify({
+          projectCode: input.projectCode,
+          projectName: input.projectName,
+          client: input.client,
+          status: input.status,
+        }),
+      });
+      const data = (await res.json().catch(() => ({}))) as {
+        ok?: boolean;
+        error?: string;
+        project?: ProjectWorkspace;
+        creatorMember?: ProjectMemberRecord;
+      };
+      if (!res.ok || !data.ok || !data.project) {
+        setSyncError(
+          data.error ||
+            (isTH ? "สร้างโครงการบน Cloud ไม่สำเร็จ" : "Failed to create project on Cloud.")
+        );
+        setCloudWorkspaceStatus("error");
+        return;
+      }
+
+      const createdProj = data.project;
+      const firstBldId = createdProj.buildings[0]?.id ?? "";
+      const nextProjects = [createdProj, ...projects];
+      setProjects(nextProjects);
+      if (data.creatorMember) {
+        setProjectMembers((prev) => [...prev, data.creatorMember!]);
+      }
+      setCloudLastSyncUtc(new Date().toISOString());
+      setCloudWorkspaceStatus("saved");
+      showActionToast(
+        isTH
+          ? `สร้างโครงการ ${createdProj.projectCode} บน Cloud เรียบร้อย`
+          : `Created ${createdProj.projectCode} on Cloud`
+      );
+      if (input.openSelector && firstBldId) {
+        switchToBuilding(createdProj.id, firstBldId, "setup", nextProjects);
+      }
+    } catch {
+      setCloudWorkspaceStatus("error");
     }
   };
 
-  const handleDeleteProject = (projId: string) => {
+  const handleDeleteProject = async (projId: string) => {
     if (!canDeleteProject(authUser) && !authUser?.isDemo) return;
-    if (projects.length <= 1) return;
-    const remaining = projects.filter((p) => p.id !== projId);
-    setProjects(remaining);
-    if (activeProjectId === projId) {
-      setActiveProjectId(remaining[0].id);
-      setActiveBuildingId(remaining[0].buildings[0]?.id ?? "");
-      setViewLevel("hub");
+    const tok = authAccessTokenRef.current;
+    if (supabaseReady && !tok) return;
+
+    setCloudWorkspaceStatus("saving");
+    try {
+      const res = await fetch(`/api/projects?id=${encodeURIComponent(projId)}`, {
+        method: "DELETE",
+        headers: tok ? { Authorization: `Bearer ${tok}` } : undefined,
+      });
+      const data = (await res.json().catch(() => ({}))) as {
+        ok?: boolean;
+        error?: string;
+        deletedR2Count?: number;
+      };
+      if (!res.ok || !data.ok) {
+        setSyncError(
+          data.error ||
+            (isTH ? "ลบโครงการบน Cloud ไม่สำเร็จ" : "Failed to delete project on Cloud.")
+        );
+        setCloudWorkspaceStatus("error");
+        return;
+      }
+
+      const remaining = projects.filter((p) => p.id !== projId);
+      setProjects(remaining);
+      setProjectMembers((prev) => prev.filter((m) => m.projectId !== projId));
+      if (activeProjectId === projId) {
+        setActiveProjectId(remaining[0]?.id ?? "");
+        setActiveBuildingId(remaining[0]?.buildings[0]?.id ?? "");
+        setViewLevel("hub");
+      }
+      setCloudLastSyncUtc(new Date().toISOString());
+      setCloudWorkspaceStatus("saved");
+      showActionToast(
+        isTH
+          ? `ลบโครงการและไฟล์บน Cloud เรียบร้อย${data.deletedR2Count ? ` (${data.deletedR2Count} ไฟล์ R2)` : ""}`
+          : `Deleted project and Cloud assets`
+      );
+    } catch {
+      setCloudWorkspaceStatus("error");
     }
   };
 
   const handleSignOut = async () => {
     setUserMenuOpen(false);
+    setLocalDbMenuOpen(false);
     if (supabaseReady) {
       const supabase = createBrowserSupabase();
       if (supabase) await supabase.auth.signOut();
     }
+    seenCloudPackageIdsRef.current.clear();
+    setProjects([]);
+    setProjectMembers([]);
+    setActiveProjectId("");
+    setActiveBuildingId("");
     setAuthUser(null);
     setViewLevel("hub");
   };
@@ -1811,77 +1817,106 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
     setShareLinks((prev) => prev.filter((l) => l.id !== linkId));
   };
 
-  const handleAddBuilding = (
+  const handleAddBuilding = async (
     projId: string,
     input: { buildingCode: string; buildingName: string; floorCodes: string[]; openImmediately: boolean }
   ) => {
-    const bldId = `bld-${Date.now()}`;
-    const newBld: BuildingWorkspace = {
-      id: bldId,
-      buildingCode: input.buildingCode,
-      buildingName: input.buildingName,
-      floors: input.floorCodes.map((fc, idx) => ({
-        id: `fl-${bldId}-${idx + 1}`,
-        buildingId: bldId,
-        floorCode: fc,
-        floorName: fc,
-        viewerTrack: "ifc_frag",
-        modelAssetName: "",
-        revision: 1,
-      })),
-      rooms: [],
-      issues: [],
-      federatedModels: [],
-      originOffset: DEFAULT_ORIGIN_OFFSET,
-      uploadedPlanUrl: null,
-      lastSync: null,
-      isImportedCoordinateMode: false,
-      setupState: {
-        coordinateMode: "Shared",
-        floorSourceMode: "auto_ifc",
-        step1Confirmed: false,
-        bimsyncSkipped: false,
-        launched: false,
-      },
-    };
+    const tok = authAccessTokenRef.current;
+    if (supabaseReady && !tok) return;
 
-    const nextProjects = projects.map((p) =>
-      p.id !== projId
-        ? p
-        : { ...p, updatedAtUtc: new Date().toISOString(), buildings: [...p.buildings, newBld] }
-    );
-    setProjects(nextProjects);
-    if (input.openImmediately) {
-      switchToBuilding(projId, bldId, "setup", nextProjects);
-    }
-  };
-
-  const handleDeleteBuilding = (projId: string, bldId: string) => {
-    const nextProjects = projects.map((p) =>
-      p.id !== projId
-        ? p
-        : { ...p, updatedAtUtc: new Date().toISOString(), buildings: p.buildings.filter((b) => b.id !== bldId) }
-    );
-    setProjects(nextProjects);
-    if (activeBuildingId === bldId) {
-      const proj = nextProjects.find((p) => p.id === projId);
-      setActiveBuildingId(proj?.buildings[0]?.id ?? "");
-      if (viewLevel === "workspace") {
-        setViewLevel("buildings");
+    setCloudWorkspaceStatus("saving");
+    try {
+      const res = await fetch("/api/buildings", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          ...(tok ? { Authorization: `Bearer ${tok}` } : {}),
+        },
+        body: JSON.stringify({
+          projectId: projId,
+          buildingCode: input.buildingCode,
+          buildingName: input.buildingName,
+          floorCodes: input.floorCodes,
+        }),
+      });
+      const data = (await res.json().catch(() => ({}))) as {
+        ok?: boolean;
+        error?: string;
+        building?: BuildingWorkspace;
+      };
+      if (!res.ok || !data.ok || !data.building) {
+        setSyncError(
+          data.error ||
+            (isTH ? "เพิ่มอาคารบน Cloud ไม่สำเร็จ" : "Failed to create building on Cloud.")
+        );
+        setCloudWorkspaceStatus("error");
+        return;
       }
+
+      const newBld = data.building;
+      const nextProjects = projects.map((p) =>
+        p.id !== projId
+          ? p
+          : { ...p, updatedAtUtc: new Date().toISOString(), buildings: [...p.buildings, newBld] }
+      );
+      setProjects(nextProjects);
+      setCloudLastSyncUtc(new Date().toISOString());
+      setCloudWorkspaceStatus("saved");
+      if (input.openImmediately) {
+        switchToBuilding(projId, newBld.id, "setup", nextProjects);
+      }
+    } catch {
+      setCloudWorkspaceStatus("error");
     }
   };
 
-  const showActionToast = useCallback((msg: string) => {
-    setActionToast(msg);
-    if (toastTimerRef.current != null) {
-      window.clearTimeout(toastTimerRef.current);
+  const handleDeleteBuilding = async (projId: string, bldId: string) => {
+    const tok = authAccessTokenRef.current;
+    if (supabaseReady && !tok) return;
+
+    setCloudWorkspaceStatus("saving");
+    try {
+      const sp = new URLSearchParams({ projectId: projId, buildingId: bldId });
+      const res = await fetch(`/api/buildings?${sp.toString()}`, {
+        method: "DELETE",
+        headers: tok ? { Authorization: `Bearer ${tok}` } : undefined,
+      });
+      const data = (await res.json().catch(() => ({}))) as {
+        ok?: boolean;
+        error?: string;
+        deletedR2Count?: number;
+      };
+      if (!res.ok || !data.ok) {
+        setSyncError(
+          data.error ||
+            (isTH ? "ลบอาคารบน Cloud ไม่สำเร็จ" : "Failed to delete building on Cloud.")
+        );
+        setCloudWorkspaceStatus("error");
+        return;
+      }
+
+      const nextProjects = projects.map((p) =>
+        p.id !== projId
+          ? p
+          : { ...p, updatedAtUtc: new Date().toISOString(), buildings: p.buildings.filter((b) => b.id !== bldId) }
+      );
+      setProjects(nextProjects);
+      if (activeBuildingId === bldId) {
+        const proj = nextProjects.find((p) => p.id === projId);
+        setActiveBuildingId(proj?.buildings[0]?.id ?? "");
+        if (viewLevel === "workspace") {
+          setViewLevel("buildings");
+        }
+      }
+      setCloudLastSyncUtc(new Date().toISOString());
+      setCloudWorkspaceStatus("saved");
+      showActionToast(
+        isTH ? "ลบอาคารและไฟล์บน Cloud เรียบร้อย" : "Deleted building and Cloud files"
+      );
+    } catch {
+      setCloudWorkspaceStatus("error");
     }
-    toastTimerRef.current = window.setTimeout(() => {
-      setActionToast(null);
-      toastTimerRef.current = null;
-    }, 2200);
-  }, []);
+  };
 
   useEffect(() => {
     if (!quickGallery) return;
@@ -1942,7 +1977,7 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
   );
 
   const handleAttachAfter = (issueId: string, dataUrl?: string) => {
-    if (!activeBuilding) return;
+    if (!activeProject || !activeBuilding) return;
     const target = activeBuilding.issues.find((iss) => iss.id === issueId);
     if (
       !canAttachOrReplyOnWeb({
@@ -2000,7 +2035,7 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
   };
 
   const handleChangeIssueStatus = (issueId: string, nextStatus: IssueStatus) => {
-    if (!activeBuilding) return;
+    if (!activeProject || !activeBuilding) return;
     const target = activeBuilding.issues.find((iss) => iss.id === issueId);
     if (
       !target ||
@@ -2054,7 +2089,7 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
   };
 
   const handleSetImageRole = (issueId: string, imageId: string, role: ImageRole) => {
-    if (!activeBuilding) return;
+    if (!activeProject || !activeBuilding) return;
     const target = activeBuilding.issues.find((iss) => iss.id === issueId);
     if (
       !canAttachOrReplyOnWeb({
@@ -2106,7 +2141,7 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
   };
 
   const handleDeleteImage = (issueId: string, imageId: string) => {
-    if (!activeBuilding) return;
+    if (!activeProject || !activeBuilding) return;
     const target = activeBuilding.issues.find((iss) => iss.id === issueId);
     if (
       !canAttachOrReplyOnWeb({
@@ -2157,7 +2192,7 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
   };
 
   const handlePostComment = (issueId: string, body: string) => {
-    if (!activeBuilding) return;
+    if (!activeProject || !activeBuilding) return;
     const target = activeBuilding.issues.find((iss) => iss.id === issueId);
     if (
       !canAttachOrReplyOnWeb({
@@ -2206,12 +2241,18 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
     gridAxes: IfcGridAxisLine[];
     storeys: IfcStoreyInfo[];
   }) => {
-    if (!activeBuilding) return;
+    if (!activeProject || !activeBuilding) return;
+    const nextGrids = meta.gridAxes.length > 0 ? meta.gridAxes : activeBuilding.ifcGridAxes;
+    const nextStoreys = meta.storeys.length > 0 ? meta.storeys : activeBuilding.ifcStoreys;
     updateBuilding(activeProject.id, activeBuilding.id, (b) => ({
       ...b,
-      ifcGridAxes: meta.gridAxes.length > 0 ? meta.gridAxes : b.ifcGridAxes,
-      ifcStoreys: meta.storeys.length > 0 ? meta.storeys : b.ifcStoreys,
+      ifcGridAxes: nextGrids,
+      ifcStoreys: nextStoreys,
     }));
+    void persistBuildingToCloud(activeProject.id, activeBuilding.id, {
+      ...(nextGrids ? { ifcGridAxes: nextGrids } : {}),
+      ...(nextStoreys ? { ifcStoreys: nextStoreys } : {}),
+    });
   };
 
   const handleWizardUpdateStep1 = (patch: {
@@ -2221,7 +2262,15 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
     floorSourceMode: "auto_ifc" | "manual";
     step1Confirmed: boolean;
   }) => {
-    if (!activeBuilding || effectiveReadOnly) return;
+    if (!activeProject || !activeBuilding || effectiveReadOnly) return;
+    const nextSetupState = {
+      coordinateMode: patch.coordinateMode,
+      floorSourceMode: patch.floorSourceMode,
+      step1Confirmed: patch.step1Confirmed,
+      bimsyncSkipped: activeBuilding.setupState?.bimsyncSkipped ?? false,
+      launched: activeBuilding.setupState?.launched ?? false,
+      completedAtUtc: activeBuilding.setupState?.completedAtUtc,
+    };
     updateBuilding(activeProject.id, activeBuilding.id, (b) => ({
       ...b,
       buildingCode: patch.buildingCode,
@@ -2241,60 +2290,97 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
               },
             ]
           : b.floors,
-      setupState: {
-        coordinateMode: patch.coordinateMode,
-        floorSourceMode: patch.floorSourceMode,
-        step1Confirmed: patch.step1Confirmed,
-        bimsyncSkipped: b.setupState?.bimsyncSkipped ?? false,
-        launched: b.setupState?.launched ?? false,
-        completedAtUtc: b.setupState?.completedAtUtc,
-      },
+      setupState: nextSetupState,
     }));
+    void persistBuildingToCloud(activeProject.id, activeBuilding.id, {
+      buildingCode: patch.buildingCode,
+      buildingName: patch.buildingName,
+      setupState: nextSetupState,
+    });
   };
 
-  const handleWizardApplyIfcPreflight = (
+  const handleWizardApplyIfcPreflight = async (
     res: IfcPreflightResult,
-    floorSourceMode: "auto_ifc" | "manual"
+    floorSourceMode: "auto_ifc" | "manual",
+    sourceFile?: File,
+    onProgress?: (p: CloudUploadProgress) => void
   ) => {
-    if (!activeBuilding || effectiveReadOnly) return;
-    updateBuilding(activeProject.id, activeBuilding.id, (b) => {
+    if (!activeProject || !activeBuilding || effectiveReadOnly) return;
+    const pId = activeProject.id;
+    const bId = activeBuilding.id;
+
+    let committedCloudModel: {
+      id?: string;
+      storageKey: string;
+      downloadUrl?: string;
+      updatedAtUtc: string;
+      versionTag: string;
+      discipline?: string;
+    } | null = null;
+
+    if (sourceFile) {
+      committedCloudModel = await handlePublishModelToCloudR2(
+        sourceFile,
+        {
+          modelId: res.model.id,
+          fileName: res.model.name,
+          discipline: res.model.discipline,
+          versionTag: res.model.versionTag,
+          sourceKind: res.model.sourceKind === "bimfrag" ? "bimfrag" : "ifc",
+          fileHash: res.model.fileHash,
+        },
+        { projectId: pId, buildingId: bId, onProgress }
+      );
+    }
+
+    // Compute updated metadata deterministically for both state & Supabase persistence
+    const existingGrids = activeBuilding.ifcGridAxes ?? [];
+    const seenGridTags = new Set(existingGrids.map((g) => `${g.tag}|${g.p1.x},${g.p1.y}`));
+    const mergedGrids = [
+      ...existingGrids,
+      ...res.gridAxes.filter((g) => !seenGridTags.has(`${g.tag}|${g.p1.x},${g.p1.y}`)),
+    ];
+
+    const existingStoreys = activeBuilding.ifcStoreys ?? [];
+    const seenStoreyNames = new Set(existingStoreys.map((s) => s.name.toLowerCase()));
+    const mergedStoreys = [
+      ...existingStoreys,
+      ...res.storeys.filter((s) => !seenStoreyNames.has(s.name.toLowerCase())),
+    ].sort((a, z) => a.elevationMeters - z.elevationMeters);
+
+    let nextBounds = activeBuilding.ifcBoundsMeters;
+    if (res.boundsMeters) {
+      nextBounds = nextBounds
+        ? {
+            minX: Math.min(nextBounds.minX, res.boundsMeters.minX),
+            maxX: Math.max(nextBounds.maxX, res.boundsMeters.maxX),
+            minY: Math.min(nextBounds.minY, res.boundsMeters.minY),
+            maxY: Math.max(nextBounds.maxY, res.boundsMeters.maxY),
+            minZ: Math.min(nextBounds.minZ, res.boundsMeters.minZ),
+            maxZ: Math.max(nextBounds.maxZ, res.boundsMeters.maxZ),
+          }
+        : res.boundsMeters;
+    }
+    const nextMeshCount = (activeBuilding.ifcMeshCount ?? 0) + res.meshCount;
+
+    const mergedModel: FederatedModelEntry = committedCloudModel
+      ? {
+          ...res.model,
+          cloudId: committedCloudModel.id ?? res.model.cloudId,
+          r2Key: committedCloudModel.storageKey,
+          downloadUrl: committedCloudModel.downloadUrl,
+          versionTag: committedCloudModel.versionTag ?? res.model.versionTag,
+          discipline: committedCloudModel.discipline ?? res.model.discipline,
+          updatedAtUtc: committedCloudModel.updatedAtUtc,
+        }
+      : res.model;
+
+    updateBuilding(pId, bId, (b) => {
       const nextModels = [
-        ...b.federatedModels.filter((m) => m.sourceKind !== "demo" && m.id !== res.model.id),
-        res.model,
+        ...b.federatedModels.filter((m) => m.sourceKind !== "demo" && m.id !== mergedModel.id),
+        mergedModel,
       ];
 
-      // Merge grid axes safely by id/tag
-      const existingGrids = b.ifcGridAxes ?? [];
-      const seenGridTags = new Set(existingGrids.map((g) => `${g.tag}|${g.p1.x},${g.p1.y}`));
-      const mergedGrids = [
-        ...existingGrids,
-        ...res.gridAxes.filter((g) => !seenGridTags.has(`${g.tag}|${g.p1.x},${g.p1.y}`)),
-      ];
-
-      // Merge storeys
-      const existingStoreys = b.ifcStoreys ?? [];
-      const seenStoreyNames = new Set(existingStoreys.map((s) => s.name.toLowerCase()));
-      const mergedStoreys = [
-        ...existingStoreys,
-        ...res.storeys.filter((s) => !seenStoreyNames.has(s.name.toLowerCase())),
-      ].sort((a, z) => a.elevationMeters - z.elevationMeters);
-
-      // Union bounds in BIM meters
-      let nextBounds = b.ifcBoundsMeters;
-      if (res.boundsMeters) {
-        nextBounds = nextBounds
-          ? {
-              minX: Math.min(nextBounds.minX, res.boundsMeters.minX),
-              maxX: Math.max(nextBounds.maxX, res.boundsMeters.maxX),
-              minY: Math.min(nextBounds.minY, res.boundsMeters.minY),
-              maxY: Math.max(nextBounds.maxY, res.boundsMeters.maxY),
-              minZ: Math.min(nextBounds.minZ, res.boundsMeters.minZ),
-              maxZ: Math.max(nextBounds.maxZ, res.boundsMeters.maxZ),
-            }
-          : res.boundsMeters;
-      }
-
-      // Sync floors safely if floorSourceMode === "auto_ifc"
       let nextFloors = b.floors;
       if (floorSourceMode === "auto_ifc" && mergedStoreys.length > 0) {
         const preservedFloors = b.floors.filter(
@@ -2314,7 +2400,7 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
             floorName: st.name,
             elevationMeters: st.elevationMeters,
             viewerTrack: "ifc_frag" as const,
-            modelAssetName: res.model.name,
+            modelAssetName: mergedModel.name,
           }));
         nextFloors = dedupeBuildingFloors([...preservedFloors, ...generatedFromIfc]);
       }
@@ -2327,7 +2413,7 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
             floorName: "Level 01",
             elevationMeters: 0,
             viewerTrack: "ifc_frag" as const,
-            modelAssetName: res.model.name,
+            modelAssetName: mergedModel.name,
           },
         ];
       }
@@ -2338,16 +2424,35 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
         ifcGridAxes: mergedGrids,
         ifcStoreys: mergedStoreys,
         ifcBoundsMeters: nextBounds,
-        ifcMeshCount: (b.ifcMeshCount ?? 0) + res.meshCount,
+        ifcMeshCount: nextMeshCount,
         ifcUnitLabel: res.unitLabel,
         floors: nextFloors,
       };
     });
+
+    const totalSize = sourceFile?.size ?? res.model.sizeBytes;
+    onProgress?.({
+      stage: "saving",
+      loadedBytes: totalSize,
+      totalBytes: totalSize,
+      percent: 100,
+    });
+    await persistBuildingToCloud(pId, bId, {
+      ifcGridAxes: mergedGrids,
+      ifcStoreys: mergedStoreys,
+      ifcBoundsMeters: nextBounds ?? null,
+      ifcMeshCount: nextMeshCount,
+      ifcUnitLabel: res.unitLabel,
+    });
   };
 
-  const handleWizardRemoveIfcModels = () => {
-    if (!activeBuilding || effectiveReadOnly) return;
-    updateBuilding(activeProject.id, activeBuilding.id, (b) => ({
+  const handleWizardRemoveIfcModels = async () => {
+    if (!activeProject || !activeBuilding || effectiveReadOnly) return;
+    const pId = activeProject.id;
+    const bId = activeBuilding.id;
+    const existingModels = activeBuilding.federatedModels.filter((m) => m.sourceKind !== "demo");
+
+    updateBuilding(pId, bId, (b) => ({
       ...b,
       federatedModels: [],
       ifcGridAxes: [],
@@ -2356,59 +2461,112 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
       ifcMeshCount: 0,
       ifcUnitLabel: undefined,
     }));
+
+    const tok = authAccessTokenRef.current;
+    const authHdrs: Record<string, string> = tok ? { Authorization: `Bearer ${tok}` } : {};
+    await Promise.all(
+      existingModels.map(async (m) => {
+        try {
+          const sp = m.cloudId
+            ? new URLSearchParams({ id: m.cloudId })
+            : new URLSearchParams({ projectId: pId, buildingId: bId, fileName: m.name });
+          await fetch(`/api/cloud-models?${sp.toString()}`, {
+            method: "DELETE",
+            headers: authHdrs,
+          });
+        } catch {
+          // ignore individual network failure
+        }
+      })
+    );
+
+    await persistBuildingToCloud(pId, bId, {
+      ifcGridAxes: [],
+      ifcStoreys: [],
+      ifcBoundsMeters: null,
+      ifcMeshCount: 0,
+      ifcUnitLabel: "",
+    });
   };
 
   const handleWizardApplyBimsyncImport = (parsed: ParsedBimsyncPackage) => {
-    if (!activeBuilding || effectiveReadOnly) return;
-    updateBuilding(activeProject.id, activeBuilding.id, (b) => ({
-      ...b,
-      issues: mergeImportedIssues(b.issues, parsed.issues, parsed.deletedIssueIds),
+    if (!activeProject || !activeBuilding || effectiveReadOnly) return;
+    const p = activeProject;
+    const b = activeBuilding;
+    const nextIssues = mergeImportedIssues(b.issues, parsed.issues, parsed.deletedIssueIds);
+    const nextSetupState = {
+      coordinateMode: b.setupState?.coordinateMode ?? parsed.summary.coordinateMode,
+      floorSourceMode: b.setupState?.floorSourceMode ?? ("auto_ifc" as const),
+      step1Confirmed: b.setupState?.step1Confirmed ?? true,
+      bimsyncSkipped: false,
+      launched: b.setupState?.launched ?? false,
+      completedAtUtc: b.setupState?.completedAtUtc,
+    };
+
+    updateBuilding(p.id, b.id, (cur) => ({
+      ...cur,
+      issues: nextIssues,
       lastSync: parsed.summary,
       isImportedCoordinateMode: true,
-      setupState: {
-        coordinateMode: b.setupState?.coordinateMode ?? parsed.summary.coordinateMode,
-        floorSourceMode: b.setupState?.floorSourceMode ?? "auto_ifc",
-        step1Confirmed: b.setupState?.step1Confirmed ?? true,
-        bimsyncSkipped: false,
-        launched: b.setupState?.launched ?? false,
-        completedAtUtc: b.setupState?.completedAtUtc,
-      },
+      setupState: nextSetupState,
     }));
     if (parsed.teamMembers.length > 0) {
-      updateProject(activeProject.id, (p) => ({ ...p, teamMembers: parsed.teamMembers }));
+      updateProject(p.id, (proj) => ({ ...proj, teamMembers: parsed.teamMembers }));
+      void persistProjectToCloud(p.id, { teamMembers: parsed.teamMembers });
     }
     setFloorId("__all__");
+
+    void persistBuildingToCloud(p.id, b.id, { setupState: nextSetupState });
+    void pushWebUpdatesToCloud(
+      p,
+      {
+        ...b,
+        issues: nextIssues,
+        lastSync: parsed.summary,
+        isImportedCoordinateMode: true,
+        setupState: nextSetupState,
+      },
+      `Setup Wizard imported ${parsed.summary.issueCount} issue(s) from ${parsed.summary.sourceModelName}`
+    );
   };
 
   const handleWizardSetBimsyncSkipped = (skipped: boolean) => {
-    if (!activeBuilding || effectiveReadOnly) return;
+    if (!activeProject || !activeBuilding || effectiveReadOnly) return;
+    const nextSetupState = {
+      coordinateMode: activeBuilding.setupState?.coordinateMode ?? ("Shared" as const),
+      floorSourceMode: activeBuilding.setupState?.floorSourceMode ?? ("auto_ifc" as const),
+      step1Confirmed: activeBuilding.setupState?.step1Confirmed ?? true,
+      bimsyncSkipped: skipped,
+      launched: activeBuilding.setupState?.launched ?? false,
+      completedAtUtc: activeBuilding.setupState?.completedAtUtc,
+    };
     updateBuilding(activeProject.id, activeBuilding.id, (b) => ({
       ...b,
-      setupState: {
-        coordinateMode: b.setupState?.coordinateMode ?? "Shared",
-        floorSourceMode: b.setupState?.floorSourceMode ?? "auto_ifc",
-        step1Confirmed: b.setupState?.step1Confirmed ?? true,
-        bimsyncSkipped: skipped,
-        launched: b.setupState?.launched ?? false,
-        completedAtUtc: b.setupState?.completedAtUtc,
-      },
+      setupState: nextSetupState,
     }));
+    void persistBuildingToCloud(activeProject.id, activeBuilding.id, {
+      setupState: nextSetupState,
+    });
   };
 
   const handleWizardLaunchWorkspace = () => {
-    if (!activeBuilding) return;
+    if (!activeProject || !activeBuilding) return;
+    const nextSetupState = {
+      coordinateMode: activeBuilding.setupState?.coordinateMode ?? ("Shared" as const),
+      floorSourceMode: activeBuilding.setupState?.floorSourceMode ?? ("auto_ifc" as const),
+      step1Confirmed: true,
+      bimsyncSkipped: activeBuilding.setupState?.bimsyncSkipped ?? false,
+      launched: true,
+      completedAtUtc: new Date().toISOString(),
+    };
     updateBuilding(activeProject.id, activeBuilding.id, (b) => ({
       ...b,
       isImportedCoordinateMode: b.issues.length > 0,
-      setupState: {
-        coordinateMode: b.setupState?.coordinateMode ?? "Shared",
-        floorSourceMode: b.setupState?.floorSourceMode ?? "auto_ifc",
-        step1Confirmed: true,
-        bimsyncSkipped: b.setupState?.bimsyncSkipped ?? false,
-        launched: true,
-        completedAtUtc: new Date().toISOString(),
-      },
+      setupState: nextSetupState,
     }));
+    void persistBuildingToCloud(activeProject.id, activeBuilding.id, {
+      setupState: nextSetupState,
+    });
     setFloorId("__all__");
     setSelectedIssueId(activeBuilding.issues[0]?.id ?? "");
     setWsTab("view3d");
@@ -2419,7 +2577,7 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
     _entries: IfcElementIndexEntry[],
     replaceModelId?: string
   ) => {
-    if (!activeBuilding) return;
+    if (!activeProject || !activeBuilding) return;
     updateBuilding(activeProject.id, activeBuilding.id, (b) => {
       const cleaned = b.federatedModels.filter((m) => m.id !== "demo-federated");
       if (replaceModelId) {
@@ -2507,30 +2665,44 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
         fileHash: string;
         replaceModelId?: string;
         replaceFileName?: string;
+      },
+      options?: {
+        projectId?: string;
+        buildingId?: string;
+        onProgress?: (p: CloudUploadProgress) => void;
       }
     ) => {
-      const p = activeProject;
-      const b = activeBuilding;
-      if (!p || !b || effectiveReadOnly || !effectiveCanManageBuildings) return;
-      if (!supabaseReady && !authAccessTokenRef.current) return;
+      const targetProjId = options?.projectId || activeProject?.id || "";
+      const targetBldId = options?.buildingId || activeBuilding?.id || "";
+      if (!targetProjId || !targetBldId || effectiveReadOnly || !effectiveCanManageBuildings) {
+        return null;
+      }
+      if (!supabaseReady && !authAccessTokenRef.current) return null;
       const authHdrs: Record<string, string> = authAccessTokenRef.current
         ? { Authorization: `Bearer ${authAccessTokenRef.current}` }
         : {};
+
+      options?.onProgress?.({
+        stage: "presign",
+        loadedBytes: 0,
+        totalBytes: file.size,
+        percent: 0,
+      });
 
       const preRes = await fetch("/api/cloud-models", {
         method: "POST",
         headers: { "Content-Type": "application/json", ...authHdrs },
         body: JSON.stringify({
           action: "presign",
-          projectId: p.id,
-          buildingId: b.id,
+          projectId: targetProjId,
+          buildingId: targetBldId,
           fileName: meta.fileName,
         }),
       });
       if (!preRes.ok) {
         if (preRes.status === 503) {
-          // R2 storage not configured on server; local IndexedDB model stays active
-          return;
+          // R2 storage not configured on server; skip R2 presign cleanly
+          return null;
         }
         const preErr = (await preRes.json().catch(() => ({}))) as { error?: string };
         throw new Error(preErr.error || `Model presign failed (HTTP ${preRes.status})`);
@@ -2545,9 +2717,13 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
         throw new Error("Server did not return a valid R2 upload URL.");
       }
 
-      const putRes = await fetch(preData.uploadUrl, {
-        method: "PUT",
-        body: file,
+      const putRes = await uploadFileToPresignedUrl(preData.uploadUrl, file, (p) => {
+        options?.onProgress?.({
+          stage: "uploading",
+          loadedBytes: p.loadedBytes,
+          totalBytes: p.totalBytes,
+          percent: p.percent,
+        });
       });
       if (!putRes.ok) {
         const msg = isTH
@@ -2557,14 +2733,21 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
         throw new Error(msg);
       }
 
+      options?.onProgress?.({
+        stage: "saving",
+        loadedBytes: file.size,
+        totalBytes: file.size,
+        percent: 100,
+      });
+
       const commitRes = await fetch("/api/cloud-models", {
         method: "POST",
         headers: { "Content-Type": "application/json", ...authHdrs },
         body: JSON.stringify({
           action: "commit",
           id: meta.modelId,
-          projectId: p.id,
-          buildingId: b.id,
+          projectId: targetProjId,
+          buildingId: targetBldId,
           fileName: meta.fileName,
           discipline: meta.discipline,
           sourceKind: meta.sourceKind,
@@ -2593,7 +2776,7 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
           discipline?: string;
         };
       };
-      updateBuilding(p.id, b.id, (curBld) => ({
+      updateBuilding(targetProjId, targetBldId, (curBld) => ({
         ...curBld,
         federatedModels: curBld.federatedModels.map((m) =>
           m.id === meta.modelId || m.name.toLowerCase() === meta.fileName.toLowerCase()
@@ -2614,6 +2797,7 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
           ? `อัปโหลด ${meta.fileName} ขึ้น Cloudflare R2 แล้ว (ทีมจะซิงก์อัตโนมัติ)`
           : `Uploaded ${meta.fileName} to Cloudflare R2`
       );
+      return committed.model ?? null;
     },
     [
       activeProject,
@@ -2628,8 +2812,8 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
     ]
   );
 
-  const handleCopyShareLink = (projId = activeProject.id, bldId?: string) => {
-    if (typeof window === "undefined") return;
+  const handleCopyShareLink = (projId = activeProject?.id ?? "", bldId?: string) => {
+    if (typeof window === "undefined" || !projId) return;
     const url = new URL(window.location.href);
     url.searchParams.set("project", projId);
     if (bldId) {
@@ -2642,7 +2826,11 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
     void navigator.clipboard?.writeText(url.toString());
   };
 
-  const effectiveLevel = viewLevel === "workspace" && !activeBuilding ? "buildings" : viewLevel;
+  const effectiveLevel = !activeProject
+    ? "hub"
+    : viewLevel === "workspace" && !activeBuilding
+      ? "buildings"
+      : viewLevel;
 
   if (!isReadOnly && supabaseReady && !authChecked) {
     return (
@@ -2775,7 +2963,7 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
             </span>
           )}
 
-          {effectiveLevel === "buildings" && (
+          {effectiveLevel === "buildings" && activeProject && (
             <nav className="flex flex-wrap items-center gap-1 text-xs">
               <button
                 type="button"
@@ -2791,7 +2979,7 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
             </nav>
           )}
 
-          {effectiveLevel === "workspace" && activeBuilding && (
+          {effectiveLevel === "workspace" && activeProject && activeBuilding && (
             <>
               <div className="relative">
                 <button
@@ -2994,51 +3182,58 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
               <Eye className="h-3.5 w-3.5" strokeWidth={2} />
               <span>Read-Only</span>
             </span>
-          ) : supabaseReady ? (
-            <button
-              type="button"
-              onClick={() => void pullCloudUpdatesNow({ silent: false })}
-              title={isTH ? "Supabase Cloud เชื่อมต่อแล้ว — คลิกเพื่อดึงข้อมูลล่าสุด" : "Supabase Live — Click to pull latest"}
-              className="inline-flex h-8 items-center gap-1.5 rounded-full border border-bim-success/30 bg-bim-successSoft px-2.5 text-[11px] font-bold text-bim-success hover:brightness-95"
-            >
-              <span className="h-2 w-2 rounded-full bg-bim-success" />
-              <span className="hidden sm:inline">{cloudSyncBusy ? "Syncing..." : "Cloud Live"}</span>
-            </button>
           ) : (
             <div className="relative">
               <button
                 type="button"
-                onClick={() => toggleHeaderPopover("localdb")}
-                className={`flex h-8 items-center gap-1.5 rounded-full border px-2.5 text-[11px] font-bold transition-colors ${
-                  localDbStatus === "error"
+                onClick={() => {
+                  if (!localDbMenuOpen) {
+                    void listCachedFrags()
+                      .then((frags) => setCachedModelCount(frags.length))
+                      .catch(() => {});
+                  }
+                  toggleHeaderPopover("localdb");
+                }}
+                className={`flex h-8 cursor-pointer items-center gap-1.5 rounded-full border px-2.5 text-[11px] font-bold transition-colors ${
+                  cloudWorkspaceStatus === "error"
                     ? "border-bim-danger/40 bg-bim-dangerSoft text-bim-danger"
-                    : localDbStatus === "saved"
-                      ? "border-bim-success/30 bg-bim-successSoft text-bim-success"
-                      : "border-bim-info/30 bg-bim-infoSoft text-bim-info"
+                    : "border-bim-success/30 bg-bim-successSoft text-bim-success hover:brightness-95"
                 }`}
-                title={isTH ? "สถานะ Cloud Sync & IndexedDB (คลิกดูรายละเอียด)" : "Cloud Sync & Local DB Status"}
+                title={
+                  isTH
+                    ? "สถานะ Cloud Storage (Supabase + Cloudflare R2) — คลิกเพื่อดูรายละเอียด"
+                    : "Cloud Storage Status (Supabase + Cloudflare R2)"
+                }
               >
                 <span
                   className={`h-2 w-2 rounded-full ${
-                    localDbStatus === "error"
+                    cloudWorkspaceStatus === "error"
                       ? "bg-bim-danger"
-                      : localDbStatus === "saving" || cloudSyncBusy
+                      : cloudWorkspaceStatus === "loading" ||
+                          cloudWorkspaceStatus === "saving" ||
+                          cloudSyncBusy
                         ? "bg-bim-brand"
                         : "bg-bim-success"
                   }`}
                 />
                 <span className="hidden sm:inline">
-                  {cloudSyncBusy || localDbStatus === "saving"
+                  {cloudWorkspaceStatus === "saving" || cloudSyncBusy
                     ? isTH
-                      ? "กำลังบันทึก..."
+                      ? "กำลังซิงก์..."
                       : "Syncing..."
-                    : localDbStatus === "error"
+                    : cloudWorkspaceStatus === "loading"
                       ? isTH
-                        ? "มีข้อผิดพลาด"
-                        : "Error"
-                      : isTH
-                        ? "Cloud พร้อม"
-                        : "Ready"}
+                        ? "กำลังโหลด Cloud..."
+                        : "Loading..."
+                      : cloudWorkspaceStatus === "error"
+                        ? isTH
+                          ? "Cloud Error"
+                          : "Cloud Error"
+                        : supabaseReady
+                          ? "Cloud Live"
+                          : isTH
+                            ? "Cloud พร้อม"
+                            : "Cloud Ready"}
                 </span>
               </button>
 
@@ -3046,12 +3241,12 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
                 <div className="absolute right-0 top-9 z-40 w-72 overflow-hidden rounded-lg border border-bim-lineStrong bg-bim-surface shadow-lg">
                   <div className="flex items-center justify-between border-b border-bim-line bg-bim-surfaceAlt px-3 py-2">
                     <div className="text-xs font-bold text-bim-ink">
-                      {isTH ? "Cloud Sync & Local Cache" : "Cloud Sync & Local Cache"}
+                      {isTH ? "Cloud Storage (Supabase + R2)" : "Cloud Storage (Supabase + R2)"}
                     </div>
                     <button
                       type="button"
                       onClick={() => setLocalDbMenuOpen(false)}
-                      className="rounded px-1.5 text-xs font-bold text-bim-ink3 hover:bg-bim-neutralSoft hover:text-bim-ink"
+                      className="cursor-pointer rounded px-1.5 text-xs font-bold text-bim-ink3 hover:bg-bim-neutralSoft hover:text-bim-ink"
                     >
                       ✕
                     </button>
@@ -3059,85 +3254,79 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
                   <div className="space-y-2 p-3 text-[11px]">
                     <div className="rounded border border-bim-line bg-bim-surfaceAlt p-2 text-[10.5px] text-bim-ink2">
                       <div>
-                        Cloud Sync:{" "}
+                        Database:{" "}
                         <b className="text-bim-ink">
-                          {lastCloudPullUtc
-                            ? `Pull ${new Date(lastCloudPullUtc).toLocaleTimeString()}`
-                            : isTH
-                              ? "พร้อมเชื่อมต่อ"
-                              : "Ready"}
+                          {supabaseReady ? "Supabase Cloud (100%)" : "Local Cloud Dev Store"}
                         </b>
                       </div>
                       <div>
-                        DB: <code className="font-semibold text-bim-ink">bim-unified-local-db</code>
+                        3D &amp; .bimsync:{" "}
+                        <b className="text-bim-ink">Cloudflare R2 + Presigned URL</b>
                       </div>
                       <div>
-                        3D Cache: <code className="font-semibold text-bim-ink">bim-frag-cache</code>
+                        3D Read-Only Cache:{" "}
+                        <code className="font-semibold text-bim-ink">bim-frag-cache</code>
                       </div>
                     </div>
                     <div className="grid grid-cols-2 gap-1.5 text-bim-ink2">
                       <div className="rounded border border-bim-line bg-bim-surface px-2 py-1">
                         <div className="text-[9.5px] text-bim-ink3">Projects / Buildings</div>
                         <div className="font-bold text-bim-ink">
-                          {localDbStats?.projectCount ?? projects.length} /{" "}
-                          {localDbStats?.buildingCount ??
-                            projects.reduce((s, p) => s + p.buildings.length, 0)}
+                          {projects.length} /{" "}
+                          {projects.reduce((s, p) => s + p.buildings.length, 0)}
                         </div>
                       </div>
                       <div className="rounded border border-bim-line bg-bim-surface px-2 py-1">
                         <div className="text-[9.5px] text-bim-ink3">BIM Issues</div>
                         <div className="font-bold text-bim-ink">
-                          {localDbStats?.issueCount ??
-                            projects.reduce(
-                              (s, p) => s + p.buildings.reduce((sb, b) => sb + b.issues.length, 0),
-                              0
-                            )}
+                          {projects.reduce(
+                            (s, p) => s + p.buildings.reduce((sb, b) => sb + b.issues.length, 0),
+                            0
+                          )}
                         </div>
                       </div>
                       <div className="rounded border border-bim-line bg-bim-surface px-2 py-1">
                         <div className="text-[9.5px] text-bim-ink3">
-                          {isTH ? "โมเดล 3D IFC แคช" : "Cached 3D IFCs"}
+                          {isTH ? "แคช 3D (.ifc) ในเครื่อง" : "3D IFC Cache"}
                         </div>
                         <div className="font-bold text-bim-ink">{cachedModelCount}</div>
                       </div>
                       <div className="rounded border border-bim-line bg-bim-surface px-2 py-1">
                         <div className="text-[9.5px] text-bim-ink3">
-                          {isTH ? "ขนาด Snapshot" : "Snapshot Size"}
+                          {isTH ? "ซิงก์ล่าสุด" : "Last Cloud Sync"}
                         </div>
                         <div className="font-bold text-bim-ink">
-                          {localDbStats
-                            ? localDbStats.approxBytes >= 1024 * 1024
-                              ? `${(localDbStats.approxBytes / (1024 * 1024)).toFixed(2)} MB`
-                              : `${Math.max(1, Math.round(localDbStats.approxBytes / 1024))} KB`
+                          {cloudLastSyncUtc || lastCloudPullUtc
+                            ? new Date(
+                                (cloudLastSyncUtc || lastCloudPullUtc)!
+                              ).toLocaleTimeString()
                             : "—"}
                         </div>
                       </div>
                     </div>
-                    <div className="text-[10px] text-bim-ink3">
-                      {isTH ? "บันทึกล่าสุด:" : "Last Saved:"}{" "}
-                      {localDbStats?.savedAtUtc
-                        ? new Date(localDbStats.savedAtUtc).toLocaleTimeString()
-                        : isTH
-                          ? "ยังไม่บันทึก"
-                          : "Not yet"}
-                    </div>
                     <div className="flex gap-1.5 pt-1">
                       <button
                         type="button"
-                        onClick={() => void persistCurrentSnapshotNow()}
-                        className="flex-1 rounded border border-bim-brand bg-bim-brandSoft py-1.5 text-[11px] font-bold text-bim-brandDark hover:bg-bim-brand hover:text-white"
+                        onClick={() => {
+                          void loadCloudWorkspaceNow();
+                          if (activeBuilding) {
+                            void pullCloudUpdatesNow({ silent: false });
+                            void pullCloudModelsNow();
+                          }
+                        }}
+                        className="inline-flex h-8 flex-1 cursor-pointer items-center justify-center gap-1 rounded border border-bim-brand bg-bim-brandSoft text-[11px] font-bold text-bim-brandDark hover:bg-bim-brand hover:text-white"
                       >
-                        💾 {isTH ? "บันทึกทันที" : "Save Now"}
+                        <RefreshCw className="h-3 w-3 shrink-0" strokeWidth={2} />
+                        <span>{isTH ? "รีเฟรช Cloud" : "Refresh Cloud"}</span>
                       </button>
-                      {activeBuilding && (
-                        <button
-                          type="button"
-                          onClick={() => void pullCloudUpdatesNow()}
-                          className="flex-1 rounded border border-bim-lineStrong bg-bim-surfaceAlt py-1.5 text-[11px] font-bold text-bim-ink hover:border-bim-brand"
-                        >
-                          ↻ {isTH ? "ดึง Cloud" : "Pull Cloud"}
-                        </button>
-                      )}
+                      <button
+                        type="button"
+                        onClick={() => void handleClear3dCacheOnly()}
+                        className="inline-flex h-8 flex-1 cursor-pointer items-center justify-center gap-1 rounded border border-bim-lineStrong bg-bim-surfaceAlt text-[11px] font-bold text-bim-ink hover:border-bim-warn hover:bg-bim-warnSoft hover:text-bim-warn"
+                      >
+                        <RotateCcw className="h-3 w-3 shrink-0" strokeWidth={2} />
+                        <span>{isTH ? "ล้างแคช 3D" : "Clear 3D Cache"}</span>
+                      </button>
                     </div>
                   </div>
                 </div>
@@ -3298,7 +3487,9 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
                 >
                   {authUser.isSuperAdmin
                     ? "Super Admin"
-                    : userRoleByProject[activeProject.id] ?? "Member"}
+                    : activeProject
+                      ? userRoleByProject[activeProject.id] ?? "Member"
+                      : "Member"}
                 </span>
                 <span className="text-[9px] text-bim-ink3">▾</span>
               </button>
@@ -3335,7 +3526,7 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
                     <User className="h-3.5 w-3.5 shrink-0 text-bim-brand" strokeWidth={2} />
                     <span>{isTH ? "โปรไฟล์ & บัญชีของฉัน" : "My Profile & Account"}</span>
                   </button>
-                  {effectiveCanManageMembers && (
+                  {effectiveCanManageMembers && activeProject && (
                     <button
                       type="button"
                       onClick={() => {
@@ -3361,19 +3552,6 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
                     >
                       <Compass className="h-3.5 w-3.5 shrink-0 text-bim-ink2" strokeWidth={2} />
                       <span>{isTH ? "Setup Wizard (ตั้งค่าอาคาร)" : "Setup Wizard (Building Config)"}</span>
-                    </button>
-                  )}
-                  {!isReadOnly && !supabaseReady && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setUserMenuOpen(false);
-                        void handleResetLocalDb();
-                      }}
-                      className="flex w-full cursor-pointer items-center gap-2 px-3 py-2 text-left text-xs font-medium text-bim-warn hover:bg-bim-warnSoft"
-                    >
-                      <RotateCcw className="h-3.5 w-3.5 shrink-0" strokeWidth={2} />
-                      <span>{isTH ? "รีเซ็ตข้อมูล Demo (IndexedDB)" : "Reset Local DB (Demo)"}</span>
                     </button>
                   )}
                   <button
@@ -3413,7 +3591,7 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
             canCreateProject={effectiveCanCreateProject}
             userRoleByProject={userRoleByProject}
             projects={accessibleProjects}
-            activeProjectId={activeProject.id}
+            activeProjectId={activeProject?.id ?? ""}
             onSelectProject={(projId) => {
               setActiveProjectId(projId);
               const proj = accessibleProjects.find((p) => p.id === projId);
@@ -3421,7 +3599,10 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
               setViewLevel("buildings");
             }}
             onCreateProject={handleCreateProject}
-            onUpdateProject={(projId, patch) => updateProject(projId, (p) => ({ ...p, ...patch }))}
+            onUpdateProject={(projId, patch) => {
+              updateProject(projId, (p) => ({ ...p, ...patch }));
+              void persistProjectToCloud(projId, patch);
+            }}
             onDeleteProject={handleDeleteProject}
             onOpenMembers={(projId) => {
               setMembersModalProjectId(projId);
@@ -3430,7 +3611,7 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
           />
         )}
 
-        {effectiveLevel === "buildings" && (
+        {effectiveLevel === "buildings" && activeProject && (
           <BuildingSelectorPanel
             lang={lang}
             isReadOnly={isReadOnly || !effectiveCanManageBuildings}
@@ -3439,15 +3620,16 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
             onBackToHub={() => setViewLevel("hub")}
             onOpenWorkspace={(bldId, nextTab) => switchToBuilding(activeProject.id, bldId, nextTab)}
             onAddBuilding={handleAddBuilding}
-            onUpdateBuilding={(projId, bldId, patch) =>
-              updateBuilding(projId, bldId, (b) => ({ ...b, ...patch }))
-            }
+            onUpdateBuilding={(projId, bldId, patch) => {
+              updateBuilding(projId, bldId, (b) => ({ ...b, ...patch }));
+              void persistBuildingToCloud(projId, bldId, patch);
+            }}
             onDeleteBuilding={handleDeleteBuilding}
             onCopyShareLink={(projId, bldId) => handleCopyShareLink(projId, bldId)}
           />
         )}
 
-        {effectiveLevel === "workspace" && activeBuilding && wsTab === "setup" && (
+        {effectiveLevel === "workspace" && activeProject && activeBuilding && wsTab === "setup" && (
           <GuidedSetupWizard
             lang={lang}
             isReadOnly={effectiveReadOnly}
@@ -3462,7 +3644,7 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
           />
         )}
 
-        {effectiveLevel === "workspace" && activeBuilding && wsTab === "view3d" && (
+        {effectiveLevel === "workspace" && activeProject && activeBuilding && wsTab === "view3d" && (
           <div className="grid grid-cols-1 gap-3 lg:h-full lg:grid-cols-[270px_minmax(0,1fr)_410px]">
             {/* LEFT: ISSUE LIST PANEL */}
             <aside className="flex max-h-[420px] flex-col overflow-hidden rounded-lg border border-bim-line bg-bim-surface lg:h-full lg:max-h-none">
@@ -3709,9 +3891,10 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
               federatedModels={federatedModels}
               ifcGridAxes={activeBuilding.ifcGridAxes ?? DEFAULT_DEMO_GRID_AXES}
               ifcStoreys={activeBuilding.ifcStoreys ?? DEFAULT_DEMO_STOREYS}
-              onChangeOriginOffset={(next) =>
-                updateBuilding(activeProject.id, activeBuilding.id, (b) => ({ ...b, originOffset: next }))
-              }
+              onChangeOriginOffset={(next) => {
+                updateBuilding(activeProject.id, activeBuilding.id, (b) => ({ ...b, originOffset: next }));
+                void persistBuildingToCloud(activeProject.id, activeBuilding.id, { originOffset: next });
+              }}
               onRegisterModel={handleRegisterModel}
               onRemoveModel={
                 !effectiveReadOnly && effectiveCanManageBuildings ? handleRemoveModel : undefined
@@ -3951,7 +4134,7 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
           </div>
         )}
 
-        {effectiveLevel === "workspace" && activeBuilding && wsTab === "report" && (
+        {effectiveLevel === "workspace" && activeProject && activeBuilding && wsTab === "report" && (
           <div className="flex h-full min-h-0 flex-1 flex-col gap-2 print:h-auto">
             {floorId !== "__all__" && (
               <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 rounded-lg border border-bim-brand/25 bg-bim-brandSoft px-3 py-2 text-xs text-bim-brandDark print:hidden">
@@ -3988,7 +4171,7 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
           </div>
         )}
 
-        {effectiveLevel === "workspace" && activeBuilding && wsTab === "sync" && (
+        {effectiveLevel === "workspace" && activeProject && activeBuilding && wsTab === "sync" && (
           <div className="h-full min-h-0 flex-1 overflow-y-auto pr-0.5">
             <div className="grid grid-cols-1 gap-3 lg:grid-cols-2">
             <div className="rounded-lg border border-bim-line bg-bim-surface p-4">
@@ -4095,6 +4278,7 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
       </div>
 
       {cardContextMenu &&
+        activeProject &&
         activeBuilding &&
         (() => {
           const ctxIssue = activeBuilding.issues.find((i) => i.id === cardContextMenu.issueId);
@@ -4307,25 +4491,30 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
         </div>
       )}
 
-      {authUser && membersModalOpen && (
-        <ProjectMembersModal
-          lang={lang}
-          isOpen={membersModalOpen}
-          onClose={() => setMembersModalOpen(false)}
-          currentUser={authUser}
-          project={projects.find((p) => p.id === membersModalProjectId) ?? activeProject}
-          members={projectMembers}
-          superAdminEmails={superAdminEmails}
-          shareLinks={shareLinks}
-          onInviteMember={handleInviteMember}
-          onChangeMemberRole={handleChangeMemberRole}
-          onRemoveMember={handleRemoveMember}
-          onAddSuperAdmin={handleAddSuperAdmin}
-          onRemoveSuperAdmin={handleRemoveSuperAdmin}
-          onCreateShareLink={handleCreateGuestShareLink}
-          onRevokeShareLink={handleRevokeGuestShareLink}
-        />
-      )}
+      {authUser && membersModalOpen && (() => {
+        const membersModalProj =
+          projects.find((p) => p.id === membersModalProjectId) ?? activeProject;
+        if (!membersModalProj) return null;
+        return (
+          <ProjectMembersModal
+            lang={lang}
+            isOpen={membersModalOpen}
+            onClose={() => setMembersModalOpen(false)}
+            currentUser={authUser}
+            project={membersModalProj}
+            members={projectMembers}
+            superAdminEmails={superAdminEmails}
+            shareLinks={shareLinks}
+            onInviteMember={handleInviteMember}
+            onChangeMemberRole={handleChangeMemberRole}
+            onRemoveMember={handleRemoveMember}
+            onAddSuperAdmin={handleAddSuperAdmin}
+            onRemoveSuperAdmin={handleRemoveSuperAdmin}
+            onCreateShareLink={handleCreateGuestShareLink}
+            onRevokeShareLink={handleRevokeGuestShareLink}
+          />
+        );
+      })()}
 
       {authUser && profileModalOpen && (
         <UserProfileModal
@@ -4336,7 +4525,7 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
           authAccessToken={authAccessToken}
           supabaseReady={supabaseReady}
           projects={accessibleProjects}
-          activeProjectId={activeProject.id}
+          activeProjectId={activeProject?.id ?? ""}
           userRoleByProject={userRoleByProject}
           onProfileSaved={(updated, nextLang) => {
             setAuthUser((prev) => (prev ? { ...prev, ...updated } : prev));

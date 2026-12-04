@@ -11,6 +11,7 @@ import {
   DEFAULT_DEMO_STOREYS,
   extractIfcGridsAndStoreys,
 } from "@/lib/ifc-grid-plan";
+import { formatUploadProgressLabel, type CloudUploadProgress } from "@/lib/r2-client-upload";
 import {
   batchIfcSubMeshes,
   buildFilteredIndices,
@@ -106,8 +107,11 @@ interface TrackAViewportProps {
       fileHash: string;
       replaceModelId?: string;
       replaceFileName?: string;
+    },
+    options?: {
+      onProgress?: (p: CloudUploadProgress) => void;
     }
-  ) => Promise<void>;
+  ) => Promise<unknown>;
 }
 
 export type ViewportCommandAction =
@@ -2233,8 +2237,9 @@ export default function TrackAViewport({
     discipline: string;
     versionTag: string;
     onStep: (step: 1 | 2 | 3) => void;
+    onUploadProgress?: (p: CloudUploadProgress) => void;
   }) => {
-    const { file, mode, targetModelId, discipline, versionTag, onStep } = payload;
+    const { file, mode, targetModelId, discipline, versionTag, onStep, onUploadProgress } = payload;
     const replaceTarget =
       mode === "replace" && targetModelId
         ? federatedModels.find((m) => m.id === targetModelId)
@@ -2282,19 +2287,46 @@ export default function TrackAViewport({
       if (onPublishModelToCloud) {
         setLoadingMsg(
           isTH
-            ? `กำลังอัปโหลด ${file.name} ขึ้น Cloudflare R2...`
-            : `Syncing ${file.name} to Cloudflare R2...`
+            ? `กำลังเตรียมอัปโหลด ${file.name} ขึ้น Cloudflare R2...`
+            : `Preparing ${file.name} upload to Cloudflare R2...`
         );
-        await onPublishModelToCloud(file, {
-          modelId,
-          fileName: file.name,
-          discipline,
-          versionTag,
-          sourceKind,
-          fileHash,
-          replaceModelId: replaceTarget?.cloudId || replaceTarget?.id,
-          replaceFileName: replaceTarget?.name,
-        });
+        await onPublishModelToCloud(
+          file,
+          {
+            modelId,
+            fileName: file.name,
+            discipline,
+            versionTag,
+            sourceKind,
+            fileHash,
+            replaceModelId: replaceTarget?.cloudId || replaceTarget?.id,
+            replaceFileName: replaceTarget?.name,
+          },
+          {
+            onProgress: (p) => {
+              onUploadProgress?.(p);
+              if (p.stage === "uploading") {
+                setLoadingMsg(
+                  isTH
+                    ? `กำลังอัปโหลด ${file.name} ขึ้น Cloudflare R2 — ${p.percent}% (${formatUploadProgressLabel(
+                        p.loadedBytes,
+                        p.totalBytes
+                      )})`
+                    : `Uploading ${file.name} to Cloudflare R2 — ${p.percent}% (${formatUploadProgressLabel(
+                        p.loadedBytes,
+                        p.totalBytes
+                      )})`
+                );
+              } else if (p.stage === "saving") {
+                setLoadingMsg(
+                  isTH
+                    ? `กำลังบันทึกข้อมูล ${file.name} ลง Supabase...`
+                    : `Saving ${file.name} metadata to Supabase...`
+                );
+              }
+            },
+          }
+        );
       }
 
       onStep(3);

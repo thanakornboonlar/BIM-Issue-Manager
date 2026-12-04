@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useMemo, useState } from "react";
+import { FolderPlus, Plus } from "lucide-react";
 import type { ProjectWorkspace } from "@/lib/types";
 
 interface ProjectHubPanelProps {
@@ -243,7 +244,31 @@ export function ProjectHubPanel({
         </div>
 
         {/* PROJECT CARDS GRID (Clicking a card opens Building Selector!) */}
-        {filteredProjects.length === 0 ? (
+        {projects.length === 0 ? (
+          <div className="flex flex-col items-center justify-center rounded-xl border border-dashed border-bim-lineStrong bg-bim-surface px-6 py-14 text-center shadow-sm">
+            <div className="mb-3 flex h-12 w-12 items-center justify-center rounded-full bg-bim-brandSoft text-bim-brandDark">
+              <FolderPlus className="h-6 w-6" strokeWidth={1.8} />
+            </div>
+            <h2 className="text-sm font-bold text-bim-ink">
+              {isTH ? "ยังไม่มีโครงการในระบบ (เริ่มต้นที่ 0)" : "No projects yet (clean start)"}
+            </h2>
+            <p className="mt-1 max-w-md text-xs text-bim-ink2">
+              {isTH
+                ? "สร้างโครงการใหม่เพื่อเริ่มต้นจัดการอาคาร โมเดล 3D IFC และประเด็น .bimsync"
+                : "Create your first BIM project to start adding buildings, 3D IFC models, and .bimsync issues."}
+            </p>
+            {!isReadOnly && canCreateProject && (
+              <button
+                type="button"
+                onClick={openCreateModal}
+                className="mt-4 inline-flex h-10 cursor-pointer items-center gap-1.5 rounded-lg bg-bim-brand px-4 text-xs font-semibold text-white transition-colors hover:bg-bim-brandDark focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-bim-brand focus-visible:ring-offset-1"
+              >
+                <Plus className="h-4 w-4" strokeWidth={2.2} />
+                <span>{isTH ? "สร้างโครงการแรก" : "Create First Project"}</span>
+              </button>
+            )}
+          </div>
+        ) : filteredProjects.length === 0 ? (
           <div className="rounded-lg border border-bim-line bg-bim-surface p-10 text-center text-xs text-bim-ink3">
             {isTH ? "ไม่พบโครงการที่ตรงกับการค้นหา" : "No projects match your filter"}
           </div>
@@ -327,28 +352,27 @@ export function ProjectHubPanel({
                             >
                               ✏️
                             </button>
-                            {projects.length > 1 &&
-                              (confirmDeleteId === proj.id ? (
-                                <button
-                                  type="button"
-                                  onClick={() => {
-                                    onDeleteProject(proj.id);
-                                    setConfirmDeleteId(null);
-                                  }}
-                                  className="rounded bg-bim-danger px-2 py-0.5 text-[10px] font-bold text-white"
-                                >
-                                  {isTH ? "ยืนยันลบ" : "Confirm"}
-                                </button>
-                              ) : (
-                                <button
-                                  type="button"
-                                  onClick={() => setConfirmDeleteId(proj.id)}
-                                  title={isTH ? "ลบโครงการ" : "Delete project"}
-                                  className="rounded border border-bim-lineStrong bg-bim-surface px-1.5 py-0.5 text-[10.5px] text-bim-danger hover:bg-bim-dangerSoft"
-                                >
-                                  🗑
-                                </button>
-                              ))}
+                            {confirmDeleteId === proj.id ? (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  onDeleteProject(proj.id);
+                                  setConfirmDeleteId(null);
+                                }}
+                                className="cursor-pointer rounded bg-bim-danger px-2 py-0.5 text-[10px] font-bold text-white"
+                              >
+                                {isTH ? "ยืนยันลบ" : "Confirm"}
+                              </button>
+                            ) : (
+                              <button
+                                type="button"
+                                onClick={() => setConfirmDeleteId(proj.id)}
+                                title={isTH ? "ลบโครงการ" : "Delete project"}
+                                className="cursor-pointer rounded border border-bim-lineStrong bg-bim-surface px-1.5 py-0.5 text-[10.5px] text-bim-danger hover:bg-bim-dangerSoft"
+                              >
+                                🗑
+                              </button>
+                            )}
                           </>
                         )}
                       </div>
