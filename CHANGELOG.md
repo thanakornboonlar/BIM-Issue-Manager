@@ -1,6 +1,6 @@
 # BIM Issue Manager — ประวัติการพัฒนาและฟีเจอร์ใหม่แต่ละเวอร์ชัน (Release Notes)
 
-เอกสารสรุปรายละเอียดฟีเจอร์ใหม่และการอัปเกรดโครงสร้างฐานข้อมูล SQLite ของปลั๊กอิน **BIM Issue Manager** สำหรับ **Autodesk Navisworks Manage 2027 & Autodesk Revit 2025–2027** ตั้งแต่เวอร์ชัน `1.0.0.0` จนถึงเวอร์ชันล่าสุด `3.8.0.0`
+เอกสารสรุปรายละเอียดฟีเจอร์ใหม่และการอัปเกรดโครงสร้างฐานข้อมูล SQLite ของปลั๊กอิน **BIM Issue Manager** สำหรับ **Autodesk Navisworks Manage 2027 & Autodesk Revit 2025–2027** ตั้งแต่เวอร์ชัน `1.0.0.0` จนถึงเวอร์ชันล่าสุด `3.9.0.0`
 
 ---
 
@@ -8,6 +8,7 @@
 
 | Version | ไฮไลต์หลัก | Schema | ตัวติดตั้ง (Installer) |
 |---|---|---:|---|
+| **v3.9.0.0** | **Direct 3-Way Cloud Sync (Revit ↔ Web Portal ↔ Navisworks)** ผ่าน Cloudflare R2 + Supabase พร้อม `includeSelf` hydration; เลือกโครงการ/อาคารจาก Cloud ด้วย `CloudProjectPickerControl` ใน Revit (`RevitCloudSyncDialog`) และ Navisworks (`SyncHubForm` แยกแท็บ Cloud Sync / OneDrive), เชื่อมแบบ Account-Bound โดยไม่ต้องวาง Pairing Code, Viewer (Pull-Only), เตือนสลับอาคารพร้อมรีเซ็ต Watermark และโหมดรอง `bimcloud://`; เพิ่ม `/api/cloud-sync/catalog` + ตรวจสิทธิ์โครงการร่วมกันใน ping/pull/presign/push และ Rich Hover Tooltips EN/TH | v21 | `BIMIssueManager-Setup-3.9.0.0.exe` |
 | **v3.8.0.0** | **Unified Login Hub (Web + Navisworks + Revit) & Locked Owner Super Admins**: ระบบล็อกอินรวมศูนย์ด้วย Browser Device Code (`DesktopSignInForm`, `/auth/desktop`, Migration `006`) แชร์ Session เข้ารหัส Windows DPAPI ร่วมกันระหว่าง Navisworks และ Revit พร้อม Offline Grace 14 วัน, ปุ่มบัญชีบน Header + แถบ Cloud Account ใน Settings พร้อม Rich Tooltip EN/TH, โหมด A บังคับ Sign-In เฉพาะตอนเชื่อม/ซิงก์ Cloud Sync (Local SQLite/OneDrive ยังใช้ออฟไลน์ได้), รองรับ Email OTP + Google + Microsoft OAuth บน Web Portal, และล็อก 3 อีเมลผู้สร้างระบบไม่ให้ถูกลบหรือปลดสิทธิ์ครบทั้ง 4 ชั้น (`PostgreSQL Trigger`, `Server API`, `RBAC`, `Desktop`) | v21 | `BIMIssueManager-Setup-3.8.0.0.exe` |
 | **v3.7.1.1** | **Cloud Sync Contiguous Watermark & Server-Side Auth/R2 Security Hardening**: แก้ `CloudSyncCoordinator` (`CloudPullWatermarkTracker`) ให้หยุดเลื่อน Watermark เมื่อมีแพ็กเกจนำเข้าล้มเหลวเพื่อให้ลองใหม่รอบถัดไปได้โดยไม่ข้ามข้อมูล; และปิดช่องโหว่ Web Portal API (`/api/cloud-sync/*`, `/api/cloud-models`, `/api/storage/signed-upload`) ด้วยการตรวจ Supabase JWT + สิทธิ์โครงการ, ผูก R2 `storageKey` + HMAC upload receipt + `HEAD` verification และบังคับ Fail Closed เมื่อ Supabase เขียนไม่สำเร็จ | v21 | `BIMIssueManager-Setup-3.7.1.1.exe` |
 | **v3.7.1.0** | **Cloudflare R2 Presigned Cloud Sync (`.bimsync` & Daily `.ifc`) + Web Portal Option B UX**: อัปเกรด Navisworks (`CloudSyncClient` / `CloudSyncCoordinator`) และ Web Portal (`/api/cloud-sync/presign`) ให้รับ-ส่งไฟล์ `.bimsync` ขนาดใหญ่ (เช่น TOWER 5 C `10.7+ MB`) ตรงผ่าน Cloudflare R2 โดยไม่ติดเพดาน 4.5 MB ของ Serverless และไม่ทำให้ Database บวม; เพิ่ม Migration `005` + `/api/cloud-models` สำหรับอัปเดตโมเดล `.ifc` รายวันพร้อมโหลดลง IndexedDB อัตโนมัติ; และปรับ Web Portal UI ด้วยเมนูคลิกขวาการ์ด Issue, แถบกรองสถานะ 1 แถว, Dropdown แบบ `OutlinedSelect`, Stepper และไฮไลต์ Clash Side A/B ใน 3D | v21 | `BIMIssueManager-Setup-3.7.1.0.exe` |
@@ -54,6 +55,20 @@
 ---
 
 ## รายละเอียดแต่ละเวอร์ชัน
+
+### **v3.9.0.0** (2026-12-04) — Direct 3-Way Cloud Sync & Account-Bound Cloud Project Picker
+
+**English**
+
+- **Direct 3-Way Cloud Sync**: Sync Revit ↔ Web Portal ↔ Navisworks directly through Cloudflare R2 + Supabase, with `includeSelf` hydration to retrieve packages uploaded by the same account or device when initializing a local database.
+- **Cloud project and building selection**: Use the shared `CloudProjectPickerControl` in Revit (`RevitCloudSyncDialog`) and Navisworks (`SyncHubForm`, with separate Cloud Sync / OneDrive tabs). Connect directly with the signed-in account (Account-Bound) without pasting a Pairing Code; support Viewer (Pull-Only), a building-switch warning with Watermark reset, and `bimcloud://` codes as a secondary connection mode.
+- **Web Portal API & tooltips**: Add `/api/cloud-sync/catalog` to list accessible projects and buildings, share project-level permission checks across ping/pull/presign/push, and provide bilingual EN/TH Rich Hover Tooltips for the Cloud connection controls.
+
+**ภาษาไทย**
+
+- **Direct 3-Way Cloud Sync**: ซิงก์ตรง Revit ↔ Web Portal ↔ Navisworks ผ่าน Cloudflare R2 + Supabase พร้อม `includeSelf` hydration เพื่อดึงแพ็กเกจที่บัญชีหรืออุปกรณ์เดียวกันเคยอัปโหลดมาเติมฐานข้อมูลในเครื่องเมื่อเริ่มใช้งาน
+- **เลือกโครงการและอาคารจาก Cloud โดยตรง**: ใช้ `CloudProjectPickerControl` ร่วมกันใน Revit (`RevitCloudSyncDialog`) และ Navisworks (`SyncHubForm` แยกแท็บ Cloud Sync / OneDrive) เชื่อมด้วยบัญชีที่เข้าสู่ระบบ (Account-Bound) โดยไม่ต้องวาง Pairing Code; รองรับ Viewer (Pull-Only), แจ้งเตือนเมื่อสลับอาคารพร้อมรีเซ็ต Watermark และยังวางรหัส `bimcloud://` เป็นโหมดรองได้
+- **Web Portal API & Tooltips**: เพิ่ม `/api/cloud-sync/catalog` สำหรับแสดงโครงการและอาคารที่มีสิทธิ์เข้าถึง ใช้การตรวจสิทธิ์ระดับโครงการร่วมกันทั้ง ping/pull/presign/push และเพิ่ม Rich Hover Tooltips สองภาษา EN/TH ให้ชุดควบคุมการเชื่อมต่อ Cloud
 
 ### **v3.8.0.0** (2026-12-03) — Unified Login Hub (Web + Navisworks + Revit) & Locked Owner Super Admins
 - **Web Portal Unified Auth & Locked Super Admins**:
