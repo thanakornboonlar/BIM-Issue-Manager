@@ -509,11 +509,7 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
             }
 
             var binding = Loc.GetCurrentSettings().FindCloudSyncBinding(_database.Owner.DatabaseId, _database.ModelKeyHash);
-            if (binding == null
-                || string.IsNullOrWhiteSpace(binding.ApiBaseUrl)
-                || string.IsNullOrWhiteSpace(binding.ProjectId)
-                || string.IsNullOrWhiteSpace(binding.BuildingId)
-                || string.IsNullOrWhiteSpace(binding.Token))
+            if (binding == null || !binding.IsConfigured)
             {
                 RefreshSyncBadges();
                 ApplyConnectBannerVisibility();
@@ -2401,6 +2397,10 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
             if (_cloudSyncCoordinator != null)
             {
                 var coordMode = binding?.CoordinateMode ?? _bridge.ActiveCoordinateMode;
+                if (Enum.TryParse<CoordinateSystemMode>(_cloudSyncCoordinator.Binding?.CoordinateMode, true, out var cloudCoordMode))
+                {
+                    coordMode = cloudCoordMode;
+                }
                 var coordText = coordMode == CoordinateSystemMode.ProjectInternal
                     ? Loc.Get("Revit.CoordInternalShort")
                     : Loc.Get("Revit.CoordSharedShort");
@@ -2417,7 +2417,11 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
                         var stamp = cloudSnap?.LastSyncedAtUtc.HasValue == true
                             ? cloudSnap.LastSyncedAtUtc.Value.ToLocalTime().ToString("HH:mm")
                             : "OK";
-                        _syncBadge.SetPill(Loc.Format("Revit.CloudBadgeSynced", stamp), UiTheme.Success, UiTheme.SuccessSoft);
+                        var targetTag = _cloudSyncCoordinator.Binding?.ShortTargetTag;
+                        var syncedBadgeArg = !string.IsNullOrWhiteSpace(targetTag)
+                            ? targetTag + " · " + stamp
+                            : stamp;
+                        _syncBadge.SetPill(Loc.Format("Revit.CloudBadgeSynced", syncedBadgeArg), UiTheme.Success, UiTheme.SuccessSoft);
                         break;
                     case ChannelAutoSyncStatus.Conflict:
                         _syncBadge.SetPill(

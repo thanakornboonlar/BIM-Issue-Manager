@@ -6696,11 +6696,7 @@ namespace BIMIssueManager.AddIn.Presentation
             }
 
             var binding = Loc.GetCurrentSettings().FindCloudSyncBinding(_database.Owner.DatabaseId, _database.ModelKeyHash);
-            if (binding == null
-                || string.IsNullOrWhiteSpace(binding.ApiBaseUrl)
-                || string.IsNullOrWhiteSpace(binding.ProjectId)
-                || string.IsNullOrWhiteSpace(binding.BuildingId)
-                || string.IsNullOrWhiteSpace(binding.Token))
+            if (binding == null || !binding.IsConfigured)
             {
                 return;
             }

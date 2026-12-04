@@ -893,6 +893,113 @@ namespace BIMIssueManager.RegressionTests
                     AppSettingsService.CustomSettingsFilePath = prevCustom;
                 }
             });
+
+            RunPure("Account-bound CloudSyncBinding supports empty token, endpoint= codes, Watcher pull-only, and catalog DTOs", () =>
+            {
+                var binding = new CloudSyncBinding
+                {
+                    DatabaseId = Guid.NewGuid().ToString("D"),
+                    ModelKeyHash = "HASH-ACC",
+                    ApiBaseUrl = "https://bim.example.com",
+                    ProjectId = "proj_11879",
+                    BuildingId = "bldg_t5c",
+                    ProjectCode = "11879",
+                    ProjectName = "INTEQC TOWER 5",
+                    BuildingCode = "T5C",
+                    BuildingName = "Main",
+                    CoordinateMode = "Shared",
+                    EffectiveRole = "Watcher",
+                    Token = string.Empty
+                };
+
+                True(binding.IsConfigured, "Account-bound binding is configured without pairing token");
+                True(!binding.UsesPairingToken, "Empty token means account-bound auth");
+                True(binding.IsReadOnlyPullOnly, "Watcher role marks binding Pull-Only");
+                Equal("11879/T5C", binding.ShortTargetTag);
+                Equal("11879 · INTEQC TOWER 5 / T5C · Main", binding.DisplayTargetLabel);
+
+                var endpointCode = "bimcloud://v1?endpoint=https%3A%2F%2Fbim.example.com&projectId=proj_11879&buildingId=bldg_t5c&token=tok_abc";
+                True(CloudSyncBinding.TryParseConnectionCode(endpointCode, out var ep, out var pid, out var bid, out var tok), "Parses endpoint= format");
+                Equal("https://bim.example.com", ep);
+                Equal("proj_11879", pid);
+                Equal("bldg_t5c", bid);
+                Equal("tok_abc", tok);
+
+                var session = new BIMIssueManager.AddIn.Domain.DesktopAuthSession
+                {
+                    PortalBaseUrl = "https://bim.example.com",
+                    DesktopToken = "dtok_123",
+                    Email = "mep@cn-thai.co.th",
+                    ProjectRoles = new System.Collections.Generic.List<BIMIssueManager.AddIn.Domain.DesktopProjectRoleEntry>
+                    {
+                        new BIMIssueManager.AddIn.Domain.DesktopProjectRoleEntry { ProjectId = "p-admin", Role = "TeamAdmin" },
+                        new BIMIssueManager.AddIn.Domain.DesktopProjectRoleEntry { ProjectId = "p-edit", Role = "Assignee" },
+                        new BIMIssueManager.AddIn.Domain.DesktopProjectRoleEntry { ProjectId = "p-view", Role = "Watcher" }
+                    }
+                };
+                True(session.CanWriteProject("p-admin"), "TeamAdmin can write");
+                True(session.CanWriteProject("p-edit"), "Assignee can write");
+                True(!session.CanWriteProject("p-view"), "Watcher cannot write");
+                True(!session.CanWriteProject("p-other"), "Unassigned project cannot write");
+
+                var catalogJson = "{\"ok\":true,\"mode\":\"supabase\",\"projects\":[{\"id\":\"p1\",\"projectCode\":\"11879\",\"projectName\":\"Tower 5\",\"status\":\"Active\",\"effectiveRole\":\"Assignee\",\"canWrite\":true,\"buildings\":[{\"id\":\"b1\",\"buildingCode\":\"T5C\",\"buildingName\":\"Main\",\"coordinateMode\":\"Shared\",\"modelCount\":2,\"issueCount\":30,\"lastSyncAtUtc\":\"2026-12-04T06:00:00Z\"}]}]}";
+                var dto = CloudSyncClient.TryDeserialize<CloudCatalogResponseDto>(catalogJson);
+                True(dto != null && dto.Ok, "Catalog JSON deserialized");
+                Equal(1, dto.Projects.Count);
+                Equal("11879", dto.Projects[0].ProjectCode);
+                True(dto.Projects[0].CanWrite, "Assignee project canWrite=true");
+                Equal(1, dto.Projects[0].Buildings.Count);
+                Equal(30, dto.Projects[0].Buildings[0].IssueCount);
+            });
+
+            RunFiles("AppSettingsService persists account-bound CloudSyncBinding without Token and merges metadata", scope =>
+            {
+                var prevCustom = AppSettingsService.CustomSettingsFilePath;
+                AppSettingsService.CustomSettingsFilePath = Path.Combine(scope.Root, "settings.xml");
+                try
+                {
+                    var dbId = Guid.NewGuid().ToString("D");
+                    var baseline = AppSettingsService.Load();
+
+                    var edit = baseline.Clone();
+                    edit.UpsertCloudSyncBinding(new CloudSyncBinding
+                    {
+                        DatabaseId = dbId,
+                        ModelKeyHash = "HASH-ACC-XML",
+                        ApiBaseUrl = "https://bim.example.com",
+                        ProjectId = "proj_11879",
+                        BuildingId = "bldg_t5c",
+                        ProjectCode = "11879",
+                        ProjectName = "INTEQC TOWER 5",
+                        BuildingCode = "T5C",
+                        BuildingName = "Main",
+                        CoordinateMode = "Shared",
+                        EffectiveRole = "Watcher",
+                        Token = string.Empty,
+                        Label = "11879 / T5C",
+                        AutoSyncEnabled = true
+                    });
+                    AppSettingsService.Save(edit, baseline);
+
+                    var loaded = AppSettingsService.Load();
+                    Equal(1, loaded.CloudSyncBindings.Count);
+                    var acc = loaded.FindCloudSyncBinding(Guid.Parse(dbId), "HASH-ACC-XML");
+                    True(acc != null, "Account-bound CloudBinding loaded with empty Token");
+                    True(acc.IsConfigured, "Reloaded binding IsConfigured");
+                    Equal("11879", acc.ProjectCode);
+                    Equal("INTEQC TOWER 5", acc.ProjectName);
+                    Equal("T5C", acc.BuildingCode);
+                    Equal("Main", acc.BuildingName);
+                    Equal("Shared", acc.CoordinateMode);
+                    Equal("Watcher", acc.EffectiveRole);
+                    Equal(string.Empty, acc.Token);
+                    True(acc.IsReadOnlyPullOnly, "Reloaded Watcher role remains Pull-Only");
+                }
+                finally
+                {
+                    AppSettingsService.CustomSettingsFilePath = prevCustom;
+                }
+            });
         }
 
         private static IssueDatabase CreatePeerDatabase(string root, string folderName, string modelKey)

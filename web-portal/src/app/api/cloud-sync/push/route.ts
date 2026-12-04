@@ -1,10 +1,9 @@
 import { NextRequest, NextResponse } from "next/server";
+import { authorizeDesktopCloudSync } from "@/lib/cloud-sync-desktop-auth";
 import {
   CloudStoreError,
   pushCloudSyncPackage,
-  verifyPairingToken,
 } from "@/lib/cloud-sync-store";
-import { authenticateDesktopSyncRequest } from "@/lib/desktop-auth-store";
 import {
   isR2Configured,
   isValidBimsyncR2Key,
@@ -50,17 +49,14 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const verifiedToken = await verifyPairingToken(rawToken, projectId, buildingId);
-    if (!verifiedToken) {
-      return NextResponse.json({ error: "Invalid or revoked Cloud Sync token." }, { status: 401 });
-    }
-
-    const desktopAuth = await authenticateDesktopSyncRequest(req, {
+    const authz = await authorizeDesktopCloudSync(req, {
       projectId,
+      buildingId,
       minRole: "writer",
+      rawPairingToken: rawToken,
     });
-    if (!desktopAuth.ok) {
-      return NextResponse.json({ error: desktopAuth.error }, { status: desktopAuth.status });
+    if (!authz.ok) {
+      return NextResponse.json({ error: authz.error }, { status: authz.status });
     }
 
     const storageProvider = body.storageProvider === "r2" ? "r2" : "inline";
@@ -103,7 +99,7 @@ export async function POST(req: NextRequest) {
         body.sourceHostApp ||
         (sourceClient === "revit" ? "Autodesk Revit" : "Autodesk Navisworks"),
       sourceModelName: body.sourceModelName || "",
-      actor: desktopAuth.verifiedActor,
+      actor: authz.verifiedActor,
       issueCount: body.issueCount,
       afterCount: body.afterCount,
       summary: body.summary,

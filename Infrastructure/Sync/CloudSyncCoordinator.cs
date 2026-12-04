@@ -5,6 +5,7 @@ using System.IO;
 using System.Linq;
 using System.Threading;
 using BIMIssueManager.AddIn.Domain;
+using BIMIssueManager.AddIn.Infrastructure.Auth;
 using BIMIssueManager.AddIn.Infrastructure.SQLite;
 using BIMIssueManager.AddIn.Presentation.Localization;
 
@@ -147,10 +148,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
         private ChannelSyncRunResult ExecuteSyncInternal(bool forceFullPush)
         {
             var runResult = new ChannelSyncRunResult();
-            if (string.IsNullOrWhiteSpace(_binding.ApiBaseUrl)
-                || string.IsNullOrWhiteSpace(_binding.ProjectId)
-                || string.IsNullOrWhiteSpace(_binding.BuildingId)
-                || string.IsNullOrWhiteSpace(_binding.Token))
+            if (!_binding.IsConfigured)
             {
                 var err = "Cloud Sync binding is incomplete.";
                 PublishSnapshot(ChannelAutoSyncStatus.Error, _binding.LastPushWatermarkUtc, err);
@@ -284,8 +282,26 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
                     bindingUpdated = true;
                 }
 
-                // 2. Push local Navisworks delta (or full initial sync) if needed
+                // 2. Push local delta (or full initial sync) if writable and needed
+                var isPullOnly = _binding.IsReadOnlyPullOnly;
+                if (!isPullOnly
+                    && DesktopAuthService.TryGetActiveSessionForPortal(_binding.ApiBaseUrl, out var activeSession)
+                    && activeSession != null)
+                {
+                    var sessionRole = activeSession.GetProjectRole(_binding.ProjectId);
+                    if (string.Equals(sessionRole, "Watcher", StringComparison.OrdinalIgnoreCase))
+                    {
+                        isPullOnly = true;
+                    }
+                }
+
+                if (isPullOnly)
+                {
+                    Interlocked.Exchange(ref _pendingLocalChanges, 0);
+                }
+
                 var shouldPush = !_database.IsReadOnly
+                    && !isPullOnly
                     && (forceFullPush || HasPendingLocalChanges || !_binding.LastPushWatermarkUtc.HasValue);
                 if (shouldPush)
                 {

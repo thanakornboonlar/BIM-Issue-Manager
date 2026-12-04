@@ -19,8 +19,8 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
         private readonly CloudSyncCoordinator _activeCloudCoordinator;
         private readonly ToolTip _toolTip = new ToolTip();
 
-        private readonly TextBox _codeTextBox;
-        private readonly CheckBox _autoSyncCheck;
+        private readonly CloudProjectPickerControl _picker;
+        private readonly PillLabel _boundBadge;
         private readonly Label _statusLabel;
         private readonly Button _connectButton;
         private readonly Button _syncNowButton;
@@ -45,10 +45,11 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
 
             Text = Loc.Get("Revit.CloudSyncDialogTitle");
             StartPosition = FormStartPosition.CenterParent;
-            FormBorderStyle = FormBorderStyle.FixedDialog;
-            MaximizeBox = false;
+            FormBorderStyle = FormBorderStyle.Sizable;
+            MaximizeBox = true;
             MinimizeBox = false;
-            ClientSize = new Size(600, 325);
+            MinimumSize = new Size(580, 520);
+            ClientSize = new Size(640, 620);
             Icon = UiTheme.GetAppIcon();
             UiTheme.ApplyForm(this);
             UiTheme.ConfigureRichToolTip(_toolTip);
@@ -57,148 +58,214 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
             {
                 Dock = DockStyle.Fill,
                 ColumnCount = 1,
-                RowCount = 6,
-                Padding = new Padding(16, 14, 16, 14),
-                BackColor = UiTheme.Surface
+                RowCount = 4,
+                BackColor = UiTheme.Surface,
+                Margin = Padding.Empty,
+                Padding = Padding.Empty
             };
+            root.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100F));
             root.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+            root.RowStyles.Add(new RowStyle(SizeType.Percent, 100F));
             root.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-            root.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-            root.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-            root.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
             root.RowStyles.Add(new RowStyle(SizeType.AutoSize));
 
+            // 1. Hero Header
+            var headerPanel = new Panel
+            {
+                Dock = DockStyle.Top,
+                AutoSize = true,
+                AutoSizeMode = AutoSizeMode.GrowAndShrink,
+                BackColor = UiTheme.Surface,
+                Padding = new Padding(16, 12, 16, 10)
+            };
+            headerPanel.Paint += (s, e) => UiTheme.DrawBottomBorder(e.Graphics, headerPanel.ClientSize);
+
+            var headerGrid = new TableLayoutPanel
+            {
+                Dock = DockStyle.Top,
+                AutoSize = true,
+                ColumnCount = 2,
+                BackColor = UiTheme.Surface
+            };
+            headerGrid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100F));
+            headerGrid.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+
+            var headerTextStack = new TableLayoutPanel
+            {
+                Dock = DockStyle.Fill,
+                AutoSize = true,
+                ColumnCount = 1,
+                BackColor = UiTheme.Surface
+            };
             var headingLabel = new Label
             {
                 Text = Loc.Get("Revit.CloudSyncDialogHeading"),
                 Font = UiTheme.TitleFont,
                 ForeColor = UiTheme.Ink,
                 AutoSize = true,
-                Margin = new Padding(0, 0, 0, 4),
+                Margin = new Padding(0, 0, 0, 3),
                 UseMnemonic = false
             };
-
             var subLabel = new Label
             {
                 Text = Loc.Get("Revit.CloudSyncDialogSub"),
                 Font = UiTheme.SmallFont,
                 ForeColor = UiTheme.Ink2,
                 AutoSize = true,
-                MaximumSize = new Size(560, 0),
-                Margin = new Padding(0, 0, 0, 10),
+                MaximumSize = new Size(460, 0),
+                Margin = Padding.Empty,
                 UseMnemonic = false
             };
+            headerTextStack.Controls.Add(headingLabel, 0, 0);
+            headerTextStack.Controls.Add(subLabel, 0, 1);
 
+            _boundBadge = new PillLabel
+            {
+                Margin = new Padding(8, 2, 0, 0)
+            };
+
+            headerGrid.Controls.Add(headerTextStack, 0, 0);
+            headerGrid.Controls.Add(_boundBadge, 1, 0);
+            headerPanel.Controls.Add(headerGrid);
+
+            // 2. Scrollable Body with CloudProjectPickerControl
             var existing = GetCurrentCloudBinding();
+            _picker = new CloudProjectPickerControl("Revit", existing)
+            {
+                Dock = DockStyle.Top
+            };
+            _picker.SelectionStateChanged += (s, e) => UpdateFooterButtons();
 
-            var codePanel = new TableLayoutPanel
+            var bodyScroll = new Panel
+            {
+                Dock = DockStyle.Fill,
+                AutoScroll = true,
+                BackColor = UiTheme.Surface,
+                Padding = new Padding(16, 12, 16, 8)
+            };
+            bodyScroll.Controls.Add(_picker);
+
+            // 3. Status Strip
+            var statusPanel = new Panel
             {
                 Dock = DockStyle.Top,
-                ColumnCount = 1,
-                RowCount = 3,
                 AutoSize = true,
-                Margin = new Padding(0, 0, 0, 8)
+                AutoSizeMode = AutoSizeMode.GrowAndShrink,
+                BackColor = UiTheme.SurfaceAlt,
+                Padding = new Padding(16, 8, 16, 8)
             };
-
-            var codeCaption = UiTheme.CreateFieldCaption(Loc.Get("CloudSync.CodeLabel"));
-            codeCaption.Height = 16;
-            codePanel.Controls.Add(codeCaption, 0, 0);
-
-            _codeTextBox = new TextBox
+            statusPanel.Paint += (s, e) =>
             {
-                Dock = DockStyle.Top,
-                Font = UiTheme.BodyFont,
-                Text = existing?.BuildConnectionCode() ?? string.Empty,
-                Margin = new Padding(0, 4, 0, 8)
+                using (var pen = new Pen(UiTheme.Line, 1f))
+                {
+                    e.Graphics.DrawLine(pen, 0, 0, statusPanel.Width, 0);
+                }
             };
-            UiTheme.StyleInput(_codeTextBox);
-            codePanel.Controls.Add(_codeTextBox, 0, 1);
-
-            _autoSyncCheck = new CheckBox
-            {
-                Text = Loc.Get("Revit.CloudAutoSyncCheck"),
-                AutoSize = true,
-                Font = UiTheme.BodyFont,
-                ForeColor = UiTheme.Ink,
-                Checked = existing?.AutoSyncEnabled ?? true,
-                UseMnemonic = false,
-                Margin = new Padding(0, 0, 0, 4)
-            };
-            codePanel.Controls.Add(_autoSyncCheck, 0, 2);
-
             _statusLabel = new Label
             {
                 AutoSize = true,
-                MaximumSize = new Size(560, 0),
+                MaximumSize = new Size(590, 0),
                 Font = UiTheme.SmallFont,
                 ForeColor = UiTheme.BrandDark,
-                Margin = new Padding(0, 4, 0, 8),
                 UseMnemonic = false
             };
+            statusPanel.Controls.Add(_statusLabel);
 
-            var footerPanel = new FlowLayoutPanel
+            // 4. Footer Bar
+            var footerBar = new Panel
             {
-                Dock = DockStyle.Fill,
-                FlowDirection = FlowDirection.RightToLeft,
+                Dock = DockStyle.Top,
+                Height = 48,
+                BackColor = UiTheme.SurfaceAlt,
+                Padding = new Padding(16, 8, 16, 8)
+            };
+            footerBar.Paint += (s, e) =>
+            {
+                using (var pen = new Pen(UiTheme.Line, 1f))
+                {
+                    e.Graphics.DrawLine(pen, 0, 0, footerBar.Width, 0);
+                }
+            };
+
+            var leftActions = new FlowLayoutPanel
+            {
+                Dock = DockStyle.Left,
                 AutoSize = true,
+                FlowDirection = FlowDirection.LeftToRight,
                 WrapContents = false,
-                Margin = new Padding(0, 8, 0, 0)
+                BackColor = UiTheme.SurfaceAlt,
+                Margin = Padding.Empty,
+                Padding = Padding.Empty
             };
-
-            _closeButton = new Button
-            {
-                Text = Loc.Get("Common.Cancel"),
-                AutoSize = true,
-                DialogResult = DialogResult.Cancel,
-                Padding = new Padding(12, 4, 12, 4),
-                UseMnemonic = false
-            };
-            UiTheme.StyleActionButton(_closeButton);
-
-            _connectButton = new Button
-            {
-                Text = Loc.Get("CloudSync.ConnectButton"),
-                AutoSize = true,
-                Padding = new Padding(14, 4, 14, 4),
-                Margin = new Padding(0, 0, 8, 0),
-                UseMnemonic = false
-            };
-            UiTheme.StylePrimaryButton(_connectButton);
-            _connectButton.Click += ConnectButton_Click;
-
-            _syncNowButton = new Button
-            {
-                Text = Loc.Get("CloudSync.SyncNowButton"),
-                AutoSize = true,
-                Padding = new Padding(12, 4, 12, 4),
-                Margin = new Padding(0, 0, 8, 0),
-                UseMnemonic = false
-            };
-            UiTheme.StyleActionButton(_syncNowButton);
-            _syncNowButton.Click += SyncNowButton_Click;
 
             _disconnectButton = new Button
             {
                 Text = Loc.Get("CloudSync.DisconnectButton"),
                 AutoSize = true,
-                Padding = new Padding(10, 4, 10, 4),
+                Height = 30,
                 Margin = new Padding(0, 0, 8, 0),
                 UseMnemonic = false
             };
             UiTheme.StyleDangerButton(_disconnectButton);
             _disconnectButton.Click += DisconnectButton_Click;
 
-            footerPanel.Controls.Add(_closeButton);
-            footerPanel.Controls.Add(_connectButton);
-            footerPanel.Controls.Add(_syncNowButton);
-            footerPanel.Controls.Add(_disconnectButton);
+            _syncNowButton = new Button
+            {
+                Text = Loc.Get("CloudSync.SyncNowButton"),
+                AutoSize = true,
+                Height = 30,
+                Margin = Padding.Empty,
+                UseMnemonic = false
+            };
+            UiTheme.StyleActionButton(_syncNowButton);
+            _syncNowButton.Click += SyncNowButton_Click;
 
-            root.Controls.Add(headingLabel, 0, 0);
-            root.Controls.Add(subLabel, 0, 1);
-            root.Controls.Add(codePanel, 0, 2);
-            root.Controls.Add(_statusLabel, 0, 3);
-            root.Controls.Add(new Panel { Dock = DockStyle.Fill }, 0, 4);
-            root.Controls.Add(footerPanel, 0, 5);
+            leftActions.Controls.Add(_disconnectButton);
+            leftActions.Controls.Add(_syncNowButton);
+
+            var rightActions = new FlowLayoutPanel
+            {
+                Dock = DockStyle.Right,
+                AutoSize = true,
+                FlowDirection = FlowDirection.RightToLeft,
+                WrapContents = false,
+                BackColor = UiTheme.SurfaceAlt,
+                Margin = Padding.Empty,
+                Padding = Padding.Empty
+            };
+
+            _closeButton = new Button
+            {
+                Text = Loc.Get("Common.Cancel"),
+                AutoSize = true,
+                Height = 30,
+                DialogResult = DialogResult.Cancel,
+                Margin = Padding.Empty,
+                UseMnemonic = false
+            };
+            UiTheme.StyleActionButton(_closeButton);
+
+            _connectButton = new Button
+            {
+                Text = Loc.Get("CloudPicker.ConnectAndSyncButton"),
+                AutoSize = true,
+                Height = 30,
+                Margin = new Padding(0, 0, 8, 0),
+                UseMnemonic = false
+            };
+            UiTheme.StylePrimaryButton(_connectButton);
+            _connectButton.Click += ConnectButton_Click;
+
+            rightActions.Controls.Add(_closeButton);
+            rightActions.Controls.Add(_connectButton);
+
+            footerBar.Controls.Add(rightActions);
+            footerBar.Controls.Add(leftActions);
+
+            root.Controls.Add(headerPanel, 0, 0);
+            root.Controls.Add(bodyScroll, 0, 1);
+            root.Controls.Add(statusPanel, 0, 2);
+            root.Controls.Add(footerBar, 0, 3);
 
             Controls.Add(root);
             AcceptButton = _connectButton;
@@ -206,12 +273,12 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
 
             ApplyToolTips();
             RefreshCloudState();
+            Shown += (s, e) => _picker.LoadCatalogAsync();
         }
 
         private void ApplyToolTips()
         {
-            _toolTip.SetToolTip(_codeTextBox, Loc.Get("Tip.CloudSync.Code"));
-            _toolTip.SetToolTip(_autoSyncCheck, Loc.Get("Tip.CloudSync.AutoSync"));
+            _picker.ApplyToolTips(_toolTip);
             _toolTip.SetToolTip(_connectButton, Loc.Get("Tip.CloudSync.Connect"));
             _toolTip.SetToolTip(_syncNowButton, Loc.Get("Tip.CloudSync.SyncNow"));
             _toolTip.SetToolTip(_disconnectButton, Loc.Get("Tip.CloudSync.Disconnect"));
@@ -222,25 +289,42 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
             return Loc.GetCurrentSettings().FindCloudSyncBinding(_database.Owner.DatabaseId, _database.ModelKeyHash);
         }
 
+        private void UpdateFooterButtons()
+        {
+            var binding = GetCurrentCloudBinding();
+            var hasBinding = binding != null && binding.IsConfigured;
+
+            _connectButton.Enabled = !_database.IsReadOnly && _picker.CanConnect;
+            _syncNowButton.Visible = hasBinding;
+            _syncNowButton.Enabled = hasBinding && !_database.IsReadOnly;
+            _disconnectButton.Visible = hasBinding;
+            _disconnectButton.Enabled = hasBinding;
+        }
+
         private void RefreshCloudState()
         {
             var binding = GetCurrentCloudBinding();
-            var hasBinding = binding != null
-                && !string.IsNullOrWhiteSpace(binding.ApiBaseUrl)
-                && !string.IsNullOrWhiteSpace(binding.ProjectId)
-                && !string.IsNullOrWhiteSpace(binding.BuildingId)
-                && !string.IsNullOrWhiteSpace(binding.Token);
+            var hasBinding = binding != null && binding.IsConfigured;
 
-            _syncNowButton.Visible = hasBinding;
-            _disconnectButton.Visible = hasBinding;
+            UpdateFooterButtons();
 
             if (hasBinding)
             {
+                _boundBadge.SetPill(
+                    Loc.Format("CloudPicker.StatusBoundTag", binding.ShortTargetTag),
+                    UiTheme.Success,
+                    UiTheme.SuccessSoft);
+
                 var line = Loc.Format(
                     "CloudSync.ConnectedInfo",
-                    string.IsNullOrWhiteSpace(binding.Label) ? binding.BuildingId : binding.Label,
+                    binding.DisplayTargetLabel,
                     binding.ApiBaseUrl,
                     binding.AutoSyncEnabled ? Loc.Get("Channel.AutoOn") : Loc.Get("Channel.AutoOff"));
+                if (binding.IsReadOnlyPullOnly)
+                {
+                    line += " · Viewer (Pull-Only)";
+                }
+
                 var snap = _activeCloudCoordinator?.CurrentSnapshot;
                 if (snap != null)
                 {
@@ -259,6 +343,10 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
             }
             else
             {
+                _boundBadge.SetPill(
+                    Loc.Get("CloudPicker.StatusUnboundTag"),
+                    UiTheme.Ink2,
+                    UiTheme.NeutralSoft);
                 _statusLabel.ForeColor = UiTheme.Ink2;
                 _statusLabel.Text = Loc.Get("CloudSync.NotConnected");
             }
@@ -314,25 +402,43 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
 
         private void ConnectButton_Click(object sender, EventArgs e)
         {
-            if (!CloudSyncBinding.TryParseConnectionCode(
-                _codeTextBox.Text,
-                out var apiBaseUrl,
-                out var projectId,
-                out var buildingId,
-                out var token))
+            if (!_picker.TryBuildSelectedTarget(out var target, out var err))
             {
-                MessageBox.Show(this, Loc.Get("CloudSync.CodeInvalid"), Text, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                MessageBox.Show(this, string.IsNullOrWhiteSpace(err) ? Loc.Get("CloudSync.CodeInvalid") : err, Text, MessageBoxButtons.OK, MessageBoxIcon.Warning);
                 return;
             }
 
-            if (!EnsureSignedInForCloudSync(apiBaseUrl))
+            if (!EnsureSignedInForCloudSync(target.ApiBaseUrl))
             {
                 return;
+            }
+
+            var existing = GetCurrentCloudBinding();
+            var sameTarget = existing != null
+                && string.Equals(existing.ApiBaseUrl, target.ApiBaseUrl, StringComparison.OrdinalIgnoreCase)
+                && string.Equals(existing.ProjectId, target.ProjectId, StringComparison.Ordinal)
+                && string.Equals(existing.BuildingId, target.BuildingId, StringComparison.Ordinal);
+
+            if (existing != null && existing.IsConfigured && !sameTarget)
+            {
+                var toLabel = !string.IsNullOrWhiteSpace(target.ProjectCode) && !string.IsNullOrWhiteSpace(target.BuildingCode)
+                    ? target.ProjectCode + "/" + target.BuildingCode
+                    : target.BuildingId;
+                var confirmSwitch = MessageBox.Show(
+                    this,
+                    Loc.Format("CloudPicker.SwitchConfirmMessage", existing.ShortTargetTag, toLabel),
+                    Text,
+                    MessageBoxButtons.YesNo,
+                    MessageBoxIcon.Warning);
+                if (confirmSwitch != DialogResult.Yes)
+                {
+                    return;
+                }
             }
 
             try
             {
-                var ping = CloudSyncClient.Ping(apiBaseUrl, projectId, buildingId, token);
+                var ping = CloudSyncClient.Ping(target.ApiBaseUrl, target.ProjectId, target.BuildingId, target.Token);
                 if (!ping.Ok)
                 {
                     MessageBox.Show(
@@ -344,22 +450,30 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
                     return;
                 }
 
-                var existing = GetCurrentCloudBinding();
-                var sameTarget = existing != null
-                    && string.Equals(existing.ApiBaseUrl, apiBaseUrl, StringComparison.OrdinalIgnoreCase)
-                    && string.Equals(existing.ProjectId, projectId, StringComparison.Ordinal)
-                    && string.Equals(existing.BuildingId, buildingId, StringComparison.Ordinal);
+                var effectiveRole = !string.IsNullOrWhiteSpace(ping.EffectiveRole)
+                    ? ping.EffectiveRole
+                    : target.EffectiveRole;
+                if (ping.CanWrite.HasValue && !ping.CanWrite.Value && string.IsNullOrWhiteSpace(effectiveRole))
+                {
+                    effectiveRole = "Watcher";
+                }
 
                 var binding = new CloudSyncBinding
                 {
                     DatabaseId = _database.Owner.DatabaseId.ToString("D"),
                     ModelKeyHash = _database.ModelKeyHash,
-                    ApiBaseUrl = apiBaseUrl,
-                    ProjectId = projectId,
-                    BuildingId = buildingId,
-                    Token = token,
-                    Label = ping.Label ?? string.Empty,
-                    AutoSyncEnabled = _autoSyncCheck.Checked,
+                    ApiBaseUrl = target.ApiBaseUrl,
+                    ProjectId = target.ProjectId,
+                    BuildingId = target.BuildingId,
+                    ProjectCode = !string.IsNullOrWhiteSpace(ping.ProjectCode) ? ping.ProjectCode : target.ProjectCode,
+                    ProjectName = !string.IsNullOrWhiteSpace(ping.ProjectName) ? ping.ProjectName : target.ProjectName,
+                    BuildingCode = !string.IsNullOrWhiteSpace(ping.BuildingCode) ? ping.BuildingCode : target.BuildingCode,
+                    BuildingName = !string.IsNullOrWhiteSpace(ping.BuildingName) ? ping.BuildingName : target.BuildingName,
+                    CoordinateMode = !string.IsNullOrWhiteSpace(ping.CoordinateMode) ? ping.CoordinateMode : target.CoordinateMode,
+                    EffectiveRole = effectiveRole ?? string.Empty,
+                    Token = target.Token ?? string.Empty,
+                    Label = !string.IsNullOrWhiteSpace(ping.Label) ? ping.Label : target.Label,
+                    AutoSyncEnabled = target.AutoSyncEnabled,
                     LastPushWatermarkUtc = sameTarget ? existing.LastPushWatermarkUtc : null,
                     LastPullWatermarkUtc = sameTarget ? existing.LastPullWatermarkUtc : null
                 };
@@ -395,6 +509,7 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
                     DatabaseModified = true;
                 }
 
+                _picker.SyncFromBinding(binding);
                 RefreshCloudState();
 
                 if (!string.IsNullOrWhiteSpace(runResult.ErrorMessage))
@@ -403,11 +518,14 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
                     return;
                 }
 
+                var noticeKey = binding.IsReadOnlyPullOnly
+                    ? "CloudPicker.ConnectedPullOnlyNotice"
+                    : "CloudSync.ConnectedNotice";
                 MessageBox.Show(
                     this,
                     Loc.Format(
-                        "CloudSync.ConnectedNotice",
-                        string.IsNullOrWhiteSpace(ping.Label) ? buildingId : ping.Label,
+                        noticeKey,
+                        binding.ShortTargetTag,
                         runResult.AddedCount,
                         runResult.UpdatedCount,
                         runResult.DeletedCount),
@@ -426,7 +544,7 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
         private void SyncNowButton_Click(object sender, EventArgs e)
         {
             var binding = GetCurrentCloudBinding();
-            if (binding == null)
+            if (binding == null || !binding.IsConfigured)
             {
                 return;
             }
@@ -484,10 +602,13 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
                 var conflictSuffix = runResult.ConflictsDeferred > 0
                     ? " · " + Loc.Format("Channel.StatusConflicts", runResult.ConflictsDeferred)
                     : string.Empty;
+                var syncNoticeKey = binding.IsReadOnlyPullOnly
+                    ? "CloudPicker.SyncedPullOnlyNotice"
+                    : "CloudSync.SyncedNotice";
                 MessageBox.Show(
                     this,
                     Loc.Format(
-                        "CloudSync.SyncedNotice",
+                        syncNoticeKey,
                         runResult.AddedCount,
                         runResult.UpdatedCount,
                         runResult.DeletedCount,
@@ -511,7 +632,7 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
                 CloudConfigChanged = true;
             }
 
-            _codeTextBox.Text = string.Empty;
+            _picker.SyncFromBinding(null);
             RefreshCloudState();
         }
 

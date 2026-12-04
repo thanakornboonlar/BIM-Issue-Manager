@@ -214,6 +214,16 @@ const cloudWorkspaceStore = loadTsModule("src/lib/cloud-workspace-store.ts", {
   "./supabase": { createServiceSupabase: () => null },
   "./types": {},
 });
+const cloudSyncDesktopAuth = loadTsModule("src/lib/cloud-sync-desktop-auth.ts", {
+  "./auth-rbac": authRbac,
+  "./cloud-sync-store": cloudSyncStore,
+  "./cloud-sync-shared": cloudSyncShared,
+  "./cloud-workspace-store": cloudWorkspaceStore,
+  "./desktop-auth-store": desktopAuthStore,
+  "./server-auth": serverAuth,
+  "./supabase": { createServiceSupabase: () => null },
+  "./types": {},
+});
 
 test("projectMetersToPlanPct returns null for out-of-bounds real-world coordinates instead of clamping to (100,100)", () => {
   const calib = spatialLink.computeTwoPointCalibration(
@@ -3077,6 +3087,215 @@ test("3-way Cloud Sync supports revit, navisworks, and web clients with includeS
       const src = fs.readFileSync(path.join(rootDir, routeRel), "utf8");
       assert.equal(src.includes("revit"), true, `${routeRel} should support revit`);
     }
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test("Desktop Cloud Picker catalog & account-bound auth enforce member RBAC, Watcher pull-only, and building existence", async () => {
+  const os = await import("node:os");
+  const tmpDir = fs.mkdtempSync(path.join(os.default.tmpdir(), "bim-cloud-picker-auth-"));
+  try {
+    const p1 = await cloudWorkspaceStore.createCloudProject(
+      {
+        projectCode: "11879",
+        projectName: "INTEQC TOWER 5",
+        creatorUserId: "uid-owner",
+        creatorEmail: "thanakorn.boonlar@gmail.com",
+        creatorDisplayName: "BestBall",
+      },
+      { devDir: tmpDir, forceLocal: true }
+    );
+    assert.equal(p1.ok, true);
+    const b1 = await cloudWorkspaceStore.createCloudBuilding(
+      p1.project.id,
+      { buildingCode: "T5C", buildingName: "Main Building", setupState: { coordinateMode: "Shared", floorSourceMode: "auto_ifc", step1Confirmed: true, bimsyncSkipped: false, launched: true } },
+      "BestBall",
+      { devDir: tmpDir, forceLocal: true }
+    );
+    assert.equal(b1.ok, true);
+
+    // Add Assignee + Watcher members to p1 in local workspace state
+    const wsStatePath = path.join(tmpDir, "cloud-workspace-state.json");
+    const wsState = JSON.parse(fs.readFileSync(wsStatePath, "utf8"));
+    wsState.projectMembers.push(
+      {
+        id: "pm-test-mep",
+        projectId: p1.project.id,
+        email: "mep.modeler@cn-thai.co.th",
+        displayName: "MEP Modeler",
+        providerHint: "Corporate (Google / M365)",
+        role: "Assignee",
+        status: "Active",
+        userId: "uid-mep",
+      },
+      {
+        id: "pm-test-viewer",
+        projectId: p1.project.id,
+        email: "viewer.qc@cn-thai.co.th",
+        displayName: "Viewer QC",
+        providerHint: "Corporate (Google / M365)",
+        role: "Watcher",
+        status: "Active",
+        userId: "uid-viewer",
+      }
+    );
+    fs.writeFileSync(wsStatePath, JSON.stringify(wsState, null, 2), "utf8");
+
+    // Second project where viewer.qc has no membership
+    const p2 = await cloudWorkspaceStore.createCloudProject(
+      {
+        projectCode: "11902",
+        projectName: "BKK LOGISTICS",
+        creatorUserId: "uid-owner",
+        creatorEmail: "thanakorn.boonlar@gmail.com",
+        creatorDisplayName: "BestBall",
+      },
+      { devDir: tmpDir, forceLocal: true }
+    );
+    assert.equal(p2.ok, true);
+
+    // Record a cloud sync package for b1 to verify catalog stats hydration
+    await cloudSyncStore.pushCloudSyncPackage(
+      {
+        skipTokenCheck: true,
+        projectId: p1.project.id,
+        buildingId: b1.building.id,
+        sourceClient: "navisworks",
+        packageId: "pkg-stats-1",
+        issueCount: 30,
+        packageBase64: Buffer.from("demo").toString("base64"),
+      },
+      { devDir: tmpDir, forceLocal: true }
+    );
+
+    // 1. Catalog for Watcher lists only p1 with effectiveRole=Watcher & canWrite=false + issueCount=30
+    const viewerUser = {
+      id: "uid-viewer",
+      email: "viewer.qc@cn-thai.co.th",
+      displayName: "Viewer QC",
+      provider: "email",
+      providerLabel: "Email OTP",
+      isSuperAdmin: false,
+      isLockedOwner: false,
+      projectRoles: [{ projectId: p1.project.id, role: "Watcher" }],
+    };
+    const viewerCatalog = await cloudSyncDesktopAuth.buildDesktopCloudCatalog(viewerUser, {
+      devDir: tmpDir,
+      forceLocal: true,
+    });
+    assert.equal(viewerCatalog.ok, true);
+    assert.equal(viewerCatalog.projects.length, 1);
+    assert.equal(viewerCatalog.projects[0].projectCode, "11879");
+    assert.equal(viewerCatalog.projects[0].effectiveRole, "Watcher");
+    assert.equal(viewerCatalog.projects[0].canWrite, false);
+    const t5cCatalogBld = viewerCatalog.projects[0].buildings.find((b) => b.id === b1.building.id);
+    assert.ok(t5cCatalogBld);
+    assert.equal(t5cCatalogBld.buildingCode, "T5C");
+    assert.equal(t5cCatalogBld.issueCount, 30);
+
+    // 2. Account-bound auth (no pairing token): Watcher allowed on minRole="member", blocked on "writer"
+    const verifyFnFor = (profile) => async (tok) =>
+      tok === "dtok-valid"
+        ? { tokenId: "t1", expiresAtUtc: "2099-01-01T00:00:00.000Z", user: profile }
+        : null;
+
+    const fakeReq = { headers: new Headers() };
+    const watcherRead = await cloudSyncDesktopAuth.authorizeDesktopCloudSync(fakeReq, {
+      projectId: p1.project.id,
+      buildingId: b1.building.id,
+      minRole: "member",
+      options: {
+        devDir: tmpDir,
+        forceLocal: true,
+        desktopTokenOverride: "dtok-valid",
+        verifyDesktopTokenFn: verifyFnFor(viewerUser),
+      },
+    });
+    assert.equal(watcherRead.ok, true);
+    assert.equal(watcherRead.authKind, "account");
+    assert.equal(watcherRead.canWrite, false);
+    assert.equal(watcherRead.projectCode, "11879");
+    assert.equal(watcherRead.buildingCode, "T5C");
+
+    const watcherWrite = await cloudSyncDesktopAuth.authorizeDesktopCloudSync(fakeReq, {
+      projectId: p1.project.id,
+      buildingId: b1.building.id,
+      minRole: "writer",
+      options: {
+        devDir: tmpDir,
+        forceLocal: true,
+        desktopTokenOverride: "dtok-valid",
+        verifyDesktopTokenFn: verifyFnFor(viewerUser),
+      },
+    });
+    assert.equal(watcherWrite.ok, false);
+    assert.equal(watcherWrite.status, 403);
+
+    // 3. Assignee can write, unknown building returns 404, non-member project returns 403
+    const mepUser = {
+      id: "uid-mep",
+      email: "mep.modeler@cn-thai.co.th",
+      displayName: "MEP Modeler",
+      provider: "email",
+      providerLabel: "Email OTP",
+      isSuperAdmin: false,
+      isLockedOwner: false,
+      projectRoles: [{ projectId: p1.project.id, role: "Assignee" }],
+    };
+    const mepWrite = await cloudSyncDesktopAuth.authorizeDesktopCloudSync(fakeReq, {
+      projectId: p1.project.id,
+      buildingId: b1.building.id,
+      minRole: "writer",
+      options: {
+        devDir: tmpDir,
+        forceLocal: true,
+        desktopTokenOverride: "dtok-valid",
+        verifyDesktopTokenFn: verifyFnFor(mepUser),
+      },
+    });
+    assert.equal(mepWrite.ok, true);
+    assert.equal(mepWrite.canWrite, true);
+
+    const missingBld = await cloudSyncDesktopAuth.authorizeDesktopCloudSync(fakeReq, {
+      projectId: p1.project.id,
+      buildingId: "bld-does-not-exist",
+      minRole: "member",
+      options: {
+        devDir: tmpDir,
+        forceLocal: true,
+        desktopTokenOverride: "dtok-valid",
+        verifyDesktopTokenFn: verifyFnFor(mepUser),
+      },
+    });
+    assert.equal(missingBld.ok, false);
+    assert.equal(missingBld.status, 404);
+
+    const forbiddenProj = await cloudSyncDesktopAuth.authorizeDesktopCloudSync(fakeReq, {
+      projectId: p2.project.id,
+      buildingId: p2.project.buildings[0].id,
+      minRole: "member",
+      options: {
+        devDir: tmpDir,
+        forceLocal: true,
+        desktopTokenOverride: "dtok-valid",
+        verifyDesktopTokenFn: verifyFnFor(mepUser),
+      },
+    });
+    assert.equal(forbiddenProj.ok, false);
+    assert.equal(forbiddenProj.status, 403);
+
+    // 4. Verify catalog & ping routes wire authorizeDesktopCloudSync / buildDesktopCloudCatalog
+    const catalogRouteSrc = fs.readFileSync(
+      path.join(rootDir, "src/app/api/cloud-sync/catalog/route.ts"),
+      "utf8"
+    );
+    assert.equal(catalogRouteSrc.includes("buildDesktopCloudCatalog"), true);
+    const pingRouteSrc = fs.readFileSync(
+      path.join(rootDir, "src/app/api/cloud-sync/ping/route.ts"),
+      "utf8"
+    );
+    assert.equal(pingRouteSrc.includes("authorizeDesktopCloudSync"), true);
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }

@@ -82,6 +82,7 @@
     <Compile Include="..\Presentation\Localization\StringsEn.cs" Link="Core\Presentation\Localization\StringsEn.cs" />
     <Compile Include="..\Presentation\Localization\StringsTh.cs" Link="Core\Presentation\Localization\StringsTh.cs" />
     <Compile Include="..\Presentation\DashboardCharts.cs" Link="Core\Presentation\DashboardCharts.cs" />
+    <Compile Include="..\Presentation\CloudProjectPickerControl.cs" Link="Core\Presentation\CloudProjectPickerControl.cs" />
     <Compile Include="..\Presentation\DesktopSignInForm.cs" Link="Core\Presentation\DesktopSignInForm.cs" />
     <Compile Include="..\Presentation\IssueAttachmentsForm.cs" Link="Core\Presentation\IssueAttachmentsForm.cs" />
     <Compile Include="..\Presentation\BeforeAfterImageCompareForm.cs" Link="Core\Presentation\BeforeAfterImageCompareForm.cs" />

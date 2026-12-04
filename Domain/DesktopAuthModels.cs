@@ -154,6 +154,18 @@ namespace BIMIssueManager.AddIn.Domain
             return match?.Role ?? string.Empty;
         }
 
+        public bool CanWriteProject(string projectId)
+        {
+            if (EffectiveIsSuperAdmin)
+            {
+                return true;
+            }
+
+            var role = GetProjectRole(projectId);
+            return string.Equals(role, "TeamAdmin", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(role, "Assignee", StringComparison.OrdinalIgnoreCase);
+        }
+
         public static bool IsSamePortalOrigin(string urlA, string urlB)
         {
             var cleanA = (urlA ?? string.Empty).Trim();

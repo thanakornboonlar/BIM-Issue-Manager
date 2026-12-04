@@ -48,8 +48,8 @@ namespace BIMIssueManager.AddIn.Presentation
         private readonly Button _closeButton;
         private readonly ToolTip _toolTip = new ToolTip();
         private readonly Font _manifestFont = new Font("Consolas", 9F);
-        private TextBox _cloudCodeTextBox;
-        private CheckBox _cloudAutoSyncCheck;
+        private CloudProjectPickerControl _cloudPicker;
+        private TabControl _syncSourceTabs;
         private Label _cloudStatusLabel;
         private Button _cloudConnectButton;
         private Button _cloudSyncNowButton;
@@ -257,13 +257,8 @@ namespace BIMIssueManager.AddIn.Presentation
             };
 
             var existingCloudBinding = Loc.GetCurrentSettings().FindCloudSyncBinding(_database.Owner.DatabaseId, _database.ModelKeyHash);
-            _cloudCodeTextBox = new TextBox
-            {
-                Font = UiTheme.SmallFont,
-                Text = existingCloudBinding?.BuildConnectionCode() ?? string.Empty
-            };
-            _cloudAutoSyncCheck = CreateCheck(Loc.Get("CloudSync.AutoSyncCheck"), existingCloudBinding == null || existingCloudBinding.AutoSyncEnabled);
-            _cloudAutoSyncCheck.Font = UiTheme.SmallFont;
+            _cloudPicker = new CloudProjectPickerControl("Navisworks", existingCloudBinding);
+            _cloudPicker.SelectionStateChanged += (s, e) => UpdateCloudFooterButtons();
             _cloudStatusLabel = new Label
             {
                 AutoSize = true,
@@ -275,7 +270,7 @@ namespace BIMIssueManager.AddIn.Presentation
             };
             _cloudConnectButton = new Button
             {
-                Text = Loc.Get("CloudSync.ConnectButton"),
+                Text = Loc.Get("CloudPicker.ConnectAndSyncButton"),
                 AutoSize = true,
                 Height = 28,
                 UseMnemonic = false
@@ -374,8 +369,7 @@ namespace BIMIssueManager.AddIn.Presentation
             UiTheme.StyleActionButton(_forceUnlockButton);
             UiTheme.StyleActionButton(_closeButton);
 
-            _toolTip.SetToolTip(_cloudCodeTextBox, Loc.Get("Tip.CloudSync.Code"));
-            _toolTip.SetToolTip(_cloudAutoSyncCheck, Loc.Get("Tip.CloudSync.AutoSync"));
+            _cloudPicker.ApplyToolTips(_toolTip);
             _toolTip.SetToolTip(_cloudConnectButton, Loc.Get("Tip.CloudSync.Connect"));
             _toolTip.SetToolTip(_cloudSyncNowButton, Loc.Get("Tip.CloudSync.SyncNow"));
             _toolTip.SetToolTip(_cloudDisconnectButton, Loc.Get("Tip.CloudSync.Disconnect"));
@@ -388,6 +382,7 @@ namespace BIMIssueManager.AddIn.Presentation
             RefreshStoragePreview();
             RefreshHistoryList();
             ResizeHistoryColumns();
+            Shown += (s, e) => _cloudPicker.LoadCatalogAsync();
             CancelButton = _closeButton;
         }
 
@@ -489,75 +484,54 @@ namespace BIMIssueManager.AddIn.Presentation
             body.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50F));
             body.RowStyles.Add(new RowStyle(SizeType.Percent, 100F));
 
-            // Left Pane: 1. Direct Cloud Sync + 2. OneDrive Auto-Sync Channel + 3. Manual Export
+            // Left Pane: 1. Tabbed Sync Source (Direct Cloud Sync / OneDrive Auto-Sync) + 2. Manual Export
             var leftPane = new TableLayoutPanel
             {
                 Dock = DockStyle.Fill,
                 ColumnCount = 1,
-                RowCount = 3,
+                RowCount = 2,
+                AutoScroll = true,
                 Margin = new Padding(0, 0, 8, 0)
             };
-            leftPane.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+            leftPane.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100F));
             leftPane.RowStyles.Add(new RowStyle(SizeType.AutoSize));
             leftPane.RowStyles.Add(new RowStyle(SizeType.Percent, 100F));
 
-            var cloudCard = new Panel
+            _syncSourceTabs = new TabControl
             {
                 Dock = DockStyle.Top,
-                AutoSize = true,
-                AutoSizeMode = AutoSizeMode.GrowAndShrink,
-                BackColor = UiTheme.Surface,
-                BorderStyle = BorderStyle.FixedSingle,
-                Padding = new Padding(12),
+                Height = 430,
+                Font = UiTheme.SmallBoldFont,
                 Margin = new Padding(0, 0, 0, 8)
+            };
+
+            var cloudTab = new TabPage(Loc.Get("CloudPicker.TabCloud"))
+            {
+                BackColor = UiTheme.Surface,
+                Padding = new Padding(10)
             };
             var cloudLayout = new TableLayoutPanel
             {
-                Dock = DockStyle.Top,
-                AutoSize = true,
-                AutoSizeMode = AutoSizeMode.GrowAndShrink,
+                Dock = DockStyle.Fill,
                 ColumnCount = 1,
-                RowCount = 5,
+                RowCount = 3,
                 Margin = Padding.Empty,
                 Padding = Padding.Empty
             };
             cloudLayout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100F));
-            for (int r = 0; r < 5; r++)
-            {
-                cloudLayout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-            }
+            cloudLayout.RowStyles.Add(new RowStyle(SizeType.Percent, 100F));
+            cloudLayout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+            cloudLayout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
 
-            var cloudCap = UiTheme.CreateFieldCaption(Loc.Get("CloudSync.SectionTitle"));
-            cloudCap.AutoSize = true;
-            cloudCap.Margin = new Padding(0, 0, 0, 3);
-
-            var cloudCodeLbl = new Label
-            {
-                AutoSize = true,
-                Font = UiTheme.SmallFont,
-                ForeColor = UiTheme.Ink2,
-                Text = Loc.Get("CloudSync.CodeLabel"),
-                Margin = new Padding(0, 0, 0, 2),
-                UseMnemonic = false
-            };
-
-            _cloudCodeTextBox.Dock = DockStyle.Top;
-            _cloudCodeTextBox.Margin = new Padding(0, 0, 0, 4);
-
-            var cloudCodeStack = new TableLayoutPanel
+            _cloudPicker.Dock = DockStyle.Top;
+            var cloudPickerScroll = new Panel
             {
                 Dock = DockStyle.Fill,
-                AutoSize = true,
-                ColumnCount = 1,
-                RowCount = 2,
-                Margin = Padding.Empty,
-                Padding = Padding.Empty
+                AutoScroll = true,
+                BackColor = UiTheme.Surface,
+                Margin = new Padding(0, 0, 0, 6)
             };
-            cloudCodeStack.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100F));
-            cloudCodeStack.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-            cloudCodeStack.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-            cloudCodeStack.Controls.Add(cloudCodeLbl, 0, 0);
-            cloudCodeStack.Controls.Add(_cloudCodeTextBox, 0, 1);
+            cloudPickerScroll.Controls.Add(_cloudPicker);
 
             var cloudInfoBox = new Panel
             {
@@ -587,28 +561,20 @@ namespace BIMIssueManager.AddIn.Presentation
             cloudBtnFlow.Controls.Add(_cloudSyncNowButton);
             cloudBtnFlow.Controls.Add(_cloudDisconnectButton);
 
-            cloudLayout.Controls.Add(cloudCap, 0, 0);
-            cloudLayout.Controls.Add(cloudCodeStack, 0, 1);
-            cloudLayout.Controls.Add(_cloudAutoSyncCheck, 0, 2);
-            cloudLayout.Controls.Add(cloudInfoBox, 0, 3);
-            cloudLayout.Controls.Add(cloudBtnFlow, 0, 4);
-            cloudCard.Controls.Add(cloudLayout);
-            cloudCard.SizeChanged += (s, e) =>
+            cloudLayout.Controls.Add(cloudPickerScroll, 0, 0);
+            cloudLayout.Controls.Add(cloudInfoBox, 0, 1);
+            cloudLayout.Controls.Add(cloudBtnFlow, 0, 2);
+            cloudTab.Controls.Add(cloudLayout);
+            cloudTab.SizeChanged += (s, e) =>
             {
-                var maxCloudWidth = Math.Max(260, cloudCard.ClientSize.Width - 46);
+                var maxCloudWidth = Math.Max(260, cloudTab.ClientSize.Width - 42);
                 _cloudStatusLabel.MaximumSize = new Size(maxCloudWidth, 0);
             };
-            leftPane.Controls.Add(cloudCard, 0, 0);
 
-            var channelCard = new Panel
+            var channelTab = new TabPage(Loc.Get("CloudPicker.TabOneDrive"))
             {
-                Dock = DockStyle.Top,
-                AutoSize = true,
-                AutoSizeMode = AutoSizeMode.GrowAndShrink,
                 BackColor = UiTheme.Surface,
-                BorderStyle = BorderStyle.FixedSingle,
-                Padding = new Padding(12),
-                Margin = new Padding(0, 0, 0, 8)
+                Padding = new Padding(10)
             };
             var channelLayout = new TableLayoutPanel
             {
@@ -693,13 +659,26 @@ namespace BIMIssueManager.AddIn.Presentation
             channelLayout.Controls.Add(_channelAutoSyncCheck, 0, 3);
             channelLayout.Controls.Add(channelInfoBox, 0, 4);
             channelLayout.Controls.Add(channelBtnFlow, 0, 5);
-            channelCard.Controls.Add(channelLayout);
-            channelCard.SizeChanged += (s, e) =>
+            channelTab.Controls.Add(channelLayout);
+            channelTab.SizeChanged += (s, e) =>
             {
-                var maxChannelWidth = Math.Max(260, channelCard.ClientSize.Width - 46);
+                var maxChannelWidth = Math.Max(260, channelTab.ClientSize.Width - 42);
                 _channelStatusLabel.MaximumSize = new Size(maxChannelWidth, 0);
             };
-            leftPane.Controls.Add(channelCard, 0, 1);
+
+            _syncSourceTabs.TabPages.Add(cloudTab);
+            _syncSourceTabs.TabPages.Add(channelTab);
+            var existingCloudForTab = GetCurrentCloudBinding();
+            var existingOneDriveForTab = GetCurrentChannelBinding();
+            if ((existingCloudForTab == null || !existingCloudForTab.IsConfigured)
+                && existingOneDriveForTab != null
+                && existingOneDriveForTab.ChannelId != Guid.Empty
+                && !string.IsNullOrWhiteSpace(existingOneDriveForTab.FolderPath))
+            {
+                _syncSourceTabs.SelectedTab = channelTab;
+            }
+
+            leftPane.Controls.Add(_syncSourceTabs, 0, 0);
 
             var exportCard = new Panel
             {
@@ -773,7 +752,7 @@ namespace BIMIssueManager.AddIn.Presentation
             exportLayout.Controls.Add(expBtnRow, 0, 4);
 
             exportCard.Controls.Add(exportLayout);
-            leftPane.Controls.Add(exportCard, 0, 2);
+            leftPane.Controls.Add(exportCard, 0, 1);
             body.Controls.Add(leftPane, 0, 0);
 
             // Right Pane: Storage guidance + Import + History
@@ -1459,23 +1438,30 @@ namespace BIMIssueManager.AddIn.Presentation
             return Loc.GetCurrentSettings().FindCloudSyncBinding(_database.Owner.DatabaseId, _database.ModelKeyHash);
         }
 
+        private void UpdateCloudFooterButtons()
+        {
+            var binding = GetCurrentCloudBinding();
+            var isConnected = binding != null && binding.IsConfigured;
+            var canWrite = !_database.IsReadOnly;
+
+            _cloudConnectButton.Enabled = canWrite && _cloudPicker.CanConnect;
+            _cloudSyncNowButton.Enabled = isConnected && canWrite;
+            _cloudDisconnectButton.Enabled = isConnected;
+        }
+
         private void RefreshCloudState()
         {
             var binding = GetCurrentCloudBinding();
-            var isConnected = binding != null
-                && !string.IsNullOrWhiteSpace(binding.ApiBaseUrl)
-                && !string.IsNullOrWhiteSpace(binding.ProjectId)
-                && !string.IsNullOrWhiteSpace(binding.BuildingId)
-                && !string.IsNullOrWhiteSpace(binding.Token);
-            var canWrite = !_database.IsReadOnly;
-
-            _cloudConnectButton.Enabled = canWrite;
-            _cloudSyncNowButton.Enabled = isConnected && canWrite;
-            _cloudDisconnectButton.Enabled = isConnected;
+            var isConnected = binding != null && binding.IsConfigured;
+            UpdateCloudFooterButtons();
 
             if (isConnected)
             {
-                var line = Loc.Format("CloudSync.ConnectedInfo", binding.ApiBaseUrl, binding.ProjectId, binding.BuildingId);
+                var line = Loc.Format("CloudSync.ConnectedInfo", binding.ApiBaseUrl, binding.DisplayTargetLabel, binding.ShortTargetTag);
+                if (binding.IsReadOnlyPullOnly)
+                {
+                    line += " · Viewer (Pull-Only)";
+                }
                 if (_activeCloudCoordinator != null
                     && string.Equals(_activeCloudCoordinator.Binding.ProjectId, binding.ProjectId, StringComparison.Ordinal)
                     && string.Equals(_activeCloudCoordinator.Binding.BuildingId, binding.BuildingId, StringComparison.Ordinal))
@@ -1549,25 +1535,43 @@ namespace BIMIssueManager.AddIn.Presentation
 
         private void ConnectCloudButton_Click(object sender, EventArgs e)
         {
-            if (!CloudSyncBinding.TryParseConnectionCode(
-                _cloudCodeTextBox.Text,
-                out var apiBaseUrl,
-                out var projectId,
-                out var buildingId,
-                out var token))
+            if (!_cloudPicker.TryBuildSelectedTarget(out var target, out var err))
             {
-                MessageBox.Show(this, Loc.Get("CloudSync.CodeInvalid"), Text, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                MessageBox.Show(this, string.IsNullOrWhiteSpace(err) ? Loc.Get("CloudSync.CodeInvalid") : err, Text, MessageBoxButtons.OK, MessageBoxIcon.Warning);
                 return;
             }
 
-            if (!EnsureSignedInForCloudSync(apiBaseUrl))
+            if (!EnsureSignedInForCloudSync(target.ApiBaseUrl))
             {
                 return;
+            }
+
+            var existing = GetCurrentCloudBinding();
+            var sameTarget = existing != null
+                && string.Equals(existing.ApiBaseUrl, target.ApiBaseUrl, StringComparison.OrdinalIgnoreCase)
+                && string.Equals(existing.ProjectId, target.ProjectId, StringComparison.Ordinal)
+                && string.Equals(existing.BuildingId, target.BuildingId, StringComparison.Ordinal);
+
+            if (existing != null && existing.IsConfigured && !sameTarget)
+            {
+                var toLabel = !string.IsNullOrWhiteSpace(target.ProjectCode) && !string.IsNullOrWhiteSpace(target.BuildingCode)
+                    ? target.ProjectCode + "/" + target.BuildingCode
+                    : target.BuildingId;
+                var confirmSwitch = MessageBox.Show(
+                    this,
+                    Loc.Format("CloudPicker.SwitchConfirmMessage", existing.ShortTargetTag, toLabel),
+                    Text,
+                    MessageBoxButtons.YesNo,
+                    MessageBoxIcon.Warning);
+                if (confirmSwitch != DialogResult.Yes)
+                {
+                    return;
+                }
             }
 
             try
             {
-                var ping = CloudSyncClient.Ping(apiBaseUrl, projectId, buildingId, token);
+                var ping = CloudSyncClient.Ping(target.ApiBaseUrl, target.ProjectId, target.BuildingId, target.Token);
                 if (!ping.Ok)
                 {
                     MessageBox.Show(
@@ -1579,22 +1583,30 @@ namespace BIMIssueManager.AddIn.Presentation
                     return;
                 }
 
-                var existing = GetCurrentCloudBinding();
-                var sameTarget = existing != null
-                    && string.Equals(existing.ApiBaseUrl, apiBaseUrl, StringComparison.OrdinalIgnoreCase)
-                    && string.Equals(existing.ProjectId, projectId, StringComparison.Ordinal)
-                    && string.Equals(existing.BuildingId, buildingId, StringComparison.Ordinal);
+                var effectiveRole = !string.IsNullOrWhiteSpace(ping.EffectiveRole)
+                    ? ping.EffectiveRole
+                    : target.EffectiveRole;
+                if (ping.CanWrite.HasValue && !ping.CanWrite.Value && string.IsNullOrWhiteSpace(effectiveRole))
+                {
+                    effectiveRole = "Watcher";
+                }
 
                 var binding = new CloudSyncBinding
                 {
                     DatabaseId = _database.Owner.DatabaseId.ToString("D"),
                     ModelKeyHash = _database.ModelKeyHash,
-                    ApiBaseUrl = apiBaseUrl,
-                    ProjectId = projectId,
-                    BuildingId = buildingId,
-                    Token = token,
-                    Label = ping.Label ?? string.Empty,
-                    AutoSyncEnabled = _cloudAutoSyncCheck.Checked,
+                    ApiBaseUrl = target.ApiBaseUrl,
+                    ProjectId = target.ProjectId,
+                    BuildingId = target.BuildingId,
+                    ProjectCode = !string.IsNullOrWhiteSpace(ping.ProjectCode) ? ping.ProjectCode : target.ProjectCode,
+                    ProjectName = !string.IsNullOrWhiteSpace(ping.ProjectName) ? ping.ProjectName : target.ProjectName,
+                    BuildingCode = !string.IsNullOrWhiteSpace(ping.BuildingCode) ? ping.BuildingCode : target.BuildingCode,
+                    BuildingName = !string.IsNullOrWhiteSpace(ping.BuildingName) ? ping.BuildingName : target.BuildingName,
+                    CoordinateMode = !string.IsNullOrWhiteSpace(ping.CoordinateMode) ? ping.CoordinateMode : target.CoordinateMode,
+                    EffectiveRole = effectiveRole ?? string.Empty,
+                    Token = target.Token ?? string.Empty,
+                    Label = !string.IsNullOrWhiteSpace(ping.Label) ? ping.Label : target.Label,
+                    AutoSyncEnabled = target.AutoSyncEnabled,
                     LastPushWatermarkUtc = sameTarget ? existing.LastPushWatermarkUtc : null,
                     LastPullWatermarkUtc = sameTarget ? existing.LastPullWatermarkUtc : null
                 };
@@ -1630,6 +1642,7 @@ namespace BIMIssueManager.AddIn.Presentation
                     DatabaseModified = true;
                 }
 
+                _cloudPicker.SyncFromBinding(binding);
                 RefreshCloudState();
                 RefreshHistoryList();
                 RefreshManifestPreview();
@@ -1640,11 +1653,14 @@ namespace BIMIssueManager.AddIn.Presentation
                     return;
                 }
 
+                var noticeKey = binding.IsReadOnlyPullOnly
+                    ? "CloudPicker.ConnectedPullOnlyNotice"
+                    : "CloudSync.ConnectedNotice";
                 MessageBox.Show(
                     this,
                     Loc.Format(
-                        "CloudSync.ConnectedNotice",
-                        string.IsNullOrWhiteSpace(ping.Label) ? buildingId : ping.Label,
+                        noticeKey,
+                        binding.ShortTargetTag,
                         runResult.AddedCount,
                         runResult.UpdatedCount,
                         runResult.DeletedCount),
@@ -1661,7 +1677,7 @@ namespace BIMIssueManager.AddIn.Presentation
         private void SyncNowCloudButton_Click(object sender, EventArgs e)
         {
             var binding = GetCurrentCloudBinding();
-            if (binding == null)
+            if (binding == null || !binding.IsConfigured)
             {
                 return;
             }
@@ -1721,10 +1737,13 @@ namespace BIMIssueManager.AddIn.Presentation
                 var conflictSuffix = runResult.ConflictsDeferred > 0
                     ? " · " + Loc.Format("Channel.StatusConflicts", runResult.ConflictsDeferred)
                     : string.Empty;
+                var syncNoticeKey = binding.IsReadOnlyPullOnly
+                    ? "CloudPicker.SyncedPullOnlyNotice"
+                    : "CloudSync.SyncedNotice";
                 MessageBox.Show(
                     this,
                     Loc.Format(
-                        "CloudSync.SyncedNotice",
+                        syncNoticeKey,
                         runResult.AddedCount,
                         runResult.UpdatedCount,
                         runResult.DeletedCount,
@@ -1748,7 +1767,7 @@ namespace BIMIssueManager.AddIn.Presentation
                 CloudConfigChanged = true;
             }
 
-            _cloudCodeTextBox.Text = string.Empty;
+            _cloudPicker.SyncFromBinding(null);
             RefreshCloudState();
         }
 

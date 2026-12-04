@@ -1,7 +1,7 @@
 import crypto from "node:crypto";
 import { NextRequest, NextResponse } from "next/server";
-import { CloudStoreError, verifyPairingToken } from "@/lib/cloud-sync-store";
-import { authenticateDesktopSyncRequest } from "@/lib/desktop-auth-store";
+import { authorizeDesktopCloudSync } from "@/lib/cloud-sync-desktop-auth";
+import { CloudStoreError } from "@/lib/cloud-sync-store";
 import {
   buildBimsyncR2Key,
   createR2PresignedUrl,
@@ -43,25 +43,19 @@ export async function POST(req: NextRequest) {
     let userId: string | undefined;
     if (isDesktopClient) {
       const rawToken = extractNavisToken(req);
-      const verified = await verifyPairingToken(rawToken, projectId, buildingId);
-      if (!verified) {
-        return NextResponse.json(
-          { ok: false, error: "Invalid or revoked Cloud Sync token." },
-          { status: 401 }
-        );
-      }
-
-      const desktopAuth = await authenticateDesktopSyncRequest(req, {
+      const authz = await authorizeDesktopCloudSync(req, {
         projectId,
+        buildingId,
         minRole: "writer",
+        rawPairingToken: rawToken,
       });
-      if (!desktopAuth.ok) {
+      if (!authz.ok) {
         return NextResponse.json(
-          { ok: false, error: desktopAuth.error },
-          { status: desktopAuth.status }
+          { ok: false, error: authz.error },
+          { status: authz.status }
         );
       }
-      userId = desktopAuth.user.id;
+      userId = authz.user.id;
     } else {
       const auth = await authenticateWebRequest(req, { projectId, minRole: "writer" });
       if (!auth.ok) {

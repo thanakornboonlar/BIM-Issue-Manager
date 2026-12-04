@@ -301,8 +301,9 @@ namespace BIMIssueManager.AddIn.Infrastructure.Settings
                         var projectId = (cEl.GetAttribute("ProjectId") ?? string.Empty).Trim();
                         var buildingId = (cEl.GetAttribute("BuildingId") ?? string.Empty).Trim();
                         var token = (cEl.GetAttribute("Token") ?? string.Empty).Trim();
-                        if (string.IsNullOrWhiteSpace(apiBaseUrl) || string.IsNullOrWhiteSpace(projectId)
-                            || string.IsNullOrWhiteSpace(buildingId) || string.IsNullOrWhiteSpace(token))
+                        if (string.IsNullOrWhiteSpace(apiBaseUrl)
+                            || string.IsNullOrWhiteSpace(projectId)
+                            || string.IsNullOrWhiteSpace(buildingId))
                         {
                             continue;
                         }
@@ -332,6 +333,12 @@ namespace BIMIssueManager.AddIn.Infrastructure.Settings
                             ApiBaseUrl = apiBaseUrl,
                             ProjectId = projectId,
                             BuildingId = buildingId,
+                            ProjectCode = cEl.GetAttribute("ProjectCode") ?? string.Empty,
+                            ProjectName = cEl.GetAttribute("ProjectName") ?? string.Empty,
+                            BuildingCode = cEl.GetAttribute("BuildingCode") ?? string.Empty,
+                            BuildingName = cEl.GetAttribute("BuildingName") ?? string.Empty,
+                            CoordinateMode = cEl.GetAttribute("CoordinateMode") ?? string.Empty,
+                            EffectiveRole = cEl.GetAttribute("EffectiveRole") ?? string.Empty,
                             Token = token,
                             Label = cEl.GetAttribute("Label") ?? string.Empty,
                             AutoSyncEnabled = autoSync,
@@ -439,28 +446,40 @@ namespace BIMIssueManager.AddIn.Infrastructure.Settings
                 var old = oldBindings.FirstOrDefault(b => SameCloudModel(b, incoming));
                 var disk = latest.CloudSyncBindings.FirstOrDefault(b => SameCloudModel(b, incoming));
                 if (old == null
-                    || !string.Equals(old.ApiBaseUrl, incoming.ApiBaseUrl, StringComparison.OrdinalIgnoreCase)
-                    || !string.Equals(old.ProjectId, incoming.ProjectId, StringComparison.Ordinal)
-                    || !string.Equals(old.BuildingId, incoming.BuildingId, StringComparison.Ordinal)
-                    || !string.Equals(old.Token, incoming.Token, StringComparison.Ordinal))
+                    || !string.Equals(old.ApiBaseUrl ?? string.Empty, incoming.ApiBaseUrl ?? string.Empty, StringComparison.OrdinalIgnoreCase)
+                    || !string.Equals(old.ProjectId ?? string.Empty, incoming.ProjectId ?? string.Empty, StringComparison.Ordinal)
+                    || !string.Equals(old.BuildingId ?? string.Empty, incoming.BuildingId ?? string.Empty, StringComparison.Ordinal)
+                    || !string.Equals(old.Token ?? string.Empty, incoming.Token ?? string.Empty, StringComparison.Ordinal))
                 {
                     latest.UpsertCloudSyncBinding(incoming);
                     continue;
                 }
 
                 if (disk == null
-                    || !string.Equals(disk.ApiBaseUrl, old.ApiBaseUrl, StringComparison.OrdinalIgnoreCase)
-                    || !string.Equals(disk.ProjectId, old.ProjectId, StringComparison.Ordinal)
-                    || !string.Equals(disk.BuildingId, old.BuildingId, StringComparison.Ordinal)
-                    || !string.Equals(disk.Token, old.Token, StringComparison.Ordinal))
+                    || !string.Equals(disk.ApiBaseUrl ?? string.Empty, old.ApiBaseUrl ?? string.Empty, StringComparison.OrdinalIgnoreCase)
+                    || !string.Equals(disk.ProjectId ?? string.Empty, old.ProjectId ?? string.Empty, StringComparison.Ordinal)
+                    || !string.Equals(disk.BuildingId ?? string.Empty, old.BuildingId ?? string.Empty, StringComparison.Ordinal)
+                    || !string.Equals(disk.Token ?? string.Empty, old.Token ?? string.Empty, StringComparison.Ordinal))
                 {
                     continue;
                 }
 
                 if (old.AutoSyncEnabled != incoming.AutoSyncEnabled)
                     disk.AutoSyncEnabled = incoming.AutoSyncEnabled;
-                if (old.Label != incoming.Label)
-                    disk.Label = incoming.Label;
+                if (!string.Equals(old.Label ?? string.Empty, incoming.Label ?? string.Empty, StringComparison.Ordinal))
+                    disk.Label = incoming.Label ?? string.Empty;
+                if (!string.Equals(old.ProjectCode ?? string.Empty, incoming.ProjectCode ?? string.Empty, StringComparison.Ordinal))
+                    disk.ProjectCode = incoming.ProjectCode ?? string.Empty;
+                if (!string.Equals(old.ProjectName ?? string.Empty, incoming.ProjectName ?? string.Empty, StringComparison.Ordinal))
+                    disk.ProjectName = incoming.ProjectName ?? string.Empty;
+                if (!string.Equals(old.BuildingCode ?? string.Empty, incoming.BuildingCode ?? string.Empty, StringComparison.Ordinal))
+                    disk.BuildingCode = incoming.BuildingCode ?? string.Empty;
+                if (!string.Equals(old.BuildingName ?? string.Empty, incoming.BuildingName ?? string.Empty, StringComparison.Ordinal))
+                    disk.BuildingName = incoming.BuildingName ?? string.Empty;
+                if (!string.Equals(old.CoordinateMode ?? string.Empty, incoming.CoordinateMode ?? string.Empty, StringComparison.Ordinal))
+                    disk.CoordinateMode = incoming.CoordinateMode ?? string.Empty;
+                if (!string.Equals(old.EffectiveRole ?? string.Empty, incoming.EffectiveRole ?? string.Empty, StringComparison.Ordinal))
+                    disk.EffectiveRole = incoming.EffectiveRole ?? string.Empty;
                 if (old.LastPushWatermarkUtc != incoming.LastPushWatermarkUtc &&
                     (!incoming.LastPushWatermarkUtc.HasValue || !disk.LastPushWatermarkUtc.HasValue ||
                         incoming.LastPushWatermarkUtc.Value > disk.LastPushWatermarkUtc.Value))
@@ -576,10 +595,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.Settings
                     {
                         foreach (var cBinding in latest.CloudSyncBindings)
                         {
-                            if (cBinding == null || string.IsNullOrWhiteSpace(cBinding.ApiBaseUrl)
-                                || string.IsNullOrWhiteSpace(cBinding.ProjectId)
-                                || string.IsNullOrWhiteSpace(cBinding.BuildingId)
-                                || string.IsNullOrWhiteSpace(cBinding.Token))
+                            if (cBinding == null || !cBinding.IsConfigured)
                             {
                                 continue;
                             }
@@ -590,7 +606,13 @@ namespace BIMIssueManager.AddIn.Infrastructure.Settings
                             writer.WriteAttributeString("ApiBaseUrl", CloudSyncBinding.NormalizeApiBaseUrl(cBinding.ApiBaseUrl));
                             writer.WriteAttributeString("ProjectId", cBinding.ProjectId);
                             writer.WriteAttributeString("BuildingId", cBinding.BuildingId);
-                            writer.WriteAttributeString("Token", cBinding.Token);
+                            writer.WriteAttributeString("ProjectCode", cBinding.ProjectCode ?? string.Empty);
+                            writer.WriteAttributeString("ProjectName", cBinding.ProjectName ?? string.Empty);
+                            writer.WriteAttributeString("BuildingCode", cBinding.BuildingCode ?? string.Empty);
+                            writer.WriteAttributeString("BuildingName", cBinding.BuildingName ?? string.Empty);
+                            writer.WriteAttributeString("CoordinateMode", cBinding.CoordinateMode ?? string.Empty);
+                            writer.WriteAttributeString("EffectiveRole", cBinding.EffectiveRole ?? string.Empty);
+                            writer.WriteAttributeString("Token", cBinding.Token ?? string.Empty);
                             writer.WriteAttributeString("Label", cBinding.Label ?? string.Empty);
                             writer.WriteAttributeString("AutoSyncEnabled", cBinding.AutoSyncEnabled ? "true" : "false");
                             writer.WriteAttributeString(

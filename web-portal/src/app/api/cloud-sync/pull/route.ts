@@ -1,10 +1,9 @@
 import { NextRequest, NextResponse } from "next/server";
+import { authorizeDesktopCloudSync } from "@/lib/cloud-sync-desktop-auth";
 import {
   CloudStoreError,
   pullCloudSyncPackages,
-  verifyPairingToken,
 } from "@/lib/cloud-sync-store";
-import { authenticateDesktopSyncRequest } from "@/lib/desktop-auth-store";
 import { authenticateWebRequest } from "@/lib/server-auth";
 
 export const dynamic = "force-dynamic";
@@ -34,16 +33,14 @@ export async function GET(req: NextRequest) {
 
     if (isDesktopClient) {
       const rawToken = extractNavisToken(req);
-      const verified = await verifyPairingToken(rawToken, projectId, buildingId);
-      if (!verified) {
-        return NextResponse.json({ error: "Invalid or revoked pairing token." }, { status: 401 });
-      }
-      const desktopAuth = await authenticateDesktopSyncRequest(req, {
+      const authz = await authorizeDesktopCloudSync(req, {
         projectId,
+        buildingId,
         minRole: "member",
+        rawPairingToken: rawToken,
       });
-      if (!desktopAuth.ok) {
-        return NextResponse.json({ error: desktopAuth.error }, { status: desktopAuth.status });
+      if (!authz.ok) {
+        return NextResponse.json({ error: authz.error }, { status: authz.status });
       }
     } else {
       const auth = await authenticateWebRequest(req, { projectId, minRole: "member" });

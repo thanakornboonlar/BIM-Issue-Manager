@@ -85,11 +85,75 @@ namespace BIMIssueManager.AddIn.Domain
         public string ApiBaseUrl { get; set; } = string.Empty;
         public string ProjectId { get; set; } = string.Empty;
         public string BuildingId { get; set; } = string.Empty;
+        public string ProjectCode { get; set; } = string.Empty;
+        public string ProjectName { get; set; } = string.Empty;
+        public string BuildingCode { get; set; } = string.Empty;
+        public string BuildingName { get; set; } = string.Empty;
+        public string CoordinateMode { get; set; } = string.Empty;
+        public string EffectiveRole { get; set; } = string.Empty;
         public string Token { get; set; } = string.Empty;
         public string Label { get; set; } = string.Empty;
         public bool AutoSyncEnabled { get; set; } = true;
         public DateTime? LastPushWatermarkUtc { get; set; }
         public DateTime? LastPullWatermarkUtc { get; set; }
+
+        public bool IsConfigured =>
+            !string.IsNullOrWhiteSpace(ApiBaseUrl)
+            && !string.IsNullOrWhiteSpace(ProjectId)
+            && !string.IsNullOrWhiteSpace(BuildingId);
+
+        public bool UsesPairingToken => !string.IsNullOrWhiteSpace(Token);
+
+        public bool IsReadOnlyPullOnly =>
+            string.Equals((EffectiveRole ?? string.Empty).Trim(), "Watcher", StringComparison.OrdinalIgnoreCase);
+
+        public string ShortTargetTag
+        {
+            get
+            {
+                var pCode = (ProjectCode ?? string.Empty).Trim();
+                var bCode = (BuildingCode ?? string.Empty).Trim();
+                if (!string.IsNullOrEmpty(pCode) && !string.IsNullOrEmpty(bCode))
+                {
+                    return pCode + "/" + bCode;
+                }
+                if (!string.IsNullOrWhiteSpace(Label))
+                {
+                    return Label.Trim();
+                }
+                if (!string.IsNullOrEmpty(bCode))
+                {
+                    return bCode;
+                }
+                return (BuildingId ?? string.Empty).Trim();
+            }
+        }
+
+        public string DisplayTargetLabel
+        {
+            get
+            {
+                var pCode = (ProjectCode ?? string.Empty).Trim();
+                var pName = (ProjectName ?? string.Empty).Trim();
+                var bCode = (BuildingCode ?? string.Empty).Trim();
+                var bName = (BuildingName ?? string.Empty).Trim();
+                var projPart = !string.IsNullOrEmpty(pCode) && !string.IsNullOrEmpty(pName)
+                    ? pCode + " · " + pName
+                    : (!string.IsNullOrEmpty(pCode) ? pCode : pName);
+                var bldPart = !string.IsNullOrEmpty(bCode) && !string.IsNullOrEmpty(bName)
+                    ? bCode + " · " + bName
+                    : (!string.IsNullOrEmpty(bCode) ? bCode : bName);
+                if (!string.IsNullOrEmpty(projPart) && !string.IsNullOrEmpty(bldPart))
+                {
+                    return projPart + " / " + bldPart;
+                }
+                if (!string.IsNullOrWhiteSpace(Label))
+                {
+                    return Label.Trim();
+                }
+                return ((ProjectId ?? string.Empty).Trim() + " / " + (BuildingId ?? string.Empty).Trim()).Trim(' ', '/');
+            }
+        }
 
         public CloudSyncBinding Clone()
         {
@@ -100,6 +164,12 @@ namespace BIMIssueManager.AddIn.Domain
                 ApiBaseUrl = NormalizeApiBaseUrl(ApiBaseUrl),
                 ProjectId = ProjectId ?? string.Empty,
                 BuildingId = BuildingId ?? string.Empty,
+                ProjectCode = ProjectCode ?? string.Empty,
+                ProjectName = ProjectName ?? string.Empty,
+                BuildingCode = BuildingCode ?? string.Empty,
+                BuildingName = BuildingName ?? string.Empty,
+                CoordinateMode = CoordinateMode ?? string.Empty,
+                EffectiveRole = EffectiveRole ?? string.Empty,
                 Token = Token ?? string.Empty,
                 Label = Label ?? string.Empty,
                 AutoSyncEnabled = AutoSyncEnabled,
@@ -182,6 +252,7 @@ namespace BIMIssueManager.AddIn.Domain
                 switch (key)
                 {
                     case "url":
+                    case "endpoint":
                         apiBaseUrl = NormalizeApiBaseUrl(val);
                         break;
                     case "project":

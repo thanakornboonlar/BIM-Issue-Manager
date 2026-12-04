@@ -21,14 +21,107 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
         [DataMember(Name = "mode")]
         public string Mode { get; set; } = string.Empty;
 
+        [DataMember(Name = "authKind")]
+        public string AuthKind { get; set; } = string.Empty;
+
         [DataMember(Name = "projectId")]
         public string ProjectId { get; set; } = string.Empty;
 
         [DataMember(Name = "buildingId")]
         public string BuildingId { get; set; } = string.Empty;
 
+        [DataMember(Name = "projectCode")]
+        public string ProjectCode { get; set; } = string.Empty;
+
+        [DataMember(Name = "projectName")]
+        public string ProjectName { get; set; } = string.Empty;
+
+        [DataMember(Name = "buildingCode")]
+        public string BuildingCode { get; set; } = string.Empty;
+
+        [DataMember(Name = "buildingName")]
+        public string BuildingName { get; set; } = string.Empty;
+
+        [DataMember(Name = "coordinateMode")]
+        public string CoordinateMode { get; set; } = string.Empty;
+
+        [DataMember(Name = "effectiveRole")]
+        public string EffectiveRole { get; set; } = string.Empty;
+
+        [DataMember(Name = "canWrite")]
+        public bool? CanWrite { get; set; }
+
         [DataMember(Name = "label")]
         public string Label { get; set; } = string.Empty;
+
+        [DataMember(Name = "serverTimeUtc")]
+        public string ServerTimeUtc { get; set; } = string.Empty;
+
+        [DataMember(Name = "error")]
+        public string Error { get; set; } = string.Empty;
+    }
+
+    [DataContract]
+    internal sealed class CloudCatalogBuildingDto
+    {
+        [DataMember(Name = "id")]
+        public string Id { get; set; } = string.Empty;
+
+        [DataMember(Name = "buildingCode")]
+        public string BuildingCode { get; set; } = string.Empty;
+
+        [DataMember(Name = "buildingName")]
+        public string BuildingName { get; set; } = string.Empty;
+
+        [DataMember(Name = "coordinateMode")]
+        public string CoordinateMode { get; set; } = "Shared";
+
+        [DataMember(Name = "modelCount")]
+        public int ModelCount { get; set; }
+
+        [DataMember(Name = "issueCount")]
+        public int IssueCount { get; set; }
+
+        [DataMember(Name = "lastSyncAtUtc")]
+        public string LastSyncAtUtc { get; set; } = string.Empty;
+    }
+
+    [DataContract]
+    internal sealed class CloudCatalogProjectDto
+    {
+        [DataMember(Name = "id")]
+        public string Id { get; set; } = string.Empty;
+
+        [DataMember(Name = "projectCode")]
+        public string ProjectCode { get; set; } = string.Empty;
+
+        [DataMember(Name = "projectName")]
+        public string ProjectName { get; set; } = string.Empty;
+
+        [DataMember(Name = "status")]
+        public string Status { get; set; } = string.Empty;
+
+        [DataMember(Name = "effectiveRole")]
+        public string EffectiveRole { get; set; } = string.Empty;
+
+        [DataMember(Name = "canWrite")]
+        public bool CanWrite { get; set; }
+
+        [DataMember(Name = "buildings")]
+        public List<CloudCatalogBuildingDto> Buildings { get; set; } = new List<CloudCatalogBuildingDto>();
+    }
+
+    [DataContract]
+    internal sealed class CloudCatalogResponseDto
+    {
+        [DataMember(Name = "ok")]
+        public bool Ok { get; set; }
+
+        [DataMember(Name = "mode")]
+        public string Mode { get; set; } = string.Empty;
+
+        [DataMember(Name = "projects")]
+        public List<CloudCatalogProjectDto> Projects { get; set; } = new List<CloudCatalogProjectDto>();
 
         [DataMember(Name = "serverTimeUtc")]
         public string ServerTimeUtc { get; set; } = string.Empty;
@@ -261,6 +354,56 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
 
                     return dto;
                 }
+            }
+        }
+
+        public static CloudCatalogResponseDto FetchCatalog(string apiBaseUrl)
+        {
+            var baseUrl = CloudSyncBinding.NormalizeApiBaseUrl(apiBaseUrl);
+            if (string.IsNullOrWhiteSpace(baseUrl))
+            {
+                return new CloudCatalogResponseDto
+                {
+                    Ok = false,
+                    Error = "Cloud Portal URL is missing."
+                };
+            }
+
+            var url = baseUrl + "/api/cloud-sync/catalog";
+            try
+            {
+                using (var req = new HttpRequestMessage(HttpMethod.Get, url))
+                {
+                    ApplyAuth(req, null);
+                    using (var resp = SharedHttp.SendAsync(req).GetAwaiter().GetResult())
+                    {
+                        var body = resp.Content.ReadAsStringAsync().GetAwaiter().GetResult();
+                        var dto = TryDeserialize<CloudCatalogResponseDto>(body) ?? new CloudCatalogResponseDto();
+                        if (dto.Projects == null)
+                        {
+                            dto.Projects = new List<CloudCatalogProjectDto>();
+                        }
+
+                        if (!resp.IsSuccessStatusCode)
+                        {
+                            dto.Ok = false;
+                            if (string.IsNullOrWhiteSpace(dto.Error))
+                            {
+                                dto.Error = "HTTP " + (int)resp.StatusCode + " " + resp.ReasonPhrase;
+                            }
+                        }
+
+                        return dto;
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                return new CloudCatalogResponseDto
+                {
+                    Ok = false,
+                    Error = ex.Message
+                };
             }
         }
 
