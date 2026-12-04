@@ -52,7 +52,10 @@ interface GuidedSetupWizardProps {
     onProgress?: (p: CloudUploadProgress) => void
   ) => Promise<void> | void;
   onRemoveIfcModels: () => void;
-  onApplyBimsyncImport: (parsed: ParsedBimsyncPackage) => void;
+  onApplyBimsyncImport: (
+    parsed: ParsedBimsyncPackage,
+    onProgress?: (p: CloudUploadProgress) => void
+  ) => Promise<void> | void;
   onSetBimsyncSkipped: (skipped: boolean) => void;
   onLaunchWorkspace: () => void;
 }
@@ -126,6 +129,9 @@ export function GuidedSetupWizard({
   const [lastAnchorText, setLastAnchorText] = useState("");
 
   const [bimsyncBusy, setBimsyncBusy] = useState(false);
+  const [bimsyncUploadProgress, setBimsyncUploadProgress] = useState<IfcUploadProgressInfo | null>(null);
+  const [bimsyncError, setBimsyncError] = useState("");
+  const [bimsyncSuccessMsg, setBimsyncSuccessMsg] = useState("");
   const [preflightReport, setPreflightReport] = useState<BimsyncPreflightReport | null>(null);
   const [lastPkgFileName, setLastPkgFileName] = useState("");
 
@@ -143,6 +149,9 @@ export function GuidedSetupWizard({
     setIfcError("");
     setIfcSuccessMsg("");
     setIfcUploadProgress(null);
+    setBimsyncError("");
+    setBimsyncSuccessMsg("");
+    setBimsyncUploadProgress(null);
   }, [building.id]);
 
   useEffect(() => {
@@ -170,11 +179,15 @@ export function GuidedSetupWizard({
   };
 
   const handleStepTabClick = (targetStep: 1 | 2 | 3 | 4) => {
-    if (ifcBusy) {
+    if (ifcBusy || bimsyncBusy) {
       triggerToast(
         isTH
-          ? "⏳ กรุณารอให้อัปโหลดไฟล์ .ifc เสร็จก่อนเปลี่ยนขั้น"
-          : "⏳ Please wait for the .ifc upload to finish before switching steps."
+          ? bimsyncBusy
+            ? "⏳ กรุณารอให้อัปโหลดไฟล์ .bimsync ขึ้น Cloud เสร็จก่อนเปลี่ยนขั้น"
+            : "⏳ กรุณารอให้อัปโหลดไฟล์ .ifc เสร็จก่อนเปลี่ยนขั้น"
+          : bimsyncBusy
+            ? "⏳ Please wait for the .bimsync Cloud upload to finish before switching steps."
+            : "⏳ Please wait for the .ifc upload to finish before switching steps."
       );
       return;
     }
@@ -308,10 +321,21 @@ export function GuidedSetupWizard({
   const handleBimsyncUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     e.target.value = "";
-    if (!file || isReadOnly) return;
+    if (!file || isReadOnly || bimsyncBusy) return;
 
     setBimsyncBusy(true);
+    setBimsyncError("");
+    setBimsyncSuccessMsg("");
     setLastPkgFileName(file.name);
+    setBimsyncUploadProgress({
+      stage: "preflight",
+      fileName: file.name,
+      fileIndex: 1,
+      fileCount: 1,
+      loadedBytes: 0,
+      totalBytes: file.size,
+      percent: 0,
+    });
     onSetBimsyncSkipped(false);
 
     try {
@@ -325,19 +349,38 @@ export function GuidedSetupWizard({
         return;
       }
 
-      onApplyBimsyncImport(parsed);
+      await onApplyBimsyncImport(parsed, (p) => {
+        setBimsyncUploadProgress({
+          stage: p.stage,
+          fileName: file.name,
+          fileIndex: 1,
+          fileCount: 1,
+          loadedBytes: p.loadedBytes,
+          totalBytes: p.totalBytes,
+          percent: p.percent,
+        });
+      });
+
+      const okMsg = isTH
+        ? `อัปโหลด ${file.name} (${report.issueCount} Issues · ${formatUploadMb(file.size)}) ขึ้น Cloud R2 สำเร็จ`
+        : `Uploaded ${file.name} (${report.issueCount} issues · ${formatUploadMb(file.size)}) to Cloud R2`;
+      setBimsyncSuccessMsg(okMsg);
+      triggerToast(`✓ ${okMsg}`);
       appendLog(
         "PASS",
         isTH
-          ? `Pre-Flight .bimsync ผ่าน: นำเข้า ${report.issueCount} Issues (ตรงกรอบอาคาร ${report.matchPct}%, Filter เริ่มต้น = ทุกชั้น)`
-          : `.bimsync Pre-Flight passed: imported ${report.issueCount} issues (${report.matchPct}% bounds match, Filter = All)`
+          ? `Pre-Flight & อัปโหลด .bimsync ขึ้น Cloud R2 สำเร็จ: ${report.issueCount} Issues (ตรงกรอบอาคาร ${report.matchPct}%, Filter เริ่มต้น = ทุกชั้น)`
+          : `.bimsync Pre-Flight & Cloud R2 upload passed: ${report.issueCount} issues (${report.matchPct}% bounds match, Filter = All)`
       );
     } catch (err) {
-      const msg = err instanceof Error ? err.message : "Failed to parse .bimsync archive.";
+      const msg =
+        err instanceof Error ? err.message : "Failed to inspect or upload .bimsync archive.";
+      setBimsyncError(msg);
       appendLog("BLOCK", msg);
       triggerToast(`❌ ${msg}`);
     } finally {
       setBimsyncBusy(false);
+      setBimsyncUploadProgress(null);
     }
   };
 
@@ -1057,25 +1100,42 @@ export function GuidedSetupWizard({
                     : "Step 3: Sync .bimsync & Strict 3A Coordinate Verification"}
                 </span>
                 <span
-                  className={`rounded-full px-2.5 py-0.5 text-[10px] font-bold ${
-                    gates.step3Pass
-                      ? "bg-bim-successSoft text-bim-success"
-                      : preflightReport && !preflightReport.ok
+                  className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[10px] font-bold ${
+                    bimsyncBusy
+                      ? "bg-bim-brandSoft text-bim-brandDark"
+                      : bimsyncError
                         ? "bg-bim-dangerSoft text-bim-danger"
-                        : "bg-bim-warnSoft text-bim-warn"
+                        : gates.step3Pass
+                          ? "bg-bim-successSoft text-bim-success"
+                          : preflightReport && !preflightReport.ok
+                            ? "bg-bim-dangerSoft text-bim-danger"
+                            : "bg-bim-warnSoft text-bim-warn"
                   }`}
                 >
-                  {building.setupState?.bimsyncSkipped
-                    ? isTH
-                      ? "⚠ ข้ามชั่วคราว (Manual)"
-                      : "⚠ Skipped Intentionally"
-                    : gates.step3Pass
-                      ? `✓ ${building.issues.length} Issues Synced`
-                      : preflightReport && !preflightReport.ok
-                        ? "✕ Blocked (Strict 3A)"
-                        : isTH
-                          ? "⏳ รอนำเข้า .bimsync"
-                          : "⏳ Awaiting .bimsync"}
+                  {bimsyncBusy ? (
+                    <>
+                      <Loader2 className="h-3 w-3 animate-spin" strokeWidth={2.2} />
+                      <span>
+                        {isTH ? "กำลังอัปโหลด .bimsync ขึ้น Cloud R2..." : "Uploading .bimsync to Cloud R2..."}
+                      </span>
+                    </>
+                  ) : bimsyncError ? (
+                    isTH ? "✕ อัปโหลด Cloud ไม่สำเร็จ" : "✕ Cloud Upload Failed"
+                  ) : building.setupState?.bimsyncSkipped ? (
+                    isTH ? (
+                      "⚠ ข้ามชั่วคราว (Manual)"
+                    ) : (
+                      "⚠ Skipped Intentionally"
+                    )
+                  ) : gates.step3Pass ? (
+                    `✓ ${building.issues.length} Issues · Cloud R2`
+                  ) : preflightReport && !preflightReport.ok ? (
+                    "✕ Blocked (Strict 3A)"
+                  ) : isTH ? (
+                    "⏳ รอนำเข้า .bimsync"
+                  ) : (
+                    "⏳ Awaiting .bimsync"
+                  )}
                 </span>
               </div>
 
@@ -1087,18 +1147,40 @@ export function GuidedSetupWizard({
                     </div>
                     <div className="mt-0.5 text-[11px] text-bim-ink2">
                       {isTH
-                        ? `ตรวจ Strict 3A: โหมดพิกัดต้องตรงกับ "${building.setupState?.coordinateMode ?? coordMode}" และหมุดต้องอยู่ในกรอบโมเดล .ifc (ไม่คำนวณชดเชยหยาบ)`
-                        : `Strict 3A: verifies coordinate mode "${building.setupState?.coordinateMode ?? coordMode}" and bounds containment.`}
+                        ? `ตรวจ Strict 3A: โหมดพิกัดต้องตรงกับ "${building.setupState?.coordinateMode ?? coordMode}" และอัปโหลดแพ็กเกจขึ้น Cloud R2 + Supabase อัตโนมัติ`
+                        : `Strict 3A: verifies coordinate mode "${building.setupState?.coordinateMode ?? coordMode}" and uploads package to Cloud R2 + Supabase.`}
                     </div>
                   </div>
-                  <label className="inline-flex h-8 cursor-pointer items-center rounded-md bg-bim-brand px-3.5 text-xs font-bold text-white hover:bg-bim-brandDark">
-                    {bimsyncBusy
-                      ? isTH
-                        ? "⏳ กำลังตรวจ .bimsync..."
-                        : "⏳ Checking .bimsync..."
-                      : isTH
-                        ? "เลือกไฟล์ .bimsync"
-                        : "Choose .bimsync"}
+                  <label
+                    className={`inline-flex h-8 items-center gap-1.5 rounded-md bg-bim-brand px-3.5 text-xs font-bold text-white transition-colors ${
+                      isReadOnly || bimsyncBusy
+                        ? "cursor-not-allowed opacity-75"
+                        : "cursor-pointer hover:bg-bim-brandDark"
+                    }`}
+                  >
+                    {bimsyncBusy ? (
+                      <>
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" strokeWidth={2.2} />
+                        <span className="tabular-nums">
+                          {bimsyncUploadProgress?.stage === "uploading"
+                            ? isTH
+                              ? `กำลังอัปโหลด ${bimsyncUploadProgress.percent}%...`
+                              : `Uploading ${bimsyncUploadProgress.percent}%...`
+                            : bimsyncUploadProgress?.stage === "saving"
+                              ? isTH
+                                ? "กำลังบันทึก Supabase..."
+                                : "Saving metadata..."
+                              : isTH
+                                ? "กำลังตรวจ .bimsync..."
+                                : "Checking .bimsync..."}
+                        </span>
+                      </>
+                    ) : (
+                      <>
+                        <CloudUpload className="h-3.5 w-3.5" strokeWidth={2} />
+                        <span>{isTH ? "เลือกไฟล์ .bimsync" : "Choose .bimsync"}</span>
+                      </>
+                    )}
                     <input
                       type="file"
                       accept=".bimsync,.zip"
@@ -1108,6 +1190,170 @@ export function GuidedSetupWizard({
                     />
                   </label>
                 </div>
+
+                {bimsyncBusy && bimsyncUploadProgress && (
+                  <div
+                    role="status"
+                    aria-live="polite"
+                    className="space-y-2.5 rounded-lg border border-bim-brand/40 bg-bim-brandSoft/50 p-3.5"
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex min-w-0 items-center gap-2">
+                        <Loader2 className="h-4 w-4 shrink-0 animate-spin text-bim-brand" strokeWidth={2.2} />
+                        <span className="truncate font-mono text-xs font-bold text-bim-ink">
+                          {bimsyncUploadProgress.fileName}
+                        </span>
+                      </div>
+                      <span className="font-mono text-xs font-bold tabular-nums text-bim-brandDark">
+                        {bimsyncUploadProgress.stage === "uploading"
+                          ? `${bimsyncUploadProgress.percent}% · ${formatUploadProgressLabel(
+                              bimsyncUploadProgress.loadedBytes,
+                              bimsyncUploadProgress.totalBytes
+                            )}`
+                          : formatUploadMb(bimsyncUploadProgress.totalBytes)}
+                      </span>
+                    </div>
+
+                    <div className="text-[11px] font-semibold text-bim-brandDark">
+                      {bimsyncUploadProgress.stage === "preflight"
+                        ? isTH
+                          ? "ขั้น 1/3: กำลังตรวจไฟล์ .bimsync และพิกัด Strict 3A..."
+                          : "Step 1/3: Verifying .bimsync package and Strict 3A coordinates..."
+                        : bimsyncUploadProgress.stage === "presign"
+                          ? isTH
+                            ? "ขั้น 2/3: กำลังเตรียมลิงก์อัปโหลด Cloudflare R2..."
+                            : "Step 2/3: Preparing Cloudflare R2 upload link..."
+                          : bimsyncUploadProgress.stage === "uploading"
+                            ? isTH
+                              ? `ขั้น 2/3: กำลังอัปโหลดขึ้น Cloudflare R2 — ${bimsyncUploadProgress.percent}% (${formatUploadProgressLabel(
+                                  bimsyncUploadProgress.loadedBytes,
+                                  bimsyncUploadProgress.totalBytes
+                                )})`
+                              : `Step 2/3: Uploading to Cloudflare R2 — ${bimsyncUploadProgress.percent}% (${formatUploadProgressLabel(
+                                  bimsyncUploadProgress.loadedBytes,
+                                  bimsyncUploadProgress.totalBytes
+                                )})`
+                            : isTH
+                              ? "ขั้น 3/3: กำลังบันทึกข้อมูลลง Supabase..."
+                              : "Step 3/3: Saving package metadata to Supabase..."}
+                    </div>
+
+                    <div className="h-2 w-full overflow-hidden rounded-full border border-bim-brand/20 bg-white/90">
+                      <div
+                        className={`h-full rounded-full bg-bim-brand transition-all duration-150 ${
+                          bimsyncUploadProgress.stage === "uploading" ? "" : "animate-pulse"
+                        }`}
+                        style={{
+                          width: `${
+                            bimsyncUploadProgress.stage === "preflight"
+                              ? 15
+                              : bimsyncUploadProgress.stage === "presign"
+                                ? 22
+                                : bimsyncUploadProgress.stage === "uploading"
+                                  ? Math.max(4, bimsyncUploadProgress.percent)
+                                  : 100
+                          }%`,
+                        }}
+                      />
+                    </div>
+
+                    <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-3">
+                      {(
+                        [
+                          {
+                            id: 1,
+                            label: isTH ? "1. ตรวจ Strict 3A" : "1. Strict 3A Check",
+                            done: bimsyncUploadProgress.stage !== "preflight",
+                            active: bimsyncUploadProgress.stage === "preflight",
+                          },
+                          {
+                            id: 2,
+                            label: isTH ? "2. อัปโหลด Cloud R2" : "2. Upload Cloud R2",
+                            done: bimsyncUploadProgress.stage === "saving",
+                            active:
+                              bimsyncUploadProgress.stage === "presign" ||
+                              bimsyncUploadProgress.stage === "uploading",
+                          },
+                          {
+                            id: 3,
+                            label: isTH ? "3. บันทึก Supabase" : "3. Save Supabase",
+                            done: false,
+                            active: bimsyncUploadProgress.stage === "saving",
+                          },
+                        ] as const
+                      ).map((stepItem) => (
+                        <div
+                          key={stepItem.id}
+                          className={`flex items-center gap-1.5 rounded-md border px-2.5 py-1 text-[10.5px] font-semibold ${
+                            stepItem.done
+                              ? "border-bim-success/30 bg-bim-successSoft text-bim-success"
+                              : stepItem.active
+                                ? "border-bim-brand bg-white text-bim-brandDark shadow-xs"
+                                : "border-bim-line bg-white/60 text-bim-ink3"
+                          }`}
+                        >
+                          {stepItem.done ? (
+                            <Check className="h-3.5 w-3.5 shrink-0" strokeWidth={2.5} />
+                          ) : stepItem.active ? (
+                            <Loader2 className="h-3 w-3 shrink-0 animate-spin" strokeWidth={2.2} />
+                          ) : (
+                            <span className="font-mono text-[10px]">{stepItem.id}</span>
+                          )}
+                          <span className="truncate">{stepItem.label}</span>
+                        </div>
+                      ))}
+                    </div>
+
+                    <div className="flex items-center gap-1.5 rounded border border-bim-warn/30 bg-bim-warnSoft/80 px-2.5 py-1.5 text-[11px] font-semibold text-bim-warn">
+                      <AlertTriangle className="h-3.5 w-3.5 shrink-0" strokeWidth={2} />
+                      <span>
+                        {isTH
+                          ? "กรุณาอย่าปิดหรือรีเฟรชหน้านี้จนกว่าการอัปโหลดจะเสร็จสมบูรณ์"
+                          : "Please do not close or refresh this tab until the upload completes."}
+                      </span>
+                    </div>
+                  </div>
+                )}
+
+                {bimsyncError && !bimsyncBusy && (
+                  <div
+                    role="alert"
+                    className="flex items-center justify-between gap-2 rounded-md border border-bim-danger/40 bg-bim-dangerSoft px-3 py-2 text-xs font-semibold text-bim-danger"
+                  >
+                    <div className="flex items-center gap-2">
+                      <AlertTriangle className="h-4 w-4 shrink-0" strokeWidth={2} />
+                      <span>{bimsyncError}</span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setBimsyncError("")}
+                      aria-label={isTH ? "ปิดข้อความ" : "Dismiss"}
+                      className="cursor-pointer rounded px-1.5 text-xs font-bold hover:bg-white/60"
+                    >
+                      ✕
+                    </button>
+                  </div>
+                )}
+
+                {bimsyncSuccessMsg && !bimsyncBusy && !bimsyncError && (
+                  <div
+                    role="status"
+                    className="flex items-center justify-between gap-2 rounded-md border border-bim-success/40 bg-bim-successSoft px-3 py-2 text-xs font-semibold text-bim-success"
+                  >
+                    <div className="flex items-center gap-2">
+                      <CheckCircle2 className="h-4 w-4 shrink-0" strokeWidth={2.2} />
+                      <span>{bimsyncSuccessMsg}</span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setBimsyncSuccessMsg("")}
+                      aria-label={isTH ? "ปิดข้อความ" : "Dismiss"}
+                      className="cursor-pointer rounded px-1.5 text-xs font-bold hover:bg-white/60"
+                    >
+                      ✕
+                    </button>
+                  </div>
+                )}
 
                 {preflightReport && !preflightReport.ok && !building.setupState?.bimsyncSkipped && (
                   <div className="rounded-md border border-bim-danger/40 bg-bim-dangerSoft p-3 text-xs text-bim-danger">
@@ -1165,10 +1411,10 @@ export function GuidedSetupWizard({
                   </div>
                 )}
 
-                <label className="flex cursor-pointer items-center gap-2 rounded-md border border-bim-line bg-bim-surface px-3 py-2 text-[11.5px] text-bim-ink2 hover:border-bim-brand">
+                <label className={`flex items-center gap-2 rounded-md border border-bim-line bg-bim-surface px-3 py-2 text-[11.5px] text-bim-ink2 ${isReadOnly || bimsyncBusy ? "cursor-not-allowed opacity-60" : "cursor-pointer hover:border-bim-brand"}`}>
                   <input
                     type="checkbox"
-                    disabled={isReadOnly}
+                    disabled={isReadOnly || bimsyncBusy}
                     checked={Boolean(building.setupState?.bimsyncSkipped)}
                     onChange={(e) => {
                       onSetBimsyncSkipped(e.target.checked);
@@ -1196,26 +1442,48 @@ export function GuidedSetupWizard({
               <div className="flex flex-wrap items-center justify-between gap-2 border-t border-bim-line bg-bim-surfaceAlt px-4 py-2.5 text-xs">
                 <button
                   type="button"
+                  disabled={bimsyncBusy}
                   onClick={() => handleStepTabClick(2)}
-                  className="h-8 rounded-md border border-bim-lineStrong bg-bim-surface px-3 text-xs font-semibold text-bim-ink hover:bg-bim-brandSoft"
+                  className="h-8 cursor-pointer rounded-md border border-bim-lineStrong bg-bim-surface px-3 text-xs font-semibold text-bim-ink hover:bg-bim-brandSoft disabled:cursor-not-allowed disabled:opacity-45"
                 >
                   ← {isTH ? "ย้อนกลับ Step 2" : "Back to Step 2"}
                 </button>
                 <div className="flex items-center gap-2">
-                  <span className={gates.step3Pass ? "font-semibold text-bim-success" : "text-bim-ink3"}>
-                    {gates.step3Pass
-                      ? isTH
-                        ? "✓ พร้อมตรวจสรุปขั้นสุดท้าย"
-                        : "✓ Ready for Step 4"
-                      : isTH
-                        ? "🔒 ต้องผ่าน Pre-Flight .bimsync ก่อน"
-                        : "🔒 Valid .bimsync or opt-out required"}
+                  <span
+                    className={
+                      bimsyncBusy
+                        ? "inline-flex items-center gap-1 font-semibold text-bim-brandDark"
+                        : gates.step3Pass
+                          ? "font-semibold text-bim-success"
+                          : "text-bim-ink3"
+                    }
+                  >
+                    {bimsyncBusy ? (
+                      <>
+                        <Lock className="h-3.5 w-3.5" strokeWidth={2} />
+                        <span>
+                          {isTH
+                            ? "กำลังอัปโหลด .bimsync ขึ้น Cloud R2 กรุณารอสักครู่..."
+                            : "Uploading .bimsync to Cloud R2, please wait..."}
+                        </span>
+                      </>
+                    ) : gates.step3Pass ? (
+                      isTH ? (
+                        "✓ พร้อมตรวจสรุปขั้นสุดท้าย"
+                      ) : (
+                        "✓ Ready for Step 4"
+                      )
+                    ) : isTH ? (
+                      "🔒 ต้องผ่าน Pre-Flight .bimsync ก่อน"
+                    ) : (
+                      "🔒 Valid .bimsync or opt-out required"
+                    )}
                   </span>
                   <button
                     type="button"
-                    disabled={!gates.step3Pass}
+                    disabled={!gates.step3Pass || bimsyncBusy}
                     onClick={() => setCurrentStep(4)}
-                    className="h-8 rounded-md bg-bim-brand px-4 text-xs font-bold text-white hover:bg-bim-brandDark disabled:opacity-45"
+                    className="h-8 cursor-pointer rounded-md bg-bim-brand px-4 text-xs font-bold text-white hover:bg-bim-brandDark disabled:cursor-not-allowed disabled:opacity-45"
                   >
                     {isTH ? "สรุปความพร้อมขั้นที่ 4 →" : "Final Readiness Step 4 →"}
                   </button>

@@ -198,7 +198,8 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
   const [lastCloudPushUtc, setLastCloudPushUtc] = useState<string | null>(null);
   const [cloudSyncBusy, setCloudSyncBusy] = useState(false);
   const seenCloudPackageIdsRef = useRef<Set<string>>(new Set());
-  const cloudPullInFlightRef = useRef(false);
+  const cloudPullInFlightSetRef = useRef<Set<string>>(new Set());
+  const hydratedCloudBuildingIdsRef = useRef<Set<string>>(new Set());
   const cloudModelsInFlightRef = useRef(false);
   const cloudWorkspaceInFlightRef = useRef(false);
   const initialUrlParamsRef = useRef<{
@@ -1106,12 +1107,17 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
     async (
       projOverride?: ProjectWorkspace,
       bldOverride?: BuildingWorkspace,
-      summaryOverride?: string
+      summaryOverride?: string,
+      options?: {
+        onProgress?: (p: CloudUploadProgress) => void;
+        throwOnError?: boolean;
+      }
     ) => {
       const p = projOverride ?? activeProject;
       const b = bldOverride ?? activeBuilding;
       if (!p || !b || effectiveReadOnly) return;
       setCloudSyncBusy(true);
+      setSyncError("");
       try {
         const bytes = await exportBimsyncArchive(
           b.issues,
@@ -1125,9 +1131,18 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
 
         let pushedViaR2 = false;
         let presignedPackageId: string | undefined;
+        let r2ErrMsg = "";
         const authHdrs: Record<string, string> = authAccessTokenRef.current
           ? { Authorization: `Bearer ${authAccessTokenRef.current}` }
           : {};
+
+        options?.onProgress?.({
+          stage: "presign",
+          loadedBytes: 0,
+          totalBytes: bytes.byteLength,
+          percent: 0,
+        });
+
         try {
           const preRes = await fetch("/api/cloud-sync/presign", {
             method: "POST",
@@ -1151,11 +1166,25 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
               const rawBlob = new Blob([bytes.buffer as ArrayBuffer], {
                 type: "application/octet-stream",
               });
-              const putRes = await fetch(preData.uploadUrl, {
-                method: "PUT",
-                body: rawBlob,
-              });
+              const putRes = await uploadFileToPresignedUrl(
+                preData.uploadUrl,
+                rawBlob,
+                (prog) => {
+                  options?.onProgress?.({
+                    stage: "uploading",
+                    loadedBytes: prog.loadedBytes,
+                    totalBytes: prog.totalBytes,
+                    percent: prog.percent,
+                  });
+                }
+              );
               if (putRes.ok) {
+                options?.onProgress?.({
+                  stage: "saving",
+                  loadedBytes: bytes.byteLength,
+                  totalBytes: bytes.byteLength,
+                  percent: 100,
+                });
                 const commitRes = await fetch("/api/cloud-sync/web-push", {
                   method: "POST",
                   headers: { "Content-Type": "application/json", ...authHdrs },
@@ -1177,31 +1206,75 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
                   }),
                 });
                 if (commitRes.ok) {
+                  const commitData = (await commitRes.json().catch(() => ({}))) as {
+                    packageId?: string;
+                  };
+                  const committedPkgId = commitData.packageId || preData.packageId;
+                  if (committedPkgId) {
+                    seenCloudPackageIdsRef.current.add(committedPkgId);
+                  }
                   pushedViaR2 = true;
                   setLastCloudPushUtc(new Date().toISOString());
                 } else {
                   const errBody = (await commitRes.json().catch(() => ({}))) as { error?: string };
-                  if (commitRes.status >= 400 && errBody.error) {
-                    setSyncError(errBody.error);
+                  const errMsg =
+                    errBody.error ||
+                    `Failed to save .bimsync metadata to Supabase (HTTP ${commitRes.status})`;
+                  if (commitRes.status >= 400) {
+                    setSyncError(errMsg);
+                    if (options?.throwOnError) {
+                      throw new Error(errMsg);
+                    }
                     return;
                   }
                 }
+              } else {
+                r2ErrMsg =
+                  lang === "th"
+                    ? `อัปโหลด .bimsync ขึ้น Cloudflare R2 ไม่สำเร็จ (HTTP ${putRes.status})`
+                    : `R2 upload failed for .bimsync (HTTP ${putRes.status})`;
+                if (options?.throwOnError) {
+                  throw new Error(r2ErrMsg);
+                }
+              }
+            }
+          } else {
+            const preErr = (await preRes.json().catch(() => ({}))) as { error?: string };
+            if (preRes.status >= 400 && preRes.status !== 503) {
+              r2ErrMsg = preErr.error || `Cloud presign failed (HTTP ${preRes.status})`;
+              if (options?.throwOnError) {
+                throw new Error(r2ErrMsg);
               }
             }
           }
-        } catch {
-          // fall back to inline JSON payload below when small enough
+        } catch (r2Err) {
+          r2ErrMsg =
+            r2Err instanceof Error
+              ? r2Err.message
+              : "Network error while uploading .bimsync to Cloudflare R2.";
+          if (options?.throwOnError) {
+            throw r2Err instanceof Error ? r2Err : new Error(r2ErrMsg);
+          }
         }
 
         if (!pushedViaR2) {
           if (bytes.byteLength > 3 * 1024 * 1024) {
-            setSyncError(
+            const sizeMsg =
               lang === "th"
                 ? `แพ็กเกจ .bimsync (${(bytes.byteLength / 1024 / 1024).toFixed(1)} MB) ใหญ่เกินขีดจำกัด API (โปรดตรวจสอบ Cloudflare R2 / CORS)`
-                : `Cloud Sync package (${(bytes.byteLength / 1024 / 1024).toFixed(1)} MB) exceeds serverless API limit (verify Cloudflare R2 / CORS).`
-            );
+                : `Cloud Sync package (${(bytes.byteLength / 1024 / 1024).toFixed(1)} MB) exceeds serverless API limit (verify Cloudflare R2 / CORS).`;
+            setSyncError(r2ErrMsg || sizeMsg);
+            if (options?.throwOnError) {
+              throw new Error(r2ErrMsg || sizeMsg);
+            }
             return;
           }
+          options?.onProgress?.({
+            stage: "saving",
+            loadedBytes: bytes.byteLength,
+            totalBytes: bytes.byteLength,
+            percent: 100,
+          });
           const res = await fetch("/api/cloud-sync/web-push", {
             method: "POST",
             headers: { "Content-Type": "application/json", ...authHdrs },
@@ -1220,27 +1293,52 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
             }),
           });
           if (res.ok) {
+            const inlineData = (await res.json().catch(() => ({}))) as { packageId?: string };
+            const inlinePkgId = inlineData.packageId || presignedPackageId;
+            if (inlinePkgId) {
+              seenCloudPackageIdsRef.current.add(inlinePkgId);
+            }
             setLastCloudPushUtc(new Date().toISOString());
           } else {
             const errBody = (await res.json().catch(() => ({}))) as { error?: string };
-            if (errBody.error) setSyncError(errBody.error);
+            const errMsg =
+              errBody.error ||
+              (lang === "th"
+                ? `บันทึก .bimsync ลง Cloud ไม่สำเร็จ (HTTP ${res.status})`
+                : `Failed to save .bimsync package (HTTP ${res.status})`);
+            setSyncError(errMsg);
+            if (options?.throwOnError) {
+              throw new Error(errMsg);
+            }
           }
         }
-      } catch {
-        // tolerate offline mode cleanly; IndexedDB still persists local edit
+      } catch (err) {
+        const msg =
+          err instanceof Error
+            ? err.message
+            : lang === "th"
+              ? "อัปโหลด .bimsync ขึ้น Cloud ไม่สำเร็จ"
+              : "Failed to upload .bimsync package to Cloud.";
+        setSyncError(msg);
+        if (options?.throwOnError) {
+          throw err instanceof Error ? err : new Error(msg);
+        }
       } finally {
         setCloudSyncBusy(false);
       }
     },
-    [activeProject, activeBuilding, effectiveReadOnly, authUser]
+    [activeProject, activeBuilding, effectiveReadOnly, authUser, lang]
   );
 
-  const pullCloudUpdatesNow = useCallback(
-    async ({ silent = false }: { silent?: boolean } = {}) => {
-      const p = activeProject;
-      const b = activeBuilding;
-      if (!p || !b || cloudPullInFlightRef.current) return;
-      cloudPullInFlightRef.current = true;
+  const pullCloudUpdatesForBuilding = useCallback(
+    async (
+      p: ProjectWorkspace,
+      b: BuildingWorkspace,
+      { silent = false }: { silent?: boolean } = {}
+    ) => {
+      if (!p || !b || cloudPullInFlightSetRef.current.has(b.id)) return;
+      cloudPullInFlightSetRef.current.add(b.id);
+      const wasEmpty = b.issues.length === 0;
       let showedBusy = !silent;
       if (showedBusy) {
         setCloudSyncBusy(true);
@@ -1250,6 +1348,7 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
           projectId: p.id,
           buildingId: b.id,
           client: "web",
+          includeSelf: "1",
         });
         const res = await fetch(`/api/cloud-sync/pull?${sp.toString()}`, {
           cache: "no-store",
@@ -1258,7 +1357,10 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
             : undefined,
         });
         if (!res.ok) return;
-        const data = (await res.json()) as { packages?: CloudSyncPackageItem[]; serverTimeUtc?: string };
+        const data = (await res.json()) as {
+          packages?: CloudSyncPackageItem[];
+          serverTimeUtc?: string;
+        };
 
         const unseen = (data.packages ?? []).filter(
           (pkg) => pkg.packageId && !seenCloudPackageIdsRef.current.has(pkg.packageId)
@@ -1273,111 +1375,154 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
           setCloudSyncBusy(true);
         }
 
-      let mergedIssues = b.issues;
-      let nextTeamMembers = p.teamMembers;
-      let latestSummary = b.lastSync;
-      const newNotifs: Array<{
-        id: string;
-        issueId: string;
-        displayId: string;
-        title: string;
-        summary: string;
-        actor: string;
-        occurredAtUtc: string;
-        unread: boolean;
-        isMention?: boolean;
-      }> = [];
+        let prevIds = new Set(b.issues.map((x) => x.id));
+        const parsedPackages: Array<{ pkg: CloudSyncPackageItem; parsed: ParsedBimsyncPackage }> =
+          [];
+        const newNotifs: Array<{
+          id: string;
+          issueId: string;
+          displayId: string;
+          title: string;
+          summary: string;
+          actor: string;
+          occurredAtUtc: string;
+          unread: boolean;
+          isMention?: boolean;
+        }> = [];
 
-      for (const pkg of unseen) {
-        seenCloudPackageIdsRef.current.add(pkg.packageId);
-        try {
+        for (const pkg of unseen) {
           let bytes: Uint8Array | null = null;
           if (pkg.downloadUrl) {
-            const dlRes = await fetch(pkg.downloadUrl);
-            if (dlRes.ok) {
+            try {
+              const dlRes = await fetch(pkg.downloadUrl);
+              if (!dlRes.ok) {
+                if (!silent || wasEmpty) {
+                  setSyncError(
+                    isTH
+                      ? `ดาวน์โหลดแพ็กเกจ .bimsync จาก Cloudflare R2 ไม่สำเร็จ (HTTP ${dlRes.status} — ตรวจสอบ CORS หรือการเชื่อมต่อ)`
+                      : `Failed to download .bimsync package from Cloudflare R2 (HTTP ${dlRes.status}).`
+                  );
+                }
+                continue;
+              }
               bytes = new Uint8Array(await dlRes.arrayBuffer());
+            } catch {
+              if (!silent || wasEmpty) {
+                setSyncError(
+                  isTH
+                    ? "ดาวน์โหลดแพ็กเกจ .bimsync จาก Cloudflare R2 ไม่สำเร็จ (ตรวจสอบ CORS หรือการเชื่อมต่อ)"
+                    : "Failed to download .bimsync package from Cloudflare R2 (check CORS or network)."
+                );
+              }
+              continue;
             }
           }
           if (!bytes && pkg.packageBase64) {
             bytes = base64ToBytesBrowser(pkg.packageBase64);
           }
           if (!bytes) continue;
-          const parsed = await parseBimsyncArchive(bytes, b.floors, b.rooms, true);
-          if (parsed.issues.length > 0 || parsed.deletedIssueIds.length > 0) {
-            const prevIds = new Set(mergedIssues.map((x) => x.id));
-            mergedIssues = mergeImportedIssues(mergedIssues, parsed.issues, parsed.deletedIssueIds);
-            for (const inc of parsed.issues.slice(0, 5)) {
-              const isNew = !prevIds.has(inc.id);
-              const latestComment = inc.timeline.find((t) => t.category === "COMMENT");
-              const isMention = Boolean(
-                latestComment?.commentBody && detectMentionMatch(latestComment.commentBody, userIdentityTokens)
-              );
-              newNotifs.push({
-                id: `notif-${pkg.packageId}-${inc.id}`,
-                issueId: inc.id,
-                displayId: inc.displayId || inc.id.slice(0, 8),
-                title: inc.title,
-                summary: isMention && latestComment?.commentBody
-                  ? `@Mention: ${latestComment.commentBody}`
-                  : isNew
-                    ? isTH
-                      ? `🆕 ประเด็นใหม่จาก Navisworks (${pkg.actor || "Coordinator"})`
-                      : `🆕 New issue from Navisworks (${pkg.actor || "Coordinator"})`
-                    : isTH
-                      ? `🔄 อัปเดตจาก Navisworks · สถานะ ${inc.status}`
-                      : `🔄 Updated from Navisworks · Status ${inc.status}`,
-                actor: pkg.actor || "Coordinator",
-                occurredAtUtc: pkg.createdAtUtc,
-                unread: true,
-                isMention,
-              });
-            }
-          }
-          if (parsed.teamMembers.length > 0) {
-            nextTeamMembers = parsed.teamMembers;
-          }
-          latestSummary = parsed.summary;
-        } catch {
-          // ignore malformed individual delta package
-        }
-      }
 
-      if (newNotifs.length > 0 || latestSummary !== b.lastSync) {
-        setProjects((prev) =>
-          prev.map((proj) =>
-            proj.id !== p.id
-              ? proj
-              : {
-                  ...proj,
-                  teamMembers: nextTeamMembers,
-                  updatedAtUtc: new Date().toISOString(),
-                  buildings: proj.buildings.map((bld) =>
-                    bld.id !== b.id
-                      ? bld
-                      : {
-                          ...bld,
-                          issues: mergedIssues,
-                          lastSync: latestSummary,
-                          isImportedCoordinateMode: bld.rooms.length === 0,
-                        }
-                  ),
-                }
-          )
-        );
-        if (newNotifs.length > 0) {
-          setNotifications((prev) => [...newNotifs, ...prev].slice(0, 30));
+          try {
+            const parsed = await parseBimsyncArchive(bytes, b.floors, b.rooms, true);
+            seenCloudPackageIdsRef.current.add(pkg.packageId);
+            parsedPackages.push({ pkg, parsed });
+
+            if (!wasEmpty && (parsed.issues.length > 0 || parsed.deletedIssueIds.length > 0)) {
+              const sourceLabel = pkg.sourceClient === "web" ? "Web Portal" : "Navisworks";
+              for (const inc of parsed.issues.slice(0, 5)) {
+                const isNew = !prevIds.has(inc.id);
+                const latestComment = inc.timeline.find((t) => t.category === "COMMENT");
+                const isMention = Boolean(
+                  latestComment?.commentBody &&
+                    detectMentionMatch(latestComment.commentBody, userIdentityTokens)
+                );
+                newNotifs.push({
+                  id: `notif-${pkg.packageId}-${inc.id}`,
+                  issueId: inc.id,
+                  displayId: inc.displayId || inc.id.slice(0, 8),
+                  title: inc.title,
+                  summary:
+                    isMention && latestComment?.commentBody
+                      ? `@Mention: ${latestComment.commentBody}`
+                      : isNew
+                        ? isTH
+                          ? `🆕 ประเด็นใหม่จาก ${sourceLabel} (${pkg.actor || "Coordinator"})`
+                          : `🆕 New issue from ${sourceLabel} (${pkg.actor || "Coordinator"})`
+                        : isTH
+                          ? `🔄 อัปเดตจาก ${sourceLabel} · สถานะ ${inc.status}`
+                          : `🔄 Updated from ${sourceLabel} · Status ${inc.status}`,
+                  actor: pkg.actor || "Coordinator",
+                  occurredAtUtc: pkg.createdAtUtc,
+                  unread: true,
+                  isMention,
+                });
+              }
+              prevIds = new Set([...prevIds, ...parsed.issues.map((x) => x.id)]);
+            }
+          } catch {
+            // ignore malformed individual package
+          }
         }
-      }
+
+        if (parsedPackages.length > 0) {
+          setProjects((prev) =>
+            prev.map((proj) => {
+              if (proj.id !== p.id) return proj;
+              let nextTeamMembers = proj.teamMembers;
+              const nextBuildings = proj.buildings.map((bld) => {
+                if (bld.id !== b.id) return bld;
+                let mergedIssues = bld.issues;
+                let latestSummary = bld.lastSync;
+                for (const { parsed } of parsedPackages) {
+                  if (parsed.issues.length > 0 || parsed.deletedIssueIds.length > 0) {
+                    mergedIssues = mergeImportedIssues(
+                      mergedIssues,
+                      parsed.issues,
+                      parsed.deletedIssueIds
+                    );
+                  }
+                  if (parsed.teamMembers.length > 0) {
+                    nextTeamMembers = parsed.teamMembers;
+                  }
+                  latestSummary = parsed.summary;
+                }
+                return {
+                  ...bld,
+                  issues: mergedIssues,
+                  lastSync: latestSummary,
+                  isImportedCoordinateMode: bld.rooms.length === 0,
+                };
+              });
+              return {
+                ...proj,
+                teamMembers: nextTeamMembers,
+                updatedAtUtc: new Date().toISOString(),
+                buildings: nextBuildings,
+              };
+            })
+          );
+          if (newNotifs.length > 0) {
+            setNotifications((prev) => [...newNotifs, ...prev].slice(0, 30));
+          }
+        }
       } catch {
         // ignore transient poll errors
       } finally {
-        cloudPullInFlightRef.current = false;
+        cloudPullInFlightSetRef.current.delete(b.id);
         if (showedBusy) {
           setCloudSyncBusy(false);
         }
       }
     },
-    [activeProject, activeBuilding, isTH, userIdentityTokens]
+    [isTH, userIdentityTokens]
+  );
+
+  const pullCloudUpdatesNow = useCallback(
+    async ({ silent = false }: { silent?: boolean } = {}) => {
+      if (!activeProject || !activeBuilding) return;
+      await pullCloudUpdatesForBuilding(activeProject, activeBuilding, { silent });
+    },
+    [activeProject, activeBuilding, pullCloudUpdatesForBuilding]
   );
 
   const pullCloudModelsNow = useCallback(async () => {
@@ -1484,13 +1629,44 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
   }, [activeProject, activeBuilding, updateBuilding]);
 
   const pullCloudUpdatesRef = useRef(pullCloudUpdatesNow);
+  const pullCloudUpdatesForBuildingRef = useRef(pullCloudUpdatesForBuilding);
   const pullCloudModelsRef = useRef(pullCloudModelsNow);
   useEffect(() => {
     pullCloudUpdatesRef.current = pullCloudUpdatesNow;
   }, [pullCloudUpdatesNow]);
   useEffect(() => {
+    pullCloudUpdatesForBuildingRef.current = pullCloudUpdatesForBuilding;
+  }, [pullCloudUpdatesForBuilding]);
+  useEffect(() => {
     pullCloudModelsRef.current = pullCloudModelsNow;
   }, [pullCloudModelsNow]);
+
+  useEffect(() => {
+    if (projects.length === 0) return;
+    if (supabaseReady && !authAccessToken) return;
+    const pendingTargets: Array<{ project: ProjectWorkspace; building: BuildingWorkspace }> = [];
+    for (const p of projects) {
+      for (const b of p.buildings) {
+        if (b.issues.length === 0 && !hydratedCloudBuildingIdsRef.current.has(b.id)) {
+          hydratedCloudBuildingIdsRef.current.add(b.id);
+          pendingTargets.push({ project: p, building: b });
+        }
+      }
+    }
+    if (pendingTargets.length === 0) return;
+    let cancelled = false;
+    (async () => {
+      for (const item of pendingTargets) {
+        if (cancelled) break;
+        await pullCloudUpdatesForBuildingRef.current(item.project, item.building, {
+          silent: true,
+        });
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [projects, supabaseReady, authAccessToken]);
 
   useEffect(() => {
     if (!activeProject?.id || !activeBuilding?.id || viewLevel !== "workspace") return;
@@ -1690,6 +1866,7 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
       if (supabase) await supabase.auth.signOut();
     }
     seenCloudPackageIdsRef.current.clear();
+    hydratedCloudBuildingIdsRef.current.clear();
     setProjects([]);
     setProjectMembers([]);
     setActiveProjectId("");
@@ -2488,7 +2665,10 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
     });
   };
 
-  const handleWizardApplyBimsyncImport = (parsed: ParsedBimsyncPackage) => {
+  const handleWizardApplyBimsyncImport = async (
+    parsed: ParsedBimsyncPackage,
+    onProgress?: (p: CloudUploadProgress) => void
+  ) => {
     if (!activeProject || !activeBuilding || effectiveReadOnly) return;
     const p = activeProject;
     const b = activeBuilding;
@@ -2502,6 +2682,23 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
       completedAtUtc: b.setupState?.completedAtUtc,
     };
 
+    const nextProject =
+      parsed.teamMembers.length > 0 ? { ...p, teamMembers: parsed.teamMembers } : p;
+    const nextBuilding: BuildingWorkspace = {
+      ...b,
+      issues: nextIssues,
+      lastSync: parsed.summary,
+      isImportedCoordinateMode: true,
+      setupState: nextSetupState,
+    };
+
+    await pushWebUpdatesToCloud(
+      nextProject,
+      nextBuilding,
+      `Setup Wizard imported ${parsed.summary.issueCount} issue(s) from ${parsed.summary.sourceModelName}`,
+      { onProgress, throwOnError: true }
+    );
+
     updateBuilding(p.id, b.id, (cur) => ({
       ...cur,
       issues: nextIssues,
@@ -2511,22 +2708,11 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
     }));
     if (parsed.teamMembers.length > 0) {
       updateProject(p.id, (proj) => ({ ...proj, teamMembers: parsed.teamMembers }));
-      void persistProjectToCloud(p.id, { teamMembers: parsed.teamMembers });
+      await persistProjectToCloud(p.id, { teamMembers: parsed.teamMembers });
     }
     setFloorId("__all__");
 
-    void persistBuildingToCloud(p.id, b.id, { setupState: nextSetupState });
-    void pushWebUpdatesToCloud(
-      p,
-      {
-        ...b,
-        issues: nextIssues,
-        lastSync: parsed.summary,
-        isImportedCoordinateMode: true,
-        setupState: nextSetupState,
-      },
-      `Setup Wizard imported ${parsed.summary.issueCount} issue(s) from ${parsed.summary.sourceModelName}`
-    );
+    await persistBuildingToCloud(p.id, b.id, { setupState: nextSetupState });
   };
 
   const handleWizardSetBimsyncSkipped = (skipped: boolean) => {
@@ -3307,6 +3493,7 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
                       <button
                         type="button"
                         onClick={() => {
+                          hydratedCloudBuildingIdsRef.current.clear();
                           void loadCloudWorkspaceNow();
                           if (activeBuilding) {
                             void pullCloudUpdatesNow({ silent: false });

@@ -2925,6 +2925,86 @@ test("r2ClientUpload helpers compute MB/percent and emit XHR progress events", a
   }
 });
 
+test("pullCloudSyncPackages with includeSelf hydrates web and navisworks .bimsync packages", async () => {
+  const os = await import("node:os");
+  const tmpDir = fs.mkdtempSync(path.join(os.default.tmpdir(), "bim-pull-self-"));
+  try {
+    await cloudSyncStore.pushCloudSyncPackage(
+      {
+        skipTokenCheck: true,
+        projectId: "prj-self",
+        buildingId: "bld-self",
+        sourceClient: "web",
+        packageId: "pkg-web-1",
+        storageProvider: "r2",
+        storageKey: "bimsync-packages/prj-self/bld-self/pkg-web-1.bimsync",
+        byteSize: 4096,
+        issueCount: 30,
+      },
+      { devDir: tmpDir, forceLocal: true }
+    );
+    await cloudSyncStore.pushCloudSyncPackage(
+      {
+        skipTokenCheck: true,
+        projectId: "prj-self",
+        buildingId: "bld-self",
+        sourceClient: "navisworks",
+        packageId: "pkg-nw-1",
+        storageProvider: "r2",
+        storageKey: "bimsync-packages/prj-self/bld-self/pkg-nw-1.bimsync",
+        byteSize: 2048,
+        issueCount: 1,
+      },
+      { devDir: tmpDir, forceLocal: true }
+    );
+
+    // Without includeSelf (excludeClient: "web"): web-uploaded package was hidden
+    const legacyWebPull = await cloudSyncStore.pullCloudSyncPackages(
+      { projectId: "prj-self", buildingId: "bld-self", excludeClient: "web" },
+      { devDir: tmpDir, forceLocal: true }
+    );
+    assert.deepEqual(
+      legacyWebPull.packages.map((p) => p.packageId),
+      ["pkg-nw-1"]
+    );
+
+    // With includeSelf (excludeClient: undefined): both web and navisworks packages hydrate in order
+    const selfHydratePull = await cloudSyncStore.pullCloudSyncPackages(
+      { projectId: "prj-self", buildingId: "bld-self", excludeClient: undefined },
+      { devDir: tmpDir, forceLocal: true }
+    );
+    assert.deepEqual(
+      selfHydratePull.packages.map((p) => p.packageId),
+      ["pkg-web-1", "pkg-nw-1"]
+    );
+
+    // Navisworks pull still excludes navisworks packages
+    const navisPull = await cloudSyncStore.pullCloudSyncPackages(
+      { projectId: "prj-self", buildingId: "bld-self", excludeClient: "navisworks" },
+      { devDir: tmpDir, forceLocal: true }
+    );
+    assert.deepEqual(
+      navisPull.packages.map((p) => p.packageId),
+      ["pkg-web-1"]
+    );
+
+    const routeSrc = fs.readFileSync(
+      path.join(rootDir, "src/app/api/cloud-sync/pull/route.ts"),
+      "utf8"
+    );
+    assert.equal(routeSrc.includes("includeSelf"), true);
+
+    const wsSrc = fs.readFileSync(
+      path.join(rootDir, "src/components/UnifiedWorkspace.tsx"),
+      "utf8"
+    );
+    assert.equal(wsSrc.includes('includeSelf: "1"'), true);
+    assert.equal(wsSrc.includes("hydratedCloudBuildingIdsRef"), true);
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
 
 
 

@@ -23,6 +23,8 @@ export async function GET(req: NextRequest) {
     const buildingId = (req.nextUrl.searchParams.get("buildingId") || "").trim();
     const sinceUtc = (req.nextUrl.searchParams.get("since") || "").trim() || undefined;
     const client = (req.nextUrl.searchParams.get("client") || "web").trim().toLowerCase();
+    const includeSelfParam = (req.nextUrl.searchParams.get("includeSelf") || "").trim().toLowerCase();
+    const includeSelf = includeSelfParam === "1" || includeSelfParam === "true";
 
     if (!projectId || !buildingId) {
       return NextResponse.json({ error: "projectId and buildingId are required." }, { status: 400 });
@@ -48,7 +50,8 @@ export async function GET(req: NextRequest) {
       }
     }
 
-    const excludeClient = client === "navisworks" ? "navisworks" : "web";
+    const excludeClient =
+      client === "navisworks" ? "navisworks" : includeSelf ? undefined : "web";
     const result = await pullCloudSyncPackages({
       projectId,
       buildingId,
