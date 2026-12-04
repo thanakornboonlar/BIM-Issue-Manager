@@ -2,15 +2,15 @@ name: Supabase Keep-Alive
 
 on:
   schedule:
-    # รันทุก 3 วัน เวลา 02:00 UTC (09:00 น. เวลาไทย) — มีบัฟเฟอร์ก่อนครบ 7 วัน
+    # รันทุก 3 วัน เวลา 02:00 UTC (09:00 น. เวลาไทย)
     - cron: "0 2 */3 * *"
-  workflow_dispatch: # ให้กดทดสอบรันเองได้ทันทีจากหน้า GitHub Actions
+  workflow_dispatch:
 
 jobs:
   ping-supabase:
     runs-on: ubuntu-latest
     steps:
-      - name: Ping Supabase PostgREST (Database Activity)
+      - name: Ping Supabase Auth, PostgREST & PostgreSQL
         env:
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
@@ -20,14 +20,37 @@ jobs:
             exit 1
           fi
 
-          HTTP_CODE=$(curl -sS -o /tmp/resp.txt -w "%{http_code}" \
-            "${SUPABASE_URL%/}/rest/v1/projects?select=id&limit=1" \
-            -H "apikey: ${SUPABASE_ANON_KEY}" \
-            -H "Authorization: Bearer ${SUPABASE_ANON_KEY}")
+          BASE="${SUPABASE_URL%/}"
 
-          echo "HTTP status: ${HTTP_CODE}"
-          if [ "$HTTP_CODE" -lt 200 ] || [ "$HTTP_CODE" -ge 300 ]; then
-            cat /tmp/resp.txt
+          AUTH_CODE=$(curl -sS -o /tmp/auth.txt -w "%{http_code}" \
+            "${BASE}/auth/v1/health" \
+            -H "apikey: ${SUPABASE_ANON_KEY}")
+          echo "Auth health HTTP: ${AUTH_CODE}"
+          if [ "$AUTH_CODE" -lt 200 ] || [ "$AUTH_CODE" -ge 300 ]; then
+            cat /tmp/auth.txt
             exit 1
           fi
-          echo "Supabase keep-alive succeeded at $(date -u +"%Y-%m-%dT%H:%M:%SZ")"
+
+          REST_CODE=$(curl -sS -o /tmp/rest.txt -w "%{http_code}" \
+            "${BASE}/rest/v1/" \
+            -H "apikey: ${SUPABASE_ANON_KEY}" \
+            -H "Authorization: Bearer ${SUPABASE_ANON_KEY}")
+          echo "PostgREST root HTTP: ${REST_CODE}"
+          if [ "$REST_CODE" -lt 200 ] || [ "$REST_CODE" -ge 300 ]; then
+            cat /tmp/rest.txt
+            exit 1
+          fi
+
+          # แตะ PostgreSQL จริง (ถ้าติด RLS/42501 แปลว่า Postgres ตื่นและตอบกลับแล้ว)
+          DB_CODE=$(curl -sS -o /tmp/db.txt -w "%{http_code}" \
+            "${BASE}/rest/v1/projects?select=id&limit=1" \
+            -H "apikey: ${SUPABASE_ANON_KEY}" \
+            -H "Authorization: Bearer ${SUPABASE_ANON_KEY}")
+          echo "PostgreSQL touch HTTP: ${DB_CODE}"
+          if [ "$DB_CODE" -eq 200 ] || grep -q '"42501"' /tmp/db.txt; then
+            echo "Supabase keep-alive succeeded at $(date -u +"%Y-%m-%dT%H:%M:%SZ")"
+            exit 0
+          fi
+
+          cat /tmp/db.txt
+          exit 1
