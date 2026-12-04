@@ -3313,6 +3313,76 @@ test("Desktop Cloud Picker catalog & account-bound auth enforce member RBAC, Wat
   }
 });
 
+test("Web Portal RBAC enforces TeamAdmin full issue edit, Assignee per-issue edit, and skips admin PATCH for Watcher/Assignee", () => {
+  const projId = "proj-rbac-1";
+  const adminUser = {
+    id: "u-admin",
+    email: "coord@cn-thai.co.th",
+    displayName: "Chawarin TeamAdmin",
+    provider: "google",
+    providerLabel: "Google / Gmail",
+    isSuperAdmin: false,
+  };
+  const assigneeUser = {
+    id: "u-ass",
+    email: "chawarin.ws@gmail.com",
+    displayName: "Chawarin",
+    provider: "google",
+    providerLabel: "Google / Gmail",
+    isSuperAdmin: false,
+  };
+  const watcherUser = {
+    id: "u-watch",
+    email: "viewer@cn-thai.co.th",
+    displayName: "PM Watcher",
+    provider: "email",
+    providerLabel: "Email OTP",
+    isSuperAdmin: false,
+  };
+  const members = [
+    { id: "m1", projectId: projId, email: adminUser.email, displayName: adminUser.displayName, providerHint: "Google", role: "TeamAdmin", status: "Active", userId: adminUser.id },
+    { id: "m2", projectId: projId, email: assigneeUser.email, displayName: assigneeUser.displayName, providerHint: "Google", role: "Assignee", status: "Active", userId: assigneeUser.id },
+    { id: "m3", projectId: projId, email: watcherUser.email, displayName: watcherUser.displayName, providerHint: "Corporate", role: "Watcher", status: "Active", userId: watcherUser.id },
+  ];
+
+  // Role gates from auth-rbac.ts
+  assert.equal(authRbac.canManageBuildingsOrModels(adminUser, projId, members), true);
+  assert.equal(authRbac.canManageBuildingsOrModels(assigneeUser, projId, members), false);
+  assert.equal(authRbac.canManageBuildingsOrModels(watcherUser, projId, members), false);
+  assert.equal(authRbac.canEditProjectContent(assigneeUser, projId, members), true);
+  assert.equal(authRbac.canEditProjectContent(watcherUser, projId, members), false);
+
+  const othersIssue = { assignee: "Thanakorn Boonlar", watchers: [] };
+  const ownIssue = { assignee: "Chawarin", watchers: [] };
+
+  // TeamAdmin (isAdmin: true) can edit/reply on others' issues too
+  assert.equal(
+    issuePermissions.canChangeIssueStatusOnWeb({ issue: othersIssue, isReadOnly: false, isAdmin: true, userTokens: ["Chawarin TeamAdmin"] }),
+    true
+  );
+  assert.equal(
+    issuePermissions.canAttachOrReplyOnWeb({ issue: othersIssue, isReadOnly: false, isAdmin: true, userTokens: ["Chawarin TeamAdmin"] }),
+    true
+  );
+
+  // Assignee cannot edit others' issues, only own issues
+  assert.equal(
+    issuePermissions.canChangeIssueStatusOnWeb({ issue: othersIssue, isReadOnly: false, isAdmin: false, userTokens: ["Chawarin"] }),
+    false
+  );
+  assert.equal(
+    issuePermissions.canChangeIssueStatusOnWeb({ issue: ownIssue, isReadOnly: false, isAdmin: false, userTokens: ["Chawarin"] }),
+    true
+  );
+
+  // Source guards in UnifiedWorkspace.tsx & TrackAViewport.tsx
+  const wsSrc = fs.readFileSync(path.join(rootDir, "src/components/UnifiedWorkspace.tsx"), "utf8");
+  assert.equal(wsSrc.includes('currentProjectRole === "TeamAdmin"'), true, "isProjectAdmin must recognize TeamAdmin");
+  assert.equal(wsSrc.includes('currentProjectRole === "ProjectAdmin"'), false, "stale ProjectAdmin check must be gone");
+  assert.equal(wsSrc.includes("canManageBuildingsOrModels(authUser, projId, projectMembers)"), true, "persist helpers must guard with canManageBuildingsOrModels");
+  assert.equal(wsSrc.includes("canCaptureAfter={canAttachOrReplyOnWeb("), true, "3D Capture After button must respect issue permission");
+});
+
 
 
 

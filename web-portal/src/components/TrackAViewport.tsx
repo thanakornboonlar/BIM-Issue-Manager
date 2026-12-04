@@ -73,6 +73,7 @@ interface TrackAViewportProps {
   lang: "th" | "en";
   isReadOnly: boolean;
   canManageModels?: boolean;
+  canCaptureAfter?: boolean;
   issues: BimIssueModel[];
   selectedIssue: BimIssueModel | null;
   selectedRoom: RoomModel | null;
@@ -154,6 +155,7 @@ export default function TrackAViewport({
   lang,
   isReadOnly,
   canManageModels,
+  canCaptureAfter,
   issues,
   selectedIssue,
   selectedRoom,
@@ -2638,7 +2640,7 @@ export default function TrackAViewport({
             </Button>
           </RichTooltip>
 
-          {!isReadOnly && selectedIssue && (
+          {!isReadOnly && (canCaptureAfter ?? true) && selectedIssue && (
             <RichTooltip
               title={isTH ? "บันทึกภาพหน้าจอ 3D เป็นภาพ After" : "Capture 3D View as After Photo"}
               description={
@@ -3145,7 +3147,7 @@ export default function TrackAViewport({
               <span className="font-mono text-[10px] text-bim-ink3">Esc</span>
             </button>
 
-            {!isReadOnly && selectedIssue && (
+            {!isReadOnly && (canCaptureAfter ?? true) && selectedIssue && (
               <>
                 <div className="my-1 border-t border-bim-line" />
                 <button

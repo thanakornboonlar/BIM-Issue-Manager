@@ -308,10 +308,11 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
       ? userRoleByProject[activeProject.id] ?? "Member"
       : "Member";
   const isProjectAdmin = Boolean(
-    authUser?.isSuperAdmin ||
-      authUser?.isDemo ||
-      currentProjectRole === "ProjectAdmin" ||
-      currentProjectRole === "Coordinator"
+    !isReadOnly &&
+      (authUser?.isSuperAdmin ||
+        authUser?.isDemo ||
+        effectiveCanManageBuildings ||
+        currentProjectRole === "TeamAdmin")
   );
   const userIdentityTokens = useMemo(
     () =>
@@ -1697,7 +1698,12 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
         teamMembers?: TeamMemberModel[];
       }
     ) => {
-      if (isReadOnly) return;
+      if (
+        isReadOnly ||
+        (!authUser?.isDemo && !canManageBuildingsOrModels(authUser, projId, projectMembers))
+      ) {
+        return;
+      }
       const tok = authAccessTokenRef.current;
       if (supabaseReady && !tok) return;
       setCloudWorkspaceStatus("saving");
@@ -1722,12 +1728,17 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
         setCloudWorkspaceStatus("error");
       }
     },
-    [isReadOnly, supabaseReady]
+    [isReadOnly, supabaseReady, authUser, projectMembers]
   );
 
   const persistBuildingToCloud = useCallback(
     async (projId: string, bldId: string, patch: BuildingMetadataPatch) => {
-      if (isReadOnly) return;
+      if (
+        isReadOnly ||
+        (!authUser?.isDemo && !canManageBuildingsOrModels(authUser, projId, projectMembers))
+      ) {
+        return;
+      }
       const tok = authAccessTokenRef.current;
       if (supabaseReady && !tok) return;
       setCloudWorkspaceStatus("saving");
@@ -1752,7 +1763,7 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
         setCloudWorkspaceStatus("error");
       }
     },
-    [isReadOnly, supabaseReady]
+    [isReadOnly, supabaseReady, authUser, projectMembers]
   );
 
   const handleCreateProject = async (input: {
@@ -2430,10 +2441,12 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
       ifcGridAxes: nextGrids,
       ifcStoreys: nextStoreys,
     }));
-    void persistBuildingToCloud(activeProject.id, activeBuilding.id, {
-      ...(nextGrids ? { ifcGridAxes: nextGrids } : {}),
-      ...(nextStoreys ? { ifcStoreys: nextStoreys } : {}),
-    });
+    if (effectiveCanManageBuildings) {
+      void persistBuildingToCloud(activeProject.id, activeBuilding.id, {
+        ...(nextGrids ? { ifcGridAxes: nextGrids } : {}),
+        ...(nextStoreys ? { ifcStoreys: nextStoreys } : {}),
+      });
+    }
   };
 
   const handleWizardUpdateStep1 = (patch: {
@@ -4074,6 +4087,12 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
               lang={lang}
               isReadOnly={effectiveReadOnly}
               canManageModels={!effectiveReadOnly && effectiveCanManageBuildings}
+              canCaptureAfter={canAttachOrReplyOnWeb({
+                issue: selectedIssue,
+                isReadOnly: effectiveReadOnly,
+                isAdmin: isProjectAdmin,
+                userTokens: userIdentityTokens,
+              })}
               issues={visibleIssues}
               selectedIssue={selectedIssue}
               selectedRoom={null}
