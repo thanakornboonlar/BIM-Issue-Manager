@@ -274,6 +274,16 @@ export default function TrackAViewport({
   const [sceneAnchorVersion, setSceneAnchorVersion] = useState(0);
   const [ifcError, setIfcError] = useState("");
   const restoredModelIdsRef = useRef<Set<string>>(new Set());
+  const failedModelIdsRef = useRef<Set<string>>(new Set());
+  const sceneSessionIdRef = useRef(0);
+  const modelLoadQueueRunningRef = useRef(false);
+  const federatedModelsRef = useRef(federatedModels);
+  federatedModelsRef.current = federatedModels;
+  const isTHRef = useRef(isTH);
+  isTHRef.current = isTH;
+  const [loadingModelId, setLoadingModelId] = useState<string | null>(null);
+  const [failedModelIds, setFailedModelIds] = useState<string[]>([]);
+  const [retryNonce, setRetryNonce] = useState(0);
   const sceneAnchorRef = useRef<{ x: number; y: number; z: number }>({ x: 0, y: 0, z: 0 });
   const handleFocusIssueRef = useRef<() => void>(() => {});
   const handleRestoreNavisCameraRef = useRef<() => void>(() => {});
@@ -1069,6 +1079,7 @@ export default function TrackAViewport({
     const modelsRoot = new THREE.Group();
     scene.add(modelsRoot);
     modelsRootRef.current = modelsRoot;
+    sceneSessionIdRef.current += 1;
     setSceneReady(true);
 
     const gridLinesGroup = new THREE.Group();
@@ -1222,8 +1233,14 @@ export default function TrackAViewport({
     animate();
 
     return () => {
+      sceneSessionIdRef.current += 1;
+      modelLoadQueueRunningRef.current = false;
       setSceneReady(false);
       restoredModelIdsRef.current.clear();
+      failedModelIdsRef.current.clear();
+      setLoadingModelId(null);
+      setLoadingMsg("");
+      setFailedModelIds([]);
       sceneAnchorRef.current = { x: 0, y: 0, z: 0 };
       cancelAnimationFrame(animRef.current);
       resizeObserver.disconnect();
@@ -2266,10 +2283,25 @@ export default function TrackAViewport({
       onIfcMetadataExtracted?.(extractedMeta);
     }
 
+    // Guard against scene unmount while web-ifc WASM was parsing
+    if (modelsRootRef.current !== modelsRoot) {
+      modelGroup.traverse((obj) => {
+        if ((obj as THREE.Mesh).isMesh) {
+          const mesh = obj as THREE.Mesh;
+          mesh.geometry?.dispose();
+          const mat = mesh.material;
+          if (Array.isArray(mat)) mat.forEach((m) => m.dispose());
+          else mat?.dispose();
+        }
+      });
+      return;
+    }
+
     // Remove any replaced/same-id model group cleanly
     if (options?.replaceModelId && options.replaceModelId !== modelId) {
       disposeAndRemoveModelGroup(modelsRoot, options.replaceModelId);
       restoredModelIdsRef.current.delete(options.replaceModelId);
+      failedModelIdsRef.current.delete(options.replaceModelId);
     }
     disposeAndRemoveModelGroup(modelsRoot, modelId);
 
@@ -2278,6 +2310,7 @@ export default function TrackAViewport({
     }
     modelsRoot.add(modelGroup);
     restoredModelIdsRef.current.add(modelId);
+    failedModelIdsRef.current.delete(modelId);
 
     // Cache IFC payload in IndexedDB keyed by fileHash for instant repeat visits
     if (!options?.skipCacheWrite) {
@@ -2339,106 +2372,205 @@ export default function TrackAViewport({
   const mountParsedIfcRef = useRef(mountParsedIfc);
   mountParsedIfcRef.current = mountParsedIfc;
 
-  // Auto-restore persisted IFC models from IndexedDB or download daily updates from Cloudflare R2
-  useEffect(() => {
-    if (!sceneReady || !modelsRootRef.current) return;
+  // Single-flight sequential queue to restore persisted IFC models from IndexedDB or download from Cloudflare R2.
+  // Never cancels mid-queue when federatedModels changes reference during background sync / metadata extraction.
+  const drainModelLoadQueue = useCallback(async () => {
+    if (modelLoadQueueRunningRef.current) return;
     const modelsRoot = modelsRootRef.current;
-    const activeIds = new Set(federatedModels.map((m) => m.id));
-    for (const child of [...modelsRoot.children]) {
-      if (child.name && !activeIds.has(child.name)) {
-        disposeAndRemoveModelGroup(modelsRoot, child.name);
-        restoredModelIdsRef.current.delete(child.name);
-        requestRender();
-      }
-    }
+    if (!modelsRoot) return;
 
-    const pending = federatedModels.filter(
-      (m) =>
-        m.sourceKind !== "demo" &&
-        Boolean(m.fileHash) &&
-        !restoredModelIdsRef.current.has(m.id) &&
-        !modelsRoot.getObjectByName(m.id)
-    );
-    if (pending.length === 0) return;
+    modelLoadQueueRunningRef.current = true;
+    const sessionId = sceneSessionIdRef.current;
+    const deferredNoUrlThisPass = new Set<string>();
 
-    let cancelled = false;
-    (async () => {
-      for (const mdl of pending) {
-        if (cancelled) break;
-        restoredModelIdsRef.current.add(mdl.id);
+    try {
+      while (
+        sceneSessionIdRef.current === sessionId &&
+        modelsRootRef.current === modelsRoot
+      ) {
+        const curModels = federatedModelsRef.current;
+        const activeIds = new Set(curModels.map((m) => m.id));
+        for (const child of [...modelsRoot.children]) {
+          if (child.name && !activeIds.has(child.name)) {
+            disposeAndRemoveModelGroup(modelsRoot, child.name);
+            restoredModelIdsRef.current.delete(child.name);
+            failedModelIdsRef.current.delete(child.name);
+            setFailedModelIds(Array.from(failedModelIdsRef.current));
+            requestRender();
+          }
+        }
+
+        const nextMdl = curModels.find(
+          (m) =>
+            m.sourceKind !== "demo" &&
+            Boolean(m.fileHash) &&
+            !modelsRoot.getObjectByName(m.id) &&
+            !restoredModelIdsRef.current.has(m.id) &&
+            !failedModelIdsRef.current.has(m.id) &&
+            !deferredNoUrlThisPass.has(m.id)
+        );
+        if (!nextMdl) break;
+
+        setLoadingModelId(nextMdl.id);
+        const curTH = isTHRef.current;
+
         try {
-          const cached = await getCachedFrag(mdl.fileHash);
-          if (!cancelled && cached?.ifcBytes) {
+          const cached = await getCachedFrag(nextMdl.fileHash);
+          if (
+            sceneSessionIdRef.current !== sessionId ||
+            modelsRootRef.current !== modelsRoot
+          ) {
+            break;
+          }
+
+          const freshMdl =
+            federatedModelsRef.current.find((m) => m.id === nextMdl.id) ?? null;
+          if (!freshMdl || modelsRoot.getObjectByName(freshMdl.id)) {
+            continue;
+          }
+
+          if (cached?.ifcBytes) {
             setLoadingMsg(
-              isTH
-                ? `กำลังโหลด ${mdl.name} จากแคช 3D...`
-                : `Loading ${mdl.name} from 3D cache...`
+              curTH
+                ? `กำลังโหลด ${freshMdl.name} จากแคช 3D...`
+                : `Loading ${freshMdl.name} from 3D cache...`
             );
-            await mountParsedIfcRef.current(mdl.id, mdl.name, mdl.fileHash, cached.ifcBytes, {
-              skipRegister: true,
-              skipCacheWrite: true,
-              initialVisible: mdl.visible,
-            });
-          } else if (!cancelled && mdl.downloadUrl) {
+            await mountParsedIfcRef.current(
+              freshMdl.id,
+              freshMdl.name,
+              freshMdl.fileHash,
+              cached.ifcBytes,
+              {
+                skipRegister: true,
+                skipCacheWrite: true,
+                initialVisible: freshMdl.visible,
+              }
+            );
+          } else if (freshMdl.downloadUrl) {
             setLoadingMsg(
-              isTH
-                ? `กำลังดาวน์โหลด ${mdl.name} จาก Cloud R2...`
-                : `Downloading ${mdl.name} from Cloud R2...`
+              curTH
+                ? `กำลังดาวน์โหลด ${freshMdl.name} จาก Cloud R2...`
+                : `Downloading ${freshMdl.name} from Cloud R2...`
             );
-            const resp = await fetch(mdl.downloadUrl);
-            if (resp.ok && !cancelled) {
-              let remoteBuf = await resp.arrayBuffer();
-              if (
-                mdl.sourceKind === "bimfrag" ||
-                mdl.name.toLowerCase().endsWith(".bimfrag") ||
-                mdl.name.toLowerCase().endsWith(".zip")
-              ) {
-                const zip = await JSZip.loadAsync(remoteBuf);
-                const ifcEntry = Object.values(zip.files).find((f) =>
-                  f.name.toLowerCase().endsWith(".ifc")
+            const resp = await fetch(freshMdl.downloadUrl);
+            if (!resp.ok) {
+              failedModelIdsRef.current.add(freshMdl.id);
+              setFailedModelIds(Array.from(failedModelIdsRef.current));
+              if (sceneSessionIdRef.current === sessionId) {
+                setIfcError(
+                  curTH
+                    ? `ดาวน์โหลดโมเดล ${freshMdl.name} จาก Cloud R2 ไม่สำเร็จ (HTTP ${resp.status})`
+                    : `Failed to download ${freshMdl.name} from Cloud R2 (HTTP ${resp.status})`
                 );
-                if (ifcEntry) {
-                  remoteBuf = await ifcEntry.async("arraybuffer");
-                }
               }
-              if (!cancelled) {
-                await mountParsedIfcRef.current(mdl.id, mdl.name, mdl.fileHash, remoteBuf, {
-                  skipRegister: true,
-                  skipCacheWrite: false,
-                  initialVisible: mdl.visible,
-                });
-              }
-            } else if (!cancelled) {
-              restoredModelIdsRef.current.delete(mdl.id);
-              setIfcError(
-                isTH
-                  ? `ดาวน์โหลดโมเดล ${mdl.name} จาก Cloud R2 ไม่สำเร็จ (HTTP ${resp.status})`
-                  : `Failed to download ${mdl.name} from Cloud R2 (HTTP ${resp.status})`
-              );
+              continue;
             }
+            if (
+              sceneSessionIdRef.current !== sessionId ||
+              modelsRootRef.current !== modelsRoot
+            ) {
+              break;
+            }
+
+            let remoteBuf = await resp.arrayBuffer();
+            if (
+              freshMdl.sourceKind === "bimfrag" ||
+              freshMdl.name.toLowerCase().endsWith(".bimfrag") ||
+              freshMdl.name.toLowerCase().endsWith(".zip")
+            ) {
+              const zip = await JSZip.loadAsync(remoteBuf);
+              const ifcEntry = Object.values(zip.files).find((f) =>
+                f.name.toLowerCase().endsWith(".ifc")
+              );
+              if (ifcEntry) {
+                remoteBuf = await ifcEntry.async("arraybuffer");
+              }
+            }
+            if (
+              sceneSessionIdRef.current !== sessionId ||
+              modelsRootRef.current !== modelsRoot
+            ) {
+              break;
+            }
+            const latestMdl =
+              federatedModelsRef.current.find((m) => m.id === freshMdl.id) ?? freshMdl;
+            await mountParsedIfcRef.current(
+              latestMdl.id,
+              latestMdl.name,
+              latestMdl.fileHash,
+              remoteBuf,
+              {
+                skipRegister: true,
+                skipCacheWrite: false,
+                initialVisible: latestMdl.visible,
+              }
+            );
+          } else {
+            // URL may not have arrived yet from /api/cloud-models; defer for this pass only (never mark restored)
+            deferredNoUrlThisPass.add(freshMdl.id);
           }
         } catch (err) {
-          restoredModelIdsRef.current.delete(mdl.id);
-          if (!cancelled) {
+          failedModelIdsRef.current.add(nextMdl.id);
+          setFailedModelIds(Array.from(failedModelIdsRef.current));
+          if (sceneSessionIdRef.current === sessionId) {
+            const errTH = isTHRef.current;
             setIfcError(
-              isTH
-                ? `โหลดโมเดล ${mdl.name} ไม่สำเร็จ (${
+              errTH
+                ? `โหลดโมเดล ${nextMdl.name} ไม่สำเร็จ (${
                     err instanceof Error ? err.message : "ตรวจสอบการเชื่อมต่อหรือ CORS ของ R2"
                   })`
-                : `Failed to load ${mdl.name}: ${
+                : `Failed to load ${nextMdl.name}: ${
                     err instanceof Error ? err.message : "check network or R2 CORS"
                   }`
             );
           }
         }
       }
-      if (!cancelled) setLoadingMsg("");
-    })();
+    } finally {
+      modelLoadQueueRunningRef.current = false;
+      if (sceneSessionIdRef.current === sessionId) {
+        setLoadingModelId(null);
+        setLoadingMsg("");
+        const hasMorePending =
+          modelsRootRef.current === modelsRoot &&
+          federatedModelsRef.current.some(
+            (m) =>
+              m.sourceKind !== "demo" &&
+              Boolean(m.fileHash) &&
+              !modelsRoot.getObjectByName(m.id) &&
+              !restoredModelIdsRef.current.has(m.id) &&
+              !failedModelIdsRef.current.has(m.id) &&
+              !deferredNoUrlThisPass.has(m.id)
+          );
+        if (hasMorePending) {
+          void drainModelLoadQueue();
+        }
+      }
+    }
+  }, [requestRender]);
 
-    return () => {
-      cancelled = true;
-    };
-  }, [sceneReady, federatedModels, isTH]);
+  const retryFailedModels = useCallback(
+    (targetModelId?: string) => {
+      if (targetModelId) {
+        failedModelIdsRef.current.delete(targetModelId);
+        restoredModelIdsRef.current.delete(targetModelId);
+      } else {
+        for (const id of failedModelIdsRef.current) {
+          restoredModelIdsRef.current.delete(id);
+        }
+        failedModelIdsRef.current.clear();
+      }
+      setFailedModelIds(Array.from(failedModelIdsRef.current));
+      setIfcError("");
+      setRetryNonce((n) => n + 1);
+    },
+    []
+  );
+
+  useEffect(() => {
+    if (!sceneReady || !modelsRootRef.current) return;
+    void drainModelLoadQueue();
+  }, [sceneReady, federatedModels, retryNonce, drainModelLoadQueue]);
 
   const handleModalModelSubmit = async (payload: {
     file: File;
@@ -2564,6 +2696,8 @@ export default function TrackAViewport({
     if (modelsRootRef.current) {
       disposeAndRemoveModelGroup(modelsRootRef.current, mdl.id);
       restoredModelIdsRef.current.delete(mdl.id);
+      failedModelIdsRef.current.delete(mdl.id);
+      setFailedModelIds(Array.from(failedModelIdsRef.current));
       requestRender();
     }
     setElementIndex((prev) => prev.filter((e) => e.modelId !== mdl.id));
@@ -2985,13 +3119,25 @@ export default function TrackAViewport({
           className="flex shrink-0 items-center justify-between gap-2 border-b border-bim-danger/30 bg-bim-dangerSoft px-3 py-1.5 text-xs font-medium text-bim-danger"
         >
           <span>{ifcError}</span>
-          <button
-            type="button"
-            onClick={() => setIfcError("")}
-            className="shrink-0 cursor-pointer rounded px-1.5 py-0.5 font-bold hover:bg-white/70"
-          >
-            <X className="h-3.5 w-3.5" strokeWidth={2.2} />
-          </button>
+          <div className="flex shrink-0 items-center gap-1.5">
+            {failedModelIds.length > 0 && (
+              <button
+                type="button"
+                onClick={() => retryFailedModels()}
+                className="inline-flex cursor-pointer items-center gap-1 rounded border border-bim-danger/40 bg-white px-2 py-0.5 text-[11px] font-bold text-bim-danger hover:bg-bim-danger hover:text-white"
+              >
+                <RefreshCw className="h-3 w-3 shrink-0" strokeWidth={2} />
+                <span>{isTH ? "ลองโหลดใหม่" : "Retry"}</span>
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => setIfcError("")}
+              className="shrink-0 cursor-pointer rounded px-1.5 py-0.5 font-bold hover:bg-white/70"
+            >
+              <X className="h-3.5 w-3.5" strokeWidth={2.2} />
+            </button>
+          </div>
         </div>
       )}
 
@@ -3006,13 +3152,17 @@ export default function TrackAViewport({
           {federatedModels.map((m) => {
             const canEditPill = allowManageModels && m.sourceKind !== "demo" && m.id !== "demo-federated";
             const menuOpen = modelPillMenuId === m.id;
+            const isModelLoading = loadingModelId === m.id;
+            const isModelFailed = failedModelIds.includes(m.id);
             return (
               <div key={m.id} data-model-pill-menu="true" className="relative inline-flex items-center">
                 <div
                   className={`inline-flex h-7 items-center rounded-md border transition-colors ${
-                    m.visible
-                      ? "border-bim-success/50 bg-bim-successSoft text-bim-success"
-                      : "border-bim-line bg-bim-surfaceAlt text-bim-ink3"
+                    isModelFailed
+                      ? "border-bim-danger/60 bg-bim-dangerSoft text-bim-danger"
+                      : m.visible
+                        ? "border-bim-success/50 bg-bim-successSoft text-bim-success"
+                        : "border-bim-line bg-bim-surfaceAlt text-bim-ink3"
                   }`}
                 >
                   <button
@@ -3021,7 +3171,9 @@ export default function TrackAViewport({
                     title={`${m.name} (${m.discipline || "FEDERATED"} · ${m.versionTag})`}
                     className="inline-flex h-full max-w-[195px] cursor-pointer items-center gap-1.5 px-2 text-[11px] font-semibold"
                   >
-                    {m.visible ? (
+                    {isModelLoading ? (
+                      <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-bim-brand" strokeWidth={2.1} />
+                    ) : m.visible ? (
                       <Eye className="h-3.5 w-3.5 shrink-0" strokeWidth={1.9} />
                     ) : (
                       <EyeOff className="h-3.5 w-3.5 shrink-0" strokeWidth={1.9} />
@@ -3033,6 +3185,20 @@ export default function TrackAViewport({
                       </span>
                     )}
                   </button>
+                  {isModelFailed && (
+                    <button
+                      type="button"
+                      onClick={(ev) => {
+                        ev.stopPropagation();
+                        retryFailedModels(m.id);
+                      }}
+                      title={isTH ? `ลองโหลดโมเดล ${m.name} ใหม่` : `Retry loading ${m.name}`}
+                      aria-label={isTH ? `ลองโหลดโมเดล ${m.name} ใหม่` : `Retry loading ${m.name}`}
+                      className="inline-flex h-full cursor-pointer items-center border-l border-current/20 px-1.5 hover:bg-black/5"
+                    >
+                      <RefreshCw className="h-3 w-3 shrink-0" strokeWidth={2.2} />
+                    </button>
+                  )}
                   {canEditPill && (
                     <button
                       type="button"

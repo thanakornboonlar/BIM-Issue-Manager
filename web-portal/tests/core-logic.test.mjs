@@ -4019,6 +4019,19 @@ test("Hub & Building Issue Speed Optimization: summary counts, IndexedDB cache, 
   assert.equal(fullProfileRes.projectMembers[0].displayName, "BestBall");
 });
 
+test("TrackAViewport federated model loading uses single-flight queue and avoids premature restored marks", () => {
+  const trackASrc = fs.readFileSync(
+    path.join(rootDir, "src/components/TrackAViewport.tsx"),
+    "utf8"
+  );
+  assert.equal(trackASrc.includes("modelLoadQueueRunningRef"), true);
+  assert.equal(trackASrc.includes("sceneSessionIdRef"), true);
+  assert.equal(trackASrc.includes("deferredNoUrlThisPass"), true);
+  assert.equal(trackASrc.includes("retryFailedModels"), true);
+  assert.equal(trackASrc.includes("restoredModelIdsRef.current.add(mdl.id)"), false);
+  assert.equal(trackASrc.includes("if (!cancelled) setLoadingMsg(\"\")"), false);
+});
+
 
 
 
