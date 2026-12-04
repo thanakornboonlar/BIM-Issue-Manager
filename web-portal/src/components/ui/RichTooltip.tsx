@@ -8,6 +8,7 @@ interface RichTooltipProps {
   description?: string;
   hint?: string;
   align?: "left" | "center" | "right";
+  side?: "bottom" | "top";
   delayMs?: number;
   autoHideMs?: number;
   children: React.ReactNode;
@@ -20,11 +21,17 @@ const ALIGN_CLASSES: Record<"left" | "center" | "right", string> = {
   right: "right-0",
 };
 
+const SIDE_CLASSES: Record<"bottom" | "top", string> = {
+  bottom: "top-[calc(100%+7px)]",
+  top: "bottom-[calc(100%+7px)]",
+};
+
 export function RichTooltip({
   title,
   description,
   hint,
   align = "left",
+  side = "bottom",
   delayMs = 550,
   autoHideMs = 8000,
   children,
@@ -75,7 +82,7 @@ export function RichTooltip({
       {open && (
         <div
           role="tooltip"
-          className={`pointer-events-none absolute top-[calc(100%+7px)] z-50 w-64 rounded-lg border border-bim-lineStrong border-l-[3px] border-l-bim-brand bg-white/95 p-2.5 text-left shadow-xl backdrop-blur-md ${ALIGN_CLASSES[align]}`}
+          className={`pointer-events-none absolute ${SIDE_CLASSES[side]} z-50 w-64 rounded-lg border border-bim-lineStrong border-l-[3px] border-l-bim-brand bg-white/95 p-2.5 text-left shadow-xl backdrop-blur-md ${ALIGN_CLASSES[align]}`}
         >
           <div className="text-[11.5px] font-bold leading-snug text-bim-ink">{title}</div>
           {description && (

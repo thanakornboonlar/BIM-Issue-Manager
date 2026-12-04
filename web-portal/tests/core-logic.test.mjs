@@ -3383,6 +3383,82 @@ test("Web Portal RBAC enforces TeamAdmin full issue edit, Assignee per-issue edi
   assert.equal(wsSrc.includes("canCaptureAfter={canAttachOrReplyOnWeb("), true, "3D Capture After button must respect issue permission");
 });
 
+test("6-direction Section Box utilities adjust each face independently, clamp min span, and map BIM axes accurately", () => {
+  const baseBox = {
+    min: { x: 7, y: -0.3, z: -11 },
+    max: { x: 13, y: 5.3, z: -5 },
+  };
+  let offsets = { ...sectionBoxUtils.ZERO_SECTION_BOX_OFFSETS };
+  assert.equal(sectionBoxUtils.hasSectionBoxOffsets(offsets), false);
+
+  // Expand Top (+Z BIM -> +Y Three.js) by +1m -> only max.y changes
+  offsets = sectionBoxUtils.stepSectionBoxFace(baseBox, offsets, "top", 1);
+  assert.equal(sectionBoxUtils.hasSectionBoxOffsets(offsets), true);
+  let eff = sectionBoxUtils.applySectionBoxOffsets(baseBox, offsets);
+  assert.deepEqual(eff.max, { x: 13, y: 6.3, z: -5 });
+  assert.deepEqual(eff.min, { x: 7, y: -0.3, z: -11 });
+
+  // Expand Left (-X BIM -> -X Three.js) by +2m -> only min.x decreases by 2
+  offsets = sectionBoxUtils.stepSectionBoxFace(baseBox, offsets, "left", 2);
+  eff = sectionBoxUtils.applySectionBoxOffsets(baseBox, offsets);
+  assert.equal(eff.min.x, 5);
+  assert.equal(eff.max.x, 13);
+
+  // Expand Front (-Y BIM -> +Z Three.js) by +1.5m and Back (+Y BIM -> -Z Three.js) by +0.5m
+  offsets = sectionBoxUtils.stepSectionBoxFace(baseBox, offsets, "front", 1.5);
+  offsets = sectionBoxUtils.stepSectionBoxFace(baseBox, offsets, "back", 0.5);
+  eff = sectionBoxUtils.applySectionBoxOffsets(baseBox, offsets);
+  assert.equal(eff.max.z, -3.5);
+  assert.equal(eff.min.z, -11.5);
+
+  const dims = sectionBoxUtils.getSectionBoxDimensions(eff);
+  assert.deepEqual(dims, { widthX: 8, depthY: 8, heightZ: 6.6 });
+
+  // Minimum span clamp (0.5m): aggressively shrinking "right" cannot invert past min.x + 0.5
+  const clampedOffsets = sectionBoxUtils.stepSectionBoxFace(baseBox, offsets, "right", -50);
+  const clampedEff = sectionBoxUtils.applySectionBoxOffsets(baseBox, clampedOffsets);
+  assert.equal(clampedEff.max.x - clampedEff.min.x, sectionBoxUtils.SECTION_BOX_MIN_SPAN);
+  assert.equal(sectionBoxUtils.canShrinkSectionBoxFace(baseBox, clampedOffsets, "right"), false);
+  assert.equal(sectionBoxUtils.canShrinkSectionBoxFace(baseBox, clampedOffsets, "top"), true);
+
+  // Step All: +1m expands all 6 faces; -50m shrinks symmetrically down to minSpan cube
+  const expandedAll = sectionBoxUtils.stepAllSectionBoxFaces(baseBox, sectionBoxUtils.ZERO_SECTION_BOX_OFFSETS, 1);
+  assert.deepEqual(expandedAll, { top: 1, bottom: 1, right: 1, left: 1, front: 1, back: 1 });
+  const shrunkAll = sectionBoxUtils.stepAllSectionBoxFaces(baseBox, sectionBoxUtils.ZERO_SECTION_BOX_OFFSETS, -50);
+  const shrunkEff = sectionBoxUtils.applySectionBoxOffsets(baseBox, shrunkAll);
+  assert.deepEqual(sectionBoxUtils.getSectionBoxDimensions(shrunkEff), {
+    widthX: 0.5,
+    depthY: 0.5,
+    heightZ: 0.5,
+  });
+
+  // Face centers & outward normals match Three.js Y-Up <-> BIM Z-Up + ViewCube
+  assert.deepEqual(sectionBoxUtils.getSectionBoxFaceCenterAndNormal(baseBox, "top"), {
+    center: { x: 10, y: 5.3, z: -8 },
+    normal: { x: 0, y: 1, z: 0 },
+  });
+  assert.deepEqual(sectionBoxUtils.getSectionBoxFaceCenterAndNormal(baseBox, "bottom"), {
+    center: { x: 10, y: -0.3, z: -8 },
+    normal: { x: 0, y: -1, z: 0 },
+  });
+  assert.deepEqual(sectionBoxUtils.getSectionBoxFaceCenterAndNormal(baseBox, "front"), {
+    center: { x: 10, y: 2.5, z: -5 },
+    normal: { x: 0, y: 0, z: 1 },
+  });
+  assert.deepEqual(sectionBoxUtils.getSectionBoxFaceCenterAndNormal(baseBox, "back"), {
+    center: { x: 10, y: 2.5, z: -11 },
+    normal: { x: 0, y: 0, z: -1 },
+  });
+
+  // Signed offsets from base center for HUD display
+  assert.equal(sectionBoxUtils.getSectionBoxFaceSignedOffsetFromBaseCenter(baseBox, eff, "top"), 3.8);
+  assert.equal(sectionBoxUtils.getSectionBoxFaceSignedOffsetFromBaseCenter(baseBox, eff, "bottom"), -2.8);
+  assert.equal(sectionBoxUtils.getSectionBoxFaceSignedOffsetFromBaseCenter(baseBox, eff, "left"), -5);
+  assert.equal(sectionBoxUtils.getSectionBoxFaceSignedOffsetFromBaseCenter(baseBox, eff, "right"), 3);
+  assert.equal(sectionBoxUtils.getSectionBoxFaceSignedOffsetFromBaseCenter(baseBox, eff, "front"), -4.5);
+  assert.equal(sectionBoxUtils.getSectionBoxFaceSignedOffsetFromBaseCenter(baseBox, eff, "back"), 3.5);
+});
+
 
 
 

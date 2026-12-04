@@ -49,15 +49,28 @@ import {
   X,
 } from "lucide-react";
 import { ViewCubeOverlay } from "./ViewCubeOverlay";
+import { SectionBoxHud } from "./SectionBoxHud";
 import { IfcModelUploadModal } from "./IfcModelUploadModal";
 import { Button } from "./ui/Button";
 import { RichTooltip } from "./ui/RichTooltip";
 import { SplitButton } from "./ui/SplitButton";
 import { splitIssueRefIdsBySide } from "@/lib/element-refs";
 import {
+  applySectionBoxOffsets,
+  getSectionBoxDimensions,
+  getSectionBoxFaceCenterAndNormal,
+  hasSectionBoxOffsets,
   isPointInsideClipPlanes,
   resolveSectionBoxCenter,
+  SECTION_BOX_DEFAULT_STEP,
+  SECTION_BOX_FACES,
+  stepAllSectionBoxFaces,
+  stepSectionBoxFace,
+  ZERO_SECTION_BOX_OFFSETS,
+  type BoxBounds3,
   type SectionBoxAnchor,
+  type SectionBoxFace,
+  type SectionBoxOffsets,
 } from "@/lib/section-box-utils";
 import type {
   BimIssueModel,
@@ -191,13 +204,38 @@ export default function TrackAViewport({
   const clashSideAMatRef = useRef<THREE.MeshLambertMaterial | null>(null);
   const clashSideBMatRef = useRef<THREE.MeshLambertMaterial | null>(null);
   const sectionHelperRef = useRef<THREE.Box3Helper | null>(null);
+  const sectionFaceHighlightRef = useRef<THREE.Mesh | null>(null);
   const clipPlanesRef = useRef<THREE.Plane[]>([]);
   const animRef = useRef<number>(0);
   const needsRenderRef = useRef<boolean>(true);
   const pinElsRef = useRef<Map<string, HTMLButtonElement>>(new Map());
+  const sectionHandleElsRef = useRef<Map<SectionBoxFace, HTMLButtonElement>>(new Map());
+  const sectionHandleProjRef = useRef<
+    Map<SectionBoxFace, { snx: number; sny: number; pixelsPerMeter: number }>
+  >(new Map());
+  const activeFaceDragRef = useRef<{
+    face: SectionBoxFace;
+    startX: number;
+    startY: number;
+    snx: number;
+    sny: number;
+    pixelsPerMeter: number;
+    startOffsets: SectionBoxOffsets;
+    moved: boolean;
+    shiftKey: boolean;
+  } | null>(null);
 
   const [sectionBoxMode, setSectionBoxMode] = useState<"off" | "1.5m" | "3m" | "5m" | "fit">("off");
   const [sectionBoxAnchor, setSectionBoxAnchor] = useState<SectionBoxAnchor>({ kind: "issue" });
+  const [sectionBoxOffsets, setSectionBoxOffsets] = useState<SectionBoxOffsets>(
+    ZERO_SECTION_BOX_OFFSETS
+  );
+  const [sectionBaseBox, setSectionBaseBox] = useState<BoxBounds3 | null>(null);
+  const [sectionBoxStep, setSectionBoxStep] = useState<number>(SECTION_BOX_DEFAULT_STEP);
+  const [sectionHudCollapsed, setSectionHudCollapsed] = useState<boolean>(false);
+  const [showSectionHandles, setShowSectionHandles] = useState<boolean>(true);
+  const [hoveredSectionFace, setHoveredSectionFace] = useState<SectionBoxFace | null>(null);
+  const [draggingSectionFace, setDraggingSectionFace] = useState<SectionBoxFace | null>(null);
   const sectionBoxOn = sectionBoxMode !== "off";
   const [highlightClashOn, setHighlightClashOn] = useState(true);
   const [isolateMode, setIsolateMode] = useState<"off" | "dim" | "hide">("off");
@@ -242,6 +280,17 @@ export default function TrackAViewport({
   const handleCaptureSnapshotRef = useRef<() => void>(() => {});
   const sectionBoxModeRef = useRef(sectionBoxMode);
   sectionBoxModeRef.current = sectionBoxMode;
+  const sectionBoxOffsetsRef = useRef<SectionBoxOffsets>(sectionBoxOffsets);
+  sectionBoxOffsetsRef.current = sectionBoxOffsets;
+  const sectionBaseBoxRef = useRef<BoxBounds3 | null>(sectionBaseBox);
+  sectionBaseBoxRef.current = sectionBaseBox;
+  const activeSectionBoxRef = useRef<BoxBounds3 | null>(null);
+  const showSectionHandlesRef = useRef<boolean>(showSectionHandles);
+  showSectionHandlesRef.current = showSectionHandles;
+  const hoveredSectionFaceRef = useRef<SectionBoxFace | null>(hoveredSectionFace);
+  hoveredSectionFaceRef.current = hoveredSectionFace;
+  const draggingSectionFaceRef = useRef<SectionBoxFace | null>(draggingSectionFace);
+  draggingSectionFaceRef.current = draggingSectionFace;
   const activateSectionBoxRef = useRef<
     (
       nextMode: "off" | "1.5m" | "3m" | "5m" | "fit",
@@ -378,11 +427,86 @@ export default function TrackAViewport({
     []
   );
 
+  const syncLiveSectionBoxPlanes = useCallback(
+    (
+      base: BoxBounds3 | null,
+      offsets: SectionBoxOffsets,
+      activeHighlightFace: SectionBoxFace | null
+    ) => {
+      if (!base) {
+        activeSectionBoxRef.current = null;
+        if (sectionFaceHighlightRef.current) {
+          sectionFaceHighlightRef.current.visible = false;
+        }
+        return;
+      }
+
+      const effective = applySectionBoxOffsets(base, offsets);
+      activeSectionBoxRef.current = effective;
+
+      const planes = clipPlanesRef.current;
+      if (planes.length === 6) {
+        planes[0].constant = -effective.min.x;
+        planes[1].constant = effective.max.x;
+        planes[2].constant = -effective.min.y;
+        planes[3].constant = effective.max.y;
+        planes[4].constant = -effective.min.z;
+        planes[5].constant = effective.max.z;
+      }
+
+      if (sectionHelperRef.current) {
+        sectionHelperRef.current.box.min.set(effective.min.x, effective.min.y, effective.min.z);
+        sectionHelperRef.current.box.max.set(effective.max.x, effective.max.y, effective.max.z);
+      }
+
+      const highlightMesh = sectionFaceHighlightRef.current;
+      if (highlightMesh) {
+        if (activeHighlightFace) {
+          const { center, normal } = getSectionBoxFaceCenterAndNormal(effective, activeHighlightFace);
+          const dims = getSectionBoxDimensions(effective);
+          const nudge = 0.005;
+          highlightMesh.position.set(
+            center.x + normal.x * nudge,
+            center.y + normal.y * nudge,
+            center.z + normal.z * nudge
+          );
+          if (activeHighlightFace === "top" || activeHighlightFace === "bottom") {
+            highlightMesh.rotation.set(Math.PI / 2, 0, 0);
+            highlightMesh.scale.set(dims.widthX, dims.depthY, 1);
+          } else if (activeHighlightFace === "right" || activeHighlightFace === "left") {
+            highlightMesh.rotation.set(0, Math.PI / 2, 0);
+            highlightMesh.scale.set(dims.depthY, dims.heightZ, 1);
+          } else {
+            highlightMesh.rotation.set(0, 0, 0);
+            highlightMesh.scale.set(dims.widthX, dims.heightZ, 1);
+          }
+          highlightMesh.visible = true;
+        } else {
+          highlightMesh.visible = false;
+        }
+      }
+
+      requestRender();
+    },
+    [requestRender]
+  );
+
+  const resetSectionBoxOffsetsState = useCallback(() => {
+    sectionBoxOffsetsRef.current = ZERO_SECTION_BOX_OFFSETS;
+    setSectionBoxOffsets(ZERO_SECTION_BOX_OFFSETS);
+    hoveredSectionFaceRef.current = null;
+    setHoveredSectionFace(null);
+    draggingSectionFaceRef.current = null;
+    setDraggingSectionFace(null);
+  }, []);
+
   const activateSectionBox = useCallback(
     (
       nextMode: "off" | "1.5m" | "3m" | "5m" | "fit",
       opts?: { preferPoint?: { x: number; y: number; z: number } | null }
     ) => {
+      resetSectionBoxOffsetsState();
+
       if (nextMode === "off") {
         setSectionBoxMode("off");
         setSectionBoxAnchor({ kind: "issue" });
@@ -427,13 +551,14 @@ export default function TrackAViewport({
 
       setSectionBoxMode(nextMode);
     },
-    [selectedIssue]
+    [resetSectionBoxOffsetsState, selectedIssue]
   );
   activateSectionBoxRef.current = activateSectionBox;
 
   useEffect(() => {
     setSectionBoxAnchor({ kind: "issue" });
-  }, [selectedIssue?.id]);
+    resetSectionBoxOffsetsState();
+  }, [resetSectionBoxOffsetsState, selectedIssue?.id]);
 
   const handleResetView = useCallback(() => {
     if (measureGroupRef.current) measureGroupRef.current.clear();
@@ -443,11 +568,44 @@ export default function TrackAViewport({
     setIsolateMode("off");
     setSectionBoxMode("off");
     setSectionBoxAnchor({ kind: "issue" });
+    resetSectionBoxOffsetsState();
     setHiddenElementKeys([]);
     setPickedElement(null);
     selectedMeshCenterRef.current = null;
     setContextMenu(null);
-  }, []);
+  }, [resetSectionBoxOffsetsState]);
+
+  const handleStepSectionBoxFace = useCallback(
+    (face: SectionBoxFace, deltaOutward: number) => {
+      const base = sectionBaseBoxRef.current;
+      if (!base) return;
+      const next = stepSectionBoxFace(base, sectionBoxOffsetsRef.current, face, deltaOutward);
+      sectionBoxOffsetsRef.current = next;
+      setSectionBoxOffsets(next);
+      syncLiveSectionBoxPlanes(
+        base,
+        next,
+        draggingSectionFaceRef.current ?? hoveredSectionFaceRef.current
+      );
+    },
+    [syncLiveSectionBoxPlanes]
+  );
+
+  const handleStepAllSectionBoxFaces = useCallback(
+    (deltaOutward: number) => {
+      const base = sectionBaseBoxRef.current;
+      if (!base) return;
+      const next = stepAllSectionBoxFaces(base, sectionBoxOffsetsRef.current, deltaOutward);
+      sectionBoxOffsetsRef.current = next;
+      setSectionBoxOffsets(next);
+      syncLiveSectionBoxPlanes(
+        base,
+        next,
+        draggingSectionFaceRef.current ?? hoveredSectionFaceRef.current
+      );
+    },
+    [syncLiveSectionBoxPlanes]
+  );
 
   const handleHideElement = useCallback((elementKey: string | null) => {
     if (!elementKey) {
@@ -601,6 +759,72 @@ export default function TrackAViewport({
     frameCameraToRoot(modelsRoot, cam, ctrl);
   }, [frameCameraToRoot]);
 
+  const projectSectionHandlesToScreen = useCallback(() => {
+    const cam = cameraRef.current;
+    const renderer = rendererRef.current;
+    const activeBox = activeSectionBoxRef.current;
+    const handlesVisible = Boolean(activeBox && showSectionHandlesRef.current);
+
+    if (!cam || !renderer || !handlesVisible || !activeBox) {
+      for (const face of SECTION_BOX_FACES) {
+        const el = sectionHandleElsRef.current.get(face);
+        if (el) el.style.display = "none";
+      }
+      return;
+    }
+
+    const width = renderer.domElement.clientWidth;
+    const height = renderer.domElement.clientHeight;
+    if (width <= 0 || height <= 0) return;
+
+    const cVec = new THREE.Vector3();
+    const tVec = new THREE.Vector3();
+
+    for (const face of SECTION_BOX_FACES) {
+      const el = sectionHandleElsRef.current.get(face);
+      if (!el) continue;
+
+      const { center, normal } = getSectionBoxFaceCenterAndNormal(activeBox, face);
+      cVec.set(center.x, center.y, center.z).project(cam);
+      if (cVec.z < -1 || cVec.z > 1) {
+        el.style.display = "none";
+        continue;
+      }
+
+      const cx = (cVec.x * 0.5 + 0.5) * width;
+      const cy = (-cVec.y * 0.5 + 0.5) * height;
+
+      tVec.set(center.x + normal.x, center.y + normal.y, center.z + normal.z).project(cam);
+      const tx = (tVec.x * 0.5 + 0.5) * width;
+      const ty = (-tVec.y * 0.5 + 0.5) * height;
+
+      const dx = tx - cx;
+      const dy = ty - cy;
+      const rawLen = Math.hypot(dx, dy);
+      const isHeadOn = rawLen < 4;
+      const snx = isHeadOn ? 0 : dx / rawLen;
+      const sny = isHeadOn ? -1 : dy / rawLen;
+      const angleDeg = (Math.atan2(sny, snx) * 180) / Math.PI;
+      const offsetPx = isHeadOn ? 0 : 14;
+
+      sectionHandleProjRef.current.set(face, {
+        snx,
+        sny,
+        pixelsPerMeter: rawLen,
+      });
+
+      const hx = cx + snx * offsetPx;
+      const hy = cy + sny * offsetPx;
+      el.style.display = "";
+      el.style.transform = `translate3d(${hx.toFixed(1)}px, ${hy.toFixed(1)}px, 0) translate(-50%, -50%)`;
+
+      const arrowEl = el.querySelector<HTMLElement>("[data-handle-arrow]");
+      if (arrowEl) {
+        arrowEl.style.transform = `rotate(${angleDeg.toFixed(1)}deg)`;
+      }
+    }
+  }, []);
+
   const projectPinsToScreen = useCallback(() => {
     const cam = cameraRef.current;
     const renderer = rendererRef.current;
@@ -632,7 +856,8 @@ export default function TrackAViewport({
       el.style.display = "";
       el.style.transform = `translate3d(${x.toFixed(1)}px, ${y.toFixed(1)}px, 0) translate(-50%, -100%)`;
     }
-  }, [toScenePoint]);
+    projectSectionHandlesToScreen();
+  }, [projectSectionHandlesToScreen, toScenePoint]);
 
   // Initialize Three.js WebGL2 Scene cleanly once
   useEffect(() => {
@@ -1007,6 +1232,12 @@ export default function TrackAViewport({
       highlightMat.dispose();
       clashSideAMat.dispose();
       clashSideBMat.dispose();
+      if (sectionFaceHighlightRef.current) {
+        scene.remove(sectionFaceHighlightRef.current);
+        sectionFaceHighlightRef.current.geometry.dispose();
+        (sectionFaceHighlightRef.current.material as THREE.Material).dispose();
+        sectionFaceHighlightRef.current = null;
+      }
       ghostMatRef.current = null;
       highlightMatRef.current = null;
       clashSideAMatRef.current = null;
@@ -1150,6 +1381,12 @@ export default function TrackAViewport({
       sectionHelperRef.current.dispose();
       sectionHelperRef.current = null;
     }
+    if (sectionFaceHighlightRef.current) {
+      scene.remove(sectionFaceHighlightRef.current);
+      sectionFaceHighlightRef.current.geometry.dispose();
+      (sectionFaceHighlightRef.current.material as THREE.Material).dispose();
+      sectionFaceHighlightRef.current = null;
+    }
 
     if (sectionBoxOn) {
       let halfX = sectionBoxMode === "1.5m" ? 1.5 : sectionBoxMode === "5m" ? 5.0 : 3.0;
@@ -1231,12 +1468,25 @@ export default function TrackAViewport({
         }
       }
 
-      const box =
+      const rawBaseBox =
         fittedBox ??
         new THREE.Box3(
           new THREE.Vector3(cx - halfX, cy - halfY, cz - halfZ),
           new THREE.Vector3(cx + halfX, cy + halfY, cz + halfZ)
         );
+      const baseBounds: BoxBounds3 = {
+        min: { x: rawBaseBox.min.x, y: rawBaseBox.min.y, z: rawBaseBox.min.z },
+        max: { x: rawBaseBox.max.x, y: rawBaseBox.max.y, z: rawBaseBox.max.z },
+      };
+      sectionBaseBoxRef.current = baseBounds;
+      setSectionBaseBox(baseBounds);
+
+      const effectiveBounds = applySectionBoxOffsets(baseBounds, sectionBoxOffsetsRef.current);
+      activeSectionBoxRef.current = effectiveBounds;
+      const box = new THREE.Box3(
+        new THREE.Vector3(effectiveBounds.min.x, effectiveBounds.min.y, effectiveBounds.min.z),
+        new THREE.Vector3(effectiveBounds.max.x, effectiveBounds.max.y, effectiveBounds.max.z)
+      );
       activePlanes = [
         new THREE.Plane(new THREE.Vector3(1, 0, 0), -box.min.x),
         new THREE.Plane(new THREE.Vector3(-1, 0, 0), box.max.x),
@@ -1248,6 +1498,25 @@ export default function TrackAViewport({
       const helper = new THREE.Box3Helper(box, 0x0f6cbd);
       scene.add(helper);
       sectionHelperRef.current = helper;
+
+      const highlightFaceMesh = new THREE.Mesh(
+        new THREE.PlaneGeometry(1, 1),
+        new THREE.MeshBasicMaterial({
+          color: 0x0369a1,
+          transparent: true,
+          opacity: 0.16,
+          side: THREE.DoubleSide,
+          depthWrite: false,
+        })
+      );
+      highlightFaceMesh.renderOrder = 3;
+      highlightFaceMesh.visible = false;
+      scene.add(highlightFaceMesh);
+      sectionFaceHighlightRef.current = highlightFaceMesh;
+    } else {
+      sectionBaseBoxRef.current = null;
+      activeSectionBoxRef.current = null;
+      setSectionBaseBox(null);
     }
     clipPlanesRef.current = activePlanes;
 
@@ -1427,6 +1696,11 @@ export default function TrackAViewport({
       }
     });
     requestRender();
+    syncLiveSectionBoxPlanes(
+      sectionBaseBoxRef.current,
+      sectionBoxOffsetsRef.current,
+      draggingSectionFaceRef.current ?? hoveredSectionFaceRef.current
+    );
   }, [
     federatedModels,
     hiddenElementKeys,
@@ -1443,6 +1717,33 @@ export default function TrackAViewport({
     selectedRoom,
     sceneAnchorVersion,
     toScenePoint,
+    requestRender,
+    syncLiveSectionBoxPlanes,
+  ]);
+
+  // Lightweight live sync when 6-direction offsets, hovered face, or 3D handle visibility change
+  useEffect(() => {
+    if (!sceneReady) return;
+    if (!sectionBoxOn) {
+      projectSectionHandlesToScreen();
+      requestRender();
+      return;
+    }
+    syncLiveSectionBoxPlanes(
+      sectionBaseBoxRef.current,
+      sectionBoxOffsets,
+      draggingSectionFace ?? hoveredSectionFace
+    );
+    projectSectionHandlesToScreen();
+  }, [
+    sceneReady,
+    sectionBoxOn,
+    sectionBoxOffsets,
+    hoveredSectionFace,
+    draggingSectionFace,
+    showSectionHandles,
+    syncLiveSectionBoxPlanes,
+    projectSectionHandlesToScreen,
     requestRender,
   ]);
 
@@ -2370,6 +2671,7 @@ export default function TrackAViewport({
     } else if (viewportCommand.action === "isolateDim") {
       setIsolateMode("dim");
     } else if (viewportCommand.action === "section3m") {
+      resetSectionBoxOffsetsState();
       setSectionBoxAnchor({ kind: "issue" });
       setSectionBoxMode("3m");
     } else if (viewportCommand.action === "captureAfter") {
@@ -2448,10 +2750,24 @@ export default function TrackAViewport({
             hint={isTH ? "คีย์ลัด: B · คลิกลูกศร ▾ เพื่อเลือกระยะ" : "Shortcut: B · Use ▾ to pick box extent"}
           >
             <SplitButton
-              label={`Section${sectionBoxOn ? `: ${sectionBoxMode === "fit" ? "Fit" : "±" + sectionBoxMode}` : ""}`}
+              label={`Section${
+                sectionBoxOn
+                  ? `: ${
+                      hasSectionBoxOffsets(sectionBoxOffsets)
+                        ? "Custom"
+                        : sectionBoxMode === "fit"
+                        ? "Fit"
+                        : "±" + sectionBoxMode
+                    }`
+                  : ""
+              }`}
               icon={<Scissors className="h-3.5 w-3.5 shrink-0" strokeWidth={1.9} />}
               active={sectionBoxOn}
-              selectedValue={sectionBoxOn ? sectionBoxMode : undefined}
+              selectedValue={
+                sectionBoxOn && !hasSectionBoxOffsets(sectionBoxOffsets)
+                  ? sectionBoxMode
+                  : undefined
+              }
               items={[
                 { value: "1.5m", label: isTH ? "แคบรอบจุดชน (±1.5 m)" : "Tight Box (±1.5 m)" },
                 { value: "3m", label: isTH ? "มาตรฐาน (±3.0 m)" : "Standard Box (±3.0 m)" },
@@ -2903,6 +3219,210 @@ export default function TrackAViewport({
             </button>
           );
         })}
+
+        {sectionBoxOn && showSectionHandles &&
+          SECTION_BOX_FACES.map((face) => {
+            const isHot = (draggingSectionFace ?? hoveredSectionFace) === face;
+            const faceShort =
+              face === "top"
+                ? "+Z"
+                : face === "bottom"
+                ? "−Z"
+                : face === "right"
+                ? "+X"
+                : face === "left"
+                ? "−X"
+                : face === "front"
+                ? "−Y"
+                : "+Y";
+            const faceAria =
+              face === "top"
+                ? isTH
+                  ? "ขยายหรือลากด้านบน (+Z)"
+                  : "Adjust Top (+Z) face"
+                : face === "bottom"
+                ? isTH
+                  ? "ขยายหรือลากด้านล่าง (−Z)"
+                  : "Adjust Bottom (−Z) face"
+                : face === "right"
+                ? isTH
+                  ? "ขยายหรือลากด้านขวา (+X)"
+                  : "Adjust Right (+X) face"
+                : face === "left"
+                ? isTH
+                  ? "ขยายหรือลากด้านซ้าย (−X)"
+                  : "Adjust Left (−X) face"
+                : face === "front"
+                ? isTH
+                  ? "ขยายหรือลากด้านหน้า (−Y)"
+                  : "Adjust Front (−Y) face"
+                : isTH
+                ? "ขยายหรือลากด้านหลัง (+Y)"
+                : "Adjust Back (+Y) face";
+
+            return (
+              <button
+                key={face}
+                ref={(el) => {
+                  if (el) sectionHandleElsRef.current.set(face, el);
+                  else sectionHandleElsRef.current.delete(face);
+                }}
+                type="button"
+                aria-label={faceAria}
+                title={
+                  isTH
+                    ? `${faceAria} · คลิก: ขยาย +${sectionBoxStep}m · Shift+คลิก: หด −${sectionBoxStep}m · หรือลากดึงหน้ากล่อง`
+                    : `${faceAria} · Click: Expand +${sectionBoxStep}m · Shift+Click: Shrink −${sectionBoxStep}m · Or drag`
+                }
+                style={{ left: 0, top: 0, display: "none" }}
+                onClick={(ev) => ev.stopPropagation()}
+                onMouseEnter={() => {
+                  hoveredSectionFaceRef.current = face;
+                  setHoveredSectionFace(face);
+                }}
+                onMouseLeave={() => {
+                  if (draggingSectionFaceRef.current !== face) {
+                    hoveredSectionFaceRef.current = null;
+                    setHoveredSectionFace(null);
+                  }
+                }}
+                onPointerDown={(ev) => {
+                  ev.stopPropagation();
+                  ev.preventDefault();
+                  try {
+                    ev.currentTarget.setPointerCapture(ev.pointerId);
+                  } catch {
+                    // ignore if pointer capture is unsupported
+                  }
+                  if (controlsRef.current) {
+                    controlsRef.current.enabled = false;
+                  }
+                  const proj = sectionHandleProjRef.current.get(face) ?? {
+                    snx: 0,
+                    sny: -1,
+                    pixelsPerMeter: 0,
+                  };
+                  activeFaceDragRef.current = {
+                    face,
+                    startX: ev.clientX,
+                    startY: ev.clientY,
+                    snx: proj.snx,
+                    sny: proj.sny,
+                    pixelsPerMeter: proj.pixelsPerMeter,
+                    startOffsets: { ...sectionBoxOffsetsRef.current },
+                    moved: false,
+                    shiftKey: ev.shiftKey,
+                  };
+                  draggingSectionFaceRef.current = face;
+                  setDraggingSectionFace(face);
+                }}
+                onPointerMove={(ev) => {
+                  const drag = activeFaceDragRef.current;
+                  if (!drag || drag.face !== face) return;
+                  ev.stopPropagation();
+                  const dx = ev.clientX - drag.startX;
+                  const dy = ev.clientY - drag.startY;
+                  if (!drag.moved && Math.hypot(dx, dy) > 4) {
+                    drag.moved = true;
+                  }
+                  if (!drag.moved || drag.pixelsPerMeter < 8) return;
+                  const base = sectionBaseBoxRef.current;
+                  if (!base) return;
+                  const projPx = dx * drag.snx + dy * drag.sny;
+                  const deltaMeters = Math.round((projPx / drag.pixelsPerMeter) * 10) / 10;
+                  const next = stepSectionBoxFace(base, drag.startOffsets, face, deltaMeters);
+                  sectionBoxOffsetsRef.current = next;
+                  syncLiveSectionBoxPlanes(base, next, face);
+                  projectSectionHandlesToScreen();
+                  setSectionBoxOffsets(next);
+                }}
+                onPointerUp={(ev) => {
+                  const drag = activeFaceDragRef.current;
+                  if (!drag || drag.face !== face) return;
+                  ev.stopPropagation();
+                  try {
+                    ev.currentTarget.releasePointerCapture(ev.pointerId);
+                  } catch {
+                    // ignore
+                  }
+                  if (controlsRef.current) {
+                    controlsRef.current.enabled = true;
+                  }
+                  const wasClick = !drag.moved;
+                  const shiftKey = drag.shiftKey;
+                  activeFaceDragRef.current = null;
+                  draggingSectionFaceRef.current = null;
+                  setDraggingSectionFace(null);
+                  if (wasClick) {
+                    handleStepSectionBoxFace(face, shiftKey ? -sectionBoxStep : sectionBoxStep);
+                  }
+                }}
+                onPointerCancel={(ev) => {
+                  const drag = activeFaceDragRef.current;
+                  if (!drag || drag.face !== face) return;
+                  try {
+                    ev.currentTarget.releasePointerCapture(ev.pointerId);
+                  } catch {
+                    // ignore
+                  }
+                  if (controlsRef.current) {
+                    controlsRef.current.enabled = true;
+                  }
+                  activeFaceDragRef.current = null;
+                  draggingSectionFaceRef.current = null;
+                  setDraggingSectionFace(null);
+                }}
+                className={`group absolute z-10 inline-flex h-6 cursor-grab items-center gap-1 rounded-full border px-1.5 text-[9.5px] font-bold shadow-md backdrop-blur-sm transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-bim-brand/40 active:cursor-grabbing ${
+                  isHot
+                    ? "border-white bg-bim-brand text-white"
+                    : "border-bim-brand bg-white/95 text-bim-brandDark hover:bg-bim-brand hover:text-white"
+                }`}
+              >
+                <span
+                  data-handle-arrow
+                  aria-hidden="true"
+                  className="inline-flex h-3 w-3 shrink-0 items-center justify-center"
+                >
+                  <svg
+                    width="11"
+                    height="11"
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="2.8"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                  >
+                    <line x1="4" y1="12" x2="20" y2="12" />
+                    <polyline points="14 6 20 12 14 18" />
+                  </svg>
+                </span>
+                <span className="font-mono leading-none">{faceShort}</span>
+              </button>
+            );
+          })}
+
+        {sectionBoxOn && sectionBaseBox && (
+          <SectionBoxHud
+            lang={lang}
+            baseBox={sectionBaseBox}
+            offsets={sectionBoxOffsets}
+            step={sectionBoxStep}
+            onChangeStep={setSectionBoxStep}
+            onStepFace={handleStepSectionBoxFace}
+            onStepAll={handleStepAllSectionBoxFaces}
+            onReset={resetSectionBoxOffsetsState}
+            show3dHandles={showSectionHandles}
+            onToggle3dHandles={() => setShowSectionHandles((v) => !v)}
+            hoveredFace={draggingSectionFace ?? hoveredSectionFace}
+            onHoverFace={(face) => {
+              hoveredSectionFaceRef.current = face;
+              setHoveredSectionFace(face);
+            }}
+            collapsed={sectionHudCollapsed}
+            onToggleCollapsed={() => setSectionHudCollapsed((v) => !v)}
+          />
+        )}
 
         {measureDistM != null && (
           <div className="absolute left-3 top-3 z-20 inline-flex items-center gap-1.5 rounded-full border border-bim-warn/40 bg-white/85 px-3 py-1 text-xs font-bold text-bim-warn shadow backdrop-blur-md">
