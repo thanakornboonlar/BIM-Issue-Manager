@@ -4,6 +4,8 @@ import path from "node:path";
 import {
   inferEmailProviderHint,
   normalizeEmail,
+  parseUserProfileMetadata,
+  type ParsedUserProfileMetadata,
   type ProjectMemberRecord,
   type ProjectRole,
 } from "./auth-rbac";
@@ -382,20 +384,72 @@ export async function listCloudWorkspace(
       };
     });
 
+    const teamMembersByProjEmail = new Map<string, TeamMemberModel>();
+    for (const pr of projects) {
+      for (const tm of pr.teamMembers ?? []) {
+        const tmEmail = normalizeEmail(tm.email ?? "");
+        if (tmEmail) {
+          teamMembersByProjEmail.set(`${pr.id}:${tmEmail}`, tm);
+        }
+      }
+    }
+
+    const authMetaByUserId = new Map<string, ParsedUserProfileMetadata>();
+    if (typeof svc.auth?.admin?.getUserById === "function") {
+      const uniqueUids = Array.from(
+        new Set(
+          (memRes.data ?? [])
+            .map((mr) => (mr.user_id ? String(mr.user_id).trim() : ""))
+            .filter(Boolean)
+        )
+      );
+      await Promise.all(
+        uniqueUids.map(async (uid) => {
+          try {
+            const { data } = await svc.auth.admin.getUserById(uid);
+            if (data?.user?.user_metadata) {
+              authMetaByUserId.set(
+                uid,
+                parseUserProfileMetadata(data.user.user_metadata as Record<string, unknown>)
+              );
+            }
+          } catch {
+            // ignore individual user lookup failures
+          }
+        })
+      );
+    }
+
     const projectMembers: ProjectMemberRecord[] = (memRes.data ?? []).map((mr) => {
+      const pid = String(mr.project_id);
       const email = normalizeEmail(String(mr.email ?? ""));
+      const uid = mr.user_id ? String(mr.user_id).trim() : "";
       const rawRole = String(mr.role ?? "Assignee");
       const role: ProjectRole =
         rawRole === "TeamAdmin" || rawRole === "Watcher" ? rawRole : "Assignee";
+      const authMeta = uid ? authMetaByUserId.get(uid) : undefined;
+      const teamEntry = teamMembersByProjEmail.get(`${pid}:${email}`);
+      const teamRole =
+        teamEntry?.role && teamEntry.role !== "BIM Member" ? teamEntry.role : undefined;
+
       return {
         id: String(mr.id),
-        projectId: String(mr.project_id),
+        projectId: pid,
         email,
-        displayName: email.split("@")[0] || email,
+        displayName:
+          authMeta?.displayName ||
+          (teamEntry?.displayName ? teamEntry.displayName : "") ||
+          email.split("@")[0] ||
+          email,
+        directoryRole: authMeta?.jobRole || teamRole,
+        company: authMeta?.company || (teamEntry?.department || undefined),
+        avatarTone: authMeta?.avatarTone,
+        defaultLang: authMeta?.defaultLang,
+        notifPrefs: authMeta?.notifPrefs,
         providerHint: inferEmailProviderHint(email),
         role,
-        status: mr.user_id ? "Active" : "Invited",
-        userId: mr.user_id ? String(mr.user_id) : null,
+        status: uid ? "Active" : "Invited",
+        userId: uid || null,
       };
     });
 

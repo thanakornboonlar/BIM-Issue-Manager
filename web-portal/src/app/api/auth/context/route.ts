@@ -51,15 +51,14 @@ export async function GET(req: NextRequest) {
   }
   const email = normalizeEmail(user.email ?? "");
   const providerMeta = formatProviderLabel(String(user.app_metadata?.provider ?? "email"));
-  const profileMeta = parseUserProfileMetadata(
-    user.user_metadata as Record<string, unknown> | undefined
-  );
-  const displayName =
+  const rawMeta = (user.user_metadata ?? {}) as Record<string, unknown>;
+  const profileMeta = parseUserProfileMetadata(rawMeta);
+  const initialDisplayName =
     profileMeta.displayName || email.split("@")[0] || "BIM User";
 
   const resolved = await resolveUserMembershipsAndAdmin(supabase, user.id, email, {
     autoBind: true,
-    displayName,
+    displayName: initialDisplayName,
   });
 
   if (!resolved.ok) {
@@ -67,6 +66,55 @@ export async function GET(req: NextRequest) {
   }
 
   const { isSuperAdmin, isLockedOwner, allSuperAdminEmails, memberships } = resolved.data;
+
+  // Hydrate pre-configured profile (set by Super Admin while member was Invited) if user_metadata doesn't yet have bim_display_name / job_role / company
+  let displayName = initialDisplayName;
+  let jobRole = profileMeta.jobRole;
+  let company = profileMeta.company;
+  const hasAppOwnedName = Boolean(
+    typeof rawMeta.bim_display_name === "string" && rawMeta.bim_display_name.trim()
+  );
+
+  if ((!hasAppOwnedName || !jobRole || !company) && memberships.length > 0) {
+    try {
+      const projIds = Array.from(
+        new Set(memberships.map((m) => String(m.project_id ?? "")).filter(Boolean))
+      );
+      if (projIds.length > 0) {
+        const { data: projRows } = await supabase
+          .from("projects")
+          .select("team_members_json")
+          .in("id", projIds);
+        for (const pr of projRows ?? []) {
+          let arr: unknown = pr.team_members_json;
+          if (typeof arr === "string") {
+            try {
+              arr = JSON.parse(arr);
+            } catch {
+              arr = [];
+            }
+          }
+          if (!Array.isArray(arr)) continue;
+          const match = arr.find(
+            (x) =>
+              x &&
+              typeof x === "object" &&
+              normalizeEmail(String((x as Record<string, unknown>).email ?? "")) === email
+          ) as Record<string, unknown> | undefined;
+          if (!match) continue;
+          const preName = String(match.displayName ?? "").trim();
+          const preRole = String(match.role ?? "").trim();
+          const preCompany = String(match.department ?? "").trim();
+          if (!hasAppOwnedName && preName) displayName = preName;
+          if (!jobRole && preRole && preRole !== "BIM Member") jobRole = preRole;
+          if (!company && preCompany && preCompany !== "BIM") company = preCompany;
+          break;
+        }
+      }
+    } catch {
+      // non-fatal pre-configured member profile fallback
+    }
+  }
 
   return NextResponse.json(
     {
@@ -79,8 +127,8 @@ export async function GET(req: NextRequest) {
         providerLabel: providerMeta.providerLabel,
         isSuperAdmin,
         isLockedOwner,
-        jobRole: profileMeta.jobRole,
-        company: profileMeta.company,
+        jobRole,
+        company,
         avatarTone: profileMeta.avatarTone,
         defaultLang: profileMeta.defaultLang,
         notifPrefs: profileMeta.notifPrefs,

@@ -72,7 +72,11 @@ import { ElementRefsCard } from "./ElementRefsCard";
 import type { CloudSyncPackageItem } from "@/lib/cloud-sync-shared";
 import { GuidedSetupWizard } from "./GuidedSetupWizard";
 import { ProjectHubPanel } from "./ProjectHubPanel";
-import { ProjectMembersModal } from "./ProjectMembersModal";
+import {
+  ProjectMembersModal,
+  type MemberProfileUpdateInput,
+  type MemberProfileUpdateResult,
+} from "./ProjectMembersModal";
 import { UserProfileModal } from "./UserProfileModal";
 import { createBrowserSupabase } from "@/lib/supabase";
 import {
@@ -83,6 +87,7 @@ import {
   canEditProjectContent,
   canManageBuildingsOrModels,
   canManageProjectMembers,
+  canModifyTargetMember,
   canRemoveOrDemoteMember,
   filterAccessibleProjects,
   formatProviderLabel,
@@ -92,6 +97,7 @@ import {
   normalizeEmail,
   parseUserProfileMetadata,
   resolveUserProjectRole,
+  upsertTeamMemberProfile,
   type AuthUserSession,
   type GuestShareLinkRecord,
   type ProjectMemberRecord,
@@ -1948,7 +1954,13 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
   };
 
   const handleChangeMemberRole = async (memberId: string, nextRole: ProjectRole): Promise<string | null> => {
-    const guard = canRemoveOrDemoteMember(projectMembers, memberId, nextRole);
+    const guard = canRemoveOrDemoteMember(
+      projectMembers,
+      memberId,
+      nextRole,
+      authUser,
+      superAdminEmails
+    );
     if (!guard.allowed) return guard.reason ?? "Action blocked.";
 
     if (supabaseReady) {
@@ -1964,7 +1976,13 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
   };
 
   const handleRemoveMember = async (memberId: string): Promise<string | null> => {
-    const guard = canRemoveOrDemoteMember(projectMembers, memberId);
+    const guard = canRemoveOrDemoteMember(
+      projectMembers,
+      memberId,
+      undefined,
+      authUser,
+      superAdminEmails
+    );
     if (!guard.allowed) return guard.reason ?? "Action blocked.";
 
     if (supabaseReady) {
@@ -1977,6 +1995,157 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
 
     setProjectMembers((prev) => prev.filter((m) => m.id !== memberId));
     return null;
+  };
+
+  const handleUpdateMemberProfile = async (
+    input: MemberProfileUpdateInput
+  ): Promise<MemberProfileUpdateResult> => {
+    const access = canModifyTargetMember(
+      authUser,
+      input.projectId,
+      projectMembers,
+      input.email,
+      superAdminEmails
+    );
+    if (!access.allowed) {
+      return {
+        ok: false,
+        error: isTH
+          ? access.isTargetSuperAdmin
+            ? "สิทธิ์ Super Admin อยู่เหนือ TeamAdmin — ไม่สามารถแก้ไขโปรไฟล์ของ Super Admin ได้"
+            : "ต้องใช้สิทธิ์ TeamAdmin หรือ Super Admin เพื่อแก้ไขโปรไฟล์สมาชิก"
+          : access.reason ?? "Action blocked.",
+      };
+    }
+
+    const cleanEmail = normalizeEmail(input.email);
+    let savedProfile = {
+      displayName: input.displayName,
+      jobRole: input.jobRole,
+      company: input.company,
+      avatarTone: input.avatarTone,
+      defaultLang: input.defaultLang,
+      notifPrefs: input.notifPrefs,
+    };
+    let resolvedStatus: "Active" | "Invited" | undefined;
+    let resolvedUserId = input.userId ?? null;
+
+    const tok = authAccessTokenRef.current;
+    if (supabaseReady && tok) {
+      const res = await fetch("/api/auth/member-profile", {
+        method: "PATCH",
+        cache: "no-store",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${tok}`,
+        },
+        body: JSON.stringify({
+          projectId: input.projectId,
+          email: cleanEmail,
+          userId: input.userId ?? null,
+          displayName: input.displayName,
+          jobRole: input.jobRole,
+          company: input.company,
+          avatarTone: input.avatarTone,
+          defaultLang: input.defaultLang,
+          notifPrefs: input.notifPrefs,
+        }),
+      });
+      const data = (await res.json().catch(() => ({}))) as {
+        ok?: boolean;
+        error?: string;
+        status?: "Active" | "Invited";
+        targetUserId?: string | null;
+        profile?: typeof savedProfile;
+      };
+      if (!res.ok || !data.ok) {
+        return {
+          ok: false,
+          error:
+            data.error ||
+            (isTH ? "บันทึกโปรไฟล์สมาชิกไม่สำเร็จ" : "Failed to update member profile."),
+        };
+      }
+      if (data.profile) savedProfile = data.profile;
+      if (data.status) resolvedStatus = data.status;
+      if (data.targetUserId !== undefined) resolvedUserId = data.targetUserId;
+    }
+
+    setProjectMembers((prev) =>
+      prev.map((m) =>
+        normalizeEmail(m.email) !== cleanEmail
+          ? m
+          : {
+              ...m,
+              displayName: savedProfile.displayName,
+              directoryRole: savedProfile.jobRole || undefined,
+              company: savedProfile.company || undefined,
+              avatarTone: savedProfile.avatarTone,
+              defaultLang: savedProfile.defaultLang,
+              notifPrefs: savedProfile.notifPrefs,
+              ...(resolvedStatus ? { status: resolvedStatus } : {}),
+              ...(resolvedUserId ? { userId: resolvedUserId } : {}),
+            }
+      )
+    );
+
+    setProjects((prev) =>
+      prev.map((p) => {
+        const hasMember =
+          p.id === input.projectId ||
+          projectMembers.some(
+            (pm) => pm.projectId === p.id && normalizeEmail(pm.email) === cleanEmail
+          );
+        if (!hasMember) return p;
+        return {
+          ...p,
+          teamMembers: upsertTeamMemberProfile(p.teamMembers ?? [], {
+            email: cleanEmail,
+            displayName: savedProfile.displayName,
+            jobRole: savedProfile.jobRole,
+            company: savedProfile.company,
+          }),
+        };
+      })
+    );
+
+    if (authUser && normalizeEmail(authUser.email) === cleanEmail) {
+      setAuthUser((prev) =>
+        prev
+          ? {
+              ...prev,
+              displayName: savedProfile.displayName,
+              jobRole: savedProfile.jobRole || undefined,
+              company: savedProfile.company || undefined,
+              avatarTone: savedProfile.avatarTone,
+              defaultLang: savedProfile.defaultLang,
+              notifPrefs: savedProfile.notifPrefs,
+            }
+          : prev
+      );
+      if (savedProfile.defaultLang === "th" || savedProfile.defaultLang === "en") {
+        profileLangAppliedRef.current = true;
+        setLang(savedProfile.defaultLang);
+      }
+      if (supabaseReady) {
+        const sb = createBrowserSupabase();
+        if (sb) {
+          void sb.auth.refreshSession().catch(() => {});
+        }
+      }
+    }
+
+    showActionToast(
+      isTH
+        ? `บันทึกโปรไฟล์ของ "${savedProfile.displayName}" เรียบร้อยแล้ว`
+        : `Updated profile for "${savedProfile.displayName}"`
+    );
+
+    return {
+      ok: true,
+      status: resolvedStatus,
+      profile: savedProfile,
+    };
   };
 
   const handleAddSuperAdmin = async (_email: string): Promise<string | null> => {
@@ -4712,6 +4881,8 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
             isOpen={membersModalOpen}
             onClose={() => setMembersModalOpen(false)}
             currentUser={authUser}
+            authAccessToken={authAccessToken}
+            supabaseReady={supabaseReady}
             project={membersModalProj}
             members={projectMembers}
             superAdminEmails={superAdminEmails}
@@ -4719,6 +4890,7 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
             onInviteMember={handleInviteMember}
             onChangeMemberRole={handleChangeMemberRole}
             onRemoveMember={handleRemoveMember}
+            onUpdateMemberProfile={handleUpdateMemberProfile}
             onAddSuperAdmin={handleAddSuperAdmin}
             onRemoveSuperAdmin={handleRemoveSuperAdmin}
             onCreateShareLink={handleCreateGuestShareLink}

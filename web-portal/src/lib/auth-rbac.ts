@@ -55,10 +55,23 @@ export interface ProjectMemberRecord {
   email: string;
   displayName: string;
   directoryRole?: string;
+  company?: string;
+  avatarTone?: AvatarToneId;
+  defaultLang?: "th" | "en";
+  notifPrefs?: UserNotificationPrefs;
   providerHint: string;
   role: ProjectRole;
   status: "Active" | "Invited";
   userId?: string | null;
+}
+
+export interface TeamMemberProfileEntry {
+  displayName: string;
+  email: string;
+  role: string;
+  department: string;
+  disciplineCode: string;
+  isAdmin: boolean;
 }
 
 export interface GuestShareLinkRecord {
@@ -319,13 +332,61 @@ export function canEditProjectContent(
   return role === "SuperAdmin" || role === "TeamAdmin" || role === "Assignee";
 }
 
+export function isSuperAdminEmail(
+  email: string,
+  extraSuperAdminEmails?: readonly string[]
+): boolean {
+  const clean = normalizeEmail(email);
+  if (!clean) return false;
+  if (isBuiltInSuperAdminEmail(clean)) return true;
+  return (extraSuperAdminEmails ?? []).some((em) => normalizeEmail(em) === clean);
+}
+
+export function canModifyTargetMember(
+  actor: Pick<AuthUserSession, "id" | "email" | "isSuperAdmin"> | null | undefined,
+  projectId: string,
+  members: ProjectMemberRecord[],
+  targetEmail: string,
+  extraSuperAdminEmails?: readonly string[]
+): { allowed: boolean; isTargetSuperAdmin: boolean; reason?: string } {
+  const isTargetSuperAdmin = isSuperAdminEmail(targetEmail, extraSuperAdminEmails);
+  if (!actor) {
+    return { allowed: false, isTargetSuperAdmin, reason: "Authentication required." };
+  }
+  if (!canManageProjectMembers(actor as AuthUserSession, projectId, members)) {
+    return {
+      allowed: false,
+      isTargetSuperAdmin,
+      reason: "TeamAdmin or SuperAdmin role is required.",
+    };
+  }
+  if (!actor.isSuperAdmin && isTargetSuperAdmin) {
+    return {
+      allowed: false,
+      isTargetSuperAdmin: true,
+      reason: "TeamAdmin cannot modify role, remove, or edit the profile of a Super Admin.",
+    };
+  }
+  return { allowed: true, isTargetSuperAdmin };
+}
+
 export function canRemoveOrDemoteMember(
   members: ProjectMemberRecord[],
   targetMemberId: string,
-  nextRole?: ProjectRole
+  nextRole?: ProjectRole,
+  actor?: Pick<AuthUserSession, "id" | "email" | "isSuperAdmin"> | null,
+  extraSuperAdminEmails?: readonly string[]
 ): { allowed: boolean; reason?: string } {
   const target = members.find((m) => m.id === targetMemberId);
   if (!target) return { allowed: false, reason: "Member not found." };
+
+  if (actor && !actor.isSuperAdmin && isSuperAdminEmail(target.email, extraSuperAdminEmails)) {
+    return {
+      allowed: false,
+      reason: "TeamAdmin cannot change role or remove a Super Admin.",
+    };
+  }
+
   if (target.role !== "TeamAdmin") return { allowed: true };
   if (nextRole === "TeamAdmin") return { allowed: true };
 
@@ -349,6 +410,69 @@ export function canRemoveSuperAdmin(
     allowed: false,
     reason: "System Owner Super Admin is permanently locked and cannot be removed.",
   };
+}
+
+export function canEditOtherMemberProfile(
+  user: Pick<AuthUserSession, "id" | "email" | "isSuperAdmin"> | null | undefined,
+  opts?: {
+    projectId: string;
+    members: ProjectMemberRecord[];
+    targetEmail: string;
+    superAdminEmails?: readonly string[];
+  }
+): boolean {
+  if (!opts) return Boolean(user?.isSuperAdmin);
+  return canModifyTargetMember(
+    user,
+    opts.projectId,
+    opts.members,
+    opts.targetEmail,
+    opts.superAdminEmails
+  ).allowed;
+}
+
+export function upsertTeamMemberProfile(
+  list: readonly TeamMemberProfileEntry[],
+  patch: {
+    email: string;
+    displayName: string;
+    jobRole?: string;
+    company?: string;
+    isAdmin?: boolean;
+  }
+): TeamMemberProfileEntry[] {
+  const cleanEmail = normalizeEmail(patch.email);
+  const cleanName = patch.displayName.trim();
+  const cleanRole = (patch.jobRole ?? "").trim();
+  const cleanCompany = (patch.company ?? "").trim();
+  if (!cleanEmail || !cleanName) return [...list];
+
+  let found = false;
+  const updated = list.map((item) => {
+    if (normalizeEmail(item.email) !== cleanEmail) return item;
+    found = true;
+    return {
+      ...item,
+      email: cleanEmail,
+      displayName: cleanName,
+      role: cleanRole || item.role || "BIM Member",
+      department: cleanCompany || item.department || "",
+      ...(typeof patch.isAdmin === "boolean" ? { isAdmin: patch.isAdmin } : {}),
+    };
+  });
+
+  if (!found) {
+    updated.push({
+      displayName: cleanName,
+      email: cleanEmail,
+      role: cleanRole || "BIM Member",
+      department: cleanCompany,
+      disciplineCode: "BIM",
+      isAdmin: Boolean(patch.isAdmin),
+    });
+  }
+
+  return updated;
 }
 
 export function filterAccessibleProjects<T extends { id: string }>(

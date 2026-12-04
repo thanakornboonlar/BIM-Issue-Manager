@@ -3492,6 +3492,160 @@ test("parseUserProfileMetadata prioritizes app-owned bim_display_name over OAuth
   assert.equal(modalSrc.includes("refreshSession()"), true);
 });
 
+test("Super Admin and TeamAdmin member profile RBAC enforces Super Admin supremacy across roles and profiles", () => {
+  const projId = "proj-1";
+  const superAdminUser = { id: "u-super", email: "thanakorn.boonlar@gmail.com", isSuperAdmin: true };
+  const teamAdminUser = { id: "u-ta", email: "chawarin.ws@gmail.com", isSuperAdmin: false };
+  const assigneeUser = { id: "u-asg", email: "nattapong@arch-studio.co.th", isSuperAdmin: false };
+
+  const projectMembers = [
+    {
+      id: "pm-super",
+      projectId: projId,
+      email: "thanakorn.boonlar@gmail.com",
+      displayName: "Thanakorn",
+      providerHint: "Google",
+      role: "TeamAdmin",
+      status: "Active",
+      userId: "u-super",
+    },
+    {
+      id: "pm-ta",
+      projectId: projId,
+      email: "chawarin.ws@gmail.com",
+      displayName: "Chawarin",
+      providerHint: "Google",
+      role: "TeamAdmin",
+      status: "Active",
+      userId: "u-ta",
+    },
+    {
+      id: "pm-asg",
+      projectId: projId,
+      email: "nattapong@arch-studio.co.th",
+      displayName: "Nattapong",
+      providerHint: "Corporate",
+      role: "Assignee",
+      status: "Invited",
+      userId: null,
+    },
+  ];
+
+  // 1. Super Admin can edit ANY member (TeamAdmin, Assignee, or Super Admin) + change roles/remove TeamAdmin
+  assert.equal(
+    authRbac.canModifyTargetMember(superAdminUser, projId, projectMembers, "chawarin.ws@gmail.com").allowed,
+    true
+  );
+  assert.equal(
+    authRbac.canModifyTargetMember(superAdminUser, projId, projectMembers, "thanakorn.boonlar@gmail.com").allowed,
+    true
+  );
+  assert.equal(
+    authRbac.canRemoveOrDemoteMember(projectMembers, "pm-ta", "Assignee", superAdminUser).allowed,
+    true
+  );
+
+  // 2. TeamAdmin CAN edit profile/role/remove Assignee/Watcher/other TeamAdmin in their project
+  assert.equal(
+    authRbac.canModifyTargetMember(teamAdminUser, projId, projectMembers, "nattapong@arch-studio.co.th").allowed,
+    true
+  );
+  assert.equal(
+    authRbac.canModifyTargetMember(teamAdminUser, projId, projectMembers, "chawarin.ws@gmail.com").allowed,
+    true
+  );
+  assert.equal(
+    authRbac.canRemoveOrDemoteMember(projectMembers, "pm-asg", "Watcher", teamAdminUser).allowed,
+    true
+  );
+
+  // 3. TeamAdmin CANNOT edit profile, change role, or remove a Super Admin account (even though two TeamAdmins exist)
+  const teamAdminOnSuper = authRbac.canModifyTargetMember(
+    teamAdminUser,
+    projId,
+    projectMembers,
+    "thanakorn.boonlar@gmail.com"
+  );
+  assert.equal(teamAdminOnSuper.allowed, false);
+  assert.equal(teamAdminOnSuper.isTargetSuperAdmin, true);
+  assert.equal(
+    authRbac.canRemoveOrDemoteMember(projectMembers, "pm-super", "Assignee", teamAdminUser).allowed,
+    false
+  );
+  assert.equal(
+    authRbac.canRemoveOrDemoteMember(projectMembers, "pm-super", undefined, teamAdminUser).allowed,
+    false
+  );
+
+  // 4. Assignee/Watcher CANNOT edit other members' profiles
+  assert.equal(
+    authRbac.canModifyTargetMember(assigneeUser, projId, projectMembers, "nattapong@arch-studio.co.th").allowed,
+    false
+  );
+  assert.equal(authRbac.canEditOtherMemberProfile(null), false);
+
+  const initialTeam = [
+    {
+      displayName: "Thanakorn",
+      email: "thanakorn.boonlar@gmail.com",
+      role: "BIM Coordinator",
+      department: "CN-Thai",
+      disciplineCode: "BIM",
+      isAdmin: true,
+    },
+  ];
+
+  // Update existing member case-insensitively without duplication
+  const updatedTeam = authRbac.upsertTeamMemberProfile(initialTeam, {
+    email: "THANAKORN.BOONLAR@GMAIL.COM",
+    displayName: "Thanakorn Boonlar",
+    jobRole: "BIM Manager",
+    company: "CN-Thai Engineering",
+  });
+  assert.equal(updatedTeam.length, 1);
+  assert.equal(updatedTeam[0].displayName, "Thanakorn Boonlar");
+  assert.equal(updatedTeam[0].role, "BIM Manager");
+  assert.equal(updatedTeam[0].department, "CN-Thai Engineering");
+
+  // Insert pre-configured Invited member into project team_members_json
+  const withInvited = authRbac.upsertTeamMemberProfile(updatedTeam, {
+    email: "nattapong@arch-studio.co.th",
+    displayName: "Nattapong Arch",
+    jobRole: "Architect",
+    company: "Arch Studio",
+    isAdmin: false,
+  });
+  assert.equal(withInvited.length, 2);
+  assert.equal(withInvited[1].displayName, "Nattapong Arch");
+  assert.equal(withInvited[1].role, "Architect");
+
+  // Source guards for TeamAdmin + Super Admin supremacy across API, Modal UI, and SQL trigger
+  const memberProfileRouteSrc = fs.readFileSync(
+    path.join(rootDir, "src/app/api/auth/member-profile/route.ts"),
+    "utf8"
+  );
+  const membersModalSrc = fs.readFileSync(
+    path.join(rootDir, "src/components/ProjectMembersModal.tsx"),
+    "utf8"
+  );
+  const migration009Src = fs.readFileSync(
+    path.join(rootDir, "supabase/migrations/009_protect_super_admin_members.sql"),
+    "utf8"
+  );
+
+  assert.equal(memberProfileRouteSrc.includes("isTargetSuperAdminInDb"), true);
+  assert.equal(memberProfileRouteSrc.includes("isEmailMemberOfProject"), true);
+  assert.equal(memberProfileRouteSrc.includes('minRole: "admin"'), true);
+  assert.equal(memberProfileRouteSrc.includes("status: 403"), true);
+  assert.equal(memberProfileRouteSrc.includes("sanitizeProfilePatchInput"), true);
+  assert.equal(memberProfileRouteSrc.includes("bim_display_name: profile.displayName"), true);
+  assert.equal(memberProfileRouteSrc.includes('export const dynamic = "force-dynamic"'), true);
+  assert.equal(membersModalSrc.includes("canModifyTargetMember("), true);
+  assert.equal(membersModalSrc.includes("/api/auth/member-profile?"), true);
+  assert.equal(migration009Src.includes("trg_protect_super_admin_project_members"), true);
+  assert.equal(migration009Src.includes("fn_is_super_admin()"), true);
+});
+
 
 
 
