@@ -1,11 +1,14 @@
 "use client";
 
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 import { Box, Download, FileText, Printer } from "lucide-react";
 import { sortIssues } from "@/lib/issue-permissions";
+import { hydrateIssueMediaDataUrls, issueMediaSource } from "@/lib/issue-media-client";
 import type { BimIssueModel, IssueImageEntry } from "@/lib/types";
 import { Button } from "./ui/Button";
 import { StatusBadge } from "./ui/StatusBadge";
+import { RichTooltip } from "./ui/RichTooltip";
 
 interface ClearanceReportPanelProps {
   lang: "th" | "en";
@@ -28,7 +31,7 @@ function pickReportThumbnails(images: IssueImageEntry[] | undefined): {
   all: IssueImageEntry[];
 } {
   const valid = (images ?? [])
-    .filter((img) => Boolean(img?.dataUrl && img.dataUrl.trim()))
+    .filter((img) => Boolean(issueMediaSource(img)))
     .slice()
     .sort((a, b) => (a.displayOrder ?? 0) - (b.displayOrder ?? 0));
   if (valid.length === 0) {
@@ -94,7 +97,11 @@ export function ClearanceReportPanel({
 }: ClearanceReportPanelProps) {
   const isTH = lang === "th";
   const [lightbox, setLightbox] = useState<LightboxState | null>(null);
-  const sortedIssues = useMemo(() => sortIssues(issues, "issueNo"), [issues]);
+  const [printIssues, setPrintIssues] = useState<BimIssueModel[] | null>(null);
+  const [printing, setPrinting] = useState(false);
+  const [printError, setPrintError] = useState("");
+  const reportRef = useRef<HTMLDivElement>(null);
+  const sortedIssues = useMemo(() => sortIssues(printIssues ?? issues, "issueNo"), [issues, printIssues]);
 
   const openActiveCount = issues.filter(
     (i) => i.status === "Open" || i.status === "InProgress" || i.status === "Pending"
@@ -150,6 +157,22 @@ export function ClearanceReportPanel({
     URL.revokeObjectURL(url);
   };
 
+  const handlePrint = async () => {
+    setPrinting(true);
+    setPrintError("");
+    try {
+      const hydrated = await hydrateIssueMediaDataUrls(issues, { imagesOnly: true });
+      flushSync(() => setPrintIssues(hydrated));
+      await Promise.all(Array.from(reportRef.current?.querySelectorAll("img") ?? []).map((img) => img.decode()));
+      window.print();
+    } catch {
+      setPrintError(isTH ? "โหลดรูปไม่ครบสำหรับพิมพ์ กรุณาลองอีกครั้ง" : "Pictures could not be loaded for printing. Please retry.");
+    } finally {
+      setPrintIssues(null);
+      setPrinting(false);
+    }
+  };
+
   return (
     <div className="flex h-full min-h-0 flex-1 flex-col overflow-hidden rounded-lg border border-bim-line bg-bim-surface print:h-auto print:overflow-visible print:border-0">
       <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-bim-line bg-bim-surfaceAlt px-4 py-2.5 print:hidden">
@@ -166,18 +189,27 @@ export function ClearanceReportPanel({
           >
             Export CSV
           </Button>
-          <Button
-            variant="primary"
-            size="md"
-            leftIcon={<Printer className="h-4 w-4 shrink-0" strokeWidth={1.9} />}
-            onClick={() => window.print()}
+          <RichTooltip
+            align="right"
+            title={isTH ? "พิมพ์รายงาน" : "Print report"}
+            description={isTH ? "โหลดรูปก่อนเปิดหน้าพิมพ์" : "Load snapshots before opening the print dialog."}
+            hint={isTH ? "เลือกบันทึกเป็น PDF ในหน้าพิมพ์ได้" : "Choose Save as PDF in the print dialog."}
           >
-            {isTH ? "พิมพ์ / Export PDF" : "Print / PDF"}
-          </Button>
+            <Button
+              variant="primary"
+              size="md"
+              leftIcon={<Printer className="h-4 w-4 shrink-0" strokeWidth={1.9} />}
+              disabled={printing}
+              onClick={() => void handlePrint()}
+            >
+              {printing ? (isTH ? "กำลังโหลดรูป…" : "Loading pictures…") : (isTH ? "พิมพ์ / Export PDF" : "Print / PDF")}
+            </Button>
+          </RichTooltip>
         </div>
       </div>
+      {printError && <p role="alert" className="px-4 py-2 text-xs text-bim-danger print:hidden">{printError}</p>}
 
-      <div className="min-h-0 flex-1 overflow-y-auto bg-bim-canvas p-4 print:overflow-visible print:bg-white print:p-0">
+      <div ref={reportRef} className="min-h-0 flex-1 overflow-y-auto bg-bim-canvas p-4 print:overflow-visible print:bg-white print:p-0">
         <div className="mx-auto max-w-6xl rounded-lg border border-bim-lineStrong bg-white p-6 shadow-sm print:max-w-none print:border-0 print:p-2 print:shadow-none">
           <div className="flex flex-wrap items-start justify-between gap-2 border-b-2 border-bim-brand pb-3">
             <div>
@@ -254,7 +286,8 @@ export function ClearanceReportPanel({
                               className="group relative overflow-hidden rounded border border-bim-lineStrong bg-bim-surfaceAlt hover:border-bim-brand"
                             >
                               <img
-                                src={thumbs.primary.dataUrl}
+                                loading={printIssues ? "eager" : "lazy"}
+                                src={issueMediaSource(thumbs.primary)}
                                 alt={`${iss.displayId} Before`}
                                 className="h-[52px] w-[78px] object-cover transition-transform group-hover:scale-105"
                               />
@@ -269,7 +302,8 @@ export function ClearanceReportPanel({
                               className="group relative overflow-hidden rounded border border-bim-lineStrong bg-bim-surfaceAlt hover:border-bim-brand"
                             >
                               <img
-                                src={thumbs.after.dataUrl}
+                                loading={printIssues ? "eager" : "lazy"}
+                                src={issueMediaSource(thumbs.after)}
                                 alt={`${iss.displayId} After`}
                                 className="h-[52px] w-[78px] object-cover transition-transform group-hover:scale-105"
                               />
@@ -286,7 +320,8 @@ export function ClearanceReportPanel({
                             className="group relative overflow-hidden rounded border border-bim-lineStrong bg-bim-surfaceAlt hover:border-bim-brand"
                           >
                             <img
-                              src={thumbs.primary.dataUrl}
+                              loading={printIssues ? "eager" : "lazy"}
+                              src={issueMediaSource(thumbs.primary)}
                               alt={`${iss.displayId} Snapshot`}
                               className="h-[68px] w-[112px] object-cover transition-transform group-hover:scale-105"
                             />
@@ -387,7 +422,7 @@ export function ClearanceReportPanel({
                 </button>
               )}
               <img
-                src={lightbox.images[lightbox.index].dataUrl}
+                src={issueMediaSource(lightbox.images[lightbox.index])}
                 alt={`${lightbox.issueDisplayId} ${lightbox.index + 1}`}
                 className="max-h-[74vh] max-w-full rounded object-contain"
               />

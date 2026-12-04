@@ -174,9 +174,14 @@ const viewCubeMath = loadTsModule("src/lib/viewcube-math.ts");
 const ifcGridPlan = loadTsModule("src/lib/ifc-grid-plan.ts", { "./types": {} });
 const roomCsvExport = loadTsModule("src/lib/room-csv-export.ts", { "./room-core": RoomCore, "./types": {} });
 const localDb = loadTsModule("src/lib/local-db.ts", { "./types": {}, "./auth-rbac": authRbac });
+const issueSnapshotMerge = loadTsModule("src/lib/issue-snapshot-merge.ts");
 const buildingIssueCache = loadTsModule("src/lib/building-issue-cache.ts", {
   "./local-db": localDb,
+  "./issue-snapshot-merge": issueSnapshotMerge,
   "./types": {},
+});
+const issueMediaClient = loadTsModule("src/lib/issue-media-client.ts", {
+  "./building-issue-cache": buildingIssueCache,
 });
 const setupWizardLogic = loadTsModule("src/lib/setup-wizard-logic.ts", { "./types": {} });
 const ifcMeshBatcher = loadTsModule("src/lib/ifc-mesh-batcher.ts");
@@ -185,6 +190,313 @@ const issuePermissions = loadTsModule("src/lib/issue-permissions.ts", { "./types
 const statusThemeHelper = loadTsModule("src/lib/status-theme.ts", { "./types": {} });
 const cloudSyncShared = loadTsModule("src/lib/cloud-sync-shared.ts");
 const r2Storage = loadTsModule("src/lib/r2-storage.ts");
+const cloudIssuesStore = loadTsModule("src/lib/cloud-issues-store.ts", {
+  "./building-issue-cache": buildingIssueCache,
+  "./bimsync-parser": bimsyncParser,
+  "./issue-snapshot-merge": issueSnapshotMerge,
+  "./r2-storage": r2Storage,
+  "./supabase": { createServiceSupabase: () => null },
+});
+
+const projectionScope = {
+  projectId: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+  buildingId: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+};
+const projectionIssueId = "cccccccc-cccc-4ccc-8ccc-cccccccccccc";
+const projectionImageId = "dddddddd-dddd-4ddd-8ddd-dddddddddddd";
+
+test("failed optimistic edit eviction preserves a newer mutation for the same issue", () => {
+  const first = { status: "Pending" };
+  const newer = { status: "Closed" };
+  const pending = new Map([[projectionIssueId, newer]]);
+  assert.equal(issueSnapshotMerge.discardFailedIssueEdit(pending, projectionIssueId, first), false);
+  assert.equal(pending.get(projectionIssueId), newer);
+  assert.equal(issueSnapshotMerge.discardFailedIssueEdit(pending, projectionIssueId, newer), true);
+  assert.equal(pending.has(projectionIssueId), false);
+});
+
+test("signed media route bounds private cache lifetime and rejects tampered requests before R2", async () => {
+  const { NextRequest, NextResponse } = require("next/server");
+  let authCalls = 0, resolved = 0;
+  const now = Math.floor(Date.now() / 1000);
+  const ref = { ...projectionScope, issueId: projectionIssueId, mediaId: projectionImageId, kind: "image",
+    pkgId: "pkg-1", path: "images/issue/sample.png" };
+  const route = loadTsModule("src/app/api/issues/media/route.ts", {
+    "next/server": { NextResponse },
+    "@/lib/cloud-issues-store": { ...cloudIssuesStore, resolveIssueMediaBytes: async () => {
+      resolved++;
+      return { redirect: "https://r2.example.invalid/asset" };
+    } },
+    "@/lib/bimsync-parser": bimsyncParser,
+    "@/lib/r2-storage": { verifyIssueMediaToken: (scope, exp, sig) => r2Storage.verifyIssueMediaToken(scope, exp, sig, now, "test-secret") },
+    "@/lib/server-auth": { authenticateWebRequest: async () => { authCalls++; return { ok: false, status: 403, error: "Suspended" }; } },
+  });
+  const request = (params) => new NextRequest("https://portal.example.invalid/api/issues/media?" + new URLSearchParams(params));
+  const signedParams = { ...ref, exp: now + 30, sig: r2Storage.signIssueMediaToken(ref, now + 30, "test-secret") };
+  const ok = await route.GET(request(signedParams));
+  assert.equal(ok.status, 302);
+  assert.match(ok.headers.get("cache-control"), /^private, max-age=(?:[1-2]?\d|30)$/);
+  assert.equal((await route.GET(request({ ...signedParams, path: "images/issue/other.png" }))).status, 403);
+  assert.equal((await route.GET(request(ref))).status, 403);
+  assert.equal(authCalls, 1);
+  assert.equal(resolved, 1);
+});
+
+test("authorized media R2 hit skips the package table", async (t) => {
+  const store = loadTsModule("src/lib/cloud-issues-store.ts", {
+    "./building-issue-cache": buildingIssueCache, "./bimsync-parser": bimsyncParser, "./issue-snapshot-merge": issueSnapshotMerge,
+    "./r2-storage": { ...r2Storage, isR2Configured: () => true, createR2PresignedUrl: ({ method }) => `https://r2.example.invalid/${method}` },
+    "./supabase": { createServiceSupabase: () => { throw new Error("Should not open the package store"); } },
+  });
+  const fetchMock = t.mock.method(globalThis, "fetch", async (url) => {
+    assert.equal(url, "https://r2.example.invalid/HEAD");
+    return new Response(null, { status: 200 });
+  });
+  const media = await store.resolveIssueMediaBytes({ ...projectionScope, issueId: projectionIssueId, mediaId: projectionImageId,
+    kind: "image", pkgId: "pkg-1", path: "images/issue/sample.png" });
+  assert.deepEqual(media, { redirect: "https://r2.example.invalid/GET" });
+  assert.equal(fetchMock.mock.callCount(), 1);
+  assert.equal(fetchMock.mock.calls[0].arguments[1]?.method, "HEAD");
+});
+
+test("issue snapshot route limits guest access to the share scope and requires admin for rebuild", async () => {
+  const { NextRequest, NextResponse } = require("next/server");
+  const expiry = new Date(Date.now() + 30000).toISOString();
+  let row = { building_id: projectionScope.buildingId, expires_at_utc: expiry };
+  let snapshotCalls = 0;
+  const filters = new Map();
+  const route = loadTsModule("src/app/api/issues/route.ts", {
+    "next/server": { NextResponse },
+    "@/lib/cloud-issues-store": { ...cloudIssuesStore, getBuildingIssueSnapshot: async (scope, options) => {
+      snapshotCalls++;
+      assert.deepEqual(scope, projectionScope);
+      assert.equal(options.mediaValidUntil, Math.floor(Date.parse(expiry) / 1000));
+      return { issues: [], teamMembers: [{ email: "private@example.invalid" }] };
+    } },
+    "@/lib/server-auth": { extractBearerToken: () => "", authenticateWebRequest: async (_req, options) => {
+      assert.equal(options.minRole, "admin");
+      return { ok: false, status: 403, error: "Admin required" };
+    } },
+    "@/lib/supabase": { createServiceSupabase: () => ({ from(table) {
+      assert.equal(table, "project_share_links");
+      const query = { select: () => query, eq: (key, value) => { filters.set(key, value); return query; },
+        maybeSingle: async () => ({ data: row }) };
+      return query;
+    } }) },
+  });
+  const request = (params) => new NextRequest("https://portal.example.invalid/api/issues?" + new URLSearchParams({
+    ...projectionScope, token: "guest-test", ...params,
+  }));
+  const allowed = await route.GET(request());
+  assert.equal(allowed.status, 200);
+  assert.deepEqual((await allowed.json()).teamMembers, []);
+  assert.equal(filters.get("token"), "guest-test");
+  assert.equal(filters.get("is_active"), true);
+  row = { ...row, building_id: projectionIssueId };
+  assert.equal((await route.GET(request())).status, 403);
+  assert.equal((await route.GET(request({ forceRebuild: "1" }))).status, 403);
+  assert.equal(snapshotCalls, 1);
+});
+
+async function projectionArchive(issueXml, media = [], tombstone = "") {
+  const zip = new JSZip();
+  zip.file("sync-manifest.xml", `<BimSyncPackage version="1.0"><Issues>${issueXml}</Issues><Tombstones>${tombstone}</Tombstones></BimSyncPackage>`);
+  for (const [entry, bytes] of media) zip.file(entry, bytes);
+  return zip.generateAsync({ type: "uint8array" });
+}
+
+test("metadata-only .bimsync projection retains media references and reads exactly one validated file when requested", async () => {
+  const imagePath = `images/${projectionIssueId}/${projectionImageId}.png`;
+  const attachmentPath = `files/${projectionIssueId}/reference.pdf`;
+  const imageBytes = Uint8Array.of(137, 80, 78, 71);
+  const attachmentBytes = Uint8Array.of(37, 80, 68, 70);
+  const archive = await projectionArchive(
+    `<Issue id="${projectionIssueId}"><Images><Image id="${projectionImageId}" path="${imagePath}" role="Before"/></Images>
+      <Attachments><Attachment id="file-1" name="reference.pdf" path="${attachmentPath}" size="4"/></Attachments></Issue>`,
+    [[imagePath, imageBytes], [attachmentPath, attachmentBytes]],
+  );
+  const parsed = await bimsyncParser.parseBimsyncArchive(archive, [], [], false, "pkg-1");
+  assert.equal(parsed.issues[0].images[0].archivePath, imagePath);
+  assert.equal(parsed.issues[0].attachments[0].archivePackageId, "pkg-1");
+  assert.equal(parsed.issues[0].images[0].dataUrl, undefined);
+  assert.equal(parsed.issues[0].attachments[0].dataUrl, undefined);
+  assert.deepEqual(await bimsyncParser.extractSingleMediaFromBimsync(archive, attachmentPath), attachmentBytes);
+  assert.equal(await bimsyncParser.extractSingleMediaFromBimsync(archive, "files/../sync-manifest.xml"), null);
+  assert.equal(await bimsyncParser.extractSingleMediaFromBimsync(archive, "sync-manifest.xml"), null);
+  const legacy = await bimsyncParser.parseBimsyncArchive(archive);
+  assert.equal(legacy.issues[0].attachments[0].dataUrl, "data:application/pdf;base64,JVBERg==");
+});
+
+test("snapshot catch-up merges Desktop and Web packages, retries CAS, keeps tombstones, and answers unchanged without archive reads", async () => {
+  const issue = (status, date, content = "") => `<Issue id="${projectionIssueId}">
+    <Title>Clash</Title><Status>${status}</Status><UpdatedAtUtc>${date}T00:00:00Z</UpdatedAtUtc>${content}</Issue>`;
+  const imagePath = `images/${projectionIssueId}/${projectionImageId}.png`;
+  const archives = await Promise.all([
+    projectionArchive(issue("Open", "2026-11-01", `<Images><Image id="${projectionImageId}" path="${imagePath}" role="Before"/></Images>`), [[imagePath, Uint8Array.of(1)]]),
+    projectionArchive(issue("Closed", "2026-11-02", `<DeletedImages><Media id="${projectionImageId}"/></DeletedImages>
+      <Comments><Comment id="1" author="Web">Resolved</Comment></Comments>`)),
+    projectionArchive(issue("Open", "2026-11-01", '<Comments><Comment id="2" author="Desktop">Checked</Comment></Comments>')),
+    projectionArchive("", [], `<DeletedIssue id="${projectionIssueId}" />`),
+    projectionArchive(issue("Open", "2026-11-03")),
+  ]);
+  const packages = archives.map((bytes, index) => ({
+    package_id: `pkg-${index + 1}`, projection_cursor: index + 1, created_at_utc: "2026-11-01T00:00:00Z",
+    storage_provider: "inline", package_base64: Buffer.from(bytes).toString("base64"),
+  }));
+  for (let index = packages.length; index < 25; index++) {
+    packages.push({ ...packages[4], package_id: `pkg-${index + 1}`, projection_cursor: index + 1 });
+  }
+  let count = 3, snapshot = null, attempts = 0, archiveReads = 0, queueReads = 0;
+  const svc = {
+    from(table) {
+      let fields, offset = 0, limit = Infinity;
+      const filters = new Map();
+      const q = {
+        select(value) { fields = value; return q; }, eq(k, v) { filters.set(k, v); return q; },
+        gt(k, v) { assert.equal(k, "projection_cursor"); offset = v; return q; },
+        order() { return q; }, limit(n) { limit = n; return q; }, abortSignal() { return q; },
+        async maybeSingle() {
+          if (table === "buildings") return { data: { id: projectionScope.buildingId } };
+          if (table === "cloud_building_issue_snapshots") {
+            return { data: fields === "*" || !snapshot ? snapshot : { revision: snapshot.revision, package_cursor: snapshot.package_cursor } };
+          }
+          assert.equal(fields, "package_base64");
+          archiveReads++;
+          return { data: packages.find((item) => item.package_id === filters.get("package_id")) };
+        },
+        then(resolve) {
+          queueReads++;
+          assert.equal(table, "cloud_sync_packages");
+          assert.doesNotMatch(fields, /package_base64/);
+          return Promise.resolve({ data: packages.slice(0, count).filter((pkg) => pkg.projection_cursor > offset).slice(0, limit) }).then(resolve);
+        },
+      };
+      return q;
+    },
+    rpc(name, { expected_revision, payload }) {
+      assert.equal(name, "fn_commit_building_issue_snapshot");
+      assert.equal(expected_revision, snapshot?.revision ?? 0);
+      return { async abortSignal() {
+        if (attempts++ === 0) return { data: false };
+        snapshot = payload;
+        return { data: true };
+      } };
+    },
+  };
+  const first = await cloudIssuesStore.getBuildingIssueSnapshot(projectionScope, { client: svc });
+  assert.equal(attempts, 2);
+  assert.equal(first.issues[0].status, "Closed");
+  assert.deepEqual(first.issues[0].images, []);
+  assert.deepEqual(new Set(first.issues[0].timeline.map((entry) => entry.id)), new Set(["1", "2"]));
+  assert.equal(first.issueSummary.closedIssues, 1);
+  const beforeUnchanged = archiveReads;
+  const unchanged = await cloudIssuesStore.getBuildingIssueSnapshot(projectionScope, { client: svc, sinceRevision: first.revision });
+  assert.equal(unchanged.unchanged, true);
+  assert.equal(beforeUnchanged, archiveReads);
+  count = 5;
+  const update = await cloudIssuesStore.getBuildingIssueSnapshot(projectionScope, { client: svc, sinceRevision: first.revision });
+  assert.deepEqual(update.issues, []);
+  assert.equal(update.watermarkPackageId, "pkg-5");
+  assert.equal(archiveReads - beforeUnchanged, 2);
+  const rebuilt = await cloudIssuesStore.getBuildingIssueSnapshot(projectionScope, { client: svc, forceRebuild: true });
+  assert.deepEqual(rebuilt.issues, update.issues);
+  for (const size of [12, 24, 25]) {
+    count = size;
+    const before = queueReads;
+    const result = await cloudIssuesStore.getBuildingIssueSnapshot(projectionScope, { client: svc, forceRebuild: true });
+    assert.equal(result.watermarkPackageId, `pkg-${size}`);
+    assert.equal(queueReads - before, Math.floor(size / 12) + 1);
+    assert.deepEqual(result.issues, []);
+  }
+});
+
+test("snapshot uses legacy fallback only when the projection schema is unavailable", async () => {
+  const resultFor = (code) => cloudIssuesStore.getBuildingIssueSnapshot(projectionScope, { client: {
+    from() {
+      const q = { select: () => q, eq: () => q, abortSignal: () => q, maybeSingle: async () => ({ error: { code } }) };
+      return q;
+    },
+  } });
+  assert.deepEqual(await resultFor("42P01"), { fallbackToLegacyPull: true });
+  assert.deepEqual(await resultFor("PGRST205"), { fallbackToLegacyPull: true });
+  await assert.rejects(resultFor("42501"), /snapshot revision/);
+});
+
+test("media signatures bind scope, archive identity, kind, name and expiry", () => {
+  const secret = "unit-test-secret";
+  const ref = {
+    ...projectionScope, issueId: projectionIssueId, mediaId: projectionImageId,
+    pkgId: "pkg-1", path: "files/issue/document.pdf", kind: "attachment", fileName: "report.pdf",
+  };
+  const signed = r2Storage.signIssueMediaToken(ref, 4000, secret);
+  const valid = (testRef, expiration = 4000, now = 1000) => r2Storage.verifyIssueMediaToken(testRef, expiration, signed, now, secret);
+  assert.equal(valid(ref), true);
+  for (const [key, value] of Object.entries({
+    projectId: "other", buildingId: "other", issueId: "other", mediaId: "other", pkgId: "other",
+    path: "files/issue/other.pdf", kind: "image", fileName: "other.pdf",
+  })) assert.equal(valid({ ...ref, [key]: value }), false, key);
+  assert.equal(valid(ref, 4000, 4001), false);
+  assert.equal(valid(ref, 4600, 1000), false);
+  assert.equal(bimsyncParser.isIssueMediaArchivePath("files/issue/%2E%2E", "attachment"), false);
+  assert.equal(bimsyncParser.isIssueMediaArchivePath("files/issue/report.pdf", "image"), false);
+  const key = r2Storage.buildIssueMediaR2Key(ref);
+  assert.equal(r2Storage.isValidIssueMediaR2Key(key, ref.projectId, ref.buildingId), true);
+  assert.equal(r2Storage.isValidIssueMediaR2Key(key, "other", ref.buildingId), false);
+  assert.notEqual(key, r2Storage.buildIssueMediaR2Key({ ...ref, pkgId: "pkg-2" }));
+});
+
+test("web status delta is a Desktop v1 ZIP with one issue, no saved photo bytes, and compatible deletion entries", async () => {
+  const imagePath = `images/${projectionIssueId}/${projectionImageId}.png`;
+  const prior = await projectionArchive(`<Issue id="${projectionIssueId}"><Status>Open</Status>
+    <Images><Image id="${projectionImageId}" path="${imagePath}" role="Before"/></Images></Issue>`,
+  [[imagePath, new Uint8Array(60000).fill(12)]]);
+  const loaded = await bimsyncParser.parseBimsyncArchive(prior, [], [], false, "pkg-older");
+  const delta = await bimsyncExporter.exportBimsyncArchive([{ ...loaded.issues[0], status: "Closed" }], {}, [],
+    { isDelta: true, deletedIssueIds: [projectionImageId] });
+  assert.ok(delta.length < 50000);
+  const deltaZip = await JSZip.loadAsync(delta);
+  assert.equal(deltaZip.file(imagePath), null);
+  const manifest = await deltaZip.file("sync-manifest.xml").async("string");
+  assert.match(manifest, /<BimSyncPackage version="1.0"/);
+  const parsed = await bimsyncParser.parseBimsyncArchive(delta);
+  assert.deepEqual(parsed.issues.map((issue) => [issue.id, issue.status]), [[projectionIssueId, "Closed"]]);
+  assert.deepEqual(parsed.deletedIssueIds, [projectionImageId]);
+});
+
+test("manual export hydrates deferred image and attachment bytes and leaves the metadata record unchanged", async (t) => {
+  const image = Uint8Array.of(137, 80, 78, 71);
+  const attachment = Uint8Array.of(37, 80, 68, 70);
+  const readMedia = t.mock.method(globalThis, "fetch", async (url) =>
+    url === "/image"
+      ? new Response(image, { headers: { "Content-Type": "image/png" } })
+      : new Response(attachment, { headers: { "Content-Type": "application/octet-stream" } })
+  );
+  const previousReader = Object.getOwnPropertyDescriptor(globalThis, "FileReader");
+  Object.defineProperty(globalThis, "FileReader", { configurable: true, value: class {
+    async readAsDataURL(blob) {
+      this.result = `data:${blob.type};base64,${Buffer.from(await blob.arrayBuffer()).toString("base64")}`;
+      this.onload();
+    }
+  } });
+  t.after(() => {
+    if (previousReader) Object.defineProperty(globalThis, "FileReader", previousReader);
+    else delete globalThis.FileReader;
+  });
+  const archive = await projectionArchive(`<Issue id="${projectionIssueId}"/>
+`);
+  const { issues: [issue] } = await bimsyncParser.parseBimsyncArchive(archive);
+  issue.images = [{ id: projectionImageId, mediaUrl: "/image", imageRole: "Before", displayOrder: 0 }];
+  issue.attachments = [{ id: "document", fileName: "drawing.pdf", mediaUrl: "/attachment" }];
+  const hydrated = await issueMediaClient.hydrateIssueMediaDataUrls([issue]);
+  const bytes = await bimsyncExporter.exportBimsyncArchive(hydrated);
+  const exported = await JSZip.loadAsync(bytes);
+  assert.equal(readMedia.mock.callCount(), 2);
+  assert.equal(issue.images[0].dataUrl, undefined);
+  assert.equal(issue.attachments[0].dataUrl, undefined);
+  assert.deepEqual(await exported.file(`images/${projectionIssueId}/${projectionImageId}.png`).async("uint8array"), image);
+  const file = Object.values(exported.files).find((entry) => !entry.dir && entry.name.startsWith("files/"));
+  assert.deepEqual(await file.async("uint8array"), attachment);
+});
 const serverAuth = loadTsModule("src/lib/server-auth.ts", {
   "./auth-rbac": authRbac,
   "./supabase": { createServiceSupabase: () => null, isSupabaseConfigured: () => false },
@@ -3835,9 +4147,10 @@ test("Member Online/Last-Seen presence and Hybrid Suspension RBAC enforce 5-min 
 test("Hub & Building Issue Speed Optimization: summary counts, IndexedDB cache, concurrency pool, wizard gate & lazy profile lookup", async () => {
   // 1. computeBuildingIssueSummary & resolveBuildingIssueCounts (all 4 tiers)
   const sampleIssues = [
-    { id: "i1", status: "Open" },
-    { id: "i2", status: "Closed" },
-    { id: "i3", status: "InProgress" },
+    { id: "i1", status: "Open", images: [{ id: "img-1", dataUrl: "data:image/png;base64,AA==", mediaUrl: "/api/issues/media?sig=sample" }],
+      attachments: [{ id: "file-1", dataUrl: "data:application/pdf;base64,AA==", archivePackageId: "pkg-99" }] },
+    { id: "i2", status: "Closed", images: [] },
+    { id: "i3", status: "InProgress", images: [] },
   ];
   const summary = buildingIssueCache.computeBuildingIssueSummary(sampleIssues, {
     lastPackageId: "pkg-99",
@@ -3919,12 +4232,15 @@ test("Hub & Building Issue Speed Optimization: summary counts, IndexedDB cache, 
   const memAdapter = localDb.createMemoryKvAdapter();
   const savedOk = await buildingIssueCache.saveCachedBuildingIssues(
     {
-      schemaVersion: 1,
+      schemaVersion: buildingIssueCache.BUILDING_CACHE_SCHEMA_VERSION,
       projectId: "proj-1",
       buildingId: "bld-1",
       savedAtUtc: "2026-12-04T12:00:00.000Z",
       lastPullUtc: "2026-12-04T12:00:00.000Z",
       seenPackageIds: ["pkg-99"],
+      revision: 7,
+      watermarkPackageId: "pkg-99",
+      legacyTombstoneIds: ["removed-issue"],
       issues: sampleIssues,
       lastSync: null,
       issueSummary: summary,
@@ -3936,6 +4252,13 @@ test("Hub & Building Issue Speed Optimization: summary counts, IndexedDB cache, 
   assert.equal(loadedMap.size, 1);
   assert.equal(loadedMap.get("bld-1")?.issues.length, 3);
   assert.equal(loadedMap.get("bld-1")?.lastPullUtc, "2026-12-04T12:00:00.000Z");
+  assert.equal(loadedMap.get("bld-1")?.revision, 7);
+  assert.equal(loadedMap.get("bld-1")?.watermarkPackageId, "pkg-99");
+  assert.deepEqual(loadedMap.get("bld-1")?.legacyTombstoneIds, ["removed-issue"]);
+  assert.equal(loadedMap.get("bld-1")?.issues[0].images[0].dataUrl, undefined);
+  assert.equal(loadedMap.get("bld-1")?.issues[0].images[0].mediaUrl, "/api/issues/media?sig=sample");
+  assert.equal(loadedMap.get("bld-1")?.issues[0].attachments[0].dataUrl, "data:application/pdf;base64,AA==");
+  assert.equal(loadedMap.get("bld-1")?.issues[0].attachments[0].archivePackageId, "pkg-99");
 
   // 4. evaluateWizardGates passes step3Pass when issueSummary.totalIssues > 0
   const gateWithSummary = setupWizardLogic.evaluateWizardGates({

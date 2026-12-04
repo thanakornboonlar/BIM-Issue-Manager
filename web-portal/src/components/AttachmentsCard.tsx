@@ -1,7 +1,9 @@
 "use client";
 
 import React from "react";
+import { Download } from "lucide-react";
 import type { IssueAttachmentEntry } from "@/lib/types";
+import { RichTooltip } from "./ui/RichTooltip";
 
 interface AttachmentsCardProps {
   lang: "th" | "en";
@@ -34,9 +36,10 @@ export function AttachmentsCard({ lang, attachments }: AttachmentsCardProps) {
   if (!attachments || attachments.length === 0) return null;
 
   const handleDownload = (att: IssueAttachmentEntry) => {
-    if (!att.dataUrl) return;
+    const source = att.dataUrl || att.mediaUrl;
+    if (!source) return;
     const a = document.createElement("a");
-    a.href = att.dataUrl;
+    a.href = source;
     a.download = att.fileName || "attachment";
     a.click();
   };
@@ -74,14 +77,22 @@ export function AttachmentsCard({ lang, attachments }: AttachmentsCardProps) {
                 </div>
               </div>
 
-              {att.dataUrl ? (
-                <button
-                  type="button"
-                  onClick={() => handleDownload(att)}
-                  className="shrink-0 rounded border border-bim-lineStrong bg-bim-surface px-2 py-0.5 text-[10px] font-bold text-bim-brandDark hover:border-bim-brand hover:bg-bim-brandSoft"
+              {att.dataUrl || att.mediaUrl ? (
+                <RichTooltip
+                  align="right"
+                  title={isTH ? "ดาวน์โหลดไฟล์แนบ" : "Download attachment"}
+                  description={isTH ? "บันทึกไฟล์ต้นฉบับของประเด็นนี้" : "Save the original file attached to this issue."}
+                  hint={att.fileName}
                 >
-                  ⬇ {isTH ? "โหลด" : "Download"}
-                </button>
+                  <button
+                    type="button"
+                    onClick={() => handleDownload(att)}
+                    className="inline-flex h-7 shrink-0 cursor-pointer items-center gap-1 rounded border border-bim-lineStrong bg-bim-surface px-2 text-[10px] font-bold text-bim-brandDark transition-colors hover:border-bim-brand hover:bg-bim-brandSoft focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-700/40"
+                  >
+                    <Download className="h-3 w-3" aria-hidden="true" />
+                    {isTH ? "โหลด" : "Download"}
+                  </button>
+                </RichTooltip>
               ) : (
                 <span className="shrink-0 rounded bg-bim-neutralSoft px-1.5 py-0.5 text-[9.5px] text-bim-ink3">
                   {isTH ? "เฉพาะชื่อไฟล์" : "Metadata"}

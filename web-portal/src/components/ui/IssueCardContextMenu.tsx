@@ -120,7 +120,7 @@ export function IssueCardContextMenu({
   const canSection = hasPin || hasElements;
   const formattedRevitIds = formatElementIdsForRevit(issue.elementRefs.map((r) => r.elementId));
   const revitIdCount = formattedRevitIds ? formattedRevitIds.split(",").length : 0;
-  const imageCount = issue.images.filter((img) => Boolean(img.dataUrl)).length;
+  const imageCount = issue.images.filter((img) => Boolean(img.dataUrl || img.mediaUrl)).length;
   const canCaptureAfter = canAttachReply && !isReadOnly;
 
   const menuItemClass = (disabled: boolean) =>

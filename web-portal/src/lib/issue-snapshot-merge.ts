@@ -1,0 +1,68 @@
+import type { BimIssueModel, IssueMediaReference } from "./types";
+
+export function discardFailedIssueEdit<T>(pending: Map<string, T> | undefined, issueId: string, failed: T): boolean {
+  if (!pending || pending.get(issueId) !== failed) return false;
+  return pending.delete(issueId);
+}
+
+export function stripInlineMediaDataUrls(issues: BimIssueModel[]): BimIssueModel[] {
+  function strip<T extends IssueMediaReference>({ dataUrl: _dataUrl, ...reference }: T): Omit<T, "dataUrl"> {
+    // An archive reference alone cannot render through issueMediaSource.
+    return reference.mediaUrl ? reference : { ...reference, dataUrl: _dataUrl };
+  }
+  return issues.map((issue) => ({
+    ...issue,
+    images: issue.images.map(strip),
+    attachments: issue.attachments?.map(strip),
+  }));
+}
+
+export function mergeProjectedIssues(
+  existing: BimIssueModel[],
+  incoming: BimIssueModel[],
+  tombstones: string[],
+): BimIssueModel[] {
+  const removed = new Set(tombstones.map((id) => id.toLowerCase()));
+  const byId = new Map(existing.map((issue) => [issue.id.toLowerCase(), issue]));
+  for (const id of removed) byId.delete(id);
+  for (const next of incoming) {
+    const id = next.id.toLowerCase();
+    if (removed.has(id)) continue;
+    const previous = byId.get(id);
+    const takeNext = !previous || Date.parse(next.updatedAtUtc) >= Date.parse(previous.updatedAtUtc);
+    const winner = takeNext ? next : previous!;
+    const other = takeNext ? previous : next;
+    const deletedImages = new Set([...(previous?.deletedImageIds ?? []), ...(next.deletedImageIds ?? [])].map((value) => value.toLowerCase()));
+    const deletedAttachments = new Set([...(previous?.deletedAttachmentIds ?? []), ...(next.deletedAttachmentIds ?? [])].map((value) => value.toLowerCase()));
+    function mergeMedia<T extends IssueMediaReference & { id: string }>(primary: T[], secondary: T[], deleted: Set<string>) {
+      const entries = new Map(secondary.map((item) => [item.id.toLowerCase(), item]));
+      for (const item of primary) {
+        const key = item.id.toLowerCase();
+        const prior = entries.get(key);
+        entries.set(key, {
+          ...prior,
+          ...item,
+          ...(!item.archivePackageId && prior?.archivePackageId ? {
+            archivePackageId: prior.archivePackageId,
+            archivePath: prior.archivePath,
+            r2Key: prior.r2Key,
+            mediaUrl: prior.mediaUrl,
+          } : {}),
+        });
+      }
+      return Array.from(entries.values()).filter((item) => !deleted.has(item.id.toLowerCase()));
+    }
+    const timeline = new Map(other?.timeline.map((entry) => [entry.id, entry]));
+    for (const entry of winner.timeline) timeline.set(entry.id, entry);
+    byId.set(id, {
+      ...winner,
+      images: mergeMedia(winner.images, other?.images ?? [], deletedImages)
+        .sort((a, b) => a.displayOrder - b.displayOrder),
+      attachments: mergeMedia(winner.attachments ?? [], other?.attachments ?? [], deletedAttachments),
+      deletedImageIds: Array.from(deletedImages),
+      deletedAttachmentIds: Array.from(deletedAttachments),
+      timeline: Array.from(timeline.values()).sort((a, b) => b.occurredAtUtc.localeCompare(a.occurredAtUtc)),
+    });
+  }
+  return Array.from(byId.values());
+}

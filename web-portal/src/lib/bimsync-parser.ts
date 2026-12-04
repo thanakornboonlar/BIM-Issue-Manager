@@ -19,6 +19,36 @@ import type {
 
 const MAX_INLINE_ATTACHMENT_BYTES = 10 * 1024 * 1024;
 
+export function isIssueMediaArchivePath(path: string, kind?: "image" | "attachment"): boolean {
+  if (!path || path.length > 512 || /[\\:%\x00-\x1f\x7f]/.test(path)) return false;
+  const segments = path.split("/");
+  if (segments.length < 2 || segments.some((part) => !part || part === "." || part === "..")) return false;
+  const root = segments[0];
+  return kind === "image" ? root === "images" || root === "media" :
+    kind === "attachment" ? root === "files" : ["images", "media", "files"].includes(root);
+}
+
+export async function extractSingleMediaFromBimsync(bytes: Uint8Array | JSZip, path: string): Promise<Uint8Array | null> {
+  if (!isIssueMediaArchivePath(path)) return null;
+  const entry = (bytes instanceof JSZip ? bytes : await JSZip.loadAsync(bytes)).file(path);
+  if (!entry || (entry.unsafeOriginalName && entry.unsafeOriginalName !== path)) return null;
+  return entry.async("uint8array");
+}
+
+function bytesToBase64(bytes: Uint8Array): string {
+  if (typeof Buffer !== "undefined") return Buffer.from(bytes).toString("base64");
+  let binary = "";
+  for (let i = 0; i < bytes.length; i += 0x8000) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  }
+  return btoa(binary);
+}
+
+function deletedMediaIds(raw: unknown): string[] {
+  const media = (raw as { Media?: Record<string, unknown>[] } | undefined)?.Media;
+  return asArray(media).map((item) => String(item["@_id"] ?? "").trim()).filter(Boolean);
+}
+
 function inferAttachmentMimeType(fileName: string): string {
   const lower = (fileName || "").toLowerCase();
   if (lower.endsWith(".pdf")) return "application/pdf";
@@ -109,6 +139,7 @@ const ARRAY_TAGS = new Set([
   "Field",
   "Ref",
   "DeletedIssue",
+  "Media",
   "Watcher",
 ]);
 
@@ -158,12 +189,13 @@ export interface ParsedBimsyncPackage {
  * Parses a .bimsync ZIP archive exported by Navisworks or Revit BIM Issue Manager v3.x.
  */
 export async function parseBimsyncArchive(
-  bytes: ArrayBuffer | Uint8Array,
+  bytes: ArrayBuffer | Uint8Array | JSZip,
   floors: FloorModel[] = [],
   rooms: RoomModel[] = [],
-  includeImageDataUrls = true
+  includeImageDataUrls = true,
+  archivePackageId?: string
 ): Promise<ParsedBimsyncPackage> {
-  const zip = await JSZip.loadAsync(bytes);
+  const zip = bytes instanceof JSZip ? bytes : await JSZip.loadAsync(bytes);
   const manifestFile =
     zip.file("sync-manifest.xml") ??
     Object.values(zip.files).find((f) => !f.dir && f.name.toLowerCase().endsWith("sync-manifest.xml"));
@@ -266,6 +298,8 @@ export async function parseBimsyncArchive(
         displayOrder: Number(im["@_order"] ?? idx),
         createdAtUtc: String(im["@_createdAtUtc"] ?? new Date().toISOString()),
         dataUrl,
+        ...(archivePackageId && isIssueMediaArchivePath(archiveRel, "image") && zip.file(archiveRel)
+          ? { archivePackageId, archivePath: archiveRel } : {}),
       });
     }
     images.sort((a, b) => a.displayOrder - b.displayOrder);
@@ -289,7 +323,7 @@ export async function parseBimsyncArchive(
         if (entry) {
           const rawBytes = await entry.async("uint8array");
           if (rawBytes.byteLength <= MAX_INLINE_ATTACHMENT_BYTES) {
-            const b64 = await entry.async("base64");
+            const b64 = bytesToBase64(rawBytes);
             dataUrl = `data:${mimeType};base64,${b64}`;
           }
         }
@@ -302,6 +336,8 @@ export async function parseBimsyncArchive(
         createdAtUtc,
         mimeType,
         dataUrl,
+        ...(archivePackageId && isIssueMediaArchivePath(archiveRel, "attachment") && zip.file(archiveRel)
+          ? { archivePackageId, archivePath: archiveRel } : {}),
       });
     }
 
@@ -340,7 +376,7 @@ export async function parseBimsyncArchive(
           const rawNext = ch["@_new"] != null ? String(ch["@_new"]).trim() : "";
           const prev = rawPrev.length > 0 ? rawPrev : undefined;
           const next = rawNext.length > 0 ? rawNext : undefined;
-          const itemId = `${entryId}-${cIdx}`;
+          const itemId = changes.length === 1 ? entryId : `${entryId}-${cIdx}`;
           if (field.toLowerCase() === "status") {
             timeline.push({ id: itemId, kind: "StatusChanged", category: "STATUS", actor, occurredAtUtc, previousValue: prev, newValue: next });
           } else {
@@ -373,6 +409,8 @@ export async function parseBimsyncArchive(
       elementRefs,
       images,
       attachments: attachments.length > 0 ? attachments : undefined,
+      deletedImageIds: deletedMediaIds(el.DeletedImages),
+      deletedAttachmentIds: deletedMediaIds(el.DeletedAttachments),
       cameraPose,
       timeline,
       createdBy: String(el.CreatedBy ?? ""),

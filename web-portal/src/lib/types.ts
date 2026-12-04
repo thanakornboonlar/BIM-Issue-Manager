@@ -168,12 +168,19 @@ export interface RoomModel {
   area?: Record<string, unknown>;
 }
 
-export interface IssueImageEntry {
+export interface IssueMediaReference {
+  dataUrl?: string;
+  mediaUrl?: string;
+  r2Key?: string;
+  archivePackageId?: string;
+  archivePath?: string;
+}
+
+export interface IssueImageEntry extends IssueMediaReference {
   id: string;
   imageRole: ImageRole;
   displayOrder: number;
   createdAtUtc: string;
-  dataUrl?: string;
   caption?: string;
 }
 
@@ -195,13 +202,12 @@ export interface IssueElementRef {
   elementId: number;
 }
 
-export interface IssueAttachmentEntry {
+export interface IssueAttachmentEntry extends IssueMediaReference {
   id: string;
   fileName: string;
   fileSizeBytes: number;
   createdAtUtc: string;
   mimeType?: string;
-  dataUrl?: string;
 }
 
 export interface IssueCameraPose {
@@ -254,10 +260,25 @@ export interface BimIssueModel {
   attachments?: IssueAttachmentEntry[];
   cameraPose?: IssueCameraPose;
   deletedImageIds?: string[];
+  deletedAttachmentIds?: string[];
   timeline: IssueTimelineEntry[];
   createdBy: string;
   updatedBy: string;
   updatedAtUtc: string;
+}
+
+export interface BuildingIssueSnapshotPayload {
+  projectId: string;
+  buildingId: string;
+  revision: number;
+  watermarkPackageId: string;
+  watermarkCreatedAtUtc: string | null;
+  issues: BimIssueModel[];
+  teamMembers: TeamMemberModel[];
+  lastSync: SyncImportSummary | null;
+  issueSummary: BuildingIssueSummary;
+  serverTimeUtc: string;
+  mediaExpiresAtUtc: string;
 }
 
 export interface TeamMemberModel {

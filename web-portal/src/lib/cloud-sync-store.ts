@@ -82,6 +82,7 @@ export interface PushCloudPackageInput {
   storageKey?: string;
   byteSize?: number;
   issueSummary?: BuildingIssueSummary;
+  isFullSnapshot?: boolean;
 }
 
 const MAX_LOCAL_PACKAGES = 80;
@@ -493,7 +494,7 @@ export async function pushCloudSyncPackage(
 
   const svc = resolveSupabase(options);
   if (svc) {
-    let pkgRes = await svc.from("cloud_sync_packages").upsert({
+    const packageRow = {
       package_id: packageId,
       project_id: projectId,
       building_id: buildingId,
@@ -509,7 +510,14 @@ export async function pushCloudSyncPackage(
       storage_key: storageProvider === "r2" ? cleanStorageKey : null,
       byte_size: byteSize,
       created_at_utc: nowUtc,
+    };
+    let pkgRes = await svc.from("cloud_sync_packages").upsert({
+      ...packageRow,
+      ...(typeof input.isFullSnapshot === "boolean" ? { is_full_snapshot: input.isFullSnapshot } : {}),
     });
+    if (pkgRes.error && typeof input.isFullSnapshot === "boolean" && /is_full_snapshot/i.test(pkgRes.error.message)) {
+      pkgRes = await svc.from("cloud_sync_packages").upsert(packageRow);
+    }
     if (
       pkgRes.error &&
       storageProvider === "inline" &&
@@ -668,7 +676,7 @@ export async function pullCloudSyncPackages(
   if (svc) {
     const buildPkgQuery = (withStorageCols: boolean) => {
       const cols = withStorageCols
-        ? "package_id,project_id,building_id,source_client,source_host_app,source_model_name,actor,issue_count,after_count,summary,package_base64,storage_provider,storage_key,byte_size,created_at_utc"
+        ? "package_id,project_id,building_id,source_client,source_host_app,source_model_name,actor,issue_count,after_count,summary,storage_provider,storage_key,byte_size,created_at_utc"
         : "package_id,project_id,building_id,source_client,source_host_app,source_model_name,actor,issue_count,after_count,summary,package_base64,created_at_utc";
       let q = svc
         .from("cloud_sync_packages")
@@ -695,10 +703,8 @@ export async function pullCloudSyncPackages(
         .order("occurred_at_utc", { ascending: false })
         .limit(20),
     ]);
-    const pkgRes =
-      pkgResInitial.error && /column|schema cache/i.test(pkgResInitial.error.message || "")
-        ? await buildPkgQuery(false)
-        : pkgResInitial;
+    const legacyStorageSchema = Boolean(pkgResInitial.error && /column|schema cache/i.test(pkgResInitial.error.message || ""));
+    const pkgRes = legacyStorageSchema ? await buildPkgQuery(false) : pkgResInitial;
 
     if (pkgRes.error || logRes.error) {
       throw new CloudStoreError(
@@ -719,13 +725,23 @@ export async function pullCloudSyncPackages(
       issue_count: number;
       after_count: number;
       summary: string;
-      package_base64: string;
+      package_base64?: string;
       storage_provider?: string;
       storage_key?: string | null;
       byte_size?: number | null;
       created_at_utc: string;
     };
     const rows = (pkgRes.data ?? []) as unknown as RawPkgRow[];
+    const inlineBodies = new Map<string, string>();
+    if (!legacyStorageSchema) {
+      const inlineIds = rows.filter((row) => row.storage_provider !== "r2" || !row.storage_key).map((row) => row.package_id);
+      for (let i = 0; i < inlineIds.length; i += 50) {
+        const { data, error } = await svc.from("cloud_sync_packages").select("package_id,package_base64")
+          .eq("project_id", projectId).eq("building_id", buildingId).in("package_id", inlineIds.slice(i, i + 50));
+        if (error) throw new CloudStoreError(502, "Failed to load inline Cloud Sync package payloads.");
+        for (const item of data) inlineBodies.set(item.package_id, item.package_base64);
+      }
+    }
     return {
       mode: "supabase",
       serverTimeUtc,
@@ -750,7 +766,7 @@ export async function pullCloudSyncPackages(
           issueCount: r.issue_count,
           afterCount: r.after_count,
           summary: r.summary,
-          packageBase64: r.package_base64 || "",
+          packageBase64: r.package_base64 || inlineBodies.get(r.package_id) || "",
           storageProvider: sp,
           ...(r.storage_key ? { storageKey: r.storage_key } : {}),
           ...(typeof r.byte_size === "number" ? { byteSize: r.byte_size } : {}),

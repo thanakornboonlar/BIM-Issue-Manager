@@ -85,7 +85,8 @@ function dataUrlToBinary(dataUrl: string): { ext: string; bytes: Uint8Array } | 
 export async function exportBimsyncArchive(
   issues: BimIssueModel[],
   summary: Partial<SyncImportSummary> = {},
-  teamMembers: TeamMemberModel[] = []
+  teamMembers: TeamMemberModel[] = [],
+  options: { isDelta?: boolean; deletedIssueIds?: string[] } = {},
 ): Promise<Uint8Array> {
   const zip = new JSZip();
   const nowUtc = new Date().toISOString();
@@ -211,6 +212,13 @@ export async function exportBimsyncArchive(
       }
       lines.push(`      </DeletedImages>`);
     }
+    if (iss.deletedAttachmentIds?.length) {
+      lines.push("      <DeletedAttachments>");
+      for (const id of iss.deletedAttachmentIds) {
+        lines.push(`        <Media id="${escXml(ensureGuid(id, `att-${issueGuid}`))}" />`);
+      }
+      lines.push("      </DeletedAttachments>");
+    }
 
     const comments = iss.timeline.filter((t) => t.category === "COMMENT");
     if (comments.length > 0) {
@@ -254,6 +262,13 @@ export async function exportBimsyncArchive(
   }
 
   lines.push(`  </Issues>`);
+  if (options.deletedIssueIds?.length) {
+    lines.push("  <Tombstones>");
+    for (const id of options.deletedIssueIds) {
+      lines.push(`    <DeletedIssue id="${escXml(ensureGuid(id, "issue"))}" deletedAtUtc="${nowUtc}" />`);
+    }
+    lines.push("  </Tombstones>");
+  }
   lines.push(`</BimSyncPackage>`);
 
   zip.file("sync-manifest.xml", lines.join("\n"));
@@ -278,5 +293,5 @@ export async function exportBimsyncArchive(
     );
   }
 
-  return zip.generateAsync({ type: "uint8array" });
+  return zip.generateAsync({ type: "uint8array", ...(options.isDelta ? { compression: "DEFLATE" as const } : {}) });
 }

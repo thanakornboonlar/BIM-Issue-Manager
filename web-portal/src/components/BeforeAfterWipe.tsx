@@ -1,6 +1,8 @@
 "use client";
 
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useState } from "react";
+import { ImageOff } from "lucide-react";
+import { issueMediaSource } from "@/lib/issue-media-client";
 import type { ImageRole, IssueImageEntry } from "@/lib/types";
 
 interface BeforeAfterWipeProps {
@@ -14,6 +16,43 @@ interface BeforeAfterWipeProps {
   onDeleteImage?: (imageId: string) => void;
   onApproveClose: () => void;
   lang: "th" | "en";
+}
+
+function IssueSnapshotImage({ src, alt, className, onClick, lang }: {
+  src: string;
+  alt: string;
+  className: string;
+  onClick?: () => void;
+  lang: "th" | "en";
+}) {
+  const [result, setResult] = useState<{ src: string; failed: boolean }>();
+  const checkCachedImage = useCallback((image: HTMLImageElement | null) => {
+    if (image?.complete) setResult({ src, failed: image.naturalWidth === 0 });
+  }, [src]);
+  const loading = !src.startsWith("data:") && result?.src !== src;
+  if (result?.src === src && result.failed) {
+    return (
+      <div role="status" className="flex h-full w-full items-center justify-center gap-2 rounded border border-bim-line bg-bim-surfaceAlt px-2 text-center text-xs text-bim-ink2">
+        <ImageOff size={16} aria-hidden="true" />
+        {lang === "th" ? "โหลดรูปไม่สำเร็จ" : "Could not load image"}
+      </div>
+    );
+  }
+  return (
+    <div className="relative h-full w-full">
+      {loading && <div aria-hidden="true" className="absolute inset-0 bg-bim-surfaceAlt motion-safe:animate-pulse" />}
+      <img
+        ref={checkCachedImage}
+        src={src}
+        alt={alt}
+        decoding="async"
+        onLoad={() => setResult({ src, failed: false })}
+        onError={() => setResult({ src, failed: true })}
+        onClick={onClick}
+        className={`${className} ${loading ? "opacity-0" : ""}`}
+      />
+    </div>
+  );
 }
 
 export function BeforeAfterWipe({
@@ -62,7 +101,9 @@ export function BeforeAfterWipe({
   const beforeImg =
     beforeCandidates[Math.min(activeIdx, Math.max(0, beforeCandidates.length - 1))];
 
-  const compareMode = Boolean(afterImg && (afterImg.dataUrl || isDemo));
+  const beforeSrc = issueMediaSource(beforeImg);
+  const afterSrc = issueMediaSource(afterImg);
+  const compareMode = Boolean(afterImg && (afterSrc || isDemo));
 
   useEffect(() => {
     if (!lightboxUrl) return;
@@ -123,10 +164,10 @@ export function BeforeAfterWipe({
               : `Issue Snapshot (${images.length})`}
         </span>
         <div className="flex items-center gap-1.5">
-          {beforeImg?.dataUrl && (
+          {beforeSrc && (
             <button
               type="button"
-              onClick={() => setLightboxUrl(beforeImg.dataUrl ?? null)}
+              onClick={() => setLightboxUrl(beforeSrc ?? null)}
               className="rounded border border-bim-lineStrong bg-bim-surfaceAlt px-1.5 py-0.5 text-[10px] font-semibold text-bim-ink hover:bg-bim-line"
               title={isTH ? "ขยายดูภาพเต็มจอ" : "Zoom full image"}
             >
@@ -155,15 +196,15 @@ export function BeforeAfterWipe({
 
       {!compareMode ? (
         <div className="relative h-52 w-full select-none overflow-hidden rounded-md border border-bim-lineStrong bg-[#0F172A]">
-          {beforeImg?.dataUrl ? (
+          {beforeSrc ? (
             <>
               <span className="absolute left-2 top-2 z-10 rounded bg-bim-brand/95 px-2 py-0.5 text-[10px] font-bold text-white shadow-sm">
-                {beforeImg.imageRole === "Before" ? "BEFORE" : `VIEWPOINT ${activeIdx + 1}`}
+                {beforeImg?.imageRole === "Before" ? "BEFORE" : `VIEWPOINT ${activeIdx + 1}`}
               </span>
-              <img
-                src={beforeImg.dataUrl}
+              <IssueSnapshotImage lang={lang}
+                src={beforeSrc}
                 alt={issueTitle}
-                onClick={() => setLightboxUrl(beforeImg.dataUrl ?? null)}
+                onClick={() => setLightboxUrl(beforeSrc ?? null)}
                 className="h-full w-full cursor-zoom-in object-contain"
               />
             </>
@@ -206,11 +247,11 @@ export function BeforeAfterWipe({
 
             {/* AFTER FULL LAYER */}
             <div className="absolute inset-0 flex items-center justify-center bg-[#0F291E]">
-              {afterImg?.dataUrl ? (
-                <img
-                  src={afterImg.dataUrl}
+              {afterSrc ? (
+                <IssueSnapshotImage lang={lang}
+                  src={afterSrc}
                   alt="After fix"
-                  onClick={() => setLightboxUrl(afterImg.dataUrl ?? null)}
+                  onClick={() => setLightboxUrl(afterSrc ?? null)}
                   className="h-full w-full cursor-zoom-in object-contain"
                 />
               ) : (
@@ -233,8 +274,8 @@ export function BeforeAfterWipe({
               className="absolute inset-0 flex items-center justify-center bg-[#231418]"
               style={{ clipPath: `inset(0 ${100 - wipePct}% 0 0)` }}
             >
-              {beforeImg?.dataUrl ? (
-                <img src={beforeImg.dataUrl} alt={issueTitle} className="h-full w-full object-contain" />
+              {beforeSrc ? (
+                <IssueSnapshotImage lang={lang} src={beforeSrc} alt={issueTitle} className="h-full w-full object-contain" />
               ) : isDemo ? (
                 <svg viewBox="0 0 360 170" className="h-full w-full">
                   <rect width="360" height="170" fill="#231418" />
@@ -302,8 +343,8 @@ export function BeforeAfterWipe({
                   <span className={`block w-full rounded px-1 py-0.2 text-center text-[8.5px] font-bold ${roleBadge.cls}`}>
                     {roleBadge.label}
                   </span>
-                  {img.dataUrl ? (
-                    <img src={img.dataUrl} alt={`Shot ${i + 1}`} className="h-9 w-full rounded object-cover" />
+                  {issueMediaSource(img) ? (
+                    <img loading="lazy" src={issueMediaSource(img)} alt={`Shot ${i + 1}`} className="h-9 w-full rounded object-cover" />
                   ) : (
                     <span className="flex h-9 w-full items-center justify-center rounded bg-bim-ink text-[10px] font-semibold text-white">
                       #{i + 1}

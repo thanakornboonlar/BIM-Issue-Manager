@@ -1,4 +1,5 @@
 import type { LocalDbKeyValueAdapter } from "./local-db";
+import { stripInlineMediaDataUrls } from "./issue-snapshot-merge";
 import type {
   BimIssueModel,
   BuildingIssueSummary,
@@ -8,17 +9,21 @@ import type {
 } from "./types";
 
 export const BUILDING_ISSUES_DB_NAME = "bim-building-issues-cache";
-export const BUILDING_ISSUES_DB_VERSION = 1;
+export const BUILDING_ISSUES_DB_VERSION = 2;
 export const BUILDING_ISSUES_STORE = "buildings";
-export const BUILDING_CACHE_SCHEMA_VERSION = 1;
+export const BUILDING_CACHE_SCHEMA_VERSION = 2;
 
 export interface CachedBuildingIssuesRecord {
-  schemaVersion: 1;
+  schemaVersion: typeof BUILDING_CACHE_SCHEMA_VERSION;
   projectId: string;
   buildingId: string;
   savedAtUtc: string;
   lastPullUtc: string;
   seenPackageIds: string[];
+  legacyTombstoneIds?: string[];
+  revision?: number;
+  watermarkPackageId?: string;
+  mediaExpiresAtUtc?: string;
   issues: BimIssueModel[];
   lastSync: SyncImportSummary | null;
   teamMembers?: TeamMemberModel[];
@@ -162,9 +167,15 @@ function openBuildingIssuesDb(): Promise<IDBDatabase | null> {
         const db = req.result;
         if (!db.objectStoreNames.contains(BUILDING_ISSUES_STORE)) {
           db.createObjectStore(BUILDING_ISSUES_STORE);
+        } else {
+          req.transaction?.objectStore(BUILDING_ISSUES_STORE).clear();
         }
       };
-      req.onsuccess = () => resolve(req.result);
+      req.onsuccess = () => {
+        req.result.onversionchange = () => req.result.close();
+        resolve(req.result);
+      };
+      req.onblocked = () => resolve(null);
       req.onerror = () => resolve(null);
     } catch {
       resolve(null);
@@ -245,7 +256,7 @@ function validateCachedRecord(raw: unknown): CachedBuildingIssuesRecord | null {
       : computeBuildingIssueSummary(obj.issues as BimIssueModel[]);
 
   return {
-    schemaVersion: 1,
+    schemaVersion: BUILDING_CACHE_SCHEMA_VERSION,
     projectId: obj.projectId,
     buildingId: obj.buildingId,
     savedAtUtc: typeof obj.savedAtUtc === "string" ? obj.savedAtUtc : new Date().toISOString(),
@@ -254,6 +265,10 @@ function validateCachedRecord(raw: unknown): CachedBuildingIssuesRecord | null {
       ? obj.seenPackageIds.map((x) => String(x)).filter(Boolean)
       : [],
     issues: obj.issues as BimIssueModel[],
+    ...(Array.isArray(obj.legacyTombstoneIds) ? { legacyTombstoneIds: obj.legacyTombstoneIds.map(String) } : {}),
+    ...(typeof obj.revision === "number" && Number.isSafeInteger(obj.revision) ? { revision: obj.revision } : {}),
+    ...(typeof obj.watermarkPackageId === "string" ? { watermarkPackageId: obj.watermarkPackageId } : {}),
+    ...(typeof obj.mediaExpiresAtUtc === "string" ? { mediaExpiresAtUtc: obj.mediaExpiresAtUtc } : {}),
     lastSync: (obj.lastSync as SyncImportSummary | null) ?? null,
     ...(Array.isArray(obj.teamMembers) ? { teamMembers: obj.teamMembers as TeamMemberModel[] } : {}),
     issueSummary: summary,
@@ -281,7 +296,7 @@ export async function saveCachedBuildingIssues(
   const valid = validateCachedRecord(record);
   if (!valid) return false;
   try {
-    await adapter.set(valid.buildingId, valid);
+    await adapter.set(valid.buildingId, { ...valid, issues: stripInlineMediaDataUrls(valid.issues) });
     return true;
   } catch {
     return false;

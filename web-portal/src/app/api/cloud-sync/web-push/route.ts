@@ -1,5 +1,6 @@
-import { NextRequest, NextResponse } from "next/server";
+import { after, NextRequest, NextResponse } from "next/server";
 import { CloudStoreError, pushCloudSyncPackage } from "@/lib/cloud-sync-store";
+import { projectPackageIntoBuildingSnapshot } from "@/lib/cloud-issues-store";
 import type { BuildingIssueSummary } from "@/lib/types";
 import {
   isR2Configured,
@@ -28,6 +29,7 @@ export async function POST(req: NextRequest) {
       uploadReceipt?: string;
       byteSize?: number;
       issueSummary?: BuildingIssueSummary;
+      isDelta?: boolean;
     };
 
     const projectId = (body.projectId || "").trim();
@@ -100,10 +102,22 @@ export async function POST(req: NextRequest) {
       storageKey: cleanKey,
       byteSize: verifiedByteSize,
       issueSummary: body.issueSummary,
+      isFullSnapshot: typeof body.isDelta === "boolean" ? !body.isDelta : undefined,
     });
 
     if (!res.ok) {
       return NextResponse.json({ error: res.error }, { status: res.status });
+    }
+    if (res.mode === "supabase") {
+      const warmImages = await projectPackageIntoBuildingSnapshot(
+        { projectId, buildingId },
+        body.isDelta && (body.afterCount ?? 0) > 0 ? res.packageId : undefined,
+      );
+      if (warmImages) after(async () => {
+        try {
+          await warmImages();
+        } catch { /* The media endpoint can cache these images when they are first read. */ }
+      });
     }
     return NextResponse.json(res);
   } catch (err) {

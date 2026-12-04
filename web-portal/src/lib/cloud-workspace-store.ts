@@ -18,6 +18,7 @@ import { listCloudBuildingModels } from "./cloud-models-store";
 import {
   createR2PresignedUrl,
   deleteR2Objects,
+  listIssueMediaR2Keys,
   isR2Configured,
 } from "./r2-storage";
 import { isLocalDevFallbackAllowed } from "./server-auth";
@@ -988,6 +989,11 @@ export async function deleteCloudProject(
     }
 
     let deletedR2Count = 0;
+    try {
+      r2Keys.push(...await listIssueMediaR2Keys(id));
+    } catch (error) {
+      console.warn("Could not list deleted project's issue media:", error);
+    }
     if (r2Keys.length > 0 && isR2Configured()) {
       const r2Res = await deleteR2Objects(r2Keys);
       deletedR2Count = r2Res.deletedCount;
@@ -1420,6 +1426,11 @@ export async function deleteCloudBuilding(
     }
 
     let deletedR2Count = 0;
+    try {
+      r2Keys.push(...await listIssueMediaR2Keys(pId, bId));
+    } catch (error) {
+      console.warn("Could not list deleted building's issue media:", error);
+    }
     if (r2Keys.length > 0 && isR2Configured()) {
       const r2Res = await deleteR2Objects(r2Keys);
       deletedR2Count = r2Res.deletedCount;

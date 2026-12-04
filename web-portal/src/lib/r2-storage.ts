@@ -1,4 +1,5 @@
 import { createHash, createHmac, timingSafeEqual } from "node:crypto";
+import { XMLParser } from "fast-xml-parser";
 
 export interface R2Config {
   accountId: string;
@@ -223,6 +224,7 @@ export function createR2PresignedUrl(params: {
   expiresInSeconds?: number;
   config?: R2Config | null;
   nowDate?: Date;
+  list?: { prefix: string; continuationToken?: string };
 }): string | null {
   const cfg = params.config ?? getR2Config();
   if (!cfg) return null;
@@ -253,7 +255,11 @@ export function createR2PresignedUrl(params: {
     ["X-Amz-Expires", String(expires)],
     ["X-Amz-SignedHeaders", "host"],
   ];
-  queryPairs.sort((a, b) => a[0].localeCompare(b[0]));
+  if (params.list) {
+    queryPairs.push(["list-type", "2"], ["prefix", params.list.prefix]);
+    if (params.list.continuationToken) queryPairs.push(["continuation-token", params.list.continuationToken]);
+  }
+  queryPairs.sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0);
 
   const canonicalQueryString = queryPairs
     .map(([k, v]) => `${encodeRfc3986(k)}=${encodeRfc3986(v)}`)
@@ -288,6 +294,86 @@ export function createR2PresignedUrl(params: {
     .digest("hex");
 
   return `https://${host}${canonicalUri}?${canonicalQueryString}&X-Amz-Signature=${signature}`;
+}
+
+export interface IssueMediaTokenScope {
+  projectId: string;
+  buildingId: string;
+  issueId: string;
+  mediaId: string;
+  pkgId: string;
+  path: string;
+  kind: "image" | "attachment";
+  fileName?: string;
+}
+
+export const ISSUE_MEDIA_TOKEN_TTL_SECONDS = 3600;
+
+function issueMediaPrefix(projectId: string, buildingId?: string): string {
+  return `media/${sanitizeR2Segment(projectId)}/${buildingId ? `${sanitizeR2Segment(buildingId)}/` : ""}`;
+}
+
+export function buildIssueMediaR2Key(scope: IssueMediaTokenScope): string {
+  const version = sha256Hex(JSON.stringify([scope.issueId, scope.mediaId, scope.pkgId, scope.path, scope.kind])).slice(0, 24);
+  const extension = /\.([a-z0-9]{1,10})$/i.exec(scope.path)?.[1].toLowerCase() ?? "bin";
+  return `${issueMediaPrefix(scope.projectId, scope.buildingId)}${sanitizeR2Segment(scope.issueId)}/${sanitizeR2Segment(scope.mediaId)}-${version}.${extension}`;
+}
+
+export function isValidIssueMediaR2Key(key: string, projectId: string, buildingId: string): boolean {
+  const prefix = issueMediaPrefix(projectId, buildingId);
+  return key.startsWith(prefix) && /^[a-z0-9_-]+\/[a-z0-9_-]+\.[a-z0-9]{1,10}$/i.test(key.slice(prefix.length));
+}
+
+function issueMediaSecret(override?: string): string {
+  return override || process.env.ISSUE_MEDIA_SIGNING_SECRET || process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.R2_SECRET_ACCESS_KEY || "";
+}
+
+export function signIssueMediaToken(scope: IssueMediaTokenScope, exp: number, override?: string): string {
+  const secret = issueMediaSecret(override);
+  if (!secret) return "";
+  const fields = [scope.projectId, scope.buildingId, scope.issueId, scope.mediaId, scope.pkgId, scope.path, scope.kind, scope.fileName || "", exp];
+  return createHmac("sha256", secret).update("issue-media-v1\n").update(JSON.stringify(fields)).digest("hex");
+}
+
+export function verifyIssueMediaToken(scope: IssueMediaTokenScope, exp: number, sig: string, nowSeconds = Date.now() / 1000, override?: string): boolean {
+  if (!Number.isSafeInteger(exp) || exp <= nowSeconds || exp > nowSeconds + ISSUE_MEDIA_TOKEN_TTL_SECONDS || !/^[0-9a-f]{64}$/.test(sig)) return false;
+  const expected = signIssueMediaToken(scope, exp, override);
+  return Boolean(expected) && timingSafeEqual(Buffer.from(expected, "hex"), Buffer.from(sig, "hex"));
+}
+
+export async function putR2ObjectBytes(key: string, bytes: Uint8Array, contentType: string, disposition?: string): Promise<boolean> {
+  const url = createR2PresignedUrl({ method: "PUT", key, expiresInSeconds: 180 });
+  if (!url) return false;
+  const response = await fetch(url, {
+    method: "PUT",
+    headers: { "Content-Type": contentType, ...(disposition ? { "Content-Disposition": disposition } : {}) },
+    body: new Uint8Array(bytes),
+    signal: AbortSignal.timeout(15000),
+  });
+  return response.ok;
+}
+
+export async function listIssueMediaR2Keys(projectId: string, buildingId?: string): Promise<string[]> {
+  if (!isR2Configured()) return [];
+  const prefix = issueMediaPrefix(projectId, buildingId);
+  const parser = new XMLParser({ parseTagValue: false, isArray: (name) => name === "Contents" });
+  const keys: string[] = [];
+  let continuationToken: string | undefined;
+  do {
+    const url = createR2PresignedUrl({ method: "GET", key: "", list: { prefix, continuationToken } });
+    if (!url) break;
+    const res = await fetch(url, { cache: "no-store", signal: AbortSignal.timeout(10000) });
+    if (!res.ok) throw new Error(`Could not list issue media in R2 (HTTP ${res.status}).`);
+    const result = parser.parse(await res.text())?.ListBucketResult;
+    if (!result) throw new Error("Invalid R2 object list response.");
+    for (const item of result.Contents ?? []) {
+      if (typeof item.Key === "string" && item.Key.startsWith(prefix)) keys.push(item.Key);
+    }
+    const next = result.NextContinuationToken;
+    if (result.IsTruncated === "true" && (!next || next === continuationToken)) throw new Error("Incomplete issue media list from R2.");
+    continuationToken = next;
+  } while (continuationToken);
+  return keys;
 }
 
 export async function verifyR2Connection(configOverride?: R2Config | null): Promise<{

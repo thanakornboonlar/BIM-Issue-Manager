@@ -6,14 +6,18 @@ import { DEFAULT_ORIGIN_OFFSET } from "@/lib/coord-3d";
 import { exportBimsyncArchive } from "@/lib/bimsync-exporter";
 import { parseBimsyncArchive, type ParsedBimsyncPackage } from "@/lib/bimsync-parser";
 import {
+  BUILDING_CACHE_SCHEMA_VERSION,
   clearAllCachedBuildingIssues,
   computeBuildingIssueSummary,
   isBuildingSummaryFresh,
-  loadAllCachedBuildingRecords,
   loadCachedBuildingIssues,
   mapWithConcurrency,
   saveCachedBuildingIssues,
+  type CachedBuildingIssuesRecord,
 } from "@/lib/building-issue-cache";
+import { hydrateIssueMediaDataUrls, issueMediaSource } from "@/lib/issue-media-client";
+import { discardFailedIssueEdit, mergeProjectedIssues } from "@/lib/issue-snapshot-merge";
+import { autoMatchIssueToRoom } from "@/lib/spatial-link";
 import { clearAllCachedFrags, listCachedFrags } from "@/lib/frag-cache";
 import type { IfcPreflightResult } from "@/lib/ifc-preflight";
 import { evaluateWizardGates } from "@/lib/setup-wizard-logic";
@@ -61,6 +65,7 @@ import {
 } from "@/lib/issue-permissions";
 import type {
   BimIssueModel,
+  BuildingIssueSnapshotPayload,
   BuildingIssueSummary,
   BuildingWorkspace,
   FederatedModelEntry,
@@ -224,6 +229,15 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
   const seenCloudPackageIdsRef = useRef<Set<string>>(new Set());
   const lastPullUtcByBuildingRef = useRef<Map<string, string>>(new Map());
   const cloudPullInFlightSetRef = useRef<Set<string>>(new Set());
+  const issueCacheLoadsRef = useRef(new Map<string, Promise<CachedBuildingIssuesRecord | null>>());
+  const issueRevisionsRef = useRef(new Map<string, { revision: number; mediaExpiresAtUtc: string }>());
+  const pendingIssueEditsRef = useRef(new Map<string, Map<string, { issue: BimIssueModel; previous?: BimIssueModel }>>());
+  const issueCacheGenerationRef = useRef(0);
+  const acceptedIssuePushesRef = useRef(new Map<string, object>());
+  const stagedIssueImportsRef = useRef(new Map<string, { issues: Map<string, BimIssueModel>; deletedIds: Set<string> }>());
+  const issuePushQueuesRef = useRef(new Map<string, Promise<void>>());
+  const legacyIssueTombstonesRef = useRef(new Map<string, Set<string>>());
+  const [issueLoadStates, setIssueLoadStates] = useState<Record<string, "loaded" | "error">>({});
   const hydratedCloudBuildingIdsRef = useRef<Set<string>>(new Set());
   const cloudModelsInFlightRef = useRef(false);
   const cloudWorkspaceInFlightRef = useRef(false);
@@ -234,6 +248,7 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
     building?: string | null;
     tab?: string | null;
     issue?: string | null;
+    token?: string | null;
   } | null>(null);
   const appliedUrlDeepLinkRef = useRef(false);
   const [cloudWorkspaceStatus, setCloudWorkspaceStatus] = useState<
@@ -379,6 +394,7 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
       building: params.get("building"),
       tab: params.get("tab"),
       issue: params.get("issue"),
+      token: params.get("mode") === "view" ? params.get("token") : null,
     };
 
     void listCachedFrags()
@@ -490,47 +506,6 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
           }));
         });
 
-        // Fast Level 2 IndexedDB hydration: restore cached per-building issues & watermarks immediately
-        const allBuildingIds = incomingProjects.flatMap((p) => p.buildings.map((b) => b.id));
-        if (allBuildingIds.length > 0) {
-          void loadAllCachedBuildingRecords(allBuildingIds)
-            .then((cachedMap) => {
-              if (cachedMap.size === 0) return;
-              for (const [bId, rec] of cachedMap.entries()) {
-                if (rec.lastPullUtc && !lastPullUtcByBuildingRef.current.has(bId)) {
-                  lastPullUtcByBuildingRef.current.set(bId, rec.lastPullUtc);
-                }
-                for (const pid of rec.seenPackageIds) {
-                  seenCloudPackageIdsRef.current.add(pid);
-                }
-              }
-              setProjects((prev) => {
-                let anyApplied = false;
-                const next = prev.map((proj) => {
-                  let projChanged = false;
-                  const nextBlds = proj.buildings.map((bld) => {
-                    if (bld.issues.length > 0) return bld;
-                    const rec = cachedMap.get(bld.id);
-                    if (!rec || rec.issues.length === 0) return bld;
-                    projChanged = true;
-                    anyApplied = true;
-                    return {
-                      ...bld,
-                      issues: rec.issues,
-                      lastSync: bld.lastSync ?? rec.lastSync,
-                      issueSummary: bld.issueSummary ?? rec.issueSummary,
-                      isImportedCoordinateMode:
-                        bld.rooms.length === 0 || bld.isImportedCoordinateMode,
-                    };
-                  });
-                  return projChanged ? { ...proj, buildings: nextBlds } : proj;
-                });
-                return anyApplied ? next : prev;
-              });
-            })
-            .catch(() => {});
-        }
-
         if (Array.isArray(data.projectMembers)) {
           setProjectMembers(data.projectMembers);
         }
@@ -578,10 +553,14 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
 
   const handleClear3dCacheOnly = useCallback(async () => {
     setLocalDbMenuOpen(false);
+    issueCacheGenerationRef.current++;
     await clearAllCachedFrags();
     await clearAllCachedBuildingIssues();
     lastPullUtcByBuildingRef.current.clear();
     seenCloudPackageIdsRef.current.clear();
+    issueCacheLoadsRef.current.clear();
+    issueRevisionsRef.current.clear();
+    legacyIssueTombstonesRef.current.clear();
     hydratedCloudBuildingIdsRef.current.clear();
     setCachedModelCount(0);
     showActionToast(
@@ -839,31 +818,6 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
       setViewLevel("buildings");
       return;
     }
-    if (b.issues.length === 0) {
-      void loadCachedBuildingIssues(b.id)
-        .then((rec) => {
-          if (!rec || rec.issues.length === 0) return;
-          if (rec.lastPullUtc && !lastPullUtcByBuildingRef.current.has(b.id)) {
-            lastPullUtcByBuildingRef.current.set(b.id, rec.lastPullUtc);
-          }
-          for (const pid of rec.seenPackageIds) {
-            seenCloudPackageIdsRef.current.add(pid);
-          }
-          updateBuilding(p.id, b.id, (curBld) => {
-            if (curBld.issues.length > 0) return curBld;
-            return {
-              ...curBld,
-              issues: rec.issues,
-              lastSync: curBld.lastSync ?? rec.lastSync,
-              issueSummary: curBld.issueSummary ?? rec.issueSummary,
-              isImportedCoordinateMode:
-                curBld.rooms.length === 0 || curBld.isImportedCoordinateMode,
-            };
-          });
-          setSelectedIssueId((cur) => cur || rec.issues[0]?.id || "");
-        })
-        .catch(() => {});
-    }
     const gates = evaluateWizardGates(b);
     setActiveProjectId(p.id);
     setActiveBuildingId(b.id);
@@ -1059,6 +1013,8 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
   ]);
 
   const selectedIssue = issues.find((i) => i.id === selectedIssueId) ?? visibleIssues[0] ?? issues[0] ?? null;
+  const issueLoadState = activeBuilding ? issueLoadStates[activeBuilding.id] : undefined;
+  const issueListLoading = issues.length === 0 && !issueLoadState;
 
   const mergeImportedIssues = (
     existing: BimIssueModel[],
@@ -1074,6 +1030,20 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
       if (!deletedSet.has(inc.id)) byId.set(inc.id, inc);
     }
     return Array.from(byId.values());
+  };
+
+  const stageLocalIssueImport = (buildingId: string, parsed: ParsedBimsyncPackage) => {
+    const previous = stagedIssueImportsRef.current.get(buildingId);
+    const issues = new Map(previous?.issues);
+    const deletedIds = new Set(previous?.deletedIds);
+    for (const issue of parsed.issues) {
+      if (!deletedIds.has(issue.id)) issues.set(issue.id, issue);
+    }
+    for (const id of parsed.deletedIssueIds) {
+      issues.delete(id);
+      deletedIds.add(id);
+    }
+    if (issues.size || deletedIds.size) stagedIssueImportsRef.current.set(buildingId, { issues, deletedIds });
   };
 
   const handleImportBimsync = async (
@@ -1105,6 +1075,7 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
           const nextIssues = isEmptyPackage
             ? tgtBld.issues
             : mergeImportedIssues(tgtBld.issues, result.issues, result.deletedIssueIds);
+          if (!isEmptyPackage) stageLocalIssueImport(tgtBld.id, result);
 
           const nextProjects = projects.map((p) =>
             p.id !== tgtProj.id
@@ -1188,6 +1159,7 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
         const nextIssues = isEmptyReparse
           ? primaryBld.issues
           : mergeImportedIssues(primaryBld.issues, reparsed.issues, reparsed.deletedIssueIds);
+        if (!isEmptyReparse) stageLocalIssueImport(primaryBld.id, reparsed);
 
         const nextProjects = projects.map((p) =>
           p.id !== existing.id
@@ -1254,11 +1226,17 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
     if (!p) return;
     const b = p.buildings.find((x) => x.id === bldId) ?? activeBuilding;
     if (!b) return;
-    const bytes = await exportBimsyncArchive(
-      b.issues,
-      b.lastSync ?? { sourceModelName: `${p.projectCode}_${b.buildingCode}`, sourceHostApp: "BIMUnifiedWebPortal" },
-      p.teamMembers
-    );
+    let bytes: Uint8Array;
+    try {
+      bytes = await exportBimsyncArchive(
+        await hydrateIssueMediaDataUrls(b.issues),
+        b.lastSync ?? { sourceModelName: `${p.projectCode}_${b.buildingCode}`, sourceHostApp: "BIMUnifiedWebPortal" },
+        p.teamMembers
+      );
+    } catch (err) {
+      setSyncError(err instanceof Error ? err.message : "Could not export issue media.");
+      return;
+    }
     const copy = new Uint8Array(bytes.length);
     copy.set(bytes);
     const blob = new Blob([copy], { type: "application/octet-stream" });
@@ -1296,21 +1274,47 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
       options?: {
         onProgress?: (p: CloudUploadProgress) => void;
         throwOnError?: boolean;
+        changedIssueId?: string;
+        includeExistingImages?: boolean;
+        deletedIssueIds?: string[];
       }
     ) => {
       const p = projOverride ?? activeProject;
       const b = bldOverride ?? activeBuilding;
       if (!p || !b || effectiveReadOnly) return;
+      const editedIssue = b.issues.find((issue) => issue.id === options?.changedIssueId);
+      const isDelta = Boolean(editedIssue && issueRevisionsRef.current.has(b.id));
+      const stagedImport = isDelta ? undefined : stagedIssueImportsRef.current.get(b.id);
+      let mutation: { issue: BimIssueModel; previous?: BimIssueModel } | undefined;
+      if (editedIssue) {
+        const pending = pendingIssueEditsRef.current.get(b.id) ?? new Map();
+        mutation = { issue: editedIssue, previous: pending.get(editedIssue.id)?.previous ??
+          activeBuilding?.issues.find((issue) => issue.id === editedIssue.id) };
+        pending.set(editedIssue.id, mutation);
+        pendingIssueEditsRef.current.set(b.id, pending);
+      }
+      const previousPush = issuePushQueuesRef.current.get(b.id);
+      let completePush!: () => void;
+      const queuedPush = new Promise<void>((resolve) => { completePush = resolve; });
+      issuePushQueuesRef.current.set(b.id, queuedPush);
+      await previousPush;
       setCloudSyncBusy(true);
       setSyncError("");
+      let accepted = false;
       try {
+        const issuesToExport = editedIssue && isDelta
+          ? (options?.includeExistingImages
+              ? await hydrateIssueMediaDataUrls([editedIssue], { imagesOnly: true })
+              : [editedIssue])
+          : await hydrateIssueMediaDataUrls(b.issues);
         const bytes = await exportBimsyncArchive(
-          b.issues,
+          issuesToExport,
           b.lastSync ?? { sourceModelName: `${p.projectCode}_${b.buildingCode}`, sourceHostApp: "BIMUnifiedWebPortal" },
-          p.teamMembers
+          p.teamMembers,
+          { isDelta, deletedIssueIds: Array.from(new Set([...(stagedImport?.deletedIds ?? []), ...(options?.deletedIssueIds ?? [])])) }
         );
-        const afterCount = b.issues.reduce(
-          (sum, iss) => sum + iss.images.filter((im) => im.imageRole === "After").length,
+        const afterCount = issuesToExport.reduce(
+          (sum, iss) => sum + iss.images.filter((im) => im.imageRole === "After" && im.dataUrl).length,
           0
         );
         const pushedModelName =
@@ -1321,11 +1325,18 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
         });
 
         const recordSuccessfulPush = (finalPkgId?: string) => {
+          accepted = true;
+          acceptedIssuePushesRef.current.set(b.id, {});
+          const newer = editedIssue && pendingIssueEditsRef.current.get(b.id)?.get(editedIssue.id);
+          if (newer && newer !== mutation) newer.previous = editedIssue;
           const nowPushUtc = new Date().toISOString();
           if (finalPkgId) {
             seenCloudPackageIdsRef.current.add(finalPkgId);
           }
-          lastPullUtcByBuildingRef.current.set(b.id, nowPushUtc);
+          if (stagedImport && stagedImport === stagedIssueImportsRef.current.get(b.id)) {
+            stagedIssueImportsRef.current.delete(b.id);
+            issueRevisionsRef.current.delete(b.id);
+          }
           const nextSummary: BuildingIssueSummary = {
             ...pushedSummary,
             ...(finalPkgId ? { lastPackageId: finalPkgId } : {}),
@@ -1336,17 +1347,14 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
             issueSummary: nextSummary,
             ...(finalPkgId ? { latestCloudPackageId: finalPkgId } : {}),
           }));
+          // Keep the accepted edit visible on reload but request a fresh server revision.
+          const legacyTombstones = legacyIssueTombstonesRef.current.get(b.id);
           void saveCachedBuildingIssues({
-            schemaVersion: 1,
-            projectId: p.id,
-            buildingId: b.id,
-            savedAtUtc: nowPushUtc,
-            lastPullUtc: nowPushUtc,
+            schemaVersion: BUILDING_CACHE_SCHEMA_VERSION, projectId: p.id, buildingId: b.id,
+            savedAtUtc: nowPushUtc, lastPullUtc: lastPullUtcByBuildingRef.current.get(b.id) || "",
             seenPackageIds: Array.from(seenCloudPackageIdsRef.current),
-            issues: b.issues,
-            lastSync: b.lastSync,
-            teamMembers: p.teamMembers,
-            issueSummary: nextSummary,
+            ...(legacyTombstones ? { legacyTombstoneIds: Array.from(legacyTombstones) } : {}),
+            issues: b.issues, lastSync: b.lastSync, teamMembers: p.teamMembers, issueSummary: nextSummary,
           });
           setLastCloudPushUtc(nowPushUtc);
         };
@@ -1416,7 +1424,7 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
                     packageId: preData.packageId,
                     sourceModelName: pushedModelName,
                     actor: authUser?.displayName || "Web Modeler",
-                    issueCount: b.issues.length,
+                    issueCount: issuesToExport.length,
                     afterCount,
                     summary:
                       summaryOverride ||
@@ -1426,6 +1434,7 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
                     uploadReceipt: preData.uploadReceipt,
                     byteSize: bytes.byteLength,
                     issueSummary: pushedSummary,
+                    isDelta,
                   }),
                 });
                 if (commitRes.ok) {
@@ -1504,13 +1513,14 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
               packageId: presignedPackageId,
               sourceModelName: pushedModelName,
               actor: authUser?.displayName || "Web Modeler",
-              issueCount: b.issues.length,
+              issueCount: issuesToExport.length,
               afterCount,
               summary:
                 summaryOverride ||
                 `Web Portal update (${b.issues.length} issue(s)) by ${authUser?.displayName || "Web Modeler"}`,
               packageBase64: bytesToBase64Browser(bytes),
               issueSummary: pushedSummary,
+              isDelta,
             }),
           });
           if (res.ok) {
@@ -1542,7 +1552,20 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
           throw err instanceof Error ? err : new Error(msg);
         }
       } finally {
+        if (editedIssue && !accepted && mutation) {
+          const pending = pendingIssueEditsRef.current.get(b.id);
+          if (discardFailedIssueEdit(pending, editedIssue.id, mutation)) {
+            issueRevisionsRef.current.delete(b.id);
+            const previous = mutation.previous;
+            if (previous) updateBuilding(p.id, b.id, (current) => ({
+              ...current,
+              issues: current.issues.map((issue) => issue === editedIssue ? previous : issue),
+            }));
+          }
+        }
         setCloudSyncBusy(false);
+        completePush();
+        if (issuePushQueuesRef.current.get(b.id) === queuedPush) issuePushQueuesRef.current.delete(b.id);
       }
     },
     [activeProject, activeBuilding, effectiveReadOnly, authUser, lang, updateBuilding]
@@ -1556,12 +1579,140 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
     ) => {
       if (!p || !b || cloudPullInFlightSetRef.current.has(b.id)) return;
       cloudPullInFlightSetRef.current.add(b.id);
-      const wasEmpty = b.issues.length === 0;
+      const accessToken = authAccessTokenRef.current;
+      const cacheGeneration = issueCacheGenerationRef.current;
+      const acceptedPush = acceptedIssuePushesRef.current.get(b.id);
+      const isCurrentPull = () => authAccessTokenRef.current === accessToken && issueCacheGenerationRef.current === cacheGeneration;
+      const authHeaders = accessToken ? { Authorization: `Bearer ${accessToken}` } : undefined;
+      let wasEmpty = b.issues.length === 0;
+      const markLoad = (state: "loaded" | "error") => {
+        if (!isCurrentPull()) return;
+        setIssueLoadStates((prev) => prev[b.id] === state ? prev : { ...prev, [b.id]: state });
+      };
       let showedBusy = !silent;
       if (showedBusy) {
         setCloudSyncBusy(true);
       }
       try {
+        const cacheKey = `${p.id}/${b.id}`;
+        let cacheLoad = issueCacheLoadsRef.current.get(cacheKey);
+        if (!cacheLoad) {
+          cacheLoad = loadCachedBuildingIssues(b.id);
+          issueCacheLoadsRef.current.set(cacheKey, cacheLoad);
+        }
+        const cached = await cacheLoad;
+        if (!isCurrentPull()) return;
+        issueCacheLoadsRef.current.set(cacheKey, Promise.resolve(null));
+        if (cached?.projectId === p.id && !issueRevisionsRef.current.has(b.id)) {
+          if (cached.revision !== undefined) {
+            issueRevisionsRef.current.set(b.id, {
+              revision: cached.revision, mediaExpiresAtUtc: cached.mediaExpiresAtUtc || "",
+            });
+          }
+          if (wasEmpty && cached.issues.length) {
+            wasEmpty = false;
+            setProjects((prev) => prev.map((proj) => proj.id !== p.id ? proj : ({
+              ...proj,
+              teamMembers: proj.teamMembers.length ? proj.teamMembers : cached.teamMembers ?? [],
+              buildings: proj.buildings.map((current) => current.id !== b.id || current.issues.length ? current : ({
+                ...current, issues: cached.issues, lastSync: cached.lastSync,
+                issueSummary: cached.issueSummary, isImportedCoordinateMode: current.rooms.length === 0,
+              })),
+            })));
+          }
+        }
+
+        const version = issueRevisionsRef.current.get(b.id);
+        const stagedAtFetch = stagedIssueImportsRef.current.get(b.id);
+        const sinceRevision = !forceFull && version && Date.parse(version.mediaExpiresAtUtc) > Date.now() + 120000
+          ? version.revision : undefined;
+        const guestLink = initialUrlParamsRef.current;
+        const guestToken = !accessToken && guestLink?.project === p.id ? guestLink.token : null;
+        const snapshotParams = new URLSearchParams({ projectId: p.id, buildingId: b.id,
+          ...(guestToken ? { token: guestToken } : {}),
+          ...(sinceRevision !== undefined ? { sinceRevision: String(sinceRevision) } : {}) });
+        const snapshotRes = await fetch(`/api/issues?${snapshotParams}`, { cache: "no-store", headers: authHeaders });
+        if (!snapshotRes.ok) throw new Error(isTH ? "โหลดประเด็นไม่สำเร็จ ระบบจะลองอีกครั้ง" : "Could not load issues. Retrying automatically.");
+        const snapshot = await snapshotRes.json() as BuildingIssueSnapshotPayload |
+          { fallbackToLegacyPull: true } | { unchanged: true; serverTimeUtc: string };
+        if (!isCurrentPull()) return;
+        if (!("fallbackToLegacyPull" in snapshot)) {
+          markLoad("loaded");
+          if ("unchanged" in snapshot) {
+            if (!silent) setLastCloudPullUtc(snapshot.serverTimeUtc);
+            return;
+          }
+          const projectedIssues = snapshot.issues.map((issue) => {
+            const match = autoMatchIssueToRoom(issue, b.floors, b.rooms);
+            return { ...issue, floorId: match.floorId, roomId: match.roomId, pin2dXPct: match.xPct, pin2dYPct: match.yPct };
+          });
+          const pending = pendingIssueEditsRef.current.get(b.id);
+          const latestStage = stagedIssueImportsRef.current.get(b.id);
+          const staged = latestStage ?? stagedAtFetch;
+          const issuesWithImports = staged
+            ? mergeImportedIssues(projectedIssues, Array.from(staged.issues.values()), Array.from(staged.deletedIds))
+            : projectedIssues;
+          const issueRows: BimIssueModel[] = issuesWithImports.map((issue) => {
+            const edit = pending?.get(issue.id)?.issue;
+            if (!edit) return issue;
+            if (Date.parse(edit.updatedAtUtc) > Date.parse(issue.updatedAtUtc)) return edit;
+            pending?.delete(issue.id);
+            return issue;
+          });
+          if (!stagedAtFetch || latestStage) {
+            issueRevisionsRef.current.set(b.id, { revision: snapshot.revision, mediaExpiresAtUtc: snapshot.mediaExpiresAtUtc });
+          }
+          const previousIssues = b.issues.length ? b.issues : cached?.projectId === p.id ? cached.issues : [];
+          if (!wasEmpty && version?.revision !== snapshot.revision && !seenCloudPackageIdsRef.current.has(snapshot.watermarkPackageId)) {
+            const previousById = new Map(previousIssues.map((item) => [item.id, item]));
+            const updates = projectedIssues.filter((item) => {
+              const previous = previousById.get(item.id);
+              return !previous || previous.updatedAtUtc !== item.updatedAtUtc || previous.timeline.length !== item.timeline.length;
+            }).slice(0, 5).map((item) => {
+              const comment = item.timeline.find((entry) => entry.category === "COMMENT");
+              const isMention = Boolean(comment?.commentBody && detectMentionMatch(comment.commentBody, userIdentityTokens));
+              const source = snapshot.lastSync?.sourceHostApp || "Cloud Sync";
+              return {
+                id: `notif-${snapshot.watermarkPackageId}-${item.id}`, issueId: item.id,
+                displayId: item.displayId || item.id.slice(0, 8), title: item.title,
+                summary: isMention ? `@Mention: ${comment?.commentBody}` :
+                  (isTH ? `อัปเดตจาก ${source} · สถานะ ${item.status}` : `Updated from ${source} · Status ${item.status}`),
+                actor: item.updatedBy || source, occurredAtUtc: item.updatedAtUtc, unread: true, isMention,
+              };
+            });
+            if (updates.length) setNotifications((prev) => [...updates, ...prev].slice(0, 30));
+          }
+          setProjects((prev) => prev.map((proj) => proj.id !== p.id ? proj : ({
+            ...proj,
+            teamMembers: !staged && snapshot.teamMembers.length ? snapshot.teamMembers : proj.teamMembers,
+            buildings: proj.buildings.map((current) => current.id !== b.id ? current : ({
+              ...current, issues: issueRows,
+              lastSync: staged ? current.lastSync : snapshot.lastSync,
+              issueSummary: staged ? computeBuildingIssueSummary(issueRows, snapshot.issueSummary) : snapshot.issueSummary,
+              latestCloudPackageId: snapshot.watermarkPackageId || current.latestCloudPackageId,
+              isImportedCoordinateMode: current.rooms.length === 0,
+            })),
+          })));
+          if (acceptedPush === acceptedIssuePushesRef.current.get(b.id)) void saveCachedBuildingIssues({
+            schemaVersion: BUILDING_CACHE_SCHEMA_VERSION, projectId: p.id, buildingId: b.id,
+            savedAtUtc: snapshot.serverTimeUtc, lastPullUtc: snapshot.watermarkCreatedAtUtc || "",
+            revision: snapshot.revision, watermarkPackageId: snapshot.watermarkPackageId,
+            mediaExpiresAtUtc: snapshot.mediaExpiresAtUtc, seenPackageIds: [],
+            issues: projectedIssues, lastSync: snapshot.lastSync,
+            teamMembers: snapshot.teamMembers, issueSummary: snapshot.issueSummary,
+          });
+          if (!silent || version?.revision !== snapshot.revision) setLastCloudPullUtc(snapshot.serverTimeUtc);
+          return;
+        }
+
+        issueRevisionsRef.current.delete(b.id);
+        // Old v2 records have no tombstone checkpoint and may have lost their inline media.
+        const legacyCache = cached?.projectId === p.id && cached.legacyTombstoneIds ? cached : undefined;
+        if (legacyCache && !lastPullUtcByBuildingRef.current.has(b.id)) {
+          lastPullUtcByBuildingRef.current.set(b.id, legacyCache.lastPullUtc);
+          legacyIssueTombstonesRef.current.set(b.id, new Set(legacyCache.legacyTombstoneIds));
+          for (const id of legacyCache.seenPackageIds) seenCloudPackageIdsRef.current.add(id);
+        }
         const cachedSince = !forceFull ? lastPullUtcByBuildingRef.current.get(b.id) : undefined;
         const canUseIncrementalSince = Boolean(
           cachedSince && (b.issues.length > 0 || seenCloudPackageIdsRef.current.size > 0)
@@ -1575,16 +1726,15 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
         });
         const res = await fetch(`/api/cloud-sync/pull?${sp.toString()}`, {
           cache: "no-store",
-          headers: authAccessTokenRef.current
-            ? { Authorization: `Bearer ${authAccessTokenRef.current}` }
-            : undefined,
+          headers: authHeaders,
         });
-        if (!res.ok) return;
+        if (!res.ok) throw new Error(isTH ? "โหลดประเด็นไม่สำเร็จ ระบบจะลองอีกครั้ง" : "Could not load issues. Retrying automatically.");
         const data = (await res.json()) as {
           packages?: CloudSyncPackageItem[];
           serverTimeUtc?: string;
         };
 
+        if (!isCurrentPull()) return;
         const unseen = (data.packages ?? []).filter(
           (pkg) => pkg.packageId && !seenCloudPackageIdsRef.current.has(pkg.packageId)
         );
@@ -1592,9 +1742,7 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
           setLastCloudPullUtc(data.serverTimeUtc || new Date().toISOString());
         }
         if (unseen.length === 0) {
-          if (b.issues.length > 0 && data.serverTimeUtc) {
-            lastPullUtcByBuildingRef.current.set(b.id, data.serverTimeUtc);
-          }
+          markLoad("loaded");
           return;
         }
 
@@ -1654,13 +1802,14 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
             return null;
           }
         });
+        if (!isCurrentPull()) return;
 
         if (firstDlError && (!silent || wasEmpty)) {
           setSyncError(firstDlError);
         }
 
         for (const entry of downloadedResults) {
-          if (!entry) continue;
+          if (!entry) break;
           const { pkg, parsed } = entry;
           seenCloudPackageIdsRef.current.add(pkg.packageId);
           parsedPackages.push({ pkg, parsed });
@@ -1710,15 +1859,18 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
             latestParsedPkg.createdAtUtc || data.serverTimeUtc || new Date().toISOString();
           lastPullUtcByBuildingRef.current.set(b.id, nextPullUtc);
 
-          let computedMergedIssues = b.issues;
+          let computedMergedIssues = b.issues.length ? b.issues : cached?.projectId === p.id ? cached.issues : [];
           let computedLatestSync = b.lastSync;
           let computedTeamMembers = p.teamMembers;
+          const pastTombstones = legacyIssueTombstonesRef.current.get(b.id) ?? new Set<string>();
+          const tombstones = new Set(pastTombstones);
           for (const { parsed } of parsedPackages) {
             if (parsed.issues.length > 0 || parsed.deletedIssueIds.length > 0) {
-              computedMergedIssues = mergeImportedIssues(
+              parsed.deletedIssueIds.forEach((id) => tombstones.add(id));
+              computedMergedIssues = mergeProjectedIssues(
                 computedMergedIssues,
                 parsed.issues,
-                parsed.deletedIssueIds
+                Array.from(tombstones)
               );
             }
             if (parsed.teamMembers.length > 0) {
@@ -1726,6 +1878,7 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
             }
             computedLatestSync = parsed.summary;
           }
+          legacyIssueTombstonesRef.current.set(b.id, tombstones);
 
           const nextSummary = computeBuildingIssueSummary(computedMergedIssues, {
             lastPackageId:
@@ -1746,12 +1899,14 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
                 if (bld.id !== b.id) return bld;
                 let mergedIssues = bld.issues;
                 let latestSummary = bld.lastSync;
+                const replayTombstones = new Set(pastTombstones);
                 for (const { parsed } of parsedPackages) {
                   if (parsed.issues.length > 0 || parsed.deletedIssueIds.length > 0) {
-                    mergedIssues = mergeImportedIssues(
+                    parsed.deletedIssueIds.forEach((id) => replayTombstones.add(id));
+                    mergedIssues = mergeProjectedIssues(
                       mergedIssues,
                       parsed.issues,
-                      parsed.deletedIssueIds
+                      Array.from(replayTombstones)
                     );
                   }
                   if (parsed.teamMembers.length > 0) {
@@ -1788,13 +1943,14 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
             })
           );
 
-          void saveCachedBuildingIssues({
-            schemaVersion: 1,
+          if (acceptedPush === acceptedIssuePushesRef.current.get(b.id)) void saveCachedBuildingIssues({
+            schemaVersion: BUILDING_CACHE_SCHEMA_VERSION,
             projectId: p.id,
             buildingId: b.id,
             savedAtUtc: new Date().toISOString(),
             lastPullUtc: nextPullUtc,
             seenPackageIds: Array.from(seenCloudPackageIdsRef.current),
+            legacyTombstoneIds: Array.from(tombstones),
             issues: computedMergedIssues,
             lastSync: computedLatestSync,
             teamMembers: computedTeamMembers,
@@ -1830,8 +1986,13 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
             setNotifications((prev) => [...newNotifs, ...prev].slice(0, 30));
           }
         }
-      } catch {
-        // ignore transient poll errors
+        if (downloadedResults.some((entry) => !entry)) {
+          throw new Error(firstDlError || (isTH ? "โหลดแพ็กเกจประเด็นไม่สำเร็จ ระบบจะลองอีกครั้ง" : "Could not load a sync package. Retrying automatically."));
+        }
+        markLoad("loaded");
+      } catch (err) {
+        markLoad("error");
+        if (!silent) setSyncError(err instanceof Error ? err.message : "Could not load issues.");
       } finally {
         cloudPullInFlightSetRef.current.delete(b.id);
         if (showedBusy) {
@@ -2205,6 +2366,13 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
     }
     seenCloudPackageIdsRef.current.clear();
     lastPullUtcByBuildingRef.current.clear();
+    issueCacheLoadsRef.current.clear();
+    issueRevisionsRef.current.clear();
+    pendingIssueEditsRef.current.clear();
+    acceptedIssuePushesRef.current.clear();
+    stagedIssueImportsRef.current.clear();
+    legacyIssueTombstonesRef.current.clear();
+    setIssueLoadStates({});
     hydratedCloudBuildingIdsRef.current.clear();
     void clearAllCachedBuildingIssues();
     setProjects([]);
@@ -2819,7 +2987,8 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
     void pushWebUpdatesToCloud(
       activeProject,
       { ...activeBuilding, issues: updatedIssues },
-      `${target?.displayId || issueId}: Attached After snapshot (${actorName})`
+      `${target?.displayId || issueId}: Attached After snapshot (${actorName})`,
+      { changedIssueId: issueId, includeExistingImages: true }
     );
   };
 
@@ -2869,7 +3038,8 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
     void pushWebUpdatesToCloud(
       activeProject,
       { ...activeBuilding, issues: nextIssues },
-      `${target.displayId || issueId}: Status ${target.status} -> ${nextStatus} (${actorName})`
+      `${target.displayId || issueId}: Status ${target.status} -> ${nextStatus} (${actorName})`,
+      { changedIssueId: issueId }
     );
   };
 
@@ -2925,7 +3095,8 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
     void pushWebUpdatesToCloud(
       activeProject,
       { ...activeBuilding, issues: updatedIssues },
-      `${target?.displayId || issueId}: Set image role ${role || "None"} (${actorName})`
+      `${target?.displayId || issueId}: Set image role ${role || "None"} (${actorName})`,
+      { changedIssueId: issueId, includeExistingImages: true }
     );
   };
 
@@ -2976,7 +3147,8 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
     void pushWebUpdatesToCloud(
       activeProject,
       { ...activeBuilding, issues: updatedIssues },
-      `${target?.displayId || issueId}: Removed photo (${actorName})`
+      `${target?.displayId || issueId}: Removed photo (${actorName})`,
+      { changedIssueId: issueId }
     );
   };
 
@@ -3022,7 +3194,8 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
     void pushWebUpdatesToCloud(
       activeProject,
       { ...activeBuilding, issues: nextIssues },
-      `${target?.displayId || issueId}: Comment by ${actorName}`
+      `${target?.displayId || issueId}: Comment by ${actorName}`,
+      { changedIssueId: issueId }
     );
   };
 
@@ -3311,7 +3484,7 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
       nextProject,
       nextBuilding,
       `Setup Wizard imported ${parsed.summary.issueCount} issue(s) from ${parsed.summary.sourceModelName}`,
-      { onProgress, throwOnError: true }
+      { onProgress, throwOnError: true, deletedIssueIds: parsed.deletedIssueIds }
     );
 
     updateBuilding(p.id, b.id, (cur) => ({
@@ -4579,7 +4752,10 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
               <div className="relative z-20 border-b border-bim-line bg-bim-surfaceAlt p-2.5">
                 <div className="mb-1.5 flex items-center justify-between gap-1 text-xs font-bold text-bim-ink">
                   <span>
-                    {isTH ? `รายการประเด็น (${visibleIssues.length})` : `Issues (${visibleIssues.length})`}
+                    {isTH ? "รายการประเด็น" : "Issues"}
+                    {issueListLoading
+                      ? (activeBuilding.issueSummary ? ` (${activeBuilding.issueSummary.totalIssues})` : "")
+                      : ` (${visibleIssues.length})`}
                   </span>
                   <div className="flex items-center gap-1.5">
                     {hasActiveIssueFilters && (
@@ -4731,7 +4907,21 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
               </div>
 
               <div className="flex-1 divide-y divide-bim-line overflow-y-auto">
-                {visibleIssues.length === 0 ? (
+                {issueListLoading ? (
+                  <div role="status" className="space-y-2 p-3">
+                    <p className="text-xs text-bim-ink3">{isTH ? "กำลังโหลดประเด็น…" : "Loading issues…"}</p>
+                    {Array.from({ length: Math.min(5, Math.max(1, activeBuilding.issueSummary?.totalIssues ?? 3)) }, (_, index) => (
+                      <div key={index} aria-hidden="true" className="space-y-2 rounded-md border border-bim-line p-3 motion-safe:animate-pulse">
+                        <div className="h-2 w-16 rounded bg-bim-neutralSoft" />
+                        <div className="h-3 w-3/4 rounded bg-bim-neutralSoft" />
+                      </div>
+                    ))}
+                  </div>
+                ) : issueLoadState === "error" && issues.length === 0 ? (
+                  <p role="status" className="p-4 text-xs text-bim-ink3">
+                    {isTH ? "โหลดประเด็นไม่สำเร็จ ระบบจะลองอีกครั้ง" : "Could not load issues. Retrying automatically."}
+                  </p>
+                ) : visibleIssues.length === 0 ? (
                   <div className="p-4 text-center text-xs text-bim-ink3">
                     {isTH ? "ยังไม่มีประเด็น Clash ในอาคารนี้" : "No issues in this building"}
                   </div>
@@ -4871,7 +5061,13 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
               </div>
 
               <div className="flex-1 space-y-3 overflow-y-auto p-3">
-                {selectedIssue ? (
+                {issueListLoading ? (
+                  <div aria-hidden="true" className="space-y-3 motion-safe:animate-pulse">
+                    <div className="h-4 w-2/3 rounded bg-bim-neutralSoft" />
+                    <div className="h-3 w-1/3 rounded bg-bim-neutralSoft" />
+                    <div className="h-52 rounded-md border border-bim-line bg-bim-surfaceAlt" />
+                  </div>
+                ) : selectedIssue ? (
                   <>
                     <div>
                       <div className="mb-1 flex flex-wrap items-center justify-between gap-1.5">
@@ -5301,7 +5497,7 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
                 );
               }}
               onViewBeforeAfter={() => {
-                const validImgs = ctxIssue.images.filter((img) => Boolean(img.dataUrl));
+                const validImgs = ctxIssue.images.filter((img) => Boolean(issueMediaSource(img)));
                 if (validImgs.length === 0) return;
                 setQuickGallery({ issueId: ctxIssue.id, index: 0 });
               }}
@@ -5319,7 +5515,7 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
         activeBuilding &&
         (() => {
           const galIssue = activeBuilding.issues.find((i) => i.id === quickGallery.issueId);
-          const imgs = galIssue?.images.filter((img) => Boolean(img.dataUrl)) ?? [];
+          const imgs = galIssue?.images.filter((img) => Boolean(issueMediaSource(img))) ?? [];
           if (!galIssue || imgs.length === 0) return null;
           const safeIdx = ((quickGallery.index % imgs.length) + imgs.length) % imgs.length;
           const curImg = imgs[safeIdx];
@@ -5368,7 +5564,7 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
                 <div className="relative flex flex-1 items-center justify-center bg-slate-900/95 p-4">
                   {/* eslint-disable-next-line @next/next/no-img-element */}
                   <img
-                    src={curImg.dataUrl}
+                    src={issueMediaSource(curImg)}
                     alt={curImg.caption || `${galIssue.displayId} ${curImg.imageRole}`}
                     className="max-h-[68vh] w-auto max-w-full rounded object-contain shadow-lg"
                   />
