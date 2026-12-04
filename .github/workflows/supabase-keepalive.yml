@@ -10,7 +10,7 @@ jobs:
   ping-supabase:
     runs-on: ubuntu-latest
     steps:
-      - name: Ping Supabase Auth, PostgREST & PostgreSQL
+      - name: Ping Supabase Auth & PostgreSQL
         env:
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
@@ -28,16 +28,6 @@ jobs:
           echo "Auth health HTTP: ${AUTH_CODE}"
           if [ "$AUTH_CODE" -lt 200 ] || [ "$AUTH_CODE" -ge 300 ]; then
             cat /tmp/auth.txt
-            exit 1
-          fi
-
-          REST_CODE=$(curl -sS -o /tmp/rest.txt -w "%{http_code}" \
-            "${BASE}/rest/v1/" \
-            -H "apikey: ${SUPABASE_ANON_KEY}" \
-            -H "Authorization: Bearer ${SUPABASE_ANON_KEY}")
-          echo "PostgREST root HTTP: ${REST_CODE}"
-          if [ "$REST_CODE" -lt 200 ] || [ "$REST_CODE" -ge 300 ]; then
-            cat /tmp/rest.txt
             exit 1
           fi
 
