@@ -467,6 +467,29 @@ namespace BIMIssueManager.RegressionTests
                 True(!cleanTracker.HasFailure, "Clean tracker has no failure");
                 Equal(srv, cleanTracker.CurrentWatermarkUtc);
             });
+
+            RunSqlite("Cloud Sync HasRecordedSyncPackage identifies local exports for pre-download dedup", scope =>
+            {
+                scope.Database.Add(new Issue("Revit Cloud Issue", "Test", IssueStatus.Open, IssuePriority.Normal, "Coordinator"));
+                var pkgPath = Path.Combine(scope.Root, "cloud_self_check.bimsync");
+                var sync = Sync(scope.Database);
+                var manifest = sync.ExportPackage(
+                    pkgPath,
+                    SyncExportScope.AllPublished,
+                    null,
+                    null,
+                    includeImages: false,
+                    includeAttachments: false,
+                    includeTombstones: false,
+                    modelDisplayName: Path.GetFileName(scope.ModelKey),
+                    modelKey: scope.ModelKey,
+                    channelId: null,
+                    coordinateMode: CoordinateSystemMode.Shared);
+
+                True(scope.Database.HasRecordedSyncPackage(manifest.PackageId), "Local export PackageId is recorded in SyncHistoryLog");
+                True(!scope.Database.HasRecordedSyncPackage(Guid.NewGuid()), "Random remote PackageId is not recorded locally");
+                True(!scope.Database.HasRecordedSyncPackage(Guid.Empty), "Empty Guid returns false");
+            });
         }
 
         private static OneDriveSyncBinding NewBinding(Guid databaseId, string folder) => new OneDriveSyncBinding

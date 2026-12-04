@@ -54,6 +54,8 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
         private IssueAttachmentService _attachmentService;
         private IssueSyncService _syncService;
         private OneDriveAutoSyncCoordinator _syncCoordinator;
+        private CloudSyncCoordinator _cloudSyncCoordinator;
+        private readonly object _cloudBindingSaveGate = new object();
 
         private QuickViewMode _activeQuickView = QuickViewMode.All;
         private bool _suppressFilterEvents;
@@ -169,6 +171,7 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
 
                 SetInteractiveEnabled(true);
                 InitializeSyncCoordinator();
+                InitializeCloudSyncCoordinator();
                 RefreshIssuesFromDatabase();
             }
             catch (Exception ex)
@@ -195,52 +198,123 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
                 return;
             }
 
-            if (_syncCoordinator == null)
+            if (_syncCoordinator == null && _cloudSyncCoordinator == null)
             {
-                ShowOneDriveChannelDialog();
+                ShowCloudSyncDialog();
                 return;
             }
 
             try
             {
-                var result = _syncCoordinator.SyncNow(false);
-                if (!string.IsNullOrWhiteSpace(result.ErrorMessage))
+                var added = 0;
+                var updated = 0;
+                var deleted = 0;
+                var comments = 0;
+                var images = 0;
+                var attachments = 0;
+                var conflicts = 0;
+                var conflictFiles = new List<string>();
+                var actorHighlights = new List<string>();
+                var errors = new List<string>();
+
+                if (_syncCoordinator != null)
                 {
-                    ShowToast(result.ErrorMessage, isWarning: true);
+                    var oneDriveRes = _syncCoordinator.SyncNow(false);
+                    if (!string.IsNullOrWhiteSpace(oneDriveRes.ErrorMessage))
+                    {
+                        errors.Add(oneDriveRes.ErrorMessage);
+                    }
+                    else
+                    {
+                        added += oneDriveRes.AddedCount;
+                        updated += oneDriveRes.UpdatedCount;
+                        deleted += oneDriveRes.DeletedCount;
+                        comments += oneDriveRes.CommentsAppended;
+                        images += oneDriveRes.ImagesAdded;
+                        attachments += oneDriveRes.AttachmentsAdded;
+                        conflicts += oneDriveRes.ConflictsDeferred;
+                        if (oneDriveRes.PendingConflictFiles != null)
+                        {
+                            conflictFiles.AddRange(oneDriveRes.PendingConflictFiles);
+                        }
+                        if (oneDriveRes.ActorHighlights != null)
+                        {
+                            actorHighlights.AddRange(oneDriveRes.ActorHighlights);
+                        }
+                    }
+                }
+
+                if (_cloudSyncCoordinator != null)
+                {
+                    var cloudRes = _cloudSyncCoordinator.SyncNow(false);
+                    if (!string.IsNullOrWhiteSpace(cloudRes.ErrorMessage))
+                    {
+                        errors.Add(cloudRes.ErrorMessage);
+                    }
+                    else
+                    {
+                        added += cloudRes.AddedCount;
+                        updated += cloudRes.UpdatedCount;
+                        deleted += cloudRes.DeletedCount;
+                        comments += cloudRes.CommentsAppended;
+                        images += cloudRes.ImagesAdded;
+                        attachments += cloudRes.AttachmentsAdded;
+                        conflicts += cloudRes.ConflictsDeferred;
+                        if (cloudRes.ActorHighlights != null)
+                        {
+                            actorHighlights.AddRange(cloudRes.ActorHighlights);
+                        }
+                    }
+                }
+
+                if (errors.Count > 0 && added + updated + deleted + comments + images + attachments == 0)
+                {
+                    var combinedErr = string.Join(Environment.NewLine, errors);
+                    ShowToast(combinedErr, isWarning: true);
                     if (showFeedbackDialog)
                     {
-                        MessageBox.Show(this, result.ErrorMessage, Loc.Get("Revit.PaneTitle"), MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                        MessageBox.Show(this, combinedErr, Loc.Get("Revit.PaneTitle"), MessageBoxButtons.OK, MessageBoxIcon.Warning);
                     }
 
                     return;
                 }
 
-                if (result.AddedCount + result.UpdatedCount + result.DeletedCount + result.CommentsAppended + result.ImagesAdded + result.AttachmentsAdded > 0)
+                if (added + updated + deleted + comments + images + attachments > 0)
                 {
                     RefreshIssuesFromDatabase();
                 }
                 else
                 {
-                    UpdateSyncBadges(_syncCoordinator.Binding, _syncCoordinator.CurrentSnapshot);
+                    RefreshSyncBadges();
                 }
 
-                var conflictSuffix = result.ConflictsDeferred > 0
-                    ? " · " + Loc.Format("Channel.StatusConflicts", result.PendingConflictFiles.Count)
+                var conflictSuffix = conflicts > 0
+                    ? " · " + Loc.Format("Channel.StatusConflicts", Math.Max(conflicts, conflictFiles.Count))
                     : string.Empty;
-                var highlightSuffix = result.ActorHighlights != null && result.ActorHighlights.Count > 0
-                    ? " · " + string.Join(", ", result.ActorHighlights.Take(3))
+                var distinctActors = actorHighlights
+                    .Where(a => !string.IsNullOrWhiteSpace(a))
+                    .Distinct(StringComparer.OrdinalIgnoreCase)
+                    .Take(3)
+                    .ToList();
+                var highlightSuffix = distinctActors.Count > 0
+                    ? " · " + string.Join(", ", distinctActors)
                     : string.Empty;
-                var msg = Loc.Format("Channel.SyncedNotice", result.AddedCount, result.UpdatedCount, result.DeletedCount, conflictSuffix) + highlightSuffix;
-                ShowToast(msg, isWarning: result.ConflictsDeferred > 0);
+                var msg = Loc.Format("Channel.SyncedNotice", added, updated, deleted, conflictSuffix) + highlightSuffix;
+                if (errors.Count > 0)
+                {
+                    msg += Environment.NewLine + string.Join("; ", errors);
+                }
+
+                ShowToast(msg, isWarning: conflicts > 0 || errors.Count > 0);
 
                 if (showFeedbackDialog)
                 {
                     MessageBox.Show(this, msg, Loc.Get("Revit.PaneTitle"), MessageBoxButtons.OK, MessageBoxIcon.Information);
                 }
 
-                if (result.PendingConflictFiles.Count > 0)
+                if (conflictFiles.Count > 0)
                 {
-                    OpenConflictReview(result.PendingConflictFiles[0]);
+                    OpenConflictReview(conflictFiles[0]);
                 }
             }
             catch (Exception ex)
@@ -249,6 +323,34 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
                 if (showFeedbackDialog)
                 {
                     MessageBox.Show(this, ex.Message, Loc.Get("Revit.PaneTitle"), MessageBoxButtons.OK, MessageBoxIcon.Error);
+                }
+            }
+        }
+
+        public void ShowCloudSyncDialog()
+        {
+            if (_database == null || _syncService == null)
+            {
+                MessageBox.Show(this, Loc.Get("Revit.SaveModelHint"), Loc.Get("Revit.PaneTitle"), MessageBoxButtons.OK, MessageBoxIcon.Information);
+                return;
+            }
+
+            using (var dialog = new RevitCloudSyncDialog(
+                _database,
+                _syncService,
+                _modelKey,
+                _modelDisplayName,
+                _cloudSyncCoordinator))
+            {
+                dialog.ShowDialog(FindForm());
+                if (dialog.CloudConfigChanged)
+                {
+                    InitializeCloudSyncCoordinator();
+                }
+
+                if (dialog.DatabaseModified)
+                {
+                    RefreshIssuesFromDatabase();
                 }
             }
         }
@@ -392,8 +494,114 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
             settings.RemoveOneDriveBinding(_database.Owner.DatabaseId, _database.ModelKeyHash);
             Loc.ApplySettings(settings, true);
 
-            UpdateSyncBadges(null, null);
+            RefreshSyncBadges();
             ApplyConnectBannerVisibility();
+        }
+
+        private void InitializeCloudSyncCoordinator()
+        {
+            DisposeCloudSyncCoordinator();
+            if (_database == null || _syncService == null)
+            {
+                RefreshSyncBadges();
+                ApplyConnectBannerVisibility();
+                return;
+            }
+
+            var binding = Loc.GetCurrentSettings().FindCloudSyncBinding(_database.Owner.DatabaseId, _database.ModelKeyHash);
+            if (binding == null
+                || string.IsNullOrWhiteSpace(binding.ApiBaseUrl)
+                || string.IsNullOrWhiteSpace(binding.ProjectId)
+                || string.IsNullOrWhiteSpace(binding.BuildingId)
+                || string.IsNullOrWhiteSpace(binding.Token))
+            {
+                RefreshSyncBadges();
+                ApplyConnectBannerVisibility();
+                return;
+            }
+
+            var coordinator = new CloudSyncCoordinator(
+                _database,
+                _syncService,
+                binding,
+                _modelKey,
+                _modelDisplayName ?? _modelKey,
+                updated =>
+                {
+                    lock (_cloudBindingSaveGate)
+                    {
+                        try
+                        {
+                            var settings = Loc.GetCurrentSettings();
+                            settings.UpsertCloudSyncBinding(updated);
+                            Loc.ApplySettings(settings, true);
+                        }
+                        catch
+                        {
+                        }
+                    }
+                },
+                enableBackgroundTimers: true,
+                sourceHostLabel: "Revit",
+                coordinateMode: _bridge.ActiveCoordinateMode);
+
+            coordinator.StatusChanged += CloudSyncCoordinator_StatusChanged;
+            coordinator.RemoteChangesApplied += CloudSyncCoordinator_RemoteChangesApplied;
+            _cloudSyncCoordinator = coordinator;
+            RefreshSyncBadges();
+            ApplyConnectBannerVisibility();
+        }
+
+        private void DisposeCloudSyncCoordinator()
+        {
+            var coordinator = _cloudSyncCoordinator;
+            _cloudSyncCoordinator = null;
+            if (coordinator == null)
+            {
+                return;
+            }
+
+            coordinator.StatusChanged -= CloudSyncCoordinator_StatusChanged;
+            coordinator.RemoteChangesApplied -= CloudSyncCoordinator_RemoteChangesApplied;
+            try
+            {
+                coordinator.Dispose();
+            }
+            catch
+            {
+            }
+        }
+
+        private void CloudSyncCoordinator_StatusChanged(object sender, ChannelSyncSnapshot snapshot)
+        {
+            InvokeIfRequired(RefreshSyncBadges);
+        }
+
+        private void CloudSyncCoordinator_RemoteChangesApplied(object sender, ChannelSyncRunResult result)
+        {
+            if (!IsHandleCreated && _uiSyncContext == null)
+            {
+                _needsRefreshOnShow = true;
+                return;
+            }
+
+            InvokeIfRequired(() =>
+            {
+                _needsRefreshOnShow = false;
+                RefreshIssuesFromDatabase();
+                if (result != null && result.AddedCount + result.UpdatedCount + result.DeletedCount + result.CommentsAppended > 0)
+                {
+                    var highlightSuffix = result.ActorHighlights != null && result.ActorHighlights.Count > 0
+                        ? " · " + string.Join(", ", result.ActorHighlights.Take(3))
+                        : string.Empty;
+                    ShowToast(Loc.Format(
+                        "CloudSync.SyncedNotice",
+                        result.AddedCount,
+                        result.UpdatedCount,
+                        result.DeletedCount,
+                        string.Empty) + highlightSuffix);
+                }
+            });
         }
 
         private void InitializeSyncCoordinator()
@@ -438,16 +646,13 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
 
             _syncCoordinator.StatusChanged += SyncCoordinator_StatusChanged;
             _syncCoordinator.RemoteChangesApplied += SyncCoordinator_RemoteChangesApplied;
-            UpdateSyncBadges(binding, _syncCoordinator.CurrentSnapshot);
+            RefreshSyncBadges();
             ApplyConnectBannerVisibility();
         }
 
         private void SyncCoordinator_StatusChanged(object sender, ChannelSyncSnapshot snapshot)
         {
-            InvokeIfRequired(() =>
-            {
-                UpdateSyncBadges(_syncCoordinator?.Binding, snapshot);
-            });
+            InvokeIfRequired(RefreshSyncBadges);
         }
 
         private void SyncCoordinator_RemoteChangesApplied(object sender, ChannelSyncRunResult result)
@@ -495,6 +700,7 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
             _sectionBoxIssueId = null;
             UpdateSectionBoxButtonStyle();
             DisposeSyncCoordinator();
+            DisposeCloudSyncCoordinator();
             ClearThumbnailCache();
             _recentActivities = new List<TeamActivityItem>();
             _latestActivityByIssue = new Dictionary<Guid, IssueLatestActivitySummary>();
@@ -1321,6 +1527,7 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
                     issue.RootCause);
                 _database.Update(issue);
                 _syncCoordinator?.MarkLocalDirtyAndSchedulePush();
+                _cloudSyncCoordinator?.MarkLocalDirtyAndSchedulePush();
                 RefreshIssuesFromDatabase();
                 ShowToast(Loc.Format("Revit.StatusUpdatedNotice", issue.DisplayId, Loc.Status(nextStatus)));
             }
@@ -1364,6 +1571,7 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
                 _database.AddComment(issue.Id, body, Loc.ResolveActorName());
                 _replyBox.Text = string.Empty;
                 _syncCoordinator?.MarkLocalDirtyAndSchedulePush();
+                _cloudSyncCoordinator?.MarkLocalDirtyAndSchedulePush();
                 RefreshIssuesFromDatabase();
                 ShowToast(Loc.Format("Revit.ReplyPostedNotice", issue.DisplayId));
             }
@@ -1597,6 +1805,7 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
                 if (form.ImagesAdded)
                 {
                     _syncCoordinator?.MarkLocalDirtyAndSchedulePush();
+                    _cloudSyncCoordinator?.MarkLocalDirtyAndSchedulePush();
                     RefreshIssuesFromDatabase();
                     ShowToast(Loc.Get("Revit.ImagesAddedNotice"));
                 }
@@ -1674,6 +1883,7 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
             var modelKey = _modelKey;
             var imageService = _imageService;
             var syncCoordinator = _syncCoordinator;
+            var cloudSyncCoordinator = _cloudSyncCoordinator;
             _bridge.CaptureActiveViewSnapshot((tempPngPath, error) =>
             {
                 if (IsDisposed || Disposing)
@@ -1700,6 +1910,7 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
                         }
 
                         syncCoordinator?.MarkLocalDirtyAndSchedulePush();
+                        cloudSyncCoordinator?.MarkLocalDirtyAndSchedulePush();
                         RefreshIssuesFromDatabase();
                         ShowToast(Loc.Get("Revit.Capture3DSuccess"));
                     }
@@ -1732,8 +1943,8 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
             var db = _database;
             var imageService = _imageService;
             var syncCoordinator = _syncCoordinator;
+            var cloudSyncCoordinator = _cloudSyncCoordinator;
             var modelKey = _modelKey;
-
             _bridge.CaptureNewIssueContext(context =>
             {
                 if (IsDisposed || Disposing)
@@ -1852,6 +2063,7 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
                             }
 
                             syncCoordinator?.MarkLocalDirtyAndSchedulePush();
+                            cloudSyncCoordinator?.MarkLocalDirtyAndSchedulePush();
                             RefreshIssuesFromDatabase();
                             SelectIssueById(createdIssue.Id);
                             ShowToast(Loc.Format("RevitNew.CreatedToast", createdIssue.DisplayId));
@@ -1942,6 +2154,7 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
                 if (form.AttachmentsChanged)
                 {
                     _syncCoordinator?.MarkLocalDirtyAndSchedulePush();
+                    _cloudSyncCoordinator?.MarkLocalDirtyAndSchedulePush();
                     RefreshIssuesFromDatabase();
                 }
             }
@@ -2173,8 +2386,57 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
             _replyBox.Enabled = enabled && canAttach;
         }
 
+        private void RefreshSyncBadges()
+        {
+            UpdateSyncBadges(_syncCoordinator?.Binding, _syncCoordinator?.CurrentSnapshot);
+        }
+
         private void UpdateSyncBadges(OneDriveSyncBinding binding, ChannelSyncSnapshot snapshot)
         {
+            if (_cloudSyncButton != null)
+            {
+                UiTheme.StyleFilterButton(_cloudSyncButton, _cloudSyncCoordinator != null);
+            }
+
+            if (_cloudSyncCoordinator != null)
+            {
+                var coordMode = binding?.CoordinateMode ?? _bridge.ActiveCoordinateMode;
+                var coordText = coordMode == CoordinateSystemMode.ProjectInternal
+                    ? Loc.Get("Revit.CoordInternalShort")
+                    : Loc.Get("Revit.CoordSharedShort");
+                _coordBadge.SetPill(coordText, UiTheme.BrandDark, UiTheme.BrandSoft);
+
+                var cloudSnap = _cloudSyncCoordinator.CurrentSnapshot;
+                var cloudStatus = cloudSnap?.Status ?? ChannelAutoSyncStatus.Disabled;
+                switch (cloudStatus)
+                {
+                    case ChannelAutoSyncStatus.Syncing:
+                        _syncBadge.SetPill(Loc.Get("Revit.CloudBadgeSyncing"), UiTheme.BrandDark, UiTheme.BrandSoft);
+                        break;
+                    case ChannelAutoSyncStatus.Synced:
+                        var stamp = cloudSnap?.LastSyncedAtUtc.HasValue == true
+                            ? cloudSnap.LastSyncedAtUtc.Value.ToLocalTime().ToString("HH:mm")
+                            : "OK";
+                        _syncBadge.SetPill(Loc.Format("Revit.CloudBadgeSynced", stamp), UiTheme.Success, UiTheme.SuccessSoft);
+                        break;
+                    case ChannelAutoSyncStatus.Conflict:
+                        _syncBadge.SetPill(
+                            Loc.Format("Channel.StatusConflicts", cloudSnap?.PendingConflictFiles?.Count ?? 1),
+                            UiTheme.Danger,
+                            UiTheme.DangerSoft);
+                        break;
+                    case ChannelAutoSyncStatus.Error:
+                        _syncBadge.SetPill(Loc.Get("Revit.CloudBadgeError"), UiTheme.Danger, UiTheme.DangerSoft);
+                        break;
+                    default:
+                        _syncBadge.SetPill(Loc.Get("Revit.CloudBadgeOffline"), UiTheme.Warn, UiTheme.WarnSoft);
+                        break;
+                }
+
+                ArrangeHeaderBadges();
+                return;
+            }
+
             if (binding == null)
             {
                 _coordBadge.SetPill(Loc.Get("Revit.CoordSharedShort"), UiTheme.Ink2, UiTheme.NeutralSoft);
@@ -2183,10 +2445,10 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
                 return;
             }
 
-            var coordText = binding.CoordinateMode == CoordinateSystemMode.ProjectInternal
+            var oneDriveCoord = binding.CoordinateMode == CoordinateSystemMode.ProjectInternal
                 ? Loc.Get("Revit.CoordInternalShort")
                 : Loc.Get("Revit.CoordSharedShort");
-            _coordBadge.SetPill(coordText, UiTheme.BrandDark, UiTheme.BrandSoft);
+            _coordBadge.SetPill(oneDriveCoord, UiTheme.BrandDark, UiTheme.BrandSoft);
 
             var status = snapshot?.Status ?? ChannelAutoSyncStatus.Disabled;
             switch (status)
@@ -2224,10 +2486,10 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
                 return;
             }
 
-            if (_syncCoordinator == null)
+            if (_syncCoordinator == null && _cloudSyncCoordinator == null)
             {
-                _connectBannerLabel.Text = Loc.Get("Revit.ConnectBannerText");
-                _connectBannerButton.Text = Loc.Get("Revit.ConnectBannerButton");
+                _connectBannerLabel.Text = Loc.Get("Revit.ConnectBannerCloudText");
+                _connectBannerButton.Text = Loc.Get("Revit.ConnectBannerCloudButton");
                 _connectBannerButton.Visible = true;
                 _connectBannerPanel.Visible = true;
             }
@@ -2311,13 +2573,14 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
             UpdateAccountBadge();
             if (_newIssueButton != null) _newIssueButton.Text = Loc.Get("RevitNew.Button");
             _syncNowButton.Text = Loc.Get("Revit.SyncNowButton");
+            if (_cloudSyncButton != null) _cloudSyncButton.Text = Loc.Get("Revit.CloudSyncButton");
             _oneDriveButton.Text = Loc.Get("Revit.OneDriveFolderButton");
             UpdateActivityButtonBadge();
             _pushpinsButton.Text = Loc.Get(_bridge.PushpinsVisible ? "Revit.PushpinsOnButton" : "Revit.PushpinsOffButton");
             _pickPinButton.Text = Loc.Get("Revit.PickPinButton");
             _settingsButton.Text = Loc.Get("Revit.SettingsButton");
             _toolbarMoreButton.Text = Loc.Get("Revit.MoreButton");
-            _connectBannerButton.Text = Loc.Get("Revit.ConnectBannerButton");
+            _connectBannerButton.Text = Loc.Get("Revit.ConnectBannerCloudButton");
             if (string.IsNullOrWhiteSpace(_modelKey))
                 _connectBannerLabel.Text = Loc.Get("Revit.SaveModelHint");
             else
@@ -2367,12 +2630,13 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
             SetTip(_syncBadge, "Tip.Revit.SyncBadge");
             SetTip(_newIssueButton, "RevitNew.ButtonTip");
             SetTip(_syncNowButton, "Tip.Revit.SyncNow");
+            SetTip(_cloudSyncButton, "Tip.Revit.CloudSync");
             SetTip(_oneDriveButton, "Tip.Revit.OneDriveFolder");
             SetTip(_pushpinsButton, "Tip.Revit.Pushpins");
             SetTip(_pickPinButton, "Tip.Revit.PickPin");
             SetTip(_settingsButton, "Tip.Revit.Settings");
             SetTip(_toolbarMoreButton, "Tip.Revit.ToolbarMore");
-            SetTip(_connectBannerButton, "Tip.Revit.ConnectBanner");
+            SetTip(_connectBannerButton, "Tip.Revit.ConnectBannerCloud");
 
             SetTip(_quickAllButton, "Tip.Revit.QuickAll");
             SetTip(_quickMineButton, "Tip.Revit.QuickMine");
@@ -2422,7 +2686,7 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
                 return;
             }
 
-            var buttons = new[] { _newIssueButton, _syncNowButton, _oneDriveButton, _pushpinsButton, _pickPinButton, _settingsButton };
+            var buttons = new[] { _newIssueButton, _syncNowButton, _cloudSyncButton, _oneDriveButton, _pushpinsButton, _pickPinButton, _settingsButton };
             ArrangePriorityPlusBar(_toolbarPanel, buttons, _toolbarMoreButton, alwaysKeepMoreVisible: true);
         }
 
@@ -2604,6 +2868,14 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
                     ToolTipText = Loc.Get("Tip.Revit.SyncNow")
                 };
                 _toolbarOverflowMenu.Items.Add(syncItem);
+            }
+
+            if (_cloudSyncButton != null && !_cloudSyncButton.Visible)
+            {
+                _toolbarOverflowMenu.Items.Add(new ToolStripMenuItem(_cloudSyncButton.Text, null, (s, e) => ShowCloudSyncDialog())
+                {
+                    ToolTipText = Loc.Get("Tip.Revit.CloudSync")
+                });
             }
 
             if (!_oneDriveButton.Visible)

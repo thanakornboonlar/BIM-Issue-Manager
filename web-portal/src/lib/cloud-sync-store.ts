@@ -476,9 +476,9 @@ export async function pushCloudSyncPackage(
 
   const nowUtc = new Date().toISOString();
   const packageId = (input.packageId || `pkg-${Date.now()}-${crypto.randomBytes(3).toString("hex")}`).trim();
-  const direction = input.sourceClient === "navisworks" ? "navis_to_web" : "web_to_navis";
+  const direction = input.sourceClient === "web" ? "web_to_navis" : "navis_to_web";
   const logId = `log-${Date.now()}-${crypto.randomBytes(3).toString("hex")}`;
-  const actor = (input.actor || (input.sourceClient === "navisworks" ? "BIM Coordinator" : "Web Modeler")).trim();
+  const actor = (input.actor || (input.sourceClient === "web" ? "Web Modeler" : "BIM Coordinator")).trim();
   const sourceHostApp = (input.sourceHostApp || input.sourceClient).trim();
   const sourceModelName = (input.sourceModelName || "").trim();
   const issueCount = Number(input.issueCount ?? 0) || 0;

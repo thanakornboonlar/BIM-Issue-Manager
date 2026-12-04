@@ -26,12 +26,12 @@ export async function POST(req: NextRequest) {
       projectId?: string;
       buildingId?: string;
       packageId?: string;
-      client?: "web" | "navisworks";
+      client?: "web" | "navisworks" | "revit";
     };
 
     const projectId = (body.projectId || "").trim();
     const buildingId = (body.buildingId || "").trim();
-    const client = body.client === "navisworks" ? "navisworks" : "web";
+    const isDesktopClient = body.client === "navisworks" || body.client === "revit";
 
     if (!projectId || !buildingId) {
       return NextResponse.json(
@@ -41,7 +41,7 @@ export async function POST(req: NextRequest) {
     }
 
     let userId: string | undefined;
-    if (client === "navisworks") {
+    if (isDesktopClient) {
       const rawToken = extractNavisToken(req);
       const verified = await verifyPairingToken(rawToken, projectId, buildingId);
       if (!verified) {

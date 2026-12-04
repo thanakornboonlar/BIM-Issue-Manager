@@ -84,6 +84,9 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
         [DataMember(Name = "buildingId")]
         public string BuildingId { get; set; } = string.Empty;
 
+        [DataMember(Name = "sourceClient", EmitDefaultValue = false)]
+        public string SourceClient { get; set; }
+
         [DataMember(Name = "sourceHostApp")]
         public string SourceHostApp { get; set; } = "Autodesk Navisworks";
 
@@ -203,17 +206,27 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
     }
 
     /// <summary>
-    /// HTTP client for direct Navisworks Desktop <-> Web Portal / Supabase Cloud Sync (/api/cloud-sync/*).
-    /// Targets .NET Framework 4.8 using HttpClient + DataContractJsonSerializer + TLS 1.2.
+    /// HTTP client for direct Desktop (Navisworks / Revit) <-> Web Portal / Supabase Cloud Sync (/api/cloud-sync/*).
+    /// Uses HttpClient + DataContractJsonSerializer + TLS 1.2.
     /// </summary>
     internal static class CloudSyncClient
     {
+#if BIM_REVIT_ADDIN
+        internal const string DefaultClientKind = "revit";
+        internal const string DefaultHostAppName = "Autodesk Revit";
+#else
+        internal const string DefaultClientKind = "navisworks";
+        internal const string DefaultHostAppName = "Autodesk Navisworks";
+#endif
+
         private static readonly HttpClient SharedHttp;
         private static readonly HttpClient SharedTransferHttp;
 
         static CloudSyncClient()
         {
+#if !BIM_REVIT_ADDIN
             ServicePointManager.SecurityProtocol |= SecurityProtocolType.Tls12;
+#endif
             SharedHttp = new HttpClient
             {
                 Timeout = TimeSpan.FromSeconds(30)
@@ -259,7 +272,9 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
             int issueCount,
             int afterCount,
             string summary,
-            string packageId)
+            string packageId,
+            string clientKind = null,
+            string sourceHostApp = null)
         {
             if (binding == null)
             {
@@ -271,9 +286,12 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
                 throw new FileNotFoundException("Cloud sync package not found.", packageFilePath);
             }
 
+            var resolvedClient = string.IsNullOrWhiteSpace(clientKind) ? DefaultClientKind : clientKind.Trim();
+            var resolvedHostApp = string.IsNullOrWhiteSpace(sourceHostApp) ? DefaultHostAppName : sourceHostApp.Trim();
+
             var bytes = File.ReadAllBytes(packageFilePath);
             var resolvedPackageId = (packageId ?? string.Empty).Trim();
-            var presign = TryPresignUpload(binding, resolvedPackageId);
+            var presign = TryPresignUpload(binding, resolvedPackageId, resolvedClient);
 
             string storageProvider = null;
             string storageKey = null;
@@ -322,7 +340,8 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
             {
                 ProjectId = binding.ProjectId,
                 BuildingId = binding.BuildingId,
-                SourceHostApp = "Autodesk Navisworks",
+                SourceClient = resolvedClient,
+                SourceHostApp = resolvedHostApp,
                 SourceModelName = sourceModelName ?? string.Empty,
                 Actor = actor ?? "BIM Coordinator",
                 IssueCount = issueCount,
@@ -360,7 +379,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
             }
         }
 
-        internal static CloudPresignResponseDto TryPresignUpload(CloudSyncBinding binding, string packageId)
+        internal static CloudPresignResponseDto TryPresignUpload(CloudSyncBinding binding, string packageId, string clientKind = null)
         {
             if (binding == null)
             {
@@ -374,7 +393,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
                 ProjectId = binding.ProjectId ?? string.Empty,
                 BuildingId = binding.BuildingId ?? string.Empty,
                 PackageId = packageId ?? string.Empty,
-                Client = "navisworks"
+                Client = string.IsNullOrWhiteSpace(clientKind) ? DefaultClientKind : clientKind.Trim()
             };
             var json = Serialize(reqDto);
 
@@ -439,17 +458,26 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
             return null;
         }
 
-        public static CloudPullResponseDto PullPackages(CloudSyncBinding binding, DateTime? sinceUtc)
+        public static CloudPullResponseDto PullPackages(
+            CloudSyncBinding binding,
+            DateTime? sinceUtc,
+            string clientKind = null,
+            bool includeSelf = true)
         {
             if (binding == null)
             {
                 throw new ArgumentNullException(nameof(binding));
             }
 
+            var resolvedClient = string.IsNullOrWhiteSpace(clientKind) ? DefaultClientKind : clientKind.Trim();
             var baseUrl = CloudSyncBinding.NormalizeApiBaseUrl(binding.ApiBaseUrl);
             var url = baseUrl + "/api/cloud-sync/pull?projectId=" + Uri.EscapeDataString(binding.ProjectId ?? string.Empty)
                 + "&buildingId=" + Uri.EscapeDataString(binding.BuildingId ?? string.Empty)
-                + "&client=navisworks";
+                + "&client=" + Uri.EscapeDataString(resolvedClient);
+            if (includeSelf)
+            {
+                url += "&includeSelf=1";
+            }
             if (sinceUtc.HasValue)
             {
                 url += "&since=" + Uri.EscapeDataString(sinceUtc.Value.ToUniversalTime().ToString("o"));

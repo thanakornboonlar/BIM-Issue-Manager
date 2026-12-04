@@ -27,6 +27,7 @@ export async function POST(req: NextRequest) {
     const body = (await req.json()) as {
       projectId?: string;
       buildingId?: string;
+      sourceClient?: "navisworks" | "revit";
       sourceHostApp?: string;
       sourceModelName?: string;
       actor?: string;
@@ -87,12 +88,20 @@ export async function POST(req: NextRequest) {
       }
     }
 
+    const sourceClient: "navisworks" | "revit" =
+      body.sourceClient === "revit" ||
+      (body.sourceClient !== "navisworks" && /revit/i.test(body.sourceHostApp || ""))
+        ? "revit"
+        : "navisworks";
+
     const res = await pushCloudSyncPackage({
       skipTokenCheck: true,
       projectId,
       buildingId,
-      sourceClient: "navisworks",
-      sourceHostApp: body.sourceHostApp || "Autodesk Navisworks",
+      sourceClient,
+      sourceHostApp:
+        body.sourceHostApp ||
+        (sourceClient === "revit" ? "Autodesk Revit" : "Autodesk Navisworks"),
       sourceModelName: body.sourceModelName || "",
       actor: desktopAuth.verifiedActor,
       issueCount: body.issueCount,

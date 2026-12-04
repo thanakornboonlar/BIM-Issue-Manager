@@ -19,6 +19,7 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
         private Panel _toolbarPanel;
         private Button _newIssueButton;
         private Button _syncNowButton;
+        private Button _cloudSyncButton;
         private Button _oneDriveButton;
         private Button _pushpinsButton;
         private Button _pickPinButton;
@@ -168,9 +169,9 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
             };
             _syncBadge.Click += (s, e) =>
             {
-                if (_syncCoordinator == null)
+                if (_syncCoordinator == null && _cloudSyncCoordinator == null)
                 {
-                    ShowOneDriveChannelDialog();
+                    ShowCloudSyncDialog();
                 }
                 else
                 {
@@ -254,6 +255,14 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
             UiTheme.StyleActionButton(_syncNowButton);
             _syncNowButton.Click += (s, e) => TriggerSyncNow(showFeedbackDialog: false);
 
+            _cloudSyncButton = new Button
+            {
+                Text = Loc.Get("Revit.CloudSyncButton"),
+                UseMnemonic = false
+            };
+            UiTheme.StyleActionButton(_cloudSyncButton);
+            _cloudSyncButton.Click += (s, e) => ShowCloudSyncDialog();
+
             _oneDriveButton = new Button { Text = Loc.Get("Revit.OneDriveFolderButton") };
             UiTheme.StyleActionButton(_oneDriveButton);
             _oneDriveButton.Click += (s, e) => ShowOneDriveChannelDialog();
@@ -278,6 +287,7 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
 
             _toolbarPanel.Controls.Add(_newIssueButton);
             _toolbarPanel.Controls.Add(_syncNowButton);
+            _toolbarPanel.Controls.Add(_cloudSyncButton);
             _toolbarPanel.Controls.Add(_oneDriveButton);
             _toolbarPanel.Controls.Add(_pushpinsButton);
             _toolbarPanel.Controls.Add(_pickPinButton);
@@ -316,12 +326,13 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
 
             _connectBannerButton = new Button
             {
-                Text = Loc.Get("Revit.ConnectBannerButton"),
-                Dock = DockStyle.Fill
+                Text = Loc.Get("Revit.ConnectBannerCloudButton"),
+                Dock = DockStyle.Fill,
+                UseMnemonic = false
             };
             UiTheme.StylePrimaryButton(_connectBannerButton);
             _connectBannerButton.AutoSize = false;
-            _connectBannerButton.Click += (s, e) => ShowOneDriveChannelDialog();
+            _connectBannerButton.Click += (s, e) => ShowCloudSyncDialog();
             btnHost.Controls.Add(_connectBannerButton);
 
             _connectBannerPanel.Controls.Add(_connectBannerLabel);

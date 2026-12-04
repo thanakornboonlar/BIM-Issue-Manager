@@ -26,11 +26,13 @@ export async function GET(req: NextRequest) {
     const includeSelfParam = (req.nextUrl.searchParams.get("includeSelf") || "").trim().toLowerCase();
     const includeSelf = includeSelfParam === "1" || includeSelfParam === "true";
 
+    const isDesktopClient = client === "navisworks" || client === "revit";
+
     if (!projectId || !buildingId) {
       return NextResponse.json({ error: "projectId and buildingId are required." }, { status: 400 });
     }
 
-    if (client === "navisworks") {
+    if (isDesktopClient) {
       const rawToken = extractNavisToken(req);
       const verified = await verifyPairingToken(rawToken, projectId, buildingId);
       if (!verified) {
@@ -50,8 +52,11 @@ export async function GET(req: NextRequest) {
       }
     }
 
-    const excludeClient =
-      client === "navisworks" ? "navisworks" : includeSelf ? undefined : "web";
+    const excludeClient = includeSelf
+      ? undefined
+      : isDesktopClient
+        ? (client as "navisworks" | "revit")
+        : "web";
     const result = await pullCloudSyncPackages({
       projectId,
       buildingId,

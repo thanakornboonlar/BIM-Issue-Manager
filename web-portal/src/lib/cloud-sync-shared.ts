@@ -1,4 +1,4 @@
-export type CloudSyncClientKind = "navisworks" | "web";
+export type CloudSyncClientKind = "navisworks" | "revit" | "web";
 
 export interface CloudSyncTokenPublic {
   id: string;

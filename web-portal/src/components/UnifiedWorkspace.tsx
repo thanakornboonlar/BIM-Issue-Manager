@@ -1428,7 +1428,12 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
             parsedPackages.push({ pkg, parsed });
 
             if (!wasEmpty && (parsed.issues.length > 0 || parsed.deletedIssueIds.length > 0)) {
-              const sourceLabel = pkg.sourceClient === "web" ? "Web Portal" : "Navisworks";
+              const sourceLabel =
+                pkg.sourceClient === "web"
+                  ? "Web Portal"
+                  : pkg.sourceClient === "revit"
+                    ? "Revit"
+                    : "Navisworks";
               for (const inc of parsed.issues.slice(0, 5)) {
                 const isNew = !prevIds.has(inc.id);
                 const latestComment = inc.timeline.find((t) => t.category === "COMMENT");

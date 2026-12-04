@@ -3005,6 +3005,83 @@ test("pullCloudSyncPackages with includeSelf hydrates web and navisworks .bimsyn
   }
 });
 
+test("3-way Cloud Sync supports revit, navisworks, and web clients with includeSelf hydration", async () => {
+  const os = await import("node:os");
+  const tmpDir = fs.mkdtempSync(path.join(os.default.tmpdir(), "bim-3way-cloud-"));
+  try {
+    const revPush = await cloudSyncStore.pushCloudSyncPackage(
+      {
+        skipTokenCheck: true,
+        projectId: "prj-3way",
+        buildingId: "bld-3way",
+        sourceClient: "revit",
+        sourceHostApp: "Autodesk Revit",
+        packageId: "pkg-revit-1",
+        storageProvider: "r2",
+        storageKey: "bimsync-packages/prj-3way/bld-3way/pkg-revit-1.bimsync",
+        byteSize: 2048,
+        issueCount: 5,
+      },
+      { devDir: tmpDir, forceLocal: true }
+    );
+    assert.equal(revPush.ok, true);
+
+    await cloudSyncStore.pushCloudSyncPackage(
+      {
+        skipTokenCheck: true,
+        projectId: "prj-3way",
+        buildingId: "bld-3way",
+        sourceClient: "navisworks",
+        sourceHostApp: "Autodesk Navisworks",
+        packageId: "pkg-nw-1",
+        storageProvider: "r2",
+        storageKey: "bimsync-packages/prj-3way/bld-3way/pkg-nw-1.bimsync",
+        byteSize: 3072,
+        issueCount: 5,
+      },
+      { devDir: tmpDir, forceLocal: true }
+    );
+
+    await cloudSyncStore.pushCloudSyncPackage(
+      {
+        skipTokenCheck: true,
+        projectId: "prj-3way",
+        buildingId: "bld-3way",
+        sourceClient: "web",
+        packageId: "pkg-web-1",
+        storageProvider: "r2",
+        storageKey: "bimsync-packages/prj-3way/bld-3way/pkg-web-1.bimsync",
+        byteSize: 4096,
+        issueCount: 5,
+      },
+      { devDir: tmpDir, forceLocal: true }
+    );
+
+    // Revit with includeSelf (excludeClient: undefined) receives Web + Navisworks + Revit logs
+    const revitPull = await cloudSyncStore.pullCloudSyncPackages(
+      { projectId: "prj-3way", buildingId: "bld-3way", excludeClient: undefined },
+      { devDir: tmpDir, forceLocal: true }
+    );
+    assert.deepEqual(
+      revitPull.packages.map((p) => p.packageId),
+      ["pkg-revit-1", "pkg-nw-1", "pkg-web-1"]
+    );
+    assert.equal(revitPull.logs.some((l) => l.sourceHostApp === "Autodesk Revit" && l.direction === "navis_to_web"), true);
+
+    // Check API routes support revit desktop client
+    for (const routeRel of [
+      "src/app/api/cloud-sync/presign/route.ts",
+      "src/app/api/cloud-sync/push/route.ts",
+      "src/app/api/cloud-sync/pull/route.ts",
+    ]) {
+      const src = fs.readFileSync(path.join(rootDir, routeRel), "utf8");
+      assert.equal(src.includes("revit"), true, `${routeRel} should support revit`);
+    }
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
 
 
 

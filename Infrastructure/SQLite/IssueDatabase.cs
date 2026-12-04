@@ -700,6 +700,20 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
             return command.ExecuteScalar() != null;
         }
 
+        internal bool HasRecordedSyncPackage(Guid package)
+        {
+            if (package == Guid.Empty)
+            {
+                return false;
+            }
+
+            using var connection = OpenConnection();
+            using var command = connection.CreateCommand();
+            command.CommandText = "SELECT 1 FROM SyncHistoryLog WHERE PackageId = @PackageId AND Direction IN ('Export', 'Import') LIMIT 1;";
+            command.Parameters.AddWithValue("@PackageId", package.ToString("D"));
+            return command.ExecuteScalar() != null;
+        }
+
         internal void VerifyBcfTopic(Guid topic, string digest, bool register) =>
             VerifyDigest("BcfTopics", topic, digest, register, "BCF topic identity conflict for " + topic);
 

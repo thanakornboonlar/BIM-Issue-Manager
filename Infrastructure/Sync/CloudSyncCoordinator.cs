@@ -20,6 +20,8 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
         private readonly CloudSyncBinding _binding;
         private readonly string _modelKey;
         private readonly string _modelDisplayName;
+        private readonly string _sourceHostLabel;
+        private readonly CoordinateSystemMode _coordinateMode;
         private readonly Action<CloudSyncBinding> _persistBinding;
         private readonly object _syncGate = new object();
         private readonly System.Threading.Timer _pushDebounceTimer;
@@ -59,13 +61,21 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
             string modelKey,
             string modelDisplayName,
             Action<CloudSyncBinding> persistBinding = null,
-            bool enableBackgroundTimers = true)
+            bool enableBackgroundTimers = true,
+            string sourceHostLabel = null,
+            CoordinateSystemMode coordinateMode = CoordinateSystemMode.Shared)
         {
             _database = database ?? throw new ArgumentNullException(nameof(database));
             _syncService = syncService ?? throw new ArgumentNullException(nameof(syncService));
             _binding = (binding ?? throw new ArgumentNullException(nameof(binding))).Clone();
             _modelKey = modelKey ?? string.Empty;
             _modelDisplayName = modelDisplayName ?? string.Empty;
+#if BIM_REVIT_ADDIN
+            _sourceHostLabel = string.IsNullOrWhiteSpace(sourceHostLabel) ? "Revit" : sourceHostLabel.Trim();
+#else
+            _sourceHostLabel = string.IsNullOrWhiteSpace(sourceHostLabel) ? "Navisworks" : sourceHostLabel.Trim();
+#endif
+            _coordinateMode = coordinateMode;
             _persistBinding = persistBinding;
 
             if (!_binding.LastPushWatermarkUtc.HasValue)
@@ -173,6 +183,13 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
                 {
                     var pkg = entry.Package;
                     var pkgId = string.IsNullOrWhiteSpace(pkg.PackageId) ? "#" + entry.Index : pkg.PackageId;
+
+                    // Pre-download dedup: skip packages already exported or imported by this local database
+                    if (Guid.TryParse(pkg.PackageId, out var parsedPkgId) && _database.HasRecordedSyncPackage(parsedPkgId))
+                    {
+                        watermarkTracker.RecordSuccess(entry.CreatedUtc);
+                        continue;
+                    }
 
                     if (string.IsNullOrWhiteSpace(pkg.DownloadUrl) && string.IsNullOrWhiteSpace(pkg.PackageBase64))
                     {
@@ -292,7 +309,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
                             modelDisplayName: _modelDisplayName,
                             modelKey: _modelKey,
                             channelId: null,
-                            coordinateMode: CoordinateSystemMode.Shared);
+                            coordinateMode: _coordinateMode);
 
                         var hasPayload = forceFullPush
                             || !_binding.LastPushWatermarkUtc.HasValue
@@ -306,8 +323,9 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
                             var actor = Loc.ResolveActorName();
                             var summary = string.Format(
                                 CultureInfo.InvariantCulture,
-                                "{0} issue(s) synced from Navisworks ({1})",
+                                "{0} issue(s) synced from {1} ({2})",
                                 manifest.Issues.Count,
+                                _sourceHostLabel,
                                 actor);
 
                             CloudSyncClient.PushPackage(
