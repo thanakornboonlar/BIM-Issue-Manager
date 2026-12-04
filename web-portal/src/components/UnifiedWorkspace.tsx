@@ -5,17 +5,29 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { DEFAULT_ORIGIN_OFFSET } from "@/lib/coord-3d";
 import { exportBimsyncArchive } from "@/lib/bimsync-exporter";
 import { parseBimsyncArchive, type ParsedBimsyncPackage } from "@/lib/bimsync-parser";
+import {
+  clearAllCachedBuildingIssues,
+  computeBuildingIssueSummary,
+  isBuildingSummaryFresh,
+  loadAllCachedBuildingRecords,
+  loadCachedBuildingIssues,
+  mapWithConcurrency,
+  saveCachedBuildingIssues,
+} from "@/lib/building-issue-cache";
 import { clearAllCachedFrags, listCachedFrags } from "@/lib/frag-cache";
 import type { IfcPreflightResult } from "@/lib/ifc-preflight";
 import { evaluateWizardGates } from "@/lib/setup-wizard-logic";
 import type { BuildingMetadataPatch } from "@/lib/cloud-workspace-store";
 import { uploadFileToPresignedUrl, type CloudUploadProgress } from "@/lib/r2-client-upload";
 import {
+  Ban,
   Box,
   CheckCircle2,
   ChevronLeft,
   ChevronRight,
+  Clock,
   Compass,
+  Copy,
   Eye,
   FileText,
   Layers,
@@ -24,6 +36,7 @@ import {
   RefreshCw,
   RotateCcw,
   Settings,
+  ShieldOff,
   User,
   Users,
   X,
@@ -48,6 +61,7 @@ import {
 } from "@/lib/issue-permissions";
 import type {
   BimIssueModel,
+  BuildingIssueSummary,
   BuildingWorkspace,
   FederatedModelEntry,
   FloorModel,
@@ -76,12 +90,15 @@ import {
   ProjectMembersModal,
   type MemberProfileUpdateInput,
   type MemberProfileUpdateResult,
+  type MemberSuspensionChangeInput,
+  type MemberSuspensionChangeResult,
 } from "./ProjectMembersModal";
 import { UserProfileModal } from "./UserProfileModal";
 import { createBrowserSupabase } from "@/lib/supabase";
 import {
   AVATAR_TONE_HEX,
   BUILTIN_SUPER_ADMIN_EMAILS,
+  canChangeMemberSuspension,
   canCreateProject,
   canDeleteProject,
   canEditProjectContent,
@@ -100,6 +117,7 @@ import {
   upsertTeamMemberProfile,
   type AuthUserSession,
   type GuestShareLinkRecord,
+  type MemberSuspendScope,
   type ProjectMemberRecord,
   type ProjectRole,
 } from "@/lib/auth-rbac";
@@ -204,10 +222,13 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
   const [lastCloudPushUtc, setLastCloudPushUtc] = useState<string | null>(null);
   const [cloudSyncBusy, setCloudSyncBusy] = useState(false);
   const seenCloudPackageIdsRef = useRef<Set<string>>(new Set());
+  const lastPullUtcByBuildingRef = useRef<Map<string, string>>(new Map());
   const cloudPullInFlightSetRef = useRef<Set<string>>(new Set());
   const hydratedCloudBuildingIdsRef = useRef<Set<string>>(new Set());
   const cloudModelsInFlightRef = useRef(false);
   const cloudWorkspaceInFlightRef = useRef(false);
+  const authUserRef = useRef<AuthUserSession | null>(null);
+  const projectMembersRef = useRef<ProjectMemberRecord[]>([]);
   const initialUrlParamsRef = useRef<{
     project?: string | null;
     building?: string | null;
@@ -365,16 +386,30 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
       .catch(() => {});
   }, []);
 
+  useEffect(() => {
+    authUserRef.current = authUser;
+  }, [authUser]);
+
+  useEffect(() => {
+    projectMembersRef.current = projectMembers;
+  }, [projectMembers]);
+
   const loadCloudWorkspaceNow = useCallback(
-    async (tokenOverride?: string | null) => {
-      if (cloudWorkspaceInFlightRef.current) return;
+    async (
+      tokenOverride?: string | null,
+      options?: { includeProfiles?: boolean }
+    ) => {
+      if (cloudWorkspaceInFlightRef.current && !options?.includeProfiles) return;
       const tok = tokenOverride ?? authAccessTokenRef.current;
       if (supabaseReady && !tok) return;
 
       cloudWorkspaceInFlightRef.current = true;
       setCloudWorkspaceStatus("loading");
       try {
-        const res = await fetch("/api/projects", {
+        const projectsUrl = options?.includeProfiles
+          ? "/api/projects?includeProfiles=1"
+          : "/api/projects";
+        const res = await fetch(projectsUrl, {
           cache: "no-store",
           headers: tok ? { Authorization: `Bearer ${tok}` } : undefined,
         });
@@ -416,10 +451,21 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
             buildings: np.buildings.map((nb) => {
               const prevBld = prevBldMap.get(nb.id);
               if (!prevBld) return nb;
+              const serverLatestId = nb.latestCloudPackageId ?? nb.issueSummary?.lastPackageId ?? null;
+              const prevLatestId = prevBld.latestCloudPackageId ?? prevBld.issueSummary?.lastPackageId ?? null;
+              const keepPrevIssues = prevBld.issues.length > 0;
               return {
                 ...nb,
-                issues: prevBld.issues.length > 0 ? prevBld.issues : nb.issues,
+                issues: keepPrevIssues ? prevBld.issues : nb.issues,
                 lastSync: prevBld.lastSync ?? nb.lastSync,
+                issueSummary:
+                  nb.issueSummary ??
+                  (keepPrevIssues && (!serverLatestId || serverLatestId === prevLatestId)
+                    ? prevBld.issueSummary ?? computeBuildingIssueSummary(prevBld.issues)
+                    : prevBld.issueSummary ?? null),
+                latestCloudPackageId: nb.latestCloudPackageId ?? prevBld.latestCloudPackageId ?? null,
+                latestCloudPackageIssueCount:
+                  nb.latestCloudPackageIssueCount ?? prevBld.latestCloudPackageIssueCount ?? 0,
                 isImportedCoordinateMode:
                   prevBld.isImportedCoordinateMode || nb.isImportedCoordinateMode,
                 federatedModels:
@@ -443,6 +489,47 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
             }),
           }));
         });
+
+        // Fast Level 2 IndexedDB hydration: restore cached per-building issues & watermarks immediately
+        const allBuildingIds = incomingProjects.flatMap((p) => p.buildings.map((b) => b.id));
+        if (allBuildingIds.length > 0) {
+          void loadAllCachedBuildingRecords(allBuildingIds)
+            .then((cachedMap) => {
+              if (cachedMap.size === 0) return;
+              for (const [bId, rec] of cachedMap.entries()) {
+                if (rec.lastPullUtc && !lastPullUtcByBuildingRef.current.has(bId)) {
+                  lastPullUtcByBuildingRef.current.set(bId, rec.lastPullUtc);
+                }
+                for (const pid of rec.seenPackageIds) {
+                  seenCloudPackageIdsRef.current.add(pid);
+                }
+              }
+              setProjects((prev) => {
+                let anyApplied = false;
+                const next = prev.map((proj) => {
+                  let projChanged = false;
+                  const nextBlds = proj.buildings.map((bld) => {
+                    if (bld.issues.length > 0) return bld;
+                    const rec = cachedMap.get(bld.id);
+                    if (!rec || rec.issues.length === 0) return bld;
+                    projChanged = true;
+                    anyApplied = true;
+                    return {
+                      ...bld,
+                      issues: rec.issues,
+                      lastSync: bld.lastSync ?? rec.lastSync,
+                      issueSummary: bld.issueSummary ?? rec.issueSummary,
+                      isImportedCoordinateMode:
+                        bld.rooms.length === 0 || bld.isImportedCoordinateMode,
+                    };
+                  });
+                  return projChanged ? { ...proj, buildings: nextBlds } : proj;
+                });
+                return anyApplied ? next : prev;
+              });
+            })
+            .catch(() => {});
+        }
 
         if (Array.isArray(data.projectMembers)) {
           setProjectMembers(data.projectMembers);
@@ -492,11 +579,15 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
   const handleClear3dCacheOnly = useCallback(async () => {
     setLocalDbMenuOpen(false);
     await clearAllCachedFrags();
+    await clearAllCachedBuildingIssues();
+    lastPullUtcByBuildingRef.current.clear();
+    seenCloudPackageIdsRef.current.clear();
+    hydratedCloudBuildingIdsRef.current.clear();
     setCachedModelCount(0);
     showActionToast(
       lang === "th"
-        ? "ล้างแคชโมเดล 3D ในเครื่องเรียบร้อย (ข้อมูลบน Cloud ยังอยู่ครบ)"
-        : "Cleared local 3D model cache (Cloud data unchanged)"
+        ? "ล้างแคชโมเดล 3D และแคช Issue ในเครื่องเรียบร้อย (ข้อมูลบน Cloud ยังอยู่ครบ)"
+        : "Cleared local 3D model and issue cache (Cloud data unchanged)"
     );
   }, [lang, showActionToast]);
 
@@ -553,6 +644,12 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
               email: string;
               role: ProjectRole;
               user_id?: string | null;
+              is_suspended?: boolean | null;
+              suspended_at_utc?: string | null;
+              suspended_reason?: string | null;
+              suspended_by?: string | null;
+              last_seen_at_utc?: string | null;
+              last_seen_client?: string | null;
             }>;
           };
           if (!cancelled && data.user) {
@@ -575,6 +672,13 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
                   role: m.role,
                   status: m.user_id ? "Active" : "Invited",
                   userId: m.user_id ?? null,
+                  isSuspended: Boolean(m.is_suspended),
+                  suspendScope: m.is_suspended ? "project" : "none",
+                  suspendedAtUtc: m.suspended_at_utc ?? null,
+                  suspendedReason: m.suspended_reason ?? "",
+                  suspendedBy: m.suspended_by ?? "",
+                  lastSeenAtUtc: m.last_seen_at_utc ?? null,
+                  lastSeenClient: m.last_seen_client ?? "",
                 }))
               );
             }
@@ -636,6 +740,54 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
     }
   }, [supabaseReady, authUser, isReadOnly, loadCloudWorkspaceNow]);
 
+  // Lazy-load full Auth Admin member profiles & global ban flags only when ProjectMembersModal opens
+  useEffect(() => {
+    if (!membersModalOpen || !supabaseReady || isReadOnly) return;
+    if (!authAccessTokenRef.current) return;
+    void loadCloudWorkspaceNow(undefined, { includeProfiles: true });
+  }, [membersModalOpen, supabaseReady, isReadOnly, loadCloudWorkspaceNow]);
+
+  // Send lightweight Web Presence Heartbeat every 90s while tab is visible (for 5-min Online indicator)
+  useEffect(() => {
+    if (isReadOnly || !supabaseReady || !authUser || !authAccessToken || authUser.accountSuspended) {
+      return;
+    }
+
+    const detectClientLabel = () => {
+      if (typeof navigator === "undefined") return "Web";
+      const ua = navigator.userAgent || "";
+      if (/iPad|Macintosh.*Mobile/i.test(ua)) return "Web (iPad)";
+      if (/iPhone|Android.*Mobile/i.test(ua)) return "Web (Mobile)";
+      return "Web";
+    };
+
+    const sendHeartbeat = () => {
+      if (typeof document !== "undefined" && document.visibilityState === "hidden") return;
+      const tok = authAccessTokenRef.current;
+      if (!tok) return;
+      void fetch("/api/auth/heartbeat", {
+        method: "POST",
+        cache: "no-store",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${tok}`,
+        },
+        body: JSON.stringify({ client: detectClientLabel() }),
+      }).catch(() => {});
+    };
+
+    sendHeartbeat();
+    const timer = setInterval(sendHeartbeat, 90_000);
+    const onVisible = () => {
+      if (document.visibilityState === "visible") sendHeartbeat();
+    };
+    document.addEventListener("visibilitychange", onVisible);
+    return () => {
+      clearInterval(timer);
+      document.removeEventListener("visibilitychange", onVisible);
+    };
+  }, [isReadOnly, supabaseReady, authUser, authAccessToken]);
+
   const isTH = lang === "th";
 
   const updateProject = useCallback((projId: string, updater: (p: ProjectWorkspace) => ProjectWorkspace) => {
@@ -686,6 +838,31 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
       setActiveBuildingId("");
       setViewLevel("buildings");
       return;
+    }
+    if (b.issues.length === 0) {
+      void loadCachedBuildingIssues(b.id)
+        .then((rec) => {
+          if (!rec || rec.issues.length === 0) return;
+          if (rec.lastPullUtc && !lastPullUtcByBuildingRef.current.has(b.id)) {
+            lastPullUtcByBuildingRef.current.set(b.id, rec.lastPullUtc);
+          }
+          for (const pid of rec.seenPackageIds) {
+            seenCloudPackageIdsRef.current.add(pid);
+          }
+          updateBuilding(p.id, b.id, (curBld) => {
+            if (curBld.issues.length > 0) return curBld;
+            return {
+              ...curBld,
+              issues: rec.issues,
+              lastSync: curBld.lastSync ?? rec.lastSync,
+              issueSummary: curBld.issueSummary ?? rec.issueSummary,
+              isImportedCoordinateMode:
+                curBld.rooms.length === 0 || curBld.isImportedCoordinateMode,
+            };
+          });
+          setSelectedIssueId((cur) => cur || rec.issues[0]?.id || "");
+        })
+        .catch(() => {});
     }
     const gates = evaluateWizardGates(b);
     setActiveProjectId(p.id);
@@ -1136,6 +1313,43 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
           (sum, iss) => sum + iss.images.filter((im) => im.imageRole === "After").length,
           0
         );
+        const pushedModelName =
+          b.lastSync?.sourceModelName || `${p.projectCode}_${b.buildingCode}`;
+        const pushedSummary = computeBuildingIssueSummary(b.issues, {
+          sourceModelName: pushedModelName,
+          sourceHostApp: "BIMUnifiedWebPortal",
+        });
+
+        const recordSuccessfulPush = (finalPkgId?: string) => {
+          const nowPushUtc = new Date().toISOString();
+          if (finalPkgId) {
+            seenCloudPackageIdsRef.current.add(finalPkgId);
+          }
+          lastPullUtcByBuildingRef.current.set(b.id, nowPushUtc);
+          const nextSummary: BuildingIssueSummary = {
+            ...pushedSummary,
+            ...(finalPkgId ? { lastPackageId: finalPkgId } : {}),
+            lastSyncUtc: nowPushUtc,
+          };
+          updateBuilding(p.id, b.id, (curBld) => ({
+            ...curBld,
+            issueSummary: nextSummary,
+            ...(finalPkgId ? { latestCloudPackageId: finalPkgId } : {}),
+          }));
+          void saveCachedBuildingIssues({
+            schemaVersion: 1,
+            projectId: p.id,
+            buildingId: b.id,
+            savedAtUtc: nowPushUtc,
+            lastPullUtc: nowPushUtc,
+            seenPackageIds: Array.from(seenCloudPackageIdsRef.current),
+            issues: b.issues,
+            lastSync: b.lastSync,
+            teamMembers: p.teamMembers,
+            issueSummary: nextSummary,
+          });
+          setLastCloudPushUtc(nowPushUtc);
+        };
 
         let pushedViaR2 = false;
         let presignedPackageId: string | undefined;
@@ -1200,7 +1414,7 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
                     projectId: p.id,
                     buildingId: b.id,
                     packageId: preData.packageId,
-                    sourceModelName: b.lastSync?.sourceModelName || `${p.projectCode}_${b.buildingCode}`,
+                    sourceModelName: pushedModelName,
                     actor: authUser?.displayName || "Web Modeler",
                     issueCount: b.issues.length,
                     afterCount,
@@ -1211,6 +1425,7 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
                     storageKey: preData.storageKey,
                     uploadReceipt: preData.uploadReceipt,
                     byteSize: bytes.byteLength,
+                    issueSummary: pushedSummary,
                   }),
                 });
                 if (commitRes.ok) {
@@ -1218,11 +1433,8 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
                     packageId?: string;
                   };
                   const committedPkgId = commitData.packageId || preData.packageId;
-                  if (committedPkgId) {
-                    seenCloudPackageIdsRef.current.add(committedPkgId);
-                  }
                   pushedViaR2 = true;
-                  setLastCloudPushUtc(new Date().toISOString());
+                  recordSuccessfulPush(committedPkgId);
                 } else {
                   const errBody = (await commitRes.json().catch(() => ({}))) as { error?: string };
                   const errMsg =
@@ -1290,7 +1502,7 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
               projectId: p.id,
               buildingId: b.id,
               packageId: presignedPackageId,
-              sourceModelName: b.lastSync?.sourceModelName || `${p.projectCode}_${b.buildingCode}`,
+              sourceModelName: pushedModelName,
               actor: authUser?.displayName || "Web Modeler",
               issueCount: b.issues.length,
               afterCount,
@@ -1298,15 +1510,13 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
                 summaryOverride ||
                 `Web Portal update (${b.issues.length} issue(s)) by ${authUser?.displayName || "Web Modeler"}`,
               packageBase64: bytesToBase64Browser(bytes),
+              issueSummary: pushedSummary,
             }),
           });
           if (res.ok) {
             const inlineData = (await res.json().catch(() => ({}))) as { packageId?: string };
             const inlinePkgId = inlineData.packageId || presignedPackageId;
-            if (inlinePkgId) {
-              seenCloudPackageIdsRef.current.add(inlinePkgId);
-            }
-            setLastCloudPushUtc(new Date().toISOString());
+            recordSuccessfulPush(inlinePkgId);
           } else {
             const errBody = (await res.json().catch(() => ({}))) as { error?: string };
             const errMsg =
@@ -1335,14 +1545,14 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
         setCloudSyncBusy(false);
       }
     },
-    [activeProject, activeBuilding, effectiveReadOnly, authUser, lang]
+    [activeProject, activeBuilding, effectiveReadOnly, authUser, lang, updateBuilding]
   );
 
   const pullCloudUpdatesForBuilding = useCallback(
     async (
       p: ProjectWorkspace,
       b: BuildingWorkspace,
-      { silent = false }: { silent?: boolean } = {}
+      { silent = false, forceFull = false }: { silent?: boolean; forceFull?: boolean } = {}
     ) => {
       if (!p || !b || cloudPullInFlightSetRef.current.has(b.id)) return;
       cloudPullInFlightSetRef.current.add(b.id);
@@ -1352,11 +1562,16 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
         setCloudSyncBusy(true);
       }
       try {
+        const cachedSince = !forceFull ? lastPullUtcByBuildingRef.current.get(b.id) : undefined;
+        const canUseIncrementalSince = Boolean(
+          cachedSince && (b.issues.length > 0 || seenCloudPackageIdsRef.current.size > 0)
+        );
         const sp = new URLSearchParams({
           projectId: p.id,
           buildingId: b.id,
           client: "web",
           includeSelf: "1",
+          ...(canUseIncrementalSince && cachedSince ? { since: cachedSince } : {}),
         });
         const res = await fetch(`/api/cloud-sync/pull?${sp.toString()}`, {
           cache: "no-store",
@@ -1376,7 +1591,12 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
         if (!silent || unseen.length > 0) {
           setLastCloudPullUtc(data.serverTimeUtc || new Date().toISOString());
         }
-        if (unseen.length === 0) return;
+        if (unseen.length === 0) {
+          if (b.issues.length > 0 && data.serverTimeUtc) {
+            lastPullUtcByBuildingRef.current.set(b.id, data.serverTimeUtc);
+          }
+          return;
+        }
 
         if (!showedBusy) {
           showedBusy = true;
@@ -1398,86 +1618,126 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
           isMention?: boolean;
         }> = [];
 
-        for (const pkg of unseen) {
+        let firstDlError: string | null = null;
+        const downloadedResults = await mapWithConcurrency(unseen, 5, async (pkg) => {
           let bytes: Uint8Array | null = null;
           if (pkg.downloadUrl) {
             try {
               const dlRes = await fetch(pkg.downloadUrl);
               if (!dlRes.ok) {
-                if (!silent || wasEmpty) {
-                  setSyncError(
-                    isTH
-                      ? `ดาวน์โหลดแพ็กเกจ .bimsync จาก Cloudflare R2 ไม่สำเร็จ (HTTP ${dlRes.status} — ตรวจสอบ CORS หรือการเชื่อมต่อ)`
-                      : `Failed to download .bimsync package from Cloudflare R2 (HTTP ${dlRes.status}).`
-                  );
+                if (!firstDlError) {
+                  firstDlError = isTH
+                    ? `ดาวน์โหลดแพ็กเกจ .bimsync จาก Cloudflare R2 ไม่สำเร็จ (HTTP ${dlRes.status} — ตรวจสอบ CORS หรือการเชื่อมต่อ)`
+                    : `Failed to download .bimsync package from Cloudflare R2 (HTTP ${dlRes.status}).`;
                 }
-                continue;
+                return null;
               }
               bytes = new Uint8Array(await dlRes.arrayBuffer());
             } catch {
-              if (!silent || wasEmpty) {
-                setSyncError(
-                  isTH
-                    ? "ดาวน์โหลดแพ็กเกจ .bimsync จาก Cloudflare R2 ไม่สำเร็จ (ตรวจสอบ CORS หรือการเชื่อมต่อ)"
-                    : "Failed to download .bimsync package from Cloudflare R2 (check CORS or network)."
-                );
+              if (!firstDlError) {
+                firstDlError = isTH
+                  ? "ดาวน์โหลดแพ็กเกจ .bimsync จาก Cloudflare R2 ไม่สำเร็จ (ตรวจสอบ CORS หรือการเชื่อมต่อ)"
+                  : "Failed to download .bimsync package from Cloudflare R2 (check CORS or network).";
               }
-              continue;
+              return null;
             }
           }
           if (!bytes && pkg.packageBase64) {
             bytes = base64ToBytesBrowser(pkg.packageBase64);
           }
-          if (!bytes) continue;
+          if (!bytes) return null;
 
           try {
             const parsed = await parseBimsyncArchive(bytes, b.floors, b.rooms, true);
-            seenCloudPackageIdsRef.current.add(pkg.packageId);
-            parsedPackages.push({ pkg, parsed });
-
-            if (!wasEmpty && (parsed.issues.length > 0 || parsed.deletedIssueIds.length > 0)) {
-              const sourceLabel =
-                pkg.sourceClient === "web"
-                  ? "Web Portal"
-                  : pkg.sourceClient === "revit"
-                    ? "Revit"
-                    : "Navisworks";
-              for (const inc of parsed.issues.slice(0, 5)) {
-                const isNew = !prevIds.has(inc.id);
-                const latestComment = inc.timeline.find((t) => t.category === "COMMENT");
-                const isMention = Boolean(
-                  latestComment?.commentBody &&
-                    detectMentionMatch(latestComment.commentBody, userIdentityTokens)
-                );
-                newNotifs.push({
-                  id: `notif-${pkg.packageId}-${inc.id}`,
-                  issueId: inc.id,
-                  displayId: inc.displayId || inc.id.slice(0, 8),
-                  title: inc.title,
-                  summary:
-                    isMention && latestComment?.commentBody
-                      ? `@Mention: ${latestComment.commentBody}`
-                      : isNew
-                        ? isTH
-                          ? `🆕 ประเด็นใหม่จาก ${sourceLabel} (${pkg.actor || "Coordinator"})`
-                          : `🆕 New issue from ${sourceLabel} (${pkg.actor || "Coordinator"})`
-                        : isTH
-                          ? `🔄 อัปเดตจาก ${sourceLabel} · สถานะ ${inc.status}`
-                          : `🔄 Updated from ${sourceLabel} · Status ${inc.status}`,
-                  actor: pkg.actor || "Coordinator",
-                  occurredAtUtc: pkg.createdAtUtc,
-                  unread: true,
-                  isMention,
-                });
-              }
-              prevIds = new Set([...prevIds, ...parsed.issues.map((x) => x.id)]);
-            }
+            return { pkg, parsed };
           } catch {
-            // ignore malformed individual package
+            return null;
+          }
+        });
+
+        if (firstDlError && (!silent || wasEmpty)) {
+          setSyncError(firstDlError);
+        }
+
+        for (const entry of downloadedResults) {
+          if (!entry) continue;
+          const { pkg, parsed } = entry;
+          seenCloudPackageIdsRef.current.add(pkg.packageId);
+          parsedPackages.push({ pkg, parsed });
+
+          if (!wasEmpty && (parsed.issues.length > 0 || parsed.deletedIssueIds.length > 0)) {
+            const sourceLabel =
+              pkg.sourceClient === "web"
+                ? "Web Portal"
+                : pkg.sourceClient === "revit"
+                  ? "Revit"
+                  : "Navisworks";
+            for (const inc of parsed.issues.slice(0, 5)) {
+              const isNew = !prevIds.has(inc.id);
+              const latestComment = inc.timeline.find((t) => t.category === "COMMENT");
+              const isMention = Boolean(
+                latestComment?.commentBody &&
+                  detectMentionMatch(latestComment.commentBody, userIdentityTokens)
+              );
+              newNotifs.push({
+                id: `notif-${pkg.packageId}-${inc.id}`,
+                issueId: inc.id,
+                displayId: inc.displayId || inc.id.slice(0, 8),
+                title: inc.title,
+                summary:
+                  isMention && latestComment?.commentBody
+                    ? `@Mention: ${latestComment.commentBody}`
+                    : isNew
+                      ? isTH
+                        ? `🆕 ประเด็นใหม่จาก ${sourceLabel} (${pkg.actor || "Coordinator"})`
+                        : `🆕 New issue from ${sourceLabel} (${pkg.actor || "Coordinator"})`
+                      : isTH
+                        ? `🔄 อัปเดตจาก ${sourceLabel} · สถานะ ${inc.status}`
+                        : `🔄 Updated from ${sourceLabel} · Status ${inc.status}`,
+                actor: pkg.actor || "Coordinator",
+                occurredAtUtc: pkg.createdAtUtc,
+                unread: true,
+                isMention,
+              });
+            }
+            prevIds = new Set([...prevIds, ...parsed.issues.map((x) => x.id)]);
           }
         }
 
         if (parsedPackages.length > 0) {
+          const latestParsedPkg = parsedPackages[parsedPackages.length - 1].pkg;
+          const nextPullUtc =
+            latestParsedPkg.createdAtUtc || data.serverTimeUtc || new Date().toISOString();
+          lastPullUtcByBuildingRef.current.set(b.id, nextPullUtc);
+
+          let computedMergedIssues = b.issues;
+          let computedLatestSync = b.lastSync;
+          let computedTeamMembers = p.teamMembers;
+          for (const { parsed } of parsedPackages) {
+            if (parsed.issues.length > 0 || parsed.deletedIssueIds.length > 0) {
+              computedMergedIssues = mergeImportedIssues(
+                computedMergedIssues,
+                parsed.issues,
+                parsed.deletedIssueIds
+              );
+            }
+            if (parsed.teamMembers.length > 0) {
+              computedTeamMembers = parsed.teamMembers;
+            }
+            computedLatestSync = parsed.summary;
+          }
+
+          const nextSummary = computeBuildingIssueSummary(computedMergedIssues, {
+            lastPackageId:
+              latestParsedPkg.packageId ||
+              b.issueSummary?.lastPackageId ||
+              b.latestCloudPackageId ||
+              undefined,
+            lastSyncUtc: nextPullUtc,
+            sourceModelName: computedLatestSync?.sourceModelName,
+            sourceHostApp: computedLatestSync?.sourceHostApp,
+          });
+
           setProjects((prev) =>
             prev.map((proj) => {
               if (proj.id !== p.id) return proj;
@@ -1499,10 +1759,23 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
                   }
                   latestSummary = parsed.summary;
                 }
+                const updatedSummary = computeBuildingIssueSummary(mergedIssues, {
+                  lastPackageId:
+                    latestParsedPkg.packageId ||
+                    bld.issueSummary?.lastPackageId ||
+                    bld.latestCloudPackageId ||
+                    undefined,
+                  lastSyncUtc: nextPullUtc,
+                  sourceModelName: latestSummary?.sourceModelName,
+                  sourceHostApp: latestSummary?.sourceHostApp,
+                });
                 return {
                   ...bld,
                   issues: mergedIssues,
                   lastSync: latestSummary,
+                  issueSummary: updatedSummary,
+                  latestCloudPackageId:
+                    updatedSummary.lastPackageId ?? bld.latestCloudPackageId ?? null,
                   isImportedCoordinateMode: bld.rooms.length === 0,
                 };
               });
@@ -1514,6 +1787,45 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
               };
             })
           );
+
+          void saveCachedBuildingIssues({
+            schemaVersion: 1,
+            projectId: p.id,
+            buildingId: b.id,
+            savedAtUtc: new Date().toISOString(),
+            lastPullUtc: nextPullUtc,
+            seenPackageIds: Array.from(seenCloudPackageIdsRef.current),
+            issues: computedMergedIssues,
+            lastSync: computedLatestSync,
+            teamMembers: computedTeamMembers,
+            issueSummary: nextSummary,
+          });
+
+          const curUser = authUserRef.current;
+          const canBackfillSummary =
+            !isReadOnly &&
+            Boolean(authAccessTokenRef.current) &&
+            canEditProjectContent(curUser, p.id, projectMembersRef.current);
+          const summaryNeedsBackfill =
+            !b.issueSummary ||
+            b.issueSummary.lastPackageId !== nextSummary.lastPackageId ||
+            b.issueSummary.totalIssues !== nextSummary.totalIssues ||
+            b.issueSummary.closedIssues !== nextSummary.closedIssues;
+          if (canBackfillSummary && summaryNeedsBackfill) {
+            void fetch("/api/buildings", {
+              method: "PATCH",
+              headers: {
+                "Content-Type": "application/json",
+                Authorization: `Bearer ${authAccessTokenRef.current}`,
+              },
+              body: JSON.stringify({
+                projectId: p.id,
+                buildingId: b.id,
+                issueSummary: nextSummary,
+              }),
+            }).catch(() => {});
+          }
+
           if (newNotifs.length > 0) {
             setNotifications((prev) => [...newNotifs, ...prev].slice(0, 30));
           }
@@ -1527,13 +1839,13 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
         }
       }
     },
-    [isTH, userIdentityTokens]
+    [isTH, isReadOnly, userIdentityTokens]
   );
 
   const pullCloudUpdatesNow = useCallback(
-    async ({ silent = false }: { silent?: boolean } = {}) => {
+    async ({ silent = false, forceFull = false }: { silent?: boolean; forceFull?: boolean } = {}) => {
       if (!activeProject || !activeBuilding) return;
-      await pullCloudUpdatesForBuilding(activeProject, activeBuilding, { silent });
+      await pullCloudUpdatesForBuilding(activeProject, activeBuilding, { silent, forceFull });
     },
     [activeProject, activeBuilding, pullCloudUpdatesForBuilding]
   );
@@ -1660,7 +1972,12 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
     const pendingTargets: Array<{ project: ProjectWorkspace; building: BuildingWorkspace }> = [];
     for (const p of projects) {
       for (const b of p.buildings) {
-        if (b.issues.length === 0 && !hydratedCloudBuildingIdsRef.current.has(b.id)) {
+        const needsHubPull =
+          b.issues.length === 0 &&
+          !isBuildingSummaryFresh(b) &&
+          Boolean(b.latestCloudPackageId) &&
+          !hydratedCloudBuildingIdsRef.current.has(b.id);
+        if (needsHubPull) {
           hydratedCloudBuildingIdsRef.current.add(b.id);
           pendingTargets.push({ project: p, building: b });
         }
@@ -1668,14 +1985,12 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
     }
     if (pendingTargets.length === 0) return;
     let cancelled = false;
-    (async () => {
-      for (const item of pendingTargets) {
-        if (cancelled) break;
-        await pullCloudUpdatesForBuildingRef.current(item.project, item.building, {
-          silent: true,
-        });
-      }
-    })();
+    void mapWithConcurrency(pendingTargets, 2, async (item) => {
+      if (cancelled) return;
+      await pullCloudUpdatesForBuildingRef.current(item.project, item.building, {
+        silent: true,
+      });
+    });
     return () => {
       cancelled = true;
     };
@@ -1889,7 +2204,9 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
       if (supabase) await supabase.auth.signOut();
     }
     seenCloudPackageIdsRef.current.clear();
+    lastPullUtcByBuildingRef.current.clear();
     hydratedCloudBuildingIdsRef.current.clear();
+    void clearAllCachedBuildingIssues();
     setProjects([]);
     setProjectMembers([]);
     setActiveProjectId("");
@@ -2145,6 +2462,116 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
       ok: true,
       status: resolvedStatus,
       profile: savedProfile,
+    };
+  };
+
+  const handleChangeMemberSuspension = async (
+    input: MemberSuspensionChangeInput
+  ): Promise<MemberSuspensionChangeResult> => {
+    const cleanEmail = normalizeEmail(input.email);
+    const targetMember = projectMembers.find(
+      (m) => m.projectId === input.projectId && normalizeEmail(m.email) === cleanEmail
+    );
+    const currentScope: MemberSuspendScope =
+      targetMember?.suspendScope ??
+      (targetMember?.accountSuspended ? "global" : targetMember?.isSuspended ? "project" : "none");
+    const requestedScope: MemberSuspendScope = input.action === "reactivate" ? "none" : input.scope;
+    const access = canChangeMemberSuspension(
+      authUser,
+      input.projectId,
+      projectMembers,
+      cleanEmail,
+      currentScope,
+      requestedScope,
+      superAdminEmails
+    );
+    if (!access.allowed) {
+      return {
+        ok: false,
+        error: access.reason ?? "Action blocked.",
+      };
+    }
+
+    let nextScope: MemberSuspendScope = requestedScope;
+    let nextAt: string | null = input.action === "suspend" ? new Date().toISOString() : null;
+    let nextReason = input.action === "suspend" ? input.reason ?? "" : "";
+    let nextBy = input.action === "suspend" ? authUser?.email ?? "" : "";
+
+    const tok = authAccessTokenRef.current;
+    if (supabaseReady && tok) {
+      const res = await fetch("/api/auth/member-status", {
+        method: "PATCH",
+        cache: "no-store",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${tok}`,
+        },
+        body: JSON.stringify(input),
+      });
+      const data = (await res.json().catch(() => ({}))) as {
+        ok?: boolean;
+        error?: string;
+        suspendScope?: typeof nextScope;
+        suspendedAtUtc?: string | null;
+        suspendedReason?: string;
+        suspendedBy?: string;
+      };
+      if (!res.ok || !data.ok) {
+        return {
+          ok: false,
+          error:
+            data.error ||
+            (isTH ? "ไม่สามารถปรับสถานะสมาชิกได้" : "Failed to update member status."),
+        };
+      }
+      if (data.suspendScope) nextScope = data.suspendScope;
+      if (data.suspendedAtUtc !== undefined) nextAt = data.suspendedAtUtc;
+      if (data.suspendedReason !== undefined) nextReason = data.suspendedReason;
+      if (data.suspendedBy !== undefined) nextBy = data.suspendedBy;
+    }
+
+    setProjectMembers((prev) =>
+      prev.map((m) => {
+        if (normalizeEmail(m.email) !== cleanEmail) return m;
+        if (input.scope === "global" || (input.action === "reactivate" && currentScope === "global")) {
+          return {
+            ...m,
+            accountSuspended: nextScope === "global",
+            isSuspended: nextScope === "global" ? m.isSuspended : false,
+            suspendScope: nextScope,
+            suspendedAtUtc: nextAt,
+            suspendedReason: nextReason,
+            suspendedBy: nextBy,
+          };
+        }
+        if (m.projectId !== input.projectId) return m;
+        return {
+          ...m,
+          isSuspended: nextScope === "project",
+          suspendScope: m.accountSuspended ? "global" : nextScope,
+          suspendedAtUtc: nextAt,
+          suspendedReason: nextReason,
+          suspendedBy: nextBy,
+        };
+      })
+    );
+
+    showActionToast(
+      isTH
+        ? input.action === "reactivate"
+          ? `เปิดใช้งาน "${targetMember?.displayName || cleanEmail}" แล้ว`
+          : `ระงับสิทธิ์ "${targetMember?.displayName || cleanEmail}" เรียบร้อยแล้ว`
+        : input.action === "reactivate"
+          ? `Reactivated ${targetMember?.displayName || cleanEmail}`
+          : `Suspended ${targetMember?.displayName || cleanEmail}`
+    );
+
+    return {
+      ok: true,
+      suspendScope: nextScope,
+      suspendedAtUtc: nextAt,
+      suspendedReason: nextReason,
+      suspendedBy: nextBy,
     };
   };
 
@@ -3235,7 +3662,7 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
     );
   }
 
-  if (!isReadOnly && authUser && !authUser.isSuperAdmin && accessibleProjects.length === 0) {
+  if (!isReadOnly && authUser && authUser.accountSuspended && !authUser.isSuperAdmin) {
     return (
       <main className="flex min-h-screen flex-col bg-bim-canvas">
         <header className="flex items-center justify-between border-b border-bim-line bg-bim-surface px-4 py-2.5">
@@ -3249,14 +3676,114 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
             <button
               type="button"
               onClick={() => setLang(isTH ? "en" : "th")}
-              className="h-8 rounded-md border border-bim-lineStrong bg-bim-surface px-2.5 text-xs font-bold text-bim-ink"
+              className="h-8 cursor-pointer rounded-md border border-bim-lineStrong bg-bim-surface px-2.5 text-xs font-bold text-bim-ink"
             >
               {isTH ? "TH / EN" : "EN / TH"}
             </button>
             <button
               type="button"
               onClick={() => void handleSignOut()}
-              className="h-8 rounded-md border border-bim-danger/30 bg-bim-dangerSoft px-3 text-xs font-semibold text-bim-danger"
+              className="inline-flex h-8 cursor-pointer items-center gap-1 rounded-md border border-bim-danger/30 bg-bim-dangerSoft px-3 text-xs font-semibold text-bim-danger"
+            >
+              <LogOut className="h-3.5 w-3.5" strokeWidth={2} />
+              <span>{isTH ? "ออกจากระบบ" : "Sign Out"}</span>
+            </button>
+          </div>
+        </header>
+
+        <div className="flex flex-1 items-center justify-center p-4">
+          <div className="w-full max-w-lg rounded-xl border border-bim-lineStrong bg-bim-surface p-7 text-center shadow-md">
+            <div className="mx-auto mb-3 flex h-12 w-12 items-center justify-center rounded-full border border-red-200 bg-bim-dangerSoft text-bim-danger">
+              <ShieldOff className="h-6 w-6" strokeWidth={2} />
+            </div>
+            <span className="inline-flex items-center rounded-full border border-red-200 bg-bim-dangerSoft px-2.5 py-0.5 text-[10.5px] font-bold text-bim-danger">
+              {isTH ? "บัญชีถูกระงับการใช้งานทั้งหมด (Global)" : "Account Globally Suspended"}
+            </span>
+            <h1 className="mt-2 text-base font-bold text-bim-ink">
+              {isTH
+                ? "บัญชีของคุณถูกระงับการใช้งานชั่วคราว"
+                : "Your account has been temporarily suspended"}
+            </h1>
+            <p className="mt-2 text-xs text-bim-ink2">
+              {isTH
+                ? "ผู้ดูแลระดับ Super Admin ได้ระงับการเข้าใช้งานบัญชีนี้ทั้งบน Web Portal ทุกโปรเจกต์และ Desktop Sync กรุณาติดต่อผู้ดูแลระบบ"
+                : "A Super Admin has temporarily suspended this account across all Web Portal projects and Desktop Sync."}
+            </p>
+            <div className="mt-4 space-y-1.5 rounded-lg border border-bim-line bg-bim-surfaceAlt p-3 text-left text-xs">
+              <div className="flex justify-between gap-2">
+                <span className="font-semibold text-bim-ink3">
+                  {isTH ? "บัญชีที่เข้าสู่ระบบ:" : "Account:"}
+                </span>
+                <span className="font-mono font-bold text-bim-ink">{authUser.email}</span>
+              </div>
+              {authUser.suspendedAtUtc && (
+                <div className="flex justify-between gap-2">
+                  <span className="font-semibold text-bim-ink3">
+                    {isTH ? "ระงับเมื่อ:" : "Suspended at:"}
+                  </span>
+                  <span className="font-mono text-bim-ink2">
+                    {new Date(authUser.suspendedAtUtc).toLocaleString(isTH ? "th-TH" : "en-US")}
+                  </span>
+                </div>
+              )}
+              {authUser.suspendedReason && (
+                <div className="flex justify-between gap-2">
+                  <span className="font-semibold text-bim-ink3">
+                    {isTH ? "เหตุผล:" : "Reason:"}
+                  </span>
+                  <span className="text-right font-semibold text-bim-danger">
+                    {authUser.suspendedReason}
+                  </span>
+                </div>
+              )}
+            </div>
+            <div className="mt-5 flex justify-center">
+              <button
+                type="button"
+                onClick={() => void handleSignOut()}
+                className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-md border border-bim-lineStrong bg-bim-surface px-4 text-xs font-semibold text-bim-ink hover:bg-bim-surfaceAlt"
+              >
+                <LogOut className="h-3.5 w-3.5" strokeWidth={2} />
+                <span>{isTH ? "ออกจากระบบ / เปลี่ยนบัญชี" : "Sign Out / Switch Account"}</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      </main>
+    );
+  }
+
+  if (!isReadOnly && authUser && !authUser.isSuperAdmin && accessibleProjects.length === 0) {
+    const cleanMyEmail = normalizeEmail(authUser.email);
+    const mySuspendedMemberships = projectMembers.filter(
+      (m) =>
+        (m.isSuspended || m.suspendScope === "project") &&
+        ((m.userId && m.userId === authUser.id) || normalizeEmail(m.email) === cleanMyEmail)
+    );
+    const isProjectSuspendedOnly = mySuspendedMemberships.length > 0;
+    const firstSusp = mySuspendedMemberships[0];
+
+    return (
+      <main className="flex min-h-screen flex-col bg-bim-canvas">
+        <header className="flex items-center justify-between border-b border-bim-line bg-bim-surface px-4 py-2.5">
+          <div className="flex items-center gap-2">
+            <div className="flex h-8 w-8 items-center justify-center rounded-[24%] bg-bim-brand text-base font-bold text-white">
+              B
+            </div>
+            <span className="text-xs font-bold text-bim-ink">BIM Issue Manager</span>
+          </div>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setLang(isTH ? "en" : "th")}
+              className="h-8 cursor-pointer rounded-md border border-bim-lineStrong bg-bim-surface px-2.5 text-xs font-bold text-bim-ink"
+            >
+              {isTH ? "TH / EN" : "EN / TH"}
+            </button>
+            <button
+              type="button"
+              onClick={() => void handleSignOut()}
+              className="h-8 cursor-pointer rounded-md border border-bim-danger/30 bg-bim-dangerSoft px-3 text-xs font-semibold text-bim-danger"
             >
               {isTH ? "ออกจากระบบ" : "Sign Out"}
             </button>
@@ -3265,17 +3792,37 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
 
         <div className="flex flex-1 items-center justify-center p-4">
           <div className="w-full max-w-lg rounded-xl border border-bim-lineStrong bg-bim-surface p-7 text-center shadow-md">
-            <div className="mx-auto mb-3 flex h-12 w-12 items-center justify-center rounded-full border border-bim-warn/40 bg-bim-warnSoft text-xl text-bim-warn">
-              ⏳
+            <div className="mx-auto mb-3 flex h-12 w-12 items-center justify-center rounded-full border border-bim-warn/40 bg-bim-warnSoft text-bim-warn">
+              {isProjectSuspendedOnly ? (
+                <Ban className="h-6 w-6" strokeWidth={2} />
+              ) : (
+                <Clock className="h-6 w-6" strokeWidth={2} />
+              )}
             </div>
             <h1 className="text-base font-bold text-bim-ink">
-              {isTH ? "บัญชีนี้ยังไม่ได้รับสิทธิ์เข้าถึงโปรเจกต์" : "Account authenticated, awaiting project invite"}
+              {isProjectSuspendedOnly
+                ? isTH
+                  ? "สิทธิ์การเข้าถึงโปรเจกต์ถูกระงับชั่วคราว"
+                  : "Project access temporarily suspended"
+                : isTH
+                  ? "บัญชีนี้ยังไม่ได้รับสิทธิ์เข้าถึงโปรเจกต์"
+                  : "Account authenticated, awaiting project invite"}
             </h1>
             <p className="mt-2 text-xs text-bim-ink2">
-              {isTH
-                ? "คุณยืนยันตัวตนสำเร็จแล้ว แต่อีเมลนี้ยังไม่อยู่ในรายชื่อสมาชิก (project_members) หรือ Global Super Admin (app_admins)"
-                : "You signed in successfully, but this email is not listed in project_members or app_admins yet."}
+              {isProjectSuspendedOnly
+                ? isTH
+                  ? "TeamAdmin หรือ Super Admin ได้พักสิทธิ์ของคุณในโปรเจกต์ไว้ชั่วคราว ข้อมูลงานและรูปภาพทั้งหมดยังคงอยู่ในระบบ"
+                  : "A TeamAdmin or Super Admin temporarily paused your access in this project. All activity and snapshots remain preserved."
+                : isTH
+                  ? "คุณยืนยันตัวตนสำเร็จแล้ว แต่อีเมลนี้ยังไม่อยู่ในรายชื่อสมาชิก (project_members) หรือ Global Super Admin (app_admins)"
+                  : "You signed in successfully, but this email is not listed in project_members or app_admins yet."}
             </p>
+            {isProjectSuspendedOnly && firstSusp?.suspendedReason && (
+              <div className="mt-3 rounded-lg border border-amber-200 bg-bim-warnSoft px-3 py-2 text-xs font-semibold text-bim-warn">
+                {isTH ? "เหตุผล: " : "Reason: "}
+                {firstSusp.suspendedReason}
+              </div>
+            )}
             <div className="mt-4 inline-flex flex-wrap items-center justify-center gap-2 rounded-lg border border-bim-line bg-bim-surfaceAlt px-3.5 py-2">
               <code className="text-xs font-bold text-bim-brandDark">{authUser.email}</code>
               <span className="rounded-full bg-bim-infoSoft px-2 py-0.5 text-[10px] font-bold text-bim-info">
@@ -3283,24 +3830,30 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
               </span>
             </div>
             <p className="mt-3 text-[11.5px] text-bim-ink3">
-              {isTH
-                ? "กรุณาส่งอีเมลนี้ให้ Super Admin หรือ TeamAdmin ของโปรเจกต์เพื่อเชิญเข้าร่วม"
-                : "Share this email with your Super Admin or Project TeamAdmin so they can invite you."}
+              {isProjectSuspendedOnly
+                ? isTH
+                  ? "กรุณาติดต่อ TeamAdmin หรือ Super Admin เพื่อเปิดใช้งานสิทธิ์อีกครั้ง"
+                  : "Please contact your TeamAdmin or Super Admin to reactivate your access."
+                : isTH
+                  ? "กรุณาส่งอีเมลนี้ให้ Super Admin หรือ TeamAdmin ของโปรเจกต์เพื่อเชิญเข้าร่วม"
+                  : "Share this email with your Super Admin or Project TeamAdmin so they can invite you."}
             </p>
             <div className="mt-5 flex flex-wrap justify-center gap-2">
               <button
                 type="button"
                 onClick={() => void navigator.clipboard?.writeText(authUser.email)}
-                className="h-8 rounded-md bg-bim-brand px-3.5 text-xs font-semibold text-white hover:bg-bim-brandDark"
+                className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-md bg-bim-brand px-3.5 text-xs font-semibold text-white hover:bg-bim-brandDark"
               >
-                📋 {isTH ? "คัดลอกอีเมล" : "Copy Email"}
+                <Copy className="h-3.5 w-3.5" strokeWidth={2} />
+                <span>{isTH ? "คัดลอกอีเมล" : "Copy Email"}</span>
               </button>
               <button
                 type="button"
                 onClick={() => void handleSignOut()}
-                className="h-8 rounded-md border border-bim-lineStrong bg-bim-surface px-3.5 text-xs font-semibold text-bim-ink hover:bg-bim-surfaceAlt"
+                className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-md border border-bim-lineStrong bg-bim-surface px-3.5 text-xs font-semibold text-bim-ink hover:bg-bim-surfaceAlt"
               >
-                🔄 {isTH ? "เปลี่ยนบัญชี (Switch Account)" : "Switch Account"}
+                <RefreshCw className="h-3.5 w-3.5" strokeWidth={2} />
+                <span>{isTH ? "เปลี่ยนบัญชี (Switch Account)" : "Switch Account"}</span>
               </button>
             </div>
           </div>
@@ -3682,9 +4235,10 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
                         type="button"
                         onClick={() => {
                           hydratedCloudBuildingIdsRef.current.clear();
+                          lastPullUtcByBuildingRef.current.clear();
                           void loadCloudWorkspaceNow();
                           if (activeBuilding) {
-                            void pullCloudUpdatesNow({ silent: false });
+                            void pullCloudUpdatesNow({ silent: false, forceFull: true });
                             void pullCloudModelsNow();
                           }
                         }}
@@ -4891,6 +5445,7 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
             onChangeMemberRole={handleChangeMemberRole}
             onRemoveMember={handleRemoveMember}
             onUpdateMemberProfile={handleUpdateMemberProfile}
+            onChangeMemberSuspension={handleChangeMemberSuspension}
             onAddSuperAdmin={handleAddSuperAdmin}
             onRemoveSuperAdmin={handleRemoveSuperAdmin}
             onCreateShareLink={handleCreateGuestShareLink}

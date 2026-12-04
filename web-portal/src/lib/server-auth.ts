@@ -5,6 +5,7 @@ import {
   formatProviderLabel,
   isBuiltInSuperAdminEmail,
   normalizeEmail,
+  parseAccountSuspensionMetadata,
   type AuthProviderKind,
   type ProjectRole,
 } from "./auth-rbac";
@@ -21,6 +22,9 @@ export interface AuthenticatedWebUser {
   isSuperAdmin: boolean;
   isLockedOwner: boolean;
   projectRole: ProjectRole | null;
+  accountSuspended?: boolean;
+  suspendedReason?: string;
+  suspendedAtUtc?: string | null;
 }
 
 export interface UserMembershipRow {
@@ -30,6 +34,12 @@ export interface UserMembershipRow {
   role: ProjectRole;
   user_id?: string | null;
   created_at_utc?: string;
+  is_suspended?: boolean | null;
+  suspended_at_utc?: string | null;
+  suspended_reason?: string | null;
+  suspended_by?: string | null;
+  last_seen_at_utc?: string | null;
+  last_seen_client?: string | null;
 }
 
 export interface ResolvedUserAuthDirectory {
@@ -183,13 +193,22 @@ export async function resolveUserMembershipsAndAdmin(
   const memberFilter = cleanEmail
     ? `user_id.eq.${userId},email.ilike.${cleanEmail}`
     : `user_id.eq.${userId}`;
-  const membersQuery = supabase
-    .from("project_members")
-    .select("id, project_id, email, role, user_id, created_at_utc");
+  const runMembersQuery = (cols: string) => {
+    const q = supabase.from("project_members").select(cols);
+    return isSuperAdmin ? q : q.or(memberFilter);
+  };
 
-  const { data: memberRows, error: memberErr } = isSuperAdmin
-    ? await membersQuery
-    : await membersQuery.or(memberFilter);
+  let { data: memberRows, error: memberErr } = await runMembersQuery(
+    "id, project_id, email, role, user_id, created_at_utc, is_suspended, suspended_at_utc, suspended_reason, suspended_by, last_seen_at_utc, last_seen_client"
+  );
+
+  if (memberErr && /is_suspended|last_seen|42703|does not exist/i.test(memberErr.message || "")) {
+    const legacy = await runMembersQuery(
+      "id, project_id, email, role, user_id, created_at_utc"
+    );
+    memberRows = legacy.data as typeof memberRows;
+    memberErr = legacy.error;
+  }
 
   if (memberErr) {
     return {
@@ -204,7 +223,7 @@ export async function resolveUserMembershipsAndAdmin(
       isSuperAdmin,
       isLockedOwner,
       allSuperAdminEmails,
-      memberships: (memberRows ?? []) as UserMembershipRow[],
+      memberships: (memberRows ?? []) as unknown as UserMembershipRow[],
     },
   };
 }
@@ -288,12 +307,34 @@ export async function authenticateWebRequest(
   }
 
   const { isSuperAdmin, isLockedOwner, memberships } = resolved.data;
+  const accountSusp = parseAccountSuspensionMetadata(
+    user.app_metadata as Record<string, unknown> | undefined
+  );
+
+  if (accountSusp.accountSuspended && !isSuperAdmin) {
+    return {
+      ok: false,
+      status: 403,
+      error: accountSusp.suspendedReason
+        ? `Your account has been suspended (${accountSusp.suspendedReason}).`
+        : "Your account has been temporarily suspended by a Super Admin.",
+    };
+  }
 
   let projectRole: ProjectRole | null = null;
   const cleanProjectId = (opts?.projectId || "").trim();
 
   if (cleanProjectId && !isSuperAdmin) {
     const match = memberships.find((r) => String(r.project_id) === cleanProjectId);
+    if (match?.is_suspended) {
+      return {
+        ok: false,
+        status: 403,
+        error: match.suspended_reason
+          ? `Your access to this project has been suspended (${match.suspended_reason}).`
+          : "Your access to this project has been temporarily suspended.",
+      };
+    }
     projectRole = (match?.role as ProjectRole | undefined) ?? null;
 
     if (!hasRequiredProjectRole(projectRole, false, opts?.minRole ?? "member")) {
@@ -320,6 +361,9 @@ export async function authenticateWebRequest(
       isSuperAdmin,
       isLockedOwner,
       projectRole: isSuperAdmin ? "TeamAdmin" : projectRole,
+      accountSuspended: accountSusp.accountSuspended,
+      suspendedReason: accountSusp.suspendedReason,
+      suspendedAtUtc: accountSusp.suspendedAtUtc,
     },
   };
 }

@@ -174,6 +174,10 @@ const viewCubeMath = loadTsModule("src/lib/viewcube-math.ts");
 const ifcGridPlan = loadTsModule("src/lib/ifc-grid-plan.ts", { "./types": {} });
 const roomCsvExport = loadTsModule("src/lib/room-csv-export.ts", { "./room-core": RoomCore, "./types": {} });
 const localDb = loadTsModule("src/lib/local-db.ts", { "./types": {}, "./auth-rbac": authRbac });
+const buildingIssueCache = loadTsModule("src/lib/building-issue-cache.ts", {
+  "./local-db": localDb,
+  "./types": {},
+});
 const setupWizardLogic = loadTsModule("src/lib/setup-wizard-logic.ts", { "./types": {} });
 const ifcMeshBatcher = loadTsModule("src/lib/ifc-mesh-batcher.ts");
 const elementRefsHelper = loadTsModule("src/lib/element-refs.ts", { "./types": {} });
@@ -185,16 +189,27 @@ const serverAuth = loadTsModule("src/lib/server-auth.ts", {
   "./auth-rbac": authRbac,
   "./supabase": { createServiceSupabase: () => null, isSupabaseConfigured: () => false },
 });
-const cloudSyncStore = loadTsModule("src/lib/cloud-sync-store.ts", {
-  "./supabase": { createServiceSupabase: () => null },
-  "./cloud-sync-shared": cloudSyncShared,
-  "./r2-storage": r2Storage,
-  "./server-auth": serverAuth,
-});
 const cloudModelsStore = loadTsModule("src/lib/cloud-models-store.ts", {
   "./supabase": { createServiceSupabase: () => null },
   "./r2-storage": r2Storage,
   "./server-auth": serverAuth,
+});
+const cloudWorkspaceStore = loadTsModule("src/lib/cloud-workspace-store.ts", {
+  "./auth-rbac": authRbac,
+  "./coord-3d": coord3d,
+  "./cloud-models-store": cloudModelsStore,
+  "./r2-storage": r2Storage,
+  "./server-auth": serverAuth,
+  "./supabase": { createServiceSupabase: () => null },
+  "./types": {},
+});
+const cloudSyncStore = loadTsModule("src/lib/cloud-sync-store.ts", {
+  "./supabase": { createServiceSupabase: () => null },
+  "./cloud-sync-shared": cloudSyncShared,
+  "./cloud-workspace-store": cloudWorkspaceStore,
+  "./r2-storage": r2Storage,
+  "./server-auth": serverAuth,
+  "./types": {},
 });
 const desktopAuthStore = loadTsModule("src/lib/desktop-auth-store.ts", {
   "./auth-rbac": authRbac,
@@ -205,15 +220,6 @@ const modelManagerUtils = loadTsModule("src/lib/model-manager-utils.ts");
 const timelineUtils = loadTsModule("src/lib/timeline-utils.ts", { "./types": {} });
 const sectionBoxUtils = loadTsModule("src/lib/section-box-utils.ts");
 const r2ClientUpload = loadTsModule("src/lib/r2-client-upload.ts");
-const cloudWorkspaceStore = loadTsModule("src/lib/cloud-workspace-store.ts", {
-  "./auth-rbac": authRbac,
-  "./coord-3d": coord3d,
-  "./cloud-models-store": cloudModelsStore,
-  "./r2-storage": r2Storage,
-  "./server-auth": serverAuth,
-  "./supabase": { createServiceSupabase: () => null },
-  "./types": {},
-});
 const cloudSyncDesktopAuth = loadTsModule("src/lib/cloud-sync-desktop-auth.ts", {
   "./auth-rbac": authRbac,
   "./cloud-sync-store": cloudSyncStore,
@@ -3644,6 +3650,373 @@ test("Super Admin and TeamAdmin member profile RBAC enforces Super Admin suprema
   assert.equal(membersModalSrc.includes("/api/auth/member-profile?"), true);
   assert.equal(migration009Src.includes("trg_protect_super_admin_project_members"), true);
   assert.equal(migration009Src.includes("fn_is_super_admin()"), true);
+});
+
+test("Member Online/Last-Seen presence and Hybrid Suspension RBAC enforce 5-min window, project vs global scopes, and Super Admin lock", () => {
+  const nowMs = Date.parse("2026-12-04T12:00:00.000Z");
+
+  // 1. Presence state resolution (5-min window)
+  assert.equal(
+    authRbac.resolveMemberPresenceState(
+      { status: "Active", userId: "u1", lastSeenAtUtc: "2026-12-04T11:57:00.000Z" },
+      nowMs
+    ),
+    "online"
+  );
+  assert.equal(
+    authRbac.resolveMemberPresenceState(
+      { status: "Active", userId: "u1", lastSeenAtUtc: "2026-12-04T11:40:00.000Z" },
+      nowMs
+    ),
+    "active"
+  );
+  assert.equal(
+    authRbac.resolveMemberPresenceState({ status: "Invited", userId: null }, nowMs),
+    "invited"
+  );
+  assert.equal(
+    authRbac.resolveMemberPresenceState(
+      { status: "Active", userId: "u1", isSuspended: true, suspendScope: "project", lastSeenAtUtc: "2026-12-04T11:59:00.000Z" },
+      nowMs
+    ),
+    "suspended_project"
+  );
+  assert.equal(
+    authRbac.resolveMemberPresenceState(
+      { status: "Active", userId: "u1", accountSuspended: true, suspendScope: "global", isSuspended: true },
+      nowMs
+    ),
+    "suspended_global"
+  );
+
+  // Relative formatting
+  assert.equal(
+    authRbac.formatLastSeenRelative("2026-12-04T11:58:00.000Z", "en", nowMs),
+    "Active now"
+  );
+  assert.equal(
+    authRbac.formatLastSeenRelative("2026-12-04T11:36:00.000Z", "en", nowMs),
+    "Last seen 24m ago"
+  );
+  assert.equal(
+    authRbac.formatLastSeenRelative("2026-12-04T09:00:00.000Z", "th", nowMs),
+    "ใช้งานล่าสุด 3 ชม. ที่แล้ว"
+  );
+
+  // 2. Hybrid suspension RBAC matrix
+  const projId = "proj-1";
+  const superAdmin = { id: "u-sup", email: "thanakorn.boonlar@gmail.com", isSuperAdmin: true };
+  const teamAdmin = { id: "u-ta", email: "chawarin.ws@gmail.com", isSuperAdmin: false };
+  const assignee = { id: "u-asg", email: "somchai@cn-thai.co.th", isSuperAdmin: false };
+
+  const members = [
+    {
+      id: "m-sup",
+      projectId: projId,
+      email: "thanakorn.boonlar@gmail.com",
+      displayName: "Thanakorn",
+      providerHint: "Google",
+      role: "TeamAdmin",
+      status: "Active",
+      userId: "u-sup",
+    },
+    {
+      id: "m-ta",
+      projectId: projId,
+      email: "chawarin.ws@gmail.com",
+      displayName: "Chawarin",
+      providerHint: "Google",
+      role: "TeamAdmin",
+      status: "Active",
+      userId: "u-ta",
+    },
+    {
+      id: "m-asg",
+      projectId: projId,
+      email: "somchai@cn-thai.co.th",
+      displayName: "Somchai",
+      providerHint: "Corporate",
+      role: "Assignee",
+      status: "Active",
+      userId: "u-asg",
+    },
+  ];
+
+  // TeamAdmin CAN suspend Assignee within project, CANNOT apply global ban, CANNOT touch Super Admin, CANNOT lift global ban
+  assert.equal(
+    authRbac.canChangeMemberSuspension(teamAdmin, projId, members, "somchai@cn-thai.co.th", "none", "project").allowed,
+    true
+  );
+  assert.equal(
+    authRbac.canChangeMemberSuspension(teamAdmin, projId, members, "somchai@cn-thai.co.th", "none", "global").allowed,
+    false
+  );
+  assert.equal(
+    authRbac.canChangeMemberSuspension(teamAdmin, projId, members, "thanakorn.boonlar@gmail.com", "none", "project").allowed,
+    false
+  );
+  assert.equal(
+    authRbac.canChangeMemberSuspension(teamAdmin, projId, members, "somchai@cn-thai.co.th", "global", "none").allowed,
+    false
+  );
+
+  // Super Admin CAN suspend globally and lift global ban on non-Super-Admin
+  assert.equal(
+    authRbac.canChangeMemberSuspension(superAdmin, projId, members, "somchai@cn-thai.co.th", "none", "global").allowed,
+    true
+  );
+  assert.equal(
+    authRbac.canChangeMemberSuspension(superAdmin, projId, members, "somchai@cn-thai.co.th", "global", "none").allowed,
+    true
+  );
+
+  // Assignee CANNOT suspend anyone
+  assert.equal(
+    authRbac.canChangeMemberSuspension(assignee, projId, members, "somchai@cn-thai.co.th", "none", "project").allowed,
+    false
+  );
+
+  // Cannot suspend the last active TeamAdmin of a project
+  const onlyOneAdminList = members.filter((m) => m.id !== "m-sup");
+  assert.equal(
+    authRbac.canChangeMemberSuspension(superAdmin, projId, onlyOneAdminList, "chawarin.ws@gmail.com", "none", "project").allowed,
+    false
+  );
+
+  // filterAccessibleProjects hides project when member isSuspended, and hides ALL when accountSuspended
+  const projs = [{ id: projId }, { id: "proj-2" }];
+  const mixedMembers = [
+    { ...members[2], projectId: projId, isSuspended: true, suspendScope: "project" },
+    { ...members[2], id: "m-asg-2", projectId: "proj-2", isSuspended: false, suspendScope: "none" },
+  ];
+  assert.deepEqual(
+    authRbac.filterAccessibleProjects(projs, assignee, mixedMembers, false).map((p) => p.id),
+    ["proj-2"]
+  );
+  assert.deepEqual(
+    authRbac.filterAccessibleProjects(projs, { ...assignee, accountSuspended: true }, mixedMembers, false),
+    []
+  );
+
+  // 3. Source guards for SQL migration 010, API routes, Desktop Sync & Modal UI
+  const migration010 = fs.readFileSync(
+    path.join(rootDir, "supabase/migrations/010_member_presence_and_suspend.sql"),
+    "utf8"
+  );
+  const heartbeatRoute = fs.readFileSync(
+    path.join(rootDir, "src/app/api/auth/heartbeat/route.ts"),
+    "utf8"
+  );
+  const memberStatusRoute = fs.readFileSync(
+    path.join(rootDir, "src/app/api/auth/member-status/route.ts"),
+    "utf8"
+  );
+  const desktopAuthSrc = fs.readFileSync(
+    path.join(rootDir, "src/lib/desktop-auth-store.ts"),
+    "utf8"
+  );
+  const membersModalSrc = fs.readFileSync(
+    path.join(rootDir, "src/components/ProjectMembersModal.tsx"),
+    "utf8"
+  );
+
+  assert.equal(migration010.includes("is_suspended"), true);
+  assert.equal(migration010.includes("last_seen_at_utc"), true);
+  assert.equal(migration010.includes("COALESCE(pm.is_suspended, FALSE) = FALSE"), true);
+  assert.equal(heartbeatRoute.includes("bim_last_seen_utc"), true);
+  assert.equal(memberStatusRoute.includes("bim_account_suspended"), true);
+  assert.equal(memberStatusRoute.includes("is_suspended"), true);
+  assert.equal(desktopAuthSrc.includes("parseAccountSuspensionMetadata"), true);
+  assert.equal(desktopAuthSrc.includes("!m.is_suspended"), true);
+  assert.equal(membersModalSrc.includes("resolveMemberPresenceState"), true);
+  assert.equal(membersModalSrc.includes("onChangeMemberSuspension"), true);
+});
+
+test("Hub & Building Issue Speed Optimization: summary counts, IndexedDB cache, concurrency pool, wizard gate & lazy profile lookup", async () => {
+  // 1. computeBuildingIssueSummary & resolveBuildingIssueCounts (all 4 tiers)
+  const sampleIssues = [
+    { id: "i1", status: "Open" },
+    { id: "i2", status: "Closed" },
+    { id: "i3", status: "InProgress" },
+  ];
+  const summary = buildingIssueCache.computeBuildingIssueSummary(sampleIssues, {
+    lastPackageId: "pkg-99",
+    lastSyncUtc: "2026-12-04T12:00:00.000Z",
+    sourceModelName: "T5C.nwd",
+  });
+  assert.deepEqual(summary, {
+    totalIssues: 3,
+    openIssues: 2,
+    closedIssues: 1,
+    lastPackageId: "pkg-99",
+    lastSyncUtc: "2026-12-04T12:00:00.000Z",
+    sourceModelName: "T5C.nwd",
+  });
+
+  const baseBld = {
+    id: "bld-1",
+    buildingCode: "T5C",
+    buildingName: "Tower 5C",
+    floors: [],
+    rooms: [],
+    issues: [],
+    federatedModels: [],
+    originOffset: { x: 0, y: 0, z: 0, rotDeg: 0 },
+    uploadedPlanUrl: null,
+    lastSync: null,
+    isImportedCoordinateMode: false,
+  };
+
+  // Tier 1: live issues array takes precedence
+  assert.deepEqual(
+    buildingIssueCache.resolveBuildingIssueCounts({ ...baseBld, issues: sampleIssues, issueSummary: summary }),
+    { totalIssues: 3, openIssues: 2, closedIssues: 1, hasLoadedIssues: true, isExactSummary: true }
+  );
+
+  // Tier 2: server issueSummary when issues[] not hydrated yet
+  assert.deepEqual(
+    buildingIssueCache.resolveBuildingIssueCounts({ ...baseBld, issueSummary: summary }),
+    { totalIssues: 3, openIssues: 2, closedIssues: 1, hasLoadedIssues: false, isExactSummary: true }
+  );
+
+  // Tier 3: latestCloudPackageIssueCount fallback when summary not backfilled yet
+  assert.deepEqual(
+    buildingIssueCache.resolveBuildingIssueCounts({ ...baseBld, latestCloudPackageIssueCount: 30 }),
+    { totalIssues: 30, openIssues: 30, closedIssues: 0, hasLoadedIssues: false, isExactSummary: false }
+  );
+
+  // Tier 4: empty building
+  assert.deepEqual(
+    buildingIssueCache.resolveBuildingIssueCounts(baseBld),
+    { totalIssues: 0, openIssues: 0, closedIssues: 0, hasLoadedIssues: false, isExactSummary: true }
+  );
+
+  // isBuildingSummaryFresh
+  assert.equal(buildingIssueCache.isBuildingSummaryFresh(baseBld), true);
+  assert.equal(
+    buildingIssueCache.isBuildingSummaryFresh({ ...baseBld, latestCloudPackageId: "pkg-99", issueSummary: summary }),
+    true
+  );
+  assert.equal(
+    buildingIssueCache.isBuildingSummaryFresh({ ...baseBld, latestCloudPackageId: "pkg-100", issueSummary: summary }),
+    false
+  );
+
+  // 2. mapWithConcurrency preserves order and bounds concurrency
+  let active = 0;
+  let maxObserved = 0;
+  const out = await buildingIssueCache.mapWithConcurrency([10, 20, 30, 40, 50, 60], 3, async (val) => {
+    active++;
+    if (active > maxObserved) maxObserved = active;
+    await new Promise((r) => setTimeout(r, val === 10 ? 15 : 3));
+    active--;
+    return val * 2;
+  });
+  assert.deepEqual(out, [20, 40, 60, 80, 100, 120]);
+  assert.equal(maxObserved <= 3, true);
+
+  // 3. IndexedDB record save/load round-trip with createMemoryKvAdapter
+  const memAdapter = localDb.createMemoryKvAdapter();
+  const savedOk = await buildingIssueCache.saveCachedBuildingIssues(
+    {
+      schemaVersion: 1,
+      projectId: "proj-1",
+      buildingId: "bld-1",
+      savedAtUtc: "2026-12-04T12:00:00.000Z",
+      lastPullUtc: "2026-12-04T12:00:00.000Z",
+      seenPackageIds: ["pkg-99"],
+      issues: sampleIssues,
+      lastSync: null,
+      issueSummary: summary,
+    },
+    memAdapter
+  );
+  assert.equal(savedOk, true);
+  const loadedMap = await buildingIssueCache.loadAllCachedBuildingRecords(["bld-1", "bld-missing"], memAdapter);
+  assert.equal(loadedMap.size, 1);
+  assert.equal(loadedMap.get("bld-1")?.issues.length, 3);
+  assert.equal(loadedMap.get("bld-1")?.lastPullUtc, "2026-12-04T12:00:00.000Z");
+
+  // 4. evaluateWizardGates passes step3Pass when issueSummary.totalIssues > 0
+  const gateWithSummary = setupWizardLogic.evaluateWizardGates({
+    ...baseBld,
+    federatedModels: [{ id: "m1", name: "AR.ifc", sourceKind: "ifc", visible: true, elementCount: 10, discipline: "AR", versionTag: "V1", fileHash: "abc", sizeBytes: 100 }],
+    ifcMeshCount: 10,
+    setupState: {
+      coordinateMode: "Shared",
+      floorSourceMode: "auto_ifc",
+      step1Confirmed: true,
+      bimsyncSkipped: false,
+      launched: false,
+      issueSummary: summary,
+    },
+    issueSummary: summary,
+  });
+  assert.equal(gateWithSummary.step3Pass, true);
+
+  // 5. listCloudWorkspace skips auth.admin.getUserById unless includeMemberProfiles: true
+  let getUserByIdCalls = 0;
+  const buildChain = (rows) => {
+    const res = { data: rows, error: null };
+    const chain = {
+      select() { return chain; },
+      eq() { return chain; },
+      in() { return chain; },
+      ilike() { return chain; },
+      order() { return chain; },
+      then(resolve) { return Promise.resolve(res).then(resolve); },
+    };
+    return chain;
+  };
+  const mockSvc = {
+    from(table) {
+      if (table === "projects") {
+        return buildChain([
+          { id: "proj-1", project_code: "11879", project_name: "T5", client: "INTEQC", status: "Active", team_members_json: [], created_at_utc: "2026-12-01T00:00:00Z", updated_at_utc: "2026-12-01T00:00:00Z" },
+        ]);
+      }
+      if (table === "buildings") {
+        return buildChain([
+          { id: "bld-1", project_id: "proj-1", building_code: "T5C", building_name: "Tower 5C", sort_order: 1, setup_state_json: { coordinateMode: "Shared", floorSourceMode: "auto_ifc", step1Confirmed: true, bimsyncSkipped: false, launched: true, issueSummary: summary }, origin_offset_json: {}, ifc_grid_axes_json: [], ifc_storeys_json: [], ifc_bounds_json: null, ifc_mesh_count: 5, ifc_unit_label: "m" },
+        ]);
+      }
+      if (table === "project_members") {
+        return buildChain([
+          { id: "pm-1", project_id: "proj-1", user_id: "uid-1", email: "user@test.com", role: "TeamAdmin", created_at_utc: "2026-12-01T00:00:00Z", is_suspended: false },
+        ]);
+      }
+      if (table === "cloud_building_models") return buildChain([]);
+      if (table === "cloud_sync_packages") {
+        return buildChain([{ building_id: "bld-1", package_id: "pkg-99", issue_count: 3, created_at_utc: "2026-12-04T12:00:00Z" }]);
+      }
+      return buildChain([]);
+    },
+    auth: {
+      admin: {
+        async getUserById() {
+          getUserByIdCalls++;
+          return { data: { user: { user_metadata: { bim_display_name: "BestBall" }, app_metadata: {} } }, error: null };
+        },
+      },
+    },
+  };
+
+  const fastHubRes = await cloudWorkspaceStore.listCloudWorkspace(
+    { userId: "uid-1", email: "user@test.com", isSuperAdmin: true },
+    { supabaseOverride: mockSvc }
+  );
+  assert.equal(fastHubRes.ok, true);
+  assert.equal(getUserByIdCalls, 0);
+  assert.equal(fastHubRes.projects[0].buildings[0].issueSummary?.totalIssues, 3);
+  assert.equal(fastHubRes.projects[0].buildings[0].latestCloudPackageId, "pkg-99");
+
+  const fullProfileRes = await cloudWorkspaceStore.listCloudWorkspace(
+    { userId: "uid-1", email: "user@test.com", isSuperAdmin: true, includeMemberProfiles: true },
+    { supabaseOverride: mockSvc }
+  );
+  assert.equal(fullProfileRes.ok, true);
+  assert.equal(getUserByIdCalls, 1);
+  assert.equal(fullProfileRes.projectMembers[0].displayName, "BestBall");
 });
 
 

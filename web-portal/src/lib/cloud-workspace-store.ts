@@ -4,7 +4,11 @@ import path from "node:path";
 import {
   inferEmailProviderHint,
   normalizeEmail,
+  parseAccountSuspensionMetadata,
+  parsePresenceMetadata,
   parseUserProfileMetadata,
+  type ParsedAccountSuspensionMetadata,
+  type ParsedPresenceMetadata,
   type ParsedUserProfileMetadata,
   type ProjectMemberRecord,
   type ProjectRole,
@@ -19,6 +23,7 @@ import {
 import { isLocalDevFallbackAllowed } from "./server-auth";
 import { createServiceSupabase } from "./supabase";
 import type {
+  BuildingIssueSummary,
   BuildingSetupState,
   BuildingWorkspace,
   FederatedModelEntry,
@@ -128,8 +133,36 @@ function parseJsonArray<T>(val: unknown): T[] {
   return [];
 }
 
+function normalizeIssueSummary(raw: unknown): BuildingIssueSummary | undefined {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return undefined;
+  const s = raw as Record<string, unknown>;
+  const totalIssues = Number(s.totalIssues);
+  const openIssues = Number(s.openIssues);
+  const closedIssues = Number(s.closedIssues);
+  if (
+    !Number.isFinite(totalIssues) ||
+    totalIssues < 0 ||
+    !Number.isFinite(openIssues) ||
+    openIssues < 0 ||
+    !Number.isFinite(closedIssues) ||
+    closedIssues < 0
+  ) {
+    return undefined;
+  }
+  return {
+    totalIssues,
+    openIssues,
+    closedIssues,
+    ...(s.lastPackageId ? { lastPackageId: String(s.lastPackageId) } : {}),
+    ...(s.lastSyncUtc ? { lastSyncUtc: String(s.lastSyncUtc) } : {}),
+    ...(s.sourceModelName ? { sourceModelName: String(s.sourceModelName) } : {}),
+    ...(s.sourceHostApp ? { sourceHostApp: String(s.sourceHostApp) } : {}),
+  };
+}
+
 function normalizeSetupState(raw: unknown): BuildingSetupState {
   const obj = parseJsonObject<Partial<BuildingSetupState>>(raw, {});
+  const issueSummary = normalizeIssueSummary(obj.issueSummary);
   return {
     coordinateMode:
       obj.coordinateMode === "ProjectInternal" ? "ProjectInternal" : "Shared",
@@ -138,6 +171,7 @@ function normalizeSetupState(raw: unknown): BuildingSetupState {
     bimsyncSkipped: Boolean(obj.bimsyncSkipped),
     launched: Boolean(obj.launched),
     ...(obj.completedAtUtc ? { completedAtUtc: String(obj.completedAtUtc) } : {}),
+    ...(issueSummary ? { issueSummary } : {}),
   };
 }
 
@@ -183,7 +217,8 @@ function mapCloudModelToFederated(r: Record<string, unknown>): FederatedModelEnt
 
 function mapSupabaseBuildingRow(
   r: Record<string, unknown>,
-  modelsByBuildingId: Map<string, FederatedModelEntry[]>
+  modelsByBuildingId: Map<string, FederatedModelEntry[]>,
+  latestPkgByBuildingId?: Map<string, { packageId: string; issueCount: number }>
 ): BuildingWorkspace {
   const id = String(r.id ?? "");
   const rawBounds = parseJsonObject<IfcBoundsMeters | null>(r.ifc_bounds_json, null);
@@ -191,6 +226,8 @@ function mapSupabaseBuildingRow(
     rawBounds != null &&
     Number.isFinite(Number(rawBounds.minX)) &&
     Number.isFinite(Number(rawBounds.maxX));
+  const setupState = normalizeSetupState(r.setup_state_json);
+  const latestPkg = latestPkgByBuildingId?.get(id);
 
   return {
     id,
@@ -205,16 +242,24 @@ function mapSupabaseBuildingRow(
     ...(hasValidBounds ? { ifcBoundsMeters: rawBounds } : {}),
     ifcMeshCount: Number(r.ifc_mesh_count ?? 0),
     ...(r.ifc_unit_label ? { ifcUnitLabel: String(r.ifc_unit_label) } : {}),
-    setupState: normalizeSetupState(r.setup_state_json),
+    setupState,
     originOffset: normalizeOriginOffset(r.origin_offset_json),
     uploadedPlanUrl: null,
     lastSync: null,
     isImportedCoordinateMode: false,
+    issueSummary: setupState.issueSummary ?? null,
+    latestCloudPackageId: latestPkg?.packageId ?? null,
+    latestCloudPackageIssueCount: latestPkg?.issueCount ?? 0,
   };
 }
 
 export async function listCloudWorkspace(
-  params: { userId: string; email: string; isSuperAdmin: boolean },
+  params: {
+    userId: string;
+    email: string;
+    isSuperAdmin: boolean;
+    includeMemberProfiles?: boolean;
+  },
   options?: CloudWorkspaceStoreOptions
 ): Promise<{
   ok: boolean;
@@ -234,10 +279,17 @@ export async function listCloudWorkspace(
     if (!params.isSuperAdmin) {
       const matchedIds = new Set<string>();
       if (cleanUserId) {
-        const byUid = await svc
+        let byUid = await svc
           .from("project_members")
-          .select("project_id")
+          .select("project_id, is_suspended")
           .eq("user_id", cleanUserId);
+        if (byUid.error && /is_suspended|42703|does not exist/i.test(byUid.error.message || "")) {
+          const legacyUid = await svc
+            .from("project_members")
+            .select("project_id")
+            .eq("user_id", cleanUserId);
+          byUid = legacyUid as typeof byUid;
+        }
         if (byUid.error) {
           return {
             ok: false,
@@ -248,15 +300,22 @@ export async function listCloudWorkspace(
             projectMembers: [],
           };
         }
-        for (const r of byUid.data ?? []) {
-          if (r.project_id) matchedIds.add(String(r.project_id));
+        for (const r of (byUid.data ?? []) as Array<{ project_id?: string; is_suspended?: boolean | null }>) {
+          if (r.project_id && !r.is_suspended) matchedIds.add(String(r.project_id));
         }
       }
       if (cleanEmail) {
-        const byEmail = await svc
+        let byEmail = await svc
           .from("project_members")
-          .select("project_id")
+          .select("project_id, is_suspended")
           .ilike("email", cleanEmail);
+        if (byEmail.error && /is_suspended|42703|does not exist/i.test(byEmail.error.message || "")) {
+          const legacyEm = await svc
+            .from("project_members")
+            .select("project_id")
+            .ilike("email", cleanEmail);
+          byEmail = legacyEm as typeof byEmail;
+        }
         if (byEmail.error) {
           return {
             ok: false,
@@ -267,8 +326,8 @@ export async function listCloudWorkspace(
             projectMembers: [],
           };
         }
-        for (const r of byEmail.data ?? []) {
-          if (r.project_id) matchedIds.add(String(r.project_id));
+        for (const r of (byEmail.data ?? []) as Array<{ project_id?: string; is_suspended?: boolean | null }>) {
+          if (r.project_id && !r.is_suspended) matchedIds.add(String(r.project_id));
         }
       }
 
@@ -306,7 +365,37 @@ export async function listCloudWorkspace(
       return { ok: true, mode: "supabase", projects: [], projectMembers: [] };
     }
 
-    const [bldRes, memRes, mdlRes] = await Promise.all([
+    const fetchMembersForProjects = async () => {
+      const ext = await svc
+        .from("project_members")
+        .select(
+          "id,project_id,user_id,email,role,created_at_utc,is_suspended,suspended_at_utc,suspended_reason,suspended_by,last_seen_at_utc,last_seen_client"
+        )
+        .in("project_id", projectIds)
+        .order("created_at_utc", { ascending: true });
+      if (ext.error && /is_suspended|last_seen|42703|does not exist/i.test(ext.error.message || "")) {
+        return svc
+          .from("project_members")
+          .select("id,project_id,user_id,email,role,created_at_utc")
+          .in("project_id", projectIds)
+          .order("created_at_utc", { ascending: true });
+      }
+      return ext;
+    };
+
+    const fetchLatestPackagesForProjects = async () => {
+      try {
+        return await svc
+          .from("cloud_sync_packages")
+          .select("building_id,package_id,issue_count,created_at_utc")
+          .in("project_id", projectIds)
+          .order("created_at_utc", { ascending: false });
+      } catch {
+        return { data: null, error: { message: "unavailable" } };
+      }
+    };
+
+    const [bldRes, memRes, mdlRes, pkgSummaryRes] = await Promise.all([
       svc
         .from("buildings")
         .select(
@@ -315,11 +404,7 @@ export async function listCloudWorkspace(
         .in("project_id", projectIds)
         .order("sort_order", { ascending: true })
         .order("updated_at_utc", { ascending: true }),
-      svc
-        .from("project_members")
-        .select("id,project_id,user_id,email,role,created_at_utc")
-        .in("project_id", projectIds)
-        .order("created_at_utc", { ascending: true }),
+      fetchMembersForProjects(),
       svc
         .from("cloud_building_models")
         .select(
@@ -328,6 +413,7 @@ export async function listCloudWorkspace(
         .in("project_id", projectIds)
         .eq("is_active", true)
         .order("updated_at_utc", { ascending: false }),
+      fetchLatestPackagesForProjects(),
     ]);
 
     if (bldRes.error) {
@@ -339,6 +425,19 @@ export async function listCloudWorkspace(
         projects: [],
         projectMembers: [],
       };
+    }
+
+    const latestPkgByBld = new Map<string, { packageId: string; issueCount: number }>();
+    if (!pkgSummaryRes.error && Array.isArray(pkgSummaryRes.data)) {
+      for (const pr of pkgSummaryRes.data as Array<Record<string, unknown>>) {
+        const bId = String(pr.building_id ?? "").trim();
+        const pkgId = String(pr.package_id ?? "").trim();
+        if (!bId || !pkgId || latestPkgByBld.has(bId)) continue;
+        latestPkgByBld.set(bId, {
+          packageId: pkgId,
+          issueCount: Number(pr.issue_count ?? 0) || 0,
+        });
+      }
     }
 
     const modelsByBld = new Map<string, FederatedModelEntry[]>();
@@ -357,7 +456,7 @@ export async function listCloudWorkspace(
       const pId = String(br.project_id ?? "");
       if (!pId) continue;
       const list = buildingsByProj.get(pId) ?? [];
-      list.push(mapSupabaseBuildingRow(br as Record<string, unknown>, modelsByBld));
+      list.push(mapSupabaseBuildingRow(br as Record<string, unknown>, modelsByBld, latestPkgByBld));
       buildingsByProj.set(pId, list);
     }
 
@@ -395,7 +494,9 @@ export async function listCloudWorkspace(
     }
 
     const authMetaByUserId = new Map<string, ParsedUserProfileMetadata>();
-    if (typeof svc.auth?.admin?.getUserById === "function") {
+    const authSuspByUserId = new Map<string, ParsedAccountSuspensionMetadata>();
+    const authPresenceByUserId = new Map<string, ParsedPresenceMetadata>();
+    if (params.includeMemberProfiles === true && typeof svc.auth?.admin?.getUserById === "function") {
       const uniqueUids = Array.from(
         new Set(
           (memRes.data ?? [])
@@ -408,9 +509,14 @@ export async function listCloudWorkspace(
           try {
             const { data } = await svc.auth.admin.getUserById(uid);
             if (data?.user?.user_metadata) {
-              authMetaByUserId.set(
+              const um = data.user.user_metadata as Record<string, unknown>;
+              authMetaByUserId.set(uid, parseUserProfileMetadata(um));
+              authPresenceByUserId.set(uid, parsePresenceMetadata(um));
+            }
+            if (data?.user?.app_metadata) {
+              authSuspByUserId.set(
                 uid,
-                parseUserProfileMetadata(data.user.user_metadata as Record<string, unknown>)
+                parseAccountSuspensionMetadata(data.user.app_metadata as Record<string, unknown>)
               );
             }
           } catch {
@@ -420,7 +526,7 @@ export async function listCloudWorkspace(
       );
     }
 
-    const projectMembers: ProjectMemberRecord[] = (memRes.data ?? []).map((mr) => {
+    const projectMembers: ProjectMemberRecord[] = ((memRes.data ?? []) as Array<Record<string, unknown>>).map((mr) => {
       const pid = String(mr.project_id);
       const email = normalizeEmail(String(mr.email ?? ""));
       const uid = mr.user_id ? String(mr.user_id).trim() : "";
@@ -428,9 +534,26 @@ export async function listCloudWorkspace(
       const role: ProjectRole =
         rawRole === "TeamAdmin" || rawRole === "Watcher" ? rawRole : "Assignee";
       const authMeta = uid ? authMetaByUserId.get(uid) : undefined;
+      const authSusp = uid ? authSuspByUserId.get(uid) : undefined;
+      const authPres = uid ? authPresenceByUserId.get(uid) : undefined;
       const teamEntry = teamMembersByProjEmail.get(`${pid}:${email}`);
       const teamRole =
         teamEntry?.role && teamEntry.role !== "BIM Member" ? teamEntry.role : undefined;
+
+      const projectSusp = Boolean(mr.is_suspended);
+      const accountSusp = Boolean(authSusp?.accountSuspended);
+      const suspendScope = accountSusp ? "global" : projectSusp ? "project" : "none";
+
+      const dbSeen = typeof mr.last_seen_at_utc === "string" ? mr.last_seen_at_utc : null;
+      const metaSeen = authPres?.lastSeenAtUtc ?? null;
+      let lastSeenAtUtc: string | null = dbSeen;
+      let lastSeenClient = typeof mr.last_seen_client === "string" ? mr.last_seen_client : "";
+      if (metaSeen && (!dbSeen || Date.parse(metaSeen) >= Date.parse(dbSeen))) {
+        lastSeenAtUtc = metaSeen;
+        if (authPres?.lastSeenClient) lastSeenClient = authPres.lastSeenClient;
+      } else if (!lastSeenClient && authPres?.lastSeenClient) {
+        lastSeenClient = authPres.lastSeenClient;
+      }
 
       return {
         id: String(mr.id),
@@ -450,6 +573,26 @@ export async function listCloudWorkspace(
         role,
         status: uid ? "Active" : "Invited",
         userId: uid || null,
+        isSuspended: projectSusp,
+        accountSuspended: accountSusp,
+        suspendScope,
+        suspendedAtUtc: accountSusp
+          ? authSusp?.suspendedAtUtc ?? null
+          : typeof mr.suspended_at_utc === "string"
+            ? mr.suspended_at_utc
+            : null,
+        suspendedReason: accountSusp
+          ? authSusp?.suspendedReason ?? ""
+          : typeof mr.suspended_reason === "string"
+            ? mr.suspended_reason
+            : "",
+        suspendedBy: accountSusp
+          ? authSusp?.suspendedBy ?? ""
+          : typeof mr.suspended_by === "string"
+            ? mr.suspended_by
+            : "",
+        lastSeenAtUtc,
+        lastSeenClient,
       };
     });
 
@@ -1007,6 +1150,7 @@ export interface BuildingMetadataPatch {
   buildingCode?: string;
   buildingName?: string;
   setupState?: BuildingSetupState;
+  issueSummary?: BuildingIssueSummary;
   originOffset?: OriginOffset;
   ifcGridAxes?: IfcGridAxisLine[];
   ifcStoreys?: IfcStoreyInfo[];
@@ -1051,7 +1195,41 @@ export async function updateCloudBuilding(
     if (typeof patch.buildingName === "string" && patch.buildingName.trim()) {
       dbPatch.building_name = patch.buildingName.trim().slice(0, 160);
     }
-    if (patch.setupState) dbPatch.setup_state_json = patch.setupState;
+    if (patch.setupState || patch.issueSummary) {
+      let existingSetup: BuildingSetupState | undefined;
+      try {
+        const curRes = await svc
+          .from("buildings")
+          .select("setup_state_json")
+          .eq("id", bId)
+          .eq("project_id", pId)
+          .single();
+        if (!curRes.error && curRes.data?.setup_state_json) {
+          existingSetup = normalizeSetupState(curRes.data.setup_state_json);
+        }
+      } catch {
+        // ignore read error and merge from defaults
+      }
+      const baseSetup: BuildingSetupState = patch.setupState
+        ? {
+            ...patch.setupState,
+            ...(!patch.setupState.issueSummary && existingSetup?.issueSummary
+              ? { issueSummary: existingSetup.issueSummary }
+              : {}),
+          }
+        : existingSetup ?? {
+            coordinateMode: "Shared",
+            floorSourceMode: "auto_ifc",
+            step1Confirmed: true,
+            bimsyncSkipped: false,
+            launched: true,
+          };
+      const mergedSummary = normalizeIssueSummary(patch.issueSummary) ?? baseSetup.issueSummary;
+      dbPatch.setup_state_json = {
+        ...baseSetup,
+        ...(mergedSummary ? { issueSummary: mergedSummary } : {}),
+      };
+    }
     if (patch.originOffset) dbPatch.origin_offset_json = patch.originOffset;
     if (Array.isArray(patch.ifcGridAxes)) dbPatch.ifc_grid_axes_json = patch.ifcGridAxes;
     if (Array.isArray(patch.ifcStoreys)) dbPatch.ifc_storeys_json = patch.ifcStoreys;
@@ -1094,6 +1272,28 @@ export async function updateCloudBuilding(
       buildings: p.buildings.map((b) => {
         if (b.id !== bId) return b;
         found = true;
+        const normalizedSummary = normalizeIssueSummary(patch.issueSummary);
+        const nextSetupState: BuildingSetupState | undefined =
+          patch.setupState || normalizedSummary
+            ? {
+                ...(patch.setupState ??
+                  b.setupState ?? {
+                    coordinateMode: "Shared",
+                    floorSourceMode: "auto_ifc",
+                    step1Confirmed: true,
+                    bimsyncSkipped: false,
+                    launched: true,
+                  }),
+                ...(normalizedSummary
+                  ? { issueSummary: normalizedSummary }
+                  : patch.setupState?.issueSummary ?? b.setupState?.issueSummary
+                    ? {
+                        issueSummary:
+                          patch.setupState?.issueSummary ?? b.setupState?.issueSummary,
+                      }
+                    : {}),
+              }
+            : undefined;
         return {
           ...b,
           ...(typeof patch.buildingCode === "string" && patch.buildingCode.trim()
@@ -1102,7 +1302,8 @@ export async function updateCloudBuilding(
           ...(typeof patch.buildingName === "string" && patch.buildingName.trim()
             ? { buildingName: patch.buildingName.trim() }
             : {}),
-          ...(patch.setupState ? { setupState: patch.setupState } : {}),
+          ...(nextSetupState ? { setupState: nextSetupState } : {}),
+          ...(normalizedSummary ? { issueSummary: normalizedSummary } : {}),
           ...(patch.originOffset ? { originOffset: patch.originOffset } : {}),
           ...(Array.isArray(patch.ifcGridAxes) ? { ifcGridAxes: patch.ifcGridAxes } : {}),
           ...(Array.isArray(patch.ifcStoreys) ? { ifcStoreys: patch.ifcStoreys } : {}),
@@ -1121,6 +1322,19 @@ export async function updateCloudBuilding(
   });
   if (found) writeLocalWorkspaceStateAtomic(state, options?.devDir);
   return { ok: found, mode: "local_dev", status: found ? 200 : 404 };
+}
+
+export async function saveBuildingIssueSummary(
+  projectId: string,
+  buildingId: string,
+  issueSummary: BuildingIssueSummary,
+  options?: CloudWorkspaceStoreOptions
+): Promise<void> {
+  try {
+    await updateCloudBuilding(projectId, buildingId, { issueSummary }, "SystemSync", options);
+  } catch {
+    // non-fatal summary persistence failure
+  }
 }
 
 export async function deleteCloudBuilding(

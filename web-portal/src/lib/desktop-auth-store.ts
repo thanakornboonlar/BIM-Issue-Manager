@@ -9,6 +9,7 @@ import {
   formatProviderLabel,
   isBuiltInSuperAdminEmail,
   normalizeEmail,
+  parseAccountSuspensionMetadata,
   type AuthProviderKind,
   type ProjectRole,
 } from "./auth-rbac";
@@ -805,7 +806,7 @@ export async function verifyDesktopToken(
   const { data: rows, error } = await backend.supabase
     .from("desktop_user_tokens")
     .select(
-      "id, user_id, email, display_name, provider, is_revoked, expires_at_utc"
+      "id, user_id, email, display_name, provider, host_app, is_revoked, expires_at_utc"
     )
     .eq("token_hash", tokenHash)
     .limit(1);
@@ -842,6 +843,52 @@ export async function verifyDesktopToken(
     throw new DesktopAuthError(resolved.error, 502);
   }
 
+  // Block globally suspended accounts on Desktop Sync & update last_seen presence best-effort
+  const clientLabel = String(row.host_app || "Desktop").trim() || "Desktop";
+  if (typeof backend.supabase.auth?.admin?.getUserById === "function") {
+    try {
+      const { data: userLookup } = await backend.supabase.auth.admin.getUserById(userId);
+      if (userLookup?.user) {
+        const susp = parseAccountSuspensionMetadata(
+          userLookup.user.app_metadata as Record<string, unknown> | undefined
+        );
+        if (susp.accountSuspended && !resolved.data.isSuperAdmin) {
+          return null;
+        }
+        const curMeta =
+          userLookup.user.user_metadata &&
+          typeof userLookup.user.user_metadata === "object" &&
+          !Array.isArray(userLookup.user.user_metadata)
+            ? userLookup.user.user_metadata
+            : {};
+        const prevSeenMs =
+          typeof curMeta.bim_last_seen_utc === "string"
+            ? Date.parse(curMeta.bim_last_seen_utc)
+            : 0;
+        if (!prevSeenMs || nowMs - prevSeenMs >= 45_000) {
+          await backend.supabase.auth.admin.updateUserById(userId, {
+            user_metadata: {
+              ...curMeta,
+              bim_last_seen_utc: nowIso,
+              bim_last_seen_client: clientLabel,
+            },
+          });
+        }
+      }
+    } catch {
+      // non-fatal desktop presence check
+    }
+  }
+
+  try {
+    await backend.supabase
+      .from("project_members")
+      .update({ last_seen_at_utc: nowIso, last_seen_client: clientLabel })
+      .eq("user_id", userId);
+  } catch {
+    // ignore if migration 010 columns are not applied yet
+  }
+
   return {
     tokenId: String(row.id),
     expiresAtUtc: String(row.expires_at_utc),
@@ -853,10 +900,12 @@ export async function verifyDesktopToken(
       providerLabel: providerMeta.providerLabel,
       isSuperAdmin: resolved.data.isSuperAdmin,
       isLockedOwner: resolved.data.isLockedOwner,
-      projectRoles: resolved.data.memberships.map((m) => ({
-        projectId: String(m.project_id),
-        role: m.role,
-      })),
+      projectRoles: resolved.data.memberships
+        .filter((m) => !m.is_suspended)
+        .map((m) => ({
+          projectId: String(m.project_id),
+          role: m.role,
+        })),
     },
   };
 }

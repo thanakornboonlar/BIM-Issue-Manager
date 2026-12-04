@@ -58,7 +58,8 @@ export function evaluateWizardGates(building: BuildingWorkspace): WizardGateSumm
 
   const step3Pass =
     Boolean(setup?.bimsyncSkipped) ||
-    (Boolean(building.lastSync) && building.issues.length > 0);
+    (Boolean(building.lastSync) && building.issues.length > 0) ||
+    (building.issueSummary?.totalIssues ?? 0) > 0;
 
   const step4Pass = Boolean(setup?.launched) || setup === undefined;
 

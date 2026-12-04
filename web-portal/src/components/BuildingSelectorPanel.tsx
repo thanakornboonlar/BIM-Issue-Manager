@@ -11,6 +11,7 @@ import {
   Pencil,
   Trash2,
 } from "lucide-react";
+import { resolveBuildingIssueCounts } from "@/lib/building-issue-cache";
 import { evaluateWizardGates } from "@/lib/setup-wizard-logic";
 import type { ProjectWorkspace, WorkspaceTabId } from "@/lib/types";
 
@@ -221,11 +222,13 @@ export function BuildingSelectorPanel({
             {project.buildings.map((bld) => {
               const isActive = bld.id === activeBuildingId;
               const gates = evaluateWizardGates(bld);
-              const openIssues = bld.issues.filter((i) => i.status !== "Closed").length;
-              const closedIssues = bld.issues.length - openIssues;
+              const counts = resolveBuildingIssueCounts(bld);
+              const totalIssues = counts.totalIssues;
+              const openIssues = counts.openIssues;
+              const closedIssues = counts.closedIssues;
               const pct =
-                bld.issues.length > 0
-                  ? Math.round((closedIssues / bld.issues.length) * 100)
+                totalIssues > 0
+                  ? Math.round((closedIssues / totalIssues) * 100)
                   : 0;
 
               return (
@@ -265,7 +268,7 @@ export function BuildingSelectorPanel({
                         {bld.buildingName}
                       </h2>
                       <div className="truncate text-[11px] text-bim-ink3">
-                        {bld.issues.length} Issues · {bld.federatedModels.length} 3D Model(s)
+                        {totalIssues} Issues · {bld.federatedModels.length} 3D Model(s)
                       </div>
                     </div>
 
@@ -332,12 +335,12 @@ export function BuildingSelectorPanel({
                         {isTH ? "ปิดประเด็น Issues แล้ว" : "Issues Resolved"}
                       </span>
                       <b className="text-bim-ink">
-                        {pct}% ({closedIssues}/{bld.issues.length})
+                        {pct}% ({closedIssues}/{totalIssues})
                       </b>
                     </div>
                     <div className="h-2 w-full overflow-hidden rounded-full bg-bim-neutralSoft">
                       <div
-                        className={`h-full rounded-full ${pct === 100 && bld.issues.length > 0 ? "bg-bim-success" : "bg-bim-brand"}`}
+                        className={`h-full rounded-full ${pct === 100 && totalIssues > 0 ? "bg-bim-success" : "bg-bim-brand"}`}
                         style={{ width: `${pct}%` }}
                       />
                     </div>

@@ -4,6 +4,7 @@ import {
   formatProviderLabel,
   getEffectiveSuperAdminEmails,
   normalizeEmail,
+  parseAccountSuspensionMetadata,
   parseUserProfileMetadata,
 } from "@/lib/auth-rbac";
 import { resolveUserMembershipsAndAdmin } from "@/lib/server-auth";
@@ -66,6 +67,9 @@ export async function GET(req: NextRequest) {
   }
 
   const { isSuperAdmin, isLockedOwner, allSuperAdminEmails, memberships } = resolved.data;
+  const accountSusp = parseAccountSuspensionMetadata(
+    user.app_metadata as Record<string, unknown> | undefined
+  );
 
   // Hydrate pre-configured profile (set by Super Admin while member was Invited) if user_metadata doesn't yet have bim_display_name / job_role / company
   let displayName = initialDisplayName;
@@ -132,6 +136,10 @@ export async function GET(req: NextRequest) {
         avatarTone: profileMeta.avatarTone,
         defaultLang: profileMeta.defaultLang,
         notifPrefs: profileMeta.notifPrefs,
+        accountSuspended: !isSuperAdmin && accountSusp.accountSuspended,
+        suspendedAtUtc: accountSusp.suspendedAtUtc,
+        suspendedReason: accountSusp.suspendedReason,
+        suspendedBy: accountSusp.suspendedBy,
       },
       isSuperAdmin,
       superAdmins: isSuperAdmin ? allSuperAdminEmails : [],

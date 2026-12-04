@@ -72,7 +72,22 @@ export async function PATCH(req: NextRequest) {
     );
   }
 
-  const auth = await authenticateWebRequest(req, { projectId, minRole: "admin" });
+  const isSummaryOnlyPatch =
+    Boolean(body.issueSummary) &&
+    body.buildingCode === undefined &&
+    body.buildingName === undefined &&
+    body.setupState === undefined &&
+    body.originOffset === undefined &&
+    body.ifcGridAxes === undefined &&
+    body.ifcStoreys === undefined &&
+    body.ifcBoundsMeters === undefined &&
+    body.ifcMeshCount === undefined &&
+    body.ifcUnitLabel === undefined;
+
+  const auth = await authenticateWebRequest(req, {
+    projectId,
+    minRole: isSummaryOnlyPatch ? "writer" : "admin",
+  });
   if (!auth.ok) {
     return NextResponse.json({ ok: false, error: auth.error }, { status: auth.status });
   }
@@ -84,6 +99,7 @@ export async function PATCH(req: NextRequest) {
       buildingCode: body.buildingCode,
       buildingName: body.buildingName,
       setupState: body.setupState,
+      issueSummary: body.issueSummary,
       originOffset: body.originOffset,
       ifcGridAxes: body.ifcGridAxes,
       ifcStoreys: body.ifcStoreys,

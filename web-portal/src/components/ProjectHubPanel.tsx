@@ -2,6 +2,7 @@
 
 import React, { useMemo, useState } from "react";
 import { FolderPlus, Plus } from "lucide-react";
+import { resolveBuildingIssueCounts } from "@/lib/building-issue-cache";
 import type { ProjectWorkspace } from "@/lib/types";
 
 interface ProjectHubPanelProps {
@@ -73,9 +74,10 @@ export function ProjectHubPanel({
       totalBuildings += p.buildings.length;
       for (const b of p.buildings) {
         totalModels += b.federatedModels.filter((m) => m.sourceKind !== "demo").length;
-        totalIssues += b.issues.length;
-        closedIssues += b.issues.filter((i) => i.status === "Closed").length;
-        openIssues += b.issues.filter((i) => i.status !== "Closed").length;
+        const c = resolveBuildingIssueCounts(b);
+        totalIssues += c.totalIssues;
+        closedIssues += c.closedIssues;
+        openIssues += c.openIssues;
       }
     }
     return { totalBuildings, totalModels, totalIssues, closedIssues, openIssues };
@@ -276,12 +278,18 @@ export function ProjectHubPanel({
           <div className="grid grid-cols-1 items-start gap-3 md:grid-cols-2 xl:grid-cols-3">
             {filteredProjects.map((proj) => {
               const isSelectedProj = proj.id === activeProjectId;
-              const projIssues = proj.buildings.flatMap((b) => b.issues);
-              const projOpenIss = projIssues.filter((i) => i.status !== "Closed").length;
-              const projClosedIss = projIssues.length - projOpenIss;
+              let projTotalIss = 0;
+              let projClosedIss = 0;
+              let projOpenIss = 0;
+              for (const b of proj.buildings) {
+                const c = resolveBuildingIssueCounts(b);
+                projTotalIss += c.totalIssues;
+                projClosedIss += c.closedIssues;
+                projOpenIss += c.openIssues;
+              }
               const pct =
-                projIssues.length > 0
-                  ? Math.round((projClosedIss / projIssues.length) * 100)
+                projTotalIss > 0
+                  ? Math.round((projClosedIss / projTotalIss) * 100)
                   : 0;
 
               return (
@@ -386,8 +394,8 @@ export function ProjectHubPanel({
                         {isTH ? "ความคืบหน้าปิด Issues" : "Issue Resolution"}
                       </span>
                       <b className="text-bim-ink">
-                        {projIssues.length > 0
-                          ? `${pct}% (${projClosedIss}/${projIssues.length})`
+                        {projTotalIss > 0
+                          ? `${pct}% (${projClosedIss}/${projTotalIss})`
                           : isTH
                             ? "ยังไม่มีข้อมูล"
                             : "Empty"}
@@ -395,7 +403,7 @@ export function ProjectHubPanel({
                     </div>
                     <div className="h-2 w-full overflow-hidden rounded-full bg-bim-neutralSoft">
                       <div
-                        className={`h-full rounded-full ${pct === 100 && projIssues.length > 0 ? "bg-bim-success" : "bg-bim-brand"}`}
+                        className={`h-full rounded-full ${pct === 100 && projTotalIss > 0 ? "bg-bim-success" : "bg-bim-brand"}`}
                         style={{ width: `${pct}%` }}
                       />
                     </div>

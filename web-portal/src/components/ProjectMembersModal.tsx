@@ -2,8 +2,11 @@
 
 import React, { useEffect, useMemo, useState } from "react";
 import {
+  Ban,
   Check,
+  CheckCircle2,
   Copy,
+  FolderX,
   Info,
   Link2,
   Loader2,
@@ -12,23 +15,28 @@ import {
   Plus,
   Save,
   Shield,
+  ShieldOff,
   Users,
   X,
 } from "lucide-react";
 import {
   AVATAR_TONE_HEX,
   BUILTIN_SUPER_ADMIN_EMAILS,
+  canChangeMemberSuspension,
   canManageProjectMembers,
   canModifyTargetMember,
   canRemoveOrDemoteMember,
   DEFAULT_USER_NOTIF_PREFS,
+  formatLastSeenRelative,
   getInitials,
   inferEmailProviderHint,
   normalizeEmail,
+  resolveMemberPresenceState,
   USER_JOB_ROLE_OPTIONS,
   type AuthUserSession,
   type AvatarToneId,
   type GuestShareLinkRecord,
+  type MemberSuspendScope,
   type ProjectMemberRecord,
   type ProjectRole,
   type UserNotificationPrefs,
@@ -62,6 +70,24 @@ export interface MemberProfileUpdateResult {
   };
 }
 
+export interface MemberSuspensionChangeInput {
+  projectId: string;
+  email: string;
+  userId?: string | null;
+  action: "suspend" | "reactivate";
+  scope: "project" | "global";
+  reason?: string;
+}
+
+export interface MemberSuspensionChangeResult {
+  ok: boolean;
+  error?: string;
+  suspendScope?: MemberSuspendScope;
+  suspendedAtUtc?: string | null;
+  suspendedReason?: string;
+  suspendedBy?: string;
+}
+
 interface ProjectMembersModalProps {
   lang: "th" | "en";
   isOpen: boolean;
@@ -85,6 +111,9 @@ interface ProjectMembersModalProps {
   onUpdateMemberProfile?: (
     input: MemberProfileUpdateInput
   ) => Promise<MemberProfileUpdateResult>;
+  onChangeMemberSuspension?: (
+    input: MemberSuspensionChangeInput
+  ) => Promise<MemberSuspensionChangeResult>;
   onAddSuperAdmin?: (email: string) => Promise<string | null> | string | null;
   onRemoveSuperAdmin?: (email: string) => Promise<string | null> | string | null;
   onCreateShareLink: (projectId: string, label: string) => void;
@@ -113,6 +142,7 @@ export function ProjectMembersModal({
   onChangeMemberRole,
   onRemoveMember,
   onUpdateMemberProfile,
+  onChangeMemberSuspension,
   onCreateShareLink,
   onRevokeShareLink,
 }: ProjectMembersModalProps) {
@@ -120,12 +150,21 @@ export function ProjectMembersModal({
   const canManageTeam = canManageProjectMembers(currentUser, project.id, members);
   const canEditProfiles = canManageTeam;
   const [activeTab, setActiveTab] = useState<"members" | "links" | "superadmins">("members");
+  const [statusFilter, setStatusFilter] = useState<
+    "all" | "online" | "active" | "invited" | "susp-project" | "susp-global"
+  >("all");
   const [inviteEmail, setInviteEmail] = useState("");
   const [inviteRole, setInviteRole] = useState<ProjectRole>("Assignee");
   const [inviteDirRole, setInviteDirRole] = useState("Auto match by email");
   const [newShareLabel, setNewShareLabel] = useState("");
   const [copiedTokenId, setCopiedTokenId] = useState<string | null>(null);
   const [feedbackMsg, setFeedbackMsg] = useState<{ kind: "err" | "ok"; text: string } | null>(null);
+
+  // Hybrid Suspend Confirmation Modal state
+  const [pendingSuspendMember, setPendingSuspendMember] = useState<ProjectMemberRecord | null>(null);
+  const [suspendScopeChoice, setSuspendScopeChoice] = useState<"project" | "global">("project");
+  const [suspendReasonInput, setSuspendReasonInput] = useState("");
+  const [savingSuspension, setSavingSuspension] = useState(false);
 
   // Slide-over Member Profile Drawer state (Super Admin only)
   const [editingMember, setEditingMember] = useState<ProjectMemberRecord | null>(null);
@@ -156,8 +195,10 @@ export function ProjectMembersModal({
   useEffect(() => {
     if (!isOpen) {
       setEditingMember(null);
+      setPendingSuspendMember(null);
       setDrawerError("");
       setFeedbackMsg(null);
+      setStatusFilter("all");
     }
   }, [isOpen]);
 
@@ -165,7 +206,10 @@ export function ProjectMembersModal({
     if (!isOpen) return;
     const onKeyDown = (ev: KeyboardEvent) => {
       if (ev.key === "Escape") {
-        if (editingMember) {
+        if (pendingSuspendMember && !savingSuspension) {
+          ev.stopPropagation();
+          setPendingSuspendMember(null);
+        } else if (editingMember) {
           ev.stopPropagation();
           setEditingMember(null);
           setDrawerError("");
@@ -176,7 +220,7 @@ export function ProjectMembersModal({
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [isOpen, editingMember, onClose]);
+  }, [isOpen, editingMember, pendingSuspendMember, savingSuspension, onClose]);
 
   if (!isOpen) return null;
 
@@ -442,6 +486,135 @@ export function ProjectMembersModal({
     }
   };
 
+  const openSuspendDialog = (member: ProjectMemberRecord) => {
+    const check = canChangeMemberSuspension(
+      currentUser,
+      project.id,
+      members,
+      member.email,
+      member.suspendScope ?? "none",
+      "project",
+      superAdminEmails
+    );
+    if (!check.allowed) {
+      setFeedbackMsg({
+        kind: "err",
+        text: isTH
+          ? check.reason?.includes("last active TeamAdmin")
+            ? "ไม่สามารถระงับสิทธิ์ TeamAdmin คนสุดท้ายที่ใช้งานอยู่ได้"
+            : "สิทธิ์ Super Admin อยู่เหนือ TeamAdmin — ไม่สามารถระงับสิทธิ์บัญชี Super Admin ได้"
+          : check.reason ?? "Action blocked.",
+      });
+      return;
+    }
+    setPendingSuspendMember(member);
+    setSuspendScopeChoice("project");
+    setSuspendReasonInput("");
+  };
+
+  const handleConfirmSuspend = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!pendingSuspendMember || !onChangeMemberSuspension) return;
+    const scope = currentUser.isSuperAdmin ? suspendScopeChoice : "project";
+    const check = canChangeMemberSuspension(
+      currentUser,
+      project.id,
+      members,
+      pendingSuspendMember.email,
+      pendingSuspendMember.suspendScope ?? "none",
+      scope,
+      superAdminEmails
+    );
+    if (!check.allowed) {
+      setFeedbackMsg({ kind: "err", text: check.reason ?? "Action blocked." });
+      setPendingSuspendMember(null);
+      return;
+    }
+
+    setSavingSuspension(true);
+    setFeedbackMsg(null);
+    try {
+      const res = await onChangeMemberSuspension({
+        projectId: project.id,
+        email: pendingSuspendMember.email,
+        userId: pendingSuspendMember.userId ?? null,
+        action: "suspend",
+        scope,
+        reason: suspendReasonInput.trim(),
+      });
+      if (!res.ok) {
+        setFeedbackMsg({
+          kind: "err",
+          text: res.error || (isTH ? "ระงับสิทธิ์ไม่สำเร็จ" : "Failed to suspend member."),
+        });
+        return;
+      }
+      setFeedbackMsg({
+        kind: "ok",
+        text: isTH
+          ? scope === "global"
+            ? `ระงับทั้งบัญชีของ "${pendingSuspendMember.displayName}" ทุกโปรเจกต์ + Desktop Sync เรียบร้อยแล้ว`
+            : `ระงับสิทธิ์เฉพาะโปรเจกต์นี้ของ "${pendingSuspendMember.displayName}" เรียบร้อยแล้ว`
+          : `Suspended "${pendingSuspendMember.displayName}" (${scope}).`,
+      });
+      setPendingSuspendMember(null);
+    } finally {
+      setSavingSuspension(false);
+    }
+  };
+
+  const handleReactivateMember = async (member: ProjectMemberRecord) => {
+    if (!onChangeMemberSuspension) return;
+    const currentScope: MemberSuspendScope =
+      member.suspendScope ??
+      (member.accountSuspended ? "global" : member.isSuspended ? "project" : "none");
+    const check = canChangeMemberSuspension(
+      currentUser,
+      project.id,
+      members,
+      member.email,
+      currentScope,
+      "none",
+      superAdminEmails
+    );
+    if (!check.allowed) {
+      setFeedbackMsg({
+        kind: "err",
+        text: isTH
+          ? "บัญชีนี้ถูกระงับระดับ Global โดย Super Admin — ต้องให้ Super Admin เป็นผู้ปลดล็อก"
+          : check.reason ?? "Action blocked.",
+      });
+      return;
+    }
+
+    setSavingSuspension(true);
+    setFeedbackMsg(null);
+    try {
+      const res = await onChangeMemberSuspension({
+        projectId: project.id,
+        email: member.email,
+        userId: member.userId ?? null,
+        action: "reactivate",
+        scope: currentScope === "global" ? "global" : "project",
+      });
+      if (!res.ok) {
+        setFeedbackMsg({
+          kind: "err",
+          text: res.error || (isTH ? "เปิดใช้งานสมาชิกไม่สำเร็จ" : "Failed to reactivate member."),
+        });
+        return;
+      }
+      setFeedbackMsg({
+        kind: "ok",
+        text: isTH
+          ? `เปิดใช้งานสิทธิ์ของ "${member.displayName}" เรียบร้อยแล้ว`
+          : `Reactivated "${member.displayName}".`,
+      });
+    } finally {
+      setSavingSuspension(false);
+    }
+  };
+
   const handleCopyShareUrl = (link: GuestShareLinkRecord) => {
     if (typeof window === "undefined") return;
     const url = new URL(window.location.href);
@@ -468,7 +641,7 @@ export function ProjectMembersModal({
         role="dialog"
         aria-modal="true"
         aria-label={isTH ? "จัดการสมาชิกและสิทธิ์เข้าถึง" : "Members & Access Control"}
-        className="relative flex max-h-[90vh] w-full max-w-5xl flex-col overflow-hidden rounded-xl border border-bim-lineStrong bg-bim-surface shadow-xl"
+        className="relative flex max-h-[90vh] w-full max-w-6xl flex-col overflow-hidden rounded-xl border border-bim-lineStrong bg-bim-surface shadow-xl"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Header */}
@@ -653,20 +826,123 @@ export function ProjectMembersModal({
                 </button>
               </form>
 
+              {/* Status & Presence Filter Strip */}
+              {(() => {
+                const counts = {
+                  all: projectMembers.length,
+                  online: 0,
+                  active: 0,
+                  invited: 0,
+                  "susp-project": 0,
+                  "susp-global": 0,
+                };
+                for (const m of projectMembers) {
+                  const st = resolveMemberPresenceState(m);
+                  if (st === "online") counts.online++;
+                  else if (st === "active") counts.active++;
+                  else if (st === "invited") counts.invited++;
+                  else if (st === "suspended_project") counts["susp-project"]++;
+                  else if (st === "suspended_global") counts["susp-global"]++;
+                }
+                const pills: Array<{
+                  key: typeof statusFilter;
+                  label: string;
+                  dotClass?: string;
+                }> = [
+                  {
+                    key: "all",
+                    label: isTH ? `ทั้งหมด (${counts.all})` : `All (${counts.all})`,
+                  },
+                  {
+                    key: "online",
+                    label: `Online (${counts.online})`,
+                    dotClass: "bg-emerald-600 shadow-[0_0_0_2px_rgba(22,163,74,0.22)]",
+                  },
+                  {
+                    key: "active",
+                    label: `Active (${counts.active})`,
+                    dotClass: "bg-emerald-600",
+                  },
+                  {
+                    key: "invited",
+                    label: `Invited (${counts.invited})`,
+                    dotClass: "bg-amber-600",
+                  },
+                  {
+                    key: "susp-project",
+                    label: isTH
+                      ? `ระงับโปรเจกต์ (${counts["susp-project"]})`
+                      : `Project Disabled (${counts["susp-project"]})`,
+                    dotClass: "bg-amber-700",
+                  },
+                  {
+                    key: "susp-global",
+                    label: isTH
+                      ? `ระงับทั้งบัญชี (${counts["susp-global"]})`
+                      : `Account Disabled (${counts["susp-global"]})`,
+                    dotClass: "bg-red-600",
+                  },
+                ];
+                return (
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      {pills.map((p) => (
+                        <button
+                          key={p.key}
+                          type="button"
+                          onClick={() => setStatusFilter(p.key)}
+                          className={`inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-full border px-2.5 text-[11px] font-semibold transition-colors ${
+                            statusFilter === p.key
+                              ? "border-bim-brand bg-bim-brandSoft font-bold text-bim-brandDark"
+                              : "border-bim-lineStrong bg-bim-surface text-bim-ink2 hover:border-bim-brand hover:bg-sky-50"
+                          }`}
+                        >
+                          {p.dotClass && (
+                            <span className={`h-1.5 w-1.5 rounded-full ${p.dotClass}`} />
+                          )}
+                          <span>{p.label}</span>
+                        </button>
+                      ))}
+                    </div>
+                    <span className="inline-flex items-center gap-1.5 text-[10.5px] text-bim-ink3">
+                      <span className="h-1.5 w-1.5 rounded-full bg-emerald-600 shadow-[0_0_0_2px_rgba(22,163,74,0.22)]" />
+                      <span>
+                        {isTH
+                          ? "Online = ใช้งานภายใน 5 นาทีล่าสุด (Web / Desktop)"
+                          : "Online = Active within last 5 minutes (Web / Desktop)"}
+                      </span>
+                    </span>
+                  </div>
+                );
+              })()}
+
               <div className="overflow-x-auto rounded-lg border border-bim-line">
                 <table className="w-full border-collapse text-left text-xs">
                   <thead>
                     <tr className="border-b border-bim-line bg-bim-surfaceAlt text-[11px] font-bold text-bim-ink2">
-                      <th className="px-3 py-2">{isTH ? "ชื่อสมาชิก" : "Member"}</th>
-                      <th className="px-3 py-2">{isTH ? "อีเมล" : "Email"}</th>
-                      <th className="px-3 py-2">{isTH ? "ระบบ Login" : "Provider"}</th>
-                      <th className="px-3 py-2">{isTH ? "บทบาท" : "Role"}</th>
-                      <th className="px-3 py-2">{isTH ? "สถานะ" : "Status"}</th>
-                      <th className="px-3 py-2 text-right">{isTH ? "จัดการ" : "Action"}</th>
+                      <th className="whitespace-nowrap px-3 py-2">{isTH ? "ชื่อสมาชิก" : "Member"}</th>
+                      <th className="whitespace-nowrap px-3 py-2">{isTH ? "อีเมล" : "Email"}</th>
+                      <th className="whitespace-nowrap px-3 py-2">{isTH ? "ระบบ Login" : "Provider"}</th>
+                      <th className="whitespace-nowrap px-3 py-2">{isTH ? "บทบาท" : "Role"}</th>
+                      <th className="whitespace-nowrap px-3 py-2">
+                        {isTH ? "สถานะ & การใช้งานล่าสุด" : "Status & Last Seen"}
+                      </th>
+                      <th className="whitespace-nowrap px-3 py-2 text-right">{isTH ? "จัดการ" : "Action"}</th>
                     </tr>
                   </thead>
                   <tbody>
-                    {projectMembers.map((m, i) => {
+                    {projectMembers
+                      .filter((m) => {
+                        if (statusFilter === "all") return true;
+                        const st = resolveMemberPresenceState(m);
+                        if (statusFilter === "online") return st === "online";
+                        if (statusFilter === "active") return st === "active";
+                        if (statusFilter === "invited") return st === "invited";
+                        if (statusFilter === "susp-project") return st === "suspended_project";
+                        if (statusFilter === "susp-global") return st === "suspended_global";
+                        return true;
+                      })
+                      .map((m, i) => {
                       const provider = m.providerHint || inferEmailProviderHint(m.email);
                       const provPill = provider.includes("Google")
                         ? "bg-bim-brandSoft text-bim-brandDark"
@@ -690,33 +966,77 @@ export function ProjectMembersModal({
                       const targetIsSuperAdmin = rowAccess.isTargetSuperAdmin;
                       const lockedBySuperAdmin = !currentUser.isSuperAdmin && targetIsSuperAdmin;
 
+                      const presenceState = resolveMemberPresenceState(m);
+                      const isSuspendedProject = presenceState === "suspended_project";
+                      const isSuspendedGlobal = presenceState === "suspended_global";
+                      const isAnySuspended = isSuspendedProject || isSuspendedGlobal;
+                      const lockedByGlobalBan = !currentUser.isSuperAdmin && isSuspendedGlobal;
+
+                      const cornerDotClass =
+                        isSuspendedGlobal
+                          ? "bg-red-600"
+                          : isSuspendedProject
+                            ? "bg-amber-600"
+                            : presenceState === "online"
+                              ? "bg-emerald-600"
+                              : presenceState === "active"
+                                ? "bg-slate-400"
+                                : "";
+
+                      const lastSeenRel = formatLastSeenRelative(m.lastSeenAtUtc, lang);
+                      const lastSeenText = m.lastSeenClient
+                        ? `${lastSeenRel} · ${m.lastSeenClient}`
+                        : lastSeenRel;
+                      const exactTimeStr = m.lastSeenAtUtc
+                        ? new Date(m.lastSeenAtUtc).toLocaleString(isTH ? "th-TH" : "en-US")
+                        : "";
+                      const suspAtStr = m.suspendedAtUtc
+                        ? new Date(m.suspendedAtUtc).toLocaleDateString(isTH ? "th-TH" : "en-US")
+                        : "";
+
                       return (
                         <tr
                           key={m.id}
                           className={`border-b border-bim-line last:border-b-0 ${
                             isEditingThis
                               ? "bg-sky-50/70"
-                              : i % 2 === 1
-                                ? "bg-bim-rowAlt"
-                                : "bg-bim-surface"
+                              : isSuspendedGlobal
+                                ? "bg-red-50/45"
+                                : isSuspendedProject
+                                  ? "bg-amber-50/45"
+                                  : i % 2 === 1
+                                    ? "bg-bim-rowAlt"
+                                    : "bg-bim-surface"
                           }`}
                         >
-                          <td className="px-3 py-2">
-                            <div className="flex items-center gap-2">
-                              <span
-                                style={{ backgroundColor: avatarBg }}
-                                className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-[10px] font-bold text-white"
-                              >
-                                {getInitials(m.displayName || m.email)}
-                              </span>
+                          <td className="min-w-[180px] px-3 py-2">
+                            <div
+                              className={`flex items-center gap-2 ${
+                                isAnySuspended ? "opacity-75" : ""
+                              }`}
+                            >
+                              <div className="relative h-7 w-7 shrink-0">
+                                <span
+                                  style={{ backgroundColor: avatarBg }}
+                                  className="flex h-7 w-7 items-center justify-center rounded-full text-[10px] font-bold text-white"
+                                >
+                                  {getInitials(m.displayName || m.email)}
+                                </span>
+                                {cornerDotClass && (
+                                  <span
+                                    aria-hidden="true"
+                                    className={`absolute -bottom-0.5 -right-0.5 h-2.5 w-2.5 rounded-full border-2 border-white ${cornerDotClass}`}
+                                  />
+                                )}
+                              </div>
                               <div className="min-w-0">
                                 <div className="flex flex-wrap items-center gap-1.5">
                                   <span className="truncate font-bold text-bim-ink">
                                     {m.displayName}
                                   </span>
                                   {targetIsSuperAdmin && (
-                                    <span className="inline-flex items-center gap-0.5 rounded-full border border-bim-gold/35 bg-bim-goldSoft px-1.5 py-0.5 text-[9.5px] font-bold text-bim-gold">
-                                      <Shield className="h-2.5 w-2.5" strokeWidth={2.2} />
+                                    <span className="inline-flex shrink-0 items-center gap-0.5 whitespace-nowrap rounded-full border border-bim-gold/35 bg-bim-goldSoft px-1.5 py-0.5 text-[9.5px] font-bold text-bim-gold">
+                                      <Shield className="h-2.5 w-2.5 shrink-0" strokeWidth={2.2} />
                                       <span>Super Admin</span>
                                     </span>
                                   )}
@@ -727,30 +1047,40 @@ export function ProjectMembersModal({
                               </div>
                             </div>
                           </td>
-                          <td className="px-3 py-2 font-mono text-[11px] text-bim-ink">
-                            {m.email}
+                          <td className="whitespace-nowrap px-3 py-2 font-mono text-[11px] text-bim-ink">
+                            <span className="block max-w-[230px] truncate" title={m.email}>
+                              {m.email}
+                            </span>
                           </td>
-                          <td className="px-3 py-2">
-                            <span className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${provPill}`}>
+                          <td className="whitespace-nowrap px-3 py-2">
+                            <span className={`inline-block whitespace-nowrap rounded-full px-2 py-0.5 text-[10px] font-bold ${provPill}`}>
                               {provider}
                             </span>
                           </td>
-                          <td className="px-3 py-2">
-                            {lockedBySuperAdmin ? (
+                          <td className="whitespace-nowrap px-3 py-2">
+                            {lockedBySuperAdmin || lockedByGlobalBan ? (
                               <RichTooltip
                                 title={
-                                  isTH
-                                    ? "บทบาทถูกล็อกโดย Super Admin"
-                                    : "Role Locked by Super Admin"
+                                  lockedByGlobalBan
+                                    ? isTH
+                                      ? "บัญชีถูกระงับระดับ Global"
+                                      : "Account Globally Suspended"
+                                    : isTH
+                                      ? "บทบาทถูกล็อกโดย Super Admin"
+                                      : "Role Locked by Super Admin"
                                 }
                                 description={
-                                  isTH
-                                    ? "สิทธิ์ Super Admin อยู่เหนือ TeamAdmin — ไม่สามารถลดสิทธิ์หรือเปลี่ยนบทบาทของบัญชี Super Admin ได้"
-                                    : "Super Admin outranks TeamAdmin — role cannot be modified."
+                                  lockedByGlobalBan
+                                    ? isTH
+                                      ? "บัญชีนี้ถูกระงับทั้งระบบโดย Super Admin"
+                                      : "This account is globally suspended by a Super Admin."
+                                    : isTH
+                                      ? "สิทธิ์ Super Admin อยู่เหนือ TeamAdmin — ไม่สามารถลดสิทธิ์หรือเปลี่ยนบทบาทของบัญชี Super Admin ได้"
+                                      : "Super Admin outranks TeamAdmin — role cannot be modified."
                                 }
                               >
-                                <span className="inline-flex h-7 cursor-not-allowed items-center gap-1 rounded border border-bim-line bg-bim-surfaceAlt px-2 text-[11px] font-semibold text-bim-ink2">
-                                  <Lock className="h-3 w-3 text-bim-gold" strokeWidth={2} />
+                                <span className="inline-flex h-7 cursor-not-allowed items-center gap-1 whitespace-nowrap rounded border border-bim-line bg-bim-surfaceAlt px-2 text-[11px] font-semibold text-bim-ink2">
+                                  <Lock className="h-3 w-3 shrink-0 text-bim-gold" strokeWidth={2} />
                                   <span>{m.role}</span>
                                 </span>
                               </RichTooltip>
@@ -768,19 +1098,106 @@ export function ProjectMembersModal({
                               </select>
                             )}
                           </td>
-                          <td className="px-3 py-2">
-                            <span
-                              className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
-                                m.status === "Active"
-                                  ? "bg-bim-successSoft text-bim-success"
-                                  : "bg-bim-warnSoft text-bim-warn"
-                              }`}
+                          <td className="whitespace-nowrap px-3 py-2">
+                            <RichTooltip
+                              title={
+                                isSuspendedGlobal
+                                  ? isTH
+                                    ? "ระงับทั้งบัญชีโดย Super Admin"
+                                    : "Globally Suspended by Super Admin"
+                                  : isSuspendedProject
+                                    ? isTH
+                                      ? "ระงับสิทธิ์เฉพาะโปรเจกต์นี้"
+                                      : "Suspended in This Project"
+                                    : presenceState === "online"
+                                      ? isTH
+                                        ? "กำลังใช้งานอยู่ตอนนี้"
+                                        : "Currently Online"
+                                      : presenceState === "invited"
+                                        ? isTH
+                                          ? "รอเข้าสู่ระบบครั้งแรก"
+                                          : "Awaiting First Sign-In"
+                                        : isTH
+                                          ? "บัญชี Active (ไม่ได้ออนไลน์ขณะนี้)"
+                                          : "Active Account (Offline)"
+                              }
+                              description={
+                                isAnySuspended
+                                  ? [
+                                      suspAtStr
+                                        ? `${isTH ? "วันที่" : "Since"}: ${suspAtStr}`
+                                        : "",
+                                      m.suspendedReason ||
+                                        (isTH
+                                          ? "ปิดกั้นการเข้าดูและซิงก์ชั่วคราว"
+                                          : "Project access & sync paused."),
+                                    ]
+                                      .filter(Boolean)
+                                      .join(" · ")
+                                  : exactTimeStr
+                                    ? `${isTH ? "อัปเดตล่าสุด" : "Last seen"}: ${exactTimeStr}`
+                                    : lastSeenText
+                              }
                             >
-                              {m.status}
-                            </span>
+                              <div className="flex flex-col items-start gap-0.5">
+                                {isSuspendedGlobal ? (
+                                  <span className="inline-flex items-center gap-1 whitespace-nowrap rounded-full border border-red-300 bg-red-100 px-2 py-0.5 text-[10px] font-bold text-red-700">
+                                    <ShieldOff className="h-2.5 w-2.5 shrink-0" strokeWidth={2.2} />
+                                    <span>{isTH ? "ระงับทั้งบัญชี" : "Account Disabled"}</span>
+                                  </span>
+                                ) : isSuspendedProject ? (
+                                  <span className="inline-flex items-center gap-1 whitespace-nowrap rounded-full border border-amber-300 bg-bim-warnSoft px-2 py-0.5 text-[10px] font-bold text-bim-warn">
+                                    <Ban className="h-2.5 w-2.5 shrink-0" strokeWidth={2.2} />
+                                    <span>{isTH ? "ระงับโปรเจกต์นี้" : "Project Disabled"}</span>
+                                  </span>
+                                ) : presenceState === "online" ? (
+                                  <span className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-full border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[10px] font-bold text-emerald-700">
+                                    <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-emerald-600 shadow-[0_0_0_2px_rgba(22,163,74,0.24)]" />
+                                    <span>Online</span>
+                                  </span>
+                                ) : presenceState === "invited" ? (
+                                  <span className="whitespace-nowrap rounded-full border border-amber-200 bg-bim-warnSoft px-2 py-0.5 text-[10px] font-bold text-bim-warn">
+                                    Invited
+                                  </span>
+                                ) : (
+                                  <span className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-full border border-emerald-100 bg-bim-successSoft px-2 py-0.5 text-[10px] font-bold text-bim-success">
+                                    <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-emerald-600" />
+                                    <span>Active</span>
+                                  </span>
+                                )}
+                                <span
+                                  className={`max-w-[200px] truncate text-[10px] ${
+                                    isSuspendedGlobal
+                                      ? "text-red-700"
+                                      : isSuspendedProject
+                                        ? "text-bim-warn"
+                                        : "text-bim-ink3"
+                                  }`}
+                                >
+                                  {isAnySuspended
+                                    ? [
+                                        isSuspendedGlobal
+                                          ? isTH
+                                            ? "ทุกโปรเจกต์ + Desktop"
+                                            : "All projects + Desktop"
+                                          : isTH
+                                            ? "เฉพาะโปรเจกต์นี้"
+                                            : "This project only",
+                                        m.suspendedReason || "",
+                                      ]
+                                        .filter(Boolean)
+                                        .join(" · ")
+                                    : presenceState === "invited"
+                                      ? isTH
+                                        ? "รอเข้าสู่ระบบครั้งแรก"
+                                        : "Pending first login"
+                                      : lastSeenText}
+                                </span>
+                              </div>
+                            </RichTooltip>
                           </td>
-                          <td className="px-3 py-2 text-right">
-                            <div className="inline-flex items-center justify-end gap-1.5">
+                          <td className="whitespace-nowrap px-3 py-2 text-right">
+                            <div className="inline-flex items-center justify-end gap-1.5 whitespace-nowrap">
                               {lockedBySuperAdmin ? (
                                 <RichTooltip
                                   align="right"
@@ -791,13 +1208,34 @@ export function ProjectMembersModal({
                                   }
                                   description={
                                     isTH
-                                      ? "สิทธิ์ Super Admin อยู่เหนือ TeamAdmin — ไม่สามารถแก้ไขโปรไฟล์, เปลี่ยนบทบาท หรือลบออกได้"
-                                      : "Super Admin outranks TeamAdmin — profile, role, and membership cannot be altered."
+                                      ? "สิทธิ์ Super Admin อยู่เหนือ TeamAdmin — ไม่สามารถแก้ไขโปรไฟล์, ระงับสิทธิ์ หรือลบออกได้"
+                                      : "Super Admin outranks TeamAdmin — profile, suspension, and membership cannot be altered."
                                   }
                                 >
-                                  <span className="inline-flex h-7 cursor-not-allowed items-center gap-1 rounded border border-bim-gold/30 bg-bim-goldSoft px-2 text-[11px] font-semibold text-bim-gold">
-                                    <Lock className="h-3 w-3" strokeWidth={2} />
+                                  <span className="inline-flex h-7 shrink-0 cursor-not-allowed items-center gap-1 whitespace-nowrap rounded border border-bim-gold/30 bg-bim-goldSoft px-2 text-[11px] font-semibold text-bim-gold">
+                                    <Lock className="h-3 w-3 shrink-0" strokeWidth={2} />
                                     <span>{isTH ? "สิทธิ์สูงสุด (ล็อก)" : "Protected"}</span>
+                                  </span>
+                                </RichTooltip>
+                              ) : lockedByGlobalBan ? (
+                                <RichTooltip
+                                  align="right"
+                                  title={
+                                    isTH
+                                      ? "ระงับทั้งบัญชีโดย Super Admin"
+                                      : "Globally Suspended by Super Admin"
+                                  }
+                                  description={
+                                    isTH
+                                      ? "TeamAdmin ไม่สามารถปลดล็อกบัญชีที่ถูกระงับระดับ Global ได้ ต้องให้ Super Admin เป็นผู้เปิดใช้งาน"
+                                      : "Only a Super Admin can reactivate a globally suspended account."
+                                  }
+                                >
+                                  <span className="inline-flex h-7 shrink-0 cursor-not-allowed items-center gap-1 whitespace-nowrap rounded border border-red-300 bg-red-50 px-2 text-[11px] font-semibold text-red-700">
+                                    <Lock className="h-3 w-3 shrink-0" strokeWidth={2} />
+                                    <span>
+                                      {isTH ? "ระงับโดย Super Admin" : "Global Ban (Locked)"}
+                                    </span>
                                   </span>
                                 </RichTooltip>
                               ) : (
@@ -819,24 +1257,89 @@ export function ProjectMembersModal({
                                       <button
                                         type="button"
                                         onClick={() => void openMemberProfileDrawer(m)}
-                                        className={`inline-flex h-7 cursor-pointer items-center gap-1 rounded border px-2 text-[11px] font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-bim-brand/40 ${
+                                        className={`inline-flex h-7 shrink-0 cursor-pointer items-center gap-1 whitespace-nowrap rounded border px-2 text-[11px] font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-bim-brand/40 ${
                                           isEditingThis
                                             ? "border-bim-brand bg-bim-brandSoft text-bim-brandDark"
                                             : "border-bim-lineStrong bg-bim-surface text-bim-ink2 hover:border-bim-brand hover:bg-sky-50 hover:text-bim-brandDark"
                                         }`}
                                       >
-                                        <Pencil className="h-3 w-3" strokeWidth={2} />
+                                        <Pencil className="h-3 w-3 shrink-0" strokeWidth={2} />
                                         <span>{isTH ? "แก้ไขโปรไฟล์" : "Edit Profile"}</span>
                                       </button>
                                     </RichTooltip>
                                   )}
-                                  <button
-                                    type="button"
-                                    onClick={() => void handleDeleteMember(m.id)}
-                                    className="h-7 cursor-pointer rounded border border-bim-danger/30 bg-bim-dangerSoft px-2 text-[11px] font-semibold text-bim-danger transition-colors hover:bg-bim-dangerSoft/80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-bim-danger/30"
+                                  {onChangeMemberSuspension && !targetIsSuperAdmin && (
+                                    isAnySuspended ? (
+                                      <RichTooltip
+                                        align="right"
+                                        title={
+                                          isTH
+                                            ? "เปิดใช้งานสมาชิกอีกครั้ง"
+                                            : "Reactivate Member"
+                                        }
+                                        description={
+                                          isTH
+                                            ? "ปลดล็อกการระงับสิทธิ์และคืนการเข้าถึงให้สมาชิกคนนี้ทันที"
+                                            : "Lift suspension and restore access immediately."
+                                        }
+                                      >
+                                        <button
+                                          type="button"
+                                          disabled={savingSuspension}
+                                          onClick={() => void handleReactivateMember(m)}
+                                          className="inline-flex h-7 shrink-0 cursor-pointer items-center gap-1 whitespace-nowrap rounded border border-emerald-200 bg-bim-successSoft px-2 text-[11px] font-semibold text-bim-success transition-colors hover:bg-emerald-100 disabled:opacity-50"
+                                        >
+                                          <CheckCircle2 className="h-3 w-3 shrink-0" strokeWidth={2.1} />
+                                          <span>{isTH ? "เปิดใช้งาน" : "Reactivate"}</span>
+                                        </button>
+                                      </RichTooltip>
+                                    ) : (
+                                      <RichTooltip
+                                        align="right"
+                                        title={
+                                          isTH
+                                            ? "ระงับสิทธิ์ชั่วคราว (Hybrid)"
+                                            : "Suspend Access (Hybrid)"
+                                        }
+                                        description={
+                                          currentUser.isSuperAdmin
+                                            ? isTH
+                                              ? "เลือกระงับเฉพาะโปรเจกต์นี้ หรือระงับทั้งบัญชีทุกโปรเจกต์ + Desktop"
+                                              : "Suspend in this project only or entire account globally."
+                                            : isTH
+                                              ? "ปิดกั้นการเข้าโปรเจกต์นี้ชั่วคราวโดยไม่ลบประวัติงาน"
+                                              : "Suspend project access temporarily without deleting history."
+                                        }
+                                      >
+                                        <button
+                                          type="button"
+                                          disabled={savingSuspension}
+                                          onClick={() => openSuspendDialog(m)}
+                                          className="inline-flex h-7 shrink-0 cursor-pointer items-center gap-1 whitespace-nowrap rounded border border-amber-300 bg-bim-warnSoft px-2 text-[11px] font-semibold text-bim-warn transition-colors hover:bg-amber-100 disabled:opacity-50"
+                                        >
+                                          <Ban className="h-3 w-3 shrink-0" strokeWidth={2} />
+                                          <span>{isTH ? "ระงับสิทธิ์" : "Suspend"}</span>
+                                        </button>
+                                      </RichTooltip>
+                                    )
+                                  )}
+                                  <RichTooltip
+                                    align="right"
+                                    title={isTH ? "นำสมาชิกออกจากโปรเจกต์" : "Remove Member"}
+                                    description={
+                                      isTH
+                                        ? "ลบสิทธิ์การเข้าถึงโปรเจกต์นี้ของสมาชิกออกถาวร (สามารถเชิญกลับใหม่ได้ภายหลัง)"
+                                        : "Remove this member from the project permanently (can be re-invited later)."
+                                    }
                                   >
-                                    {isTH ? "นำออก" : "Remove"}
-                                  </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => void handleDeleteMember(m.id)}
+                                      className="inline-flex h-7 shrink-0 cursor-pointer items-center justify-center whitespace-nowrap rounded border border-bim-danger/30 bg-bim-dangerSoft px-2 text-[11px] font-semibold text-bim-danger transition-colors hover:bg-bim-dangerSoft/80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-bim-danger/30"
+                                    >
+                                      {isTH ? "นำออก" : "Remove"}
+                                    </button>
+                                  </RichTooltip>
                                 </>
                               )}
                             </div>
@@ -993,6 +1496,182 @@ export function ProjectMembersModal({
             </div>
           )}
         </div>
+
+        {/* Hybrid Suspend Confirmation Dialog */}
+        {pendingSuspendMember && (
+          <div
+            className="absolute inset-0 z-30 flex items-center justify-center bg-bim-ink/40 p-4 backdrop-blur-[1.5px]"
+            onClick={() => {
+              if (!savingSuspension) setPendingSuspendMember(null);
+            }}
+          >
+            <form
+              onSubmit={(e) => void handleConfirmSuspend(e)}
+              onClick={(e) => e.stopPropagation()}
+              className="w-full max-w-[460px] overflow-hidden rounded-xl border border-bim-lineStrong bg-bim-surface shadow-2xl"
+              role="dialog"
+              aria-modal="true"
+              aria-label={isTH ? "เลือกรูปแบบการระงับสิทธิ์ชั่วคราว" : "Choose Suspension Scope"}
+            >
+              <div className="flex items-center justify-between border-b border-bim-line bg-bim-surfaceAlt px-4 py-3">
+                <div className="flex items-center gap-2">
+                  <Ban className="h-4 w-4 text-bim-warn" strokeWidth={2} />
+                  <h3 className="text-[13px] font-bold text-bim-ink">
+                    {isTH
+                      ? "เลือกรูปแบบการระงับสิทธิ์ชั่วคราว"
+                      : "Choose Suspension Scope"}
+                  </h3>
+                </div>
+                <button
+                  type="button"
+                  disabled={savingSuspension}
+                  onClick={() => setPendingSuspendMember(null)}
+                  className="inline-flex h-7 w-7 cursor-pointer items-center justify-center rounded border border-bim-lineStrong bg-bim-surface text-bim-ink2 hover:bg-bim-surfaceAlt"
+                >
+                  <X className="h-3.5 w-3.5" strokeWidth={2.2} />
+                </button>
+              </div>
+
+              <div className="space-y-3 p-4">
+                <div className="text-xs text-bim-ink2">
+                  {isTH ? "เป้าหมาย: " : "Target: "}
+                  <strong className="text-bim-ink">{pendingSuspendMember.displayName}</strong>{" "}
+                  <span className="font-mono text-[11px] text-bim-ink3">
+                    ({pendingSuspendMember.email})
+                  </span>
+                </div>
+
+                <div className="grid grid-cols-1 gap-2">
+                  <button
+                    type="button"
+                    disabled={savingSuspension}
+                    onClick={() => setSuspendScopeChoice("project")}
+                    className={`flex w-full cursor-pointer items-start gap-2.5 rounded-lg border p-2.5 text-left transition-colors ${
+                      suspendScopeChoice === "project"
+                        ? "border-amber-600 bg-bim-warnSoft"
+                        : "border-bim-lineStrong bg-bim-surface hover:border-bim-brand"
+                    }`}
+                  >
+                    <FolderX className="mt-0.5 h-4 w-4 shrink-0 text-bim-warn" strokeWidth={2} />
+                    <div className="min-w-0 flex-1">
+                      <div className="flex flex-wrap items-center justify-between gap-1">
+                        <span className="text-xs font-bold text-bim-ink">
+                          {isTH
+                            ? `ระงับเฉพาะโปรเจกต์นี้ (${project.projectCode})`
+                            : `This Project Only (${project.projectCode})`}
+                        </span>
+                        <span className="rounded-full border border-amber-300 bg-amber-50 px-1.5 py-0.5 text-[9.5px] font-bold text-bim-warn">
+                          TeamAdmin / Super Admin
+                        </span>
+                      </div>
+                      <p className="mt-0.5 text-[11px] text-bim-ink2">
+                        {isTH
+                          ? "ปิดกั้นการเข้าดูและซิงก์เฉพาะโปรเจกต์นี้ สมาชิกยังเข้าโปรเจกต์อื่นที่ตัวเองอยู่ได้ปกติ"
+                          : "Blocks access and sync in this project only; member retains access to other projects."}
+                      </p>
+                    </div>
+                  </button>
+
+                  <button
+                    type="button"
+                    disabled={!currentUser.isSuperAdmin || savingSuspension}
+                    onClick={() => {
+                      if (currentUser.isSuperAdmin) setSuspendScopeChoice("global");
+                    }}
+                    className={`flex w-full items-start gap-2.5 rounded-lg border p-2.5 text-left transition-colors ${
+                      !currentUser.isSuperAdmin
+                        ? "cursor-not-allowed border-bim-line bg-bim-surfaceAlt opacity-60"
+                        : suspendScopeChoice === "global"
+                          ? "cursor-pointer border-red-600 bg-bim-dangerSoft"
+                          : "cursor-pointer border-bim-lineStrong bg-bim-surface hover:border-bim-brand"
+                    }`}
+                  >
+                    <ShieldOff className="mt-0.5 h-4 w-4 shrink-0 text-bim-danger" strokeWidth={2} />
+                    <div className="min-w-0 flex-1">
+                      <div className="flex flex-wrap items-center justify-between gap-1">
+                        <span className="text-xs font-bold text-bim-ink">
+                          {isTH
+                            ? "ระงับทั้งบัญชี (ทุกโปรเจกต์ + Desktop)"
+                            : "Entire Account (All Projects + Desktop)"}
+                        </span>
+                        <span className="rounded-full border border-bim-gold/35 bg-bim-goldSoft px-1.5 py-0.5 text-[9.5px] font-bold text-bim-gold">
+                          {currentUser.isSuperAdmin
+                            ? isTH
+                              ? "เฉพาะ Super Admin"
+                              : "Super Admin Only"
+                            : isTH
+                              ? "ล็อก (ต้องใช้ Super Admin)"
+                              : "Locked (Super Admin)"}
+                        </span>
+                      </div>
+                      <p className="mt-0.5 text-[11px] text-bim-ink2">
+                        {isTH
+                          ? "ล็อกการเข้าสู่ระบบทั้ง Web Portal และ Desktop Sync ทุกโปรเจกต์ทันที (สำหรับลาออก / เครื่องหาย)"
+                          : "Immediately blocks all Web Portal projects and Desktop Sync tokens across the system."}
+                      </p>
+                    </div>
+                  </button>
+                </div>
+
+                <div>
+                  <label className="mb-1 block text-[11px] font-bold text-bim-ink2">
+                    {isTH
+                      ? "เหตุผล (ไม่บังคับ — จะแสดงให้ผู้ดูแลทีมและสมาชิกเห็น)"
+                      : "Reason (Optional — shown to admins and member)"}
+                  </label>
+                  <input
+                    type="text"
+                    value={suspendReasonInput}
+                    onChange={(e) => setSuspendReasonInput(e.target.value)}
+                    maxLength={240}
+                    disabled={savingSuspension}
+                    placeholder={
+                      isTH
+                        ? "เช่น จบช่วงงานก่อสร้าง / ลาออกจากบริษัท"
+                        : "e.g. Phase completed / Left organization"
+                    }
+                    className="h-9 w-full rounded-lg border border-bim-lineStrong bg-bim-surface px-2.5 text-xs text-bim-ink focus:border-bim-brand focus:outline-none"
+                  />
+                </div>
+              </div>
+
+              <div className="flex items-center justify-end gap-2 border-t border-bim-line bg-bim-surfaceAlt px-4 py-3">
+                <button
+                  type="button"
+                  disabled={savingSuspension}
+                  onClick={() => setPendingSuspendMember(null)}
+                  className="h-9 cursor-pointer rounded-lg border border-bim-lineStrong bg-bim-surface px-3.5 text-xs font-semibold text-bim-ink2 hover:bg-bim-surfaceAlt"
+                >
+                  {isTH ? "ยกเลิก" : "Cancel"}
+                </button>
+                <button
+                  type="submit"
+                  disabled={savingSuspension}
+                  className={`inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-lg px-4 text-xs font-semibold text-white transition-colors disabled:opacity-60 ${
+                    suspendScopeChoice === "global" && currentUser.isSuperAdmin
+                      ? "bg-red-600 hover:bg-red-700"
+                      : "bg-amber-700 hover:bg-amber-800"
+                  }`}
+                >
+                  {savingSuspension ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  ) : (
+                    <Ban className="h-3.5 w-3.5" strokeWidth={2} />
+                  )}
+                  <span>
+                    {suspendScopeChoice === "global" && currentUser.isSuperAdmin
+                      ? isTH
+                        ? "ระงับทั้งบัญชี (Global)"
+                        : "Suspend Entire Account"
+                      : isTH
+                        ? "ระงับโปรเจกต์นี้"
+                        : "Suspend in Project"}
+                  </span>
+                </button>
+              </div>
+            </form>
+          </div>
+        )}
 
         {/* Slide-Over Member Profile Editor Drawer (Super Admin & TeamAdmin for non-Super-Admin targets) */}
         {editingMember &&

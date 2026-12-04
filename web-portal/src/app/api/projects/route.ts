@@ -16,10 +16,13 @@ export async function GET(req: NextRequest) {
     return NextResponse.json({ ok: false, error: auth.error }, { status: auth.status });
   }
 
+  const includeMemberProfiles = req.nextUrl.searchParams.get("includeProfiles") === "1";
+
   const result = await listCloudWorkspace({
     userId: auth.user.id,
     email: auth.user.email,
     isSuperAdmin: auth.user.isSuperAdmin,
+    includeMemberProfiles,
   });
 
   if (!result.ok) {

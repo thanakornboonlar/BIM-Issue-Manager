@@ -2,6 +2,15 @@ export type AuthProviderKind = "google" | "azure" | "email" | "demo";
 export type ProjectRole = "TeamAdmin" | "Assignee" | "Watcher";
 export type EffectiveRole = "SuperAdmin" | ProjectRole | "GuestReadOnly";
 export type AvatarToneId = "brand" | "teal" | "emerald" | "slate";
+export type MemberSuspendScope = "none" | "project" | "global";
+export type MemberPresenceState =
+  | "online"
+  | "active"
+  | "invited"
+  | "suspended_project"
+  | "suspended_global";
+
+export const ONLINE_PRESENCE_WINDOW_MS = 5 * 60 * 1000;
 
 export const AVATAR_TONE_HEX: Record<AvatarToneId, string> = {
   brand: "#0369A1",
@@ -47,6 +56,10 @@ export interface AuthUserSession {
   avatarTone?: AvatarToneId;
   defaultLang?: "th" | "en";
   notifPrefs?: UserNotificationPrefs;
+  accountSuspended?: boolean;
+  suspendedAtUtc?: string | null;
+  suspendedReason?: string;
+  suspendedBy?: string;
 }
 
 export interface ProjectMemberRecord {
@@ -63,6 +76,14 @@ export interface ProjectMemberRecord {
   role: ProjectRole;
   status: "Active" | "Invited";
   userId?: string | null;
+  isSuspended?: boolean;
+  accountSuspended?: boolean;
+  suspendScope?: MemberSuspendScope;
+  suspendedAtUtc?: string | null;
+  suspendedReason?: string;
+  suspendedBy?: string;
+  lastSeenAtUtc?: string | null;
+  lastSeenClient?: string;
 }
 
 export interface TeamMemberProfileEntry {
@@ -275,6 +296,109 @@ export function sanitizeProfilePatchInput(
   };
 }
 
+export interface ParsedAccountSuspensionMetadata {
+  accountSuspended: boolean;
+  suspendedAtUtc: string | null;
+  suspendedReason: string;
+  suspendedBy: string;
+}
+
+export function parseAccountSuspensionMetadata(
+  appMeta?: Record<string, unknown> | null
+): ParsedAccountSuspensionMetadata {
+  const meta =
+    appMeta && typeof appMeta === "object" && !Array.isArray(appMeta) ? appMeta : {};
+  const accountSuspended = meta.bim_account_suspended === true;
+  const rawAt =
+    typeof meta.bim_account_suspended_at === "string"
+      ? meta.bim_account_suspended_at.trim()
+      : "";
+  const suspendedAtUtc = rawAt && Number.isFinite(Date.parse(rawAt)) ? rawAt : null;
+  const suspendedReason = clampString(meta.bim_account_suspended_reason, 240);
+  const suspendedBy = clampString(meta.bim_account_suspended_by, 120);
+  return {
+    accountSuspended,
+    suspendedAtUtc,
+    suspendedReason,
+    suspendedBy,
+  };
+}
+
+export interface ParsedPresenceMetadata {
+  lastSeenAtUtc: string | null;
+  lastSeenClient: string;
+}
+
+export function parsePresenceMetadata(
+  userMeta?: Record<string, unknown> | null
+): ParsedPresenceMetadata {
+  const meta =
+    userMeta && typeof userMeta === "object" && !Array.isArray(userMeta) ? userMeta : {};
+  const rawAt =
+    typeof meta.bim_last_seen_utc === "string" ? meta.bim_last_seen_utc.trim() : "";
+  const lastSeenAtUtc = rawAt && Number.isFinite(Date.parse(rawAt)) ? rawAt : null;
+  const lastSeenClient = clampString(meta.bim_last_seen_client, 48);
+  return { lastSeenAtUtc, lastSeenClient };
+}
+
+export function resolveMemberPresenceState(
+  member: Pick<
+    ProjectMemberRecord,
+    "status" | "userId" | "isSuspended" | "accountSuspended" | "suspendScope" | "lastSeenAtUtc"
+  >,
+  nowMs = Date.now()
+): MemberPresenceState {
+  if (member.suspendScope === "global" || member.accountSuspended) {
+    return "suspended_global";
+  }
+  if (member.suspendScope === "project" || member.isSuspended) {
+    return "suspended_project";
+  }
+  const hasSignedIn = member.status === "Active" || Boolean(member.userId);
+  if (!hasSignedIn) {
+    return "invited";
+  }
+  if (member.lastSeenAtUtc) {
+    const parsed = Date.parse(member.lastSeenAtUtc);
+    if (Number.isFinite(parsed) && nowMs - parsed <= ONLINE_PRESENCE_WINDOW_MS && nowMs - parsed >= -60_000) {
+      return "online";
+    }
+  }
+  return "active";
+}
+
+export function formatLastSeenRelative(
+  lastSeenAtUtc: string | null | undefined,
+  lang: "th" | "en",
+  nowMs = Date.now()
+): string {
+  const isTH = lang === "th";
+  if (!lastSeenAtUtc) {
+    return isTH ? "ยังไม่เคยบันทึกเวลาใช้งาน" : "No activity recorded yet";
+  }
+  const ts = Date.parse(lastSeenAtUtc);
+  if (!Number.isFinite(ts)) {
+    return isTH ? "ยังไม่เคยบันทึกเวลาใช้งาน" : "No activity recorded yet";
+  }
+  const diffMs = Math.max(0, nowMs - ts);
+  if (diffMs <= ONLINE_PRESENCE_WINDOW_MS) {
+    return isTH ? "กำลังใช้งานอยู่ตอนนี้" : "Active now";
+  }
+  const mins = Math.floor(diffMs / 60_000);
+  if (mins < 60) {
+    return isTH ? `ใช้งานล่าสุด ${mins} นาทีที่แล้ว` : `Last seen ${mins}m ago`;
+  }
+  const hrs = Math.floor(mins / 60);
+  if (hrs < 24) {
+    return isTH ? `ใช้งานล่าสุด ${hrs} ชม. ที่แล้ว` : `Last seen ${hrs}h ago`;
+  }
+  const days = Math.floor(hrs / 24);
+  if (days < 30) {
+    return isTH ? `ใช้งานล่าสุด ${days} วันที่แล้ว` : `Last seen ${days}d ago`;
+  }
+  return new Date(ts).toISOString().slice(0, 10);
+}
+
 export function resolveUserProjectRole(
   user: AuthUserSession | null,
   projectId: string,
@@ -282,10 +406,15 @@ export function resolveUserProjectRole(
 ): "SuperAdmin" | ProjectRole | null {
   if (!user) return null;
   if (user.isSuperAdmin) return "SuperAdmin";
+  if (user.accountSuspended) return null;
   const email = normalizeEmail(user.email);
   const match = members.find(
     (m) =>
       m.projectId === projectId &&
+      !m.isSuspended &&
+      m.suspendScope !== "project" &&
+      m.suspendScope !== "global" &&
+      !m.accountSuspended &&
       ((m.userId && user.id && m.userId === user.id) || (email && normalizeEmail(m.email) === email))
   );
   return match ? match.role : null;
@@ -391,7 +520,13 @@ export function canRemoveOrDemoteMember(
   if (nextRole === "TeamAdmin") return { allowed: true };
 
   const otherAdmins = members.filter(
-    (m) => m.projectId === target.projectId && m.role === "TeamAdmin" && m.id !== target.id
+    (m) =>
+      m.projectId === target.projectId &&
+      m.role === "TeamAdmin" &&
+      !m.isSuspended &&
+      m.suspendScope !== "project" &&
+      m.suspendScope !== "global" &&
+      m.id !== target.id
   );
   if (otherAdmins.length === 0) {
     return {
@@ -399,6 +534,69 @@ export function canRemoveOrDemoteMember(
       reason: "Cannot remove or demote the last TeamAdmin of a project.",
     };
   }
+  return { allowed: true };
+}
+
+export function canChangeMemberSuspension(
+  actor: Pick<AuthUserSession, "id" | "email" | "isSuperAdmin"> | null | undefined,
+  projectId: string,
+  members: ProjectMemberRecord[],
+  targetEmail: string,
+  targetCurrentScope: MemberSuspendScope,
+  requestedScope: MemberSuspendScope,
+  extraSuperAdminEmails?: readonly string[]
+): { allowed: boolean; reason?: string } {
+  const base = canModifyTargetMember(
+    actor,
+    projectId,
+    members,
+    targetEmail,
+    extraSuperAdminEmails
+  );
+  if (!base.allowed) {
+    return { allowed: false, reason: base.reason };
+  }
+  if (!actor) {
+    return { allowed: false, reason: "Authentication required." };
+  }
+  if (requestedScope === "global" && !actor.isSuperAdmin) {
+    return {
+      allowed: false,
+      reason: "Only Super Admin can suspend an entire account globally.",
+    };
+  }
+  if (targetCurrentScope === "global" && requestedScope !== "global" && !actor.isSuperAdmin) {
+    return {
+      allowed: false,
+      reason: "Only Super Admin can reactivate a globally suspended account.",
+    };
+  }
+
+  // Prevent locking out the last active TeamAdmin of the project
+  if (requestedScope !== "none") {
+    const cleanTarget = normalizeEmail(targetEmail);
+    const targetRow = members.find(
+      (m) => m.projectId === projectId && normalizeEmail(m.email) === cleanTarget
+    );
+    if (targetRow && targetRow.role === "TeamAdmin" && !targetRow.isSuspended) {
+      const otherActiveAdmins = members.filter(
+        (m) =>
+          m.projectId === projectId &&
+          m.role === "TeamAdmin" &&
+          !m.isSuspended &&
+          m.suspendScope !== "project" &&
+          m.suspendScope !== "global" &&
+          m.id !== targetRow.id
+      );
+      if (otherActiveAdmins.length === 0) {
+        return {
+          allowed: false,
+          reason: "Cannot suspend the last active TeamAdmin of a project.",
+        };
+      }
+    }
+  }
+
   return { allowed: true };
 }
 
@@ -484,12 +682,18 @@ export function filterAccessibleProjects<T extends { id: string }>(
   if (isGuestReadOnly) return projects;
   if (!user) return [];
   if (user.isSuperAdmin) return projects;
+  if (user.accountSuspended) return [];
 
   const email = normalizeEmail(user.email);
   const allowedIds = new Set(
     members
       .filter(
-        (m) => (m.userId && user.id && m.userId === user.id) || (email && normalizeEmail(m.email) === email)
+        (m) =>
+          !m.isSuspended &&
+          m.suspendScope !== "project" &&
+          m.suspendScope !== "global" &&
+          !m.accountSuspended &&
+          ((m.userId && user.id && m.userId === user.id) || (email && normalizeEmail(m.email) === email))
       )
       .map((m) => m.projectId)
   );

@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { CloudStoreError, pushCloudSyncPackage } from "@/lib/cloud-sync-store";
+import type { BuildingIssueSummary } from "@/lib/types";
 import {
   isR2Configured,
   isValidBimsyncR2Key,
@@ -26,6 +27,7 @@ export async function POST(req: NextRequest) {
       storageKey?: string;
       uploadReceipt?: string;
       byteSize?: number;
+      issueSummary?: BuildingIssueSummary;
     };
 
     const projectId = (body.projectId || "").trim();
@@ -97,6 +99,7 @@ export async function POST(req: NextRequest) {
       storageProvider,
       storageKey: cleanKey,
       byteSize: verifiedByteSize,
+      issueSummary: body.issueSummary,
     });
 
     if (!res.ok) {

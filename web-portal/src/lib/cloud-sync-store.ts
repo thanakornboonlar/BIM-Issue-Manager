@@ -4,6 +4,8 @@ import path from "node:path";
 import { createServiceSupabase } from "./supabase";
 import { createR2PresignedUrl, isR2Configured } from "./r2-storage";
 import { isLocalDevFallbackAllowed } from "./server-auth";
+import { saveBuildingIssueSummary } from "./cloud-workspace-store";
+import type { BuildingIssueSummary } from "./types";
 
 export class CloudStoreError extends Error {
   status: number;
@@ -79,6 +81,7 @@ export interface PushCloudPackageInput {
   storageProvider?: "r2" | "inline";
   storageKey?: string;
   byteSize?: number;
+  issueSummary?: BuildingIssueSummary;
 }
 
 const MAX_LOCAL_PACKAGES = 80;
@@ -555,6 +558,20 @@ export async function pushCloudSyncPackage(
         error: `Package saved, but failed to append Cloud Sync log in Supabase: ${logRes.error.message}`,
       };
     }
+    if (input.issueSummary) {
+      await saveBuildingIssueSummary(
+        projectId,
+        buildingId,
+        {
+          ...input.issueSummary,
+          lastPackageId: packageId,
+          lastSyncUtc: nowUtc,
+          ...(sourceModelName ? { sourceModelName } : {}),
+          ...(sourceHostApp ? { sourceHostApp } : {}),
+        },
+        options
+      );
+    }
     return { ok: true, mode: "supabase", packageId, createdAtUtc: nowUtc, storageProvider };
   }
 
@@ -611,6 +628,20 @@ export async function pushCloudSyncPackage(
   }
 
   writeLocalStateAtomic(devDir, state);
+  if (input.issueSummary) {
+    await saveBuildingIssueSummary(
+      projectId,
+      buildingId,
+      {
+        ...input.issueSummary,
+        lastPackageId: packageId,
+        lastSyncUtc: nowUtc,
+        ...(sourceModelName ? { sourceModelName } : {}),
+        ...(sourceHostApp ? { sourceHostApp } : {}),
+      },
+      options
+    );
+  }
   return { ok: true, mode: "local_dev", packageId, createdAtUtc: nowUtc, storageProvider };
 }
 

@@ -16,6 +16,16 @@ export interface IfcBoundsMeters {
   maxZ: number;
 }
 
+export interface BuildingIssueSummary {
+  totalIssues: number;
+  openIssues: number;
+  closedIssues: number;
+  lastPackageId?: string;
+  lastSyncUtc?: string;
+  sourceModelName?: string;
+  sourceHostApp?: string;
+}
+
 export interface BuildingSetupState {
   coordinateMode: "Shared" | "ProjectInternal";
   floorSourceMode: "auto_ifc" | "manual";
@@ -23,6 +33,7 @@ export interface BuildingSetupState {
   bimsyncSkipped: boolean;
   launched: boolean;
   completedAtUtc?: string;
+  issueSummary?: BuildingIssueSummary;
 }
 
 export interface FloorScaleData {
@@ -289,6 +300,9 @@ export interface BuildingWorkspace {
   uploadedPlanUrl: string | null;
   lastSync: SyncImportSummary | null;
   isImportedCoordinateMode: boolean;
+  issueSummary?: BuildingIssueSummary | null;
+  latestCloudPackageId?: string | null;
+  latestCloudPackageIssueCount?: number;
 }
 
 export interface ProjectWorkspace {
