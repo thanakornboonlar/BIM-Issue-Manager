@@ -195,7 +195,10 @@ export function parseUserProfileMetadata(
   raw?: Record<string, unknown> | null
 ): ParsedUserProfileMetadata {
   const meta = raw && typeof raw === "object" && !Array.isArray(raw) ? raw : {};
-  const rawName = clampString(meta.full_name ?? meta.name ?? meta.displayName, 80);
+  const rawName = clampString(
+    meta.bim_display_name ?? meta.full_name ?? meta.name ?? meta.displayName,
+    80
+  );
   const jobRole = clampString(meta.job_role ?? meta.jobRole, 80);
   const company = clampString(meta.company, 120);
   const rawTone = clampString(meta.avatar_tone ?? meta.avatarTone, 20).toLowerCase();

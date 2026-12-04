@@ -270,7 +270,8 @@ export async function authenticateWebRequest(
   const user = userData.user;
   const email = normalizeEmail(user.email ?? "");
   const displayName = String(
-    user.user_metadata?.full_name ||
+    user.user_metadata?.bim_display_name ||
+      user.user_metadata?.full_name ||
       user.user_metadata?.name ||
       email.split("@")[0] ||
       "BIM User"

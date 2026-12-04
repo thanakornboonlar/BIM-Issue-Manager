@@ -36,6 +36,7 @@ import {
 } from "@/lib/auth-rbac";
 import type { DesktopDeviceSummary } from "@/lib/desktop-auth-store";
 import { isIssueOverdue } from "@/lib/issue-permissions";
+import { createBrowserSupabase } from "@/lib/supabase";
 import type { ProjectWorkspace } from "@/lib/types";
 
 type ProfileTabId = "profile" | "projects" | "devices";
@@ -239,6 +240,7 @@ export function UserProfileModal({
       if (supabaseReady && authAccessToken) {
         const res = await fetch("/api/auth/profile", {
           method: "PATCH",
+          cache: "no-store",
           headers: {
             "Content-Type": "application/json",
             Authorization: `Bearer ${authAccessToken}`,
@@ -261,6 +263,10 @@ export function UserProfileModal({
           throw new Error(
             data.error || (isTH ? "บันทึกข้อมูลโปรไฟล์ไม่สำเร็จ" : "Failed to save profile.")
           );
+        }
+        const sb = createBrowserSupabase();
+        if (sb) {
+          await sb.auth.refreshSession().catch(() => {});
         }
         const saved = data.profile ?? payload;
         onProfileSaved(

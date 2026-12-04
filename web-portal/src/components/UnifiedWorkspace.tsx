@@ -532,6 +532,7 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
 
       try {
         const res = await fetch("/api/auth/context", {
+          cache: "no-store",
           headers: { Authorization: `Bearer ${accessToken}` },
         });
         if (res.ok) {

@@ -3459,6 +3459,39 @@ test("6-direction Section Box utilities adjust each face independently, clamp mi
   assert.equal(sectionBoxUtils.getSectionBoxFaceSignedOffsetFromBaseCenter(baseBox, eff, "back"), 3.5);
 });
 
+test("parseUserProfileMetadata prioritizes app-owned bim_display_name over OAuth full_name and profile endpoints stay uncached", () => {
+  const parsed = authRbac.parseUserProfileMetadata({
+    bim_display_name: "Thanakorn Boonlar",
+    full_name: "BestBall",
+    name: "BestBall",
+    job_role: "BIM Coordinator",
+    company: "CN-Thai",
+    avatar_tone: "teal",
+    default_lang: "en",
+    notif_prefs: { mentions: true, assigned: false, statusChanges: true },
+  });
+
+  assert.equal(parsed.displayName, "Thanakorn Boonlar");
+  assert.equal(parsed.jobRole, "BIM Coordinator");
+  assert.equal(parsed.company, "CN-Thai");
+  assert.equal(parsed.avatarTone, "teal");
+  assert.equal(parsed.defaultLang, "en");
+  assert.deepEqual(parsed.notifPrefs, { mentions: true, assigned: false, statusChanges: true });
+
+  // Source guards for uncached cloud persistence across reloads & re-logins
+  const profileRouteSrc = fs.readFileSync(path.join(rootDir, "src/app/api/auth/profile/route.ts"), "utf8");
+  const contextRouteSrc = fs.readFileSync(path.join(rootDir, "src/app/api/auth/context/route.ts"), "utf8");
+  const wsSrc = fs.readFileSync(path.join(rootDir, "src/components/UnifiedWorkspace.tsx"), "utf8");
+  const modalSrc = fs.readFileSync(path.join(rootDir, "src/components/UserProfileModal.tsx"), "utf8");
+
+  assert.equal(profileRouteSrc.includes("bim_display_name: profile.displayName"), true);
+  assert.equal(profileRouteSrc.includes('export const dynamic = "force-dynamic"'), true);
+  assert.equal(contextRouteSrc.includes('export const dynamic = "force-dynamic"'), true);
+  assert.equal(contextRouteSrc.includes("admin.getUserById"), true);
+  assert.equal(wsSrc.includes('fetch("/api/auth/context", {\n          cache: "no-store"') || wsSrc.includes('cache: "no-store"'), true);
+  assert.equal(modalSrc.includes("refreshSession()"), true);
+});
+
 
 
 

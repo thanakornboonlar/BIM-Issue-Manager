@@ -7,6 +7,10 @@ import {
 import { authenticateWebRequest } from "@/lib/server-auth";
 import { createServiceSupabase } from "@/lib/supabase";
 
+export const dynamic = "force-dynamic";
+
+const NO_STORE_HEADERS = { "Cache-Control": "no-store, max-age=0" };
+
 export async function GET(req: NextRequest) {
   const auth = await authenticateWebRequest(req);
   if (!auth.ok) {
@@ -14,18 +18,21 @@ export async function GET(req: NextRequest) {
   }
 
   if (auth.mode === "local_dev") {
-    return NextResponse.json({
-      ok: true,
-      mode: "local_dev",
-      profile: {
-        displayName: auth.user.displayName,
-        jobRole: "",
-        company: "",
-        avatarTone: "brand",
-        defaultLang: "th",
-        notifPrefs: { ...DEFAULT_USER_NOTIF_PREFS },
+    return NextResponse.json(
+      {
+        ok: true,
+        mode: "local_dev",
+        profile: {
+          displayName: auth.user.displayName,
+          jobRole: "",
+          company: "",
+          avatarTone: "brand",
+          defaultLang: "th",
+          notifPrefs: { ...DEFAULT_USER_NOTIF_PREFS },
+        },
       },
-    });
+      { headers: NO_STORE_HEADERS }
+    );
   }
 
   const supabase = createServiceSupabase();
@@ -48,18 +55,21 @@ export async function GET(req: NextRequest) {
     userData.user.user_metadata as Record<string, unknown> | undefined
   );
 
-  return NextResponse.json({
-    ok: true,
-    mode: "supabase",
-    profile: {
-      displayName: parsed.displayName ?? auth.user.displayName,
-      jobRole: parsed.jobRole ?? "",
-      company: parsed.company ?? "",
-      avatarTone: parsed.avatarTone,
-      defaultLang: parsed.defaultLang,
-      notifPrefs: parsed.notifPrefs,
+  return NextResponse.json(
+    {
+      ok: true,
+      mode: "supabase",
+      profile: {
+        displayName: parsed.displayName ?? auth.user.displayName,
+        jobRole: parsed.jobRole ?? "",
+        company: parsed.company ?? "",
+        avatarTone: parsed.avatarTone,
+        defaultLang: parsed.defaultLang,
+        notifPrefs: parsed.notifPrefs,
+      },
     },
-  });
+    { headers: NO_STORE_HEADERS }
+  );
 }
 
 export async function PATCH(req: NextRequest) {
@@ -116,8 +126,10 @@ export async function PATCH(req: NextRequest) {
       : {};
 
   // Strictly update ONLY allowlisted non-privilege profile fields; never touch email or app_metadata.
+  // Keep bim_display_name alongside full_name so subsequent OAuth logins do not overwrite custom Display Name.
   const nextMeta = {
     ...existingMeta,
+    bim_display_name: profile.displayName,
     full_name: profile.displayName,
     job_role: profile.jobRole,
     company: profile.company,
@@ -133,13 +145,36 @@ export async function PATCH(req: NextRequest) {
   if (updateErr) {
     return NextResponse.json(
       { error: `Failed to save profile: ${updateErr.message}` },
-      { status: 502 }
+      { status: 502, headers: NO_STORE_HEADERS }
     );
   }
 
-  return NextResponse.json({
-    ok: true,
-    mode: "supabase",
-    profile,
-  });
+  // Best-effort sync of display_name across project_members & app_admins so team lists reflect the updated name.
+  try {
+    await supabase
+      .from("project_members")
+      .update({ display_name: profile.displayName })
+      .eq("user_id", auth.user.id);
+    if (auth.user.email) {
+      await supabase
+        .from("project_members")
+        .update({ display_name: profile.displayName })
+        .eq("email", auth.user.email);
+    }
+    await supabase
+      .from("app_admins")
+      .update({ display_name: profile.displayName })
+      .eq("user_id", auth.user.id);
+  } catch {
+    // non-fatal metadata sync
+  }
+
+  return NextResponse.json(
+    {
+      ok: true,
+      mode: "supabase",
+      profile,
+    },
+    { headers: NO_STORE_HEADERS }
+  );
 }
