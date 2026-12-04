@@ -952,6 +952,122 @@ namespace BIMIssueManager.RegressionTests
                 Equal(30, dto.Projects[0].Buildings[0].IssueCount);
             });
 
+            RunPure("IssueSyncService validates canonical and legacy Web media archive paths strictly", () =>
+            {
+                var issId = Guid.Parse("11111111-1111-4111-8111-111111111111");
+                var imgId = Guid.Parse("22222222-2222-4222-8222-222222222222");
+                var attId = Guid.Parse("33333333-3333-4333-8333-333333333333");
+                var otherId = Guid.Parse("99999999-9999-4999-8999-999999999999");
+
+                var canonImg = IssueDatabase.GetRelativeImagePath(issId, imgId);
+                var canonAtt = IssueDatabase.GetRelativeAttachmentPath(issId, attId, ".pdf");
+
+                True(IssueSyncService.IsAllowedSyncMediaArchivePath(issId, imgId, canonImg, canonImg, true), "Accepts canonical image path");
+                True(IssueSyncService.IsAllowedSyncMediaArchivePath(issId, imgId, "media/" + issId.ToString("D") + "/" + imgId.ToString("D") + ".png", canonImg, true), "Accepts legacy web png");
+                True(IssueSyncService.IsAllowedSyncMediaArchivePath(issId, imgId, "media/" + issId.ToString("D") + "/" + imgId.ToString("D") + ".jpg", canonImg, true), "Accepts legacy web jpg");
+                True(!IssueSyncService.IsAllowedSyncMediaArchivePath(issId, imgId, "media/" + otherId.ToString("D") + "/" + imgId.ToString("D") + ".png", canonImg, true), "Rejects mismatched issue GUID");
+                True(!IssueSyncService.IsAllowedSyncMediaArchivePath(issId, imgId, "media/" + issId.ToString("D") + "/" + otherId.ToString("D") + ".png", canonImg, true), "Rejects mismatched image GUID");
+                True(!IssueSyncService.IsAllowedSyncMediaArchivePath(issId, imgId, "evil/" + issId.ToString("D") + "/" + imgId.ToString("D") + ".png", canonImg, true), "Rejects unexpected root folder");
+                True(!IssueSyncService.IsAllowedSyncMediaArchivePath(issId, imgId, "../" + canonImg, canonImg, true), "Rejects path traversal");
+
+                True(IssueSyncService.IsAllowedSyncMediaArchivePath(issId, attId, canonAtt, canonAtt, false), "Accepts canonical attachment path");
+                True(IssueSyncService.IsAllowedSyncMediaArchivePath(issId, attId, "attachments/" + issId.ToString("D") + "/" + attId.ToString("D") + "_report.pdf", canonAtt, false), "Accepts legacy web attachment");
+                True(!IssueSyncService.IsAllowedSyncMediaArchivePath(issId, attId, "attachments/" + issId.ToString("D") + "/" + attId.ToString("D") + "_sub/report.pdf", canonAtt, false), "Rejects nested attachment folder");
+                True(!IssueSyncService.IsAllowedSyncMediaArchivePath(issId, attId, "attachments/" + issId.ToString("D") + "/" + otherId.ToString("D") + "_report.pdf", canonAtt, false), "Rejects mismatched attachment GUID");
+            });
+
+            RunSqlite("IssueSyncService imports legacy Web .bimsync package containing media/ and attachments/ paths", scope =>
+            {
+                var db = scope.Database;
+                var sync = Sync(db);
+                var issId = Guid.Parse("aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa");
+                var imgId = Guid.Parse("bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb");
+                var attId = Guid.Parse("cccccccc-cccc-4ccc-8ccc-cccccccccccc");
+                var pkgId = Guid.Parse("dddddddd-dddd-4ddd-8ddd-dddddddddddd");
+
+                var legacyImgPath = "media/" + issId.ToString("D") + "/" + imgId.ToString("D") + ".png";
+                var legacyAttPath = "attachments/" + issId.ToString("D") + "/" + attId.ToString("D") + "_ShopDWG.pdf";
+                byte[] imgBytes;
+                using (var bmp = new Bitmap(4, 4))
+                using (var ms = new MemoryStream())
+                {
+                    bmp.Save(ms, System.Drawing.Imaging.ImageFormat.Png);
+                    imgBytes = ms.ToArray();
+                }
+                var attBytes = System.Text.Encoding.UTF8.GetBytes("%PDF-1.4\nlegacy-test");
+                var nowUtc = "2026-12-04T07:00:00.0000000Z";
+
+                var manifestXml =
+                    "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n" +
+                    "<BimSyncPackage version=\"1.0\" schemaVersion=\"21\" exportedAtUtc=\"" + nowUtc + "\">\n" +
+                    "  <PackageId>" + pkgId.ToString("D") + "</PackageId>\n" +
+                    "  <CreatedAtUtc>" + nowUtc + "</CreatedAtUtc>\n" +
+                    "  <CreatedBy>BIMUnifiedWebPortal</CreatedBy>\n" +
+                    "  <SourceModelName>BIM_Unified_Portal</SourceModelName>\n" +
+                    "  <SourceHostApp>BIMUnifiedWebPortal</SourceHostApp>\n" +
+                    "  <CoordinateMode>Shared</CoordinateMode>\n" +
+                    "  <Issues>\n" +
+                    "    <Issue id=\"" + issId.ToString("D") + "\" displayId=\"ISSUE-001\">\n" +
+                    "      <Title>Legacy Web Media Test</Title>\n" +
+                    "      <Description></Description>\n" +
+                    "      <Status>InReview</Status>\n" +
+                    "      <Priority>Normal</Priority>\n" +
+                    "      <Assignee>BestBall</Assignee>\n" +
+                    "      <IsPublished>true</IsPublished>\n" +
+                    "      <CoordinateMode>Shared</CoordinateMode>\n" +
+                    "      <Images>\n" +
+                    "        <Image id=\"" + imgId.ToString("D") + "\" path=\"" + legacyImgPath + "\" createdAtUtc=\"" + nowUtc + "\" order=\"0\" role=\"After\" />\n" +
+                    "      </Images>\n" +
+                    "      <Attachments>\n" +
+                    "        <Attachment id=\"" + attId.ToString("D") + "\" name=\"ShopDWG.pdf\" path=\"" + legacyAttPath + "\" size=\"" + attBytes.Length + "\" createdAtUtc=\"" + nowUtc + "\" />\n" +
+                    "      </Attachments>\n" +
+                    "      <CreatedAtUtc>" + nowUtc + "</CreatedAtUtc>\n" +
+                    "      <UpdatedAtUtc>" + nowUtc + "</UpdatedAtUtc>\n" +
+                    "    </Issue>\n" +
+                    "  </Issues>\n" +
+                    "</BimSyncPackage>";
+
+                var pkgPath = Path.Combine(scope.Root, "legacy-web-media.bimsync");
+                using (var archive = System.IO.Compression.ZipFile.Open(pkgPath, System.IO.Compression.ZipArchiveMode.Create))
+                {
+                    var mfEntry = archive.CreateEntry("sync-manifest.xml");
+                    using (var sw = new StreamWriter(mfEntry.Open(), new System.Text.UTF8Encoding(false)))
+                        sw.Write(manifestXml);
+
+                    var imgEntry = archive.CreateEntry(legacyImgPath);
+                    using (var s = imgEntry.Open())
+                        s.Write(imgBytes, 0, imgBytes.Length);
+
+                    var attEntry = archive.CreateEntry(legacyAttPath);
+                    using (var s = attEntry.Open())
+                        s.Write(attBytes, 0, attBytes.Length);
+                }
+
+                var analysis = sync.AnalyzePackage(pkgPath, scope.ModelKey, "TestModel.nwf");
+                try
+                {
+                    analysis.CrossModelApproved = true;
+                    var merge = sync.ApplyMerge(analysis);
+                    Equal(1, merge.AddedCount);
+                    Equal(1, merge.ImagesAdded);
+                    Equal(1, merge.AttachmentsAdded);
+                }
+                finally
+                {
+                    IssueSyncService.CleanupAnalysis(analysis);
+                }
+
+                var imgs = db.GetIssueImages(issId);
+                Equal(1, imgs.Count);
+                Equal(IssueImageRole.After, imgs[0].ImageRole);
+                True(File.Exists(Path.Combine(db.ImageStorageDirectory, imgs[0].RelativePath.Replace('/', Path.DirectorySeparatorChar))), "Imported image stored at canonical path");
+
+                var atts = db.GetIssueAttachments(issId);
+                Equal(1, atts.Count);
+                Equal("ShopDWG.pdf", atts[0].OriginalFileName);
+                True(File.Exists(Path.Combine(db.ImageStorageDirectory, atts[0].RelativePath.Replace('/', Path.DirectorySeparatorChar))), "Imported attachment stored at canonical path");
+            });
+
             RunFiles("AppSettingsService persists account-bound CloudSyncBinding without Token and merges metadata", scope =>
             {
                 var prevCustom = AppSettingsService.CustomSettingsFilePath;

@@ -405,6 +405,13 @@ test("Two-Way .bimsync export -> import round-trips issues, After PNG, timeline,
     { sourceModelName: "INTEQC_FED.nwd" },
     sampleTeam
   );
+  const exportedZip = await JSZip.loadAsync(bytes);
+  const exportedXml = await exportedZip.file("sync-manifest.xml").async("string");
+  const imgMatch = exportedXml.match(/<Image[^>]+path="([^"]+)"/);
+  assert.ok(imgMatch, "Image tag has path attribute");
+  assert.match(imgMatch[1], /^images\/[0-9a-f-]{36}\/[0-9a-f-]{36}\.png$/);
+  assert.ok(exportedZip.file(imgMatch[1]), "Canonical image entry exists in ZIP");
+
   const parsed = await bimsyncParser.parseBimsyncArchive(bytes, [], [], true);
 
   assert.equal(parsed.issues.length, 1);
@@ -1579,6 +1586,11 @@ test("bimsync-exporter and parser round-trip CameraPose, Attachments, and Delete
   const xml = await zip.file("sync-manifest.xml").async("string");
   assert.ok(xml.includes("<DeletedImages>"));
   assert.ok(xml.includes('name="ShopDWG_R01.pdf"'));
+  const attMatch = xml.match(/<Attachment[^>]+path="([^"]+)"[^>]+size="(\d+)"/);
+  assert.ok(attMatch, "Attachment tag has path and size");
+  assert.match(attMatch[1], /^files\/[0-9a-f-]{36}\/[0-9a-f-]{36}\.pdf$/);
+  assert.equal(attMatch[2], "5");
+  assert.ok(zip.file(attMatch[1]), "Canonical attachment entry exists in ZIP");
 
   const parsed = await bimsyncParser.parseBimsyncArchive(bytes, [], [], true);
   assert.equal(parsed.issues.length, 1);

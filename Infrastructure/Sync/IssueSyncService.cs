@@ -1212,12 +1212,57 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
 
         private void VerifyExistingMedia(string extracted, Guid issue, Guid id, string archive, string relative, bool image)
         {
-            if (id == Guid.Empty || !string.Equals(relative, archive, StringComparison.Ordinal))
+            var sourcePath = SafeResolveExtractedPath(extracted, archive);
+            if (!IsAllowedSyncMediaArchivePath(issue, id, archive, relative, image) || string.IsNullOrEmpty(sourcePath))
                 throw new InvalidDataException("Invalid sync media path or ID.");
             var target = Path.Combine(_database.ImageStorageDirectory, relative);
             if (_database.HasMediaReference(image, issue, id, relative) &&
-                ContentIdentity.DigestFile(target) != ContentIdentity.DigestFile(SafeResolveExtractedPath(extracted, archive)))
+                ContentIdentity.DigestFile(target) != ContentIdentity.DigestFile(sourcePath))
                 throw new InvalidDataException("Sync media content conflict for " + id);
+        }
+
+        internal static bool IsAllowedSyncMediaArchivePath(
+            Guid issue,
+            Guid id,
+            string archive,
+            string canonicalRelative,
+            bool isImage)
+        {
+            if (issue == Guid.Empty || id == Guid.Empty || string.IsNullOrWhiteSpace(archive))
+            {
+                return false;
+            }
+
+            if (string.Equals(canonicalRelative, archive, StringComparison.Ordinal))
+            {
+                return true;
+            }
+
+            var normalized = archive.Replace('\\', '/');
+            var issueText = issue.ToString("D");
+            var idText = id.ToString("D");
+
+            if (isImage)
+            {
+                var legacyPrefix = "media/" + issueText + "/" + idText;
+                return string.Equals(normalized, legacyPrefix + ".png", StringComparison.OrdinalIgnoreCase)
+                    || string.Equals(normalized, legacyPrefix + ".jpg", StringComparison.OrdinalIgnoreCase)
+                    || string.Equals(normalized, legacyPrefix + ".jpeg", StringComparison.OrdinalIgnoreCase)
+                    || string.Equals(normalized, legacyPrefix + ".webp", StringComparison.OrdinalIgnoreCase);
+            }
+
+            var legacyAttPrefix = "attachments/" + issueText + "/" + idText + "_";
+            if (!normalized.StartsWith(legacyAttPrefix, StringComparison.OrdinalIgnoreCase))
+            {
+                return false;
+            }
+
+            var leaf = normalized.Substring(legacyAttPrefix.Length);
+            return leaf.Length > 0
+                && leaf.IndexOf('/') < 0
+                && leaf.IndexOf('\\') < 0
+                && !string.Equals(leaf, ".", StringComparison.Ordinal)
+                && !string.Equals(leaf, "..", StringComparison.Ordinal);
         }
 
         private bool ImportFile(string source, string destination, Func<bool> register, Func<bool> referenced)

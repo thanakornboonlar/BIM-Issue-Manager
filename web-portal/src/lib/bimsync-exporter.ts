@@ -168,7 +168,7 @@ export async function exportBimsyncArchive(
         const decoded = dataUrlToBinary(im.dataUrl);
         if (!decoded) continue;
         const imgGuid = ensureGuid(im.id, `img-${issueGuid}`);
-        const relPath = `media/${issueGuid}/${imgGuid}.${decoded.ext}`;
+        const relPath = `images/${issueGuid}/${imgGuid}.png`;
         zip.file(relPath, decoded.bytes);
         imageTags.push(
           `        <Image id="${escXml(imgGuid)}" path="${escXml(relPath)}" createdAtUtc="${escXml(im.createdAtUtc || nowUtc)}" order="${escXml(im.displayOrder)}" role="${escXml(im.imageRole)}" />`
@@ -188,11 +188,13 @@ export async function exportBimsyncArchive(
         const decoded = anyDataUrlToBinary(att.dataUrl);
         if (!decoded) continue;
         const attGuid = ensureGuid(att.id, `att-${issueGuid}`);
-        const safeName = (att.fileName || `attachment.${decoded.ext}`).replace(/[^a-zA-Z0-9._-]/g, "_");
-        const relPath = `attachments/${issueGuid}/${attGuid}_${safeName}`;
+        const rawLeaf = (att.fileName || `attachment.${decoded.ext}`).split(/[\\/]/).pop() || `attachment.${decoded.ext}`;
+        const dotIdx = rawLeaf.lastIndexOf(".");
+        const ext = dotIdx > 0 && dotIdx < rawLeaf.length - 1 ? rawLeaf.slice(dotIdx).toLowerCase() : "";
+        const relPath = `files/${issueGuid}/${attGuid}${ext}`;
         zip.file(relPath, decoded.bytes);
         attTags.push(
-          `        <Attachment id="${escXml(attGuid)}" name="${escXml(att.fileName)}" path="${escXml(relPath)}" size="${att.fileSizeBytes || decoded.bytes.byteLength}" createdAtUtc="${escXml(att.createdAtUtc || nowUtc)}" />`
+          `        <Attachment id="${escXml(attGuid)}" name="${escXml(rawLeaf)}" path="${escXml(relPath)}" size="${decoded.bytes.byteLength}" createdAtUtc="${escXml(att.createdAtUtc || nowUtc)}" />`
         );
       }
       if (attTags.length > 0) {
