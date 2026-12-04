@@ -6,7 +6,6 @@ import { DEFAULT_ORIGIN_OFFSET } from "@/lib/coord-3d";
 import { exportBimsyncArchive } from "@/lib/bimsync-exporter";
 import { parseBimsyncArchive, type ParsedBimsyncPackage } from "@/lib/bimsync-parser";
 import { clearAllCachedFrags, listCachedFrags } from "@/lib/frag-cache";
-import { DEFAULT_DEMO_GRID_AXES, DEFAULT_DEMO_STOREYS } from "@/lib/ifc-grid-plan";
 import type { IfcPreflightResult } from "@/lib/ifc-preflight";
 import { evaluateWizardGates } from "@/lib/setup-wizard-logic";
 import type { BuildingMetadataPatch } from "@/lib/cloud-workspace-store";
@@ -3889,8 +3888,8 @@ export function UnifiedWorkspace({ supabaseReady }: UnifiedWorkspaceProps) {
               activeRoomCutId={null}
               originOffset={originOffset}
               federatedModels={federatedModels}
-              ifcGridAxes={activeBuilding.ifcGridAxes ?? DEFAULT_DEMO_GRID_AXES}
-              ifcStoreys={activeBuilding.ifcStoreys ?? DEFAULT_DEMO_STOREYS}
+              ifcGridAxes={activeBuilding.ifcGridAxes ?? []}
+              ifcStoreys={activeBuilding.ifcStoreys ?? []}
               onChangeOriginOffset={(next) => {
                 updateBuilding(activeProject.id, activeBuilding.id, (b) => ({ ...b, originOffset: next }));
                 void persistBuildingToCloud(activeProject.id, activeBuilding.id, { originOffset: next });

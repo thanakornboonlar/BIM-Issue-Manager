@@ -2835,6 +2835,7 @@ test("cloudWorkspaceStore supports 0-start CRUD, RBAC project isolation, metadat
     assert.equal(afterAllDel.projects.length, 0);
 
     // 6. Verify UnifiedWorkspace no longer uses @/lib/local-db or DEMO_PROJECT
+    // and TrackAViewport no longer embeds the built-in 3D demo scene
     const wsSrc = fs.readFileSync(
       path.join(rootDir, "src/components/UnifiedWorkspace.tsx"),
       "utf8"
@@ -2842,6 +2843,14 @@ test("cloudWorkspaceStore supports 0-start CRUD, RBAC project isolation, metadat
     assert.equal(wsSrc.includes("@/lib/local-db"), false);
     assert.equal(wsSrc.includes("bim-unified-local-db"), false);
     assert.equal(wsSrc.includes("DEMO_PROJECT"), false);
+    assert.equal(wsSrc.includes("DEFAULT_DEMO_GRID_AXES"), false);
+
+    const vpSrc = fs.readFileSync(
+      path.join(rootDir, "src/components/TrackAViewport.tsx"),
+      "utf8"
+    );
+    assert.equal(vpSrc.includes("buildDemoBimGroup"), false);
+    assert.equal(vpSrc.includes("model-demo-federated"), false);
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }

@@ -7,8 +7,6 @@ import JSZip from "jszip";
 import { bimMetersToThree, DEFAULT_ORIGIN_OFFSET, threeToBimMeters } from "@/lib/coord-3d";
 import { clearOldFragVersions, computeSha256Hex, getCachedFrag, putCachedFrag } from "@/lib/frag-cache";
 import {
-  DEFAULT_DEMO_GRID_AXES,
-  DEFAULT_DEMO_STOREYS,
   extractIfcGridsAndStoreys,
 } from "@/lib/ifc-grid-plan";
 import { formatUploadProgressLabel, type CloudUploadProgress } from "@/lib/r2-client-upload";
@@ -37,6 +35,7 @@ import {
   EyeOff,
   Grid3x3,
   Layers,
+  Loader2,
   MapPin,
   Maximize2,
   MoreVertical,
@@ -131,7 +130,7 @@ interface ViewportContextMenu {
 
 function makeElementKey(modelId?: string, expressId?: number): string | null {
   if (expressId == null) return null;
-  return `${modelId || "demo-federated"}:${expressId}`;
+  return `${modelId || "model"}:${expressId}`;
 }
 
 const PIN_COLOR_HEX: Record<string, string> = {
@@ -151,99 +150,6 @@ function inferDiscipline(ifcTypeName: string): string {
   return "AR";
 }
 
-function buildDemoBimGroup(): { group: THREE.Group; indexEntries: IfcElementIndexEntry[] } {
-  const root = new THREE.Group();
-  root.name = "model-demo-federated";
-  const indexEntries: IfcElementIndexEntry[] = [];
-
-  const registerMesh = (
-    mesh: THREE.Mesh,
-    discipline: string,
-    expressId: number,
-    revitId: string,
-    ifcType: string,
-    name: string
-  ) => {
-    mesh.userData = {
-      modelId: "demo-federated",
-      discipline,
-      expressId,
-      revitElementId: revitId,
-      ifcType,
-      name,
-      origMaterial: mesh.material,
-    };
-    root.add(mesh);
-    indexEntries.push({
-      expressId,
-      revitElementId: revitId,
-      globalId: `DEMO-${expressId}`,
-      ifcType,
-      name,
-      discipline,
-      modelId: "demo-federated",
-    });
-  };
-
-  // AR Floor Slab + Partition Walls + Ceiling Grid (#10274674)
-  const slab = new THREE.Mesh(
-    new THREE.BoxGeometry(24, 0.3, 18),
-    new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.85, metalness: 0.05 })
-  );
-  slab.position.set(12, -0.15, -9);
-  registerMesh(slab, "AR", 1001, "1001001", "IfcSlab", "Level 02 Structural Slab");
-
-  const wall1 = new THREE.Mesh(
-    new THREE.BoxGeometry(0.25, 3.6, 12),
-    new THREE.MeshStandardMaterial({ color: 0xcbd5e1, transparent: true, opacity: 0.72 })
-  );
-  wall1.position.set(4, 1.8, -8);
-  registerMesh(wall1, "AR", 1002, "1001002", "IfcWall", "ICU Partition Wall");
-
-  const ceilingGrid = new THREE.Mesh(
-    new THREE.BoxGeometry(6.5, 0.08, 5.5),
-    new THREE.MeshStandardMaterial({ color: 0x94a3b8, transparent: true, opacity: 0.65 })
-  );
-  ceilingGrid.position.set(8.5, 2.85, -7.2);
-  registerMesh(ceilingGrid, "AR", 48192, "10274674", "IfcCovering", "Ceiling Grid Support Frame");
-
-  // ST RC Beam B2B (#710422)
-  const beam = new THREE.Mesh(
-    new THREE.BoxGeometry(16, 0.65, 0.45),
-    new THREE.MeshStandardMaterial({ color: 0x64748b, roughness: 0.7 })
-  );
-  beam.position.set(12, 3.25, -7.2);
-  registerMesh(beam, "ST", 2001, "710422", "IfcBeam", "RC Beam B2B");
-
-  // MEP Chilled Water Pipe (#884120)
-  const pipe = new THREE.Mesh(
-    new THREE.CylinderGeometry(0.14, 0.14, 14, 16),
-    new THREE.MeshStandardMaterial({ color: 0x0f6cbd, metalness: 0.25, roughness: 0.45 })
-  );
-  pipe.rotation.z = Math.PI / 2;
-  pipe.position.set(11, 2.98, -7.2);
-  registerMesh(pipe, "MEP", 19402, "884120", "IfcPipeSegment", "CHW Supply Pipe 150mm");
-
-  // HVAC Supply Duct (#551904)
-  const duct = new THREE.Mesh(
-    new THREE.BoxGeometry(12, 0.42, 0.7),
-    new THREE.MeshStandardMaterial({ color: 0x0e7490, metalness: 0.3, roughness: 0.5 })
-  );
-  duct.position.set(12.5, 2.92, -10.5);
-  registerMesh(duct, "HVAC", 3001, "551904", "IfcDuctSegment", "HEPA Supply Duct");
-
-  // FP Sprinkler Branch (#653912)
-  const fpPipe = new THREE.Mesh(
-    new THREE.CylinderGeometry(0.06, 0.06, 10, 12),
-    new THREE.MeshStandardMaterial({ color: 0xb42318, metalness: 0.2, roughness: 0.5 })
-  );
-  fpPipe.rotation.x = Math.PI / 2;
-  fpPipe.position.set(15.2, 2.75, -8.8);
-  registerMesh(fpPipe, "FP", 33210, "653912", "IfcFireSuppressionTerminal", "Sprinkler Branch Line");
-
-  return { group: root, indexEntries };
-}
-
 export default function TrackAViewport({
   lang,
   isReadOnly,
@@ -254,8 +160,8 @@ export default function TrackAViewport({
   activeRoomCutId,
   originOffset,
   federatedModels,
-  ifcGridAxes = DEFAULT_DEMO_GRID_AXES,
-  ifcStoreys = DEFAULT_DEMO_STOREYS,
+  ifcGridAxes = [],
+  ifcStoreys = [],
   onChangeOriginOffset,
   onRegisterModel,
   onRemoveModel,
@@ -288,13 +194,6 @@ export default function TrackAViewport({
   const needsRenderRef = useRef<boolean>(true);
   const pinElsRef = useRef<Map<string, HTMLButtonElement>>(new Map());
 
-  const [activeDisciplines, setActiveDisciplines] = useState<Record<string, boolean>>({
-    AR: true,
-    ST: true,
-    MEP: true,
-    HVAC: true,
-    FP: true,
-  });
   const [sectionBoxMode, setSectionBoxMode] = useState<"off" | "1.5m" | "3m" | "5m" | "fit">("off");
   const [sectionBoxAnchor, setSectionBoxAnchor] = useState<SectionBoxAnchor>({ kind: "issue" });
   const sectionBoxOn = sectionBoxMode !== "off";
@@ -443,7 +342,7 @@ export default function TrackAViewport({
             ifcType: match.ifcType || "IfcProduct",
             name: match.name || undefined,
             discipline: ud.discipline || "AR",
-            modelId: ud.modelId || "demo-federated",
+            modelId: ud.modelId || "",
           };
           setPickedElement(entry);
           return { element: entry, center };
@@ -466,7 +365,7 @@ export default function TrackAViewport({
           ifcType: ud.ifcType || "IfcProduct",
           name: ud.name || undefined,
           discipline: ud.discipline || "AR",
-          modelId: ud.modelId || "demo-federated",
+          modelId: ud.modelId || "",
         };
         setPickedElement(entry);
         return { element: entry, center };
@@ -1000,10 +899,7 @@ export default function TrackAViewport({
     });
     clashSideBMatRef.current = clashSideBMat;
 
-    // Default Built-In Federated Demo Scene
-    const demo = buildDemoBimGroup();
-    modelsRoot.add(demo.group);
-    setElementIndex(demo.indexEntries);
+    setElementIndex([]);
     needsRenderRef.current = true;
 
     const resizeObserver = new ResizeObserver(() => {
@@ -1441,7 +1337,6 @@ export default function TrackAViewport({
         elementRanges?: BatchedElementRange[];
         lastHiddenKey?: string;
       };
-      const discOk = !hasRealIfcModels && ud.discipline ? activeDisciplines[ud.discipline] !== false : true;
       const modOk = ud.modelId && modelVis.has(ud.modelId) ? modelVis.get(ud.modelId) !== false : true;
 
       if (ud.isBatched && ud.origIndices && ud.elementRanges) {
@@ -1453,7 +1348,7 @@ export default function TrackAViewport({
           obj.geometry.setIndex(new THREE.BufferAttribute(filtered, 1));
         }
 
-        const baseVisible = discOk && modOk;
+        const baseVisible = modOk;
         obj.visible = baseVisible && !(hasIsolateTarget && isolateMode === "hide");
 
         const origMat = ud.origMaterial;
@@ -1507,7 +1402,7 @@ export default function TrackAViewport({
       const isSideB = Boolean(!isSideA && ((revId && sideBIds.has(revId)) || (expStr && sideBIds.has(expStr))));
       const isTarget = isPicked || isSideA || isSideB;
 
-      obj.visible = discOk && modOk && notHidden && (!(hasIsolateTarget && isolateMode === "hide") || isTarget);
+      obj.visible = modOk && notHidden && (!(hasIsolateTarget && isolateMode === "hide") || isTarget);
 
       const origMat = ud.origMaterial;
       if (!origMat) return;
@@ -1531,9 +1426,7 @@ export default function TrackAViewport({
     });
     requestRender();
   }, [
-    activeDisciplines,
     federatedModels,
-    hasRealIfcModels,
     hiddenElementKeys,
     sectionBoxOn,
     sectionBoxMode,
@@ -2026,7 +1919,7 @@ export default function TrackAViewport({
     const medY = ys[mid];
     const medZ = zs[mid];
 
-    const hasExistingRealModel = modelsRoot.children.some((c) => c.name !== "model-demo-federated");
+    const hasExistingRealModel = modelsRoot.children.length > 0;
     const ancCur = sceneAnchorRef.current;
     if (
       !hasExistingRealModel &&
@@ -2070,8 +1963,7 @@ export default function TrackAViewport({
       onIfcMetadataExtracted?.(extractedMeta);
     }
 
-    // Remove demo placeholder and any replaced/same-id model group cleanly
-    disposeAndRemoveModelGroup(modelsRoot, "model-demo-federated");
+    // Remove any replaced/same-id model group cleanly
     if (options?.replaceModelId && options.replaceModelId !== modelId) {
       disposeAndRemoveModelGroup(modelsRoot, options.replaceModelId);
       restoredModelIdsRef.current.delete(options.replaceModelId);
@@ -2108,7 +2000,6 @@ export default function TrackAViewport({
     setElementIndex((prev) => [
       ...prev.filter(
         (e) =>
-          e.modelId !== "demo-federated" &&
           e.modelId !== modelId &&
           (!options?.replaceModelId || e.modelId !== options.replaceModelId)
       ),
@@ -2151,7 +2042,7 @@ export default function TrackAViewport({
     const modelsRoot = modelsRootRef.current;
     const activeIds = new Set(federatedModels.map((m) => m.id));
     for (const child of [...modelsRoot.children]) {
-      if (child.name && child.name !== "model-demo-federated" && child.name !== "demo-federated" && !activeIds.has(child.name)) {
+      if (child.name && !activeIds.has(child.name)) {
         disposeAndRemoveModelGroup(modelsRoot, child.name);
         restoredModelIdsRef.current.delete(child.name);
         requestRender();
@@ -2177,8 +2068,8 @@ export default function TrackAViewport({
           if (!cancelled && cached?.ifcBytes) {
             setLoadingMsg(
               isTH
-                ? `กำลังคืนค่า ${mdl.name} จาก IndexedDB...`
-                : `Restoring ${mdl.name} from IndexedDB...`
+                ? `กำลังโหลด ${mdl.name} จากแคช 3D...`
+                : `Loading ${mdl.name} from 3D cache...`
             );
             await mountParsedIfcRef.current(mdl.id, mdl.name, mdl.fileHash, cached.ifcBytes, {
               skipRegister: true,
@@ -2188,8 +2079,8 @@ export default function TrackAViewport({
           } else if (!cancelled && mdl.downloadUrl) {
             setLoadingMsg(
               isTH
-                ? `กำลังดาวน์โหลด ${mdl.name} เวอร์ชันล่าสุดจาก Cloud...`
-                : `Downloading latest ${mdl.name} from Cloud...`
+                ? `กำลังดาวน์โหลด ${mdl.name} จาก Cloud R2...`
+                : `Downloading ${mdl.name} from Cloud R2...`
             );
             const resp = await fetch(mdl.downloadUrl);
             if (resp.ok && !cancelled) {
@@ -2214,12 +2105,28 @@ export default function TrackAViewport({
                   initialVisible: mdl.visible,
                 });
               }
-            } else {
+            } else if (!cancelled) {
               restoredModelIdsRef.current.delete(mdl.id);
+              setIfcError(
+                isTH
+                  ? `ดาวน์โหลดโมเดล ${mdl.name} จาก Cloud R2 ไม่สำเร็จ (HTTP ${resp.status})`
+                  : `Failed to download ${mdl.name} from Cloud R2 (HTTP ${resp.status})`
+              );
             }
           }
-        } catch {
+        } catch (err) {
           restoredModelIdsRef.current.delete(mdl.id);
+          if (!cancelled) {
+            setIfcError(
+              isTH
+                ? `โหลดโมเดล ${mdl.name} ไม่สำเร็จ (${
+                    err instanceof Error ? err.message : "ตรวจสอบการเชื่อมต่อหรือ CORS ของ R2"
+                  })`
+                : `Failed to load ${mdl.name}: ${
+                    err instanceof Error ? err.message : "check network or R2 CORS"
+                  }`
+            );
+          }
         }
       }
       if (!cancelled) setLoadingMsg("");
@@ -2773,21 +2680,11 @@ export default function TrackAViewport({
       {/* Model Visibility + Camera Presets Strip */}
       <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-bim-line bg-white px-3 py-1.5 text-[11px]">
         <div className="flex flex-wrap items-center gap-1">
-          {!hasRealIfcModels &&
-            ["AR", "ST", "MEP", "HVAC", "FP"].map((d) => (
-              <button
-                key={d}
-                type="button"
-                onClick={() => setActiveDisciplines((p) => ({ ...p, [d]: !p[d] }))}
-                className={`h-7 cursor-pointer rounded-full border px-2.5 text-[10.5px] font-bold transition-colors ${
-                  activeDisciplines[d]
-                    ? "border-bim-brand bg-bim-brandSoft text-bim-brandDark"
-                    : "border-bim-lineStrong bg-bim-neutralSoft text-bim-ink3 line-through"
-                }`}
-              >
-                {d}
-              </button>
-            ))}
+          {federatedModels.length === 0 && (
+            <span className="text-[11px] font-medium text-bim-ink3">
+              {isTH ? "ยังไม่มีโมเดล 3D ในอาคารนี้" : "No 3D models in this building"}
+            </span>
+          )}
           {federatedModels.map((m) => {
             const canEditPill = allowManageModels && m.sourceKind !== "demo" && m.id !== "demo-federated";
             const menuOpen = modelPillMenuId === m.id;
@@ -3035,6 +2932,45 @@ export default function TrackAViewport({
             handleZoomExtents();
           }}
         />
+
+        {loadingMsg && (
+          <div className="pointer-events-none absolute inset-0 z-20 flex items-center justify-center p-4">
+            <div className="inline-flex items-center gap-2 rounded-full border border-bim-brand/30 bg-white/90 px-4 py-2 text-xs font-semibold text-bim-brandDark shadow-md backdrop-blur-md">
+              <Loader2 className="h-4 w-4 shrink-0 animate-spin text-bim-brand" strokeWidth={2.2} />
+              <span>{loadingMsg}</span>
+            </div>
+          </div>
+        )}
+
+        {!hasRealIfcModels && !loadingMsg && (
+          <div className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center p-4">
+            <div className="pointer-events-auto flex max-w-sm flex-col items-center rounded-xl border border-bim-lineStrong bg-white/90 px-6 py-5 text-center shadow-sm backdrop-blur-md">
+              <div className="mb-2 flex h-10 w-10 items-center justify-center rounded-lg bg-bim-brandSoft text-bim-brandDark">
+                <Box className="h-5 w-5" strokeWidth={1.9} />
+              </div>
+              <div className="text-sm font-bold text-bim-ink">
+                {isTH ? "ยังไม่มีโมเดล 3D (.ifc)" : "No 3D (.ifc) Model Loaded"}
+              </div>
+              <p className="mt-1 text-[11.5px] leading-relaxed text-bim-ink2">
+                {isTH
+                  ? "อัปโหลดไฟล์ .ifc ของอาคารนี้เพื่อดูโครงสร้าง 3D และจับคู่กับหมุด BIM Issues"
+                  : "Upload an .ifc model for this building to inspect 3D geometry alongside BIM Issue pins."}
+              </p>
+              {allowManageModels && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    setModelModalState({ open: true, mode: "add", targetId: null })
+                  }
+                  className="mt-3 inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-md bg-bim-brand px-4 text-xs font-semibold text-white transition-colors hover:bg-bim-brandDark focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-bim-brand/40"
+                >
+                  <Upload className="h-3.5 w-3.5" strokeWidth={2} />
+                  <span>{isTH ? "+ เพิ่มโมเดล .ifc" : "+ Add .ifc Model"}</span>
+                </button>
+              )}
+            </div>
+          </div>
+        )}
 
         {contextMenu && (
           <div
