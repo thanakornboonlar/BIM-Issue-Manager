@@ -17,6 +17,7 @@ export interface SyncPushGuardInput {
   storageProvider: "r2" | "inline";
   packageBase64?: string;
   storageKey?: string;
+  stagedUpload?: boolean;
 }
 
 export interface SyncPushGuardDeps {
@@ -31,6 +32,7 @@ export type SyncPushGuardResult =
       ok: true;
       /** Replacement inline payload when `team_directory.json` was stripped from a non-admin push. */
       packageBase64?: string;
+      storageBytes?: Uint8Array;
       byteSize?: number;
       strippedTeamDirectory: boolean;
     }
@@ -55,7 +57,7 @@ export async function enforceSyncPushRbac(
   input: SyncPushGuardInput,
   deps: SyncPushGuardDeps = {}
 ): Promise<SyncPushGuardResult> {
-  if (input.isAdmin) return { ok: true, strippedTeamDirectory: false };
+  if (input.isAdmin && !input.stagedUpload) return { ok: true, strippedTeamDirectory: false };
 
   const scope = { projectId: input.projectId, buildingId: input.buildingId };
   const storageKey = (input.storageKey || "").trim();
@@ -81,7 +83,7 @@ export async function enforceSyncPushRbac(
   let parsed: Awaited<ReturnType<typeof parseBimsyncArchive>>;
   try {
     zip = await JSZip.loadAsync(bytes);
-    parsed = await parseBimsyncArchive(zip, [], [], false);
+    parsed = await parseBimsyncArchive(zip, [], [], false, undefined, input.stagedUpload);
   } catch (err) {
     return {
       ok: false,
@@ -89,6 +91,7 @@ export async function enforceSyncPushRbac(
       error: err instanceof Error ? `Invalid .bimsync package: ${err.message}` : "Invalid .bimsync package.",
     };
   }
+  if (input.isAdmin) return { ok: true, strippedTeamDirectory: false, storageBytes: bytes };
 
   const snapshot = await (deps.loadSnapshot ?? getSnapshotStateForRbac)(scope);
   if (!snapshot) {
@@ -115,11 +118,14 @@ export async function enforceSyncPushRbac(
   }
 
   if (verdict.allowTeamDirectoryMerge || !zip.file(TEAM_DIRECTORY_FILE)) {
-    return { ok: true, strippedTeamDirectory: false };
+    return { ok: true, strippedTeamDirectory: false, ...(input.stagedUpload ? { storageBytes: bytes } : {}) };
   }
 
   zip.remove(TEAM_DIRECTORY_FILE);
   const sanitized = await zip.generateAsync({ type: "uint8array", compression: "DEFLATE" });
+  if (input.stagedUpload) {
+    return { ok: true, strippedTeamDirectory: true, storageBytes: sanitized, byteSize: sanitized.byteLength };
+  }
   if (input.storageProvider === "r2") {
     const written = await (deps.writeR2Bytes ?? ((key, data) => putR2ObjectBytes(key, data, "application/zip")))(storageKey, sanitized);
     if (!written) {

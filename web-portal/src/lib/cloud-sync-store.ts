@@ -83,6 +83,7 @@ export interface PushCloudPackageInput {
   byteSize?: number;
   issueSummary?: BuildingIssueSummary;
   isFullSnapshot?: boolean;
+  stagedUpload?: boolean;
 }
 
 const MAX_LOCAL_PACKAGES = 80;
@@ -453,7 +454,7 @@ export async function pushCloudSyncPackage(
   input: PushCloudPackageInput,
   options?: CloudStoreOptions
 ): Promise<
-  | { ok: true; mode: "supabase" | "local_dev"; packageId: string; createdAtUtc: string; storageProvider: "r2" | "inline" }
+  | { ok: true; mode: "supabase" | "local_dev"; packageId: string; createdAtUtc: string; storageProvider: "r2" | "inline"; reusedExisting?: true }
   | { ok: false; error: string; status: number }
 > {
   const projectId = input.projectId.trim();
@@ -511,12 +512,15 @@ export async function pushCloudSyncPackage(
       byte_size: byteSize,
       created_at_utc: nowUtc,
     };
-    let pkgRes = await svc.from("cloud_sync_packages").upsert({
+    const savePackage = (row: typeof packageRow & { is_full_snapshot?: boolean }) => input.stagedUpload
+      ? svc.from("cloud_sync_packages").insert(row)
+      : svc.from("cloud_sync_packages").upsert(row);
+    let pkgRes = await savePackage({
       ...packageRow,
       ...(typeof input.isFullSnapshot === "boolean" ? { is_full_snapshot: input.isFullSnapshot } : {}),
     });
     if (pkgRes.error && typeof input.isFullSnapshot === "boolean" && /is_full_snapshot/i.test(pkgRes.error.message)) {
-      pkgRes = await svc.from("cloud_sync_packages").upsert(packageRow);
+      pkgRes = await savePackage(packageRow);
     }
     if (
       pkgRes.error &&
@@ -541,6 +545,14 @@ export async function pushCloudSyncPackage(
       });
     }
     if (pkgRes.error) {
+      if (input.stagedUpload && pkgRes.error.code === "23505") {
+        const { data, error } = await svc.from("cloud_sync_packages").select("created_at_utc,storage_provider")
+          .eq("package_id", packageId).eq("project_id", projectId).eq("building_id", buildingId).maybeSingle();
+        if (error) return { ok: false, status: 502, error: "Could not check the existing Cloud Sync package." };
+        if (!data) return { ok: false, status: 409, error: "Cloud Sync package ID is already in use." };
+        return { ok: true, mode: "supabase", packageId, createdAtUtc: data.created_at_utc,
+          storageProvider: data.storage_provider === "r2" ? "r2" : "inline", reusedExisting: true };
+      }
       return {
         ok: false,
         status: 502,
@@ -612,6 +624,14 @@ export async function pushCloudSyncPackage(
   };
   const existingIdx = state.packages.findIndex((p) => p.packageId === packageId);
   if (existingIdx >= 0) {
+    if (input.stagedUpload) {
+      const existing = state.packages[existingIdx];
+      if (existing.projectId !== projectId || existing.buildingId !== buildingId) {
+        return { ok: false, status: 409, error: "Cloud Sync package ID is already in use." };
+      }
+      return { ok: true, mode: "local_dev", packageId, createdAtUtc: existing.createdAtUtc,
+        storageProvider: existing.storageProvider ?? "inline", reusedExisting: true };
+    }
     state.packages[existingIdx] = pkgItem;
   } else {
     state.packages.push(pkgItem);

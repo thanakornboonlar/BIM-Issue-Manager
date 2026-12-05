@@ -186,6 +186,7 @@ export interface RoomModel {
 }
 
 export interface IssueMediaReference {
+  contentSha256?: string;
   dataUrl?: string;
   mediaUrl?: string;
   r2Key?: string;

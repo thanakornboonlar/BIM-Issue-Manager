@@ -1,19 +1,21 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
+import { createHash } from "node:crypto";
 import { mergeSourceHistory } from "./issue-snapshot-merge";
 import JSZip from "jszip";
 import { computeBuildingIssueSummary, mapWithConcurrency } from "./building-issue-cache";
 import { extractSingleMediaFromBimsync, isIssueMediaArchivePath, parseBimsyncArchive } from "./bimsync-parser";
 import { collectCanonicalDisplayIds, mergeProjectedIssues } from "./issue-snapshot-merge";
 import {
-  buildIssueMediaR2Key, createR2PresignedUrl, isR2Configured, isValidBimsyncR2Key,
+  buildContentAddressedMediaR2Key, buildIssueMediaR2Key, createR2PresignedUrl, isR2Configured, isValidBimsyncR2Key,
   isValidIssueMediaR2Key, ISSUE_MEDIA_TOKEN_TTL_SECONDS, putR2ObjectBytes,
   signIssueMediaToken, type IssueMediaTokenScope,
+  verifyR2ObjectExists,
 } from "./r2-storage";
 import { createServiceSupabase } from "./supabase";
 import type { BimIssueModel, BuildingIssueSnapshotPayload, BuildingIssueSummary, IssueMediaReference, SyncImportSummary, TeamMemberModel } from "./types";
 
 type BuildingScope = { projectId: string; buildingId: string };
-type PackageRow = { package_id: string; projection_cursor: number; created_at_utc: string; storage_provider?: string; storage_key?: string | null };
+export type SnapshotPackageRow = { package_id: string; projection_cursor: number; created_at_utc: string; storage_provider?: string; storage_key?: string | null };
 type SnapshotRow = {
   project_id: string;
   building_id: string;
@@ -25,7 +27,7 @@ type SnapshotRow = {
   tombstones_json: string[];
   team_members_json: TeamMemberModel[];
   last_sync_json: SyncImportSummary | null;
-  issue_summary_json: BuildingIssueSummary;
+  issue_summary_json: BuildingIssueSummary & { compactedThroughCursor?: number };
   updated_at_utc: string;
 };
 
@@ -41,7 +43,7 @@ export function isMissingIssueSnapshotSchema(error: { code?: string } | null): b
   return error?.code === "42P01" || error?.code === "PGRST205" || error?.code === "42703" || error?.code === "PGRST202";
 }
 
-async function readPackageBytes(svc: SupabaseClient, scope: BuildingScope, pkg: PackageRow, signal: AbortSignal): Promise<Uint8Array> {
+async function readPackageBytes(svc: SupabaseClient, scope: BuildingScope, pkg: SnapshotPackageRow, signal: AbortSignal): Promise<Uint8Array> {
   if (pkg.storage_provider === "r2") {
     const key = pkg.storage_key || "";
     if (!isValidBimsyncR2Key(key, scope.projectId, scope.buildingId)) throw new Error("Invalid package storage key.");
@@ -61,14 +63,20 @@ async function readPackageBytes(svc: SupabaseClient, scope: BuildingScope, pkg: 
 function mediaScope(scope: BuildingScope, issueId: string, media: IssueMediaReference & { id: string; fileName?: string }, kind: IssueMediaTokenScope["kind"]): IssueMediaTokenScope | null {
   if (!media.archivePackageId || !media.archivePath || !isIssueMediaArchivePath(media.archivePath, kind)) return null;
   return { ...scope, issueId, mediaId: media.id, pkgId: media.archivePackageId, path: media.archivePath, kind,
-    ...(media.fileName ? { fileName: media.fileName } : {}) };
+    ...(media.fileName ? { fileName: media.fileName } : {}),
+    ...(media.contentSha256 ? { sha256: media.contentSha256 } : {}) };
+}
+
+function contentAddressedKey(ref: IssueMediaTokenScope, hash = ref.sha256): string | undefined {
+  if (!hash || !/^[a-f0-9]{64}$/.test(hash)) return undefined;
+  return buildContentAddressedMediaR2Key(ref.projectId, hash, /\.([a-z0-9]{1,10})$/i.exec(ref.path)?.[1] ?? "bin");
 }
 
 function decorateIssueMedia(issues: BimIssueModel[], scope: BuildingScope, expires: number): BimIssueModel[] {
   const decorate = <T extends IssueMediaReference & { id: string; fileName?: string }>(issueId: string, item: T, kind: IssueMediaTokenScope["kind"]): T => {
     const ref = mediaScope(scope, issueId, item, kind);
     if (!ref) return item;
-    const r2Key = buildIssueMediaR2Key(ref);
+    const r2Key = contentAddressedKey(ref) ?? buildIssueMediaR2Key(ref);
     const sig = signIssueMediaToken(ref, expires);
     if (!sig) throw new Error("Issue media signing secret is not configured.");
     const params = new URLSearchParams({ ...ref, exp: String(expires), sig });
@@ -113,16 +121,18 @@ export async function getBuildingIssueSnapshot(
   const svc = options.client ?? createServiceSupabase();
   if (!svc || !isIssueWorkspaceId(scope.projectId) || !isIssueWorkspaceId(scope.buildingId)) return { fallbackToLegacyPull: true };
   const signal = options.signal ?? AbortSignal.timeout(55000);
-  const rebuild = Boolean(options.forceRebuild);
   let conflicts = 0;
 
   // Commit in bounded batches so a timed-out request can resume from the last committed row.
   while (true) {
     signal.throwIfAborted();
-    const { data: header, error: headerError } = await svc.from(SNAPSHOTS).select("revision,package_cursor")
+    const { data: header, error: headerError } = await svc.from(SNAPSHOTS).select("revision,package_cursor,issue_summary_json")
       .eq("project_id", scope.projectId).eq("building_id", scope.buildingId).abortSignal(signal).maybeSingle();
     if (isMissingIssueSnapshotSchema(headerError)) return { fallbackToLegacyPull: true };
     if (headerError) throw new Error("Could not load the issue snapshot revision.");
+    // Retained archives cannot reconstruct a compacted snapshot. Its committed checkpoint is
+    // the baseline even on a forced refresh, while newer packages still replay through CAS.
+    const rebuild = Boolean(options.forceRebuild && !header?.issue_summary_json?.compactedThroughCursor);
 
     const { data: queue, error: queueError } = await svc.from(PACKAGES)
       .select("package_id,projection_cursor,created_at_utc,storage_provider,storage_key")
@@ -131,7 +141,7 @@ export async function getBuildingIssueSnapshot(
       .order("projection_cursor", { ascending: true }).limit(PACKAGE_BATCH).abortSignal(signal);
     if (isMissingIssueSnapshotSchema(queueError)) return { fallbackToLegacyPull: true };
     if (queueError) throw new Error("Could not list pending Cloud Sync packages.");
-    if (header && !rebuild && !queue.length && header.revision === options.sinceRevision) {
+    if (header && !options.forceRebuild && !queue.length && header.revision === options.sinceRevision) {
       return { unchanged: true, revision: header.revision, serverTimeUtc: new Date().toISOString() };
     }
 
@@ -158,7 +168,7 @@ export async function getBuildingIssueSnapshot(
     let cursor = rebuild ? 0 : current?.package_cursor ?? 0;
     let packageId = rebuild ? "" : current?.watermark_package_id ?? "";
     let watermarkTime = rebuild ? null : current?.watermark_created_utc ?? null;
-    let packages = queue as PackageRow[];
+    let packages = queue as SnapshotPackageRow[];
     let teamDirectoryChanged = false;
     while (packages.length) {
       const parsed = await mapWithConcurrency(packages, 4, async (pkg) => {
@@ -208,10 +218,10 @@ export async function getBuildingIssueSnapshot(
       watermark_package_id: packageId, watermark_created_utc: watermarkTime,
       issues_json: issues, tombstones_json: Array.from(tombstones), team_members_json: teamMembers,
       last_sync_json: lastSync, updated_at_utc: new Date().toISOString(),
-      issue_summary_json: computeBuildingIssueSummary(issues, {
+      issue_summary_json: { ...computeBuildingIssueSummary(issues, {
         lastPackageId: packageId, lastSyncUtc: watermarkTime ?? undefined,
         sourceHostApp: lastSync?.sourceHostApp, sourceModelName: lastSync?.sourceModelName,
-      }),
+      }), compactedThroughCursor: current?.issue_summary_json.compactedThroughCursor },
     };
     const commit = await svc.rpc("fn_commit_building_issue_snapshot", {
       expected_revision: current?.revision ?? 0, payload: snapshot,
@@ -291,12 +301,12 @@ export async function projectPackageIntoBuildingSnapshot(scope: BuildingScope, w
   let warm: (() => Promise<void>) | undefined;
   try {
     await getBuildingIssueSnapshot(scope, { signal: AbortSignal.timeout(3800), omitMediaUrls: true, warmPackageId,
-      onWarmArchive: (zip, issues) => { warm = () => warmWebArchiveImages(scope, zip, issues); } });
+      onWarmArchive: (zip, issues) => { warm = () => warmArchiveMedia(scope, zip, issues); } });
   } catch (error) {
     // The accepted transport package remains available for read-through catch-up.
     console.warn("Cloud Sync issue projection deferred:", error instanceof Error ? error.message : "Unknown error");
   }
-  return warm ?? (warmPackageId ? () => warmWebPackageImages(scope, warmPackageId) : undefined);
+  return warm ?? (warmPackageId ? () => warmPackageMedia(scope, warmPackageId) : undefined);
 }
 
 /**
@@ -329,15 +339,18 @@ export async function findIssueMediaScope(scope: BuildingScope, issueId: string,
   return media ? mediaScope(scope, issueId, media, kind) : null;
 }
 
-function contentTypeForMedia(ref: IssueMediaTokenScope): string | null {
-  if (ref.kind === "attachment") return "application/octet-stream";
-  if (/\.png$/i.test(ref.path)) return "image/png";
-  if (/\.jpe?g$/i.test(ref.path)) return "image/jpeg";
-  if (/\.webp$/i.test(ref.path)) return "image/webp";
+function imageContentType(path: string): string | null {
+  if (/\.png$/i.test(path)) return "image/png";
+  if (/\.jpe?g$/i.test(path)) return "image/jpeg";
+  if (/\.webp$/i.test(path)) return "image/webp";
   return null;
 }
 
-export async function warmWebPackageImages(scope: BuildingScope, packageId: string): Promise<void> {
+function contentTypeForMedia(ref: IssueMediaTokenScope): string | null {
+  return ref.kind === "attachment" ? "application/octet-stream" : imageContentType(ref.path);
+}
+
+export async function warmPackageMedia(scope: BuildingScope, packageId: string): Promise<void> {
   if (!isR2Configured()) return;
   const svc = createServiceSupabase();
   if (!svc) return;
@@ -346,22 +359,119 @@ export async function warmWebPackageImages(scope: BuildingScope, packageId: stri
     .eq("project_id", scope.projectId).eq("building_id", scope.buildingId)
     .eq("package_id", packageId).abortSignal(signal).maybeSingle();
   if (error || !pkg) return;
-  const archive = await JSZip.loadAsync(await readPackageBytes(svc, scope, pkg as PackageRow, signal));
+  const archive = await JSZip.loadAsync(await readPackageBytes(svc, scope, pkg as SnapshotPackageRow, signal));
   const parsed = await parseBimsyncArchive(archive, [], [], false, packageId);
-  await warmWebArchiveImages(scope, archive, parsed.issues);
+  await warmArchiveMedia(scope, archive, parsed.issues);
 }
 
-async function warmWebArchiveImages(scope: BuildingScope, archive: JSZip, issues: BimIssueModel[]): Promise<void> {
-  if (!isR2Configured()) return;
-  const refs = issues.flatMap((issue) => issue.images.map((image) => mediaScope(scope, issue.id, image, "image")));
-  await mapWithConcurrency(refs, 4, async (ref) => {
-    if (!ref) return;
-    const type = contentTypeForMedia(ref);
-    const key = buildIssueMediaR2Key(ref);
-    if (!type || !isValidIssueMediaR2Key(key, ref.projectId, ref.buildingId)) return;
-    const bytes = await extractSingleMediaFromBimsync(archive, ref.path);
-    if (bytes) await putR2ObjectBytes(key, bytes, type);
+type MediaHash = { ref: IssueMediaTokenScope; sha256: string };
+
+function collectMediaRefs(scope: BuildingScope, issues: BimIssueModel[], pkgId?: string): IssueMediaTokenScope[] {
+  const refs: IssueMediaTokenScope[] = [];
+  for (const issue of issues) {
+    const add = (media: (IssueMediaReference & { id: string; fileName?: string })[], kind: IssueMediaTokenScope["kind"]) => {
+      for (const entry of media) {
+        if (pkgId && entry.archivePackageId !== pkgId) continue;
+        const ref = mediaScope(scope, issue.id, entry, kind);
+        if (ref) refs.push(ref);
+        else if (pkgId) throw new Error("A media archive reference is invalid.");
+      }
+    };
+    add(issue.images, "image");
+    add(issue.attachments ?? [], "attachment");
+  }
+  return refs;
+}
+
+async function uploadAddressedMedia(ref: IssueMediaTokenScope, bytes: Uint8Array): Promise<MediaHash | null> {
+  const type = imageContentType(ref.path) ?? contentTypeForMedia(ref);
+  if (!type || bytes.length === 0) return null;
+  const sha256 = createHash("sha256").update(bytes).digest("hex");
+  if (ref.sha256 && ref.sha256 !== sha256) return null;
+  const key = contentAddressedKey(ref, sha256)!;
+  const exists = await verifyR2ObjectExists(key);
+  return (exists.ok || await putR2ObjectBytes(key, bytes, type)) ? { ref, sha256 } : null;
+}
+
+function applyMediaHashes(issues: BimIssueModel[], hashes: MediaHash[]): BimIssueModel[] {
+  const identity = (kind: IssueMediaTokenScope["kind"], issue: string, id: string, pkg?: string, path?: string) =>
+    JSON.stringify([kind, issue, id, pkg, path]);
+  const byIdentity = new Map(hashes.map(({ ref, sha256 }) => [identity(ref.kind, ref.issueId, ref.mediaId, ref.pkgId, ref.path), sha256]));
+  return issues.map((issue) => {
+    const update = <T extends IssueMediaReference & { id: string }>(items: T[], kind: IssueMediaTokenScope["kind"]) =>
+      items.map((item) => {
+        const contentSha256 = byIdentity.get(identity(kind, issue.id, item.id, item.archivePackageId, item.archivePath));
+        return contentSha256 ? { ...item, contentSha256 } : item;
+      });
+    return { ...issue, images: update(issue.images, "image"), attachments: issue.attachments && update(issue.attachments, "attachment") };
   });
+}
+
+async function loadSnapshot(svc: SupabaseClient, scope: BuildingScope, signal: AbortSignal): Promise<SnapshotRow | null> {
+  const { data, error } = await svc.from(SNAPSHOTS).select("*")
+    .eq("project_id", scope.projectId).eq("building_id", scope.buildingId).abortSignal(signal).maybeSingle();
+  if (error) throw new Error("Could not read the building issue snapshot.");
+  return data as SnapshotRow | null;
+}
+
+async function commitSnapshotMedia(svc: SupabaseClient, current: SnapshotRow, hashes: MediaHash[], signal: AbortSignal, through?: number): Promise<boolean> {
+  const { data, error } = await svc.rpc("fn_commit_building_issue_snapshot", {
+    expected_revision: current.revision,
+    payload: {
+      ...current, revision: current.revision + 1, updated_at_utc: new Date().toISOString(),
+      issues_json: applyMediaHashes(current.issues_json, hashes),
+      issue_summary_json: through === undefined ? current.issue_summary_json : {
+        ...current.issue_summary_json, compactedThroughCursor: Math.max(through, current.issue_summary_json.compactedThroughCursor ?? 0),
+      },
+    },
+  }).abortSignal(signal);
+  if (error) throw new Error("Could not persist content-addressed media in the issue snapshot.");
+  return Boolean(data);
+}
+
+async function persistMediaHashes(scope: BuildingScope, hashes: MediaHash[]): Promise<boolean> {
+  if (!hashes.length) return false;
+  const svc = createServiceSupabase();
+  if (!svc) return false;
+  const signal = AbortSignal.timeout(10000);
+  for (let attempt = 0; attempt < 4; attempt++) {
+    const current = await loadSnapshot(svc, scope, signal);
+    if (!current) return false;
+    if (await commitSnapshotMedia(svc, current, hashes, signal)) return true;
+  }
+  return false;
+}
+
+async function warmArchiveMedia(scope: BuildingScope, archive: JSZip, issues: BimIssueModel[]): Promise<void> {
+  if (!isR2Configured()) return;
+  const hashes = await mapWithConcurrency(collectMediaRefs(scope, issues), 4, async (ref) => {
+    try {
+      const bytes = await extractSingleMediaFromBimsync(archive, ref.path);
+      return bytes ? await uploadAddressedMedia(ref, bytes) : null;
+    } catch { return null; }
+  });
+  await persistMediaHashes(scope, hashes.filter((hash): hash is MediaHash => Boolean(hash)));
+}
+
+export async function preparePackageCompaction(svc: SupabaseClient, scope: BuildingScope, pkg: SnapshotPackageRow): Promise<boolean> {
+  if (!isR2Configured()) return false;
+  const signal = AbortSignal.timeout(30000);
+  let archive: Promise<JSZip> | undefined;
+  for (let attempt = 0; attempt < 4; attempt++) {
+    const snapshot = await loadSnapshot(svc, scope, signal);
+    if (!snapshot || pkg.projection_cursor > snapshot.package_cursor) return false;
+    const hashes = await mapWithConcurrency(collectMediaRefs(scope, snapshot.issues_json, pkg.package_id), 4, async (ref) => {
+      const key = contentAddressedKey(ref);
+      if (key && (await verifyR2ObjectExists(key)).ok) return { ref, sha256: ref.sha256! };
+      archive ??= readPackageBytes(svc, scope, pkg, signal).then((bytes) => JSZip.loadAsync(bytes));
+      const bytes = await extractSingleMediaFromBimsync(await archive, ref.path);
+      return bytes ? uploadAddressedMedia(ref, bytes) : null;
+    });
+    if (hashes.some((hash) => hash === null)) return false;
+    // Publish the safe checkpoint before deleting the ZIP so legacy URLs can resolve through it.
+    if (await commitSnapshotMedia(svc, snapshot, hashes as MediaHash[], signal, pkg.projection_cursor)) return true;
+  }
+  return false;
 }
 
 export async function resolveIssueMediaBytes(ref: IssueMediaTokenScope): Promise<
@@ -374,6 +484,22 @@ export async function resolveIssueMediaBytes(ref: IssueMediaTokenScope): Promise
   if (!type) return null;
   const fileName = (ref.fileName || "attachment").replace(/[\x00-\x1f\x7f/\\]/g, "_");
   const disposition = ref.kind === "attachment" ? `attachment; filename*=UTF-8''${encodeURIComponent(fileName).replace(/'/g, "%27")}` : undefined;
+  const headers = { "Content-Type": type, "X-Content-Type-Options": "nosniff",
+    ...(disposition ? { "Content-Disposition": disposition } : {}) };
+  const addressed = async (scope: IssueMediaTokenScope) => {
+    const key = contentAddressedKey(scope);
+    if (!key || !isR2Configured()) return null;
+    const url = createR2PresignedUrl({ method: "GET", key, expiresInSeconds: 120 });
+    if (!url) return null;
+    if (scope.kind === "image") return (await verifyR2ObjectExists(key)).ok ? { redirect: url } : null;
+    // Identical attachments can have different names. Use the authorized reference's filename.
+    try {
+      const response = await fetch(url, { cache: "no-store", signal: AbortSignal.timeout(10000) });
+      return response.ok ? { bytes: new Uint8Array(await response.arrayBuffer()), headers } : null;
+    } catch { return null; }
+  };
+  const primary = await addressed(ref);
+  if (primary) return primary;
   const key = buildIssueMediaR2Key(ref);
   const cacheReady = isR2Configured() && isValidIssueMediaR2Key(key, ref.projectId, ref.buildingId);
   if (cacheReady) {
@@ -384,6 +510,13 @@ export async function resolveIssueMediaBytes(ref: IssueMediaTokenScope): Promise
       if (cached?.ok) return { redirect };
     }
   }
+  if (cacheReady && !ref.sha256) {
+    const current = await findIssueMediaScope(ref, ref.issueId, ref.mediaId, ref.kind).catch(() => null);
+    if (current?.sha256 && current.pkgId === ref.pkgId && current.path === ref.path) {
+      const migrated = await addressed({ ...ref, sha256: current.sha256 });
+      if (migrated) return migrated;
+    }
+  }
   const svc = createServiceSupabase();
   if (!svc) return null;
   const signal = AbortSignal.timeout(20000);
@@ -392,12 +525,14 @@ export async function resolveIssueMediaBytes(ref: IssueMediaTokenScope): Promise
     .eq("package_id", ref.pkgId).abortSignal(signal).maybeSingle();
   if (error) throw new Error("Could not locate the Cloud Sync package.");
   if (!pkg) return null;
-  const archive = await readPackageBytes(svc, ref, pkg as PackageRow, signal);
+  const archive = await readPackageBytes(svc, ref, pkg as SnapshotPackageRow, signal);
   const bytes = await extractSingleMediaFromBimsync(archive, ref.path);
   return bytes ? {
     bytes,
-    headers: { "Content-Type": type, "X-Content-Type-Options": "nosniff",
-      ...(disposition ? { "Content-Disposition": disposition } : {}) },
-    ...(cacheReady ? { backfill: () => putR2ObjectBytes(key, bytes, type, disposition) } : {}),
+    headers,
+    ...(cacheReady ? { backfill: async () => {
+      const hash = await uploadAddressedMedia(ref, bytes);
+      return hash ? persistMediaHashes(ref, [hash]) : false;
+    } } : {}),
   } : null;
 }

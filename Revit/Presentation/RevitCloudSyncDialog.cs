@@ -22,6 +22,8 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
         private readonly CloudProjectPickerControl _picker;
         private readonly PillLabel _boundBadge;
         private readonly Label _statusLabel;
+        private readonly CloudQuarantineNotice _quarantineNotice;
+        private bool _retryingQuarantine;
         private readonly Button _connectButton;
         private readonly Button _syncNowButton;
         private readonly Button _disconnectButton;
@@ -62,7 +64,7 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
             {
                 Dock = DockStyle.Fill,
                 ColumnCount = 1,
-                RowCount = 4,
+                RowCount = 5,
                 BackColor = UiTheme.Surface,
                 Margin = Padding.Empty,
                 Padding = Padding.Empty
@@ -269,7 +271,16 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
             root.Controls.Add(headerPanel, 0, 0);
             root.Controls.Add(bodyScroll, 0, 1);
             root.Controls.Add(statusPanel, 0, 2);
-            root.Controls.Add(footerBar, 0, 3);
+            _quarantineNotice = new CloudQuarantineNotice(_toolTip);
+            _quarantineNotice.RetryRequested += RetryQuarantine_Click;
+            root.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+            root.Controls.Add(_quarantineNotice, 0, 3);
+            root.Controls.Add(footerBar, 0, 4);
+            if (_activeCloudCoordinator != null)
+            {
+                _activeCloudCoordinator.StatusChanged += OnCloudQuarantineStatusChanged;
+                Disposed += (s, e) => _activeCloudCoordinator.StatusChanged -= OnCloudQuarantineStatusChanged;
+            }
 
             Controls.Add(root);
             AcceptButton = _connectButton;
@@ -298,11 +309,11 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
             var binding = GetCurrentCloudBinding();
             var hasBinding = binding != null && binding.IsConfigured;
 
-            _connectButton.Enabled = !_database.IsReadOnly && _picker.CanConnect;
+            _connectButton.Enabled = !_database.IsReadOnly && !_retryingQuarantine && _picker.CanConnect;
             _syncNowButton.Visible = hasBinding;
-            _syncNowButton.Enabled = hasBinding && !_database.IsReadOnly;
+            _syncNowButton.Enabled = hasBinding && !_database.IsReadOnly && !_retryingQuarantine;
             _disconnectButton.Visible = hasBinding;
-            _disconnectButton.Enabled = hasBinding;
+            _disconnectButton.Enabled = hasBinding && !_retryingQuarantine;
         }
 
         private void RefreshCloudState()
@@ -311,6 +322,8 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
             var hasBinding = binding != null && binding.IsConfigured;
 
             UpdateFooterButtons();
+            _quarantineNotice.UpdateNotice(hasBinding ? WithCloudCoordinator(binding, coordinator => coordinator.CurrentSnapshot) : null,
+                !_database.IsReadOnly && !_retryingQuarantine);
 
             if (hasBinding)
             {
@@ -574,34 +587,7 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
 
             try
             {
-                ChannelSyncRunResult runResult;
-                var sameActive = _activeCloudCoordinator != null
-                    && string.Equals(_activeCloudCoordinator.Binding.ProjectId, binding.ProjectId, StringComparison.Ordinal)
-                    && string.Equals(_activeCloudCoordinator.Binding.BuildingId, binding.BuildingId, StringComparison.Ordinal);
-
-                if (sameActive)
-                {
-                    runResult = _activeCloudCoordinator.SyncNow(false);
-                }
-                else
-                {
-                    using (var coordinator = new CloudSyncCoordinator(
-                        _database,
-                        _syncService,
-                        binding,
-                        _modelKey,
-                        _modelDisplayName,
-                        updated =>
-                        {
-                            var settings = Loc.GetCurrentSettings();
-                            settings.UpsertCloudSyncBinding(updated);
-                            Loc.ApplySettings(settings, true);
-                        },
-                        enableBackgroundTimers: false))
-                    {
-                        runResult = coordinator.SyncNow(false);
-                    }
-                }
+                var runResult = WithCloudCoordinator(binding, coordinator => coordinator.SyncNow(false));
 
                 if (!string.IsNullOrWhiteSpace(runResult.ErrorMessage))
                 {
@@ -638,6 +624,58 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
             catch (Exception ex)
             {
                 MessageBox.Show(this, ex.Message, Text, MessageBoxButtons.OK, MessageBoxIcon.Error);
+            }
+        }
+
+        private T WithCloudCoordinator<T>(CloudSyncBinding binding, Func<CloudSyncCoordinator, T> action)
+        {
+            if (_activeCloudCoordinator != null
+                && string.Equals(_activeCloudCoordinator.Binding.ProjectId, binding.ProjectId, StringComparison.Ordinal)
+                && string.Equals(_activeCloudCoordinator.Binding.BuildingId, binding.BuildingId, StringComparison.Ordinal))
+                return action(_activeCloudCoordinator);
+
+            using var coordinator = new CloudSyncCoordinator(_database, _syncService, binding, _modelKey, _modelDisplayName,
+                updated =>
+                {
+                    var settings = Loc.GetCurrentSettings();
+                    SyncTransportPolicy.PreserveStoredAutoSyncMode(settings, updated);
+                    settings.UpsertCloudSyncBinding(updated);
+                    Loc.ApplySettings(settings, throwOnSaveFailure: true);
+                },
+                enableBackgroundTimers: false);
+            return action(coordinator);
+        }
+
+        private void OnCloudQuarantineStatusChanged(object sender, ChannelSyncSnapshot snapshot)
+        {
+            if (!IsHandleCreated || IsDisposed) return;
+            try { BeginInvoke((Action)RefreshCloudState); }
+            catch (InvalidOperationException) { }
+        }
+
+        private async void RetryQuarantine_Click(object sender, EventArgs e)
+        {
+            var binding = GetCurrentCloudBinding();
+            if (_retryingQuarantine || _database.IsReadOnly || binding?.IsConfigured != true ||
+                !EnsureSignedInForCloudSync(binding.ApiBaseUrl)) return;
+            _retryingQuarantine = true;
+            RefreshCloudState();
+            try
+            {
+                var result = await System.Threading.Tasks.Task.Run(() => WithCloudCoordinator(binding, c => c.RetryQuarantinedPackages()));
+                DatabaseModified |= result.AddedCount + result.UpdatedCount + result.DeletedCount +
+                    result.CommentsAppended + result.ImagesAdded + result.AttachmentsAdded > 0;
+                if (!IsDisposed && !string.IsNullOrWhiteSpace(result.ErrorMessage))
+                    MessageBox.Show(this, result.ErrorMessage, Text, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            }
+            catch (Exception ex)
+            {
+                if (!IsDisposed) MessageBox.Show(this, ex.Message, Text, MessageBoxButtons.OK, MessageBoxIcon.Error);
+            }
+            finally
+            {
+                _retryingQuarantine = false;
+                if (!IsDisposed) RefreshCloudState();
             }
         }
 

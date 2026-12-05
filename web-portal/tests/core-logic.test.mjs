@@ -781,6 +781,233 @@ test("authorized media R2 hit skips the package table", async (t) => {
   assert.equal(fetchMock.mock.calls[0].arguments[1]?.method, "HEAD");
 });
 
+test("R5 address keys and signed media URLs preserve the legacy signature and bind the SHA-256", () => {
+  const hash = "a".repeat(64);
+  const key = r2Storage.buildContentAddressedMediaR2Key("project A", hash.toUpperCase(), ".PNG");
+  assert.equal(key, `media/project_A/${hash}.png`);
+  assert.equal(r2Storage.isValidContentAddressedMediaR2Key(key, "project A"), true);
+  assert.equal(r2Storage.isValidContentAddressedMediaR2Key(key, "other"), false);
+  assert.equal(r2Storage.isValidContentAddressedMediaR2Key(`media/project_A/folder/${hash}.png`, "project A"), false);
+  assert.throws(() => r2Storage.buildContentAddressedMediaR2Key("p", "invalid", ".png"));
+  assert.throws(() => r2Storage.buildContentAddressedMediaR2Key("p", hash, "../png"));
+  const ref = { ...projectionScope, issueId: projectionIssueId, mediaId: projectionImageId, kind: "image",
+    pkgId: "pkg-1", path: "images/issue/sample.png" };
+  const now = 10000, expires = now + 120, secret = "R5 test secret";
+  const current = { ...ref, sha256: hash };
+  const legacy = require("node:crypto").createHmac("sha256", secret).update("issue-media-v1\n")
+    .update(JSON.stringify([ref.projectId, ref.buildingId, ref.issueId, ref.mediaId, ref.pkgId, ref.path, ref.kind, "", expires])).digest("hex");
+  assert.equal(r2Storage.signIssueMediaToken(ref, expires, secret), legacy);
+  assert.equal(r2Storage.verifyIssueMediaToken(ref, expires, legacy, now, secret), true);
+  const signature = r2Storage.signIssueMediaToken(current, expires, secret);
+  assert.equal(r2Storage.verifyIssueMediaToken(current, expires, signature, now, secret), true);
+  assert.equal(r2Storage.verifyIssueMediaToken(ref, expires, signature, now, secret), false);
+  assert.equal(r2Storage.verifyIssueMediaToken({ ...current, sha256: "b".repeat(64) }, expires, signature, now, secret), false);
+});
+
+function r5Store(r2, svc) {
+  return loadTsModule("src/lib/cloud-issues-store.ts", {
+    "./building-issue-cache": buildingIssueCache, "./bimsync-parser": bimsyncParser,
+    "./issue-snapshot-merge": issueSnapshotMerge, "./r2-storage": { ...r2Storage, isR2Configured: () => true, ...r2 },
+    "./supabase": { createServiceSupabase: svc },
+  });
+}
+
+test("R5 staged upload cleanup is receipt scoped and successful push stores the validated bytes at a durable key", async () => {
+  const { NextRequest, NextResponse } = require("next/server");
+  const { projectId, buildingId } = projectionScope;
+  const packageId = "test-package";
+  const userId = "uploader";
+  const storageKey = r2Storage.buildBimsyncStagingR2Key(projectId, buildingId, projectionImageId);
+  const scope = { projectId, buildingId, packageId, userId, storageKey };
+  const secret = "test-upload-secret";
+  const receipt = r2Storage.signUploadReceipt({ ...scope, scope: "bimsync_staging" }, secret);
+  const deleted = [], promoted = [];
+  const r2 = {
+    ...r2Storage, isR2Configured: () => false,
+    verifyUploadReceipt: (value, expected) => r2Storage.verifyUploadReceipt(value, expected, secret),
+    deleteR2Object: async (key) => { deleted.push(key); return { ok: true }; },
+    putR2ObjectBytes: async (key, bytes) => { promoted.push({ key, bytes }); return true; },
+  };
+  const staging = loadTsModule("src/lib/cloud-sync-staging.ts", { "./r2-storage": r2 });
+  assert.equal(staging.verifyStagedBimsyncUpload(receipt, scope), true);
+  assert.equal(staging.verifyStagedBimsyncUpload(receipt, { ...scope, userId: "another" }), false);
+  assert.equal(staging.verifyStagedBimsyncUpload(receipt, { ...scope, packageId: "other" }), false);
+  assert.equal(staging.verifyStagedBimsyncUpload(receipt, { ...scope, storageKey: r2Storage.buildBimsyncR2Key(projectId, buildingId, packageId) }), false);
+  const approvedBytes = Uint8Array.of(9, 8, 7);
+  let deny = true;
+  const route = loadTsModule("src/app/api/cloud-sync/web-push/route.ts", {
+    "next/server": { NextResponse },
+    "@/lib/cloud-sync-store": {
+      CloudStoreError: Error,
+      pushCloudSyncPackage: async (input) => {
+        assert.equal(input.storageKey, promoted[0].key);
+        assert.equal(input.stagedUpload, true);
+        return { ok: true, mode: "local_dev", packageId };
+      },
+    },
+    "@/lib/cloud-issues-store": cloudIssuesStore,
+    "@/lib/r2-storage": r2,
+    "@/lib/server-auth": { authenticateWebRequest: async () => ({ ok: true, user: { id: userId } }) },
+    "@/lib/cloud-sync-staging": staging,
+    "@/lib/cloud-sync-push-guard": { enforceSyncPushRbac: async (input) => {
+      assert.equal(input.stagedUpload, true);
+      return deny ? { ok: false, status: 403, error: "RBAC rejected" } : { ok: true, storageBytes: approvedBytes };
+    } },
+  });
+  const send = (uploadReceipt) => route.POST(new NextRequest("https://portal.test/api/cloud-sync/web-push", {
+    method: "POST", body: JSON.stringify({ projectId, buildingId, packageId, storageKey, storageProvider: "r2", uploadReceipt }),
+  }));
+  assert.equal((await send("bad-receipt")).status, 403);
+  assert.deepEqual(deleted, []);
+  assert.equal((await send(receipt)).status, 403);
+  assert.deepEqual(deleted, [storageKey]);
+  deny = false;
+  assert.equal((await send(receipt)).status, 200);
+  assert.deepEqual(deleted, [storageKey, storageKey]);
+  assert.deepEqual(promoted[0].bytes, approvedBytes);
+  assert.equal(r2Storage.isValidBimsyncR2Key(promoted[0].key, projectId, buildingId), true);
+  assert.equal(r2Storage.isValidDirectBimsyncUploadKey(promoted[0].key, projectId, buildingId), false);
+});
+
+test("R5 hashed media resolves before legacy and reads ZIP only on cache miss", async (t) => {
+  const raw = Uint8Array.of(12, 34, 56);
+  const sha256 = require("node:crypto").createHash("sha256").update(raw).digest("hex");
+  const ref = { ...projectionScope, issueId: projectionIssueId, mediaId: projectionImageId, kind: "image",
+    pkgId: "pkg-1", path: `images/${projectionIssueId}/${projectionImageId}.png`, sha256 };
+  const address = r2Storage.buildContentAddressedMediaR2Key(ref.projectId, sha256, "png");
+  const legacy = r2Storage.buildIssueMediaR2Key(ref);
+  const zip = await projectionArchive("", [[ref.path, raw]]);
+  const r2Operations = [], dbOperations = [];
+  let available = address;
+  let snapshot = {
+    revision: 1, package_cursor: 1, issue_summary_json: {},
+    issues_json: [round2Issue(projectionIssueId, "ISSUE-001", { images: [{ id: ref.mediaId, archivePath: ref.path, archivePackageId: ref.pkgId }] })],
+  };
+  const svc = {
+    from(table) {
+      dbOperations.push(table);
+      const q = { select: () => q, eq: () => q, abortSignal: () => q, maybeSingle: async () => ({
+        data: table === "cloud_building_issue_snapshots" ? snapshot : { package_base64: Buffer.from(zip).toString("base64") },
+      }) };
+      return q;
+    },
+    rpc(_name, { payload }) { return { async abortSignal() { snapshot = payload; return { data: true }; } }; },
+  };
+  const store = r5Store({
+    verifyR2ObjectExists: async (key) => { r2Operations.push(key); return { ok: key === available }; },
+    createR2PresignedUrl: ({ method, key }) => `https://r2.test/${method}/${key}`,
+    putR2ObjectBytes: async (key, bytes) => { assert.equal(key, address); assert.deepEqual(bytes, raw); available = key; return true; },
+  }, () => svc);
+  t.mock.method(globalThis, "fetch", async (url, options) => {
+    assert.equal(url, `https://r2.test/HEAD/${legacy}`);
+    assert.equal(options.method, "HEAD");
+    r2Operations.push(legacy);
+    return new Response(null, { status: available === legacy ? 200 : 404 });
+  });
+  assert.deepEqual(await store.resolveIssueMediaBytes(ref), { redirect: `https://r2.test/GET/${address}` });
+  assert.deepEqual(r2Operations, [address]);
+  assert.deepEqual(dbOperations, []);
+  available = legacy;
+  assert.deepEqual(await store.resolveIssueMediaBytes(ref), { redirect: `https://r2.test/GET/${legacy}` });
+  assert.deepEqual(r2Operations.slice(1), [address, legacy]);
+  assert.deepEqual(dbOperations, []);
+  available = null;
+  const fallback = await store.resolveIssueMediaBytes(ref);
+  assert.deepEqual(fallback.bytes, raw);
+  assert.equal(await fallback.backfill(), true);
+  assert.equal(snapshot.issues_json[0].images[0].contentSha256, sha256);
+  const { sha256: _omitted, ...oldRef } = ref;
+  assert.deepEqual(await store.resolveIssueMediaBytes(oldRef), { redirect: `https://r2.test/GET/${address}` });
+});
+
+test("R5 compaction keeps recent and unprojected archives, requires both image and attachment, and protects rebuild", async (t) => {
+  const now = new Date("2026-12-06T00:00:00Z");
+  const { projectId, buildingId } = projectionScope;
+  const packageRow = (id, cursor, date, provider = "r2") => ({
+    package_id: id, projection_cursor: cursor, created_at_utc: date,
+    storage_provider: provider, storage_key: r2Storage.buildBimsyncR2Key(projectId, buildingId, id),
+  });
+  const candidate = packageRow("old-r2", 1, "2026-10-01T00:00:00Z");
+  const inline = packageRow("old-inline", 2, "2026-10-02T00:00:00Z", "inline");
+  const future = packageRow("pending", 9, "2026-10-04T00:00:00Z");
+  const recent = packageRow("recent", 5, "2026-12-01T00:00:00Z");
+  const kept = packageRow("kept", 4, "2026-11-01T00:00:00Z");
+  const packages = [candidate, inline, future, recent, kept];
+  const img = `images/${projectionIssueId}/${projectionImageId}.png`;
+  const att = `files/${projectionIssueId}/attachment.png`;
+  const mediaBytes = Uint8Array.of(1, 2, 3, 4);
+  let zip = await projectionArchive("", [[img, mediaBytes]]);
+  let snapshot = {
+    project_id: projectId, building_id: buildingId, revision: 3, package_cursor: 5,
+    watermark_package_id: recent.package_id, watermark_created_utc: recent.created_at_utc, tombstones_json: ["deleted"],
+    team_members_json: [], last_sync_json: null, issue_summary_json: {},
+    issues_json: [round2Issue(projectionIssueId, "ISSUE-001", {
+      images: [{ id: projectionImageId, archivePath: img, archivePackageId: candidate.package_id }],
+      attachments: [{ id: "attachment", fileName: "report.png", archivePath: att, archivePackageId: candidate.package_id }],
+    })],
+  };
+  const r2 = new Map(), deleted = [];
+  const svc = {
+    from(table) {
+      const q = { select: () => q, eq: () => q, abortSignal: () => q,
+        maybeSingle: async () => { assert.equal(table, "cloud_building_issue_snapshots"); return { data: snapshot }; },
+        gt(field, cursor) { assert.equal(field, "projection_cursor"); assert.equal(cursor, 5, "rebuild must use checkpoint"); return q; },
+        order: () => q, limit: () => q, then(resolve) { return Promise.resolve({ data: [] }).then(resolve); },
+      };
+      return q;
+    },
+    rpc(_name, { expected_revision, payload }) {
+      assert.equal(expected_revision, snapshot.revision);
+      return { async abortSignal() { snapshot = payload; return { data: true }; } };
+    },
+  };
+  const store = r5Store({
+    verifyR2ObjectExists: async (key) => ({ ok: r2.has(key) }),
+    putR2ObjectBytes: async (key, bytes, type) => { assert.equal(type, "image/png"); r2.set(key, bytes); return true; },
+    createR2PresignedUrl: ({ method, key }) => `https://r2.test/${method}/${key}`,
+    signIssueMediaToken: () => "test-media-signature",
+  }, () => svc);
+  t.mock.method(globalThis, "fetch", async (url) => {
+    assert.equal(url, `https://r2.test/GET/${candidate.storage_key}`);
+    return zip ? new Response(zip, { status: 200 }) : new Response(null, { status: 404 });
+  });
+  const compaction = loadTsModule("src/lib/cloud-sync-compaction.ts", { "./cloud-issues-store": store, "./r2-storage": r2Storage });
+  const policy = { now, retentionDays: 30, minKeepPackages: 2 };
+  assert.deepEqual(compaction.planBuildingPackageCompaction(packages, 5, policy), [candidate]);
+  assert.deepEqual(compaction.planBuildingPackageCompaction(packages, 0, policy), []);
+  assert.deepEqual(compaction.planBuildingPackageCompaction(packages, 10, { ...policy, retentionDays: 90 }), []);
+  assert.deepEqual(compaction.planBuildingPackageCompaction(packages, 10, { ...policy, minKeepPackages: 5 }), []);
+  const work = {
+    load: async () => ({ snapshotCursor: 5, packages }),
+    prepare: (pkg) => store.preparePackageCompaction(svc, projectionScope, pkg),
+    storageReady: () => true,
+    deleteObjects: async ([key]) => {
+      assert.equal(key, candidate.storage_key);
+      assert.equal(snapshot.issues_json[0].images[0].contentSha256, snapshot.issues_json[0].attachments[0].contentSha256);
+      assert.equal(snapshot.issue_summary_json.compactedThroughCursor, 1);
+      zip = null;
+      return { deletedCount: 1, failedKeys: [] };
+    },
+    removeRow: async (pkg) => { assert.equal(zip, null); deleted.push(pkg.package_id); },
+  };
+  const dry = await compaction.compactBuildingSyncPackages(svc, projectionScope, policy, work);
+  assert.deepEqual(dry.candidates, [candidate.package_id]);
+  assert.equal(dry.dryRun, true);
+  assert.equal(r2.size, 0);
+  const blocked = await compaction.compactBuildingSyncPackages(svc, projectionScope, { ...policy, dryRun: false }, work);
+  assert.deepEqual(blocked.deleted, []);
+  assert.deepEqual(deleted, []);
+  assert.equal(snapshot.issue_summary_json.compactedThroughCursor, undefined);
+  zip = await projectionArchive("", [[img, mediaBytes], [att, mediaBytes]]);
+  const complete = await compaction.compactBuildingSyncPackages(svc, projectionScope, { ...policy, dryRun: false }, work);
+  assert.deepEqual(complete.deleted, [candidate.package_id]);
+  assert.equal(r2.size, 1, "identical image and attachment bytes share a single object with image MIME");
+  const rebuilt = await store.getBuildingIssueSnapshot(projectionScope, { client: svc, forceRebuild: true });
+  assert.equal(rebuilt.issues[0].id, projectionIssueId);
+  assert.deepEqual(rebuilt.deletedIssueIds, ["deleted"]);
+  assert.match(rebuilt.issues[0].attachments[0].mediaUrl, /sha256=/);
+});
+
 test("issue snapshot route limits guest access to the share scope and requires admin for rebuild", async () => {
   const { NextRequest, NextResponse } = require("next/server");
   const expiry = new Date(Date.now() + 30000).toISOString();

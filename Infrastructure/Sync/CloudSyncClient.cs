@@ -144,6 +144,9 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
 
         [DataMember(Name = "client")]
         public string Client { get; set; } = "navisworks";
+
+        [DataMember(Name = "staged")]
+        public bool Staged { get; set; } = true;
     }
 
     [DataContract]
@@ -163,6 +166,9 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
 
         [DataMember(Name = "uploadUrl")]
         public string UploadUrl { get; set; } = string.Empty;
+
+        [DataMember(Name = "uploadReceipt")]
+        public string UploadReceipt { get; set; }
 
         [DataMember(Name = "error")]
         public string Error { get; set; } = string.Empty;
@@ -209,6 +215,9 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
 
         [DataMember(Name = "storageKey", EmitDefaultValue = false)]
         public string StorageKey { get; set; }
+
+        [DataMember(Name = "uploadReceipt", EmitDefaultValue = false)]
+        public string UploadReceipt { get; set; }
 
         [DataMember(Name = "byteSize", EmitDefaultValue = false)]
         public long ByteSize { get; set; }
@@ -505,6 +514,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
                 PackageBase64 = packageBase64,
                 StorageProvider = storageProvider,
                 StorageKey = storageKey,
+                UploadReceipt = storageProvider == "r2" ? presign.UploadReceipt : null,
                 ByteSize = byteSize
             };
 
@@ -596,8 +606,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
                 {
                     if (!resp.IsSuccessStatusCode)
                     {
-                        throw new InvalidOperationException(
-                            "R2 package download failed: HTTP " + (int)resp.StatusCode + " " + resp.ReasonPhrase);
+                        throw new CloudPackageHttpException((int)resp.StatusCode, resp.ReasonPhrase);
                     }
 
                     return resp.Content.ReadAsByteArrayAsync().GetAwaiter().GetResult();

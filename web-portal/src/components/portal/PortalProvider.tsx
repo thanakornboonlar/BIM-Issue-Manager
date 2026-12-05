@@ -1258,6 +1258,7 @@ function usePortalState(supabaseReady: boolean) {
               projectId: p.id,
               buildingId: b.id,
               client: "web",
+              staged: true,
             }),
           });
           if (preRes.ok) {

@@ -57,6 +57,19 @@ export function buildBimsyncR2Key(
   return `bimsync-packages/${p}/${b}/${pkg}.bimsync`;
 }
 
+export function buildBimsyncStagingR2Key(projectId: string, buildingId: string, uploadId: string): string {
+  return `bimsync-staging/${sanitizeR2Segment(projectId, "project")}/${sanitizeR2Segment(buildingId, "building")}/${uploadId}.bimsync`;
+}
+
+export function isValidBimsyncStagingR2Key(key: string, projectId: string, buildingId: string): boolean {
+  const prefix = buildBimsyncStagingR2Key(projectId, buildingId, "").slice(0, -".bimsync".length);
+  return key.startsWith(prefix) && /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}\.bimsync$/.test(key.slice(prefix.length));
+}
+
+export function isValidDirectBimsyncUploadKey(key: string, projectId: string, buildingId: string): boolean {
+  return isValidBimsyncR2Key(key, projectId, buildingId) && !/^archive-/i.test(key.split("/").at(-1) ?? "");
+}
+
 export function buildModelR2Key(
   projectId: string,
   buildingId: string,
@@ -122,7 +135,7 @@ export function isValidModelR2Key(
 }
 
 export interface UploadReceiptPayload {
-  scope: "bimsync" | "model" | "clash_report";
+  scope: "bimsync" | "bimsync_staging" | "model" | "clash_report";
   projectId: string;
   buildingId: string;
   storageKey: string;
@@ -142,13 +155,14 @@ function getReceiptSigningSecret(secretOverride?: string): string {
 }
 
 function canonicalReceiptString(p: {
-  scope: "bimsync" | "model" | "clash_report";
+  scope: UploadReceiptPayload["scope"];
   projectId: string;
   buildingId: string;
   storageKey: string;
   fileName: string;
   packageId: string;
   expUtcMs: number;
+  userId?: string;
 }): string {
   return [
     p.scope,
@@ -158,6 +172,7 @@ function canonicalReceiptString(p: {
     p.fileName,
     p.packageId,
     String(p.expUtcMs),
+    ...(p.scope === "bimsync_staging" ? [p.userId || ""] : []),
   ].join("\n");
 }
 
@@ -176,6 +191,7 @@ export function signUploadReceipt(
     storageKey: payload.storageKey.trim(),
     fileName: (payload.fileName || "").trim(),
     packageId: (payload.packageId || "").trim(),
+    userId: payload.userId,
     expUtcMs,
   };
   const sig = createHmac("sha256", getReceiptSigningSecret(secretOverride))
@@ -187,12 +203,13 @@ export function signUploadReceipt(
 export function verifyUploadReceipt(
   receipt: string,
   expected: {
-    scope: "bimsync" | "model" | "clash_report";
+    scope: UploadReceiptPayload["scope"];
     projectId: string;
     buildingId: string;
     storageKey: string;
     fileName?: string;
     packageId?: string;
+    userId?: string;
   },
   secretOverride?: string,
   nowMs?: number
@@ -217,6 +234,7 @@ export function verifyUploadReceipt(
         storageKey: expected.storageKey.trim(),
         fileName: (expected.fileName || "").trim(),
         packageId: (expected.packageId || "").trim(),
+        userId: expected.userId,
         expUtcMs,
       }),
       "utf8"
@@ -330,9 +348,23 @@ export interface IssueMediaTokenScope {
   path: string;
   kind: "image" | "attachment";
   fileName?: string;
+  sha256?: string;
 }
 
 export const ISSUE_MEDIA_TOKEN_TTL_SECONDS = 3600;
+
+export function buildContentAddressedMediaR2Key(projectId: string, sha256: string, ext: string): string {
+  const extension = ext.replace(/^\./, "").toLowerCase();
+  if (!projectId.trim() || !/^[a-f0-9]{64}$/i.test(sha256) || !/^[a-z0-9]{1,10}$/.test(extension)) {
+    throw new Error("Invalid project, SHA-256 digest, or media extension.");
+  }
+  return `media/${sanitizeR2Segment(projectId)}/${sha256.toLowerCase()}.${extension}`;
+}
+
+export function isValidContentAddressedMediaR2Key(key: string, projectId: string): boolean {
+  const prefix = `media/${sanitizeR2Segment(projectId)}/`;
+  return Boolean(projectId.trim()) && key.startsWith(prefix) && /^[a-f0-9]{64}\.[a-z0-9]{1,10}$/.test(key.slice(prefix.length));
+}
 
 function issueMediaPrefix(projectId: string, buildingId?: string): string {
   return `media/${sanitizeR2Segment(projectId)}/${buildingId ? `${sanitizeR2Segment(buildingId)}/` : ""}`;
@@ -355,9 +387,11 @@ function issueMediaSecret(override?: string): string {
 
 export function signIssueMediaToken(scope: IssueMediaTokenScope, exp: number, override?: string): string {
   const secret = issueMediaSecret(override);
-  if (!secret) return "";
+  if (!secret || (scope.sha256 !== undefined && !/^[a-f0-9]{64}$/.test(scope.sha256))) return "";
   const fields = [scope.projectId, scope.buildingId, scope.issueId, scope.mediaId, scope.pkgId, scope.path, scope.kind, scope.fileName || "", exp];
-  return createHmac("sha256", secret).update("issue-media-v1\n").update(JSON.stringify(fields)).digest("hex");
+  if (scope.sha256) fields.push(scope.sha256);
+  return createHmac("sha256", secret).update(scope.sha256 ? "issue-media-v2\n" : "issue-media-v1\n")
+    .update(JSON.stringify(fields)).digest("hex");
 }
 
 export function verifyIssueMediaToken(scope: IssueMediaTokenScope, exp: number, sig: string, nowSeconds = Date.now() / 1000, override?: string): boolean {
@@ -422,7 +456,7 @@ export async function verifyR2Connection(configOverride?: R2Config | null): Prom
     return { configured: false, ok: false, bucket: cfg.bucketName, error: "Failed to sign URL." };
   }
   try {
-    const res = await fetch(headUrl, { method: "HEAD", cache: "no-store" });
+    const res = await fetch(headUrl, { method: "HEAD", cache: "no-store", signal: AbortSignal.timeout(3500) });
     return {
       configured: true,
       ok: res.ok,
@@ -467,7 +501,7 @@ export async function verifyR2ObjectExists(
     return { ok: false, status: 500, error: "Failed to sign R2 HEAD URL." };
   }
   try {
-    const res = await fetch(headUrl, { method: "HEAD", cache: "no-store" });
+    const res = await fetch(headUrl, { method: "HEAD", cache: "no-store", signal: AbortSignal.timeout(3500) });
     const rawLen = res.headers.get("content-length");
     const parsedLen = rawLen != null && /^\d+$/.test(rawLen) ? Number(rawLen) : undefined;
     return {
@@ -511,7 +545,7 @@ export async function deleteR2Object(
     return { ok: false, status: 500, error: "Failed to sign R2 DELETE URL." };
   }
   try {
-    const res = await fetch(deleteUrl, { method: "DELETE", cache: "no-store" });
+    const res = await fetch(deleteUrl, { method: "DELETE", cache: "no-store", signal: AbortSignal.timeout(5000) });
     const ok = res.ok || res.status === 204 || res.status === 404;
     return {
       ok,

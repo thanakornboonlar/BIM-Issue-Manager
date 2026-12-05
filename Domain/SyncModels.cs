@@ -289,10 +289,26 @@ namespace BIMIssueManager.AddIn.Domain
         public string SummaryText { get; set; } = string.Empty;
         public string LastError { get; set; } = string.Empty;
         public IList<string> PendingConflictFiles { get; set; } = new List<string>();
+        public IList<CloudSyncQuarantineEntry> QuarantinedPackages { get; set; } = new List<CloudSyncQuarantineEntry>();
+        public int QuarantinedPackageCount => QuarantinedPackages.Count;
+    }
+
+    public sealed class CloudSyncQuarantineEntry
+    {
+        public string PackageId { get; set; }
+        public DateTime? CreatedAtUtc { get; set; }
+        public int FailureCount { get; set; }
+        public DateTime FirstFailedAtUtc { get; set; }
+        public DateTime LastFailedAtUtc { get; set; }
+        public string LastError { get; set; }
+        public bool IsQuarantined { get; set; }
+        public DateTime? QuarantinedAtUtc { get; set; }
     }
 
     internal sealed class ChannelSyncRunResult
     {
+        public IList<CloudSyncQuarantineEntry> QuarantinedPackages { get; set; } = new List<CloudSyncQuarantineEntry>();
+        public int QuarantinedPackageCount => QuarantinedPackages.Count;
         public int PackagesApplied { get; set; }
         public int AddedCount { get; set; }
         public int UpdatedCount { get; set; }

@@ -51,6 +51,8 @@ namespace BIMIssueManager.AddIn.Presentation
         private CloudProjectPickerControl _cloudPicker;
         private TabControl _syncSourceTabs;
         private Label _cloudStatusLabel;
+        private CloudQuarantineNotice _cloudQuarantineNotice;
+        private bool _retryingCloudQuarantine;
         private Button _cloudConnectButton;
         private Button _cloudSyncNowButton;
         private Button _cloudReviewConflictsButton;
@@ -529,12 +531,13 @@ namespace BIMIssueManager.AddIn.Presentation
             {
                 Dock = DockStyle.Fill,
                 ColumnCount = 1,
-                RowCount = 3,
+                RowCount = 4,
                 Margin = Padding.Empty,
                 Padding = Padding.Empty
             };
             cloudLayout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100F));
             cloudLayout.RowStyles.Add(new RowStyle(SizeType.Percent, 100F));
+            cloudLayout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
             cloudLayout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
             cloudLayout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
 
@@ -580,7 +583,15 @@ namespace BIMIssueManager.AddIn.Presentation
 
             cloudLayout.Controls.Add(cloudPickerScroll, 0, 0);
             cloudLayout.Controls.Add(cloudInfoBox, 0, 1);
-            cloudLayout.Controls.Add(cloudBtnFlow, 0, 2);
+            _cloudQuarantineNotice = new CloudQuarantineNotice(_toolTip);
+            _cloudQuarantineNotice.RetryRequested += RetryCloudQuarantine_Click;
+            if (_activeCloudCoordinator != null)
+            {
+                _activeCloudCoordinator.StatusChanged += OnCloudQuarantineStatusChanged;
+                Disposed += (s, e) => _activeCloudCoordinator.StatusChanged -= OnCloudQuarantineStatusChanged;
+            }
+            cloudLayout.Controls.Add(_cloudQuarantineNotice, 0, 2);
+            cloudLayout.Controls.Add(cloudBtnFlow, 0, 3);
             cloudTab.Controls.Add(cloudLayout);
             cloudTab.SizeChanged += (s, e) =>
             {
@@ -1461,15 +1472,17 @@ namespace BIMIssueManager.AddIn.Presentation
             var isConnected = binding != null && binding.IsConfigured;
             var canWrite = !_database.IsReadOnly;
 
-            _cloudConnectButton.Enabled = canWrite && _cloudPicker.CanConnect;
-            _cloudSyncNowButton.Enabled = isConnected && canWrite;
-            _cloudDisconnectButton.Enabled = isConnected;
+            _cloudConnectButton.Enabled = canWrite && !_retryingCloudQuarantine && _cloudPicker.CanConnect;
+            _cloudSyncNowButton.Enabled = isConnected && canWrite && !_retryingCloudQuarantine;
+            _cloudDisconnectButton.Enabled = isConnected && !_retryingCloudQuarantine;
 
             // R3: retained Cloud conflict packages are reviewable from here as well as from the pane badge.
-            var pendingConflicts = isConnected ? WithCloudCoordinator(binding, c => c.PendingConflictCount) : 0;
+            var snapshot = isConnected ? WithCloudCoordinator(binding, c => c.CurrentSnapshot) : null;
+            var pendingConflicts = snapshot?.PendingConflictFiles.Count ?? 0;
+            _cloudQuarantineNotice?.UpdateNotice(snapshot, canWrite && !_retryingCloudQuarantine);
             _cloudReviewConflictsButton.Text = Loc.Format("CloudSync.ReviewConflictsButton", pendingConflicts);
             _cloudReviewConflictsButton.Visible = pendingConflicts > 0;
-            _cloudReviewConflictsButton.Enabled = pendingConflicts > 0 && canWrite;
+            _cloudReviewConflictsButton.Enabled = pendingConflicts > 0 && canWrite && !_retryingCloudQuarantine;
         }
 
         /// <summary>Runs <paramref name="action"/> on the pane's live Cloud coordinator for this binding, or a short-lived one.</summary>
@@ -1492,12 +1505,46 @@ namespace BIMIssueManager.AddIn.Presentation
                 updated =>
                 {
                     var settings = Loc.GetCurrentSettings();
+                    SyncTransportPolicy.PreserveStoredAutoSyncMode(settings, updated);
                     settings.UpsertCloudSyncBinding(updated);
-                    Loc.ApplySettings(settings, true);
+                    Loc.ApplySettings(settings, throwOnSaveFailure: true);
                 },
                 enableBackgroundTimers: false))
             {
                 return action(coordinator);
+            }
+        }
+
+        private void OnCloudQuarantineStatusChanged(object sender, ChannelSyncSnapshot snapshot)
+        {
+            if (!IsHandleCreated || IsDisposed) return;
+            try { BeginInvoke((Action)UpdateCloudFooterButtons); }
+            catch (InvalidOperationException) { }
+        }
+
+        private async void RetryCloudQuarantine_Click(object sender, EventArgs e)
+        {
+            var binding = GetCurrentCloudBinding();
+            if (_retryingCloudQuarantine || _database.IsReadOnly || binding?.IsConfigured != true ||
+                !EnsureSignedInForCloudSync(binding.ApiBaseUrl)) return;
+            _retryingCloudQuarantine = true;
+            UpdateCloudFooterButtons();
+            try
+            {
+                var result = await System.Threading.Tasks.Task.Run(() => WithCloudCoordinator(binding, c => c.RetryQuarantinedPackages()));
+                DatabaseModified |= result.AddedCount + result.UpdatedCount + result.DeletedCount +
+                    result.CommentsAppended + result.ImagesAdded + result.AttachmentsAdded > 0;
+                if (!IsDisposed && !string.IsNullOrWhiteSpace(result.ErrorMessage))
+                    MessageBox.Show(this, result.ErrorMessage, Text, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            }
+            catch (Exception ex)
+            {
+                if (!IsDisposed) MessageBox.Show(this, ex.Message, Text, MessageBoxButtons.OK, MessageBoxIcon.Error);
+            }
+            finally
+            {
+                _retryingCloudQuarantine = false;
+                if (!IsDisposed) RefreshCloudState();
             }
         }
 

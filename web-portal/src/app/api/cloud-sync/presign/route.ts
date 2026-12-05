@@ -4,8 +4,10 @@ import { authorizeDesktopCloudSync } from "@/lib/cloud-sync-desktop-auth";
 import { CloudStoreError } from "@/lib/cloud-sync-store";
 import {
   buildBimsyncR2Key,
+  buildBimsyncStagingR2Key,
   createR2PresignedUrl,
   isR2Configured,
+  isValidDirectBimsyncUploadKey,
   signUploadReceipt,
 } from "@/lib/r2-storage";
 import { authenticateWebRequest } from "@/lib/server-auth";
@@ -27,6 +29,7 @@ export async function POST(req: NextRequest) {
       buildingId?: string;
       packageId?: string;
       client?: "web" | "navisworks" | "revit";
+      staged?: boolean;
     };
 
     const projectId = (body.projectId || "").trim();
@@ -76,7 +79,12 @@ export async function POST(req: NextRequest) {
       });
     }
 
-    const storageKey = buildBimsyncR2Key(projectId, buildingId, packageId);
+    const staged = body.staged === true && Boolean(userId);
+    const storageKey = staged ? buildBimsyncStagingR2Key(projectId, buildingId, crypto.randomUUID()) :
+      buildBimsyncR2Key(projectId, buildingId, packageId);
+    if (!staged && !isValidDirectBimsyncUploadKey(storageKey, projectId, buildingId)) {
+      return NextResponse.json({ ok: false, error: "This package ID is reserved for committed storage." }, { status: 400 });
+    }
     const expiresInSeconds = 900;
     const uploadUrl = createR2PresignedUrl({
       method: "PUT",
@@ -89,7 +97,7 @@ export async function POST(req: NextRequest) {
     }
 
     const uploadReceipt = signUploadReceipt({
-      scope: "bimsync",
+      scope: staged ? "bimsync_staging" : "bimsync",
       projectId,
       buildingId,
       storageKey,

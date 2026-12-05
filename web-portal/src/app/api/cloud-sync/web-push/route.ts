@@ -4,12 +4,14 @@ import { getCanonicalDisplayIds, projectPackageIntoBuildingSnapshot } from "@/li
 import type { BuildingIssueSummary } from "@/lib/types";
 import {
   isR2Configured,
-  isValidBimsyncR2Key,
+  isValidDirectBimsyncUploadKey,
   verifyR2ObjectExists,
   verifyUploadReceipt,
 } from "@/lib/r2-storage";
 import { authenticateWebRequest } from "@/lib/server-auth";
 import { enforceSyncPushRbac } from "@/lib/cloud-sync-push-guard";
+import { discardRejectedStagedUpload, promoteStagedBimsyncUpload, verifyStagedBimsyncUpload } from "@/lib/cloud-sync-staging";
+import { deleteR2Object, isValidBimsyncStagingR2Key } from "@/lib/r2-storage";
 
 export const dynamic = "force-dynamic";
 
@@ -50,17 +52,19 @@ export async function POST(req: NextRequest) {
 
     const storageProvider = body.storageProvider === "r2" ? "r2" : "inline";
     const cleanKey = (body.storageKey || "").trim();
+    const upload = { projectId, buildingId, storageKey: cleanKey, packageId: body.packageId, userId: auth.user.id };
+    const stagedUpload = storageProvider === "r2" && isValidBimsyncStagingR2Key(cleanKey, projectId, buildingId);
     let verifiedByteSize = body.byteSize;
 
     if (storageProvider === "r2") {
-      if (!isValidBimsyncR2Key(cleanKey, projectId, buildingId)) {
+      if (!stagedUpload && !isValidDirectBimsyncUploadKey(cleanKey, projectId, buildingId)) {
         return NextResponse.json(
           { ok: false, error: "Invalid R2 storageKey for this project/building." },
           { status: 403 }
         );
       }
       if (
-        !verifyUploadReceipt(body.uploadReceipt || "", {
+        stagedUpload ? !verifyStagedBimsyncUpload(body.uploadReceipt || "", upload) : !verifyUploadReceipt(body.uploadReceipt || "", {
           scope: "bimsync",
           projectId,
           buildingId,
@@ -96,14 +100,20 @@ export async function POST(req: NextRequest) {
       storageProvider,
       packageBase64: body.packageBase64,
       storageKey: cleanKey,
+      stagedUpload,
     });
     if (!guard.ok) {
+      if (stagedUpload && (guard.status === 400 || guard.status === 403)) await discardRejectedStagedUpload(upload);
       return NextResponse.json(
         { ok: false, error: guard.error, violatedIssueIds: guard.violatedIssueIds },
         { status: guard.status }
       );
     }
     if (typeof guard.byteSize === "number") verifiedByteSize = guard.byteSize;
+    const archiveKey = stagedUpload && guard.storageBytes ? await promoteStagedBimsyncUpload(upload, guard.storageBytes) : cleanKey;
+    if (stagedUpload && (!guard.storageBytes || !archiveKey)) {
+      return NextResponse.json({ error: "Could not promote the validated R2 package. Please retry." }, { status: 502 });
+    }
 
     const res = await pushCloudSyncPackage({
       skipTokenCheck: true,
@@ -119,24 +129,29 @@ export async function POST(req: NextRequest) {
       packageId: body.packageId,
       packageBase64: guard.packageBase64 ?? body.packageBase64 ?? "",
       storageProvider,
-      storageKey: cleanKey,
+      storageKey: archiveKey ?? cleanKey,
+      stagedUpload,
       byteSize: verifiedByteSize,
       issueSummary: body.issueSummary,
       isFullSnapshot: typeof body.isDelta === "boolean" ? !body.isDelta : undefined,
     });
 
     if (!res.ok) {
+      if (stagedUpload && archiveKey && [400, 403, 409].includes(res.status)) {
+        await Promise.all([discardRejectedStagedUpload(upload), deleteR2Object(archiveKey)]);
+      }
       return NextResponse.json({ error: res.error }, { status: res.status });
     }
+    if (stagedUpload && archiveKey) {
+      await discardRejectedStagedUpload(upload);
+      if (res.reusedExisting) await deleteR2Object(archiveKey);
+    }
     if (res.mode === "supabase") {
-      const warmImages = await projectPackageIntoBuildingSnapshot(
-        { projectId, buildingId },
-        ((body.isDelta && (body.afterCount ?? 0) > 0) || (body.mediaImageCount ?? 0) > 0) ? res.packageId : undefined,
-      );
-      if (warmImages) after(async () => {
+      const warmMedia = await projectPackageIntoBuildingSnapshot({ projectId, buildingId }, res.packageId);
+      if (warmMedia) after(async () => {
         try {
-          await warmImages();
-        } catch { /* The media endpoint can cache these images when they are first read. */ }
+          await warmMedia();
+        } catch { /* Media is loaded on demand. */ }
       });
       // R2: optional canonical display ids so the Web can reconcile optimistic numbers.
       const canonicalDisplayIds = await getCanonicalDisplayIds({ projectId, buildingId });

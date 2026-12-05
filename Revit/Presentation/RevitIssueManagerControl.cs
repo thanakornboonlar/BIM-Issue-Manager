@@ -562,7 +562,7 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
                             var settings = Loc.GetCurrentSettings();
                             SyncTransportPolicy.PreserveStoredAutoSyncMode(settings, updated);
                             settings.UpsertCloudSyncBinding(updated);
-                            Loc.ApplySettings(settings, true);
+                            Loc.ApplySettings(settings, throwOnSaveFailure: true);
                         }
                         catch
                         {

@@ -1,7 +1,7 @@
 import JSZip from "jszip";
 import { ensureGuid, isCanonicalGuid } from "./bimsync-exporter";
 import { webSourceReference } from "./clash-dedup";
-import { XMLParser } from "fast-xml-parser";
+import { XMLParser, XMLValidator } from "fast-xml-parser";
 import { autoMatchIssueToRoom } from "./spatial-link";
 import type {
   BimCustomFieldDefinition,
@@ -277,7 +277,8 @@ export async function parseBimsyncArchive(
   floors: FloorModel[] = [],
   rooms: RoomModel[] = [],
   includeImageDataUrls = true,
-  archivePackageId?: string
+  archivePackageId?: string,
+  validateXml = false,
 ): Promise<ParsedBimsyncPackage> {
   const zip = bytes instanceof JSZip ? bytes : await JSZip.loadAsync(bytes);
   const manifestFile =
@@ -288,6 +289,7 @@ export async function parseBimsyncArchive(
   }
 
   const xmlText = (await manifestFile.async("string")).replace(/^\uFEFF/, "");
+  if (validateXml && XMLValidator.validate(xmlText) !== true) throw new Error("Invalid sync-manifest.xml.");
   const parser = new XMLParser({
     ignoreAttributes: false,
     attributeNamePrefix: "@_",

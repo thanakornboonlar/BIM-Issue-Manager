@@ -22,7 +22,8 @@ export async function GET(req: NextRequest) {
     let signedExpiresAt: number | undefined;
     if (params.has("sig") || params.has("exp")) {
       ref = { projectId, buildingId, issueId, mediaId, kind, pkgId: params.get("pkgId") || "",
-        path: params.get("path") || "", fileName: params.get("fileName") || undefined };
+        path: params.get("path") || "", fileName: params.get("fileName") || undefined,
+        sha256: params.get("sha256") ?? undefined };
       if (!ref.pkgId || ref.pkgId.length > 200 || (ref.fileName?.length ?? 0) > 512 ||
           !isIssueMediaArchivePath(ref.path, kind) ||
           !verifyIssueMediaToken(ref, Number(params.get("exp")), params.get("sig") || "")) return fail("Invalid or expired media link.", 403);

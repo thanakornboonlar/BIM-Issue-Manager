@@ -42,6 +42,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
         private readonly System.Threading.Timer _pullPollTimer;
         private readonly object _conflictGate = new object();
         private readonly string _conflictDirectory;
+        private readonly CloudSyncQuarantineStore _quarantine;
 
         private ChannelSyncSnapshot _currentSnapshot = new ChannelSyncSnapshot();
         private int _syncInFlight;
@@ -71,7 +72,8 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
                         LastSyncedAtUtc = _currentSnapshot.LastSyncedAtUtc,
                         SummaryText = _currentSnapshot.SummaryText,
                         LastError = _currentSnapshot.LastError,
-                        PendingConflictFiles = _currentSnapshot.PendingConflictFiles.ToList()
+                        PendingConflictFiles = _currentSnapshot.PendingConflictFiles.ToList(),
+                        QuarantinedPackages = _currentSnapshot.QuarantinedPackages.ToList()
                     };
                 }
             }
@@ -87,7 +89,8 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
             bool enableBackgroundTimers = true,
             string sourceHostLabel = null,
             CoordinateSystemMode coordinateMode = CoordinateSystemMode.Shared,
-            string conflictRetentionRoot = null)
+            string conflictRetentionRoot = null,
+            CloudSyncQuarantineStore quarantineStore = null)
         {
             _database = database ?? throw new ArgumentNullException(nameof(database));
             _syncService = syncService ?? throw new ArgumentNullException(nameof(syncService));
@@ -102,6 +105,9 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
             _coordinateMode = coordinateMode;
             _persistBinding = persistBinding;
             _conflictDirectory = ResolveConflictDirectory(conflictRetentionRoot, _database, _binding);
+            var scopeId = ContentIdentity.Id("cloud-package-quarantine", (_database.Owner?.DatabaseId ?? Guid.Empty).ToString("D"),
+                _database.ModelKeyHash, _binding.ApiBaseUrl, _binding.ProjectId, _binding.BuildingId);
+            _quarantine = quarantineStore ?? new CloudSyncQuarantineStore(Path.Combine(_conflictDirectory, "quarantine-" + scopeId.ToString("N") + ".json"), scopeId);
 
             if (!_binding.LastPushWatermarkUtc.HasValue)
             {
@@ -197,6 +203,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
                 // 1. Pull pending packages from Web Portal / Modeler with contiguous watermark tracking
                 var pullResp = CloudSyncClient.PullPackages(_binding, _binding.LastPullWatermarkUtc);
                 var watermarkTracker = new CloudPullWatermarkTracker(_binding.LastPullWatermarkUtc);
+                var strikes = _quarantine.Read().ToDictionary(item => item.PackageId, StringComparer.OrdinalIgnoreCase);
                 var orderedPackages = (pullResp.Packages ?? new List<CloudPullPackageDto>())
                     .Where(pkg => pkg != null)
                     .Select((pkg, idx) => new
@@ -217,31 +224,14 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
                     // Pre-download dedup: skip packages already exported or imported by this local database
                     if (Guid.TryParse(pkg.PackageId, out var parsedPkgId) && _database.HasRecordedSyncPackage(parsedPkgId))
                     {
+                        if (strikes.ContainsKey(pkgId)) _quarantine.ClearPackage(pkgId);
                         watermarkTracker.RecordSuccess(entry.CreatedUtc);
                         continue;
                     }
 
-                    if (string.IsNullOrWhiteSpace(pkg.DownloadUrl) && string.IsNullOrWhiteSpace(pkg.PackageBase64))
+                    if (strikes.TryGetValue(pkgId, out var existingFailure) && existingFailure.IsQuarantined)
                     {
-                        watermarkTracker.RecordFailure(pkgId, "Cloud package payload is empty.");
-                        continue;
-                    }
-
-                    byte[] bytes;
-                    try
-                    {
-                        // Network/HTTP failures propagate to outer catch; corrupt base64 records failure so watermark halts
-                        bytes = CloudSyncClient.ResolvePackageBytes(pkg);
-                    }
-                    catch (FormatException ex)
-                    {
-                        watermarkTracker.RecordFailure(pkgId, ex.Message);
-                        continue;
-                    }
-
-                    if (bytes == null || bytes.Length == 0)
-                    {
-                        watermarkTracker.RecordFailure(pkgId, "Resolved package payload is empty.");
+                        watermarkTracker.RecordQuarantinedSkip(entry.CreatedUtc);
                         continue;
                     }
 
@@ -250,13 +240,30 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
                         "BIMCloudPull_" + Guid.NewGuid().ToString("N") + ".bimsync");
                     try
                     {
+                        var bytes = CloudSyncClient.ResolvePackageBytes(pkg);
+                        if (bytes == null || bytes.Length == 0)
+                            throw new InvalidDataException("Cloud package payload is empty.");
                         File.WriteAllBytes(tempPkg, bytes);
                         ProcessPulledPackageFile(tempPkg, runResult);
+                        if (strikes.ContainsKey(pkgId)) _quarantine.ClearPackage(pkgId);
                         watermarkTracker.RecordSuccess(entry.CreatedUtc);
                     }
                     catch (Exception ex)
                     {
-                        watermarkTracker.RecordFailure(pkgId, ex.Message);
+                        if (!CloudSyncQuarantinePolicy.IsPermanentPackageError(ex))
+                        {
+                            watermarkTracker.RecordFailure(pkgId, ex.Message, entry.CreatedUtc);
+                            break;
+                        }
+                        if (!string.IsNullOrWhiteSpace(pkg.PackageId) &&
+                            _quarantine.RecordPermanentFailure(pkgId, entry.CreatedUtc, ex.Message, DateTime.UtcNow).IsQuarantined)
+                        {
+                            watermarkTracker.RecordQuarantinedSkip(entry.CreatedUtc);
+                        }
+                        else
+                        {
+                            watermarkTracker.RecordFailure(pkgId, ex.Message, entry.CreatedUtc);
+                        }
                     }
                     finally
                     {
@@ -394,6 +401,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
                         ? ChannelAutoSyncStatus.Error
                         : (hasPendingConflicts ? ChannelAutoSyncStatus.Conflict : ChannelAutoSyncStatus.Synced));
                 PublishSnapshot(finalStatus, DateTime.UtcNow, runResult.ErrorMessage ?? string.Empty);
+                runResult.QuarantinedPackages = CurrentSnapshot.QuarantinedPackages;
 
                 if (runResult.AddedCount + runResult.UpdatedCount + runResult.DeletedCount
                     + runResult.CommentsAppended + runResult.ImagesAdded + runResult.AttachmentsAdded > 0)
@@ -407,6 +415,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
             {
                 runResult.ErrorMessage = ex.Message;
                 PublishSnapshot(ChannelAutoSyncStatus.Offline, _binding.LastPushWatermarkUtc, ex.Message);
+                runResult.QuarantinedPackages = CurrentSnapshot.QuarantinedPackages;
                 return runResult;
             }
         }
@@ -440,6 +449,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
         {
             ChannelSyncSnapshot snapshot;
             var pending = PendingConflictPackagePaths;
+            var quarantined = _quarantine.Read().Where(item => item.IsQuarantined).OrderByDescending(item => item.LastFailedAtUtc).ToList();
             lock (_syncGate)
             {
                 _currentSnapshot = new ChannelSyncSnapshot
@@ -450,7 +460,8 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
                     SummaryText = pending.Count > 0
                         ? Loc.Format("CloudSync.ConflictPendingSummary", pending.Count)
                         : status.ToString(),
-                    PendingConflictFiles = pending.ToList()
+                    PendingConflictFiles = pending.ToList(),
+                    QuarantinedPackages = quarantined
                 };
                 snapshot = new ChannelSyncSnapshot
                 {
@@ -458,11 +469,34 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
                     LastSyncedAtUtc = _currentSnapshot.LastSyncedAtUtc,
                     LastError = _currentSnapshot.LastError,
                     SummaryText = _currentSnapshot.SummaryText,
-                    PendingConflictFiles = _currentSnapshot.PendingConflictFiles.ToList()
+                    PendingConflictFiles = _currentSnapshot.PendingConflictFiles.ToList(),
+                    QuarantinedPackages = quarantined
                 };
             }
 
             StatusChanged?.Invoke(this, snapshot);
+        }
+
+        public ChannelSyncRunResult RetryQuarantinedPackages() =>
+            RetryQuarantinedPackages(() => ExecuteSyncInternal(forceFullPush: false));
+
+        internal ChannelSyncRunResult RetryQuarantinedPackages(Func<ChannelSyncRunResult> sync)
+        {
+            lock (_runGate)
+            {
+                if (_disposed || _database.IsReadOnly) return new ChannelSyncRunResult();
+                var previous = _binding.LastPullWatermarkUtc;
+                var cleared = _quarantine.ClearQuarantine(rewind =>
+                {
+                    if (previous.HasValue && (!rewind.HasValue || rewind.Value < previous.Value))
+                    {
+                        _binding.LastPullWatermarkUtc = rewind;
+                        try { _persistBinding?.Invoke(_binding.Clone()); }
+                        catch { _binding.LastPullWatermarkUtc = previous; throw; }
+                    }
+                });
+                return cleared ? sync() : new ChannelSyncRunResult();
+            }
         }
 
         /// <summary>
@@ -492,7 +526,13 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
                     item.Kind == SyncItemActionKind.Conflict);
                 if (actionableCount > 0)
                 {
-                    var mergeResult = _syncService.ApplyMerge(analysis, isPartialAutoApply: conflictCount > 0);
+                    SyncMergeResult mergeResult;
+                    try { mergeResult = _syncService.ApplyMerge(analysis, isPartialAutoApply: conflictCount > 0); }
+                    catch (InvalidDataException ex)
+                    {
+                        // Local state can change between analyze and apply. Do not quarantine a valid archive for it.
+                        throw new InvalidOperationException(ex.Message, ex);
+                    }
                     runResult.PackagesApplied++;
                     runResult.AddedCount += mergeResult.AddedCount;
                     runResult.UpdatedCount += mergeResult.UpdatedCount;
@@ -906,8 +946,14 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
             }
         }
 
-        public void RecordFailure(string packageId, string errorMessage)
+        public void RecordQuarantinedSkip(DateTime? packageCreatedUtc) => RecordSuccess(packageCreatedUtc);
+
+        public void RecordFailure(string packageId, string errorMessage, DateTime? packageCreatedUtc = null)
         {
+            // The server cursor is exclusive. Preserve other packages sharing the failed timestamp.
+            if (!HasFailure && packageCreatedUtc.HasValue && CurrentWatermarkUtc == packageCreatedUtc)
+                CurrentWatermarkUtc = packageCreatedUtc.Value.Ticks >= TimeSpan.TicksPerMillisecond
+                    ? packageCreatedUtc.Value.AddMilliseconds(-1) : (DateTime?)null;
             HasFailure = true;
             if (!string.IsNullOrWhiteSpace(packageId) && !FailedPackageIds.Contains(packageId))
             {
