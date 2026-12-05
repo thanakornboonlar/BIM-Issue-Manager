@@ -231,6 +231,13 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
 
         [DataMember(Name = "error")]
         public string Error { get; set; } = string.Empty;
+
+        /// <summary>
+        /// R2: optional server-canonical display ids (lowercase issue GUID -> "ISSUE-033").
+        /// Absent from older portals and the Local Dev Store.
+        /// </summary>
+        [DataMember(Name = "canonicalDisplayIds", IsRequired = false, EmitDefaultValue = false)]
+        public Dictionary<string, string> CanonicalDisplayIds { get; set; }
     }
 
     [DataContract]
@@ -296,6 +303,10 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
 
         [DataMember(Name = "error")]
         public string Error { get; set; } = string.Empty;
+
+        /// <summary>R2: optional server-canonical display ids; see <see cref="CloudPushResponseDto.CanonicalDisplayIds"/>.</summary>
+        [DataMember(Name = "canonicalDisplayIds", IsRequired = false, EmitDefaultValue = false)]
+        public Dictionary<string, string> CanonicalDisplayIds { get; set; }
     }
 
     /// <summary>
@@ -667,9 +678,18 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
             }
         }
 
+        /// <summary>
+        /// JSON objects map to <see cref="Dictionary{TKey,TValue}"/> (R2 <c>canonicalDisplayIds</c>);
+        /// DTOs without dictionaries serialize exactly as before.
+        /// </summary>
+        private static readonly DataContractJsonSerializerSettings JsonSettings = new DataContractJsonSerializerSettings
+        {
+            UseSimpleDictionaryFormat = true
+        };
+
         internal static string Serialize<T>(T value)
         {
-            var serializer = new DataContractJsonSerializer(typeof(T));
+            var serializer = new DataContractJsonSerializer(typeof(T), JsonSettings);
             using (var ms = new MemoryStream())
             {
                 serializer.WriteObject(ms, value);
@@ -686,7 +706,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
 
             try
             {
-                var serializer = new DataContractJsonSerializer(typeof(T));
+                var serializer = new DataContractJsonSerializer(typeof(T), JsonSettings);
                 using (var ms = new MemoryStream(Encoding.UTF8.GetBytes(json)))
                 {
                     return serializer.ReadObject(ms) as T;

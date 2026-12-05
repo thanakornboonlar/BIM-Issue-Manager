@@ -862,7 +862,8 @@ test("snapshot catch-up merges Desktop and Web packages, retries CAS, keeps tomb
     projectionArchive(issue("Open", "2026-11-03")),
   ]);
   const packages = archives.map((bytes, index) => ({
-    package_id: `pkg-${index + 1}`, projection_cursor: index + 1, created_at_utc: "2026-11-01T00:00:00Z",
+    // R3: the server receive time is after every client edit time (no clock skew in this fixture).
+    package_id: `pkg-${index + 1}`, projection_cursor: index + 1, created_at_utc: "2026-11-10T00:00:00Z",
     storage_provider: "inline", package_base64: Buffer.from(bytes).toString("base64"),
   }));
   for (let index = packages.length; index < 25; index++) {
@@ -909,7 +910,9 @@ test("snapshot catch-up merges Desktop and Web packages, retries CAS, keeps tomb
   assert.equal(attempts, 2);
   assert.equal(first.issues[0].status, "Closed");
   assert.deepEqual(first.issues[0].images, []);
-  assert.deepEqual(new Set(first.issues[0].timeline.map((entry) => entry.id)), new Set(["1", "2"]));
+  // R2: a package issue without a display id receives the next canonical number plus its IssueNumber entry.
+  assert.equal(first.issues[0].displayId, "ISSUE-001");
+  assert.deepEqual(new Set(first.issues[0].timeline.map((entry) => entry.id)), new Set(["1", "2", `renum-${projectionIssueId}-1`]));
   assert.equal(first.issueSummary.closedIssues, 1);
   const beforeUnchanged = archiveReads;
   const unchanged = await cloudIssuesStore.getBuildingIssueSnapshot(projectionScope, { client: svc, sinceRevision: first.revision });
@@ -6606,4 +6609,172 @@ test("R11/R1: exportBimsyncArchive emits building <ChannelId> and round-trips De
   assert.equal(merged.startDate, "2026-01-10");
   assert.equal(merged.viewpointReference, viewpointId);
   assert.deepEqual(merged.customFieldValues, { [cfId]: "0012 & <A>" });
+});
+
+// ---------------- Phase 1 / Round 2: R2 canonical display ids, R3 field-level merge ----------------
+function round2Issue(id, displayId, overrides = {}) {
+  return {
+    id, displayId, title: "Duct clash", description: "", status: "Open", priority: "Normal", assignee: "", watchers: [],
+    level: "L1", location: "A/1", rootCause: "", isPublished: true, coordinateMode: "Shared", elementRefs: [], images: [],
+    attachments: [], timeline: [], createdBy: "Somchai", updatedBy: "Somchai",
+    createdAtUtc: "2026-12-01T00:00:00.000Z", updatedAtUtc: "2026-12-01T00:00:00.000Z", ...overrides,
+  };
+}
+const round2Entry = (id, occurredAtUtc, fields) => ({ id, kind: "Updated", category: "UPDATE", actor: "User", occurredAtUtc, ...fields });
+
+test("R2 display id helpers parse ISSUE-/ISS- numbers and format canonical ids", () => {
+  const m = issueSnapshotMerge;
+  assert.equal(m.parseIssueDisplayNumber("ISSUE-032"), 32);
+  assert.equal(m.parseIssueDisplayNumber("ISS-032"), 32);
+  assert.equal(m.parseIssueDisplayNumber(" issue-1200 "), 1200);
+  for (const bad of ["", null, undefined, "ISSUE-", "ISSUE-000", "BUG-7", "ISSUE-3a", "ISSUE--3"]) assert.equal(m.parseIssueDisplayNumber(bad), 0, String(bad));
+  assert.equal(m.formatCanonicalDisplayId(7), "ISSUE-007");
+  assert.equal(m.formatCanonicalDisplayId(1234), "ISSUE-1234");
+});
+
+test("R2 concurrent ISSUE-032 from two UUIDs: second becomes ISSUE-033 with an IssueNumber entry, idempotent on replay", () => {
+  const m = issueSnapshotMerge;
+  const uuidA = "aaaaaaaa-0000-4000-8000-000000000001";
+  const uuidB = "bbbbbbbb-0000-4000-8000-000000000002";
+  const serverReceivedAtUtc = "2026-12-05T10:00:00.000Z";
+  const a = round2Issue(uuidA, "ISSUE-032");
+  const b = round2Issue(uuidB, "ISSUE-032", { title: "Pipe clash" });
+  const first = m.mergeProjectedIssues([], [a], []);
+  const second = m.mergeProjectedIssues(first, [b], [], { serverReceivedAtUtc });
+  const byId = new Map(second.map((issue) => [issue.id, issue]));
+  assert.equal(byId.get(uuidA).displayId, "ISSUE-032");
+  assert.equal(byId.get(uuidB).displayId, "ISSUE-033");
+  const renumber = byId.get(uuidB).timeline.find((entry) => entry.fieldName === "IssueNumber");
+  assert.deepEqual(renumber, {
+    id: `renum-${uuidB}-33`, kind: "Updated", category: "UPDATE", actor: "Cloud Sync", occurredAtUtc: serverReceivedAtUtc,
+    fieldName: "IssueNumber", previousValue: "ISSUE-032", newValue: "ISSUE-033",
+  });
+  assert.equal(new Set(second.map((issue) => issue.displayId)).size, second.length, "no duplicate display ids");
+
+  // Replaying both packages (and a later Desktop update still carrying the stale number) changes nothing.
+  const replay = m.mergeProjectedIssues(second, [a, b], [], { serverReceivedAtUtc });
+  assert.deepEqual(replay, second);
+  const staleUpdate = { ...b, status: "InProgress", updatedAtUtc: "2026-12-05T10:05:00.000Z",
+    timeline: [{ id: "st-1", kind: "StatusChanged", category: "STATUS", actor: "Desktop", occurredAtUtc: "2026-12-05T10:05:00.000Z", previousValue: "Open", newValue: "InProgress" }] };
+  const afterStale = m.mergeProjectedIssues(replay, [staleUpdate], [], { serverReceivedAtUtc: "2026-12-05T10:05:01.000Z" });
+  assert.equal(afterStale.find((issue) => issue.id === uuidB).displayId, "ISSUE-033");
+  assert.equal(afterStale.find((issue) => issue.id === uuidB).status, "InProgress");
+
+  // Several colliding/invalid new issues in one package get consecutive numbers.
+  const burst = m.mergeProjectedIssues(second, [
+    round2Issue("cccccccc-0000-4000-8000-000000000003", "ISSUE-033"),
+    round2Issue("dddddddd-0000-4000-8000-000000000004", ""),
+    round2Issue("eeeeeeee-0000-4000-8000-000000000005", "ISSUE-090"),
+  ], []);
+  assert.deepEqual(burst.map((issue) => issue.displayId), ["ISSUE-032", "ISSUE-033", "ISSUE-034", "ISSUE-035", "ISSUE-090"]);
+});
+
+test("R2 explicit IssueNumber renumber is adopted only when the number is free; canonical map round-trips", () => {
+  const m = issueSnapshotMerge;
+  const uuidA = "aaaaaaaa-0000-4000-8000-000000000001";
+  const uuidB = "bbbbbbbb-0000-4000-8000-000000000002";
+  const base = m.mergeProjectedIssues([], [round2Issue(uuidA, "ISSUE-001"), round2Issue(uuidB, "ISSUE-002")], []);
+  const renumberTo = (displayId) => ({ ...round2Issue(uuidB, displayId, { updatedAtUtc: "2026-12-02T00:00:00.000Z" }),
+    timeline: [round2Entry(`desk-${displayId}`, "2026-12-02T00:00:00.000Z", { fieldName: "IssueNumber", previousValue: "ISSUE-002", newValue: displayId })] });
+  const free = m.mergeProjectedIssues(base, [renumberTo("ISSUE-010")], []);
+  assert.equal(free.find((issue) => issue.id === uuidB).displayId, "ISSUE-010");
+  const taken = m.mergeProjectedIssues(base, [renumberTo("ISSUE-001")], []);
+  assert.equal(taken.find((issue) => issue.id === uuidB).displayId, "ISSUE-002", "occupied number is refused");
+  const noEntry = m.mergeProjectedIssues(base, [round2Issue(uuidB, "ISSUE-077", { updatedAtUtc: "2026-12-02T00:00:00.000Z" })], []);
+  assert.equal(noEntry.find((issue) => issue.id === uuidB).displayId, "ISSUE-002", "a bare displayId change is not a renumber");
+
+  const canonical = m.collectCanonicalDisplayIds(free);
+  assert.deepEqual(canonical, { [uuidA]: "ISSUE-001", [uuidB]: "ISSUE-010" });
+  const optimistic = [round2Issue(uuidA.toUpperCase(), "ISSUE-001"), round2Issue(uuidB, "ISSUE-002")];
+  const reconciled = m.applyCanonicalDisplayIds(optimistic, canonical);
+  assert.equal(reconciled[1].displayId, "ISSUE-010");
+  assert.equal(reconciled[0], optimistic[0], "unchanged rows keep their identity");
+  assert.equal(m.applyCanonicalDisplayIds(reconciled, canonical), reconciled, "no-op returns the same array");
+  assert.equal(m.applyCanonicalDisplayIds(optimistic, undefined), optimistic);
+});
+
+test("R3 resolveEffectiveTimestampMs clamps future client clocks to the server receive time", () => {
+  const m = issueSnapshotMerge;
+  const server = "2026-12-05T10:00:00.000Z";
+  const serverMs = Date.parse(server);
+  assert.equal(m.resolveEffectiveTimestampMs("2026-12-05T10:00:30.000Z", server), serverMs + 30_000, "within 60s skew is trusted");
+  assert.equal(m.resolveEffectiveTimestampMs("2026-12-05T10:10:00.000Z", server), serverMs, "10 min ahead is clamped");
+  assert.equal(m.resolveEffectiveTimestampMs("2026-12-05T09:00:00.000Z", server), serverMs - 3_600_000, "past is trusted");
+  assert.equal(m.resolveEffectiveTimestampMs("not-a-date", server), serverMs);
+  assert.equal(m.resolveEffectiveTimestampMs(undefined, undefined), 0);
+  assert.equal(m.resolveEffectiveTimestampMs("2026-12-05T10:10:00.000Z", undefined), serverMs + 600_000, "no server time: client kept");
+  assert.equal(m.resolveEffectiveTimestampMs("2026-12-05T10:00:05.000Z", server, 1_000), serverMs, "custom skew");
+});
+
+test("R3 field-level merge keeps concurrent edits to different fields and lets the later same-field edit win", () => {
+  const m = issueSnapshotMerge;
+  const id = "ffffffff-0000-4000-8000-000000000006";
+  const created = { id: "created", kind: "Created", category: "CREATED", actor: "Somchai", occurredAtUtc: "2026-12-01T00:00:00.000Z" };
+  const base = round2Issue(id, "ISSUE-005", { timeline: [created] });
+  // Desktop edited Title at 10:01 (already projected).
+  const desktop = { ...base, title: "Desktop title", updatedBy: "Desktop", updatedAtUtc: "2026-12-05T10:01:00.000Z",
+    timeline: [round2Entry("d-title", "2026-12-05T10:01:00.000Z", { fieldName: "Title", previousValue: base.title, newValue: "Desktop title" }), created] };
+  const snapshot = m.mergeProjectedIssues([base], [desktop], []);
+  // Web, still on the base copy, changed Status and Assignee at 10:02.
+  const web = { ...base, status: "InProgress", assignee: "Karn W.", updatedBy: "Web", updatedAtUtc: "2026-12-05T10:02:00.000Z",
+    timeline: [
+      { id: "w-status", kind: "StatusChanged", category: "STATUS", actor: "Web", occurredAtUtc: "2026-12-05T10:02:00.000Z", previousValue: "Open", newValue: "InProgress" },
+      round2Entry("w-assignee", "2026-12-05T10:02:00.000Z", { fieldName: "Assignee", previousValue: "", newValue: "Karn W." }),
+      created,
+    ] };
+  const merged = m.mergeProjectedIssues(snapshot, [web], [], { serverReceivedAtUtc: "2026-12-05T10:02:01.000Z" })[0];
+  assert.equal(merged.title, "Desktop title", "Desktop title edit survives the newer Web package");
+  assert.equal(merged.status, "InProgress");
+  assert.equal(merged.assignee, "Karn W.");
+  assert.equal(merged.updatedAtUtc, "2026-12-05T10:02:00.000Z");
+  assert.equal(merged.updatedBy, "Web");
+  assert.equal(merged.createdAtUtc, "2026-12-01T00:00:00.000Z");
+  assert.deepEqual(merged.timeline.map((entry) => entry.id), ["w-status", "w-assignee", "d-title", "created"]);
+
+  // Same field edited on both sides: the later edit wins even if it arrives first.
+  const webTitle = { ...base, title: "Web title (later)", updatedAtUtc: "2026-12-05T10:03:00.000Z",
+    timeline: [round2Entry("w-title", "2026-12-05T10:03:00.000Z", { fieldName: "title", newValue: "Web title (later)" }), created] };
+  const deskTitleOlder = { ...base, title: "Desktop title (older)", updatedAtUtc: "2026-12-05T10:02:30.000Z",
+    timeline: [round2Entry("d-title-2", "2026-12-05T10:02:30.000Z", { fieldName: "Title", newValue: "Desktop title (older)" }), created] };
+  const first = m.mergeProjectedIssues([base], [webTitle], [], { serverReceivedAtUtc: "2026-12-05T10:03:01.000Z" });
+  const sameField = m.mergeProjectedIssues(first, [deskTitleOlder], [], { serverReceivedAtUtc: "2026-12-05T10:03:05.000Z" })[0];
+  assert.equal(sameField.title, "Web title (later)");
+  assert.equal(sameField.updatedAtUtc, "2026-12-05T10:03:00.000Z");
+});
+
+test("R3 a skewed future clock cannot hijack a field edited moments earlier", () => {
+  const m = issueSnapshotMerge;
+  const id = "abababab-0000-4000-8000-000000000007";
+  const serverReceivedAtUtc = "2026-12-05T10:00:00.000Z";
+  const base = round2Issue(id, "ISSUE-008");
+  // Previous edit (honest clock) at server time + 5 s.
+  const previous = { ...base, priority: "High", updatedBy: "Honest", updatedAtUtc: "2026-12-05T10:00:05.000Z",
+    timeline: [round2Entry("p-priority", "2026-12-05T10:00:05.000Z", { fieldName: "Priority", newValue: "High" })] };
+  const snapshot = m.mergeProjectedIssues([base], [previous], []);
+  // Next claims +10 min but the server received it at 10:00:00.
+  const skewed = { ...base, priority: "Low", updatedBy: "Skewed", updatedAtUtc: "2026-12-05T10:10:00.000Z",
+    timeline: [round2Entry("n-priority", "2026-12-05T10:10:00.000Z", { fieldName: "Priority", newValue: "Low" })] };
+  const merged = m.mergeProjectedIssues(snapshot, [skewed], [], { serverReceivedAtUtc })[0];
+  assert.equal(merged.priority, "High", "previous edit is not hijacked by the future clock");
+  assert.equal(merged.updatedAtUtc, "2026-12-05T10:00:05.000Z");
+  assert.equal(merged.updatedBy, "Honest");
+  // Without the server time the legacy client clock decides (backward compatible).
+  assert.equal(m.mergeProjectedIssues(snapshot, [skewed], [])[0].priority, "Low");
+});
+
+test("R3 legacy records without timelines fall back to last-writer-wins and keep media/timeline unions", () => {
+  const m = issueSnapshotMerge;
+  const id = "cdcdcdcd-0000-4000-8000-000000000008";
+  const older = round2Issue(id, "ISSUE-009", { title: "Old", updatedAtUtc: "2026-12-05T09:00:00.000Z",
+    images: [{ id: "img-1", imageRole: "Before", displayOrder: 0, createdAtUtc: "2026-12-05T09:00:00.000Z" }] });
+  const newer = round2Issue(id, "ISSUE-009", { title: "New", level: "L9", updatedAtUtc: "2026-12-05T09:30:00.000Z", createdAtUtc: "2026-12-03T00:00:00.000Z",
+    images: [{ id: "img-2", imageRole: "After", displayOrder: 1, createdAtUtc: "2026-12-05T09:30:00.000Z" }] });
+  const merged = m.mergeProjectedIssues([older], [newer], [])[0];
+  assert.equal(merged.title, "New");
+  assert.equal(merged.level, "L9");
+  assert.deepEqual(merged.images.map((image) => image.id), ["img-1", "img-2"]);
+  assert.equal(merged.createdAtUtc, "2026-12-01T00:00:00.000Z", "earliest createdAtUtc");
+  const reversed = m.mergeProjectedIssues([newer], [older], [])[0];
+  assert.equal(reversed.title, "New", "an older legacy record does not overwrite");
+  assert.equal(reversed.updatedAtUtc, "2026-12-05T09:30:00.000Z");
 });

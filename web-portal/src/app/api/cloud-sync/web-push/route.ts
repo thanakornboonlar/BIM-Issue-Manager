@@ -1,6 +1,6 @@
 import { after, NextRequest, NextResponse } from "next/server";
 import { CloudStoreError, pushCloudSyncPackage } from "@/lib/cloud-sync-store";
-import { projectPackageIntoBuildingSnapshot } from "@/lib/cloud-issues-store";
+import { getCanonicalDisplayIds, projectPackageIntoBuildingSnapshot } from "@/lib/cloud-issues-store";
 import type { BuildingIssueSummary } from "@/lib/types";
 import {
   isR2Configured,
@@ -119,6 +119,9 @@ export async function POST(req: NextRequest) {
           await warmImages();
         } catch { /* The media endpoint can cache these images when they are first read. */ }
       });
+      // R2: optional canonical display ids so the Web can reconcile optimistic numbers.
+      const canonicalDisplayIds = await getCanonicalDisplayIds({ projectId, buildingId });
+      if (canonicalDisplayIds) return NextResponse.json({ ...res, canonicalDisplayIds });
     }
     return NextResponse.json(res);
   } catch (err) {

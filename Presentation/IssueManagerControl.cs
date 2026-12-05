@@ -62,6 +62,7 @@ namespace BIMIssueManager.AddIn.Presentation
         private bool _isApplyingResponsiveLayout;
         private Control _headerStorageBadge;
         private ToolStripStatusLabel _statusSyncLabel;
+        private ToolStripStatusLabel _statusCloudConflictLabel;
         private ToolStripStatusLabel _statusStorageLabel;
         private ToolStripStatusLabel _statusNwfLabel;
         private ToolStripStatusLabel _statusNwfPauseLabel;
@@ -1659,6 +1660,7 @@ namespace BIMIssueManager.AddIn.Presentation
                 }
             }
 
+            RefreshCloudConflictBadge();
             SetTip(_accountButton, "Tip.Auth.HeaderButton");
             SetTip(_languageToggleButton, "Header.LangToggleTooltip");
             SetTip(_newButton, "Tip.NewIssue");
@@ -6449,6 +6451,8 @@ namespace BIMIssueManager.AddIn.Presentation
                         ConfigureCloudAutoSync();
                     }
 
+                    RefreshCloudConflictBadge();
+
                     if (dialog.DatabaseModified)
                     {
                         UpdateStorageStatusBadge();
@@ -6731,7 +6735,9 @@ namespace BIMIssueManager.AddIn.Presentation
                 enableBackgroundTimers: true);
 
             coordinator.RemoteChangesApplied += OnCloudRemoteChangesApplied;
+            coordinator.StatusChanged += OnCloudStatusChanged;
             _cloudSyncCoordinator = coordinator;
+            UpdateCloudConflictBadge(coordinator.CurrentSnapshot);
         }
 
         private void DisposeCloudAutoSync()
@@ -6741,7 +6747,139 @@ namespace BIMIssueManager.AddIn.Presentation
             if (coordinator != null)
             {
                 coordinator.RemoteChangesApplied -= OnCloudRemoteChangesApplied;
+                coordinator.StatusChanged -= OnCloudStatusChanged;
                 coordinator.Dispose();
+            }
+
+            UpdateCloudConflictBadge(null);
+        }
+
+        private void OnCloudStatusChanged(object sender, ChannelSyncSnapshot snapshot)
+        {
+            if (IsControlDisposingOrDisposed() || Environment.HasShutdownStarted)
+            {
+                return;
+            }
+
+            Action applyOnUi = () =>
+            {
+                if (!IsControlDisposingOrDisposed() && ReferenceEquals(sender, _cloudSyncCoordinator))
+                {
+                    UpdateCloudConflictBadge(snapshot);
+                }
+            };
+
+            if (InvokeRequired)
+            {
+                if (!IsHandleCreated)
+                {
+                    return;
+                }
+
+                try { BeginInvoke(applyOnUi); }
+                catch { }
+                return;
+            }
+
+            applyOnUi();
+        }
+
+        /// <summary>R3: shows the clickable Cloud conflict badge while retained conflict packages exist.</summary>
+        private void UpdateCloudConflictBadge(ChannelSyncSnapshot snapshot)
+        {
+            if (_statusCloudConflictLabel == null || IsControlDisposingOrDisposed())
+            {
+                return;
+            }
+
+            var count = snapshot?.PendingConflictFiles?.Count ?? 0;
+            _statusCloudConflictLabel.Visible = count > 0 && _cloudSyncCoordinator != null;
+            _statusCloudConflictLabel.Text = count > 0 ? Loc.Format("CloudSync.ConflictBadge", count) : string.Empty;
+            _statusCloudConflictLabel.ToolTipText = Loc.Get("Tip.CloudSync.ReviewConflicts");
+        }
+
+        private void RefreshCloudConflictBadge()
+        {
+            var coordinator = _cloudSyncCoordinator;
+            UpdateCloudConflictBadge(coordinator == null
+                ? null
+                : new ChannelSyncSnapshot { PendingConflictFiles = coordinator.PendingConflictPackagePaths.ToList() });
+        }
+
+        private void ShowCloudConflictBadgeToolTip()
+        {
+            var owner = _statusCloudConflictLabel?.Owner;
+            if (_toolTipDisposed || _toolTip == null || owner == null || owner.IsDisposed || !_statusCloudConflictLabel.Visible)
+            {
+                return;
+            }
+
+            var bounds = _statusCloudConflictLabel.Bounds;
+            // Rich UiTheme tooltip (owner-drawn); placed above the status strip so it stays on screen.
+            _toolTip.Show(Loc.Get("Tip.CloudSync.ReviewConflicts"), owner, bounds.Left, bounds.Top - 96, 8000);
+        }
+
+        private void HideCloudConflictBadgeToolTip()
+        {
+            var owner = _statusCloudConflictLabel?.Owner;
+            if (!_toolTipDisposed && _toolTip != null && owner != null && !owner.IsDisposed)
+            {
+                _toolTip.Hide(owner);
+            }
+        }
+
+        /// <summary>
+        /// R3: opens the oldest retained Cloud conflict package in Sync Conflict Preview (Keep Local /
+        /// Accept Incoming), then lets the coordinator clean up resolved packages and schedule a push.
+        /// </summary>
+        private void ResolveNextCloudConflict()
+        {
+            HideCloudConflictBadgeToolTip();
+            var coordinator = _cloudSyncCoordinator;
+            if (coordinator == null || _syncService == null || _database == null)
+            {
+                return;
+            }
+
+            var path = coordinator.PendingConflictPackagePaths.FirstOrDefault();
+            if (string.IsNullOrWhiteSpace(path))
+            {
+                coordinator.CompleteConflictResolution(null);
+                if (_statusInfoLabel != null) _statusInfoLabel.Text = Loc.Get("CloudSync.ConflictsNoneLeft");
+                return;
+            }
+
+            SyncPackageAnalysis analysis = null;
+            try
+            {
+                analysis = coordinator.AnalyzePendingConflict(path);
+                if (!analysis.Items.Any(item => item.Kind == SyncItemActionKind.Conflict))
+                {
+                    var left = coordinator.CompleteConflictResolution(null);
+                    if (_statusInfoLabel != null) _statusInfoLabel.Text = Loc.Format("CloudSync.ConflictsReviewedNotice", left);
+                    return;
+                }
+
+                using (var mergeDialog = new SyncMergePreviewForm(_syncService, analysis, () =>
+                    DocumentRecovery.Key(_database, Autodesk.Navisworks.Api.Application.ActiveDocument)))
+                {
+                    if (mergeDialog.ShowDialog(this) == DialogResult.OK && mergeDialog.MergeResult != null)
+                    {
+                        IssueSyncService.CleanupAnalysis(analysis);
+                        analysis = null;
+                        var remaining = coordinator.CompleteConflictResolution(mergeDialog.MergeResult);
+                        ReloadIssues();
+                        if (_statusInfoLabel != null) _statusInfoLabel.Text = Loc.Format("CloudSync.ConflictsReviewedNotice", remaining);
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show(this, ex.Message, Loc.Get("Common.AppTitle"), MessageBoxButtons.OK, MessageBoxIcon.Error);
+            }
+            finally
+            {
+                IssueSyncService.CleanupAnalysis(analysis);
             }
         }
 

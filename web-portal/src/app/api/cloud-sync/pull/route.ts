@@ -5,6 +5,7 @@ import {
   pullCloudSyncPackages,
 } from "@/lib/cloud-sync-store";
 import { authenticateWebRequest } from "@/lib/server-auth";
+import { getCanonicalDisplayIds } from "@/lib/cloud-issues-store";
 
 export const dynamic = "force-dynamic";
 
@@ -61,6 +62,11 @@ export async function GET(req: NextRequest) {
       excludeClient,
     });
 
+    // R2: attach canonical display ids only when new packages arrive (keeps idle polls light).
+    if (result.mode === "supabase" && result.packages.length > 0) {
+      const canonicalDisplayIds = await getCanonicalDisplayIds({ projectId, buildingId });
+      if (canonicalDisplayIds) return NextResponse.json({ ...result, canonicalDisplayIds });
+    }
     return NextResponse.json(result);
   } catch (err) {
     if (err instanceof CloudStoreError) {

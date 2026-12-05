@@ -158,8 +158,8 @@
 - [x] **P0-1 (`R11`)**: แก้ `CloudSyncCoordinator` + `bimsync-exporter` ให้แพ็กเกจ Cloud Sync บนโปรเจกต์/อาคารเดียวกันใช้ `ChannelId` เดียวกัน (`sameChannelPeer = true`)
 - [x] **P0-2 (`R1`)**: รักษา `StartDate`, `IssueSubtype`, `CreatedAtUtc`, `CustomFieldValues`, `ViewpointReference` ครบทั้ง Round-trip Web ↔ Desktop
 - [x] **P0-3 (`R12`)**: รองรับ `CameraPose` / `PinMeters` Fallback บนปุ่ม Go to Viewpoint ของ Navisworks
-- [ ] **P0-4 (`R2`)**: จัดสรร `DisplayId` กลางบน Supabase ป้องกันเลข Issue ชนกัน
-- [ ] **P0-5 (`R3`)**: เปลี่ยน Merge เป็น Field-level + Server Clock Guard
+- [x] **P0-4 (`R2`)**: จัดสรร `DisplayId` กลางบน Supabase ป้องกันเลข Issue ชนกัน
+- [x] **P0-5 (`R3`)**: เปลี่ยน Merge เป็น Field-level + Server Clock Guard
 - [ ] **P1-1 (`R4`)**: ป้องกันการเปิด Dual Auto-Sync (Cloud + OneDrive) พร้อมกัน
 - [ ] **P1-2 (`R7`)**: เพิ่ม Server-side Per-Issue RBAC + ตรวจ `isSuspended` และยก `project_members` เป็น Source of Truth เดียว
 - [ ] **P1-3 (`R13`, `R14`, `R6`)**: ปรับ Web Camera Restore (`fov`/`up`/`sectionBox`), แยก IFC `expressId` vs Revit ID, ใช้ `clashModelMatches` ใน Focus, ผูก `OriginOffset` รายโมเดล

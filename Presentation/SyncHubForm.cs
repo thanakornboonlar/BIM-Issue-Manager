@@ -53,6 +53,7 @@ namespace BIMIssueManager.AddIn.Presentation
         private Label _cloudStatusLabel;
         private Button _cloudConnectButton;
         private Button _cloudSyncNowButton;
+        private Button _cloudReviewConflictsButton;
         private Button _cloudDisconnectButton;
         private TextBox _channelFolderTextBox;
         private Button _channelBrowseButton;
@@ -284,6 +285,15 @@ namespace BIMIssueManager.AddIn.Presentation
                 UseMnemonic = false
             };
             _cloudSyncNowButton.Click += SyncNowCloudButton_Click;
+            _cloudReviewConflictsButton = new Button
+            {
+                Text = Loc.Format("CloudSync.ReviewConflictsButton", 0),
+                AutoSize = true,
+                Height = 28,
+                UseMnemonic = false,
+                Visible = false
+            };
+            _cloudReviewConflictsButton.Click += ReviewCloudConflictsButton_Click;
             _cloudDisconnectButton = new Button
             {
                 Text = Loc.Get("CloudSync.DisconnectButton"),
@@ -357,6 +367,8 @@ namespace BIMIssueManager.AddIn.Presentation
             UiTheme.StylePrimaryButton(_importButton);
             UiTheme.StylePrimaryButton(_cloudConnectButton);
             UiTheme.StyleActionButton(_cloudSyncNowButton);
+            UiTheme.StyleActionButton(_cloudReviewConflictsButton);
+            _cloudReviewConflictsButton.ForeColor = UiTheme.Warn;
             UiTheme.StyleActionButton(_cloudDisconnectButton);
             UiTheme.StylePrimaryButton(_channelConnectButton);
             UiTheme.StyleActionButton(_channelBrowseButton);
@@ -372,6 +384,7 @@ namespace BIMIssueManager.AddIn.Presentation
             _cloudPicker.ApplyToolTips(_toolTip);
             _toolTip.SetToolTip(_cloudConnectButton, Loc.Get("Tip.CloudSync.Connect"));
             _toolTip.SetToolTip(_cloudSyncNowButton, Loc.Get("Tip.CloudSync.SyncNow"));
+            _toolTip.SetToolTip(_cloudReviewConflictsButton, Loc.Get("Tip.CloudSync.ReviewConflicts"));
             _toolTip.SetToolTip(_cloudDisconnectButton, Loc.Get("Tip.CloudSync.Disconnect"));
 
             BuildLayout();
@@ -556,9 +569,11 @@ namespace BIMIssueManager.AddIn.Presentation
             };
             _cloudConnectButton.Margin = new Padding(0, 0, 6, 2);
             _cloudSyncNowButton.Margin = new Padding(0, 0, 6, 2);
+            _cloudReviewConflictsButton.Margin = new Padding(0, 0, 6, 2);
             _cloudDisconnectButton.Margin = new Padding(0, 0, 0, 2);
             cloudBtnFlow.Controls.Add(_cloudConnectButton);
             cloudBtnFlow.Controls.Add(_cloudSyncNowButton);
+            cloudBtnFlow.Controls.Add(_cloudReviewConflictsButton);
             cloudBtnFlow.Controls.Add(_cloudDisconnectButton);
 
             cloudLayout.Controls.Add(cloudPickerScroll, 0, 0);
@@ -1447,6 +1462,98 @@ namespace BIMIssueManager.AddIn.Presentation
             _cloudConnectButton.Enabled = canWrite && _cloudPicker.CanConnect;
             _cloudSyncNowButton.Enabled = isConnected && canWrite;
             _cloudDisconnectButton.Enabled = isConnected;
+
+            // R3: retained Cloud conflict packages are reviewable from here as well as from the pane badge.
+            var pendingConflicts = isConnected ? WithCloudCoordinator(binding, c => c.PendingConflictCount) : 0;
+            _cloudReviewConflictsButton.Text = Loc.Format("CloudSync.ReviewConflictsButton", pendingConflicts);
+            _cloudReviewConflictsButton.Visible = pendingConflicts > 0;
+            _cloudReviewConflictsButton.Enabled = pendingConflicts > 0 && canWrite;
+        }
+
+        /// <summary>Runs <paramref name="action"/> on the pane's live Cloud coordinator for this binding, or a short-lived one.</summary>
+        private T WithCloudCoordinator<T>(CloudSyncBinding binding, Func<CloudSyncCoordinator, T> action)
+        {
+            var sameActive = _activeCloudCoordinator != null
+                && string.Equals(_activeCloudCoordinator.Binding.ProjectId, binding.ProjectId, StringComparison.Ordinal)
+                && string.Equals(_activeCloudCoordinator.Binding.BuildingId, binding.BuildingId, StringComparison.Ordinal);
+            if (sameActive)
+            {
+                return action(_activeCloudCoordinator);
+            }
+
+            using (var coordinator = new CloudSyncCoordinator(
+                _database,
+                _syncService,
+                binding,
+                _modelKey,
+                _modelDisplayName,
+                updated =>
+                {
+                    var settings = Loc.GetCurrentSettings();
+                    settings.UpsertCloudSyncBinding(updated);
+                    Loc.ApplySettings(settings, true);
+                },
+                enableBackgroundTimers: false))
+            {
+                return action(coordinator);
+            }
+        }
+
+        private void ReviewCloudConflictsButton_Click(object sender, EventArgs e)
+        {
+            var binding = GetCurrentCloudBinding();
+            if (binding == null || !binding.IsConfigured)
+            {
+                return;
+            }
+
+            try
+            {
+                WithCloudCoordinator(binding, coordinator =>
+                {
+                    var path = coordinator.PendingConflictPackagePaths.FirstOrDefault();
+                    if (string.IsNullOrWhiteSpace(path))
+                    {
+                        coordinator.CompleteConflictResolution(null);
+                        return 0;
+                    }
+
+                    SyncPackageAnalysis analysis = null;
+                    try
+                    {
+                        analysis = coordinator.AnalyzePendingConflict(path);
+                        if (!analysis.Items.Any(item => item.Kind == SyncItemActionKind.Conflict))
+                        {
+                            return coordinator.CompleteConflictResolution(null);
+                        }
+
+                        using (var mergeDialog = new SyncMergePreviewForm(_syncService, analysis, () =>
+                            BIMIssueManager.AddIn.Infrastructure.Viewpoints.DocumentRecovery.Key(_database, Autodesk.Navisworks.Api.Application.ActiveDocument)))
+                        {
+                            if (mergeDialog.ShowDialog(this) != DialogResult.OK || mergeDialog.MergeResult == null)
+                            {
+                                return coordinator.PendingConflictCount;
+                            }
+
+                            IssueSyncService.CleanupAnalysis(analysis);
+                            analysis = null;
+                            DatabaseModified = true;
+                            return coordinator.CompleteConflictResolution(mergeDialog.MergeResult);
+                        }
+                    }
+                    finally
+                    {
+                        IssueSyncService.CleanupAnalysis(analysis);
+                    }
+                });
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show(this, ex.Message, Text, MessageBoxButtons.OK, MessageBoxIcon.Error);
+            }
+
+            RefreshCloudState();
+            RefreshHistoryList();
         }
 
         private void RefreshCloudState()

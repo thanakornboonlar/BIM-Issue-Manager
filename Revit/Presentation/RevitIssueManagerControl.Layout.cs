@@ -169,7 +169,11 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
             };
             _syncBadge.Click += (s, e) =>
             {
-                if (_syncCoordinator == null && _cloudSyncCoordinator == null)
+                if (_cloudSyncCoordinator != null && _cloudSyncCoordinator.PendingConflictCount > 0)
+                {
+                    ResolveNextCloudConflict();
+                }
+                else if (_syncCoordinator == null && _cloudSyncCoordinator == null)
                 {
                     ShowCloudSyncDialog();
                 }

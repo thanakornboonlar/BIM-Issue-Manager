@@ -27,6 +27,8 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
         private readonly object _syncGate = new object();
         private readonly System.Threading.Timer _pushDebounceTimer;
         private readonly System.Threading.Timer _pullPollTimer;
+        private readonly object _conflictGate = new object();
+        private readonly string _conflictDirectory;
 
         private ChannelSyncSnapshot _currentSnapshot = new ChannelSyncSnapshot();
         private int _syncInFlight;
@@ -55,7 +57,8 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
                         Status = _currentSnapshot.Status,
                         LastSyncedAtUtc = _currentSnapshot.LastSyncedAtUtc,
                         SummaryText = _currentSnapshot.SummaryText,
-                        LastError = _currentSnapshot.LastError
+                        LastError = _currentSnapshot.LastError,
+                        PendingConflictFiles = _currentSnapshot.PendingConflictFiles.ToList()
                     };
                 }
             }
@@ -70,7 +73,8 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
             Action<CloudSyncBinding> persistBinding = null,
             bool enableBackgroundTimers = true,
             string sourceHostLabel = null,
-            CoordinateSystemMode coordinateMode = CoordinateSystemMode.Shared)
+            CoordinateSystemMode coordinateMode = CoordinateSystemMode.Shared,
+            string conflictRetentionRoot = null)
         {
             _database = database ?? throw new ArgumentNullException(nameof(database));
             _syncService = syncService ?? throw new ArgumentNullException(nameof(syncService));
@@ -84,6 +88,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
 #endif
             _coordinateMode = coordinateMode;
             _persistBinding = persistBinding;
+            _conflictDirectory = ResolveConflictDirectory(conflictRetentionRoot, _database, _binding);
 
             if (!_binding.LastPushWatermarkUtc.HasValue)
             {
@@ -96,12 +101,14 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
             {
                 _pushDebounceTimer = new System.Threading.Timer(OnPushDebounceElapsed, null, Timeout.Infinite, Timeout.Infinite);
                 _pullPollTimer = new System.Threading.Timer(OnPullPollElapsed, null, 2500, PullPollIntervalMs);
-                PublishSnapshot(ChannelAutoSyncStatus.Synced, null, string.Empty);
+                PublishSnapshot(PendingConflictCount > 0 ? ChannelAutoSyncStatus.Conflict : ChannelAutoSyncStatus.Synced, null, string.Empty);
             }
             else
             {
                 PublishSnapshot(
-                    _binding.AutoSyncEnabled ? ChannelAutoSyncStatus.Synced : ChannelAutoSyncStatus.Disabled,
+                    _binding.AutoSyncEnabled
+                        ? (PendingConflictCount > 0 ? ChannelAutoSyncStatus.Conflict : ChannelAutoSyncStatus.Synced)
+                        : ChannelAutoSyncStatus.Disabled,
                     null,
                     string.Empty);
             }
@@ -168,6 +175,9 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
             {
                 var bindingUpdated = false;
 
+                // R3: drop retained conflict packages that were resolved (e.g. by another pane or session).
+                ReconcilePendingConflicts();
+
                 // 1. Pull pending packages from Web Portal / Modeler with contiguous watermark tracking
                 var pullResp = CloudSyncClient.PullPackages(_binding, _binding.LastPullWatermarkUtc);
                 var watermarkTracker = new CloudPullWatermarkTracker(_binding.LastPullWatermarkUtc);
@@ -222,51 +232,10 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
                     var tempPkg = Path.Combine(
                         Path.GetTempPath(),
                         "BIMCloudPull_" + Guid.NewGuid().ToString("N") + ".bimsync");
-                    SyncPackageAnalysis analysis = null;
                     try
                     {
                         File.WriteAllBytes(tempPkg, bytes);
-                        analysis = _syncService.AnalyzePackage(
-                            tempPkg,
-                            _modelKey,
-                            _modelDisplayName,
-                            expectedChannelId: CloudChannelId,
-                            lastChannelSyncUtc: _binding.LastPullWatermarkUtc,
-                            isCloudChannel: true);
-                        analysis.CrossModelApproved = true;
-
-                        var alreadyImported = _database.TryGetSyncPackageDigest(analysis.Manifest.PackageId, out var existingDigest)
-                            && string.Equals(existingDigest, analysis.ContentDigest, StringComparison.Ordinal)
-                            && _database.HasCompletedSyncImport(analysis.Manifest.PackageId);
-
-                        if (!alreadyImported)
-                        {
-                            var actionableCount = analysis.Items.Count(item =>
-                                item.Included && item.Decision != SyncResolutionDecision.Skip);
-                            var conflictCount = analysis.Items.Count(item =>
-                                item.Kind == SyncItemActionKind.Conflict);
-                            if (actionableCount > 0)
-                            {
-                                var mergeResult = _syncService.ApplyMerge(analysis, isPartialAutoApply: conflictCount > 0);
-                                runResult.PackagesApplied++;
-                                runResult.AddedCount += mergeResult.AddedCount;
-                                runResult.UpdatedCount += mergeResult.UpdatedCount;
-                                runResult.DeletedCount += mergeResult.DeletedCount;
-                                runResult.CommentsAppended += mergeResult.CommentsAppended;
-                                runResult.ImagesAdded += mergeResult.ImagesAdded;
-                                runResult.AttachmentsAdded += mergeResult.AttachmentsAdded;
-                                foreach (var actor in mergeResult.ActorHighlights)
-                                {
-                                    if (!runResult.ActorHighlights.Contains(actor, StringComparer.OrdinalIgnoreCase))
-                                    {
-                                        runResult.ActorHighlights.Add(actor);
-                                    }
-                                }
-                            }
-
-                            runResult.ConflictsDeferred += conflictCount;
-                        }
-
+                        ProcessPulledPackageFile(tempPkg, runResult);
                         watermarkTracker.RecordSuccess(entry.CreatedUtc);
                     }
                     catch (Exception ex)
@@ -275,10 +244,12 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
                     }
                     finally
                     {
-                        IssueSyncService.CleanupAnalysis(analysis);
                         TryDeleteFile(tempPkg);
                     }
                 }
+
+                // R2: adopt server-canonical display ids (no local mutation event, so no re-push loop).
+                runResult.UpdatedCount += ApplyCanonicalDisplayIds(pullResp.CanonicalDisplayIds);
 
                 watermarkTracker.FinalizeWithServerTime(TryParseUtc(pullResp.ServerTimeUtc));
 
@@ -352,7 +323,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
                                 _sourceHostLabel,
                                 actor);
 
-                            CloudSyncClient.PushPackage(
+                            var pushResp = CloudSyncClient.PushPackage(
                                 _binding,
                                 tempPush,
                                 _modelDisplayName,
@@ -362,6 +333,8 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
                                 summary,
                                 manifest.PackageId.ToString("D"));
                             runResult.PushedDelta = true;
+                            // R2: the push itself may have been renumbered by the server projection.
+                            runResult.UpdatedCount += ApplyCanonicalDisplayIds(pushResp?.CanonicalDisplayIds);
                         }
 
                         _binding.LastPushWatermarkUtc = manifest.CreatedAtUtc;
@@ -388,11 +361,20 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
                         watermarkTracker.FirstErrorMessage);
                 }
 
+                foreach (var retained in PendingConflictPackagePaths)
+                {
+                    if (!runResult.PendingConflictFiles.Contains(retained, StringComparer.OrdinalIgnoreCase))
+                    {
+                        runResult.PendingConflictFiles.Add(retained);
+                    }
+                }
+
+                var hasPendingConflicts = runResult.ConflictsDeferred > 0 || runResult.PendingConflictFiles.Count > 0;
                 var finalStatus = !_binding.AutoSyncEnabled
                     ? ChannelAutoSyncStatus.Disabled
                     : (watermarkTracker.HasFailure
                         ? ChannelAutoSyncStatus.Error
-                        : (runResult.ConflictsDeferred > 0 ? ChannelAutoSyncStatus.Conflict : ChannelAutoSyncStatus.Synced));
+                        : (hasPendingConflicts ? ChannelAutoSyncStatus.Conflict : ChannelAutoSyncStatus.Synced));
                 PublishSnapshot(finalStatus, DateTime.UtcNow, runResult.ErrorMessage ?? string.Empty);
 
                 if (runResult.AddedCount + runResult.UpdatedCount + runResult.DeletedCount
@@ -439,6 +421,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
         private void PublishSnapshot(ChannelAutoSyncStatus status, DateTime? lastSyncedAtUtc, string errorText)
         {
             ChannelSyncSnapshot snapshot;
+            var pending = PendingConflictPackagePaths;
             lock (_syncGate)
             {
                 _currentSnapshot = new ChannelSyncSnapshot
@@ -446,18 +429,381 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
                     Status = status,
                     LastSyncedAtUtc = lastSyncedAtUtc ?? _currentSnapshot.LastSyncedAtUtc,
                     LastError = errorText ?? string.Empty,
-                    SummaryText = status.ToString()
+                    SummaryText = pending.Count > 0
+                        ? Loc.Format("CloudSync.ConflictPendingSummary", pending.Count)
+                        : status.ToString(),
+                    PendingConflictFiles = pending.ToList()
                 };
                 snapshot = new ChannelSyncSnapshot
                 {
                     Status = _currentSnapshot.Status,
                     LastSyncedAtUtc = _currentSnapshot.LastSyncedAtUtc,
                     LastError = _currentSnapshot.LastError,
-                    SummaryText = _currentSnapshot.SummaryText
+                    SummaryText = _currentSnapshot.SummaryText,
+                    PendingConflictFiles = _currentSnapshot.PendingConflictFiles.ToList()
                 };
             }
 
             StatusChanged?.Invoke(this, snapshot);
+        }
+
+        /// <summary>
+        /// Analyzes and auto-applies one pulled Cloud package (R11 peer rules). Conflicting issues are
+        /// left for review and the package is retained (R3) so the conflict survives the watermark advance.
+        /// Returns the number of conflicting items.
+        /// </summary>
+        internal int ProcessPulledPackageFile(string packagePath, ChannelSyncRunResult runResult)
+        {
+            if (runResult == null) throw new ArgumentNullException(nameof(runResult));
+            var analysisBasisUtc = _binding.LastPullWatermarkUtc;
+            SyncPackageAnalysis analysis = null;
+            try
+            {
+                analysis = AnalyzeCloudPackage(packagePath, analysisBasisUtc);
+                var alreadyImported = _database.TryGetSyncPackageDigest(analysis.Manifest.PackageId, out var existingDigest)
+                    && string.Equals(existingDigest, analysis.ContentDigest, StringComparison.Ordinal)
+                    && _database.HasCompletedSyncImport(analysis.Manifest.PackageId);
+                if (alreadyImported)
+                {
+                    return 0;
+                }
+
+                var actionableCount = analysis.Items.Count(item =>
+                    item.Included && item.Decision != SyncResolutionDecision.Skip);
+                var conflictCount = analysis.Items.Count(item =>
+                    item.Kind == SyncItemActionKind.Conflict);
+                if (actionableCount > 0)
+                {
+                    var mergeResult = _syncService.ApplyMerge(analysis, isPartialAutoApply: conflictCount > 0);
+                    runResult.PackagesApplied++;
+                    runResult.AddedCount += mergeResult.AddedCount;
+                    runResult.UpdatedCount += mergeResult.UpdatedCount;
+                    runResult.DeletedCount += mergeResult.DeletedCount;
+                    runResult.CommentsAppended += mergeResult.CommentsAppended;
+                    runResult.ImagesAdded += mergeResult.ImagesAdded;
+                    runResult.AttachmentsAdded += mergeResult.AttachmentsAdded;
+                    foreach (var actor in mergeResult.ActorHighlights)
+                    {
+                        if (!runResult.ActorHighlights.Contains(actor, StringComparer.OrdinalIgnoreCase))
+                        {
+                            runResult.ActorHighlights.Add(actor);
+                        }
+                    }
+                }
+
+                if (conflictCount > 0)
+                {
+                    runResult.ConflictsDeferred += conflictCount;
+                    var retained = RetainConflictPackage(packagePath, analysis.Manifest.PackageId, analysisBasisUtc);
+                    if (!string.IsNullOrEmpty(retained)
+                        && !runResult.PendingConflictFiles.Contains(retained, StringComparer.OrdinalIgnoreCase))
+                    {
+                        runResult.PendingConflictFiles.Add(retained);
+                    }
+                }
+
+                return conflictCount;
+            }
+            finally
+            {
+                IssueSyncService.CleanupAnalysis(analysis);
+            }
+        }
+
+        private SyncPackageAnalysis AnalyzeCloudPackage(string packagePath, DateTime? lastChannelSyncUtc)
+        {
+            var analysis = _syncService.AnalyzePackage(
+                packagePath,
+                _modelKey,
+                _modelDisplayName,
+                expectedChannelId: CloudChannelId,
+                lastChannelSyncUtc: lastChannelSyncUtc,
+                isCloudChannel: true);
+            analysis.CrossModelApproved = true;
+            return analysis;
+        }
+
+        // ---------------- R2: canonical display ids ----------------
+
+        /// <summary>
+        /// Applies server-canonical display ids (lowercase GUID -> "ISSUE-033") to local issues through
+        /// <see cref="IssueDatabase.ApplyIssueNumbersFromSync"/> with mutation notifications suppressed,
+        /// so the renumber neither marks the database dirty nor triggers a re-push. Returns the number
+        /// of issues whose number was requested to change.
+        /// </summary>
+        internal int ApplyCanonicalDisplayIds(IDictionary<string, string> canonicalDisplayIds)
+        {
+            if (canonicalDisplayIds == null || canonicalDisplayIds.Count == 0 || _database.IsReadOnly)
+            {
+                return 0;
+            }
+
+            var requested = BuildCanonicalIssueNumberRequests(_database.GetAll(), canonicalDisplayIds);
+            if (requested.Count == 0)
+            {
+                return 0;
+            }
+
+            using (_database.SuppressLocalMutationNotifications())
+            {
+                _database.ApplyIssueNumbersFromSync(requested);
+            }
+
+            return requested.Count;
+        }
+
+        /// <summary>Pure mapping step of <see cref="ApplyCanonicalDisplayIds"/>: only local issues whose number differs.</summary>
+        internal static Dictionary<Guid, long> BuildCanonicalIssueNumberRequests(
+            IEnumerable<Issue> localIssues,
+            IDictionary<string, string> canonicalDisplayIds)
+        {
+            var result = new Dictionary<Guid, long>();
+            if (localIssues == null || canonicalDisplayIds == null)
+            {
+                return result;
+            }
+
+            var byId = new Dictionary<Guid, long>();
+            foreach (var pair in canonicalDisplayIds)
+            {
+                if (Guid.TryParse(pair.Key, out var id))
+                {
+                    var number = ParseCanonicalIssueNumber(pair.Value);
+                    if (number > 0)
+                    {
+                        byId[id] = number;
+                    }
+                }
+            }
+
+            foreach (var issue in localIssues)
+            {
+                if (issue != null && byId.TryGetValue(issue.Id, out var number) && issue.IssueNumber != number)
+                {
+                    result[issue.Id] = number;
+                }
+            }
+
+            return result;
+        }
+
+        /// <summary>Mirrors Web <c>parseIssueDisplayNumber</c>: "ISSUE-032" / "ISS-032" -> 32, otherwise 0.</summary>
+        internal static long ParseCanonicalIssueNumber(string displayId)
+        {
+            var text = (displayId ?? string.Empty).Trim();
+            var dash = text.IndexOf('-');
+            if (dash <= 0)
+            {
+                return 0;
+            }
+
+            var prefix = text.Substring(0, dash);
+            if (!string.Equals(prefix, "ISSUE", StringComparison.OrdinalIgnoreCase)
+                && !string.Equals(prefix, "ISS", StringComparison.OrdinalIgnoreCase))
+            {
+                return 0;
+            }
+
+            var digits = text.Substring(dash + 1);
+            if (digits.Length == 0 || !digits.All(ch => ch >= '0' && ch <= '9'))
+            {
+                return 0;
+            }
+
+            return long.TryParse(digits, NumberStyles.None, CultureInfo.InvariantCulture, out var number) && number > 0
+                ? number
+                : 0;
+        }
+
+        // ---------------- R3: conflict package retention ----------------
+
+        private const string ConflictPackageExtension = ".bimsync";
+        private const string ConflictBasisExtension = ".basis";
+
+        /// <summary>Folder holding retained Cloud conflict packages for this database + building channel.</summary>
+        internal string ConflictDirectory => _conflictDirectory;
+
+        public int PendingConflictCount => PendingConflictPackagePaths.Count;
+
+        public IReadOnlyList<string> PendingConflictPackagePaths
+        {
+            get
+            {
+                lock (_conflictGate)
+                {
+                    try
+                    {
+                        if (!Directory.Exists(_conflictDirectory))
+                        {
+                            return Array.Empty<string>();
+                        }
+
+                        return Directory.GetFiles(_conflictDirectory, "*" + ConflictPackageExtension)
+                            .OrderBy(path => File.GetLastWriteTimeUtc(path))
+                            .ThenBy(path => path, StringComparer.OrdinalIgnoreCase)
+                            .ToList();
+                    }
+                    catch
+                    {
+                        return Array.Empty<string>();
+                    }
+                }
+            }
+        }
+
+        private static string ResolveConflictDirectory(string root, IssueDatabase database, CloudSyncBinding binding)
+        {
+            var baseRoot = string.IsNullOrWhiteSpace(root)
+                ? Path.Combine(
+                    Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                    "BIMIssueManager",
+                    "CloudConflicts")
+                : root;
+            var databaseKey = database.Owner != null && database.Owner.DatabaseId != Guid.Empty
+                ? database.Owner.DatabaseId.ToString("N")
+                : SanitizePathSegment(database.ModelKeyHash);
+            var channel = CloudChannelIdentity.FromBuildingId(binding.BuildingId);
+            var buildingKey = channel.HasValue ? channel.Value.ToString("N") : SanitizePathSegment(binding.BuildingId);
+            return Path.Combine(baseRoot, databaseKey, buildingKey);
+        }
+
+        private static string SanitizePathSegment(string value)
+        {
+            var text = string.IsNullOrWhiteSpace(value) ? "default" : value.Trim();
+            foreach (var ch in Path.GetInvalidFileNameChars())
+            {
+                text = text.Replace(ch, '_');
+            }
+
+            return text.Length > 64 ? text.Substring(0, 64) : text;
+        }
+
+        /// <summary>Copies a conflicting package (and the watermark it was analyzed against) into the retention folder.</summary>
+        internal string RetainConflictPackage(string packagePath, Guid packageId, DateTime? analysisBasisUtc)
+        {
+            if (string.IsNullOrWhiteSpace(packagePath) || !File.Exists(packagePath))
+            {
+                return null;
+            }
+
+            lock (_conflictGate)
+            {
+                Directory.CreateDirectory(_conflictDirectory);
+                var name = (packageId == Guid.Empty ? Guid.NewGuid() : packageId).ToString("D");
+                var target = Path.Combine(_conflictDirectory, name + ConflictPackageExtension);
+                var staging = target + ".tmp";
+                File.Copy(packagePath, staging, true);
+                File.WriteAllText(
+                    Path.Combine(_conflictDirectory, name + ConflictBasisExtension),
+                    analysisBasisUtc.HasValue
+                        ? analysisBasisUtc.Value.ToUniversalTime().ToString("o", CultureInfo.InvariantCulture)
+                        : string.Empty);
+                if (File.Exists(target))
+                {
+                    File.Delete(target);
+                }
+
+                File.Move(staging, target);
+                return target;
+            }
+        }
+
+        /// <summary>
+        /// Opens a retained conflict package for the Sync Conflict Preview using the same watermark basis
+        /// it was originally analyzed with, so a later watermark advance cannot turn it into a fast-forward.
+        /// Callers own the analysis and must call <see cref="IssueSyncService.CleanupAnalysis"/>.
+        /// </summary>
+        internal SyncPackageAnalysis AnalyzePendingConflict(string retainedPackagePath)
+        {
+            return AnalyzeCloudPackage(retainedPackagePath, ReadConflictBasis(retainedPackagePath));
+        }
+
+        private static DateTime? ReadConflictBasis(string retainedPackagePath)
+        {
+            try
+            {
+                var basisPath = Path.ChangeExtension(retainedPackagePath, ConflictBasisExtension);
+                if (!File.Exists(basisPath))
+                {
+                    return null;
+                }
+
+                var text = File.ReadAllText(basisPath).Trim();
+                return TryParseUtc(text);
+            }
+            catch
+            {
+                return null;
+            }
+        }
+
+        /// <summary>
+        /// Re-analyzes every retained package and removes those that no longer carry a conflict
+        /// (resolved with Keep Local / Accept Incoming, or the issue was deleted). Returns the count left.
+        /// </summary>
+        internal int ReconcilePendingConflicts()
+        {
+            foreach (var path in PendingConflictPackagePaths)
+            {
+                SyncPackageAnalysis analysis = null;
+                var resolved = false;
+                try
+                {
+                    analysis = AnalyzePendingConflict(path);
+                    resolved = !analysis.Items.Any(item => item.Kind == SyncItemActionKind.Conflict);
+                }
+                catch (InvalidDataException)
+                {
+                    // Structurally unusable (wrong channel, corrupt archive): it can never be reviewed.
+                    resolved = true;
+                }
+                catch
+                {
+                    // Transient (locked file / database busy): keep it for the next pass.
+                }
+                finally
+                {
+                    IssueSyncService.CleanupAnalysis(analysis);
+                }
+
+                if (resolved)
+                {
+                    DeleteRetainedConflict(path);
+                }
+            }
+
+            return PendingConflictCount;
+        }
+
+        private void DeleteRetainedConflict(string path)
+        {
+            lock (_conflictGate)
+            {
+                TryDeleteFile(path);
+                TryDeleteFile(Path.ChangeExtension(path, ConflictBasisExtension));
+            }
+        }
+
+        /// <summary>
+        /// Called by the UI after the Sync Conflict Preview closed with OK: schedules a push for local
+        /// resolutions, cleans up resolved packages and republishes the status. Returns conflicts left.
+        /// </summary>
+        internal int CompleteConflictResolution(SyncMergeResult mergeResult)
+        {
+            if (mergeResult != null && mergeResult.LocalResolutions > 0)
+            {
+                MarkLocalDirtyAndSchedulePush();
+            }
+
+            var remaining = ReconcilePendingConflicts();
+            var current = CurrentSnapshot;
+            var status = remaining > 0
+                ? ChannelAutoSyncStatus.Conflict
+                : (_binding.AutoSyncEnabled
+                    ? (current.Status == ChannelAutoSyncStatus.Conflict ? ChannelAutoSyncStatus.Synced : current.Status)
+                    : ChannelAutoSyncStatus.Disabled);
+            PublishSnapshot(status, null, current.LastError);
+            return remaining;
         }
 
         private static void TryDeleteFile(string path)

@@ -19,7 +19,7 @@ import { hydrateIssueMediaDataUrls } from "@/lib/issue-media-client";
 import {
   createDebouncedPushCoalescer, mergeQueuedIssueMetadata, overlayPendingIssueEdits, type PendingIssueEdit,
 } from "@/lib/debounced-issue-push";
-import { discardFailedIssueEdit, mergeProjectedIssues } from "@/lib/issue-snapshot-merge";
+import { applyCanonicalDisplayIds, discardFailedIssueEdit, mergeProjectedIssues } from "@/lib/issue-snapshot-merge";
 import { autoMatchIssueToRoom } from "@/lib/spatial-link";
 import { clearAllCachedFrags, listCachedFrags } from "@/lib/frag-cache";
 import { evaluateWizardGates } from "@/lib/setup-wizard-logic";
@@ -1151,8 +1151,10 @@ function usePortalState(supabaseReady: boolean) {
           sourceHostApp: "BIMUnifiedWebPortal",
         });
 
-        const recordSuccessfulPush = (finalPkgId?: string) => {
+        const recordSuccessfulPush = (finalPkgId?: string, canonicalDisplayIds?: Record<string, string>) => {
           accepted = true;
+          // R2: the server owns display ids; adopt any canonical renumber of optimistic Web numbers.
+          const canonicalIssues = applyCanonicalDisplayIds(b.issues, canonicalDisplayIds);
           acceptedIssuePushesRef.current.set(b.id, {});
           for (const mutation of mutations) {
             mutation.accepted = true;
@@ -1174,6 +1176,7 @@ function usePortalState(supabaseReady: boolean) {
           };
           updateBuilding(p.id, b.id, (curBld) => ({
             ...curBld,
+            issues: applyCanonicalDisplayIds(curBld.issues, canonicalDisplayIds),
             issueSummary: nextSummary,
             ...(finalPkgId ? { latestCloudPackageId: finalPkgId } : {}),
           }));
@@ -1184,7 +1187,7 @@ function usePortalState(supabaseReady: boolean) {
             savedAtUtc: nowPushUtc, lastPullUtc: lastPullUtcByBuildingRef.current.get(b.id) || "",
             seenPackageIds: Array.from(seenCloudPackageIdsRef.current),
             ...(legacyTombstones ? { legacyTombstoneIds: Array.from(legacyTombstones) } : {}),
-            issues: b.issues, lastSync: b.lastSync, teamMembers: p.teamMembers, issueSummary: nextSummary,
+            issues: canonicalIssues, lastSync: b.lastSync, teamMembers: p.teamMembers, issueSummary: nextSummary,
           });
           setLastCloudPushUtc(nowPushUtc);
         };
@@ -1270,10 +1273,11 @@ function usePortalState(supabaseReady: boolean) {
                 if (commitRes.ok) {
                   const commitData = (await commitRes.json().catch(() => ({}))) as {
                     packageId?: string;
+                    canonicalDisplayIds?: Record<string, string>;
                   };
                   const committedPkgId = commitData.packageId || preData.packageId;
                   pushedViaR2 = true;
-                  recordSuccessfulPush(committedPkgId);
+                  recordSuccessfulPush(committedPkgId, commitData.canonicalDisplayIds);
                 } else {
                   const errBody = (await commitRes.json().catch(() => ({}))) as { error?: string };
                   const errMsg =
@@ -1354,9 +1358,12 @@ function usePortalState(supabaseReady: boolean) {
             }),
           });
           if (res.ok) {
-            const inlineData = (await res.json().catch(() => ({}))) as { packageId?: string };
+            const inlineData = (await res.json().catch(() => ({}))) as {
+              packageId?: string;
+              canonicalDisplayIds?: Record<string, string>;
+            };
             const inlinePkgId = inlineData.packageId || presignedPackageId;
-            recordSuccessfulPush(inlinePkgId);
+            recordSuccessfulPush(inlinePkgId, inlineData.canonicalDisplayIds);
           } else {
             const errBody = (await res.json().catch(() => ({}))) as { error?: string };
             const errMsg =
@@ -1693,14 +1700,15 @@ function usePortalState(supabaseReady: boolean) {
           let computedTeamMembers = p.teamMembers;
           const pastTombstones = legacyIssueTombstonesRef.current.get(b.id) ?? new Set<string>();
           const tombstones = new Set(pastTombstones);
-          for (const { parsed } of parsedPackages) {
+          for (const { pkg: parsedPkg, parsed } of parsedPackages) {
             computedLatestSync = mergeSourceHistory(computedLatestSync,computedMergedIssues,parsed);
             if (parsed.issues.length > 0 || parsed.deletedIssueIds.length > 0) {
               parsed.deletedIssueIds.forEach((id) => tombstones.add(id.toLowerCase()));
               computedMergedIssues = mergeProjectedIssues(
                 computedMergedIssues,
                 parsed.issues,
-                Array.from(tombstones)
+                Array.from(tombstones),
+                { serverReceivedAtUtc: parsedPkg.createdAtUtc }
               );
             }
             if (parsed.teamMembers.length > 0) {
@@ -1734,14 +1742,15 @@ function usePortalState(supabaseReady: boolean) {
                 let mergedIssues = bld.issues;
                 let latestSummary = bld.lastSync;
                 const replayTombstones = new Set(pastTombstones);
-                for (const { parsed } of parsedPackages) {
+                for (const { pkg: parsedPkg, parsed } of parsedPackages) {
                   latestSummary = mergeSourceHistory(latestSummary,mergedIssues,parsed);
                   if (parsed.issues.length > 0 || parsed.deletedIssueIds.length > 0) {
                     parsed.deletedIssueIds.forEach((id) => replayTombstones.add(id.toLowerCase()));
                     mergedIssues = mergeProjectedIssues(
                       mergedIssues,
                       parsed.issues,
-                      Array.from(replayTombstones)
+                      Array.from(replayTombstones),
+                      { serverReceivedAtUtc: parsedPkg.createdAtUtc }
                     );
                   }
                   if (parsed.teamMembers.length > 0) {

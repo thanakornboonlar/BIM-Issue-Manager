@@ -2267,6 +2267,62 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
             }
         }
 
+        /// <summary>
+        /// R3: opens the oldest retained Cloud conflict package in Sync Conflict Preview (Keep Local /
+        /// Accept Incoming); the coordinator then cleans up resolved packages and schedules a push.
+        /// </summary>
+        private void ResolveNextCloudConflict()
+        {
+            var coordinator = _cloudSyncCoordinator;
+            if (coordinator == null || _database == null || _syncService == null)
+            {
+                return;
+            }
+
+            var path = coordinator.PendingConflictPackagePaths.FirstOrDefault();
+            if (string.IsNullOrWhiteSpace(path))
+            {
+                coordinator.CompleteConflictResolution(null);
+                ShowToast(Loc.Get("CloudSync.ConflictsNoneLeft"), isWarning: false);
+                RefreshSyncBadges();
+                return;
+            }
+
+            SyncPackageAnalysis analysis = null;
+            try
+            {
+                analysis = coordinator.AnalyzePendingConflict(path);
+                if (!analysis.Items.Any(item => item.Kind == SyncItemActionKind.Conflict))
+                {
+                    var left = coordinator.CompleteConflictResolution(null);
+                    ShowToast(Loc.Format("CloudSync.ConflictsReviewedNotice", left), isWarning: left > 0);
+                    RefreshSyncBadges();
+                    return;
+                }
+
+                using (var form = new SyncMergePreviewForm(_syncService, analysis))
+                {
+                    if (form.ShowDialog(FindForm()) == DialogResult.OK && form.MergeResult != null)
+                    {
+                        IssueSyncService.CleanupAnalysis(analysis);
+                        analysis = null;
+                        var remaining = coordinator.CompleteConflictResolution(form.MergeResult);
+                        RefreshIssuesFromDatabase();
+                        ShowToast(Loc.Format("CloudSync.ConflictsReviewedNotice", remaining), isWarning: remaining > 0);
+                        RefreshSyncBadges();
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show(this, ex.Message, Loc.Get("Revit.PaneTitle"), MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            }
+            finally
+            {
+                IssueSyncService.CleanupAnalysis(analysis);
+            }
+        }
+
         private string GetIssuePrimaryImagePath(Guid issueId)
         {
             if (_imageService == null || issueId == Guid.Empty)
@@ -2424,8 +2480,9 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
                         _syncBadge.SetPill(Loc.Format("Revit.CloudBadgeSynced", syncedBadgeArg), UiTheme.Success, UiTheme.SuccessSoft);
                         break;
                     case ChannelAutoSyncStatus.Conflict:
+                        // R3: clickable — opens the retained Cloud conflict package for review.
                         _syncBadge.SetPill(
-                            Loc.Format("Channel.StatusConflicts", cloudSnap?.PendingConflictFiles?.Count ?? 1),
+                            Loc.Format("Revit.CloudBadgeConflicts", Math.Max(1, cloudSnap?.PendingConflictFiles?.Count ?? 1)),
                             UiTheme.Danger,
                             UiTheme.DangerSoft);
                         break;
@@ -2437,6 +2494,8 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
                         break;
                 }
 
+                _toolTip?.SetToolTip(_syncBadge, Loc.Get(
+                    (cloudSnap?.PendingConflictFiles?.Count ?? 0) > 0 ? "Tip.Revit.CloudConflictBadge" : "Tip.Revit.SyncBadge"));
                 ArrangeHeaderBadges();
                 return;
             }
@@ -2938,14 +2997,19 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
             _toolbarOverflowMenu.Items.Add(openFolderItem);
 
             var conflictFiles = _syncCoordinator?.CurrentSnapshot?.PendingConflictFiles;
+            var cloudConflictCount = _cloudSyncCoordinator?.PendingConflictCount ?? 0;
             var conflictItem = new ToolStripMenuItem(Loc.Get("Revit.ReviewConflictsMenu"))
             {
-                Enabled = conflictFiles != null && conflictFiles.Count > 0,
-                ToolTipText = Loc.Get("Tip.Revit.ReviewConflicts")
+                Enabled = (conflictFiles != null && conflictFiles.Count > 0) || cloudConflictCount > 0,
+                ToolTipText = Loc.Get(cloudConflictCount > 0 ? "Tip.CloudSync.ReviewConflicts" : "Tip.Revit.ReviewConflicts")
             };
             conflictItem.Click += (s, e) =>
             {
-                if (conflictFiles != null && conflictFiles.Count > 0)
+                if (_cloudSyncCoordinator != null && _cloudSyncCoordinator.PendingConflictCount > 0)
+                {
+                    ResolveNextCloudConflict();
+                }
+                else if (conflictFiles != null && conflictFiles.Count > 0)
                 {
                     OpenConflictReview(conflictFiles[0]);
                 }

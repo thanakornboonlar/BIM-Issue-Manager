@@ -3,7 +3,7 @@ import { mergeSourceHistory } from "./issue-snapshot-merge";
 import JSZip from "jszip";
 import { computeBuildingIssueSummary, mapWithConcurrency } from "./building-issue-cache";
 import { extractSingleMediaFromBimsync, isIssueMediaArchivePath, parseBimsyncArchive } from "./bimsync-parser";
-import { mergeProjectedIssues } from "./issue-snapshot-merge";
+import { collectCanonicalDisplayIds, mergeProjectedIssues } from "./issue-snapshot-merge";
 import {
   buildIssueMediaR2Key, createR2PresignedUrl, isR2Configured, isValidBimsyncR2Key,
   isValidIssueMediaR2Key, ISSUE_MEDIA_TOKEN_TTL_SECONDS, putR2ObjectBytes,
@@ -170,7 +170,8 @@ export async function getBuildingIssueSnapshot(
         const result = parsed[index];
         lastSync = mergeSourceHistory(lastSync, issues, result);
         for (const id of result.deletedIssueIds) tombstones.add(id.toLowerCase());
-        issues = mergeProjectedIssues(issues, result.issues, Array.from(tombstones));
+        // R3: the server receive time bounds client clocks; R2 keeps display ids canonical.
+        issues = mergeProjectedIssues(issues, result.issues, Array.from(tombstones), { serverReceivedAtUtc: pkg.created_at_utc });
         if (result.teamMembers.length) teamMembers = result.teamMembers;
 
         cursor = pkg.projection_cursor;
@@ -223,6 +224,26 @@ export async function projectPackageIntoBuildingSnapshot(scope: BuildingScope, w
     console.warn("Cloud Sync issue projection deferred:", error instanceof Error ? error.message : "Unknown error");
   }
   return warm ?? (warmPackageId ? () => warmWebPackageImages(scope, warmPackageId) : undefined);
+}
+
+/**
+ * R2: canonical `issueId (lowercase) -> displayId` map from the committed building snapshot.
+ * `undefined` (field omitted in API responses) when Supabase / the snapshot schema is unavailable,
+ * e.g. the Local Dev Store, so older clients and local mode keep their current behaviour.
+ */
+export async function getCanonicalDisplayIds(scope: BuildingScope): Promise<Record<string, string> | undefined> {
+  const svc = createServiceSupabase();
+  if (!svc) return undefined;
+  try {
+    const { data, error } = await svc.from(SNAPSHOTS).select("issues_json")
+      .eq("project_id", scope.projectId).eq("building_id", scope.buildingId)
+      .abortSignal(AbortSignal.timeout(3000)).maybeSingle();
+    if (error || !data) return undefined;
+    const issues = (data as { issues_json?: BimIssueModel[] | null }).issues_json;
+    return Array.isArray(issues) ? collectCanonicalDisplayIds(issues) : undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 export async function findIssueMediaScope(scope: BuildingScope, issueId: string, mediaId: string, kind: IssueMediaTokenScope["kind"]): Promise<IssueMediaTokenScope | null> {

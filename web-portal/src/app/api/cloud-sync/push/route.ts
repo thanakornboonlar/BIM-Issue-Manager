@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { authorizeDesktopCloudSync } from "@/lib/cloud-sync-desktop-auth";
-import { projectPackageIntoBuildingSnapshot } from "@/lib/cloud-issues-store";
+import { getCanonicalDisplayIds, projectPackageIntoBuildingSnapshot } from "@/lib/cloud-issues-store";
 import {
   CloudStoreError,
   pushCloudSyncPackage,
@@ -114,7 +114,12 @@ export async function POST(req: NextRequest) {
     if (!res.ok) {
       return NextResponse.json({ error: res.error }, { status: res.status });
     }
-    if (res.mode === "supabase") await projectPackageIntoBuildingSnapshot({ projectId, buildingId });
+    if (res.mode === "supabase") {
+      await projectPackageIntoBuildingSnapshot({ projectId, buildingId });
+      // R2: optional canonical display ids so Desktop can adopt server renumbers without a re-push.
+      const canonicalDisplayIds = await getCanonicalDisplayIds({ projectId, buildingId });
+      return NextResponse.json(canonicalDisplayIds ? { ...res, canonicalDisplayIds } : res);
+    }
     return NextResponse.json(res);
   } catch (err) {
     if (err instanceof CloudStoreError) {

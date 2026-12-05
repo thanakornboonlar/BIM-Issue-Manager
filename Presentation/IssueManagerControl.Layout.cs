@@ -167,6 +167,20 @@ namespace BIMIssueManager.AddIn.Presentation
             };
             _statusSyncLabel.Click += StatusSyncLabel_Click;
             statusStrip.Items.Add(_statusSyncLabel);
+            // R3: Cloud Sync conflict badge (visible only while retained Cloud conflict packages exist).
+            _statusCloudConflictLabel = new ToolStripStatusLabel
+            {
+                Visible = false,
+                IsLink = true,
+                LinkColor = UiTheme.Warn,
+                ActiveLinkColor = UiTheme.BrandDark,
+                ForeColor = UiTheme.Warn,
+                Margin = new Padding(6, 0, 6, 0)
+            };
+            _statusCloudConflictLabel.Click += (sender, args) => ResolveNextCloudConflict();
+            _statusCloudConflictLabel.MouseEnter += (sender, args) => ShowCloudConflictBadgeToolTip();
+            _statusCloudConflictLabel.MouseLeave += (sender, args) => HideCloudConflictBadgeToolTip();
+            statusStrip.Items.Add(_statusCloudConflictLabel);
             _statusStorageLabel = new ToolStripStatusLabel
             {
                 Spring = true,
