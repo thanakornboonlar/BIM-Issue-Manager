@@ -1,10 +1,33 @@
 "use client";
-import { useRef, useState } from "react";
-import { Cloud, FolderOpen, Play, RefreshCw, Trash2, Upload, Wrench, X } from "lucide-react";
+import { useMemo, useRef, useState } from "react";
+import {
+  ArrowDown,
+  ArrowUp,
+  Cloud,
+  FolderOpen,
+  Play,
+  RefreshCw,
+  RotateCcw,
+  Trash2,
+  Upload,
+  Wrench,
+  X,
+} from "lucide-react";
 import { clashStatuses, type ClashExchange, type ClashResult, type ClashTest } from "@/lib/clash-xml-parser";
+import {
+  buildClashTestRows,
+  clashMasterCountSortKey,
+  clashMasterKpiTotals,
+  filterClashTestRows,
+  nextClashMasterSort,
+  sortClashTestRows,
+  type ClashMasterSortKey,
+  type ClashMasterSortState,
+} from "@/lib/clash-master-sort";
 import type { CloudClashReportMeta } from "@/lib/types";
 import { formatUploadMb } from "@/lib/r2-client-upload";
 import { ClashButton, ClashTip, tr, type Language, type Label } from "./ClashControls";
+import { ClashSortableTh } from "./ClashSortableTh";
 
 export interface CloudClashStatusInfo {
   meta: CloudClashReportMeta | null;
@@ -31,24 +54,7 @@ export const statusColors = [
   "text-yellow-800",
 ];
 export const statusAccents = ["#DC2626", "#F59E0B", "#06B6D4", "#16A34A", "#EAB308"];
-function testStatusCounts(t: ClashTest, items: ClashResult[]) {
-  if (t.summary) {
-    return {
-      total: t.summary.total,
-      byStatus: [
-        t.summary.new,
-        t.summary.active,
-        t.summary.reviewed,
-        t.summary.approved,
-        t.summary.resolved,
-      ],
-    };
-  }
-  return {
-    total: items.length,
-    byStatus: clashStatuses.map((s) => items.filter((r) => r.status === s).length),
-  };
-}
+
 export function ClashMasterTable({
   lang,
   exchange,
@@ -78,22 +84,33 @@ export function ClashMasterTable({
     folderRef = useRef<HTMLInputElement>(null),
     [search, setSearch] = useState(""),
     [filter, setFilter] = useState(0),
-    [checked, setChecked] = useState<string[]>([]);
+    [checked, setChecked] = useState<string[]>([]),
+    [sort, setSort] = useState<ClashMasterSortState | null>(null);
   const tests = exchange?.tests ?? [],
     rows = exchange?.reportItems ?? [],
     th = lang === "th";
-  const kpiTotals = tests.reduce(
-    (acc, t) => {
-      const items = rows.filter((r) => r.testGuid === t.guid);
-      const counts = testStatusCounts(t, items);
-      acc.total += counts.total;
-      counts.byStatus.forEach((v, idx) => {
-        acc.byStatus[idx] += v;
-      });
-      return acc;
-    },
-    { total: 0, byStatus: [0, 0, 0, 0, 0] },
+  // Sorting: pre-compute every sortable metric once, then filter → sort for render.
+  const testRows = useMemo(
+    () => buildClashTestRows(tests, rows, linked, exchange?.mode),
+    [tests, rows, linked, exchange?.mode],
   );
+  const kpiTotals = useMemo(() => clashMasterKpiTotals(testRows), [testRows]);
+  const visibleRows = useMemo(
+    () => sortClashTestRows(filterClashTestRows(testRows, search, filter), sort),
+    [testRows, search, filter, sort],
+  );
+  const handleSort = (key: ClashMasterSortKey) =>
+    setSort((current) => nextClashMasterSort(current, key));
+  const sortColumnLabel = (key: ClashMasterSortKey): Label => {
+    if (key === "name") return ["Test", "ชุดทดสอบ"];
+    if (key === "status") return ["Status", "สถานะ"];
+    if (key === "priority") return ["Priority", "ความสำคัญ"];
+    if (key === "total") return ["Total clashes", "รวม Clash"];
+    if (key === "issues") return ["Linked issues", "Issues ที่เชื่อมแล้ว"];
+    const index = Number(key.slice("count:".length));
+    return statusLabels[clashStatuses[index]] ?? ["Clash", "Clash"];
+  };
+
   const filters: Label[] = [
     ["All", "ทั้งหมด"],
     ["New / Active", "ใหม่ / กำลังแก้"],
@@ -295,19 +312,41 @@ export function ClashMasterTable({
         </ClashButton>
       ))}
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <ClashTip
-          lang={lang}
-          label={["Search tests", "ค้นหาชุดทดสอบ"]}
-          description={["Filter by test code or name.", "กรองด้วยรหัสหรือชื่อชุดทดสอบ"]}
-        >
-          <input
-            className="h-8 w-56 rounded border border-slate-300 px-2"
-            aria-label={th ? "ค้นหาชุดทดสอบ" : "Search tests"}
-            placeholder={th ? "ค้นหาชุดทดสอบ (CT01..CT99)" : "Search tests (CT01..CT99)"}
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-          />
-        </ClashTip>
+        <div className="flex flex-wrap items-center gap-2">
+          <ClashTip
+            lang={lang}
+            label={["Search tests", "ค้นหาชุดทดสอบ"]}
+            description={["Filter by test code or name.", "กรองด้วยรหัสหรือชื่อชุดทดสอบ"]}
+          >
+            <input
+              className="h-8 w-56 rounded border border-slate-300 px-2"
+              aria-label={th ? "ค้นหาชุดทดสอบ" : "Search tests"}
+              placeholder={th ? "ค้นหาชุดทดสอบ (CT01..CT99)" : "Search tests (CT01..CT99)"}
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+            />
+          </ClashTip>
+          {sort && (
+            <span className="inline-flex h-8 items-center gap-1 rounded border border-sky-300 bg-sky-50 px-2 text-[11px] font-semibold text-sky-800">
+              {th ? "เรียงตาม" : "Sorted by"} {tr(lang, sortColumnLabel(sort.key))}
+              {sort.dir === "asc" ? <ArrowUp size={12} strokeWidth={2.5} /> : <ArrowDown size={12} strokeWidth={2.5} />}
+              <ClashTip
+                lang={lang}
+                label={["Clear sort", "ล้างการเรียง"]}
+                description={["Restore the imported test order.", "กลับไปใช้ลำดับชุดทดสอบตามไฟล์ที่นำเข้า"]}
+              >
+                <button
+                  type="button"
+                  aria-label={th ? "ล้างการเรียง" : "Clear sort"}
+                  onClick={() => setSort(null)}
+                  className="inline-flex cursor-pointer items-center rounded p-0.5 text-sky-700 hover:bg-sky-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-500"
+                >
+                  <RotateCcw size={12} strokeWidth={2.5} />
+                </button>
+              </ClashTip>
+            </span>
+          )}
+        </div>
         <div className="flex flex-wrap gap-1">
           {filters.map((f, i) => (
             <ClashButton
@@ -326,33 +365,39 @@ export function ClashMasterTable({
           <thead className="sticky top-0 z-20 bg-slate-100 text-[11px] font-bold text-slate-700">
             <tr>
               <th className="sticky top-0 z-20 whitespace-nowrap border-b border-slate-200 bg-slate-100 p-1.5"></th>
-              <th className="sticky top-0 z-20 whitespace-nowrap border-b border-slate-200 bg-slate-100 p-1.5">{th ? "ชุดทดสอบ" : "Test"}</th>
-              <th className="sticky top-0 z-20 whitespace-nowrap border-b border-slate-200 bg-slate-100 p-1.5">{th ? "สถานะ" : "Status"}</th>
-              <th className="sticky top-0 z-20 whitespace-nowrap border-b border-slate-200 bg-slate-100 p-1.5">{th ? "ความสำคัญ" : "Priority"}</th>
-              <th className="sticky top-0 z-20 whitespace-nowrap border-b border-slate-200 bg-slate-100 p-1.5 text-right">Σ</th>
+              <ClashSortableTh lang={lang} label={["Test", "ชุดทดสอบ"]} sortKey="name" sort={sort} onSort={handleSort} />
+              <ClashSortableTh lang={lang} label={["Status", "สถานะ"]} sortKey="status" sort={sort} onSort={handleSort} />
+              <ClashSortableTh lang={lang} label={["Priority", "ความสำคัญ"]} sortKey="priority" sort={sort} onSort={handleSort} />
+              <ClashSortableTh lang={lang} label={["Total clashes", "รวม Clash"]} sortKey="total" sort={sort} onSort={handleSort} align="right">
+                <span>Σ</span>
+              </ClashSortableTh>
               {clashStatuses.map((s, i) => (
-                <th className="sticky top-0 z-20 whitespace-nowrap border-b border-slate-200 bg-slate-100 p-1.5 text-right" key={s}>
+                <ClashSortableTh
+                  key={s}
+                  lang={lang}
+                  label={statusLabels[s]}
+                  sortKey={clashMasterCountSortKey(i)}
+                  sort={sort}
+                  onSort={handleSort}
+                  align="right"
+                >
                   <span className="inline-flex items-center gap-1">
                     <span className="inline-block h-2.5 w-1 rounded" style={{ backgroundColor: statusAccents[i] }} />
                     {tr(lang, statusLabels[s])}
                   </span>
-                </th>
+                </ClashSortableTh>
               ))}
-              <th className="sticky top-0 z-20 whitespace-nowrap border-b border-slate-200 bg-slate-100 p-1.5 text-right">Issues</th>
+              <ClashSortableTh lang={lang} label={["Linked issues", "Issues ที่เชื่อมแล้ว"]} sortKey="issues" sort={sort} onSort={handleSort} align="right">
+                <span>Issues</span>
+              </ClashSortableTh>
             </tr>
           </thead>
           <tbody>
-            {tests.map((t) => {
-              const items = rows.filter((r) => r.testGuid === t.guid),
-                links = items.filter(linked).length,
-                counts = testStatusCounts(t, items);
-              if (
-                !t.name.toLowerCase().includes(search.toLowerCase()) ||
-                (filter === 1 && counts.byStatus[0] + counts.byStatus[1] === 0 && !items.some((r) => ["Active", "New"].includes(r.status))) ||
-                (filter === 2 && t.priorityRank !== 1) ||
-                (filter === 3 && !links)
-              )
-                return null;
+            {visibleRows.map((row) => {
+              const t = row.test,
+                items = row.items,
+                links = row.links,
+                counts = row.counts;
               return (
                 <tr
                   key={t.guid}
@@ -460,13 +505,19 @@ export function ClashMasterTable({
           </tbody>
         </table>
       </div>
-      {!tests.length && (
+      {!tests.length ? (
         <p className="rounded border border-dashed border-slate-300 p-4 text-center text-slate-600">
           {th
             ? "นำเข้า Clash Tests XML, Clash Report ZIP หรือเลือกโฟลเดอร์รายงาน (XML + *_files) เพื่อเริ่มตรวจ"
             : "Import a Clash XML, Report ZIP, or Report Folder (XML + *_files) to begin."}
         </p>
-      )}
+      ) : !visibleRows.length ? (
+        <p className="rounded border border-dashed border-slate-300 p-3 text-center text-slate-600">
+          {th
+            ? "ไม่พบชุดทดสอบที่ตรงกับตัวกรอง/คำค้น — ลองล้างตัวกรองหรือคำค้นหา"
+            : "No clash test matches the current search and filters — try clearing them."}
+        </p>
+      ) : null}
     </section>
   );
 }

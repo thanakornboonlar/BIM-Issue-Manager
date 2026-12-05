@@ -8,6 +8,7 @@ import { clashGuard } from "@/lib/clash-dedup";
 import type { BimIssueModel } from "@/lib/types";
 import { issueMediaSource } from "@/lib/issue-media-client";
 import {
+  ArrowDown, ArrowUp,
   ChevronLeft,
   ChevronRight, RotateCcw, X
 } from "lucide-react";
@@ -15,6 +16,14 @@ import { getStatusBadgeClass, ISSUE_STATUS_THEME } from "@/lib/status-theme";
 import { CompactStatusFilter } from "@/components/ui/CompactStatusFilter";
 import { IssueCardContextMenu } from "@/components/ui/IssueCardContextMenu";
 import { OutlinedSelect } from "@/components/ui/OutlinedSelect";
+import { RichTooltip } from "@/components/ui/RichTooltip";
+import {
+  changeIssueSortMode,
+  ISSUE_SORT_MODES,
+  issueSortDirLabel,
+  issueSortModeLabel,
+  toggleIssueSort
+} from "@/lib/issue-sort";
 import {
   ALL_ISSUE_STATUSES,
   buildIssueDeepLinkUrl, canAttachOrReplyOnWeb,
@@ -75,8 +84,8 @@ export function Building3dWorkspace({ isActive }: { isActive: boolean }) {
     setPriorityFilter,
     rootCauseFilter,
     setRootCauseFilter,
-    sortMode,
-    setSortMode,
+    issueSort,
+    setIssueSort,
     focusElementRequest,
     setFocusElementRequest,
     cardContextMenu,
@@ -318,18 +327,40 @@ export function Building3dWorkspace({ isActive }: { isActive: boolean }) {
                     })),
                   ]}
                 />
-                <OutlinedSelect
-                  label={isTH ? "เรียงตาม (Sort)" : "Sort"}
-                  ariaLabel="Sort Issues"
-                  value={sortMode}
-                  onChange={(v) => setSortMode(v as IssueSortMode)}
-                  options={[
-                    { value: "issueNo", label: "Issue No." },
-                    { value: "updated", label: isTH ? "อัปเดตล่าสุด" : "Updated" },
-                    { value: "due", label: isTH ? "Due ใกล้สุด" : "Due Date" },
-                    { value: "priority", label: isTH ? "Priority สูง" : "Priority" },
-                  ]}
-                />
+                <div className="flex items-end gap-1">
+                  <div className="min-w-0 flex-1">
+                    <OutlinedSelect
+                      label={isTH ? "เรียงตาม (Sort)" : "Sort"}
+                      ariaLabel={isTH ? "เลือกฟิลด์สำหรับเรียงลำดับ" : "Sort issues by"}
+                      value={issueSort.mode}
+                      onChange={(v) => setIssueSort((prev) => changeIssueSortMode(prev, v as IssueSortMode))}
+                      options={ISSUE_SORT_MODES.map((mode) => ({
+                        value: mode,
+                        label: issueSortModeLabel(mode, isTH),
+                      }))}
+                    />
+                  </div>
+                  <RichTooltip
+                    side="top"
+                    align="right"
+                    title={`${isTH ? "สลับทิศทางการเรียง" : "Sort direction"} · ${issueSortDirLabel(issueSort.dir, true)} / ${issueSortDirLabel(issueSort.dir, false)}`}
+                    description={isTH ? "ใช้กับช่อง «เรียงตาม» ด้านซ้าย: Issue No. / อัปเดตล่าสุด / กำหนดส่ง / ความสำคัญ" : "ทิศทางการเรียง — applies to the «Sort» field on the left"}
+                    hint={isTH ? "กดอีกครั้งเพื่อสลับ น้อย→มาก / มาก→น้อย" : "Click again to flip Low→High / High→Low"}
+                  >
+                    <button
+                      type="button"
+                      onClick={() => setIssueSort((prev) => toggleIssueSort(prev))}
+                      aria-label={`${isTH ? "ทิศทางการเรียง" : "Sort direction"}: ${issueSortDirLabel(issueSort.dir, isTH)}`}
+                      className="inline-flex h-[34px] w-[30px] cursor-pointer items-center justify-center rounded-md border border-bim-lineStrong bg-bim-surface text-bim-ink2 transition-colors hover:border-bim-ink3 hover:bg-bim-surfaceAlt hover:text-bim-brand focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-bim-brand/40"
+                    >
+                      {issueSort.dir === "asc" ? (
+                        <ArrowUp className="h-3.5 w-3.5" strokeWidth={2.2} />
+                      ) : (
+                        <ArrowDown className="h-3.5 w-3.5" strokeWidth={2.2} />
+                      )}
+                    </button>
+                  </RichTooltip>
+                </div>
                 <OutlinedSelect
                   label={isTH ? "สาเหตุ" : "Root Cause"}
                   ariaLabel="Filter by Root Cause"

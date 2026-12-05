@@ -10,10 +10,13 @@ import {
   canAttachOrReplyOnWeb,
   canChangeIssueStatusOnWeb, isIssueOverdue,
   resolveIssueIdFromQuery,
-  resolveIssueParticipantRole,
-  sortIssues,
-  type IssueSortMode
+  resolveIssueParticipantRole
 } from "@/lib/issue-permissions";
+import {
+  DEFAULT_ISSUE_SORT,
+  sortIssuesDirectional,
+  type IssueSortState
+} from "@/lib/issue-sort";
 import type {
   BimIssueModel, BuildingWorkspace,
   FederatedModelEntry, IfcElementIndexEntry,
@@ -112,7 +115,7 @@ function useBuildingState() {
   const [assigneeFilter, setAssigneeFilter] = useState<string>("ALL");
   const [priorityFilter, setPriorityFilter] = useState<"ALL" | IssuePriority>("ALL");
   const [rootCauseFilter, setRootCauseFilter] = useState<string>("ALL");
-  const [sortMode, setSortMode] = useState<IssueSortMode>("issueNo");
+  const [issueSort, setIssueSort] = useState<IssueSortState>(DEFAULT_ISSUE_SORT);
   const [focusElementRequest, setFocusElementRequest] = useState<{
     elementId: number;
     modelName?: string;
@@ -294,7 +297,7 @@ function useBuildingState() {
       }
       return true;
     });
-    return sortIssues(filtered, sortMode);
+    return sortIssuesDirectional(filtered, issueSort);
   }, [
     issues,
     matchesIssueFloorScope,
@@ -303,7 +306,7 @@ function useBuildingState() {
     assigneeFilter,
     priorityFilter,
     rootCauseFilter,
-    sortMode,
+    issueSort,
     searchQuery,
   ]);
 
@@ -1208,8 +1211,8 @@ function useBuildingState() {
     setPriorityFilter,
     rootCauseFilter,
     setRootCauseFilter,
-    sortMode,
-    setSortMode,
+    issueSort,
+    setIssueSort,
     focusElementRequest,
     setFocusElementRequest,
     cardContextMenu,

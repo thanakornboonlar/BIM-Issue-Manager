@@ -25,4 +25,8 @@
 - **3 Separated Groups (`FilterGroup`):**
   1. `View` (`2×2` grid, `h-7`/`min-h-[30px]`): `All`, `My Issues`, `Watching`, `Overdue`.
   2. `Status` (`rounded-full` pills with `6px` color dot + count): `All`, `Open`, `InProgress`, `Pending`, `InReview`, `Closed`.
-  3. `Filter & Sort` (`2×2` grid of `h-7` selects): `Assignee`, `Priority`, `Sort (default: Issue No.)`, `Root Cause` + top-right `Reset` ghost button when any filter is active.
+  3. `Filter & Sort` (`2×2` grid of `h-7` selects): `Assignee`, `Priority`, `Sort (default: Issue No. ↓ newest number on top)`, `Root Cause` + top-right `Reset` ghost button when any filter is active.
+     - **Sort direction toggle:** a `30×34px` icon button (`ArrowDown`/`ArrowUp`, `border-bim-lineStrong`, `hover:bg-bim-surfaceAlt hover:text-bim-brand`, `focus-visible:ring-2`) sits immediately right of the `Sort` select inside the same grid cell.
+     - `Issue No.` default = **descending** (`ISSUE-006 → … → ISSUE-002`, digit-aware so `ISSUE-10` sorts above `ISSUE-9`); the arrow flips to ascending on click. Switching the field re-applies that field's natural direction (`Due Date` → asc, `Updated` / `Priority` → desc).
+     - Blank `Due Date` / `Updated` cells always sink to the bottom in both directions, and descending never reverses equally-ranked rows (tie-break: issue no. → newest `updatedAt` → id).
+     - The button carries a bilingual `EN/TH` `<RichTooltip />` (title + description + 💡 hint) and an `aria-label` such as `ทิศทางการเรียง: มาก → น้อย`.

@@ -1,14 +1,21 @@
 "use client";
 import { useCallback, useMemo, useState } from "react";
-import { ArrowLeft, FileDown, MoreHorizontal, Play } from "lucide-react";
+import { ArrowDown, ArrowLeft, ArrowUp, FileDown, MoreHorizontal, Play, RotateCcw } from "lucide-react";
 import { clashReference } from "@/lib/clash-dedup";
 import { groupClashes, type GroupMode } from "@/lib/clash-geometry";
 import { clashStatuses, type ClashReportGroup, type ClashResult, type ClashTest } from "@/lib/clash-xml-parser";
 import { ensureGuid } from "@/lib/bimsync-exporter";
 import type { BimIssueModel, DeletedSourceTombstone } from "@/lib/types";
 import type { ClashHighlight } from "@/lib/clash-workspace";
+import {
+  nextClashResultSort,
+  sortClashResults,
+  type ClashResultSortKey,
+  type ClashResultSortState,
+} from "@/lib/clash-result-sort";
 import { ClashButton, ClashTip, tr, type Language, type Label } from "./ClashControls";
 import { ClashContextMenu, type ClashAction } from "./ClashContextMenu";
+import { ClashSortableTh } from "./ClashSortableTh";
 import { statusLabels, statusColors } from "./ClashMasterTable";
 export type Guard = { duplicate?: BimIssueModel; tombstone?: DeletedSourceTombstone };
 export interface ClashTarget {
@@ -59,19 +66,49 @@ export function ClashDrillDownSplitView({
     [checked, setChecked] = useState<string[]>([]),
     [collapsed, setCollapsed] = useState<string[]>([]);
   const [menu, setMenu] = useState<{ target: ClashTarget; x: number; y: number } | null>(null),
-    [sort, setSort] = useState(false);
+    [resultSort, setResultSort] = useState<ClashResultSortState | null>(null);
   const close = useCallback(() => setMenu(null), []),
     th = lang === "th";
-  const sorted = useMemo(() => {
-    const p = current?.pointMeters;
-    if (!sort || !p) return rows;
-    const distance = (r: ClashResult) =>
-      r.pointMeters
-        ? Math.hypot(r.pointMeters.x - p.x, r.pointMeters.y - p.y, r.pointMeters.z - p.z)
-        : Infinity;
-    return [...rows].sort((a, b) => distance(a) - distance(b));
-  }, [rows, sort, current]);
+  // Linked issue ids are resolved once per render pass so the comparator stays O(1).
+  const issueIds = useMemo(() => {
+    const ids = new Map<string, string>();
+    rows.forEach((row) => {
+      const duplicate = guard({ row }).duplicate;
+      ids.set(row.id, duplicate ? String(duplicate.displayId) : "");
+    });
+    return ids;
+  }, [rows, guard]);
+  const sorted = useMemo(
+    () =>
+      sortClashResults(rows, resultSort, {
+        origin: current?.pointMeters,
+        issueId: (row) => issueIds.get(row.id) ?? "",
+      }),
+    [rows, resultSort, current, issueIds],
+  );
   const groups = useMemo(() => groupClashes(sorted, mode), [sorted, mode]);
+  const handleSort = (key: ClashResultSortKey) =>
+    setResultSort((currentSort) => nextClashResultSort(currentSort, key));
+  const sortColumnLabel = (key: ClashResultSortKey): Label => {
+    switch (key) {
+      case "name":
+        return ["Name", "ชื่อ"];
+      case "status":
+        return ["Status", "สถานะ"];
+      case "level":
+        return ["Level", "ชั้น"];
+      case "grid":
+        return ["Grid", "Grid"];
+      case "found":
+        return ["Found", "วันที่พบ"];
+      case "assignee":
+        return ["Assignee", "ผู้รับผิดชอบ"];
+      case "issue":
+        return ["BIM Issue", "BIM Issue"];
+      default:
+        return ["Distance from pin", "ระยะจากหมุด"];
+    }
+  };
   const selected = rows.filter((r) => checked.includes(r.id)).map((row) => ({ row }));
   const entries: ClashAction[] = [];
   if (menu) {
@@ -145,7 +182,7 @@ export function ClashDrillDownSplitView({
         description: ["Order results by distance from this pin.", "เรียงตามระยะจากหมุดนี้"],
         run: () => {
           onSelect(row);
-          setSort(true);
+          setResultSort({ key: "distance", dir: "asc" });
         },
       },
     );
@@ -159,7 +196,7 @@ export function ClashDrillDownSplitView({
     const cell = (s: string) => '"' + (/^[=+@-]/.test(s) ? "'" : "") + s.replace(/"/g, '""') + '"';
     const lines = [
       ["Name", "Status", "Level", "Grid", "Assignee", "Issue"],
-      ...rows.map((r) => [
+      ...sorted.map((r) => [
         r.name,
         r.status,
         r.level,
@@ -209,6 +246,33 @@ export function ClashDrillDownSplitView({
           </select>
         </ClashTip>
         {test.lastRun && <time>{new Date(test.lastRun).toLocaleString(lang)}</time>}
+        {resultSort && (
+          <span className="ml-auto inline-flex h-8 items-center gap-1 rounded border border-sky-300 bg-sky-50 px-2 text-[11px] font-semibold text-sky-800">
+            {th ? "เรียงตาม" : "Sorted by"} {tr(lang, sortColumnLabel(resultSort.key))}
+            {resultSort.dir === "asc" ? (
+              <ArrowUp size={12} strokeWidth={2.5} aria-hidden="true" />
+            ) : (
+              <ArrowDown size={12} strokeWidth={2.5} aria-hidden="true" />
+            )}
+            <ClashTip
+              lang={lang}
+              label={["Clear sort", "ล้างการเรียง"]}
+              description={[
+                "Restore the report order of this test.",
+                "กลับไปใช้ลำดับรายการตามรายงานที่นำเข้า",
+              ]}
+            >
+              <button
+                type="button"
+                aria-label={th ? "ล้างการเรียง" : "Clear sort"}
+                onClick={() => setResultSort(null)}
+                className="inline-flex cursor-pointer items-center rounded p-0.5 text-sky-700 hover:bg-sky-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-500"
+              >
+                <RotateCcw size={12} strokeWidth={2.5} aria-hidden="true" />
+              </button>
+            </ClashTip>
+          </span>
+        )}
       </div>
       <div className="flex flex-wrap items-center gap-2 rounded bg-slate-50 p-2">
         {clashStatuses.map((s, i) => {
@@ -296,22 +360,71 @@ export function ClashDrillDownSplitView({
         <table className="w-full border-separate border-spacing-0 whitespace-nowrap text-left">
           <thead className="sticky top-0 z-20 bg-slate-100 text-[11px] font-bold text-slate-700">
             <tr>
-              {[
-                "",
-                th ? "ชื่อ" : "Name",
-                th ? "สถานะ" : "Status",
-                th ? "ลำดับ" : "Priority",
-                th ? "ชั้น" : "Level",
-                "Grid",
-                th ? "วันที่พบ" : "Found",
-                th ? "ผู้รับผิดชอบ" : "Assignee",
-                "BIM Issue",
-                "",
-              ].map((v, i) => (
-                <th className="sticky top-0 z-20 border-b border-slate-200 bg-slate-100 px-1.5 py-1.5" key={i}>
-                  {v}
-                </th>
-              ))}
+              <th className="sticky top-0 z-20 whitespace-nowrap border-b border-slate-200 bg-slate-100 p-1">
+                <span className="sr-only">{th ? "เลือก" : "Select"}</span>
+              </th>
+              <ClashSortableTh
+                lang={lang}
+                label={["Name", "ชื่อ"]}
+                sortKey="name"
+                sort={resultSort}
+                onSort={handleSort}
+                clearHint={["Clear this sort and restore the report order.", "ยกเลิกการเรียง และกลับไปใช้ลำดับตามรายงาน"]}
+              />
+              <ClashSortableTh
+                lang={lang}
+                label={["Status", "สถานะ"]}
+                sortKey="status"
+                sort={resultSort}
+                onSort={handleSort}
+                clearHint={["Clear this sort and restore the report order.", "ยกเลิกการเรียง และกลับไปใช้ลำดับตามรายงาน"]}
+              />
+              <th className="sticky top-0 z-20 whitespace-nowrap border-b border-slate-200 bg-slate-100 p-1 text-left">
+                {th ? "ลำดับ" : "Priority"}
+              </th>
+              <ClashSortableTh
+                lang={lang}
+                label={["Level", "ชั้น"]}
+                sortKey="level"
+                sort={resultSort}
+                onSort={handleSort}
+                clearHint={["Clear this sort and restore the report order.", "ยกเลิกการเรียง และกลับไปใช้ลำดับตามรายงาน"]}
+              />
+              <ClashSortableTh
+                lang={lang}
+                label={["Grid", "Grid"]}
+                sortKey="grid"
+                sort={resultSort}
+                onSort={handleSort}
+                clearHint={["Clear this sort and restore the report order.", "ยกเลิกการเรียง และกลับไปใช้ลำดับตามรายงาน"]}
+              />
+              <ClashSortableTh
+                lang={lang}
+                label={["Found", "วันที่พบ"]}
+                sortKey="found"
+                sort={resultSort}
+                onSort={handleSort}
+                clearHint={["Clear this sort and restore the report order.", "ยกเลิกการเรียง และกลับไปใช้ลำดับตามรายงาน"]}
+              />
+              <ClashSortableTh
+                lang={lang}
+                label={["Assignee", "ผู้รับผิดชอบ"]}
+                sortKey="assignee"
+                sort={resultSort}
+                onSort={handleSort}
+                clearHint={["Clear this sort and restore the report order.", "ยกเลิกการเรียง และกลับไปใช้ลำดับตามรายงาน"]}
+              />
+              <ClashSortableTh
+                lang={lang}
+                label={["BIM Issue", "BIM Issue"]}
+                sortKey="issue"
+                sort={resultSort}
+                onSort={handleSort}
+                clearHint={["Clear this sort and restore the report order.", "ยกเลิกการเรียง และกลับไปใช้ลำดับตามรายงาน"]}
+              />
+              <th className="sticky top-0 z-20 whitespace-nowrap border-b border-slate-200 bg-slate-100 p-1">
+                <span className="sr-only">{th ? "คำสั่ง" : "Actions"}</span>
+              </th>
             </tr>
           </thead>
           {Array.from(groups, ([k, items]) => {

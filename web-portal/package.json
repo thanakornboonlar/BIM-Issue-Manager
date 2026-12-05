@@ -8,6 +8,7 @@
     "start": "next start",
     "lint": "next lint",
     "test": "node --test tests/*.test.mjs",
+    "typecheck": "tsc --noEmit",
     "migrate:gas": "node scripts/migrate-gas-to-supabase.mjs"
   },
   "dependencies": {

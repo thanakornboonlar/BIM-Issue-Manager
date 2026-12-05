@@ -202,6 +202,17 @@ const cloudIssuesStore = loadTsModule("src/lib/cloud-issues-store.ts", {
   "./r2-storage": r2Storage,
   "./supabase": { createServiceSupabase: () => null },
 });
+const clashMasterSort = loadTsModule("src/lib/clash-master-sort.ts", {
+  "./clash-xml-parser": { clashStatuses: ["New", "Active", "Reviewed", "Approved", "Resolved"] },
+});
+const clashResultSort = loadTsModule("src/lib/clash-result-sort.ts", {
+  "./clash-xml-parser": { clashStatuses: ["New", "Active", "Reviewed", "Approved", "Resolved"] },
+  "./clash-master-sort": clashMasterSort,
+});
+const issueSort = loadTsModule("src/lib/issue-sort.ts", {
+  "./types": {},
+  "./issue-permissions": issuePermissions,
+});
 
 const projectionScope = {
   projectId: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
@@ -1848,6 +1859,96 @@ test("issue-permissions handles @Mention detection, @email false-positive guard,
   assert.deepEqual(issuePermissions.sortIssues(sample, "due").map((x) => x.id), ["3", "2", "1", "4"]);
   assert.deepEqual(issuePermissions.sortIssues(sample, "priority").map((x) => x.id), ["2", "3", "1", "4"]);
   assert.deepEqual(issuePermissions.sortIssues(sample, "updated").map((x) => x.id), ["3", "2", "1", "4"]);
+});
+
+test("issue-sort defaults to Issue No. descending and toggles asc/desc for every mode", () => {
+  const mk = (id, displayId, extra = {}) => ({
+    id,
+    displayId,
+    title: `Issue ${displayId}`,
+    description: "",
+    status: "Open",
+    priority: "Normal",
+    assignee: "",
+    watchers: [],
+    level: "",
+    location: "",
+    rootCause: "",
+    isPublished: false,
+    coordinateMode: "Shared",
+    elementRefs: [],
+    images: [],
+    timeline: [],
+    createdBy: "",
+    updatedBy: "",
+    updatedAtUtc: "2026-12-01T00:00:00Z",
+    ...extra,
+  });
+
+  const sample = [
+    mk("1", "#BIM-002", { priority: "Low", dueDate: "2026-12-20", updatedAtUtc: "2026-12-01T10:00:00Z" }),
+    mk("2", "#BIM-006", { priority: "Critical", dueDate: "2026-12-10", updatedAtUtc: "2026-12-03T10:00:00Z" }),
+    mk("3", "#BIM-003", { priority: "High", updatedAtUtc: "2026-12-02T09:00:00Z" }),
+    mk("4", "#BIM-010", { priority: "Low", dueDate: "2026-12-25" }),
+  ];
+  const ids = (state) => issueSort.sortIssuesDirectional(sample, state).map((x) => x.id);
+
+  // Default = Issue No. descending: highest number on top (numeric, not lexicographic).
+  assert.deepEqual(issueSort.DEFAULT_ISSUE_SORT, { mode: "issueNo", dir: "desc" });
+  assert.deepEqual(ids(issueSort.DEFAULT_ISSUE_SORT), ["4", "2", "3", "1"]);
+
+  // Every mode supports both directions.
+  assert.deepEqual(ids({ mode: "issueNo", dir: "asc" }), ["1", "3", "2", "4"]);
+  assert.deepEqual(ids({ mode: "updated", dir: "asc" }), ["4", "1", "3", "2"]);
+  assert.deepEqual(ids({ mode: "updated", dir: "desc" }), ["2", "3", "1", "4"]);
+  assert.deepEqual(ids({ mode: "due", dir: "asc" }), ["2", "1", "4", "3"]);
+  // Blank due date stays at the bottom in both directions.
+  assert.deepEqual(ids({ mode: "due", dir: "desc" }), ["4", "1", "2", "3"]);
+  assert.deepEqual(ids({ mode: "priority", dir: "asc" }), ["1", "4", "3", "2"]);
+  // Descending never flips equal rows (Low/Low keeps natural issue-no order).
+  assert.deepEqual(ids({ mode: "priority", dir: "desc" }), ["2", "3", "1", "4"]);
+
+  // Toggle + mode-switch helpers.
+  assert.deepEqual(issueSort.toggleIssueSort({ mode: "issueNo", dir: "desc" }), { mode: "issueNo", dir: "asc" });
+  assert.deepEqual(issueSort.toggleIssueSort({ mode: "due", dir: "asc" }), { mode: "due", dir: "desc" });
+  assert.deepEqual(issueSort.changeIssueSortMode({ mode: "issueNo", dir: "asc" }, "due"), { mode: "due", dir: "asc" });
+  assert.deepEqual(issueSort.changeIssueSortMode({ mode: "priority", dir: "asc" }, "updated"), { mode: "updated", dir: "desc" });
+  assert.deepEqual(issueSort.changeIssueSortMode({ mode: "due", dir: "desc" }, "due"), { mode: "due", dir: "desc" });
+  assert.deepEqual(issueSort.ISSUE_SORT_MODES, ["issueNo", "updated", "due", "priority"]);
+
+  // Value helpers.
+  assert.equal(issueSort.issuePriorityRank("Critical"), 4);
+  assert.equal(issueSort.issuePriorityRank("Low"), 1);
+  assert.equal(issueSort.issuePriorityRank("bogus"), 0);
+  assert.equal(issueSort.issueDueDateValue({ dueDate: " 2026-12-25T00:00:00Z " }), "2026-12-25");
+  assert.equal(issueSort.issueDueDateValue({}), "");
+  assert.equal(issueSort.issueDueDateValue({ dueDate: "25/12/2026" }), "");
+  assert.equal(issueSort.compareIssueNoText("ISSUE-2", "ISSUE-10") < 0, true);
+
+  // Bilingual labels used by the select + direction button.
+  assert.equal(issueSort.issueSortModeLabel("due", false), "Due Date");
+  assert.equal(issueSort.issueSortModeLabel("due", true), "กำหนดส่ง");
+  assert.equal(issueSort.issueSortDirLabel("desc", true), "มาก → น้อย");
+  assert.equal(issueSort.issueSortDirLabel("asc", false), "Low → High");
+
+  // No mutation + edge cases.
+  const originalOrder = sample.map((x) => x.id);
+  const sorted = issueSort.sortIssuesDirectional(sample, { mode: "due", dir: "desc" });
+  assert.notEqual(sorted, sample);
+  assert.deepEqual(sample.map((x) => x.id), originalOrder);
+  assert.deepEqual(issueSort.sortIssuesDirectional([], issueSort.DEFAULT_ISSUE_SORT), []);
+  assert.deepEqual(
+    issueSort.sortIssuesDirectional([sample[0]], issueSort.DEFAULT_ISSUE_SORT).map((x) => x.id),
+    ["1"],
+  );
+
+  // The print/report ordering in issue-permissions stays ascending (frozen legacy behaviour).
+  assert.deepEqual(issuePermissions.sortIssues(sample, "issueNo").map((x) => x.displayId), [
+    "#BIM-002",
+    "#BIM-003",
+    "#BIM-006",
+    "#BIM-010",
+  ]);
 });
 
 test("bimsync-exporter and parser round-trip CameraPose, Attachments, and DeletedImages tombstones", async () => {
@@ -4999,4 +5100,206 @@ test("buildMemberPickerOptions merges active project members, team directory, an
   assert.equal(ananda?.badge, "MEP · MEP Engineer");
   const kanya = options.find((o) => o.label === "Kanya");
   assert.equal(kanya?.badge, undefined);
+});
+
+test("clash master table sorting: metrics, natural name order, filters and tri-state header cycle", () => {
+  const linked = (r) => r.id === "r1";
+  const tests = [
+    {
+      guid: "t10",
+      name: "CT10 - MEP vs ST",
+      priorityRank: 2,
+      summary: { total: 4, new: 1, active: 1, reviewed: 1, approved: 1, resolved: 0 },
+    },
+    { guid: "t2", name: "CT2 - AR vs ST", priorityRank: 1, lastRun: "2026-12-01T00:00:00Z" },
+    { guid: "t3", name: "CT3 - FP vs HV", priorityRank: 0 },
+  ];
+  const reportRows = [
+    { id: "r1", testGuid: "t10", status: "New" },
+    { id: "r2", testGuid: "t10", status: "Active" },
+    { id: "r3", testGuid: "t2", status: "Reviewed" },
+  ];
+
+  const built = clashMasterSort.buildClashTestRows(tests, reportRows, linked, "test_definitions");
+  assert.deepEqual(
+    built.map((row) => row.test.name),
+    ["CT10 - MEP vs ST", "CT2 - AR vs ST", "CT3 - FP vs HV"],
+  );
+  assert.deepEqual(built[0].counts, { total: 4, byStatus: [1, 1, 1, 1, 0] });
+  assert.equal(built[0].links, 1);
+  assert.equal(built[0].statusRank, clashMasterSort.CLASH_TEST_STATUS_FOUND);
+  // No summary → counts come from the imported rows (Reviewed only).
+  assert.deepEqual(built[1].counts, { total: 1, byStatus: [0, 0, 1, 0, 0] });
+  assert.equal(built[1].statusRank, clashMasterSort.CLASH_TEST_STATUS_FOUND);
+  // Zero clashes on an imported test-definitions exchange → "not run".
+  assert.equal(built[2].counts.total, 0);
+  assert.equal(built[2].statusRank, clashMasterSort.CLASH_TEST_STATUS_NOT_RUN);
+  // …but a clash-report exchange is always "done".
+  const reportModeRows = clashMasterSort.buildClashTestRows([tests[2]], [], linked, "clash_report");
+  assert.equal(reportModeRows[0].statusRank, clashMasterSort.CLASH_TEST_STATUS_DONE);
+
+  assert.deepEqual(clashMasterSort.clashMasterKpiTotals(built), { total: 5, byStatus: [1, 1, 2, 1, 0] });
+
+  const ns = (rows) => rows.map((row) => row.test.name);
+  // Natural (numeric-aware) ordering so CT2 sorts before CT10.
+  assert.deepEqual(
+    ns(clashMasterSort.sortClashTestRows(built, { key: "name", dir: "asc" })),
+    ["CT2 - AR vs ST", "CT3 - FP vs HV", "CT10 - MEP vs ST"],
+  );
+  assert.deepEqual(
+    ns(clashMasterSort.sortClashTestRows(built, { key: "total", dir: "desc" })),
+    ["CT10 - MEP vs ST", "CT2 - AR vs ST", "CT3 - FP vs HV"],
+  );
+  assert.deepEqual(
+    ns(clashMasterSort.sortClashTestRows(built, { key: "priority", dir: "asc" })),
+    ["CT3 - FP vs HV", "CT2 - AR vs ST", "CT10 - MEP vs ST"],
+  );
+  assert.deepEqual(
+    ns(clashMasterSort.sortClashTestRows(built, { key: "issues", dir: "desc" })),
+    ["CT10 - MEP vs ST", "CT2 - AR vs ST", "CT3 - FP vs HV"],
+  );
+  assert.deepEqual(
+    ns(clashMasterSort.sortClashTestRows(built, { key: "issues", dir: "asc" })),
+    ["CT2 - AR vs ST", "CT3 - FP vs HV", "CT10 - MEP vs ST"],
+  );
+  // Status bucket: rank ties fall back to natural name order, descending flips the rank only.
+  assert.deepEqual(
+    ns(clashMasterSort.sortClashTestRows(built, { key: "status", dir: "asc" })),
+    ["CT2 - AR vs ST", "CT10 - MEP vs ST", "CT3 - FP vs HV"],
+  );
+  assert.deepEqual(
+    ns(clashMasterSort.sortClashTestRows(built, { key: "status", dir: "desc" })),
+    ["CT3 - FP vs HV", "CT2 - AR vs ST", "CT10 - MEP vs ST"],
+  );
+  // Per-status column sorting (count:<index>) keeps unique values on top across directions.
+  assert.deepEqual(
+    ns(clashMasterSort.sortClashTestRows(built, { key: clashMasterSort.clashMasterCountSortKey(0), dir: "desc" })),
+    ["CT10 - MEP vs ST", "CT2 - AR vs ST", "CT3 - FP vs HV"],
+  );
+  assert.deepEqual(
+    ns(clashMasterSort.sortClashTestRows(built, { key: clashMasterSort.clashMasterCountSortKey(2), dir: "desc" })),
+    ["CT2 - AR vs ST", "CT10 - MEP vs ST", "CT3 - FP vs HV"],
+  );
+  // No sort state → export order untouched (same array instance, no mutation).
+  assert.equal(clashMasterSort.sortClashTestRows(built, null), built);
+  assert.deepEqual(ns(built), ["CT10 - MEP vs ST", "CT2 - AR vs ST", "CT3 - FP vs HV"]);
+
+  assert.equal(clashMasterSort.clashMasterCountSortKey(3), "count:3");
+  assert.equal(clashMasterSort.isClashMasterCountSortKey("count:3"), true);
+  assert.equal(clashMasterSort.isClashMasterCountSortKey("total"), false);
+  assert.equal(clashMasterSort.clashMasterCountSortIndex("count:3"), 3);
+  assert.equal(clashMasterSort.clashMasterCountSortIndex("name"), -1);
+
+  // Filter pills keep the pre-sort semantics (search, New/Active, priority 1, linked issues).
+  const filtered = (search, filter) =>
+    clashMasterSort.filterClashTestRows(built, search, filter).map((row) => row.test.name);
+  assert.deepEqual(filtered("ct10", 0), ["CT10 - MEP vs ST"]);
+  assert.deepEqual(filtered("", 0), ["CT10 - MEP vs ST", "CT2 - AR vs ST", "CT3 - FP vs HV"]);
+  assert.deepEqual(filtered("", 1), ["CT10 - MEP vs ST"]);
+  assert.deepEqual(filtered("", 2), ["CT2 - AR vs ST"]);
+  assert.deepEqual(filtered("", 3), ["CT10 - MEP vs ST"]);
+
+  // Header click cycle: off → ascending → descending → off, and a new column starts ascending.
+  const first = clashMasterSort.nextClashMasterSort(null, "total");
+  assert.deepEqual(first, { key: "total", dir: "asc" });
+  const second = clashMasterSort.nextClashMasterSort(first, "total");
+  assert.deepEqual(second, { key: "total", dir: "desc" });
+  assert.equal(clashMasterSort.nextClashMasterSort(second, "total"), null);
+  assert.deepEqual(clashMasterSort.nextClashMasterSort(second, "name"), { key: "name", dir: "asc" });
+  assert.deepEqual(clashMasterSort.nextClashMasterSort(null, clashMasterSort.clashMasterCountSortKey(1)), {
+    key: "count:1",
+    dir: "asc",
+  });
+});
+
+test("clash drill-down result sorting: workflow order, dates, blanks last, proximity and tri-state cycle", () => {
+  const rows = [
+    {
+      id: "r3",
+      name: "Hard clash 10",
+      status: "Resolved",
+      level: "L02",
+      gridLocation: "—",
+      assignedTo: "Wipa",
+      foundAt: "2026-11-17 14:45",
+      pointMeters: { x: 3, y: 0, z: 0 },
+    },
+    {
+      id: "r1",
+      name: "Hard clash 2",
+      status: "New",
+      level: "L01",
+      gridLocation: "A.G-A.1",
+      assignedTo: "",
+      foundAt: "2026-11-09 05:39",
+      pointMeters: { x: 0, y: 0, z: 0 },
+    },
+    {
+      id: "r2",
+      name: "Hard clash 1",
+      status: "Active",
+      level: "L01",
+      gridLocation: "B.G-B.1",
+      assignedTo: "Ananda",
+      foundAt: "2026-11-17 14:45",
+    },
+  ];
+  const ids = (list) => list.map((row) => row.id);
+  const sort = (key, dir, ctx) => ids(clashResultSort.sortClashResults(rows, { key, dir }, ctx));
+
+  // Status buckets follow the clash workflow (New → Active → Reviewed → Approved → Resolved).
+  assert.equal(clashResultSort.clashResultStatusRank("New"), 0);
+  assert.equal(clashResultSort.clashResultStatusRank("Resolved"), 4);
+  assert.equal(clashResultSort.clashResultStatusRank("Unknown"), 5);
+  // The report writes "YYYY-MM-DD HH:mm", which must order like a real timestamp.
+  assert.ok(
+    clashResultSort.clashResultFoundAtValue("2026-11-09 05:39") <
+      clashResultSort.clashResultFoundAtValue("2026-11-17T14:45:00"),
+  );
+  assert.ok(Number.isNaN(clashResultSort.clashResultFoundAtValue("")));
+  assert.equal(clashResultSort.isEmptyClashCell("  "), true);
+  assert.equal(clashResultSort.isEmptyClashCell("—"), true);
+  assert.equal(clashResultSort.isEmptyClashCell("L01"), false);
+
+  // Natural name ordering (Hard clash 1 < Hard clash 2 < Hard clash 10).
+  assert.deepEqual(sort("name", "asc"), ["r2", "r1", "r3"]);
+  assert.deepEqual(sort("name", "desc"), ["r3", "r1", "r2"]);
+  // Status ranks match the matrix columns; equal ranks fall back to the name order.
+  assert.deepEqual(sort("status", "asc"), ["r1", "r2", "r3"]);
+  assert.deepEqual(sort("status", "desc"), ["r3", "r2", "r1"]);
+  assert.deepEqual(sort("level", "asc"), ["r2", "r1", "r3"]);
+  // Blank / placeholder cells always sink to the bottom, in both directions.
+  assert.deepEqual(sort("grid", "asc"), ["r1", "r2", "r3"]);
+  assert.deepEqual(sort("grid", "desc"), ["r2", "r1", "r3"]);
+  assert.deepEqual(sort("assignee", "asc"), ["r2", "r3", "r1"]);
+  assert.deepEqual(sort("assignee", "desc"), ["r3", "r2", "r1"]);
+  // Found dates: oldest first when ascending, newest first when descending.
+  assert.deepEqual(sort("found", "asc"), ["r1", "r2", "r3"]);
+  assert.deepEqual(sort("found", "desc"), ["r2", "r3", "r1"]);
+  // BIM Issue column: linked ids sort naturally, unlinked results sink.
+  const issueIds = new Map([
+    ["r1", "BIM-12"],
+    ["r2", "BIM-2"],
+    ["r3", ""],
+  ]);
+  const issueCtx = { issueId: (row) => issueIds.get(row.id) ?? "" };
+  assert.deepEqual(sort("issue", "asc", issueCtx), ["r2", "r1", "r3"]);
+  assert.deepEqual(sort("issue", "desc", issueCtx), ["r1", "r2", "r3"]);
+  // Proximity sorting (context action) reuses the same state machine as a distance key.
+  const origin = { x: 0, y: 0, z: 0 };
+  assert.deepEqual(sort("distance", "asc", { origin }), ["r1", "r3", "r2"]);
+  assert.deepEqual(sort("distance", "desc", { origin }), ["r3", "r1", "r2"]);
+  assert.equal(clashResultSort.clashResultDistance(rows[2], origin), Number.NaN);
+
+  // No sort state → the imported report order is returned untouched (same instance).
+  assert.equal(clashResultSort.sortClashResults(rows, null), rows);
+  assert.deepEqual(ids(rows), ["r3", "r1", "r2"]);
+
+  // Header click cycle: off → ascending → descending → off, and a new column starts ascending.
+  const first = clashResultSort.nextClashResultSort(null, "found");
+  assert.deepEqual(first, { key: "found", dir: "asc" });
+  const second = clashResultSort.nextClashResultSort(first, "found");
+  assert.deepEqual(second, { key: "found", dir: "desc" });
+  assert.equal(clashResultSort.nextClashResultSort(second, "found"), null);
+  assert.deepEqual(clashResultSort.nextClashResultSort(second, "assignee"), { key: "assignee", dir: "asc" });
 });

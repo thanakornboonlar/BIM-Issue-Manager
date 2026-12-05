@@ -1,0 +1,16 @@
+﻿Updating code graph in . (no LLM needed)...
+[graphify watch] 43 file(s) not classified (no supported extension or shebang), skipped: .env.example, .gitattributes, .gitignore, .graphifyignore, .vercelignore, BIMIssueManager.Revit.addin (+37 more)
+[graphify watch] Incremental: re-extracting 32 of 376 scanned files that changed since the last build.
+  AST cache: 0/32 files served from cache (0%); 32 to extract
+graphify :   warning: 32 .sql file(s) contributed nothing to the graph because a dependency is missing: tree_sitter_sql not installed. 
+Install it with: pip install "graphifyy[sql]" (#1745)
+At line:1 char:112
++ ... Mangement'; graphify update . *> "$env:TEMP\bim-rs-graphify.log"; Wri ...
++                 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : NotSpecified: (  warning: 32 ....y[sql]" (#1745):String) [], RemoteException
+    + FullyQualifiedErrorId : NativeCommandError
+ 
+[graphify watch] No code-graph topology changes detected; outputs left untouched.
+Code graph updated. For doc/paper/image changes run /graphify --update in your AI assistant.
+Tip: set GEMINI_API_KEY or GOOGLE_API_KEY to use Gemini for semantic extraction.
+
