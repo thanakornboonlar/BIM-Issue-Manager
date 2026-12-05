@@ -3453,8 +3453,8 @@ export default function TrackAViewport({
       )}
 
       {/* Model Visibility + Camera Presets Strip */}
-      <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-bim-line bg-white px-3 py-1.5 text-[11px]">
-        <div className="flex flex-wrap items-center gap-1">
+      <div className="flex shrink-0 flex-wrap items-center justify-between gap-x-2 gap-y-1 border-b border-bim-line bg-white px-2 py-1 text-[11px]">
+        <div className="flex min-w-0 max-w-full flex-wrap items-center gap-1">
           {federatedModels.length === 0 && (
             <span className="text-[11px] font-medium text-bim-ink3">
               {isTH ? "ยังไม่มีโมเดล 3D ในอาคารนี้" : "No 3D models in this building"}
@@ -3465,35 +3465,37 @@ export default function TrackAViewport({
             const menuOpen = modelPillMenuId === m.id;
             const isModelLoading = loadingModelId === m.id;
             const isModelFailed = failedModelIds.includes(m.id);
+            const modelLabel = `${m.name} (${[m.discipline || "FEDERATED", m.versionTag].filter(Boolean).join(" · ")})`;
             return (
-              <div key={m.id} data-model-pill-menu="true" className="relative inline-flex items-center">
+              <div key={m.id} data-model-pill-menu="true" className="relative inline-flex min-w-0 max-w-full items-center">
                 <div
-                  className={`inline-flex h-7 items-center rounded-md border transition-colors ${
+                  className={`inline-flex h-6 min-w-0 max-w-full items-stretch rounded ring-1 ring-inset transition-colors ${
                     isModelFailed
-                      ? "border-bim-danger/60 bg-bim-dangerSoft text-bim-danger"
+                      ? "bg-bim-dangerSoft text-bim-danger ring-bim-danger/60"
                       : m.visible
-                        ? "border-bim-success/50 bg-bim-successSoft text-bim-success"
-                        : "border-bim-line bg-bim-surfaceAlt text-bim-ink3"
+                        ? "bg-bim-successSoft text-bim-success ring-bim-success/50"
+                        : "bg-bim-surfaceAlt text-bim-ink3 ring-bim-line"
                   }`}
                 >
-                  <RichTooltip layout="contents" title={`${m.name} (${m.discipline || "FEDERATED"} · ${m.versionTag})`}
+                  <RichTooltip layout="contents" title={modelLabel}
                     description={isTH ? "สลับการแสดงโมเดลนี้ในมุมมอง 3D" : "Toggle this model’s visibility in the viewport."} hint={isTH ? "คลิกชื่อโมเดลอีกครั้งเพื่อกลับสู่สถานะเดิม" : "Click the model name again to restore the previous state."}>
                     <button
                       type="button"
                       onClick={() => onToggleModelVisible(m.id)}
-                      aria-label={`${m.name} (${m.discipline || "FEDERATED"} · ${m.versionTag})`}
-                      className="inline-flex h-full max-w-[195px] cursor-pointer items-center gap-1.5 px-2 text-[11px] font-semibold"
+                      aria-label={modelLabel}
+                      aria-pressed={m.visible}
+                      className="inline-flex min-w-0 max-w-[164px] cursor-pointer items-center gap-1 rounded-sm px-1.5 text-[11px] font-semibold focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-bim-brand/50"
                     >
                       {isModelLoading ? (
-                        <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-bim-brand" strokeWidth={2.1} />
+                        <Loader2 className="h-3 w-3 shrink-0 text-bim-brand motion-safe:animate-spin" strokeWidth={2.1} />
                       ) : m.visible ? (
-                        <Eye className="h-3.5 w-3.5 shrink-0" strokeWidth={1.9} />
+                        <Eye className="h-3 w-3 shrink-0" strokeWidth={1.9} />
                       ) : (
-                        <EyeOff className="h-3.5 w-3.5 shrink-0" strokeWidth={1.9} />
+                        <EyeOff className="h-3 w-3 shrink-0" strokeWidth={1.9} />
                       )}
                       <span className="truncate">{m.name}</span>
                       {m.versionTag && (
-                        <span className="rounded bg-white/80 px-1 font-mono text-[9.5px] font-bold text-bim-ink2">
+                        <span className="shrink-0 rounded bg-white/80 px-0.5 font-mono text-[9.5px] font-bold tabular-nums text-bim-ink2">
                           {m.versionTag}
                         </span>
                       )}
@@ -3509,7 +3511,7 @@ export default function TrackAViewport({
                           retryFailedModels(m.id);
                         }}
                         aria-label={isTH ? `ลองโหลดโมเดล ${m.name} ใหม่` : `Retry loading ${m.name}`}
-                        className="inline-flex h-full cursor-pointer items-center border-l border-current/20 px-1.5 hover:bg-black/5"
+                        className="inline-flex w-6 shrink-0 cursor-pointer items-center justify-center border-l border-current/20 transition-colors hover:bg-black/5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-bim-brand/50"
                       >
                         <RefreshCw className="h-3 w-3 shrink-0" strokeWidth={2.2} />
                       </button>
@@ -3526,7 +3528,9 @@ export default function TrackAViewport({
                           setModelPillMenuId((cur) => (cur === m.id ? null : m.id));
                         }}
                         aria-label={isTH ? `ตัวเลือกโมเดล ${m.name}` : `Model options for ${m.name}`}
-                        className="inline-flex h-full cursor-pointer items-center border-l border-current/20 px-1 hover:bg-black/5"
+                        aria-haspopup="menu"
+                        aria-expanded={menuOpen}
+                        className="inline-flex w-6 shrink-0 cursor-pointer items-center justify-center rounded-r-sm border-l border-current/20 transition-colors hover:bg-black/5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-bim-brand/50"
                       >
                         <MoreVertical className="h-3 w-3 shrink-0" strokeWidth={2} />
                       </button>
@@ -3537,7 +3541,7 @@ export default function TrackAViewport({
                 {menuOpen && canEditPill && (
                   <div
                     role="menu"
-                    className="absolute left-0 top-8 z-40 w-52 overflow-hidden rounded-lg border border-bim-lineStrong bg-bim-surface py-1 text-xs shadow-lg"
+                    className="absolute left-0 top-full z-40 mt-1 w-52 overflow-hidden rounded-lg border border-bim-lineStrong bg-bim-surface py-1 text-xs shadow-lg"
                   >
                     <RichTooltip layout="contents" title={isTH ? "แทนที่โมเดล" : "Replace model"}
                       description={isTH ? "เลือกไฟล์ใหม่เพื่อแทนที่โมเดลนี้" : "Choose a replacement file for this model."}
@@ -3612,7 +3616,7 @@ export default function TrackAViewport({
                 type="button"
                 onClick={() => setHiddenElementKeys([])}
                 aria-label={isTH ? "แสดงชิ้นงานที่ถูกซ่อนทั้งหมด (Esc)" : "Unhide all hidden elements (Esc)"}
-                className="inline-flex h-7 cursor-pointer items-center gap-1 rounded-md border border-bim-warn bg-bim-warnSoft px-2 text-[11px] font-bold text-bim-warn hover:bg-bim-surfaceAlt"
+                className="inline-flex h-6 cursor-pointer items-center gap-1 rounded border border-bim-warn bg-bim-warnSoft px-1.5 text-[11px] font-bold text-bim-warn transition-colors hover:bg-bim-surfaceAlt focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-bim-brand/50"
               >
                 <RotateCcw className="h-3 w-3 shrink-0" strokeWidth={2} />
                 <span>
@@ -3631,7 +3635,7 @@ export default function TrackAViewport({
               <button
                 type="button"
                 onClick={() => handleCameraPreset(preset)}
-                className="h-7 cursor-pointer rounded-md border border-bim-lineStrong bg-bim-surface px-2.5 text-[11px] font-semibold capitalize text-bim-ink2 transition-colors hover:border-bim-brand hover:bg-bim-surfaceAlt hover:text-bim-brandDark"
+                className="h-6 cursor-pointer rounded border border-bim-lineStrong bg-bim-surface px-1.5 text-[11px] font-semibold capitalize text-bim-ink2 transition-colors hover:border-bim-brand hover:bg-bim-surfaceAlt hover:text-bim-brandDark focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-bim-brand/50"
               >
                 {preset}
               </button>
@@ -3643,7 +3647,7 @@ export default function TrackAViewport({
             <button
               type="button"
               onClick={() => setShowOriginCalib(!showOriginCalib)}
-              className={`inline-flex h-7 cursor-pointer items-center gap-1 rounded-md border px-2.5 text-[11px] font-semibold transition-colors ${
+              className={`inline-flex h-6 cursor-pointer items-center gap-1 rounded border px-1.5 text-[11px] font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-bim-brand/50 ${
                 showOriginCalib
                   ? "border-bim-brand bg-bim-brandSoft text-bim-brandDark"
                   : "border-bim-lineStrong bg-bim-surface text-bim-ink2 hover:border-bim-brand hover:bg-bim-surfaceAlt"
@@ -3659,7 +3663,7 @@ export default function TrackAViewport({
             <button
               type="button"
               onClick={handleExportBimfrag}
-              className="inline-flex h-7 cursor-pointer items-center gap-1 rounded-md border border-bim-lineStrong bg-bim-surface px-2.5 text-[11px] font-semibold text-bim-ink2 transition-colors hover:border-bim-brand hover:bg-bim-surfaceAlt hover:text-bim-brandDark"
+              className="inline-flex h-6 cursor-pointer items-center gap-1 rounded border border-bim-lineStrong bg-bim-surface px-1.5 text-[11px] font-semibold text-bim-ink2 transition-colors hover:border-bim-brand hover:bg-bim-surfaceAlt hover:text-bim-brandDark focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-bim-brand/50"
             >
               <Database className="h-3.5 w-3.5 shrink-0" strokeWidth={1.9} />
               <span>Index</span>
