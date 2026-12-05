@@ -1,9 +1,9 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { ClashDetectionWorkspace } from "@/components/ClashDetectionWorkspace";
 import { CreateIssueModal } from "@/components/CreateIssueModal";
-import { assignDisplayIds,type ClashHighlight,type ClashViewportApi } from "@/lib/clash-workspace";
+import { assignDisplayIds, buildMemberPickerOptions, type ClashHighlight, type ClashViewportApi } from "@/lib/clash-workspace";
 import { clashGuard } from "@/lib/clash-dedup";
 import type { BimIssueModel } from "@/lib/types";
 import { issueMediaSource } from "@/lib/issue-media-client";
@@ -50,6 +50,7 @@ export function Building3dWorkspace({ isActive }: { isActive: boolean }) {
     originOffset,
     isImported,
     teamMembers,
+    projectMembers,
     isTH,
     updateBuilding,
     persistBuildingToCloud,
@@ -113,6 +114,20 @@ export function Building3dWorkspace({ isActive }: { isActive: boolean }) {
   const saving=useRef(false);
   const canCreate=!effectiveReadOnly && issueLoadState==="loaded";
   useEffect(()=>{if(!isActive || !canCreate){setDraft(null);setClashOpen(false);setHighlight(null);}},[isActive,canCreate]);
+  const memberPickerOptions = useMemo(
+    () =>
+      buildMemberPickerOptions({
+        projectId: activeProject?.id,
+        projectMembers,
+        teamMembers,
+        existingIssues: issues,
+      }),
+    [activeProject?.id, projectMembers, teamMembers, issues],
+  );
+  const draftPinPoint =
+    draft && draft.issue.pinMetersX != null && draft.issue.pinMetersY != null
+      ? { x: draft.issue.pinMetersX, y: draft.issue.pinMetersY, z: draft.issue.pinMetersZ ?? 2.8 }
+      : null;
   if (!activeProject || !activeBuilding) return null;
   const reviewing=clashOpen && canCreate;
   function exitClash(){setClashOpen(false);setHighlight(null);}
@@ -135,6 +150,14 @@ export function Building3dWorkspace({ isActive }: { isActive: boolean }) {
       updateBuilding(activeProject.id,activeBuilding.id,b=>({...b,issues:[...b.issues,...created]}));
       await pushWebUpdatesToCloud(activeProject,{...activeBuilding,issues:next},undefined,{changedIssueIds:created.map(d=>d.id),throwOnError:true});
       setDraft(null);
+      if (created.length === 1 && created[0].sourceType === "Manual") {
+        setSelectedIssueId(created[0].id);
+        showActionToast(
+          isTH
+            ? `บันทึกประเด็น ${created[0].displayId} พร้อมหมุด 3D แล้ว`
+            : `Saved ${created[0].displayId} with 3D pin`,
+        );
+      }
     } finally {saving.current=false;}
   }
   return (
@@ -416,6 +439,7 @@ export function Building3dWorkspace({ isActive }: { isActive: boolean }) {
         <div className={reviewing&&!testId?"hidden":"flex min-h-0 min-w-0 flex-col lg:h-full"}>
         <TrackAViewport
           clashApiRef={api} activeClashHighlight={reviewing?highlight:null}
+          draftPinPoint={draftPinPoint}
           onPinDraft={canCreate?issue=>setDraft({issue}):undefined}
           onClashToggle={canCreate?()=>{if(reviewing)exitClash();else setClashOpen(true);}:undefined} clashOpen={reviewing}
           isActive={isActive && !(reviewing&&!testId)}
@@ -468,7 +492,19 @@ export function Building3dWorkspace({ isActive }: { isActive: boolean }) {
         />
 
         </div>
-        {draft && canCreate && isActive && <CreateIssueModal key={draft.issue.id} lang={lang} draft={draft.issue} penetration={draft.penetration} alternateSnapshot={draft.alternateSnapshot} onCancel={()=>setDraft(null)} onSave={issue=>saveIssues([issue],draft.confirmedDeletion)}/>}
+        {draft && canCreate && isActive && (
+          <CreateIssueModal
+            key={draft.issue.id}
+            lang={lang}
+            draft={draft.issue}
+            penetration={draft.penetration}
+            alternateSnapshot={draft.alternateSnapshot}
+            memberOptions={memberPickerOptions}
+            rootCauseOptions={rootCauseOptions}
+            onCancel={()=>setDraft(null)}
+            onSave={issue=>saveIssues([issue],draft.confirmedDeletion)}
+          />
+        )}
         {/* RIGHT DRAWER: ISSUE DETAIL ONLY */}
         <aside style={reviewing?{display:"none"}:undefined} className="flex flex-col overflow-hidden rounded-lg border border-bim-line bg-bim-surface lg:h-full">
           <div className="flex shrink-0 items-center justify-between border-b border-bim-line bg-bim-surfaceAlt px-3 py-2.5">

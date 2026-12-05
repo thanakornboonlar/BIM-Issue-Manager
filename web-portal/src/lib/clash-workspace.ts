@@ -1,6 +1,7 @@
+import type { ProjectMemberRecord } from "./auth-rbac";
 import type { GeometryContext } from "./clash-geometry";
 import type { Point, ClashResult } from "./clash-xml-parser";
-import type { BimIssueModel, IssueCameraPose } from "./types";
+import type { BimIssueModel, IssueCameraPose, TeamMemberModel } from "./types";
 export interface ClashHighlight {
   row: ClashResult;
   members?: ClashResult[];
@@ -81,4 +82,80 @@ export function assignDisplayIds(existing: BimIssueModel[], drafts: BimIssueMode
     createdBy: actor,
     updatedBy: actor,
   }));
+}
+
+export interface MemberPickerOption {
+  value: string;
+  label: string;
+  badge?: string;
+  email?: string;
+}
+
+export function buildMemberPickerOptions({
+  projectId,
+  projectMembers,
+  teamMembers,
+  existingIssues,
+}: {
+  projectId?: string | null;
+  projectMembers?: ProjectMemberRecord[];
+  teamMembers?: TeamMemberModel[];
+  existingIssues?: Array<Pick<BimIssueModel, "assignee" | "watchers">>;
+}): MemberPickerOption[] {
+  const byKey = new Map<string, MemberPickerOption>();
+
+  for (const member of projectMembers ?? []) {
+    if (projectId && member.projectId !== projectId) continue;
+    if (member.isSuspended || member.accountSuspended) continue;
+    const name = (member.displayName || member.email || "").trim();
+    if (!name) continue;
+    const key = name.toLowerCase();
+    const badge = member.directoryRole?.trim() || member.role;
+    if (!byKey.has(key)) {
+      byKey.set(key, {
+        value: name,
+        label: name,
+        badge: badge || undefined,
+        email: member.email?.trim() || undefined,
+      });
+    }
+  }
+
+  for (const member of teamMembers ?? []) {
+    const name = (member.displayName || member.email || "").trim();
+    if (!name) continue;
+    const key = name.toLowerCase();
+    const badge =
+      [member.disciplineCode?.trim(), member.role?.trim() || member.department?.trim()]
+        .filter(Boolean)
+        .join(" · ") || (member.isAdmin ? "Admin" : "");
+    const existing = byKey.get(key);
+    if (existing) {
+      if (!existing.badge && badge) existing.badge = badge;
+      if (!existing.email && member.email?.trim()) existing.email = member.email.trim();
+    } else {
+      byKey.set(key, {
+        value: name,
+        label: name,
+        badge: badge || undefined,
+        email: member.email?.trim() || undefined,
+      });
+    }
+  }
+
+  for (const issue of existingIssues ?? []) {
+    const candidates = [issue.assignee, ...(issue.watchers ?? [])];
+    for (const raw of candidates) {
+      const name = raw?.trim();
+      if (!name) continue;
+      const key = name.toLowerCase();
+      if (!byKey.has(key)) {
+        byKey.set(key, { value: name, label: name });
+      }
+    }
+  }
+
+  return Array.from(byKey.values()).sort((a, b) =>
+    a.label.localeCompare(b.label, undefined, { sensitivity: "base" }),
+  );
 }

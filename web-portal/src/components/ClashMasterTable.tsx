@@ -321,24 +321,24 @@ export function ClashMasterTable({
           ))}
         </div>
       </div>
-      <div className="overflow-auto rounded border border-slate-200">
-        <table className="w-full border-collapse text-left text-xs">
-          <thead className="sticky top-0 bg-slate-100 text-[11px] font-bold text-slate-700">
+      <div className="min-h-0 flex-1 overflow-auto rounded border border-slate-200">
+        <table className="w-full border-separate border-spacing-0 text-left text-xs">
+          <thead className="sticky top-0 z-20 bg-slate-100 text-[11px] font-bold text-slate-700">
             <tr>
-              <th className="p-1.5"></th>
-              <th className="p-1.5">{th ? "ชุดทดสอบ" : "Test"}</th>
-              <th className="p-1.5">{th ? "สถานะ" : "Status"}</th>
-              <th className="p-1.5">{th ? "ความสำคัญ" : "Priority"}</th>
-              <th className="p-1.5 text-right">Σ</th>
+              <th className="sticky top-0 z-20 whitespace-nowrap border-b border-slate-200 bg-slate-100 p-1.5"></th>
+              <th className="sticky top-0 z-20 whitespace-nowrap border-b border-slate-200 bg-slate-100 p-1.5">{th ? "ชุดทดสอบ" : "Test"}</th>
+              <th className="sticky top-0 z-20 whitespace-nowrap border-b border-slate-200 bg-slate-100 p-1.5">{th ? "สถานะ" : "Status"}</th>
+              <th className="sticky top-0 z-20 whitespace-nowrap border-b border-slate-200 bg-slate-100 p-1.5">{th ? "ความสำคัญ" : "Priority"}</th>
+              <th className="sticky top-0 z-20 whitespace-nowrap border-b border-slate-200 bg-slate-100 p-1.5 text-right">Σ</th>
               {clashStatuses.map((s, i) => (
-                <th className="p-1.5 text-right" key={s}>
+                <th className="sticky top-0 z-20 whitespace-nowrap border-b border-slate-200 bg-slate-100 p-1.5 text-right" key={s}>
                   <span className="inline-flex items-center gap-1">
                     <span className="inline-block h-2.5 w-1 rounded" style={{ backgroundColor: statusAccents[i] }} />
                     {tr(lang, statusLabels[s])}
                   </span>
                 </th>
               ))}
-              <th className="p-1.5 text-right">Issues</th>
+              <th className="sticky top-0 z-20 whitespace-nowrap border-b border-slate-200 bg-slate-100 p-1.5 text-right">Issues</th>
             </tr>
           </thead>
           <tbody>
@@ -356,7 +356,7 @@ export function ClashMasterTable({
               return (
                 <tr
                   key={t.guid}
-                  className="cursor-pointer border-t border-slate-200 hover:bg-sky-50"
+                  className="cursor-pointer hover:bg-sky-50 [&>td]:border-t [&>td]:border-slate-200"
                   onClick={() => onOpen(t.guid)}
                 >
                   <td className="p-1.5" onClick={(e) => e.stopPropagation()}>

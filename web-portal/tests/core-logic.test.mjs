@@ -4913,3 +4913,90 @@ test("Cloud clash report R2 keys, receipts, ZIP packaging, and persistence survi
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 });
+
+test("buildMemberPickerOptions merges active project members, team directory, and DB assignees/watchers", () => {
+  const options = clashIssues.buildMemberPickerOptions({
+    projectId: "proj-1",
+    projectMembers: [
+      {
+        id: "pm-1",
+        projectId: "proj-1",
+        email: "somchai@bim.co",
+        displayName: "Somchai",
+        directoryRole: "BIM Lead",
+        providerHint: "google",
+        role: "Admin",
+        status: "Active",
+      },
+      {
+        id: "pm-2",
+        projectId: "proj-1",
+        email: "suspended@bim.co",
+        displayName: "SuspendedUser",
+        providerHint: "google",
+        role: "Editor",
+        status: "Active",
+        isSuspended: true,
+      },
+      {
+        id: "pm-3",
+        projectId: "proj-1",
+        email: "acct-suspended@bim.co",
+        displayName: "AcctSuspended",
+        providerHint: "google",
+        role: "Viewer",
+        status: "Active",
+        accountSuspended: true,
+      },
+      {
+        id: "pm-other",
+        projectId: "proj-2",
+        email: "other@bim.co",
+        displayName: "OtherProjectMember",
+        providerHint: "google",
+        role: "Editor",
+        status: "Active",
+      },
+    ],
+    teamMembers: [
+      {
+        displayName: "somchai",
+        email: "somchai@bim.co",
+        role: "Coordinator",
+        department: "BIM",
+        disciplineCode: "BIM",
+        isAdmin: true,
+      },
+      {
+        displayName: "Ananda",
+        email: "ananda@bim.co",
+        role: "MEP Engineer",
+        department: "MEP",
+        disciplineCode: "MEP",
+        isAdmin: false,
+      },
+    ],
+    existingIssues: [
+      {
+        assignee: "Wipa",
+        watchers: ["Somchai", "Ananda", "Kanya", "  "],
+      },
+      {
+        assignee: "wipa",
+        watchers: [],
+      },
+    ],
+  });
+
+  assert.deepEqual(
+    options.map((o) => o.label),
+    ["Ananda", "Kanya", "Somchai", "Wipa"],
+  );
+  const somchai = options.find((o) => o.label === "Somchai");
+  assert.equal(somchai?.badge, "BIM Lead");
+  assert.equal(somchai?.email, "somchai@bim.co");
+  const ananda = options.find((o) => o.label === "Ananda");
+  assert.equal(ananda?.badge, "MEP · MEP Engineer");
+  const kanya = options.find((o) => o.label === "Kanya");
+  assert.equal(kanya?.badge, undefined);
+});

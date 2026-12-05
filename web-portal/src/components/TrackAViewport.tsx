@@ -92,6 +92,7 @@ import { ClashButton } from "./ClashControls";
 interface TrackAViewportProps {
   clashApiRef?: React.RefObject<ClashViewportApi | null>;
   activeClashHighlight?: ClashHighlight | null;
+  draftPinPoint?: Point | null;
   onPinDraft?: (issue:BimIssueModel)=>void;
   onClashToggle?: ()=>void;
   clashOpen?: boolean;
@@ -181,7 +182,7 @@ export default function TrackAViewport({
   lang,
   isReadOnly,
   isActive = true,
-  clashApiRef, activeClashHighlight, onPinDraft, onClashToggle, clashOpen,
+  clashApiRef, activeClashHighlight, draftPinPoint, onPinDraft, onClashToggle, clashOpen,
   canManageModels,
   canCaptureAfter,
   issues,
@@ -206,12 +207,17 @@ export default function TrackAViewport({
   const isTH = lang === "th";
   const [pinPlacementActive,setPinPlacementActive]=useState(false);
   const [hoverPin,setHoverPin]=useState<Point|null>(null);
+  const [hoverPinScreen,setHoverPinScreen]=useState<{x:number;y:number}|null>(null);
   const [pinError,setPinError]=useState("");
   const placing=pinPlacementActive && isActive && !isReadOnly && Boolean(onPinDraft);
   useEffect(()=>{if(!isActive || isReadOnly)setPinPlacementActive(false);},[isActive,isReadOnly]);
   useEffect(()=>{
-    if(!placing)return;
-    const cancel=(e:KeyboardEvent)=>{if(e.key==="Escape"){setPinPlacementActive(false);setHoverPin(null);}};
+    if(!placing){
+      setHoverPin(null);
+      setHoverPinScreen(null);
+      return;
+    }
+    const cancel=(e:KeyboardEvent)=>{if(e.key==="Escape"){setPinPlacementActive(false);setHoverPin(null);setHoverPinScreen(null);}};
     window.addEventListener("keydown",cancel);return ()=>window.removeEventListener("keydown",cancel);
   },[placing]);
   const allowManageModels = canManageModels ?? !isReadOnly;
@@ -229,6 +235,7 @@ export default function TrackAViewport({
   const clashSideAMatRef = useRef<THREE.MeshLambertMaterial | null>(null);
   const clashSideBMatRef = useRef<THREE.MeshLambertMaterial | null>(null);
   const clashMarkerMatRef = useRef<THREE.MeshBasicMaterial | null>(null);
+  const previewPinMeshRef = useRef<THREE.Mesh | null>(null);
   const sectionHelperRef = useRef<THREE.Box3Helper | null>(null);
   const sectionFaceHighlightRef = useRef<THREE.Mesh | null>(null);
   const clipPlanesRef = useRef<THREE.Plane[]>([]);
@@ -238,6 +245,7 @@ export default function TrackAViewport({
   const pausedAtRef = useRef<number | null>(null);
   const needsRenderRef = useRef<boolean>(true);
   const pinElsRef = useRef<Map<string, HTMLButtonElement>>(new Map());
+  const draftPinElRef = useRef<HTMLDivElement | null>(null);
   const sectionHandleElsRef = useRef<Map<SectionBoxFace, HTMLButtonElement>>(new Map());
   const sectionHandleProjRef = useRef<
     Map<SectionBoxFace, { snx: number; sny: number; pixelsPerMeter: number }>
@@ -342,6 +350,8 @@ export default function TrackAViewport({
   issuesRef.current = issues;
   const originRef = useRef(originOffset);
   originRef.current = originOffset;
+  const draftPinPointRef = useRef<Point | null>(draftPinPoint ?? null);
+  draftPinPointRef.current = draftPinPoint ?? null;
   const pickedElementRef = useRef<IfcElementIndexEntry | null>(null);
   pickedElementRef.current = pickedElement;
   const contextMenuRef = useRef<ViewportContextMenu | null>(null);
@@ -895,6 +905,24 @@ export default function TrackAViewport({
       el.style.display = "";
       el.style.transform = `translate3d(${x.toFixed(1)}px, ${y.toFixed(1)}px, 0) translate(-50%, -100%)`;
     }
+    const draftEl = draftPinElRef.current;
+    const draftPt = draftPinPointRef.current;
+    if (draftEl) {
+      if (!draftPt) {
+        draftEl.style.display = "none";
+      } else {
+        const p3 = toScenePoint(draftPt, originRef.current);
+        projVec.set(p3.x, p3.y, p3.z).project(cam);
+        if (projVec.z < -1 || projVec.z > 1) {
+          draftEl.style.display = "none";
+        } else {
+          const dx = (projVec.x * 0.5 + 0.5) * width;
+          const dy = (-projVec.y * 0.5 + 0.5) * height;
+          draftEl.style.display = "";
+          draftEl.style.transform = `translate3d(${dx.toFixed(1)}px, ${dy.toFixed(1)}px, 0) translate(-50%, -100%)`;
+        }
+      }
+    }
     projectSectionHandlesToScreen();
   }, [projectSectionHandlesToScreen, toScenePoint]);
 
@@ -1174,6 +1202,20 @@ export default function TrackAViewport({
     });
     clashMarkerMatRef.current = clashMarkerMat;
 
+    const previewPinGeom = new THREE.SphereGeometry(0.14, 16, 16);
+    const previewPinMat = new THREE.MeshBasicMaterial({
+      color: 0x0369a1,
+      depthTest: false,
+      transparent: true,
+      opacity: 0.92,
+    });
+    const previewPinMesh = new THREE.Mesh(previewPinGeom, previewPinMat);
+    previewPinMesh.name = "bim-pin-preview";
+    previewPinMesh.renderOrder = 6;
+    previewPinMesh.visible = false;
+    scene.add(previewPinMesh);
+    previewPinMeshRef.current = previewPinMesh;
+
     setElementIndex([]);
     needsRenderRef.current = true;
 
@@ -1262,6 +1304,11 @@ export default function TrackAViewport({
         const s = Math.max(0.5, Math.min(4.0, dist * 0.065));
         pivotMarkerRef.current.scale.setScalar(s);
       }
+      if (previewPinMeshRef.current?.visible) {
+        const dist = camera.position.distanceTo(previewPinMeshRef.current.position);
+        const s = Math.max(0.45, Math.min(3.5, dist * 0.045));
+        previewPinMeshRef.current.scale.setScalar(s);
+      }
 
       camera.updateMatrixWorld();
       if (viewCubeTransformRef.current) {
@@ -1299,6 +1346,12 @@ export default function TrackAViewport({
       clashSideAMat.dispose();
       clashSideBMat.dispose();
       clashMarkerMat.dispose();
+      if (previewPinMeshRef.current) {
+        scene.remove(previewPinMeshRef.current);
+        previewPinMeshRef.current.geometry.dispose();
+        (previewPinMeshRef.current.material as THREE.Material).dispose();
+        previewPinMeshRef.current = null;
+      }
       if (sectionFaceHighlightRef.current) {
         scene.remove(sectionFaceHighlightRef.current);
         sectionFaceHighlightRef.current.geometry.dispose();
@@ -2917,6 +2970,18 @@ export default function TrackAViewport({
       upX:up.x,upY:up.y,upZ:up.z,sectionBox:box?{minX:bounds.min.x,minY:bounds.min.y,minZ:bounds.min.z,maxX:bounds.max.x,maxY:bounds.max.y,maxZ:bounds.max.z}:undefined}};
   };
   React.useImperativeHandle(clashApiRef,()=>({getLoadedBatchesForClash,focusClashPoint,captureCurrentViewportDataUrl}));
+  useEffect(() => {
+    const mesh = previewPinMeshRef.current;
+    if (!mesh) return;
+    if (draftPinPoint) {
+      const p3 = toScenePoint(draftPinPoint, originOffset);
+      mesh.position.set(p3.x, p3.y, p3.z);
+      mesh.visible = true;
+    } else if (!placing) {
+      mesh.visible = false;
+    }
+    requestRender();
+  }, [draftPinPoint, originOffset, placing, requestRender, toScenePoint]);
   const handleCanvasClick = (e: React.MouseEvent<HTMLDivElement>) => {
     if (e.button !== 0) return;
 
@@ -2946,9 +3011,12 @@ export default function TrackAViewport({
         const {level,gridLocation}=spatialLocation(point,ifcStoreys,ifcGridAxes);
         const elementId=Number(picked.revitElementId)||picked.expressId;
         const model=federatedModels.find(m=>m.id===picked.modelId)?.name ?? picked.modelId;
+        if (previewPinMeshRef.current) {
+          previewPinMeshRef.current.visible = false;
+        }
         onPinDraft(newSpatialIssue(point,captureCurrentViewportDataUrl(),{title:picked.name || "3D Pin",level,location:gridLocation,sourceType:"Manual",
           sourceReference:"manual:pin:"+makeElementKey(picked.modelId,picked.expressId),elementRefs:[{role:"Primary",model,elementId}]}));
-        setPinPlacementActive(false);setHoverPin(null);
+        setPinPlacementActive(false);setHoverPin(null);setHoverPinScreen(null);
       }catch(err){setPinError(String(err));}
       return;
     }
@@ -3033,8 +3101,41 @@ export default function TrackAViewport({
             <Box className="h-4 w-4 text-bim-brand" strokeWidth={2} />
             <span>{isTH ? "โมเดล 3D" : "3D View"}</span>
           </span>
-          {onPinDraft && !isReadOnly && <ClashButton lang={lang} label={["+ Pin Issue","+ ปักหมุดประเด็น"]} description={["Pick a model surface for the Before snapshot.","เลือกผิวชิ้นงานเพื่อบันทึกภาพก่อนแก้ไข"]} active={placing} onClick={()=>{setPinError("");setPinPlacementActive(!placing);}}><MapPin size={14}/></ClashButton>}
-          {onClashToggle && !isReadOnly && <ClashButton lang={lang} label={["Clash Detection","ตรวจ Clash"]} description={["Inspect test definitions and clash reports.","ตรวจชุดทดสอบและรายงานการชน"]} active={clashOpen} onClick={onClashToggle}><Layers size={14}/></ClashButton>}
+          {onPinDraft && !isReadOnly && (
+            <ClashButton
+              lang={lang}
+              label={["+ Pin Issue", "+ ปักหมุดประเด็น"]}
+              description={["Pick a model surface for the Before snapshot.", "เลือกผิวชิ้นงานเพื่อบันทึกภาพก่อนแก้ไข"]}
+              hint={[
+                "Click a surface in 3D, or press Esc / right-click to cancel.",
+                "คลิกผิวโมเดลเพื่อวางหมุด หรือกด Esc / คลิกขวาเพื่อยกเลิก",
+              ]}
+              active={placing}
+              onClick={() => {
+                setPinError("");
+                setHoverPin(null);
+                setHoverPinScreen(null);
+                setPinPlacementActive(!placing);
+              }}
+            >
+              <MapPin size={14} />
+            </ClashButton>
+          )}
+          {onClashToggle && !isReadOnly && (
+            <ClashButton
+              lang={lang}
+              label={["Clash Detection", "ตรวจ Clash"]}
+              description={["Inspect test definitions and clash reports.", "ตรวจชุดทดสอบและรายงานการชน"]}
+              hint={[
+                "Compare model layers, import XML reports, or highlight clashes in 3D.",
+                "เทียบชั้นโมเดล นำเข้า XML หรือไฮไลต์ตำแหน่งชนกันใน 3D",
+              ]}
+              active={clashOpen}
+              onClick={onClashToggle}
+            >
+              <Layers size={14} />
+            </ClashButton>
+          )}
           {loadingMsg && (
             <span className="rounded-full bg-bim-brandSoft px-2 py-0.5 text-[10px] font-bold text-bim-brandDark">
               {loadingMsg}
@@ -3555,12 +3656,70 @@ export default function TrackAViewport({
         <div
           ref={mountRef}
           onClick={handleCanvasClick}
-          onContextMenuCapture={e=>{if(placing){e.preventDefault();e.stopPropagation();setPinPlacementActive(false);setHoverPin(null);}}}
-          onPointerMove={placing ? e=>{const h=raycastSurfaceAtClient(e.clientX,e.clientY);setHoverPin(h?fromScenePoint(h.point,originOffset):null);if(h)selectHitObject(h);else setPickedElement(null);} : undefined}
+          onContextMenuCapture={(e) => {
+            if (placing) {
+              e.preventDefault();
+              e.stopPropagation();
+              setPinPlacementActive(false);
+              setHoverPin(null);
+              setHoverPinScreen(null);
+            }
+          }}
+          onPointerMove={
+            placing
+              ? (e) => {
+                  const h = raycastSurfaceAtClient(e.clientX, e.clientY);
+                  const rect = mountRef.current?.getBoundingClientRect();
+                  if (h && rect) {
+                    setHoverPin(fromScenePoint(h.point, originOffset));
+                    setHoverPinScreen({ x: e.clientX - rect.left, y: e.clientY - rect.top });
+                    if (previewPinMeshRef.current) {
+                      previewPinMeshRef.current.position.copy(h.point);
+                      previewPinMeshRef.current.visible = true;
+                      requestRender();
+                    }
+                    selectHitObject(h);
+                  } else {
+                    setHoverPin(null);
+                    setHoverPinScreen(null);
+                    if (previewPinMeshRef.current && !draftPinPointRef.current) {
+                      previewPinMeshRef.current.visible = false;
+                      requestRender();
+                    }
+                    setPickedElement(null);
+                  }
+                }
+              : undefined
+          }
+          onPointerLeave={
+            placing
+              ? () => {
+                  setHoverPin(null);
+                  setHoverPinScreen(null);
+                  if (previewPinMeshRef.current && !draftPinPointRef.current) {
+                    previewPinMeshRef.current.visible = false;
+                    requestRender();
+                  }
+                }
+              : undefined
+          }
           className={`h-full w-full ${placing || measureOn ? "cursor-crosshair" : "cursor-default"}`}
         />
 
-        {placing && <div className="pointer-events-none absolute left-2 top-2 rounded bg-white/90 p-2 text-xs">{isTH?"คลิกผิวโมเดลเพื่อวางหมุด · Esc หรือคลิกขวาเพื่อยกเลิก":"Click a surface to place a pin · Esc or right-click to cancel"} {hoverPin && Object.values(hoverPin).map(n=>n.toFixed(3)).join(", ")}</div>}
+        {placing && hoverPinScreen && (
+          <div
+            className="pointer-events-none absolute z-20 -translate-x-1/2 -translate-y-full"
+            style={{ left: `${hoverPinScreen.x}px`, top: `${hoverPinScreen.y}px` }}
+          >
+            <div className="flex flex-col items-center">
+              <div className="rounded-full border-2 border-white bg-[#0369A1] p-1 text-white shadow-md">
+                <MapPin className="h-4 w-4" strokeWidth={2.2} />
+              </div>
+              <span className="mt-0.5 h-2 w-2 rounded-full border border-white bg-[#0369A1] shadow" />
+            </div>
+          </div>
+        )}
+        {placing && <div className="pointer-events-none absolute left-2 top-2 rounded border border-slate-200 bg-white/95 px-2.5 py-1.5 text-xs font-medium text-slate-700 shadow-sm backdrop-blur-sm">{isTH?"คลิกผิวโมเดลเพื่อวางหมุด · Esc หรือคลิกขวาเพื่อยกเลิก":"Click a surface to place a pin · Esc or right-click to cancel"} {hoverPin && <span className="ml-1 font-mono text-[11px] tabular-nums text-sky-700">{Object.values(hoverPin).map(n=>n.toFixed(3)).join(", ")} m</span>}</div>}
         {pinError && <p role="alert" className="absolute bottom-1 bg-white">{pinError}</p>}
         {activeClashHighlight && (
           <div className="pointer-events-none absolute bottom-3 left-3 z-30 inline-flex flex-wrap items-center gap-2.5 rounded-full border border-bim-lineStrong bg-white/90 px-3 py-1 text-[11px] font-bold text-bim-ink shadow-sm backdrop-blur-md">
@@ -3609,6 +3768,16 @@ export default function TrackAViewport({
             </button>
           );
         })}
+        {draftPinPoint && (
+          <div
+            ref={draftPinElRef}
+            style={{ left: 0, top: 0, display: "none" }}
+            className="pointer-events-none absolute z-20 inline-flex items-center gap-1 rounded-full border-2 border-white bg-[#0369A1] px-2 py-0.5 text-[10px] font-bold text-white shadow-lg ring-2 ring-[#0369A1]/40"
+          >
+            <MapPin className="h-3 w-3 shrink-0" />
+            <span>NEW</span>
+          </div>
+        )}
 
         {sectionBoxOn && showSectionHandles &&
           SECTION_BOX_FACES.map((face) => {

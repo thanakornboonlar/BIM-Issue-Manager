@@ -293,8 +293,8 @@ export function ClashDrillDownSplitView({
         </ClashButton>
       </div>
       <div className="min-h-20 flex-1 overflow-auto">
-        <table className="w-full whitespace-nowrap text-left">
-          <thead>
+        <table className="w-full border-separate border-spacing-0 whitespace-nowrap text-left">
+          <thead className="sticky top-0 z-20 bg-slate-100 text-[11px] font-bold text-slate-700">
             <tr>
               {[
                 "",
@@ -308,7 +308,7 @@ export function ClashDrillDownSplitView({
                 "BIM Issue",
                 "",
               ].map((v, i) => (
-                <th className="p-1" key={i}>
+                <th className="sticky top-0 z-20 border-b border-slate-200 bg-slate-100 px-1.5 py-1.5" key={i}>
                   {v}
                 </th>
               ))}
@@ -407,7 +407,7 @@ export function ClashDrillDownSplitView({
                     return (
                       <tr
                         key={r.id}
-                        className={"cursor-pointer border-t " + (current?.id === r.id ? "bg-sky-50" : "")}
+                        className={"cursor-pointer [&>td]:border-t [&>td]:border-slate-200 " + (current?.id === r.id ? "bg-sky-50" : "")}
                         onClick={() => onSelect(r)}
                         onContextMenu={(e) => open(e, { row: r })}
                       >

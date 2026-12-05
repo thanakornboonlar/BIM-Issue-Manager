@@ -31,6 +31,7 @@ export function ClashButton({
   lang,
   label,
   description,
+  hint,
   active,
   children,
   ...props
@@ -38,10 +39,11 @@ export function ClashButton({
   lang: Language;
   label: Label;
   description: Label;
+  hint?: Label;
   active?: boolean;
 }) {
   return (
-    <ClashTip {...{ lang, label, description }}>
+    <ClashTip {...{ lang, label, description, hint }}>
       <button
         type="button"
         {...props}
