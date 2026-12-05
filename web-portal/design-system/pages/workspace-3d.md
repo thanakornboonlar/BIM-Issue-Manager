@@ -33,3 +33,13 @@
      - `Issue No.` default = **descending** (`ISSUE-006 → … → ISSUE-002`, digit-aware so `ISSUE-10` sorts above `ISSUE-9`); the arrow flips to ascending on click. Switching the field re-applies that field's natural direction (`Due Date` → asc, `Updated` / `Priority` → desc).
      - Blank `Due Date` / `Updated` cells always sink to the bottom in both directions, and descending never reverses equally-ranked rows (tie-break: issue no. → newest `updatedAt` → id).
      - The button carries a bilingual `EN/TH` `<RichTooltip />` (title + description + 💡 hint) and an `aria-label` such as `ทิศทางการเรียง: มาก → น้อย`.
+
+## Right Issue Detail Drawer — `ElementRefsCard` (`ชิ้นงานที่เกี่ยวข้อง`)
+
+- **Compact single row (`h-8` / `32px`, replaces the old ≈`76px` 2-row block):** `Link2` icon + `ชิ้นงาน / Elements` label + total-count pill (`bg-bim-infoSoft text-bim-info`, `tabular-nums`) + `· N โมเดล / models` meta + model chips + two `h-7 w-7` icon buttons.
+- **Model chips (`AR 1`, `EE 2`):** discipline badge (`BADGE_STYLE`: AR = `brandSoft/brandDark`, MEP/EE = `infoSoft/info`, ST = `warnSoft/warn`, default = `neutralSoft/ink2`) + element count. Max `3` chips, then a dashed `+N` chip; clicking a chip expands the panel and scopes the filter to that model.
+- **Icon actions:** `Copy` (all IDs for Revit → Select by ID, swaps to `Check` on `success` colours for `2s`) and `ChevronDown` (`aria-expanded`, rotates `180°` when open) — `lucide-react` `14px` / `strokeWidth 1.9`, never emoji.
+- **Expanded panel (`border-t border-bim-line bg-bim-surface p-2`):** `h-7` filter input (only when `>3` IDs; matches `#ID` or model name, with a `ล้าง / Clear` shortcut), per-model cards (`bg-bim-rowAlt`: badge + truncated filename + `(n)` + per-model copy `h-6 w-6`), and `#ID` chips (`bg-bim-infoSoft text-bim-info font-mono tabular-nums`; hover fills `bim-info`; click = zoom in 3D + copy).
+- **Tooltips & a11y:** every chip/button carries a bilingual `<RichTooltip />`, `aria-label` mirrors the action, focus uses `focus-visible:ring-2 ring-bim-brand/40`, all controls are `cursor-pointer transition-colors duration-150`.
+- **Mockup reference:** `web-portal/design-system/mockups/element-refs-card-mockup.html` (variants A / B / C — **A** is implemented).
+

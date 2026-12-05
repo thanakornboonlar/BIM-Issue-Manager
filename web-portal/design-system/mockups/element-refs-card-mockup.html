@@ -1,0 +1,460 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>ElementRefsCard — Compact Mockup (A/B/C)</title>
+<style>
+  /* ============================================================
+     Design tokens — web-portal/design-system/MASTER.md (Option B)
+     ============================================================ */
+  :root{
+    --canvas:#F8FAFC; --surface:#FFFFFF; --surfaceAlt:#F1F5F9; --rowAlt:#F8FAFC;
+    --line:#E2E8F0; --lineStrong:#CBD5E1;
+    --ink:#0F172A; --ink2:#334155; --ink3:#64748B;
+    --brand:#0369A1; --brandDark:#075985; --brandSoft:#E0F2FE;
+    --info:#0E7490; --infoSoft:#ECFEFF;
+    --warn:#B45309; --warnSoft:#FFFBEB;
+    --success:#15803D; --successSoft:#F0FDF4;
+    --danger:#DC2626;
+    --font:"Plus Jakarta Sans","Noto Sans Thai","Segoe UI",system-ui,sans-serif;
+    --mono:"JetBrains Mono",ui-monospace,Consolas,monospace;
+  }
+  *{box-sizing:border-box}
+  body{
+    margin:0; padding:28px 24px 56px; background:var(--canvas); color:var(--ink);
+    font-family:var(--font); font-size:13px; line-height:1.5;
+  }
+  h1{font-size:18px; font-weight:800; margin:0 0 4px}
+  h2{font-size:14px; font-weight:800; margin:26px 0 10px; display:flex; align-items:center; gap:8px}
+  .tag{font-size:10px; font-weight:800; letter-spacing:.04em; text-transform:uppercase;
+       padding:2px 7px; border-radius:999px; background:var(--brandSoft); color:var(--brandDark)}
+  .tag.bad{background:#FEF2F2;color:var(--danger)}
+  .tag.ok{background:var(--successSoft);color:var(--success)}
+  .sub{font-size:12px; color:var(--ink3); margin:0 0 18px; max-width:900px}
+  .row{display:flex; flex-wrap:wrap; gap:22px; align-items:flex-start}
+  .col{display:flex; flex-direction:column; gap:8px}
+  .col-cap{font-size:10px; font-weight:800; letter-spacing:.06em; text-transform:uppercase; color:var(--ink3)}
+  .drawer{width:360px; background:var(--surface); border:1px solid var(--line);
+          border-radius:10px; padding:10px; box-shadow:0 1px 2px rgba(15,23,42,.05)}
+  .narrow{width:320px; background:var(--surface); border:1px solid var(--line);
+          border-radius:10px; padding:10px; box-shadow:0 1px 2px rgba(15,23,42,.05)}
+  .notes{background:var(--surface); border:1px solid var(--line); border-radius:10px;
+         padding:14px 16px; max-width:920px}
+  .notes ul{margin:6px 0 0; padding-left:18px}
+  .notes li{margin:3px 0; font-size:12px; color:var(--ink2)}
+  .notes code{font-family:var(--mono); font-size:11px; background:var(--surfaceAlt);
+              border:1px solid var(--line); border-radius:4px; padding:0 4px}
+  .langbar{display:flex; gap:6px; margin:0 0 14px}
+  .langbar button{
+    height:28px; padding:0 12px; border-radius:999px; cursor:pointer;
+    border:1px solid var(--lineStrong); background:var(--surface); color:var(--ink2);
+    font:700 11px var(--font);
+  }
+  .langbar button[aria-pressed="true"]{background:var(--brandSoft); border-color:var(--brand); color:var(--brandDark)}
+
+  /* ============================================================
+     Shared card primitives (h-7 / h-8 scale, 1px crisp borders)
+     ============================================================ */
+  .erf{border-radius:10px; border:1px solid var(--lineStrong); background:var(--surfaceAlt); overflow:hidden}
+  .mono{font-family:var(--mono); font-variant-numeric:tabular-nums}
+  .dot{width:6px;height:6px;border-radius:999px;flex:none;display:inline-block}
+  .badge{
+    flex:none; border-radius:4px; padding:1px 5px; font:800 9px/1.5 var(--font);
+    letter-spacing:.02em;
+  }
+  .badge.ar{background:var(--brandSoft); color:var(--brandDark)}
+  .badge.mep{background:var(--infoSoft); color:var(--info)}
+  .badge.st{background:var(--warnSoft); color:var(--warn)}
+  .badge.def{background:var(--surfaceAlt); color:var(--ink2)}
+  .chip{
+    display:inline-flex; align-items:center; gap:4px; max-width:100%;
+    border:1px solid var(--line); background:var(--surface); border-radius:999px;
+    padding:1px 7px 1px 3px; font:700 10px/1.6 var(--font); color:var(--ink2);
+    cursor:pointer; transition:border-color .15s, background .15s;
+  }
+  .chip:hover{border-color:var(--brand); background:var(--brandSoft); color:var(--brandDark)}
+  .chip .n{color:var(--ink3); font-variant-numeric:tabular-nums}
+  .iconbtn{
+    width:26px; height:26px; flex:none; display:inline-flex; align-items:center; justify-content:center;
+    border:1px solid var(--lineStrong); border-radius:6px; background:var(--surface);
+    color:var(--ink2); cursor:pointer; transition:all .15s;
+  }
+  .iconbtn:hover{border-color:var(--brand); background:var(--brandSoft); color:var(--brandDark)}
+  .iconbtn.ok{border-color:var(--success); background:var(--successSoft); color:var(--success)}
+  .iconbtn svg{width:14px;height:14px;stroke-width:1.85}
+  .textbtn{
+    height:26px; padding:0 9px; border-radius:6px; cursor:pointer;
+    border:1px solid var(--lineStrong); background:var(--surface); color:var(--ink2);
+    font:700 10px var(--font); display:inline-flex; align-items:center; gap:4px; transition:all .15s;
+  }
+  .textbtn:hover{border-color:var(--brand); background:var(--brandSoft); color:var(--brandDark)}
+  .textbtn svg{width:12px;height:12px;stroke-width:2}
+
+  /* ============================================================
+     VARIANT A — one 32px row (label + count + model chips + icons)
+     ============================================================ */
+  .a-head{display:flex; align-items:center; gap:6px; height:32px; padding:0 7px}
+  .a-label{display:inline-flex; align-items:center; gap:5px; flex:none;
+           font:800 11px/1.4 var(--font); color:var(--ink)}
+  .a-label svg{width:13px; height:13px; stroke-width:1.9; color:var(--ink3); flex:none}
+  .a-count{border-radius:999px; background:var(--infoSoft); color:var(--info);
+           font:800 10px/1.6 var(--font); padding:0 7px; flex:none;
+           font-variant-numeric:tabular-nums}
+  .a-scope{font:700 9.5px/1.4 var(--font); color:var(--ink3); white-space:nowrap; flex:none}
+  .a-chips{display:flex; align-items:center; gap:4px; min-width:0; flex:1 1 auto;
+           justify-content:flex-end; overflow:hidden}
+  .a-chips .chip{flex:none}
+  .a-actions{display:flex; align-items:center; gap:4px; flex:none}
+  .a-panel{border-top:1px solid var(--line); background:var(--surface); padding:6px 7px 7px}
+  .a-model{display:flex; align-items:center; gap:5px; min-width:0; margin-bottom:4px}
+  .a-model .name{min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;
+                 font:700 10.5px/1.5 var(--font); color:var(--ink)}
+  .a-model .n{font:800 10px/1.5 var(--font); color:var(--ink3); flex:none}
+  .idchip{display:inline-flex; align-items:center; gap:3px; border-radius:999px;
+          border:1px solid rgba(14,116,144,.25); background:var(--infoSoft); color:var(--info);
+          font:800 10px/1.6 var(--mono); padding:1px 7px; cursor:pointer; transition:all .15s}
+  .idchip:hover{background:var(--info); color:#fff}
+  .idchip.ok{border-color:var(--success); background:var(--successSoft); color:var(--success)}
+  .ids{display:flex; flex-wrap:wrap; gap:4px}
+
+  /* ============================================================
+     VARIANT B — 2 slim lines (28px header + 28px chip strip)
+     ============================================================ */
+  .b-head{display:flex; align-items:center; gap:6px; height:28px; padding:0 7px}
+  .b-label{display:inline-flex; align-items:center; gap:5px; font:800 11px/1.4 var(--font); color:var(--ink); flex:none}
+  .b-label svg{width:13px; height:13px; stroke-width:1.9; color:var(--ink3)}
+  .b-strip{display:flex; align-items:center; gap:4px; height:28px; padding:0 7px;
+           border-top:1px solid var(--line); background:var(--surface); overflow:hidden}
+  .b-strip .chip{height:20px; padding:0 7px 0 3px; font-size:9.5px}
+  .b-strip .chip .txt{max-width:120px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap}
+  .b-more{flex:none; border-radius:999px; border:1px dashed var(--lineStrong); background:var(--surface);
+          color:var(--ink3); font:800 9.5px/1.8 var(--font); padding:0 6px; cursor:pointer}
+
+  /* ============================================================
+     VARIANT C — micro 28px single line (narrowest, 320px safe)
+     ============================================================ */
+  .c-row{display:flex; align-items:center; gap:6px; height:28px; padding:0 7px; cursor:pointer}
+  .c-row:hover{background:var(--surface)}
+  .c-row svg{width:13px; height:13px; stroke-width:1.9; color:var(--ink3); flex:none}
+  .c-txt{min-width:0; flex:1 1 auto; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;
+         font:700 10.5px/1.5 var(--font); color:var(--ink2)}
+  .c-txt b{color:var(--ink); font-weight:800; font-variant-numeric:tabular-nums}
+  .c-copy{opacity:0; transition:opacity .15s}
+  .c-row:hover .c-copy, .c-row:focus-within .c-copy{opacity:1}
+
+  /* Narrow (320px sidebar): drop the redundant "· 2 models" text so the
+     model chips + action icons always fit on one line. */
+  .narrow .a-scope{display:none}
+  .narrow .b-strip .chip .txt{max-width:66px}
+  .narrow .a-model .name{max-width:130px}
+</style>
+</head>
+<body>
+
+<h1>ชิ้นงานที่เกี่ยวข้อง (ElementRefsCard) — Compact Mockup</h1>
+<p class="sub">
+  เทียบของเดิมกับ 3 ทางเลือกที่กระทัดรัดขึ้น · ความกว้างจริง: Right Issue Detail Drawer <b>360px</b> และ Left Sidebar <b>320px</b> ·
+  ทุกปุ่มใช้ <b>lucide SVG</b> (ไม่มี emoji), ความสูงคุมตามสเกล <code>XS 28px / SM 32px</code>
+</p>
+
+<div class="langbar" role="group" aria-label="Language">
+  <button type="button" data-lang="th" aria-pressed="true">ไทย (TH)</button>
+  <button type="button" data-lang="en" aria-pressed="false">English (EN)</button>
+</div>
+
+<!-- ============================================================
+     BEFORE — current implementation (reference, 2 rows / emoji)
+     ============================================================ -->
+<h2>ก่อนแก้ <span class="tag bad">Current · 2 rows</span> <span class="col-cap mono">≈ 76px</span></h2>
+<div class="row">
+  <div class="drawer">
+    <div class="erf">
+      <div style="display:flex;flex-wrap:wrap;gap:6px;align-items:center;justify-content:space-between;padding:6px 10px">
+        <div style="display:flex;align-items:center;gap:6px;min-width:0">
+          <span style="font-size:11px;font-weight:700">🔗 <span data-th="ชิ้นงานที่เกี่ยวข้อง:" data-en="Linked Elements:">ชิ้นงานที่เกี่ยวข้อง:</span></span>
+          <span style="border-radius:999px;background:var(--infoSoft);color:var(--info);font-size:10px;font-weight:700;padding:1px 8px"
+                data-th="3 Elements · 2 โมเดล" data-en="3 Elements · 2 model(s)">3 Elements · 2 โมเดล</span>
+        </div>
+        <div style="display:flex;align-items:center;gap:4px">
+          <button class="textbtn" type="button" style="padding:0 8px">📋 Copy IDs</button>
+          <button class="textbtn" type="button" style="padding:0 8px;border-color:var(--brand);background:var(--brandSoft);color:var(--brandDark)"
+                  data-th="แสดงทั้งหมด ▾" data-en="Show All ▾">แสดงทั้งหมด ▾</button>
+        </div>
+      </div>
+      <div style="display:flex;flex-wrap:wrap;gap:4px;align-items:center;border-top:1px solid var(--line);background:var(--surface);padding:6px 10px">
+        <span class="chip"><span class="badge ar">AR</span><span style="max-width:155px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">ITG_T5C_AR_ALL_V26.nwc</span><b class="mono" style="color:var(--ink)">(1)</b></span>
+        <span class="chip"><span class="badge mep">EE</span><span style="max-width:155px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">ITG_T5C_EE_ALL_V26.nwc</span><b class="mono" style="color:var(--ink)">(2)</b></span>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- ============================================================
+     VARIANT A (แนะนำ) — 1 แถว 32px, ชิปโมเดลย่อ AR 1 / EE 2
+     ============================================================ -->
+<template id="tplA">
+  <div class="erf">
+    <div class="a-head">
+      <span class="a-label">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 17H7A5 5 0 0 1 7 7h2"/><path d="M15 7h2a5 5 0 1 1 0 10h-2"/><line x1="8" y1="12" x2="16" y2="12"/></svg>
+        <span data-th="ชิ้นงาน" data-en="Elements">ชิ้นงาน</span>
+      </span>
+      <span class="a-count mono">3</span>
+      <span class="a-scope" data-th="· 2 โมเดล" data-en="· 2 models">· 2 โมเดล</span>
+      <span class="a-chips">
+        <button class="chip" type="button" title="ITG_T5C_AR_ALL_V26.nwc"><span class="badge ar">AR</span><b class="mono">1</b></button>
+        <button class="chip" type="button" title="ITG_T5C_EE_ALL_V26.nwc"><span class="badge mep">EE</span><b class="mono">2</b></button>
+      </span>
+      <span class="a-actions">
+        <button class="iconbtn" type="button" data-copy
+                data-th="คัดลอก Element ID ทั้ง 3 ชิ้น สำหรับ Revit → Select by ID" data-en="Copy all 3 Element IDs for Revit → Select by ID">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="14" height="14" x="8" y="8" rx="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/></svg>
+        </button>
+        <button class="iconbtn" type="button" data-expand aria-expanded="false"
+                data-th="แสดง Element ID ทั้งหมด" data-en="Show all Element IDs">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+        </button>
+      </span>
+    </div>
+    <div class="a-panel" hidden>
+      <div class="a-model">
+        <span class="badge ar">AR</span>
+        <span class="name" title="ITG_T5C_AR_ALL_V26.nwc">ITG_T5C_AR_ALL_V26.nwc</span>
+        <span class="n mono">(1)</span>
+        <button class="iconbtn" type="button" data-copy style="margin-left:auto;width:22px;height:22px"
+                data-th="คัดลอก ID ของโมเดลนี้" data-en="Copy this model's IDs">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="14" height="14" x="8" y="8" rx="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/></svg>
+        </button>
+      </div>
+      <div class="ids" style="margin-bottom:6px">
+        <button class="idchip" type="button">#4674399</button>
+      </div>
+      <div class="a-model">
+        <span class="badge mep">EE</span>
+        <span class="name" title="ITG_T5C_EE_ALL_V26.nwc">ITG_T5C_EE_ALL_V26.nwc</span>
+        <span class="n mono">(2)</span>
+        <button class="iconbtn" type="button" data-copy style="margin-left:auto;width:22px;height:22px"
+                data-th="คัดลอก ID ของโมเดลนี้" data-en="Copy this model's IDs">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="14" height="14" x="8" y="8" rx="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/></svg>
+        </button>
+      </div>
+      <div class="ids">
+        <button class="idchip" type="button">#12666624</button>
+        <button class="idchip" type="button">#13744679</button>
+      </div>
+    </div>
+  </div>
+</template>
+
+<h2>A · แถวเดียวกระทัดรัด <span class="tag ok">แนะนำ</span> <span class="col-cap mono">32px collapsed</span></h2>
+<p class="sub" style="margin:-4px 0 12px">
+  รวมทุกอย่างไว้แถวเดียว <code>32px</code> — label + จำนวน + ชิปโมเดล (<code>AR 1</code>, <code>EE 2</code>) + ปุ่มไอคอน 2 ปุ่ม
+  · กดชิปโมเดล = กางเฉพาะโมเดลนั้น · กด <b>chevron</b> = กางรายการ <code>#ID</code> ทั้งหมด
+</p>
+<div class="row">
+  <div class="col">
+    <div class="col-cap">Drawer 360px · collapsed</div>
+    <div class="drawer" data-slot="A1"></div>
+  </div>
+  <div class="col">
+    <div class="col-cap">Drawer 360px · expanded</div>
+    <div class="drawer" data-slot="A2"></div>
+  </div>
+  <div class="col">
+    <div class="col-cap">Sidebar 320px · collapsed</div>
+    <div class="narrow" data-slot="A3"></div>
+  </div>
+</div>
+
+<!-- ============================================================
+     VARIANT B — 2 slim lines (28px + 28px = 56px) เผื่อชื่อโมเดลเต็ม
+     ============================================================ -->
+<template id="tplB">
+  <div class="erf">
+    <div class="b-head">
+      <span class="b-label">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 17H7A5 5 0 0 1 7 7h2"/><path d="M15 7h2a5 5 0 1 1 0 10h-2"/><line x1="8" y1="12" x2="16" y2="12"/></svg>
+        <span data-th="ชิ้นงานที่เกี่ยวข้อง" data-en="Linked Elements">ชิ้นงานที่เกี่ยวข้อง</span>
+      </span>
+      <span class="a-count mono">3</span>
+      <span class="a-scope" data-th="· 2 โมเดล" data-en="· 2 models">· 2 โมเดล</span>
+      <span class="a-actions" style="margin-left:auto">
+        <button class="iconbtn" type="button" data-copy
+                data-th="คัดลอก Element ID ทั้ง 3 ชิ้น" data-en="Copy all 3 Element IDs">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="14" height="14" x="8" y="8" rx="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/></svg>
+        </button>
+        <button class="iconbtn" type="button" data-expand aria-expanded="false"
+                data-th="แสดง Element ID ทั้งหมด" data-en="Show all Element IDs">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+        </button>
+      </span>
+    </div>
+    <div class="b-strip">
+      <span class="chip" title="ITG_T5C_AR_ALL_V26.nwc"><span class="badge ar">AR</span><span class="txt">ITG_T5C_AR_ALL_V26.nwc</span><b class="mono">(1)</b></span>
+      <span class="chip" title="ITG_T5C_EE_ALL_V26.nwc"><span class="badge mep">EE</span><span class="txt">ITG_T5C_EE_ALL_V26.nwc</span><b class="mono">(2)</b></span>
+    </div>
+    <div class="a-panel" hidden>
+      <div class="a-model"><span class="badge ar">AR</span><span class="name">ITG_T5C_AR_ALL_V26.nwc</span><span class="n mono">(1)</span></div>
+      <div class="ids" style="margin-bottom:6px"><button class="idchip" type="button">#4674399</button></div>
+      <div class="a-model"><span class="badge mep">EE</span><span class="name">ITG_T5C_EE_ALL_V26.nwc</span><span class="n mono">(2)</span></div>
+      <div class="ids"><button class="idchip" type="button">#12666624</button><button class="idchip" type="button">#13744679</button></div>
+    </div>
+  </div>
+</template>
+
+<h2>B · สองแถวบาง <span class="tag">56px</span> <span class="col-cap mono">เห็นชื่อโมเดลเต็ม</span></h2>
+<div class="row">
+  <div class="col">
+    <div class="col-cap">Drawer 360px</div>
+    <div class="drawer" data-slot="B1"></div>
+  </div>
+  <div class="col">
+    <div class="col-cap">Sidebar 320px</div>
+    <div class="narrow" data-slot="B2"></div>
+  </div>
+</div>
+
+<!-- ============================================================
+     VARIANT C — micro single line 28px (ประหยัดที่สุด)
+     ============================================================ -->
+<template id="tplC">
+  <div class="erf">
+    <div class="c-row" data-expand-row>
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 17H7A5 5 0 0 1 7 7h2"/><path d="M15 7h2a5 5 0 1 1 0 10h-2"/><line x1="8" y1="12" x2="16" y2="12"/></svg>
+      <span class="c-txt"><b>3</b> <span data-th="ชิ้นงาน" data-en="elements">ชิ้นงาน</span> · AR <b>1</b> / EE <b>2</b></span>
+      <button class="iconbtn c-copy" type="button" data-copy
+              data-th="คัดลอก Element ID ทั้ง 3 ชิ้น" data-en="Copy all 3 Element IDs">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="14" height="14" x="8" y="8" rx="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/></svg>
+      </button>
+      <button class="iconbtn" type="button" data-expand aria-expanded="false"
+              data-th="แสดง Element ID ทั้งหมด" data-en="Show all Element IDs">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+      </button>
+    </div>
+    <div class="a-panel" hidden>
+      <div class="a-model"><span class="badge ar">AR</span><span class="name">ITG_T5C_AR_ALL_V26.nwc</span><span class="n mono">(1)</span></div>
+      <div class="ids" style="margin-bottom:6px"><button class="idchip" type="button">#4674399</button></div>
+      <div class="a-model"><span class="badge mep">EE</span><span class="name">ITG_T5C_EE_ALL_V26.nwc</span><span class="n mono">(2)</span></div>
+      <div class="ids"><button class="idchip" type="button">#12666624</button><button class="idchip" type="button">#13744679</button></div>
+    </div>
+  </div>
+</template>
+
+<h2>C · ไมโครแถวเดียว <span class="tag">28px</span> <span class="col-cap mono">ประหยัดที่สุด · ปุ่ม Copy โผล่ตอน hover</span></h2>
+<div class="row">
+  <div class="col">
+    <div class="col-cap">Drawer 360px</div>
+    <div class="drawer" data-slot="C1"></div>
+  </div>
+  <div class="col">
+    <div class="col-cap">Sidebar 320px</div>
+    <div class="narrow" data-slot="C2"></div>
+  </div>
+</div>
+
+<!-- ============================================================
+     NOTES / DECISION
+     ============================================================ -->
+<h2>สรุปเทียบความสูง</h2>
+<div class="notes">
+  <ul>
+    <li><b>ก่อนแก้</b> — 2 แถว + ปุ่มข้อความ 2 ปุ่ม + emoji 🔗 📋 ≈ <b>76px</b> (wrap ได้เมื่อแคบ) และปุ่มไม่ตรงสเกล control height</li>
+    <li><b>A (แนะนำ)</b> — แถวเดียว <code>32px</code> (<code>SM</code> tier): <code>Link2</code> + ชิปจำนวน <code>3</code> + <code>· 2 โมเดล</code> + ชิปโมเดลย่อ <code>AR 1</code> / <code>EE 2</code> + <code>Copy</code> / <code>ChevronDown</code> เป็น icon button <code>26×26</code> → ประหยัดพื้นที่แนวตั้งราว <b>58%</b> คืนที่ให้ thumbnail/คอมเมนต์ใน drawer</li>
+    <li><b>B</b> — <code>28 + 28 = 56px</code>: เก็บชื่อโมเดลเต็ม (truncate 120px) ไว้ในแถวที่ 2 เหมาะถ้าผู้ใช้ต้องแยกโมเดลบ่อย</li>
+    <li><b>C</b> — <code>28px</code>: ข้อความบรรทัดเดียว <code>3 ชิ้นงาน · AR 1 / EE 2</code>, ปุ่ม Copy แสดงเฉพาะ <code>hover / focus-within</code> เหมาะกับ sidebar 320px ที่แน่นมาก</li>
+  </ul>
+  <ul>
+    <li><b>Tokens:</b> <code>surfaceAlt #F1F5F9</code> header · <code>surface #FFFFFF</code> เนื้อหา · <code>line #E2E8F0</code> / <code>lineStrong #CBD5E1</code> ขอบ 1px · จำนวนใช้ <code>info #0E7490</code> บน <code>infoSoft #ECFEFF</code> · badge AR = <code>brandSoft/brandDark</code>, EE/MEP = <code>infoSoft/info</code> · ID chip = <code>infoSoft</code> + mono <code>tabular-nums</code></li>
+    <li><b>Icons:</b> <code>lucide-react</code> — <code>Link2</code>, <code>Copy</code> → <code>Check</code> (feedback 1.2s), <code>ChevronDown</code> / <code>ChevronUp</code> — ไม่ใช้ emoji เป็นปุ่ม</li>
+    <li><b>A11y:</b> ปุ่มไอคอนทุกตัวมี <code>aria-label</code>/<code>title</code> TH-EN, chevron มี <code>aria-expanded</code>, ID chip มี <code>focus-visible:ring</code>, คลิก <code>#ID</code> = ซูมใน 3D + คัดลอก (พฤติกรรมเดิม)</li>
+    <li><b>ไฟล์ที่จะแก้ (ถ้าเลือก A):</b> <code>web-portal/src/components/ElementRefsCard.tsx</code> เท่านั้น — ไม่แตะ <code>element-refs.ts</code> / provider · เพิ่ม tooltip เต็มชื่อโมเดลบนชิป และใช้ <code>&lt;RichTooltip /&gt;</code> ตาม MASTER.md §3.3</li>
+  </ul>
+</div>
+
+<script>
+  var copySvg = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="14" height="14" x="8" y="8" rx="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/></svg>';
+  var checkSvg = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg>';
+  var origCopy = new WeakMap();
+
+  function cloneTpl(tplId, slot, expanded) {
+    var tpl = document.getElementById(tplId);
+    var host = document.querySelector('[data-slot="' + slot + '"]');
+    if (!tpl || !host) return;
+    host.appendChild(tpl.content.cloneNode(true));
+    var panel = host.querySelector('.a-panel');
+    var btn = host.querySelector('[data-expand]');
+    if (expanded && panel) {
+      panel.hidden = false;
+      if (btn) {
+        btn.setAttribute('aria-expanded', 'true');
+        btn.style.transform = 'rotate(180deg)';
+      }
+    }
+  }
+
+  cloneTpl('tplA', 'A1', false);
+  cloneTpl('tplA', 'A2', true);
+  cloneTpl('tplA', 'A3', false);
+  cloneTpl('tplB', 'B1', false);
+  cloneTpl('tplB', 'B2', false);
+  cloneTpl('tplC', 'C1', false);
+  cloneTpl('tplC', 'C2', false);
+
+  function applyLang(lang) {
+    document.querySelectorAll('[data-th]').forEach(function (el) {
+      var val = el.getAttribute('data-' + lang) || el.getAttribute('data-th');
+      if (el.children.length === 0) el.textContent = val;
+      else el.setAttribute('title', val);
+    });
+    document.querySelectorAll('.langbar button').forEach(function (b) {
+      b.setAttribute('aria-pressed', String(b.getAttribute('data-lang') === lang));
+    });
+  }
+
+  function flashCopy(el) {
+    if (el.classList.contains('idchip')) {
+      el.classList.add('ok');
+      setTimeout(function () { el.classList.remove('ok'); }, 1200);
+      return;
+    }
+    if (!origCopy.has(el)) origCopy.set(el, el.innerHTML);
+    el.classList.add('ok');
+    el.innerHTML = checkSvg;
+    setTimeout(function () {
+      el.classList.remove('ok');
+      el.innerHTML = origCopy.get(el) || copySvg;
+    }, 1200);
+  }
+
+  function togglePanel(card, btn) {
+    if (!card) return;
+    var panel = card.querySelector('.a-panel');
+    if (!panel) return;
+    var open = panel.hidden;
+    panel.hidden = !open;
+    if (btn) {
+      btn.setAttribute('aria-expanded', String(open));
+      btn.style.transform = open ? 'rotate(180deg)' : 'rotate(0deg)';
+    }
+  }
+
+  document.addEventListener('click', function (e) {
+    var copyBtn = e.target.closest('[data-copy]');
+    if (copyBtn) { e.preventDefault(); flashCopy(copyBtn); return; }
+    var idChip = e.target.closest('.idchip');
+    if (idChip) { e.preventDefault(); flashCopy(idChip); return; }
+    var expandBtn = e.target.closest('[data-expand]');
+    if (expandBtn) { e.preventDefault(); togglePanel(expandBtn.closest('.erf'), expandBtn); return; }
+    var row = e.target.closest('[data-expand-row]');
+    if (row) togglePanel(row.closest('.erf'), row.querySelector('[data-expand]'));
+  });
+
+  document.querySelectorAll('.langbar button').forEach(function (b) {
+    b.addEventListener('click', function () { applyLang(b.getAttribute('data-lang')); });
+  });
+
+  applyLang('th');
+</script>
+</body>
+</html>
