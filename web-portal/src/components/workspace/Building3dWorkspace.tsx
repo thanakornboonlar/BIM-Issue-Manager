@@ -12,7 +12,7 @@ import { issueMediaSource } from "@/lib/issue-media-client";
 import {
   ArrowDown, ArrowUp,
   ChevronLeft,
-  ChevronRight, RotateCcw, X
+  ChevronRight, RotateCcw, X, Clock, Eye, Layers, MapPin, Target, AlertTriangle, Camera, Lock, ShieldCheck
 } from "lucide-react";
 import { getStatusBadgeClass, ISSUE_STATUS_THEME } from "@/lib/status-theme";
 import { CompactStatusFilter } from "@/components/ui/CompactStatusFilter";
@@ -293,28 +293,29 @@ export function Building3dWorkspace({ isActive }: { isActive: boolean }) {
               <div className="grid grid-cols-2 gap-1">
                 {(
                   [
-                    ["all", isTH ? "ทั้งหมด" : "All", quickViewCounts.all],
-                    ["my_issues", isTH ? "🎯 งานของฉัน" : "🎯 My Issues", quickViewCounts.myIssues],
-                    ["watching", isTH ? "👁 ติดตาม" : "👁 Watching", quickViewCounts.watching],
-                    ["overdue", isTH ? "⚠️ เลยกำหนด" : "⚠️ Overdue", quickViewCounts.overdue],
+                    ["all", isTH ? "ทั้งหมด" : "All", quickViewCounts.all, null],
+                    ["my_issues", isTH ? "งานของฉัน" : "My Issues", quickViewCounts.myIssues, Target],
+                    ["watching", isTH ? "ติดตาม" : "Watching", quickViewCounts.watching, Eye],
+                    ["overdue", isTH ? "เลยกำหนด" : "Overdue", quickViewCounts.overdue, AlertTriangle],
                   ] as const
-                ).map(([key, label, cnt]) => {
+                ).map(([key, label, cnt, Icon]) => {
                   const active = quickView === key;
                   return (
                     <button
                       key={key}
                       type="button"
                       onClick={() => setQuickView(key)}
+                      aria-pressed={active}
                       className={`flex min-h-[30px] cursor-pointer items-center justify-between rounded-md border px-2 py-1 text-[11px] font-bold transition-colors ${active
                           ? key === "overdue"
-                            ? "border-bim-danger bg-bim-danger text-white"
-                            : "border-bim-brand bg-bim-brand text-white"
+                            ? "border-bim-danger bg-bim-dangerSoft text-bim-danger"
+                            : "border-bim-brand bg-bim-brandSoft text-bim-brandDark"
                           : "border-bim-line bg-bim-surface text-bim-ink2 hover:border-bim-lineStrong hover:bg-bim-surfaceAlt"
                         }`}
                     >
-                      <span className="truncate">{label}</span>
+                      <span className="inline-flex min-w-0 items-center gap-1">{Icon && <Icon size={14} strokeWidth={1.85} className="shrink-0" aria-hidden />}<span className="truncate">{label}</span></span>
                       <span
-                        className={`ml-1 shrink-0 rounded px-1 font-mono text-[9.5px] font-bold ${active ? "bg-white/20 text-white" : "bg-bim-neutralSoft text-bim-ink2"
+                        className={`ml-1 shrink-0 rounded px-1 font-mono text-[9.5px] font-bold ${active ? "bg-bim-surface text-current" : "bg-bim-neutralSoft text-bim-ink2"
                           }`}
                       >
                         {cnt}
@@ -483,17 +484,17 @@ export function Building3dWorkspace({ isActive }: { isActive: boolean }) {
                         </span>
                         {pRole === "Assignee" && (
                           <span className="rounded bg-bim-brandSoft px-1 text-[8.5px] font-bold text-bim-brandDark">
-                            🎯
+                            <Target size={14} strokeWidth={1.85} className="inline-block shrink-0 align-[-0.125em]" aria-hidden />
                           </span>
                         )}
                         {pRole === "Watcher" && (
                           <span className="rounded bg-bim-infoSoft px-1 text-[8.5px] font-bold text-bim-info">
-                            👁
+                            <Eye size={14} strokeWidth={1.85} className="inline-block shrink-0 align-[-0.125em]" aria-hidden />
                           </span>
                         )}
                         {overdue && (
                           <span className="rounded bg-bim-dangerSoft px-1 text-[8.5px] font-bold text-bim-danger">
-                            ⏰
+                            <Clock size={14} strokeWidth={1.85} className="inline-block shrink-0 align-[-0.125em]" aria-hidden />
                           </span>
                         )}
                       </div>
@@ -507,7 +508,7 @@ export function Building3dWorkspace({ isActive }: { isActive: boolean }) {
                     <div className="flex items-center justify-between gap-1 text-[10px] text-bim-ink3">
                       <span className="truncate">{iss.assignee || "Unassigned"}</span>
                       <span className="shrink-0">
-                        {iss.images.length > 0 ? `📷 ${iss.images.length}` : ""}
+                        {iss.images.length > 0 && <><Camera size={12} strokeWidth={1.85} className="inline-block shrink-0 align-[-0.125em]" aria-hidden /> <span className="tabular-nums">{iss.images.length}</span></>}
                         {iss.level ? ` · ${iss.level}` : ""}
                       </span>
                     </div>
@@ -592,7 +593,7 @@ export function Building3dWorkspace({ isActive }: { isActive: boolean }) {
         <aside style={reviewing?{display:"none"}:undefined} className="flex min-h-0 max-h-[75dvh] flex-col overflow-hidden rounded-lg border border-bim-line bg-bim-surface lg:h-full lg:max-h-none">
           <div className="flex shrink-0 items-center justify-between border-b border-bim-line bg-bim-surfaceAlt px-3 py-2.5">
             <span className="text-xs font-bold text-bim-brandDark">
-              📌 {isTH ? "รายละเอียด Issue" : "Issue Detail"} ({selectedIssue?.displayId || "—"})
+              <MapPin size={14} strokeWidth={1.85} className="inline-block shrink-0 align-[-0.125em]" aria-hidden /> {isTH ? "รายละเอียด Issue" : "Issue Detail"} ({selectedIssue?.displayId || "—"})
             </span>
             {selectedIssue && (
               <span
@@ -620,7 +621,7 @@ export function Building3dWorkspace({ isActive }: { isActive: boolean }) {
                       </span>
                       {selectedIssue.level && (
                         <span className="rounded-full bg-bim-neutralSoft px-2 py-0.5 text-[10px] font-bold text-bim-ink2">
-                          📐 {selectedIssue.level}
+                          <Layers size={14} strokeWidth={1.85} className="inline-block shrink-0 align-[-0.125em]" aria-hidden /> {selectedIssue.level}
                         </span>
                       )}
                     </div>
@@ -655,7 +656,7 @@ export function Building3dWorkspace({ isActive }: { isActive: boolean }) {
                       {selectedIssue.dueDate && (
                         <span className={isIssueOverdue(selectedIssue) ? " font-bold text-bim-danger" : ""}>
                           {" "}· Due {selectedIssue.dueDate.slice(0, 10)}
-                          {isIssueOverdue(selectedIssue) ? " ⏰" : ""}
+                          {isIssueOverdue(selectedIssue) && <Clock size={12} strokeWidth={1.85} className="inline-block shrink-0 align-[-0.125em]" aria-hidden />}
                         </span>
                       )}
                     </div>
@@ -663,6 +664,7 @@ export function Building3dWorkspace({ isActive }: { isActive: boolean }) {
 
                   {(() => {
                     const pRole = resolveIssueParticipantRole(selectedIssue, userIdentityTokens);
+                    const RoleIcon = pRole === "Assignee" ? Target : isProjectAdmin ? ShieldCheck : pRole === "Watcher" ? Eye : Lock;
                     const canChangeStatus = canChangeIssueStatusOnWeb({
                       issue: selectedIssue,
                       isReadOnly: effectiveReadOnly,
@@ -686,19 +688,20 @@ export function Building3dWorkspace({ isActive }: { isActive: boolean }) {
                                       : "bg-bim-neutralSoft text-bim-ink3"
                                 }`}
                             >
+                              <RoleIcon size={12} strokeWidth={1.85} className="mr-1 inline-block align-[-0.125em]" aria-hidden />
                               {pRole === "Assignee"
                                 ? isTH
-                                  ? "🎯 ผู้รับผิดชอบ (Assignee)"
-                                  : "🎯 Assignee"
+                                  ? "ผู้รับผิดชอบ (Assignee)"
+                                  : "Assignee"
                                 : isProjectAdmin
-                                  ? "👑 Admin / Coord"
+                                  ? "Admin / Coord"
                                   : pRole === "Watcher"
                                     ? isTH
-                                      ? "👁 ผู้ติดตาม (ดู/ตอบกลับ)"
-                                      : "👁 Watcher"
+                                      ? "ผู้ติดตาม (ดู/ตอบกลับ)"
+                                      : "Watcher"
                                     : isTH
-                                      ? "🔒 อ่านอย่างเดียว"
-                                      : "🔒 View Only"}
+                                      ? "อ่านอย่างเดียว"
+                                      : "View Only"}
                             </span>
                           </div>
                           <div className="grid grid-cols-5 gap-1">
@@ -725,10 +728,11 @@ export function Building3dWorkspace({ isActive }: { isActive: boolean }) {
                           </div>
                           {!canChangeStatus && (
                             <div className="mt-1 text-[9.5px] text-bim-ink3">
+                              {effectiveReadOnly && <Lock size={12} strokeWidth={1.85} className="inline-block shrink-0 align-[-0.125em]" aria-hidden />}
                               {effectiveReadOnly
                                 ? isTH
-                                  ? "🔒 ลิงก์/สิทธิ์นี้อยู่ในโหมดอ่านอย่างเดียว"
-                                  : "🔒 Read-only view — status locked"
+                                  ? "ลิงก์/สิทธิ์นี้อยู่ในโหมดอ่านอย่างเดียว"
+                                  : "Read-only view — status locked"
                                 : isTH
                                   ? "เฉพาะผู้รับผิดชอบ (Assignee) หรือ BIM Coordinator/Admin เท่านั้นที่เปลี่ยนสถานะได้"
                                   : "Only the assigned Modeler or Admin/Coordinator can change status"}
@@ -781,7 +785,7 @@ export function Building3dWorkspace({ isActive }: { isActive: boolean }) {
               </>
             ) : (
               <div className="rounded-md border border-bim-line bg-bim-surfaceAlt p-6 text-center text-xs text-bim-ink2">
-                <div className="mb-1 text-lg">📌</div>
+                <div className="mb-1 text-lg"><MapPin size={14} strokeWidth={1.85} className="inline-block shrink-0 align-[-0.125em]" aria-hidden /></div>
                 <div className="font-bold text-bim-ink">
                   {isTH ? "ยังไม่ได้เลือก Issue" : "No Issue Selected"}
                 </div>

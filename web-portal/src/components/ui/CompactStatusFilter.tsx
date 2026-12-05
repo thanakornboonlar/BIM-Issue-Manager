@@ -1,5 +1,6 @@
 "use client";
 
+import { RichTooltip } from "@/components/ui/RichTooltip";
 import React, { useEffect, useRef, useState } from "react";
 import { Check, ChevronDown } from "lucide-react";
 import { ISSUE_STATUS_THEME } from "@/lib/status-theme";
@@ -117,84 +118,92 @@ export function CompactStatusFilter({
       {/* 1-Row Quick Segmented Bar (h-8 / 32px) — every segment is a toggle */}
       <div className="grid h-8 grid-cols-[auto_1fr_auto] overflow-hidden rounded-lg border border-bim-lineStrong bg-bim-surface">
         {/* Segment 1: All statuses (clears the multi-selection) */}
-        <button
-          type="button"
-          aria-pressed={isAllSelected}
-          title={isTH ? "ทุกสถานะ (ล้างตัวกรองสถานะ)" : "All statuses (clears the filter)"}
-          onClick={() => {
-            onChange([]);
-            setMenuOpen(false);
-          }}
-          className={`inline-flex cursor-pointer items-center justify-center gap-1 border-r border-bim-line px-2 text-[11px] font-bold whitespace-nowrap transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-bim-brand/40 ${
-            isAllSelected
-              ? "bg-bim-brandSoft text-bim-brandDark"
-              : "text-bim-ink2 hover:bg-bim-surfaceAlt hover:text-bim-ink"
-          }`}
-        >
-          <span>{isTH ? "ทั้งหมด" : "All"}</span>
-          <span className="font-mono text-[10px] font-bold tabular-nums opacity-85">
-            {counts.ALL}
-          </span>
-        </button>
+        <RichTooltip layout="contents" title={isTH ? "ทุกสถานะ (ล้างตัวกรองสถานะ)" : "All statuses (clears the filter)"}
+          description={isTH ? "ล้างตัวกรองสถานะที่เลือก" : "Clear the selected status filters."} hint={isTH ? "ตัวเลขรวมประเด็นในขอบเขตที่กำลังดู" : "The count includes issues in the current scope."}>
+          <button
+            type="button"
+            aria-pressed={isAllSelected}
+            aria-label={isTH ? "ทุกสถานะ (ล้างตัวกรองสถานะ)" : "All statuses (clears the filter)"}
+            onClick={() => {
+              onChange([]);
+              setMenuOpen(false);
+            }}
+            className={`inline-flex cursor-pointer items-center justify-center gap-1 border-r border-bim-line px-2 text-[11px] font-bold whitespace-nowrap transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-bim-brand/40 ${
+              isAllSelected
+                ? "bg-bim-brandSoft text-bim-brandDark"
+                : "text-bim-ink2 hover:bg-bim-surfaceAlt hover:text-bim-ink"
+            }`}
+          >
+            <span>{isTH ? "ทั้งหมด" : "All"}</span>
+            <span className="font-mono text-[10px] font-bold tabular-nums opacity-85">
+              {counts.ALL}
+            </span>
+          </button>
+        </RichTooltip>
 
         {/* Segment 2: Open toggle — combinable with the popover statuses */}
-        <button
-          type="button"
-          aria-pressed={isOpenSelected}
-          title={`${isTH ? "สลับ Open" : "Toggle Open"} · ${counts.Open} ${isTH ? "งาน" : "issues"}`}
-          onClick={() => onChange(toggleStatusFilter(selected, "Open"))}
-          className={`inline-flex cursor-pointer items-center justify-center gap-1.5 border-r border-bim-line px-2 text-[11px] font-bold whitespace-nowrap transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-bim-brand/40 ${
-            isOpenSelected
-              ? "bg-bim-infoSoft text-bim-info"
-              : "text-bim-ink2 hover:bg-bim-surfaceAlt hover:text-bim-ink"
-          }`}
-        >
-          <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${ISSUE_STATUS_THEME.Open.dotClass}`} />
-          <span>Open</span>
-          <span className="font-mono text-[10px] font-bold tabular-nums opacity-85">
-            {counts.Open}
-          </span>
-        </button>
+        <RichTooltip layout="contents" title={`${isTH ? "สลับ Open" : "Toggle Open"} · ${counts.Open} ${isTH ? "งาน" : "issues"}`}
+          description={isTH ? "เพิ่มหรือตัดประเด็นที่เปิดอยู่ออกจากตัวกรอง" : "Include or exclude open issues."} hint={isTH ? "ใช้เมนูอื่น ๆ เพื่อเลือกหลายสถานะร่วมกัน" : "Use More to combine this with other statuses."}>
+          <button
+            type="button"
+            aria-pressed={isOpenSelected}
+            aria-label={`${isTH ? "สลับ Open" : "Toggle Open"} · ${counts.Open} ${isTH ? "งาน" : "issues"}`}
+            onClick={() => onChange(toggleStatusFilter(selected, "Open"))}
+            className={`inline-flex cursor-pointer items-center justify-center gap-1.5 border-r border-bim-line px-2 text-[11px] font-bold whitespace-nowrap transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-bim-brand/40 ${
+              isOpenSelected
+                ? "bg-bim-infoSoft text-bim-info"
+                : "text-bim-ink2 hover:bg-bim-surfaceAlt hover:text-bim-ink"
+            }`}
+          >
+            <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${ISSUE_STATUS_THEME.Open.dotClass}`} />
+            <span>Open</span>
+            <span className="font-mono text-[10px] font-bold tabular-nums opacity-85">
+              {counts.Open}
+            </span>
+          </button>
+        </RichTooltip>
 
         {/* Segment 3: More — multi-select popover for the remaining 4 statuses */}
-        <button
-          type="button"
-          aria-haspopup="menu"
-          aria-expanded={menuOpen}
-          aria-label={`${moreLabel} ${moreIssueCount} · ${moreSummary}`}
-          title={moreSummary}
-          onClick={() => setMenuOpen((o) => !o)}
-          className={`inline-flex cursor-pointer items-center justify-center gap-1 px-2 text-[11px] font-bold whitespace-nowrap transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-bim-brand/40 ${
-            moreActive
-              ? selectedSecondary.length === 1
-                ? ISSUE_STATUS_THEME[selectedSecondary[0]].badgeClass
-                : "bg-bim-brandSoft text-bim-brandDark"
-              : menuOpen
-                ? "bg-bim-surfaceAlt text-bim-ink"
-                : "text-bim-ink2 hover:bg-bim-surfaceAlt hover:text-bim-ink"
-          }`}
-        >
-          {moreActive && (
-            <span className="inline-flex shrink-0 items-center gap-0.5">
-              {selectedSecondary.map((st) => (
-                <span
-                  key={st}
-                  className={`h-1.5 w-1.5 shrink-0 rounded-full ${ISSUE_STATUS_THEME[st].dotClass}`}
-                />
-              ))}
-            </span>
-          )}
-          <span>{moreLabel}</span>
-          <span className="font-mono text-[10px] font-bold tabular-nums opacity-85">
-            {moreActive ? moreIssueCount : `(${moreIssueCount})`}
-          </span>
-          <ChevronDown
-            className={`h-3 w-3 shrink-0 transition-transform duration-150 ${
-              menuOpen ? "rotate-180" : ""
+        <RichTooltip layout="contents" title={moreSummary}
+          description={isTH ? "เปิดตัวกรองสถานะประเด็นที่เหลือ" : "Open the remaining issue-status filters."} hint={isTH ? "เลือกพร้อมกันได้หลายสถานะ" : "You can select more than one status."}>
+          <button
+            type="button"
+            aria-haspopup="menu"
+            aria-expanded={menuOpen}
+            aria-label={`${moreLabel} ${moreIssueCount} · ${moreSummary}`}
+            onClick={() => setMenuOpen((o) => !o)}
+            className={`inline-flex cursor-pointer items-center justify-center gap-1 px-2 text-[11px] font-bold whitespace-nowrap transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-bim-brand/40 ${
+              moreActive
+                ? selectedSecondary.length === 1
+                  ? ISSUE_STATUS_THEME[selectedSecondary[0]].badgeClass
+                  : "bg-bim-brandSoft text-bim-brandDark"
+                : menuOpen
+                  ? "bg-bim-surfaceAlt text-bim-ink"
+                  : "text-bim-ink2 hover:bg-bim-surfaceAlt hover:text-bim-ink"
             }`}
-            strokeWidth={2.2}
-          />
-        </button>
+          >
+            {moreActive && (
+              <span className="inline-flex shrink-0 items-center gap-0.5">
+                {selectedSecondary.map((st) => (
+                  <span
+                    key={st}
+                    className={`h-1.5 w-1.5 shrink-0 rounded-full ${ISSUE_STATUS_THEME[st].dotClass}`}
+                  />
+                ))}
+              </span>
+            )}
+            <span>{moreLabel}</span>
+            <span className="font-mono text-[10px] font-bold tabular-nums opacity-85">
+              {moreActive ? moreIssueCount : `(${moreIssueCount})`}
+            </span>
+            <ChevronDown
+              className={`h-3 w-3 shrink-0 transition-transform duration-150 ${
+                menuOpen ? "rotate-180" : ""
+              }`}
+              strokeWidth={2.2}
+            />
+          </button>
+        </RichTooltip>
       </div>
 
       {/* Popover — stays open while toggling so several statuses can be picked in a row */}

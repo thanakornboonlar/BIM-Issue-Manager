@@ -162,11 +162,11 @@ function makeElementKey(modelId?: string, expressId?: number): string | null {
 }
 
 const PIN_COLOR_HEX: Record<string, string> = {
-  Open: "#B42318",
-  InProgress: "#0F6CBD",
-  Pending: "#B45309",
-  InReview: "#9A6700",
-  Closed: "#15803D",
+  Open: "#0E7490",
+  InProgress: "#B45309",
+  Pending: "#15803D",
+  InReview: "#A16207",
+  Closed: "#475569",
 };
 
 function inferDiscipline(ifcTypeName: string): string {
@@ -1962,9 +1962,9 @@ export default function TrackAViewport({
       ctx.fillStyle = "#FFFFFF";
       ctx.fill();
       ctx.lineWidth = 4;
-      ctx.strokeStyle = "#0F6CBD";
+      ctx.strokeStyle = "#0369A1";
       ctx.stroke();
-      ctx.fillStyle = "#0B5AA0";
+      ctx.fillStyle = "#075985";
       ctx.font = "bold 28px Segoe UI, sans-serif";
       ctx.textAlign = "center";
       ctx.textBaseline = "middle";
@@ -3155,8 +3155,8 @@ export default function TrackAViewport({
                 }
                 hint={
                   isTH
-                    ? "💡 คลิกปุ่ม ⋮ บนแถบชื่อโมเดลด้านล่างเพื่อแทนที่ไฟล์นั้นโดยตรง"
-                    : "💡 Use the ⋮ menu on any model pill below to replace it directly"
+                    ? "คลิกเมนูตัวเลือก บนแถบชื่อโมเดลด้านล่างเพื่อแทนที่ไฟล์นั้นโดยตรง"
+                    : "Use the options menu on any model pill below to replace it directly"
                 }
               >
                 <Button
@@ -3178,46 +3178,44 @@ export default function TrackAViewport({
             </>
           )}
 
-          <RichTooltip
-            title={isTH ? "Section Box ตัดดูพื้นที่เกิดปัญหา" : "3D Section Box Clipping"}
-            description={
-              isTH
-                ? "เปิดกล่องตัดรอบหมุด Issue หรือครอบพอดีชิ้นงานที่ชนกัน"
-                : "Clip surrounding geometry around the selected issue pin or clashing elements."
+          <SplitButton
+            lang={lang}
+            mainTooltip={{
+              title: isTH ? "Section Box ตัดดูพื้นที่เกิดปัญหา" : "3D Section Box Clipping",
+              description: isTH
+              ? "เปิดกล่องตัดรอบหมุด Issue หรือครอบพอดีชิ้นงานที่ชนกัน"
+              : "Clip surrounding geometry around the selected issue pin or clashing elements.",
+              hint: isTH ? "คีย์ลัด: B · คลิกปุ่มตัวเลือก เพื่อเลือกระยะ" : "Shortcut: B · Open the options to pick box extent",
+            }}
+            label={`Section${
+              sectionBoxOn
+                ? `: ${
+                    hasSectionBoxOffsets(sectionBoxOffsets)
+                      ? "Custom"
+                      : sectionBoxMode === "fit"
+                      ? "Fit"
+                      : "±" + sectionBoxMode
+                  }`
+                : ""
+            }`}
+            icon={<Scissors className="h-3.5 w-3.5 shrink-0" strokeWidth={1.9} />}
+            active={sectionBoxOn}
+            selectedValue={
+              sectionBoxOn && !hasSectionBoxOffsets(sectionBoxOffsets)
+                ? sectionBoxMode
+                : undefined
             }
-            hint={isTH ? "คีย์ลัด: B · คลิกลูกศร ▾ เพื่อเลือกระยะ" : "Shortcut: B · Use ▾ to pick box extent"}
-          >
-            <SplitButton
-              label={`Section${
-                sectionBoxOn
-                  ? `: ${
-                      hasSectionBoxOffsets(sectionBoxOffsets)
-                        ? "Custom"
-                        : sectionBoxMode === "fit"
-                        ? "Fit"
-                        : "±" + sectionBoxMode
-                    }`
-                  : ""
-              }`}
-              icon={<Scissors className="h-3.5 w-3.5 shrink-0" strokeWidth={1.9} />}
-              active={sectionBoxOn}
-              selectedValue={
-                sectionBoxOn && !hasSectionBoxOffsets(sectionBoxOffsets)
-                  ? sectionBoxMode
-                  : undefined
-              }
-              items={[
-                { value: "1.5m", label: isTH ? "แคบรอบจุดชน (±1.5 m)" : "Tight Box (±1.5 m)" },
-                { value: "3m", label: isTH ? "มาตรฐาน (±3.0 m)" : "Standard Box (±3.0 m)" },
-                { value: "5m", label: isTH ? "บริบทรอบห้อง (±5.0 m)" : "Wide Context (±5.0 m)" },
-                { value: "fit", label: isTH ? "ครอบพอดีชิ้นงาน (Fit)" : "Fit Issue Elements" },
-              ]}
-              onMainClick={() => activateSectionBox(sectionBoxOn ? "off" : "3m")}
-              onSelectItem={(v) => activateSectionBox(v as "1.5m" | "3m" | "5m" | "fit")}
-              offLabel={isTH ? "ปิด Section Box" : "Turn Off Section Box"}
-              onOffClick={() => activateSectionBox("off")}
-            />
-          </RichTooltip>
+            items={[
+              { value: "1.5m", label: isTH ? "แคบรอบจุดชน (±1.5 m)" : "Tight Box (±1.5 m)" },
+              { value: "3m", label: isTH ? "มาตรฐาน (±3.0 m)" : "Standard Box (±3.0 m)" },
+              { value: "5m", label: isTH ? "บริบทรอบห้อง (±5.0 m)" : "Wide Context (±5.0 m)" },
+              { value: "fit", label: isTH ? "ครอบพอดีชิ้นงาน (Fit)" : "Fit Issue Elements" },
+            ]}
+            onMainClick={() => activateSectionBox(sectionBoxOn ? "off" : "3m")}
+            onSelectItem={(v) => activateSectionBox(v as "1.5m" | "3m" | "5m" | "fit")}
+            offLabel={isTH ? "ปิด Section Box" : "Turn Off Section Box"}
+            onOffClick={() => activateSectionBox("off")}
+          />
 
           <RichTooltip
             title={isTH ? "ไฮไลต์คู่ชน Clash Side A / Side B" : "Clash Pair Highlight (Side A / Side B)"}
@@ -3247,30 +3245,28 @@ export default function TrackAViewport({
             </Button>
           </RichTooltip>
 
-          <RichTooltip
-            title={isTH ? "แยกดูเฉพาะชิ้นงานของ Issue" : "Isolate Issue Elements"}
-            description={
-              isTH
-                ? "เลือก Dim เพื่อทำชิ้นอื่นโปร่งแสง หรือ Hide เพื่อซ่อนชิ้นงานอื่นทั้งหมดชั่วคราว"
-                : "Dim surrounding geometry (ghost) or Hide non-issue elements completely."
-            }
-            hint={isTH ? "คีย์ลัด: I (สลับ) · Esc (รีเซ็ต)" : "Shortcut: I (Toggle) · Esc (Reset)"}
-          >
-            <SplitButton
-              label={`Isolate${isolateOn ? (isolateMode === "hide" ? ": Hide" : ": Dim") : ""}`}
-              icon={<Crosshair className="h-3.5 w-3.5 shrink-0" strokeWidth={1.9} />}
-              active={isolateOn}
-              selectedValue={isolateOn ? isolateMode : undefined}
-              items={[
-                { value: "dim", label: isTH ? "Dim ชิ้นอื่น (โปร่งแสง)" : "Dim Others (Ghost)" },
-                { value: "hide", label: isTH ? "Hide ซ่อนชิ้นอื่นทั้งหมด" : "Hide Others" },
-              ]}
-              onMainClick={() => setIsolateMode((m) => (m === "off" ? "dim" : "off"))}
-              onSelectItem={(v) => setIsolateMode(v as "dim" | "hide")}
-              offLabel={isTH ? "ปิด Isolate (แสดงปกติ)" : "Exit Isolate"}
-              onOffClick={() => setIsolateMode("off")}
-            />
-          </RichTooltip>
+          <SplitButton
+            lang={lang}
+            mainTooltip={{
+              title: isTH ? "แยกดูเฉพาะชิ้นงานของ Issue" : "Isolate Issue Elements",
+              description: isTH
+              ? "เลือก Dim เพื่อทำชิ้นอื่นโปร่งแสง หรือ Hide เพื่อซ่อนชิ้นงานอื่นทั้งหมดชั่วคราว"
+              : "Dim surrounding geometry (ghost) or Hide non-issue elements completely.",
+              hint: isTH ? "คีย์ลัด: I (สลับ) · Esc (รีเซ็ต)" : "Shortcut: I (Toggle) · Esc (Reset)",
+            }}
+            label={`Isolate${isolateOn ? (isolateMode === "hide" ? ": Hide" : ": Dim") : ""}`}
+            icon={<Crosshair className="h-3.5 w-3.5 shrink-0" strokeWidth={1.9} />}
+            active={isolateOn}
+            selectedValue={isolateOn ? isolateMode : undefined}
+            items={[
+              { value: "dim", label: isTH ? "Dim ชิ้นอื่น (โปร่งแสง)" : "Dim Others (Ghost)" },
+              { value: "hide", label: isTH ? "Hide ซ่อนชิ้นอื่นทั้งหมด" : "Hide Others" },
+            ]}
+            onMainClick={() => setIsolateMode((m) => (m === "off" ? "dim" : "off"))}
+            onSelectItem={(v) => setIsolateMode(v as "dim" | "hide")}
+            offLabel={isTH ? "ปิด Isolate (แสดงปกติ)" : "Exit Isolate"}
+            onOffClick={() => setIsolateMode("off")}
+          />
 
           <RichTooltip
             title={isTH ? "วัดระยะ 2 จุดบนโมเดล 3D" : "Measure Point-to-Point"}
@@ -3469,39 +3465,44 @@ export default function TrackAViewport({
                         : "border-bim-line bg-bim-surfaceAlt text-bim-ink3"
                   }`}
                 >
-                  <button
-                    type="button"
-                    onClick={() => onToggleModelVisible(m.id)}
-                    title={`${m.name} (${m.discipline || "FEDERATED"} · ${m.versionTag})`}
-                    className="inline-flex h-full max-w-[195px] cursor-pointer items-center gap-1.5 px-2 text-[11px] font-semibold"
-                  >
-                    {isModelLoading ? (
-                      <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-bim-brand" strokeWidth={2.1} />
-                    ) : m.visible ? (
-                      <Eye className="h-3.5 w-3.5 shrink-0" strokeWidth={1.9} />
-                    ) : (
-                      <EyeOff className="h-3.5 w-3.5 shrink-0" strokeWidth={1.9} />
-                    )}
-                    <span className="truncate">{m.name}</span>
-                    {m.versionTag && (
-                      <span className="rounded bg-white/80 px-1 font-mono text-[9.5px] font-bold text-bim-ink2">
-                        {m.versionTag}
-                      </span>
-                    )}
-                  </button>
-                  {isModelFailed && (
+                  <RichTooltip layout="contents" title={`${m.name} (${m.discipline || "FEDERATED"} · ${m.versionTag})`}
+                    description={isTH ? "สลับการแสดงโมเดลนี้ในมุมมอง 3D" : "Toggle this model’s visibility in the viewport."} hint={isTH ? "คลิกชื่อโมเดลอีกครั้งเพื่อกลับสู่สถานะเดิม" : "Click the model name again to restore the previous state."}>
                     <button
                       type="button"
-                      onClick={(ev) => {
-                        ev.stopPropagation();
-                        retryFailedModels(m.id);
-                      }}
-                      title={isTH ? `ลองโหลดโมเดล ${m.name} ใหม่` : `Retry loading ${m.name}`}
-                      aria-label={isTH ? `ลองโหลดโมเดล ${m.name} ใหม่` : `Retry loading ${m.name}`}
-                      className="inline-flex h-full cursor-pointer items-center border-l border-current/20 px-1.5 hover:bg-black/5"
+                      onClick={() => onToggleModelVisible(m.id)}
+                      aria-label={`${m.name} (${m.discipline || "FEDERATED"} · ${m.versionTag})`}
+                      className="inline-flex h-full max-w-[195px] cursor-pointer items-center gap-1.5 px-2 text-[11px] font-semibold"
                     >
-                      <RefreshCw className="h-3 w-3 shrink-0" strokeWidth={2.2} />
+                      {isModelLoading ? (
+                        <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-bim-brand" strokeWidth={2.1} />
+                      ) : m.visible ? (
+                        <Eye className="h-3.5 w-3.5 shrink-0" strokeWidth={1.9} />
+                      ) : (
+                        <EyeOff className="h-3.5 w-3.5 shrink-0" strokeWidth={1.9} />
+                      )}
+                      <span className="truncate">{m.name}</span>
+                      {m.versionTag && (
+                        <span className="rounded bg-white/80 px-1 font-mono text-[9.5px] font-bold text-bim-ink2">
+                          {m.versionTag}
+                        </span>
+                      )}
                     </button>
+                  </RichTooltip>
+                  {isModelFailed && (
+                    <RichTooltip layout="contents" title={isTH ? `ลองโหลดโมเดล ${m.name} ใหม่` : `Retry loading ${m.name}`}
+                      description={isTH ? "ลองโหลดโมเดลนี้เข้ามุมมอง 3D อีกครั้ง" : "Retry loading the model into the viewport."} hint={isTH ? "ตัวบ่งชี้การโหลดจะแสดงขณะลองใหม่" : "A loading indicator shows the retry progress."}>
+                      <button
+                        type="button"
+                        onClick={(ev) => {
+                          ev.stopPropagation();
+                          retryFailedModels(m.id);
+                        }}
+                        aria-label={isTH ? `ลองโหลดโมเดล ${m.name} ใหม่` : `Retry loading ${m.name}`}
+                        className="inline-flex h-full cursor-pointer items-center border-l border-current/20 px-1.5 hover:bg-black/5"
+                      >
+                        <RefreshCw className="h-3 w-3 shrink-0" strokeWidth={2.2} />
+                      </button>
+                    </RichTooltip>
                   )}
                   {canEditPill && (
                     <button
@@ -3578,17 +3579,20 @@ export default function TrackAViewport({
             );
           })}
           {hiddenElementKeys.length > 0 && (
-            <button
-              type="button"
-              onClick={() => setHiddenElementKeys([])}
-              title={isTH ? "แสดงชิ้นงานที่ถูกซ่อนทั้งหมด (Esc)" : "Unhide all hidden elements (Esc)"}
-              className="inline-flex h-7 cursor-pointer items-center gap-1 rounded-md border border-bim-warn bg-bim-warnSoft px-2 text-[11px] font-bold text-bim-warn hover:bg-bim-surfaceAlt"
-            >
-              <RotateCcw className="h-3 w-3 shrink-0" strokeWidth={2} />
-              <span>
-                {isTH ? "แสดงที่ซ่อนทั้งหมด" : "Unhide All"} ({hiddenElementKeys.length})
-              </span>
-            </button>
+            <RichTooltip layout="contents" title={isTH ? "แสดงชิ้นงานที่ถูกซ่อนทั้งหมด (Esc)" : "Unhide all hidden elements (Esc)"}
+              description={isTH ? "แสดงชิ้นงานทั้งหมดที่ซ่อนไว้ในมุมมองนี้" : "Restore every element hidden in this viewport."} hint={isTH ? "คีย์ลัด Esc" : "Shortcut: Esc."}>
+              <button
+                type="button"
+                onClick={() => setHiddenElementKeys([])}
+                aria-label={isTH ? "แสดงชิ้นงานที่ถูกซ่อนทั้งหมด (Esc)" : "Unhide all hidden elements (Esc)"}
+                className="inline-flex h-7 cursor-pointer items-center gap-1 rounded-md border border-bim-warn bg-bim-warnSoft px-2 text-[11px] font-bold text-bim-warn hover:bg-bim-surfaceAlt"
+              >
+                <RotateCcw className="h-3 w-3 shrink-0" strokeWidth={2} />
+                <span>
+                  {isTH ? "แสดงที่ซ่อนทั้งหมด" : "Unhide All"} ({hiddenElementKeys.length})
+                </span>
+              </button>
+            </RichTooltip>
           )}
         </div>
 
@@ -3739,33 +3743,35 @@ export default function TrackAViewport({
         )}
         {!activeClashHighlight && pinnedIssues.map((iss) => {
           const isSel = iss.id === selectedIssue?.id;
-          const bg = PIN_COLOR_HEX[iss.status] ?? "#0F6CBD";
+          const bg = PIN_COLOR_HEX[iss.status] ?? "#0369A1";
           return (
-            <button
-              key={iss.id}
-              ref={(el) => {
-                if (el) pinElsRef.current.set(iss.id, el);
-                else pinElsRef.current.delete(iss.id);
-              }}
-              type="button"
-              onClick={(ev) => {
-                ev.stopPropagation();
-                onSelectIssue(iss.id);
-              }}
-              title={`${iss.displayId} · ${iss.title}`}
-              style={{
-                left: 0,
-                top: 0,
-                display: "none",
-                backgroundColor: bg,
-                pointerEvents: placing ? "none" : undefined,
-              }}
-              className={`absolute z-10 rounded-full border-2 border-white px-1.5 py-0.5 text-[10px] font-bold text-white shadow ${
-                isSel ? "ring-2 ring-bim-brand ring-offset-1" : "opacity-90 hover:opacity-100"
-              }`}
-            >
-              {iss.displayId.replace(/^ISSUE-0*/i, "#") || "•"}
-            </button>
+            <RichTooltip layout="contents" key={iss.id} title={`${iss.displayId} · ${iss.title}`}
+              description={isTH ? "เลือกประเด็นที่ตรงกับหมุดนี้บนโมเดล" : "Select the issue associated with this model pin."} hint={isTH ? "รายละเอียดประเด็นจะเปิดในแผงด้านข้าง" : "The issue details open in the side panel."}>
+              <button
+                ref={(el) => {
+                  if (el) pinElsRef.current.set(iss.id, el);
+                  else pinElsRef.current.delete(iss.id);
+                }}
+                type="button"
+                onClick={(ev) => {
+                  ev.stopPropagation();
+                  onSelectIssue(iss.id);
+                }}
+                aria-label={`${iss.displayId} · ${iss.title}`}
+                style={{
+                  left: 0,
+                  top: 0,
+                  display: "none",
+                  backgroundColor: bg,
+                  pointerEvents: placing ? "none" : undefined,
+                }}
+                className={`absolute z-10 rounded-full border-2 border-white px-1.5 py-0.5 text-[10px] font-bold text-white shadow ${
+                  isSel ? "ring-2 ring-bim-brand ring-offset-1" : "opacity-90 hover:opacity-100"
+                }`}
+              >
+                {iss.displayId.replace(/^ISSUE-0*/i, "#") || "•"}
+              </button>
+            </RichTooltip>
           );
         })}
         {draftPinPoint && (
@@ -3820,144 +3826,145 @@ export default function TrackAViewport({
                 : "Adjust Back (+Y) face";
 
             return (
-              <button
-                key={face}
-                ref={(el) => {
-                  if (el) sectionHandleElsRef.current.set(face, el);
-                  else sectionHandleElsRef.current.delete(face);
-                }}
-                type="button"
-                aria-label={faceAria}
-                title={
+              <RichTooltip layout="contents" key={face} title={faceAria}
+                description={isTH ? "ปรับตำแหน่งด้านนี้ของกล่องตัด" : "Move this side of the section box."} hint={
                   isTH
                     ? `${faceAria} · คลิก: ขยาย +${sectionBoxStep}m · Shift+คลิก: หด −${sectionBoxStep}m · หรือลากดึงหน้ากล่อง`
                     : `${faceAria} · Click: Expand +${sectionBoxStep}m · Shift+Click: Shrink −${sectionBoxStep}m · Or drag`
-                }
-                style={{ left: 0, top: 0, display: "none" }}
-                onClick={(ev) => ev.stopPropagation()}
-                onMouseEnter={() => {
-                  hoveredSectionFaceRef.current = face;
-                  setHoveredSectionFace(face);
-                }}
-                onMouseLeave={() => {
-                  if (draggingSectionFaceRef.current !== face) {
-                    hoveredSectionFaceRef.current = null;
-                    setHoveredSectionFace(null);
-                  }
-                }}
-                onPointerDown={(ev) => {
-                  ev.stopPropagation();
-                  ev.preventDefault();
-                  try {
-                    ev.currentTarget.setPointerCapture(ev.pointerId);
-                  } catch {
-                    // ignore if pointer capture is unsupported
-                  }
-                  if (controlsRef.current) {
-                    controlsRef.current.enabled = false;
-                  }
-                  const proj = sectionHandleProjRef.current.get(face) ?? {
-                    snx: 0,
-                    sny: -1,
-                    pixelsPerMeter: 0,
-                  };
-                  activeFaceDragRef.current = {
-                    face,
-                    startX: ev.clientX,
-                    startY: ev.clientY,
-                    snx: proj.snx,
-                    sny: proj.sny,
-                    pixelsPerMeter: proj.pixelsPerMeter,
-                    startOffsets: { ...sectionBoxOffsetsRef.current },
-                    moved: false,
-                    shiftKey: ev.shiftKey,
-                  };
-                  draggingSectionFaceRef.current = face;
-                  setDraggingSectionFace(face);
-                }}
-                onPointerMove={(ev) => {
-                  const drag = activeFaceDragRef.current;
-                  if (!drag || drag.face !== face) return;
-                  ev.stopPropagation();
-                  const dx = ev.clientX - drag.startX;
-                  const dy = ev.clientY - drag.startY;
-                  if (!drag.moved && Math.hypot(dx, dy) > 4) {
-                    drag.moved = true;
-                  }
-                  if (!drag.moved || drag.pixelsPerMeter < 8) return;
-                  const base = sectionBaseBoxRef.current;
-                  if (!base) return;
-                  const projPx = dx * drag.snx + dy * drag.sny;
-                  const deltaMeters = Math.round((projPx / drag.pixelsPerMeter) * 10) / 10;
-                  const next = stepSectionBoxFace(base, drag.startOffsets, face, deltaMeters);
-                  sectionBoxOffsetsRef.current = next;
-                  syncLiveSectionBoxPlanes(base, next, face);
-                  projectSectionHandlesToScreen();
-                  setSectionBoxOffsets(next);
-                }}
-                onPointerUp={(ev) => {
-                  const drag = activeFaceDragRef.current;
-                  if (!drag || drag.face !== face) return;
-                  ev.stopPropagation();
-                  try {
-                    ev.currentTarget.releasePointerCapture(ev.pointerId);
-                  } catch {
-                    // ignore
-                  }
-                  if (controlsRef.current) {
-                    controlsRef.current.enabled = true;
-                  }
-                  const wasClick = !drag.moved;
-                  const shiftKey = drag.shiftKey;
-                  activeFaceDragRef.current = null;
-                  draggingSectionFaceRef.current = null;
-                  setDraggingSectionFace(null);
-                  if (wasClick) {
-                    handleStepSectionBoxFace(face, shiftKey ? -sectionBoxStep : sectionBoxStep);
-                  }
-                }}
-                onPointerCancel={(ev) => {
-                  const drag = activeFaceDragRef.current;
-                  if (!drag || drag.face !== face) return;
-                  try {
-                    ev.currentTarget.releasePointerCapture(ev.pointerId);
-                  } catch {
-                    // ignore
-                  }
-                  if (controlsRef.current) {
-                    controlsRef.current.enabled = true;
-                  }
-                  activeFaceDragRef.current = null;
-                  draggingSectionFaceRef.current = null;
-                  setDraggingSectionFace(null);
-                }}
-                className={`group absolute z-10 inline-flex h-6 cursor-grab items-center gap-1 rounded-full border px-1.5 text-[9.5px] font-bold shadow-md backdrop-blur-sm transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-bim-brand/40 active:cursor-grabbing ${
-                  isHot
-                    ? "border-white bg-bim-brand text-white"
-                    : "border-bim-brand bg-white/95 text-bim-brandDark hover:bg-bim-brand hover:text-white"
-                }`}
-              >
-                <span
-                  data-handle-arrow
-                  aria-hidden="true"
-                  className="inline-flex h-3 w-3 shrink-0 items-center justify-center"
+                }>
+                <button
+                  ref={(el) => {
+                    if (el) sectionHandleElsRef.current.set(face, el);
+                    else sectionHandleElsRef.current.delete(face);
+                  }}
+                  type="button"
+                  aria-label={faceAria}
+                  style={{ left: 0, top: 0, display: "none" }}
+                  onClick={(ev) => ev.stopPropagation()}
+                  onMouseEnter={() => {
+                    hoveredSectionFaceRef.current = face;
+                    setHoveredSectionFace(face);
+                  }}
+                  onMouseLeave={() => {
+                    if (draggingSectionFaceRef.current !== face) {
+                      hoveredSectionFaceRef.current = null;
+                      setHoveredSectionFace(null);
+                    }
+                  }}
+                  onPointerDown={(ev) => {
+                    ev.stopPropagation();
+                    ev.preventDefault();
+                    try {
+                      ev.currentTarget.setPointerCapture(ev.pointerId);
+                    } catch {
+                      // ignore if pointer capture is unsupported
+                    }
+                    if (controlsRef.current) {
+                      controlsRef.current.enabled = false;
+                    }
+                    const proj = sectionHandleProjRef.current.get(face) ?? {
+                      snx: 0,
+                      sny: -1,
+                      pixelsPerMeter: 0,
+                    };
+                    activeFaceDragRef.current = {
+                      face,
+                      startX: ev.clientX,
+                      startY: ev.clientY,
+                      snx: proj.snx,
+                      sny: proj.sny,
+                      pixelsPerMeter: proj.pixelsPerMeter,
+                      startOffsets: { ...sectionBoxOffsetsRef.current },
+                      moved: false,
+                      shiftKey: ev.shiftKey,
+                    };
+                    draggingSectionFaceRef.current = face;
+                    setDraggingSectionFace(face);
+                  }}
+                  onPointerMove={(ev) => {
+                    const drag = activeFaceDragRef.current;
+                    if (!drag || drag.face !== face) return;
+                    ev.stopPropagation();
+                    const dx = ev.clientX - drag.startX;
+                    const dy = ev.clientY - drag.startY;
+                    if (!drag.moved && Math.hypot(dx, dy) > 4) {
+                      drag.moved = true;
+                    }
+                    if (!drag.moved || drag.pixelsPerMeter < 8) return;
+                    const base = sectionBaseBoxRef.current;
+                    if (!base) return;
+                    const projPx = dx * drag.snx + dy * drag.sny;
+                    const deltaMeters = Math.round((projPx / drag.pixelsPerMeter) * 10) / 10;
+                    const next = stepSectionBoxFace(base, drag.startOffsets, face, deltaMeters);
+                    sectionBoxOffsetsRef.current = next;
+                    syncLiveSectionBoxPlanes(base, next, face);
+                    projectSectionHandlesToScreen();
+                    setSectionBoxOffsets(next);
+                  }}
+                  onPointerUp={(ev) => {
+                    const drag = activeFaceDragRef.current;
+                    if (!drag || drag.face !== face) return;
+                    ev.stopPropagation();
+                    try {
+                      ev.currentTarget.releasePointerCapture(ev.pointerId);
+                    } catch {
+                      // ignore
+                    }
+                    if (controlsRef.current) {
+                      controlsRef.current.enabled = true;
+                    }
+                    const wasClick = !drag.moved;
+                    const shiftKey = drag.shiftKey;
+                    activeFaceDragRef.current = null;
+                    draggingSectionFaceRef.current = null;
+                    setDraggingSectionFace(null);
+                    if (wasClick) {
+                      handleStepSectionBoxFace(face, shiftKey ? -sectionBoxStep : sectionBoxStep);
+                    }
+                  }}
+                  onPointerCancel={(ev) => {
+                    const drag = activeFaceDragRef.current;
+                    if (!drag || drag.face !== face) return;
+                    try {
+                      ev.currentTarget.releasePointerCapture(ev.pointerId);
+                    } catch {
+                      // ignore
+                    }
+                    if (controlsRef.current) {
+                      controlsRef.current.enabled = true;
+                    }
+                    activeFaceDragRef.current = null;
+                    draggingSectionFaceRef.current = null;
+                    setDraggingSectionFace(null);
+                  }}
+                  className={`group absolute z-10 inline-flex h-6 cursor-grab items-center gap-1 rounded-full border px-1.5 text-[9.5px] font-bold shadow-md backdrop-blur-sm transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-bim-brand/40 active:cursor-grabbing ${
+                    isHot
+                      ? "border-white bg-bim-brand text-white"
+                      : "border-bim-brand bg-white/95 text-bim-brandDark hover:bg-bim-brand hover:text-white"
+                  }`}
                 >
-                  <svg
-                    width="11"
-                    height="11"
-                    viewBox="0 0 24 24"
-                    fill="none"
-                    stroke="currentColor"
-                    strokeWidth="2.8"
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
+                  <span
+                    data-handle-arrow
+                    aria-hidden="true"
+                    className="inline-flex h-3 w-3 shrink-0 items-center justify-center"
                   >
-                    <line x1="4" y1="12" x2="20" y2="12" />
-                    <polyline points="14 6 20 12 14 18" />
-                  </svg>
-                </span>
-                <span className="font-mono leading-none">{faceShort}</span>
-              </button>
+                    <svg
+                      width="11"
+                      height="11"
+                      viewBox="0 0 24 24"
+                      fill="none"
+                      stroke="currentColor"
+                      strokeWidth="2.8"
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                    >
+                      <line x1="4" y1="12" x2="20" y2="12" />
+                      <polyline points="14 6 20 12 14 18" />
+                    </svg>
+                  </span>
+                  <span className="font-mono leading-none">{faceShort}</span>
+                </button>
+              </RichTooltip>
             );
           })}
 
@@ -4064,9 +4071,10 @@ export default function TrackAViewport({
             className="absolute z-30 w-[236px] overflow-hidden rounded-lg border border-bim-lineStrong bg-bim-surface py-1 text-[11.5px] text-bim-ink shadow-lg"
           >
             <div className="truncate border-b border-bim-line bg-bim-surfaceAlt px-3 py-1.5 text-[10.5px] font-bold text-bim-ink2">
+              <Box size={14} strokeWidth={1.85} className="inline-block shrink-0 align-[-0.125em]" aria-hidden />{" "}
               {contextMenu.targetLabel
-                ? `🧱 ${contextMenu.targetLabel}`
-                : `🧊 ${isTH ? "มุมมอง 3D (Navisworks)" : "3D Viewport (Navisworks)"}`}
+                ? contextMenu.targetLabel
+                : isTH ? "มุมมอง 3D (Navisworks)" : "3D Viewport (Navisworks)"}
             </div>
 
             <button
@@ -4079,7 +4087,7 @@ export default function TrackAViewport({
               }}
               className="flex w-full items-center justify-between px-3 py-1.5 text-left font-medium hover:bg-bim-brandSoft hover:text-bim-brandDark disabled:cursor-not-allowed disabled:text-bim-ink3 disabled:hover:bg-transparent"
             >
-              <span>🎯 {isTH ? "ซูมไปที่ชิ้นงานที่เลือก" : "Focus on Selected"}</span>
+              <span><Crosshair size={14} strokeWidth={1.85} className="inline-block shrink-0 align-[-0.125em]" aria-hidden /> {isTH ? "ซูมไปที่ชิ้นงานที่เลือก" : "Focus on Selected"}</span>
             </button>
 
             <button
@@ -4089,7 +4097,7 @@ export default function TrackAViewport({
               onClick={() => handleHideElement(contextMenu.targetElementKey)}
               className="flex w-full items-center justify-between px-3 py-1.5 text-left font-medium hover:bg-bim-brandSoft hover:text-bim-brandDark disabled:cursor-not-allowed disabled:text-bim-ink3 disabled:hover:bg-transparent"
             >
-              <span>👁 {isTH ? "ซ่อนชิ้นงานนี้" : "Hide Selected Element"}</span>
+              <span><EyeOff size={14} strokeWidth={1.85} className="inline-block shrink-0 align-[-0.125em]" aria-hidden /> {isTH ? "ซ่อนชิ้นงานนี้" : "Hide Selected Element"}</span>
             </button>
 
             <button
@@ -4103,7 +4111,7 @@ export default function TrackAViewport({
                 highlightClashOn ? "bg-bim-brandSoft/60 text-bim-brandDark" : ""
               }`}
             >
-              <span>🎨 {isTH ? "ไฮไลต์ Side A / B" : "Clash Highlight (Side A/B)"}</span>
+              <span><Layers size={14} strokeWidth={1.85} className="inline-block shrink-0 align-[-0.125em]" aria-hidden /> {isTH ? "ไฮไลต์ Side A / B" : "Clash Highlight (Side A/B)"}</span>
               <span className="font-mono text-[10px] text-bim-ink3">H</span>
             </button>
 
@@ -4119,7 +4127,7 @@ export default function TrackAViewport({
               }`}
             >
               <span>
-                🎯{" "}
+                <Crosshair size={14} strokeWidth={1.85} className="inline-block shrink-0 align-[-0.125em]" aria-hidden />{" "}
                 {isolateOn
                   ? isTH
                     ? "ยกเลิก Isolate"
@@ -4155,7 +4163,7 @@ export default function TrackAViewport({
               }`}
             >
               <span>
-                ✂{" "}
+                <Scissors size={14} strokeWidth={1.85} className="inline-block shrink-0 align-[-0.125em]" aria-hidden />{" "}
                 {sectionBoxOn
                   ? isTH
                     ? "ปิด Section Box"
@@ -4186,7 +4194,7 @@ export default function TrackAViewport({
               }`}
             >
               <span>
-                📏{" "}
+                <Ruler size={14} strokeWidth={1.85} className="inline-block shrink-0 align-[-0.125em]" aria-hidden />{" "}
                 {measureOn
                   ? isTH
                     ? "ปิดเครื่องมือวัดระยะ"
@@ -4209,7 +4217,7 @@ export default function TrackAViewport({
               }}
               className="flex w-full items-center justify-between px-3 py-1.5 text-left font-medium hover:bg-bim-brandSoft hover:text-bim-brandDark"
             >
-              <span>⛶ {isTH ? "ซูมเต็มโมเดล" : "Zoom All"}</span>
+              <span><Maximize2 size={14} strokeWidth={1.85} className="inline-block shrink-0 align-[-0.125em]" aria-hidden /> {isTH ? "ซูมเต็มโมเดล" : "Zoom All"}</span>
               <span className="font-mono text-[10px] text-bim-ink3">Home</span>
             </button>
 
@@ -4238,7 +4246,7 @@ export default function TrackAViewport({
                   }}
                   className="flex w-full items-center justify-between px-3 py-1.5 text-left font-semibold text-bim-brandDark hover:bg-bim-brandSoft"
                 >
-                  <span>📸 {isTH ? "แคปเป็นภาพ After" : "Capture as After Photo"}</span>
+                  <span><Camera size={14} strokeWidth={1.85} className="inline-block shrink-0 align-[-0.125em]" aria-hidden /> {isTH ? "แคปเป็นภาพ After" : "Capture as After Photo"}</span>
                 </button>
               </>
             )}
@@ -4260,7 +4268,7 @@ export default function TrackAViewport({
             </span>
           ) : matchedIndexEntry ? (
             <>
-              🧱 <b>{matchedIndexEntry.ifcType}</b> · Revit <code>#{matchedIndexEntry.revitElementId ?? matchedIndexEntry.expressId}</code>
+              <Box size={14} strokeWidth={1.85} className="inline-block shrink-0 align-[-0.125em]" aria-hidden /> <b>{matchedIndexEntry.ifcType}</b> · Revit <code>#{matchedIndexEntry.revitElementId ?? matchedIndexEntry.expressId}</code>
               {matchedIndexEntry.name ? ` · ${matchedIndexEntry.name}` : ""}
             </>
           ) : (

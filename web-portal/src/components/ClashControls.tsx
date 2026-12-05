@@ -1,5 +1,6 @@
 "use client";
 import { RichTooltip } from "./ui/RichTooltip";
+import { Button } from "./ui/Button";
 import type { ButtonHTMLAttributes, ReactNode } from "react";
 export type Language = "en" | "th";
 export type Label = readonly [string, string];
@@ -33,6 +34,7 @@ export function ClashButton({
   description,
   hint,
   active,
+  variant = "secondary",
   children,
   ...props
 }: ButtonHTMLAttributes<HTMLButtonElement> & {
@@ -41,23 +43,19 @@ export function ClashButton({
   description: Label;
   hint?: Label;
   active?: boolean;
+  variant?: "secondary" | "primary" | "danger";
 }) {
   return (
     <ClashTip {...{ lang, label, description, hint }}>
-      <button
-        type="button"
+      <Button
         {...props}
         aria-pressed={active}
-        className={
-          "inline-flex h-8 cursor-pointer items-center gap-1.5 rounded border px-2 text-xs font-semibold focus-visible:ring-2 disabled:cursor-default disabled:opacity-45 " +
-          (active
-            ? "border-sky-300 bg-sky-100 text-sky-800"
-            : "border-slate-300 bg-white text-slate-700 hover:bg-slate-50")
-        }
+        active={active}
+        variant={active ? "toggle" : variant}
       >
         {children}
         {tr(lang, label)}
-      </button>
+      </Button>
     </ClashTip>
   );
 }

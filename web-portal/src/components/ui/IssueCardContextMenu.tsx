@@ -1,5 +1,6 @@
 "use client";
 
+import { RichTooltip } from "@/components/ui/RichTooltip";
 import React, { useLayoutEffect, useRef, useState } from "react";
 import {
   Camera,
@@ -257,31 +258,33 @@ export function IssueCardContextMenu({
           const isCur = issue.status === st;
           const theme = ISSUE_STATUS_THEME[st];
           return (
-            <button
-              key={st}
-              type="button"
-              role="menuitemradio"
-              aria-checked={isCur}
-              title={st}
-              disabled={!canChangeStatus}
-              onClick={() => {
-                if (!canChangeStatus) return;
-                onChangeStatus(st);
-                onClose();
-              }}
-              className={`flex flex-col items-center justify-center gap-0.5 rounded-md border px-1 py-1 text-[9.5px] font-bold transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-bim-brand/40 ${
-                isCur
-                  ? `${theme.actionActiveClass} ring-2 ring-bim-brand/25`
-                  : `border-bim-line bg-white text-bim-ink2 ${
-                      canChangeStatus ? `${theme.actionHoverClass} cursor-pointer` : "cursor-not-allowed opacity-45"
-                    }`
-              }`}
-            >
-              <span
-                className={`h-1.5 w-1.5 rounded-full ${isCur ? "bg-white" : theme.dotClass}`}
-              />
-              <span className="truncate">{COMPACT_STATUS_LABEL[st]}</span>
-            </button>
+            <RichTooltip layout="contents" key={st} title={st}
+              description={isTH ? "เปลี่ยนประเด็นนี้เป็นสถานะที่เลือก" : "Change this issue to the selected status."} hint={isTH ? "รายละเอียดอื่นของประเด็นจะคงอยู่" : "The issue retains its other details."}>
+              <button
+                type="button"
+                role="menuitemradio"
+                aria-checked={isCur}
+                aria-label={st}
+                disabled={!canChangeStatus}
+                onClick={() => {
+                  if (!canChangeStatus) return;
+                  onChangeStatus(st);
+                  onClose();
+                }}
+                className={`flex flex-col items-center justify-center gap-0.5 rounded-md border px-1 py-1 text-[9.5px] font-bold transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-bim-brand/40 ${
+                  isCur
+                    ? `${theme.actionActiveClass} ring-2 ring-bim-brand/25`
+                    : `border-bim-line bg-white text-bim-ink2 ${
+                        canChangeStatus ? `${theme.actionHoverClass} cursor-pointer` : "cursor-not-allowed opacity-45"
+                      }`
+                }`}
+              >
+                <span
+                  className={`h-1.5 w-1.5 rounded-full ${isCur ? "bg-white" : theme.dotClass}`}
+                />
+                <span className="truncate">{COMPACT_STATUS_LABEL[st]}</span>
+              </button>
+            </RichTooltip>
           );
         })}
       </div>

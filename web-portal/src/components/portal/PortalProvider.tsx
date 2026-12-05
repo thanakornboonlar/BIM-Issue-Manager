@@ -23,7 +23,7 @@ import type { BuildingMetadataPatch } from "@/lib/cloud-workspace-store";
 import { uploadFileToPresignedUrl, type CloudUploadProgress } from "@/lib/r2-client-upload";
 import {
   Ban, CheckCircle2, Clock, Copy, LogOut,
-  RefreshCw, ShieldOff
+  RefreshCw, ShieldOff, AlertTriangle, X
 } from "lucide-react";
 import { buildUserIdentityTokens } from "@/lib/issue-permissions";
 import {
@@ -3129,13 +3129,13 @@ export function PortalProvider({ supabaseReady, children }: { supabaseReady: boo
         <main className="flex min-h-0 flex-1 flex-col overflow-y-auto p-3 lg:overflow-hidden print:overflow-visible print:p-0">
           {syncError && (
             <div className="mb-2 flex shrink-0 items-center justify-between gap-2 rounded-md border border-bim-danger/40 bg-bim-dangerSoft px-3 py-2 text-xs font-medium text-bim-danger">
-              <span>⚠️ {syncError}</span>
+              <span><AlertTriangle size={14} strokeWidth={1.85} className="inline-block shrink-0 align-[-0.125em]" aria-hidden /> {syncError}</span>
               <button
                 type="button"
                 onClick={() => setSyncError("")}
                 className="shrink-0 rounded px-1.5 py-0.5 font-bold hover:bg-bim-surface/60"
               >
-                ✕
+                <X size={14} strokeWidth={1.85} className="inline-block shrink-0 align-[-0.125em]" aria-hidden />
               </button>
             </div>
           )}

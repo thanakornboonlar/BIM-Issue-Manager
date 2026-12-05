@@ -217,7 +217,7 @@ export function ClashDrillDownSplitView({
     setTimeout(() => URL.revokeObjectURL(url), 1000);
   };
   return (
-    <section className="flex min-h-0 min-w-0 flex-col gap-2 overflow-auto rounded-lg border bg-white p-3 text-xs">
+    <section className="flex min-h-0 min-w-0 flex-col gap-2 overflow-auto rounded-lg border bg-bim-surface p-3 text-xs">
       <div className="flex flex-wrap items-center gap-2">
         <ClashButton
           lang={lang}
@@ -247,7 +247,7 @@ export function ClashDrillDownSplitView({
         </ClashTip>
         {test.lastRun && <time>{new Date(test.lastRun).toLocaleString(lang)}</time>}
         {resultSort && (
-          <span className="ml-auto inline-flex h-8 items-center gap-1 rounded border border-sky-300 bg-sky-50 px-2 text-[11px] font-semibold text-sky-800">
+          <span className="ml-auto inline-flex h-8 items-center gap-1 rounded border border-bim-lineStrong bg-bim-brandSoft px-2 text-[11px] font-semibold text-bim-brandDark">
             {th ? "เรียงตาม" : "Sorted by"} {tr(lang, sortColumnLabel(resultSort.key))}
             {resultSort.dir === "asc" ? (
               <ArrowUp size={12} strokeWidth={2.5} aria-hidden="true" />
@@ -266,7 +266,7 @@ export function ClashDrillDownSplitView({
                 type="button"
                 aria-label={th ? "ล้างการเรียง" : "Clear sort"}
                 onClick={() => setResultSort(null)}
-                className="inline-flex cursor-pointer items-center rounded p-0.5 text-sky-700 hover:bg-sky-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-500"
+                className="inline-flex cursor-pointer items-center rounded p-0.5 text-sky-700 hover:bg-bim-surfaceAlt focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-bim-brand/40"
               >
                 <RotateCcw size={12} strokeWidth={2.5} aria-hidden="true" />
               </button>
@@ -274,7 +274,7 @@ export function ClashDrillDownSplitView({
           </span>
         )}
       </div>
-      <div className="flex flex-wrap items-center gap-2 rounded bg-slate-50 p-2">
+      <div className="flex flex-wrap items-center gap-2 rounded bg-bim-canvas p-2">
         {clashStatuses.map((s, i) => {
           const val = test.summary
             ? test.summary[s.toLowerCase() as keyof NonNullable<ClashTest["summary"]>]
@@ -286,7 +286,7 @@ export function ClashDrillDownSplitView({
           );
         })}
         {test.summary && test.summary.total > rows.length && (
-          <span className="ml-auto font-mono text-[11px] text-slate-600">
+          <span className="ml-auto font-mono text-[11px] text-bim-ink2">
             {test.summary.total} {th ? "รวมทั้งหมด" : "total"} ({rows.length} {th ? "ในรายงาน" : "in report"})
           </span>
         )}
@@ -358,9 +358,9 @@ export function ClashDrillDownSplitView({
       </div>
       <div className="min-h-20 flex-1 overflow-auto">
         <table className="w-full border-separate border-spacing-0 whitespace-nowrap text-left">
-          <thead className="sticky top-0 z-20 bg-slate-100 text-[11px] font-bold text-slate-700">
+          <thead className="sticky top-0 z-20 bg-bim-surfaceAlt text-[11px] font-bold text-bim-ink2">
             <tr>
-              <th className="sticky top-0 z-20 whitespace-nowrap border-b border-slate-200 bg-slate-100 p-1">
+              <th className="sticky top-0 z-20 whitespace-nowrap border-b border-bim-line bg-bim-surfaceAlt p-1">
                 <span className="sr-only">{th ? "เลือก" : "Select"}</span>
               </th>
               <ClashSortableTh
@@ -379,7 +379,7 @@ export function ClashDrillDownSplitView({
                 onSort={handleSort}
                 clearHint={["Clear this sort and restore the report order.", "ยกเลิกการเรียง และกลับไปใช้ลำดับตามรายงาน"]}
               />
-              <th className="sticky top-0 z-20 whitespace-nowrap border-b border-slate-200 bg-slate-100 p-1 text-left">
+              <th className="sticky top-0 z-20 whitespace-nowrap border-b border-bim-line bg-bim-surfaceAlt p-1 text-left">
                 {th ? "ลำดับ" : "Priority"}
               </th>
               <ClashSortableTh
@@ -422,7 +422,7 @@ export function ClashDrillDownSplitView({
                 onSort={handleSort}
                 clearHint={["Clear this sort and restore the report order.", "ยกเลิกการเรียง และกลับไปใช้ลำดับตามรายงาน"]}
               />
-              <th className="sticky top-0 z-20 whitespace-nowrap border-b border-slate-200 bg-slate-100 p-1">
+              <th className="sticky top-0 z-20 whitespace-nowrap border-b border-bim-line bg-bim-surfaceAlt p-1">
                 <span className="sr-only">{th ? "คำสั่ง" : "Actions"}</span>
               </th>
             </tr>
@@ -467,7 +467,7 @@ export function ClashDrillDownSplitView({
               <tbody key={k}>
                 {isRealGroup && (
                   <tr
-                    className="cursor-pointer bg-slate-100 hover:bg-slate-200/70"
+                    className="cursor-pointer bg-bim-surfaceAlt hover:bg-bim-line/70"
                     onClick={() => onSelect(group.row, items)}
                     onContextMenu={(e) => open(e, group)}
                   >
@@ -490,12 +490,12 @@ export function ClashDrillDownSplitView({
                         </button>
                       </ClashTip>{" "}
                       {guard(group).duplicate?.displayId && (
-                        <span className="rounded bg-sky-100 px-1.5 py-0.5 font-mono text-[10px] font-bold text-sky-800">
+                        <span className="rounded bg-bim-brandSoft px-1.5 py-0.5 font-mono text-[10px] font-bold text-bim-brandDark">
                           #{guard(group).duplicate?.displayId}
                         </span>
                       )}
                       {gMeta?.beforeImage && (
-                        <span className="ml-1 rounded bg-slate-200 px-1.5 py-0.5 font-mono text-[10px] text-slate-700">
+                        <span className="ml-1 rounded bg-bim-line px-1.5 py-0.5 font-mono text-[10px] text-bim-ink2">
                           JPG
                         </span>
                       )}
@@ -520,7 +520,7 @@ export function ClashDrillDownSplitView({
                     return (
                       <tr
                         key={r.id}
-                        className={"cursor-pointer [&>td]:border-t [&>td]:border-slate-200 " + (current?.id === r.id ? "bg-sky-50" : "")}
+                        className={"cursor-pointer [&>td]:border-t [&>td]:border-bim-line " + (current?.id === r.id ? "bg-bim-brandSoft" : "")}
                         onClick={() => onSelect(r)}
                         onContextMenu={(e) => open(e, { row: r })}
                       >
@@ -583,7 +583,7 @@ export function ClashDrillDownSplitView({
                               description={["Show the linked BIM issue.", "แสดงประเด็น BIM ที่เชื่อมไว้"]}
                             >
                               <button
-                                className="text-sky-800 underline"
+                                className="text-bim-brandDark underline"
                                 onClick={(e) => {
                                   e.stopPropagation();
                                   onLinked(duplicate.id);
@@ -621,10 +621,10 @@ export function ClashDrillDownSplitView({
         </table>
       </div>
       {current && (
-        <details open className="rounded-md border border-slate-200 bg-slate-50 p-2.5">
-          <summary className="cursor-pointer font-semibold text-slate-900">
+        <details open className="rounded-md border border-bim-line bg-bim-canvas p-2.5">
+          <summary className="cursor-pointer font-semibold text-bim-ink">
             {th ? "ชิ้นงานและรายละเอียด (Items & Details)" : "Items & Details"} ·{" "}
-            <span className="font-mono text-[11px] font-normal text-slate-600">
+            <span className="font-mono text-[11px] font-normal text-bim-ink2">
               {((current.penetrationMeters ?? 0) * 1000).toFixed(1)} mm
             </span>
           </summary>
@@ -633,24 +633,24 @@ export function ClashDrillDownSplitView({
               <div
                 key={i}
                 className={
-                  "rounded border border-slate-200 bg-white p-2 text-[11px] " +
+                  "rounded border border-bim-line bg-bim-surface p-2 text-[11px] " +
                   (i === 0 ? "border-l-4 border-l-red-600" : "border-l-4 border-l-green-600")
                 }
               >
                 <div className={i ? "font-bold text-green-700" : "font-bold text-red-700"}>
                   {i === 0 ? "Side A" : "Side B"} · {s.category || "—"}
                 </div>
-                <div className="font-semibold text-slate-900">{s.name || "—"}</div>
-                <div className="text-slate-600">
+                <div className="font-semibold text-bim-ink">{s.name || "—"}</div>
+                <div className="text-bim-ink2">
                   {[s.family, s.typeName, s.layer].filter(Boolean).join(" · ") || "—"}
                 </div>
-                <div className="font-mono text-[10.5px] text-slate-500">
+                <div className="font-mono text-[10.5px] text-bim-ink3">
                   {s.model || "—"} {s.elementId ? `· #${s.elementId}` : ""}
                 </div>
               </div>
             ))}
           </div>
-          <div className="mt-2 flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-700">
+          <div className="mt-2 flex flex-wrap items-center justify-between gap-2 text-[11px] text-bim-ink2">
             <span>
               <b>{th ? "พิกัด XYZ:" : "XYZ:"}</b>{" "}
               <span className="font-mono">
@@ -661,16 +661,16 @@ export function ClashDrillDownSplitView({
                   : "—"}
               </span>
             </span>
-            <code className="break-all rounded bg-slate-200/70 px-1.5 py-0.5 text-[10.5px]">
+            <code className="break-all rounded bg-bim-line/70 px-1.5 py-0.5 text-[10.5px]">
               {clashReference(test.name, current, Boolean(current.groupGuid && reportGroups.some((g) => g.guid === current.groupGuid && g.name === current.name)))}
             </code>
           </div>
           {current.comments?.length ? (
-            <div className="mt-2 rounded border border-slate-200 bg-white p-2 text-[11px]">
-              <div className="font-semibold text-slate-700">Navisworks Log ({current.comments.length})</div>
+            <div className="mt-2 rounded border border-bim-line bg-bim-surface p-2 text-[11px]">
+              <div className="font-semibold text-bim-ink2">Navisworks Log ({current.comments.length})</div>
               {current.comments.map((cm, idx) => (
-                <div key={idx} className="mt-0.5 text-slate-600">
-                  <span className="font-mono text-[10px] text-slate-500">[{cm.createdAt}]</span> <b>{cm.user}:</b>{" "}
+                <div key={idx} className="mt-0.5 text-bim-ink2">
+                  <span className="font-mono text-[10px] text-bim-ink3">[{cm.createdAt}]</span> <b>{cm.user}:</b>{" "}
                   {cm.body}
                 </div>
               ))}
@@ -678,7 +678,7 @@ export function ClashDrillDownSplitView({
           ) : null}
           {current.beforeImage && (
             <img
-              className="mt-2 max-h-28 rounded border border-slate-300 bg-white object-contain"
+              className="mt-2 max-h-28 rounded border border-bim-lineStrong bg-bim-surface object-contain"
               alt={th ? "ภาพรายงาน" : "Report image"}
               src={current.beforeImage}
             />

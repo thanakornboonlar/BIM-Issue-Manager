@@ -2,7 +2,7 @@
 
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { flushSync } from "react-dom";
-import { Box, Download, FileText, Printer } from "lucide-react";
+import { Box, Download, FileText, Printer, ChevronLeft, ChevronRight, X } from "lucide-react";
 import { sortIssues } from "@/lib/issue-permissions";
 import { hydrateIssueMediaDataUrls, issueMediaSource } from "@/lib/issue-media-client";
 import type { BimIssueModel, IssueImageEntry } from "@/lib/types";
@@ -279,58 +279,67 @@ export function ClearanceReportPanel({
                       <td className="border-b border-bim-line px-3 py-2">
                         {thumbs.primary && thumbs.after ? (
                           <div className="flex items-center gap-1.5">
+                            <RichTooltip layout="contents" title={isTH ? "คลิกเพื่อขยายภาพ Before" : "Click to zoom Before image"}
+                              description={isTH ? "เปิดภาพ Before ในตัวดูภาพของรายงาน" : "Open the Before snapshot in the report viewer."} hint={isTH ? "กด Esc เพื่อปิดตัวดูภาพ" : "Press Esc to close the viewer."}>
+                              <button
+                                type="button"
+                                onClick={() => openThumbnailLightbox(iss, thumbs.all, thumbs.primary!)}
+                                aria-label={isTH ? "คลิกเพื่อขยายภาพ Before" : "Click to zoom Before image"}
+                                className="group relative overflow-hidden rounded border border-bim-lineStrong bg-bim-surfaceAlt hover:border-bim-brand"
+                              >
+                                <img
+                                  loading={printIssues ? "eager" : "lazy"}
+                                  src={issueMediaSource(thumbs.primary)}
+                                  alt={`${iss.displayId} Before`}
+                                  className="h-[52px] w-[78px] object-cover transition-transform group-hover:scale-105"
+                                />
+                                <span className="absolute bottom-0.5 left-0.5 rounded bg-slate-900/80 px-1 py-0.5 text-[8px] font-bold leading-none text-white">
+                                  BEFORE
+                                </span>
+                              </button>
+                            </RichTooltip>
+                            <RichTooltip layout="contents" title={isTH ? "คลิกเพื่อขยายภาพ After" : "Click to zoom After image"}
+                              description={isTH ? "เปิดภาพ After ในตัวดูภาพของรายงาน" : "Open the After snapshot in the report viewer."} hint={isTH ? "กด Esc เพื่อปิดตัวดูภาพ" : "Press Esc to close the viewer."}>
+                              <button
+                                type="button"
+                                onClick={() => openThumbnailLightbox(iss, thumbs.all, thumbs.after!)}
+                                aria-label={isTH ? "คลิกเพื่อขยายภาพ After" : "Click to zoom After image"}
+                                className="group relative overflow-hidden rounded border border-bim-lineStrong bg-bim-surfaceAlt hover:border-bim-brand"
+                              >
+                                <img
+                                  loading={printIssues ? "eager" : "lazy"}
+                                  src={issueMediaSource(thumbs.after)}
+                                  alt={`${iss.displayId} After`}
+                                  className="h-[52px] w-[78px] object-cover transition-transform group-hover:scale-105"
+                                />
+                                <span className="absolute bottom-0.5 left-0.5 rounded bg-bim-success px-1 py-0.5 text-[8px] font-bold leading-none text-white">
+                                  AFTER
+                                </span>
+                              </button>
+                            </RichTooltip>
+                          </div>
+                        ) : thumbs.primary ? (
+                          <RichTooltip layout="contents" title={isTH ? "คลิกเพื่อขยายภาพ" : "Click to zoom image"}
+                            description={isTH ? "ตรวจรายละเอียดจากภาพขนาดใหญ่" : "Inspect the snapshot at a larger size."} hint={isTH ? "กด Esc เพื่อปิดตัวดูภาพ" : "Press Esc to close the viewer."}>
                             <button
                               type="button"
                               onClick={() => openThumbnailLightbox(iss, thumbs.all, thumbs.primary!)}
-                              title={isTH ? "คลิกเพื่อขยายภาพ Before" : "Click to zoom Before image"}
+                              aria-label={isTH ? "คลิกเพื่อขยายภาพ" : "Click to zoom image"}
                               className="group relative overflow-hidden rounded border border-bim-lineStrong bg-bim-surfaceAlt hover:border-bim-brand"
                             >
                               <img
                                 loading={printIssues ? "eager" : "lazy"}
                                 src={issueMediaSource(thumbs.primary)}
-                                alt={`${iss.displayId} Before`}
-                                className="h-[52px] w-[78px] object-cover transition-transform group-hover:scale-105"
+                                alt={`${iss.displayId} Snapshot`}
+                                className="h-[68px] w-[112px] object-cover transition-transform group-hover:scale-105"
                               />
-                              <span className="absolute bottom-0.5 left-0.5 rounded bg-slate-900/80 px-1 py-0.5 text-[8px] font-bold leading-none text-white">
-                                BEFORE
-                              </span>
+                              {thumbs.all.length > 1 && (
+                                <span className="absolute right-1 top-1 rounded bg-slate-900/75 px-1.5 py-0.5 text-[9px] font-bold text-white">
+                                  +{thumbs.all.length - 1}
+                                </span>
+                              )}
                             </button>
-                            <button
-                              type="button"
-                              onClick={() => openThumbnailLightbox(iss, thumbs.all, thumbs.after!)}
-                              title={isTH ? "คลิกเพื่อขยายภาพ After" : "Click to zoom After image"}
-                              className="group relative overflow-hidden rounded border border-bim-lineStrong bg-bim-surfaceAlt hover:border-bim-brand"
-                            >
-                              <img
-                                loading={printIssues ? "eager" : "lazy"}
-                                src={issueMediaSource(thumbs.after)}
-                                alt={`${iss.displayId} After`}
-                                className="h-[52px] w-[78px] object-cover transition-transform group-hover:scale-105"
-                              />
-                              <span className="absolute bottom-0.5 left-0.5 rounded bg-bim-success px-1 py-0.5 text-[8px] font-bold leading-none text-white">
-                                AFTER
-                              </span>
-                            </button>
-                          </div>
-                        ) : thumbs.primary ? (
-                          <button
-                            type="button"
-                            onClick={() => openThumbnailLightbox(iss, thumbs.all, thumbs.primary!)}
-                            title={isTH ? "คลิกเพื่อขยายภาพ" : "Click to zoom image"}
-                            className="group relative overflow-hidden rounded border border-bim-lineStrong bg-bim-surfaceAlt hover:border-bim-brand"
-                          >
-                            <img
-                              loading={printIssues ? "eager" : "lazy"}
-                              src={issueMediaSource(thumbs.primary)}
-                              alt={`${iss.displayId} Snapshot`}
-                              className="h-[68px] w-[112px] object-cover transition-transform group-hover:scale-105"
-                            />
-                            {thumbs.all.length > 1 && (
-                              <span className="absolute right-1 top-1 rounded bg-slate-900/75 px-1.5 py-0.5 text-[9px] font-bold text-white">
-                                +{thumbs.all.length - 1}
-                              </span>
-                            )}
-                          </button>
+                          </RichTooltip>
                         ) : (
                           <div className="flex h-[52px] w-[112px] items-center justify-center rounded border border-dashed border-bim-lineStrong bg-bim-surfaceAlt text-[10px] font-medium text-bim-ink3">
                             {isTH ? "ไม่มีรูป" : "No image"}
@@ -399,7 +408,7 @@ export function ClearanceReportPanel({
                   onClick={() => setLightbox(null)}
                   className="rounded border border-bim-lineStrong bg-bim-surface px-2 py-0.5 text-xs font-bold text-bim-ink hover:bg-bim-dangerSoft hover:text-bim-danger"
                 >
-                  ✕
+                  <X size={14} strokeWidth={1.85} className="inline-block shrink-0 align-[-0.125em]" aria-hidden />
                 </button>
               </div>
             </div>
@@ -418,7 +427,7 @@ export function ClearanceReportPanel({
                   aria-label="Previous image"
                   className="absolute left-3 top-1/2 -translate-y-1/2 rounded-full bg-white/90 px-3 py-1.5 text-sm font-bold text-bim-ink shadow hover:bg-white"
                 >
-                  ◀
+                  <ChevronLeft size={14} strokeWidth={1.85} className="inline-block shrink-0 align-[-0.125em]" aria-hidden />
                 </button>
               )}
               <img
@@ -437,7 +446,7 @@ export function ClearanceReportPanel({
                   aria-label="Next image"
                   className="absolute right-3 top-1/2 -translate-y-1/2 rounded-full bg-white/90 px-3 py-1.5 text-sm font-bold text-bim-ink shadow hover:bg-white"
                 >
-                  ▶
+                  <ChevronRight size={14} strokeWidth={1.85} className="inline-block shrink-0 align-[-0.125em]" aria-hidden />
                 </button>
               )}
             </div>

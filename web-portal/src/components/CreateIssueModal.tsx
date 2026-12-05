@@ -126,13 +126,13 @@ export function CreateIssueModal({
     thai: string,
     type = "text",
   ) => (
-    <label className="grid gap-1 text-xs font-medium text-slate-700">
+    <label className="grid gap-1 text-xs font-medium text-bim-ink2">
       {th ? thai : en}
       <input
         required={key === "title"}
         type={type}
         list={key === "issueType" ? "create-issue-type-options" : undefined}
-        className="h-9 rounded border border-slate-300 bg-white px-2 text-xs text-slate-900 focus:border-sky-600 focus:outline-none"
+        className="h-9 rounded border border-bim-lineStrong bg-bim-surface px-2 text-xs text-bim-ink focus:border-bim-brand focus:outline-none"
         value={issue[key] ?? ""}
         onChange={(e) => setIssue({ ...issue, [key]: e.target.value })}
       />
@@ -146,7 +146,7 @@ export function CreateIssueModal({
         if (!busy) onCancel();
       }}
       aria-labelledby="create-issue-title"
-      className="w-[min(38rem,95vw)] max-h-[90dvh] overflow-y-auto rounded-xl border border-slate-200 bg-white p-5 text-slate-900 shadow-xl backdrop:bg-slate-900/40"
+      className="w-[min(38rem,95vw)] max-h-[90dvh] overflow-y-auto rounded-xl border border-bim-line bg-bim-surface p-5 text-bim-ink shadow-xl backdrop:bg-bim-ink/40"
     >
       <form
         className="grid gap-3"
@@ -177,26 +177,26 @@ export function CreateIssueModal({
             <option key={item} value={item} />
           ))}
         </datalist>
-        <h2 id="create-issue-title" className="text-sm font-bold text-slate-900">
+        <h2 id="create-issue-title" className="text-sm font-bold text-bim-ink">
           {th ? "สร้างประเด็น BIM" : "Create BIM Issue"}
         </h2>
         <p>
-          <span className="rounded-full bg-sky-100 px-2 py-1 text-xs font-semibold text-sky-800">
+          <span className="rounded-full bg-bim-brandSoft px-2 py-1 text-xs font-semibold text-bim-brandDark">
             {issue.sourceType === "Manual"
               ? tr(lang, ["Manual · 3D Pin", "สร้างเอง · หมุด 3D"])
               : tr(lang, ["Clash · Right-click", "Clash · คลิกขวา"])}
           </span>
         </p>
-        <code className="break-all font-mono text-xs text-slate-600">{issue.sourceReference}</code>
+        <code className="break-all font-mono text-xs text-bim-ink2">{issue.sourceReference}</code>
         {alternateSnapshot && (
           <div className="flex flex-wrap items-center gap-1.5 text-xs">
-            <span className="font-semibold text-slate-600">{th ? "ภาพ Before:" : "Before image:"}</span>
+            <span className="font-semibold text-bim-ink2">{th ? "ภาพ Before:" : "Before image:"}</span>
             <button
               type="button"
               onClick={() => setUseAlternate(false)}
               className={
                 "h-7 cursor-pointer rounded border px-2 font-semibold " +
-                (!useAlternate ? "border-sky-500 bg-sky-50 text-sky-800" : "border-slate-300 bg-white text-slate-700")
+                (!useAlternate ? "border-bim-brand bg-bim-brandSoft text-bim-brandDark" : "border-bim-lineStrong bg-bim-surface text-bim-ink2")
               }
             >
               {th ? "ภาพจาก Clash Report" : "Report Snapshot"}
@@ -206,7 +206,7 @@ export function CreateIssueModal({
               onClick={() => setUseAlternate(true)}
               className={
                 "h-7 cursor-pointer rounded border px-2 font-semibold " +
-                (useAlternate ? "border-sky-500 bg-sky-50 text-sky-800" : "border-slate-300 bg-white text-slate-700")
+                (useAlternate ? "border-bim-brand bg-bim-brandSoft text-bim-brandDark" : "border-bim-lineStrong bg-bim-surface text-bim-ink2")
               }
             >
               {tr(lang, [alternateSnapshot.labelEn, alternateSnapshot.labelTh])}
@@ -216,9 +216,9 @@ export function CreateIssueModal({
         <img
           src={useAlternate && alternateSnapshot ? alternateSnapshot.dataUrl : issue.images[0]?.dataUrl}
           alt={th ? "ภาพก่อนแก้ไข" : "Before snapshot"}
-          className="max-h-44 w-full rounded border border-slate-200 bg-slate-100 object-contain"
+          className="max-h-44 w-full rounded border border-bim-line bg-bim-surfaceAlt object-contain"
         />
-        <section className="rounded border border-slate-200 bg-slate-50 p-2 text-xs text-slate-700">
+        <section className="rounded border border-bim-line bg-bim-canvas p-2 text-xs text-bim-ink2">
           <p>
             {issue.level} · {issue.location} · XYZ{" "}
             <span className="font-mono tabular-nums">
@@ -226,7 +226,7 @@ export function CreateIssueModal({
             </span>
           </p>
           {issue.elementRefs.map((r, i) => (
-            <p key={i} className="font-mono text-[11px] text-slate-600">
+            <p key={i} className="font-mono text-[11px] text-bim-ink2">
               {r.role} · {r.model} · #{r.elementId}
             </p>
           ))}
@@ -240,10 +240,10 @@ export function CreateIssueModal({
         {field("title", "Title", "ชื่อประเด็น")}
         <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
           {field("issueType", "Issue type", "ประเภทประเด็น")}
-          <label className="grid gap-1 text-xs font-medium text-slate-700">
+          <label className="grid gap-1 text-xs font-medium text-bim-ink2">
             {th ? "ความสำคัญ" : "Priority"}
             <select
-              className="h-9 rounded border border-slate-300 bg-white px-2 text-xs text-slate-900 focus:border-sky-600 focus:outline-none"
+              className="h-9 rounded border border-bim-lineStrong bg-bim-surface px-2 text-xs text-bim-ink focus:border-bim-brand focus:outline-none"
               value={issue.priority}
               onChange={(e) => setIssue({ ...issue, priority: e.target.value as BimIssueModel["priority"] })}
             >
@@ -253,14 +253,14 @@ export function CreateIssueModal({
             </select>
           </label>
 
-          <div className="grid gap-1 text-xs font-medium text-slate-700">
+          <div className="grid gap-1 text-xs font-medium text-bim-ink2">
             <span className="inline-flex items-center gap-1">
-              <User className="h-3.5 w-3.5 text-slate-500" />
+              <User className="h-3.5 w-3.5 text-bim-ink3" />
               {th ? "ผู้รับผิดชอบ (จากฐานข้อมูล / กำหนดเอง)" : "Assignee (Member DB / Custom)"}
             </span>
             <select
               aria-label={th ? "เลือกผู้รับผิดชอบจากฐานข้อมูล" : "Select assignee from project members"}
-              className="h-9 rounded border border-slate-300 bg-white px-2 text-xs text-slate-900 focus:border-sky-600 focus:outline-none"
+              className="h-9 rounded border border-bim-lineStrong bg-bim-surface px-2 text-xs text-bim-ink focus:border-bim-brand focus:outline-none"
               value={matchedAssigneeOption}
               onChange={(e) => setIssue({ ...issue, assignee: e.target.value })}
             >
@@ -275,7 +275,7 @@ export function CreateIssueModal({
               type="text"
               aria-label={th ? "ระบุชื่อผู้รับผิดชอบ" : "Assignee name"}
               placeholder={th ? "หรือพิมพ์ชื่อผู้รับผิดชอบ..." : "Or type assignee name..."}
-              className="h-9 rounded border border-slate-300 bg-white px-2 text-xs text-slate-900 focus:border-sky-600 focus:outline-none"
+              className="h-9 rounded border border-bim-lineStrong bg-bim-surface px-2 text-xs text-bim-ink focus:border-bim-brand focus:outline-none"
               value={issue.assignee}
               onChange={(e) => setIssue({ ...issue, assignee: e.target.value })}
             />
@@ -283,11 +283,11 @@ export function CreateIssueModal({
 
           <div className="grid content-start gap-2">
             {field("dueDate", "Due date", "กำหนดส่ง", "date")}
-            <div className="grid gap-1 text-xs font-medium text-slate-700">
+            <div className="grid gap-1 text-xs font-medium text-bim-ink2">
               <span>{th ? "สาเหตุ (Root Cause)" : "Root Cause"}</span>
               <select
                 aria-label={th ? "เลือกสาเหตุ" : "Select root cause"}
-                className="h-9 rounded border border-slate-300 bg-white px-2 text-xs text-slate-900 focus:border-sky-600 focus:outline-none"
+                className="h-9 rounded border border-bim-lineStrong bg-bim-surface px-2 text-xs text-bim-ink focus:border-bim-brand focus:outline-none"
                 value={matchedRootCauseOption}
                 onChange={(e) => setIssue({ ...issue, rootCause: e.target.value })}
               >
@@ -302,7 +302,7 @@ export function CreateIssueModal({
                 type="text"
                 aria-label={th ? "ระบุสาเหตุ" : "Root cause"}
                 placeholder={th ? "หรือพิมพ์สาเหตุเพิ่มเติม..." : "Or type root cause..."}
-                className="h-9 rounded border border-slate-300 bg-white px-2 text-xs text-slate-900 focus:border-sky-600 focus:outline-none"
+                className="h-9 rounded border border-bim-lineStrong bg-bim-surface px-2 text-xs text-bim-ink focus:border-bim-brand focus:outline-none"
                 value={issue.rootCause ?? ""}
                 onChange={(e) => setIssue({ ...issue, rootCause: e.target.value })}
               />
@@ -310,13 +310,13 @@ export function CreateIssueModal({
           </div>
         </div>
 
-        <div className="grid gap-1.5 rounded border border-slate-200 bg-slate-50 p-2.5 text-xs">
+        <div className="grid gap-1.5 rounded border border-bim-line bg-bim-canvas p-2.5 text-xs">
           <div className="flex items-center justify-between gap-2">
-            <span className="inline-flex items-center gap-1 font-medium text-slate-700">
-              <Users className="h-3.5 w-3.5 text-slate-500" />
+            <span className="inline-flex items-center gap-1 font-medium text-bim-ink2">
+              <Users className="h-3.5 w-3.5 text-bim-ink3" />
               {th ? "ผู้ติดตาม (Watchers)" : "Watchers"}
             </span>
-            <span className="font-mono text-[11px] tabular-nums text-slate-500">
+            <span className="font-mono text-[11px] tabular-nums text-bim-ink3">
               {(issue.watchers ?? []).length} {th ? "คน" : "selected"}
             </span>
           </div>
@@ -333,8 +333,8 @@ export function CreateIssueModal({
                     className={
                       "inline-flex h-7 cursor-pointer items-center gap-1 rounded-full border px-2 text-[11px] font-medium transition " +
                       (selected
-                        ? "border-sky-500 bg-sky-50 text-sky-800"
-                        : "border-slate-300 bg-white text-slate-700 hover:bg-slate-100")
+                        ? "border-bim-brand bg-bim-brandSoft text-bim-brandDark"
+                        : "border-bim-lineStrong bg-bim-surface text-bim-ink2 hover:bg-bim-surfaceAlt")
                     }
                   >
                     {selected && <Check className="h-3 w-3 shrink-0" />}
@@ -351,7 +351,7 @@ export function CreateIssueModal({
                   key={w}
                   type="button"
                   onClick={() => toggleWatcher(w)}
-                  className="inline-flex h-7 cursor-pointer items-center gap-1 rounded-full border border-sky-500 bg-sky-50 px-2 text-[11px] font-medium text-sky-800"
+                  className="inline-flex h-7 cursor-pointer items-center gap-1 rounded-full border border-bim-brand bg-bim-brandSoft px-2 text-[11px] font-medium text-bim-brandDark"
                 >
                   <span>{w}</span>
                   <X className="h-3 w-3 shrink-0" />
@@ -371,13 +371,13 @@ export function CreateIssueModal({
                 }
               }}
               placeholder={th ? "เพิ่มผู้ติดตามด้วยชื่อ..." : "Quick-add watcher name..."}
-              className="h-8 flex-1 rounded border border-slate-300 bg-white px-2 text-xs text-slate-900 focus:border-sky-600 focus:outline-none"
+              className="h-8 flex-1 rounded border border-bim-lineStrong bg-bim-surface px-2 text-xs text-bim-ink focus:border-bim-brand focus:outline-none"
             />
             <button
               type="button"
               onClick={addCustomWatcher}
               disabled={!watcherInput.trim()}
-              className="inline-flex h-8 cursor-pointer items-center gap-1 rounded border border-slate-300 bg-white px-2.5 text-xs font-semibold text-slate-700 hover:bg-slate-100 disabled:cursor-default disabled:opacity-45"
+              className="inline-flex h-8 cursor-pointer items-center gap-1 rounded border border-bim-lineStrong bg-bim-surface px-2.5 text-xs font-semibold text-bim-ink2 hover:bg-bim-surfaceAlt disabled:cursor-default disabled:opacity-45"
             >
               <Plus className="h-3.5 w-3.5" />
               <span>{th ? "เพิ่ม" : "Add"}</span>
@@ -385,11 +385,11 @@ export function CreateIssueModal({
           </div>
         </div>
 
-        <label className="grid gap-1 text-xs font-medium text-slate-700">
+        <label className="grid gap-1 text-xs font-medium text-bim-ink2">
           {th ? "รายละเอียด" : "Description"}
           <textarea
             rows={2}
-            className="rounded border border-slate-300 bg-white p-2 text-xs text-slate-900 focus:border-sky-600 focus:outline-none"
+            className="rounded border border-bim-lineStrong bg-bim-surface p-2 text-xs text-bim-ink focus:border-bim-brand focus:outline-none"
             value={issue.description}
             onChange={(e) => setIssue({ ...issue, description: e.target.value })}
           />
@@ -407,6 +407,7 @@ export function CreateIssueModal({
           <ClashButton
             lang={lang}
             type="submit"
+            variant="primary"
             disabled={busy || !issue.title.trim()}
             label={["Save issue", "บันทึกประเด็น"]}
             description={["Save the pin, snapshot and issue together.", "บันทึกหมุด ภาพ และประเด็นพร้อมกัน"]}

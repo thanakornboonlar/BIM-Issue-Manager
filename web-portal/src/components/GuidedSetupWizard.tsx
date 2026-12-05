@@ -12,7 +12,7 @@ import {
   RefreshCw,
   Rocket,
   Settings,
-  Trash2,
+  Trash2, Building2, CircleX, Compass, Globe, MapPin, Package, Pencil, ScrollText, ShieldCheck, X, Zap, Clock,
 } from "lucide-react";
 import { parseBimsyncArchive, type ParsedBimsyncPackage } from "@/lib/bimsync-parser";
 import { WizardStepper } from "./ui/WizardStepper";
@@ -183,19 +183,19 @@ export function GuidedSetupWizard({
       triggerToast(
         isTH
           ? bimsyncBusy
-            ? "⏳ กรุณารอให้อัปโหลดไฟล์ .bimsync ขึ้น Cloud เสร็จก่อนเปลี่ยนขั้น"
-            : "⏳ กรุณารอให้อัปโหลดไฟล์ .ifc เสร็จก่อนเปลี่ยนขั้น"
+            ? "กรุณารอให้อัปโหลดไฟล์ .bimsync ขึ้น Cloud เสร็จก่อนเปลี่ยนขั้น"
+            : "กรุณารอให้อัปโหลดไฟล์ .ifc เสร็จก่อนเปลี่ยนขั้น"
           : bimsyncBusy
-            ? "⏳ Please wait for the .bimsync Cloud upload to finish before switching steps."
-            : "⏳ Please wait for the .ifc upload to finish before switching steps."
+            ? "Please wait for the .bimsync Cloud upload to finish before switching steps."
+            : "Please wait for the .ifc upload to finish before switching steps."
       );
       return;
     }
     if (targetStep > gates.maxUnlockedStep) {
       const blocking = STEPS_META[gates.maxUnlockedStep - 1];
       const msg = isTH
-        ? `🔒 ข้ามขั้นไม่ได้: กรุณาทำให้ "${blocking.th}" ผ่านเงื่อนไขก่อนเพื่อป้องกัน Error`
-        : `🔒 Step locked: Please complete "${blocking.en}" first to prevent downstream errors.`;
+        ? `ข้ามขั้นไม่ได้: กรุณาทำให้ "${blocking.th}" ผ่านเงื่อนไขก่อนเพื่อป้องกัน Error`
+        : `Step locked: Please complete "${blocking.en}" first to prevent downstream errors.`;
       triggerToast(msg);
       appendLog("BLOCK", msg);
       return;
@@ -305,13 +305,13 @@ export function GuidedSetupWizard({
               ? `อัปโหลด ${uploadedSummary.length} ไฟล์ขึ้น Cloud R2 สำเร็จ (รวม ${formatUploadMb(totalBytes)})`
               : `Uploaded ${uploadedSummary.length} files to Cloud R2 (total ${formatUploadMb(totalBytes)})`;
         setIfcSuccessMsg(successText);
-        triggerToast(`✓ ${successText}`);
+        triggerToast(successText);
       }
     } catch (err) {
       const msg = err instanceof Error ? err.message : "Failed to inspect or upload IFC file.";
       setIfcError(msg);
       appendLog("BLOCK", msg);
-      triggerToast(`❌ ${msg}`);
+      triggerToast(msg);
     } finally {
       setIfcBusy(false);
       setIfcUploadProgress(null);
@@ -365,7 +365,7 @@ export function GuidedSetupWizard({
         ? `อัปโหลด ${file.name} (${report.issueCount} Issues · ${formatUploadMb(file.size)}) ขึ้น Cloud R2 สำเร็จ`
         : `Uploaded ${file.name} (${report.issueCount} issues · ${formatUploadMb(file.size)}) to Cloud R2`;
       setBimsyncSuccessMsg(okMsg);
-      triggerToast(`✓ ${okMsg}`);
+      triggerToast(okMsg);
       appendLog(
         "PASS",
         isTH
@@ -377,7 +377,7 @@ export function GuidedSetupWizard({
         err instanceof Error ? err.message : "Failed to inspect or upload .bimsync archive.";
       setBimsyncError(msg);
       appendLog("BLOCK", msg);
-      triggerToast(`❌ ${msg}`);
+      triggerToast(msg);
     } finally {
       setBimsyncBusy(false);
       setBimsyncUploadProgress(null);
@@ -393,7 +393,7 @@ export function GuidedSetupWizard({
         <div>
           <div className="flex flex-wrap items-center gap-2">
             <h1 className="text-sm font-bold text-bim-ink">
-              🧭{" "}
+              <Compass size={14} strokeWidth={1.85} className="inline-block shrink-0 align-[-0.125em]" aria-hidden />{" "}
               {isTH
                 ? `ตัวช่วยตั้งค่าและซิงก์ทีละขั้นตอน: ${building.buildingCode} · ${building.buildingName}`
                 : `Guided Setup & Sync Wizard: ${building.buildingCode} · ${building.buildingName}`}
@@ -405,13 +405,14 @@ export function GuidedSetupWizard({
                   : "bg-bim-warnSoft text-bim-warn"
               }`}
             >
+              {gates.isWorkspaceUnlocked ? <Check size={12} strokeWidth={1.85} className="inline-block shrink-0 align-[-0.125em]" aria-hidden /> : <Lock size={12} strokeWidth={1.85} className="inline-block shrink-0 align-[-0.125em]" aria-hidden />}{" "}
               {gates.isWorkspaceUnlocked
                 ? isTH
-                  ? "✓ ปลดล็อก Workspace แล้ว"
-                  : "✓ Workspace Unlocked"
+                  ? "ปลดล็อก Workspace แล้ว"
+                  : "Workspace Unlocked"
                 : isTH
-                  ? `🔒 บังคับทีละขั้น (${gates.maxUnlockedStep}/4)`
-                  : `🔒 Strict Sequential (${gates.maxUnlockedStep}/4)`}
+                  ? `บังคับทีละขั้น (${gates.maxUnlockedStep}/4)`
+                  : `Strict Sequential (${gates.maxUnlockedStep}/4)`}
             </span>
           </div>
           <p className="mt-0.5 text-[11px] text-bim-ink2">
@@ -482,7 +483,7 @@ export function GuidedSetupWizard({
             <>
               <div className="flex flex-wrap items-center justify-between gap-2 border-b border-bim-line bg-bim-surfaceAlt px-4 py-2.5">
                 <span className="text-xs font-bold text-bim-ink">
-                  🏢{" "}
+                  <Building2 size={14} strokeWidth={1.85} className="inline-block shrink-0 align-[-0.125em]" aria-hidden />{" "}
                   {isTH
                     ? "ขั้นที่ 1: กำหนดข้อมูลอาคาร & ล็อกโหมดพิกัด (Building & Coordinate Lock)"
                     : "Step 1: Building Info & Coordinate Lock"}
@@ -545,10 +546,10 @@ export function GuidedSetupWizard({
                       }`}
                     >
                       <div className="flex items-center justify-between font-bold text-bim-ink">
-                        <span>🌐 Shared Coordinates ({isTH ? "แนะนำ" : "Recommended"})</span>
+                        <span><Globe size={14} strokeWidth={1.85} className="inline-block shrink-0 align-[-0.125em]" aria-hidden /> Shared Coordinates ({isTH ? "แนะนำ" : "Recommended"})</span>
                         {coordMode === "Shared" && (
                           <span className="rounded-full bg-bim-brand px-2 py-0.5 text-[9.5px] text-white">
-                            ✓
+                            <Check size={14} strokeWidth={1.85} className="inline-block shrink-0 align-[-0.125em]" aria-hidden />
                           </span>
                         )}
                       </div>
@@ -570,10 +571,10 @@ export function GuidedSetupWizard({
                       }`}
                     >
                       <div className="flex items-center justify-between font-bold text-bim-ink">
-                        <span>📍 Project Internal Origin</span>
+                        <span><MapPin size={14} strokeWidth={1.85} className="inline-block shrink-0 align-[-0.125em]" aria-hidden /> Project Internal Origin</span>
                         {coordMode === "ProjectInternal" && (
                           <span className="rounded-full bg-bim-brand px-2 py-0.5 text-[9.5px] text-white">
-                            ✓
+                            <Check size={14} strokeWidth={1.85} className="inline-block shrink-0 align-[-0.125em]" aria-hidden />
                           </span>
                         )}
                       </div>
@@ -602,7 +603,7 @@ export function GuidedSetupWizard({
                       }`}
                     >
                       <div className="font-bold text-bim-ink">
-                        ⚡ {isTH ? "ดึงจาก .ifc อัตโนมัติ (แนะนำ)" : "Auto-sync from IfcBuildingStorey"}
+                        <Zap size={14} strokeWidth={1.85} className="inline-block shrink-0 align-[-0.125em]" aria-hidden /> {isTH ? "ดึงจาก .ifc อัตโนมัติ (แนะนำ)" : "Auto-sync from IfcBuildingStorey"}
                       </div>
                       <p className="mt-1 text-[11px] text-bim-ink2">
                         {isTH
@@ -621,7 +622,7 @@ export function GuidedSetupWizard({
                       }`}
                     >
                       <div className="font-bold text-bim-ink">
-                        ✏️ {isTH ? "คงรายชื่อชั้นที่กำหนดไว้" : "Keep manual building floors"}
+                        <Pencil size={14} strokeWidth={1.85} className="inline-block shrink-0 align-[-0.125em]" aria-hidden /> {isTH ? "คงรายชื่อชั้นที่กำหนดไว้" : "Keep manual building floors"}
                       </div>
                       <p className="mt-1 text-[11px] text-bim-ink2">
                         {isTH
@@ -635,13 +636,14 @@ export function GuidedSetupWizard({
 
               <div className="flex flex-wrap items-center justify-between gap-2 border-t border-bim-line bg-bim-surfaceAlt px-4 py-2.5 text-xs">
                 <span className={step1InputValid ? "font-semibold text-bim-success" : "font-semibold text-bim-danger"}>
+                  {step1InputValid ? <Check size={12} strokeWidth={1.85} className="inline-block shrink-0 align-[-0.125em]" aria-hidden /> : <AlertTriangle size={12} strokeWidth={1.85} className="inline-block shrink-0 align-[-0.125em]" aria-hidden />}{" "}
                   {step1InputValid
                     ? isTH
-                      ? "✓ ข้อมูลอาคารครบถ้วน พร้อมไป Step 2"
-                      : "✓ Ready for Step 2"
+                      ? "ข้อมูลอาคารครบถ้วน พร้อมไป Step 2"
+                      : "Ready for Step 2"
                     : isTH
-                      ? "⚠ กรุณากรอกรหัสและชื่ออาคารให้ครบ"
-                      : "⚠ Enter building code and name"}
+                      ? "กรุณากรอกรหัสและชื่ออาคารให้ครบ"
+                      : "Enter building code and name"}
                 </span>
                 <button
                   type="button"
@@ -660,7 +662,7 @@ export function GuidedSetupWizard({
             <>
               <div className="flex flex-wrap items-center justify-between gap-2 border-b border-bim-line bg-bim-surfaceAlt px-4 py-2.5">
                 <span className="text-xs font-bold text-bim-ink">
-                  🧊{" "}
+                  <Box size={14} strokeWidth={1.85} className="inline-block shrink-0 align-[-0.125em]" aria-hidden />{" "}
                   {isTH
                     ? "ขั้นที่ 2: นำเข้าโมเดล 3D (.ifc) & ตรวจ Pre-Flight Check"
                     : "Step 2: Import 3D .ifc & Pre-Flight Check"}
@@ -676,6 +678,7 @@ export function GuidedSetupWizard({
                           : "bg-bim-warnSoft text-bim-warn"
                   }`}
                 >
+                  {!ifcBusy && (gates.step2Pass ? <Check size={12} strokeWidth={1.85} className="inline-block shrink-0 align-[-0.125em]" aria-hidden /> : ifcError ? <CircleX size={12} strokeWidth={1.85} className="inline-block shrink-0 align-[-0.125em]" aria-hidden /> : <Clock size={12} strokeWidth={1.85} className="inline-block shrink-0 align-[-0.125em]" aria-hidden />)}
                   {ifcBusy ? (
                     <>
                       <Loader2 className="h-3 w-3 animate-spin" strokeWidth={2.2} />
@@ -684,13 +687,13 @@ export function GuidedSetupWizard({
                       </span>
                     </>
                   ) : gates.step2Pass ? (
-                    "✓ IFC Pre-Flight Passed"
+                    "IFC Pre-Flight Passed"
                   ) : ifcError ? (
-                    "✕ Blocked (IFC Error)"
+                    "Blocked (IFC Error)"
                   ) : isTH ? (
-                    "⏳ รออัปโหลดไฟล์ .ifc"
+                    "รออัปโหลดไฟล์ .ifc"
                   ) : (
-                    "⏳ Awaiting .ifc"
+                    "Awaiting .ifc"
                   )}
                 </span>
               </div>
@@ -699,7 +702,7 @@ export function GuidedSetupWizard({
                 <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border-2 border-dashed border-bim-brand bg-bim-brandSoft p-4">
                   <div className="min-w-0 flex-1">
                     <div className="font-bold text-bim-brandDark">
-                      📦{" "}
+                      <Package size={14} strokeWidth={1.85} className="inline-block shrink-0 align-[-0.125em]" aria-hidden />{" "}
                       {isTH
                         ? "เลือกไฟล์ .ifc หรือ .bimfrag (เลือกหลายไฟล์พร้อมกันได้ เช่น AR.ifc, ST.ifc, MEP.ifc)"
                         : "Select .ifc or .bimfrag files (multi-select supported)"}
@@ -916,14 +919,14 @@ export function GuidedSetupWizard({
                       aria-label={isTH ? "ปิดข้อความ" : "Dismiss"}
                       className="cursor-pointer rounded px-1.5 text-xs font-bold hover:bg-white/60"
                     >
-                      ✕
+                      <X size={14} strokeWidth={1.85} className="inline-block shrink-0 align-[-0.125em]" aria-hidden />
                     </button>
                   </div>
                 )}
 
                 {ifcError && (
                   <div className="rounded-md border border-bim-danger/40 bg-bim-dangerSoft p-3 text-xs text-bim-danger">
-                    <div className="font-bold">❌ {ifcError}</div>
+                    <div className="font-bold"><CircleX size={14} strokeWidth={1.85} className="inline-block shrink-0 align-[-0.125em]" aria-hidden /> {ifcError}</div>
                     <ul className="mt-1 list-disc pl-5 text-[11px]">
                       <li>{isTH ? "ใน Revit กด VG แล้วตรวจว่าเปิด Model Categories ที่ต้องการไว้ใน 3D View" : "In Revit press VG and ensure 3D Model Categories are visible."}</li>
                       <li>{isTH ? "ใช้ IFC4 Reference View และเปิด Split Walls/Ducts by Level" : "Export with IFC4 Reference View."}</li>
@@ -933,7 +936,7 @@ export function GuidedSetupWizard({
 
                 {realIfcModels.length > 0 && (building.ifcGridAxes?.length ?? 0) === 0 && !ifcError && (
                   <div className="rounded-md border border-bim-warn/40 bg-bim-warnSoft p-2.5 text-[11px] text-bim-warn">
-                    <strong>⚠️ {isTH ? "พบ 0 Grid Line (IfcGrid):" : "0 IfcGrid Axes found:"}</strong>{" "}
+                    <strong><AlertTriangle size={14} strokeWidth={1.85} className="inline-block shrink-0 align-[-0.125em]" aria-hidden /> {isTH ? "พบ 0 Grid Line (IfcGrid):" : "0 IfcGrid Axes found:"}</strong>{" "}
                     {isTH
                       ? "โมเดลโหลดสำเร็จและไปขั้นที่ 3 ได้ แต่ในหน้า 3D จะยังไม่มีเส้น Grid Line (ใน Revit: เปิด Grids ใน VG + ติ๊ก Export 2D plan view elements)"
                       : "You can proceed to Step 3, though the 3D view won't show IfcGrid lines."}
@@ -964,7 +967,7 @@ export function GuidedSetupWizard({
                           </td>
                           <td className="px-3 py-2">
                             <span className="rounded-full bg-bim-successSoft px-2 py-0.5 text-[10px] font-bold text-bim-success">
-                              ✓ Cloud R2
+                              <Check size={14} strokeWidth={1.85} className="inline-block shrink-0 align-[-0.125em]" aria-hidden /> Cloud R2
                             </span>
                           </td>
                         </tr>
@@ -975,9 +978,9 @@ export function GuidedSetupWizard({
                           </td>
                           <td className="px-3 py-2">
                             {(building.ifcMeshCount ?? 0) > 0 ? (
-                              <span className="rounded-full bg-bim-successSoft px-2 py-0.5 text-[10px] font-bold text-bim-success">✓ Pass</span>
+                              <span className="rounded-full bg-bim-successSoft px-2 py-0.5 text-[10px] font-bold text-bim-success"><Check size={14} strokeWidth={1.85} className="inline-block shrink-0 align-[-0.125em]" aria-hidden /> Pass</span>
                             ) : (
-                              <span className="rounded-full bg-bim-dangerSoft px-2 py-0.5 text-[10px] font-bold text-bim-danger">✕ 0 Meshes</span>
+                              <span className="rounded-full bg-bim-dangerSoft px-2 py-0.5 text-[10px] font-bold text-bim-danger"><X size={14} strokeWidth={1.85} className="inline-block shrink-0 align-[-0.125em]" aria-hidden /> 0 Meshes</span>
                             )}
                           </td>
                         </tr>
@@ -993,7 +996,7 @@ export function GuidedSetupWizard({
                             )}
                           </td>
                           <td className="px-3 py-2">
-                            <span className="rounded-full bg-bim-successSoft px-2 py-0.5 text-[10px] font-bold text-bim-success">✓ Ready</span>
+                            <span className="rounded-full bg-bim-successSoft px-2 py-0.5 text-[10px] font-bold text-bim-success"><Check size={14} strokeWidth={1.85} className="inline-block shrink-0 align-[-0.125em]" aria-hidden /> Ready</span>
                           </td>
                         </tr>
                         <tr>
@@ -1018,7 +1021,7 @@ export function GuidedSetupWizard({
                           </td>
                           <td className="px-3 py-2">
                             {(building.ifcGridAxes?.length ?? 0) > 0 ? (
-                              <span className="rounded-full bg-bim-successSoft px-2 py-0.5 text-[10px] font-bold text-bim-success">✓ Grid Ready</span>
+                              <span className="rounded-full bg-bim-successSoft px-2 py-0.5 text-[10px] font-bold text-bim-success"><Check size={14} strokeWidth={1.85} className="inline-block shrink-0 align-[-0.125em]" aria-hidden /> Grid Ready</span>
                             ) : (
                               <span className="rounded-full bg-bim-warnSoft px-2 py-0.5 text-[10px] font-bold text-bim-warn">Optional</span>
                             )}
@@ -1066,14 +1069,14 @@ export function GuidedSetupWizard({
                       </>
                     ) : gates.step2Pass ? (
                       isTH ? (
-                        "✓ พร้อมซิงก์ .bimsync ในขั้นถัดไป"
+                        "พร้อมซิงก์ .bimsync ในขั้นถัดไป"
                       ) : (
-                        "✓ Ready for .bimsync sync"
+                        "Ready for .bimsync sync"
                       )
                     ) : isTH ? (
-                      "🔒 ต้องโหลด .ifc สำเร็จก่อน"
+                      "ต้องโหลด .ifc สำเร็จก่อน"
                     ) : (
-                      "🔒 Valid IFC required"
+                      "Valid IFC required"
                     )}
                   </span>
                   <button
@@ -1094,7 +1097,7 @@ export function GuidedSetupWizard({
             <>
               <div className="flex flex-wrap items-center justify-between gap-2 border-b border-bim-line bg-bim-surfaceAlt px-4 py-2.5">
                 <span className="text-xs font-bold text-bim-ink">
-                  📦{" "}
+                  <Package size={14} strokeWidth={1.85} className="inline-block shrink-0 align-[-0.125em]" aria-hidden />{" "}
                   {isTH
                     ? "ขั้นที่ 3: Sync แพ็กเกจ .bimsync & ตรวจสอบพิกัดแบบ Strict (3A)"
                     : "Step 3: Sync .bimsync & Strict 3A Coordinate Verification"}
@@ -1112,6 +1115,7 @@ export function GuidedSetupWizard({
                             : "bg-bim-warnSoft text-bim-warn"
                   }`}
                 >
+                  {!bimsyncBusy && (bimsyncError ? <CircleX size={12} strokeWidth={1.85} className="inline-block shrink-0 align-[-0.125em]" aria-hidden /> : building.setupState?.bimsyncSkipped ? <AlertTriangle size={12} strokeWidth={1.85} className="inline-block shrink-0 align-[-0.125em]" aria-hidden /> : gates.step3Pass ? <Check size={12} strokeWidth={1.85} className="inline-block shrink-0 align-[-0.125em]" aria-hidden /> : preflightReport && !preflightReport.ok ? <CircleX size={12} strokeWidth={1.85} className="inline-block shrink-0 align-[-0.125em]" aria-hidden /> : <Clock size={12} strokeWidth={1.85} className="inline-block shrink-0 align-[-0.125em]" aria-hidden />)}
                   {bimsyncBusy ? (
                     <>
                       <Loader2 className="h-3 w-3 animate-spin" strokeWidth={2.2} />
@@ -1120,21 +1124,21 @@ export function GuidedSetupWizard({
                       </span>
                     </>
                   ) : bimsyncError ? (
-                    isTH ? "✕ อัปโหลด Cloud ไม่สำเร็จ" : "✕ Cloud Upload Failed"
+                    isTH ? "อัปโหลด Cloud ไม่สำเร็จ" : "Cloud Upload Failed"
                   ) : building.setupState?.bimsyncSkipped ? (
                     isTH ? (
-                      "⚠ ข้ามชั่วคราว (Manual)"
+                      "ข้ามชั่วคราว (Manual)"
                     ) : (
-                      "⚠ Skipped Intentionally"
+                      "Skipped Intentionally"
                     )
                   ) : gates.step3Pass ? (
-                    `✓ ${building.issues.length} Issues · Cloud R2`
+                    `${building.issues.length} Issues · Cloud R2`
                   ) : preflightReport && !preflightReport.ok ? (
-                    "✕ Blocked (Strict 3A)"
+                    "Blocked (Strict 3A)"
                   ) : isTH ? (
-                    "⏳ รอนำเข้า .bimsync"
+                    "รอนำเข้า .bimsync"
                   ) : (
-                    "⏳ Awaiting .bimsync"
+                    "Awaiting .bimsync"
                   )}
                 </span>
               </div>
@@ -1143,7 +1147,7 @@ export function GuidedSetupWizard({
                 <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border-2 border-dashed border-bim-brand bg-bim-brandSoft p-4">
                   <div className="min-w-0 flex-1">
                     <div className="font-bold text-bim-brandDark">
-                      📦 {isTH ? "เลือกไฟล์ .bimsync (จาก Navisworks หรือ Revit Add-in)" : "Select .bimsync package"}
+                      <Package size={14} strokeWidth={1.85} className="inline-block shrink-0 align-[-0.125em]" aria-hidden /> {isTH ? "เลือกไฟล์ .bimsync (จาก Navisworks หรือ Revit Add-in)" : "Select .bimsync package"}
                     </div>
                     <div className="mt-0.5 text-[11px] text-bim-ink2">
                       {isTH
@@ -1330,7 +1334,7 @@ export function GuidedSetupWizard({
                       aria-label={isTH ? "ปิดข้อความ" : "Dismiss"}
                       className="cursor-pointer rounded px-1.5 text-xs font-bold hover:bg-white/60"
                     >
-                      ✕
+                      <X size={14} strokeWidth={1.85} className="inline-block shrink-0 align-[-0.125em]" aria-hidden />
                     </button>
                   </div>
                 )}
@@ -1350,7 +1354,7 @@ export function GuidedSetupWizard({
                       aria-label={isTH ? "ปิดข้อความ" : "Dismiss"}
                       className="cursor-pointer rounded px-1.5 text-xs font-bold hover:bg-white/60"
                     >
-                      ✕
+                      <X size={14} strokeWidth={1.85} className="inline-block shrink-0 align-[-0.125em]" aria-hidden />
                     </button>
                   </div>
                 )}
@@ -1358,7 +1362,7 @@ export function GuidedSetupWizard({
                 {preflightReport && !preflightReport.ok && !building.setupState?.bimsyncSkipped && (
                   <div className="rounded-md border border-bim-danger/40 bg-bim-dangerSoft p-3 text-xs text-bim-danger">
                     <div className="font-bold">
-                      ❌ Blocked ({preflightReport.blockReason}): {isTH ? preflightReport.errorMessageTh : preflightReport.errorMessageEn}
+                      <CircleX size={14} strokeWidth={1.85} className="inline-block shrink-0 align-[-0.125em]" aria-hidden /> Blocked ({preflightReport.blockReason}): {isTH ? preflightReport.errorMessageTh : preflightReport.errorMessageEn}
                     </div>
                     <div className="mt-1.5 flex flex-wrap gap-2">
                       <button
@@ -1469,14 +1473,14 @@ export function GuidedSetupWizard({
                       </>
                     ) : gates.step3Pass ? (
                       isTH ? (
-                        "✓ พร้อมตรวจสรุปขั้นสุดท้าย"
+                        "พร้อมตรวจสรุปขั้นสุดท้าย"
                       ) : (
-                        "✓ Ready for Step 4"
+                        "Ready for Step 4"
                       )
                     ) : isTH ? (
-                      "🔒 ต้องผ่าน Pre-Flight .bimsync ก่อน"
+                      "ต้องผ่าน Pre-Flight .bimsync ก่อน"
                     ) : (
-                      "🔒 Valid .bimsync or opt-out required"
+                      "Valid .bimsync or opt-out required"
                     )}
                   </span>
                   <button
@@ -1497,16 +1501,16 @@ export function GuidedSetupWizard({
             <>
               <div className="flex flex-wrap items-center justify-between gap-2 border-b border-bim-line bg-bim-surfaceAlt px-4 py-2.5">
                 <span className="text-xs font-bold text-bim-ink">
-                  🚀 {isTH ? "ขั้นที่ 4: ตรวจสอบความพร้อมสุดท้ายก่อนเปิด 3D Workspace" : "Step 4: Final Readiness & Launch 3D BIM"}
+                  <Rocket size={14} strokeWidth={1.85} className="inline-block shrink-0 align-[-0.125em]" aria-hidden /> {isTH ? "ขั้นที่ 4: ตรวจสอบความพร้อมสุดท้ายก่อนเปิด 3D Workspace" : "Step 4: Final Readiness & Launch 3D BIM"}
                 </span>
                 <span className="rounded-full bg-bim-successSoft px-2.5 py-0.5 text-[10px] font-bold text-bim-success">
-                  ✓ Ready to Launch
+                  <Check size={14} strokeWidth={1.85} className="inline-block shrink-0 align-[-0.125em]" aria-hidden /> Ready to Launch
                 </span>
               </div>
 
               <div className="space-y-3 p-4 text-xs">
                 <div className="rounded-md border border-bim-success/35 bg-bim-successSoft px-3 py-2 text-xs font-semibold text-bim-success">
-                  ✓{" "}
+                  <Check size={14} strokeWidth={1.85} className="inline-block shrink-0 align-[-0.125em]" aria-hidden />{" "}
                   {isTH
                     ? "ผ่านครบทั้ง 3 Gate แล้ว! พร้อมเปิดพื้นที่ทำงาน 3D BIM"
                     : "All 3 sequential gates passed! Ready to launch 3D BIM workspace."}
@@ -1516,7 +1520,7 @@ export function GuidedSetupWizard({
                   <div className="rounded-md border border-bim-success/35 bg-bim-successSoft p-3">
                     <div className="flex items-center justify-between font-bold text-bim-ink">
                       <span>1. {isTH ? "อาคาร & พิกัด" : "Building & Coord"}</span>
-                      <span className="text-[10px] text-bim-success">✓ Locked</span>
+                      <span className="text-[10px] text-bim-success"><Check size={14} strokeWidth={1.85} className="inline-block shrink-0 align-[-0.125em]" aria-hidden /> Locked</span>
                     </div>
                     <div className="mt-1 font-semibold">{building.buildingCode} · {building.buildingName}</div>
                     <div className="text-[10.5px] text-bim-ink2">Coordinate Mode: <code>{building.setupState?.coordinateMode ?? coordMode}</code></div>
@@ -1525,7 +1529,7 @@ export function GuidedSetupWizard({
                   <div className="rounded-md border border-bim-success/35 bg-bim-successSoft p-3">
                     <div className="flex items-center justify-between font-bold text-bim-ink">
                       <span>2. {isTH ? "โมเดล 3D (.ifc)" : "3D IFC Models"}</span>
-                      <span className="text-[10px] text-bim-success">✓ Cloud R2</span>
+                      <span className="text-[10px] text-bim-success"><Check size={14} strokeWidth={1.85} className="inline-block shrink-0 align-[-0.125em]" aria-hidden /> Cloud R2</span>
                     </div>
                     <div className="mt-1 font-semibold">
                       {realIfcModels.length} files · {(building.ifcMeshCount ?? 0).toLocaleString()} meshes
@@ -1545,7 +1549,8 @@ export function GuidedSetupWizard({
                     <div className="flex items-center justify-between font-bold text-bim-ink">
                       <span>3. {isTH ? "รายการ .bimsync" : ".bimsync Issues"}</span>
                       <span className={`text-[10px] font-bold ${building.setupState?.bimsyncSkipped ? "text-bim-warn" : "text-bim-success"}`}>
-                        {building.setupState?.bimsyncSkipped ? "⚠ Skipped" : "✓ Synced"}
+                        {building.setupState?.bimsyncSkipped ? <AlertTriangle size={12} strokeWidth={1.85} className="inline-block shrink-0 align-[-0.125em]" aria-hidden /> : <Check size={12} strokeWidth={1.85} className="inline-block shrink-0 align-[-0.125em]" aria-hidden />}{" "}
+                        {building.setupState?.bimsyncSkipped ? (isTH ? "ข้ามแล้ว" : "Skipped") : (isTH ? "ซิงก์แล้ว" : "Synced")}
                       </span>
                     </div>
                     <div className="mt-1 font-semibold">
@@ -1575,7 +1580,7 @@ export function GuidedSetupWizard({
                   onClick={onLaunchWorkspace}
                   className="h-8 rounded-md bg-bim-success px-4 text-xs font-bold text-white hover:brightness-95"
                 >
-                  🚀 {isTH ? "ปลดล็อก & เปิดหน้า 3D BIM" : "Unlock & Open 3D BIM"}
+                  <Rocket size={14} strokeWidth={1.85} className="inline-block shrink-0 align-[-0.125em]" aria-hidden /> {isTH ? "ปลดล็อก & เปิดหน้า 3D BIM" : "Unlock & Open 3D BIM"}
                 </button>
               </div>
             </>
@@ -1587,7 +1592,7 @@ export function GuidedSetupWizard({
           <div className="overflow-hidden rounded-lg border border-bim-line bg-bim-surface">
             <div className="flex items-center justify-between border-b border-bim-line bg-bim-surfaceAlt px-3 py-2">
               <span className="text-xs font-bold text-bim-ink">
-                🛡 {isTH ? "สถานะ Gate (4 ขั้น)" : "Gate Guardrail (4 Steps)"}
+                <ShieldCheck size={14} strokeWidth={1.85} className="inline-block shrink-0 align-[-0.125em]" aria-hidden /> {isTH ? "สถานะ Gate (4 ขั้น)" : "Gate Guardrail (4 Steps)"}
               </span>
               <span className="rounded-full bg-bim-brandSoft px-2 py-0.5 text-[10px] font-bold text-bim-brandDark">
                 Step {currentStep} / 4
@@ -1625,7 +1630,8 @@ export function GuidedSetupWizard({
                             : "bg-bim-neutralSoft text-bim-ink3"
                       }`}
                     >
-                      {pass ? "✓ ผ่าน" : isCur ? "● ทำอยู่" : "🔒 ล็อก"}
+                      {pass ? <Check size={12} strokeWidth={1.85} className="inline-block shrink-0 align-[-0.125em]" aria-hidden /> : isCur ? <span className="inline-block size-1.5 rounded-full bg-current align-middle" aria-hidden /> : <Lock size={12} strokeWidth={1.85} className="inline-block shrink-0 align-[-0.125em]" aria-hidden />}{" "}
+                      {pass ? (isTH ? "ผ่าน" : "Passed") : isCur ? (isTH ? "ทำอยู่" : "In progress") : (isTH ? "ล็อก" : "Locked")}
                     </span>
                   </div>
                 );
@@ -1635,7 +1641,7 @@ export function GuidedSetupWizard({
 
           <div className="overflow-hidden rounded-lg border border-bim-line bg-bim-surface">
             <div className="flex items-center justify-between border-b border-bim-line bg-bim-surfaceAlt px-3 py-2">
-              <span className="text-xs font-bold text-bim-ink">📜 Validation Audit Log</span>
+              <span className="text-xs font-bold text-bim-ink"><ScrollText size={14} strokeWidth={1.85} className="inline-block shrink-0 align-[-0.125em]" aria-hidden /> Validation Audit Log</span>
               {logs.length > 0 && (
                 <button
                   type="button"
@@ -1654,7 +1660,8 @@ export function GuidedSetupWizard({
               ) : (
                 logs.map((l, i) => (
                   <div key={i} className="rounded border border-bim-line bg-bim-rowAlt px-2 py-1.5 text-bim-ink2">
-                    {l.kind === "PASS" ? "🟢" : l.kind === "BLOCK" ? "🔴" : l.kind === "WARN" ? "🟡" : "🔵"}{" "}
+                    <span className={"mr-1 inline-block h-2 w-2 rounded-full " + (l.kind === "PASS" ? "bg-bim-success" : l.kind === "BLOCK" ? "bg-bim-danger" : l.kind === "WARN" ? "bg-bim-warn" : "bg-bim-brand")} aria-hidden />
+                    <span className="sr-only">{l.kind} </span>
                     <strong className="text-bim-ink">[{l.time}]</strong> {l.msg}
                   </div>
                 ))

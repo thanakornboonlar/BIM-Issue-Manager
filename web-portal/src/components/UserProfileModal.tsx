@@ -1,5 +1,6 @@
 "use client";
 
+import { RichTooltip } from "@/components/ui/RichTooltip";
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import {
   AlertTriangle,
@@ -567,20 +568,21 @@ export function UserProfileModal({
                       const hex = AVATAR_TONE_HEX[tone.id];
                       const selected = avatarTone === tone.id;
                       return (
-                        <button
-                          key={tone.id}
-                          type="button"
-                          onClick={() => setAvatarTone(tone.id)}
-                          title={isTH ? tone.labelTh : tone.labelEn}
-                          aria-label={isTH ? tone.labelTh : tone.labelEn}
-                          aria-pressed={selected}
-                          className={`flex h-8 w-8 cursor-pointer items-center justify-center rounded-full border-2 transition-transform hover:scale-105 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-bim-brand focus-visible:ring-offset-2 ${
-                            selected ? "border-bim-ink shadow-sm" : "border-white"
-                          }`}
-                          style={{ backgroundColor: hex }}
-                        >
-                          {selected && <Check className="h-4 w-4 text-white" strokeWidth={2.5} />}
-                        </button>
+                        <RichTooltip layout="contents" key={tone.id} title={isTH ? tone.labelTh : tone.labelEn}
+                          description={isTH ? "เลือกสีนี้สำหรับรูปโปรไฟล์" : "Choose this color for your profile avatar."} hint={isTH ? "บันทึกโปรไฟล์เพื่อใช้สีที่เลือก" : "Save your profile to apply the color."}>
+                          <button
+                            type="button"
+                            onClick={() => setAvatarTone(tone.id)}
+                            aria-label={isTH ? tone.labelTh : tone.labelEn}
+                            aria-pressed={selected}
+                            className={`flex h-8 w-8 cursor-pointer items-center justify-center rounded-full border-2 transition-transform hover:scale-105 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-bim-brand focus-visible:ring-offset-2 ${
+                              selected ? "border-bim-ink shadow-sm" : "border-white"
+                            }`}
+                            style={{ backgroundColor: hex }}
+                          >
+                            {selected && <Check className="h-4 w-4 text-white" strokeWidth={2.5} />}
+                          </button>
+                        </RichTooltip>
                       );
                     })}
                   </div>

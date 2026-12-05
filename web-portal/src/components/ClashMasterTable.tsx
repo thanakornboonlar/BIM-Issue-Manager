@@ -118,18 +118,18 @@ export function ClashMasterTable({
     ["Linked issues", "เชื่อมประเด็นแล้ว"],
   ];
   return (
-    <section className="flex min-h-0 flex-col gap-3 overflow-auto rounded-lg border border-slate-200 bg-white p-3 text-xs">
+    <section className="flex min-h-0 flex-col gap-3 overflow-auto rounded-lg border border-bim-line bg-bim-surface p-3 text-xs">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <h2 className="text-base font-bold text-slate-900">Clash Detective</h2>
+        <h2 className="text-base font-bold text-bim-ink">Clash Detective</h2>
         {exchange && (
-          <span className="rounded bg-slate-100 px-2 py-0.5 font-mono text-[11px] text-slate-600">
+          <span className="rounded bg-bim-surfaceAlt px-2 py-0.5 font-mono text-[11px] text-bim-ink2">
             {exchange.mode === "clash_report" ? "Clash Report" : "Test Definitions"} · {exchange.batchName || "Navisworks"} ·{" "}
             {exchange.reportGroups.length} {th ? "กลุ่ม" : "groups"} · {rows.length} {th ? "แถว" : "rows"}
           </span>
         )}
       </div>
       {cloudStatus && (cloudStatus.meta || cloudStatus.state !== "idle") && (
-        <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-slate-200 bg-slate-50 px-3 py-1.5 text-[11.5px]">
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-bim-line bg-bim-canvas px-3 py-1.5 text-[11.5px]">
           <div className="flex flex-wrap items-center gap-2">
             <Cloud
               size={14}
@@ -138,27 +138,27 @@ export function ClashMasterTable({
                   ? "text-red-600"
                   : cloudStatus.state === "saved"
                     ? "text-sky-700"
-                    : "text-slate-500"
+                    : "text-bim-ink3"
               }
             />
             {cloudStatus.state === "loading" && (
-              <span className="font-semibold text-sky-800">
+              <span className="font-semibold text-bim-brandDark">
                 {th ? "กำลังโหลดรายงาน Clash จาก Cloud..." : "Loading saved clash report from Cloud..."}
               </span>
             )}
             {cloudStatus.state === "uploading" && (
-              <span className="font-semibold text-sky-800">
+              <span className="font-semibold text-bim-brandDark">
                 {th
                   ? `กำลังบันทึกรายงาน Clash ขึ้น Cloud (${cloudStatus.progress}%)`
                   : `Saving clash report to Cloud (${cloudStatus.progress}%)`}
               </span>
             )}
             {cloudStatus.state === "saved" && cloudStatus.meta && (
-              <span className="text-slate-700">
-                <b className="text-sky-800">{th ? "บันทึกบน Cloud แล้ว" : "Saved on Cloud"}</b> ·{" "}
+              <span className="text-bim-ink2">
+                <b className="text-bim-brandDark">{th ? "บันทึกบน Cloud แล้ว" : "Saved on Cloud"}</b> ·{" "}
                 <span className="font-mono">{cloudStatus.meta.fileName}</span> ·{" "}
                 {formatUploadMb(cloudStatus.meta.sizeBytes)} ·{" "}
-                <span className="text-slate-500">
+                <span className="text-bim-ink3">
                   {cloudStatus.meta.uploadedBy || "Team"} (
                   {cloudStatus.meta.uploadedAtUtc ? new Date(cloudStatus.meta.uploadedAtUtc).toLocaleString(lang) : ""})
                 </span>
@@ -203,8 +203,8 @@ export function ClashMasterTable({
           </div>
         </div>
       )}
-      <div className="flex flex-wrap items-center gap-3 rounded-md border border-slate-200 bg-slate-50 px-3 py-2">
-        <b className="font-mono text-slate-900">
+      <div className="flex flex-wrap items-center gap-3 rounded-md border border-bim-line bg-bim-canvas px-3 py-2">
+        <b className="font-mono text-bim-ink">
           {tests.length} {th ? "ชุดทดสอบ" : "tests"} · {kpiTotals.total} clashes
         </b>
         {clashStatuses.map((s, i) => (
@@ -213,7 +213,7 @@ export function ClashMasterTable({
             {tr(lang, statusLabels[s])} <span className="font-mono">{kpiTotals.byStatus[i]}</span>
           </span>
         ))}
-        <b className="ml-auto rounded bg-sky-50 px-2 py-0.5 font-mono text-sky-800">
+        <b className="ml-auto rounded bg-bim-brandSoft px-2 py-0.5 font-mono text-bim-brandDark">
           Issues {rows.filter(linked).length}
         </b>
       </div>
@@ -319,7 +319,7 @@ export function ClashMasterTable({
             description={["Filter by test code or name.", "กรองด้วยรหัสหรือชื่อชุดทดสอบ"]}
           >
             <input
-              className="h-8 w-56 rounded border border-slate-300 px-2"
+              className="h-8 w-56 rounded border border-bim-lineStrong px-2"
               aria-label={th ? "ค้นหาชุดทดสอบ" : "Search tests"}
               placeholder={th ? "ค้นหาชุดทดสอบ (CT01..CT99)" : "Search tests (CT01..CT99)"}
               value={search}
@@ -327,7 +327,7 @@ export function ClashMasterTable({
             />
           </ClashTip>
           {sort && (
-            <span className="inline-flex h-8 items-center gap-1 rounded border border-sky-300 bg-sky-50 px-2 text-[11px] font-semibold text-sky-800">
+            <span className="inline-flex h-8 items-center gap-1 rounded border border-bim-lineStrong bg-bim-brandSoft px-2 text-[11px] font-semibold text-bim-brandDark">
               {th ? "เรียงตาม" : "Sorted by"} {tr(lang, sortColumnLabel(sort.key))}
               {sort.dir === "asc" ? <ArrowUp size={12} strokeWidth={2.5} /> : <ArrowDown size={12} strokeWidth={2.5} />}
               <ClashTip
@@ -339,7 +339,7 @@ export function ClashMasterTable({
                   type="button"
                   aria-label={th ? "ล้างการเรียง" : "Clear sort"}
                   onClick={() => setSort(null)}
-                  className="inline-flex cursor-pointer items-center rounded p-0.5 text-sky-700 hover:bg-sky-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-500"
+                  className="inline-flex cursor-pointer items-center rounded p-0.5 text-sky-700 hover:bg-bim-surfaceAlt focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-bim-brand/40"
                 >
                   <RotateCcw size={12} strokeWidth={2.5} />
                 </button>
@@ -360,11 +360,11 @@ export function ClashMasterTable({
           ))}
         </div>
       </div>
-      <div className="min-h-0 flex-1 overflow-auto rounded border border-slate-200">
+      <div className="min-h-0 flex-1 overflow-auto rounded border border-bim-line">
         <table className="w-full border-separate border-spacing-0 text-left text-xs">
-          <thead className="sticky top-0 z-20 bg-slate-100 text-[11px] font-bold text-slate-700">
+          <thead className="sticky top-0 z-20 bg-bim-surfaceAlt text-[11px] font-bold text-bim-ink2">
             <tr>
-              <th className="sticky top-0 z-20 whitespace-nowrap border-b border-slate-200 bg-slate-100 p-1.5"></th>
+              <th className="sticky top-0 z-20 whitespace-nowrap border-b border-bim-line bg-bim-surfaceAlt p-1.5"></th>
               <ClashSortableTh lang={lang} label={["Test", "ชุดทดสอบ"]} sortKey="name" sort={sort} onSort={handleSort} />
               <ClashSortableTh lang={lang} label={["Status", "สถานะ"]} sortKey="status" sort={sort} onSort={handleSort} />
               <ClashSortableTh lang={lang} label={["Priority", "ความสำคัญ"]} sortKey="priority" sort={sort} onSort={handleSort} />
@@ -401,7 +401,7 @@ export function ClashMasterTable({
               return (
                 <tr
                   key={t.guid}
-                  className="cursor-pointer hover:bg-sky-50 [&>td]:border-t [&>td]:border-slate-200"
+                  className="cursor-pointer hover:bg-bim-brandSoft [&>td]:border-t [&>td]:border-bim-line"
                   onClick={() => onOpen(t.guid)}
                 >
                   <td className="p-1.5" onClick={(e) => e.stopPropagation()}>
@@ -430,7 +430,7 @@ export function ClashMasterTable({
                     >
                       <button
                         type="button"
-                        className="cursor-pointer text-left font-semibold text-sky-800 hover:underline"
+                        className="cursor-pointer text-left font-semibold text-bim-brandDark hover:underline"
                         onClick={(e) => {
                           e.stopPropagation();
                           onOpen(t.guid);
@@ -440,13 +440,13 @@ export function ClashMasterTable({
                       </button>
                     </ClashTip>
                     {t.matchedLeft != null && (
-                      <small className="block font-mono text-slate-600">
+                      <small className="block font-mono text-bim-ink2">
                         A {t.matchedLeft} · B {t.matchedRight}
                       </small>
                     )}
                   </td>
                   <td className="whitespace-nowrap p-1.5">
-                    <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[11px] font-semibold text-slate-700">
+                    <span className="rounded-full bg-bim-surfaceAlt px-2 py-0.5 text-[11px] font-semibold text-bim-ink2">
                       {counts.total > 0
                         ? th
                           ? "พบ Clash"
@@ -467,7 +467,7 @@ export function ClashMasterTable({
                       description={["Set the priority of this test.", "กำหนดความสำคัญของชุดทดสอบนี้"]}
                     >
                       <select
-                        className="h-7 rounded border border-slate-300 bg-white px-1 text-xs"
+                        className="h-7 rounded border border-bim-lineStrong bg-bim-surface px-1 text-xs"
                         aria-label={th ? "ความสำคัญ" : "Priority"}
                         value={t.priorityRank}
                         onChange={(e) => onPriority(t.guid, Number(e.target.value))}
@@ -479,24 +479,24 @@ export function ClashMasterTable({
                       </select>
                     </ClashTip>
                   </td>
-                  <td className="p-1.5 text-right font-mono font-bold text-slate-900">
+                  <td className="p-1.5 text-right font-mono font-bold text-bim-ink">
                     {counts.total}
                     {t.summary && items.length > 0 && items.length < t.summary.total && (
-                      <small className="block font-normal text-[10px] text-slate-500">
+                      <small className="block font-normal text-[10px] text-bim-ink3">
                         ({items.length} {th ? "แถว" : "in XML"})
                       </small>
                     )}
                   </td>
                   {clashStatuses.map((s, i) => (
-                    <td className={"p-1.5 text-right font-mono " + (counts.byStatus[i] > 0 ? "font-bold " + statusColors[i] : "text-slate-400")} key={s}>
+                    <td className={"p-1.5 text-right font-mono " + (counts.byStatus[i] > 0 ? "font-bold " + statusColors[i] : "text-bim-ink3")} key={s}>
                       {counts.byStatus[i]}
                     </td>
                   ))}
                   <td className="p-1.5 text-right font-mono">
                     {links > 0 ? (
-                      <span className="rounded bg-sky-100 px-1.5 py-0.5 font-bold text-sky-800">{links}</span>
+                      <span className="rounded bg-bim-brandSoft px-1.5 py-0.5 font-bold text-bim-brandDark">{links}</span>
                     ) : (
-                      <span className="text-slate-400">0</span>
+                      <span className="text-bim-ink3">0</span>
                     )}
                   </td>
                 </tr>
@@ -506,13 +506,13 @@ export function ClashMasterTable({
         </table>
       </div>
       {!tests.length ? (
-        <p className="rounded border border-dashed border-slate-300 p-4 text-center text-slate-600">
+        <p className="rounded border border-dashed border-bim-lineStrong p-4 text-center text-bim-ink2">
           {th
             ? "นำเข้า Clash Tests XML, Clash Report ZIP หรือเลือกโฟลเดอร์รายงาน (XML + *_files) เพื่อเริ่มตรวจ"
             : "Import a Clash XML, Report ZIP, or Report Folder (XML + *_files) to begin."}
         </p>
       ) : !visibleRows.length ? (
-        <p className="rounded border border-dashed border-slate-300 p-3 text-center text-slate-600">
+        <p className="rounded border border-dashed border-bim-lineStrong p-3 text-center text-bim-ink2">
           {th
             ? "ไม่พบชุดทดสอบที่ตรงกับตัวกรอง/คำค้น — ลองล้างตัวกรองหรือคำค้นหา"
             : "No clash test matches the current search and filters — try clearing them."}

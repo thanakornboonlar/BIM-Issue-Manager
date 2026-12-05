@@ -1,7 +1,8 @@
 "use client";
 
+import { RichTooltip } from "@/components/ui/RichTooltip";
 import React, { useMemo, useState } from "react";
-import { FolderPlus, Plus } from "lucide-react";
+import { FolderPlus, Plus, Building2, Check, Eye, Lock, Pencil, Trash2, Users, X, Search } from "lucide-react";
 import { resolveBuildingIssueCounts } from "@/lib/building-issue-cache";
 import type { ProjectWorkspace } from "@/lib/types";
 
@@ -144,14 +145,14 @@ export function ProjectHubPanel({
         <div>
           <div className="flex flex-wrap items-center gap-2">
             <h1 className="text-base font-bold text-bim-ink">
-              🏢 {isTH ? "ศูนย์รวมโครงการ (Project Hub)" : "Project Hub — All Projects"}
+              <Building2 size={14} strokeWidth={1.85} className="inline-block shrink-0 align-[-0.125em]" aria-hidden /> {isTH ? "ศูนย์รวมโครงการ (Project Hub)" : "Project Hub — All Projects"}
             </h1>
             <span className="rounded-full bg-bim-brandSoft px-2.5 py-0.5 text-[10px] font-bold text-bim-brandDark">
               {projects.length} {isTH ? "โครงการ" : "Projects"}
             </span>
             {isReadOnly && (
               <span className="rounded-full bg-bim-warnSoft px-2.5 py-0.5 text-[10px] font-bold text-bim-warn">
-                👁 {isTH ? "โหมดอ่านอย่างเดียว" : "Read-Only Mode"}
+                <Eye size={14} strokeWidth={1.85} className="inline-block shrink-0 align-[-0.125em]" aria-hidden /> {isTH ? "โหมดอ่านอย่างเดียว" : "Read-Only Mode"}
               </span>
             )}
           </div>
@@ -177,7 +178,7 @@ export function ProjectHubPanel({
               title={isTH ? "แบบ A: เฉพาะ Global Super Admin สร้างโครงการใหม่ได้" : "Option A: Only Global Super Admins may create new projects"}
               className="rounded-full border border-bim-line bg-bim-surfaceAlt px-2.5 py-1 text-[11px] font-semibold text-bim-ink3"
             >
-              🔒 {isTH ? "สร้างโครงการได้เฉพาะ Super Admin" : "Project Creation: Super Admin Only"}
+              <Lock size={14} strokeWidth={1.85} className="inline-block shrink-0 align-[-0.125em]" aria-hidden /> {isTH ? "สร้างโครงการได้เฉพาะ Super Admin" : "Project Creation: Super Admin Only"}
             </span>
           )}
         </div>
@@ -220,13 +221,16 @@ export function ProjectHubPanel({
 
         {/* FILTER TOOLBAR */}
         <div className="mb-4 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-bim-line bg-bim-surface px-3.5 py-2">
-          <input
-            type="text"
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            placeholder={isTH ? "🔍 ค้นหารหัสโครงการ, ชื่อ, ลูกค้า..." : "🔍 Search code, project, client..."}
-            className="h-8 w-56 rounded-md border border-bim-lineStrong bg-bim-surface px-2.5 text-xs text-bim-ink focus:border-bim-brand focus:outline-none sm:w-72"
-          />
+          <div className="relative">
+            <Search size={14} strokeWidth={1.85} className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-bim-ink3" aria-hidden />
+            <input
+              type="text"
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              placeholder={isTH ? "ค้นหารหัสโครงการ, ชื่อ, ลูกค้า..." : "Search code, project, client..."}
+              className="h-8 w-56 rounded-md border border-bim-lineStrong bg-bim-surface pl-8 pr-2.5 text-xs text-bim-ink focus:border-bim-brand focus:outline-none sm:w-72"
+            />
+          </div>
           <div className="flex flex-wrap items-center gap-1">
             {(["ALL", "Active", "Planning", "Completed"] as const).map((st) => (
               <button
@@ -341,25 +345,31 @@ export function ProjectHubPanel({
                         {onOpenMembers &&
                           (userRoleByProject?.[proj.id] === "SuperAdmin" ||
                             userRoleByProject?.[proj.id] === "TeamAdmin") && (
-                            <button
-                              type="button"
-                              onClick={() => onOpenMembers(proj.id)}
-                              title={isTH ? "จัดการสมาชิกและสิทธิ์เข้าถึง" : "Manage members & permissions"}
-                              className="rounded border border-bim-lineStrong bg-bim-surface px-1.5 py-0.5 text-[10.5px] font-semibold text-bim-brandDark hover:bg-bim-brandSoft"
-                            >
-                              👥
-                            </button>
+                            <RichTooltip layout="contents" title={isTH ? "จัดการสมาชิกและสิทธิ์เข้าถึง" : "Manage members & permissions"}
+                              description={isTH ? "เปิดการจัดการสมาชิกและสิทธิ์ของโครงการ" : "Open project membership and access settings."} hint={isTH ? "ตรวจบทบาทของสมาชิกได้ในรายการ" : "Use the member list to review project roles."}>
+                              <button
+                                type="button"
+                                onClick={() => onOpenMembers(proj.id)}
+                                aria-label={isTH ? "จัดการสมาชิกและสิทธิ์เข้าถึง" : "Manage members & permissions"}
+                                className="rounded border border-bim-lineStrong bg-bim-surface px-1.5 py-0.5 text-[10.5px] font-semibold text-bim-brandDark hover:bg-bim-brandSoft"
+                              >
+                                <Users size={14} strokeWidth={1.85} className="inline-block shrink-0 align-[-0.125em]" aria-hidden />
+                              </button>
+                            </RichTooltip>
                           )}
                         {canCreateProject && (
                           <>
-                            <button
-                              type="button"
-                              onClick={(e) => openEditModal(proj, e)}
-                              title={isTH ? "แก้ไขโครงการ" : "Edit project"}
-                              className="rounded border border-bim-lineStrong bg-bim-surface px-1.5 py-0.5 text-[10.5px] font-semibold text-bim-ink2 hover:bg-bim-surfaceAlt"
-                            >
-                              ✏️
-                            </button>
+                            <RichTooltip layout="contents" title={isTH ? "แก้ไขโครงการ" : "Edit project"}
+                              description={isTH ? "เปิดรายละเอียดโครงการเพื่อแก้ไข" : "Open the project details for editing."} hint={isTH ? "กดบันทึกในหน้าต่างแก้ไขเพื่อใช้ข้อมูลใหม่" : "Save in the dialog to apply the change."}>
+                              <button
+                                type="button"
+                                onClick={(e) => openEditModal(proj, e)}
+                                aria-label={isTH ? "แก้ไขโครงการ" : "Edit project"}
+                                className="rounded border border-bim-lineStrong bg-bim-surface px-1.5 py-0.5 text-[10.5px] font-semibold text-bim-ink2 hover:bg-bim-surfaceAlt"
+                              >
+                                <Pencil size={14} strokeWidth={1.85} className="inline-block shrink-0 align-[-0.125em]" aria-hidden />
+                              </button>
+                            </RichTooltip>
                             {confirmDeleteId === proj.id ? (
                               <button
                                 type="button"
@@ -372,14 +382,17 @@ export function ProjectHubPanel({
                                 {isTH ? "ยืนยันลบ" : "Confirm"}
                               </button>
                             ) : (
-                              <button
-                                type="button"
-                                onClick={() => setConfirmDeleteId(proj.id)}
-                                title={isTH ? "ลบโครงการ" : "Delete project"}
-                                className="cursor-pointer rounded border border-bim-lineStrong bg-bim-surface px-1.5 py-0.5 text-[10.5px] text-bim-danger hover:bg-bim-dangerSoft"
-                              >
-                                🗑
-                              </button>
+                              <RichTooltip layout="contents" title={isTH ? "ลบโครงการ" : "Delete project"}
+                                description={isTH ? "เปิดหน้าต่างยืนยันการลบโครงการนี้" : "Open the confirmation for deleting this project."} hint={isTH ? "ตรวจชื่อโครงการก่อนยืนยัน" : "Check the project name before confirming."}>
+                                <button
+                                  type="button"
+                                  onClick={() => setConfirmDeleteId(proj.id)}
+                                  aria-label={isTH ? "ลบโครงการ" : "Delete project"}
+                                  className="cursor-pointer rounded border border-bim-lineStrong bg-bim-surface px-1.5 py-0.5 text-[10.5px] text-bim-danger hover:bg-bim-dangerSoft"
+                                >
+                                  <Trash2 size={14} strokeWidth={1.85} className="inline-block shrink-0 align-[-0.125em]" aria-hidden />
+                                </button>
+                              </RichTooltip>
                             )}
                           </>
                         )}
@@ -412,7 +425,7 @@ export function ProjectHubPanel({
                   {/* Badges Summary */}
                   <div className="flex flex-wrap gap-1.5">
                     <span className="rounded-full bg-bim-infoSoft px-2.5 py-0.5 text-[10px] font-bold text-bim-info">
-                      🏛 {proj.buildings.length} {isTH ? "อาคาร" : "Building(s)"}
+                      <Building2 size={14} strokeWidth={1.85} className="inline-block shrink-0 align-[-0.125em]" aria-hidden /> {proj.buildings.length} {isTH ? "อาคาร" : "Building(s)"}
                     </span>
                     <span
                       className={`rounded-full px-2.5 py-0.5 text-[10px] font-bold ${
@@ -476,7 +489,7 @@ export function ProjectHubPanel({
                 onClick={() => setModalOpen(false)}
                 className="rounded border border-bim-lineStrong bg-white px-2 py-0.5 text-xs"
               >
-                ✕
+                <X size={14} strokeWidth={1.85} className="inline-block shrink-0 align-[-0.125em]" aria-hidden />
               </button>
             </div>
 
@@ -565,7 +578,7 @@ export function ProjectHubPanel({
                 type="submit"
                 className="h-8 rounded bg-bim-brand px-4 text-xs font-semibold text-white hover:bg-bim-brandDark"
               >
-                ✓ {editingProjId ? (isTH ? "บันทึก" : "Save") : isTH ? "สร้างโครงการ" : "Create Project"}
+                <Check size={14} strokeWidth={1.85} className="inline-block shrink-0 align-[-0.125em]" aria-hidden /> {editingProjId ? (isTH ? "บันทึก" : "Save") : isTH ? "สร้างโครงการ" : "Create Project"}
               </button>
             </div>
           </form>

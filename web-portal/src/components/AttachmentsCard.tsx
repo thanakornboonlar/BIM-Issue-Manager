@@ -1,7 +1,7 @@
 "use client";
 
 import React from "react";
-import { Download } from "lucide-react";
+import { Download, Paperclip } from "lucide-react";
 import type { IssueAttachmentEntry } from "@/lib/types";
 import { RichTooltip } from "./ui/RichTooltip";
 
@@ -48,7 +48,7 @@ export function AttachmentsCard({ lang, attachments }: AttachmentsCardProps) {
     <div className="rounded-md border border-bim-line bg-bim-surface p-2.5">
       <div className="mb-1.5 flex items-center justify-between gap-2">
         <span className="text-[10px] font-bold uppercase tracking-wide text-bim-ink3">
-          📎 {isTH ? `เอกสารแนบอ้างอิง (${attachments.length})` : `Reference Attachments (${attachments.length})`}
+          <Paperclip size={14} strokeWidth={1.85} className="inline-block shrink-0 align-[-0.125em]" aria-hidden /> {isTH ? `เอกสารแนบอ้างอิง (${attachments.length})` : `Reference Attachments (${attachments.length})`}
         </span>
         <span className="text-[9.5px] font-semibold text-bim-ink3">
           {isTH ? "ซิงก์จาก Navisworks" : "Synced Package"}

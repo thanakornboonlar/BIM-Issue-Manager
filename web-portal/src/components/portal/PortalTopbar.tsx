@@ -4,7 +4,7 @@ import { listCachedFrags } from "@/lib/frag-cache";
 import {
   ArrowRightLeft, AtSign, Bell, Box, CheckCheck, ChevronDown, ChevronRight,
   Clock, Compass, Eye, FileText, LogOut, MessageSquare, Paperclip, PencilLine,
-  PlusCircle, RefreshCw, RotateCcw, Settings, User, UserCheck, Users,
+  PlusCircle, RefreshCw, RotateCcw, Settings, User, UserCheck, Users, X,
 } from "lucide-react";
 import {
   AVATAR_TONE_HEX, getInitials
@@ -293,56 +293,63 @@ export function PortalTopbar() {
           </span>
         ) : (
           <div className="relative">
-            <button
-              type="button"
-              onClick={() => {
-                if (!localDbMenuOpen) {
-                  void listCachedFrags()
-                    .then((frags) => setCachedModelCount(frags.length))
-                    .catch(() => { });
-                }
-                toggleHeaderPopover("localdb");
-              }}
-              className={`flex h-8 cursor-pointer items-center gap-1.5 rounded-full border px-2.5 text-[11px] font-bold transition-colors ${cloudWorkspaceStatus === "error"
-                  ? "border-bim-danger/40 bg-bim-dangerSoft text-bim-danger"
-                  : "border-bim-success/30 bg-bim-successSoft text-bim-success hover:brightness-95"
-                }`}
-              title={
+            <RichTooltip layout="contents" title={
                 isTH
                   ? "สถานะ Cloud Storage (Supabase + Cloudflare R2) — คลิกเพื่อดูรายละเอียด"
                   : "Cloud Storage Status (Supabase + Cloudflare R2)"
               }
-            >
-              <span
-                className={`h-2 w-2 rounded-full ${cloudWorkspaceStatus === "error"
-                    ? "bg-bim-danger"
-                    : cloudWorkspaceStatus === "loading" ||
-                      cloudWorkspaceStatus === "saving" ||
-                      cloudSyncBusy
-                      ? "bg-bim-brand"
-                      : "bg-bim-success"
+              description={isTH ? "ดูสถานะการเชื่อมต่อและรายละเอียดแคชในเครื่อง" : "View the connection status and local cache details."} hint={isTH ? "ใช้รีเฟรช Cloud เพื่อโหลดข้อมูลอาคารใหม่" : "Use Refresh Cloud to reload the building data."}>
+              <button
+                type="button"
+                onClick={() => {
+                  if (!localDbMenuOpen) {
+                    void listCachedFrags()
+                      .then((frags) => setCachedModelCount(frags.length))
+                      .catch(() => { });
+                  }
+                  toggleHeaderPopover("localdb");
+                }}
+                className={`flex h-8 cursor-pointer items-center gap-1.5 rounded-full border px-2.5 text-[11px] font-bold transition-colors ${cloudWorkspaceStatus === "error"
+                    ? "border-bim-danger/40 bg-bim-dangerSoft text-bim-danger"
+                    : "border-bim-success/30 bg-bim-successSoft text-bim-success hover:brightness-95"
                   }`}
-              />
-              <span className="hidden sm:inline">
-                {cloudWorkspaceStatus === "saving" || cloudSyncBusy
-                  ? isTH
-                    ? "กำลังซิงก์..."
-                    : "Syncing..."
-                  : cloudWorkspaceStatus === "loading"
+                aria-label={
+                isTH
+                  ? "สถานะ Cloud Storage (Supabase + Cloudflare R2) — คลิกเพื่อดูรายละเอียด"
+                  : "Cloud Storage Status (Supabase + Cloudflare R2)"
+              }
+              >
+                <span
+                  className={`h-2 w-2 rounded-full ${cloudWorkspaceStatus === "error"
+                      ? "bg-bim-danger"
+                      : cloudWorkspaceStatus === "loading" ||
+                        cloudWorkspaceStatus === "saving" ||
+                        cloudSyncBusy
+                        ? "bg-bim-brand"
+                        : "bg-bim-success"
+                    }`}
+                />
+                <span className="hidden sm:inline">
+                  {cloudWorkspaceStatus === "saving" || cloudSyncBusy
                     ? isTH
-                      ? "กำลังโหลด Cloud..."
-                      : "Loading..."
-                    : cloudWorkspaceStatus === "error"
+                      ? "กำลังซิงก์..."
+                      : "Syncing..."
+                    : cloudWorkspaceStatus === "loading"
                       ? isTH
-                        ? "Cloud Error"
-                        : "Cloud Error"
-                      : supabaseReady
-                        ? "Cloud Live"
-                        : isTH
-                          ? "Cloud พร้อม"
-                          : "Cloud Ready"}
-              </span>
-            </button>
+                        ? "กำลังโหลด Cloud..."
+                        : "Loading..."
+                      : cloudWorkspaceStatus === "error"
+                        ? isTH
+                          ? "Cloud Error"
+                          : "Cloud Error"
+                        : supabaseReady
+                          ? "Cloud Live"
+                          : isTH
+                            ? "Cloud พร้อม"
+                            : "Cloud Ready"}
+                </span>
+              </button>
+            </RichTooltip>
 
             {localDbMenuOpen && (
               <div className="absolute right-0 top-9 z-40 w-72 overflow-hidden rounded-lg border border-bim-lineStrong bg-bim-surface shadow-lg">
@@ -355,7 +362,7 @@ export function PortalTopbar() {
                     onClick={() => setLocalDbMenuOpen(false)}
                     className="cursor-pointer rounded px-1.5 text-xs font-bold text-bim-ink3 hover:bg-bim-neutralSoft hover:text-bim-ink"
                   >
-                    ✕
+                    <X size={14} strokeWidth={1.85} className="inline-block shrink-0 align-[-0.125em]" aria-hidden />
                   </button>
                 </div>
                 <div className="space-y-2 p-3 text-[11px]">
@@ -445,14 +452,17 @@ export function PortalTopbar() {
 
         <TeamNotificationPopover />
 
-        <button
-          type="button"
-          onClick={() => setLang(isTH ? "en" : "th")}
-          title={isTH ? "สลับภาษา TH / EN" : "Switch Language EN / TH"}
-          className="h-8 rounded-md border border-bim-lineStrong bg-bim-surfaceAlt px-2 text-[11px] font-bold text-bim-ink hover:border-bim-brand hover:bg-bim-surface"
-        >
-          {isTH ? "TH" : "EN"}
-        </button>
+        <RichTooltip layout="contents" title={isTH ? "สลับภาษา TH / EN" : "Switch Language EN / TH"}
+          description={isTH ? "สลับภาษาแสดงผลของเว็บระหว่างไทยและอังกฤษ" : "Switch the portal interface between Thai and English."} hint={isTH ? "ป้ายชื่อและคำแนะนำจะเปลี่ยนภาษาทันที" : "Labels and tooltips update immediately."}>
+          <button
+            type="button"
+            onClick={() => setLang(isTH ? "en" : "th")}
+            aria-label={isTH ? "สลับภาษา TH / EN" : "Switch Language EN / TH"}
+            className="h-8 rounded-md border border-bim-lineStrong bg-bim-surfaceAlt px-2 text-[11px] font-bold text-bim-ink hover:border-bim-brand hover:bg-bim-surface"
+          >
+            {isTH ? "TH" : "EN"}
+          </button>
+        </RichTooltip>
 
         {authUser && (
           <div className="relative">
@@ -485,7 +495,7 @@ export function PortalTopbar() {
                     ? userRoleByProject[activeProject.id] ?? "Member"
                     : "Member"}
               </span>
-              <span className="text-[9px] text-bim-ink3">▾</span>
+              <span className="text-[9px] text-bim-ink3"><ChevronDown size={14} strokeWidth={1.85} className="inline-block shrink-0 align-[-0.125em]" aria-hidden /></span>
             </button>
 
             {userMenuOpen && (

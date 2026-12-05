@@ -2,6 +2,7 @@
 
 import React, { useEffect, useRef, useState } from "react";
 import { Check, ChevronDown, X } from "lucide-react";
+import { RichTooltip } from "./RichTooltip";
 
 export interface SplitButtonItem {
   value: string;
@@ -10,6 +11,7 @@ export interface SplitButtonItem {
 }
 
 interface SplitButtonProps {
+  lang: "en" | "th";
   label: string;
   icon?: React.ReactNode;
   active?: boolean;
@@ -19,11 +21,11 @@ interface SplitButtonProps {
   onSelectItem: (value: string) => void;
   offLabel?: string;
   onOffClick?: () => void;
-  mainTitle?: string;
-  caretTitle?: string;
+  mainTooltip: { title: string; description: string; hint: string };
 }
 
 export function SplitButton({
+  lang,
   label,
   icon,
   active = false,
@@ -33,9 +35,9 @@ export function SplitButton({
   onSelectItem,
   offLabel,
   onOffClick,
-  mainTitle,
-  caretTitle,
+  mainTooltip,
 }: SplitButtonProps) {
+  const isTH = lang === "th";
   const [open, setOpen] = useState(false);
   const rootRef = useRef<HTMLDivElement | null>(null);
 
@@ -60,27 +62,34 @@ export function SplitButton({
   const toneCls = active
     ? "border-bim-brand bg-bim-brandSoft font-bold text-bim-brandDark"
     : "border-bim-lineStrong bg-bim-surface font-semibold text-bim-ink2 hover:border-bim-brand hover:bg-bim-surfaceAlt hover:text-bim-ink";
+  const optionsLabel = isTH ? `ตัวเลือก ${mainTooltip.title}` : `${mainTooltip.title} options`;
 
   return (
     <div ref={rootRef} className="relative inline-flex">
-      <button
-        type="button"
-        onClick={onMainClick}
-        title={mainTitle}
-        className={`inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-l-md border border-r-0 px-2.5 text-xs whitespace-nowrap transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-bim-brand/40 ${toneCls}`}
-      >
-        {icon}
-        <span>{label}</span>
-      </button>
-      <button
-        type="button"
-        onClick={() => setOpen((v) => !v)}
-        title={caretTitle}
-        aria-expanded={open}
-        className={`inline-flex h-8 cursor-pointer items-center justify-center rounded-r-md border px-1.5 transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-bim-brand/40 ${toneCls}`}
-      >
-        <ChevronDown className="h-3.5 w-3.5" strokeWidth={2} />
-      </button>
+      <RichTooltip layout="contents" {...mainTooltip}>
+        <button
+          type="button"
+          onClick={onMainClick}
+          aria-pressed={active}
+          className={`inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-l-md border border-r-0 px-2.5 text-xs whitespace-nowrap transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-bim-brand/40 ${toneCls}`}
+        >
+          {icon}
+          <span>{label}</span>
+        </button>
+      </RichTooltip>
+      <RichTooltip layout="contents" title={optionsLabel}
+        description={isTH ? "เปิดรายการโหมดที่ใช้กับเครื่องมือนี้" : "Open the available modes for this tool."}
+        hint={isTH ? "กด Esc เพื่อปิดตัวเลือก" : "Press Esc to close the options."}>
+        <button
+          type="button"
+          onClick={() => setOpen((v) => !v)}
+          aria-label={optionsLabel}
+          aria-expanded={open}
+          className={`inline-flex h-8 cursor-pointer items-center justify-center rounded-r-md border px-1.5 transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-bim-brand/40 ${toneCls}`}
+        >
+          <ChevronDown size={14} strokeWidth={2} aria-hidden />
+        </button>
+      </RichTooltip>
 
       {open && (
         <div className="absolute left-0 top-9 z-40 w-52 overflow-hidden rounded-lg border border-bim-lineStrong bg-white/95 p-1 text-xs shadow-xl backdrop-blur-md">

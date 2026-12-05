@@ -38,11 +38,11 @@ export const ISSUE_STATUS_THEME: Record<IssueStatus, IssueStatusThemeEntry> = {
     actionHoverClass: "hover:border-bim-gold hover:bg-bim-goldSoft hover:text-bim-gold",
   },
   Closed: {
-    dotClass: "bg-bim-ink2",
-    badgeClass: "bg-bim-neutralSoft text-bim-ink2",
-    pillActiveClass: "border-bim-ink2 bg-bim-neutralSoft text-bim-ink2",
-    actionActiveClass: "border-bim-ink2 bg-bim-ink2 text-white",
-    actionHoverClass: "hover:border-bim-ink2 hover:bg-bim-neutralSoft hover:text-bim-ink",
+    dotClass: "bg-slate-600",
+    badgeClass: "bg-bim-surfaceAlt text-slate-600",
+    pillActiveClass: "border-slate-600 bg-bim-surfaceAlt text-slate-600",
+    actionActiveClass: "border-slate-600 bg-slate-600 text-white",
+    actionHoverClass: "hover:border-slate-600 hover:bg-bim-surfaceAlt hover:text-slate-600",
   },
 };
 

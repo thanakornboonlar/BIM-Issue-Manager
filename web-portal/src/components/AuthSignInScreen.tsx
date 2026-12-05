@@ -300,7 +300,8 @@ export function AuthSignInScreen({
               supabaseReady ? "bg-bim-successSoft text-bim-success" : "bg-bim-warnSoft text-bim-warn"
             }`}
           >
-            {supabaseReady ? "● Supabase Auth Live" : "● Local Preview Mode"}
+            <span className="mr-1 inline-block size-1.5 rounded-full bg-current align-middle" aria-hidden />
+            {supabaseReady ? "Supabase Auth Live" : "Local Preview Mode"}
           </span>
           <button
             type="button"

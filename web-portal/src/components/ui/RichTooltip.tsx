@@ -15,6 +15,7 @@ interface RichTooltipProps {
   autoHideMs?: number;
   children: React.ReactNode;
   className?: string;
+  layout?: "inline" | "contents";
 }
 
 export function RichTooltip({
@@ -27,10 +28,12 @@ export function RichTooltip({
   autoHideMs = 8000,
   children,
   className = "",
+  layout = "inline",
 }: RichTooltipProps) {
   const [open, setOpen] = useState(false);
   const [coords, setCoords] = useState<{ top: number; left: number } | null>(null);
-  const triggerRef = useRef<HTMLDivElement | null>(null);
+  const triggerRef = useRef<HTMLElement | null>(null);
+  const setTrigger = useCallback((node: HTMLElement | null) => { triggerRef.current = node; }, []);
   const tooltipRef = useRef<HTMLDivElement | null>(null);
   const showTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const hideTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -59,6 +62,12 @@ export function RichTooltip({
     }, Math.max(0, delayMs));
   }, [autoHideMs, clearTimers, delayMs]);
 
+  const handleEnter = (event: React.SyntheticEvent<HTMLElement>) => {
+    const target = event.target;
+    if (target instanceof Element && target.closest("[data-rich-tooltip-trigger]") !== event.currentTarget) return;
+    scheduleOpen();
+  };
+
   const closeImmediately = useCallback(() => {
     clearTimers();
     setOpen(false);
@@ -66,7 +75,7 @@ export function RichTooltip({
   }, [clearTimers]);
 
   const updatePosition = useCallback(() => {
-    const triggerEl = triggerRef.current;
+    const triggerEl = layout === "contents" ? triggerRef.current?.firstElementChild : triggerRef.current;
     const tooltipEl = tooltipRef.current;
     if (!triggerEl || !tooltipEl) return;
 
@@ -92,7 +101,7 @@ export function RichTooltip({
       { align, side }
     );
     setCoords({ top: pos.top, left: pos.left });
-  }, [align, side]);
+  }, [align, side, layout]);
 
   useEffect(() => clearTimers, [clearTimers]);
 
@@ -114,14 +123,16 @@ export function RichTooltip({
     };
   }, [open, updatePosition, closeImmediately]);
 
+  const Trigger = layout === "contents" ? "span" : "div";
   return (
-    <div
-      ref={triggerRef}
-      className={`relative inline-flex ${className}`.trim()}
-      onMouseEnter={scheduleOpen}
+    <Trigger
+      ref={setTrigger}
+      className={`${layout === "contents" ? "contents" : "relative inline-flex"} ${className}`.trim()}
+      data-rich-tooltip-trigger=""
+      onMouseEnter={handleEnter}
       onMouseLeave={closeImmediately}
       onMouseDown={closeImmediately}
-      onFocus={scheduleOpen}
+      onFocus={handleEnter}
       onBlur={closeImmediately}
     >
       {children}
@@ -146,13 +157,13 @@ export function RichTooltip({
             )}
             {hint && (
               <div className="mt-1.5 flex items-center gap-1 border-t border-dashed border-bim-line pt-1.5 text-[10px] font-bold text-bim-brandDark">
-                <Lightbulb className="h-3 w-3 shrink-0" strokeWidth={2} />
+                <Lightbulb className="h-3 w-3 shrink-0" strokeWidth={2} aria-hidden />
                 <span>{hint}</span>
               </div>
             )}
           </div>,
           triggerRef.current?.closest("dialog[open]") ?? document.body
         )}
-    </div>
+    </Trigger>
   );
 }

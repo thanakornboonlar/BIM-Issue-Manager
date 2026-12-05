@@ -1,5 +1,6 @@
 "use client";
 
+import { RichTooltip } from "@/components/ui/RichTooltip";
 import React, { useEffect, useRef } from "react";
 import { Home } from "lucide-react";
 import { VIEWCUBE_DIRECTIONS, type Vec3 } from "@/lib/viewcube-math";
@@ -217,130 +218,147 @@ export function ViewCubeOverlay({
       onClick={(e) => e.stopPropagation()}
     >
       {/* Home View Button (Autodesk ViewCube Style — Hover Reveal + Frosted Glass SVG) */}
-      <button
-        type="button"
-        onClick={(e) => {
-          e.stopPropagation();
-          onResetHome();
-        }}
-        onPointerDown={(e) => e.stopPropagation()}
-        title={isTH ? "กลับมุมมองหลัก / Zoom All (Home)" : "Home View / Zoom All (Home)"}
-        aria-label={isTH ? "กลับมุมมองหลัก / Zoom All" : "Home View / Zoom All"}
-        className="pointer-events-none absolute left-0 top-0 z-30 flex h-6 w-6 cursor-pointer items-center justify-center rounded-md border border-bim-lineStrong bg-white/90 text-bim-ink2 opacity-0 shadow-sm backdrop-blur-md transition-all duration-150 group-hover:pointer-events-auto group-hover:opacity-100 hover:border-bim-brand hover:bg-bim-brandSoft hover:text-bim-brandDark focus-visible:pointer-events-auto focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-bim-brand"
-      >
-        <Home className="h-3.5 w-3.5" strokeWidth={2} />
-      </button>
+      <RichTooltip layout="contents" title={isTH ? "กลับมุมมองหลัก / Zoom All (Home)" : "Home View / Zoom All (Home)"}
+        description={isTH ? "คืนกล้องไปที่มุมมองเต็มโมเดล" : "Reset the camera to the fitted model view."} hint={isTH ? "คีย์ลัด Home" : "Shortcut: Home."}>
+        <button
+          type="button"
+          onClick={(e) => {
+            e.stopPropagation();
+            onResetHome();
+          }}
+          onPointerDown={(e) => e.stopPropagation()}
+          aria-label={isTH ? "กลับมุมมองหลัก / Zoom All" : "Home View / Zoom All"}
+          className="pointer-events-none absolute left-0 top-0 z-30 flex h-6 w-6 cursor-pointer items-center justify-center rounded-md border border-bim-lineStrong bg-white/90 text-bim-ink2 opacity-0 shadow-sm backdrop-blur-md transition-all duration-150 group-hover:pointer-events-auto group-hover:opacity-100 hover:border-bim-brand hover:bg-bim-brandSoft hover:text-bim-brandDark focus-visible:pointer-events-auto focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-bim-brand"
+        >
+          <Home className="h-3.5 w-3.5" strokeWidth={2} />
+        </button>
+      </RichTooltip>
 
       {/* Interactive 3D Perspective Container (Drag to Orbit, Click Face/Edge/Corner to Snap) */}
-      <div
-        onPointerDown={handlePointerDown}
-        title={isTH ? "คลิกด้าน/มุม/ขอบ เพื่อหมุนกล้อง หรือลาก ViewCube" : "Click face/edge/corner to snap, or drag ViewCube to orbit"}
-        className="relative h-full w-full cursor-grab active:cursor-grabbing"
-        style={{ perspective: "280px" }}
-      >
+      <RichTooltip layout="contents" title={isTH ? "คลิกด้าน/มุม/ขอบ เพื่อหมุนกล้อง หรือลาก ViewCube" : "Click face/edge/corner to snap, or drag ViewCube to orbit"}
+        description={isTH ? "ลากลูกบาศก์เพื่อหมุนรอบโมเดล 3D" : "Drag the cube to orbit the 3D model."} hint={isTH ? "คลิกด้าน ขอบ หรือมุมเพื่อเปลี่ยนมุมมองทันที" : "Click a face, edge, or corner to snap to a view."}>
         <div
-          ref={cubeTransformRef}
-          style={{
-            position: "absolute",
-            left: "50%",
-            top: "54%",
-            width: 0,
-            height: 0,
-            transformStyle: "preserve-3d",
-          }}
+          onPointerDown={handlePointerDown}
+          className="relative h-full w-full cursor-grab active:cursor-grabbing"
+          style={{ perspective: "280px" }}
         >
-          {/* Compass Ring (N / E / S / W) directly beneath Bottom face */}
           <div
+            ref={cubeTransformRef}
             style={{
               position: "absolute",
-              left: 0,
-              top: 0,
-              width: 84,
-              height: 84,
-              marginLeft: -42,
-              marginTop: -42,
-              transform: "rotateX(90deg) translateZ(-20px)",
+              left: "50%",
+              top: "54%",
+              width: 0,
+              height: 0,
               transformStyle: "preserve-3d",
-              borderRadius: "999px",
             }}
-            className="pointer-events-none border-[5px] border-[#94A3B8]/45 bg-[#E2E8F0]/25 shadow-inner"
           >
-            <button
-              type="button"
-              onClick={(e) => triggerSelect(VIEWCUBE_DIRECTIONS.NORTH, "North (-Z)", e)}
-              className="pointer-events-auto absolute left-1/2 top-0 -translate-x-1/2 rounded px-1 text-[8.5px] font-extrabold leading-none text-bim-brandDark hover:bg-bim-brand hover:text-white"
-              title="North (-Z)"
-            >
-              N
-            </button>
-            <button
-              type="button"
-              onClick={(e) => triggerSelect(VIEWCUBE_DIRECTIONS.EAST, "East (+X)", e)}
-              className="pointer-events-auto absolute right-0.5 top-1/2 -translate-y-1/2 rounded px-1 text-[8.5px] font-bold leading-none text-bim-ink2 hover:bg-bim-brand hover:text-white"
-              title="East (+X)"
-            >
-              E
-            </button>
-            <button
-              type="button"
-              onClick={(e) => triggerSelect(VIEWCUBE_DIRECTIONS.SOUTH, "South (+Z)", e)}
-              className="pointer-events-auto absolute bottom-0 left-1/2 -translate-x-1/2 rounded px-1 text-[8.5px] font-bold leading-none text-bim-ink2 hover:bg-bim-brand hover:text-white"
-              title="South (+Z)"
-            >
-              S
-            </button>
-            <button
-              type="button"
-              onClick={(e) => triggerSelect(VIEWCUBE_DIRECTIONS.WEST, "West (-X)", e)}
-              className="pointer-events-auto absolute left-0.5 top-1/2 -translate-y-1/2 rounded px-1 text-[8.5px] font-bold leading-none text-bim-ink2 hover:bg-bim-brand hover:text-white"
-              title="West (-X)"
-            >
-              W
-            </button>
-          </div>
-
-          {/* 6 Cube Faces + 3x3 Interactive Hit Zones */}
-          {CUBE_FACES.map((face) => (
+            {/* Compass Ring (N / E / S / W) directly beneath Bottom face */}
             <div
-              key={face.id}
               style={{
                 position: "absolute",
                 left: 0,
                 top: 0,
-                width: 36,
-                height: 36,
-                marginLeft: -18,
-                marginTop: -18,
-                transform: face.transform,
+                width: 84,
+                height: 84,
+                marginLeft: -42,
+                marginTop: -42,
+                transform: "rotateX(90deg) translateZ(-20px)",
                 transformStyle: "preserve-3d",
-                backfaceVisibility: "hidden",
-                WebkitBackfaceVisibility: "hidden",
+                borderRadius: "999px",
               }}
-              className="flex items-center justify-center border border-[#64748B]/70 bg-[#DCE7F5]/90 text-[7.5px] font-bold tracking-tight text-[#1E3A5F] shadow-sm"
+              className="pointer-events-none border-[5px] border-[#94A3B8]/45 bg-[#E2E8F0]/25 shadow-inner"
             >
-              <span className="pointer-events-none select-none">{face.label}</span>
-
-              {face.zones.map((z) => {
-                const zKey = `${face.id}-${z.area}`;
-                return (
-                  <button
-                    key={zKey}
-                    type="button"
-                    title={z.title}
-                    aria-label={z.title}
-                    onClick={(e) => triggerSelect(z.dir, z.title, e)}
-                    style={{
-                      position: "absolute",
-                      ...ZONE_RECT[z.area],
-                    }}
-                    className="cursor-pointer border-0 bg-transparent p-0 transition-colors hover:bg-bim-brand/40"
-                  />
-                );
-              })}
+              <RichTooltip layout="contents" title={isTH ? "เหนือ (−Z)" : "North (-Z)"}
+              description={isTH ? "มองโมเดลจากทิศเหนือ" : "Look at the model from the north."} hint={isTH ? "ตรงกับแกน −Z" : "Aligned with −Z."}>
+              <button
+                  type="button"
+                  onClick={(e) => triggerSelect(VIEWCUBE_DIRECTIONS.NORTH, "North (-Z)", e)}
+                  className="pointer-events-auto absolute left-1/2 top-0 -translate-x-1/2 rounded px-1 text-[8.5px] font-extrabold leading-none text-bim-brandDark hover:bg-bim-brand hover:text-white"
+                  aria-label={isTH ? "เหนือ (−Z)" : "North (-Z)"}
+                >
+                  N
+                </button>
+            </RichTooltip>
+              <RichTooltip layout="contents" title={isTH ? "ตะวันออก (+X)" : "East (+X)"}
+              description={isTH ? "มองโมเดลจากทิศตะวันออก" : "Look at the model from the east."} hint={isTH ? "ตรงกับแกน +X" : "Aligned with +X."}>
+              <button
+                  type="button"
+                  onClick={(e) => triggerSelect(VIEWCUBE_DIRECTIONS.EAST, "East (+X)", e)}
+                  className="pointer-events-auto absolute right-0.5 top-1/2 -translate-y-1/2 rounded px-1 text-[8.5px] font-bold leading-none text-bim-ink2 hover:bg-bim-brand hover:text-white"
+                  aria-label={isTH ? "ตะวันออก (+X)" : "East (+X)"}
+                >
+                  E
+                </button>
+            </RichTooltip>
+              <RichTooltip layout="contents" title={isTH ? "ใต้ (+Z)" : "South (+Z)"}
+              description={isTH ? "มองโมเดลจากทิศใต้" : "Look at the model from the south."} hint={isTH ? "ตรงกับแกน +Z" : "Aligned with +Z."}>
+              <button
+                  type="button"
+                  onClick={(e) => triggerSelect(VIEWCUBE_DIRECTIONS.SOUTH, "South (+Z)", e)}
+                  className="pointer-events-auto absolute bottom-0 left-1/2 -translate-x-1/2 rounded px-1 text-[8.5px] font-bold leading-none text-bim-ink2 hover:bg-bim-brand hover:text-white"
+                  aria-label={isTH ? "ใต้ (+Z)" : "South (+Z)"}
+                >
+                  S
+                </button>
+            </RichTooltip>
+              <RichTooltip layout="contents" title={isTH ? "ตะวันตก (−X)" : "West (-X)"}
+              description={isTH ? "มองโมเดลจากทิศตะวันตก" : "Look at the model from the west."} hint={isTH ? "ตรงกับแกน −X" : "Aligned with −X."}>
+              <button
+                  type="button"
+                  onClick={(e) => triggerSelect(VIEWCUBE_DIRECTIONS.WEST, "West (-X)", e)}
+                  className="pointer-events-auto absolute left-0.5 top-1/2 -translate-y-1/2 rounded px-1 text-[8.5px] font-bold leading-none text-bim-ink2 hover:bg-bim-brand hover:text-white"
+                  aria-label={isTH ? "ตะวันตก (−X)" : "West (-X)"}
+                >
+                  W
+                </button>
+            </RichTooltip>
             </div>
-          ))}
+  
+            {/* 6 Cube Faces + 3x3 Interactive Hit Zones */}
+            {CUBE_FACES.map((face) => (
+              <div
+                key={face.id}
+                style={{
+                  position: "absolute",
+                  left: 0,
+                  top: 0,
+                  width: 36,
+                  height: 36,
+                  marginLeft: -18,
+                  marginTop: -18,
+                  transform: face.transform,
+                  transformStyle: "preserve-3d",
+                  backfaceVisibility: "hidden",
+                  WebkitBackfaceVisibility: "hidden",
+                }}
+                className="flex items-center justify-center border border-[#64748B]/70 bg-[#DCE7F5]/90 text-[7.5px] font-bold tracking-tight text-[#1E3A5F] shadow-sm"
+              >
+                <span className="pointer-events-none select-none">{face.label}</span>
+  
+                {face.zones.map((z) => {
+                  const zKey = `${face.id}-${z.area}`;
+                  return (
+                    <RichTooltip layout="contents" key={zKey} title={isTH ? "หมุนกล้องตาม ViewCube" : z.title}
+                    description={isTH ? "หมุนกล้องไปยังด้าน ขอบ หรือมุมที่เลือก" : "Snap the camera to this face, edge, or corner."} hint={isTH ? "ลากลูกบาศก์เพื่อหมุนกล้องได้อิสระ" : "Drag the cube to orbit freely."}>
+                    <button
+                        type="button"
+                        aria-label={z.title}
+                        onClick={(e) => triggerSelect(z.dir, z.title, e)}
+                        style={{
+                          position: "absolute",
+                          ...ZONE_RECT[z.area],
+                        }}
+                        className="cursor-pointer border-0 bg-transparent p-0 transition-colors hover:bg-bim-brand/40"
+                      />
+                  </RichTooltip>
+                  );
+                })}
+              </div>
+            ))}
+          </div>
         </div>
-      </div>
+      </RichTooltip>
     </div>
   );
 }

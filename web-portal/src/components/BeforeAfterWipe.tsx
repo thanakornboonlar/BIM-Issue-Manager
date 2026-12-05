@@ -1,7 +1,8 @@
 "use client";
 
+import { RichTooltip } from "@/components/ui/RichTooltip";
 import React, { useCallback, useEffect, useMemo, useState } from "react";
-import { ImageOff } from "lucide-react";
+import { ImageOff, Check, Eye, ImageIcon, MapPin, Trash2, X, ZoomIn } from "lucide-react";
 import { issueMediaSource } from "@/lib/issue-media-client";
 import type { ImageRole, IssueImageEntry } from "@/lib/types";
 
@@ -165,30 +166,35 @@ export function BeforeAfterWipe({
         </span>
         <div className="flex items-center gap-1.5">
           {beforeSrc && (
-            <button
-              type="button"
-              onClick={() => setLightboxUrl(beforeSrc ?? null)}
-              className="rounded border border-bim-lineStrong bg-bim-surfaceAlt px-1.5 py-0.5 text-[10px] font-semibold text-bim-ink hover:bg-bim-line"
-              title={isTH ? "ขยายดูภาพเต็มจอ" : "Zoom full image"}
-            >
-              🔍 {isTH ? "ขยาย" : "Zoom"}
-            </button>
+            <RichTooltip layout="contents" title={isTH ? "ขยายดูภาพเต็มจอ" : "Zoom full image"}
+              description={isTH ? "ตรวจภาพที่เลือกแบบเต็มจอ" : "Inspect the selected snapshot at full size."} hint={isTH ? "กด Esc เพื่อกลับไปดูภาพเปรียบเทียบ" : "Press Esc to return to the comparison."}>
+              <button
+                type="button"
+                onClick={() => setLightboxUrl(beforeSrc ?? null)}
+                className="rounded border border-bim-lineStrong bg-bim-surfaceAlt px-1.5 py-0.5 text-[10px] font-semibold text-bim-ink hover:bg-bim-line"
+                aria-label={isTH ? "ขยายดูภาพเต็มจอ" : "Zoom full image"}
+              >
+                <ZoomIn size={14} strokeWidth={1.85} className="inline-block shrink-0 align-[-0.125em]" aria-hidden /> {isTH ? "ขยาย" : "Zoom"}
+              </button>
+            </RichTooltip>
           )}
           {afterImg ? (
             <span className="rounded-full bg-bim-successSoft px-2 py-0.5 text-[10px] font-bold text-bim-success">
-              ✓ B / A Ready
+              <Check size={14} strokeWidth={1.85} className="inline-block shrink-0 align-[-0.125em]" aria-hidden /> B / A Ready
             </span>
           ) : canAttachAfter ? (
-            <label
-              className="cursor-pointer rounded bg-bim-brand px-2 py-0.5 text-[10px] font-semibold text-white hover:bg-bim-brandDark"
-              title={isTH ? "เลือกไฟล์ภาพ หรือกด Ctrl+V เพื่อวางภาพจาก Clipboard" : "Choose image file or press Ctrl+V to paste"}
-            >
-              + {isTH ? "แนบรูป After (Ctrl+V)" : "Attach After (Ctrl+V)"}
-              <input type="file" accept="image/*" className="hidden" onChange={handleFileChange} />
-            </label>
+            <RichTooltip layout="contents" title={isTH ? "เลือกไฟล์ภาพ หรือกด Ctrl+V เพื่อวางภาพจาก Clipboard" : "Choose image file or press Ctrl+V to paste"}
+              description={isTH ? "แนบรูปเข้ากับประเด็นนี้" : "Attach a photo to this issue."} hint={isTH ? "วางรูปด้วย Ctrl+V ได้" : "Paste an image with Ctrl+V."}>
+              <label
+                className="cursor-pointer rounded bg-bim-brand px-2 py-0.5 text-[10px] font-semibold text-white hover:bg-bim-brandDark"
+              >
+                + {isTH ? "แนบรูป After (Ctrl+V)" : "Attach After (Ctrl+V)"}
+                <input type="file" accept="image/*" className="hidden" onChange={handleFileChange} />
+              </label>
+            </RichTooltip>
           ) : (
             <span className="rounded-full bg-bim-neutralSoft px-2 py-0.5 text-[10px] font-semibold text-bim-ink3">
-              👁 {isTH ? "อ่านอย่างเดียว" : "Read-Only"}
+              <Eye size={14} strokeWidth={1.85} className="inline-block shrink-0 align-[-0.125em]" aria-hidden /> {isTH ? "อ่านอย่างเดียว" : "Read-Only"}
             </span>
           )}
         </div>
@@ -225,7 +231,7 @@ export function BeforeAfterWipe({
             </>
           ) : (
             <div className="flex h-full flex-col items-center justify-center gap-1 bg-bim-surfaceAlt px-4 text-center text-xs text-bim-ink3">
-              <span className="text-lg">🖼</span>
+              <span className="text-lg"><ImageIcon size={14} strokeWidth={1.85} className="inline-block shrink-0 align-[-0.125em]" aria-hidden /></span>
               <span className="font-semibold text-bim-ink2">
                 {isTH ? "ไม่มีรูปภาพแนบในประเด็นนี้" : "No snapshot attached"}
               </span>
@@ -242,7 +248,7 @@ export function BeforeAfterWipe({
               BEFORE
             </span>
             <span className="absolute right-2 top-2 z-10 rounded bg-bim-success/95 px-2 py-0.5 text-[10px] font-bold text-white">
-              AFTER ✓
+              AFTER <Check size={14} strokeWidth={1.85} className="inline-block shrink-0 align-[-0.125em]" aria-hidden />
             </span>
 
             {/* AFTER FULL LAYER */}
@@ -263,7 +269,7 @@ export function BeforeAfterWipe({
                   </text>
                   <rect x="36" y="92" width="288" height="18" rx="4" fill="#16A34A" />
                   <text x="180" y="105" textAnchor="middle" fill="#FFF" fontSize="9.5" fontWeight="700">
-                    {afterImg?.caption || "VERIFIED CLEARANCE ✓"}
+                    {afterImg?.caption || "VERIFIED CLEARANCE"}
                   </text>
                 </svg>
               )}
@@ -322,7 +328,7 @@ export function BeforeAfterWipe({
                 img.imageRole === "Before"
                   ? { label: "BEFORE", cls: "bg-bim-dangerSoft text-bim-danger" }
                   : img.imageRole === "After"
-                    ? { label: "AFTER ✓", cls: "bg-bim-successSoft text-bim-success" }
+                    ? { label: "AFTER", cls: "bg-bim-successSoft text-bim-success" }
                     : { label: "REF", cls: "bg-bim-neutralSoft text-bim-ink2" };
               const beforePos = beforeCandidates.findIndex((c) => c.id === img.id);
 
@@ -341,7 +347,7 @@ export function BeforeAfterWipe({
                   }`}
                 >
                   <span className={`block w-full rounded px-1 py-0.2 text-center text-[8.5px] font-bold ${roleBadge.cls}`}>
-                    {roleBadge.label}
+                    {img.imageRole === "After" && <Check size={12} strokeWidth={1.85} className="inline-block shrink-0 align-[-0.125em]" aria-hidden />}{roleBadge.label}
                   </span>
                   {issueMediaSource(img) ? (
                     <img loading="lazy" src={issueMediaSource(img)} alt={`Shot ${i + 1}`} className="h-9 w-full rounded object-cover" />
@@ -368,7 +374,7 @@ export function BeforeAfterWipe({
                         : "border-bim-lineStrong bg-bim-surface text-bim-ink2 hover:border-bim-brand"
                     }`}
                   >
-                    📌 {isTH ? "ตั้งเป็น Before" : "Set Before"}
+                    <MapPin size={14} strokeWidth={1.85} className="inline-block shrink-0 align-[-0.125em]" aria-hidden /> {isTH ? "ตั้งเป็น Before" : "Set Before"}
                   </button>
                   <button
                     type="button"
@@ -379,19 +385,22 @@ export function BeforeAfterWipe({
                         : "border-bim-lineStrong bg-bim-surface text-bim-ink2 hover:border-bim-brand"
                     }`}
                   >
-                    ✓ {isTH ? "ตั้งเป็น After" : "Set After"}
+                    <Check size={14} strokeWidth={1.85} className="inline-block shrink-0 align-[-0.125em]" aria-hidden /> {isTH ? "ตั้งเป็น After" : "Set After"}
                   </button>
                 </>
               )}
               {onDeleteImage && (
-                <button
-                  type="button"
-                  onClick={() => onDeleteImage(selectedThumb.id)}
-                  className="ml-auto rounded border border-bim-danger/30 bg-bim-dangerSoft px-2 py-0.5 text-[10px] font-bold text-bim-danger hover:bg-bim-danger hover:text-white"
-                  title={isTH ? "ลบรูปที่เลือก" : "Delete selected photo"}
-                >
-                  🗑 {isTH ? "ลบรูป" : "Delete"}
-                </button>
+                <RichTooltip layout="contents" title={isTH ? "ลบรูปที่เลือก" : "Delete selected photo"}
+                  description={isTH ? "ลบภาพที่เลือกออกจากประเด็นนี้" : "Remove the selected snapshot from this issue."} hint={isTH ? "ตรวจภาพย่อที่เลือกก่อนลบ" : "Check which thumbnail is selected before deleting."}>
+                  <button
+                    type="button"
+                    onClick={() => onDeleteImage(selectedThumb.id)}
+                    className="ml-auto rounded border border-bim-danger/30 bg-bim-dangerSoft px-2 py-0.5 text-[10px] font-bold text-bim-danger hover:bg-bim-danger hover:text-white"
+                    aria-label={isTH ? "ลบรูปที่เลือก" : "Delete selected photo"}
+                  >
+                    <Trash2 size={14} strokeWidth={1.85} className="inline-block shrink-0 align-[-0.125em]" aria-hidden /> {isTH ? "ลบรูป" : "Delete"}
+                  </button>
+                </RichTooltip>
               )}
             </div>
           )}
@@ -417,7 +426,7 @@ export function BeforeAfterWipe({
             onClick={onApproveClose}
             className="shrink-0 rounded bg-bim-brand px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-bim-brandDark"
           >
-            ✓ Approve & Close
+            <Check size={14} strokeWidth={1.85} className="inline-block shrink-0 align-[-0.125em]" aria-hidden /> Approve & Close
           </button>
         )}
       </div>
@@ -436,7 +445,7 @@ export function BeforeAfterWipe({
               onClick={() => setLightboxUrl(null)}
               className="absolute right-3 top-3 z-10 rounded-full bg-black/75 px-2.5 py-1 text-xs font-bold text-white hover:bg-black"
             >
-              ✕ Close
+              <X size={14} strokeWidth={1.85} className="inline-block shrink-0 align-[-0.125em]" aria-hidden /> Close
             </button>
             <img src={lightboxUrl} alt={issueTitle} className="max-h-[86vh] w-auto max-w-full object-contain" />
           </div>

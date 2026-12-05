@@ -1,5 +1,6 @@
 "use client";
 
+import { RichTooltip } from "@/components/ui/RichTooltip";
 import React, { useState } from "react";
 import {
   ArrowRight,
@@ -9,7 +10,7 @@ import {
   Link2,
   Lock,
   Pencil,
-  Trash2,
+  Trash2, Building, Building2, X,
 } from "lucide-react";
 import { resolveBuildingIssueCounts } from "@/lib/building-issue-cache";
 import { evaluateWizardGates } from "@/lib/setup-wizard-logic";
@@ -148,7 +149,7 @@ export function BuildingSelectorPanel({
             </span>
           </div>
           <h1 className="text-base font-bold text-bim-ink">
-            🏛 {isTH ? `เลือกอาคารในโครงการ: ${project.projectName}` : `Buildings in ${project.projectName}`}
+            <Building2 size={14} strokeWidth={1.85} className="inline-block shrink-0 align-[-0.125em]" aria-hidden /> {isTH ? `เลือกอาคารในโครงการ: ${project.projectName}` : `Buildings in ${project.projectName}`}
           </h1>
           <div className="mt-0.5 text-xs text-bim-ink3">
             {isTH
@@ -168,11 +169,11 @@ export function BuildingSelectorPanel({
             }}
             className="h-8 rounded-md border border-bim-lineStrong bg-bim-surface px-3 text-xs font-semibold text-bim-ink hover:bg-bim-surfaceAlt"
           >
-            🔗{" "}
+            {copiedKey === "proj" ? <Check size={14} strokeWidth={1.85} className="inline-block shrink-0 align-[-0.125em]" aria-hidden /> : <Link2 size={14} strokeWidth={1.85} className="inline-block shrink-0 align-[-0.125em]" aria-hidden />}{" "}
             {copiedKey === "proj"
               ? isTH
-                ? "คัดลอกลิงก์โครงการแล้ว ✓"
-                : "Project Link Copied ✓"
+                ? "คัดลอกลิงก์โครงการแล้ว"
+                : "Project Link Copied"
               : isTH
                 ? "แชร์ลิงก์โครงการ"
                 : "Share Project"}
@@ -184,7 +185,7 @@ export function BuildingSelectorPanel({
               onClick={startNewBuildingWizard}
               className="h-8 rounded-md bg-bim-brand px-3.5 text-xs font-semibold text-white hover:bg-bim-brandDark"
             >
-              🧭 + {isTH ? "เพิ่มอาคารใหม่ (Wizard)" : "Add Building (Wizard)"}
+              <Compass size={14} strokeWidth={1.85} className="inline-block shrink-0 align-[-0.125em]" aria-hidden /> + {isTH ? "เพิ่มอาคารใหม่ (Wizard)" : "Add Building (Wizard)"}
             </button>
           )}
         </div>
@@ -194,7 +195,7 @@ export function BuildingSelectorPanel({
       <div className="flex-1 overflow-y-auto bg-bim-canvas p-4">
         {project.buildings.length === 0 ? (
           <div className="mx-auto mt-6 max-w-xl rounded-xl border-2 border-dashed border-bim-lineStrong bg-bim-surface p-8 text-center shadow-sm">
-            <div className="mb-2 text-4xl">🏗</div>
+            <div className="mb-2 text-4xl"><Building size={32} strokeWidth={1.85} className="inline-block shrink-0 align-[-0.125em]" aria-hidden /></div>
             <h2 className="text-base font-bold text-bim-ink">
               {isTH
                 ? `โครงการ "${project.projectName}" ยังไม่มีอาคาร`
@@ -212,7 +213,7 @@ export function BuildingSelectorPanel({
                   onClick={startNewBuildingWizard}
                   className="h-9 rounded-md bg-bim-brand px-4 text-xs font-semibold text-white hover:bg-bim-brandDark"
                 >
-                  🧭 {isTH ? "เริ่มตั้งค่าอาคารแรกด้วย Wizard 4 ขั้นตอน" : "Start First Building with 4-Step Wizard"}
+                  <Compass size={16} strokeWidth={1.85} className="inline-block shrink-0 align-[-0.125em]" aria-hidden /> {isTH ? "เริ่มตั้งค่าอาคารแรกด้วย Wizard 4 ขั้นตอน" : "Start First Building with 4-Step Wizard"}
                 </button>
               </div>
             )}
@@ -247,7 +248,7 @@ export function BuildingSelectorPanel({
                         </span>
                         {isActive && (
                           <span className="rounded-full bg-bim-goldSoft px-2 py-0.5 text-[10px] font-bold text-bim-gold">
-                            ● Active
+                            <span className="mr-1 inline-block size-1.5 rounded-full bg-current align-middle" aria-hidden />{isTH ? "ใช้งานอยู่" : "Active"}
                           </span>
                         )}
                         <span
@@ -274,15 +275,17 @@ export function BuildingSelectorPanel({
 
                     {!isReadOnly && (
                       <div className="flex shrink-0 items-center gap-1">
-                        <button
-                          type="button"
-                          onClick={() => openEditModal(bld.id, bld.buildingCode, bld.buildingName)}
-                          title={isTH ? "แก้ไขชื่ออาคาร" : "Edit building"}
-                          aria-label={isTH ? "แก้ไขชื่ออาคาร" : "Edit building"}
-                          className="flex h-7 w-7 cursor-pointer items-center justify-center rounded border border-bim-lineStrong bg-bim-surface text-bim-ink2 transition-colors hover:bg-bim-surfaceAlt hover:text-bim-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-bim-brand"
-                        >
-                          <Pencil className="h-3.5 w-3.5" strokeWidth={1.9} />
-                        </button>
+                        <RichTooltip layout="contents" title={isTH ? "แก้ไขชื่ออาคาร" : "Edit building"}
+                          description={isTH ? "เปิดข้อมูลอาคารเพื่อแก้ไข" : "Open the building details for editing."} hint={isTH ? "กดบันทึกในหน้าต่างแก้ไขเพื่อใช้ข้อมูลใหม่" : "Save in the dialog to apply the change."}>
+                          <button
+                            type="button"
+                            onClick={() => openEditModal(bld.id, bld.buildingCode, bld.buildingName)}
+                            aria-label={isTH ? "แก้ไขชื่ออาคาร" : "Edit building"}
+                            className="flex h-7 w-7 cursor-pointer items-center justify-center rounded border border-bim-lineStrong bg-bim-surface text-bim-ink2 transition-colors hover:bg-bim-surfaceAlt hover:text-bim-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-bim-brand"
+                          >
+                            <Pencil className="h-3.5 w-3.5" strokeWidth={1.9} />
+                          </button>
+                        </RichTooltip>
                         {confirmDeleteBldId === bld.id ? (
                           <button
                             type="button"
@@ -295,15 +298,17 @@ export function BuildingSelectorPanel({
                             {isTH ? "ยืนยัน" : "Confirm"}
                           </button>
                         ) : (
-                          <button
-                            type="button"
-                            onClick={() => setConfirmDeleteBldId(bld.id)}
-                            title={isTH ? "ลบอาคาร" : "Delete building"}
-                            aria-label={isTH ? "ลบอาคาร" : "Delete building"}
-                            className="flex h-7 w-7 cursor-pointer items-center justify-center rounded border border-bim-lineStrong bg-bim-surface text-bim-danger transition-colors hover:bg-bim-dangerSoft focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-bim-brand"
-                          >
-                            <Trash2 className="h-3.5 w-3.5" strokeWidth={1.9} />
-                          </button>
+                          <RichTooltip layout="contents" title={isTH ? "ลบอาคาร" : "Delete building"}
+                            description={isTH ? "เปิดหน้าต่างยืนยันการลบอาคารนี้" : "Open the confirmation for deleting this building."} hint={isTH ? "ตรวจชื่ออาคารในหน้าต่างยืนยัน" : "Check the building name in the confirmation."}>
+                            <button
+                              type="button"
+                              onClick={() => setConfirmDeleteBldId(bld.id)}
+                              aria-label={isTH ? "ลบอาคาร" : "Delete building"}
+                              className="flex h-7 w-7 cursor-pointer items-center justify-center rounded border border-bim-lineStrong bg-bim-surface text-bim-danger transition-colors hover:bg-bim-dangerSoft focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-bim-brand"
+                            >
+                              <Trash2 className="h-3.5 w-3.5" strokeWidth={1.9} />
+                            </button>
+                          </RichTooltip>
                         )}
                       </div>
                     )}
@@ -386,25 +391,21 @@ export function BuildingSelectorPanel({
                     </button>
 
                     {gates.isWorkspaceUnlocked && (
-                      <button
-                        type="button"
-                        onClick={() => onOpenWorkspace(bld.id, "report")}
-                        title={isTH ? "เปิดหน้ารายงานของอาคารนี้" : "Open building report"}
-                        className="inline-flex h-9 shrink-0 cursor-pointer items-center gap-1.5 rounded-lg border border-bim-lineStrong bg-bim-surface px-3 text-xs font-semibold text-bim-ink transition-colors hover:bg-bim-surfaceAlt focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-bim-brand"
-                      >
-                        <FileText className="h-3.5 w-3.5 shrink-0 text-bim-ink2" strokeWidth={1.9} />
-                        <span>{isTH ? "รายงาน" : "Report"}</span>
-                      </button>
+                      <RichTooltip layout="contents" title={isTH ? "เปิดหน้ารายงานของอาคารนี้" : "Open building report"}
+                        description={isTH ? "ดูสรุปประเด็นและผลตรวจของอาคารนี้" : "View the issues and clearance summary for this building."} hint={isTH ? "ส่งออกหรือพิมพ์สรุปได้จากหน้ารายงาน" : "Use the report to export or print the summary."}>
+                        <button
+                          type="button"
+                          onClick={() => onOpenWorkspace(bld.id, "report")}
+                          aria-label={isTH ? "เปิดหน้ารายงานของอาคารนี้" : "Open building report"}
+                          className="inline-flex h-9 shrink-0 cursor-pointer items-center gap-1.5 rounded-lg border border-bim-lineStrong bg-bim-surface px-3 text-xs font-semibold text-bim-ink transition-colors hover:bg-bim-surfaceAlt focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-bim-brand"
+                        >
+                          <FileText className="h-3.5 w-3.5 shrink-0 text-bim-ink2" strokeWidth={1.9} />
+                          <span>{isTH ? "รายงาน" : "Report"}</span>
+                        </button>
+                      </RichTooltip>
                     )}
 
-                    <button
-                      type="button"
-                      onClick={() => {
-                        onCopyShareLink(project.id, bld.id);
-                        setCopiedKey(bld.id);
-                        setTimeout(() => setCopiedKey(null), 2500);
-                      }}
-                      title={
+                    <RichTooltip layout="contents" title={
                         copiedKey === bld.id
                           ? isTH
                             ? "คัดลอกลิงก์แล้ว"
@@ -413,15 +414,24 @@ export function BuildingSelectorPanel({
                             ? "คัดลอกลิงก์อาคารนี้"
                             : "Copy building share link"
                       }
-                      aria-label={isTH ? "คัดลอกลิงก์อาคารนี้" : "Copy building share link"}
-                      className="flex h-9 w-9 shrink-0 cursor-pointer items-center justify-center rounded-lg border border-bim-lineStrong bg-bim-surface text-bim-brandDark transition-colors hover:border-bim-brand hover:bg-bim-brandSoft focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-bim-brand"
-                    >
-                      {copiedKey === bld.id ? (
-                        <Check className="h-4 w-4 text-bim-success" strokeWidth={2.2} />
-                      ) : (
-                        <Link2 className="h-4 w-4" strokeWidth={2} />
-                      )}
-                    </button>
+                      description={isTH ? "คัดลอกลิงก์ของอาคารนี้" : "Copy a link to this building."} hint={isTH ? "วางลิงก์ในข้อความเมื่อต้องการแชร์" : "Paste the link into a message to share it."}>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          onCopyShareLink(project.id, bld.id);
+                          setCopiedKey(bld.id);
+                          setTimeout(() => setCopiedKey(null), 2500);
+                        }}
+                        aria-label={isTH ? "คัดลอกลิงก์อาคารนี้" : "Copy building share link"}
+                        className="flex h-9 w-9 shrink-0 cursor-pointer items-center justify-center rounded-lg border border-bim-lineStrong bg-bim-surface text-bim-brandDark transition-colors hover:border-bim-brand hover:bg-bim-brandSoft focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-bim-brand"
+                      >
+                        {copiedKey === bld.id ? (
+                          <Check className="h-4 w-4 text-bim-success" strokeWidth={2.2} />
+                        ) : (
+                          <Link2 className="h-4 w-4" strokeWidth={2} />
+                        )}
+                      </button>
+                    </RichTooltip>
                   </div>
                 </div>
               );
@@ -456,7 +466,7 @@ export function BuildingSelectorPanel({
                 onClick={() => setModalOpen(false)}
                 className="rounded border border-bim-lineStrong bg-white px-2 py-0.5 text-xs"
               >
-                ✕
+                <X size={14} strokeWidth={1.85} className="inline-block shrink-0 align-[-0.125em]" aria-hidden />
               </button>
             </div>
 
@@ -530,7 +540,7 @@ export function BuildingSelectorPanel({
                 type="submit"
                 className="h-8 rounded bg-bim-brand px-4 text-xs font-semibold text-white hover:bg-bim-brandDark"
               >
-                ✓ {editingBldId ? (isTH ? "บันทึก" : "Save") : isTH ? "เพิ่มอาคาร & เปิด Wizard" : "Add & Open Wizard"}
+                <Check size={14} strokeWidth={1.85} className="inline-block shrink-0 align-[-0.125em]" aria-hidden /> {editingBldId ? (isTH ? "บันทึก" : "Save") : isTH ? "เพิ่มอาคาร & เปิด Wizard" : "Add & Open Wizard"}
               </button>
             </div>
           </form>
