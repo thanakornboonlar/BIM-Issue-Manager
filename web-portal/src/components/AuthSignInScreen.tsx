@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useEffect, useState } from "react";
+import { sanitizeReturnPath } from "@/lib/portal-routes";
 import {
   ArrowRight,
   Info,
@@ -77,10 +78,10 @@ export function AuthSignInScreen({
     }
   }, [isTH]);
 
-  const safePostRedirect =
-    postAuthRedirect && postAuthRedirect.startsWith("/") && !postAuthRedirect.startsWith("//")
-      ? postAuthRedirect
-      : undefined;
+  const resolvePostAuthRedirect = () => sanitizeReturnPath(
+    postAuthRedirect ?? window.location.pathname + window.location.search,
+    "/projects"
+  );
 
   const handleOAuthClick = async (provider: "google" | "azure") => {
     setErrorMsg(null);
@@ -98,6 +99,7 @@ export function AuthSignInScreen({
 
     setBusyProvider(provider);
     try {
+      const safePostRedirect = resolvePostAuthRedirect();
       if (typeof window !== "undefined") {
         if (safePostRedirect) {
           window.sessionStorage.setItem("bim_post_auth_redirect", safePostRedirect);
@@ -169,6 +171,7 @@ export function AuthSignInScreen({
 
     setBusyProvider("email");
     try {
+      const safePostRedirect = resolvePostAuthRedirect();
       if (typeof window !== "undefined") {
         if (safePostRedirect) {
           window.sessionStorage.setItem("bim_post_auth_redirect", safePostRedirect);
@@ -246,8 +249,8 @@ export function AuthSignInScreen({
 
       if (onAuthSuccess) {
         onAuthSuccess();
-      } else if (safePostRedirect) {
-        window.location.replace(safePostRedirect);
+      } else {
+        window.location.replace(resolvePostAuthRedirect());
       }
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : "Failed to verify OTP code.");

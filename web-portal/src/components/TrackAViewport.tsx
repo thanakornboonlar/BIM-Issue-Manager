@@ -85,6 +85,7 @@ import type {
 interface TrackAViewportProps {
   lang: "th" | "en";
   isReadOnly: boolean;
+  isActive?: boolean;
   canManageModels?: boolean;
   canCaptureAfter?: boolean;
   issues: BimIssueModel[];
@@ -167,6 +168,7 @@ function inferDiscipline(ifcTypeName: string): string {
 export default function TrackAViewport({
   lang,
   isReadOnly,
+  isActive = true,
   canManageModels,
   canCaptureAfter,
   issues,
@@ -207,6 +209,9 @@ export default function TrackAViewport({
   const sectionFaceHighlightRef = useRef<THREE.Mesh | null>(null);
   const clipPlanesRef = useRef<THREE.Plane[]>([]);
   const animRef = useRef<number>(0);
+  const viewportActiveRef = useRef(isActive);
+  const resumeViewportRef = useRef<(() => void) | null>(null);
+  const pausedAtRef = useRef<number | null>(null);
   const needsRenderRef = useRef<boolean>(true);
   const pinElsRef = useRef<Map<string, HTMLButtonElement>>(new Map());
   const sectionHandleElsRef = useRef<Map<SectionBoxFace, HTMLButtonElement>>(new Map());
@@ -1140,15 +1145,16 @@ export default function TrackAViewport({
     setElementIndex([]);
     needsRenderRef.current = true;
 
-    const resizeObserver = new ResizeObserver(() => {
-      if (!container || !renderer || !camera) return;
+    const resize = () => {
+      if (!viewportActiveRef.current || !container.clientWidth || !container.clientHeight) return;
       const w = Math.max(1, container.clientWidth);
       const h = Math.max(1, container.clientHeight);
       camera.aspect = w / h;
       camera.updateProjectionMatrix();
       renderer.setSize(w, h);
       needsRenderRef.current = true;
-    });
+    };
+    const resizeObserver = new ResizeObserver(resize);
     resizeObserver.observe(container);
 
     const walkForward = new THREE.Vector3();
@@ -1157,6 +1163,10 @@ export default function TrackAViewport({
     const moveVec = new THREE.Vector3();
 
     const animate = () => {
+      if (!viewportActiveRef.current) {
+        animRef.current = 0;
+        return;
+      }
       animRef.current = requestAnimationFrame(animate);
 
       const anim = cameraAnimRef.current;
@@ -1230,7 +1240,12 @@ export default function TrackAViewport({
       renderer.render(scene, camera);
       projectPinsToScreen();
     };
-    animate();
+    resumeViewportRef.current = () => {
+      resize();
+      needsRenderRef.current = true;
+      if (!animRef.current) animate();
+    };
+    resumeViewportRef.current();
 
     return () => {
       sceneSessionIdRef.current += 1;
@@ -1243,6 +1258,8 @@ export default function TrackAViewport({
       setFailedModelIds([]);
       sceneAnchorRef.current = { x: 0, y: 0, z: 0 };
       cancelAnimationFrame(animRef.current);
+      animRef.current = 0;
+      resumeViewportRef.current = null;
       resizeObserver.disconnect();
       controls.removeEventListener("change", markDirty);
       ghostMat.dispose();
@@ -1269,11 +1286,30 @@ export default function TrackAViewport({
       window.removeEventListener("blur", hidePivot);
       controls.dispose();
       renderer.dispose();
+      renderer.forceContextLoss();
       if (renderer.domElement.parentNode === container) {
         container.removeChild(renderer.domElement);
       }
     };
   }, [projectPinsToScreen, raycastSurfaceAtClient, handleZoomExtents, selectHitObject]);
+
+  useEffect(() => {
+    viewportActiveRef.current = isActive;
+    if (!isActive) {
+      pausedAtRef.current = performance.now();
+      pressedKeysRef.current.clear();
+      cancelAnimationFrame(animRef.current);
+      animRef.current = 0;
+      return;
+    }
+
+    const animation = cameraAnimRef.current;
+    if (animation && pausedAtRef.current !== null) {
+      animation.startTime += Math.max(0, performance.now() - Math.max(pausedAtRef.current, animation.startTime));
+    }
+    pausedAtRef.current = null;
+    resumeViewportRef.current?.();
+  }, [isActive]);
 
   // Dismiss context menu when clicking outside the menu container
   useEffect(() => {
@@ -1306,6 +1342,7 @@ export default function TrackAViewport({
     ]);
 
     const onKeyDown = (e: KeyboardEvent) => {
+      if (!viewportActiveRef.current) return;
       const target = e.target as HTMLElement | null;
       if (
         target &&

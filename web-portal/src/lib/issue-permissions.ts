@@ -1,4 +1,5 @@
 import type { BimIssueModel, IssueStatus, TeamMemberModel } from "./types";
+import { buildBuildingTabUrl, sanitizeReturnPath } from "./portal-routes";
 
 export type IssueParticipantRole = "Assignee" | "Watcher" | "None";
 
@@ -211,13 +212,18 @@ export function resolveIssueIdFromQuery(
 export function buildIssueDeepLinkUrl(
   origin: string,
   pathname: string,
-  opts: { projectId?: string; buildingId?: string; issueKey: string }
+  opts: { projectId?: string; buildingId?: string; issueKey: string; mode?: string | null; token?: string | null }
 ): string {
+  if (opts.projectId?.trim() && opts.buildingId?.trim()) {
+    return origin + buildBuildingTabUrl(opts.projectId, opts.buildingId, "3d", {
+      issue: opts.issueKey, mode: opts.mode, token: opts.token,
+    });
+  }
   const params = new URLSearchParams();
   if (opts.projectId?.trim()) params.set("project", opts.projectId.trim());
   if (opts.buildingId?.trim()) params.set("building", opts.buildingId.trim());
   params.set("tab", "view3d");
   if (opts.issueKey.trim()) params.set("issue", opts.issueKey.trim());
   const qs = params.toString();
-  return `${origin}${pathname}${qs ? `?${qs}` : ""}`;
+  return `${origin}${sanitizeReturnPath(pathname)}${qs ? `?${qs}` : ""}`;
 }

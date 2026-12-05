@@ -188,7 +188,7 @@ function normalizeOriginOffset(raw: unknown): OriginOffset {
   };
 }
 
-function mapCloudModelToFederated(r: Record<string, unknown>): FederatedModelEntry {
+function mapCloudModelToFederated(r: Record<string, unknown>, expiresInSeconds = 1800): FederatedModelEntry {
   const id = String(r.id ?? "");
   const storageKey = String(r.storage_key ?? "");
   const fileHash = String(r.file_hash ?? "");
@@ -197,7 +197,7 @@ function mapCloudModelToFederated(r: Record<string, unknown>): FederatedModelEnt
       ? createR2PresignedUrl({
           method: "GET",
           key: storageKey,
-          expiresInSeconds: 1800,
+          expiresInSeconds,
         }) ?? undefined
       : undefined;
 
@@ -251,6 +251,64 @@ function mapSupabaseBuildingRow(
     issueSummary: setupState.issueSummary ?? null,
     latestCloudPackageId: latestPkg?.packageId ?? null,
     latestCloudPackageIssueCount: latestPkg?.issueCount ?? 0,
+  };
+}
+
+export async function loadGuestProject(projectId: string, token: string): Promise<ProjectWorkspace | null> {
+  if ((projectId && !/^[0-9a-f-]{36}$/i.test(projectId)) || !token || token.length > 256) return null;
+  const svc = resolveSupabase();
+  if (!svc) return null;
+
+  let shareQuery = svc.from("project_share_links")
+    .select("project_id,building_id,floor_id,passcode_hash,expires_at_utc")
+    .eq("token", token).eq("is_active", true);
+  if (projectId) shareQuery = shareQuery.eq("project_id", projectId);
+  const { data: share, error: shareError } = await shareQuery.maybeSingle();
+  if (shareError || !share || share.floor_id || share.passcode_hash) return null;
+  const scopedProjectId = share.project_id;
+  const secondsLeft = share.expires_at_utc
+    ? Math.floor((Date.parse(share.expires_at_utc) - Date.now()) / 1000)
+    : 1800;
+  if (!Number.isFinite(secondsLeft) || secondsLeft < 1) return null;
+
+  let buildings = svc.from("buildings").select(
+    "id,building_code,building_name,setup_state_json,origin_offset_json,ifc_grid_axes_json,ifc_storeys_json,ifc_bounds_json,ifc_mesh_count,ifc_unit_label"
+  ).eq("project_id", scopedProjectId);
+  let models = svc.from("cloud_building_models").select(
+    "id,building_id,file_name,discipline,source_kind,storage_key,file_hash,size_bytes,version_tag"
+  ).eq("project_id", scopedProjectId).eq("is_active", true);
+  if (share.building_id) {
+    buildings = buildings.eq("id", share.building_id);
+    models = models.eq("building_id", share.building_id);
+  }
+
+  const [project, buildingRows, modelRows] = await Promise.all([
+    svc.from("projects").select("id,project_code,project_name,client,status,created_at_utc,updated_at_utc")
+      .eq("id", scopedProjectId).maybeSingle(),
+    buildings.order("sort_order"),
+    models,
+  ]);
+  if (project.error || !project.data || buildingRows.error || modelRows.error) return null;
+  const permittedBuildingIds = new Set((buildingRows.data ?? []).map((row) => row.id));
+  const byBuilding = new Map<string, FederatedModelEntry[]>();
+  for (const row of modelRows.data ?? []) {
+    if (!permittedBuildingIds.has(row.building_id)) continue;
+    const entries = byBuilding.get(row.building_id) ?? [];
+    entries.push(mapCloudModelToFederated(row, Math.min(secondsLeft, 1800)));
+    byBuilding.set(row.building_id, entries);
+  }
+  const p = project.data;
+  const status = p.status === "Planning" || p.status === "Completed" || p.status === "Archived" ? p.status : "Active";
+  return {
+    id: p.id,
+    projectCode: p.project_code,
+    projectName: p.project_name,
+    client: p.client ?? "",
+    status,
+    buildings: (buildingRows.data ?? []).map((row) => mapSupabaseBuildingRow(row, byBuilding)),
+    teamMembers: [],
+    createdAtUtc: p.created_at_utc,
+    updatedAtUtc: p.updated_at_utc,
   };
 }
 

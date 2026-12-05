@@ -1,7 +1,10 @@
-import { UnifiedWorkspace } from "@/components/UnifiedWorkspace";
-import { isSupabaseConfigured } from "@/lib/supabase";
+import { redirect } from "next/navigation";
+import { resolveLegacyRootRedirect } from "@/lib/portal-routes";
 
-export default function HomePage() {
-  const supabaseReady = isSupabaseConfigured();
-  return <UnifiedWorkspace supabaseReady={supabaseReady} />;
+export default async function HomePage({
+  searchParams,
+}: {
+  searchParams: Promise<Record<string, string | string[] | undefined>>;
+}) {
+  redirect(resolveLegacyRootRedirect(await searchParams));
 }

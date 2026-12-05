@@ -1,5 +1,7 @@
 "use client";
 
+import { buildBuildingTabUrl, buildProjectUrl } from "@/lib/portal-routes";
+
 import React, { useEffect, useMemo, useState } from "react";
 import {
   Ban,
@@ -617,11 +619,11 @@ export function ProjectMembersModal({
 
   const handleCopyShareUrl = (link: GuestShareLinkRecord) => {
     if (typeof window === "undefined") return;
-    const url = new URL(window.location.href);
-    url.searchParams.set("project", link.projectId);
-    url.searchParams.set("mode", "view");
-    url.searchParams.set("token", link.token);
-    void navigator.clipboard?.writeText(url.toString());
+    const options = { mode: "view", token: link.token };
+    const path = link.buildingId
+      ? buildBuildingTabUrl(link.projectId, link.buildingId, "3d", options)
+      : buildProjectUrl(link.projectId, options);
+    void navigator.clipboard?.writeText(window.location.origin + path);
     setCopiedTokenId(link.id);
     setTimeout(() => setCopiedTokenId(null), 1800);
   };

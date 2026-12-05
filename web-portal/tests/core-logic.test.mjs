@@ -186,7 +186,8 @@ const issueMediaClient = loadTsModule("src/lib/issue-media-client.ts", {
 const setupWizardLogic = loadTsModule("src/lib/setup-wizard-logic.ts", { "./types": {} });
 const ifcMeshBatcher = loadTsModule("src/lib/ifc-mesh-batcher.ts");
 const elementRefsHelper = loadTsModule("src/lib/element-refs.ts", { "./types": {} });
-const issuePermissions = loadTsModule("src/lib/issue-permissions.ts", { "./types": {} });
+const portalRoutes = loadTsModule("src/lib/portal-routes.ts");
+const issuePermissions = loadTsModule("src/lib/issue-permissions.ts", { "./types": {}, "./portal-routes": portalRoutes });
 const statusThemeHelper = loadTsModule("src/lib/status-theme.ts", { "./types": {} });
 const cloudSyncShared = loadTsModule("src/lib/cloud-sync-shared.ts");
 const r2Storage = loadTsModule("src/lib/r2-storage.ts");
@@ -2009,7 +2010,10 @@ test("issue-permissions resolves ?issue= deep-link by displayId or id and format
     buildingId: "bld-5c",
     issueKey: "ISS-0010",
   });
-  assert.equal(fullUrl, "https://bim.example.com/workspace?project=proj-1&building=bld-5c&tab=view3d&issue=ISS-0010");
+  assert.equal(fullUrl, "https://bim.example.com/projects/proj-1/buildings/bld-5c/3d?issue=ISS-0010");
+  assert.equal(issuePermissions.buildIssueDeepLinkUrl("https://bim.example.com", "/", {
+    projectId: "p", buildingId: "b", issueKey: "I", mode: "view", token: "scope+token",
+  }), "https://bim.example.com/projects/p/buildings/b/3d?issue=I&mode=view&token=scope%2Btoken");
 
   const minimalUrl = issuePermissions.buildIssueDeepLinkUrl("http://localhost:3000", "/", {
     issueKey: "ISS-0001",
@@ -2017,6 +2021,38 @@ test("issue-permissions resolves ?issue= deep-link by displayId or id and format
   assert.equal(minimalUrl, "http://localhost:3000/?tab=view3d&issue=ISS-0001");
 
   assert.equal(elementRefsHelper.formatElementIdsForRevit([123, 456, 123, NaN]), "123, 456");
+});
+
+test("portal URLs map legacy views and preserve guest and issue context", () => {
+  const { buildProjectUrl, buildBuildingTabUrl, resolveLegacyRootRedirect } = portalRoutes;
+  assert.equal(buildProjectUrl("A/B", { mode: "view", token: "a&b" }), "/projects/A%2FB?mode=view&token=a%26b");
+  assert.equal(buildBuildingTabUrl("p", "b", "report", { issue: "ISS 1", mode: "view", token: "t" }), "/projects/p/buildings/b/report?issue=ISS+1&mode=view&token=t");
+  assert.equal(resolveLegacyRootRedirect({}), "/projects");
+  assert.equal(resolveLegacyRootRedirect({ project: ["p", "other"] }), "/projects/p");
+  assert.equal(resolveLegacyRootRedirect(new URLSearchParams("project=p&mode=view&token=t")), "/projects/p?mode=view&token=t");
+  for (const [tab, expected] of Object.entries({ report: "report", sync: "sync", plan2d: "3d", schedule: "3d", setup: "settings", view3d: "3d" })) {
+    assert.equal(resolveLegacyRootRedirect({ project: "p", building: "b", tab, issue: "I" }), `/projects/p/buildings/b/${expected}?issue=I`);
+  }
+  assert.equal(resolveLegacyRootRedirect({ project: "..", building: "b" }), "/projects");
+});
+
+test("portal return paths reject external and encoded separator redirects", () => {
+  for (const target of ["//evil.test", "https://evil.test", "/\\evil.test", "/%5cevil.test", "/%252fevil.test", "/\tevil.test"]) {
+    assert.equal(portalRoutes.sanitizeReturnPath(target, "/projects"), "/projects", target);
+  }
+  assert.equal(portalRoutes.sanitizeReturnPath("/projects/p?mode=view&token=%252f"), "/projects/p?mode=view&token=%252f");
+  assert.equal(portalRoutes.sanitizeReturnPath(null, "//evil.test"), "/");
+});
+
+test("building route gates prioritize setup and restrict unlocked admin tabs", () => {
+  const { resolveBuildingRouteTab } = portalRoutes;
+  assert.equal(resolveBuildingRouteTab("report", false, false), "settings");
+  assert.equal(resolveBuildingRouteTab("3d", false, true), "settings");
+  assert.equal(resolveBuildingRouteTab(null, true, true), "3d");
+  assert.equal(resolveBuildingRouteTab("settings", true, false), "3d");
+  assert.equal(resolveBuildingRouteTab("sync", true, false), "3d");
+  assert.equal(resolveBuildingRouteTab("report", true, false), "report");
+  assert.equal(resolveBuildingRouteTab("sync", true, true), "sync");
 });
 
 test("r2-storage normalizes endpoint/accountId, builds safe keys, and signs deterministic AWS SigV4 presigned URLs", () => {
@@ -3174,12 +3210,10 @@ test("cloudWorkspaceStore supports 0-start CRUD, RBAC project isolation, metadat
     );
     assert.equal(afterAllDel.projects.length, 0);
 
-    // 6. Verify UnifiedWorkspace no longer uses @/lib/local-db or DEMO_PROJECT
+    // 6. Verify the portal and building modules do not use @/lib/local-db or DEMO_PROJECT
     // and TrackAViewport no longer embeds the built-in 3D demo scene
-    const wsSrc = fs.readFileSync(
-      path.join(rootDir, "src/components/UnifiedWorkspace.tsx"),
-      "utf8"
-    );
+    const wsSrc = ["portal/PortalProvider", "workspace/BuildingWorkspaceProvider", "workspace/Building3dWorkspace"]
+      .map((file) => fs.readFileSync(path.join(rootDir, "src/components", file + ".tsx"), "utf8")).join("\n");
     assert.equal(wsSrc.includes("@/lib/local-db"), false);
     assert.equal(wsSrc.includes("bim-unified-local-db"), false);
     assert.equal(wsSrc.includes("DEMO_PROJECT"), false);
@@ -3335,7 +3369,7 @@ test("pullCloudSyncPackages with includeSelf hydrates web and navisworks .bimsyn
     assert.equal(routeSrc.includes("includeSelf"), true);
 
     const wsSrc = fs.readFileSync(
-      path.join(rootDir, "src/components/UnifiedWorkspace.tsx"),
+      path.join(rootDir, "src/components/portal/PortalProvider.tsx"),
       "utf8"
     );
     assert.equal(wsSrc.includes('includeSelf: "1"'), true);
@@ -3693,12 +3727,13 @@ test("Web Portal RBAC enforces TeamAdmin full issue edit, Assignee per-issue edi
     true
   );
 
-  // Source guards in UnifiedWorkspace.tsx & TrackAViewport.tsx
-  const wsSrc = fs.readFileSync(path.join(rootDir, "src/components/UnifiedWorkspace.tsx"), "utf8");
+  // Source guards for project roles and viewer permissions
+  const wsSrc = fs.readFileSync(path.join(rootDir, "src/components/portal/PortalProvider.tsx"), "utf8");
   assert.equal(wsSrc.includes('currentProjectRole === "TeamAdmin"'), true, "isProjectAdmin must recognize TeamAdmin");
   assert.equal(wsSrc.includes('currentProjectRole === "ProjectAdmin"'), false, "stale ProjectAdmin check must be gone");
   assert.equal(wsSrc.includes("canManageBuildingsOrModels(authUser, projId, projectMembers)"), true, "persist helpers must guard with canManageBuildingsOrModels");
-  assert.equal(wsSrc.includes("canCaptureAfter={canAttachOrReplyOnWeb("), true, "3D Capture After button must respect issue permission");
+  const workspaceSrc = fs.readFileSync(path.join(rootDir, "src/components/workspace/Building3dWorkspace.tsx"), "utf8");
+  assert.equal(workspaceSrc.includes("canCaptureAfter={canAttachOrReplyOnWeb("), true, "3D Capture After button must respect issue permission");
 });
 
 test("6-direction Section Box utilities adjust each face independently, clamp min span, and map BIM axes accurately", () => {
@@ -3799,7 +3834,7 @@ test("parseUserProfileMetadata prioritizes app-owned bim_display_name over OAuth
   // Source guards for uncached cloud persistence across reloads & re-logins
   const profileRouteSrc = fs.readFileSync(path.join(rootDir, "src/app/api/auth/profile/route.ts"), "utf8");
   const contextRouteSrc = fs.readFileSync(path.join(rootDir, "src/app/api/auth/context/route.ts"), "utf8");
-  const wsSrc = fs.readFileSync(path.join(rootDir, "src/components/UnifiedWorkspace.tsx"), "utf8");
+  const wsSrc = fs.readFileSync(path.join(rootDir, "src/components/portal/PortalProvider.tsx"), "utf8");
   const modalSrc = fs.readFileSync(path.join(rootDir, "src/components/UserProfileModal.tsx"), "utf8");
 
   assert.equal(profileRouteSrc.includes("bim_display_name: profile.displayName"), true);

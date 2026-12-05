@@ -2,14 +2,7 @@
 
 import React, { useEffect, useState } from "react";
 import { createBrowserSupabase } from "@/lib/supabase";
-
-function resolveSafeNextPath(candidate: string | null | undefined): string {
-  const clean = (candidate || "").trim();
-  if (clean.startsWith("/") && !clean.startsWith("//")) {
-    return clean;
-  }
-  return "/";
-}
+import { sanitizeReturnPath } from "@/lib/portal-routes";
 
 export default function AuthCallbackPage() {
   const [statusMsg, setStatusMsg] = useState("กำลังยืนยันตัวตนและจับคู่สิทธิ์ทีม BIM...");
@@ -24,7 +17,7 @@ export default function AuthCallbackPage() {
         const hashParams = new URLSearchParams(window.location.hash.replace(/^#/, ""));
         const queryNext = params.get("next");
         const storedNext = window.sessionStorage.getItem("bim_post_auth_redirect");
-        const targetNext = resolveSafeNextPath(queryNext || storedNext);
+        const targetNext = sanitizeReturnPath(queryNext, sanitizeReturnPath(storedNext, "/projects"));
         window.sessionStorage.removeItem("bim_post_auth_redirect");
 
         const errCode = params.get("error_code") || hashParams.get("error_code") || "";

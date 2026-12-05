@@ -1,0 +1,820 @@
+"use client";
+
+import { issueMediaSource } from "@/lib/issue-media-client";
+import {
+  ChevronLeft,
+  ChevronRight, RotateCcw, X
+} from "lucide-react";
+import { getStatusBadgeClass, ISSUE_STATUS_THEME } from "@/lib/status-theme";
+import { CompactStatusFilter } from "@/components/ui/CompactStatusFilter";
+import { IssueCardContextMenu } from "@/components/ui/IssueCardContextMenu";
+import { OutlinedSelect } from "@/components/ui/OutlinedSelect";
+import {
+  ALL_ISSUE_STATUSES,
+  buildIssueDeepLinkUrl, canAttachOrReplyOnWeb,
+  canChangeIssueStatusOnWeb, isIssueOverdue, resolveIssueParticipantRole, type IssueSortMode
+} from "@/lib/issue-permissions";
+import type {
+  IssuePriority
+} from "@/lib/types";
+import { ActivityTimeline } from "@/components/ActivityTimeline";
+import { AttachmentsCard } from "@/components/AttachmentsCard";
+import { BeforeAfterWipe } from "@/components/BeforeAfterWipe";
+import { ElementRefsCard } from "@/components/ElementRefsCard";
+
+import { usePortal } from "@/components/portal/PortalProvider";
+import { useBuildingWorkspace } from "./BuildingWorkspaceProvider";
+import TrackAViewport from "@/components/TrackAViewport";
+
+export function Building3dWorkspace({ isActive }: { isActive: boolean }) {
+  const {
+    lang,
+    pathname,
+    linkContext,
+    isReadOnly,
+    showActionToast,
+    activeProject,
+    effectiveCanManageBuildings,
+    effectiveReadOnly,
+    isProjectAdmin,
+    userIdentityTokens,
+    activeBuilding,
+    issues,
+    federatedModels,
+    originOffset,
+    isImported,
+    teamMembers,
+    isTH,
+    updateBuilding,
+    persistBuildingToCloud,
+    copyToClipboard,
+  } = usePortal();
+  const {
+    floorId,
+    setFloorId,
+    setSelectedIssueId,
+    searchQuery,
+    setSearchQuery,
+    statusFilter,
+    setStatusFilter,
+    quickView,
+    setQuickView,
+    assigneeFilter,
+    setAssigneeFilter,
+    priorityFilter,
+    setPriorityFilter,
+    rootCauseFilter,
+    setRootCauseFilter,
+    sortMode,
+    setSortMode,
+    focusElementRequest,
+    setFocusElementRequest,
+    cardContextMenu,
+    setCardContextMenu,
+    viewportCommand,
+    quickGallery,
+    setQuickGallery,
+    assigneeOptions,
+    rootCauseOptions,
+    quickViewCounts,
+    statusCounts,
+    floorFilterOptions,
+    hasActiveIssueFilters,
+    handleResetIssueFilters,
+    visibleIssues,
+    selectedIssue,
+    issueLoadState,
+    issueListLoading,
+    dispatchViewportCommand,
+    handleAttachAfter,
+    handleChangeIssueStatus,
+    handleApproveClose,
+    handleSetImageRole,
+    handleDeleteImage,
+    handlePostComment,
+    handleIfcMetadataExtracted,
+    handleRegisterModel,
+    handleRemoveModel,
+    handlePublishModelToCloudR2,
+  } = useBuildingWorkspace();
+  if (!activeProject || !activeBuilding) return null;
+  return (
+    <>
+      <div className="grid grid-cols-1 gap-3 lg:h-full lg:grid-cols-[270px_minmax(0,1fr)_410px]">
+        {/* LEFT: ISSUE LIST PANEL */}
+        <aside className="flex max-h-[420px] flex-col overflow-hidden rounded-lg border border-bim-line bg-bim-surface lg:h-full lg:max-h-none">
+          <div className="relative z-20 border-b border-bim-line bg-bim-surfaceAlt p-2.5">
+            <div className="mb-1.5 flex items-center justify-between gap-1 text-xs font-bold text-bim-ink">
+              <span>
+                {isTH ? "รายการประเด็น" : "Issues"}
+                {issueListLoading
+                  ? (activeBuilding.issueSummary ? ` (${activeBuilding.issueSummary.totalIssues})` : "")
+                  : ` (${visibleIssues.length})`}
+              </span>
+              <div className="flex items-center gap-1.5">
+                {hasActiveIssueFilters && (
+                  <button
+                    type="button"
+                    onClick={handleResetIssueFilters}
+                    className="inline-flex cursor-pointer items-center gap-1 text-[10.5px] font-bold text-bim-brand hover:underline"
+                  >
+                    <RotateCcw className="h-3 w-3" strokeWidth={2} />
+                    <span>{isTH ? "ล้างตัวกรอง" : "Reset"}</span>
+                  </button>
+                )}
+                <span className="max-w-[110px] truncate rounded-full bg-bim-brandSoft px-1.5 py-0.5 text-[9.5px] font-bold text-bim-brandDark">
+                  {activeBuilding.buildingCode}
+                </span>
+              </div>
+            </div>
+            <input
+              type="text"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder={isTH ? "ค้นหา ID, หัวข้อ, ผู้รับผิดชอบ..." : "Search ID, title, assignee..."}
+              className="h-8 w-full rounded-md border border-bim-lineStrong bg-bim-surface px-2.5 text-xs text-bim-ink focus:border-bim-brand focus:outline-none"
+            />
+
+            {/* Group 1: View */}
+            <div className="mt-2">
+              <div className="mb-1 text-[9.5px] font-bold uppercase tracking-wider text-bim-ink3">
+                {isTH ? "มุมมอง" : "View"}
+              </div>
+              <div className="grid grid-cols-2 gap-1">
+                {(
+                  [
+                    ["all", isTH ? "ทั้งหมด" : "All", quickViewCounts.all],
+                    ["my_issues", isTH ? "🎯 งานของฉัน" : "🎯 My Issues", quickViewCounts.myIssues],
+                    ["watching", isTH ? "👁 ติดตาม" : "👁 Watching", quickViewCounts.watching],
+                    ["overdue", isTH ? "⚠️ เลยกำหนด" : "⚠️ Overdue", quickViewCounts.overdue],
+                  ] as const
+                ).map(([key, label, cnt]) => {
+                  const active = quickView === key;
+                  return (
+                    <button
+                      key={key}
+                      type="button"
+                      onClick={() => setQuickView(key)}
+                      className={`flex min-h-[30px] cursor-pointer items-center justify-between rounded-md border px-2 py-1 text-[11px] font-bold transition-colors ${active
+                          ? key === "overdue"
+                            ? "border-bim-danger bg-bim-danger text-white"
+                            : "border-bim-brand bg-bim-brand text-white"
+                          : "border-bim-line bg-bim-surface text-bim-ink2 hover:border-bim-lineStrong hover:bg-bim-surfaceAlt"
+                        }`}
+                    >
+                      <span className="truncate">{label}</span>
+                      <span
+                        className={`ml-1 shrink-0 rounded px-1 font-mono text-[9.5px] font-bold ${active ? "bg-white/20 text-white" : "bg-bim-neutralSoft text-bim-ink2"
+                          }`}
+                      >
+                        {cnt}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* Group 2: Status (Compact 1-Row Segmented + Secondary Popover) */}
+            <CompactStatusFilter
+              lang={lang}
+              value={statusFilter}
+              counts={statusCounts}
+              onChange={setStatusFilter}
+            />
+
+            {/* Group 3: Filter & Sort */}
+            <div className="mt-2 border-t border-bim-line pt-1.5">
+              <div className="mb-1 text-[9.5px] font-bold uppercase tracking-wider text-bim-ink3">
+                {isTH ? "ตัวกรอง & เรียงลำดับ" : "Filter & Sort"}
+              </div>
+              <div className="grid grid-cols-2 gap-1.5">
+                <OutlinedSelect
+                  className="col-span-2"
+                  label={isTH ? "ชั้น / ระดับ (Level)" : "Level / Floor"}
+                  ariaLabel={isTH ? "เลือกชั้น" : "Select Level"}
+                  value={floorId}
+                  onChange={setFloorId}
+                  active={floorId !== "__all__"}
+                  clearable
+                  onClear={() => setFloorId("__all__")}
+                  options={floorFilterOptions}
+                />
+                <OutlinedSelect
+                  label={isTH ? "ผู้รับผิดชอบ" : "Assignee"}
+                  ariaLabel="Filter by Assignee"
+                  value={assigneeFilter}
+                  onChange={setAssigneeFilter}
+                  active={assigneeFilter !== "ALL"}
+                  clearable
+                  onClear={() => setAssigneeFilter("ALL")}
+                  options={[
+                    { value: "ALL", label: isTH ? "ทั้งหมด" : "All" },
+                    ...assigneeOptions.map((a) => ({ value: a, label: a })),
+                  ]}
+                />
+                <OutlinedSelect
+                  label={isTH ? "ความสำคัญ" : "Priority"}
+                  ariaLabel="Filter by Priority"
+                  value={priorityFilter}
+                  onChange={(v) => setPriorityFilter(v as "ALL" | IssuePriority)}
+                  active={priorityFilter !== "ALL"}
+                  clearable
+                  onClear={() => setPriorityFilter("ALL")}
+                  options={[
+                    { value: "ALL", label: isTH ? "ทั้งหมด" : "All" },
+                    ...(["Critical", "High", "Normal", "Low"] as const).map((pr) => ({
+                      value: pr,
+                      label: pr,
+                    })),
+                  ]}
+                />
+                <OutlinedSelect
+                  label={isTH ? "เรียงตาม (Sort)" : "Sort"}
+                  ariaLabel="Sort Issues"
+                  value={sortMode}
+                  onChange={(v) => setSortMode(v as IssueSortMode)}
+                  options={[
+                    { value: "issueNo", label: "Issue No." },
+                    { value: "updated", label: isTH ? "อัปเดตล่าสุด" : "Updated" },
+                    { value: "due", label: isTH ? "Due ใกล้สุด" : "Due Date" },
+                    { value: "priority", label: isTH ? "Priority สูง" : "Priority" },
+                  ]}
+                />
+                <OutlinedSelect
+                  label={isTH ? "สาเหตุ" : "Root Cause"}
+                  ariaLabel="Filter by Root Cause"
+                  value={rootCauseFilter}
+                  onChange={setRootCauseFilter}
+                  active={rootCauseFilter !== "ALL"}
+                  clearable
+                  onClear={() => setRootCauseFilter("ALL")}
+                  options={[
+                    { value: "ALL", label: isTH ? "ทั้งหมด" : "All" },
+                    ...rootCauseOptions.map((rc) => ({ value: rc, label: rc })),
+                  ]}
+                />
+              </div>
+            </div>
+          </div>
+
+          <div className="flex-1 divide-y divide-bim-line overflow-y-auto">
+            {issueListLoading ? (
+              <div role="status" className="space-y-2 p-3">
+                <p className="text-xs text-bim-ink3">{isTH ? "กำลังโหลดประเด็น…" : "Loading issues…"}</p>
+                {Array.from({ length: Math.min(5, Math.max(1, activeBuilding.issueSummary?.totalIssues ?? 3)) }, (_, index) => (
+                  <div key={index} aria-hidden="true" className="space-y-2 rounded-md border border-bim-line p-3 motion-safe:animate-pulse">
+                    <div className="h-2 w-16 rounded bg-bim-neutralSoft" />
+                    <div className="h-3 w-3/4 rounded bg-bim-neutralSoft" />
+                  </div>
+                ))}
+              </div>
+            ) : issueLoadState === "error" && issues.length === 0 ? (
+              <p role="status" className="p-4 text-xs text-bim-ink3">
+                {isTH ? "โหลดประเด็นไม่สำเร็จ ระบบจะลองอีกครั้ง" : "Could not load issues. Retrying automatically."}
+              </p>
+            ) : visibleIssues.length === 0 ? (
+              <div className="p-4 text-center text-xs text-bim-ink3">
+                {isTH ? "ยังไม่มีประเด็น Clash ในอาคารนี้" : "No issues in this building"}
+              </div>
+            ) : (
+              visibleIssues.map((iss) => {
+                const isSel = iss.id === selectedIssue?.id;
+                const isMenuTarget = cardContextMenu?.issueId === iss.id;
+                const pRole = resolveIssueParticipantRole(iss, userIdentityTokens);
+                const overdue = isIssueOverdue(iss);
+                return (
+                  <button
+                    key={iss.id}
+                    type="button"
+                    onClick={() => setSelectedIssueId(iss.id)}
+                    onContextMenu={(e) => {
+                      e.preventDefault();
+                      setSelectedIssueId(iss.id);
+                      setCardContextMenu({
+                        issueId: iss.id,
+                        x: e.clientX,
+                        y: e.clientY,
+                      });
+                    }}
+                    className={`flex w-full cursor-pointer flex-col gap-1 px-2.5 py-2 text-left transition-colors ${isSel
+                        ? "bg-bim-brandSoft/55 ring-1 ring-inset ring-bim-brand/40"
+                        : isMenuTarget
+                          ? "bg-bim-surfaceAlt ring-1 ring-inset ring-bim-brand/30"
+                          : "hover:bg-bim-surfaceAlt"
+                      }`}
+                  >
+                    <div className="flex items-center justify-between gap-1.5">
+                      <div className="flex items-center gap-1">
+                        <span className="font-mono text-[11px] font-bold tabular-nums text-bim-brandDark">
+                          {iss.displayId || iss.id.slice(0, 8)}
+                        </span>
+                        {pRole === "Assignee" && (
+                          <span className="rounded bg-bim-brandSoft px-1 text-[8.5px] font-bold text-bim-brandDark">
+                            🎯
+                          </span>
+                        )}
+                        {pRole === "Watcher" && (
+                          <span className="rounded bg-bim-infoSoft px-1 text-[8.5px] font-bold text-bim-info">
+                            👁
+                          </span>
+                        )}
+                        {overdue && (
+                          <span className="rounded bg-bim-dangerSoft px-1 text-[8.5px] font-bold text-bim-danger">
+                            ⏰
+                          </span>
+                        )}
+                      </div>
+                      <span
+                        className={`rounded-full px-1.5 py-0.5 text-[9.5px] font-bold ${getStatusBadgeClass(iss.status)}`}
+                      >
+                        {iss.status}
+                      </span>
+                    </div>
+                    <div className="line-clamp-2 text-xs font-semibold text-bim-ink">{iss.title}</div>
+                    <div className="flex items-center justify-between gap-1 text-[10px] text-bim-ink3">
+                      <span className="truncate">{iss.assignee || "Unassigned"}</span>
+                      <span className="shrink-0">
+                        {iss.images.length > 0 ? `📷 ${iss.images.length}` : ""}
+                        {iss.level ? ` · ${iss.level}` : ""}
+                      </span>
+                    </div>
+                  </button>
+                );
+              })
+            )}
+          </div>
+        </aside>
+
+        {/* CENTER PANEL: 3D TRACK A */}
+        <TrackAViewport
+          isActive={isActive}
+          key={activeBuilding.id}
+          lang={lang}
+          isReadOnly={effectiveReadOnly}
+          canManageModels={!effectiveReadOnly && effectiveCanManageBuildings}
+          canCaptureAfter={canAttachOrReplyOnWeb({
+            issue: selectedIssue,
+            isReadOnly: effectiveReadOnly,
+            isAdmin: isProjectAdmin,
+            userTokens: userIdentityTokens,
+          })}
+          issues={visibleIssues}
+          selectedIssue={selectedIssue}
+          selectedRoom={null}
+          activeRoomCutId={null}
+          originOffset={originOffset}
+          federatedModels={federatedModels}
+          ifcGridAxes={activeBuilding.ifcGridAxes ?? []}
+          ifcStoreys={activeBuilding.ifcStoreys ?? []}
+          onChangeOriginOffset={(next) => {
+            updateBuilding(activeProject.id, activeBuilding.id, (b) => ({ ...b, originOffset: next }));
+            void persistBuildingToCloud(activeProject.id, activeBuilding.id, { originOffset: next });
+          }}
+          onRegisterModel={handleRegisterModel}
+          onRemoveModel={
+            !effectiveReadOnly && effectiveCanManageBuildings ? handleRemoveModel : undefined
+          }
+          onToggleModelVisible={(id) =>
+            updateBuilding(activeProject.id, activeBuilding.id, (b) => ({
+              ...b,
+              federatedModels: b.federatedModels.map((m) =>
+                m.id === id ? { ...m, visible: !m.visible } : m
+              ),
+            }))
+          }
+          onIfcMetadataExtracted={handleIfcMetadataExtracted}
+          focusElementRequest={focusElementRequest}
+          viewportCommand={viewportCommand}
+          onPublishModelToCloud={
+            !effectiveReadOnly && effectiveCanManageBuildings
+              ? handlePublishModelToCloudR2
+              : undefined
+          }
+          onSelectIssue={(issId) => setSelectedIssueId(issId)}
+          onCaptureAfter={(dataUrl) => {
+            if (selectedIssue) handleAttachAfter(selectedIssue.id, dataUrl);
+          }}
+        />
+
+        {/* RIGHT DRAWER: ISSUE DETAIL ONLY */}
+        <aside className="flex flex-col overflow-hidden rounded-lg border border-bim-line bg-bim-surface lg:h-full">
+          <div className="flex shrink-0 items-center justify-between border-b border-bim-line bg-bim-surfaceAlt px-3 py-2.5">
+            <span className="text-xs font-bold text-bim-brandDark">
+              📌 {isTH ? "รายละเอียด Issue" : "Issue Detail"} ({selectedIssue?.displayId || "—"})
+            </span>
+            {selectedIssue && (
+              <span
+                className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${getStatusBadgeClass(selectedIssue.status)}`}
+              >
+                {selectedIssue.status}
+              </span>
+            )}
+          </div>
+
+          <div className="flex-1 space-y-3 overflow-y-auto p-3">
+            {issueListLoading ? (
+              <div aria-hidden="true" className="space-y-3 motion-safe:animate-pulse">
+                <div className="h-4 w-2/3 rounded bg-bim-neutralSoft" />
+                <div className="h-3 w-1/3 rounded bg-bim-neutralSoft" />
+                <div className="h-52 rounded-md border border-bim-line bg-bim-surfaceAlt" />
+              </div>
+            ) : selectedIssue ? (
+              <>
+                <div>
+                  <div className="mb-1 flex flex-wrap items-center justify-between gap-1.5">
+                    <div className="flex items-center gap-1.5">
+                      <span className="rounded-full bg-bim-brandSoft px-2 py-0.5 font-mono text-[10px] font-bold tabular-nums text-bim-brandDark">
+                        {selectedIssue.displayId}
+                      </span>
+                      {selectedIssue.level && (
+                        <span className="rounded-full bg-bim-neutralSoft px-2 py-0.5 text-[10px] font-bold text-bim-ink2">
+                          📐 {selectedIssue.level}
+                        </span>
+                      )}
+                    </div>
+                    <span className="rounded-full bg-bim-surfaceAlt px-2 py-0.5 text-[10px] font-semibold text-bim-ink2">
+                      {selectedIssue.priority}
+                    </span>
+                  </div>
+                  <div className="text-sm font-bold text-bim-ink">{selectedIssue.title}</div>
+                  {selectedIssue.description && (
+                    <div className="mt-1 rounded bg-bim-surfaceAlt px-2 py-1.5 text-[11px] text-bim-ink2">
+                      {selectedIssue.description}
+                    </div>
+                  )}
+                  <div className="mt-1.5 grid grid-cols-2 gap-x-2 gap-y-1 rounded border border-bim-line bg-bim-surfaceAlt px-2 py-1.5 text-[10.5px] text-bim-ink2">
+                    <div className="truncate">
+                      <b>Assignee:</b> {selectedIssue.assignee || "Unassigned"}
+                    </div>
+                    <div className="truncate">
+                      <b>Watchers:</b> {selectedIssue.watchers.join(", ") || "—"}
+                    </div>
+                    <div className="truncate">
+                      <b>Location:</b> {selectedIssue.location || "—"}
+                    </div>
+                    <div className="truncate">
+                      <b>Root Cause:</b> {selectedIssue.rootCause || "—"}
+                    </div>
+                    <div className="truncate">
+                      <b>Created By:</b> {selectedIssue.createdBy || "—"}
+                    </div>
+                    <div className="truncate">
+                      <b>Updated:</b> {selectedIssue.updatedBy || "—"}
+                      {selectedIssue.dueDate && (
+                        <span className={isIssueOverdue(selectedIssue) ? " font-bold text-bim-danger" : ""}>
+                          {" "}· Due {selectedIssue.dueDate.slice(0, 10)}
+                          {isIssueOverdue(selectedIssue) ? " ⏰" : ""}
+                        </span>
+                      )}
+                    </div>
+                  </div>
+
+                  {(() => {
+                    const pRole = resolveIssueParticipantRole(selectedIssue, userIdentityTokens);
+                    const canChangeStatus = canChangeIssueStatusOnWeb({
+                      issue: selectedIssue,
+                      isReadOnly: effectiveReadOnly,
+                      isAdmin: isProjectAdmin,
+                      userTokens: userIdentityTokens,
+                    });
+                    const canAttachReply = canAttachOrReplyOnWeb({
+                      issue: selectedIssue,
+                      isReadOnly: effectiveReadOnly,
+                      isAdmin: isProjectAdmin,
+                      userTokens: userIdentityTokens,
+                    });
+
+                    return (
+                      <>
+                        <div className="mt-2 rounded-md border border-bim-line bg-bim-surfaceAlt p-2">
+                          <div className="mb-1 flex items-center justify-between gap-1">
+                            <span className="text-[10px] font-bold uppercase tracking-wide text-bim-ink3">
+                              {isTH ? "เปลี่ยนสถานะ Issue (Modeler / Admin)" : "Change Issue Status"}
+                            </span>
+                            <span
+                              className={`rounded-full px-1.5 py-0.5 text-[9px] font-bold ${pRole === "Assignee"
+                                  ? "bg-bim-brandSoft text-bim-brandDark"
+                                  : isProjectAdmin
+                                    ? "bg-bim-goldSoft text-bim-gold"
+                                    : pRole === "Watcher"
+                                      ? "bg-bim-infoSoft text-bim-info"
+                                      : "bg-bim-neutralSoft text-bim-ink3"
+                                }`}
+                            >
+                              {pRole === "Assignee"
+                                ? isTH
+                                  ? "🎯 ผู้รับผิดชอบ (Assignee)"
+                                  : "🎯 Assignee"
+                                : isProjectAdmin
+                                  ? "👑 Admin / Coord"
+                                  : pRole === "Watcher"
+                                    ? isTH
+                                      ? "👁 ผู้ติดตาม (ดู/ตอบกลับ)"
+                                      : "👁 Watcher"
+                                    : isTH
+                                      ? "🔒 อ่านอย่างเดียว"
+                                      : "🔒 View Only"}
+                            </span>
+                          </div>
+                          <div className="grid grid-cols-5 gap-1">
+                            {ALL_ISSUE_STATUSES.map((st) => {
+                              const isCur = selectedIssue.status === st;
+                              const stTheme = ISSUE_STATUS_THEME[st];
+                              return (
+                                <button
+                                  key={st}
+                                  type="button"
+                                  disabled={!canChangeStatus}
+                                  onClick={() => handleChangeIssueStatus(selectedIssue.id, st)}
+                                  className={`h-9 rounded-md border px-1 text-[10.5px] font-bold transition-colors ${isCur
+                                      ? stTheme.actionActiveClass
+                                      : canChangeStatus
+                                        ? `cursor-pointer border-bim-lineStrong bg-bim-surface text-bim-ink2 ${stTheme.actionHoverClass}`
+                                        : "cursor-not-allowed border-bim-line bg-bim-surfaceAlt text-bim-ink3 opacity-55"
+                                    }`}
+                                >
+                                  {st}
+                                </button>
+                              );
+                            })}
+                          </div>
+                          {!canChangeStatus && (
+                            <div className="mt-1 text-[9.5px] text-bim-ink3">
+                              {effectiveReadOnly
+                                ? isTH
+                                  ? "🔒 ลิงก์/สิทธิ์นี้อยู่ในโหมดอ่านอย่างเดียว"
+                                  : "🔒 Read-only view — status locked"
+                                : isTH
+                                  ? "เฉพาะผู้รับผิดชอบ (Assignee) หรือ BIM Coordinator/Admin เท่านั้นที่เปลี่ยนสถานะได้"
+                                  : "Only the assigned Modeler or Admin/Coordinator can change status"}
+                            </div>
+                          )}
+                        </div>
+
+                        <ElementRefsCard
+                          lang={lang}
+                          issueKey={selectedIssue.id}
+                          elementRefs={selectedIssue.elementRefs}
+                          onFocusElement={(elementId, modelName) =>
+                            setFocusElementRequest((prev) => ({
+                              elementId,
+                              modelName,
+                              seq: (prev?.seq ?? 0) + 1,
+                            }))
+                          }
+                        />
+
+                        <div className="mt-3 space-y-3">
+                          <AttachmentsCard lang={lang} attachments={selectedIssue.attachments} />
+
+                          <BeforeAfterWipe
+                            key={`wipe-${selectedIssue.id}`}
+                            issueTitle={selectedIssue.title}
+                            images={selectedIssue.images}
+                            canClose={canChangeStatus && selectedIssue.status !== "Closed"}
+                            canAttachAfter={canAttachReply}
+                            isDemo={!isImported}
+                            onAttachAfter={(url) => canAttachReply && handleAttachAfter(selectedIssue.id, url)}
+                            onSetImageRole={(imgId, role) => canAttachReply && handleSetImageRole(selectedIssue.id, imgId, role)}
+                            onDeleteImage={(imgId) => canAttachReply && handleDeleteImage(selectedIssue.id, imgId)}
+                            onApproveClose={() => canChangeStatus && handleApproveClose(selectedIssue.id)}
+                            lang={lang}
+                          />
+
+                          <ActivityTimeline
+                            key={`timeline-${selectedIssue.id}`}
+                            entries={selectedIssue.timeline}
+                            lang={lang}
+                            canComment={canAttachReply}
+                            teamMembers={teamMembers}
+                            onPostComment={(txt) => canAttachReply && handlePostComment(selectedIssue.id, txt)}
+                          />
+                        </div>
+                      </>
+                    );
+                  })()}
+                </div>
+              </>
+            ) : (
+              <div className="rounded-md border border-bim-line bg-bim-surfaceAlt p-6 text-center text-xs text-bim-ink2">
+                <div className="mb-1 text-lg">📌</div>
+                <div className="font-bold text-bim-ink">
+                  {isTH ? "ยังไม่ได้เลือก Issue" : "No Issue Selected"}
+                </div>
+                <p className="mt-1 text-[11px] text-bim-ink3">
+                  {isTH
+                    ? "เลือกประเด็นจากรายการด้านซ้าย หรือคลิกหมุดในโมเดล 3D เพื่อดูรายละเอียด ภาพ Before/After และประวัติการทำงาน"
+                    : "Select an issue from the list or click a 3D pushpin to inspect details, Before/After photos, and activity timeline."}
+                </p>
+              </div>
+            )}
+          </div>
+        </aside>
+      </div>
+      {cardContextMenu &&
+        activeProject &&
+        activeBuilding &&
+        (() => {
+          const ctxIssue = activeBuilding.issues.find((i) => i.id === cardContextMenu.issueId);
+          if (!ctxIssue) return null;
+          const pRole = resolveIssueParticipantRole(ctxIssue, userIdentityTokens);
+          const canChangeStatus = canChangeIssueStatusOnWeb({
+            issue: ctxIssue,
+            isReadOnly: effectiveReadOnly,
+            isAdmin: isProjectAdmin,
+            userTokens: userIdentityTokens,
+          });
+          const canAttachReply = canAttachOrReplyOnWeb({
+            issue: ctxIssue,
+            isReadOnly: effectiveReadOnly,
+            isAdmin: isProjectAdmin,
+            userTokens: userIdentityTokens,
+          });
+          const roleLabel =
+            effectiveReadOnly
+              ? isTH
+                ? "ดูอย่างเดียว"
+                : "Read Only"
+              : pRole === "Watcher"
+                ? isTH
+                  ? "ผู้ติดตาม"
+                  : "Watcher"
+                : isTH
+                  ? "ดูอย่างเดียว"
+                  : "View Only";
+
+          return (
+            <IssueCardContextMenu
+              issue={ctxIssue}
+              x={cardContextMenu.x}
+              y={cardContextMenu.y}
+              lang={lang}
+              canChangeStatus={canChangeStatus}
+              canAttachReply={canAttachReply}
+              isReadOnly={effectiveReadOnly}
+              roleLabel={roleLabel}
+              onClose={() => setCardContextMenu(null)}
+              onFocus3D={() => {
+                dispatchViewportCommand(ctxIssue.id, "focus");
+              }}
+              onNavisCamera={() => {
+                dispatchViewportCommand(ctxIssue.id, "navisCam");
+              }}
+              onIsolateDim={() => {
+                dispatchViewportCommand(ctxIssue.id, "isolateDim");
+              }}
+              onSectionBox3m={() => {
+                dispatchViewportCommand(ctxIssue.id, "section3m");
+              }}
+              onChangeStatus={(nextStatus) => {
+                handleChangeIssueStatus(ctxIssue.id, nextStatus);
+                showActionToast(
+                  isTH
+                    ? `เปลี่ยนสถานะ ${ctxIssue.displayId} → ${nextStatus}`
+                    : `Updated ${ctxIssue.displayId} → ${nextStatus}`
+                );
+              }}
+              onCopyRevitIds={(formattedIds) => {
+                void copyToClipboard(
+                  formattedIds,
+                  isTH ? `คัดลอก Revit IDs แล้ว (${formattedIds})` : `Copied Revit IDs (${formattedIds})`
+                );
+              }}
+              onCopyIdTitle={() => {
+                const text = `${ctxIssue.displayId || ctxIssue.id.slice(0, 8)} · ${ctxIssue.title}`;
+                void copyToClipboard(
+                  text,
+                  isTH ? `คัดลอก ${ctxIssue.displayId || "รหัส + หัวข้อ"} แล้ว` : `Copied ${ctxIssue.displayId || "ID + Title"}`
+                );
+              }}
+              onCopyIssueLink={() => {
+                const origin = typeof window !== "undefined" ? window.location.origin : "";
+                const pathname = typeof window !== "undefined" ? window.location.pathname : "/";
+                const url = buildIssueDeepLinkUrl(origin, pathname, {
+                  ...linkContext,
+                  projectId: activeProject.id,
+                  buildingId: activeBuilding.id,
+                  issueKey: ctxIssue.displayId || ctxIssue.id,
+                });
+                void copyToClipboard(
+                  url,
+                  isTH ? `คัดลอกลิงก์ ${ctxIssue.displayId} แล้ว` : `Copied link for ${ctxIssue.displayId}`
+                );
+              }}
+              onViewBeforeAfter={() => {
+                const validImgs = ctxIssue.images.filter((img) => Boolean(issueMediaSource(img)));
+                if (validImgs.length === 0) return;
+                setQuickGallery({ issueId: ctxIssue.id, index: 0 });
+              }}
+              onCaptureAfter={() => {
+                dispatchViewportCommand(ctxIssue.id, "captureAfter");
+                showActionToast(
+                  isTH ? `บันทึกภาพ After ให้ ${ctxIssue.displayId} แล้ว` : `Captured 3D After for ${ctxIssue.displayId}`
+                );
+              }}
+            />
+          );
+        })()}
+
+      {quickGallery &&
+        activeBuilding &&
+        (() => {
+          const galIssue = activeBuilding.issues.find((i) => i.id === quickGallery.issueId);
+          const imgs = galIssue?.images.filter((img) => Boolean(issueMediaSource(img))) ?? [];
+          if (!galIssue || imgs.length === 0) return null;
+          const safeIdx = ((quickGallery.index % imgs.length) + imgs.length) % imgs.length;
+          const curImg = imgs[safeIdx];
+          return (
+            <div
+              role="dialog"
+              aria-modal="true"
+              aria-label={isTH ? "ดูภาพประกอบ Issue" : "Issue Snapshot Gallery"}
+              onClick={() => setQuickGallery(null)}
+              onKeyDown={(e) => {
+                if (e.key === "Escape") setQuickGallery(null);
+              }}
+              className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/75 p-4 backdrop-blur-sm"
+            >
+              <div
+                onClick={(e) => e.stopPropagation()}
+                className="relative flex max-h-[88vh] w-full max-w-4xl flex-col overflow-hidden rounded-xl border border-bim-line bg-white shadow-2xl"
+              >
+                <div className="flex items-center justify-between gap-3 border-b border-bim-line bg-bim-surfaceAlt px-4 py-2.5">
+                  <div className="flex min-w-0 items-center gap-2">
+                    <span className="font-mono text-xs font-bold tabular-nums text-bim-brandDark">
+                      {galIssue.displayId}
+                    </span>
+                    <span className="rounded-full bg-bim-brandSoft px-2 py-0.5 text-[10px] font-bold text-bim-brandDark">
+                      {curImg.imageRole}
+                    </span>
+                    <span className="truncate text-xs font-semibold text-bim-ink">
+                      {galIssue.title}
+                    </span>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <span className="font-mono text-[11px] font-semibold tabular-nums text-bim-ink3">
+                      {safeIdx + 1} / {imgs.length}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setQuickGallery(null)}
+                      className="cursor-pointer rounded-lg p-1 text-bim-ink2 transition-colors hover:bg-bim-line/60 hover:text-bim-ink"
+                      aria-label={isTH ? "ปิด" : "Close"}
+                    >
+                      <X className="h-4 w-4" strokeWidth={2} />
+                    </button>
+                  </div>
+                </div>
+
+                <div className="relative flex flex-1 items-center justify-center bg-slate-900/95 p-4">
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  <img
+                    src={issueMediaSource(curImg)}
+                    alt={curImg.caption || `${galIssue.displayId} ${curImg.imageRole}`}
+                    className="max-h-[68vh] w-auto max-w-full rounded object-contain shadow-lg"
+                  />
+                  {imgs.length > 1 && (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setQuickGallery({
+                            issueId: galIssue.id,
+                            index: (safeIdx - 1 + imgs.length) % imgs.length,
+                          })
+                        }
+                        aria-label={isTH ? "ภาพก่อนหน้า" : "Previous image"}
+                        className="absolute left-3 top-1/2 -translate-y-1/2 cursor-pointer rounded-full border border-white/20 bg-white/90 p-2 text-bim-ink shadow-md backdrop-blur-md transition-colors hover:bg-white"
+                      >
+                        <ChevronLeft className="h-4 w-4" strokeWidth={2} />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setQuickGallery({
+                            issueId: galIssue.id,
+                            index: (safeIdx + 1) % imgs.length,
+                          })
+                        }
+                        aria-label={isTH ? "ภาพถัดไป" : "Next image"}
+                        className="absolute right-3 top-1/2 -translate-y-1/2 cursor-pointer rounded-full border border-white/20 bg-white/90 p-2 text-bim-ink shadow-md backdrop-blur-md transition-colors hover:bg-white"
+                      >
+                        <ChevronRight className="h-4 w-4" strokeWidth={2} />
+                      </button>
+                    </>
+                  )}
+                </div>
+
+                {curImg.caption && (
+                  <div className="border-t border-bim-line bg-bim-surfaceAlt px-4 py-2 text-xs text-bim-ink2">
+                    {curImg.caption}
+                  </div>
+                )}
+              </div>
+            </div>
+          );
+        })()}
+    </>
+  );
+}
