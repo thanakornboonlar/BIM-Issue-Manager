@@ -1,7 +1,9 @@
 "use client";
 
-import React, { useCallback, useEffect, useRef, useState } from "react";
+import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { Lightbulb } from "lucide-react";
+import { computeTooltipPosition } from "@/lib/tooltip-position";
 
 interface RichTooltipProps {
   title: string;
@@ -15,17 +17,6 @@ interface RichTooltipProps {
   className?: string;
 }
 
-const ALIGN_CLASSES: Record<"left" | "center" | "right", string> = {
-  left: "left-0",
-  center: "left-1/2 -translate-x-1/2",
-  right: "right-0",
-};
-
-const SIDE_CLASSES: Record<"bottom" | "top", string> = {
-  bottom: "top-[calc(100%+7px)]",
-  top: "bottom-[calc(100%+7px)]",
-};
-
 export function RichTooltip({
   title,
   description,
@@ -38,6 +29,9 @@ export function RichTooltip({
   className = "",
 }: RichTooltipProps) {
   const [open, setOpen] = useState(false);
+  const [coords, setCoords] = useState<{ top: number; left: number } | null>(null);
+  const triggerRef = useRef<HTMLDivElement | null>(null);
+  const tooltipRef = useRef<HTMLDivElement | null>(null);
   const showTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const hideTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -57,7 +51,10 @@ export function RichTooltip({
     showTimerRef.current = setTimeout(() => {
       setOpen(true);
       if (autoHideMs > 0) {
-        hideTimerRef.current = setTimeout(() => setOpen(false), autoHideMs);
+        hideTimerRef.current = setTimeout(() => {
+          setOpen(false);
+          setCoords(null);
+        }, autoHideMs);
       }
     }, Math.max(0, delayMs));
   }, [autoHideMs, clearTimers, delayMs]);
@@ -65,12 +62,61 @@ export function RichTooltip({
   const closeImmediately = useCallback(() => {
     clearTimers();
     setOpen(false);
+    setCoords(null);
   }, [clearTimers]);
+
+  const updatePosition = useCallback(() => {
+    const triggerEl = triggerRef.current;
+    const tooltipEl = tooltipRef.current;
+    if (!triggerEl || !tooltipEl) return;
+
+    const triggerRect = triggerEl.getBoundingClientRect();
+    const tooltipRect = tooltipEl.getBoundingClientRect();
+    const pos = computeTooltipPosition(
+      {
+        top: triggerRect.top,
+        bottom: triggerRect.bottom,
+        left: triggerRect.left,
+        right: triggerRect.right,
+        width: triggerRect.width,
+        height: triggerRect.height,
+      },
+      {
+        width: tooltipRect.width,
+        height: tooltipRect.height,
+      },
+      {
+        width: window.innerWidth,
+        height: window.innerHeight,
+      },
+      { align, side }
+    );
+    setCoords({ top: pos.top, left: pos.left });
+  }, [align, side]);
 
   useEffect(() => clearTimers, [clearTimers]);
 
+  useLayoutEffect(() => {
+    if (!open) return;
+    updatePosition();
+
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") closeImmediately();
+    };
+
+    window.addEventListener("scroll", closeImmediately, true);
+    window.addEventListener("resize", updatePosition);
+    window.addEventListener("keydown", onKeyDown);
+    return () => {
+      window.removeEventListener("scroll", closeImmediately, true);
+      window.removeEventListener("resize", updatePosition);
+      window.removeEventListener("keydown", onKeyDown);
+    };
+  }, [open, updatePosition, closeImmediately]);
+
   return (
     <div
+      ref={triggerRef}
       className={`relative inline-flex ${className}`.trim()}
       onMouseEnter={scheduleOpen}
       onMouseLeave={closeImmediately}
@@ -79,23 +125,34 @@ export function RichTooltip({
       onBlur={closeImmediately}
     >
       {children}
-      {open && (
-        <div
-          role="tooltip"
-          className={`pointer-events-none absolute ${SIDE_CLASSES[side]} z-50 w-64 rounded-lg border border-bim-lineStrong border-l-[3px] border-l-bim-brand bg-white/95 p-2.5 text-left shadow-xl backdrop-blur-md ${ALIGN_CLASSES[align]}`}
-        >
-          <div className="text-[11.5px] font-bold leading-snug text-bim-ink">{title}</div>
-          {description && (
-            <div className="mt-0.5 text-[10.5px] leading-snug text-bim-ink2">{description}</div>
-          )}
-          {hint && (
-            <div className="mt-1.5 flex items-center gap-1 border-t border-dashed border-bim-line pt-1.5 text-[10px] font-bold text-bim-brandDark">
-              <Lightbulb className="h-3 w-3 shrink-0" strokeWidth={2} />
-              <span>{hint}</span>
-            </div>
-          )}
-        </div>
-      )}
+      {open &&
+        typeof document !== "undefined" &&
+        createPortal(
+          <div
+            ref={tooltipRef}
+            role="tooltip"
+            style={
+              coords
+                ? { top: `${coords.top}px`, left: `${coords.left}px` }
+                : { top: "-9999px", left: "-9999px" }
+            }
+            className={`pointer-events-none fixed z-[9999] w-64 whitespace-normal rounded-lg border border-bim-lineStrong border-l-[3px] border-l-bim-brand bg-white/95 p-2.5 text-left shadow-xl backdrop-blur-md ${
+              coords ? "opacity-100" : "opacity-0"
+            }`}
+          >
+            <div className="text-[11.5px] font-bold leading-snug text-bim-ink">{title}</div>
+            {description && (
+              <div className="mt-0.5 text-[10.5px] leading-snug text-bim-ink2">{description}</div>
+            )}
+            {hint && (
+              <div className="mt-1.5 flex items-center gap-1 border-t border-dashed border-bim-line pt-1.5 text-[10px] font-bold text-bim-brandDark">
+                <Lightbulb className="h-3 w-3 shrink-0" strokeWidth={2} />
+                <span>{hint}</span>
+              </div>
+            )}
+          </div>,
+          document.body
+        )}
     </div>
   );
 }

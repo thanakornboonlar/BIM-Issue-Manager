@@ -4355,6 +4355,75 @@ test("TrackAViewport federated model loading uses single-flight queue and avoids
   assert.equal(trackASrc.includes("if (!cancelled) setLoadingMsg(\"\")"), false);
 });
 
+const tooltipPosition = loadTsModule("src/lib/tooltip-position.ts");
+
+test("computeTooltipPosition flips vertically and clamps horizontally within viewport", () => {
+  const viewport = { width: 1024, height: 768 };
+  const tipSize = { width: 256, height: 90 };
+
+  // 1. Normal bottom placement
+  const normal = tooltipPosition.computeTooltipPosition(
+    { top: 100, bottom: 128, left: 200, right: 280, width: 80, height: 28 },
+    tipSize,
+    viewport,
+    { align: "left", side: "bottom" }
+  );
+  assert.deepEqual(normal, { top: 135, left: 200, resolvedSide: "bottom" });
+
+  // 2. Flip from bottom to top when near bottom edge
+  const flipUp = tooltipPosition.computeTooltipPosition(
+    { top: 700, bottom: 728, left: 200, right: 280, width: 80, height: 28 },
+    tipSize,
+    viewport,
+    { align: "left", side: "bottom" }
+  );
+  assert.deepEqual(flipUp, { top: 603, left: 200, resolvedSide: "top" });
+
+  // 3. Flip from top to bottom when near top edge
+  const flipDown = tooltipPosition.computeTooltipPosition(
+    { top: 40, bottom: 68, left: 200, right: 280, width: 80, height: 28 },
+    tipSize,
+    viewport,
+    { align: "left", side: "top" }
+  );
+  assert.deepEqual(flipDown, { top: 75, left: 200, resolvedSide: "bottom" });
+
+  // 4. Horizontal right-edge clamp (align: left near right edge)
+  const clampRight = tooltipPosition.computeTooltipPosition(
+    { top: 200, bottom: 228, left: 900, right: 980, width: 80, height: 28 },
+    tipSize,
+    viewport,
+    { align: "left", side: "bottom" }
+  );
+  assert.deepEqual(clampRight, { top: 235, left: 760, resolvedSide: "bottom" });
+
+  // 5. Horizontal left-edge clamp (align: right near left edge)
+  const clampLeft = tooltipPosition.computeTooltipPosition(
+    { top: 200, bottom: 228, left: 20, right: 100, width: 80, height: 28 },
+    tipSize,
+    viewport,
+    { align: "right", side: "bottom" }
+  );
+  assert.deepEqual(clampLeft, { top: 235, left: 8, resolvedSide: "bottom" });
+
+  // 6. Center alignment clamping (near right edge and near left edge)
+  const clampCenterRight = tooltipPosition.computeTooltipPosition(
+    { top: 200, bottom: 228, left: 950, right: 1010, width: 60, height: 28 },
+    tipSize,
+    viewport,
+    { align: "center", side: "bottom" }
+  );
+  assert.deepEqual(clampCenterRight, { top: 235, left: 760, resolvedSide: "bottom" });
+
+  const clampCenterLeft = tooltipPosition.computeTooltipPosition(
+    { top: 200, bottom: 228, left: 10, right: 70, width: 60, height: 28 },
+    tipSize,
+    viewport,
+    { align: "center", side: "bottom" }
+  );
+  assert.deepEqual(clampCenterLeft, { top: 235, left: 8, resolvedSide: "bottom" });
+});
+
 
 
 
