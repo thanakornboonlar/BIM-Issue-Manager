@@ -1,4 +1,6 @@
 import fs from "node:fs";
+import { parseModelOriginOffset } from "./coord-3d";
+import type { OriginOffset } from "./types";
 import path from "node:path";
 import { createServiceSupabase } from "./supabase";
 import { createR2PresignedUrl, isR2Configured } from "./r2-storage";
@@ -19,6 +21,7 @@ export interface CloudBuildingModelRecord {
   updatedAtUtc: string;
   isActive: boolean;
   downloadUrl?: string;
+  originOffset?: OriginOffset;
 }
 
 export interface CloudModelsStoreOptions {
@@ -85,6 +88,11 @@ function attachPresignedDownload(m: CloudBuildingModelRecord): CloudBuildingMode
   return downloadUrl ? { ...m, downloadUrl } : m;
 }
 
+export function isMissingModelOriginOffset(error: { code?: string; message?: string } | null): boolean {
+  return Boolean(error?.message?.includes("origin_offset_json") &&
+    (error.code === "42703" || error.code === "PGRST204" || /column|schema cache/i.test(error.message)));
+}
+
 function mapSupabaseModelRow(r: Record<string, unknown>): CloudBuildingModelRecord {
   return attachPresignedDownload({
     id: String(r.id ?? ""),
@@ -100,6 +108,7 @@ function mapSupabaseModelRow(r: Record<string, unknown>): CloudBuildingModelReco
     uploadedBy: String(r.uploaded_by ?? ""),
     updatedAtUtc: String(r.updated_at_utc ?? ""),
     isActive: Boolean(r.is_active),
+    originOffset: parseModelOriginOffset(r.origin_offset_json),
   });
 }
 
@@ -117,13 +126,11 @@ export async function getCloudBuildingModelById(
 
   const svc = resolveSupabase(options);
   if (svc) {
-    const { data, error } = await svc
-      .from("cloud_building_models")
-      .select(
-        "id,project_id,building_id,file_name,discipline,source_kind,storage_key,file_hash,size_bytes,version_tag,uploaded_by,updated_at_utc,is_active"
-      )
-      .eq("id", id)
-      .maybeSingle();
+    const fields = "id,project_id,building_id,file_name,discipline,source_kind,storage_key,file_hash,size_bytes,version_tag,uploaded_by,updated_at_utc,is_active";
+    const query = <Columns extends string>(columns: Columns) => svc.from("cloud_building_models")
+      .select(columns).eq("id", id).maybeSingle();
+    const result = await query(`${fields},origin_offset_json` as const);
+    const { data, error } = isMissingModelOriginOffset(result.error) ? await query(fields) : result;
 
     if (error) {
       return {
@@ -171,15 +178,12 @@ export async function listCloudBuildingModels(
 
   const svc = resolveSupabase(options);
   if (svc) {
-    const { data, error } = await svc
-      .from("cloud_building_models")
-      .select(
-        "id,project_id,building_id,file_name,discipline,source_kind,storage_key,file_hash,size_bytes,version_tag,uploaded_by,updated_at_utc,is_active"
-      )
-      .eq("project_id", pId)
-      .eq("building_id", bId)
-      .eq("is_active", true)
+    const fields = "id,project_id,building_id,file_name,discipline,source_kind,storage_key,file_hash,size_bytes,version_tag,uploaded_by,updated_at_utc,is_active";
+    const query = <Columns extends string>(columns: Columns) => svc.from("cloud_building_models")
+      .select(columns).eq("project_id", pId).eq("building_id", bId).eq("is_active", true)
       .order("updated_at_utc", { ascending: false });
+    const result = await query(`${fields},origin_offset_json` as const);
+    const { data, error } = isMissingModelOriginOffset(result.error) ? await query(fields) : result;
 
     if (error) {
       return {
@@ -338,7 +342,7 @@ export async function upsertCloudBuildingModel(
   );
   let activeRecord = record;
   if (idx >= 0) {
-    activeRecord = { ...record, id: state.models[idx].id };
+    activeRecord = { ...record, id: state.models[idx].id, originOffset: state.models[idx].originOffset };
     state.models[idx] = activeRecord;
   } else {
     state.models.push(record);
@@ -361,6 +365,36 @@ export async function upsertCloudBuildingModel(
 
   writeLocalModelsStateAtomic(state, options?.devDir);
   return { ok: true, mode: "local_dev", model: activeRecord };
+}
+
+export async function updateCloudModelOriginOffset(
+  projectId: string, buildingId: string, modelId: string, originOffset: OriginOffset | null,
+  options?: CloudModelsStoreOptions,
+): Promise<{ ok: boolean; status?: number; error?: string }> {
+  const updatedAtUtc = new Date().toISOString();
+  const svc = resolveSupabase(options);
+  if (svc) {
+    const { data, error } = await svc.from("cloud_building_models")
+      .update({ origin_offset_json: originOffset, updated_at_utc: updatedAtUtc })
+      .eq("id", modelId).eq("project_id", projectId).eq("building_id", buildingId).eq("is_active", true)
+      .select("id").maybeSingle();
+    if (isMissingModelOriginOffset(error)) {
+      return { ok: false, status: 409, error: "Model origin offsets require Supabase migration 013." };
+    }
+    if (error) return { ok: false, status: 502, error: "Could not save model origin offset." };
+    return data ? { ok: true } : { ok: false, status: 404, error: "Cloud model not found." };
+  }
+  if (!canUseLocalDevStore(options)) {
+    return { ok: false, status: 503, error: "Cloud database is not configured." };
+  }
+  const state = readLocalModelsState(options?.devDir);
+  const model = state.models.find(row =>
+    row.id === modelId && row.projectId === projectId && row.buildingId === buildingId && row.isActive);
+  if (!model) return { ok: false, status: 404, error: "Cloud model not found." };
+  model.originOffset = originOffset ?? undefined;
+  model.updatedAtUtc = updatedAtUtc;
+  writeLocalModelsStateAtomic(state, options?.devDir);
+  return { ok: true };
 }
 
 export async function deactivateCloudBuildingModel(

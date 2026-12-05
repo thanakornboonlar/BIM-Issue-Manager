@@ -15,6 +15,32 @@ namespace BIMIssueManager.RegressionTests
     {
         private static void RunSpatialMetadataTests()
         {
+            RunPure("R14 preserves typed IFC JSON and excludes it from Revit lookup and copy", () =>
+            {
+                const string json = "[{\"elementId\":42},{\"elementId\":42,\"idKind\":\"ifcExpress\",\"ifcGlobalId\":\"IfcId42\"}]";
+                var refs = SpatialMetadataSerializer.DeserializeElementRefs(json);
+                Equal(2, refs.Count);
+                Equal("revit", refs[0].IdKind);
+                True(refs[0].CanLocateInRevit, "Legacy numeric ref remains selectable");
+                True(!refs[1].CanLocateInRevit && refs[1].RevitElementId == null, "IFC identity cannot be used for Revit lookup");
+                Equal(42L, refs[1].IfcExpressId.Value);
+                Equal("IfcId42", refs[1].IfcGlobalId);
+                Equal(string.Empty, SpatialMetadataSerializer.FormatCopyableElementIds(new[] { refs[1] }));
+                True(SpatialMetadataSerializer.ElementRefsEqual(refs,
+                    SpatialMetadataSerializer.DeserializeElementRefs(SpatialMetadataSerializer.SerializeElementRefs(refs))),
+                    "Typed JSON round-trip");
+            });
+
+            RunPure("R6 detects only known conflicting coordinate modes", () =>
+            {
+                True(CloudSyncCoordinator.HasCoordinateModeMismatch(CoordinateSystemMode.Shared, " ProjectInternal "), "Shared host mismatch");
+                True(CloudSyncCoordinator.HasCoordinateModeMismatch(CoordinateSystemMode.ProjectInternal, "shared"), "Internal host mismatch");
+                True(!CloudSyncCoordinator.HasCoordinateModeMismatch(CoordinateSystemMode.Shared, "Shared"), "Matching mode");
+                True(!CloudSyncCoordinator.HasCoordinateModeMismatch(null, "Shared"), "Unknown host");
+                True(!CloudSyncCoordinator.HasCoordinateModeMismatch(CoordinateSystemMode.Shared, "Unknown"), "Unknown cloud mode");
+                True(!CloudSyncCoordinator.HasCoordinateModeMismatch(CoordinateSystemMode.Shared, "1"), "Reject numeric enum values");
+            });
+
             RunPure("SpatialMetadataSerializer round-trips camera poses and element refs safely", () =>
             {
                 var pose = new IssueCameraPose
@@ -320,6 +346,11 @@ namespace BIMIssueManager.RegressionTests
                         RevitElementId = 109422L,
                         CategoryName = "Structural Framing",
                         ElementName = "Beam B12"
+                    },
+                    new IssueElementRef
+                    {
+                        Role = "ClashB", SourceModelFile = "STR.ifc", IdKind = "ifcExpress",
+                        IfcExpressId = 109422L, IfcGlobalId = "IfcBeam42"
                     }
                 };
 
@@ -361,6 +392,10 @@ namespace BIMIssueManager.RegressionTests
                 True(onB.HasPinMeters && Math.Abs(onB.PinMetersX.Value - 24.5) < 1e-6, "Peer B received PinMetersX");
                 True(SpatialMetadataSerializer.CameraEquals(poseA, onB.CameraPose), "Peer B received CameraPose");
                 True(SpatialMetadataSerializer.ElementRefsEqual(refsA, onB.ElementRefs), "Peer B received ElementRefs");
+                var ifcOnB = onB.ElementRefs.Single(r => r.IsIfcExpress);
+                Equal("IfcBeam42", ifcOnB.IfcGlobalId);
+                Equal(109422L, ifcOnB.IfcExpressId.Value);
+                True(!ifcOnB.CanLocateInRevit, "Cloud-compatible XML does not revive a colliding Revit ID");
 
                 // Peer B (Revit Modeler) marks InReview + adds comment; Peer A retains spatial data and receives status
                 Thread.Sleep(30);

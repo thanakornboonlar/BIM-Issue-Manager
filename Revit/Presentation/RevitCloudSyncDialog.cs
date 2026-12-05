@@ -38,7 +38,8 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
             IssueSyncService syncService,
             string modelKey,
             string modelDisplayName,
-            CloudSyncCoordinator activeCloudCoordinator = null)
+            CloudSyncCoordinator activeCloudCoordinator = null,
+            CoordinateSystemMode? hostCoordinateMode = null)
         {
             _database = database ?? throw new ArgumentNullException(nameof(database));
             _syncService = syncService ?? throw new ArgumentNullException(nameof(syncService));
@@ -133,7 +134,7 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
 
             // 2. Scrollable Body with CloudProjectPickerControl
             var existing = GetCurrentCloudBinding();
-            _picker = new CloudProjectPickerControl("Revit", existing)
+            _picker = new CloudProjectPickerControl("Revit", existing, hostCoordinateMode)
             {
                 Dock = DockStyle.Top
             };
@@ -416,17 +417,6 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
                 return;
             }
 
-            // R4: only one auto-sync transport per model; OneDrive must switch to Manual first.
-            if (!SyncTransportPrompt.ConfirmSingleAutoSyncTransport(this, Text, _database, SyncTransportKind.Cloud, target.AutoSyncEnabled, out var switchedOneDrive))
-            {
-                return;
-            }
-
-            if (switchedOneDrive)
-            {
-                ChannelConfigChanged = true;
-            }
-
             var existing = GetCurrentCloudBinding();
             var sameTarget = existing != null
                 && string.Equals(existing.ApiBaseUrl, target.ApiBaseUrl, StringComparison.OrdinalIgnoreCase)
@@ -464,6 +454,20 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
                     return;
                 }
 
+                var targetCoordinateMode = !string.IsNullOrWhiteSpace(ping.CoordinateMode) ? ping.CoordinateMode : target.CoordinateMode;
+                if (!_picker.ConfirmCoordinateMode(this, Text, targetCoordinateMode)) return;
+
+                // R4: only one auto-sync transport per model; OneDrive must switch to Manual first.
+                if (!SyncTransportPrompt.ConfirmSingleAutoSyncTransport(this, Text, _database, SyncTransportKind.Cloud, target.AutoSyncEnabled, out var switchedOneDrive))
+                {
+                    return;
+                }
+
+                if (switchedOneDrive)
+                {
+                    ChannelConfigChanged = true;
+                }
+
                 var effectiveRole = !string.IsNullOrWhiteSpace(ping.EffectiveRole)
                     ? ping.EffectiveRole
                     : target.EffectiveRole;
@@ -483,7 +487,7 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
                     ProjectName = !string.IsNullOrWhiteSpace(ping.ProjectName) ? ping.ProjectName : target.ProjectName,
                     BuildingCode = !string.IsNullOrWhiteSpace(ping.BuildingCode) ? ping.BuildingCode : target.BuildingCode,
                     BuildingName = !string.IsNullOrWhiteSpace(ping.BuildingName) ? ping.BuildingName : target.BuildingName,
-                    CoordinateMode = !string.IsNullOrWhiteSpace(ping.CoordinateMode) ? ping.CoordinateMode : target.CoordinateMode,
+                    CoordinateMode = targetCoordinateMode,
                     EffectiveRole = effectiveRole ?? string.Empty,
                     Token = target.Token ?? string.Empty,
                     Label = !string.IsNullOrWhiteSpace(ping.Label) ? ping.Label : target.Label,

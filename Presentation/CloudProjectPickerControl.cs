@@ -64,6 +64,9 @@ namespace BIMIssueManager.AddIn.Presentation
         }
 
         private readonly string _hostAppName;
+        private readonly CoordinateSystemMode? _hostCoordinateMode;
+        private readonly Panel _coordinateWarning;
+        private readonly Label _coordinateWarningLabel;
         private CloudSyncBinding _existingBinding;
         private readonly List<CloudCatalogProjectDto> _catalogProjects = new List<CloudCatalogProjectDto>();
         private bool _isLoading;
@@ -136,10 +139,11 @@ namespace BIMIssueManager.AddIn.Presentation
 
         public event EventHandler SelectionStateChanged;
 
-        public CloudProjectPickerControl(string hostAppName, CloudSyncBinding existingBinding = null)
+        public CloudProjectPickerControl(string hostAppName, CloudSyncBinding existingBinding = null, CoordinateSystemMode? hostCoordinateMode = null)
         {
             _hostAppName = string.IsNullOrWhiteSpace(hostAppName) ? "Navisworks" : hostAppName.Trim();
             _existingBinding = existingBinding?.Clone();
+            _hostCoordinateMode = hostCoordinateMode;
 
             BackColor = UiTheme.Surface;
             Font = UiTheme.BodyFont;
@@ -689,6 +693,21 @@ namespace BIMIssueManager.AddIn.Presentation
             pickerLayout.Controls.Add(_viewerBanner, 0, 8);
             pickerLayout.Controls.Add(_switchWarnBanner, 0, 9);
 
+            _coordinateWarning = CreateBannerPanel(UiTheme.WarnSoft, UiTheme.Warn);
+            _coordinateWarningLabel = new Label
+            {
+                AutoSize = true,
+                Dock = DockStyle.Top,
+                MaximumSize = new Size(540, 0),
+                Font = UiTheme.SmallBoldFont,
+                ForeColor = UiTheme.Warn,
+                UseMnemonic = false
+            };
+            _coordinateWarning.Controls.Add(_coordinateWarningLabel);
+            _coordinateWarning.Visible = false;
+            pickerLayout.RowCount = 11;
+            pickerLayout.Controls.Add(_coordinateWarning, 0, 10);
+
             // 6. Manual bimcloud:// panel
             _manualPanel = new TableLayoutPanel
             {
@@ -871,6 +890,7 @@ namespace BIMIssueManager.AddIn.Presentation
             tip.SetToolTip(_searchBox, Loc.Get("Tip.CloudPicker.Search"));
             tip.SetToolTip(_projectCombo, Loc.Get("Tip.CloudPicker.Project"));
             tip.SetToolTip(_buildingCombo, Loc.Get("Tip.CloudPicker.Building"));
+            tip.SetToolTip(_coordinateWarningLabel, Loc.Get("Tip.CloudPicker.CoordinateMismatch"));
             tip.SetToolTip(_manualCodeBox, Loc.Get("Tip.CloudPicker.ManualCode"));
             tip.SetToolTip(_autoSyncCheck, Loc.Get("Tip.CloudSync.AutoSync"));
         }
@@ -1002,6 +1022,11 @@ namespace BIMIssueManager.AddIn.Presentation
 
             var proj = GetSelectedProject();
             var bld = GetSelectedBuilding();
+            var coordinateMismatch = CloudSyncCoordinator.HasCoordinateModeMismatch(_hostCoordinateMode, bld?.CoordinateMode);
+            _coordinateWarning.Visible = coordinateMismatch;
+            if (coordinateMismatch)
+                _coordinateWarningLabel.Text = Loc.Format("CloudPicker.CoordinateMismatch", _hostCoordinateMode, bld.CoordinateMode);
+
             if (proj == null || bld == null)
             {
                 error = Loc.Get("CloudPicker.SummaryEmpty");
@@ -1270,6 +1295,14 @@ namespace BIMIssueManager.AddIn.Presentation
             SelectionStateChanged?.Invoke(this, EventArgs.Empty);
         }
 
+        public bool ConfirmCoordinateMode(IWin32Window owner, string title, string targetMode)
+        {
+            return !CloudSyncCoordinator.HasCoordinateModeMismatch(_hostCoordinateMode, targetMode)
+                || MessageBox.Show(owner,
+                    Loc.Format("CloudPicker.CoordinateMismatchConfirm", _hostCoordinateMode, targetMode),
+                    title, MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) == DialogResult.Yes;
+        }
+
         private void UpdateTargetSummaryAndWarnings()
         {
             IsSwitchingTarget = false;
@@ -1279,6 +1312,11 @@ namespace BIMIssueManager.AddIn.Presentation
 
             var proj = GetSelectedProject();
             var bld = GetSelectedBuilding();
+            var coordinateMismatch = CloudSyncCoordinator.HasCoordinateModeMismatch(_hostCoordinateMode, bld?.CoordinateMode);
+            _coordinateWarning.Visible = coordinateMismatch;
+            if (coordinateMismatch)
+                _coordinateWarningLabel.Text = Loc.Format("CloudPicker.CoordinateMismatch", _hostCoordinateMode, bld.CoordinateMode);
+
             if (proj == null || bld == null)
             {
                 _sumProjectValueLabel.Text = Loc.Get("CloudPicker.SummaryEmpty");

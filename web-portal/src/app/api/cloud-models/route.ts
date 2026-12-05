@@ -5,6 +5,7 @@ import {
   getCloudBuildingModelById,
   listCloudBuildingModels,
   upsertCloudBuildingModel,
+  updateCloudModelOriginOffset,
 } from "@/lib/cloud-models-store";
 import {
   buildModelR2Key,
@@ -16,6 +17,7 @@ import {
   verifyR2ObjectExists,
   verifyUploadReceipt,
 } from "@/lib/r2-storage";
+import { parseModelOriginOffset } from "@/lib/coord-3d";
 import { authenticateWebRequest } from "@/lib/server-auth";
 
 export const dynamic = "force-dynamic";
@@ -214,6 +216,22 @@ export async function POST(req: NextRequest) {
       { status: 400 }
     );
   }
+}
+
+export async function PATCH(req: NextRequest) {
+  const body = await req.json().catch(() => null);
+  const projectId = typeof body?.projectId === "string" ? body.projectId.trim() : "";
+  const buildingId = typeof body?.buildingId === "string" ? body.buildingId.trim() : "";
+  const modelId = typeof body?.modelId === "string" ? body.modelId.trim() : "";
+  const offset = body?.originOffset === null ? null : parseModelOriginOffset(body?.originOffset);
+  if (!projectId || !buildingId || !modelId || offset === undefined) {
+    return NextResponse.json({ ok: false, error: "Invalid model or origin offset." }, { status: 400 });
+  }
+  const auth = await authenticateWebRequest(req, { projectId, minRole: "admin" });
+  if (!auth.ok) return NextResponse.json({ ok: false, error: auth.error }, { status: auth.status });
+
+  const result = await updateCloudModelOriginOffset(projectId, buildingId, modelId, offset);
+  return NextResponse.json(result, { status: result.status ?? 200 });
 }
 
 export async function DELETE(req: NextRequest) {

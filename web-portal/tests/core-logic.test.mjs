@@ -1027,6 +1027,7 @@ const serverAuth = loadTsModule("src/lib/server-auth.ts", {
   "./supabase": { createServiceSupabase: () => null, isSupabaseConfigured: () => false },
 });
 const cloudModelsStore = loadTsModule("src/lib/cloud-models-store.ts", {
+  "./coord-3d": coord3d,
   "./supabase": { createServiceSupabase: () => null },
   "./r2-storage": r2Storage,
   "./server-auth": serverAuth,
@@ -7043,4 +7044,100 @@ test("R7 snapshot projection drops suspended project_members from a bundled team
   const result = await cloudIssuesStore.getBuildingIssueSnapshot(projectionScope, { client: svc });
   assert.deepEqual(result.teamMembers.map((m) => m.displayName), ["Somchai"]);
   assert.deepEqual(memberQueries, [{ project_id: projectionScope.projectId, is_suspended: true }]);
+});
+
+test("R13 restores direction, up, FOV and rotated Section Box without translating directions", () => {
+  const origin = { x: 20, y: 10, z: 2, rotDeg: 45 };
+  const direction = { x: 1, y: 0, z: 0 };
+  assert.deepEqual(coord3d.bimDirectionToThree(direction, origin),
+    coord3d.bimDirectionToThree(direction, { ...origin, x: 0, y: 0, z: 0 }));
+  const source = { posX: 20, posY: 10, posZ: 4, dirX: 1, dirY: 0, dirZ: 0, upX: 0, upY: 0, upZ: 2, fov: 130, isPerspective: false };
+  const pose = coord3d.bimCameraPoseToThree(source, origin);
+  assert.deepEqual(pose.up, { x: 0, y: 1, z: -0 });
+  assert.equal(pose.fov, 120);
+  assert.equal(pose.isPerspective, false);
+  assert.ok(Math.abs(pose.target.x - Math.sqrt(18)) < 1e-8);
+  const fallback = coord3d.bimCameraPoseToThree({ ...source, dirX: 0, upZ: NaN, fov: NaN }, origin);
+  assert.deepEqual(fallback.up, { x: 0, y: 1, z: 0 });
+  assert.equal(fallback.target.z, -6);
+  assert.equal(fallback.fov, 48);
+  const box = { minX: 20, maxX: 22, minY: 10, maxY: 12, minZ: 2, maxZ: 2.1 };
+  const bounds = coord3d.bimSectionBoxToThreeBounds(box, origin);
+  assert.deepEqual(bounds, { min: { x: -1.4142, y: 0, z: -2.8284 }, max: { x: 1.4142, y: 0.1, z: -0 } });
+  assert.deepEqual(sectionBoxUtils.applySectionBoxOffsets(bounds, sectionBoxUtils.ZERO_SECTION_BOX_OFFSETS, undefined, true), bounds);
+  assert.equal(coord3d.bimSectionBoxToThreeBounds({ ...box, maxX: 19 }, origin), undefined);
+});
+
+test("R14 round-trips typed element references and only matches IDs in the appropriate namespace", async () => {
+  const zip = new JSZip();
+  zip.file("sync-manifest.xml", '<BimSyncPackage><Issues><Issue id="ed2dbb96-0d99-456f-bea1-55d95d35b957"><ElementRefs><Ref role="SideA" model="STR-V1.ifc" elementId="42" idKind="ifcExpress" ifcGlobalId="Ifc42"/><Ref model="STR_V1.nwc" elementId="42"/></ElementRefs></Issue></Issues></BimSyncPackage>');
+  const imported = await bimsyncParser.parseBimsyncArchive(zip);
+  const [ifc, legacy] = imported.issues[0].elementRefs;
+  assert.equal(legacy.idKind, "revit");
+  assert.equal(ifc.ifcGlobalId, "Ifc42");
+  const exported = await bimsyncExporter.exportBimsyncArchive(imported.issues);
+  const reimported = await bimsyncParser.parseBimsyncArchive(exported);
+  assert.deepEqual(reimported.issues[0].elementRefs, [ifc, legacy]);
+  const names = ["STR-V2.ifc", "ARC-V1.ifc"];
+  assert.equal(dedup.issueRefMatchesIfcElement(legacy, { expressId: 42 }, names[0], names), false);
+  assert.equal(dedup.issueRefMatchesIfcElement(legacy, { expressId: 4, revitElementId: "42" }, names[0], names), true);
+  assert.equal(dedup.issueRefMatchesIfcElement(ifc, { expressId: 42, globalId: "Different" }, names[0], names), false);
+  assert.equal(dedup.issueRefMatchesIfcElement(ifc, { expressId: 43, globalId: "Ifc42" }, names[0], names), true);
+  assert.equal(dedup.issueRefMatchesIfcElement(ifc, { expressId: 42, globalId: "Ifc42" }, names[1], names), false);
+});
+
+test("R6 falls back to the building origin and aligns independently calibrated models", () => {
+  const building = { x: 10, y: 3, z: 0, rotDeg: 0 };
+  const model = { x: 12, y: 4, z: 2, rotDeg: 90 };
+  assert.equal(coord3d.resolveModelOriginOffset(undefined, building), building);
+  assert.equal(coord3d.resolveModelOriginOffset(model, building), model);
+  assert.equal(coord3d.parseModelOriginOffset({ ...model, x: Infinity }), undefined);
+  assert.deepEqual(coord3d.modelOriginTransform(undefined, building, { x: 3200, y: 0, z: 0 }),
+    { angle: 0, translation: { x: 0, y: 0, z: 0 } });
+  const transform = coord3d.modelOriginTransform(model, building, { x: 0, y: 0, z: 0 });
+  assert.deepEqual(transform, { angle: -Math.PI / 2, translation: { x: 2, y: 2, z: -1 } });
+});
+
+test("R6 persists and clears an origin only for the scoped cloud model", async () => {
+  const devDir = fs.mkdtempSync(path.join(require("node:os").tmpdir(), "bim-origin-test-"));
+  const opts = { devDir, forceLocal: true, allowLocalFallbackOverride: true };
+  try {
+    const model = await cloudModelsStore.upsertCloudBuildingModel({
+      projectId: "p", buildingId: "b", id: "m", fileName: "part.ifc", storageKey: "part.ifc",
+    }, opts);
+    assert.equal(model.ok, true);
+    const offset = { x: 1, y: 2, z: 3, rotDeg: 45 };
+    assert.equal((await cloudModelsStore.updateCloudModelOriginOffset("p", "other", "m", offset, opts)).status, 404);
+    assert.equal((await cloudModelsStore.updateCloudModelOriginOffset("p", "b", "m", offset, opts)).ok, true);
+    assert.deepEqual((await cloudModelsStore.listCloudBuildingModels("p", "b", opts)).models[0].originOffset, offset);
+    assert.equal((await cloudModelsStore.updateCloudModelOriginOffset("p", "b", "m", null, opts)).ok, true);
+    assert.equal((await cloudModelsStore.listCloudBuildingModels("p", "b", opts)).models[0].originOffset, undefined);
+  } finally {
+    fs.rmSync(devDir, { recursive: true, force: true });
+  }
+});
+
+test("R6 cloud readers keep existing models available before migration 013", async () => {
+  const selections = [];
+  const row = { id: "m", project_id: "p", building_id: "b", file_name: "legacy.ifc", is_active: true };
+  const oldSchema = {
+    from() {
+      let hasNewField = false;
+      const chain = {
+        select(fields) { selections.push(fields); hasNewField = fields.includes("origin_offset_json"); return chain; },
+        eq() { return chain; },
+        order() { return chain; },
+        then(resolve) {
+          return Promise.resolve(hasNewField
+            ? { data: null, error: { code: "42703", message: "column origin_offset_json does not exist" } }
+            : { data: [row], error: null }).then(resolve);
+        },
+      };
+      return chain;
+    },
+  };
+  const result = await cloudModelsStore.listCloudBuildingModels("p", "b", { supabaseOverride: oldSchema });
+  assert.equal(result.ok, true);
+  assert.equal(result.models[0].originOffset, undefined);
+  assert.deepEqual(selections.map(fields => fields.includes("origin_offset_json")), [true, false]);
 });

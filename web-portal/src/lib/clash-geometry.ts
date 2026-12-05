@@ -270,7 +270,9 @@ export function runClashTest(
       const pin = threeToBimMeters(vector(point).add(vector(ctx.anchor)), ctx.origin);
       const sides = [a, b].map((e) => ({
         key: e.key,
-        elementId: Number(e.r.revitElementId) || undefined,
+        elementId: Number(e.r.revitElementId) || e.r.expressId,
+        idKind: Number(e.r.revitElementId) > 0 ? "revit" as const : "ifcExpress" as const,
+        ifcGlobalId: e.r.globalId,
         model: e.b.modelName,
         name: e.r.name,
         category: e.r.ifcType,

@@ -99,12 +99,19 @@ namespace BIMIssueManager.AddIn.Domain
         public string SourceModelFile { get; set; } = string.Empty;
         public string RevitUniqueId { get; set; } = string.Empty;
         public long? RevitElementId { get; set; }
+        public string IdKind { get; set; } = "revit";
+        public string IfcGlobalId { get; set; } = string.Empty;
+        public long? IfcExpressId { get; set; }
+        public bool IsIfcExpress => string.Equals(IdKind, "ifcExpress", StringComparison.OrdinalIgnoreCase);
+        public long? ElementId => IsIfcExpress ? IfcExpressId ?? RevitElementId : RevitElementId;
+        public bool CanLocateInRevit => !IsIfcExpress && HasIdentity;
         public string CategoryName { get; set; } = string.Empty;
         public string ElementName { get; set; } = string.Empty;
 
         public bool HasIdentity =>
-            !string.IsNullOrWhiteSpace(RevitUniqueId)
-            || (RevitElementId.HasValue && RevitElementId.Value > 0);
+            IsIfcExpress
+                ? ElementId.GetValueOrDefault() > 0 || !string.IsNullOrWhiteSpace(IfcGlobalId)
+                : !string.IsNullOrWhiteSpace(RevitUniqueId) || RevitElementId.GetValueOrDefault() > 0;
 
         public IssueElementRef Clone()
         {
@@ -112,8 +119,11 @@ namespace BIMIssueManager.AddIn.Domain
             {
                 Role = string.IsNullOrWhiteSpace(Role) ? "Primary" : Role.Trim(),
                 SourceModelFile = (SourceModelFile ?? string.Empty).Trim(),
-                RevitUniqueId = (RevitUniqueId ?? string.Empty).Trim(),
-                RevitElementId = RevitElementId.HasValue && RevitElementId.Value > 0 ? RevitElementId : null,
+                RevitUniqueId = IsIfcExpress ? string.Empty : (RevitUniqueId ?? string.Empty).Trim(),
+                IdKind = IsIfcExpress ? "ifcExpress" : "revit",
+                IfcGlobalId = (IfcGlobalId ?? string.Empty).Trim(),
+                IfcExpressId = IsIfcExpress && ElementId.GetValueOrDefault() > 0 ? ElementId : null,
+                RevitElementId = !IsIfcExpress && RevitElementId.GetValueOrDefault() > 0 ? RevitElementId : null,
                 CategoryName = (CategoryName ?? string.Empty).Trim(),
                 ElementName = (ElementName ?? string.Empty).Trim()
             };
@@ -262,9 +272,15 @@ namespace BIMIssueManager.AddIn.Domain
                     AppendString(sb, "uniqueId", item.RevitUniqueId, first: false);
                 }
 
-                if (item.RevitElementId.HasValue && item.RevitElementId.Value > 0)
+                AppendString(sb, "idKind", item.IdKind, first: false);
+                if (!string.IsNullOrEmpty(item.IfcGlobalId))
                 {
-                    sb.Append(",\"elementId\":").Append(item.RevitElementId.Value.ToString(CultureInfo.InvariantCulture));
+                    AppendString(sb, "ifcGlobalId", item.IfcGlobalId, first: false);
+                }
+
+                if (item.ElementId.GetValueOrDefault() > 0)
+                {
+                    sb.Append(",\"elementId\":").Append(item.ElementId.Value.ToString(CultureInfo.InvariantCulture));
                 }
 
                 if (!string.IsNullOrEmpty(item.CategoryName))
@@ -314,12 +330,17 @@ namespace BIMIssueManager.AddIn.Domain
                         elementId = eid;
                     }
 
+                    var idKind = GetString(obj, "idKind", "revit");
+                    var isIfc = string.Equals(idKind, "ifcExpress", StringComparison.OrdinalIgnoreCase);
                     parsed.Add(new IssueElementRef
                     {
                         Role = GetString(obj, "role", "Primary"),
                         SourceModelFile = GetString(obj, "model", string.Empty),
                         RevitUniqueId = GetString(obj, "uniqueId", string.Empty),
-                        RevitElementId = elementId,
+                        IdKind = idKind,
+                        IfcGlobalId = GetString(obj, "ifcGlobalId", string.Empty),
+                        IfcExpressId = isIfc ? elementId : null,
+                        RevitElementId = isIfc ? null : elementId,
                         CategoryName = GetString(obj, "category", string.Empty),
                         ElementName = GetString(obj, "name", string.Empty)
                     });
@@ -365,9 +386,11 @@ namespace BIMIssueManager.AddIn.Domain
                     "|",
                     cleaned.RevitUniqueId,
                     "|",
-                    cleaned.RevitElementId.HasValue
-                        ? cleaned.RevitElementId.Value.ToString(CultureInfo.InvariantCulture)
-                        : string.Empty);
+                    cleaned.IdKind,
+                    "|",
+                    cleaned.ElementId?.ToString(CultureInfo.InvariantCulture) ?? string.Empty,
+                    "|",
+                    cleaned.IfcGlobalId);
 
                 if (seen.Add(key))
                 {
@@ -446,7 +469,9 @@ namespace BIMIssueManager.AddIn.Domain
                 if (!string.Equals(x.Role, y.Role, StringComparison.OrdinalIgnoreCase)
                     || !string.Equals(x.SourceModelFile, y.SourceModelFile, StringComparison.OrdinalIgnoreCase)
                     || !string.Equals(x.RevitUniqueId, y.RevitUniqueId, StringComparison.OrdinalIgnoreCase)
-                    || x.RevitElementId != y.RevitElementId
+                    || x.ElementId != y.ElementId
+                    || !string.Equals(x.IdKind, y.IdKind, StringComparison.Ordinal)
+                    || !string.Equals(x.IfcGlobalId, y.IfcGlobalId, StringComparison.Ordinal)
                     || !string.Equals(x.CategoryName, y.CategoryName, StringComparison.Ordinal)
                     || !string.Equals(x.ElementName, y.ElementName, StringComparison.Ordinal))
                 {

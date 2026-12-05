@@ -56,7 +56,7 @@ namespace BIMIssueManager.AddIn.Revit.Spatial
 
             foreach (var itemRef in refs)
             {
-                if (itemRef == null)
+                if (itemRef?.CanLocateInRevit != true)
                 {
                     continue;
                 }

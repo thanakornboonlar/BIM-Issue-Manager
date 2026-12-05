@@ -353,6 +353,8 @@ export async function parseBimsyncArchive(
         role: String(r["@_role"] ?? "Primary"),
         model: String(r["@_model"] ?? ""),
         elementId: Number(r["@_elementId"] ?? 0),
+        idKind: r["@_idKind"] === "ifcExpress" ? "ifcExpress" as const : "revit" as const,
+        ...(r["@_ifcGlobalId"] ? { ifcGlobalId: String(r["@_ifcGlobalId"]) } : {}),
       }))
       .filter((r) => r.elementId > 0);
 

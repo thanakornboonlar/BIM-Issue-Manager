@@ -4,7 +4,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import JSZip from "jszip";
-import { bimMetersToThree, DEFAULT_ORIGIN_OFFSET, threeToBimMeters } from "@/lib/coord-3d";
+import { bimCameraPoseToThree, bimMetersToThree, bimSectionBoxToThreeBounds, DEFAULT_ORIGIN_OFFSET, modelOriginTransform, resolveModelOriginOffset, threeToBimMeters } from "@/lib/coord-3d";
 import { clearOldFragVersions, computeSha256Hex, getCachedFrag, putCachedFrag } from "@/lib/frag-cache";
 import {
   extractIfcGridsAndStoreys,
@@ -54,7 +54,7 @@ import { IfcModelUploadModal } from "./IfcModelUploadModal";
 import { Button } from "./ui/Button";
 import { RichTooltip } from "./ui/RichTooltip";
 import { SplitButton } from "./ui/SplitButton";
-import { splitIssueRefIdsBySide } from "@/lib/element-refs";
+import { classifyElementRefSide } from "@/lib/element-refs";
 import {
   applySectionBoxOffsets,
   getSectionBoxDimensions,
@@ -82,7 +82,7 @@ import type {
   RoomModel,
 } from "@/lib/types";
 
-import { clashModelMatches } from "@/lib/clash-dedup";
+import { issueRefMatchesIfcElement, clashModelMatches } from "@/lib/clash-dedup";
 import type { ClashHighlight, ClashViewportApi } from "@/lib/clash-workspace";
 import { newSpatialIssue } from "@/lib/clash-workspace";
 import { clashViewpoint, spatialLocation, type ClashBatch } from "@/lib/clash-geometry";
@@ -106,6 +106,7 @@ interface TrackAViewportProps {
   selectedRoom: RoomModel | null;
   activeRoomCutId: string | null;
   originOffset: OriginOffset;
+  onChangeModelOriginOffset?: (model: FederatedModelEntry, offset: OriginOffset | null) => Promise<void>;
   federatedModels: FederatedModelEntry[];
   ifcGridAxes?: IfcGridAxisLine[];
   ifcStoreys?: IfcStoreyInfo[];
@@ -121,7 +122,7 @@ interface TrackAViewportProps {
   onCaptureAfter: (dataUrl: string) => void;
   onUpdateElementIndex?: (entries: IfcElementIndexEntry[]) => void;
   onIfcMetadataExtracted?: (meta: { gridAxes: IfcGridAxisLine[]; storeys: IfcStoreyInfo[] }) => void;
-  focusElementRequest?: { elementId: number; modelName?: string; seq: number } | null;
+  focusElementRequest?: { elementId: number; modelName?: string; idKind?: "revit" | "ifcExpress"; ifcGlobalId?: string; seq: number } | null;
   viewportCommand?: { action: ViewportCommandAction; issueId: string; seq: number } | null;
   onPublishModelToCloud?: (
     file: File,
@@ -161,6 +162,21 @@ function makeElementKey(modelId?: string, expressId?: number): string | null {
   return `${modelId || "model"}:${expressId}`;
 }
 
+function worldElementBounds(mesh: THREE.Mesh, range: BatchedElementRange): THREE.Box3 {
+  const { boundsMin, boundsMax } = range;
+  return new THREE.Box3(
+    new THREE.Vector3(boundsMin.x, boundsMin.y, boundsMin.z),
+    new THREE.Vector3(boundsMax.x, boundsMax.y, boundsMax.z),
+  ).applyMatrix4(mesh.matrixWorld);
+}
+
+function alignModelOrigin(group: THREE.Object3D, model: FederatedModelEntry | undefined, building: OriginOffset, anchor: Point) {
+  const { angle, translation } = modelOriginTransform(model?.originOffset, building, anchor);
+  group.rotation.y = angle;
+  group.position.set(translation.x, translation.y, translation.z);
+  group.updateMatrixWorld(true);
+}
+
 const PIN_COLOR_HEX: Record<string, string> = {
   Open: "#0E7490",
   InProgress: "#B45309",
@@ -190,6 +206,7 @@ export default function TrackAViewport({
   selectedRoom,
   activeRoomCutId,
   originOffset,
+  onChangeModelOriginOffset,
   federatedModels,
   ifcGridAxes = [],
   ifcStoreys = [],
@@ -262,7 +279,7 @@ export default function TrackAViewport({
     shiftKey: boolean;
   } | null>(null);
 
-  const [sectionBoxMode, setSectionBoxMode] = useState<"off" | "1.5m" | "3m" | "5m" | "fit">("off");
+  const [sectionBoxMode, setSectionBoxMode] = useState<"off" | "1.5m" | "3m" | "5m" | "fit" | "pose">("off");
   const [sectionBoxAnchor, setSectionBoxAnchor] = useState<SectionBoxAnchor>({ kind: "issue" });
   const [sectionBoxOffsets, setSectionBoxOffsets] = useState<SectionBoxOffsets>(
     ZERO_SECTION_BOX_OFFSETS
@@ -286,6 +303,27 @@ export default function TrackAViewport({
   const [elementIndex, setElementIndex] = useState<IfcElementIndexEntry[]>([]);
   const [loadingMsg, setLoadingMsg] = useState("");
   const [showOriginCalib, setShowOriginCalib] = useState(false);
+  const [originModelId, setOriginModelId] = useState("");
+  const [originDraft, setOriginDraft] = useState<OriginOffset | null>(null);
+  const [originSaving, setOriginSaving] = useState(false);
+  const [originError, setOriginError] = useState("");
+  const originModel = federatedModels.find(model => model.id === originModelId);
+  const displayedOrigin = originModel ? originDraft ?? resolveModelOriginOffset(originModel.originOffset, originOffset) : originOffset;
+  const canEditOrigin = !isReadOnly && (canManageModels ?? true);
+
+  async function saveModelOrigin(offset: OriginOffset | null) {
+    if (!originModel || !onChangeModelOriginOffset || originSaving || !canEditOrigin) return;
+    setOriginSaving(true);
+    setOriginError("");
+    try {
+      await onChangeModelOriginOffset(originModel, offset);
+      setOriginDraft(null);
+    } catch (error) {
+      setOriginError(error instanceof Error ? error.message : String(error));
+    } finally {
+      setOriginSaving(false);
+    }
+  }
   const [modelModalState, setModelModalState] = useState<{
     open: boolean;
     mode: "add" | "replace";
@@ -434,11 +472,12 @@ export default function TrackAViewport({
       if (ud.isBatched && ud.elementRanges && hit.faceIndex != null) {
         const match = findElementRangeByFaceIndex(hit.object.userData.pickRanges ?? ud.elementRanges, hit.faceIndex);
         if (match) {
-          const center = new THREE.Vector3(match.center.x, match.center.y, match.center.z);
+          const center = hit.object.localToWorld(new THREE.Vector3(match.center.x, match.center.y, match.center.z));
           selectedMeshCenterRef.current = center.clone();
           const entry: IfcElementIndexEntry = {
             expressId: match.expressId,
             revitElementId: match.revitElementId || undefined,
+            globalId: match.globalId,
             ifcType: match.ifcType || "IfcProduct",
             name: match.name || undefined,
             discipline: ud.discipline || "AR",
@@ -490,7 +529,7 @@ export default function TrackAViewport({
         return;
       }
 
-      const effective = applySectionBoxOffsets(base, offsets);
+      const effective = applySectionBoxOffsets(base, offsets, undefined, sectionBoxModeRef.current === "pose");
       activeSectionBoxRef.current = effective;
 
       const planes = clipPlanesRef.current;
@@ -575,7 +614,7 @@ export default function TrackAViewport({
         return;
       }
 
-      const wasOff = sectionBoxModeRef.current === "off";
+      const wasOff = sectionBoxModeRef.current === "off" || sectionBoxModeRef.current === "pose";
       if (wasOff || nextMode === "fit") {
         const hasIssuePin =
           selectedIssue?.pinMetersX != null && selectedIssue?.pinMetersY != null;
@@ -606,6 +645,7 @@ export default function TrackAViewport({
 
   useEffect(() => {
     setSectionBoxAnchor({ kind: "issue" });
+    setSectionBoxMode(mode => mode === "pose" ? "off" : mode);
     resetSectionBoxOffsetsState();
   }, [resetSectionBoxOffsetsState, selectedIssue?.id]);
 
@@ -628,7 +668,7 @@ export default function TrackAViewport({
     (face: SectionBoxFace, deltaOutward: number) => {
       const base = sectionBaseBoxRef.current;
       if (!base) return;
-      const next = stepSectionBoxFace(base, sectionBoxOffsetsRef.current, face, deltaOutward);
+      const next = stepSectionBoxFace(base, sectionBoxOffsetsRef.current, face, deltaOutward, sectionBoxModeRef.current === "pose" ? 0 : undefined);
       sectionBoxOffsetsRef.current = next;
       setSectionBoxOffsets(next);
       syncLiveSectionBoxPlanes(
@@ -727,11 +767,8 @@ export default function TrackAViewport({
       if (ud.isBatched && ud.elementRanges && ud.elementRanges.length > 0) {
         for (const r of ud.elementRanges) {
           if (!Number.isFinite(r.center.x)) continue;
-          const b = new THREE.Box3(
-            new THREE.Vector3(r.boundsMin.x, r.boundsMin.y, r.boundsMin.z),
-            new THREE.Vector3(r.boundsMax.x, r.boundsMax.y, r.boundsMax.z)
-          );
-          items.push({ box: b, center: new THREE.Vector3(r.center.x, r.center.y, r.center.z) });
+          const box = worldElementBounds(obj, r);
+          items.push({ box, center: box.getCenter(new THREE.Vector3()) });
         }
         return;
       }
@@ -1509,11 +1546,22 @@ export default function TrackAViewport({
     const renderer = rendererRef.current;
     if (!modelsRoot || !scene || !renderer) return;
 
+    for (const group of modelsRoot.children) {
+      if (group instanceof THREE.Group) {
+        alignModelOrigin(group, federatedModels.find(model => model.id === group.name), originOffset, sceneAnchorRef.current);
+      }
+    }
     const modelVis = new Map(federatedModels.map((m) => [m.id, m.visible]));
     const hiddenSet = new Set(hiddenElementKeys);
-    const { sideAIds, sideBIds, allIds: targetRefIds } = splitIssueRefIdsBySide(
-      selectedIssue?.elementRefs ?? []
-    );
+    const refs = selectedIssue?.elementRefs ?? [];
+    const modelNames = new Map(federatedModels.map(model => [model.id, model.name]));
+    const allLoadedModelNames = Array.from(modelNames.values());
+    const hasExplicitSideB = refs.some(ref => classifyElementRefSide(ref.role) === "sideB");
+    const leadModel = refs.find(ref => ref.model)?.model;
+    const matchesRef = (entry: { expressId?: number; revitElementId?: string; globalId?: string }, modelId?: string) =>
+      refs.find(ref => issueRefMatchesIfcElement(ref, entry, modelNames.get(modelId ?? "") ?? "", allLoadedModelNames));
+    const sideForRef = (ref: typeof refs[number]) =>
+      !hasExplicitSideB && leadModel && ref.model && ref.model !== leadModel ? "sideB" : classifyElementRefSide(ref.role);
 
     // Build Section Box 6 Planes if active
     let activePlanes: THREE.Plane[] = [];
@@ -1545,7 +1593,7 @@ export default function TrackAViewport({
         selectedIssue.elementRefs.length > 0 &&
         modelsRootRef.current
       ) {
-        const refIdSet = new Set(selectedIssue.elementRefs.map((r) => String(r.elementId)));
+
         const elemBox = new THREE.Box3();
         modelsRootRef.current.traverse((obj) => {
           if (!(obj instanceof THREE.Mesh) || !obj.visible) return;
@@ -1557,15 +1605,11 @@ export default function TrackAViewport({
           };
           if (ud.isBatched && ud.elementRanges) {
             for (const r of ud.elementRanges) {
-              if ((r.revitElementId && refIdSet.has(r.revitElementId)) || refIdSet.has(String(r.expressId))) {
-                elemBox.expandByPoint(new THREE.Vector3(r.boundsMin.x, r.boundsMin.y, r.boundsMin.z));
-                elemBox.expandByPoint(new THREE.Vector3(r.boundsMax.x, r.boundsMax.y, r.boundsMax.z));
+              if (matchesRef(r, obj.userData.modelId)) {
+                elemBox.union(worldElementBounds(obj, r));
               }
             }
-          } else if (
-            (ud.revitElementId && refIdSet.has(ud.revitElementId)) ||
-            (ud.expressId != null && refIdSet.has(String(ud.expressId)))
-          ) {
+          } else if (matchesRef(ud, obj.userData.modelId)) {
             elemBox.expandByObject(obj);
           }
         });
@@ -1619,14 +1663,14 @@ export default function TrackAViewport({
           new THREE.Vector3(cx - halfX, cy - halfY, cz - halfZ),
           new THREE.Vector3(cx + halfX, cy + halfY, cz + halfZ)
         );
-      const baseBounds: BoxBounds3 = {
+      const baseBounds: BoxBounds3 = sectionBoxMode === "pose" && sectionBoxAnchor.kind === "bounds" ? sectionBoxAnchor.bounds : {
         min: { x: rawBaseBox.min.x, y: rawBaseBox.min.y, z: rawBaseBox.min.z },
         max: { x: rawBaseBox.max.x, y: rawBaseBox.max.y, z: rawBaseBox.max.z },
       };
       sectionBaseBoxRef.current = baseBounds;
       setSectionBaseBox(baseBounds);
 
-      const effectiveBounds = applySectionBoxOffsets(baseBounds, sectionBoxOffsetsRef.current);
+      const effectiveBounds = applySectionBoxOffsets(baseBounds, sectionBoxOffsetsRef.current, undefined, sectionBoxMode === "pose");
       activeSectionBoxRef.current = effectiveBounds;
       const box = new THREE.Box3(
         new THREE.Vector3(effectiveBounds.min.x, effectiveBounds.min.y, effectiveBounds.min.z),
@@ -1711,12 +1755,12 @@ export default function TrackAViewport({
       s.add(eid);
     }
 
-    const hasIsolateTarget = !activeClashHighlight && isolateOn && (targetRefIds.size > 0 || Boolean(pickedElement));
+    const hasIsolateTarget = !activeClashHighlight && isolateOn && (refs.length > 0 || Boolean(pickedElement));
     const shouldRenderHighlight =
-      Boolean(pickedElement) || (targetRefIds.size > 0 && (highlightClashOn || hasIsolateTarget));
+      Boolean(pickedElement) || (refs.length > 0 && (highlightClashOn || hasIsolateTarget));
 
     const addOverlayForIds = (
-      objGeom: THREE.BufferGeometry,
+      source: THREE.Mesh,
       origIndices: Uint32Array,
       elementRanges: BatchedElementRange[],
       idsSet: Set<number>,
@@ -1725,8 +1769,8 @@ export default function TrackAViewport({
       if (!highlightGroup || idsSet.size === 0) return;
       const sliceIdx = extractElementSliceIndices(origIndices, elementRanges, idsSet);
       if (sliceIdx.length === 0) return;
-      const posAttr = objGeom.getAttribute("position") as THREE.BufferAttribute;
-      const normAttr = objGeom.getAttribute("normal") as THREE.BufferAttribute;
+      const posAttr = source.geometry.getAttribute("position") as THREE.BufferAttribute;
+      const normAttr = source.geometry.getAttribute("normal") as THREE.BufferAttribute;
       const { positions, normals } = buildStandaloneOverlayArrays(
         posAttr.array as Float32Array,
         normAttr.array as Float32Array,
@@ -1735,12 +1779,12 @@ export default function TrackAViewport({
       const ovGeom = new THREE.BufferGeometry();
       ovGeom.setAttribute("position", new THREE.BufferAttribute(positions, 3));
       ovGeom.setAttribute("normal", new THREE.BufferAttribute(normals, 3));
+      ovGeom.applyMatrix4(source.matrixWorld);
       const ovMesh = new THREE.Mesh(ovGeom, mat);
       ovMesh.renderOrder = 2;
       highlightGroup.add(ovMesh);
     };
 
-    const allLoadedModelNames = federatedModels.map((m) => m.name);
     modelsRoot.traverse((obj) => {
       if (!(obj instanceof THREE.Mesh)) return;
       const ud = obj.userData as {
@@ -1763,15 +1807,23 @@ export default function TrackAViewport({
           const {row,showItem1,showItem2,hideOther}=activeClashHighlight;
           const modelName=federatedModels.find(m=>m.id===ud.modelId)?.name ?? "";
           const members=activeClashHighlight.members ?? [row];
-          const sideKeys=[new Set<string>(),new Set<string>()], sideElements=[new Set<string>(),new Set<string>()];
-          for(const member of members)member.sides.slice(0,2).forEach((s,i)=>{
-            sideKeys[i].add(s.key);
-            if(s.elementId && clashModelMatches(s.model,modelName,allLoadedModelNames))sideElements[i].add(String(s.elementId));
+          const sideKeys = [new Set<string>(), new Set<string>()];
+          const sideElements = [new Set<string>(), new Set<string>()];
+          for (const member of members) member.sides.slice(0, 2).forEach((side, i) => {
+            sideKeys[i].add(side.key);
+            const candidateModels = side.idKind === "ifcExpress" && side.model
+              ? [...allLoadedModelNames, side.model] : allLoadedModelNames;
+            if (side.elementId && clashModelMatches(side.model, modelName, candidateModels)) {
+              sideElements[i].add(`${side.idKind ?? "revit"}:${side.ifcGlobalId && side.idKind === "ifcExpress" ? side.ifcGlobalId : side.elementId}`);
+            }
           });
-          for(const r of ud.elementRanges){
-            const key=makeElementKey(ud.modelId,r.expressId) ?? "";
-            const revId=r.revitElementId?.trim() || /:(\d+)$/.exec(r.name)?.[1] || String(r.expressId);
-            const index=sideKeys.findIndex((keys,i)=>keys.has(key)||sideElements[i].has(revId)||sideElements[i].has(String(r.expressId)));
+          for (const r of ud.elementRanges) {
+            const key = makeElementKey(ud.modelId, r.expressId) ?? "";
+            const revitId = r.revitElementId?.trim() || /:(\d+)$/.exec(r.name)?.[1];
+            const index = sideKeys.findIndex((keys, i) => keys.has(key) ||
+              sideElements[i].has(`revit:${revitId}`) ||
+              sideElements[i].has(`ifcExpress:${r.expressId}`) ||
+              (r.globalId && sideElements[i].has(`ifcExpress:${r.globalId}`)));
             if(index>=0 && index<2) sideIds[index].add(r.expressId);
             if((index===0 && !showItem1)||(index===1 && !showItem2)||(index<0 && hideOther))hiddenForModel.add(r.expressId);
           }
@@ -1800,8 +1852,8 @@ export default function TrackAViewport({
 
         if(activeClashHighlight){
           if(activeClashHighlight.dimOther && ghostMat) obj.material=ghostMat;
-          if(baseVisible && clashSideAMat && activeClashHighlight.showItem1) addOverlayForIds(obj.geometry,ud.origIndices,ud.elementRanges,sideIds[0],clashSideAMat);
-          if(baseVisible && clashSideBMat && activeClashHighlight.showItem2) addOverlayForIds(obj.geometry,ud.origIndices,ud.elementRanges,sideIds[1],clashSideBMat);
+          if(baseVisible && clashSideAMat && activeClashHighlight.showItem1) addOverlayForIds(obj,ud.origIndices,ud.elementRanges,sideIds[0],clashSideAMat);
+          if(baseVisible && clashSideBMat && activeClashHighlight.showItem2) addOverlayForIds(obj,ud.origIndices,ud.elementRanges,sideIds[1],clashSideBMat);
           return;
         }
         // Render lightweight standalone highlight overlay for picked element and Side A (Red) / Side B (Green) clash pairs
@@ -1820,18 +1872,13 @@ export default function TrackAViewport({
               continue;
             }
             if (!(highlightClashOn || hasIsolateTarget)) continue;
-            const revId = r.revitElementId;
-            const expStr = String(r.expressId);
-            if ((revId && sideAIds.has(revId)) || sideAIds.has(expStr)) {
-              sideAExpressIds.add(r.expressId);
-            } else if ((revId && sideBIds.has(revId)) || sideBIds.has(expStr)) {
-              sideBExpressIds.add(r.expressId);
-            }
+            const ref = matchesRef(r, ud.modelId);
+            if (ref) (sideForRef(ref) === "sideA" ? sideAExpressIds : sideBExpressIds).add(r.expressId);
           }
 
-          if (highlightMat) addOverlayForIds(obj.geometry, ud.origIndices, ud.elementRanges, pickedIds, highlightMat);
-          if (clashSideAMat) addOverlayForIds(obj.geometry, ud.origIndices, ud.elementRanges, sideAExpressIds, clashSideAMat);
-          if (clashSideBMat) addOverlayForIds(obj.geometry, ud.origIndices, ud.elementRanges, sideBExpressIds, clashSideBMat);
+          if (highlightMat) addOverlayForIds(obj, ud.origIndices, ud.elementRanges, pickedIds, highlightMat);
+          if (clashSideAMat) addOverlayForIds(obj, ud.origIndices, ud.elementRanges, sideAExpressIds, clashSideAMat);
+          if (clashSideBMat) addOverlayForIds(obj, ud.origIndices, ud.elementRanges, sideBExpressIds, clashSideBMat);
         }
         return;
       }
@@ -1841,10 +1888,9 @@ export default function TrackAViewport({
       const isPicked = Boolean(
         pickedElement && pickedElement.expressId === ud.expressId && pickedElement.modelId === ud.modelId
       );
-      const revId = ud.revitElementId;
-      const expStr = ud.expressId != null ? String(ud.expressId) : "";
-      const isSideA = Boolean((revId && sideAIds.has(revId)) || (expStr && sideAIds.has(expStr)));
-      const isSideB = Boolean(!isSideA && ((revId && sideBIds.has(revId)) || (expStr && sideBIds.has(expStr))));
+      const ref = matchesRef(ud, ud.modelId);
+      const isSideA = !!ref && sideForRef(ref) === "sideA";
+      const isSideB = !!ref && sideForRef(ref) === "sideB";
       const isTarget = isPicked || isSideA || isSideB;
 
       obj.visible = modOk && notHidden && (!(hasIsolateTarget && isolateMode === "hide") || isTarget);
@@ -2033,8 +2079,7 @@ export default function TrackAViewport({
         if (ud.isBatched && ud.elementRanges) {
           for (const r of ud.elementRanges) {
             if (makeElementKey(ud.modelId, r.expressId) === targetElementKey) {
-              box.expandByPoint(new THREE.Vector3(r.boundsMin.x, r.boundsMin.y, r.boundsMin.z));
-              box.expandByPoint(new THREE.Vector3(r.boundsMax.x, r.boundsMax.y, r.boundsMax.z));
+              box.union(worldElementBounds(obj, r));
             }
           }
           return;
@@ -2061,23 +2106,13 @@ export default function TrackAViewport({
   const lastFocusSeqRef = useRef<number>(-1);
   useEffect(() => {
     if (!focusElementRequest || focusElementRequest.seq === lastFocusSeqRef.current) return;
-    lastFocusSeqRef.current = focusElementRequest.seq;
-
-    const targetIdStr = String(focusElementRequest.elementId);
-    const modelHint = (focusElementRequest.modelName ?? "").trim().toLowerCase();
-    const modelNameById = new Map(federatedModels.map((m) => [m.id, m.name.toLowerCase()]));
-    const candidates = elementIndex.filter(
-      (entry) => entry.revitElementId === targetIdStr || entry.expressId === focusElementRequest.elementId
-    );
-    const match =
-      (modelHint
-        ? candidates.find((c) => {
-            const mName = modelNameById.get(c.modelId) ?? "";
-            return mName.includes(modelHint) || modelHint.includes(mName);
-          })
-        : undefined) ??
-      candidates[0] ??
-      null;
+    const modelNameById = new Map(federatedModels.map(model => [model.id, model.name]));
+    const modelNames = Array.from(modelNameById.values());
+    const reference = { ...focusElementRequest, model: focusElementRequest.modelName ?? "" };
+    const candidates = elementIndex.filter(entry =>
+      issueRefMatchesIfcElement(reference, entry, modelNameById.get(entry.modelId) ?? "", modelNames));
+    const match = candidates.length === 1 ? candidates[0] : null;
+    if (match) lastFocusSeqRef.current = focusElementRequest.seq;
 
     const rawPt =
       selectedIssue && selectedIssue.pinMetersX != null && selectedIssue.pinMetersY != null
@@ -2108,19 +2143,42 @@ export default function TrackAViewport({
       handleFocusIssue();
       return;
     }
-    const sceneEyeRaw = toScenePoint({ x: camPose.posX, y: camPose.posY, z: camPose.posZ }, originOffset);
-    const lookDist = 6.0;
-    const sceneTargetRaw = toScenePoint(
-      {
-        x: camPose.posX + camPose.dirX * lookDist,
-        y: camPose.posY + camPose.dirY * lookDist,
-        z: camPose.posZ + camPose.dirZ * lookDist,
-      },
-      originOffset
-    );
-    cam.position.set(sceneEyeRaw.x, sceneEyeRaw.y, sceneEyeRaw.z);
-    ctrl.target.set(sceneTargetRaw.x, sceneTargetRaw.y, sceneTargetRaw.z);
+    const pose = bimCameraPoseToThree(camPose, originOffset);
+    if (![pose.eye.x, pose.eye.y, pose.eye.z].every(Number.isFinite)) {
+      handleFocusIssue();
+      return;
+    }
+    const anchor = sceneAnchorRef.current;
+    const toLocal = (point: typeof pose.eye) => ({
+      x: point.x - anchor.x, y: point.y - anchor.y, z: point.z - anchor.z,
+    });
+    const eye = toLocal(pose.eye);
+    const target = toLocal(pose.target);
+    cameraAnimRef.current = null;
+    const damping = ctrl.enableDamping;
+    ctrl.enableDamping = false;
     ctrl.update();
+    cam.position.set(eye.x, eye.y, eye.z);
+    ctrl.target.set(target.x, target.y, target.z);
+    cam.up.set(pose.up.x, pose.up.y, pose.up.z).normalize();
+
+    // OrbitControls caches the up-axis rotation at construction.
+    const frame = ctrl as OrbitControls & { _quat: THREE.Quaternion; _quatInverse: THREE.Quaternion };
+    frame._quat.setFromUnitVectors(cam.up, new THREE.Vector3(0, 1, 0));
+    frame._quatInverse.copy(frame._quat).invert();
+
+    // A narrow perspective projection approximates orthographic framing at the focus plane.
+    cam.userData.restoredOrthographic = !pose.isPerspective;
+    cam.fov = pose.isPerspective ? pose.fov : 15;
+    cam.zoom = pose.isPerspective ? 1 : Math.tan(Math.PI / 24) / Math.tan(pose.fov * Math.PI / 360);
+    cam.updateProjectionMatrix();
+    ctrl.update();
+    ctrl.enableDamping = damping;
+
+    const bounds = bimSectionBoxToThreeBounds(camPose.sectionBox, originOffset);
+    resetSectionBoxOffsetsState();
+    setSectionBoxAnchor(bounds ? { kind: "bounds", bounds: { min: toLocal(bounds.min), max: toLocal(bounds.max) } } : { kind: "issue" });
+    setSectionBoxMode(bounds ? "pose" : "off");
     requestRender();
   };
 
@@ -2226,6 +2284,7 @@ export default function TrackAViewport({
       discipline: string;
       expId: number;
       revitTag: string;
+      globalId?: string;
       ifcTypeName: string;
       elemName: string;
     }
@@ -2352,6 +2411,7 @@ export default function TrackAViewport({
                 discipline,
                 expId,
                 revitTag,
+                globalId,
                 ifcTypeName,
                 elemName,
               });
@@ -2474,6 +2534,7 @@ export default function TrackAViewport({
       modelGroup.visible = false;
     }
     modelsRoot.add(modelGroup);
+    alignModelOrigin(modelGroup, federatedModelsRef.current.find(model => model.id === modelId), originRef.current, anc);
     restoredModelIdsRef.current.add(modelId);
     failedModelIdsRef.current.delete(modelId);
 
@@ -2903,8 +2964,20 @@ export default function TrackAViewport({
       const u=obj.userData;
       const model=federatedModels.find(m=>m.id===u.modelId);
       if(model?.visible===false)return;
+      const rawPositions = obj.geometry.getAttribute("position").array as Float32Array;
+      const aligned = obj.parent && (obj.parent.rotation.y !== 0 || obj.parent.position.lengthSq() !== 0);
+      const positions = aligned ? new Float32Array(rawPositions.length) : rawPositions;
+      if (aligned) {
+        const point = new THREE.Vector3();
+        for (let i = 0; i < positions.length; i += 3)
+          point.fromArray(rawPositions, i).applyMatrix4(obj.matrixWorld).toArray(positions, i);
+      }
+      const elementRanges = aligned ? (u.elementRanges as BatchedElementRange[]).map(range => {
+        const bounds = worldElementBounds(obj, range);
+        return { ...range, boundsMin: bounds.min, boundsMax: bounds.max, center: bounds.getCenter(new THREE.Vector3()) };
+      }) : u.elementRanges;
       batches.push({modelId:u.modelId, modelName:model?.name || u.modelId,discipline:model?.discipline || u.discipline,
-        elementRanges:u.elementRanges,indices:u.origIndices,positions:obj.geometry.getAttribute("position").array as Float32Array});
+        elementRanges,indices:u.origIndices,positions});
     });
     return {batches,origin:originOffset,anchor:{...sceneAnchorRef.current},storeys:ifcStoreys,grids:ifcGridAxes};
   };
@@ -2966,7 +3039,7 @@ export default function TrackAViewport({
     if(box)for(const x of [box.min.x,box.max.x])for(const y of [box.min.y,box.max.y])for(const z of [box.min.z,box.max.z]){
       const v=fromScenePoint({x,y,z},originOffset);bounds.expandByPoint(new THREE.Vector3(v.x,v.y,v.z));
     }
-    return {image,cameraPose:{isPerspective:true,fov:cam.fov,posX:pos.x,posY:pos.y,posZ:pos.z,dirX:dir.x,dirY:dir.y,dirZ:dir.z,
+    return {image,cameraPose:{isPerspective:!cam.userData.restoredOrthographic,fov:cam.getEffectiveFOV(),posX:pos.x,posY:pos.y,posZ:pos.z,dirX:dir.x,dirY:dir.y,dirZ:dir.z,
       upX:up.x,upY:up.y,upZ:up.z,sectionBox:box?{minX:bounds.min.x,minY:bounds.min.y,minZ:bounds.min.z,maxX:bounds.max.x,maxY:bounds.max.y,maxZ:bounds.max.z}:undefined}};
   };
   React.useImperativeHandle(clashApiRef,()=>({getLoadedBatchesForClash,focusClashPoint,captureCurrentViewportDataUrl}));
@@ -3009,13 +3082,15 @@ export default function TrackAViewport({
       try {
         const point=fromScenePoint(hit.point,originOffset);
         const {level,gridLocation}=spatialLocation(point,ifcStoreys,ifcGridAxes);
-        const elementId=Number(picked.revitElementId)||picked.expressId;
+        const revitId = Number(picked.revitElementId);
+        const hasRevitId = Number.isSafeInteger(revitId) && revitId > 0;
+        const elementId = hasRevitId ? revitId : picked.expressId;
         const model=federatedModels.find(m=>m.id===picked.modelId)?.name ?? picked.modelId;
         if (previewPinMeshRef.current) {
           previewPinMeshRef.current.visible = false;
         }
         onPinDraft(newSpatialIssue(point,captureCurrentViewportDataUrl(),{title:picked.name || "3D Pin",level,location:gridLocation,sourceType:"Manual",
-          sourceReference:"manual:pin:"+makeElementKey(picked.modelId,picked.expressId),elementRefs:[{role:"Primary",model,elementId}]}));
+          sourceReference:"manual:pin:"+makeElementKey(picked.modelId,picked.expressId),elementRefs:[{role:"Primary",model,elementId,idKind:hasRevitId?"revit":"ifcExpress",ifcGlobalId:picked.globalId}]}));
         setPinPlacementActive(false);setHoverPin(null);setHoverPinScreen(null);
       }catch(err){setPinError(String(err));}
       return;
@@ -3084,13 +3159,14 @@ export default function TrackAViewport({
 
   const matchedIndexEntry = useMemo(() => {
     if (!selectedIssue) return pickedElement;
-    const refIds = new Set(selectedIssue.elementRefs.map((r) => String(r.elementId)));
+    const names = new Map(federatedModels.map(model => [model.id, model.name]));
+    const loadedNames = Array.from(names.values());
     return (
-      elementIndex.find(
-        (el) => (el.revitElementId && refIds.has(el.revitElementId)) || refIds.has(String(el.expressId))
-      ) ?? pickedElement
+      elementIndex.find(entry => selectedIssue.elementRefs.some(ref =>
+        issueRefMatchesIfcElement(ref, entry, names.get(entry.modelId) ?? "", loadedNames)
+      )) ?? pickedElement
     );
-  }, [selectedIssue, elementIndex, pickedElement]);
+  }, [selectedIssue, elementIndex, pickedElement, federatedModels]);
 
   return (
     <section className="flex min-h-[420px] flex-col overflow-hidden rounded-lg border border-bim-line bg-bim-surface lg:h-full">
@@ -3190,7 +3266,7 @@ export default function TrackAViewport({
             label={`Section${
               sectionBoxOn
                 ? `: ${
-                    hasSectionBoxOffsets(sectionBoxOffsets)
+                    sectionBoxMode === "pose" || hasSectionBoxOffsets(sectionBoxOffsets)
                       ? "Custom"
                       : sectionBoxMode === "fit"
                       ? "Fit"
@@ -3674,20 +3750,49 @@ export default function TrackAViewport({
 
       {showOriginCalib && (
         <div className="flex shrink-0 flex-wrap items-center gap-2 border-b border-bim-line bg-bim-surfaceAlt px-3 py-1.5 text-[11px]">
-          <span className="font-bold text-bim-ink">Z-Up → Y-Up Origin Offset:</span>
+          <label className="flex items-center gap-1 font-bold text-bim-ink">
+            {isTH ? "จุดกำเนิด" : "Origin offset"}
+            <select value={originModel?.id ?? ""} disabled={originSaving} onChange={event => {
+              setOriginModelId(event.target.value);
+              setOriginDraft(null);
+              setOriginError("");
+            }} className="h-8 max-w-44 rounded border border-bim-lineStrong bg-white px-2">
+              <option value="">{isTH ? "อาคาร" : "Building"}</option>
+              {federatedModels.filter(model => model.sourceKind !== "demo").map(model =>
+                <option key={model.id} value={model.id}>{model.name}</option>)}
+            </select>
+          </label>
           {(["x", "y", "z", "rotDeg"] as const).map((k) => (
             <label key={k} className="flex items-center gap-1">
               <span>{k === "rotDeg" ? "θ°" : `Δ${k.toUpperCase()}(m)`}</span>
               <input
                 type="number"
                 step={k === "rotDeg" ? 1 : 0.5}
-                value={originOffset[k]}
-                onChange={(e) => onChangeOriginOffset({ ...originOffset, [k]: Number(e.target.value) })}
+                value={displayedOrigin[k]}
+                disabled={!canEditOrigin || originSaving || Boolean(originModel && !onChangeModelOriginOffset)}
+                onChange={event => {
+                  const value = event.target.valueAsNumber;
+                  if (!Number.isFinite(value)) return;
+                  const next = { ...displayedOrigin, [k]: value };
+                  if (originModel) setOriginDraft(next);
+                  else onChangeOriginOffset(next);
+                }}
                 className="h-6 w-16 rounded border border-bim-lineStrong bg-white px-1.5 text-[11px]"
               />
             </label>
           ))}
-          <RichTooltip layout="contents" title={isTH ? "รีเซ็ตจุดกำเนิด" : "Reset origin"}
+          {originModel && canEditOrigin && onChangeModelOriginOffset && (
+            <ClashButton lang={lang} label={["Save offset", "บันทึกออฟเซ็ต"]}
+              description={["Save the origin for this file.", "บันทึกจุดกำเนิดของไฟล์นี้"]}
+              disabled={!originDraft || originSaving} onClick={() => void saveModelOrigin(originDraft)} />
+          )}
+          {originModel && canEditOrigin && onChangeModelOriginOffset && (
+            <ClashButton lang={lang} label={["Use building offset", "ใช้ค่าอาคาร"]}
+              description={["Remove this model’s override.", "ล้างค่าเฉพาะโมเดลเพื่อใช้ค่าของอาคาร"]}
+              disabled={originSaving || (!originModel.originOffset && !originDraft)}
+              onClick={() => void saveModelOrigin(null)} />
+          )}
+          {!originModel && canEditOrigin && <RichTooltip layout="contents" title={isTH ? "รีเซ็ตจุดกำเนิด" : "Reset origin"}
             description={isTH ? "คืนค่าออฟเซ็ตจุดกำเนิดเป็นค่าเริ่มต้น" : "Restore the default origin offset."}
             hint={isTH ? "กด Enter เมื่อโฟกัสปุ่ม" : "Press Enter when the button is focused."}>
             <button
@@ -3697,7 +3802,8 @@ export default function TrackAViewport({
             >
               Reset
             </button>
-          </RichTooltip>
+          </RichTooltip>}
+          {originError && <span role="alert" className="text-bim-danger">{originError}</span>}
         </div>
       )}
 
@@ -3941,7 +4047,7 @@ export default function TrackAViewport({
                     if (!base) return;
                     const projPx = dx * drag.snx + dy * drag.sny;
                     const deltaMeters = Math.round((projPx / drag.pixelsPerMeter) * 10) / 10;
-                    const next = stepSectionBoxFace(base, drag.startOffsets, face, deltaMeters);
+                    const next = stepSectionBoxFace(base, drag.startOffsets, face, deltaMeters, sectionBoxModeRef.current === "pose" ? 0 : undefined);
                     sectionBoxOffsetsRef.current = next;
                     syncLiveSectionBoxPlanes(base, next, face);
                     projectSectionHandlesToScreen();

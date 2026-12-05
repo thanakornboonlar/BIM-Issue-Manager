@@ -13,8 +13,8 @@ import {
   type ProjectMemberRecord,
   type ProjectRole,
 } from "./auth-rbac";
-import { DEFAULT_ORIGIN_OFFSET } from "./coord-3d";
-import { listCloudBuildingModels } from "./cloud-models-store";
+import { parseModelOriginOffset, DEFAULT_ORIGIN_OFFSET } from "./coord-3d";
+import { isMissingModelOriginOffset, listCloudBuildingModels } from "./cloud-models-store";
 import {
   createR2PresignedUrl,
   deleteR2Objects,
@@ -238,6 +238,7 @@ function mapCloudModelToFederated(r: Record<string, unknown>, expiresInSeconds =
     visible: true,
     elementCount: 0,
     sourceKind: r.source_kind === "bimfrag" ? "bimfrag" : "ifc",
+    originOffset: parseModelOriginOffset(r.origin_offset_json),
     ...(downloadUrl ? { downloadUrl } : {}),
   };
 }
@@ -300,19 +301,23 @@ export async function loadGuestProject(projectId: string, token: string): Promis
   let buildings = svc.from("buildings").select(
     "id,building_code,building_name,setup_state_json,origin_offset_json,ifc_grid_axes_json,ifc_storeys_json,ifc_bounds_json,ifc_mesh_count,ifc_unit_label"
   ).eq("project_id", scopedProjectId);
-  let models = svc.from("cloud_building_models").select(
-    "id,building_id,file_name,discipline,source_kind,storage_key,file_hash,size_bytes,version_tag"
-  ).eq("project_id", scopedProjectId).eq("is_active", true);
-  if (share.building_id) {
-    buildings = buildings.eq("id", share.building_id);
-    models = models.eq("building_id", share.building_id);
-  }
+  const fields = "id,building_id,file_name,discipline,source_kind,storage_key,file_hash,size_bytes,version_tag";
+  const fetchModels = async () => {
+    const query = <Columns extends string>(columns: Columns) => {
+      const models = svc.from("cloud_building_models").select(columns)
+        .eq("project_id", scopedProjectId).eq("is_active", true);
+      return share.building_id ? models.eq("building_id", share.building_id) : models;
+    };
+    const result = await query(`${fields},origin_offset_json` as const);
+    return isMissingModelOriginOffset(result.error) ? await query(fields) : result;
+  };
+  if (share.building_id) buildings = buildings.eq("id", share.building_id);
 
   const [project, buildingRows, modelRows] = await Promise.all([
     svc.from("projects").select("id,project_code,project_name,client,status,created_at_utc,updated_at_utc")
       .eq("id", scopedProjectId).maybeSingle(),
     buildings.order("sort_order"),
-    models,
+    fetchModels(),
   ]);
   if (project.error || !project.data || buildingRows.error || modelRows.error) return null;
   const permittedBuildingIds = new Set((buildingRows.data ?? []).map((row) => row.id));
@@ -497,14 +502,14 @@ export async function listCloudWorkspace(
         .order("sort_order", { ascending: true })
         .order("updated_at_utc", { ascending: true }),
       fetchMembersForProjects(),
-      svc
-        .from("cloud_building_models")
-        .select(
-          "id,project_id,building_id,file_name,discipline,source_kind,storage_key,file_hash,size_bytes,version_tag,updated_at_utc,is_active"
-        )
-        .in("project_id", projectIds)
-        .eq("is_active", true)
-        .order("updated_at_utc", { ascending: false }),
+      (async () => {
+        const fields = "id,project_id,building_id,file_name,discipline,source_kind,storage_key,file_hash,size_bytes,version_tag,updated_at_utc,is_active";
+        const query = <Columns extends string>(columns: Columns) => svc.from("cloud_building_models")
+          .select(columns).in("project_id", projectIds).eq("is_active", true)
+          .order("updated_at_utc", { ascending: false });
+        const result = await query(`${fields},origin_offset_json` as const);
+        return isMissingModelOriginOffset(result.error) ? await query(fields) : result;
+      })(),
       fetchLatestPackagesForProjects(),
     ]);
 
@@ -746,6 +751,7 @@ export async function listCloudWorkspace(
             visible: true,
             elementCount: 0,
             sourceKind: m.sourceKind,
+            originOffset: m.originOffset,
             ...(m.downloadUrl ? { downloadUrl: m.downloadUrl } : {}),
           }));
           return { ...b, federatedModels: fed };

@@ -10,6 +10,7 @@ export interface RawIfcSubMesh {
   discipline: string;
   expId: number;
   revitTag: string;
+  globalId?: string;
   ifcTypeName: string;
   elemName: string;
 }
@@ -17,6 +18,7 @@ export interface RawIfcSubMesh {
 export interface BatchedElementRange {
   expressId: number;
   revitElementId: string;
+  globalId?: string;
   ifcType: string;
   name: string;
   indexStart: number;
@@ -178,6 +180,7 @@ export function batchIfcSubMeshes(
         elementRanges.push({
           expressId: rm.expId,
           revitElementId: rm.revitTag,
+          globalId: rm.globalId,
           ifcType: rm.ifcTypeName,
           name: rm.elemName,
           indexStart: indexCursor,

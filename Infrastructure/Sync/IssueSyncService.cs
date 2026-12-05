@@ -1676,9 +1676,14 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
                             {
                                 w.WriteAttributeString("uniqueId", CleanXml(r.RevitUniqueId));
                             }
-                            if (r.RevitElementId.HasValue && r.RevitElementId.Value > 0)
+                            w.WriteAttributeString("idKind", r.IsIfcExpress ? "ifcExpress" : "revit");
+                            if (!string.IsNullOrWhiteSpace(r.IfcGlobalId))
                             {
-                                w.WriteAttributeString("elementId", r.RevitElementId.Value.ToString(CultureInfo.InvariantCulture));
+                                w.WriteAttributeString("ifcGlobalId", CleanXml(r.IfcGlobalId));
+                            }
+                            if (r.ElementId.GetValueOrDefault() > 0)
+                            {
+                                w.WriteAttributeString("elementId", r.ElementId.Value.ToString(CultureInfo.InvariantCulture));
                             }
                             if (!string.IsNullOrWhiteSpace(r.CategoryName))
                             {
@@ -2330,12 +2335,17 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
                     ? eid
                     : (long?)null;
 
+                var idKind = rEl.GetAttribute("idKind");
+                var isIfc = string.Equals(idKind, "ifcExpress", StringComparison.OrdinalIgnoreCase);
                 list.Add(new IssueElementRef
                 {
                     Role = rEl.GetAttribute("role"),
+                    IdKind = idKind,
+                    IfcGlobalId = rEl.GetAttribute("ifcGlobalId"),
+                    IfcExpressId = isIfc ? elementId : null,
                     SourceModelFile = rEl.GetAttribute("model"),
                     RevitUniqueId = rEl.GetAttribute("uniqueId"),
-                    RevitElementId = elementId,
+                    RevitElementId = isIfc ? null : elementId,
                     CategoryName = rEl.GetAttribute("category"),
                     ElementName = rEl.GetAttribute("name")
                 });

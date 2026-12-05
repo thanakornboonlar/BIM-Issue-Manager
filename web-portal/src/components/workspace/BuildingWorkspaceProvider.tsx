@@ -131,6 +131,8 @@ function useBuildingState() {
   const [focusElementRequest, setFocusElementRequest] = useState<{
     elementId: number;
     modelName?: string;
+    idKind?: "revit" | "ifcExpress";
+    ifcGlobalId?: string;
     seq: number;
   } | null>(null);
   const [cardContextMenu, setCardContextMenu] = useState<{

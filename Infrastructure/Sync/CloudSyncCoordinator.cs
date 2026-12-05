@@ -13,6 +13,18 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
 {
     internal sealed class CloudSyncCoordinator : IDisposable
     {
+        internal static bool HasCoordinateModeMismatch(CoordinateSystemMode? hostMode, string targetMode)
+        {
+            if (!hostMode.HasValue || !Enum.IsDefined(typeof(CoordinateSystemMode), hostMode.Value))
+                return false;
+
+            if (string.Equals(targetMode?.Trim(), nameof(CoordinateSystemMode.Shared), StringComparison.OrdinalIgnoreCase))
+                return hostMode.Value != CoordinateSystemMode.Shared;
+            if (string.Equals(targetMode?.Trim(), nameof(CoordinateSystemMode.ProjectInternal), StringComparison.OrdinalIgnoreCase))
+                return hostMode.Value != CoordinateSystemMode.ProjectInternal;
+            return false;
+        }
+
         private const int PushDebounceMs = 4000;
         private const int PullPollIntervalMs = 15000;
 

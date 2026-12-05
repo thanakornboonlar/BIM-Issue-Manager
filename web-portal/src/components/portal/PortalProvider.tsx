@@ -1885,6 +1885,7 @@ function usePortalState(supabaseReady: boolean) {
           uploadedBy: string;
           updatedAtUtc: string;
           downloadUrl?: string;
+          originOffset?: FederatedModelEntry["originOffset"];
         }>;
       };
       const remoteList = data.models ?? [];
@@ -1929,6 +1930,7 @@ function usePortalState(supabaseReady: boolean) {
             sourceKind: rm.sourceKind,
             r2Key: rm.storageKey,
             downloadUrl: rm.downloadUrl,
+            originOffset: rm.originOffset,
             uploadedBy: rm.uploadedBy,
             updatedAtUtc: rm.updatedAtUtc,
           };
@@ -1941,6 +1943,7 @@ function usePortalState(supabaseReady: boolean) {
               cur.r2Key !== nextEntry.r2Key ||
               cur.versionTag !== nextEntry.versionTag ||
               cur.discipline !== nextEntry.discipline ||
+              JSON.stringify(cur.originOffset) !== JSON.stringify(nextEntry.originOffset) ||
               (!cur.downloadUrl && Boolean(nextEntry.downloadUrl))
             ) {
               nextModels[existingIdx] = nextEntry;

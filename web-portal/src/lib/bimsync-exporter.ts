@@ -225,7 +225,7 @@ export async function exportBimsyncArchive(
       lines.push(`      <ElementRefs>`);
       for (const ref of iss.elementRefs) {
         lines.push(
-          `        <Ref role="${escXml(ref.role)}" model="${escXml(ref.model)}" elementId="${escXml(ref.elementId)}" />`
+          `        <Ref role="${escXml(ref.role)}" model="${escXml(ref.model)}" elementId="${escXml(ref.elementId)}" idKind="${ref.idKind ?? "revit"}"${ref.ifcGlobalId ? ` ifcGlobalId="${escXml(ref.ifcGlobalId)}"` : ""} />`
         );
       }
       lines.push(`      </ElementRefs>`);

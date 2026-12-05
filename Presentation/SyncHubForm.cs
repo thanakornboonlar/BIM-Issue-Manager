@@ -258,7 +258,8 @@ namespace BIMIssueManager.AddIn.Presentation
             };
 
             var existingCloudBinding = Loc.GetCurrentSettings().FindCloudSyncBinding(_database.Owner.DatabaseId, _database.ModelKeyHash);
-            _cloudPicker = new CloudProjectPickerControl("Navisworks", existingCloudBinding);
+            _cloudPicker = new CloudProjectPickerControl("Navisworks", existingCloudBinding,
+                BIMIssueManager.AddIn.Infrastructure.Spatial.NavisworksSpatialExtractor.ResolveCoordinateMode(_database));
             _cloudPicker.SelectionStateChanged += (s, e) => UpdateCloudFooterButtons();
             _cloudStatusLabel = new Label
             {
@@ -1654,19 +1655,6 @@ namespace BIMIssueManager.AddIn.Presentation
                 return;
             }
 
-            // R4: only one auto-sync transport per model; OneDrive must switch to Manual first.
-            if (!SyncTransportPrompt.ConfirmSingleAutoSyncTransport(this, Text, _database, SyncTransportKind.Cloud, target.AutoSyncEnabled, out var switchedOneDrive))
-            {
-                return;
-            }
-
-            if (switchedOneDrive)
-            {
-                ChannelConfigChanged = true;
-                _channelAutoSyncCheck.Checked = false;
-                RefreshChannelState();
-            }
-
             var existing = GetCurrentCloudBinding();
             var sameTarget = existing != null
                 && string.Equals(existing.ApiBaseUrl, target.ApiBaseUrl, StringComparison.OrdinalIgnoreCase)
@@ -1704,6 +1692,22 @@ namespace BIMIssueManager.AddIn.Presentation
                     return;
                 }
 
+                var targetCoordinateMode = !string.IsNullOrWhiteSpace(ping.CoordinateMode) ? ping.CoordinateMode : target.CoordinateMode;
+                if (!_cloudPicker.ConfirmCoordinateMode(this, Text, targetCoordinateMode)) return;
+
+                // R4: only one auto-sync transport per model; OneDrive must switch to Manual first.
+                if (!SyncTransportPrompt.ConfirmSingleAutoSyncTransport(this, Text, _database, SyncTransportKind.Cloud, target.AutoSyncEnabled, out var switchedOneDrive))
+                {
+                    return;
+                }
+
+                if (switchedOneDrive)
+                {
+                    ChannelConfigChanged = true;
+                    _channelAutoSyncCheck.Checked = false;
+                    RefreshChannelState();
+                }
+
                 var effectiveRole = !string.IsNullOrWhiteSpace(ping.EffectiveRole)
                     ? ping.EffectiveRole
                     : target.EffectiveRole;
@@ -1723,7 +1727,7 @@ namespace BIMIssueManager.AddIn.Presentation
                     ProjectName = !string.IsNullOrWhiteSpace(ping.ProjectName) ? ping.ProjectName : target.ProjectName,
                     BuildingCode = !string.IsNullOrWhiteSpace(ping.BuildingCode) ? ping.BuildingCode : target.BuildingCode,
                     BuildingName = !string.IsNullOrWhiteSpace(ping.BuildingName) ? ping.BuildingName : target.BuildingName,
-                    CoordinateMode = !string.IsNullOrWhiteSpace(ping.CoordinateMode) ? ping.CoordinateMode : target.CoordinateMode,
+                    CoordinateMode = targetCoordinateMode,
                     EffectiveRole = effectiveRole ?? string.Empty,
                     Token = target.Token ?? string.Empty,
                     Label = !string.IsNullOrWhiteSpace(ping.Label) ? ping.Label : target.Label,

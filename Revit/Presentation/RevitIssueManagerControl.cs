@@ -340,7 +340,8 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
                 _syncService,
                 _modelKey,
                 _modelDisplayName,
-                _cloudSyncCoordinator))
+                _cloudSyncCoordinator,
+                _bridge.ActiveCoordinateMode))
             {
                 dialog.ShowDialog(FindForm());
                 if (dialog.ChannelConfigChanged)

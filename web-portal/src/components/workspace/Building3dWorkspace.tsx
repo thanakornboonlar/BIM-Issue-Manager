@@ -779,6 +779,30 @@ export function Building3dWorkspace({ isActive }: { isActive: boolean }) {
           federatedModels={federatedModels}
           ifcGridAxes={activeBuilding.ifcGridAxes ?? []}
           ifcStoreys={activeBuilding.ifcStoreys ?? []}
+          onChangeModelOriginOffset={!effectiveReadOnly && effectiveCanManageBuildings ? async (model, next) => {
+            if (model.cloudId) {
+              const response = await fetch("/api/cloud-models", {
+                method: "PATCH",
+                headers: {
+                  "Content-Type": "application/json",
+                  ...(authAccessToken ? { Authorization: `Bearer ${authAccessToken}` } : {}),
+                },
+                body: JSON.stringify({
+                  projectId: activeProject.id, buildingId: activeBuilding.id,
+                  modelId: model.cloudId, originOffset: next,
+                }),
+              });
+              if (!response.ok) {
+                const body = await response.json().catch(() => null);
+                throw new Error(body?.error || (isTH ? "บันทึกออฟเซ็ตโมเดลไม่สำเร็จ" : "Could not save the model offset."));
+              }
+            }
+            updateBuilding(activeProject.id, activeBuilding.id, building => ({
+              ...building,
+              federatedModels: building.federatedModels.map(entry => entry.id === model.id
+                ? { ...entry, originOffset: next ?? undefined } : entry),
+            }));
+          } : undefined}
           onChangeOriginOffset={(next) => {
             updateBuilding(activeProject.id, activeBuilding.id, (b) => ({ ...b, originOffset: next }));
             void persistBuildingToCloud(activeProject.id, activeBuilding.id, { originOffset: next });
@@ -1332,10 +1356,12 @@ export function Building3dWorkspace({ isActive }: { isActive: boolean }) {
                           lang={lang}
                           issueKey={selectedIssue.id}
                           elementRefs={selectedIssue.elementRefs}
-                          onFocusElement={(elementId, modelName) =>
+                          onFocusElement={(elementId, modelName, ref) =>
                             setFocusElementRequest((prev) => ({
                               elementId,
                               modelName,
+                              idKind: ref.idKind,
+                              ifcGlobalId: ref.ifcGlobalId,
                               seq: (prev?.seq ?? 0) + 1,
                             }))
                           }

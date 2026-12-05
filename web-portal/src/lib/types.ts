@@ -88,6 +88,7 @@ export interface IfcElementIndexEntry {
 }
 
 export interface FederatedModelEntry {
+  originOffset?: OriginOffset;
   id: string;
   cloudId?: string;
   name: string;
@@ -213,6 +214,8 @@ export interface IssueTimelineEntry {
 }
 
 export interface IssueElementRef {
+  idKind?: "revit" | "ifcExpress";
+  ifcGlobalId?: string;
   role: string;
   model: string;
   elementId: number;

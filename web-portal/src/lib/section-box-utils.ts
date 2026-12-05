@@ -10,7 +10,8 @@ export interface PlaneLike<TPoint extends Point3Like = Point3Like> {
 
 export type SectionBoxAnchor =
   | { kind: "issue" }
-  | { kind: "point"; center: Point3Like };
+  | { kind: "point"; center: Point3Like }
+  | { kind: "bounds"; bounds: BoxBounds3 };
 
 export function isPointInsideClipPlanes<TPoint extends Point3Like>(
   point: TPoint,
@@ -33,6 +34,10 @@ export function resolveSectionBoxCenter(params: {
 }): Point3Like {
   if (params.anchor.kind === "point") {
     return params.anchor.center;
+  }
+  if (params.anchor.kind === "bounds") {
+    const { min, max } = params.anchor.bounds;
+    return { x: (min.x + max.x) / 2, y: (min.y + max.y) / 2, z: (min.z + max.z) / 2 };
   }
   if (params.issuePinScenePoint) {
     return params.issuePinScenePoint;
@@ -99,32 +104,40 @@ export function hasSectionBoxOffsets(offsets: SectionBoxOffsets): boolean {
 export function applySectionBoxOffsets(
   base: BoxBounds3,
   offsets: SectionBoxOffsets,
-  minSpan = SECTION_BOX_MIN_SPAN
+  minSpan = SECTION_BOX_MIN_SPAN,
+  preserveBase = false,
 ): BoxBounds3 {
+  if (preserveBase && !hasSectionBoxOffsets(offsets)) return base;
+  const minimum = (axis: keyof Point3Like) => preserveBase
+    ? Math.min(minSpan, base.max[axis] - base.min[axis]) : minSpan;
   let minX = base.min.x - offsets.left;
   let maxX = base.max.x + offsets.right;
-  if (maxX - minX < minSpan) {
+  const minSpanX = minimum("x");
+  if (maxX - minX < minSpanX) {
     const midX = (minX + maxX) / 2;
-    minX = midX - minSpan / 2;
-    maxX = midX + minSpan / 2;
+    minX = midX - minSpanX / 2;
+    maxX = midX + minSpanX / 2;
   }
 
   let minY = base.min.y - offsets.bottom;
   let maxY = base.max.y + offsets.top;
-  if (maxY - minY < minSpan) {
+  const minSpanY = minimum("y");
+  if (maxY - minY < minSpanY) {
     const midY = (minY + maxY) / 2;
-    minY = midY - minSpan / 2;
-    maxY = midY + minSpan / 2;
+    minY = midY - minSpanY / 2;
+    maxY = midY + minSpanY / 2;
   }
 
   let minZ = base.min.z - offsets.back;
   let maxZ = base.max.z + offsets.front;
-  if (maxZ - minZ < minSpan) {
+  const minSpanZ = minimum("z");
+  if (maxZ - minZ < minSpanZ) {
     const midZ = (minZ + maxZ) / 2;
-    minZ = midZ - minSpan / 2;
-    maxZ = midZ + minSpan / 2;
+    minZ = midZ - minSpanZ / 2;
+    maxZ = midZ + minSpanZ / 2;
   }
 
+  if (preserveBase) return { min: { x: minX, y: minY, z: minZ }, max: { x: maxX, y: maxY, z: maxZ } };
   return {
     min: { x: roundOffset(minX), y: roundOffset(minY), z: roundOffset(minZ) },
     max: { x: roundOffset(maxX), y: roundOffset(maxY), z: roundOffset(maxZ) },

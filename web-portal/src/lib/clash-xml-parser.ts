@@ -12,6 +12,8 @@ export interface ClashSide {
   name: string;
   category: string;
   elementId?: number;
+  idKind?: "revit" | "ifcExpress";
+  ifcGlobalId?: string;
   layer?: string;
   family?: string;
   typeName?: string;

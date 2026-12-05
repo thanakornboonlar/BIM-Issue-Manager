@@ -13,7 +13,8 @@ export function clashReference(testName: string, row: ClashResult, group = false
 }
 export function sideRefs(row: ClashResult): IssueElementRef[] {
   return row.sides.flatMap((s, i) =>
-    s.elementId ? [{ role: i === 0 ? "SideA" : "SideB", model: s.model, elementId: s.elementId }] : [],
+    s.elementId ? [{ role: i === 0 ? "SideA" : "SideB", model: s.model, elementId: s.elementId,
+      ...(s.idKind ? { idKind: s.idKind } : {}), ...(s.ifcGlobalId ? { ifcGlobalId: s.ifcGlobalId } : {}) }] : [],
   );
 }
 export function desktopSourceReference(value?: string) {
@@ -72,6 +73,22 @@ export function clashModelMatches(
   });
   return !anyModelMatched;
 }
+export function issueRefMatchesIfcElement(
+  ref: Pick<IssueElementRef, "elementId" | "model" | "idKind" | "ifcGlobalId">,
+  entry: { expressId?: number; revitElementId?: string; globalId?: string },
+  modelName: string,
+  loadedNames: string[],
+): boolean {
+  const isIfc = ref.idKind === "ifcExpress";
+  const modelCandidates = ref.model ? [...loadedNames, ref.model] : loadedNames;
+  if (!clashModelMatches(ref.model, modelName, modelCandidates)) return false;
+  if (isIfc) {
+    if (ref.ifcGlobalId && entry.globalId) return ref.ifcGlobalId === entry.globalId;
+    return entry.expressId === ref.elementId;
+  }
+  return entry.revitElementId?.trim() === String(ref.elementId);
+}
+
 function modelKey(model: string) {
   return normalizeModelKey(model);
 }
@@ -96,7 +113,10 @@ export function clashGuard(
           issue.elementRefs.some(
             (other) =>
               roleKey(other.role) === role &&
-              other.elementId === ref.elementId &&
+              (other.idKind ?? "revit") === (ref.idKind ?? "revit") &&
+              (other.ifcGlobalId && ref.ifcGlobalId
+                ? other.ifcGlobalId === ref.ifcGlobalId
+                : other.elementId === ref.elementId) &&
               (!other.model || !ref.model || modelKey(other.model) === modelKey(ref.model)),
           ),
       ),

@@ -14,7 +14,7 @@ interface ElementRefsCardProps {
   lang: "th" | "en";
   issueKey: string;
   elementRefs: IssueElementRef[];
-  onFocusElement?: (elementId: number, modelName: string) => void;
+  onFocusElement?: (elementId: number, modelName: string, ref: IssueElementRef) => void;
 }
 
 const BADGE_STYLE: Record<ElementDisciplineTone, string> = {
@@ -54,6 +54,7 @@ export function ElementRefsCard({ lang, issueKey, elementRefs, onFocusElement }:
 
   if (groups.length === 0) return null;
 
+  const revitIds = elementRefs.filter(ref => ref.idKind !== "ifcExpress").map(ref => ref.elementId);
   const totalCount = allIds.length;
   const canSearch = totalCount >= 4;
   const q = search.trim().toLowerCase();
@@ -166,7 +167,7 @@ export function ElementRefsCard({ lang, issueKey, elementRefs, onFocusElement }:
         >
           <button
             type="button"
-            onClick={() => void triggerCopy(allIds, "all")}
+            onClick={() => void triggerCopy(revitIds, "all")}
             aria-label={isTH ? "คัดลอก Element ID ทั้งหมด" : "Copy all Element IDs"}
             className={`${copiedKey === "all" ? `${ICON_BTN}${ICON_BTN_OK}` : ICON_BTN}`}
           >
@@ -277,7 +278,7 @@ export function ElementRefsCard({ lang, issueKey, elementRefs, onFocusElement }:
                     >
                       <button
                         type="button"
-                        onClick={() => void triggerCopy(grp.elementIds, copyKey)}
+                        onClick={() => void triggerCopy(elementRefs.filter(ref => ref.idKind !== "ifcExpress" && ref.model === grp.model).map(ref => ref.elementId), copyKey)}
                         aria-label={
                           isTH
                             ? `คัดลอก ${grp.elementIds.length} ID ของ ${grp.model}`
@@ -299,31 +300,35 @@ export function ElementRefsCard({ lang, issueKey, elementRefs, onFocusElement }:
                   </div>
 
                   <div className="flex flex-wrap gap-1">
-                    {grp.elementIds.map((id) => {
-                      const singleKey = `id:${grp.model}:${id}`;
+                    {Array.from(new Map(elementRefs
+                      .filter(ref => ((ref.model || "").trim() || "Unknown Model") === grp.model && grp.elementIds.includes(ref.elementId))
+                      .map(ref => [`${ref.idKind ?? "revit"}:${ref.ifcGlobalId ?? ref.elementId}`, ref])).values()).map((ref) => {
+                      const id = ref.elementId;
+                      const isIfc = ref.idKind === "ifcExpress";
+                      const singleKey = `id:${grp.model}:${ref.idKind ?? "revit"}:${ref.ifcGlobalId ?? id}`;
                       const isCopied = copiedKey === singleKey;
                       return (
                         <RichTooltip
-                          key={id}
+                          key={singleKey}
                           align="left"
-                          title={`#${id}`}
+                          title={isIfc ? `IFC #${id}` : `#${id}`}
                           description={
-                            isTH
+                            isIfc ? (isTH ? "ซูมไปที่ชิ้นงาน IFC" : "Focus this IFC element in 3D") : isTH
                               ? `คลิกเพื่อซูมใน 3D + คัดลอก ID (${grp.model})`
                               : `Click to focus in 3D & copy (${grp.model})`
                           }
-                          hint={isTH ? "ระบบจะคัดลอกรหัสชิ้นงานไปยังคลิปบอร์ดด้วย" : "The element ID is also copied to the clipboard."}
+                          hint={isIfc ? (isTH ? "ใช้รหัสชิ้นงานในโมเดล IFC" : "Uses the element identifier in the IFC model.") : isTH ? "ระบบจะคัดลอกรหัสชิ้นงานไปยังคลิปบอร์ดด้วย" : "The element ID is also copied to the clipboard."}
                         >
                           <button
                             type="button"
                             onClick={() => {
-                              void triggerCopy([id], singleKey);
-                              onFocusElement?.(id, grp.model);
+                              if (!isIfc) void triggerCopy([id], singleKey);
+                              onFocusElement?.(id, ref.model, ref);
                             }}
                             className={`${ID_CHIP}${isCopied ? ` ${ID_CHIP_OK}` : ""}`}
                           >
                             {isCopied && <Check className="h-2.5 w-2.5" strokeWidth={2.6} aria-hidden />}
-                            {`#${id}`}
+                            {isIfc ? `IFC #${id}` : `#${id}`}
                           </button>
                         </RichTooltip>
                       );
