@@ -160,8 +160,8 @@
 - [x] **P0-3 (`R12`)**: รองรับ `CameraPose` / `PinMeters` Fallback บนปุ่ม Go to Viewpoint ของ Navisworks
 - [x] **P0-4 (`R2`)**: จัดสรร `DisplayId` กลางบน Supabase ป้องกันเลข Issue ชนกัน
 - [x] **P0-5 (`R3`)**: เปลี่ยน Merge เป็น Field-level + Server Clock Guard
-- [ ] **P1-1 (`R4`)**: ป้องกันการเปิด Dual Auto-Sync (Cloud + OneDrive) พร้อมกัน
-- [ ] **P1-2 (`R7`)**: เพิ่ม Server-side Per-Issue RBAC + ตรวจ `isSuspended` และยก `project_members` เป็น Source of Truth เดียว
+- [x] **P1-1 (`R4`)**: ป้องกันการเปิด Dual Auto-Sync (Cloud + OneDrive) พร้อมกัน
+- [x] **P1-2 (`R7`)**: เพิ่ม Server-side Per-Issue RBAC + ตรวจ `isSuspended` และยก `project_members` เป็น Source of Truth เดียว
 - [ ] **P1-3 (`R13`, `R14`, `R6`)**: ปรับ Web Camera Restore (`fov`/`up`/`sectionBox`), แยก IFC `expressId` vs Revit ID, ใช้ `clashModelMatches` ใน Focus, ผูก `OriginOffset` รายโมเดล
 - [ ] **P1-4 (`R15`, `R16`)**: จัดการ Draft/Delete Parity และรีเซ็ต Watermark หลัง Backup Restore
 - [ ] **P2-1 (`R5`, `R8`)**: ทำ R2 Content-Addressed Media + Compaction และ Poison Package Quarantine

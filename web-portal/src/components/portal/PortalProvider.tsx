@@ -1131,7 +1131,9 @@ function usePortalState(supabaseReady: boolean) {
         const bytes = await (await import('@/lib/bimsync-exporter')).exportBimsyncArchive(
           issuesToExport,
           { ...b.lastSync, packageId: crypto.randomUUID(), sourceModelName: b.lastSync?.sourceModelName || `${p.projectCode}_${b.buildingCode}`, sourceHostApp: "BIMUnifiedWebPortal" },
-          p.teamMembers,
+          // R7: Supabase project_members is the team-directory source of truth; only a Project
+          // Admin push may carry team_directory.json (the server strips it from other pushes too).
+          (authUser?.isDemo || canManageProjectMembers(authUser, p.id, projectMembers)) ? p.teamMembers : [],
           {
             isDelta,
             deletedIssueIds: Array.from(new Set([...(stagedImport?.deletedIds ?? []), ...(options?.deletedIssueIds ?? [])])),

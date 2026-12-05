@@ -386,6 +386,7 @@ namespace BIMIssueManager.AddIn.Presentation
             _toolTip.SetToolTip(_cloudSyncNowButton, Loc.Get("Tip.CloudSync.SyncNow"));
             _toolTip.SetToolTip(_cloudReviewConflictsButton, Loc.Get("Tip.CloudSync.ReviewConflicts"));
             _toolTip.SetToolTip(_cloudDisconnectButton, Loc.Get("Tip.CloudSync.Disconnect"));
+            _toolTip.SetToolTip(_channelAutoSyncCheck, Loc.Get("Tip.Channel.AutoSync"));
 
             BuildLayout();
             WireEvents();
@@ -1653,6 +1654,19 @@ namespace BIMIssueManager.AddIn.Presentation
                 return;
             }
 
+            // R4: only one auto-sync transport per model; OneDrive must switch to Manual first.
+            if (!SyncTransportPrompt.ConfirmSingleAutoSyncTransport(this, Text, _database, SyncTransportKind.Cloud, target.AutoSyncEnabled, out var switchedOneDrive))
+            {
+                return;
+            }
+
+            if (switchedOneDrive)
+            {
+                ChannelConfigChanged = true;
+                _channelAutoSyncCheck.Checked = false;
+                RefreshChannelState();
+            }
+
             var existing = GetCurrentCloudBinding();
             var sameTarget = existing != null
                 && string.Equals(existing.ApiBaseUrl, target.ApiBaseUrl, StringComparison.OrdinalIgnoreCase)
@@ -1948,6 +1962,19 @@ namespace BIMIssueManager.AddIn.Presentation
             {
                 MessageBox.Show(this, Loc.Get("Channel.FolderRequired"), Text, MessageBoxButtons.OK, MessageBoxIcon.Warning);
                 return;
+            }
+
+            // R4: only one auto-sync transport per model; Cloud Sync must switch to Manual first.
+            if (!SyncTransportPrompt.ConfirmSingleAutoSyncTransport(this, Text, _database, SyncTransportKind.OneDrive, _channelAutoSyncCheck.Checked, out var switchedCloud))
+            {
+                return;
+            }
+
+            if (switchedCloud)
+            {
+                CloudConfigChanged = true;
+                _cloudPicker.AutoSyncEnabled = false;
+                RefreshCloudState();
             }
 
             try

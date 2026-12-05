@@ -343,6 +343,13 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
                 _cloudSyncCoordinator))
             {
                 dialog.ShowDialog(FindForm());
+                if (dialog.ChannelConfigChanged)
+                {
+                    // R4: OneDrive was switched to Manual so Cloud Auto-Sync could be enabled.
+                    InitializeSyncCoordinator();
+                    ShowToast(Loc.Get("SyncTransport.SwitchedOneDriveToManualNotice"), isWarning: false);
+                }
+
                 if (dialog.CloudConfigChanged)
                 {
                     InitializeCloudSyncCoordinator();
@@ -404,6 +411,18 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
 
         private void ConnectChannelFolder(string folderPath, CoordinateSystemMode coordMode, bool autoSync)
         {
+            // R4: only one auto-sync transport per model; Cloud Sync must switch to Manual first.
+            if (!SyncTransportPrompt.ConfirmSingleAutoSyncTransport(FindForm(), Loc.Get("Revit.PaneTitle"), _database, SyncTransportKind.OneDrive, autoSync, out var switchedCloud))
+            {
+                return;
+            }
+
+            if (switchedCloud)
+            {
+                InitializeCloudSyncCoordinator();
+                ShowToast(Loc.Get("SyncTransport.SwitchedCloudToManualNotice"), isWarning: false);
+            }
+
             try
             {
                 var projectName = string.IsNullOrWhiteSpace(_modelDisplayName)
@@ -508,6 +527,17 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
                 return;
             }
 
+            // R4: a dual auto-sync left in settings downgrades OneDrive; restart it in manual mode.
+            var transportNotice = SyncTransportPrompt.EnforceOnStartup(_database);
+            if (transportNotice != null)
+            {
+                ShowToast(transportNotice, isWarning: true);
+                if (_syncCoordinator != null)
+                {
+                    InitializeSyncCoordinator();
+                }
+            }
+
             var binding = Loc.GetCurrentSettings().FindCloudSyncBinding(_database.Owner.DatabaseId, _database.ModelKeyHash);
             if (binding == null || !binding.IsConfigured)
             {
@@ -529,6 +559,7 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
                         try
                         {
                             var settings = Loc.GetCurrentSettings();
+                            SyncTransportPolicy.PreserveStoredAutoSyncMode(settings, updated);
                             settings.UpsertCloudSyncBinding(updated);
                             Loc.ApplySettings(settings, true);
                         }
@@ -610,6 +641,13 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
                 return;
             }
 
+            // R4: never run Cloud + OneDrive auto-sync together (Cloud wins; OneDrive becomes manual).
+            var transportNotice = SyncTransportPrompt.EnforceOnStartup(_database);
+            if (transportNotice != null)
+            {
+                ShowToast(transportNotice, isWarning: true);
+            }
+
             var binding = Loc.GetCurrentSettings().FindOneDriveBinding(_database.Owner.DatabaseId, _database.ModelKeyHash);
             if (binding == null || binding.ChannelId == Guid.Empty || string.IsNullOrWhiteSpace(binding.FolderPath))
             {
@@ -631,6 +669,7 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
                     try
                     {
                         var s = Loc.GetCurrentSettings();
+                        SyncTransportPolicy.PreserveStoredAutoSyncMode(s, updated);
                         s.UpsertOneDriveBinding(updated);
                         Loc.ApplySettings(s, true);
                     }

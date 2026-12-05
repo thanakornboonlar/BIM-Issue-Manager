@@ -6778,3 +6778,269 @@ test("R3 legacy records without timelines fall back to last-writer-wins and keep
   assert.equal(reversed.title, "New", "an older legacy record does not overwrite");
   assert.equal(reversed.updatedAtUtc, "2026-12-05T09:30:00.000Z");
 });
+
+// ---------------- R7: server-side Cloud Sync RBAC + project suspension ----------------
+const cloudSyncRbac = loadTsModule("src/lib/cloud-sync-rbac.ts", { "./issue-permissions": issuePermissions, "./types": {} });
+const r7Tokens = issuePermissions.buildUserIdentityTokens({ displayName: "Karn", email: "karn@example.com" });
+const r7Ids = {
+  assigned: "a7a7a7a7-0000-4000-8000-000000000001",
+  watched: "a7a7a7a7-0000-4000-8000-000000000002",
+  other: "a7a7a7a7-0000-4000-8000-000000000003",
+  fresh: "a7a7a7a7-0000-4000-8000-000000000004",
+};
+const r7Image = (id, imageRole = "Before") => ({ id, imageRole, displayOrder: 0, createdAtUtc: "2026-12-01T00:00:00.000Z", fileName: `${id}.png` });
+function r7Snapshot() {
+  return [
+    round2Issue(r7Ids.assigned, "ISSUE-001", { assignee: "Karn", watchers: ["Mali"], images: [r7Image("img-a")] }),
+    round2Issue(r7Ids.watched, "ISSUE-002", { assignee: "Somchai", watchers: ["Mali", "Karn"], images: [r7Image("img-w")],
+      dueDate: "2026-12-20", timeline: [{ id: "tl-w-1", kind: "Created", category: "CREATED", actor: "Somchai", occurredAtUtc: "2026-12-01T00:00:00.000Z" }] }),
+    round2Issue(r7Ids.other, "ISSUE-003", { assignee: "Somchai", watchers: ["Mali"], pinMetersX: 12.5 }),
+  ];
+}
+const r7Edit = (issue, fields) => ({ ...structuredClone(issue), updatedAtUtc: "2026-12-06T08:00:00.000Z", updatedBy: "Karn", ...fields });
+const r7Comment = (id) => ({ id, kind: "CommentAdded", category: "COMMENT", actor: "Karn", occurredAtUtc: "2026-12-06T08:00:00.000Z", commentBody: "Checked on site" });
+const r7Validate = (issues, opts = {}) => cloudSyncRbac.validateSyncPackageMutationsRbac({
+  parsed: { issues, deletedIssueIds: opts.deleted ?? [], teamMembers: opts.teamMembers ?? [] },
+  existingIssues: opts.existing ?? r7Snapshot(), actorTokens: opts.tokens ?? r7Tokens, isAdmin: Boolean(opts.isAdmin),
+});
+
+test("R7 admin package may create, update, delete issues and merge the team directory", () => {
+  const [assigned, watched, other] = r7Snapshot();
+  const res = r7Validate([
+    r7Edit(other, { status: "Closed", title: "Renamed", assignee: "Mali", watchers: [] }),
+    round2Issue(r7Ids.fresh, "ISSUE-004"),
+  ], { isAdmin: true, deleted: [assigned.id, watched.id], teamMembers: [{ displayName: "New Admin", isAdmin: true }] });
+  assert.deepEqual(res, { ok: true, allowTeamDirectoryMerge: true });
+});
+
+test("R7 issue Assignee may change status, assignee, watchers, comments and media but never merges the team directory", () => {
+  const [assigned] = r7Snapshot();
+  const res = r7Validate([
+    r7Edit(assigned, {
+      status: "InProgress", assignee: "Somchai", watchers: ["Mali", "Karn"], priority: "High",
+      timeline: [r7Comment("tl-a-1")], images: [r7Image("img-a"), r7Image("img-a-after", "After")],
+    }),
+    round2Issue(r7Ids.fresh, "ISSUE-004", { createdBy: "Karn" }),
+  ], { teamMembers: [{ displayName: "Karn", isAdmin: true }] });
+  assert.deepEqual(res, { ok: true, allowTeamDirectoryMerge: false });
+});
+
+test("R7 issue Watcher may add comments, After photos and image roles but not status, assignee, watchers or title", () => {
+  const [, watched] = r7Snapshot();
+  const allowed = r7Validate([r7Edit(watched, {
+    timeline: [r7Comment("tl-w-2"), { id: "tl-w-3", kind: "Updated", category: "MEDIA", actor: "Karn", occurredAtUtc: "2026-12-06T08:00:00.000Z", fieldName: "Images" }, ...watched.timeline],
+    images: [r7Image("img-w", "After"), r7Image("img-w-after", "After")],
+  })]);
+  assert.deepEqual(allowed, { ok: true, allowTeamDirectoryMerge: false });
+
+  for (const [label, fields] of [
+    ["status", { status: "Closed" }],
+    ["assignee", { assignee: "Karn" }],
+    ["watchers", { watchers: ["Mali", "Karn", "Somchai"] }],
+    ["title", { title: "Watcher rename" }],
+    ["status history", { timeline: [{ id: "tl-w-9", kind: "StatusChanged", category: "STATUS", actor: "Karn", occurredAtUtc: "2026-12-06T08:00:00.000Z", previousValue: "Open", newValue: "Closed" }] }],
+  ]) {
+    const res = r7Validate([r7Edit(watched, fields)]);
+    assert.equal(res.ok, false, label);
+    assert.equal(res.status, 403, label);
+    assert.deepEqual(res.violatedIssueIds, [r7Ids.watched], label);
+    assert.match(res.error, /ISSUE-002/, label);
+  }
+});
+
+test("R7 non-participant is rejected on someone else's issue but unchanged full-snapshot copies pass", () => {
+  const snapshot = r7Snapshot();
+  const [, , other] = snapshot;
+  for (const fields of [{ status: "Closed" }, { timeline: [r7Comment("tl-o-1")] }, { images: [r7Image("img-o")] }, { pinMetersX: 14 }]) {
+    const res = r7Validate([r7Edit(other, fields)]);
+    assert.equal(res.ok, false, JSON.stringify(fields));
+    assert.equal(res.status, 403);
+    assert.deepEqual(res.violatedIssueIds, [r7Ids.other]);
+    assert.equal(res.violations[0].role, "None");
+  }
+
+  // A full snapshot re-sends everybody's issues with harmless representation differences.
+  const fullSnapshot = snapshot.map((issue) => ({
+    ...structuredClone(issue),
+    displayId: issue.displayId.replace("ISSUE-", "ISS-"),
+    updatedAtUtc: "2026-12-06T09:00:00.000Z",
+    title: ` ${issue.title} `,
+    watchers: [...issue.watchers].reverse().map((w) => w.toUpperCase()),
+    dueDate: issue.dueDate ? `${issue.dueDate}T00:00:00` : undefined,
+    pinMetersX: issue.pinMetersX === undefined ? undefined : issue.pinMetersX + 0.00001,
+    customFieldValues: {},
+  }));
+  assert.deepEqual(r7Validate(fullSnapshot), { ok: true, allowTeamDirectoryMerge: false });
+
+  // A strictly older stale copy cannot win the snapshot merge, so it is not a mutation...
+  const stale = { ...structuredClone(other), status: "Open", priority: "Low", updatedAtUtc: "2026-11-30T00:00:00.000Z" };
+  assert.deepEqual(r7Validate([stale], { existing: [{ ...other, status: "InProgress" }] }), { ok: true, allowTeamDirectoryMerge: false });
+  // ...but an equal timestamp may win the tie and is evaluated.
+  assert.equal(r7Validate([{ ...stale, updatedAtUtc: other.updatedAtUtc }], { existing: [{ ...other, status: "InProgress" }] }).status, 403);
+  // Nothing to compare against (Local Dev Store): every issue is new.
+  assert.equal(r7Validate([r7Edit(other, { status: "Closed" })], { existing: [] }).ok, true);
+});
+
+test("R7 non-admin delete of an existing issue is 403; stale tombstones and own unpublished drafts are allowed", () => {
+  const snapshot = r7Snapshot();
+  const del = r7Validate([], { deleted: [r7Ids.assigned.toUpperCase()] });
+  assert.equal(del.ok, false);
+  assert.equal(del.status, 403);
+  assert.deepEqual(del.violatedIssueIds, [r7Ids.assigned]);
+  assert.equal(del.violations[0].reason, "delete");
+
+  assert.deepEqual(r7Validate([], { deleted: ["dead0000-0000-4000-8000-000000000000"] }), { ok: true, allowTeamDirectoryMerge: false });
+  const draft = round2Issue(r7Ids.fresh, "ISSUE-004", { isPublished: false, createdBy: "Karn" });
+  assert.deepEqual(r7Validate([], { existing: [...snapshot, draft], deleted: [draft.id] }), { ok: true, allowTeamDirectoryMerge: false });
+  const othersDraft = { ...draft, createdBy: "Somchai" };
+  assert.equal(r7Validate([], { existing: [...snapshot, othersDraft], deleted: [draft.id] }).status, 403);
+});
+
+test("R7 push guard parses the package: 403 before acceptance, team_directory.json stripped for non-admins", async () => {
+  const JSZip = require("jszip");
+  const guardModule = loadTsModule("src/lib/cloud-sync-push-guard.ts", {
+    "./bimsync-parser": bimsyncParser,
+    "./cloud-issues-store": { getSnapshotStateForRbac: async () => { throw new Error("deps.loadSnapshot expected"); } },
+    "./cloud-sync-rbac": cloudSyncRbac,
+    "./issue-permissions": issuePermissions,
+    "./r2-storage": r2Storage,
+    "./types": {},
+  });
+  const team = [{ displayName: "Karn", email: "karn@example.com", role: "Modeler", department: "", disciplineCode: "MEP", isAdmin: true }];
+  const baseline = await bimsyncParser.parseBimsyncArchive(await bimsyncExporter.exportBimsyncArchive(r7Snapshot(), {}, []), [], [], false);
+  const loadSnapshot = async () => ({ issues: baseline.issues, teamMembers: [] });
+  const scope = { projectId: "prj-r7", buildingId: "bld-r7" };
+  const actor = { displayName: "Karn", email: "karn@example.com" };
+  const toBase64 = (bytes) => Buffer.from(bytes).toString("base64");
+
+  const [, watched] = r7Snapshot();
+  const commentPkg = await bimsyncExporter.exportBimsyncArchive(
+    [r7Edit(watched, { timeline: [r7Comment("tl-w-2"), ...watched.timeline] })], {}, team, { isDelta: true });
+  const ok = await guardModule.enforceSyncPushRbac(
+    { ...scope, isAdmin: false, actor, storageProvider: "inline", packageBase64: toBase64(commentPkg) }, { loadSnapshot });
+  assert.equal(ok.ok, true);
+  assert.equal(ok.strippedTeamDirectory, true);
+  const sanitized = await JSZip.loadAsync(Buffer.from(ok.packageBase64, "base64"));
+  assert.equal(sanitized.file("team_directory.json"), null, "non-admin team directory removed");
+  assert.ok(sanitized.file("sync-manifest.xml"));
+  assert.equal(ok.byteSize, Buffer.from(ok.packageBase64, "base64").byteLength);
+
+  const statusPkg = await bimsyncExporter.exportBimsyncArchive([r7Edit(watched, { status: "Closed" })], {}, [], { isDelta: true });
+  const denied = await guardModule.enforceSyncPushRbac(
+    { ...scope, isAdmin: false, actor, storageProvider: "inline", packageBase64: toBase64(statusPkg) }, { loadSnapshot });
+  assert.equal(denied.ok, false);
+  assert.equal(denied.status, 403);
+  assert.deepEqual(denied.violatedIssueIds, [r7Ids.watched]);
+
+  // R2: the sanitized object is written back to the same key; admins skip the download entirely.
+  let written = null;
+  const r2 = await guardModule.enforceSyncPushRbac(
+    { ...scope, isAdmin: false, actor, storageProvider: "r2", storageKey: "bimsync/prj-r7/bld-r7/x.bimsync" },
+    { loadSnapshot, readR2Bytes: async () => commentPkg, writeR2Bytes: async (key, bytes) => { written = { key, bytes }; return true; } });
+  assert.equal(r2.ok, true);
+  assert.equal(written.key, "bimsync/prj-r7/bld-r7/x.bimsync");
+  assert.equal((await JSZip.loadAsync(written.bytes)).file("team_directory.json"), null);
+  const admin = await guardModule.enforceSyncPushRbac(
+    { ...scope, isAdmin: true, actor, storageProvider: "r2", storageKey: "k" },
+    { readR2Bytes: async () => { throw new Error("admin pushes are not downloaded"); } });
+  assert.deepEqual(admin, { ok: true, strippedTeamDirectory: false });
+
+  const unreadable = await guardModule.enforceSyncPushRbac(
+    { ...scope, isAdmin: false, actor, storageProvider: "r2", storageKey: "k" }, { loadSnapshot, readR2Bytes: async () => null });
+  assert.equal(unreadable.ok, false);
+  assert.equal(unreadable.status, 503);
+  const noSnapshot = await guardModule.enforceSyncPushRbac(
+    { ...scope, isAdmin: false, actor, storageProvider: "inline", packageBase64: toBase64(commentPkg) }, { loadSnapshot: async () => null });
+  assert.equal(noSnapshot.status, 503);
+});
+
+test("R7 suspended project members are excluded from the projected team directory", () => {
+  const members = [
+    { displayName: "Karn", email: "karn@example.com" },
+    { displayName: "Mali", email: "" },
+    { displayName: "Somchai", email: "somchai@example.com" },
+  ];
+  assert.deepEqual(
+    cloudIssuesStore.excludeSuspendedTeamMembers(members, [{ email: "KARN@example.com", display_name: "" }, { email: null, display_name: "mali" }]),
+    [{ displayName: "Somchai", email: "somchai@example.com" }]);
+  assert.equal(cloudIssuesStore.excludeSuspendedTeamMembers(members, []), members);
+});
+
+test("R7 project-level is_suspended member is blocked with 403 on Desktop Cloud Sync auth", async () => {
+  const headers = { get: (name) => (name.toLowerCase() === "x-bim-desktop-token" ? "bim_desk_suspended" : null) };
+  const profile = (userPatch) => ({
+    tokenId: "t-susp", expiresAtUtc: new Date(Date.now() + 60_000).toISOString(),
+    user: { id: "u-susp", email: "karn@example.com", displayName: "Karn", provider: "google", providerLabel: "Google / Gmail",
+      isSuperAdmin: false, isLockedOwner: false, projectRoles: [{ projectId: "prj-2", role: "Assignee" }], ...userPatch },
+  });
+
+  // Supabase path: suspended memberships are listed separately from projectRoles.
+  const supabaseSuspended = profile({ suspendedProjectIds: ["prj-1"] });
+  for (const minRole of ["member", "writer"]) {
+    const res = await desktopAuthStore.authenticateDesktopSyncRequest({ headers }, { projectId: "prj-1", minRole, verifyDesktopTokenFn: async () => supabaseSuspended });
+    assert.equal(res.ok, false, minRole);
+    assert.equal(res.status, 403, minRole);
+    assert.match(res.error, /suspended/i);
+  }
+  // Same account still syncs a project where it is not suspended.
+  assert.equal((await desktopAuthStore.authenticateDesktopSyncRequest({ headers }, { projectId: "prj-2", minRole: "writer", verifyDesktopTokenFn: async () => supabaseSuspended })).ok, true);
+
+  // Local Dev rows flag suspension inline on the role entry.
+  const inlineSuspended = profile({ projectRoles: [{ projectId: "prj-1", role: "TeamAdmin", isSuspended: true }] });
+  const inline = await desktopAuthStore.authenticateDesktopSyncRequest({ headers }, { projectId: "prj-1", minRole: "member", verifyDesktopTokenFn: async () => inlineSuspended });
+  assert.equal(inline.status, 403);
+  assert.match(inline.error, /suspended/i);
+  assert.equal(desktopAuthStore.isDesktopProjectSuspended(inlineSuspended.user, "prj-1"), true);
+  assert.equal(desktopAuthStore.isDesktopProjectSuspended(supabaseSuspended.user, "prj-2"), false);
+
+  // The shared Desktop Cloud Sync gate (ping / pull / push / presign) returns the same 403.
+  const authz = await cloudSyncDesktopAuth.authorizeDesktopCloudSync({ headers }, {
+    projectId: "prj-1", buildingId: "bld-1", minRole: "member",
+    options: { verifyDesktopTokenFn: async () => supabaseSuspended },
+  });
+  assert.equal(authz.ok, false);
+  assert.equal(authz.status, 403);
+  assert.match(authz.error, /suspended/i);
+});
+
+test("R7 snapshot projection drops suspended project_members from a bundled team directory", async () => {
+  const directory = JSON.stringify({ Members: [
+    { DisplayName: "Karn", Email: "karn@example.com", IsAdmin: false },
+    { DisplayName: "Somchai", Email: "somchai@example.com", IsAdmin: true },
+  ] });
+  const bytes = await projectionArchive(`<Issue id="${projectionIssueId}"><Title>Clash</Title><Status>Open</Status></Issue>`,
+    [["team_directory.json", Buffer.from(directory)]]);
+  const pkg = { package_id: "pkg-dir", projection_cursor: 1, created_at_utc: "2026-11-10T00:00:00Z", storage_provider: "inline",
+    package_base64: Buffer.from(bytes).toString("base64") };
+  let snapshot = null;
+  const memberQueries = [];
+  const svc = {
+    from(table) {
+      let fields;
+      const filters = new Map();
+      const q = {
+        select(value) { fields = value; return q; }, eq(k, v) { filters.set(k, v); return q; },
+        gt() { return q; }, order() { return q; }, limit() { return q; }, abortSignal() { return q; },
+        async maybeSingle() {
+          if (table === "buildings") return { data: { id: projectionScope.buildingId } };
+          if (table === "cloud_building_issue_snapshots") return { data: snapshot };
+          return { data: pkg };
+        },
+        then(resolve) {
+          if (table === "project_members") {
+            memberQueries.push(Object.fromEntries(filters));
+            return Promise.resolve({ data: [{ email: "karn@example.com", display_name: "Karn" }] }).then(resolve);
+          }
+          return Promise.resolve({ data: snapshot ? [] : [pkg] }).then(resolve);
+        },
+      };
+      return q;
+    },
+    rpc(_name, { payload }) {
+      return { async abortSignal() { snapshot = payload; return { data: true }; } };
+    },
+  };
+  const result = await cloudIssuesStore.getBuildingIssueSnapshot(projectionScope, { client: svc });
+  assert.deepEqual(result.teamMembers.map((m) => m.displayName), ["Somchai"]);
+  assert.deepEqual(memberQueries, [{ project_id: projectionScope.projectId, is_suspended: true }]);
+});

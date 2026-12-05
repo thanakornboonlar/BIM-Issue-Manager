@@ -33,6 +33,8 @@ export class DesktopAuthError extends Error {
 export interface DesktopProjectRoleSummary {
   projectId: string;
   role: ProjectRole;
+  /** R7: project-level `project_members.is_suspended` (Local Dev rows may carry it inline). */
+  isSuspended?: boolean;
 }
 
 export interface DesktopAuthUserProfile {
@@ -44,6 +46,11 @@ export interface DesktopAuthUserProfile {
   isSuperAdmin: boolean;
   isLockedOwner: boolean;
   projectRoles: DesktopProjectRoleSummary[];
+  /**
+   * R7: projects where this member is suspended (`project_members.is_suspended`). Suspended
+   * memberships are excluded from `projectRoles`; this list lets Cloud Sync answer an explicit 403.
+   */
+  suspendedProjectIds?: string[];
 }
 
 export interface DesktopSessionPreview {
@@ -798,7 +805,10 @@ export async function verifyDesktopToken(
         providerLabel: providerMeta.providerLabel,
         isSuperAdmin,
         isLockedOwner,
-        projectRoles: row.project_roles ?? [],
+        projectRoles: (row.project_roles ?? []).filter((r) => !r.isSuspended),
+        suspendedProjectIds: (row.project_roles ?? [])
+          .filter((r) => r.isSuspended)
+          .map((r) => r.projectId),
       },
     };
   }
@@ -906,6 +916,9 @@ export async function verifyDesktopToken(
           projectId: String(m.project_id),
           role: m.role,
         })),
+      suspendedProjectIds: resolved.data.memberships
+        .filter((m) => m.is_suspended)
+        .map((m) => String(m.project_id)),
     },
   };
 }
@@ -938,6 +951,19 @@ export async function revokeDesktopToken(rawToken: string): Promise<boolean> {
   }
 
   return Boolean(data && data.length > 0);
+}
+
+/** R7: true when the Desktop user's membership in `projectId` is suspended at project level. */
+export function isDesktopProjectSuspended(
+  user: Pick<DesktopAuthUserProfile, "projectRoles" | "suspendedProjectIds">,
+  projectId: string
+): boolean {
+  const id = (projectId || "").trim();
+  if (!id) return false;
+  return (
+    (user.suspendedProjectIds ?? []).includes(id) ||
+    user.projectRoles.some((r) => r.projectId === id && Boolean(r.isSuspended))
+  );
 }
 
 export type DesktopSyncAuthResult =
@@ -996,9 +1022,24 @@ export async function authenticateDesktopSyncRequest(
   }
 
   const cleanProjectId = (opts.projectId || "").trim();
+  if (
+    cleanProjectId &&
+    !verified.user.isSuperAdmin &&
+    isDesktopProjectSuspended(verified.user, cleanProjectId)
+  ) {
+    // R7: explicit, consistent 403 for project-level suspension on every Desktop sync endpoint
+    // (ping / pull / push / presign) instead of the generic "no access" fallback.
+    return {
+      ok: false,
+      status: 403,
+      error:
+        "Your access to this project has been suspended by a Project Admin. Cloud Sync is blocked until your membership is restored.",
+    };
+  }
   const projectRole =
-    verified.user.projectRoles.find((r) => r.projectId === cleanProjectId)
-      ?.role ?? null;
+    verified.user.projectRoles.find(
+      (r) => r.projectId === cleanProjectId && !r.isSuspended
+    )?.role ?? null;
 
   if (
     !hasRequiredProjectRole(

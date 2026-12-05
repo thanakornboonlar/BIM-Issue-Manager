@@ -153,6 +153,7 @@ export async function getBuildingIssueSnapshot(
     let packageId = rebuild ? "" : current?.watermark_package_id ?? "";
     let watermarkTime = rebuild ? null : current?.watermark_created_utc ?? null;
     let packages = queue as PackageRow[];
+    let teamDirectoryChanged = false;
     while (packages.length) {
       const parsed = await mapWithConcurrency(packages, 4, async (pkg) => {
         const bytes = await readPackageBytes(svc, scope, pkg, signal);
@@ -172,7 +173,10 @@ export async function getBuildingIssueSnapshot(
         for (const id of result.deletedIssueIds) tombstones.add(id.toLowerCase());
         // R3: the server receive time bounds client clocks; R2 keeps display ids canonical.
         issues = mergeProjectedIssues(issues, result.issues, Array.from(tombstones), { serverReceivedAtUtc: pkg.created_at_utc });
-        if (result.teamMembers.length) teamMembers = result.teamMembers;
+        if (result.teamMembers.length) {
+          teamMembers = result.teamMembers;
+          teamDirectoryChanged = true;
+        }
 
         cursor = pkg.projection_cursor;
         packageId = pkg.package_id;
@@ -185,6 +189,11 @@ export async function getBuildingIssueSnapshot(
         .order("projection_cursor", { ascending: true }).limit(PACKAGE_BATCH).abortSignal(signal);
       if (next.error) throw new Error("Could not continue rebuilding the issue snapshot.");
       packages = next.data;
+    }
+
+    // R7: project_members is the team-directory source of truth; suspended members never project.
+    if (teamDirectoryChanged) {
+      teamMembers = excludeSuspendedTeamMembers(teamMembers, await listSuspendedProjectMembers(svc, scope.projectId, signal));
     }
 
     const snapshot: SnapshotRow = {
@@ -211,6 +220,64 @@ export async function getBuildingIssueSnapshot(
       return options.omitMediaUrls ? { unchanged: true, revision: snapshot.revision, serverTimeUtc: new Date().toISOString() } :
         toPayload(snapshot, scope, options.mediaValidUntil);
     }
+  }
+}
+
+/**
+ * R7: drops team-directory rows for members suspended in Supabase `project_members` (the team
+ * directory source of truth) so a stale `.bimsync` directory cannot re-surface them as assignable.
+ */
+export function excludeSuspendedTeamMembers<T extends { displayName?: string; email?: string }>(
+  members: T[],
+  suspended: { email?: string | null; display_name?: string | null }[]
+): T[] {
+  if (!suspended.length) return members;
+  const emails = new Set(suspended.map((s) => String(s.email ?? "").trim().toLowerCase()).filter(Boolean));
+  const names = new Set(suspended.map((s) => String(s.display_name ?? "").trim().toLowerCase()).filter(Boolean));
+  return members.filter((m) => {
+    const email = String(m.email ?? "").trim().toLowerCase();
+    if (email) return !emails.has(email);
+    return !names.has(String(m.displayName ?? "").trim().toLowerCase());
+  });
+}
+
+async function listSuspendedProjectMembers(svc: SupabaseClient, projectId: string, signal: AbortSignal):
+  Promise<{ email?: string | null; display_name?: string | null }[]> {
+  try {
+    const { data, error } = await svc.from("project_members").select("email,display_name")
+      .eq("project_id", projectId).eq("is_suspended", true).abortSignal(signal);
+    return error || !Array.isArray(data) ? [] : data;
+  } catch {
+    return []; // Older schemas without is_suspended / display_name keep the bundled directory.
+  }
+}
+
+/**
+ * R7: committed issues + team directory used to RBAC-validate an incoming package. Catches the
+ * projection up first so a just-pushed reassignment is honoured. `{ issues: [] }` when Supabase /
+ * the snapshot schema is unavailable (Local Dev Store); `null` on a transient read failure.
+ */
+export async function getSnapshotStateForRbac(scope: BuildingScope):
+  Promise<{ issues: BimIssueModel[]; teamMembers: TeamMemberModel[] } | null> {
+  const svc = createServiceSupabase();
+  if (!svc || !isIssueWorkspaceId(scope.projectId) || !isIssueWorkspaceId(scope.buildingId)) return { issues: [], teamMembers: [] };
+  try {
+    const result = await getBuildingIssueSnapshot(scope, { client: svc, signal: AbortSignal.timeout(8000) });
+    if ("issues" in result) return { issues: result.issues, teamMembers: result.teamMembers ?? [] };
+    if ("fallbackToLegacyPull" in result || "notFound" in result) return { issues: [], teamMembers: [] };
+  } catch {
+    // Projection busy or timed out: validate against the last committed snapshot instead.
+  }
+  try {
+    const { data, error } = await svc.from(SNAPSHOTS).select("issues_json,team_members_json")
+      .eq("project_id", scope.projectId).eq("building_id", scope.buildingId)
+      .abortSignal(AbortSignal.timeout(4000)).maybeSingle();
+    if (isMissingIssueSnapshotSchema(error)) return { issues: [], teamMembers: [] };
+    if (error) return null;
+    const row = data as { issues_json?: BimIssueModel[] | null; team_members_json?: TeamMemberModel[] | null } | null;
+    return { issues: Array.isArray(row?.issues_json) ? row.issues_json : [], teamMembers: Array.isArray(row?.team_members_json) ? row.team_members_json : [] };
+  } catch {
+    return null;
   }
 }
 

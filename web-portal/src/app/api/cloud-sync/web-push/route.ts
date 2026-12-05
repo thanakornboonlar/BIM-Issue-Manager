@@ -9,6 +9,7 @@ import {
   verifyUploadReceipt,
 } from "@/lib/r2-storage";
 import { authenticateWebRequest } from "@/lib/server-auth";
+import { enforceSyncPushRbac } from "@/lib/cloud-sync-push-guard";
 
 export const dynamic = "force-dynamic";
 
@@ -86,6 +87,24 @@ export async function POST(req: NextRequest) {
       }
     }
 
+    // R7: per-issue RBAC on the package content before it is accepted.
+    const guard = await enforceSyncPushRbac({
+      projectId,
+      buildingId,
+      isAdmin: auth.user.isSuperAdmin || auth.user.projectRole === "TeamAdmin",
+      actor: { displayName: auth.user.displayName, email: auth.user.email },
+      storageProvider,
+      packageBase64: body.packageBase64,
+      storageKey: cleanKey,
+    });
+    if (!guard.ok) {
+      return NextResponse.json(
+        { ok: false, error: guard.error, violatedIssueIds: guard.violatedIssueIds },
+        { status: guard.status }
+      );
+    }
+    if (typeof guard.byteSize === "number") verifiedByteSize = guard.byteSize;
+
     const res = await pushCloudSyncPackage({
       skipTokenCheck: true,
       projectId,
@@ -98,7 +117,7 @@ export async function POST(req: NextRequest) {
       afterCount: body.afterCount,
       summary: body.summary,
       packageId: body.packageId,
-      packageBase64: body.packageBase64 || "",
+      packageBase64: guard.packageBase64 ?? body.packageBase64 ?? "",
       storageProvider,
       storageKey: cleanKey,
       byteSize: verifiedByteSize,

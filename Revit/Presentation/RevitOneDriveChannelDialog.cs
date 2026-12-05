@@ -18,6 +18,7 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
         private readonly Label _detectedChannelLabel;
         private readonly ComboBox _coordComboBox;
         private readonly CheckBox _autoSyncCheckBox;
+        private readonly ToolTip _toolTip = new ToolTip();
         private readonly Button _connectButton;
         private readonly Button _disconnectButton;
         private readonly Button _cancelButton;
@@ -171,6 +172,10 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
                 Checked = existingBinding?.AutoSyncEnabled ?? true
             };
             optionsPanel.Controls.Add(_autoSyncCheckBox, 0, 2);
+            // R4: explain that OneDrive and Cloud auto-sync are mutually exclusive.
+            UiTheme.ConfigureRichToolTip(_toolTip);
+            _toolTip.SetToolTip(_autoSyncCheckBox, Loc.Get("Tip.Channel.AutoSync"));
+            Disposed += (sender, args) => _toolTip.Dispose();
 
             var footerPanel = new FlowLayoutPanel
             {

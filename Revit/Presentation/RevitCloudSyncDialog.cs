@@ -28,6 +28,9 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
         private readonly Button _closeButton;
 
         public bool CloudConfigChanged { get; private set; }
+
+        /// <summary>R4: the OneDrive Channel binding was switched to Manual during this dialog.</summary>
+        public bool ChannelConfigChanged { get; private set; }
         public bool DatabaseModified { get; private set; }
 
         public RevitCloudSyncDialog(
@@ -411,6 +414,17 @@ namespace BIMIssueManager.AddIn.Revit.Presentation
             if (!EnsureSignedInForCloudSync(target.ApiBaseUrl))
             {
                 return;
+            }
+
+            // R4: only one auto-sync transport per model; OneDrive must switch to Manual first.
+            if (!SyncTransportPrompt.ConfirmSingleAutoSyncTransport(this, Text, _database, SyncTransportKind.Cloud, target.AutoSyncEnabled, out var switchedOneDrive))
+            {
+                return;
+            }
+
+            if (switchedOneDrive)
+            {
+                ChannelConfigChanged = true;
             }
 
             var existing = GetCurrentCloudBinding();

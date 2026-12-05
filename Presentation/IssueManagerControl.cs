@@ -6623,6 +6623,9 @@ namespace BIMIssueManager.AddIn.Presentation
                 return;
             }
 
+            // R4: never run Cloud + OneDrive auto-sync together (Cloud wins; OneDrive becomes manual).
+            ShowSyncTransportNotice(SyncTransportPrompt.EnforceOnStartup(_database));
+
             var binding = Loc.GetCurrentSettings().FindOneDriveBinding(_database.Owner.DatabaseId, _database.ModelKeyHash);
             if (binding == null || binding.ChannelId == Guid.Empty || string.IsNullOrWhiteSpace(binding.FolderPath))
             {
@@ -6643,6 +6646,7 @@ namespace BIMIssueManager.AddIn.Presentation
                     lock (_oneDriveBindingSaveGate)
                     {
                         var settings = Loc.GetCurrentSettings();
+                        SyncTransportPolicy.PreserveStoredAutoSyncMode(settings, updated);
                         settings.UpsertOneDriveBinding(updated);
                         Loc.ApplySettings(settings, true);
                     }
@@ -6711,6 +6715,17 @@ namespace BIMIssueManager.AddIn.Presentation
                 return;
             }
 
+            // R4: a dual auto-sync left in settings downgrades OneDrive; restart it in manual mode.
+            var transportNotice = SyncTransportPrompt.EnforceOnStartup(_database);
+            if (transportNotice != null)
+            {
+                ShowSyncTransportNotice(transportNotice);
+                if (_oneDriveSyncCoordinator != null)
+                {
+                    ConfigureOneDriveAutoSync();
+                }
+            }
+
             var binding = Loc.GetCurrentSettings().FindCloudSyncBinding(_database.Owner.DatabaseId, _database.ModelKeyHash);
             if (binding == null || !binding.IsConfigured)
             {
@@ -6728,6 +6743,7 @@ namespace BIMIssueManager.AddIn.Presentation
                     lock (_cloudBindingSaveGate)
                     {
                         var settings = Loc.GetCurrentSettings();
+                        SyncTransportPolicy.PreserveStoredAutoSyncMode(settings, updated);
                         settings.UpsertCloudSyncBinding(updated);
                         Loc.ApplySettings(settings, true);
                     }
@@ -6752,6 +6768,15 @@ namespace BIMIssueManager.AddIn.Presentation
             }
 
             UpdateCloudConflictBadge(null);
+        }
+
+        /// <summary>R4: non-blocking notice when only one auto-sync transport was kept running.</summary>
+        private void ShowSyncTransportNotice(string notice)
+        {
+            if (!string.IsNullOrWhiteSpace(notice) && _statusInfoLabel != null && !IsControlDisposingOrDisposed())
+            {
+                _statusInfoLabel.Text = notice;
+            }
         }
 
         private void OnCloudStatusChanged(object sender, ChannelSyncSnapshot snapshot)

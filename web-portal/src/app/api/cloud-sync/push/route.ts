@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { authorizeDesktopCloudSync } from "@/lib/cloud-sync-desktop-auth";
 import { getCanonicalDisplayIds, projectPackageIntoBuildingSnapshot } from "@/lib/cloud-issues-store";
+import { enforceSyncPushRbac } from "@/lib/cloud-sync-push-guard";
 import {
   CloudStoreError,
   pushCloudSyncPackage,
@@ -85,6 +86,24 @@ export async function POST(req: NextRequest) {
       }
     }
 
+    // R7: per-issue RBAC on the package content before it is accepted.
+    const guard = await enforceSyncPushRbac({
+      projectId,
+      buildingId,
+      isAdmin: authz.effectiveRole === "SuperAdmin" || authz.effectiveRole === "TeamAdmin",
+      actor: { displayName: authz.user.displayName, email: authz.user.email },
+      storageProvider,
+      packageBase64: body.packageBase64,
+      storageKey: cleanKey,
+    });
+    if (!guard.ok) {
+      return NextResponse.json(
+        { error: guard.error, violatedIssueIds: guard.violatedIssueIds },
+        { status: guard.status }
+      );
+    }
+    if (typeof guard.byteSize === "number") verifiedByteSize = guard.byteSize;
+
     const sourceClient: "navisworks" | "revit" =
       body.sourceClient === "revit" ||
       (body.sourceClient !== "navisworks" && /revit/i.test(body.sourceHostApp || ""))
@@ -105,7 +124,7 @@ export async function POST(req: NextRequest) {
       afterCount: body.afterCount,
       summary: body.summary,
       packageId: body.packageId,
-      packageBase64: body.packageBase64 || "",
+      packageBase64: guard.packageBase64 ?? body.packageBase64 ?? "",
       storageProvider,
       storageKey: cleanKey,
       byteSize: verifiedByteSize,
