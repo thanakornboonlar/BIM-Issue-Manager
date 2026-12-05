@@ -10,6 +10,7 @@ import type { ProjectMemberRecord } from "@/lib/auth-rbac";
 import { clashGuard } from "@/lib/clash-dedup";
 import type { BimIssueModel } from "@/lib/types";
 import { issueMediaSource } from "@/lib/issue-media-client";
+import { IssueMediaImage } from "@/components/ui/IssueMediaImage";
 import {
   ArrowDown, ArrowUp,
   Check, ChevronLeft,
@@ -1486,6 +1487,7 @@ export function Building3dWorkspace({ isActive }: { isActive: boolean }) {
                             onDeleteImage={(imgId) => canAttachReply && handleDeleteImage(selectedIssue.id, imgId)}
                             onApproveClose={() => canChangeStatus && handleApproveClose(selectedIssue.id)}
                             lang={lang}
+                            accessToken={isReadOnly ? null : authAccessToken}
                           />
 
                           <ActivityTimeline
@@ -1687,8 +1689,9 @@ export function Building3dWorkspace({ isActive }: { isActive: boolean }) {
                 </div>
 
                 <div className="relative flex flex-1 items-center justify-center bg-slate-900/95 p-4">
-                  {/* eslint-disable-next-line @next/next/no-img-element */}
-                  <img
+                  <IssueMediaImage
+                    lang={lang}
+                    accessToken={isReadOnly ? null : authAccessToken}
                     src={issueMediaSource(curImg)}
                     alt={curImg.caption || `${galIssue.displayId} ${curImg.imageRole}`}
                     className="max-h-[68vh] w-auto max-w-full rounded object-contain shadow-lg"

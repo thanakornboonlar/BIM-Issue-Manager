@@ -1728,6 +1728,7 @@ namespace BIMIssueManager.AddIn.Presentation
             try
             {
                 var ping = CloudSyncClient.Ping(target.ApiBaseUrl, target.ProjectId, target.BuildingId, target.Token);
+                _cloudPicker.ApplyClientHandshake(ping);
                 if (!ping.Ok)
                 {
                     MessageBox.Show(

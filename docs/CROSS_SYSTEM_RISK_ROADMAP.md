@@ -165,7 +165,7 @@
 - [x] **P1-3 (`R13`, `R14`, `R6`)**: ปรับ Web Camera Restore (`fov`/`up`/`sectionBox`), แยก IFC `expressId` vs Revit ID, ใช้ `clashModelMatches` ใน Focus, ผูก `OriginOffset` รายโมเดล
 - [x] **P1-4 (`R15`, `R16`)**: จัดการ Draft/Delete Parity และรีเซ็ต Watermark หลัง Backup Restore
 - [x] **P2-1 (`R5`, `R8`)**: ทำ R2 Content-Addressed Media + Compaction และ Poison Package Quarantine
-- [ ] **P2-2 (`R9`, `R10`)**: ย้ายสู่ Relational Tables + Supabase Realtime + Client Version Handshake
+- [x] **P2-2 (`R9`, `R10`)**: ย้ายสู่ Relational Tables + Supabase Realtime + Client Version Handshake
 
 ---
 

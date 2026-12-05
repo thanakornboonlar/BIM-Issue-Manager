@@ -1,6 +1,7 @@
 "use client";
 import { RichTooltip } from "@/components/ui/RichTooltip";
 import { mergeSourceHistory } from "@/lib/issue-snapshot-merge";
+import { subscribeBuildingSnapshotRealtime } from "@/lib/cloud-realtime-sync";
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { DEFAULT_ORIGIN_OFFSET } from "@/lib/coord-3d";
@@ -191,7 +192,7 @@ function usePortalState(supabaseReady: boolean) {
   const [cloudSyncBusy, setCloudSyncBusy] = useState(false);
   const seenCloudPackageIdsRef = useRef<Set<string>>(new Set());
   const lastPullUtcByBuildingRef = useRef<Map<string, string>>(new Map());
-  const cloudPullInFlightSetRef = useRef<Set<string>>(new Set());
+  const cloudPullInFlightRef = useRef(new Map<string, Promise<void>>());
   const issueCacheLoadsRef = useRef(new Map<string, Promise<CachedBuildingIssuesRecord | null>>());
   const issueRevisionsRef = useRef(new Map<string, { revision: number; mediaExpiresAtUtc: string }>());
   const pendingIssueEditsRef = useRef(new Map<string, Map<string, PendingIssueEdit>>());
@@ -1003,7 +1004,7 @@ function usePortalState(supabaseReady: boolean) {
     let bytes: Uint8Array;
     try {
       bytes = await (await import('@/lib/bimsync-exporter')).exportBimsyncArchive(
-        await hydrateIssueMediaDataUrls(b.issues),
+        await hydrateIssueMediaDataUrls(b.issues, { accessToken: isReadOnly ? null : authAccessTokenRef.current }),
         b.lastSync ?? { sourceModelName: `${p.projectCode}_${b.buildingCode}`, sourceHostApp: "BIMUnifiedWebPortal" },
         p.teamMembers
       );
@@ -1141,10 +1142,10 @@ function usePortalState(supabaseReady: boolean) {
       try {
         let issuesToExport = editedIssues;
         if (!isDelta) {
-          issuesToExport = await hydrateIssueMediaDataUrls(b.issues);
+          issuesToExport = await hydrateIssueMediaDataUrls(b.issues, { accessToken: authAccessTokenRef.current });
         } else if (options?.includeExistingImages) {
           const mediaIssues = editedIssues.filter((issue) => explicitIds.has(issue.id));
-          const hydrated = await hydrateIssueMediaDataUrls(mediaIssues, { imagesOnly: true });
+          const hydrated = await hydrateIssueMediaDataUrls(mediaIssues, { imagesOnly: true, accessToken: authAccessTokenRef.current });
           const hydratedById = new Map(hydrated.map((issue) => [issue.id, issue]));
           issuesToExport = editedIssues.map((issue) => hydratedById.get(issue.id) ?? issue);
         }
@@ -1519,8 +1520,9 @@ function usePortalState(supabaseReady: boolean) {
       b: BuildingWorkspace,
       { silent = false, forceFull = false }: { silent?: boolean; forceFull?: boolean } = {}
     ) => {
-      if (!p || !b || cloudPullInFlightSetRef.current.has(b.id)) return;
-      cloudPullInFlightSetRef.current.add(b.id);
+      if (!p || !b || cloudPullInFlightRef.current.has(b.id)) return;
+      let completePull!: () => void;
+      cloudPullInFlightRef.current.set(b.id, new Promise<void>((resolve) => { completePull = resolve; }));
       const accessToken = authAccessTokenRef.current;
       const cacheGeneration = issueCacheGenerationRef.current;
       const acceptedPush = acceptedIssuePushesRef.current.get(b.id);
@@ -1900,7 +1902,8 @@ function usePortalState(supabaseReady: boolean) {
         markLoad("error");
         if (!silent) setSyncError(err instanceof Error ? err.message : "Could not load issues.");
       } finally {
-        cloudPullInFlightSetRef.current.delete(b.id);
+        cloudPullInFlightRef.current.delete(b.id);
+        completePull();
         if (showedBusy) {
           setCloudSyncBusy(false);
         }
@@ -2024,9 +2027,38 @@ function usePortalState(supabaseReady: boolean) {
   }, [activeProject, activeBuilding, updateBuilding]);
 
   const pullCloudUpdatesForBuildingRef = useRef(pullCloudUpdatesForBuilding);
+  const realtimeTargetRef = useRef({ project: activeProject, building: activeBuilding });
+  realtimeTargetRef.current = { project: activeProject, building: activeBuilding };
   useEffect(() => {
     pullCloudUpdatesForBuildingRef.current = pullCloudUpdatesForBuilding;
   }, [pullCloudUpdatesForBuilding]);
+
+  const realtimeProjectId = activeProject?.id;
+  const realtimeBuildingId = activeBuilding?.id;
+  const realtimeUserId = authUser && !authUser.isDemo && !authUser.accountSuspended ? authUser.id : undefined;
+  const hasRealtimeSession = Boolean(authAccessToken);
+  useEffect(() => {
+    if (!supabaseReady || isReadOnly || !realtimeUserId || !hasRealtimeSession || !realtimeProjectId || !realtimeBuildingId) return;
+    const client = createBrowserSupabase();
+    let cancelled = false;
+    const getCurrentRevision = () => issueRevisionsRef.current.get(realtimeBuildingId)?.revision;
+    const unsubscribe = subscribeBuildingSnapshotRealtime({
+      client, projectId: realtimeProjectId, buildingId: realtimeBuildingId, getCurrentRevision,
+      onRefresh: async (revision) => {
+        let activePull = cloudPullInFlightRef.current.get(realtimeBuildingId);
+        while (activePull && !cancelled) {
+          await activePull;
+          activePull = cloudPullInFlightRef.current.get(realtimeBuildingId);
+        }
+        if (cancelled || (getCurrentRevision() ?? 0) >= revision) return;
+        const { project, building } = realtimeTargetRef.current;
+        if (project?.id === realtimeProjectId && building?.id === realtimeBuildingId) {
+          await pullCloudUpdatesForBuildingRef.current(project, building, { silent: true });
+        }
+      },
+    });
+    return () => { cancelled = true; unsubscribe(); };
+  }, [supabaseReady, isReadOnly, realtimeUserId, hasRealtimeSession, realtimeProjectId, realtimeBuildingId]);
 
   useEffect(() => {
     if (guestToken) return;

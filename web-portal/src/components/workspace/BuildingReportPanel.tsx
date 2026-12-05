@@ -13,6 +13,8 @@ export function BuildingReportPanel() {
     activeBuilding,
     issues,
     isImported,
+    isReadOnly,
+    authAccessToken,
   } = usePortal();
   const { floorId, activeFloorFilterLabel } = useBuildingWorkspace();
   if (!activeProject || !activeBuilding) return null;
@@ -31,6 +33,7 @@ export function BuildingReportPanel() {
     <ClearanceReportPanel
       key={`${activeProject.id}:${activeBuilding.id}`}
       lang={lang}
+      accessToken={isReadOnly ? null : authAccessToken}
       projectCode={`${activeProject.projectCode} / ${activeBuilding.buildingCode}`}
       projectName={`${activeProject.projectName} — ${activeBuilding.buildingName}`}
       issues={issues}

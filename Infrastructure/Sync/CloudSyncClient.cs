@@ -15,6 +15,27 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
     [DataContract]
     internal sealed class CloudPingResponseDto
     {
+        [DataMember(Name = "minSupportedClientVersion")]
+        public string MinSupportedClientVersion { get; set; }
+
+        [DataMember(Name = "latestClientVersion")]
+        public string LatestClientVersion { get; set; }
+
+        [DataMember(Name = "minSupportedSchemaVersion")]
+        public int MinSupportedSchemaVersion { get; set; }
+
+        [DataMember(Name = "latestSchemaVersion")]
+        public int LatestSchemaVersion { get; set; }
+
+        [DataMember(Name = "clientUpdateStatus")]
+        public string ClientUpdateStatus { get; set; }
+
+        [DataMember(Name = "clientUpdateMessage")]
+        public string ClientUpdateMessage { get; set; }
+
+        [DataMember(Name = "clientDownloadUrl")]
+        public string ClientDownloadUrl { get; set; }
+
         [DataMember(Name = "ok")]
         public bool Ok { get; set; }
 
@@ -673,13 +694,15 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
 
         internal static void ApplyAuth(HttpRequestMessage req, string token)
         {
+            if (req == null) return;
+            CloudClientVersionHandshake.AddHeaders(req);
             var clean = (token ?? string.Empty).Trim();
             if (!string.IsNullOrEmpty(clean))
             {
                 req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", clean);
             }
 
-            if (req?.RequestUri != null
+            if (req.RequestUri != null
                 && DesktopAuthService.TryGetActiveSessionForPortal(req.RequestUri.AbsoluteUri, out var session)
                 && !string.IsNullOrWhiteSpace(session.DesktopToken))
             {

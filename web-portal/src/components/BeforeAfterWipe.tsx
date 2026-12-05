@@ -1,8 +1,9 @@
 "use client";
 
 import { RichTooltip } from "@/components/ui/RichTooltip";
-import React, { useCallback, useEffect, useMemo, useState } from "react";
-import { ImageOff, Check, Eye, ImageIcon, MapPin, Trash2, X, ZoomIn } from "lucide-react";
+import { IssueMediaImage } from "@/components/ui/IssueMediaImage";
+import React, { useEffect, useMemo, useState } from "react";
+import { Check, Eye, ImageIcon, MapPin, Trash2, X, ZoomIn } from "lucide-react";
 import { issueMediaSource } from "@/lib/issue-media-client";
 import type { ImageRole, IssueImageEntry } from "@/lib/types";
 
@@ -17,43 +18,7 @@ interface BeforeAfterWipeProps {
   onDeleteImage?: (imageId: string) => void;
   onApproveClose: () => void;
   lang: "th" | "en";
-}
-
-function IssueSnapshotImage({ src, alt, className, onClick, lang }: {
-  src: string;
-  alt: string;
-  className: string;
-  onClick?: () => void;
-  lang: "th" | "en";
-}) {
-  const [result, setResult] = useState<{ src: string; failed: boolean }>();
-  const checkCachedImage = useCallback((image: HTMLImageElement | null) => {
-    if (image?.complete) setResult({ src, failed: image.naturalWidth === 0 });
-  }, [src]);
-  const loading = !src.startsWith("data:") && result?.src !== src;
-  if (result?.src === src && result.failed) {
-    return (
-      <div role="status" className="flex h-full w-full items-center justify-center gap-2 rounded border border-bim-line bg-bim-surfaceAlt px-2 text-center text-xs text-bim-ink2">
-        <ImageOff size={16} aria-hidden="true" />
-        {lang === "th" ? "โหลดรูปไม่สำเร็จ" : "Could not load image"}
-      </div>
-    );
-  }
-  return (
-    <div className="relative h-full w-full">
-      {loading && <div aria-hidden="true" className="absolute inset-0 bg-bim-surfaceAlt motion-safe:animate-pulse" />}
-      <img
-        ref={checkCachedImage}
-        src={src}
-        alt={alt}
-        decoding="async"
-        onLoad={() => setResult({ src, failed: false })}
-        onError={() => setResult({ src, failed: true })}
-        onClick={onClick}
-        className={`${className} ${loading ? "opacity-0" : ""}`}
-      />
-    </div>
-  );
+  accessToken?: string | null;
 }
 
 export function BeforeAfterWipe({
@@ -67,6 +32,7 @@ export function BeforeAfterWipe({
   onDeleteImage,
   onApproveClose,
   lang,
+  accessToken,
 }: BeforeAfterWipeProps) {
   const [wipePct, setWipePct] = useState(52);
   const [activeIdx, setActiveIdx] = useState(0);
@@ -207,7 +173,7 @@ export function BeforeAfterWipe({
               <span className="absolute left-2 top-2 z-10 rounded bg-bim-brand/95 px-2 py-0.5 text-[10px] font-bold text-white shadow-sm">
                 {beforeImg?.imageRole === "Before" ? "BEFORE" : `VIEWPOINT ${activeIdx + 1}`}
               </span>
-              <IssueSnapshotImage lang={lang}
+              <IssueMediaImage lang={lang} accessToken={accessToken}
                 src={beforeSrc}
                 alt={issueTitle}
                 onClick={() => setLightboxUrl(beforeSrc ?? null)}
@@ -254,7 +220,7 @@ export function BeforeAfterWipe({
             {/* AFTER FULL LAYER */}
             <div className="absolute inset-0 flex items-center justify-center bg-[#0F291E]">
               {afterSrc ? (
-                <IssueSnapshotImage lang={lang}
+                <IssueMediaImage lang={lang} accessToken={accessToken}
                   src={afterSrc}
                   alt="After fix"
                   onClick={() => setLightboxUrl(afterSrc ?? null)}
@@ -281,7 +247,7 @@ export function BeforeAfterWipe({
               style={{ clipPath: `inset(0 ${100 - wipePct}% 0 0)` }}
             >
               {beforeSrc ? (
-                <IssueSnapshotImage lang={lang} src={beforeSrc} alt={issueTitle} className="h-full w-full object-contain" />
+                <IssueMediaImage lang={lang} accessToken={accessToken} src={beforeSrc} alt={issueTitle} className="h-full w-full object-contain" />
               ) : isDemo ? (
                 <svg viewBox="0 0 360 170" className="h-full w-full">
                   <rect width="360" height="170" fill="#231418" />
@@ -352,7 +318,7 @@ export function BeforeAfterWipe({
                       {img.imageRole === "After" && <Check size={12} strokeWidth={1.85} className="inline-block shrink-0 align-[-0.125em]" aria-hidden />}{roleBadge.label}
                     </span>
                     {issueMediaSource(img) ? (
-                      <img loading="lazy" src={issueMediaSource(img)} alt={`Shot ${i + 1}`} className="h-9 w-full rounded object-cover" />
+                      <IssueMediaImage lang={lang} accessToken={accessToken} loading="lazy" src={issueMediaSource(img)} alt={`Shot ${i + 1}`} className="h-9 w-full rounded object-cover" />
                     ) : (
                       <span className="flex h-9 w-full items-center justify-center rounded bg-bim-ink text-[10px] font-semibold text-white">
                         #{i + 1}
@@ -466,7 +432,7 @@ export function BeforeAfterWipe({
                 <X size={14} strokeWidth={1.85} className="inline-block shrink-0 align-[-0.125em]" aria-hidden /> {isTH ? "ปิด" : "Close"}
               </button>
             </RichTooltip>
-            <img src={lightboxUrl} alt={issueTitle} className="max-h-[86vh] w-auto max-w-full object-contain" />
+            <IssueMediaImage lang={lang} accessToken={accessToken} src={lightboxUrl} alt={issueTitle} className="max-h-[86vh] w-auto max-w-full object-contain" />
           </div>
         </div>
       )}

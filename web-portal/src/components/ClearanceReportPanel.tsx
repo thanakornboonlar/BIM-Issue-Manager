@@ -18,6 +18,7 @@ import type { BimIssueModel, IssueImageEntry } from "@/lib/types";
 import { Button } from "./ui/Button";
 import { StatusBadge } from "./ui/StatusBadge";
 import { RichTooltip } from "./ui/RichTooltip";
+import { IssueMediaImage } from "./ui/IssueMediaImage";
 
 interface ClearanceReportPanelProps {
   lang: "th" | "en";
@@ -26,6 +27,7 @@ interface ClearanceReportPanelProps {
   issues: BimIssueModel[];
   initialLevel?: string;
   onInspectIssue: (issueId: string) => void;
+  accessToken?: string | null;
 }
 
 interface LightboxState {
@@ -118,13 +120,14 @@ function formatImageRoleLabel(role: IssueImageEntry["imageRole"]): string {
 }
 
 function ReportSnapshots({
-  images, displayId, printing, isTH, onOpen,
+  images, displayId, printing, isTH, onOpen, accessToken,
 }: {
   images: IssueImageEntry[];
   displayId: string;
   printing: boolean;
   isTH: boolean;
   onOpen: (images: IssueImageEntry[], target: IssueImageEntry) => void;
+  accessToken?: string | null;
 }) {
   const { primary, after, all } = pickReportThumbnails(images);
   if (!primary) {
@@ -149,7 +152,7 @@ function ReportSnapshots({
             hint={isTH ? "กด Esc เพื่อปิดตัวดูภาพ" : "Press Esc to close the viewer."}>
             <button type="button" onClick={() => onOpen(all, image)} aria-label={label}
               className={`group relative shrink-0 overflow-hidden rounded border border-bim-lineStrong bg-bim-surfaceAlt hover:border-bim-brand ${CONTROL_FOCUS}`}>
-              <img loading={printing ? "eager" : "lazy"} src={reportImageSource(image)} alt={`${displayId} ${role}`}
+              <IssueMediaImage lang={isTH ? "th" : "en"} accessToken={accessToken} loading={printing ? "eager" : "lazy"} src={reportImageSource(image)} alt={`${displayId} ${role}`}
                 className={`${after ? "h-[52px] w-[76px] print:h-10 print:w-14" : "h-[68px] w-[112px] print:h-12 print:w-20"} object-cover transition-transform group-hover:scale-105 motion-reduce:transform-none motion-reduce:transition-none print:transform-none`} />
               {after && (
                 <span className={`absolute bottom-0.5 left-0.5 rounded px-1 py-0.5 text-[8px] font-bold leading-none text-white ${isAfter ? "bg-bim-success" : "bg-slate-900/80"} print:bg-white print:text-bim-ink`}>
@@ -176,6 +179,7 @@ export function ClearanceReportPanel({
   issues,
   initialLevel,
   onInspectIssue,
+  accessToken,
 }: ClearanceReportPanelProps) {
   const isTH = lang === "th";
   const allLabel = isTH ? "ทั้งหมด" : "All";
@@ -321,7 +325,7 @@ export function ClearanceReportPanel({
     setLightbox(null);
     try {
       const printRows = exportOptions.includeThumbnails
-        ? await hydrateIssueMediaDataUrls(exportTargetIssues, { imagesOnly: true })
+        ? await hydrateIssueMediaDataUrls(exportTargetIssues, { imagesOnly: true, accessToken })
         : exportTargetIssues;
       if (!reportRef.current) return;
       flushSync(() => setPrintSnapshot({
@@ -680,6 +684,7 @@ export function ClearanceReportPanel({
                       {layout.includeThumbnails && (
                         <td className="border-b border-bim-line px-3 py-2">
                           <ReportSnapshots images={iss.images} displayId={displayId} isTH={isTH}
+                            accessToken={accessToken}
                             printing={Boolean(printSnapshot)}
                             onOpen={(images, target) => openThumbnailLightbox(iss, images, target)} />
                         </td>
@@ -798,7 +803,9 @@ export function ClearanceReportPanel({
                   </button>
                 </RichTooltip>
               )}
-              <img
+              <IssueMediaImage
+                lang={lang}
+                accessToken={accessToken}
                 src={reportImageSource(lightbox.images[lightbox.index])}
                 alt={`${lightbox.issueDisplayId} ${lightbox.index + 1}`}
                 className="max-h-[74vh] max-w-full rounded object-contain"

@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { authorizeDesktopCloudSync } from "@/lib/cloud-sync-desktop-auth";
 import { CloudStoreError } from "@/lib/cloud-sync-store";
+import { readClientHandshake } from "@/lib/cloud-client-handshake";
 
 export const dynamic = "force-dynamic";
 
@@ -33,6 +34,7 @@ export async function GET(req: NextRequest) {
 
     return NextResponse.json({
       ok: true,
+      ...readClientHandshake(req.headers),
       mode: authz.mode,
       authKind: authz.authKind,
       projectId: authz.projectId,

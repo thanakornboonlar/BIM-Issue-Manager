@@ -3,6 +3,7 @@ import { createHash } from "node:crypto";
 import { mergeSourceHistory } from "./issue-snapshot-merge";
 import JSZip from "jszip";
 import { computeBuildingIssueSummary, mapWithConcurrency } from "./building-issue-cache";
+import { isMissingIssueSnapshotSchema, syncRelationalIssueProjection } from "./cloud-issues-relational";
 import { extractSingleMediaFromBimsync, isIssueMediaArchivePath, parseBimsyncArchive } from "./bimsync-parser";
 import { collectCanonicalDisplayIds, mergeProjectedIssues } from "./issue-snapshot-merge";
 import {
@@ -39,8 +40,16 @@ export function isIssueWorkspaceId(id: string): boolean {
   return /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(id);
 }
 
-export function isMissingIssueSnapshotSchema(error: { code?: string } | null): boolean {
-  return error?.code === "42P01" || error?.code === "PGRST205" || error?.code === "42703" || error?.code === "PGRST202";
+export { isMissingIssueSnapshotSchema } from "./cloud-issues-relational";
+
+async function syncCommittedProjection(svc: SupabaseClient, scope: BuildingScope, snapshot: SnapshotRow, signal: AbortSignal) {
+  try {
+    await syncRelationalIssueProjection(svc, scope, snapshot.issues_json, snapshot.tombstones_json,
+      AbortSignal.any([signal, AbortSignal.timeout(3000)]), snapshot.revision);
+  } catch {
+    // The authoritative snapshot already committed. The next commit can catch up the projection.
+    console.warn("Cloud issue relational projection deferred.");
+  }
 }
 
 async function readPackageBytes(svc: SupabaseClient, scope: BuildingScope, pkg: SnapshotPackageRow, signal: AbortSignal): Promise<Uint8Array> {
@@ -232,6 +241,7 @@ export async function getBuildingIssueSnapshot(
       if (++conflicts >= 5) throw new Error("Issue snapshot is busy. Retry the request.");
       continue;
     }
+    await syncCommittedProjection(svc, scope, snapshot, signal);
     if (rebuild || queue.length < PACKAGE_BATCH) {
       return options.omitMediaUrls ? { unchanged: true, revision: snapshot.revision, serverTimeUtc: new Date().toISOString() } :
         toPayload(snapshot, scope, options.mediaValidUntil, options.publishedOnly);
@@ -415,17 +425,18 @@ async function loadSnapshot(svc: SupabaseClient, scope: BuildingScope, signal: A
 }
 
 async function commitSnapshotMedia(svc: SupabaseClient, current: SnapshotRow, hashes: MediaHash[], signal: AbortSignal, through?: number): Promise<boolean> {
-  const { data, error } = await svc.rpc("fn_commit_building_issue_snapshot", {
-    expected_revision: current.revision,
-    payload: {
-      ...current, revision: current.revision + 1, updated_at_utc: new Date().toISOString(),
-      issues_json: applyMediaHashes(current.issues_json, hashes),
-      issue_summary_json: through === undefined ? current.issue_summary_json : {
-        ...current.issue_summary_json, compactedThroughCursor: Math.max(through, current.issue_summary_json.compactedThroughCursor ?? 0),
-      },
+  const snapshot: SnapshotRow = {
+    ...current, revision: current.revision + 1, updated_at_utc: new Date().toISOString(),
+    issues_json: applyMediaHashes(current.issues_json, hashes),
+    issue_summary_json: through === undefined ? current.issue_summary_json : {
+      ...current.issue_summary_json, compactedThroughCursor: Math.max(through, current.issue_summary_json.compactedThroughCursor ?? 0),
     },
+  };
+  const { data, error } = await svc.rpc("fn_commit_building_issue_snapshot", {
+    expected_revision: current.revision, payload: snapshot,
   }).abortSignal(signal);
   if (error) throw new Error("Could not persist content-addressed media in the issue snapshot.");
+  if (data) await syncCommittedProjection(svc, { projectId: current.project_id, buildingId: current.building_id }, snapshot, signal);
   return Boolean(data);
 }
 

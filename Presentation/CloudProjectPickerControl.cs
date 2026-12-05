@@ -74,6 +74,8 @@ namespace BIMIssueManager.AddIn.Presentation
         private string _offlineError = string.Empty;
         private bool _suppressSelectionEvents;
         private ToolTip _activeToolTip;
+        private readonly CloudClientUpdateNotice _clientUpdateNotice;
+        private int _handshakeGeneration;
 
         // Top banners & account strip
         private readonly Panel _offlineBanner;
@@ -765,11 +767,13 @@ namespace BIMIssueManager.AddIn.Presentation
 
             root.Controls.Add(_offlineBanner, 0, 0);
             root.Controls.Add(_signedOutBanner, 0, 1);
-            root.Controls.Add(_accountStrip, 0, 2);
-            root.Controls.Add(modeBox, 0, 3);
-            root.Controls.Add(_pickerPanel, 0, 4);
-            root.Controls.Add(_manualPanel, 0, 5);
-            root.Controls.Add(_autoSyncCheck, 0, 6);
+            _clientUpdateNotice = new CloudClientUpdateNotice();
+            root.Controls.Add(_clientUpdateNotice, 0, 2);
+            root.Controls.Add(_accountStrip, 0, 3);
+            root.Controls.Add(modeBox, 0, 4);
+            root.Controls.Add(_pickerPanel, 0, 5);
+            root.Controls.Add(_manualPanel, 0, 6);
+            root.Controls.Add(_autoSyncCheck, 0, 7);
 
             Controls.Add(root);
 
@@ -812,6 +816,7 @@ namespace BIMIssueManager.AddIn.Presentation
 
         public void SyncFromBinding(CloudSyncBinding binding)
         {
+            if (binding == null && _existingBinding != null) ApplyClientHandshake(null);
             _existingBinding = binding?.Clone();
             _autoSyncCheck.Checked = binding?.AutoSyncEnabled ?? true;
             if (binding != null && binding.UsesPairingToken)
@@ -837,6 +842,7 @@ namespace BIMIssueManager.AddIn.Presentation
 
         public void ApplyLocalizedTexts()
         {
+            _clientUpdateNotice.ApplyLocalizedTexts();
             _offlineTitleLabel.Text = Loc.Get("CloudPicker.OfflineTitle");
             _retryButton.Text = "↻ " + Loc.Get("CloudPicker.Retry");
             _signedOutTitleLabel.Text = Loc.Get("CloudPicker.NotSignedInTitle");
@@ -881,6 +887,7 @@ namespace BIMIssueManager.AddIn.Presentation
             }
 
             _activeToolTip = tip;
+            _clientUpdateNotice.ApplyToolTips(tip);
             tip.SetToolTip(_retryButton, Loc.Get("Tip.CloudPicker.Retry"));
             tip.SetToolTip(_signInButton, Loc.Get("Tip.CloudPicker.SignIn"));
             tip.SetToolTip(_refreshButton, Loc.Get("Tip.CloudPicker.Refresh"));
@@ -895,12 +902,33 @@ namespace BIMIssueManager.AddIn.Presentation
             tip.SetToolTip(_autoSyncCheck, Loc.Get("Tip.CloudSync.AutoSync"));
         }
 
+        internal void ApplyClientHandshake(CloudPingResponseDto ping)
+        {
+            _handshakeGeneration++;
+            _clientUpdateNotice.ApplyPing(ping);
+        }
+
+        private async Task RefreshBoundClientHandshakeAsync()
+        {
+            var binding = _existingBinding;
+            var generation = ++_handshakeGeneration;
+            if (binding?.IsConfigured != true) return;
+            try
+            {
+                var ping = await Task.Run(() => CloudSyncClient.Ping(binding.ApiBaseUrl, binding.ProjectId, binding.BuildingId, binding.Token));
+                if (generation == _handshakeGeneration && !IsDisposed && !Disposing && ping.Ok)
+                    ApplyClientHandshake(ping);
+            }
+            catch { /* A disconnected portal does not change the existing catalog or binding. */ }
+        }
+
         public void LoadCatalogAsync()
         {
             if (IsDisposed || Disposing)
             {
                 return;
             }
+            _ = RefreshBoundClientHandshakeAsync();
 
             if (!DesktopAuthService.TryGetActiveSession(out var session) || session == null)
             {

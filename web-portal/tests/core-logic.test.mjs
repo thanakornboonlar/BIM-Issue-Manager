@@ -500,7 +500,11 @@ const teamNotifications = loadTsModule("src/lib/team-notifications.ts", {
 const statusThemeHelper = loadTsModule("src/lib/status-theme.ts", { "./types": {} });
 const cloudSyncShared = loadTsModule("src/lib/cloud-sync-shared.ts");
 const r2Storage = loadTsModule("src/lib/r2-storage.ts");
+const cloudIssuesRelational = loadTsModule("src/lib/cloud-issues-relational.ts");
+const cloudRealtimeSync = loadTsModule("src/lib/cloud-realtime-sync.ts");
+const cloudClientHandshake = loadTsModule("src/lib/cloud-client-handshake.ts");
 const cloudIssuesStore = loadTsModule("src/lib/cloud-issues-store.ts", {
+  "./cloud-issues-relational": cloudIssuesRelational,
   "./building-issue-cache": buildingIssueCache,
   "./bimsync-parser": bimsyncParser,
   "./issue-snapshot-merge": issueSnapshotMerge,
@@ -766,6 +770,7 @@ test("signed media route bounds private cache lifetime and rejects tampered requ
 
 test("authorized media R2 hit skips the package table", async (t) => {
   const store = loadTsModule("src/lib/cloud-issues-store.ts", {
+    "./cloud-issues-relational": cloudIssuesRelational,
     "./building-issue-cache": buildingIssueCache, "./bimsync-parser": bimsyncParser, "./issue-snapshot-merge": issueSnapshotMerge,
     "./r2-storage": { ...r2Storage, isR2Configured: () => true, createR2PresignedUrl: ({ method }) => `https://r2.example.invalid/${method}` },
     "./supabase": { createServiceSupabase: () => { throw new Error("Should not open the package store"); } },
@@ -806,6 +811,7 @@ test("R5 address keys and signed media URLs preserve the legacy signature and bi
 
 function r5Store(r2, svc) {
   return loadTsModule("src/lib/cloud-issues-store.ts", {
+    "./cloud-issues-relational": cloudIssuesRelational,
     "./building-issue-cache": buildingIssueCache, "./bimsync-parser": bimsyncParser,
     "./issue-snapshot-merge": issueSnapshotMerge, "./r2-storage": { ...r2Storage, isR2Configured: () => true, ...r2 },
     "./supabase": { createServiceSupabase: svc },
@@ -891,7 +897,13 @@ test("R5 hashed media resolves before legacy and reads ZIP only on cache miss", 
       }) };
       return q;
     },
-    rpc(_name, { payload }) { return { async abortSignal() { snapshot = payload; return { data: true }; } }; },
+    rpc(name, { payload }) {
+      return { async abortSignal() {
+        if (name === "fn_sync_relational_cloud_issues") return { error: { code: "42P01" } };
+        snapshot = payload;
+        return { data: true };
+      } };
+    },
   };
   const store = r5Store({
     verifyR2ObjectExists: async (key) => { r2Operations.push(key); return { ok: key === available }; },
@@ -956,7 +968,8 @@ test("R5 compaction keeps recent and unprojected archives, requires both image a
       };
       return q;
     },
-    rpc(_name, { expected_revision, payload }) {
+    rpc(name, { expected_revision, payload }) {
+      if (name === "fn_sync_relational_cloud_issues") return { async abortSignal() { return { error: { code: "PGRST202" } }; } };
       assert.equal(expected_revision, snapshot.revision);
       return { async abortSignal() { snapshot = payload; return { data: true }; } };
     },
@@ -1006,6 +1019,209 @@ test("R5 compaction keeps recent and unprojected archives, requires both image a
   assert.equal(rebuilt.issues[0].id, projectionIssueId);
   assert.deepEqual(rebuilt.deletedIssueIds, ["deleted"]);
   assert.match(rebuilt.issues[0].attachments[0].mediaUrl, /sha256=/);
+});
+
+test("R9 relational rows round-trip issue metadata, optional attachments, and media order", () => {
+  const sameIdInAnotherBuilding = { ...projectionScope, buildingId: "other-building" };
+  const snapshotEntry = (id, content) => ({
+    id, kind: "Updated", category: "UPDATE", actor: "Tester", occurredAtUtc: "2026-12-06T10:00:00Z", newValue: content,
+  });
+  const issue = round2Issue(projectionIssueId, "ISSUE-011", {
+    isPublished: false,
+    priority: "Critical",
+    issueSubtype: "Hard clash",
+    customFieldValues: { "cf-example": "001" },
+    startDate: "2026-12-05",
+    closedAtUtc: "",
+    timeline: [snapshotEntry("duplicate-id", "First"), snapshotEntry("duplicate-id", "Second")],
+    images: [
+      { id: "img-a", imageRole: "After", archivePath: "images/example.png", archivePackageId: "pkg-1", contentSha256: "e".repeat(64) },
+      { id: "img-b", imageRole: "Before", archivePath: "images/before.png", archivePackageId: "pkg-1" },
+    ],
+    attachments: [{ id: "file", fileName: "review.pdf", archivePath: "files/review.pdf", archivePackageId: "pkg-1" }],
+  });
+  const legacy = round2Issue("legacy", "ISSUE-012", { attachments: undefined });
+  delete legacy.attachments;
+  const empty = round2Issue("empty", "ISSUE-013", { attachments: [] });
+  const rows = cloudIssuesRelational.projectIssuesToRelationalRows(projectionScope, [issue, legacy, empty]);
+  const other = cloudIssuesRelational.projectIssuesToRelationalRows(sameIdInAnotherBuilding, [{ ...issue, timeline: [snapshotEntry("other", "Other")] }]);
+  assert.equal(rows.issueRows[0].status, issue.status);
+  assert.equal(rows.issueRows[0].payload_json.timeline, undefined);
+  assert.deepEqual(cloudIssuesRelational.assembleIssuesFromRelationalRows(rows.issueRows,
+    [...rows.timelineRows].reverse().concat(other.timelineRows), [...rows.mediaRows].reverse().concat(other.mediaRows)),
+  [issue, legacy, empty]);
+});
+
+test("R9 projection is revision-scoped, filters tombstones, and tolerates missing migration 014", async () => {
+  const signal = new AbortController().signal;
+  const issues = [round2Issue(projectionIssueId, "ISSUE-021"), round2Issue("deleted", "ISSUE-022")];
+  let response = { error: { code: "42P01" } };
+  const svc = { rpc: (name, params) => {
+    assert.equal(name, "fn_sync_relational_cloud_issues");
+    assert.equal(params.p_project_id, projectionScope.projectId);
+    assert.equal(params.p_building_id, projectionScope.buildingId);
+    assert.equal(params.p_revision, 7);
+    assert.deepEqual(params.p_issues.map((row) => row.issue_id), [projectionIssueId]);
+    assert.deepEqual(params.p_tombstones, ["deleted"]);
+    return { abortSignal: async (value) => { assert.equal(value, signal); return response; } };
+  } };
+  const sync = () => cloudIssuesRelational.syncRelationalIssueProjection(svc, projectionScope, issues, ["DELETED"], signal, 7);
+  assert.equal(await sync(), false);
+  response = { error: { code: "PGRST202" } };
+  assert.equal(await sync(), false);
+  response = { data: true };
+  assert.equal(await sync(), true);
+  response = { data: false };
+  assert.equal(await sync(), false);
+});
+
+test("R9 opt-in relational query falls back to a filtered snapshot page until projection is current", async () => {
+  const open = round2Issue(projectionIssueId, "ISSUE-021", { status: "Open" });
+  const closed = round2Issue("closed", "ISSUE-022", { status: "Closed" });
+  let response = { error: { code: "42P01" } };
+  const svc = { from: (table) => {
+    assert.equal(table, "cloud_issues");
+    const filters = {};
+    const query = { select: () => query, eq: (field, value) => { filters[field] = value; return query; },
+      order: () => query, range: (start, end) => { assert.deepEqual([start, end], [0, 0]); return query; },
+      abortSignal: async () => {
+        assert.equal(filters.snapshot_revision, 3);
+        assert.equal(filters.status, "Open");
+        return response;
+      } };
+    return query;
+  } };
+  const query = () => cloudIssuesRelational.queryRelationalBuildingIssues(svc, projectionScope,
+    { revision: 3, issues: [closed, open] }, { status: "Open", limit: 1 });
+  assert.deepEqual(await query(), { issues: [open], total: 1, source: "snapshot" });
+  const [row] = cloudIssuesRelational.projectIssuesToRelationalRows(projectionScope, [open]).issueRows;
+  response = { count: 1, data: [{ ...row, cloud_issue_timeline: [], cloud_issue_media: [] }] };
+  assert.deepEqual(await query(), { issues: [open], total: 1, source: "relational" });
+});
+
+test("R9 Realtime filters workspace and revision, coalesces events, and stops on cleanup", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const { projectId, buildingId } = projectionScope;
+  const current = { activeProjectId: projectId, activeBuildingId: buildingId, currentRevision: 5 };
+  const event = { eventProjectId: projectId, eventBuildingId: buildingId, eventRevision: "6" };
+  assert.equal(cloudRealtimeSync.shouldRefreshOnRealtimeSnapshotEvent({ ...current, ...event }), true);
+  for (const mismatch of [{ eventProjectId: "foreign" }, { eventBuildingId: "foreign" },
+    { eventRevision: 5 }, { eventRevision: "5.5" }, { eventRevision: "9007199254740992" }]) {
+    assert.equal(cloudRealtimeSync.shouldRefreshOnRealtimeSnapshotEvent({ ...current, ...event, ...mismatch }), false);
+  }
+  const listeners = new Map(), refreshed = [];
+  let removals = 0;
+  const channel = {
+    on(_type, filter, listener) {
+      assert.equal(filter.filter, `project_id=eq.${projectId}`);
+      assert.equal(filter.table, "cloud_building_issue_snapshots");
+      listeners.set(filter.event, listener);
+      return channel;
+    },
+    subscribe: () => channel,
+  };
+  const client = { channel: () => channel, removeChannel: async (removed) => {
+    assert.equal(removed, channel);
+    removals++;
+  } };
+  const options = { client, projectId, buildingId, getCurrentRevision: () => 5, onRefresh: (n) => refreshed.push(n) };
+  cloudRealtimeSync.subscribeBuildingSnapshotRealtime({ ...options, isGuest: true })();
+  assert.equal(listeners.size, 0);
+  const unsubscribe = cloudRealtimeSync.subscribeBuildingSnapshotRealtime(options);
+  const emit = (event, revision, building = buildingId) => listeners.get(event)({ new: {
+    project_id: projectId, building_id: building, revision,
+  } });
+  emit("INSERT", 6);
+  emit("UPDATE", 7);
+  emit("UPDATE", 8, "different-building");
+  t.mock.timers.tick(300);
+  await Promise.resolve();
+  assert.deepEqual(refreshed, [7]);
+  emit("UPDATE", 7);
+  emit("UPDATE", 8);
+  unsubscribe();
+  t.mock.timers.tick(300);
+  await Promise.resolve();
+  assert.deepEqual(refreshed, [7]);
+  assert.equal(removals, 1);
+});
+
+test("R9 expired signed media retries once through a same-origin authenticated URL", async (t) => {
+  const url = issueMediaClient.buildAuthorizedIssueMediaUrl(projectionScope, "issue=one", "media #two", "image");
+  assert.match(url, /issueId=issue%3Done&mediaId=media\+%23two&kind=image$/);
+  assert.equal(issueMediaClient.authorizedIssueMediaUrlFromSource(url + "&sig=expired&sha256=a"), url);
+  assert.equal(issueMediaClient.authorizedIssueMediaUrlFromSource("https://example.invalid" + url), null);
+  const retry = issueMediaClient.resolveMediaRetryState({ attempts: 0, authorizedUrl: url, hasAccessToken: true });
+  assert.deepEqual(retry, { status: "retry", attempts: 1, url });
+  assert.deepEqual(issueMediaClient.resolveMediaRetryState({ attempts: retry.attempts, authorizedUrl: url, hasAccessToken: true }),
+    { status: "failed", attempts: 1 });
+  assert.equal(issueMediaClient.resolveMediaRetryState({ attempts: 0, authorizedUrl: url, hasAccessToken: false }).status, "failed");
+  let status = 200;
+  const fetchMock = t.mock.method(globalThis, "fetch", async (requestUrl, options) => {
+    assert.equal(requestUrl, url);
+    assert.equal(options.headers.Authorization, "Bearer fake-session");
+    return new Response("image bytes", { status, headers: { "Content-Type": "image/png" } });
+  });
+  const objectUrl = await issueMediaClient.fetchAuthorizedMediaObjectUrl(url, "fake-session");
+  assert.match(objectUrl, /^blob:/);
+  URL.revokeObjectURL(objectUrl);
+  status = 404;
+  await assert.rejects(() => issueMediaClient.fetchAuthorizedMediaObjectUrl(url, "fake-session"), /404/);
+  await assert.rejects(() => issueMediaClient.fetchAuthorizedMediaObjectUrl("https://example.invalid" + url, "fake-session"), /Invalid/);
+  assert.equal(fetchMock.mock.callCount(), 2);
+});
+
+test("R10 handshake compares all four parts and schema with safe legacy defaults", () => {
+  const config = { BIM_MIN_CLIENT_VERSION: "3.4.1.1", BIM_LATEST_CLIENT_VERSION: "3.9.0.10",
+    BIM_MIN_SCHEMA_VERSION: "20", BIM_LATEST_SCHEMA_VERSION: "21", BIM_CLIENT_DOWNLOAD_URL: "https://portal.test/download" };
+  const check = (clientVersion, schemaVersion) => cloudClientHandshake.evaluateClientHandshake({ clientVersion, schemaVersion, hostApp: "Revit" }, config);
+  assert.equal(check("3.9.0.10", 21).clientUpdateStatus, "up_to_date");
+  assert.equal(check("3.9.0.9", 21).clientUpdateStatus, "update_recommended");
+  assert.equal(check("3.4.1.0", 21).clientUpdateStatus, "update_required");
+  assert.equal(check("3.9.0.10", 20).clientUpdateStatus, "update_recommended");
+  assert.equal(check("3.9.0.10", 19).clientUpdateStatus, "update_required");
+  const legacy = check(null, null);
+  assert.equal(legacy.clientUpdateStatus, "up_to_date");
+  assert.equal(legacy.minSupportedClientVersion, "3.4.1.1");
+  assert.equal(legacy.latestSchemaVersion, 21);
+  assert.equal(legacy.clientDownloadUrl, config.BIM_CLIENT_DOWNLOAD_URL);
+  assert.match(check("3.4.1.0", 21).clientUpdateMessage, /Revit/);
+  assert.equal(cloudClientHandshake.evaluateClientHandshake({ clientVersion: "0.0.0.1", schemaVersion: 1 }).clientUpdateStatus, "up_to_date");
+  assert.equal(cloudClientHandshake.evaluateClientHandshake({}, { BIM_CLIENT_DOWNLOAD_URL: "javascript:alert(1)" }).clientDownloadUrl, null);
+});
+
+test("R10 ping presents metadata to current clients and retains ok for missing headers", async () => {
+  const { NextRequest, NextResponse } = require("next/server");
+  const route = loadTsModule("src/app/api/cloud-sync/ping/route.ts", {
+    "next/server": { NextResponse },
+    "@/lib/cloud-sync-store": { CloudStoreError: Error },
+    "@/lib/cloud-sync-desktop-auth": { authorizeDesktopCloudSync: async () => ({ ok: true, user: { email: "user@example.invalid" } }) },
+    "@/lib/cloud-client-handshake": { readClientHandshake: (headers) => cloudClientHandshake.evaluateClientHandshake({
+      clientVersion: headers.get("X-BIM-Client-Version"), schemaVersion: headers.get("X-BIM-Schema-Version"), hostApp: headers.get("X-BIM-Client-Host"),
+    }, { BIM_MIN_SCHEMA_VERSION: "21" }) },
+  });
+  const url = "https://portal.test/api/cloud-sync/ping";
+  const legacy = await (await route.GET(new NextRequest(url))).json();
+  assert.equal(legacy.ok, true);
+  assert.equal(legacy.clientUpdateStatus, "up_to_date");
+  const current = await (await route.GET(new NextRequest(url, { headers: {
+    "X-BIM-Schema-Version": "20", "X-BIM-Client-Version": "3.9.0.0", "X-BIM-Client-Host": "Navisworks",
+  } }))).json();
+  assert.equal(current.ok, true);
+  assert.equal(current.clientUpdateStatus, "update_required");
+  assert.match(current.clientUpdateMessage, /Navisworks/);
+});
+
+test("migration 014 creates scoped relational issue RLS, a revision lock, and idempotent Realtime publication", () => {
+  const migration = fs.readFileSync(path.join(rootDir, "supabase/migrations/014_relational_cloud_issues_and_realtime.sql"), "utf8");
+  for (const fragment of ["CREATE TABLE IF NOT EXISTS public.cloud_issues", "CREATE TABLE IF NOT EXISTS public.cloud_issue_timeline",
+    "CREATE TABLE IF NOT EXISTS public.cloud_issue_media", "(project_id, building_id, status)", "(project_id, building_id, updated_at_utc DESC)",
+    "(project_id, building_id, display_id)", "REFERENCES public.buildings (project_id, id) ON DELETE CASCADE",
+    "ENABLE ROW LEVEL SECURITY", "fn_user_has_project_access(project_id)", "bim_account_suspended",
+    "FOR UPDATE", "current_revision IS DISTINCT FROM p_revision", "pg_catalog.pg_publication_tables",
+    "ALTER PUBLICATION supabase_realtime ADD TABLE public.cloud_building_issue_snapshots"]) {
+    assert.ok(migration.includes(fragment), fragment);
+  }
 });
 
 test("issue snapshot route limits guest access to the share scope and requires admin for rebuild", async () => {
@@ -1098,6 +1314,7 @@ test("snapshot catch-up merges Desktop and Web packages, retries CAS, keeps tomb
     packages.push({ ...packages[4], package_id: `pkg-${index + 1}`, projection_cursor: index + 1 });
   }
   let count = 3, snapshot = null, attempts = 0, archiveReads = 0, queueReads = 0;
+  const dualWrites = [];
   const svc = {
     from(table) {
       let fields, offset = 0, limit = Infinity;
@@ -1124,7 +1341,12 @@ test("snapshot catch-up merges Desktop and Web packages, retries CAS, keeps tomb
       };
       return q;
     },
-    rpc(name, { expected_revision, payload }) {
+    rpc(name, { expected_revision, payload, p_revision }) {
+      if (name === "fn_sync_relational_cloud_issues") {
+        assert.equal(p_revision, snapshot?.revision, "dual-write starts only after the matching snapshot has committed");
+        dualWrites.push(p_revision);
+        return { async abortSignal() { return { error: { code: "PGRST202" } }; } };
+      }
       assert.equal(name, "fn_commit_building_issue_snapshot");
       assert.equal(expected_revision, snapshot?.revision ?? 0);
       return { async abortSignal() {
@@ -1136,6 +1358,7 @@ test("snapshot catch-up merges Desktop and Web packages, retries CAS, keeps tomb
   };
   const first = await cloudIssuesStore.getBuildingIssueSnapshot(projectionScope, { client: svc });
   assert.equal(attempts, 2);
+  assert.deepEqual(dualWrites, [first.revision]);
   assert.equal(first.issues[0].status, "Closed");
   assert.deepEqual(first.issues[0].images, []);
   // R2: a package issue without a display id receives the next canonical number plus its IssueNumber entry.
@@ -7348,8 +7571,12 @@ test("R7 snapshot projection drops suspended project_members from a bundled team
       };
       return q;
     },
-    rpc(_name, { payload }) {
-      return { async abortSignal() { snapshot = payload; return { data: true }; } };
+    rpc(name, { payload }) {
+      return { async abortSignal() {
+        if (name === "fn_sync_relational_cloud_issues") return { error: { code: "PGRST202" } };
+        snapshot = payload;
+        return { data: true };
+      } };
     },
   };
   const result = await cloudIssuesStore.getBuildingIssueSnapshot(projectionScope, { client: svc });
