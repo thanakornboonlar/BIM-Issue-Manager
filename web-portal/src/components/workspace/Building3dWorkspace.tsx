@@ -54,7 +54,9 @@ export function Building3dWorkspace({ isActive }: { isActive: boolean }) {
     updateBuilding,
     persistBuildingToCloud,
     copyToClipboard,
-    pushWebUpdatesToCloud, authUser,
+    pushWebUpdatesToCloud,
+    authUser,
+    authAccessTokenRef,
   } = usePortal();
   const {
     floorId,
@@ -143,6 +145,22 @@ export function Building3dWorkspace({ isActive }: { isActive: boolean }) {
             projectId={activeProject.id}
             buildingId={activeBuilding.id}
             initialCloudReport={activeBuilding.setupState?.clashReport ?? null}
+            getAccessToken={() => authAccessTokenRef.current || null}
+            onCloudReportChange={(meta) =>
+              updateBuilding(activeProject.id, activeBuilding.id, (b) => ({
+                ...b,
+                setupState: b.setupState
+                  ? { ...b.setupState, clashReport: meta ?? undefined }
+                  : {
+                      coordinateMode: "Shared",
+                      floorSourceMode: "auto_ifc",
+                      step1Confirmed: true,
+                      bimsyncSkipped: false,
+                      launched: true,
+                      ...(meta ? { clashReport: meta } : {}),
+                    },
+              }))
+            }
             canUploadCloud={canCreate}
             canDeleteCloud={canCreate && isProjectAdmin}
             lang={lang} api={api} issues={issues} deleted={activeBuilding.lastSync?.deletedSourceTombstones ?? []} active={reviewing && isActive}

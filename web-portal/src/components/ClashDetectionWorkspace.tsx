@@ -33,6 +33,8 @@ export function ClashDetectionWorkspace({
   projectId,
   buildingId,
   initialCloudReport = null,
+  getAccessToken,
+  onCloudReportChange,
   canUploadCloud = false,
   canDeleteCloud = false,
   lang,
@@ -51,6 +53,8 @@ export function ClashDetectionWorkspace({
   projectId?: string;
   buildingId?: string;
   initialCloudReport?: CloudClashReportMeta | null;
+  getAccessToken?: () => string | null;
+  onCloudReportChange?: (meta: CloudClashReportMeta | null) => void;
   canUploadCloud?: boolean;
   canDeleteCloud?: boolean;
   lang: Language;
@@ -123,6 +127,10 @@ export function ClashDetectionWorkspace({
       worker.current = null;
     };
   }, [active, projectId, buildingId]);
+  function authHeaders(extra?: Record<string, string>): Record<string, string> {
+    const tok = getAccessToken?.();
+    return { ...(extra ?? {}), ...(tok ? { Authorization: `Bearer ${tok}` } : {}) };
+  }
   async function loadFromCloud(scopeOverride?: string) {
     if (!projectId || !buildingId) return;
     const scope = scopeOverride ?? `${projectId}:${buildingId}`;
@@ -133,7 +141,7 @@ export function ClashDetectionWorkspace({
     try {
       const res = await fetch(
         `/api/cloud-clash-reports?projectId=${encodeURIComponent(projectId)}&buildingId=${encodeURIComponent(buildingId)}`,
-        { cache: "no-store" },
+        { cache: "no-store", headers: authHeaders() },
       );
       const json = (await res.json()) as {
         ok: boolean;
@@ -152,7 +160,11 @@ export function ClashDetectionWorkspace({
         setCloudState("idle");
         return;
       }
-      const dl = await fetch(json.downloadUrl, { cache: "no-store" });
+      const isInternalDownload = json.downloadUrl.startsWith("/api/");
+      const dl = await fetch(json.downloadUrl, {
+        cache: "no-store",
+        ...(isInternalDownload ? { headers: authHeaders() } : {}),
+      });
       if (!dl.ok) {
         setCloudState("error");
         setCloudError(`Download failed (HTTP ${dl.status})`);
@@ -195,7 +207,7 @@ export function ClashDetectionWorkspace({
       };
       const preRes = await fetch("/api/cloud-clash-reports", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: authHeaders({ "Content-Type": "application/json" }),
         body: JSON.stringify({
           action: "presign",
           projectId,
@@ -220,7 +232,7 @@ export function ClashDetectionWorkspace({
         const archiveBase64 = await blobToBase64(pkg.blob);
         const locRes = await fetch("/api/cloud-clash-reports", {
           method: "POST",
-          headers: { "Content-Type": "application/json" },
+          headers: authHeaders({ "Content-Type": "application/json" }),
           body: JSON.stringify({
             action: "upload_local",
             projectId,
@@ -246,7 +258,7 @@ export function ClashDetectionWorkspace({
         }
         const commitRes = await fetch("/api/cloud-clash-reports", {
           method: "POST",
-          headers: { "Content-Type": "application/json" },
+          headers: authHeaders({ "Content-Type": "application/json" }),
           body: JSON.stringify({
             action: "commit",
             projectId,
@@ -266,6 +278,7 @@ export function ClashDetectionWorkspace({
       }
       if (generation !== epoch.current) return;
       setCloudMeta(commitJson.report ?? null);
+      onCloudReportChange?.(commitJson.report ?? null);
       setCloudProgress(100);
       setCloudState("saved");
     } catch (e) {
@@ -285,11 +298,12 @@ export function ClashDetectionWorkspace({
     try {
       const res = await fetch(
         `/api/cloud-clash-reports?projectId=${encodeURIComponent(projectId)}&buildingId=${encodeURIComponent(buildingId)}`,
-        { method: "DELETE" },
+        { method: "DELETE", headers: authHeaders() },
       );
       const json = (await res.json()) as { ok: boolean; error?: string };
       if (!res.ok || !json.ok) throw new Error(json.error || `HTTP ${res.status}`);
       setCloudMeta(null);
+      onCloudReportChange?.(null);
       setCloudState("idle");
     } catch (e) {
       setCloudState("error");
