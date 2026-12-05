@@ -94,7 +94,7 @@ namespace BIMIssueManager.AddIn.Presentation.Localization
             }
         }
 
-        public static void ApplySettings(AppSettings settings, bool persist = true)
+        public static void ApplySettings(AppSettings settings, bool persist = true, bool throwOnSaveFailure = false)
         {
             if (settings == null)
             {
@@ -112,9 +112,9 @@ namespace BIMIssueManager.AddIn.Presentation.Localization
                     if (!SettingsBaselines.TryGetValue(settings, out var baseline))
                         baseline = _current;
                     try { AppSettingsService.Save(next, baseline); }
-                    catch (System.IO.IOException) { }
-                    catch (System.Xml.XmlException) { }
-                    catch (UnauthorizedAccessException) { }
+                    catch (System.IO.IOException) when (!throwOnSaveFailure) { }
+                    catch (System.Xml.XmlException) when (!throwOnSaveFailure) { }
+                    catch (UnauthorizedAccessException) when (!throwOnSaveFailure) { }
                 }
                 _current = next;
             }

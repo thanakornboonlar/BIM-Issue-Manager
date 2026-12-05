@@ -3,6 +3,25 @@ import { buildBuildingTabUrl, sanitizeReturnPath } from "./portal-routes";
 
 export type IssueParticipantRole = "Assignee" | "Watcher" | "None";
 
+interface IssueLifecyclePermissions {
+  issue: Pick<BimIssueModel, "createdBy" | "isPublished"> | null | undefined;
+  isReadOnly: boolean;
+  isAdmin: boolean;
+  userTokens: string[];
+}
+
+export function canDeleteIssueOnWeb({ issue, isReadOnly, isAdmin, userTokens }: IssueLifecyclePermissions): boolean {
+  if (isReadOnly || !issue) return false;
+  if (isAdmin) return true;
+  const creator = issue.createdBy?.trim().toLowerCase();
+  return issue.isPublished === false && Boolean(creator) &&
+    userTokens.some((token) => token.trim().toLowerCase() === creator);
+}
+
+export function canToggleIssuePublishOnWeb(params: IssueLifecyclePermissions): boolean {
+  return canDeleteIssueOnWeb(params);
+}
+
 export function buildUserIdentityTokens(params: {
   displayName?: string | null;
   email?: string | null;

@@ -157,6 +157,13 @@ function parseStatus(raw: unknown): IssueStatus {
   return "Open";
 }
 
+function parsePublication(raw: unknown): boolean | undefined {
+  const value = String(raw ?? "").trim().toLowerCase();
+  if (value === "true") return true;
+  if (value === "false") return false;
+  return undefined;
+}
+
 function parsePriority(raw: unknown): IssuePriority {
   const p = String(raw ?? "").trim().toLowerCase();
   if (p === "critical") return "Critical";
@@ -501,7 +508,7 @@ export async function parseBimsyncArchive(
       level: String(el.Level ?? ""),
       location: String(el.Location ?? ""),
       rootCause: String(el.RootCause ?? ""),
-      isPublished: String(el.IsPublished ?? "true").toLowerCase() !== "false",
+      isPublished: parsePublication(el.IsPublished),
       coordinateMode: String(el.CoordinateMode ?? pkg.CoordinateMode ?? "Shared") === "ProjectInternal" ? "ProjectInternal" : "Shared",
       pinMetersX: numOrUndefined(el.PinMetersX ?? el.PinX),
       pinMetersY: numOrUndefined(el.PinMetersY ?? el.PinY),

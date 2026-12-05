@@ -163,7 +163,7 @@
 - [x] **P1-1 (`R4`)**: ป้องกันการเปิด Dual Auto-Sync (Cloud + OneDrive) พร้อมกัน
 - [x] **P1-2 (`R7`)**: เพิ่ม Server-side Per-Issue RBAC + ตรวจ `isSuspended` และยก `project_members` เป็น Source of Truth เดียว
 - [x] **P1-3 (`R13`, `R14`, `R6`)**: ปรับ Web Camera Restore (`fov`/`up`/`sectionBox`), แยก IFC `expressId` vs Revit ID, ใช้ `clashModelMatches` ใน Focus, ผูก `OriginOffset` รายโมเดล
-- [ ] **P1-4 (`R15`, `R16`)**: จัดการ Draft/Delete Parity และรีเซ็ต Watermark หลัง Backup Restore
+- [x] **P1-4 (`R15`, `R16`)**: จัดการ Draft/Delete Parity และรีเซ็ต Watermark หลัง Backup Restore
 - [ ] **P2-1 (`R5`, `R8`)**: ทำ R2 Content-Addressed Media + Compaction และ Poison Package Quarantine
 - [ ] **P2-2 (`R9`, `R10`)**: ย้ายสู่ Relational Tables + Supabase Realtime + Client Version Handshake
 

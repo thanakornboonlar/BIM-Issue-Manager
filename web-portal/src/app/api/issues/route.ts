@@ -35,7 +35,7 @@ export async function GET(req: NextRequest) {
       const auth = await authenticateWebRequest(req, { projectId, minRole: rebuild ? "admin" : "member" });
       if (!auth.ok) return fail(auth.error, auth.status);
     }
-    const snapshot = await getBuildingIssueSnapshot({ projectId, buildingId }, { sinceRevision, forceRebuild: rebuild, mediaValidUntil });
+    const snapshot = await getBuildingIssueSnapshot({ projectId, buildingId }, { sinceRevision, forceRebuild: rebuild, mediaValidUntil, publishedOnly: isGuest });
     if ("notFound" in snapshot) return fail("Building not found.", 404);
     if (isGuest && "fallbackToLegacyPull" in snapshot) return fail("Guest issue sharing requires the issue snapshot schema.", 503);
     if (isGuest && "teamMembers" in snapshot) snapshot.teamMembers = [];

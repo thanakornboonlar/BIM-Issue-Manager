@@ -1,4 +1,6 @@
 import {
+  canDeleteIssueOnWeb,
+  canToggleIssuePublishOnWeb,
   normalizeWatcherList,
   resolveIssueParticipantRole,
   type IssueParticipantRole,
@@ -36,6 +38,7 @@ export interface SyncPackageMutationsInput {
   existingIssues: BimIssueModel[];
   /** Identity tokens of the verified actor (`buildUserIdentityTokens`). */
   actorTokens: string[];
+  creatorTokens?: string[];
   /** Super Admin or Project TeamAdmin of the target project. */
   isAdmin: boolean;
 }
@@ -44,7 +47,7 @@ export interface SyncPackageRbacViolation {
   issueId: string;
   displayId: string;
   role: IssueParticipantRole;
-  reason: "delete" | "status" | "participants" | "metadata" | "timeline" | "media" | "not-participant";
+  reason: "delete" | "visibility" | "status" | "participants" | "metadata" | "timeline" | "media" | "not-participant";
   fields: string[];
 }
 
@@ -61,7 +64,7 @@ export type SyncPackageRbacResult =
 /** Fields only the issue Assignee (or an admin) may change. */
 const METADATA_FIELDS: readonly (keyof BimIssueModel)[] = [
   "title", "description", "priority", "discipline", "dueDate", "startDate", "level", "location",
-  "rootCause", "isPublished", "issueType", "issueSubtype", "coordinateMode", "pinMetersX",
+  "rootCause", "issueType", "issueSubtype", "coordinateMode", "pinMetersX",
   "pinMetersY", "pinMetersZ", "pin2dXPct", "pin2dYPct", "floorId", "roomId", "elementRefs",
   "cameraPose", "customFieldValues", "viewpointReference", "sourceType", "sourceReference",
   "clashTestName", "closedBy", "closedAtUtc",
@@ -161,14 +164,13 @@ function isWatcherTimelineEntry(entry: IssueTimelineEntry): boolean {
   return entry.kind === "CommentAdded" || entry.category === "COMMENT" || entry.category === "MEDIA";
 }
 
-function tokensMatch(value: unknown, actorTokens: string[]): boolean {
-  const name = normText(value).toLowerCase();
-  if (!name) return false;
-  return actorTokens.some((t) => normText(t).toLowerCase() === name);
+function isVisibilityEntry(entry: IssueTimelineEntry): boolean {
+  return normText(entry.fieldName).toLowerCase() === "ispublished";
 }
 
 interface IssueDelta {
   status: boolean;
+  visibility: boolean;
   participants: string[];
   metadata: string[];
   timelineAppended: IssueTimelineEntry[];
@@ -208,6 +210,7 @@ function diffIssue(existing: BimIssueModel, incoming: BimIssueModel): IssueDelta
 
   return {
     status: incoming.status !== undefined && normText(existing.status) !== normText(incoming.status),
+    visibility: incoming.isPublished !== undefined && (existing.isPublished ?? true) !== incoming.isPublished,
     participants,
     metadata,
     timelineAppended,
@@ -217,7 +220,7 @@ function diffIssue(existing: BimIssueModel, incoming: BimIssueModel): IssueDelta
 }
 
 function hasChanges(delta: IssueDelta): boolean {
-  return delta.status || delta.participants.length > 0 || delta.metadata.length > 0
+  return delta.status || delta.visibility || delta.participants.length > 0 || delta.metadata.length > 0
     || delta.timelineAppended.length > 0 || delta.mediaAdded || delta.mediaEdited;
 }
 
@@ -238,6 +241,7 @@ export function validateSyncPackageMutationsRbac(input: SyncPackageMutationsInpu
   if (input.isAdmin) return { ok: true, allowTeamDirectoryMerge: true };
 
   const actorTokens = (input.actorTokens ?? []).map(normText).filter(Boolean);
+  const creatorTokens = input.creatorTokens ?? actorTokens;
   const existingById = new Map<string, BimIssueModel>();
   for (const issue of input.existingIssues ?? []) {
     if (issue?.id) existingById.set(lowerId(issue.id), issue);
@@ -250,8 +254,7 @@ export function validateSyncPackageMutationsRbac(input: SyncPackageMutationsInpu
   for (const rawId of new Set((input.parsed.deletedIssueIds ?? []).map(lowerId))) {
     const existing = existingById.get(rawId);
     if (!existing) continue;
-    const ownDraft = existing.isPublished === false && tokensMatch(existing.createdBy, actorTokens);
-    if (ownDraft) continue;
+    if (canDeleteIssueOnWeb({ issue: existing, isReadOnly: false, isAdmin: false, userTokens: creatorTokens })) continue;
     violations.push({
       issueId: existing.id,
       displayId: existing.displayId || existing.id,
@@ -271,6 +274,18 @@ export function validateSyncPackageMutationsRbac(input: SyncPackageMutationsInpu
     // The role comes from the committed issue, so nobody can grant themselves access in the same push.
     const role = resolveIssueParticipantRole(existing, actorTokens);
     const base = { issueId: existing.id, displayId: existing.displayId || existing.id, role };
+    if (delta.visibility || delta.timelineAppended.some(isVisibilityEntry)) {
+      const canToggle = canToggleIssuePublishOnWeb({
+        issue: existing, isReadOnly: false, isAdmin: false, userTokens: creatorTokens,
+      });
+      if (!canToggle || !delta.visibility) {
+        violations.push({ ...base, reason: "visibility", fields: ["isPublished"] });
+        continue;
+      }
+      delta.timelineAppended = delta.timelineAppended.filter((entry) => !isVisibilityEntry(entry));
+      delta.visibility = false;
+      if (!hasChanges(delta)) continue;
+    }
     if (role === "Assignee") continue;
     if (role === "None") {
       violations.push({

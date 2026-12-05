@@ -1,6 +1,6 @@
 import JSZip from "jszip";
 import { desktopSourceReference } from "./clash-dedup";
-import type { BimIssueModel, DeletedSourceTombstone, SyncImportSummary, TeamMemberModel } from "./types";
+import type { BimIssueModel, DeletedSourceTombstone, IssueDeletion, SyncImportSummary, TeamMemberModel } from "./types";
 
 function escXml(raw: unknown): string {
   return String(raw ?? "")
@@ -107,6 +107,7 @@ export async function exportBimsyncArchive(
   options: {
     isDelta?: boolean;
     deletedIssueIds?: string[];
+    deletions?: IssueDeletion[];
     deletedSourceTombstones?: DeletedSourceTombstone[];
     /** Building UUID for Cloud Sync pushes; normalized via `cloudChannelIdForBuilding` (R11). */
     channelId?: string;
@@ -194,7 +195,9 @@ export async function exportBimsyncArchive(
       }
       lines.push(`      </CustomFieldValues>`);
     }
-    lines.push(`      <IsPublished>${iss.isPublished ? "true" : "false"}</IsPublished>`);
+    if (iss.isPublished !== undefined) {
+      lines.push(`      <IsPublished>${iss.isPublished}</IsPublished>`);
+    }
     lines.push(`      <CoordinateMode>${escXml(iss.coordinateMode)}</CoordinateMode>`);
 
     for (const [tag, value] of Object.entries({ SourceType: iss.sourceType, SourceReference: desktopSourceReference(iss.sourceReference), ClashTestName: iss.clashTestName, IssueType: iss.issueType })) {
@@ -331,14 +334,19 @@ export async function exportBimsyncArchive(
   }
 
   lines.push(`  </Issues>`);
-  const sources = new Map((options.deletedSourceTombstones ?? summary.deletedSourceTombstones ?? []).map(t => [t.issueId, t]));
-  const deletedIds = new Set([...(options.deletedIssueIds ?? []), ...sources.keys()]);
+  const sources = new Map((options.deletedSourceTombstones ?? (options.isDelta ? [] : summary.deletedSourceTombstones) ?? [])
+    .map((t) => [t.issueId.toLowerCase(), t]));
+  const deletions = new Map((options.deletions ?? []).map((t) => [t.issueId.toLowerCase(), t]));
+  const deletedIds = new Set([...(options.deletedIssueIds ?? []).map((id) => id.toLowerCase()), ...sources.keys(), ...deletions.keys()]);
   if (deletedIds.size) {
     lines.push("  <Tombstones>");
     for (const id of deletedIds) {
-      const t = sources.get(id);
-      const metadata = t ? ` sourceType="${escXml(t.sourceType)}" sourceReference="${escXml(desktopSourceReference(t.sourceReference))}" deletedBy="${escXml(t.deletedBy)}"` : "";
-      lines.push(`    <DeletedIssue id="${escXml(ensureGuid(id, "issue"))}" deletedAtUtc="${escXml(t?.deletedAtUtc || nowUtc)}"${metadata} />`);
+      const source = sources.get(id);
+      const deletion = deletions.get(id) ?? source;
+      const metadata = source
+        ? ` sourceType="${escXml(source.sourceType)}" sourceReference="${escXml(desktopSourceReference(source.sourceReference))}"`
+        : "";
+      lines.push(`    <DeletedIssue id="${escXml(ensureGuid(id, "issue"))}" deletedAtUtc="${escXml(deletion?.deletedAtUtc || nowUtc)}" deletedBy="${escXml(deletion?.deletedBy ?? "")}"${metadata} />`);
     }
     lines.push("  </Tombstones>");
   }

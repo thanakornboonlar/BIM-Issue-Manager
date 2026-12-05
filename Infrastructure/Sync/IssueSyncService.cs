@@ -107,9 +107,14 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
                 CustomFields = _database.GetCustomFieldDefinitions(activeOnly: false)
             };
 
-            // Draft-hidden propagation is a OneDrive channel feature; the Cloud channel id only
-            // identifies the building peer (R11) and must not start hiding issues (R15 scope).
-            if (manifest.ChannelId.HasValue && !isCloudChannel && scope != SyncExportScope.FilteredSubset)
+            // Cloud peers retain a withdrawn issue as a draft without sending local-only drafts.
+            // OneDrive peers continue to use their existing hidden-issue protocol.
+            if (isCloudChannel && scope != SyncExportScope.FilteredSubset)
+            {
+                var withdrawn = FindLocallyHiddenIssues(allLocal, manifest.SinceUtc);
+                selected = selected.Concat(allLocal.Where(issue => withdrawn.ContainsKey(issue.Id)));
+            }
+            else if (manifest.ChannelId.HasValue && scope != SyncExportScope.FilteredSubset)
             {
                 foreach (var pair in FindLocallyHiddenIssues(allLocal, manifest.SinceUtc))
                     manifest.HiddenIssues.Add(pair.Key, pair.Value);
@@ -579,8 +584,10 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
                             continue;
                         if (localIssues.TryGetValue(tomb.IssueId, out var localVictim) || sameChannelPeer || exactHashMatch)
                         {
-                            var safePeerDelete = (sameChannelPeer || exactHashMatch) &&
-                                (localVictim == null || localVictim.UpdatedAtUtc <= tomb.DeletedAtUtc);
+                            // The Cloud projection treats an accepted building tombstone as final.
+                            // Other import paths retain their existing timestamp protection.
+                            var safePeerDelete = analysis.IsCloudChannelPeer || ((sameChannelPeer || exactHashMatch) &&
+                                (localVictim == null || localVictim.UpdatedAtUtc <= tomb.DeletedAtUtc));
                             analysis.Items.Add(new SyncAnalysisItem
                             {
                                 Kind = SyncItemActionKind.DeletedTombstone,
@@ -940,7 +947,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
                             rec.HasIssueType ? rec.Issue.IssueType : local.IssueType,
                             rec.HasIssueSubtype ? rec.Issue.IssueSubtype : local.IssueSubtype,
                             rec.HasStartDate ? rec.Issue.StartDate : local.StartDate,
-                            rec.Issue.IsPublished,
+                            rec.HasIsPublished ? rec.Issue.IsPublished : local.IsPublished,
                             rec.HasWatchers ? rec.Issue.Watchers : local.Watchers,
                             rec.HasCustomFieldValues ? remappedCfValues : local.CustomFieldValues.ToDictionary(kv => kv.Key, kv => kv.Value),
                             mergedCoordMode,
@@ -1407,7 +1414,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
                 new SyncFieldDiff("Source", local.SourceType + "/" + local.SourceReference, incoming.SourceType + "/" + incoming.SourceReference),
                 new SyncFieldDiff("Viewpoint", local.ViewpointReference, record.HasViewpoint ? incoming.ViewpointReference : local.ViewpointReference),
                 new SyncFieldDiff(Loc.Get("Detail.Watchers"), local.WatchersDisplay, record.HasWatchers ? incoming.WatchersDisplay : local.WatchersDisplay),
-                new SyncFieldDiff(Loc.Get("Detail.Visibility"), local.IsPublished ? "Published" : "Draft", incoming.IsPublished ? "Published" : "Draft"),
+                new SyncFieldDiff(Loc.Get("Detail.Visibility"), local.IsPublished ? "Published" : "Draft", (record.HasIsPublished ? incoming.IsPublished : local.IsPublished) ? "Published" : "Draft"),
                 new SyncFieldDiff(Loc.Get("Detail.Description"), local.Description, incoming.Description)
             };
 
@@ -1814,6 +1821,11 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
                     w.WriteAttributeString("displayId", CleanXml(t.DisplayId));
                     w.WriteAttributeString("deletedBy", CleanXml(t.DeletedBy));
                     w.WriteAttributeString("deletedAtUtc", t.DeletedAtUtc.ToString("o", CultureInfo.InvariantCulture));
+                    if (t.SourceType.HasValue && !string.IsNullOrWhiteSpace(t.SourceReference))
+                    {
+                        w.WriteAttributeString("sourceType", t.SourceType.Value.ToString());
+                        w.WriteAttributeString("sourceReference", CleanXml(t.SourceReference));
+                    }
                     w.WriteString(CleanXml(t.Title));
                     w.WriteEndElement();
                 }
@@ -1943,7 +1955,8 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
                     Enum.TryParse<IssueSourceType>(el["SourceType"]?.InnerText, true, out var srcType);
                     DateTime? dueDate = DateTime.TryParseExact(el["DueDate"]?.InnerText, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var dDue) ? dDue : (DateTime?)null;
                     DateTime? startDate = DateTime.TryParseExact(el["StartDate"]?.InnerText, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var dStart) ? dStart : (DateTime?)null;
-                    var isPub = !bool.TryParse(el["IsPublished"]?.InnerText, out var parsedPub) || parsedPub;
+                    var hasIsPublished = bool.TryParse(el["IsPublished"]?.InnerText, out var parsedPub);
+                    var isPub = !hasIsPublished || parsedPub;
                     double? pinX = TryParseFiniteDouble(el["PinX"]?.InnerText);
                     double? pinY = TryParseFiniteDouble(el["PinY"]?.InnerText);
                     double? pinZ = TryParseFiniteDouble(el["PinZ"]?.InnerText);
@@ -2043,6 +2056,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
                         HasWatchers = el["Watchers"] != null,
                         HasCustomFieldValues = el["CustomFieldValues"] != null,
                         HasDueDate = el["DueDate"] != null,
+                        HasIsPublished = hasIsPublished,
                         HasStartDate = el["StartDate"] != null,
                         HasLevel = el["Level"] != null,
                         HasLocation = el["Location"] != null,
@@ -2171,6 +2185,8 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
                         IssueId = tid,
                         DisplayId = el.GetAttribute("displayId"),
                         DeletedBy = el.GetAttribute("deletedBy"),
+                        SourceType = DeletedIssueTombstone.ParseSourceType(el.GetAttribute("sourceType")),
+                        SourceReference = el.GetAttribute("sourceReference"),
                         OriginDatabase = manifest.DatabaseId,
                         OriginModel = manifest.ModelId,
                         DeletedAtUtc = ParseUtcOrNow(el.GetAttribute("deletedAtUtc")),

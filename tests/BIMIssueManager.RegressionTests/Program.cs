@@ -64,6 +64,7 @@ namespace BIMIssueManager.RegressionTests
             RunCrossSystemPhase1Tests();
             RunCrossSystemPhase1Round2Tests();
             RunCrossSystemPhase2Round3Tests();
+            RunCrossSystemPhase2Round5Tests();
             RunSqlite("Fresh database initializes at v21", scope =>
                 Equal(21L, Scalar(scope.Database.DatabasePath, "SELECT Version FROM SchemaInfo")));
             for (var version = 1; version <= 21; version++)

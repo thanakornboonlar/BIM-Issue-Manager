@@ -2,12 +2,19 @@ import type { DeletedSourceTombstone, SyncImportSummary } from "./types";
 import type { ParsedBimsyncPackage } from "./bimsync-parser";
 
 export function mergeSourceHistory(previous: SyncImportSummary | null, issues: { id:string; sourceType?:DeletedSourceTombstone["sourceType"]; sourceReference?:string }[], parsed: ParsedBimsyncPackage) {
-  const history=new Map(previous?.deletedSourceTombstones?.map(t=>[t.issueId,t]));
+  const history=new Map(previous?.deletedSourceTombstones?.map(t=>[t.issueId.toLowerCase(),t]));
   const deleted=new Set(parsed.deletedIssueIds.map(id=>id.toLowerCase()));
   const details=new Map(parsed.deletionDetails?.map(t=>[t.issueId.toLowerCase(),t]));
-  for(const issue of issues) if(deleted.has(issue.id.toLowerCase()) && issue.sourceType && issue.sourceReference)
-    history.set(issue.id,{issueId:issue.id,sourceType:issue.sourceType,sourceReference:issue.sourceReference,deletedAtUtc:"",...details.get(issue.id.toLowerCase())});
-  for(const t of parsed.deletedSourceTombstones ?? []) history.set(t.issueId,t);
+  for (const t of parsed.deletedSourceTombstones ?? []) {
+    if (!history.has(t.issueId.toLowerCase())) history.set(t.issueId.toLowerCase(), t);
+  }
+  for (const issue of issues) {
+    const id = issue.id.toLowerCase();
+    if (deleted.has(id) && issue.sourceType && issue.sourceReference) {
+      history.set(id, { issueId: issue.id, sourceType: issue.sourceType, sourceReference: issue.sourceReference,
+        deletedAtUtc: "", ...details.get(id) });
+    }
+  }
   return { ...parsed.summary, deletedSourceTombstones:Array.from(history.values()) };
 }
 import type { BimIssueModel, IssueMediaReference, IssueTimelineEntry } from "./types";
@@ -253,8 +260,8 @@ export function mergeProjectedIssues(
       const nextOnly = latestFieldEdits(next.timeline, previousIds, clamp);
       for (const field of Object.keys(FIELD_MERGE_KEYS) as MergeField[]) {
         const key = FIELD_MERGE_KEYS[field];
-        const previousAt = previousOnly.get(field);
-        const nextAt = nextOnly.get(field);
+        const previousAt = key === "isPublished" && previous.isPublished === undefined ? undefined : previousOnly.get(field);
+        const nextAt = key === "isPublished" && next.isPublished === undefined ? undefined : nextOnly.get(field);
         let source: BimIssueModel;
         if (nextAt !== undefined && previousAt === undefined) source = next;
         else if (previousAt !== undefined && nextAt === undefined) source = previous;
@@ -286,6 +293,8 @@ export function mergeProjectedIssues(
       ...winner,
       ...fieldValues,
       ...carried,
+      isPublished: fieldValues.isPublished ?? winner.isPublished ?? other?.isPublished ?? true,
+      createdBy: previous?.createdBy || winner.createdBy,
       ...(createdAtUtc ? { createdAtUtc } : {}),
       updatedAtUtc,
       updatedBy,

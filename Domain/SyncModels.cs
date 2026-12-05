@@ -326,7 +326,14 @@ namespace BIMIssueManager.AddIn.Domain
         public string Title { get; set; } = string.Empty;
         public string DisplayId { get; set; } = string.Empty;
         public string DeletedBy { get; set; } = string.Empty;
+        public IssueSourceType? SourceType { get; set; }
+        public string SourceReference { get; set; }
         public DateTime DeletedAtUtc { get; set; } = DateTime.UtcNow;
+
+        internal static IssueSourceType? ParseSourceType(string value) =>
+            Enum.TryParse<IssueSourceType>(value, true, out var type) && Enum.IsDefined(typeof(IssueSourceType), type)
+                ? type
+                : (IssueSourceType?)null;
     }
 
     internal sealed class SyncImageEntry
@@ -361,6 +368,7 @@ namespace BIMIssueManager.AddIn.Domain
         // deltas) keeps the local value; an explicitly emitted empty element still clears it.
         // Desktop packages always emit every element, so all default to true.
         internal bool HasDueDate { get; set; } = true;
+        internal bool HasIsPublished { get; set; } = true;
         internal bool HasStartDate { get; set; } = true;
         internal bool HasLevel { get; set; } = true;
         internal bool HasLocation { get; set; } = true;

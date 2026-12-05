@@ -37,6 +37,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
         private readonly CoordinateSystemMode _coordinateMode;
         private readonly Action<CloudSyncBinding> _persistBinding;
         private readonly object _syncGate = new object();
+        private readonly object _runGate = new object();
         private readonly System.Threading.Timer _pushDebounceTimer;
         private readonly System.Threading.Timer _pullPollTimer;
         private readonly object _conflictGate = new object();
@@ -45,7 +46,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
         private ChannelSyncSnapshot _currentSnapshot = new ChannelSyncSnapshot();
         private int _syncInFlight;
         private int _pendingLocalChanges;
-        private bool _disposed;
+        private volatile bool _disposed;
 
         public event EventHandler<ChannelSyncSnapshot> StatusChanged;
         public event EventHandler<ChannelSyncRunResult> RemoteChangesApplied;
@@ -162,7 +163,10 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
 
             try
             {
-                return ExecuteSyncInternal(forceFullPush);
+                lock (_runGate)
+                {
+                    return _disposed ? new ChannelSyncRunResult() : ExecuteSyncInternal(forceFullPush);
+                }
             }
             finally
             {
@@ -290,12 +294,14 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
                     Interlocked.Exchange(ref _pendingLocalChanges, 0);
                 }
 
+                var useFull = forceFullPush || !_binding.LastPushWatermarkUtc.HasValue;
                 var shouldPush = !_database.IsReadOnly
                     && !isPullOnly
-                    && (forceFullPush || HasPendingLocalChanges || !_binding.LastPushWatermarkUtc.HasValue);
+                    && !watermarkTracker.HasFailure
+                    && (useFull || HasPendingLocalChanges)
+                    && (_binding.LastPushWatermarkUtc.HasValue || (runResult.ConflictsDeferred == 0 && PendingConflictCount == 0));
                 if (shouldPush)
                 {
-                    var useFull = forceFullPush || !_binding.LastPushWatermarkUtc.HasValue;
                     var since = useFull ? (DateTime?)null : _binding.LastPushWatermarkUtc;
                     var scope = useFull ? SyncExportScope.AllPublished : SyncExportScope.IncrementalDelta;
 
@@ -863,6 +869,8 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
             _database.LocalDataMutated -= OnLocalDataMutated;
             _pushDebounceTimer?.Dispose();
             _pullPollTimer?.Dispose();
+            // A run may be applying a package to SQLite. Drain it before returning to a restore caller.
+            lock (_runGate) { }
         }
     }
 

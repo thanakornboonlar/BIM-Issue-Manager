@@ -208,7 +208,7 @@ export function computeEffectiveRoomStatus(
   room: Pick<RoomModel, "id" | "manualStatus" | "checkItems">,
   issues: BimIssueModel[]
 ): { effectiveStatus: RoomClearanceStatus; openCount: number; reviewCount: number; totalCount: number } {
-  const linked = issues.filter((i) => i.roomId === room.id && i.isPublished);
+  const linked = issues.filter((i) => i.roomId === room.id && i.isPublished !== false);
   const openCount = linked.filter((i) => i.status === "Open" || i.status === "InProgress" || i.status === "Pending").length;
   const reviewCount = linked.filter((i) => i.status === "InReview").length;
   const hasChecklistIssue = (room.checkItems ?? []).some((c) => c.status === "Issue");

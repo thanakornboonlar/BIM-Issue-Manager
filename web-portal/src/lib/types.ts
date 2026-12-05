@@ -252,12 +252,15 @@ export interface IssueCameraPose {
 }
 
 export type IssueSourceType = "Manual" | "Clash" | "Viewpoint";
-export interface DeletedSourceTombstone {
+export interface IssueDeletion {
   issueId: string;
-  sourceType: IssueSourceType;
-  sourceReference: string;
   deletedAtUtc: string;
   deletedBy?: string;
+}
+
+export interface DeletedSourceTombstone extends IssueDeletion {
+  sourceType: IssueSourceType;
+  sourceReference: string;
 }
 
 export interface BimIssueModel {
@@ -278,7 +281,8 @@ export interface BimIssueModel {
   level: string;
   location: string;
   rootCause: string;
-  isPublished: boolean;
+  /** An omitted value in a legacy package retains the receiving issue's visibility. */
+  isPublished?: boolean;
   coordinateMode: "Shared" | "ProjectInternal";
   pinMetersX?: number;
   pinMetersY?: number;
@@ -329,6 +333,7 @@ export interface BuildingIssueSnapshotPayload {
   watermarkPackageId: string;
   watermarkCreatedAtUtc: string | null;
   issues: BimIssueModel[];
+  deletedIssueIds?: string[];
   teamMembers: TeamMemberModel[];
   lastSync: SyncImportSummary | null;
   issueSummary: BuildingIssueSummary;

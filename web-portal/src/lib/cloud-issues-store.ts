@@ -81,14 +81,20 @@ function decorateIssueMedia(issues: BimIssueModel[], scope: BuildingScope, expir
   }));
 }
 
-function toPayload(snapshot: SnapshotRow, scope: BuildingScope, mediaValidUntil?: number): BuildingIssueSnapshotPayload {
+function toPayload(snapshot: SnapshotRow, scope: BuildingScope, mediaValidUntil?: number, publishedOnly = false): BuildingIssueSnapshotPayload {
   const expires = Math.min(Math.floor(Date.now() / 1000) + ISSUE_MEDIA_TOKEN_TTL_SECONDS, mediaValidUntil ?? Infinity);
+  const issues = publishedOnly ? snapshot.issues_json.filter((issue) => issue.isPublished !== false) : snapshot.issues_json;
+  const lastSync = publishedOnly && snapshot.last_sync_json
+    ? { ...snapshot.last_sync_json, deletedSourceTombstones: undefined }
+    : snapshot.last_sync_json;
   return {
     ...scope, revision: snapshot.revision, watermarkPackageId: snapshot.watermark_package_id,
     watermarkCreatedAtUtc: snapshot.watermark_created_utc,
-    issues: decorateIssueMedia(snapshot.issues_json, scope, expires),
-    teamMembers: snapshot.team_members_json, lastSync: snapshot.last_sync_json,
-    issueSummary: snapshot.issue_summary_json, serverTimeUtc: new Date().toISOString(),
+    issues: decorateIssueMedia(issues, scope, expires),
+    ...(!publishedOnly ? { deletedIssueIds: snapshot.tombstones_json } : {}),
+    teamMembers: snapshot.team_members_json, lastSync,
+    issueSummary: publishedOnly ? computeBuildingIssueSummary(issues, snapshot.issue_summary_json) : snapshot.issue_summary_json,
+    serverTimeUtc: new Date().toISOString(),
     mediaExpiresAtUtc: new Date(expires * 1000).toISOString(),
   };
 }
@@ -102,7 +108,7 @@ export type IssueSnapshotResult =
 export async function getBuildingIssueSnapshot(
   scope: BuildingScope,
   options: { sinceRevision?: number; forceRebuild?: boolean; signal?: AbortSignal; client?: SupabaseClient; omitMediaUrls?: boolean; mediaValidUntil?: number;
-    warmPackageId?: string; onWarmArchive?: (zip: JSZip, issues: BimIssueModel[]) => void } = {},
+    publishedOnly?: boolean; warmPackageId?: string; onWarmArchive?: (zip: JSZip, issues: BimIssueModel[]) => void } = {},
 ): Promise<IssueSnapshotResult> {
   const svc = options.client ?? createServiceSupabase();
   if (!svc || !isIssueWorkspaceId(scope.projectId) || !isIssueWorkspaceId(scope.buildingId)) return { fallbackToLegacyPull: true };
@@ -136,7 +142,7 @@ export async function getBuildingIssueSnapshot(
     if (current?.revision !== header?.revision) continue;
     if (current && !rebuild && !queue.length) {
       return options.omitMediaUrls ? { unchanged: true, revision: current.revision, serverTimeUtc: new Date().toISOString() } :
-        toPayload(current, scope, options.mediaValidUntil);
+        toPayload(current, scope, options.mediaValidUntil, options.publishedOnly);
     }
     if (!current) {
       const { data: building, error } = await svc.from("buildings").select("id")
@@ -218,7 +224,7 @@ export async function getBuildingIssueSnapshot(
     }
     if (rebuild || queue.length < PACKAGE_BATCH) {
       return options.omitMediaUrls ? { unchanged: true, revision: snapshot.revision, serverTimeUtc: new Date().toISOString() } :
-        toPayload(snapshot, scope, options.mediaValidUntil);
+        toPayload(snapshot, scope, options.mediaValidUntil, options.publishedOnly);
     }
   }
 }

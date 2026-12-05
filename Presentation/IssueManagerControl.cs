@@ -5662,11 +5662,21 @@ namespace BIMIssueManager.AddIn.Presentation
                         return;
                     }
 
+                    var database = _database;
+                    var backupService = _backupService;
+                    if (database == null || backupService == null)
+                        return;
+                    var databaseId = database.Owner.DatabaseId;
+                    var modelKeyHash = database.ModelKeyHash;
+                    var settings = Loc.GetCurrentSettings();
+                    var hasSyncBinding = settings.FindCloudSyncBinding(databaseId, modelKeyHash) != null ||
+                        settings.FindOneDriveBinding(databaseId, modelKeyHash) != null;
                     var confirmation = MessageBox.Show(
                         this,
                         Loc.Text(
                             "Restoring this backup will replace all current issues and attached snapshots for this model. The current data will first be saved to a safety backup in the model data folder. Continue?",
-                            "การกู้คืนไฟล์สำรองนี้จะเขียนทับประเด็นและรูปภาพทั้งหมดของโมเดลปัจจุบัน โดยระบบจะสำรองข้อมูลเดิมเก็บไว้ในโฟลเดอร์ข้อมูลโมเดลให้อัตโนมัติ ต้องการดำเนินการต่อหรือไม่?"),
+                            "การกู้คืนไฟล์สำรองนี้จะเขียนทับประเด็นและรูปภาพทั้งหมดของโมเดลปัจจุบัน โดยระบบจะสำรองข้อมูลเดิมเก็บไว้ในโฟลเดอร์ข้อมูลโมเดลให้อัตโนมัติ ต้องการดำเนินการต่อหรือไม่?")
+                            + (hasSyncBinding ? Environment.NewLine + Environment.NewLine + Loc.Get("Restore.SyncWarning") : string.Empty),
                         Loc.Text("Confirm restore", "ยืนยันการกู้คืนข้อมูล"),
                         MessageBoxButtons.YesNo,
                         MessageBoxIcon.Warning);
@@ -5678,14 +5688,29 @@ namespace BIMIssueManager.AddIn.Presentation
                     var previousCountText = _countLabel.Text;
                     Exception operationError = null;
                     string safetyBackup = null;
+                    BackupSyncResetResult syncReset = null;
+                    var autoSyncPaused = false;
                     Enabled = false;
                     UseWaitCursor = true;
                     _countLabel.Text = Loc.Text("Restoring backup...", "กำลังกู้คืนข้อมูล...");
                     try
                     {
                         var source = dialog.FileName;
-                        safetyBackup = await Task.Run(
-                            () => _backupService.RestoreBackup(source));
+                        DisposeCloudAutoSync();
+                        DisposeOneDriveAutoSync();
+                        settings = Loc.GetCurrentSettings();
+                        var paused = SyncTransportPolicy.PrepareBackupRestore(settings, databaseId, modelKeyHash, resetWatermarks: false);
+                        if (paused.AutoSyncPaused)
+                        {
+                            Loc.ApplySettings(settings, throwOnSaveFailure: true);
+                            autoSyncPaused = true;
+                        }
+
+                        safetyBackup = await Task.Run(() => backupService.RestoreBackup(source));
+                        settings = Loc.GetCurrentSettings();
+                        syncReset = SyncTransportPolicy.PrepareBackupRestore(settings, databaseId, modelKeyHash, resetWatermarks: true);
+                        if (syncReset.CloudBindingReset || syncReset.OneDriveBindingReset)
+                            Loc.ApplySettings(settings, throwOnSaveFailure: true);
                     }
                     catch (Exception exception) when (IsBackupOperationError(exception))
                     {
@@ -5698,20 +5723,36 @@ namespace BIMIssueManager.AddIn.Presentation
                         _countLabel.Text = previousCountText;
                     }
 
+                    if (IsControlDisposingOrDisposed() || _database != database)
+                        return;
+
+                    if (operationError != null && safetyBackup != null)
+                    {
+                        ReloadIssues();
+                        MessageBox.Show(this, Loc.Get("Restore.SyncSettingsFailed") + Environment.NewLine + operationError.Message
+                            + Environment.NewLine + safetyBackup, Loc.Get("Common.AppTitle"), MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                        return;
+                    }
+
+                    ConfigureOneDriveAutoSync();
+                    ConfigureCloudAutoSync();
                     if (operationError != null)
                     {
-                        ShowBackupError(operationError);
+                        ShowBackupError(operationError, autoSyncPaused ? Loc.Get("Restore.ManualSync") : null);
                         return;
                     }
 
                     ReloadIssues();
-                    _oneDriveSyncCoordinator?.MarkLocalDirtyAndSchedulePush();
                     MessageBox.Show(
                         this,
                         Loc.Text("The backup was restored successfully.", "กู้คืนข้อมูลจากไฟล์สำรองสำเร็จแล้ว")
                             + Environment.NewLine
                             + Loc.Text("Safety backup: ", "ไฟล์สำรองเพื่อความปลอดภัย: ")
-                            + safetyBackup,
+                            + safetyBackup
+                            + (syncReset.CloudBindingReset ? Environment.NewLine + Loc.Get("Restore.CloudWatermarksReset") : string.Empty)
+                            + (syncReset.OneDriveBindingReset ? Environment.NewLine + Loc.Get("Restore.OneDriveWatermarkReset") : string.Empty)
+                            + (syncReset.CloudBindingReset || syncReset.OneDriveBindingReset
+                                ? Environment.NewLine + Loc.Get("Restore.ManualSync") : string.Empty),
                         Loc.Get("Common.AppTitle"),
                         MessageBoxButtons.OK,
                         MessageBoxIcon.Information);
@@ -11139,11 +11180,12 @@ namespace BIMIssueManager.AddIn.Presentation
                 || exception is FormatException;
         }
 
-        private void ShowBackupError(Exception exception)
+        private void ShowBackupError(Exception exception, string details = null)
         {
             MessageBox.Show(
                 this,
-                Loc.Text("The backup operation failed.", "การสำรอง/กู้คืนข้อมูลล้มเหลว") + Environment.NewLine + exception.Message,
+                Loc.Text("The backup operation failed.", "การสำรอง/กู้คืนข้อมูลล้มเหลว") + Environment.NewLine + exception.Message
+                    + (details == null ? string.Empty : Environment.NewLine + details),
                 Loc.Get("Common.AppTitle"),
                 MessageBoxButtons.OK,
                 MessageBoxIcon.Error);

@@ -41,8 +41,10 @@ import type {
   BuildingIssueSnapshotPayload,
   BuildingIssueSummary,
   BuildingWorkspace,
+  DeletedSourceTombstone,
   FederatedModelEntry,
   FloorModel, ProjectWorkspace,
+  IssueDeletion,
   TeamMemberModel,
   WorkspaceTabId
 } from "@/lib/types";
@@ -781,17 +783,23 @@ function usePortalState(supabaseReady: boolean) {
   );
 
   const mergeImportedIssues = (
+    buildingId: string,
     existing: BimIssueModel[],
     incoming: BimIssueModel[],
     deletedIds: string[]
   ): BimIssueModel[] => {
-    const deletedSet = new Set(deletedIds);
+    const deletedSet = new Set(legacyIssueTombstonesRef.current.get(buildingId));
+    for (const id of deletedIds) deletedSet.add(id.toLowerCase());
     const byId = new Map<string, BimIssueModel>();
     for (const iss of existing) {
-      if (!deletedSet.has(iss.id)) byId.set(iss.id, iss);
+      const id = iss.id.toLowerCase();
+      if (!deletedSet.has(id)) byId.set(id, iss);
     }
     for (const inc of incoming) {
-      if (!deletedSet.has(inc.id)) byId.set(inc.id, inc);
+      const id = inc.id.toLowerCase();
+      if (deletedSet.has(id)) continue;
+      const previous = byId.get(id);
+      byId.set(id, { ...inc, isPublished: inc.isPublished ?? previous?.isPublished ?? true });
     }
     return Array.from(byId.values());
   };
@@ -801,7 +809,9 @@ function usePortalState(supabaseReady: boolean) {
     const issues = new Map(previous?.issues);
     const deletedIds = new Set(previous?.deletedIds);
     for (const issue of parsed.issues) {
-      if (!deletedIds.has(issue.id)) issues.set(issue.id, issue);
+      if (!deletedIds.has(issue.id) && !legacyIssueTombstonesRef.current.get(buildingId)?.has(issue.id.toLowerCase())) {
+        issues.set(issue.id, issue);
+      }
     }
     for (const id of parsed.deletedIssueIds) {
       issues.delete(id);
@@ -838,7 +848,7 @@ function usePortalState(supabaseReady: boolean) {
           }
           const nextIssues = isEmptyPackage
             ? tgtBld.issues
-            : mergeImportedIssues(tgtBld.issues, result.issues, result.deletedIssueIds);
+            : mergeImportedIssues(tgtBld.id, tgtBld.issues, result.issues, result.deletedIssueIds);
           if (!isEmptyPackage) stageLocalIssueImport(tgtBld.id, result);
 
           const nextProjects = projects.map((p) =>
@@ -922,7 +932,7 @@ function usePortalState(supabaseReady: boolean) {
           reparsed.issues.length === 0 && reparsed.deletedIssueIds.length === 0;
         const nextIssues = isEmptyReparse
           ? primaryBld.issues
-          : mergeImportedIssues(primaryBld.issues, reparsed.issues, reparsed.deletedIssueIds);
+          : mergeImportedIssues(primaryBld.id, primaryBld.issues, reparsed.issues, reparsed.deletedIssueIds);
         if (!isEmptyReparse) stageLocalIssueImport(primaryBld.id, reparsed);
 
         const nextProjects = projects.map((p) =>
@@ -1055,13 +1065,23 @@ function usePortalState(supabaseReady: boolean) {
         changedIssueIds?: string[];
         includeExistingImages?: boolean;
         deletedIssueIds?: string[];
+        deletion?: IssueDeletion;
+        deletedSource?: DeletedSourceTombstone;
         fromDebouncedBatch?: boolean;
       }
     ) => {
       const p = projOverride ?? activeProject;
       const original = bldOverride ?? activeBuilding;
       if (!p || !original || (isReadOnly && !options?.fromDebouncedBatch) ||
-          (!authUser?.isDemo && !canEditProjectContent(authUser, p.id, projectMembers))) return;
+          (!authUser?.isDemo && !canEditProjectContent(authUser, p.id, projectMembers))) {
+        if (options?.throwOnError) throw new Error(lang === "th" ? "คุณไม่มีสิทธิ์แก้ไขประเด็นในอาคารนี้" : "You do not have permission to edit issues in this building.");
+        return;
+      }
+      const deletion = options?.deletion;
+      const deletedId = deletion?.issueId.toLowerCase();
+      const withoutDeleted = (issues: BimIssueModel[]) => deletedId
+        ? issues.filter((issue) => issue.id.toLowerCase() !== deletedId)
+        : issues;
       const explicitIds = new Set(
         [...(options?.changedIssueIds ?? []), options?.changedIssueId].filter((id): id is string => Boolean(id))
       );
@@ -1102,9 +1122,9 @@ function usePortalState(supabaseReady: boolean) {
       }
       const editedIssues = b.issues.filter(issue => requested.has(issue.id));
       if (requested.size > 0 && editedIssues.length === 0) return;
-      const isDelta = editedIssues.length > 0 && (
+      const isDelta = Boolean(deletion) || (editedIssues.length > 0 && (
         options?.changedIssueIds !== undefined || Boolean(absorbed) || issueRevisionsRef.current.has(b.id)
-      );
+      ));
       const stagedImport = isDelta ? undefined : stagedIssueImportsRef.current.get(b.id);
       const previousIssues = activeProject?.id === p.id && activeBuilding?.id === b.id ? activeBuilding.issues : undefined;
       const mutations = editedIssues.map((issue) => registerPendingIssueEdit(
@@ -1137,6 +1157,8 @@ function usePortalState(supabaseReady: boolean) {
           {
             isDelta,
             deletedIssueIds: Array.from(new Set([...(stagedImport?.deletedIds ?? []), ...(options?.deletedIssueIds ?? [])])),
+            deletions: deletion ? [deletion] : undefined,
+            deletedSourceTombstones: options?.deletedSource ? [options.deletedSource] : undefined,
             // R11: same-building Cloud channel shared with Navisworks/Revit CloudSyncCoordinator.
             channelId: b.id,
           }
@@ -1148,7 +1170,7 @@ function usePortalState(supabaseReady: boolean) {
         );
         const pushedModelName =
           b.lastSync?.sourceModelName || `${p.projectCode}_${b.buildingCode}`;
-        const pushedSummary = computeBuildingIssueSummary(b.issues, {
+        const pushedSummary = computeBuildingIssueSummary(withoutDeleted(b.issues), {
           sourceModelName: pushedModelName,
           sourceHostApp: "BIMUnifiedWebPortal",
         });
@@ -1156,8 +1178,27 @@ function usePortalState(supabaseReady: boolean) {
         const recordSuccessfulPush = (finalPkgId?: string, canonicalDisplayIds?: Record<string, string>) => {
           accepted = true;
           // R2: the server owns display ids; adopt any canonical renumber of optimistic Web numbers.
-          const canonicalIssues = applyCanonicalDisplayIds(b.issues, canonicalDisplayIds);
+          const canonicalIssues = applyCanonicalDisplayIds(withoutDeleted(b.issues), canonicalDisplayIds);
           acceptedIssuePushesRef.current.set(b.id, {});
+          if (deletion && deletedId) {
+            const tombstones = legacyIssueTombstonesRef.current.get(b.id) ?? new Set<string>();
+            tombstones.add(deletedId);
+            legacyIssueTombstonesRef.current.set(b.id, tombstones);
+            pendingIssueEditsRef.current.get(b.id)?.delete(deletion.issueId);
+            issueRevisionsRef.current.delete(b.id);
+          }
+          const withSourceTombstone = (lastSync: BuildingWorkspace["lastSync"]) => {
+            const source = options?.deletedSource;
+            if (!source) return lastSync;
+            const deletedSourceTombstones = new Map(lastSync?.deletedSourceTombstones?.map((t) => [t.issueId.toLowerCase(), t]));
+            deletedSourceTombstones.set(source.issueId.toLowerCase(), source);
+            return {
+              ...(lastSync ?? { packageId: finalPkgId ?? "", sourceModelName: pushedModelName, sourceHostApp: "BIMUnifiedWebPortal",
+                coordinateMode: "Shared" as const, issueCount: canonicalIssues.length, imageCount: 0, beforeCount: 0,
+                afterCount: 0, teamMemberCount: 0, tombstoneCount: 1 }),
+              deletedSourceTombstones: [...deletedSourceTombstones.values()],
+            };
+          };
           for (const mutation of mutations) {
             mutation.accepted = true;
             const newer = pendingIssueEditsRef.current.get(b.id)?.get(mutation.issue.id);
@@ -1178,7 +1219,8 @@ function usePortalState(supabaseReady: boolean) {
           };
           updateBuilding(p.id, b.id, (curBld) => ({
             ...curBld,
-            issues: applyCanonicalDisplayIds(curBld.issues, canonicalDisplayIds),
+            issues: applyCanonicalDisplayIds(withoutDeleted(curBld.issues), canonicalDisplayIds),
+            lastSync: withSourceTombstone(curBld.lastSync),
             issueSummary: nextSummary,
             ...(finalPkgId ? { latestCloudPackageId: finalPkgId } : {}),
           }));
@@ -1189,7 +1231,7 @@ function usePortalState(supabaseReady: boolean) {
             savedAtUtc: nowPushUtc, lastPullUtc: lastPullUtcByBuildingRef.current.get(b.id) || "",
             seenPackageIds: Array.from(seenCloudPackageIdsRef.current),
             ...(legacyTombstones ? { legacyTombstoneIds: Array.from(legacyTombstones) } : {}),
-            issues: canonicalIssues, lastSync: b.lastSync, teamMembers: p.teamMembers, issueSummary: nextSummary,
+            issues: canonicalIssues, lastSync: withSourceTombstone(b.lastSync), teamMembers: p.teamMembers, issueSummary: nextSummary,
           });
           setLastCloudPushUtc(nowPushUtc);
         };
@@ -1481,7 +1523,8 @@ function usePortalState(supabaseReady: boolean) {
       const accessToken = authAccessTokenRef.current;
       const cacheGeneration = issueCacheGenerationRef.current;
       const acceptedPush = acceptedIssuePushesRef.current.get(b.id);
-      const isCurrentPull = () => authAccessTokenRef.current === accessToken && issueCacheGenerationRef.current === cacheGeneration;
+      const isCurrentPull = () => authAccessTokenRef.current === accessToken &&
+        issueCacheGenerationRef.current === cacheGeneration && acceptedIssuePushesRef.current.get(b.id) === acceptedPush;
       const authHeaders = accessToken ? { Authorization: `Bearer ${accessToken}` } : undefined;
       let wasEmpty = b.issues.length === 0;
       const markLoad = (state: "loaded" | "error") => {
@@ -1503,6 +1546,11 @@ function usePortalState(supabaseReady: boolean) {
         if (!isCurrentPull()) return;
         issueCacheLoadsRef.current.set(cacheKey, Promise.resolve(null));
         if (cached?.projectId === p.id && !issueRevisionsRef.current.has(b.id)) {
+          if (cached.legacyTombstoneIds) {
+            legacyIssueTombstonesRef.current.set(b.id, new Set([
+              ...(legacyIssueTombstonesRef.current.get(b.id) ?? []), ...cached.legacyTombstoneIds,
+            ]));
+          }
           if (cached.revision !== undefined) {
             issueRevisionsRef.current.set(b.id, {
               revision: cached.revision, mediaExpiresAtUtc: cached.mediaExpiresAtUtc || "",
@@ -1540,27 +1588,34 @@ function usePortalState(supabaseReady: boolean) {
             if (!silent) setLastCloudPullUtc(snapshot.serverTimeUtc);
             return;
           }
-          const projectedIssues = snapshot.issues.map((issue) => {
-            const match = autoMatchIssueToRoom(issue, b.floors, b.rooms);
-            return { ...issue, floorId: match.floorId, roomId: match.roomId, pin2dXPct: match.xPct, pin2dYPct: match.yPct };
-          });
           const pending = pendingIssueEditsRef.current.get(b.id);
           const latestStage = stagedIssueImportsRef.current.get(b.id);
           const staged = latestStage ?? stagedAtFetch;
+          const committedDeletes = new Set([
+            ...(legacyIssueTombstonesRef.current.get(b.id) ?? []),
+            ...(snapshot.deletedIssueIds ?? []).map((id) => id.toLowerCase()),
+            ...(snapshot.lastSync?.deletedSourceTombstones?.map((entry) => entry.issueId.toLowerCase()) ?? []),
+          ]);
+          legacyIssueTombstonesRef.current.set(b.id, committedDeletes);
+          const projectedIssues = snapshot.issues
+            .filter((issue) => !committedDeletes.has(issue.id.toLowerCase()))
+            .map((issue) => {
+              const match = autoMatchIssueToRoom(issue, b.floors, b.rooms);
+              return { ...issue, floorId: match.floorId, roomId: match.roomId, pin2dXPct: match.xPct, pin2dYPct: match.yPct };
+            });
           const issuesWithImports = staged
-            ? mergeImportedIssues(projectedIssues, Array.from(staged.issues.values()), Array.from(staged.deletedIds))
+            ? mergeImportedIssues(b.id, projectedIssues, Array.from(staged.issues.values()), Array.from(staged.deletedIds))
             : projectedIssues;
           const deletedIds = new Set([
-            ...(snapshot.lastSync?.deletedSourceTombstones?.map((entry) => entry.issueId.toLowerCase()) ?? []),
+            ...committedDeletes,
             ...Array.from(staged?.deletedIds ?? [], (id) => id.toLowerCase()),
           ]);
           let issueRows = issuesWithImports;
           if (pending?.size) {
             const projectedById = new Map(projectedIssues.map((issue) => [issue.id, issue]));
-            const mayAcknowledge = acceptedPush === acceptedIssuePushesRef.current.get(b.id);
             for (const [id, edit] of pending) {
               const projected = projectedById.get(id);
-              if (deletedIds.has(id.toLowerCase()) || (edit.accepted && mayAcknowledge && projected &&
+              if (deletedIds.has(id.toLowerCase()) || (edit.accepted && projected &&
                   Date.parse(projected.updatedAtUtc) >= Date.parse(edit.issue.updatedAtUtc))) {
                 pending.delete(id);
               }
@@ -1586,6 +1641,7 @@ function usePortalState(supabaseReady: boolean) {
             savedAtUtc: snapshot.serverTimeUtc, lastPullUtc: snapshot.watermarkCreatedAtUtc || "",
             revision: snapshot.revision, watermarkPackageId: snapshot.watermarkPackageId,
             mediaExpiresAtUtc: snapshot.mediaExpiresAtUtc, seenPackageIds: [],
+            legacyTombstoneIds: Array.from(committedDeletes),
             issues: projectedIssues, lastSync: snapshot.lastSync,
             teamMembers: snapshot.teamMembers, issueSummary: snapshot.issueSummary,
           });
@@ -1598,7 +1654,9 @@ function usePortalState(supabaseReady: boolean) {
         const legacyCache = cached?.projectId === p.id && cached.legacyTombstoneIds ? cached : undefined;
         if (legacyCache && !lastPullUtcByBuildingRef.current.has(b.id)) {
           lastPullUtcByBuildingRef.current.set(b.id, legacyCache.lastPullUtc);
-          legacyIssueTombstonesRef.current.set(b.id, new Set(legacyCache.legacyTombstoneIds));
+          legacyIssueTombstonesRef.current.set(b.id, new Set([
+            ...(legacyIssueTombstonesRef.current.get(b.id) ?? []), ...legacyCache.legacyTombstoneIds!,
+          ]));
           for (const id of legacyCache.seenPackageIds) seenCloudPackageIdsRef.current.add(id);
         }
         const cachedSince = !forceFull ? lastPullUtcByBuildingRef.current.get(b.id) : undefined;
@@ -2942,6 +3000,7 @@ function usePortalState(supabaseReady: boolean) {
     effectiveReadOnly,
     isProjectAdmin,
     userIdentityTokens,
+    actorIdentityTokens,
     activeBuilding,
     issues,
     federatedModels,

@@ -793,6 +793,7 @@ test("issue snapshot route limits guest access to the share scope and requires a
       snapshotCalls++;
       assert.deepEqual(scope, projectionScope);
       assert.equal(options.mediaValidUntil, Math.floor(Date.parse(expiry) / 1000));
+      assert.equal(options.publishedOnly, true);
       return { issues: [], teamMembers: [{ email: "private@example.invalid" }] };
     } },
     "@/lib/server-auth": { extractBearerToken: () => "", authenticateWebRequest: async (_req, options) => {
@@ -6803,6 +6804,89 @@ const r7Comment = (id) => ({ id, kind: "CommentAdded", category: "COMMENT", acto
 const r7Validate = (issues, opts = {}) => cloudSyncRbac.validateSyncPackageMutationsRbac({
   parsed: { issues, deletedIssueIds: opts.deleted ?? [], teamMembers: opts.teamMembers ?? [] },
   existingIssues: opts.existing ?? r7Snapshot(), actorTokens: opts.tokens ?? r7Tokens, isAdmin: Boolean(opts.isAdmin),
+});
+
+test("R15 lifecycle permissions allow project admins and the creator of their own draft", () => {
+  const [assigned, watched, other] = r7Snapshot();
+  const draft = { ...other, createdBy: "  Karn  ", isPublished: false };
+  for (const check of [issuePermissions.canDeleteIssueOnWeb, issuePermissions.canToggleIssuePublishOnWeb]) {
+    const allowed = (issue, isAdmin = false, isReadOnly = false) =>
+      check({ issue, isAdmin, isReadOnly, userTokens: r7Tokens });
+    assert.equal(allowed(draft), true);
+    assert.equal(allowed({ ...draft, isPublished: true }), false);
+    assert.equal(allowed({ ...draft, isPublished: undefined }), false);
+    assert.equal(allowed({ ...assigned, isPublished: false }), false, "Assignee");
+    assert.equal(allowed({ ...watched, isPublished: false }), false, "Watcher");
+    assert.equal(allowed({ ...other, isPublished: false }), false, "Non-participant");
+    assert.equal(allowed(other, true), true);
+    assert.equal(allowed(draft, true, true), false);
+    assert.equal(allowed(null, true), false);
+  }
+});
+
+test("R15 Web deletion exports a Desktop tombstone, retains the clash source, and blocks replay", async () => {
+  const reference = "clash-group:29aa00e3-77ef-4efd-801e-592f7a1f4177:79c8c246-08cd-41b2-ae77-3ee7d89344bc";
+  const issue = round2Issue(r7Ids.other, "ISSUE-003", { sourceType: "Clash", sourceReference: reference });
+  const deletion = { issueId: issue.id, deletedAtUtc: "2026-12-06T08:00:00.000Z", deletedBy: "BIM & Admin" };
+  const source = { ...deletion, sourceType: "Clash", sourceReference: reference };
+  const manual = { ...deletion, issueId: r7Ids.assigned };
+  const bytes = await bimsyncExporter.exportBimsyncArchive([], {
+    deletedSourceTombstones: [{ ...source, issueId: r7Ids.fresh }],
+  }, [], { channelId: r7Ids.watched, isDelta: true, deletions: [deletion, manual], deletedSourceTombstones: [source] });
+  const zip = await require("jszip").loadAsync(bytes);
+  const manifest = await zip.file("sync-manifest.xml").async("string");
+  assert.match(manifest, /sourceType="Clash" sourceReference="ClashGroup\/29aa00e3/);
+  const parsed = await bimsyncParser.parseBimsyncArchive(bytes, [], [], false);
+  assert.deepEqual(new Set(parsed.deletedIssueIds), new Set([issue.id, manual.issueId]));
+  assert.deepEqual(parsed.deletionDetails.find((item) => item.issueId === manual.issueId), manual);
+  assert.deepEqual(parsed.deletedSourceTombstones, [source]);
+  const summary = issueSnapshotMerge.mergeSourceHistory(null, [issue], parsed);
+  assert.deepEqual(summary.deletedSourceTombstones, [source]);
+  const merged = issueSnapshotMerge.mergeProjectedIssues([issue], [], parsed.deletedIssueIds);
+  assert.deepEqual(merged, []);
+  assert.deepEqual(issueSnapshotMerge.mergeProjectedIssues(merged, [issue], parsed.deletedIssueIds), []);
+  assert.deepEqual(dedup.clashGuard(reference, [], undefined, merged, summary.deletedSourceTombstones).tombstone, source);
+});
+
+test("R15 publication round-trip enforces per-issue RBAC and preserves explicit visibility on legacy replay", async () => {
+  const [assigned, watched, other] = r7Snapshot();
+  const withdrawal = r7Edit(other, { isPublished: false, timeline: [
+    round2Entry(r7Ids.fresh, "2026-12-06T08:00:00.000Z", { fieldName: "IsPublished", previousValue: "Published", newValue: "Draft" }),
+  ] });
+  const parseDelta = async (issue) => (await bimsyncParser.parseBimsyncArchive(
+    await bimsyncExporter.exportBimsyncArchive([issue], {}, [], { isDelta: true }), [], [], false,
+  )).issues[0];
+  const parsed = await parseDelta(withdrawal);
+  assert.equal(parsed.isPublished, false);
+  assert.equal(r7Validate([parsed], { isAdmin: true }).ok, true);
+  assert.equal(r7Validate([parsed]).status, 403);
+  for (const issue of [assigned, watched]) {
+    const result = r7Validate([r7Edit(issue, { isPublished: false })]);
+    assert.equal(result.status, 403);
+    assert.equal(result.violations[0].reason, "visibility");
+  }
+  assert.equal(r7Validate([r7Edit(assigned, { timeline: withdrawal.timeline })]).status, 403, "History-only visibility edit");
+  const draft = issueSnapshotMerge.mergeProjectedIssues([{ ...other, createdBy: "Draft author" }], [parsed], [])[0];
+  assert.equal(draft.isPublished, false);
+  const editedAt = "2026-12-06T08:01:00.000Z";
+  const legacy = await parseDelta({ ...draft, title: "Edited on an old client", isPublished: undefined, updatedAtUtc: editedAt });
+  assert.equal(legacy.isPublished, undefined);
+  const merged = issueSnapshotMerge.mergeProjectedIssues([draft], [legacy], [])[0];
+  assert.equal(merged.isPublished, false);
+  assert.equal(merged.title, legacy.title);
+
+  const publish = { ...draft, isPublished: true, updatedAtUtc: "2026-12-06T08:02:00.000Z", timeline: [
+    round2Entry(r7Ids.watched, "2026-12-06T08:02:00.000Z", { fieldName: "IsPublished", previousValue: "Draft", newValue: "Published" }),
+    ...draft.timeline,
+  ] };
+  const creator = issuePermissions.buildUserIdentityTokens({ displayName: draft.createdBy });
+  assert.equal(r7Validate([publish], { existing: [draft], tokens: creator }).ok, true);
+  assert.equal(r7Validate([{ ...publish, title: "Also edit metadata" }], { existing: [draft], tokens: creator }).status, 403);
+  assert.equal(issueSnapshotMerge.mergeProjectedIssues([merged], [publish], [])[0].isPublished, true);
+  const reassignedCreator = issueSnapshotMerge.mergeProjectedIssues([draft], [
+    r7Edit(draft, { createdBy: "Karn", updatedAtUtc: editedAt }),
+  ], [])[0];
+  assert.equal(reassignedCreator.createdBy, draft.createdBy, "A later package cannot claim authorship");
 });
 
 test("R7 admin package may create, update, delete issues and merge the team directory", () => {

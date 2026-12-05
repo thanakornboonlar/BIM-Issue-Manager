@@ -425,6 +425,11 @@ namespace BIMIssueManager.RegressionTests
 
         private static string WritePhase1Package(string root, string fileName, Guid packageId, Guid? channelId, string issuesXml, params string[] imagePaths)
         {
+            return WriteWebCloudFixture(root, fileName, packageId, channelId, issuesXml, string.Empty, imagePaths);
+        }
+
+        private static string WriteWebCloudFixture(string root, string fileName, Guid packageId, Guid? channelId, string issuesXml, string tombstonesXml, params string[] imagePaths)
+        {
             var nowUtc = DateTime.UtcNow.ToString("o", CultureInfo.InvariantCulture);
             var manifestXml =
                 "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n" +
@@ -437,6 +442,7 @@ namespace BIMIssueManager.RegressionTests
                 "  <SourceHostApp>BIMUnifiedWebPortal</SourceHostApp>\n" +
                 "  <CoordinateMode>Shared</CoordinateMode>\n" +
                 "  <Issues>\n" + issuesXml + "  </Issues>\n" +
+                tombstonesXml +
                 "</BimSyncPackage>";
 
             var path = Path.Combine(root, fileName);

@@ -9,6 +9,8 @@ import type { ViewportCommandAction } from "@/components/TrackAViewport";
 import {
   canAttachOrReplyOnWeb,
   canChangeIssueStatusOnWeb,
+  canDeleteIssueOnWeb,
+  canToggleIssuePublishOnWeb,
   canEditIssueParticipantsOnWeb,
   isIssueOverdue,
   normalizeWatcherList,
@@ -56,6 +58,7 @@ function useBuildingState() {
     effectiveReadOnly,
     isProjectAdmin,
     userIdentityTokens,
+    actorIdentityTokens,
     activeBuilding,
     floors,
     issues,
@@ -100,6 +103,9 @@ function useBuildingState() {
   }, [activeProject?.id, activeBuilding?.id, guestToken]);
 
   const [floorId, setFloorId] = useState<string>("__all__");
+  const [publicationFilter, setPublicationFilter] = useState<"all" | "published" | "draft">("all");
+  const [lifecycleBusy, setLifecycleBusy] = useState(false);
+  const lifecycleInFlight = useRef(false);
   const [selectedIssueId, rememberIssueId] = useState("");
   const queryIssue = routeTab === "3d" ? resolveIssueIdFromQuery(issues, search.get("issue")) : null;
   const activeIssueId = queryIssue ?? selectedIssueId;
@@ -278,6 +284,7 @@ function useBuildingState() {
 
   const hasActiveIssueFilters =
     floorId !== "__all__" ||
+    publicationFilter !== "all" ||
     quickView !== "all" ||
     statusFilters.length > 0 ||
     assigneeFilter !== "ALL" ||
@@ -287,6 +294,7 @@ function useBuildingState() {
 
   const handleResetIssueFilters = useCallback(() => {
     setFloorId("__all__");
+    setPublicationFilter("all");
     setSearchQuery("");
     setQuickView("all");
     setStatusFilters([]);
@@ -299,6 +307,7 @@ function useBuildingState() {
     const q = searchQuery.trim().toLowerCase();
     const filtered = issues.filter((i) => {
       if (!matchesIssueFloorScope(i) || !matchesQuickView(i)) return false;
+      if (publicationFilter !== "all" && (i.isPublished === false) !== (publicationFilter === "draft")) return false;
       if (!matchesStatusFilter(statusFilters, i.status)) return false;
       if (assigneeFilter !== "ALL" && (i.assignee?.trim() || "Unassigned") !== assigneeFilter) return false;
       if (priorityFilter !== "ALL" && i.priority !== priorityFilter) return false;
@@ -316,6 +325,7 @@ function useBuildingState() {
     issues,
     matchesIssueFloorScope,
     matchesQuickView,
+    publicationFilter,
     statusFilters,
     assigneeFilter,
     priorityFilter,
@@ -414,6 +424,70 @@ function useBuildingState() {
       `${target?.displayId || issueId}: Attached After snapshot (${actorName})`,
       { changedIssueId: issueId, includeExistingImages: true }
     );
+  };
+
+  const lifecyclePermissions = { isReadOnly: effectiveReadOnly, isAdmin: isProjectAdmin, userTokens: actorIdentityTokens };
+  const canDeleteIssue = (issue: BimIssueModel | null) => canDeleteIssueOnWeb({ issue, ...lifecyclePermissions });
+  const canToggleIssuePublish = (issue: BimIssueModel | null) => canToggleIssuePublishOnWeb({ issue, ...lifecyclePermissions });
+
+  const handleToggleIssuePublish = async (issueId: string) => {
+    if (!activeProject || !activeBuilding || lifecycleInFlight.current) return;
+    const target = getIssueForEdit(activeBuilding, issueId);
+    if (!target || !canToggleIssuePublish(target)) return;
+
+    const isPublished = target.isPublished === false;
+    const now = new Date().toISOString();
+    const actor = authUser?.displayName || authUser?.email || "Modeler";
+    const edited: BimIssueModel = {
+      ...target, isPublished, updatedAtUtc: now, updatedBy: actor,
+      timeline: [{
+        id: newIssueEditTimelineId(), kind: "Updated", category: "UPDATE", actor, occurredAtUtc: now,
+        fieldName: "IsPublished", previousValue: isPublished ? "Draft" : "Published", newValue: isPublished ? "Published" : "Draft",
+      }, ...target.timeline],
+    };
+    const nextIssues = activeBuilding.issues.map((issue) => issue.id === issueId ? edited : issue);
+    lifecycleInFlight.current = true;
+    setLifecycleBusy(true);
+    updateBuilding(activeProject.id, activeBuilding.id, (building) => ({
+      ...building, issues: building.issues.map((issue) => issue.id === issueId ? edited : issue),
+    }));
+    try {
+      await pushWebUpdatesToCloud(activeProject, { ...activeBuilding, issues: nextIssues },
+        `${target.displayId}: ${isPublished ? "Published" : "Set as draft"}`,
+        { changedIssueIds: [issueId], throwOnError: true });
+    } catch {
+      updateBuilding(activeProject.id, activeBuilding.id, (building) => ({
+        ...building, issues: building.issues.map((issue) => issue === edited ? target : issue),
+      }));
+      showActionToast(isTH ? "เปลี่ยนสถานะการเผยแพร่ไม่สำเร็จ" : "Could not change issue publication.");
+    } finally {
+      lifecycleInFlight.current = false;
+      setLifecycleBusy(false);
+    }
+  };
+
+  const handleDeleteIssue = async (issueId: string) => {
+    if (!activeProject || !activeBuilding || lifecycleInFlight.current) return;
+    const issue = getIssueForEdit(activeBuilding, issueId);
+    if (!issue || !canDeleteIssue(issue)) return;
+    const deletion = { issueId, deletedAtUtc: new Date().toISOString(), deletedBy: authUser?.displayName || authUser?.email || "Modeler" };
+    lifecycleInFlight.current = true;
+    setLifecycleBusy(true);
+    try {
+      await pushWebUpdatesToCloud(activeProject, activeBuilding, `${issue.displayId}: Deleted`, {
+        deletion,
+        deletedSource: issue.sourceType && issue.sourceReference
+          ? { ...deletion, sourceType: issue.sourceType, sourceReference: issue.sourceReference }
+          : undefined,
+        throwOnError: true,
+      });
+      showActionToast(isTH ? "ลบประเด็นแล้ว" : "Issue deleted.");
+    } catch {
+      showActionToast(isTH ? "ลบประเด็นไม่สำเร็จ" : "Could not delete the issue.");
+    } finally {
+      lifecycleInFlight.current = false;
+      setLifecycleBusy(false);
+    }
   };
 
   const handleChangeIssueStatus = (issueId: string, nextStatus: IssueStatus) => {
@@ -967,7 +1041,7 @@ function useBuildingState() {
     if (!activeProject || !activeBuilding || effectiveReadOnly) return;
     const p = activeProject;
     const b = activeBuilding;
-    const nextIssues = mergeImportedIssues(b.issues, parsed.issues, parsed.deletedIssueIds);
+    const nextIssues = mergeImportedIssues(b.id, b.issues, parsed.issues, parsed.deletedIssueIds);
     const nextSetupState = {
       coordinateMode: b.setupState?.coordinateMode ?? parsed.summary.coordinateMode,
       floorSourceMode: b.setupState?.floorSourceMode ?? ("auto_ifc" as const),
@@ -1295,6 +1369,8 @@ function useBuildingState() {
   return {
     floorId,
     setFloorId,
+    publicationFilter,
+    setPublicationFilter,
     setSelectedIssueId,
     searchQuery,
     setSearchQuery,
@@ -1332,6 +1408,11 @@ function useBuildingState() {
     dispatchViewportCommand,
     handleAttachAfter,
     handleChangeIssueStatus,
+    lifecycleBusy,
+    canDeleteIssue,
+    canToggleIssuePublish,
+    handleDeleteIssue,
+    handleToggleIssuePublish,
     handleUpdateIssueParticipants,
     handleApproveClose,
     handleSetImageRole,

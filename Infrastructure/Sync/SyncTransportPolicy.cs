@@ -11,6 +11,35 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
     /// </summary>
     internal static class SyncTransportPolicy
     {
+        internal static BackupSyncResetResult PrepareBackupRestore(
+            AppSettings settings, Guid databaseId, string modelKeyHash, bool resetWatermarks)
+        {
+            var cloud = settings.FindCloudSyncBinding(databaseId, modelKeyHash);
+            var oneDrive = settings.FindOneDriveBinding(databaseId, modelKeyHash);
+            var autoSyncPaused = cloud?.AutoSyncEnabled == true || oneDrive?.AutoSyncEnabled == true;
+            if (cloud != null)
+            {
+                cloud.AutoSyncEnabled = false;
+                if (resetWatermarks)
+                {
+                    cloud.LastPullWatermarkUtc = null;
+                    cloud.LastPushWatermarkUtc = null;
+                }
+            }
+            if (oneDrive != null)
+            {
+                oneDrive.AutoSyncEnabled = false;
+                if (resetWatermarks)
+                    oneDrive.LastPushWatermarkUtc = null;
+            }
+            return new BackupSyncResetResult
+            {
+                CloudBindingReset = resetWatermarks && cloud != null,
+                OneDriveBindingReset = resetWatermarks && oneDrive != null,
+                AutoSyncPaused = autoSyncPaused
+            };
+        }
+
         /// <summary>Cloud Sync binding is connected and runs background auto-sync.</summary>
         internal static bool IsCloudAutoSyncActive(CloudSyncBinding cloud)
         {
@@ -125,6 +154,13 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
                 ? IsOneDriveAutoSyncActive(oneDrive)
                 : IsCloudAutoSyncActive(cloud);
         }
+    }
+
+    internal sealed class BackupSyncResetResult
+    {
+        internal bool CloudBindingReset { get; set; }
+        internal bool OneDriveBindingReset { get; set; }
+        internal bool AutoSyncPaused { get; set; }
     }
 
     internal enum SyncTransportKind

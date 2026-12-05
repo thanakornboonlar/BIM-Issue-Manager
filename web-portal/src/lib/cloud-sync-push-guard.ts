@@ -107,6 +107,7 @@ export async function enforceSyncPushRbac(
       email: input.actor.email,
       teamMembers: snapshot.teamMembers,
     }),
+    creatorTokens: buildUserIdentityTokens({ displayName: input.actor.displayName, email: input.actor.email }),
     isAdmin: false,
   });
   if (!verdict.ok) {

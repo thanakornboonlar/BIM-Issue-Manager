@@ -14,7 +14,7 @@ import {
   ArrowDown, ArrowUp,
   Check, ChevronLeft,
   ChevronRight, RotateCcw, X, Clock, Eye, Layers, MapPin, Pencil, Plus, Target, User, UserPlus, Users, AlertTriangle, Camera, Lock, ShieldCheck,
-  PanelLeftClose, PanelLeftOpen, PanelRightOpen, Unlock
+  PanelLeftClose, PanelLeftOpen, PanelRightOpen, Send, Trash2, Unlock
 } from "lucide-react";
 import { getStatusBadgeClass, ISSUE_STATUS_THEME } from "@/lib/status-theme";
 import { CompactStatusFilter } from "@/components/ui/CompactStatusFilter";
@@ -112,6 +112,8 @@ export function Building3dWorkspace({ isActive }: { isActive: boolean }) {
   const {
     floorId,
     setFloorId,
+    publicationFilter,
+    setPublicationFilter,
     setSelectedIssueId,
     searchQuery,
     setSearchQuery,
@@ -148,6 +150,11 @@ export function Building3dWorkspace({ isActive }: { isActive: boolean }) {
     dispatchViewportCommand,
     handleAttachAfter,
     handleChangeIssueStatus,
+    lifecycleBusy,
+    canDeleteIssue,
+    canToggleIssuePublish,
+    handleDeleteIssue,
+    handleToggleIssuePublish,
     handleUpdateIssueParticipants,
     handleApproveClose,
     handleSetImageRole,
@@ -158,6 +165,19 @@ export function Building3dWorkspace({ isActive }: { isActive: boolean }) {
     handleRemoveModel,
     handlePublishModelToCloudR2,
   } = useBuildingWorkspace();
+  const deleteDialog = useRef<HTMLDialogElement>(null);
+  const deleteDialogTitle = useId();
+  const deleteDialogDescription = useId();
+  const [issueToDelete, setIssueToDelete] = useState<BimIssueModel | null>(null);
+  useEffect(() => {
+    if (!isActive) deleteDialog.current?.close();
+  }, [isActive]);
+  const draftLabel = isTH ? "ฉบับร่าง" : "Draft";
+  const deleteLabel = isTH ? "ลบประเด็น" : "Delete issue";
+  const togglePublicationLabel = selectedIssue?.isPublished === false
+    ? (isTH ? "เผยแพร่" : "Publish")
+    : (isTH ? "เปลี่ยนเป็นฉบับร่าง" : "Set as draft");
+  const issueActionClass = "inline-flex min-h-8 cursor-pointer items-center gap-1.5 rounded-md border px-2 text-xs font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-bim-brand/40 disabled:cursor-not-allowed disabled:opacity-50";
   const api=useRef<ClashViewportApi|null>(null);
   const [clashOpen,setClashOpen]=useState(false),[testId,setTestId]=useState("");
   const [highlight,setHighlight]=useState<ClashHighlight|null>(null);
@@ -657,6 +677,24 @@ export function Building3dWorkspace({ isActive }: { isActive: boolean }) {
                     ...rootCauseOptions.map((rc) => ({ value: rc, label: rc })),
                   ]}
                 />
+                {!isReadOnly && (
+                  <RichTooltip layout="contents" title={isTH ? "การเผยแพร่" : "Publication"}
+                    description={isTH ? "กรองตามสถานะการเผยแพร่ของประเด็น" : "Filter issues by publication status."}
+                    hint={isTH ? "เลือกฉบับร่างเพื่อดูประเด็นที่ยังไม่เผยแพร่" : "Choose Draft to see unpublished issues."}>
+                    <OutlinedSelect
+                      lang={lang}
+                      label={isTH ? "การเผยแพร่" : "Publication"}
+                      value={publicationFilter}
+                      onChange={(value) => setPublicationFilter(value as typeof publicationFilter)}
+                      active={publicationFilter !== "all"}
+                      options={[
+                        { value: "all", label: isTH ? "ทั้งหมด" : "All" },
+                        { value: "published", label: isTH ? "เผยแพร่แล้ว" : "Published" },
+                        { value: "draft", label: draftLabel },
+                      ]}
+                    />
+                  </RichTooltip>
+                )}
               </div>
             </div>
           </div>
@@ -730,11 +768,14 @@ export function Building3dWorkspace({ isActive }: { isActive: boolean }) {
                             </span>
                           )}
                         </div>
-                        <span
-                          className={`rounded-full px-1.5 py-0.5 text-[9.5px] font-bold ${getStatusBadgeClass(iss.status)}`}
-                        >
-                          {iss.status}
-                        </span>
+                        <div className="flex flex-wrap justify-end gap-1">
+                          {iss.isPublished === false && (
+                            <span className="rounded-full bg-bim-neutralSoft px-1.5 py-0.5 text-[9.5px] font-bold text-bim-ink2">{draftLabel}</span>
+                          )}
+                          <span className={`rounded-full px-1.5 py-0.5 text-[9.5px] font-bold ${getStatusBadgeClass(iss.status)}`}>
+                            {iss.status}
+                          </span>
+                        </div>
                       </div>
                       <div className="line-clamp-2 text-xs font-semibold text-bim-ink">{iss.title}</div>
                       <div className="flex items-center justify-between gap-1 text-[10px] text-bim-ink3">
@@ -847,6 +888,39 @@ export function Building3dWorkspace({ isActive }: { isActive: boolean }) {
             onSave={issue=>saveIssues([issue],draft.confirmedDeletion)}
           />
         )}
+        <dialog ref={deleteDialog} onClose={() => setIssueToDelete(null)}
+          aria-labelledby={deleteDialogTitle} aria-describedby={deleteDialogDescription}
+          className="m-auto w-[min(26rem,calc(100%-2rem))] rounded-lg border border-bim-line bg-bim-surface p-5 text-bim-ink shadow-xl backdrop:bg-slate-950/35">
+          <h2 id={deleteDialogTitle} className="text-base font-bold">{deleteLabel}</h2>
+          <p className="mt-2 text-sm font-semibold">{issueToDelete?.displayId} {issueToDelete?.title}</p>
+          <p id={deleteDialogDescription} className="mt-2 text-sm text-bim-ink2">
+            {isTH
+              ? "ระบบจะสร้างบันทึกการลบ (Tombstone) และซิงก์เพื่อลบประเด็นนี้จาก Web Portal, Navisworks และ Revit"
+              : "This creates a tombstone that syncs the deletion to Web Portal, Navisworks, and Revit."}
+          </p>
+          <div className="mt-4 flex justify-end gap-2">
+            <RichTooltip layout="contents" title={isTH ? "ยกเลิก" : "Cancel"}
+              description={isTH ? "ปิดหน้าต่างยืนยันและเก็บประเด็นไว้" : "Close the confirmation and keep the issue."}
+              hint={isTH ? "กด Esc เพื่อยกเลิกได้เช่นกัน" : "You can also press Esc."}>
+              <button autoFocus type="button" onClick={() => deleteDialog.current?.close()}
+                className={`${issueActionClass} min-h-9 border-bim-lineStrong hover:bg-bim-surfaceAlt`}>
+                {isTH ? "ยกเลิก" : "Cancel"}
+              </button>
+            </RichTooltip>
+            <RichTooltip layout="contents" title={deleteLabel}
+              description={isTH ? "ยืนยันการลบและส่งบันทึกการลบไปยัง Cloud" : "Confirm deletion and send the tombstone to Cloud Sync."}
+              hint={isTH ? "ตรวจสอบรหัสประเด็นก่อนยืนยัน" : "Check the issue ID before confirming."}>
+              <button type="button" disabled={!issueToDelete || lifecycleBusy} onClick={() => {
+                if (!issueToDelete) return;
+                const issueId = issueToDelete.id;
+                deleteDialog.current?.close();
+                void handleDeleteIssue(issueId);
+              }} className={`${issueActionClass} min-h-9 border-bim-danger bg-bim-dangerSoft text-bim-danger hover:bg-red-100`}>
+                <Trash2 size={14} aria-hidden /> {deleteLabel}
+              </button>
+            </RichTooltip>
+          </div>
+        </dialog>
         {/* RIGHT DRAWER: ISSUE DETAIL ONLY */}
         <WorkspaceSidebar side="right" open={effectiveRightOpen} hidden={reviewing} rail={
           <div className="flex items-center justify-between rounded-lg border border-bim-line bg-bim-surface px-2.5 py-1.5 lg:h-full lg:flex-col lg:justify-start lg:gap-2 lg:px-1 lg:py-2.5">
@@ -953,6 +1027,9 @@ export function Building3dWorkspace({ isActive }: { isActive: boolean }) {
                       <span className="rounded-full bg-bim-brandSoft px-2 py-0.5 font-mono text-[10px] font-bold tabular-nums text-bim-brandDark">
                         {selectedIssue.displayId}
                       </span>
+                      {selectedIssue.isPublished === false && (
+                        <span className="rounded-full bg-bim-neutralSoft px-2 py-0.5 text-[10px] font-bold text-bim-ink2">{draftLabel}</span>
+                      )}
                       {selectedIssue.level && (
                         <span className="rounded-full bg-bim-neutralSoft px-2 py-0.5 text-[10px] font-bold text-bim-ink2">
                           <Layers size={14} strokeWidth={1.85} className="inline-block shrink-0 align-[-0.125em]" aria-hidden /> {selectedIssue.level}
@@ -964,6 +1041,33 @@ export function Building3dWorkspace({ isActive }: { isActive: boolean }) {
                     </span>
                   </div>
                   <div className="text-sm font-bold text-bim-ink">{selectedIssue.title}</div>
+                  {(canToggleIssuePublish(selectedIssue) || canDeleteIssue(selectedIssue)) && (
+                    <div className="mt-2 flex flex-wrap gap-1.5" aria-busy={lifecycleBusy}>
+                      {canToggleIssuePublish(selectedIssue) && (
+                        <RichTooltip layout="contents" title={togglePublicationLabel}
+                          description={isTH ? "ซิงก์การเปลี่ยนสถานะการเผยแพร่ไปยัง Cloud" : "Sync this publication change to the cloud."}
+                          hint={isTH ? "รายการจะแสดงตามตัวกรองการเผยแพร่" : "The issue list follows the publication filter."}>
+                          <button type="button" disabled={lifecycleBusy} onClick={() => void handleToggleIssuePublish(selectedIssue.id)}
+                            className={`${issueActionClass} border-bim-lineStrong text-bim-ink2 hover:border-bim-brand hover:text-bim-brand`}>
+                            {selectedIssue.isPublished === false ? <Send size={14} aria-hidden /> : <Pencil size={14} aria-hidden />}
+                            {togglePublicationLabel}
+                          </button>
+                        </RichTooltip>
+                      )}
+                      {canDeleteIssue(selectedIssue) && (
+                        <RichTooltip layout="contents" title={deleteLabel}
+                          description={isTH ? "เปิดหน้าต่างยืนยันการลบประเด็นข้ามระบบ" : "Open the confirmation to delete this issue across apps."}
+                          hint={isTH ? "ตรวจสอบรหัสประเด็นในหน้าต่างยืนยัน" : "Review the issue ID in the confirmation."}>
+                          <button type="button" disabled={lifecycleBusy} onClick={() => {
+                            setIssueToDelete(selectedIssue);
+                            deleteDialog.current?.showModal();
+                          }} className={`${issueActionClass} border-bim-lineStrong text-bim-ink2 hover:border-bim-danger hover:bg-bim-dangerSoft hover:text-bim-danger`}>
+                            <Trash2 size={14} aria-hidden /> {deleteLabel}
+                          </button>
+                        </RichTooltip>
+                      )}
+                    </div>
+                  )}
                   {selectedIssue.description && (
                     <div className="mt-1 rounded bg-bim-surfaceAlt px-2 py-1.5 text-[11px] text-bim-ink2">
                       {selectedIssue.description}

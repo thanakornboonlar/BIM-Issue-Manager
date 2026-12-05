@@ -1124,8 +1124,14 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
             command.Parameters.AddWithValue("@Display", tombstone.DisplayId ?? string.Empty);
             command.Parameters.AddWithValue("@Actor", tombstone.DeletedBy ?? string.Empty);
             command.Parameters.AddWithValue("@Utc", FormatUtc(tombstone.DeletedAtUtc));
-            command.Parameters.AddWithValue("@SourceType", (object)victim?.SourceType.ToString() ?? DBNull.Value);
-            command.Parameters.AddWithValue("@SourceReference", (object)victim?.SourceReference ?? DBNull.Value);
+            var useLocalSource = victim != null && !string.IsNullOrWhiteSpace(victim.SourceReference);
+            var sourceType = useLocalSource ? victim.SourceType : tombstone.SourceType;
+            var sourceReference = useLocalSource ? victim.SourceReference : tombstone.SourceReference;
+            command.Parameters.AddWithValue("@SourceType", (object)sourceType?.ToString() ?? DBNull.Value);
+            command.Parameters.AddWithValue("@SourceReference",
+                sourceType.HasValue && !string.IsNullOrWhiteSpace(sourceReference)
+                    ? (object)SourceIdentity.Normalize(sourceType.Value, sourceReference)
+                    : DBNull.Value);
             command.Parameters.AddWithValue("@Database", (object)tombstone.OriginDatabase ?? DBNull.Value);
             command.Parameters.AddWithValue("@Model", (object)tombstone.OriginModel ?? DBNull.Value);
             command.ExecuteNonQuery();
@@ -4049,11 +4055,11 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
             using (var command = connection.CreateCommand())
             {
                 command.CommandText = sinceUtc.HasValue
-                    ? @"SELECT IssueId, Title, DisplayId, DeletedBy, DeletedAtUtc, OriginDatabase, OriginModel
+                    ? @"SELECT IssueId, Title, DisplayId, DeletedBy, DeletedAtUtc, OriginDatabase, OriginModel, SourceType, SourceReference
                         FROM DeletedIssueTombstones
                         WHERE DeletedAtUtc > @SinceUtc
                         ORDER BY DeletedAtUtc DESC;"
-                    : @"SELECT IssueId, Title, DisplayId, DeletedBy, DeletedAtUtc, OriginDatabase, OriginModel
+                    : @"SELECT IssueId, Title, DisplayId, DeletedBy, DeletedAtUtc, OriginDatabase, OriginModel, SourceType, SourceReference
                         FROM DeletedIssueTombstones
                         ORDER BY DeletedAtUtc DESC;";
                 if (sinceUtc.HasValue)
@@ -4073,6 +4079,8 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
                             DeletedBy = reader.IsDBNull(3) ? string.Empty : reader.GetString(3),
                             OriginDatabase = reader.IsDBNull(5) ? null : reader.GetString(5),
                             OriginModel = reader.IsDBNull(6) ? null : reader.GetString(6),
+                            SourceType = reader.IsDBNull(7) ? null : DeletedIssueTombstone.ParseSourceType(reader.GetString(7)),
+                            SourceReference = reader.IsDBNull(8) ? null : reader.GetString(8),
                             DeletedAtUtc = ParseUtc(reader.GetString(4))
                         });
                     }
@@ -4125,6 +4133,8 @@ namespace BIMIssueManager.AddIn.Infrastructure.SQLite
                         DeletedBy = reader.IsDBNull(3) ? string.Empty : reader.GetString(3),
                         OriginDatabase = reader.IsDBNull(5) ? null : reader.GetString(5),
                         OriginModel = reader.IsDBNull(6) ? null : reader.GetString(6),
+                        SourceType = sourceType,
+                        SourceReference = normalized,
                         DeletedAtUtc = ParseUtc(reader.GetString(4))
                     };
                 }
