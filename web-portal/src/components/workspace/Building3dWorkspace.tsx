@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 import { useSearchParams } from "next/navigation";
 import { ClashDetectionWorkspace } from "@/components/ClashDetectionWorkspace";
 import { CreateIssueModal } from "@/components/CreateIssueModal";
@@ -52,6 +52,34 @@ import { ElementRefsCard } from "@/components/ElementRefsCard";
 import { usePortal } from "@/components/portal/PortalProvider";
 import { useBuildingWorkspace } from "./BuildingWorkspaceProvider";
 import TrackAViewport from "@/components/TrackAViewport";
+
+function WorkspaceSidebar({ side, open, hidden, rail, children }: {
+  side: "left" | "right";
+  open: boolean;
+  hidden: boolean;
+  rail: ReactNode;
+  children: ReactNode;
+}) {
+  const desktopRail = side === "left" ? "lg:left-0" : "lg:right-0";
+  const desktopPanel = side === "left" ? "lg:left-0 lg:w-[270px]" : "lg:right-0 lg:w-[410px]";
+  const panelTranslation = open ? "transform-none" : side === "left" ? "-translate-x-full" : "translate-x-full";
+  return (
+    <div className={hidden ? "hidden" : "relative min-h-0 min-w-0 overflow-hidden lg:h-full"}>
+      <div inert={open}
+        className={`grid motion-safe:transition-[grid-template-rows,opacity] motion-safe:duration-200 motion-safe:ease-in-out lg:absolute lg:inset-y-0 lg:w-9 ${desktopRail} ${open ? "grid-rows-[0fr] opacity-0 lg:grid-rows-[1fr]" : "grid-rows-[1fr] opacity-100"}`}>
+        <div className="min-h-0 overflow-hidden">{rail}</div>
+      </div>
+      <div inert={!open}
+        className={`grid motion-safe:transition-[grid-template-rows] motion-safe:duration-200 motion-safe:ease-in-out lg:absolute lg:inset-y-0 lg:grid-rows-[1fr] ${desktopPanel} ${open ? "grid-rows-[1fr]" : "grid-rows-[0fr]"}`}>
+        <div className="min-h-0 overflow-hidden">
+          <div className={`motion-safe:transition-transform motion-safe:duration-200 motion-safe:ease-in-out lg:h-full ${panelTranslation}`}>
+            {children}
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
 
 export function Building3dWorkspace({ isActive }: { isActive: boolean }) {
   const {
@@ -201,6 +229,13 @@ export function Building3dWorkspace({ isActive }: { isActive: boolean }) {
   const [leftSidebarOpen, setLeftSidebarOpen] = useState(DEFAULT_WORKSPACE_SIDEBAR_PREFS.leftOpen);
   const [rightSidebarLocked, setRightSidebarLocked] = useState(DEFAULT_WORKSPACE_SIDEBAR_PREFS.rightLocked);
   const [rightSidebarOpen, setRightSidebarOpen] = useState(Boolean(urlIssueParam));
+  const sidebarId = useId();
+  const issueListId = `${sidebarId}-issue-list`;
+  const issueDetailId = `${sidebarId}-issue-detail`;
+  const leftExpandRef = useRef<HTMLButtonElement>(null);
+  const leftCollapseRef = useRef<HTMLButtonElement>(null);
+  const rightExpandRef = useRef<HTMLButtonElement>(null);
+  const rightCollapseRef = useRef<HTMLButtonElement>(null);
   const prefsLoadedRef = useRef(false);
   const prevUrlIssueRef = useRef<string | null>(urlIssueParam);
 
@@ -259,6 +294,16 @@ export function Building3dWorkspace({ isActive }: { isActive: boolean }) {
   }, [watcherPickerOpen]);
 
   const effectiveRightOpen = resolveEffectiveRightSidebarOpen(rightSidebarOpen, rightSidebarLocked);
+
+  const toggleSidebar = (side: "left" | "right", open: boolean) => {
+    if (side === "right" && !open && rightSidebarLocked) return;
+    const nextFocus = side === "left"
+      ? (open ? leftCollapseRef : leftExpandRef)
+      : (open ? rightCollapseRef : rightExpandRef);
+    if (side === "left") setLeftSidebarOpen(open);
+    else setRightSidebarOpen(open);
+    requestAnimationFrame(() => nextFocus.current?.focus({ preventScroll: true }));
+  };
 
   const draftPinPoint =
     draft && draft.issue.pinMetersX != null && draft.issue.pinMetersY != null
@@ -354,7 +399,7 @@ export function Building3dWorkspace({ isActive }: { isActive: boolean }) {
   }
   return (
     <>
-      <div className={"grid grid-cols-1 gap-3 lg:h-full " + resolveWorkspaceGridColumns({ reviewing, hasClashTest: Boolean(testId), leftOpen: leftSidebarOpen, rightOpen: effectiveRightOpen })}>
+      <div className={`grid grid-cols-1 gap-3 lg:h-full ${reviewing ? "" : "motion-safe:lg:transition-[grid-template-columns] motion-safe:lg:duration-200 motion-safe:lg:ease-in-out"} ${resolveWorkspaceGridColumns({ reviewing, hasClashTest: Boolean(testId), leftOpen: leftSidebarOpen, rightOpen: effectiveRightOpen })}`}>
         {canCreate && <div className={reviewing?"flex min-h-0 min-w-0 flex-col":"hidden"}>
           <ClashDetectionWorkspace
             projectId={activeProject.id}
@@ -383,7 +428,33 @@ export function Building3dWorkspace({ isActive }: { isActive: boolean }) {
             onSave={saveIssues} onLinked={id=>{exitClash();handleSelectIssueAndOpen(id);}}/>
         </div>}
         {/* LEFT: ISSUE LIST PANEL */}
-        <aside style={reviewing?{display:"none"}:undefined} className={(leftSidebarOpen?"flex":"hidden")+" max-h-[420px] flex-col overflow-hidden rounded-lg border border-bim-line bg-bim-surface lg:h-full lg:max-h-none"}>
+        <WorkspaceSidebar side="left" open={leftSidebarOpen} hidden={reviewing} rail={
+          <div className="flex items-center justify-between rounded-lg border border-bim-line bg-bim-surface px-2.5 py-1.5 lg:h-full lg:flex-col lg:justify-start lg:gap-2 lg:px-1 lg:py-2.5">
+            <RichTooltip layout="contents"
+              title={isTH ? "เปิดแถบรายการประเด็น" : "Expand issues sidebar"}
+              description={isTH ? "แสดงรายการประเด็นและตัวกรองทั้งหมดอีกครั้ง" : "Bring back the full issue list and its filters."}
+              hint={isTH ? "กดอีกครั้งที่ไอคอนซ่อนเพื่อย่อ" : "Use the collapse icon in the list header to hide it again."}>
+              <button
+                ref={leftExpandRef}
+                type="button"
+                onClick={() => toggleSidebar("left", true)}
+                aria-controls={issueListId}
+                aria-expanded={leftSidebarOpen}
+                aria-label={isTH ? "เปิดแถบรายการประเด็น" : "Expand issues sidebar"}
+                className="inline-flex h-7 w-7 cursor-pointer items-center justify-center rounded-md border border-bim-lineStrong bg-bim-surface text-bim-ink2 transition-colors hover:border-bim-brand hover:bg-bim-surfaceAlt hover:text-bim-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-bim-brand/40"
+              >
+                <PanelLeftOpen size={15} strokeWidth={2} />
+              </button>
+            </RichTooltip>
+            <span className="text-[11px] font-bold tabular-nums text-bim-ink2 lg:hidden">
+              {isTH ? "รายการประเด็น" : "Issues"} ({visibleIssues.length})
+            </span>
+            <span className="hidden rounded-full bg-bim-brandSoft px-1.5 py-0.5 text-[10px] font-bold tabular-nums text-bim-brandDark lg:inline-flex">
+              {visibleIssues.length}
+            </span>
+          </div>
+        }>
+        <aside id={issueListId} className="flex max-h-[420px] flex-col overflow-hidden rounded-lg border border-bim-line bg-bim-surface lg:h-full lg:max-h-none">
           <div className="relative z-20 border-b border-bim-line bg-bim-surfaceAlt p-2.5">
             <div className="mb-1.5 flex items-center justify-between gap-1 text-xs font-bold text-bim-ink">
               <span>
@@ -415,8 +486,11 @@ export function Building3dWorkspace({ isActive }: { isActive: boolean }) {
                   description={isTH ? "ย่อรายการประเด็นเหลือแถบเล็ก เพื่อคืนพื้นที่ให้โมเดล 3D" : "Collapse the issue list into a slim rail and give the width back to the 3D model."}
                   hint={isTH ? "กดปุ่มเปิดที่แถบด้านซ้ายเพื่อแสดงรายการอีกครั้ง" : "Use the expand button on the left rail to bring the list back."}>
                   <button
+                    ref={leftCollapseRef}
                     type="button"
-                    onClick={() => setLeftSidebarOpen(false)}
+                    onClick={() => toggleSidebar("left", false)}
+                    aria-controls={issueListId}
+                    aria-expanded={leftSidebarOpen}
                     aria-label={isTH ? "ซ่อนแถบรายการประเด็น" : "Collapse issues sidebar"}
                     className="inline-flex h-7 w-7 cursor-pointer items-center justify-center rounded-md border border-bim-lineStrong bg-bim-surface text-bim-ink2 transition-colors hover:border-bim-brand hover:bg-bim-surfaceAlt hover:text-bim-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-bim-brand/40"
                   >
@@ -677,31 +751,7 @@ export function Building3dWorkspace({ isActive }: { isActive: boolean }) {
             )}
           </div>
         </aside>
-
-        {/* LEFT RAIL: collapsed issue list (36px) — restores the list on click */}
-        {!reviewing && !leftSidebarOpen && (
-          <aside className="flex items-center justify-between rounded-lg border border-bim-line bg-bim-surface px-2.5 py-1.5 lg:h-full lg:flex-col lg:justify-start lg:gap-2 lg:px-1 lg:py-2.5">
-            <RichTooltip layout="contents"
-              title={isTH ? "เปิดแถบรายการประเด็น" : "Expand issues sidebar"}
-              description={isTH ? "แสดงรายการประเด็นและตัวกรองทั้งหมดอีกครั้ง" : "Bring back the full issue list and its filters."}
-              hint={isTH ? "กดอีกครั้งที่ไอคอนซ่อนเพื่อย่อ" : "Use the collapse icon in the list header to hide it again."}>
-              <button
-                type="button"
-                onClick={() => setLeftSidebarOpen(true)}
-                aria-label={isTH ? "เปิดแถบรายการประเด็น" : "Expand issues sidebar"}
-                className="inline-flex h-7 w-7 cursor-pointer items-center justify-center rounded-md border border-bim-lineStrong bg-bim-surface text-bim-ink2 transition-colors hover:border-bim-brand hover:bg-bim-surfaceAlt hover:text-bim-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-bim-brand/40"
-              >
-                <PanelLeftOpen size={15} strokeWidth={2} />
-              </button>
-            </RichTooltip>
-            <span className="text-[11px] font-bold text-bim-ink2 lg:hidden">
-              {isTH ? "รายการประเด็น" : "Issues"} ({visibleIssues.length})
-            </span>
-            <span className="hidden rounded-full bg-bim-brandSoft px-1.5 py-0.5 text-[10px] font-bold tabular-nums text-bim-brandDark lg:inline-flex">
-              {visibleIssues.length}
-            </span>
-          </aside>
-        )}
+        </WorkspaceSidebar>
 
         {/* CENTER PANEL: 3D TRACK A */}
         <div className={reviewing&&!testId?"hidden":"flex min-h-0 min-w-0 flex-col lg:h-full"}>
@@ -774,7 +824,30 @@ export function Building3dWorkspace({ isActive }: { isActive: boolean }) {
           />
         )}
         {/* RIGHT DRAWER: ISSUE DETAIL ONLY */}
-        <aside style={reviewing?{display:"none"}:undefined} className={(effectiveRightOpen?"flex":"hidden")+" min-h-0 max-h-[75dvh] flex-col overflow-hidden rounded-lg border border-bim-line bg-bim-surface lg:h-full lg:max-h-none"}>
+        <WorkspaceSidebar side="right" open={effectiveRightOpen} hidden={reviewing} rail={
+          <div className="flex items-center justify-between rounded-lg border border-bim-line bg-bim-surface px-2.5 py-1.5 lg:h-full lg:flex-col lg:justify-start lg:gap-2 lg:px-1 lg:py-2.5">
+            <RichTooltip layout="contents"
+              title={isTH ? "เปิดแถบรายละเอียด Issue" : "Open Issue Detail sidebar"}
+              description={isTH ? "แสดงรายละเอียดของประเด็นที่เลือกอยู่" : "Show the details of the currently selected issue."}
+              hint={isTH ? "คลิกประเด็นใดก็ได้เพื่อเปิดอัตโนมัติ" : "Clicking any issue opens it automatically."}>
+              <button
+                ref={rightExpandRef}
+                type="button"
+                onClick={() => toggleSidebar("right", true)}
+                aria-controls={issueDetailId}
+                aria-expanded={effectiveRightOpen}
+                aria-label={isTH ? "เปิดแถบรายละเอียด Issue" : "Open Issue Detail sidebar"}
+                className="inline-flex h-7 w-7 cursor-pointer items-center justify-center rounded-md border border-bim-lineStrong bg-bim-surface text-bim-ink2 transition-colors hover:border-bim-brand hover:bg-bim-surfaceAlt hover:text-bim-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-bim-brand/40"
+              >
+                <PanelRightOpen size={15} strokeWidth={2} />
+              </button>
+            </RichTooltip>
+            <span className="text-[11px] font-bold text-bim-ink2 lg:hidden">
+              {isTH ? "รายละเอียด Issue" : "Issue Detail"}
+            </span>
+          </div>
+        }>
+        <aside id={issueDetailId} className="flex min-h-0 max-h-[75dvh] flex-col overflow-hidden rounded-lg border border-bim-line bg-bim-surface lg:h-full lg:max-h-none">
           <div className="flex shrink-0 items-center justify-between gap-1 border-b border-bim-line bg-bim-surfaceAlt px-3 py-2.5">
             <span className="min-w-0 truncate text-xs font-bold text-bim-brandDark">
               <MapPin size={14} strokeWidth={1.85} className="inline-block shrink-0 align-[-0.125em]" aria-hidden /> {isTH ? "รายละเอียด Issue" : "Issue Detail"} ({selectedIssue?.displayId || "—"})
@@ -826,9 +899,12 @@ export function Building3dWorkspace({ isActive }: { isActive: boolean }) {
                   ? (isTH ? "กดปุ่มล็อก/ปลดล็อกก่อน" : "Use the lock toggle first.")
                   : (isTH ? "คลิกประเด็นใดก็ได้เพื่อเปิดกลับ" : "Click any issue to open it again.")}>
                 <button
+                  ref={rightCollapseRef}
                   type="button"
                   disabled={rightSidebarLocked}
-                  onClick={() => { if (!rightSidebarLocked) setRightSidebarOpen(false); }}
+                  onClick={() => toggleSidebar("right", false)}
+                  aria-controls={issueDetailId}
+                  aria-expanded={effectiveRightOpen}
                   aria-label={isTH ? "ปิดแถบรายละเอียด" : "Close detail sidebar"}
                   className="inline-flex h-7 w-7 cursor-pointer items-center justify-center rounded-md border border-bim-lineStrong bg-bim-surface text-bim-ink2 hover:border-bim-danger/40 hover:bg-bim-dangerSoft hover:text-bim-danger disabled:cursor-not-allowed disabled:opacity-40 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-bim-brand/40"
                 >
@@ -1319,28 +1395,7 @@ export function Building3dWorkspace({ isActive }: { isActive: boolean }) {
             />
           )}
         </aside>
-
-        {/* RIGHT RAIL: collapsed issue detail (36px) — reopens the panel on click */}
-        {!reviewing && !effectiveRightOpen && (
-          <aside className="flex items-center justify-between rounded-lg border border-bim-line bg-bim-surface px-2.5 py-1.5 lg:h-full lg:flex-col lg:justify-start lg:gap-2 lg:px-1 lg:py-2.5">
-            <RichTooltip layout="contents"
-              title={isTH ? "เปิดแถบรายละเอียด Issue" : "Open Issue Detail sidebar"}
-              description={isTH ? "แสดงรายละเอียดของประเด็นที่เลือกอยู่" : "Show the details of the currently selected issue."}
-              hint={isTH ? "คลิกประเด็นใดก็ได้เพื่อเปิดอัตโนมัติ" : "Clicking any issue opens it automatically."}>
-              <button
-                type="button"
-                onClick={() => setRightSidebarOpen(true)}
-                aria-label={isTH ? "เปิดแถบรายละเอียด Issue" : "Open Issue Detail sidebar"}
-                className="inline-flex h-7 w-7 cursor-pointer items-center justify-center rounded-md border border-bim-lineStrong bg-bim-surface text-bim-ink2 transition-colors hover:border-bim-brand hover:bg-bim-surfaceAlt hover:text-bim-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-bim-brand/40"
-              >
-                <PanelRightOpen size={15} strokeWidth={2} />
-              </button>
-            </RichTooltip>
-            <span className="text-[11px] font-bold text-bim-ink2 lg:hidden">
-              {isTH ? "รายละเอียด Issue" : "Issue Detail"}
-            </span>
-          </aside>
-        )}
+        </WorkspaceSidebar>
       </div>
       {cardContextMenu &&
         activeProject &&
