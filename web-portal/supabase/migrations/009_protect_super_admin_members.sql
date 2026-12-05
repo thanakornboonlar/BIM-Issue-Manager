@@ -6,6 +6,14 @@ RETURNS TRIGGER AS $$
 DECLARE
     target_is_super BOOLEAN;
 BEGIN
+    IF current_user IN ('postgres', 'supabase_admin', 'service_role')
+       OR COALESCE(auth.role(), '') = 'service_role' THEN
+        IF TG_OP = 'DELETE' THEN
+            RETURN OLD;
+        END IF;
+        RETURN NEW;
+    END IF;
+
     SELECT (
         lower(OLD.email) IN (
             'thanakorn.boonlar@gmail.com',

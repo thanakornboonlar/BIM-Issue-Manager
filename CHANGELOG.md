@@ -1,6 +1,6 @@
 # BIM Issue Manager — ประวัติการพัฒนาและฟีเจอร์ใหม่แต่ละเวอร์ชัน (Release Notes)
 
-เอกสารสรุปรายละเอียดฟีเจอร์ใหม่และการอัปเกรดโครงสร้างฐานข้อมูล SQLite ของปลั๊กอิน **BIM Issue Manager** สำหรับ **Autodesk Navisworks Manage 2027 & Autodesk Revit 2025–2027** ตั้งแต่เวอร์ชัน `1.0.0.0` จนถึงเวอร์ชันล่าสุด `3.9.0.0`
+เอกสารสรุปรายละเอียดฟีเจอร์ใหม่และการอัปเกรดโครงสร้างฐานข้อมูล SQLite ของปลั๊กอิน **BIM Issue Manager** สำหรับ **Autodesk Navisworks Manage 2027 & Autodesk Revit 2025–2027** ตั้งแต่เวอร์ชัน `1.0.0.0` จนถึงเวอร์ชันล่าสุด `3.10.0.0`
 
 ---
 
@@ -8,6 +8,7 @@
 
 | Version | ไฮไลต์หลัก | Schema | ตัวติดตั้ง (Installer) |
 |---|---|---:|---|
+| **v3.10.0.0** | **Cross-System Reliability, Server RBAC, 3D Precision, R2 Compaction & Realtime Handshake (`R1`–`R16`)**: รวม Cloud `ChannelId` รายอาคาร, รักษาฟิลด์ Desktop ↔ Web ครบทุกฟิลด์, Viewpoint Fallback (`CameraPose`/`PinMeters`), จัดสรร `DisplayId` กลาง, Field-Level Merge + Clock Skew Guard, ป้องกัน Dual Auto-Sync (Cloud vs OneDrive), Server-Side Per-Issue RBAC + `is_suspended` + `009` trigger fix, Web 3D Camera/SectionBox + `ifcExpress`/`revit` Refs + Per-Model `OriginOffset` (`013`) + เตือน `CoordinateMode`, Web Draft/Publish & Delete Tombstone, Reset Watermark หลัง Backup Restore, R2 Content-Addressed Media + Compaction + Poison Package Quarantine, Relational Cloud Issues + Supabase Realtime (`014`) + Signed Media Auto-Retry และ Client Version/Schema Handshake (`R10`) | v21 | `BIMIssueManager-Setup-3.10.0.0.exe` |
 | **v3.9.0.0** | **Direct 3-Way Cloud Sync (Revit ↔ Web Portal ↔ Navisworks)** ผ่าน Cloudflare R2 + Supabase พร้อม `includeSelf` hydration; เลือกโครงการ/อาคารจาก Cloud ด้วย `CloudProjectPickerControl` ใน Revit (`RevitCloudSyncDialog`) และ Navisworks (`SyncHubForm` แยกแท็บ Cloud Sync / OneDrive), เชื่อมแบบ Account-Bound โดยไม่ต้องวาง Pairing Code, Viewer (Pull-Only), เตือนสลับอาคารพร้อมรีเซ็ต Watermark และโหมดรอง `bimcloud://`; เพิ่ม `/api/cloud-sync/catalog` + ตรวจสิทธิ์โครงการร่วมกันใน ping/pull/presign/push และ Rich Hover Tooltips EN/TH | v21 | `BIMIssueManager-Setup-3.9.0.0.exe` |
 | **v3.8.0.0** | **Unified Login Hub (Web + Navisworks + Revit) & Locked Owner Super Admins**: ระบบล็อกอินรวมศูนย์ด้วย Browser Device Code (`DesktopSignInForm`, `/auth/desktop`, Migration `006`) แชร์ Session เข้ารหัส Windows DPAPI ร่วมกันระหว่าง Navisworks และ Revit พร้อม Offline Grace 14 วัน, ปุ่มบัญชีบน Header + แถบ Cloud Account ใน Settings พร้อม Rich Tooltip EN/TH, โหมด A บังคับ Sign-In เฉพาะตอนเชื่อม/ซิงก์ Cloud Sync (Local SQLite/OneDrive ยังใช้ออฟไลน์ได้), รองรับ Email OTP + Google + Microsoft OAuth บน Web Portal, และล็อก 3 อีเมลผู้สร้างระบบไม่ให้ถูกลบหรือปลดสิทธิ์ครบทั้ง 4 ชั้น (`PostgreSQL Trigger`, `Server API`, `RBAC`, `Desktop`) | v21 | `BIMIssueManager-Setup-3.8.0.0.exe` |
 | **v3.7.1.1** | **Cloud Sync Contiguous Watermark & Server-Side Auth/R2 Security Hardening**: แก้ `CloudSyncCoordinator` (`CloudPullWatermarkTracker`) ให้หยุดเลื่อน Watermark เมื่อมีแพ็กเกจนำเข้าล้มเหลวเพื่อให้ลองใหม่รอบถัดไปได้โดยไม่ข้ามข้อมูล; และปิดช่องโหว่ Web Portal API (`/api/cloud-sync/*`, `/api/cloud-models`, `/api/storage/signed-upload`) ด้วยการตรวจ Supabase JWT + สิทธิ์โครงการ, ผูก R2 `storageKey` + HMAC upload receipt + `HEAD` verification และบังคับ Fail Closed เมื่อ Supabase เขียนไม่สำเร็จ | v21 | `BIMIssueManager-Setup-3.7.1.1.exe` |
@@ -55,6 +56,20 @@
 ---
 
 ## รายละเอียดแต่ละเวอร์ชัน
+
+### **v3.10.0.0** (2026-12-06) — Cross-System Reliability, Server RBAC, 3D Precision, R2 Compaction & Realtime Handshake
+
+**English**
+
+- **Cloud Sync Integrity & Field-Level Merge (`R1`, `R2`, `R3`, `R11`, `R12`)**: Unified deterministic building `ChannelId` (`sameChannelPeer = true`) for Cloud packages, lossless Desktop ↔ Web round-trip for `StartDate` / `IssueSubtype` / `CreatedAtUtc` / `CustomFieldValues` / `ViewpointReference`, canonical server `DisplayId` allocation, field-level merge with server clock guard + conflict alerts, and Navisworks `CameraPose` / `PinMeters` Viewpoint fallback for Web and Revit issues.
+- **Governance, Safety Guards & Workflow Parity (`R4`, `R7`, `R15`, `R16`)**: Added Dual Auto-Sync mutual-exclusion guard (Cloud vs OneDrive), server-side per-issue RBAC + real-time `is_suspended` enforcement with Supabase `project_members` as Team Directory single source of truth (plus migration `009` `service_role` trigger fix), Web Draft/Publish & Delete Tombstone parity, and automatic Cloud/OneDrive watermark reset + sync pause during Backup Restore.
+- **3D Precision, Storage Compaction, Realtime & Handshake (`R5`, `R6`, `R8`, `R9`, `R10`, `R13`, `R14`)**: Upgraded Web 3D camera restore (`fov`, `up`, `isPerspective`, rotated `sectionBox`), typed `ifcExpress` vs `revit` element references + `clashModelMatches`, per-model `OriginOffset` (Migration `013`) + Desktop `CoordinateMode` mismatch guard, R2 content-addressed media + safe compaction + staging lifecycle, Desktop Poison Package Quarantine (3-strike permanent-error isolation + retry), Relational Cloud Issue tables + Supabase Realtime + Signed Media auto-retry (Migration `014`), and Client Version/Schema Handshake (`X-BIM-Client-Version` / `X-BIM-Schema-Version` with update banners).
+
+**ภาษาไทย**
+
+- **ความสมบูรณ์ของการซิงก์ & Field-Level Merge (`R1`, `R2`, `R3`, `R11`, `R12`)**: รวม `ChannelId` ของแพ็กเกจ Cloud Sync ต่ออาคารให้ตรงกัน (`sameChannelPeer = true`), รักษาข้อมูล `StartDate` / `IssueSubtype` / `CreatedAtUtc` / `CustomFieldValues` / `ViewpointReference` ครบทั้ง Web ↔ Desktop, จัดสรร `DisplayId` กลางบนเซิร์ฟเวอร์ป้องกันเลข Issue ชนกัน, เปลี่ยนการ Merge เป็นรายฟิลด์พร้อมตัวกัน Clock Skew + แจ้งเตือน Conflict และรองรับ Navisworks Go to Viewpoint จาก `CameraPose` / `PinMeters` สำหรับประเด็นจาก Web และ Revit
+- **การคุมสิทธิ์, ระบบป้องกันซิงก์ซ้ำ & Draft/Delete Parity (`R4`, `R7`, `R15`, `R16`)**: ป้องกันเปิด Dual Auto-Sync (Cloud + OneDrive) พร้อมกัน, เพิ่ม Server-side Per-Issue RBAC + ตรวจ `is_suspended` แบบเรียลไทม์โดยยึด `project_members` บน Supabase เป็นแหล่งข้อมูลทีมหลักเดียว (รวมตัวแก้ Trigger migration `009` สำหรับ `service_role`), เพิ่มปุ่ม Draft/Publish และ Delete (Tombstone) บน Web ซิงก์ลบข้ามแพลตฟอร์ม, และรีเซ็ต Cloud/OneDrive Watermark + หยุด Auto-Sync อัตโนมัติขณะ Restore Backup
+- **ความแม่นยำ 3D, R2 Compaction, Realtime & Handshake (`R5`, `R6`, `R8`, `R9`, `R10`, `R13`, `R14`)**: อัปเกรด Web 3D Restore Camera (`fov`, `up`, `isPerspective`, rotated `sectionBox`), แยกแท็ก Element Ref (`ifcExpress` vs `revit`) + จับคู่ชื่อโมเดลด้วย `clashModelMatches`, รองรับ `OriginOffset` รายโมเดล (Migration `013`) + เตือน `CoordinateMode` ไม่ตรงบน Desktop, จัดเก็บสื่อบน R2 ตาม SHA-256 + Compaction + Staging Lifecycle, ระบบ Quarantine แพ็กเกจเสียถาวรครบ 3 ครั้ง + ปุ่มลองใหม่บน Desktop, ตาราง Relational Cloud Issues + Supabase Realtime + โหลดรูปซ้ำเมื่อ Signed URL หมดอายุ (Migration `014`), และระบบตรวจเวอร์ชัน Client/Schema Handshake พร้อมแถบแจ้งเตือนอัปเดต
 
 ### **v3.9.0.0** (2026-12-04) — Direct 3-Way Cloud Sync & Account-Bound Cloud Project Picker
 

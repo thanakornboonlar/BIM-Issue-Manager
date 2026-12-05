@@ -54,7 +54,7 @@ Whenever adding, updating, or refactoring **any interactive button, split-button
 
 ## Mandatory Versioning & Release Notes Rule (All Models)
 
-Follow this 4-digit versioning (`vX.Y.Z.N` = `Major.Minor.Patch.Build`) and Release Notes policy across all builds in this workspace, keeping `BIMIssueManager.AddIn.csproj`, `Revit/BIMIssueManager.Revit.csproj`, `Presentation/AboutForm.cs`, `CHANGELOG.md`, and installer filenames synchronized:
+Follow this 4-digit versioning (`vX.Y.Z.N` = `Major.Minor.Patch.Build`) and Release Notes policy across all builds in this workspace, keeping `BIMIssueManager.AddIn.csproj`, `Revit/BIMIssueManager.Revit.csproj`, `web-portal/src/lib/cloud-client-handshake.ts`, `Presentation/AboutForm.cs`, `CHANGELOG.md`, and installer filenames synchronized:
 
 ### Version Increment Matrix (`vX.Y.Z.N`)
 
@@ -68,7 +68,7 @@ Follow this 4-digit versioning (`vX.Y.Z.N` = `Major.Minor.Patch.Build`) and Rele
 ### Release Notes Policy (Mandatory on Every Version Change)
 
 - **Every Version Change (`vX.Y.Z.N` — Major, Minor, Patch, OR 4th-Digit Build/Bug-Fix)**:
-  - Keep `<Version>`, `<AssemblyVersion>`, `<FileVersion>`, and `<InformationalVersion>` synchronized across `BIMIssueManager.AddIn.csproj` and `Revit/BIMIssueManager.Revit.csproj` (and matching installer filenames when built).
+  - Keep `<Version>`, `<AssemblyVersion>`, `<FileVersion>`, and `<InformationalVersion>` synchronized across `BIMIssueManager.AddIn.csproj` and `Revit/BIMIssueManager.Revit.csproj` (and matching installer filenames when built), AND keep `DEFAULT_LATEST_CLIENT_VERSION` (plus `DEFAULT_LATEST_SCHEMA_VERSION` whenever SQLite `IssueDatabase.CurrentSchemaVersion` changes) synchronized in `web-portal/src/lib/cloud-client-handshake.ts`.
   - **ALWAYS update and adjust Release Notes in BOTH**:
     1. [Presentation/AboutForm.cs](./Presentation/AboutForm.cs) (`BuildHighlightsText()`, both English and Thai) — add or update the entry for the exact new version (`vX.Y.Z.N`) with concise, user-facing highlights of every feature, UI adjustment, or bug fix included in that version.
     2. [CHANGELOG.md](./CHANGELOG.md) — update the latest version header, overview table, and detailed release notes section so `CHANGELOG.md` stays 100% synchronized with `AboutForm.cs` and the active build version.

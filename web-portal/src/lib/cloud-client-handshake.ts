@@ -6,6 +6,10 @@ type HandshakeConfig = Partial<Record<
   string
 >>;
 
+// Synced with BIMIssueManager.AddIn.csproj <Version> and IssueDatabase.CurrentSchemaVersion on every release.
+export const DEFAULT_LATEST_CLIENT_VERSION = "3.10.0.0";
+export const DEFAULT_LATEST_SCHEMA_VERSION = "21";
+
 const unspecifiedVersion: Version = [0, 0, 0, 0];
 
 function parseVersion(value?: string | null): Version | null {
@@ -71,9 +75,9 @@ export function readClientHandshake(headers: Headers) {
     hostApp: headers.get("X-BIM-Client-Host"),
   }, {
     BIM_MIN_CLIENT_VERSION: process.env.BIM_MIN_CLIENT_VERSION,
-    BIM_LATEST_CLIENT_VERSION: process.env.BIM_LATEST_CLIENT_VERSION,
+    BIM_LATEST_CLIENT_VERSION: process.env.BIM_LATEST_CLIENT_VERSION?.trim() || DEFAULT_LATEST_CLIENT_VERSION,
     BIM_MIN_SCHEMA_VERSION: process.env.BIM_MIN_SCHEMA_VERSION,
-    BIM_LATEST_SCHEMA_VERSION: process.env.BIM_LATEST_SCHEMA_VERSION,
+    BIM_LATEST_SCHEMA_VERSION: process.env.BIM_LATEST_SCHEMA_VERSION?.trim() || DEFAULT_LATEST_SCHEMA_VERSION,
     BIM_CLIENT_DOWNLOAD_URL: process.env.BIM_CLIENT_DOWNLOAD_URL,
   });
 }

@@ -1224,6 +1224,56 @@ test("migration 014 creates scoped relational issue RLS, a revision lock, and id
   }
 });
 
+test("R10 readClientHandshake uses synced defaults when env vars are unset and allows env overrides", () => {
+  const keys = [
+    "BIM_MIN_CLIENT_VERSION",
+    "BIM_LATEST_CLIENT_VERSION",
+    "BIM_MIN_SCHEMA_VERSION",
+    "BIM_LATEST_SCHEMA_VERSION",
+    "BIM_CLIENT_DOWNLOAD_URL",
+  ];
+  const saved = Object.fromEntries(keys.map((k) => [k, process.env[k]]));
+  try {
+    for (const k of keys) delete process.env[k];
+    const older = cloudClientHandshake.readClientHandshake(new Headers({
+      "X-BIM-Client-Version": "3.8.0.0",
+      "X-BIM-Schema-Version": cloudClientHandshake.DEFAULT_LATEST_SCHEMA_VERSION,
+      "X-BIM-Client-Host": "Navisworks",
+    }));
+    assert.equal(older.latestClientVersion, cloudClientHandshake.DEFAULT_LATEST_CLIENT_VERSION);
+    assert.equal(older.latestSchemaVersion, Number(cloudClientHandshake.DEFAULT_LATEST_SCHEMA_VERSION));
+    assert.equal(older.clientUpdateStatus, "update_recommended");
+
+    const current = cloudClientHandshake.readClientHandshake(new Headers({
+      "X-BIM-Client-Version": cloudClientHandshake.DEFAULT_LATEST_CLIENT_VERSION,
+      "X-BIM-Schema-Version": cloudClientHandshake.DEFAULT_LATEST_SCHEMA_VERSION,
+      "X-BIM-Client-Host": "Revit",
+    }));
+    assert.equal(current.clientUpdateStatus, "up_to_date");
+
+    process.env.BIM_LATEST_CLIENT_VERSION = "9.9.9.9";
+    const overridden = cloudClientHandshake.readClientHandshake(new Headers({
+      "X-BIM-Client-Version": cloudClientHandshake.DEFAULT_LATEST_CLIENT_VERSION,
+      "X-BIM-Schema-Version": cloudClientHandshake.DEFAULT_LATEST_SCHEMA_VERSION,
+    }));
+    assert.equal(overridden.latestClientVersion, "9.9.9.9");
+    assert.equal(overridden.clientUpdateStatus, "update_recommended");
+  } finally {
+    for (const k of keys) {
+      if (saved[k] === undefined) delete process.env[k];
+      else process.env[k] = saved[k];
+    }
+  }
+});
+
+test("migration 009 allows service_role/postgres admin SQL runs while blocking non-SuperAdmin modifications", () => {
+  const migration = fs.readFileSync(path.join(rootDir, "supabase/migrations/009_protect_super_admin_members.sql"), "utf8");
+  assert.ok(migration.includes("current_user IN ('postgres', 'supabase_admin', 'service_role')"));
+  assert.ok(migration.includes("COALESCE(auth.role(), '') = 'service_role'"));
+  assert.ok(migration.includes("IF target_is_super AND NOT fn_is_super_admin() THEN"));
+  assert.ok(migration.includes("RAISE EXCEPTION 'TeamAdmin cannot modify role or remove a Super Admin member.'"));
+});
+
 test("issue snapshot route limits guest access to the share scope and requires admin for rebuild", async () => {
   const { NextRequest, NextResponse } = require("next/server");
   const expiry = new Date(Date.now() + 30000).toISOString();
