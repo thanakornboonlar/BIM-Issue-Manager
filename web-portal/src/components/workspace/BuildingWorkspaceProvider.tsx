@@ -17,6 +17,7 @@ import {
   sortIssuesDirectional,
   type IssueSortState
 } from "@/lib/issue-sort";
+import { matchesStatusFilter } from "@/lib/issue-status-filter";
 import type {
   BimIssueModel, BuildingWorkspace,
   FederatedModelEntry, IfcElementIndexEntry,
@@ -110,7 +111,8 @@ function useBuildingState() {
   };
 
   const [searchQuery, setSearchQuery] = useState("");
-  const [statusFilter, setStatusFilter] = useState<"ALL" | IssueStatus>("ALL");
+  // Multi-select status filter: empty array = every status (no filter).
+  const [statusFilters, setStatusFilters] = useState<IssueStatus[]>([]);
   const [quickView, setQuickView] = useState<"all" | "my_issues" | "watching" | "overdue">("all");
   const [assigneeFilter, setAssigneeFilter] = useState<string>("ALL");
   const [priorityFilter, setPriorityFilter] = useState<"ALL" | IssuePriority>("ALL");
@@ -265,7 +267,7 @@ function useBuildingState() {
   const hasActiveIssueFilters =
     floorId !== "__all__" ||
     quickView !== "all" ||
-    statusFilter !== "ALL" ||
+    statusFilters.length > 0 ||
     assigneeFilter !== "ALL" ||
     priorityFilter !== "ALL" ||
     rootCauseFilter !== "ALL" ||
@@ -275,7 +277,7 @@ function useBuildingState() {
     setFloorId("__all__");
     setSearchQuery("");
     setQuickView("all");
-    setStatusFilter("ALL");
+    setStatusFilters([]);
     setAssigneeFilter("ALL");
     setPriorityFilter("ALL");
     setRootCauseFilter("ALL");
@@ -285,7 +287,7 @@ function useBuildingState() {
     const q = searchQuery.trim().toLowerCase();
     const filtered = issues.filter((i) => {
       if (!matchesIssueFloorScope(i) || !matchesQuickView(i)) return false;
-      if (statusFilter !== "ALL" && i.status !== statusFilter) return false;
+      if (!matchesStatusFilter(statusFilters, i.status)) return false;
       if (assigneeFilter !== "ALL" && (i.assignee?.trim() || "Unassigned") !== assigneeFilter) return false;
       if (priorityFilter !== "ALL" && i.priority !== priorityFilter) return false;
       if (rootCauseFilter !== "ALL" && (i.rootCause?.trim() || "") !== rootCauseFilter) return false;
@@ -302,7 +304,7 @@ function useBuildingState() {
     issues,
     matchesIssueFloorScope,
     matchesQuickView,
-    statusFilter,
+    statusFilters,
     assigneeFilter,
     priorityFilter,
     rootCauseFilter,
@@ -1201,8 +1203,8 @@ function useBuildingState() {
     setSelectedIssueId,
     searchQuery,
     setSearchQuery,
-    statusFilter,
-    setStatusFilter,
+    statusFilters,
+    setStatusFilters,
     quickView,
     setQuickView,
     assigneeFilter,

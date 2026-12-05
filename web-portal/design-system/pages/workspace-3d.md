@@ -24,7 +24,10 @@
 
 - **3 Separated Groups (`FilterGroup`):**
   1. `View` (`2×2` grid, `h-7`/`min-h-[30px]`): `All`, `My Issues`, `Watching`, `Overdue`.
-  2. `Status` (`rounded-full` pills with `6px` color dot + count): `All`, `Open`, `InProgress`, `Pending`, `InReview`, `Closed`.
+  2. `Status` (**multi-select** — compact `h-8` 1-row segmented bar + multi-select popover): `All` (clears the selection), `Open` (toggle), `อื่นๆ / More (n)` (opens the popover for `InProgress`, `Pending`, `InReview`, `Closed` — each row is a `menuitemcheckbox` with a `6px` color dot + count, and the popover **stays open** so several statuses can be ticked in a row; footer = `เลือกทั้ง 4` / `ล้างสถานะ`).
+     - State is an `IssueStatus[]` (`[]` = every status — there is no `"ALL"` sentinel) normalised to `Open → InProgress → Pending → InReview → Closed` by `src/lib/issue-status-filter.ts`; any combination is allowed (e.g. `Open + Closed`).
+     - The `อื่นๆ` segment turns active when ≥1 popover status is selected, showing the selected status dots + total issue count (or the short label when exactly one is selected); the header shows a count badge when `>1` statuses are selected, and `Reset` / `ทั้งหมด` clears the whole selection.
+     - Per-status counts describe the floor + quick-view scope and must never collapse to `0` while toggling; `aria-pressed` (segments), `aria-multiselectable` (menu) and `aria-checked` (rows) mirror the state.
   3. `Filter & Sort` (`2×2` grid of `h-7` selects): `Assignee`, `Priority`, `Sort (default: Issue No. ↓ newest number on top)`, `Root Cause` + top-right `Reset` ghost button when any filter is active.
      - **Sort direction toggle:** a `30×34px` icon button (`ArrowDown`/`ArrowUp`, `border-bim-lineStrong`, `hover:bg-bim-surfaceAlt hover:text-bim-brand`, `focus-visible:ring-2`) sits immediately right of the `Sort` select inside the same grid cell.
      - `Issue No.` default = **descending** (`ISSUE-006 → … → ISSUE-002`, digit-aware so `ISSUE-10` sorts above `ISSUE-9`); the arrow flips to ascending on click. Switching the field re-applies that field's natural direction (`Due Date` → asc, `Updated` / `Priority` → desc).

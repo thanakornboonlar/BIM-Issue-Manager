@@ -3,21 +3,25 @@
 import React, { useEffect, useRef, useState } from "react";
 import { Check, ChevronDown } from "lucide-react";
 import { ISSUE_STATUS_THEME } from "@/lib/status-theme";
+import {
+  ISSUE_STATUS_ORDER,
+  normalizeStatusFilters,
+  statusFilterSummary,
+  toggleStatusFilter,
+} from "@/lib/issue-status-filter";
 import type { IssueStatus } from "@/lib/types";
 
 interface CompactStatusFilterProps {
   lang: "th" | "en";
-  value: "ALL" | IssueStatus;
+  /** Selected statuses (multi-select). An empty array means "every status". */
+  value: IssueStatus[];
   counts: Record<"ALL" | IssueStatus, number>;
-  onChange: (next: "ALL" | IssueStatus) => void;
+  /** Receives the full next selection (already normalised to canonical order). */
+  onChange: (next: IssueStatus[]) => void;
 }
 
-const SECONDARY_STATUSES: IssueStatus[] = [
-  "InProgress",
-  "Pending",
-  "InReview",
-  "Closed",
-];
+/** Secondary (workflow / closed) statuses collapse into the "อื่นๆ / More" popover. */
+const SECONDARY_STATUSES: IssueStatus[] = ISSUE_STATUS_ORDER.filter((st) => st !== "Open");
 
 const COMPACT_SECONDARY_LABEL: Record<IssueStatus, string> = {
   Open: "Open",
@@ -57,21 +61,50 @@ export function CompactStatusFilter({
     };
   }, [menuOpen]);
 
-  const secondaryTotal = SECONDARY_STATUSES.reduce((sum, st) => sum + (counts[st] ?? 0), 0);
-  const isSecondaryActive = value !== "ALL" && value !== "Open";
-  const activeSecondaryTheme = isSecondaryActive ? ISSUE_STATUS_THEME[value] : null;
+  const selected = normalizeStatusFilters(value);
+  const isAllSelected = selected.length === 0;
+  const isOpenSelected = selected.includes("Open");
+  const selectedSecondary = selected.filter((st) => st !== "Open");
+
+  // Counts describe the whole floor + quick-view scope, so the numbers stay stable
+  // while statuses are toggled (they never collapse to 0).
+  const secondaryScopeCount = SECONDARY_STATUSES.reduce((sum, st) => sum + (counts[st] ?? 0), 0);
+  const selectedSecondaryIssues = selectedSecondary.reduce((sum, st) => sum + (counts[st] ?? 0), 0);
+
+  const moreLabel =
+    selectedSecondary.length === 1
+      ? COMPACT_SECONDARY_LABEL[selectedSecondary[0]]
+      : isTH
+        ? "อื่นๆ"
+        : "More";
+  const moreIssueCount =
+    selectedSecondary.length === 0 ? secondaryScopeCount : selectedSecondaryIssues;
+  const moreActive = selectedSecondary.length > 0;
+  const moreSummary =
+    selectedSecondary.length === 0
+      ? isTH
+        ? "อื่นๆ: เลือกสถานะติดตาม / ปิดงานได้หลายสถานะ"
+        : "More: pick any workflow / closed statuses (multi-select)"
+      : `${statusFilterSummary(selectedSecondary, lang)} · ${selectedSecondaryIssues} ${
+          isTH ? "งาน" : "issues"
+        }`;
 
   return (
     <div ref={wrapRef} className="relative mt-2 border-t border-bim-line pt-1.5">
       <div className="mb-1 flex items-center justify-between gap-2">
-        <span className="text-[9.5px] font-bold uppercase tracking-wider text-bim-ink3">
-          {isTH ? "สถานะ" : "Status"}
+        <span className="inline-flex items-center gap-1 text-[9.5px] font-bold uppercase tracking-wider text-bim-ink3">
+          <span>{isTH ? "สถานะ" : "Status"}</span>
+          {selected.length > 1 && (
+            <span className="rounded-full bg-bim-brandSoft px-1 font-mono text-[9px] font-bold tabular-nums text-bim-brandDark">
+              {selected.length}
+            </span>
+          )}
         </span>
-        {value !== "ALL" && (
+        {!isAllSelected && (
           <button
             type="button"
             onClick={() => {
-              onChange("ALL");
+              onChange([]);
               setMenuOpen(false);
             }}
             className="cursor-pointer text-[10px] font-bold text-bim-brand hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-bim-brand/40"
@@ -81,17 +114,19 @@ export function CompactStatusFilter({
         )}
       </div>
 
-      {/* 1-Row Quick Segmented Bar (h-8 / 32px) */}
+      {/* 1-Row Quick Segmented Bar (h-8 / 32px) — every segment is a toggle */}
       <div className="grid h-8 grid-cols-[auto_1fr_auto] overflow-hidden rounded-lg border border-bim-lineStrong bg-bim-surface">
-        {/* Segment 1: ALL */}
+        {/* Segment 1: All statuses (clears the multi-selection) */}
         <button
           type="button"
+          aria-pressed={isAllSelected}
+          title={isTH ? "ทุกสถานะ (ล้างตัวกรองสถานะ)" : "All statuses (clears the filter)"}
           onClick={() => {
-            onChange("ALL");
+            onChange([]);
             setMenuOpen(false);
           }}
           className={`inline-flex cursor-pointer items-center justify-center gap-1 border-r border-bim-line px-2 text-[11px] font-bold whitespace-nowrap transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-bim-brand/40 ${
-            value === "ALL"
+            isAllSelected
               ? "bg-bim-brandSoft text-bim-brandDark"
               : "text-bim-ink2 hover:bg-bim-surfaceAlt hover:text-bim-ink"
           }`}
@@ -102,15 +137,14 @@ export function CompactStatusFilter({
           </span>
         </button>
 
-        {/* Segment 2: Open */}
+        {/* Segment 2: Open toggle — combinable with the popover statuses */}
         <button
           type="button"
-          onClick={() => {
-            onChange("Open");
-            setMenuOpen(false);
-          }}
+          aria-pressed={isOpenSelected}
+          title={`${isTH ? "สลับ Open" : "Toggle Open"} · ${counts.Open} ${isTH ? "งาน" : "issues"}`}
+          onClick={() => onChange(toggleStatusFilter(selected, "Open"))}
           className={`inline-flex cursor-pointer items-center justify-center gap-1.5 border-r border-bim-line px-2 text-[11px] font-bold whitespace-nowrap transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-bim-brand/40 ${
-            value === "Open"
+            isOpenSelected
               ? "bg-bim-infoSoft text-bim-info"
               : "text-bim-ink2 hover:bg-bim-surfaceAlt hover:text-bim-ink"
           }`}
@@ -122,36 +156,38 @@ export function CompactStatusFilter({
           </span>
         </button>
 
-        {/* Segment 3: More / Secondary Status */}
+        {/* Segment 3: More — multi-select popover for the remaining 4 statuses */}
         <button
           type="button"
           aria-haspopup="menu"
           aria-expanded={menuOpen}
+          aria-label={`${moreLabel} ${moreIssueCount} · ${moreSummary}`}
+          title={moreSummary}
           onClick={() => setMenuOpen((o) => !o)}
           className={`inline-flex cursor-pointer items-center justify-center gap-1 px-2 text-[11px] font-bold whitespace-nowrap transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-bim-brand/40 ${
-            isSecondaryActive && activeSecondaryTheme
-              ? activeSecondaryTheme.badgeClass
+            moreActive
+              ? selectedSecondary.length === 1
+                ? ISSUE_STATUS_THEME[selectedSecondary[0]].badgeClass
+                : "bg-bim-brandSoft text-bim-brandDark"
               : menuOpen
                 ? "bg-bim-surfaceAlt text-bim-ink"
                 : "text-bim-ink2 hover:bg-bim-surfaceAlt hover:text-bim-ink"
           }`}
         >
-          {isSecondaryActive && activeSecondaryTheme ? (
-            <>
-              <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${activeSecondaryTheme.dotClass}`} />
-              <span>{COMPACT_SECONDARY_LABEL[value]}</span>
-              <span className="font-mono text-[10px] font-bold tabular-nums opacity-85">
-                {counts[value] ?? 0}
-              </span>
-            </>
-          ) : (
-            <>
-              <span>{isTH ? "อื่นๆ" : "More"}</span>
-              <span className="font-mono text-[10px] font-bold tabular-nums opacity-80">
-                ({secondaryTotal})
-              </span>
-            </>
+          {moreActive && (
+            <span className="inline-flex shrink-0 items-center gap-0.5">
+              {selectedSecondary.map((st) => (
+                <span
+                  key={st}
+                  className={`h-1.5 w-1.5 shrink-0 rounded-full ${ISSUE_STATUS_THEME[st].dotClass}`}
+                />
+              ))}
+            </span>
           )}
+          <span>{moreLabel}</span>
+          <span className="font-mono text-[10px] font-bold tabular-nums opacity-85">
+            {moreActive ? moreIssueCount : `(${moreIssueCount})`}
+          </span>
           <ChevronDown
             className={`h-3 w-3 shrink-0 transition-transform duration-150 ${
               menuOpen ? "rotate-180" : ""
@@ -161,31 +197,34 @@ export function CompactStatusFilter({
         </button>
       </div>
 
-      {/* Popover for Secondary Statuses */}
+      {/* Popover — stays open while toggling so several statuses can be picked in a row */}
       {menuOpen && (
         <div
           role="menu"
+          aria-multiselectable="true"
           aria-label={isTH ? "สถานะติดตาม / ปิดงาน" : "Workflow & Closed Statuses"}
           className="absolute left-0 right-0 top-[calc(100%+5px)] z-40 rounded-xl border border-bim-lineStrong bg-white/95 p-1.5 shadow-xl ring-1 ring-slate-900/5 backdrop-blur-md"
         >
-          <div className="px-2 pb-1 pt-0.5 text-[9.5px] font-bold uppercase tracking-wider text-bim-ink3">
-            {isTH ? "สถานะติดตาม / ปิดงาน" : "Workflow & Closed"}
+          <div className="flex items-center justify-between gap-2 px-2 pb-1 pt-0.5">
+            <span className="text-[9.5px] font-bold uppercase tracking-wider text-bim-ink3">
+              {isTH ? "สถานะติดตาม / ปิดงาน" : "Workflow & Closed"}
+            </span>
+            <span className="font-mono text-[9px] font-bold tabular-nums text-bim-ink3">
+              {selectedSecondary.length}/{SECONDARY_STATUSES.length}
+            </span>
           </div>
           <div className="space-y-0.5">
             {SECONDARY_STATUSES.map((st) => {
               const stTheme = ISSUE_STATUS_THEME[st];
-              const isSelected = value === st;
+              const isSelected = selected.includes(st);
               const cnt = counts[st] ?? 0;
               return (
                 <button
                   key={st}
                   type="button"
-                  role="menuitemradio"
+                  role="menuitemcheckbox"
                   aria-checked={isSelected}
-                  onClick={() => {
-                    onChange(st);
-                    setMenuOpen(false);
-                  }}
+                  onClick={() => onChange(toggleStatusFilter(selected, st))}
                   className={`flex w-full cursor-pointer items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-left text-[11.5px] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-bim-brand/40 ${
                     isSelected
                       ? "bg-bim-brandSoft font-bold text-bim-brandDark"
@@ -206,13 +245,35 @@ export function CompactStatusFilter({
                     >
                       {cnt}
                     </span>
-                    <span className="inline-flex w-3 justify-center">
-                      {isSelected && <Check className="h-3 w-3 text-bim-brandDark" strokeWidth={2.5} />}
+                    <span
+                      className={`inline-flex h-3.5 w-3.5 items-center justify-center rounded-[4px] border ${
+                        isSelected
+                          ? "border-bim-brand bg-bim-brand text-white"
+                          : "border-bim-lineStrong bg-white text-transparent"
+                      }`}
+                    >
+                      <Check className="h-2.5 w-2.5" strokeWidth={3} />
                     </span>
                   </span>
                 </button>
               );
             })}
+          </div>
+          <div className="mt-1 flex items-center justify-between gap-1 border-t border-bim-line px-1 pt-1">
+            <button
+              type="button"
+              onClick={() => onChange(normalizeStatusFilters([...selected, ...SECONDARY_STATUSES]))}
+              className="cursor-pointer rounded-md px-1.5 py-1 text-[10px] font-bold text-bim-brand hover:bg-bim-surfaceAlt focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-bim-brand/40"
+            >
+              {isTH ? `เลือกทั้ง ${SECONDARY_STATUSES.length}` : `Select all ${SECONDARY_STATUSES.length}`}
+            </button>
+            <button
+              type="button"
+              onClick={() => onChange([])}
+              className="cursor-pointer rounded-md px-1.5 py-1 text-[10px] font-bold text-bim-ink2 hover:bg-bim-surfaceAlt hover:text-bim-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-bim-brand/40"
+            >
+              {isTH ? "ล้างสถานะ" : "Clear"}
+            </button>
           </div>
         </div>
       )}

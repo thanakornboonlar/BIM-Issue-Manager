@@ -213,6 +213,7 @@ const issueSort = loadTsModule("src/lib/issue-sort.ts", {
   "./types": {},
   "./issue-permissions": issuePermissions,
 });
+const issueStatusFilter = loadTsModule("src/lib/issue-status-filter.ts", { "./types": {} });
 
 const projectionScope = {
   projectId: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
@@ -1949,6 +1950,68 @@ test("issue-sort defaults to Issue No. descending and toggles asc/desc for every
     "#BIM-006",
     "#BIM-010",
   ]);
+});
+
+test("issue-status-filter multi-select normalises, toggles, and matches statuses", () => {
+  const f = issueStatusFilter;
+
+  // Canonical workflow order is the single source of truth for the UI chips.
+  assert.deepEqual(f.ISSUE_STATUS_ORDER, ["Open", "InProgress", "Pending", "InReview", "Closed"]);
+
+  // Empty selection = every status (no filter), unknown legacy cells pass through too.
+  assert.deepEqual(f.normalizeStatusFilters([]), []);
+  assert.deepEqual(f.normalizeStatusFilters(null), []);
+  assert.deepEqual(f.normalizeStatusFilters(undefined), []);
+  assert.equal(f.matchesStatusFilter([], "Closed"), true);
+  assert.equal(f.matchesStatusFilter([], "In Review"), true);
+
+  // Toggle accumulates in canonical order, never in click order.
+  let selection = f.toggleStatusFilter([], "Closed");
+  assert.deepEqual(selection, ["Closed"]);
+  selection = f.toggleStatusFilter(selection, "Open");
+  assert.deepEqual(selection, ["Open", "Closed"]);
+  selection = f.toggleStatusFilter(selection, "Pending");
+  assert.deepEqual(selection, ["Open", "Pending", "Closed"]);
+
+  // Duplicates + unknown / legacy labels are dropped instead of leaking into state.
+  assert.deepEqual(
+    f.normalizeStatusFilters(["Closed", "Open", "Open", "Hold", "In Review"]),
+    ["Open", "Closed"],
+  );
+
+  // Toggling off, and removing the last status falls back to "all".
+  assert.deepEqual(f.toggleStatusFilter(selection, "Open"), ["Pending", "Closed"]);
+  assert.deepEqual(f.toggleStatusFilter(["Closed"], "Closed"), []);
+  assert.deepEqual(f.toggleStatusFilter([], "Open"), ["Open"]);
+
+  // Provider filter: only the selected statuses survive.
+  const selected = ["Open", "InReview"];
+  assert.equal(f.matchesStatusFilter(selected, "Open"), true);
+  assert.equal(f.matchesStatusFilter(selected, "InReview"), true);
+  assert.equal(f.matchesStatusFilter(selected, "InProgress"), false);
+  assert.equal(f.matchesStatusFilter(selected, "Closed"), false);
+
+  // Counts + bilingual summary used by the segment badge and aria/tooltips.
+  assert.equal(f.statusFilterSelectedCount(selected), 2);
+  assert.equal(f.statusFilterSelectedCount([]), 0);
+  assert.equal(f.statusFilterSelectedCount(["Open", "Open"]), 1);
+  assert.equal(f.statusFilterSummary([], "th"), "ทุกสถานะ");
+  assert.equal(f.statusFilterSummary([], "en"), "All statuses");
+  assert.equal(f.statusFilterSummary(["Pending", "Open"], "en"), "Open · Pending");
+  assert.equal(f.statusFilterSummary(["Pending", "Open"], "th"), "Open · Pending");
+
+  // Order-insensitive equality helper.
+  assert.equal(f.statusFiltersEqual(["Closed", "Open"], ["Open", "Closed"]), true);
+  assert.equal(f.statusFiltersEqual([], []), true);
+  assert.equal(f.statusFiltersEqual(["Open"], []), false);
+  assert.equal(f.statusFiltersEqual(["Open"], ["Open", "Closed"]), false);
+
+  // Never mutates the caller's array (React state stays immutable).
+  const original = ["Pending"];
+  const next = f.toggleStatusFilter(original, "Closed");
+  assert.deepEqual(original, ["Pending"]);
+  assert.deepEqual(next, ["Pending", "Closed"]);
+  assert.notEqual(next, original);
 });
 
 test("bimsync-exporter and parser round-trip CameraPose, Attachments, and DeletedImages tombstones", async () => {

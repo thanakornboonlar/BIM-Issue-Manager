@@ -74,8 +74,8 @@ export function Building3dWorkspace({ isActive }: { isActive: boolean }) {
     setSelectedIssueId,
     searchQuery,
     setSearchQuery,
-    statusFilter,
-    setStatusFilter,
+    statusFilters,
+    setStatusFilters,
     quickView,
     setQuickView,
     assigneeFilter,
@@ -273,12 +273,12 @@ export function Building3dWorkspace({ isActive }: { isActive: boolean }) {
               </div>
             </div>
 
-            {/* Group 2: Status (Compact 1-Row Segmented + Secondary Popover) */}
+            {/* Group 2: Status (Compact 1-Row Segmented + Multi-Select Popover) */}
             <CompactStatusFilter
               lang={lang}
-              value={statusFilter}
+              value={statusFilters}
               counts={statusCounts}
-              onChange={setStatusFilter}
+              onChange={setStatusFilters}
             />
 
             {/* Group 3: Filter & Sort */}
