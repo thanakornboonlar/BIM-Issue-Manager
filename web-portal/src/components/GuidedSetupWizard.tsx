@@ -1,5 +1,6 @@
 "use client";
 
+import { RichTooltip } from "@/components/ui/RichTooltip";
 import React, { useEffect, useState } from "react";
 import {
   AlertTriangle,
@@ -428,6 +429,7 @@ export function GuidedSetupWizard({
 
       {/* 4-STEP MUI COLORLIB HORIZONTAL STEPPER (BIM OCEAN) */}
       <WizardStepper
+        lang={lang}
         steps={STEPS_META.map((st) => {
           const passMap: Record<number, boolean> = {
             1: gates.step1Pass,
@@ -535,55 +537,63 @@ export function GuidedSetupWizard({
                     {isTH ? "ระบบพิกัดหลักของอาคาร (Coordinate Mode) *" : "Coordinate Mode *"}
                   </span>
                   <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
-                    <button
-                      type="button"
-                      disabled={isReadOnly}
-                      onClick={() => setCoordMode("Shared")}
-                      className={`rounded-md border p-3 text-left ${
-                        coordMode === "Shared"
-                          ? "border-bim-brand bg-bim-brandSoft ring-1 ring-bim-brand/25"
-                          : "border-bim-lineStrong bg-bim-surface hover:border-bim-brand"
-                      }`}
-                    >
-                      <div className="flex items-center justify-between font-bold text-bim-ink">
-                        <span><Globe size={14} strokeWidth={1.85} className="inline-block shrink-0 align-[-0.125em]" aria-hidden /> Shared Coordinates ({isTH ? "แนะนำ" : "Recommended"})</span>
-                        {coordMode === "Shared" && (
-                          <span className="rounded-full bg-bim-brand px-2 py-0.5 text-[9.5px] text-white">
-                            <Check size={14} strokeWidth={1.85} className="inline-block shrink-0 align-[-0.125em]" aria-hidden />
-                          </span>
-                        )}
-                      </div>
-                      <p className="mt-1 text-[11px] text-bim-ink2">
-                        {isTH
-                          ? "ใช้พิกัดโครงการร่วมกันระหว่าง AR / ST / MEP และ Navisworks (Auto-Rebase Float64)"
-                          : "Standard shared survey coordinates across Revit & Navisworks."}
-                      </p>
-                    </button>
+                    <RichTooltip layout="contents" title={isTH ? "พิกัดร่วม" : "Shared coordinates"}
+                      description={isTH ? "ใช้ระบบพิกัดร่วมของอาคาร" : "Use the shared coordinate system for the building."}
+                      hint={isTH ? "กด Enter เมื่อโฟกัสปุ่ม" : "Press Enter when the button is focused."}>
+                      <button
+                        type="button"
+                        disabled={isReadOnly}
+                        onClick={() => setCoordMode("Shared")}
+                        className={`rounded-md border p-3 text-left ${
+                          coordMode === "Shared"
+                            ? "border-bim-brand bg-bim-brandSoft ring-1 ring-bim-brand/25"
+                            : "border-bim-lineStrong bg-bim-surface hover:border-bim-brand"
+                        }`}
+                      >
+                        <div className="flex items-center justify-between font-bold text-bim-ink">
+                          <span><Globe size={14} strokeWidth={1.85} className="inline-block shrink-0 align-[-0.125em]" aria-hidden /> Shared Coordinates ({isTH ? "แนะนำ" : "Recommended"})</span>
+                          {coordMode === "Shared" && (
+                            <span className="rounded-full bg-bim-brand px-2 py-0.5 text-[9.5px] text-white">
+                              <Check size={14} strokeWidth={1.85} className="inline-block shrink-0 align-[-0.125em]" aria-hidden />
+                            </span>
+                          )}
+                        </div>
+                        <p className="mt-1 text-[11px] text-bim-ink2">
+                          {isTH
+                            ? "ใช้พิกัดโครงการร่วมกันระหว่าง AR / ST / MEP และ Navisworks (Auto-Rebase Float64)"
+                            : "Standard shared survey coordinates across Revit & Navisworks."}
+                        </p>
+                      </button>
+                    </RichTooltip>
 
-                    <button
-                      type="button"
-                      disabled={isReadOnly}
-                      onClick={() => setCoordMode("ProjectInternal")}
-                      className={`rounded-md border p-3 text-left ${
-                        coordMode === "ProjectInternal"
-                          ? "border-bim-brand bg-bim-brandSoft ring-1 ring-bim-brand/25"
-                          : "border-bim-lineStrong bg-bim-surface hover:border-bim-brand"
-                      }`}
-                    >
-                      <div className="flex items-center justify-between font-bold text-bim-ink">
-                        <span><MapPin size={14} strokeWidth={1.85} className="inline-block shrink-0 align-[-0.125em]" aria-hidden /> Project Internal Origin</span>
-                        {coordMode === "ProjectInternal" && (
-                          <span className="rounded-full bg-bim-brand px-2 py-0.5 text-[9.5px] text-white">
-                            <Check size={14} strokeWidth={1.85} className="inline-block shrink-0 align-[-0.125em]" aria-hidden />
-                          </span>
-                        )}
-                      </div>
-                      <p className="mt-1 text-[11px] text-bim-ink2">
-                        {isTH
-                          ? "ใช้สำหรับไฟล์ที่ Export จากจุด Origin ภายในของ Revit โดยตรง"
-                          : "Use when both IFC and .bimsync use Revit Project Internal origin."}
-                      </p>
-                    </button>
+                    <RichTooltip layout="contents" title={isTH ? "จุดกำเนิดภายในโครงการ" : "Project internal origin"}
+                      description={isTH ? "ใช้จุดกำเนิดภายในโครงการ" : "Use the project’s internal origin."}
+                      hint={isTH ? "กด Enter เมื่อโฟกัสปุ่ม" : "Press Enter when the button is focused."}>
+                      <button
+                        type="button"
+                        disabled={isReadOnly}
+                        onClick={() => setCoordMode("ProjectInternal")}
+                        className={`rounded-md border p-3 text-left ${
+                          coordMode === "ProjectInternal"
+                            ? "border-bim-brand bg-bim-brandSoft ring-1 ring-bim-brand/25"
+                            : "border-bim-lineStrong bg-bim-surface hover:border-bim-brand"
+                        }`}
+                      >
+                        <div className="flex items-center justify-between font-bold text-bim-ink">
+                          <span><MapPin size={14} strokeWidth={1.85} className="inline-block shrink-0 align-[-0.125em]" aria-hidden /> Project Internal Origin</span>
+                          {coordMode === "ProjectInternal" && (
+                            <span className="rounded-full bg-bim-brand px-2 py-0.5 text-[9.5px] text-white">
+                              <Check size={14} strokeWidth={1.85} className="inline-block shrink-0 align-[-0.125em]" aria-hidden />
+                            </span>
+                          )}
+                        </div>
+                        <p className="mt-1 text-[11px] text-bim-ink2">
+                          {isTH
+                            ? "ใช้สำหรับไฟล์ที่ Export จากจุด Origin ภายในของ Revit โดยตรง"
+                            : "Use when both IFC and .bimsync use Revit Project Internal origin."}
+                        </p>
+                      </button>
+                    </RichTooltip>
                   </div>
                 </div>
 
@@ -592,44 +602,52 @@ export function GuidedSetupWizard({
                     {isTH ? "ที่มาของระดับชั้น (Floor Levels)" : "Floor Level Source"}
                   </span>
                   <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
-                    <button
-                      type="button"
-                      disabled={isReadOnly}
-                      onClick={() => setFloorSourceMode("auto_ifc")}
-                      className={`rounded-md border p-3 text-left ${
-                        floorSourceMode === "auto_ifc"
-                          ? "border-bim-brand bg-bim-brandSoft"
-                          : "border-bim-lineStrong bg-bim-surface"
-                      }`}
-                    >
-                      <div className="font-bold text-bim-ink">
-                        <Zap size={14} strokeWidth={1.85} className="inline-block shrink-0 align-[-0.125em]" aria-hidden /> {isTH ? "ดึงจาก .ifc อัตโนมัติ (แนะนำ)" : "Auto-sync from IfcBuildingStorey"}
-                      </div>
-                      <p className="mt-1 text-[11px] text-bim-ink2">
-                        {isTH
-                          ? "ใช้ชื่อชั้นและระดับความสูงจริงจาก IfcBuildingStorey ใน Step 2"
-                          : "Populate real floor names & elevations from IFC in Step 2."}
-                      </p>
-                    </button>
-                    <button
-                      type="button"
-                      disabled={isReadOnly}
-                      onClick={() => setFloorSourceMode("manual")}
-                      className={`rounded-md border p-3 text-left ${
-                        floorSourceMode === "manual"
-                          ? "border-bim-brand bg-bim-brandSoft"
-                          : "border-bim-lineStrong bg-bim-surface"
-                      }`}
-                    >
-                      <div className="font-bold text-bim-ink">
-                        <Pencil size={14} strokeWidth={1.85} className="inline-block shrink-0 align-[-0.125em]" aria-hidden /> {isTH ? "คงรายชื่อชั้นที่กำหนดไว้" : "Keep manual building floors"}
-                      </div>
-                      <p className="mt-1 text-[11px] text-bim-ink2">
-                        {isTH
-                          ? `ใช้รายการชั้นเดิมของอาคาร (${building.floors.length} ชั้น)`
-                          : `Keep configured floor list (${building.floors.length} floors).`}
-                      </p>
-                    </button>
+                    <RichTooltip layout="contents" title={isTH ? "อ่านชั้นจาก IFC" : "Read floors from IFC"}
+                      description={isTH ? "ใช้รายการชั้นที่กำหนดไว้ในโมเดล IFC ที่อัปโหลด" : "Use the storeys defined by the uploaded IFC model."}
+                      hint={isTH ? "กด Enter เมื่อโฟกัสปุ่ม" : "Press Enter when the button is focused."}>
+                      <button
+                        type="button"
+                        disabled={isReadOnly}
+                        onClick={() => setFloorSourceMode("auto_ifc")}
+                        className={`rounded-md border p-3 text-left ${
+                          floorSourceMode === "auto_ifc"
+                            ? "border-bim-brand bg-bim-brandSoft"
+                            : "border-bim-lineStrong bg-bim-surface"
+                        }`}
+                      >
+                        <div className="font-bold text-bim-ink">
+                          <Zap size={14} strokeWidth={1.85} className="inline-block shrink-0 align-[-0.125em]" aria-hidden /> {isTH ? "ดึงจาก .ifc อัตโนมัติ (แนะนำ)" : "Auto-sync from IfcBuildingStorey"}
+                        </div>
+                        <p className="mt-1 text-[11px] text-bim-ink2">
+                          {isTH
+                            ? "ใช้ชื่อชั้นและระดับความสูงจริงจาก IfcBuildingStorey ใน Step 2"
+                            : "Populate real floor names & elevations from IFC in Step 2."}
+                        </p>
+                      </button>
+                    </RichTooltip>
+                    <RichTooltip layout="contents" title={isTH ? "ใช้ชั้นที่กำหนดเอง" : "Keep manual floors"}
+                      description={isTH ? "คงรายการชั้นที่กรอกไว้สำหรับอาคาร" : "Keep the floor list entered for the building."}
+                      hint={isTH ? "กด Enter เมื่อโฟกัสปุ่ม" : "Press Enter when the button is focused."}>
+                      <button
+                        type="button"
+                        disabled={isReadOnly}
+                        onClick={() => setFloorSourceMode("manual")}
+                        className={`rounded-md border p-3 text-left ${
+                          floorSourceMode === "manual"
+                            ? "border-bim-brand bg-bim-brandSoft"
+                            : "border-bim-lineStrong bg-bim-surface"
+                        }`}
+                      >
+                        <div className="font-bold text-bim-ink">
+                          <Pencil size={14} strokeWidth={1.85} className="inline-block shrink-0 align-[-0.125em]" aria-hidden /> {isTH ? "คงรายชื่อชั้นที่กำหนดไว้" : "Keep manual building floors"}
+                        </div>
+                        <p className="mt-1 text-[11px] text-bim-ink2">
+                          {isTH
+                            ? `ใช้รายการชั้นเดิมของอาคาร (${building.floors.length} ชั้น)`
+                            : `Keep configured floor list (${building.floors.length} floors).`}
+                        </p>
+                      </button>
+                    </RichTooltip>
                   </div>
                 </div>
               </div>
@@ -645,14 +663,18 @@ export function GuidedSetupWizard({
                       ? "กรุณากรอกรหัสและชื่ออาคารให้ครบ"
                       : "Enter building code and name"}
                 </span>
-                <button
-                  type="button"
-                  disabled={!step1InputValid || isReadOnly}
-                  onClick={handleConfirmStep1}
-                  className="h-8 rounded-md bg-bim-brand px-4 text-xs font-bold text-white hover:bg-bim-brandDark disabled:opacity-45"
-                >
-                  {isTH ? "ยืนยัน & ไปขั้นที่ 2 (.ifc) →" : "Confirm & Step 2 (.ifc) →"}
-                </button>
+                <RichTooltip layout="contents" title={isTH ? "ยืนยันข้อมูลอาคาร" : "Confirm building details"}
+                  description={isTH ? "บันทึกข้อมูลอาคารแล้วไปตั้งค่า IFC" : "Save the building details and continue to IFC setup."}
+                  hint={isTH ? "กด Enter เมื่อโฟกัสปุ่ม" : "Press Enter when the button is focused."}>
+                  <button
+                    type="button"
+                    disabled={!step1InputValid || isReadOnly}
+                    onClick={handleConfirmStep1}
+                    className="h-8 rounded-md bg-bim-brand px-4 text-xs font-bold text-white hover:bg-bim-brandDark disabled:opacity-45"
+                  >
+                    {isTH ? "ยืนยัน & ไปขั้นที่ 2 (.ifc) →" : "Confirm & Step 2 (.ifc) →"}
+                  </button>
+                </RichTooltip>
               </div>
             </>
           )}
@@ -715,21 +737,25 @@ export function GuidedSetupWizard({
                   </div>
                   <div className="flex items-center gap-2">
                     {realIfcModels.length > 0 && !isReadOnly && (
-                      <button
-                        type="button"
-                        disabled={ifcBusy}
-                        onClick={() => {
-                          onRemoveIfcModels();
-                          setLastAnchorText("");
-                          setIfcSuccessMsg("");
-                          setIfcError("");
-                          appendLog("WARN", isTH ? "ล้างรายการ .ifc เพื่ออัปโหลดใหม่" : "Cleared IFC models for re-upload");
-                        }}
-                        className="inline-flex h-8 cursor-pointer items-center gap-1 rounded border border-bim-lineStrong bg-bim-surface px-2.5 text-xs font-semibold text-bim-ink2 hover:border-bim-danger hover:text-bim-danger disabled:cursor-not-allowed disabled:opacity-45"
-                      >
-                        <Trash2 className="h-3.5 w-3.5" strokeWidth={2} />
-                        <span>{isTH ? "ล้างไฟล์เดิม" : "Clear"}</span>
-                      </button>
+                      <RichTooltip layout="contents" title={isTH ? "ล้างรายการ IFC" : "Clear IFC list"}
+                        description={isTH ? "ล้างรายการโมเดลก่อนอัปโหลด IFC ใหม่" : "Clear the model list before uploading IFC files again."}
+                        hint={isTH ? "กด Enter เมื่อโฟกัสปุ่ม" : "Press Enter when the button is focused."}>
+                        <button
+                          type="button"
+                          disabled={ifcBusy}
+                          onClick={() => {
+                            onRemoveIfcModels();
+                            setLastAnchorText("");
+                            setIfcSuccessMsg("");
+                            setIfcError("");
+                            appendLog("WARN", isTH ? "ล้างรายการ .ifc เพื่ออัปโหลดใหม่" : "Cleared IFC models for re-upload");
+                          }}
+                          className="inline-flex h-8 cursor-pointer items-center gap-1 rounded border border-bim-lineStrong bg-bim-surface px-2.5 text-xs font-semibold text-bim-ink2 hover:border-bim-danger hover:text-bim-danger disabled:cursor-not-allowed disabled:opacity-45"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" strokeWidth={2} />
+                          <span>{isTH ? "ล้างไฟล์เดิม" : "Clear"}</span>
+                        </button>
+                      </RichTooltip>
                     )}
                     <label
                       className={`inline-flex h-8 items-center gap-1.5 rounded-md bg-bim-brand px-3.5 text-xs font-bold text-white transition-colors ${
@@ -913,14 +939,18 @@ export function GuidedSetupWizard({
                       <CheckCircle2 className="h-4 w-4 shrink-0" strokeWidth={2.2} />
                       <span>{ifcSuccessMsg}</span>
                     </div>
-                    <button
-                      type="button"
-                      onClick={() => setIfcSuccessMsg("")}
-                      aria-label={isTH ? "ปิดข้อความ" : "Dismiss"}
-                      className="cursor-pointer rounded px-1.5 text-xs font-bold hover:bg-white/60"
-                    >
-                      <X size={14} strokeWidth={1.85} className="inline-block shrink-0 align-[-0.125em]" aria-hidden />
-                    </button>
+                    <RichTooltip layout="contents" title={isTH ? "ปิดข้อความ" : "Dismiss message"}
+                      description={isTH ? "ซ่อนข้อความนี้" : "Hide this message."}
+                      hint={isTH ? "กด Enter เมื่อโฟกัสปุ่ม" : "Press Enter when the button is focused."}>
+                      <button
+                        type="button"
+                        onClick={() => setIfcSuccessMsg("")}
+                        aria-label={isTH ? "ปิดข้อความ" : "Dismiss"}
+                        className="cursor-pointer rounded px-1.5 text-xs font-bold hover:bg-white/60"
+                      >
+                        <X size={14} strokeWidth={1.85} className="inline-block shrink-0 align-[-0.125em]" aria-hidden />
+                      </button>
+                    </RichTooltip>
                   </div>
                 )}
 
@@ -1040,14 +1070,18 @@ export function GuidedSetupWizard({
               </div>
 
               <div className="flex flex-wrap items-center justify-between gap-2 border-t border-bim-line bg-bim-surfaceAlt px-4 py-2.5 text-xs">
-                <button
-                  type="button"
-                  disabled={ifcBusy}
-                  onClick={() => handleStepTabClick(1)}
-                  className="h-8 cursor-pointer rounded-md border border-bim-lineStrong bg-bim-surface px-3 text-xs font-semibold text-bim-ink hover:bg-bim-brandSoft disabled:cursor-not-allowed disabled:opacity-45"
-                >
-                  ← {isTH ? "ย้อนกลับ Step 1" : "Back to Step 1"}
-                </button>
+                <RichTooltip layout="contents" title={isTH ? "กลับไปตั้งค่าอาคาร" : "Back to building setup"}
+                  description={isTH ? "ย้อนกลับไปตรวจการตั้งค่าอาคารและพิกัด" : "Review the building and coordinate settings."}
+                  hint={isTH ? "กด Enter เมื่อโฟกัสปุ่ม" : "Press Enter when the button is focused."}>
+                  <button
+                    type="button"
+                    disabled={ifcBusy}
+                    onClick={() => handleStepTabClick(1)}
+                    className="h-8 cursor-pointer rounded-md border border-bim-lineStrong bg-bim-surface px-3 text-xs font-semibold text-bim-ink hover:bg-bim-brandSoft disabled:cursor-not-allowed disabled:opacity-45"
+                  >
+                    ← {isTH ? "ย้อนกลับ Step 1" : "Back to Step 1"}
+                  </button>
+                </RichTooltip>
                 <div className="flex items-center gap-2">
                   <span
                     className={
@@ -1079,14 +1113,18 @@ export function GuidedSetupWizard({
                       "Valid IFC required"
                     )}
                   </span>
-                  <button
-                    type="button"
-                    disabled={!gates.step2Pass || ifcBusy}
-                    onClick={() => setCurrentStep(3)}
-                    className="h-8 cursor-pointer rounded-md bg-bim-brand px-4 text-xs font-bold text-white hover:bg-bim-brandDark disabled:cursor-not-allowed disabled:opacity-45"
-                  >
-                    {isTH ? "ยืนยันโมเดล 3D & ไปขั้นที่ 3 →" : "Confirm 3D & Step 3 →"}
-                  </button>
+                  <RichTooltip layout="contents" title={isTH ? "ไปขั้นตอน .bimsync" : "Continue to .bimsync"}
+                    description={isTH ? "ไปยังขั้นตอน .bimsync เมื่อ IFC ผ่านการตรวจ" : "Continue to .bimsync after IFC validation passes."}
+                    hint={isTH ? "กด Enter เมื่อโฟกัสปุ่ม" : "Press Enter when the button is focused."}>
+                    <button
+                      type="button"
+                      disabled={!gates.step2Pass || ifcBusy}
+                      onClick={() => setCurrentStep(3)}
+                      className="h-8 cursor-pointer rounded-md bg-bim-brand px-4 text-xs font-bold text-white hover:bg-bim-brandDark disabled:cursor-not-allowed disabled:opacity-45"
+                    >
+                      {isTH ? "ยืนยันโมเดล 3D & ไปขั้นที่ 3 →" : "Confirm 3D & Step 3 →"}
+                    </button>
+                  </RichTooltip>
                 </div>
               </div>
             </>
@@ -1328,14 +1366,18 @@ export function GuidedSetupWizard({
                       <AlertTriangle className="h-4 w-4 shrink-0" strokeWidth={2} />
                       <span>{bimsyncError}</span>
                     </div>
-                    <button
-                      type="button"
-                      onClick={() => setBimsyncError("")}
-                      aria-label={isTH ? "ปิดข้อความ" : "Dismiss"}
-                      className="cursor-pointer rounded px-1.5 text-xs font-bold hover:bg-white/60"
-                    >
-                      <X size={14} strokeWidth={1.85} className="inline-block shrink-0 align-[-0.125em]" aria-hidden />
-                    </button>
+                    <RichTooltip layout="contents" title={isTH ? "ปิดข้อความ" : "Dismiss message"}
+                      description={isTH ? "ซ่อนข้อความนี้" : "Hide this message."}
+                      hint={isTH ? "กด Enter เมื่อโฟกัสปุ่ม" : "Press Enter when the button is focused."}>
+                      <button
+                        type="button"
+                        onClick={() => setBimsyncError("")}
+                        aria-label={isTH ? "ปิดข้อความ" : "Dismiss"}
+                        className="cursor-pointer rounded px-1.5 text-xs font-bold hover:bg-white/60"
+                      >
+                        <X size={14} strokeWidth={1.85} className="inline-block shrink-0 align-[-0.125em]" aria-hidden />
+                      </button>
+                    </RichTooltip>
                   </div>
                 )}
 
@@ -1348,14 +1390,18 @@ export function GuidedSetupWizard({
                       <CheckCircle2 className="h-4 w-4 shrink-0" strokeWidth={2.2} />
                       <span>{bimsyncSuccessMsg}</span>
                     </div>
-                    <button
-                      type="button"
-                      onClick={() => setBimsyncSuccessMsg("")}
-                      aria-label={isTH ? "ปิดข้อความ" : "Dismiss"}
-                      className="cursor-pointer rounded px-1.5 text-xs font-bold hover:bg-white/60"
-                    >
-                      <X size={14} strokeWidth={1.85} className="inline-block shrink-0 align-[-0.125em]" aria-hidden />
-                    </button>
+                    <RichTooltip layout="contents" title={isTH ? "ปิดข้อความ" : "Dismiss message"}
+                      description={isTH ? "ซ่อนข้อความนี้" : "Hide this message."}
+                      hint={isTH ? "กด Enter เมื่อโฟกัสปุ่ม" : "Press Enter when the button is focused."}>
+                      <button
+                        type="button"
+                        onClick={() => setBimsyncSuccessMsg("")}
+                        aria-label={isTH ? "ปิดข้อความ" : "Dismiss"}
+                        className="cursor-pointer rounded px-1.5 text-xs font-bold hover:bg-white/60"
+                      >
+                        <X size={14} strokeWidth={1.85} className="inline-block shrink-0 align-[-0.125em]" aria-hidden />
+                      </button>
+                    </RichTooltip>
                   </div>
                 )}
 
@@ -1365,13 +1411,17 @@ export function GuidedSetupWizard({
                       <CircleX size={14} strokeWidth={1.85} className="inline-block shrink-0 align-[-0.125em]" aria-hidden /> Blocked ({preflightReport.blockReason}): {isTH ? preflightReport.errorMessageTh : preflightReport.errorMessageEn}
                     </div>
                     <div className="mt-1.5 flex flex-wrap gap-2">
-                      <button
-                        type="button"
-                        onClick={() => handleStepTabClick(1)}
-                        className="rounded border border-bim-danger/40 bg-white px-2.5 py-1 text-[11px] font-bold text-bim-danger hover:bg-bim-danger hover:text-white"
-                      >
-                        ← {isTH ? "กลับไปตรวจสอบ Coordinate Mode ที่ Step 1" : "Check Coordinate Mode in Step 1"}
-                      </button>
+                      <RichTooltip layout="contents" title={isTH ? "กลับไปตั้งค่าอาคาร" : "Back to building setup"}
+                        description={isTH ? "กลับไปที่การตั้งค่าอาคารเพื่อแก้ข้อผิดพลาดที่แจ้ง" : "Return to the building settings to resolve the reported issue."}
+                        hint={isTH ? "กด Enter เมื่อโฟกัสปุ่ม" : "Press Enter when the button is focused."}>
+                        <button
+                          type="button"
+                          onClick={() => handleStepTabClick(1)}
+                          className="rounded border border-bim-danger/40 bg-white px-2.5 py-1 text-[11px] font-bold text-bim-danger hover:bg-bim-danger hover:text-white"
+                        >
+                          ← {isTH ? "กลับไปตรวจสอบ Coordinate Mode ที่ Step 1" : "Check Coordinate Mode in Step 1"}
+                        </button>
+                      </RichTooltip>
                     </div>
                   </div>
                 )}
@@ -1444,14 +1494,18 @@ export function GuidedSetupWizard({
               </div>
 
               <div className="flex flex-wrap items-center justify-between gap-2 border-t border-bim-line bg-bim-surfaceAlt px-4 py-2.5 text-xs">
-                <button
-                  type="button"
-                  disabled={bimsyncBusy}
-                  onClick={() => handleStepTabClick(2)}
-                  className="h-8 cursor-pointer rounded-md border border-bim-lineStrong bg-bim-surface px-3 text-xs font-semibold text-bim-ink hover:bg-bim-brandSoft disabled:cursor-not-allowed disabled:opacity-45"
-                >
-                  ← {isTH ? "ย้อนกลับ Step 2" : "Back to Step 2"}
-                </button>
+                <RichTooltip layout="contents" title={isTH ? "กลับไปตั้งค่า IFC" : "Back to IFC setup"}
+                  description={isTH ? "ย้อนกลับไปยังขั้นตอนโมเดล IFC" : "Return to the IFC model step."}
+                  hint={isTH ? "กด Enter เมื่อโฟกัสปุ่ม" : "Press Enter when the button is focused."}>
+                  <button
+                    type="button"
+                    disabled={bimsyncBusy}
+                    onClick={() => handleStepTabClick(2)}
+                    className="h-8 cursor-pointer rounded-md border border-bim-lineStrong bg-bim-surface px-3 text-xs font-semibold text-bim-ink hover:bg-bim-brandSoft disabled:cursor-not-allowed disabled:opacity-45"
+                  >
+                    ← {isTH ? "ย้อนกลับ Step 2" : "Back to Step 2"}
+                  </button>
+                </RichTooltip>
                 <div className="flex items-center gap-2">
                   <span
                     className={
@@ -1483,14 +1537,18 @@ export function GuidedSetupWizard({
                       "Valid .bimsync or opt-out required"
                     )}
                   </span>
-                  <button
-                    type="button"
-                    disabled={!gates.step3Pass || bimsyncBusy}
-                    onClick={() => setCurrentStep(4)}
-                    className="h-8 cursor-pointer rounded-md bg-bim-brand px-4 text-xs font-bold text-white hover:bg-bim-brandDark disabled:cursor-not-allowed disabled:opacity-45"
-                  >
-                    {isTH ? "สรุปความพร้อมขั้นที่ 4 →" : "Final Readiness Step 4 →"}
-                  </button>
+                  <RichTooltip layout="contents" title={isTH ? "ตรวจความพร้อม" : "Review readiness"}
+                    description={isTH ? "ไปตรวจความพร้อมขั้นสุดท้ายเมื่อขั้นตอนนี้ผ่าน" : "Continue to the final review once this step passes."}
+                    hint={isTH ? "กด Enter เมื่อโฟกัสปุ่ม" : "Press Enter when the button is focused."}>
+                    <button
+                      type="button"
+                      disabled={!gates.step3Pass || bimsyncBusy}
+                      onClick={() => setCurrentStep(4)}
+                      className="h-8 cursor-pointer rounded-md bg-bim-brand px-4 text-xs font-bold text-white hover:bg-bim-brandDark disabled:cursor-not-allowed disabled:opacity-45"
+                    >
+                      {isTH ? "สรุปความพร้อมขั้นที่ 4 →" : "Final Readiness Step 4 →"}
+                    </button>
+                  </RichTooltip>
                 </div>
               </div>
             </>
@@ -1568,20 +1626,28 @@ export function GuidedSetupWizard({
               </div>
 
               <div className="flex flex-wrap items-center justify-between gap-2 border-t border-bim-line bg-bim-surfaceAlt px-4 py-2.5 text-xs">
-                <button
-                  type="button"
-                  onClick={() => handleStepTabClick(3)}
-                  className="h-8 rounded-md border border-bim-lineStrong bg-bim-surface px-3 text-xs font-semibold text-bim-ink hover:bg-bim-brandSoft"
-                >
-                  ← {isTH ? "ย้อนกลับ Step 3" : "Back to Step 3"}
-                </button>
-                <button
-                  type="button"
-                  onClick={onLaunchWorkspace}
-                  className="h-8 rounded-md bg-bim-success px-4 text-xs font-bold text-white hover:brightness-95"
-                >
-                  <Rocket size={14} strokeWidth={1.85} className="inline-block shrink-0 align-[-0.125em]" aria-hidden /> {isTH ? "ปลดล็อก & เปิดหน้า 3D BIM" : "Unlock & Open 3D BIM"}
-                </button>
+                <RichTooltip layout="contents" title={isTH ? "กลับไปขั้นตอน .bimsync" : "Back to .bimsync"}
+                  description={isTH ? "ย้อนกลับไปตรวจการนำเข้า .bimsync" : "Review the .bimsync import settings."}
+                  hint={isTH ? "กด Enter เมื่อโฟกัสปุ่ม" : "Press Enter when the button is focused."}>
+                  <button
+                    type="button"
+                    onClick={() => handleStepTabClick(3)}
+                    className="h-8 rounded-md border border-bim-lineStrong bg-bim-surface px-3 text-xs font-semibold text-bim-ink hover:bg-bim-brandSoft"
+                  >
+                    ← {isTH ? "ย้อนกลับ Step 3" : "Back to Step 3"}
+                  </button>
+                </RichTooltip>
+                <RichTooltip layout="contents" title={isTH ? "เปิด Workspace 3D" : "Open 3D workspace"}
+                  description={isTH ? "ปลดล็อกอาคารและเปิด Workspace 3D" : "Unlock the building and open the 3D workspace."}
+                  hint={isTH ? "กด Enter เมื่อโฟกัสปุ่ม" : "Press Enter when the button is focused."}>
+                  <button
+                    type="button"
+                    onClick={onLaunchWorkspace}
+                    className="h-8 rounded-md bg-bim-success px-4 text-xs font-bold text-white hover:brightness-95"
+                  >
+                    <Rocket size={14} strokeWidth={1.85} className="inline-block shrink-0 align-[-0.125em]" aria-hidden /> {isTH ? "ปลดล็อก & เปิดหน้า 3D BIM" : "Unlock & Open 3D BIM"}
+                  </button>
+                </RichTooltip>
               </div>
             </>
           )}
@@ -1643,13 +1709,17 @@ export function GuidedSetupWizard({
             <div className="flex items-center justify-between border-b border-bim-line bg-bim-surfaceAlt px-3 py-2">
               <span className="text-xs font-bold text-bim-ink"><ScrollText size={14} strokeWidth={1.85} className="inline-block shrink-0 align-[-0.125em]" aria-hidden /> Validation Audit Log</span>
               {logs.length > 0 && (
-                <button
-                  type="button"
-                  onClick={() => setLogs([])}
-                  className="text-[10.5px] font-semibold text-bim-ink3 hover:text-bim-ink"
-                >
-                  {isTH ? "ล้าง" : "Clear"}
-                </button>
+                <RichTooltip layout="contents" title={isTH ? "ล้างบันทึกการตรวจ" : "Clear audit log"}
+                  description={isTH ? "ล้างบันทึกการตรวจที่แสดงในหน้านี้" : "Clear the audit entries displayed in this page."}
+                  hint={isTH ? "กด Enter เมื่อโฟกัสปุ่ม" : "Press Enter when the button is focused."}>
+                  <button
+                    type="button"
+                    onClick={() => setLogs([])}
+                    className="text-[10.5px] font-semibold text-bim-ink3 hover:text-bim-ink"
+                  >
+                    {isTH ? "ล้าง" : "Clear"}
+                  </button>
+                </RichTooltip>
               )}
             </div>
             <div className="max-h-56 space-y-1.5 overflow-y-auto p-2.5 text-[10.5px]">

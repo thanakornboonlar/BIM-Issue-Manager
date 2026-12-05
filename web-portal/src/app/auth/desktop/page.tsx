@@ -1,5 +1,6 @@
 "use client";
 
+import { RichTooltip } from "@/components/ui/RichTooltip";
 import React, { Suspense, useCallback, useEffect, useRef, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import {
@@ -231,13 +232,17 @@ function DesktopApproveInner() {
             </div>
           </div>
         </div>
-        <button
-          type="button"
-          onClick={() => setLang((l) => (l === "th" ? "en" : "th"))}
-          className="h-8 cursor-pointer rounded-md border border-bim-lineStrong bg-bim-surface px-2.5 text-xs font-bold text-bim-ink hover:bg-bim-surfaceAlt"
-        >
-          {isTH ? "TH / EN" : "EN / TH"}
-        </button>
+        <RichTooltip layout="contents" title={isTH ? "สลับภาษา" : "Change language"}
+          description={isTH ? "สลับการแสดงผลระหว่างภาษาไทยและอังกฤษ" : "Switch between Thai and English."}
+          hint={isTH ? "กด Enter เมื่อโฟกัสปุ่ม" : "Press Enter when the button is focused."}>
+          <button
+            type="button"
+            onClick={() => setLang((l) => (l === "th" ? "en" : "th"))}
+            className="h-8 cursor-pointer rounded-md border border-bim-lineStrong bg-bim-surface px-2.5 text-xs font-bold text-bim-ink hover:bg-bim-surfaceAlt"
+          >
+            {isTH ? "TH / EN" : "EN / TH"}
+          </button>
+        </RichTooltip>
       </header>
 
       <div className="mx-auto flex w-full max-w-lg flex-1 items-center px-4 py-10">
@@ -362,31 +367,39 @@ function DesktopApproveInner() {
                   </div>
                 ) : (
                   <div className="flex items-center justify-end gap-2 pt-2">
-                    <button
-                      type="button"
-                      disabled={busyDecision !== null}
-                      onClick={() => void handleDecision("deny")}
-                      className="h-9 cursor-pointer rounded-md border border-bim-lineStrong bg-bim-surface px-4 text-xs font-semibold text-bim-ink hover:bg-bim-surfaceAlt disabled:opacity-60"
-                    >
-                      {isTH ? "ปฏิเสธ" : "Deny"}
-                    </button>
-                    <button
-                      type="button"
-                      disabled={busyDecision !== null}
-                      onClick={() => void handleDecision("approve")}
-                      className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-md bg-bim-brand px-5 text-xs font-bold text-white hover:bg-bim-brandDark disabled:opacity-60"
-                    >
-                      <CheckCircle2 className="h-4 w-4" />
-                      <span>
-                        {busyDecision === "approve"
-                          ? isTH
-                            ? "กำลังอนุมัติ..."
-                            : "Approving..."
-                          : isTH
-                          ? "อนุมัติและเชื่อมต่อ Desktop"
-                          : "Approve & Connect Desktop"}
-                      </span>
-                    </button>
+                    <RichTooltip layout="contents" title={isTH ? "ปฏิเสธการเข้าสู่ระบบ Desktop" : "Decline desktop sign-in"}
+                      description={isTH ? "ปฏิเสธคำขอจากแอป Desktop" : "Decline the request from the desktop app."}
+                      hint={isTH ? "กด Enter เมื่อโฟกัสปุ่ม" : "Press Enter when the button is focused."}>
+                      <button
+                        type="button"
+                        disabled={busyDecision !== null}
+                        onClick={() => void handleDecision("deny")}
+                        className="h-9 cursor-pointer rounded-md border border-bim-lineStrong bg-bim-surface px-4 text-xs font-semibold text-bim-ink hover:bg-bim-surfaceAlt disabled:opacity-60"
+                      >
+                        {isTH ? "ปฏิเสธ" : "Deny"}
+                      </button>
+                    </RichTooltip>
+                    <RichTooltip layout="contents" title={isTH ? "อนุมัติการเข้าสู่ระบบ Desktop" : "Approve desktop sign-in"}
+                      description={isTH ? "อนุญาตให้แอป Desktop ที่ส่งคำขอเข้าสู่ระบบ" : "Allow the requesting desktop app to sign in."}
+                      hint={isTH ? "กด Enter เมื่อโฟกัสปุ่ม" : "Press Enter when the button is focused."}>
+                      <button
+                        type="button"
+                        disabled={busyDecision !== null}
+                        onClick={() => void handleDecision("approve")}
+                        className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-md bg-bim-brand px-5 text-xs font-bold text-white hover:bg-bim-brandDark disabled:opacity-60"
+                      >
+                        <CheckCircle2 className="h-4 w-4" />
+                        <span>
+                          {busyDecision === "approve"
+                            ? isTH
+                              ? "กำลังอนุมัติ..."
+                              : "Approving..."
+                            : isTH
+                            ? "อนุมัติและเชื่อมต่อ Desktop"
+                            : "Approve & Connect Desktop"}
+                        </span>
+                      </button>
+                    </RichTooltip>
                   </div>
                 )}
               </>

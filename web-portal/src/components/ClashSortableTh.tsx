@@ -52,7 +52,7 @@ export function ClashSortableTh<Key extends string>({
     <th
       aria-sort={dir === "asc" ? "ascending" : dir === "desc" ? "descending" : "none"}
       className={
-        "sticky top-0 z-20 whitespace-nowrap border-b border-slate-200 bg-slate-100 p-1 " +
+        "sticky top-0 z-20 whitespace-nowrap border-b border-bim-line bg-bim-surfaceAlt p-1 " +
         (align === "right" ? "text-right" : "text-left")
       }
     >
@@ -71,15 +71,15 @@ export function ClashSortableTh<Key extends string>({
           }
           onClick={() => onSort(sortKey)}
           className={
-            "inline-flex cursor-pointer items-center gap-1 rounded px-1 py-0.5 font-bold focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-500 " +
-            (active ? "bg-sky-100 text-sky-800 hover:bg-sky-200" : "text-slate-700 hover:bg-slate-200")
+            "inline-flex cursor-pointer items-center gap-1 rounded px-1 py-0.5 font-bold focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-bim-brand/40 " +
+            (active ? "bg-bim-brandSoft text-bim-brandDark hover:bg-bim-brandSoft/70" : "text-bim-ink2 hover:bg-bim-line")
           }
         >
           {children ?? <span>{column}</span>}
           <Icon
             size={11}
             strokeWidth={2.5}
-            className={active ? "text-sky-700" : "text-slate-400"}
+            className={active ? "text-bim-brand" : "text-bim-ink3"}
             aria-hidden="true"
           />
         </button>

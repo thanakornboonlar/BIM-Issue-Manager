@@ -1,5 +1,6 @@
 "use client";
 
+import { RichTooltip } from "@/components/ui/RichTooltip";
 import React from "react";
 import { ChevronDown, X } from "lucide-react";
 
@@ -9,6 +10,7 @@ export interface OutlinedSelectOption {
 }
 
 interface OutlinedSelectProps {
+  lang: "th" | "en";
   label: string;
   value: string;
   onChange: (value: string) => void;
@@ -22,6 +24,7 @@ interface OutlinedSelectProps {
 }
 
 export function OutlinedSelect({
+  lang,
   label,
   value,
   onChange,
@@ -33,6 +36,7 @@ export function OutlinedSelect({
   surfaceBackdrop = "surfaceAlt",
   className = "",
 }: OutlinedSelectProps) {
+  const isTH = lang === "th";
   const showClear = Boolean(clearable && active && onClear);
   const labelBackdrop =
     surfaceBackdrop === "surfaceAlt"
@@ -70,17 +74,21 @@ export function OutlinedSelect({
 
       <div className="pointer-events-none absolute right-1.5 top-1/2 flex -translate-y-1/2 items-center gap-0.5">
         {showClear && (
-          <button
-            type="button"
-            onClick={(e) => {
-              e.stopPropagation();
-              onClear?.();
-            }}
-            aria-label={`Clear ${label}`}
-            className="pointer-events-auto inline-flex h-4 w-4 cursor-pointer items-center justify-center rounded-full text-bim-ink3 transition-colors hover:bg-bim-surfaceAlt hover:text-bim-danger"
-          >
-            <X className="h-3 w-3" strokeWidth={2.2} />
-          </button>
+          <RichTooltip layout="contents" title={isTH ? `ล้างตัวกรอง ${label}` : `Clear ${label}`}
+            description={isTH ? "คืนค่าตัวกรองเป็นค่าเริ่มต้น" : "Return this filter to its default value."}
+            hint={isTH ? "กด Enter เมื่อโฟกัสปุ่ม" : "Press Enter when the button is focused."}>
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                onClear?.();
+              }}
+              aria-label={`Clear ${label}`}
+              className="pointer-events-auto inline-flex h-4 w-4 cursor-pointer items-center justify-center rounded-full text-bim-ink3 transition-colors hover:bg-bim-surfaceAlt hover:text-bim-danger"
+            >
+              <X className="h-3 w-3" strokeWidth={2.2} />
+            </button>
+          </RichTooltip>
         )}
         <ChevronDown className="h-3.5 w-3.5 text-bim-ink3" strokeWidth={2} />
       </div>

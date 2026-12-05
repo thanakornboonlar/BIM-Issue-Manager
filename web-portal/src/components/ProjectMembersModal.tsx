@@ -671,76 +671,92 @@ export function ProjectMembersModal({
             </div>
           </div>
 
-          <button
-            type="button"
-            onClick={onClose}
-            className="inline-flex h-7 cursor-pointer items-center gap-1 rounded border border-bim-lineStrong bg-bim-surface px-2.5 text-xs font-bold text-bim-ink2 transition-colors hover:bg-bim-surfaceAlt focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-bim-brand/40"
-          >
-            <X className="h-3.5 w-3.5" strokeWidth={2.1} />
-            <span>{isTH ? "ปิด" : "Close"}</span>
-          </button>
+          <RichTooltip layout="contents" title={isTH ? "ปิด" : "Close"}
+            description={isTH ? "ปิดแผงนี้เพื่อกลับไปยังหน้าที่เปิดอยู่ก่อนหน้า" : "Close this panel and return to the previous view."}
+            hint={isTH ? "กด Enter เมื่อโฟกัสปุ่ม" : "Press Enter when the button is focused."}>
+            <button aria-label={isTH ? "ปิด" : "Close"}
+              type="button"
+              onClick={onClose}
+              className="inline-flex h-7 cursor-pointer items-center gap-1 rounded border border-bim-lineStrong bg-bim-surface px-2.5 text-xs font-bold text-bim-ink2 transition-colors hover:bg-bim-surfaceAlt focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-bim-brand/40"
+            >
+              <X className="h-3.5 w-3.5" strokeWidth={2.1} />
+              <span>{isTH ? "ปิด" : "Close"}</span>
+            </button>
+          </RichTooltip>
         </div>
 
         {/* Modal Tabs */}
         <div className="flex flex-wrap items-center gap-1 border-b border-bim-line bg-bim-surface px-4 py-2">
-          <button
-            type="button"
-            onClick={() => {
-              setActiveTab("members");
-              setFeedbackMsg(null);
-            }}
-            className={`inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-md px-3 text-xs font-semibold transition-colors ${
-              activeTab === "members"
-                ? "bg-bim-brand text-white"
-                : "text-bim-ink2 hover:bg-bim-surfaceAlt"
-            }`}
-          >
-            <Users className="h-3.5 w-3.5" strokeWidth={2} />
-            <span>
-              {isTH
-                ? `สมาชิกโปรเจกต์ (${projectMembers.length})`
-                : `Project Members (${projectMembers.length})`}
-            </span>
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              setActiveTab("links");
-              setFeedbackMsg(null);
-            }}
-            className={`inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-md px-3 text-xs font-semibold transition-colors ${
-              activeTab === "links"
-                ? "bg-bim-brand text-white"
-                : "text-bim-ink2 hover:bg-bim-surfaceAlt"
-            }`}
-          >
-            <Link2 className="h-3.5 w-3.5" strokeWidth={2} />
-            <span>
-              {isTH
-                ? `ลิงก์แขก Read-Only (${projectLinks.length})`
-                : `Guest Share Links (${projectLinks.length})`}
-            </span>
-          </button>
-          {currentUser.isSuperAdmin && (
+          <RichTooltip layout="contents" title={isTH ? "สมาชิกโครงการ" : "Project members"}
+            description={isTH ? "เปิดรายชื่อสมาชิกโครงการ" : "Open the list of project members."}
+            hint={isTH ? "กด Enter เมื่อโฟกัสปุ่ม" : "Press Enter when the button is focused."}>
             <button
               type="button"
               onClick={() => {
-                setActiveTab("superadmins");
+                setActiveTab("members");
                 setFeedbackMsg(null);
               }}
               className={`inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-md px-3 text-xs font-semibold transition-colors ${
-                activeTab === "superadmins"
+                activeTab === "members"
                   ? "bg-bim-brand text-white"
                   : "text-bim-ink2 hover:bg-bim-surfaceAlt"
               }`}
             >
-              <Shield className="h-3.5 w-3.5" strokeWidth={2} />
+              <Users className="h-3.5 w-3.5" strokeWidth={2} />
               <span>
                 {isTH
-                  ? `Super Admin ระบบ (${superAdminEmails.length})`
-                  : `Global Super Admins (${superAdminEmails.length})`}
+                  ? `สมาชิกโปรเจกต์ (${projectMembers.length})`
+                  : `Project Members (${projectMembers.length})`}
               </span>
             </button>
+          </RichTooltip>
+          <RichTooltip layout="contents" title={isTH ? "ลิงก์แชร์" : "Share links"}
+            description={isTH ? "เปิดรายการลิงก์แชร์ของโครงการ" : "Open the project’s share links."}
+            hint={isTH ? "กด Enter เมื่อโฟกัสปุ่ม" : "Press Enter when the button is focused."}>
+            <button
+              type="button"
+              onClick={() => {
+                setActiveTab("links");
+                setFeedbackMsg(null);
+              }}
+              className={`inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-md px-3 text-xs font-semibold transition-colors ${
+                activeTab === "links"
+                  ? "bg-bim-brand text-white"
+                  : "text-bim-ink2 hover:bg-bim-surfaceAlt"
+              }`}
+            >
+              <Link2 className="h-3.5 w-3.5" strokeWidth={2} />
+              <span>
+                {isTH
+                  ? `ลิงก์แขก Read-Only (${projectLinks.length})`
+                  : `Guest Share Links (${projectLinks.length})`}
+              </span>
+            </button>
+          </RichTooltip>
+          {currentUser.isSuperAdmin && (
+            <RichTooltip layout="contents" title={isTH ? "ผู้ดูแลระบบ" : "Super admins"}
+              description={isTH ? "ดูรายชื่อผู้ดูแลระดับระบบ" : "View the global administrator list."}
+              hint={isTH ? "กด Enter เมื่อโฟกัสปุ่ม" : "Press Enter when the button is focused."}>
+              <button
+                type="button"
+                onClick={() => {
+                  setActiveTab("superadmins");
+                  setFeedbackMsg(null);
+                }}
+                className={`inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-md px-3 text-xs font-semibold transition-colors ${
+                  activeTab === "superadmins"
+                    ? "bg-bim-brand text-white"
+                    : "text-bim-ink2 hover:bg-bim-surfaceAlt"
+                }`}
+              >
+                <Shield className="h-3.5 w-3.5" strokeWidth={2} />
+                <span>
+                  {isTH
+                    ? `Super Admin ระบบ (${superAdminEmails.length})`
+                    : `Global Super Admins (${superAdminEmails.length})`}
+                </span>
+              </button>
+            </RichTooltip>
           )}
         </div>
 
@@ -756,14 +772,18 @@ export function ProjectMembersModal({
             }`}
           >
             <span>{feedbackMsg.text}</span>
-            <button
-              type="button"
-              onClick={() => setFeedbackMsg(null)}
-              aria-label={isTH ? "ซ่อนการแจ้งเตือน" : "Dismiss message"}
-              className="cursor-pointer rounded p-0.5 hover:bg-black/5"
-            >
-              <X className="h-3.5 w-3.5" strokeWidth={2} />
-            </button>
+            <RichTooltip layout="contents" title={isTH ? "ปิดข้อความ" : "Dismiss message"}
+              description={isTH ? "ซ่อนข้อความนี้" : "Hide this message."}
+              hint={isTH ? "กด Enter เมื่อโฟกัสปุ่ม" : "Press Enter when the button is focused."}>
+              <button
+                type="button"
+                onClick={() => setFeedbackMsg(null)}
+                aria-label={isTH ? "ซ่อนการแจ้งเตือน" : "Dismiss message"}
+                className="cursor-pointer rounded p-0.5 hover:bg-black/5"
+              >
+                <X className="h-3.5 w-3.5" strokeWidth={2} />
+              </button>
+            </RichTooltip>
           </div>
         )}
 
@@ -819,13 +839,17 @@ export function ProjectMembersModal({
                     <option value="Owner / PM">Owner / PM</option>
                   </select>
                 </div>
-                <button
-                  type="submit"
-                  className="inline-flex h-8 cursor-pointer items-center gap-1 rounded-md bg-bim-brand px-3.5 text-xs font-semibold text-white transition-colors hover:bg-bim-brandDark focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-bim-brand/40"
-                >
-                  <Plus className="h-3.5 w-3.5" strokeWidth={2.2} />
-                  <span>{isTH ? "เชิญสมาชิก" : "Invite"}</span>
-                </button>
+                <RichTooltip layout="contents" title={isTH ? "เชิญสมาชิกโครงการ" : "Invite project member"}
+                  description={isTH ? "เพิ่มบัญชีที่กรอกเข้าโครงการ" : "Add the entered account to the project."}
+                  hint={isTH ? "กด Enter เมื่อโฟกัสปุ่ม" : "Press Enter when the button is focused."}>
+                  <button
+                    type="submit"
+                    className="inline-flex h-8 cursor-pointer items-center gap-1 rounded-md bg-bim-brand px-3.5 text-xs font-semibold text-white transition-colors hover:bg-bim-brandDark focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-bim-brand/40"
+                  >
+                    <Plus className="h-3.5 w-3.5" strokeWidth={2.2} />
+                    <span>{isTH ? "เชิญสมาชิก" : "Invite"}</span>
+                  </button>
+                </RichTooltip>
               </form>
 
               {/* Status & Presence Filter Strip */}
@@ -889,21 +913,24 @@ export function ProjectMembersModal({
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div className="flex flex-wrap items-center gap-1.5">
                       {pills.map((p) => (
-                        <button
-                          key={p.key}
-                          type="button"
-                          onClick={() => setStatusFilter(p.key)}
-                          className={`inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-full border px-2.5 text-[11px] font-semibold transition-colors ${
-                            statusFilter === p.key
-                              ? "border-bim-brand bg-bim-brandSoft font-bold text-bim-brandDark"
-                              : "border-bim-lineStrong bg-bim-surface text-bim-ink2 hover:border-bim-brand hover:bg-sky-50"
-                          }`}
-                        >
-                          {p.dotClass && (
-                            <span className={`h-1.5 w-1.5 rounded-full ${p.dotClass}`} />
-                          )}
-                          <span>{p.label}</span>
-                        </button>
+                        <RichTooltip layout="contents" key={p.key} title={p.label}
+                          description={isTH ? "แสดงสมาชิกตามสถานะนี้" : "Show members with this status."}
+                          hint={isTH ? "กด Enter เมื่อโฟกัสปุ่ม" : "Press Enter when the button is focused."}>
+                          <button
+                            type="button"
+                            onClick={() => setStatusFilter(p.key)}
+                            className={`inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-full border px-2.5 text-[11px] font-semibold transition-colors ${
+                              statusFilter === p.key
+                                ? "border-bim-brand bg-bim-brandSoft font-bold text-bim-brandDark"
+                                : "border-bim-lineStrong bg-bim-surface text-bim-ink2 hover:border-bim-brand hover:bg-sky-50"
+                            }`}
+                          >
+                            {p.dotClass && (
+                              <span className={`h-1.5 w-1.5 rounded-full ${p.dotClass}`} />
+                            )}
+                            <span>{p.label}</span>
+                          </button>
+                        </RichTooltip>
                       ))}
                     </div>
                     <span className="inline-flex items-center gap-1.5 text-[10.5px] text-bim-ink3">
@@ -1080,6 +1107,7 @@ export function ProjectMembersModal({
                                       ? "สิทธิ์ Super Admin อยู่เหนือ TeamAdmin — ไม่สามารถลดสิทธิ์หรือเปลี่ยนบทบาทของบัญชี Super Admin ได้"
                                       : "Super Admin outranks TeamAdmin — role cannot be modified."
                                 }
+                                hint={isTH ? "Super Admin สามารถตรวจสอบการล็อกนี้ได้" : "A Super Admin can review this lock."}
                               >
                                 <span className="inline-flex h-7 cursor-not-allowed items-center gap-1 whitespace-nowrap rounded border border-bim-line bg-bim-surfaceAlt px-2 text-[11px] font-semibold text-bim-ink2">
                                   <Lock className="h-3 w-3 shrink-0 text-bim-gold" strokeWidth={2} />
@@ -1140,6 +1168,7 @@ export function ProjectMembersModal({
                                     ? `${isTH ? "อัปเดตล่าสุด" : "Last seen"}: ${exactTimeStr}`
                                     : lastSeenText
                               }
+                              hint={isTH ? "การระงับทั้งระบบและเฉพาะโครงการมีขอบเขตต่างกัน" : "Global and project suspensions have different scopes."}
                             >
                               <div className="flex flex-col items-start gap-0.5">
                                 {isSuspendedGlobal ? (
@@ -1213,6 +1242,7 @@ export function ProjectMembersModal({
                                       ? "สิทธิ์ Super Admin อยู่เหนือ TeamAdmin — ไม่สามารถแก้ไขโปรไฟล์, ระงับสิทธิ์ หรือลบออกได้"
                                       : "Super Admin outranks TeamAdmin — profile, suspension, and membership cannot be altered."
                                   }
+                                  hint={isTH ? "ใช้บัญชี Super Admin เพื่อจัดการสิทธิ์ระดับระบบ" : "Use a Super Admin account for global permissions."}
                                 >
                                   <span className="inline-flex h-7 shrink-0 cursor-not-allowed items-center gap-1 whitespace-nowrap rounded border border-bim-gold/30 bg-bim-goldSoft px-2 text-[11px] font-semibold text-bim-gold">
                                     <Lock className="h-3 w-3 shrink-0" strokeWidth={2} />
@@ -1232,6 +1262,7 @@ export function ProjectMembersModal({
                                       ? "TeamAdmin ไม่สามารถปลดล็อกบัญชีที่ถูกระงับระดับ Global ได้ ต้องให้ Super Admin เป็นผู้เปิดใช้งาน"
                                       : "Only a Super Admin can reactivate a globally suspended account."
                                   }
+                                  hint={isTH ? "ติดต่อ Super Admin เพื่อตรวจสอบสิทธิ์ระดับระบบ" : "Ask a Super Admin to review global access."}
                                 >
                                   <span className="inline-flex h-7 shrink-0 cursor-not-allowed items-center gap-1 whitespace-nowrap rounded border border-red-300 bg-red-50 px-2 text-[11px] font-semibold text-red-700">
                                     <Lock className="h-3 w-3 shrink-0" strokeWidth={2} />
@@ -1255,6 +1286,7 @@ export function ProjectMembersModal({
                                           ? "ปรับชื่อแสดงผล, ตำแหน่ง/สายงาน, บริษัท, สี Avatar, ภาษาเริ่มต้น และการแจ้งเตือนให้สมาชิกคนนี้"
                                           : "Update Display Name, Discipline, Company, Avatar color, Language, and Notifications for this member."
                                       }
+                                      hint={isTH ? "กดบันทึกในแผงแก้ไขเพื่อใช้ข้อมูลใหม่" : "Save in the drawer to apply the profile changes."}
                                     >
                                       <button
                                         type="button"
@@ -1284,6 +1316,7 @@ export function ProjectMembersModal({
                                             ? "ปลดล็อกการระงับสิทธิ์และคืนการเข้าถึงให้สมาชิกคนนี้ทันที"
                                             : "Lift suspension and restore access immediately."
                                         }
+                                        hint={isTH ? "ตรวจขอบเขตการระงับก่อนคืนสิทธิ์" : "Check the suspension scope before restoring access."}
                                       >
                                         <button
                                           type="button"
@@ -1312,6 +1345,7 @@ export function ProjectMembersModal({
                                               ? "ปิดกั้นการเข้าโปรเจกต์นี้ชั่วคราวโดยไม่ลบประวัติงาน"
                                               : "Suspend project access temporarily without deleting history."
                                         }
+                                        hint={isTH ? "ตรวจขอบเขตที่เลือกได้ในหน้าต่างยืนยัน" : "Review the available scope in the confirmation."}
                                       >
                                         <button
                                           type="button"
@@ -1333,6 +1367,7 @@ export function ProjectMembersModal({
                                         ? "ลบสิทธิ์การเข้าถึงโปรเจกต์นี้ของสมาชิกออกถาวร (สามารถเชิญกลับใหม่ได้ภายหลัง)"
                                         : "Remove this member from the project permanently (can be re-invited later)."
                                     }
+                                    hint={isTH ? "เชิญสมาชิกอีกครั้งเพื่อคืนสถานะสมาชิกโครงการ" : "Invite the member again to restore project membership."}
                                   >
                                     <button
                                       type="button"
@@ -1374,27 +1409,31 @@ export function ProjectMembersModal({
                     className="h-8 w-full rounded-md border border-bim-lineStrong bg-bim-surface px-2.5 text-xs text-bim-ink"
                   />
                 </div>
-                <button
-                  type="button"
-                  onClick={() => {
-                    onCreateShareLink(
-                      project.id,
-                      newShareLabel.trim() ||
-                        (isTH ? "ลิงก์แขก Read-Only" : "Guest Read-Only Link")
-                    );
-                    setNewShareLabel("");
-                    setFeedbackMsg({
-                      kind: "ok",
-                      text: isTH
-                        ? "สร้าง Guest Share Link ใหม่แล้ว"
-                        : "Created new Guest Share Link.",
-                    });
-                  }}
-                  className="inline-flex h-8 cursor-pointer items-center gap-1 rounded-md bg-bim-brand px-3.5 text-xs font-semibold text-white hover:bg-bim-brandDark"
-                >
-                  <Plus className="h-3.5 w-3.5" strokeWidth={2.2} />
-                  <span>{isTH ? "สร้างลิงก์แชร์" : "Create Link"}</span>
-                </button>
+                <RichTooltip layout="contents" title={isTH ? "สร้างลิงก์แชร์" : "Create share link"}
+                  description={isTH ? "สร้างลิงก์แชร์ตามขอบเขตที่เลือก" : "Create a share link for the selected scope."}
+                  hint={isTH ? "กด Enter เมื่อโฟกัสปุ่ม" : "Press Enter when the button is focused."}>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onCreateShareLink(
+                        project.id,
+                        newShareLabel.trim() ||
+                          (isTH ? "ลิงก์แขก Read-Only" : "Guest Read-Only Link")
+                      );
+                      setNewShareLabel("");
+                      setFeedbackMsg({
+                        kind: "ok",
+                        text: isTH
+                          ? "สร้าง Guest Share Link ใหม่แล้ว"
+                          : "Created new Guest Share Link.",
+                      });
+                    }}
+                    className="inline-flex h-8 cursor-pointer items-center gap-1 rounded-md bg-bim-brand px-3.5 text-xs font-semibold text-white hover:bg-bim-brandDark"
+                  >
+                    <Plus className="h-3.5 w-3.5" strokeWidth={2.2} />
+                    <span>{isTH ? "สร้างลิงก์แชร์" : "Create Link"}</span>
+                  </button>
+                </RichTooltip>
               </div>
 
               <div className="divide-y divide-bim-line rounded-lg border border-bim-line bg-bim-surface">
@@ -1422,30 +1461,38 @@ export function ProjectMembersModal({
                         </div>
                       </div>
                       <div className="flex items-center gap-1.5">
-                        <button
-                          type="button"
-                          onClick={() => handleCopyShareUrl(lnk)}
-                          className="inline-flex h-7 cursor-pointer items-center gap-1 rounded border border-bim-lineStrong bg-bim-surface px-2.5 text-[11px] font-semibold text-bim-ink hover:bg-bim-surfaceAlt"
-                        >
-                          {copiedTokenId === lnk.id ? (
-                            <>
-                              <Check className="h-3 w-3 text-bim-success" strokeWidth={2.2} />
-                              <span>{isTH ? "คัดลอกแล้ว" : "Copied"}</span>
-                            </>
-                          ) : (
-                            <>
-                              <Copy className="h-3 w-3" strokeWidth={2} />
-                              <span>{isTH ? "คัดลอกลิงก์" : "Copy URL"}</span>
-                            </>
-                          )}
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => onRevokeShareLink(lnk.id)}
-                          className="h-7 cursor-pointer rounded border border-bim-danger/30 bg-bim-dangerSoft px-2 text-[11px] font-semibold text-bim-danger"
-                        >
-                          {isTH ? "ยกเลิก" : "Revoke"}
-                        </button>
+                        <RichTooltip layout="contents" title={isTH ? "คัดลอกลิงก์แชร์" : "Copy share URL"}
+                          description={isTH ? "คัดลอกลิงก์แชร์นี้ไปยังคลิปบอร์ด" : "Copy this share link to the clipboard."}
+                          hint={isTH ? "กด Enter เมื่อโฟกัสปุ่ม" : "Press Enter when the button is focused."}>
+                          <button
+                            type="button"
+                            onClick={() => handleCopyShareUrl(lnk)}
+                            className="inline-flex h-7 cursor-pointer items-center gap-1 rounded border border-bim-lineStrong bg-bim-surface px-2.5 text-[11px] font-semibold text-bim-ink hover:bg-bim-surfaceAlt"
+                          >
+                            {copiedTokenId === lnk.id ? (
+                              <>
+                                <Check className="h-3 w-3 text-bim-success" strokeWidth={2.2} />
+                                <span>{isTH ? "คัดลอกแล้ว" : "Copied"}</span>
+                              </>
+                            ) : (
+                              <>
+                                <Copy className="h-3 w-3" strokeWidth={2} />
+                                <span>{isTH ? "คัดลอกลิงก์" : "Copy URL"}</span>
+                              </>
+                            )}
+                          </button>
+                        </RichTooltip>
+                        <RichTooltip layout="contents" title={isTH ? "ยกเลิกลิงก์แชร์" : "Revoke share link"}
+                          description={isTH ? "ปิดการเข้าถึงผ่านลิงก์แชร์นี้" : "Disable access through this share link."}
+                          hint={isTH ? "กด Enter เมื่อโฟกัสปุ่ม" : "Press Enter when the button is focused."}>
+                          <button
+                            type="button"
+                            onClick={() => onRevokeShareLink(lnk.id)}
+                            className="h-7 cursor-pointer rounded border border-bim-danger/30 bg-bim-dangerSoft px-2 text-[11px] font-semibold text-bim-danger"
+                          >
+                            {isTH ? "ยกเลิก" : "Revoke"}
+                          </button>
+                        </RichTooltip>
                       </div>
                     </div>
                   ))
@@ -1524,14 +1571,18 @@ export function ProjectMembersModal({
                       : "Choose Suspension Scope"}
                   </h3>
                 </div>
-                <button
-                  type="button"
-                  disabled={savingSuspension}
-                  onClick={() => setPendingSuspendMember(null)}
-                  className="inline-flex h-7 w-7 cursor-pointer items-center justify-center rounded border border-bim-lineStrong bg-bim-surface text-bim-ink2 hover:bg-bim-surfaceAlt"
-                >
-                  <X className="h-3.5 w-3.5" strokeWidth={2.2} />
-                </button>
+                <RichTooltip layout="contents" title={isTH ? "ปิด" : "Close"}
+                  description={isTH ? "ปิดแผงนี้เพื่อกลับไปยังหน้าที่เปิดอยู่ก่อนหน้า" : "Close this panel and return to the previous view."}
+                  hint={isTH ? "กด Enter เมื่อโฟกัสปุ่ม" : "Press Enter when the button is focused."}>
+                  <button aria-label={isTH ? "ปิด" : "Close"}
+                    type="button"
+                    disabled={savingSuspension}
+                    onClick={() => setPendingSuspendMember(null)}
+                    className="inline-flex h-7 w-7 cursor-pointer items-center justify-center rounded border border-bim-lineStrong bg-bim-surface text-bim-ink2 hover:bg-bim-surfaceAlt"
+                  >
+                    <X className="h-3.5 w-3.5" strokeWidth={2.2} />
+                  </button>
+                </RichTooltip>
               </div>
 
               <div className="space-y-3 p-4">
@@ -1544,75 +1595,83 @@ export function ProjectMembersModal({
                 </div>
 
                 <div className="grid grid-cols-1 gap-2">
-                  <button
-                    type="button"
-                    disabled={savingSuspension}
-                    onClick={() => setSuspendScopeChoice("project")}
-                    className={`flex w-full cursor-pointer items-start gap-2.5 rounded-lg border p-2.5 text-left transition-colors ${
-                      suspendScopeChoice === "project"
-                        ? "border-amber-600 bg-bim-warnSoft"
-                        : "border-bim-lineStrong bg-bim-surface hover:border-bim-brand"
-                    }`}
-                  >
-                    <FolderX className="mt-0.5 h-4 w-4 shrink-0 text-bim-warn" strokeWidth={2} />
-                    <div className="min-w-0 flex-1">
-                      <div className="flex flex-wrap items-center justify-between gap-1">
-                        <span className="text-xs font-bold text-bim-ink">
+                  <RichTooltip layout="contents" title={isTH ? "ระงับในโครงการนี้" : "Suspend in this project"}
+                    description={isTH ? "กำหนดให้การระงับมีผลกับโครงการปัจจุบัน" : "Apply the suspension to the current project."}
+                    hint={isTH ? "กด Enter เมื่อโฟกัสปุ่ม" : "Press Enter when the button is focused."}>
+                    <button
+                      type="button"
+                      disabled={savingSuspension}
+                      onClick={() => setSuspendScopeChoice("project")}
+                      className={`flex w-full cursor-pointer items-start gap-2.5 rounded-lg border p-2.5 text-left transition-colors ${
+                        suspendScopeChoice === "project"
+                          ? "border-amber-600 bg-bim-warnSoft"
+                          : "border-bim-lineStrong bg-bim-surface hover:border-bim-brand"
+                      }`}
+                    >
+                      <FolderX className="mt-0.5 h-4 w-4 shrink-0 text-bim-warn" strokeWidth={2} />
+                      <div className="min-w-0 flex-1">
+                        <div className="flex flex-wrap items-center justify-between gap-1">
+                          <span className="text-xs font-bold text-bim-ink">
+                            {isTH
+                              ? `ระงับเฉพาะโปรเจกต์นี้ (${project.projectCode})`
+                              : `This Project Only (${project.projectCode})`}
+                          </span>
+                          <span className="rounded-full border border-amber-300 bg-amber-50 px-1.5 py-0.5 text-[9.5px] font-bold text-bim-warn">
+                            TeamAdmin / Super Admin
+                          </span>
+                        </div>
+                        <p className="mt-0.5 text-[11px] text-bim-ink2">
                           {isTH
-                            ? `ระงับเฉพาะโปรเจกต์นี้ (${project.projectCode})`
-                            : `This Project Only (${project.projectCode})`}
-                        </span>
-                        <span className="rounded-full border border-amber-300 bg-amber-50 px-1.5 py-0.5 text-[9.5px] font-bold text-bim-warn">
-                          TeamAdmin / Super Admin
-                        </span>
+                            ? "ปิดกั้นการเข้าดูและซิงก์เฉพาะโปรเจกต์นี้ สมาชิกยังเข้าโปรเจกต์อื่นที่ตัวเองอยู่ได้ปกติ"
+                            : "Blocks access and sync in this project only; member retains access to other projects."}
+                        </p>
                       </div>
-                      <p className="mt-0.5 text-[11px] text-bim-ink2">
-                        {isTH
-                          ? "ปิดกั้นการเข้าดูและซิงก์เฉพาะโปรเจกต์นี้ สมาชิกยังเข้าโปรเจกต์อื่นที่ตัวเองอยู่ได้ปกติ"
-                          : "Blocks access and sync in this project only; member retains access to other projects."}
-                      </p>
-                    </div>
-                  </button>
+                    </button>
+                  </RichTooltip>
 
-                  <button
-                    type="button"
-                    disabled={!currentUser.isSuperAdmin || savingSuspension}
-                    onClick={() => {
-                      if (currentUser.isSuperAdmin) setSuspendScopeChoice("global");
-                    }}
-                    className={`flex w-full items-start gap-2.5 rounded-lg border p-2.5 text-left transition-colors ${
-                      !currentUser.isSuperAdmin
-                        ? "cursor-not-allowed border-bim-line bg-bim-surfaceAlt opacity-60"
-                        : suspendScopeChoice === "global"
-                          ? "cursor-pointer border-red-600 bg-bim-dangerSoft"
-                          : "cursor-pointer border-bim-lineStrong bg-bim-surface hover:border-bim-brand"
-                    }`}
-                  >
-                    <ShieldOff className="mt-0.5 h-4 w-4 shrink-0 text-bim-danger" strokeWidth={2} />
-                    <div className="min-w-0 flex-1">
-                      <div className="flex flex-wrap items-center justify-between gap-1">
-                        <span className="text-xs font-bold text-bim-ink">
+                  <RichTooltip layout="contents" title={isTH ? "ระงับทั้งระบบ" : "Suspend globally"}
+                    description={isTH ? "กำหนดให้การระงับบัญชีมีผลทั้งพอร์ทัล" : "Apply this account suspension across the portal."}
+                    hint={isTH ? "กด Enter เมื่อโฟกัสปุ่ม" : "Press Enter when the button is focused."}>
+                    <button
+                      type="button"
+                      disabled={!currentUser.isSuperAdmin || savingSuspension}
+                      onClick={() => {
+                        if (currentUser.isSuperAdmin) setSuspendScopeChoice("global");
+                      }}
+                      className={`flex w-full items-start gap-2.5 rounded-lg border p-2.5 text-left transition-colors ${
+                        !currentUser.isSuperAdmin
+                          ? "cursor-not-allowed border-bim-line bg-bim-surfaceAlt opacity-60"
+                          : suspendScopeChoice === "global"
+                            ? "cursor-pointer border-red-600 bg-bim-dangerSoft"
+                            : "cursor-pointer border-bim-lineStrong bg-bim-surface hover:border-bim-brand"
+                      }`}
+                    >
+                      <ShieldOff className="mt-0.5 h-4 w-4 shrink-0 text-bim-danger" strokeWidth={2} />
+                      <div className="min-w-0 flex-1">
+                        <div className="flex flex-wrap items-center justify-between gap-1">
+                          <span className="text-xs font-bold text-bim-ink">
+                            {isTH
+                              ? "ระงับทั้งบัญชี (ทุกโปรเจกต์ + Desktop)"
+                              : "Entire Account (All Projects + Desktop)"}
+                          </span>
+                          <span className="rounded-full border border-bim-gold/35 bg-bim-goldSoft px-1.5 py-0.5 text-[9.5px] font-bold text-bim-gold">
+                            {currentUser.isSuperAdmin
+                              ? isTH
+                                ? "เฉพาะ Super Admin"
+                                : "Super Admin Only"
+                              : isTH
+                                ? "ล็อก (ต้องใช้ Super Admin)"
+                                : "Locked (Super Admin)"}
+                          </span>
+                        </div>
+                        <p className="mt-0.5 text-[11px] text-bim-ink2">
                           {isTH
-                            ? "ระงับทั้งบัญชี (ทุกโปรเจกต์ + Desktop)"
-                            : "Entire Account (All Projects + Desktop)"}
-                        </span>
-                        <span className="rounded-full border border-bim-gold/35 bg-bim-goldSoft px-1.5 py-0.5 text-[9.5px] font-bold text-bim-gold">
-                          {currentUser.isSuperAdmin
-                            ? isTH
-                              ? "เฉพาะ Super Admin"
-                              : "Super Admin Only"
-                            : isTH
-                              ? "ล็อก (ต้องใช้ Super Admin)"
-                              : "Locked (Super Admin)"}
-                        </span>
+                            ? "ล็อกการเข้าสู่ระบบทั้ง Web Portal และ Desktop Sync ทุกโปรเจกต์ทันที (สำหรับลาออก / เครื่องหาย)"
+                            : "Immediately blocks all Web Portal projects and Desktop Sync tokens across the system."}
+                        </p>
                       </div>
-                      <p className="mt-0.5 text-[11px] text-bim-ink2">
-                        {isTH
-                          ? "ล็อกการเข้าสู่ระบบทั้ง Web Portal และ Desktop Sync ทุกโปรเจกต์ทันที (สำหรับลาออก / เครื่องหาย)"
-                          : "Immediately blocks all Web Portal projects and Desktop Sync tokens across the system."}
-                      </p>
-                    </div>
-                  </button>
+                    </button>
+                  </RichTooltip>
                 </div>
 
                 <div>
@@ -1638,38 +1697,46 @@ export function ProjectMembersModal({
               </div>
 
               <div className="flex items-center justify-end gap-2 border-t border-bim-line bg-bim-surfaceAlt px-4 py-3">
-                <button
-                  type="button"
-                  disabled={savingSuspension}
-                  onClick={() => setPendingSuspendMember(null)}
-                  className="h-9 cursor-pointer rounded-lg border border-bim-lineStrong bg-bim-surface px-3.5 text-xs font-semibold text-bim-ink2 hover:bg-bim-surfaceAlt"
-                >
-                  {isTH ? "ยกเลิก" : "Cancel"}
-                </button>
-                <button
-                  type="submit"
-                  disabled={savingSuspension}
-                  className={`inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-lg px-4 text-xs font-semibold text-white transition-colors disabled:opacity-60 ${
-                    suspendScopeChoice === "global" && currentUser.isSuperAdmin
-                      ? "bg-red-600 hover:bg-red-700"
-                      : "bg-amber-700 hover:bg-amber-800"
-                  }`}
-                >
-                  {savingSuspension ? (
-                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                  ) : (
-                    <Ban className="h-3.5 w-3.5" strokeWidth={2} />
-                  )}
-                  <span>
-                    {suspendScopeChoice === "global" && currentUser.isSuperAdmin
-                      ? isTH
-                        ? "ระงับทั้งบัญชี (Global)"
-                        : "Suspend Entire Account"
-                      : isTH
-                        ? "ระงับโปรเจกต์นี้"
-                        : "Suspend in Project"}
-                  </span>
-                </button>
+                <RichTooltip layout="contents" title={isTH ? "ยกเลิก" : "Cancel"}
+                  description={isTH ? "ปิดโดยไม่ใช้การเปลี่ยนแปลง" : "Close without applying the changes."}
+                  hint={isTH ? "กด Enter เมื่อโฟกัสปุ่ม" : "Press Enter when the button is focused."}>
+                  <button
+                    type="button"
+                    disabled={savingSuspension}
+                    onClick={() => setPendingSuspendMember(null)}
+                    className="h-9 cursor-pointer rounded-lg border border-bim-lineStrong bg-bim-surface px-3.5 text-xs font-semibold text-bim-ink2 hover:bg-bim-surfaceAlt"
+                  >
+                    {isTH ? "ยกเลิก" : "Cancel"}
+                  </button>
+                </RichTooltip>
+                <RichTooltip layout="contents" title={isTH ? "ยืนยันการระงับ" : "Confirm suspension"}
+                  description={isTH ? "ระงับบัญชีตามขอบเขตที่เลือก" : "Apply the selected account suspension scope."}
+                  hint={isTH ? "กด Enter เมื่อโฟกัสปุ่ม" : "Press Enter when the button is focused."}>
+                  <button
+                    type="submit"
+                    disabled={savingSuspension}
+                    className={`inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-lg px-4 text-xs font-semibold text-white transition-colors disabled:opacity-60 ${
+                      suspendScopeChoice === "global" && currentUser.isSuperAdmin
+                        ? "bg-red-600 hover:bg-red-700"
+                        : "bg-amber-700 hover:bg-amber-800"
+                    }`}
+                  >
+                    {savingSuspension ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    ) : (
+                      <Ban className="h-3.5 w-3.5" strokeWidth={2} />
+                    )}
+                    <span>
+                      {suspendScopeChoice === "global" && currentUser.isSuperAdmin
+                        ? isTH
+                          ? "ระงับทั้งบัญชี (Global)"
+                          : "Suspend Entire Account"
+                        : isTH
+                          ? "ระงับโปรเจกต์นี้"
+                          : "Suspend in Project"}
+                    </span>
+                  </button>
+                </RichTooltip>
               </div>
             </form>
           </div>
@@ -1729,18 +1796,22 @@ export function ProjectMembersModal({
                   </div>
                 </div>
 
-                <button
-                  type="button"
-                  disabled={savingMemberProfile}
-                  onClick={() => {
-                    setEditingMember(null);
-                    setDrawerError("");
-                  }}
-                  aria-label={isTH ? "ปิดหน้าต่างแก้ไขโปรไฟล์" : "Close member profile drawer"}
-                  className="inline-flex h-7 w-7 cursor-pointer items-center justify-center rounded-md border border-bim-lineStrong bg-bim-surface text-bim-ink2 hover:bg-bim-surfaceAlt"
-                >
-                  <X className="h-3.5 w-3.5" strokeWidth={2.2} />
-                </button>
+                <RichTooltip layout="contents" title={isTH ? "ปิด" : "Close"}
+                  description={isTH ? "ปิดแผงนี้เพื่อกลับไปยังหน้าที่เปิดอยู่ก่อนหน้า" : "Close this panel and return to the previous view."}
+                  hint={isTH ? "กด Enter เมื่อโฟกัสปุ่ม" : "Press Enter when the button is focused."}>
+                  <button
+                    type="button"
+                    disabled={savingMemberProfile}
+                    onClick={() => {
+                      setEditingMember(null);
+                      setDrawerError("");
+                    }}
+                    aria-label={isTH ? "ปิดหน้าต่างแก้ไขโปรไฟล์" : "Close member profile drawer"}
+                    className="inline-flex h-7 w-7 cursor-pointer items-center justify-center rounded-md border border-bim-lineStrong bg-bim-surface text-bim-ink2 hover:bg-bim-surfaceAlt"
+                  >
+                    <X className="h-3.5 w-3.5" strokeWidth={2.2} />
+                  </button>
+                </RichTooltip>
               </div>
 
               {/* Drawer Body */}
@@ -1799,19 +1870,22 @@ export function ProjectMembersModal({
                       const hex = AVATAR_TONE_HEX[tone.id];
                       const selected = editAvatarTone === tone.id;
                       return (
-                        <button
-                          key={tone.id}
-                          type="button"
-                          disabled={isDrawerInvited || savingMemberProfile}
-                          onClick={() => setEditAvatarTone(tone.id)}
-                          aria-label={isTH ? tone.labelTh : tone.labelEn}
-                          style={{ backgroundColor: hex }}
-                          className={`inline-flex h-7 w-7 cursor-pointer items-center justify-center rounded-full text-white transition-shadow disabled:cursor-not-allowed disabled:opacity-45 ${
-                            selected ? "ring-2 ring-bim-ink ring-offset-2" : ""
-                          }`}
-                        >
-                          {selected && <Check className="h-3.5 w-3.5" strokeWidth={3} />}
-                        </button>
+                        <RichTooltip layout="contents" key={tone.id} title={isTH ? "สีรูปโปรไฟล์" : "Avatar color"}
+                          description={isTH ? "เลือกสีที่จะใช้กับรูปโปรไฟล์ของสมาชิก" : "Choose the color to use for this member’s avatar."}
+                          hint={isTH ? "กด Enter เมื่อโฟกัสปุ่ม" : "Press Enter when the button is focused."}>
+                          <button
+                            type="button"
+                            disabled={isDrawerInvited || savingMemberProfile}
+                            onClick={() => setEditAvatarTone(tone.id)}
+                            aria-label={isTH ? tone.labelTh : tone.labelEn}
+                            style={{ backgroundColor: hex }}
+                            className={`inline-flex h-7 w-7 cursor-pointer items-center justify-center rounded-full text-white transition-shadow disabled:cursor-not-allowed disabled:opacity-45 ${
+                              selected ? "ring-2 ring-bim-ink ring-offset-2" : ""
+                            }`}
+                          >
+                            {selected && <Check className="h-3.5 w-3.5" strokeWidth={3} />}
+                          </button>
+                        </RichTooltip>
                       );
                     })}
                   </div>
@@ -1890,19 +1964,22 @@ export function ProjectMembersModal({
                   </div>
                   <div className="inline-flex rounded-lg border border-bim-lineStrong bg-bim-surfaceAlt p-0.5">
                     {(["th", "en"] as const).map((lng) => (
-                      <button
-                        key={lng}
-                        type="button"
-                        disabled={isDrawerInvited || savingMemberProfile}
-                        onClick={() => setEditDefaultLang(lng)}
-                        className={`h-7 cursor-pointer rounded-md px-2.5 text-[11px] font-semibold transition-colors disabled:cursor-not-allowed disabled:opacity-45 ${
-                          editDefaultLang === lng
-                            ? "bg-bim-surface text-bim-brandDark shadow-xs"
-                            : "text-bim-ink2 hover:text-bim-ink"
-                        }`}
-                      >
-                        {lng === "th" ? "ไทย (TH)" : "English (EN)"}
-                      </button>
+                      <RichTooltip layout="contents" key={lng} title={isTH ? "ภาษาที่ต้องการ" : "Preferred language"}
+                        description={isTH ? "ตั้งค่าภาษาเริ่มต้นของสมาชิก" : "Set the member’s default interface language."}
+                        hint={isTH ? "กด Enter เมื่อโฟกัสปุ่ม" : "Press Enter when the button is focused."}>
+                        <button
+                          type="button"
+                          disabled={isDrawerInvited || savingMemberProfile}
+                          onClick={() => setEditDefaultLang(lng)}
+                          className={`h-7 cursor-pointer rounded-md px-2.5 text-[11px] font-semibold transition-colors disabled:cursor-not-allowed disabled:opacity-45 ${
+                            editDefaultLang === lng
+                              ? "bg-bim-surface text-bim-brandDark shadow-xs"
+                              : "text-bim-ink2 hover:text-bim-ink"
+                          }`}
+                        >
+                          {lng === "th" ? "ไทย (TH)" : "English (EN)"}
+                        </button>
+                      </RichTooltip>
                     ))}
                   </div>
                 </div>
@@ -1968,37 +2045,45 @@ export function ProjectMembersModal({
 
               {/* Drawer Footer */}
               <div className="flex items-center justify-end gap-2 border-t border-bim-line bg-bim-surfaceAlt px-4 py-3">
-                <button
-                  type="button"
-                  disabled={savingMemberProfile}
-                  onClick={() => {
-                    setEditingMember(null);
-                    setDrawerError("");
-                  }}
-                  className="h-9 cursor-pointer rounded-lg border border-bim-lineStrong bg-bim-surface px-3.5 text-xs font-semibold text-bim-ink2 hover:bg-bim-surfaceAlt"
-                >
-                  {isTH ? "ยกเลิก" : "Cancel"}
-                </button>
-                <button
-                  type="submit"
-                  disabled={savingMemberProfile || loadingMemberProfile}
-                  className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-lg bg-bim-brand px-4 text-xs font-semibold text-white transition-colors hover:bg-bim-brandDark focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-bim-brand/40 disabled:cursor-not-allowed disabled:opacity-60"
-                >
-                  {savingMemberProfile ? (
-                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                  ) : (
-                    <Save className="h-3.5 w-3.5" strokeWidth={2} />
-                  )}
-                  <span>
-                    {savingMemberProfile
-                      ? isTH
-                        ? "กำลังบันทึก..."
-                        : "Saving..."
-                      : isTH
-                        ? "บันทึกโปรไฟล์สมาชิก"
-                        : "Save Member Profile"}
-                  </span>
-                </button>
+                <RichTooltip layout="contents" title={isTH ? "ยกเลิก" : "Cancel"}
+                  description={isTH ? "ปิดโดยไม่ใช้การเปลี่ยนแปลง" : "Close without applying the changes."}
+                  hint={isTH ? "กด Enter เมื่อโฟกัสปุ่ม" : "Press Enter when the button is focused."}>
+                  <button
+                    type="button"
+                    disabled={savingMemberProfile}
+                    onClick={() => {
+                      setEditingMember(null);
+                      setDrawerError("");
+                    }}
+                    className="h-9 cursor-pointer rounded-lg border border-bim-lineStrong bg-bim-surface px-3.5 text-xs font-semibold text-bim-ink2 hover:bg-bim-surfaceAlt"
+                  >
+                    {isTH ? "ยกเลิก" : "Cancel"}
+                  </button>
+                </RichTooltip>
+                <RichTooltip layout="contents" title={isTH ? "บันทึก" : "Save"}
+                  description={isTH ? "ใช้การเปลี่ยนแปลงที่กรอกไว้" : "Apply the changes entered here."}
+                  hint={isTH ? "กด Enter เมื่อโฟกัสปุ่ม" : "Press Enter when the button is focused."}>
+                  <button
+                    type="submit"
+                    disabled={savingMemberProfile || loadingMemberProfile}
+                    className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-lg bg-bim-brand px-4 text-xs font-semibold text-white transition-colors hover:bg-bim-brandDark focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-bim-brand/40 disabled:cursor-not-allowed disabled:opacity-60"
+                  >
+                    {savingMemberProfile ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    ) : (
+                      <Save className="h-3.5 w-3.5" strokeWidth={2} />
+                    )}
+                    <span>
+                      {savingMemberProfile
+                        ? isTH
+                          ? "กำลังบันทึก..."
+                          : "Saving..."
+                        : isTH
+                          ? "บันทึกโปรไฟล์สมาชิก"
+                          : "Save Member Profile"}
+                    </span>
+                  </button>
+                </RichTooltip>
               </div>
             </form>
           </div>

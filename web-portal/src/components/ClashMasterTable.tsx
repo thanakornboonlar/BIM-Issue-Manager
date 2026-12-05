@@ -137,7 +137,7 @@ export function ClashMasterTable({
                 cloudStatus.state === "error"
                   ? "text-red-600"
                   : cloudStatus.state === "saved"
-                    ? "text-sky-700"
+                    ? "text-bim-brand"
                     : "text-bim-ink3"
               }
             />
@@ -339,7 +339,7 @@ export function ClashMasterTable({
                   type="button"
                   aria-label={th ? "ล้างการเรียง" : "Clear sort"}
                   onClick={() => setSort(null)}
-                  className="inline-flex cursor-pointer items-center rounded p-0.5 text-sky-700 hover:bg-bim-surfaceAlt focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-bim-brand/40"
+                  className="inline-flex cursor-pointer items-center rounded p-0.5 text-bim-brand hover:bg-bim-surfaceAlt focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-bim-brand/40"
                 >
                   <RotateCcw size={12} strokeWidth={2.5} />
                 </button>

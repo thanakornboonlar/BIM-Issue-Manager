@@ -132,13 +132,17 @@ export function BuildingSelectorPanel({
       <div className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-b border-bim-line bg-bim-surface px-4 py-3">
         <div>
           <div className="mb-1 flex flex-wrap items-center gap-2">
-            <button
-              type="button"
-              onClick={onBackToHub}
-              className="h-7 rounded border border-bim-lineStrong bg-bim-surfaceAlt px-2.5 text-[11px] font-semibold text-bim-ink hover:bg-bim-line"
-            >
-              ← {isTH ? "กลับหน้าโครงการทั้งหมด" : "Back to Projects"}
-            </button>
+            <RichTooltip layout="contents" title={isTH ? "ศูนย์รวมโครงการ" : "Project Hub"}
+              description={isTH ? "กลับไปยังรายการโครงการ" : "Return to the list of projects."}
+              hint={isTH ? "กด Enter เมื่อโฟกัสปุ่ม" : "Press Enter when the button is focused."}>
+              <button
+                type="button"
+                onClick={onBackToHub}
+                className="h-7 rounded-md border border-bim-lineStrong bg-bim-surface px-2.5 text-[11px] font-semibold text-bim-ink2 hover:border-bim-brand hover:bg-bim-brandSoft/50 hover:text-bim-brandDark"
+              >
+                ← {isTH ? "กลับหน้าโครงการทั้งหมด" : "Back to Projects"}
+              </button>
+            </RichTooltip>
             <span className="rounded-full bg-bim-brandSoft px-2.5 py-0.5 text-[10px] font-bold text-bim-brandDark">
               {project.projectCode}
             </span>
@@ -160,33 +164,41 @@ export function BuildingSelectorPanel({
         </div>
 
         <div className="flex flex-wrap items-center gap-1.5">
-          <button
-            type="button"
-            onClick={() => {
-              onCopyShareLink(project.id);
-              setCopiedKey("proj");
-              setTimeout(() => setCopiedKey(null), 2500);
-            }}
-            className="h-8 rounded-md border border-bim-lineStrong bg-bim-surface px-3 text-xs font-semibold text-bim-ink hover:bg-bim-surfaceAlt"
-          >
-            {copiedKey === "proj" ? <Check size={14} strokeWidth={1.85} className="inline-block shrink-0 align-[-0.125em]" aria-hidden /> : <Link2 size={14} strokeWidth={1.85} className="inline-block shrink-0 align-[-0.125em]" aria-hidden />}{" "}
-            {copiedKey === "proj"
-              ? isTH
-                ? "คัดลอกลิงก์โครงการแล้ว"
-                : "Project Link Copied"
-              : isTH
-                ? "แชร์ลิงก์โครงการ"
-                : "Share Project"}
-          </button>
-
-          {!isReadOnly && (
+          <RichTooltip layout="contents" title={isTH ? "แชร์โครงการ" : "Share project"}
+            description={isTH ? "คัดลอกลิงก์สำหรับแชร์โครงการนี้" : "Copy a share link scoped to this project."}
+            hint={isTH ? "กด Enter เมื่อโฟกัสปุ่ม" : "Press Enter when the button is focused."}>
             <button
               type="button"
-              onClick={startNewBuildingWizard}
-              className="h-8 rounded-md bg-bim-brand px-3.5 text-xs font-semibold text-white hover:bg-bim-brandDark"
+              onClick={() => {
+                onCopyShareLink(project.id);
+                setCopiedKey("proj");
+                setTimeout(() => setCopiedKey(null), 2500);
+              }}
+              className="h-8 rounded-md border border-bim-lineStrong bg-bim-surface px-3 text-xs font-semibold text-bim-ink hover:bg-bim-surfaceAlt"
             >
-              <Compass size={14} strokeWidth={1.85} className="inline-block shrink-0 align-[-0.125em]" aria-hidden /> + {isTH ? "เพิ่มอาคารใหม่ (Wizard)" : "Add Building (Wizard)"}
+              {copiedKey === "proj" ? <Check size={14} strokeWidth={1.85} className="inline-block shrink-0 align-[-0.125em]" aria-hidden /> : <Link2 size={14} strokeWidth={1.85} className="inline-block shrink-0 align-[-0.125em]" aria-hidden />}{" "}
+              {copiedKey === "proj"
+                ? isTH
+                  ? "คัดลอกลิงก์โครงการแล้ว"
+                  : "Project Link Copied"
+                : isTH
+                  ? "แชร์ลิงก์โครงการ"
+                  : "Share Project"}
             </button>
+          </RichTooltip>
+
+          {!isReadOnly && (
+            <RichTooltip layout="contents" title={isTH ? "เพิ่มอาคาร" : "Add building"}
+              description={isTH ? "เปิดตัวช่วยตั้งค่าอาคารใหม่" : "Open the guided setup for a new building."}
+              hint={isTH ? "กด Enter เมื่อโฟกัสปุ่ม" : "Press Enter when the button is focused."}>
+              <button
+                type="button"
+                onClick={startNewBuildingWizard}
+                className="h-8 rounded-md bg-bim-brand px-3.5 text-xs font-semibold text-white hover:bg-bim-brandDark"
+              >
+                <Compass size={14} strokeWidth={1.85} className="inline-block shrink-0 align-[-0.125em]" aria-hidden /> + {isTH ? "เพิ่มอาคารใหม่ (Wizard)" : "Add Building (Wizard)"}
+              </button>
+            </RichTooltip>
           )}
         </div>
       </div>
@@ -208,13 +220,17 @@ export function BuildingSelectorPanel({
             </p>
             {!isReadOnly && (
               <div className="mt-5 flex flex-wrap justify-center gap-2">
-                <button
-                  type="button"
-                  onClick={startNewBuildingWizard}
-                  className="h-9 rounded-md bg-bim-brand px-4 text-xs font-semibold text-white hover:bg-bim-brandDark"
-                >
-                  <Compass size={16} strokeWidth={1.85} className="inline-block shrink-0 align-[-0.125em]" aria-hidden /> {isTH ? "เริ่มตั้งค่าอาคารแรกด้วย Wizard 4 ขั้นตอน" : "Start First Building with 4-Step Wizard"}
-                </button>
+                <RichTooltip layout="contents" title={isTH ? "เพิ่มอาคาร" : "Add building"}
+                  description={isTH ? "เปิดตัวช่วยตั้งค่าอาคารใหม่" : "Open the guided setup for a new building."}
+                  hint={isTH ? "กด Enter เมื่อโฟกัสปุ่ม" : "Press Enter when the button is focused."}>
+                  <button
+                    type="button"
+                    onClick={startNewBuildingWizard}
+                    className="h-9 rounded-md bg-bim-brand px-4 text-xs font-semibold text-white hover:bg-bim-brandDark"
+                  >
+                    <Compass size={16} strokeWidth={1.85} className="inline-block shrink-0 align-[-0.125em]" aria-hidden /> {isTH ? "เริ่มตั้งค่าอาคารแรกด้วย Wizard 4 ขั้นตอน" : "Start First Building with 4-Step Wizard"}
+                  </button>
+                </RichTooltip>
               </div>
             )}
           </div>
@@ -287,16 +303,20 @@ export function BuildingSelectorPanel({
                           </button>
                         </RichTooltip>
                         {confirmDeleteBldId === bld.id ? (
-                          <button
-                            type="button"
-                            onClick={() => {
-                              onDeleteBuilding(project.id, bld.id);
-                              setConfirmDeleteBldId(null);
-                            }}
-                            className="h-7 cursor-pointer rounded bg-bim-danger px-2 text-[10px] font-bold text-white"
-                          >
-                            {isTH ? "ยืนยัน" : "Confirm"}
-                          </button>
+                          <RichTooltip layout="contents" title={isTH ? "ยืนยันลบอาคาร" : "Confirm delete building"}
+                            description={isTH ? "ลบอาคารนี้หลังจากยืนยัน" : "Delete this building after confirmation."}
+                            hint={isTH ? "กด Enter เมื่อโฟกัสปุ่ม" : "Press Enter when the button is focused."}>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                onDeleteBuilding(project.id, bld.id);
+                                setConfirmDeleteBldId(null);
+                              }}
+                              className="h-7 cursor-pointer rounded bg-bim-danger px-2 text-[10px] font-bold text-white"
+                            >
+                              {isTH ? "ยืนยัน" : "Confirm"}
+                            </button>
+                          </RichTooltip>
                         ) : (
                           <RichTooltip layout="contents" title={isTH ? "ลบอาคาร" : "Delete building"}
                             description={isTH ? "เปิดหน้าต่างยืนยันการลบอาคารนี้" : "Open the confirmation for deleting this building."} hint={isTH ? "ตรวจชื่ออาคารในหน้าต่างยืนยัน" : "Check the building name in the confirmation."}>
@@ -364,31 +384,35 @@ export function BuildingSelectorPanel({
 
                   {/* Option A: Single Clean Action Row */}
                   <div className="mt-auto flex items-center gap-1.5 border-t border-bim-line pt-2.5">
-                    <button
-                      type="button"
-                      onClick={() =>
-                        onOpenWorkspace(bld.id, gates.isWorkspaceUnlocked ? "view3d" : "setup")
-                      }
-                      className={`inline-flex h-9 flex-1 cursor-pointer items-center justify-center gap-1.5 rounded-lg px-3 text-xs font-semibold text-white transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-bim-brand focus-visible:ring-offset-1 ${
-                        gates.isWorkspaceUnlocked
-                          ? "bg-bim-brand hover:bg-bim-brandDark"
-                          : "bg-bim-warn hover:brightness-95"
-                      }`}
-                    >
-                      {!gates.isWorkspaceUnlocked && (
-                        <Compass className="h-3.5 w-3.5 shrink-0" strokeWidth={2} />
-                      )}
-                      <span className="truncate">
-                        {gates.isWorkspaceUnlocked
-                          ? isTH
-                            ? "เปิดพื้นที่ทำงาน 3D BIM"
-                            : "Open 3D BIM"
-                          : isTH
-                            ? `ตั้งค่าต่อ (Step ${gates.maxUnlockedStep}/4)`
-                            : `Continue Setup (Step ${gates.maxUnlockedStep}/4)`}
-                      </span>
-                      <ArrowRight className="h-3.5 w-3.5 shrink-0" strokeWidth={2} />
-                    </button>
+                    <RichTooltip layout="contents" title={isTH ? "เปิดอาคาร" : "Open building"}
+                      description={isTH ? "เข้า Workspace ของอาคารนี้หรือเปิดตัวช่วยตั้งค่าต่อ" : "Enter this building’s workspace or resume setup."}
+                      hint={isTH ? "กด Enter เมื่อโฟกัสปุ่ม" : "Press Enter when the button is focused."}>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onOpenWorkspace(bld.id, gates.isWorkspaceUnlocked ? "view3d" : "setup")
+                        }
+                        className={`inline-flex h-9 flex-1 cursor-pointer items-center justify-center gap-1.5 rounded-lg px-3 text-xs font-semibold text-white transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-bim-brand focus-visible:ring-offset-1 ${
+                          gates.isWorkspaceUnlocked
+                            ? "bg-bim-brand hover:bg-bim-brandDark"
+                            : "bg-bim-warn hover:brightness-95"
+                        }`}
+                      >
+                        {!gates.isWorkspaceUnlocked && (
+                          <Compass className="h-3.5 w-3.5 shrink-0" strokeWidth={2} />
+                        )}
+                        <span className="truncate">
+                          {gates.isWorkspaceUnlocked
+                            ? isTH
+                              ? "เปิดพื้นที่ทำงาน 3D BIM"
+                              : "Open 3D BIM"
+                            : isTH
+                              ? `ตั้งค่าต่อ (Step ${gates.maxUnlockedStep}/4)`
+                              : `Continue Setup (Step ${gates.maxUnlockedStep}/4)`}
+                        </span>
+                        <ArrowRight className="h-3.5 w-3.5 shrink-0" strokeWidth={2} />
+                      </button>
+                    </RichTooltip>
 
                     {gates.isWorkspaceUnlocked && (
                       <RichTooltip layout="contents" title={isTH ? "เปิดหน้ารายงานของอาคารนี้" : "Open building report"}
@@ -461,13 +485,17 @@ export function BuildingSelectorPanel({
                     ? `เพิ่มอาคารใหม่เข้าสู่ ${project.projectCode}`
                     : `Add Building to ${project.projectCode}`}
               </strong>
-              <button
-                type="button"
-                onClick={() => setModalOpen(false)}
-                className="rounded border border-bim-lineStrong bg-white px-2 py-0.5 text-xs"
-              >
-                <X size={14} strokeWidth={1.85} className="inline-block shrink-0 align-[-0.125em]" aria-hidden />
-              </button>
+              <RichTooltip layout="contents" title={isTH ? "ปิด" : "Close"}
+                description={isTH ? "ปิดแผงนี้เพื่อกลับไปยังหน้าที่เปิดอยู่ก่อนหน้า" : "Close this panel and return to the previous view."}
+                hint={isTH ? "กด Enter เมื่อโฟกัสปุ่ม" : "Press Enter when the button is focused."}>
+                <button aria-label={isTH ? "ปิด" : "Close"}
+                  type="button"
+                  onClick={() => setModalOpen(false)}
+                  className="rounded-md border border-bim-lineStrong bg-bim-surface px-2 py-0.5 text-xs"
+                >
+                  <X size={14} strokeWidth={1.85} className="inline-block shrink-0 align-[-0.125em]" aria-hidden />
+                </button>
+              </RichTooltip>
             </div>
 
             <div className="space-y-3 p-4 text-xs">
@@ -529,19 +557,27 @@ export function BuildingSelectorPanel({
             </div>
 
             <div className="flex items-center justify-end gap-2 border-t border-bim-line bg-bim-surfaceAlt px-4 py-2.5">
-              <button
-                type="button"
-                onClick={() => setModalOpen(false)}
-                className="h-8 rounded border border-bim-lineStrong bg-white px-3 text-xs font-semibold"
-              >
-                {isTH ? "ยกเลิก" : "Cancel"}
-              </button>
-              <button
-                type="submit"
-                className="h-8 rounded bg-bim-brand px-4 text-xs font-semibold text-white hover:bg-bim-brandDark"
-              >
-                <Check size={14} strokeWidth={1.85} className="inline-block shrink-0 align-[-0.125em]" aria-hidden /> {editingBldId ? (isTH ? "บันทึก" : "Save") : isTH ? "เพิ่มอาคาร & เปิด Wizard" : "Add & Open Wizard"}
-              </button>
+              <RichTooltip layout="contents" title={isTH ? "ยกเลิก" : "Cancel"}
+                description={isTH ? "ปิดโดยไม่ใช้การเปลี่ยนแปลง" : "Close without applying the changes."}
+                hint={isTH ? "กด Enter เมื่อโฟกัสปุ่ม" : "Press Enter when the button is focused."}>
+                <button
+                  type="button"
+                  onClick={() => setModalOpen(false)}
+                  className="h-8 rounded-md border border-bim-lineStrong bg-bim-surface px-3 text-xs font-semibold"
+                >
+                  {isTH ? "ยกเลิก" : "Cancel"}
+                </button>
+              </RichTooltip>
+              <RichTooltip layout="contents" title={isTH ? "บันทึก" : "Save"}
+                description={isTH ? "ใช้การเปลี่ยนแปลงที่กรอกไว้" : "Apply the changes entered here."}
+                hint={isTH ? "กด Enter เมื่อโฟกัสปุ่ม" : "Press Enter when the button is focused."}>
+                <button
+                  type="submit"
+                  className="h-8 rounded bg-bim-brand px-4 text-xs font-semibold text-white hover:bg-bim-brandDark"
+                >
+                  <Check size={14} strokeWidth={1.85} className="inline-block shrink-0 align-[-0.125em]" aria-hidden /> {editingBldId ? (isTH ? "บันทึก" : "Save") : isTH ? "เพิ่มอาคาร & เปิด Wizard" : "Add & Open Wizard"}
+                </button>
+              </RichTooltip>
             </div>
           </form>
         </div>

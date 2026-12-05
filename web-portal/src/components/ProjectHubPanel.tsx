@@ -165,13 +165,17 @@ export function ProjectHubPanel({
 
         <div className="flex flex-wrap items-center gap-1.5">
           {!isReadOnly && canCreateProject && (
-            <button
-              type="button"
-              onClick={openCreateModal}
-              className="h-8 rounded-md bg-bim-brand px-3.5 text-xs font-semibold text-white hover:bg-bim-brandDark"
-            >
-              + {isTH ? "สร้างโครงการใหม่" : "Create New Project"}
-            </button>
+            <RichTooltip layout="contents" title={isTH ? "สร้างโครงการ" : "Create project"}
+              description={isTH ? "เปิดแบบฟอร์มสร้างโครงการใหม่" : "Open the form for a new project."}
+              hint={isTH ? "กด Enter เมื่อโฟกัสปุ่ม" : "Press Enter when the button is focused."}>
+              <button
+                type="button"
+                onClick={openCreateModal}
+                className="h-8 rounded-md bg-bim-brand px-3.5 text-xs font-semibold text-white hover:bg-bim-brandDark"
+              >
+                + {isTH ? "สร้างโครงการใหม่" : "Create New Project"}
+              </button>
+            </RichTooltip>
           )}
           {!isReadOnly && !canCreateProject && (
             <span
@@ -233,18 +237,21 @@ export function ProjectHubPanel({
           </div>
           <div className="flex flex-wrap items-center gap-1">
             {(["ALL", "Active", "Planning", "Completed"] as const).map((st) => (
-              <button
-                key={st}
-                type="button"
-                onClick={() => setStatusFilter(st)}
-                className={`h-8 rounded-full border px-3 text-xs font-semibold ${
-                  statusFilter === st
-                    ? "border-bim-brand bg-bim-brandSoft text-bim-brandDark"
-                    : "border-bim-lineStrong bg-bim-surface text-bim-ink2 hover:bg-bim-surfaceAlt"
-                }`}
-              >
-                {st === "ALL" ? (isTH ? "ทั้งหมด" : "All") : st}
-              </button>
+              <RichTooltip layout="contents" key={st} title={st === "ALL" ? (isTH ? "ทุกสถานะ" : "All statuses") : st}
+                description={isTH ? "แสดงโครงการตามสถานะที่เลือก" : "Show projects that match the selected status."}
+                hint={isTH ? "กด Enter เมื่อโฟกัสปุ่ม" : "Press Enter when the button is focused."}>
+                <button
+                  type="button"
+                  onClick={() => setStatusFilter(st)}
+                  className={`h-8 rounded-full border px-3 text-xs font-semibold ${
+                    statusFilter === st
+                      ? "border-bim-brand bg-bim-brandSoft text-bim-brandDark"
+                      : "border-bim-lineStrong bg-bim-surface text-bim-ink2 hover:bg-bim-surfaceAlt"
+                  }`}
+                >
+                  {st === "ALL" ? (isTH ? "ทั้งหมด" : "All") : st}
+                </button>
+              </RichTooltip>
             ))}
           </div>
         </div>
@@ -264,14 +271,18 @@ export function ProjectHubPanel({
                 : "Create your first BIM project to start adding buildings, 3D IFC models, and .bimsync issues."}
             </p>
             {!isReadOnly && canCreateProject && (
-              <button
-                type="button"
-                onClick={openCreateModal}
-                className="mt-4 inline-flex h-10 cursor-pointer items-center gap-1.5 rounded-lg bg-bim-brand px-4 text-xs font-semibold text-white transition-colors hover:bg-bim-brandDark focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-bim-brand focus-visible:ring-offset-1"
-              >
-                <Plus className="h-4 w-4" strokeWidth={2.2} />
-                <span>{isTH ? "สร้างโครงการแรก" : "Create First Project"}</span>
-              </button>
+              <RichTooltip layout="contents" title={isTH ? "สร้างโครงการ" : "Create project"}
+                description={isTH ? "เปิดแบบฟอร์มสร้างโครงการใหม่" : "Open the form for a new project."}
+                hint={isTH ? "กด Enter เมื่อโฟกัสปุ่ม" : "Press Enter when the button is focused."}>
+                <button
+                  type="button"
+                  onClick={openCreateModal}
+                  className="mt-4 inline-flex h-10 cursor-pointer items-center gap-1.5 rounded-lg bg-bim-brand px-4 text-xs font-semibold text-white transition-colors hover:bg-bim-brandDark focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-bim-brand focus-visible:ring-offset-1"
+                >
+                  <Plus className="h-4 w-4" strokeWidth={2.2} />
+                  <span>{isTH ? "สร้างโครงการแรก" : "Create First Project"}</span>
+                </button>
+              </RichTooltip>
             )}
           </div>
         ) : filteredProjects.length === 0 ? (
@@ -371,16 +382,20 @@ export function ProjectHubPanel({
                               </button>
                             </RichTooltip>
                             {confirmDeleteId === proj.id ? (
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  onDeleteProject(proj.id);
-                                  setConfirmDeleteId(null);
-                                }}
-                                className="cursor-pointer rounded bg-bim-danger px-2 py-0.5 text-[10px] font-bold text-white"
-                              >
-                                {isTH ? "ยืนยันลบ" : "Confirm"}
-                              </button>
+                              <RichTooltip layout="contents" title={isTH ? "ยืนยันลบโครงการ" : "Confirm delete project"}
+                                description={isTH ? "ลบโครงการนี้หลังจากยืนยัน" : "Delete this project after confirmation."}
+                                hint={isTH ? "กด Enter เมื่อโฟกัสปุ่ม" : "Press Enter when the button is focused."}>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    onDeleteProject(proj.id);
+                                    setConfirmDeleteId(null);
+                                  }}
+                                  className="cursor-pointer rounded bg-bim-danger px-2 py-0.5 text-[10px] font-bold text-white"
+                                >
+                                  {isTH ? "ยืนยันลบ" : "Confirm"}
+                                </button>
+                              </RichTooltip>
                             ) : (
                               <RichTooltip layout="contents" title={isTH ? "ลบโครงการ" : "Delete project"}
                                 description={isTH ? "เปิดหน้าต่างยืนยันการลบโครงการนี้" : "Open the confirmation for deleting this project."} hint={isTH ? "ตรวจชื่อโครงการก่อนยืนยัน" : "Check the project name before confirming."}>
@@ -445,16 +460,20 @@ export function ProjectHubPanel({
                           ? "รอเพิ่มอาคารแรก"
                           : "No buildings yet"}
                     </span>
-                    <button
-                      type="button"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        onSelectProject(proj.id);
-                      }}
-                      className="h-8 shrink-0 rounded-md bg-bim-brand px-3 text-xs font-semibold text-white hover:bg-bim-brandDark"
-                    >
-                      {isTH ? `เลือกอาคาร (${proj.buildings.length})` : `Select Building (${proj.buildings.length})`} →
-                    </button>
+                    <RichTooltip layout="contents" title={isTH ? "เปิดโครงการ" : "Open project"}
+                      description={isTH ? "ดูอาคารภายในโครงการนี้" : "View the buildings in this project."}
+                      hint={isTH ? "กด Enter เมื่อโฟกัสปุ่ม" : "Press Enter when the button is focused."}>
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onSelectProject(proj.id);
+                        }}
+                        className="h-8 shrink-0 rounded-md bg-bim-brand px-3 text-xs font-semibold text-white hover:bg-bim-brandDark"
+                      >
+                        {isTH ? `เลือกอาคาร (${proj.buildings.length})` : `Select Building (${proj.buildings.length})`} →
+                      </button>
+                    </RichTooltip>
                   </div>
                 </div>
               );
@@ -484,13 +503,17 @@ export function ProjectHubPanel({
                     ? "สร้างโครงการใหม่"
                     : "Create New Project"}
               </strong>
-              <button
-                type="button"
-                onClick={() => setModalOpen(false)}
-                className="rounded border border-bim-lineStrong bg-white px-2 py-0.5 text-xs"
-              >
-                <X size={14} strokeWidth={1.85} className="inline-block shrink-0 align-[-0.125em]" aria-hidden />
-              </button>
+              <RichTooltip layout="contents" title={isTH ? "ปิด" : "Close"}
+                description={isTH ? "ปิดแผงนี้เพื่อกลับไปยังหน้าที่เปิดอยู่ก่อนหน้า" : "Close this panel and return to the previous view."}
+                hint={isTH ? "กด Enter เมื่อโฟกัสปุ่ม" : "Press Enter when the button is focused."}>
+                <button aria-label={isTH ? "ปิด" : "Close"}
+                  type="button"
+                  onClick={() => setModalOpen(false)}
+                  className="rounded-md border border-bim-lineStrong bg-bim-surface px-2 py-0.5 text-xs"
+                >
+                  <X size={14} strokeWidth={1.85} className="inline-block shrink-0 align-[-0.125em]" aria-hidden />
+                </button>
+              </RichTooltip>
             </div>
 
             <div className="space-y-3 p-4 text-xs">
@@ -567,19 +590,27 @@ export function ProjectHubPanel({
             </div>
 
             <div className="flex items-center justify-end gap-2 border-t border-bim-line bg-bim-surfaceAlt px-4 py-2.5">
-              <button
-                type="button"
-                onClick={() => setModalOpen(false)}
-                className="h-8 rounded border border-bim-lineStrong bg-white px-3 text-xs font-semibold"
-              >
-                {isTH ? "ยกเลิก" : "Cancel"}
-              </button>
-              <button
-                type="submit"
-                className="h-8 rounded bg-bim-brand px-4 text-xs font-semibold text-white hover:bg-bim-brandDark"
-              >
-                <Check size={14} strokeWidth={1.85} className="inline-block shrink-0 align-[-0.125em]" aria-hidden /> {editingProjId ? (isTH ? "บันทึก" : "Save") : isTH ? "สร้างโครงการ" : "Create Project"}
-              </button>
+              <RichTooltip layout="contents" title={isTH ? "ยกเลิก" : "Cancel"}
+                description={isTH ? "ปิดโดยไม่ใช้การเปลี่ยนแปลง" : "Close without applying the changes."}
+                hint={isTH ? "กด Enter เมื่อโฟกัสปุ่ม" : "Press Enter when the button is focused."}>
+                <button
+                  type="button"
+                  onClick={() => setModalOpen(false)}
+                  className="h-8 rounded-md border border-bim-lineStrong bg-bim-surface px-3 text-xs font-semibold"
+                >
+                  {isTH ? "ยกเลิก" : "Cancel"}
+                </button>
+              </RichTooltip>
+              <RichTooltip layout="contents" title={isTH ? "บันทึก" : "Save"}
+                description={isTH ? "ใช้การเปลี่ยนแปลงที่กรอกไว้" : "Apply the changes entered here."}
+                hint={isTH ? "กด Enter เมื่อโฟกัสปุ่ม" : "Press Enter when the button is focused."}>
+                <button
+                  type="submit"
+                  className="h-8 rounded bg-bim-brand px-4 text-xs font-semibold text-white hover:bg-bim-brandDark"
+                >
+                  <Check size={14} strokeWidth={1.85} className="inline-block shrink-0 align-[-0.125em]" aria-hidden /> {editingProjId ? (isTH ? "บันทึก" : "Save") : isTH ? "สร้างโครงการ" : "Create Project"}
+                </button>
+              </RichTooltip>
             </div>
           </form>
         </div>

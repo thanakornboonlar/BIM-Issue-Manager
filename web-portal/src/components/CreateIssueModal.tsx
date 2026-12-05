@@ -1,4 +1,5 @@
 "use client";
+import { RichTooltip } from "@/components/ui/RichTooltip";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Check, Plus, User, Users, X } from "lucide-react";
@@ -191,26 +192,34 @@ export function CreateIssueModal({
         {alternateSnapshot && (
           <div className="flex flex-wrap items-center gap-1.5 text-xs">
             <span className="font-semibold text-bim-ink2">{th ? "ภาพ Before:" : "Before image:"}</span>
-            <button
-              type="button"
-              onClick={() => setUseAlternate(false)}
-              className={
-                "h-7 cursor-pointer rounded border px-2 font-semibold " +
-                (!useAlternate ? "border-bim-brand bg-bim-brandSoft text-bim-brandDark" : "border-bim-lineStrong bg-bim-surface text-bim-ink2")
-              }
-            >
-              {th ? "ภาพจาก Clash Report" : "Report Snapshot"}
-            </button>
-            <button
-              type="button"
-              onClick={() => setUseAlternate(true)}
-              className={
-                "h-7 cursor-pointer rounded border px-2 font-semibold " +
-                (useAlternate ? "border-bim-brand bg-bim-brandSoft text-bim-brandDark" : "border-bim-lineStrong bg-bim-surface text-bim-ink2")
-              }
-            >
-              {tr(lang, [alternateSnapshot.labelEn, alternateSnapshot.labelTh])}
-            </button>
+            <RichTooltip layout="contents" title={th ? "ภาพจากรายงาน" : "Report snapshot"}
+              description={th ? "ใช้ภาพที่แนบมากับรายงานการชน" : "Use the snapshot included with the clash report."}
+              hint={th ? "กด Enter เมื่อโฟกัสปุ่ม" : "Press Enter when the button is focused."}>
+              <button
+                type="button"
+                onClick={() => setUseAlternate(false)}
+                className={
+                  "h-7 cursor-pointer rounded border px-2 font-semibold " +
+                  (!useAlternate ? "border-bim-brand bg-bim-brandSoft text-bim-brandDark" : "border-bim-lineStrong bg-bim-surface text-bim-ink2")
+                }
+              >
+                {th ? "ภาพจาก Clash Report" : "Report Snapshot"}
+              </button>
+            </RichTooltip>
+            <RichTooltip layout="contents" title={th ? "ภาพทางเลือก" : "Alternate snapshot"}
+              description={th ? "ใช้ภาพทางเลือกกับประเด็นนี้" : "Use the alternate snapshot for this issue."}
+              hint={th ? "กด Enter เมื่อโฟกัสปุ่ม" : "Press Enter when the button is focused."}>
+              <button
+                type="button"
+                onClick={() => setUseAlternate(true)}
+                className={
+                  "h-7 cursor-pointer rounded border px-2 font-semibold " +
+                  (useAlternate ? "border-bim-brand bg-bim-brandSoft text-bim-brandDark" : "border-bim-lineStrong bg-bim-surface text-bim-ink2")
+                }
+              >
+                {tr(lang, [alternateSnapshot.labelEn, alternateSnapshot.labelTh])}
+              </button>
+            </RichTooltip>
           </div>
         )}
         <img
@@ -325,21 +334,24 @@ export function CreateIssueModal({
               {memberOptions.map((opt) => {
                 const selected = watcherSet.has(opt.value.toLowerCase());
                 return (
-                  <button
-                    key={opt.value}
-                    type="button"
-                    aria-pressed={selected}
-                    onClick={() => toggleWatcher(opt.value)}
-                    className={
-                      "inline-flex h-7 cursor-pointer items-center gap-1 rounded-full border px-2 text-[11px] font-medium transition " +
-                      (selected
-                        ? "border-bim-brand bg-bim-brandSoft text-bim-brandDark"
-                        : "border-bim-lineStrong bg-bim-surface text-bim-ink2 hover:bg-bim-surfaceAlt")
-                    }
-                  >
-                    {selected && <Check className="h-3 w-3 shrink-0" />}
-                    <span>{opt.label}</span>
-                  </button>
+                  <RichTooltip layout="contents" key={opt.value} title={opt.label}
+                    description={th ? "เพิ่มหรือนำสมาชิกคนนี้ออกจากผู้ติดตาม" : "Add or remove this member as a watcher."}
+                    hint={th ? "กด Enter เมื่อโฟกัสปุ่ม" : "Press Enter when the button is focused."}>
+                    <button
+                      type="button"
+                      aria-pressed={selected}
+                      onClick={() => toggleWatcher(opt.value)}
+                      className={
+                        "inline-flex h-7 cursor-pointer items-center gap-1 rounded-full border px-2 text-[11px] font-medium transition " +
+                        (selected
+                          ? "border-bim-brand bg-bim-brandSoft text-bim-brandDark"
+                          : "border-bim-lineStrong bg-bim-surface text-bim-ink2 hover:bg-bim-surfaceAlt")
+                      }
+                    >
+                      {selected && <Check className="h-3 w-3 shrink-0" />}
+                      <span>{opt.label}</span>
+                    </button>
+                  </RichTooltip>
                 );
               })}
             </div>
@@ -347,15 +359,18 @@ export function CreateIssueModal({
           {customWatchers.length > 0 && (
             <div className="flex flex-wrap gap-1.5">
               {customWatchers.map((w) => (
-                <button
-                  key={w}
-                  type="button"
-                  onClick={() => toggleWatcher(w)}
-                  className="inline-flex h-7 cursor-pointer items-center gap-1 rounded-full border border-bim-brand bg-bim-brandSoft px-2 text-[11px] font-medium text-bim-brandDark"
-                >
-                  <span>{w}</span>
-                  <X className="h-3 w-3 shrink-0" />
-                </button>
+                <RichTooltip layout="contents" key={w} title={w}
+                  description={th ? "นำผู้ติดตามคนนี้ออกจากร่างประเด็น" : "Remove this watcher from the draft issue."}
+                  hint={th ? "กด Enter เมื่อโฟกัสปุ่ม" : "Press Enter when the button is focused."}>
+                  <button
+                    type="button"
+                    onClick={() => toggleWatcher(w)}
+                    className="inline-flex h-7 cursor-pointer items-center gap-1 rounded-full border border-bim-brand bg-bim-brandSoft px-2 text-[11px] font-medium text-bim-brandDark"
+                  >
+                    <span>{w}</span>
+                    <X className="h-3 w-3 shrink-0" />
+                  </button>
+                </RichTooltip>
               ))}
             </div>
           )}
@@ -373,15 +388,19 @@ export function CreateIssueModal({
               placeholder={th ? "เพิ่มผู้ติดตามด้วยชื่อ..." : "Quick-add watcher name..."}
               className="h-8 flex-1 rounded border border-bim-lineStrong bg-bim-surface px-2 text-xs text-bim-ink focus:border-bim-brand focus:outline-none"
             />
-            <button
-              type="button"
-              onClick={addCustomWatcher}
-              disabled={!watcherInput.trim()}
-              className="inline-flex h-8 cursor-pointer items-center gap-1 rounded border border-bim-lineStrong bg-bim-surface px-2.5 text-xs font-semibold text-bim-ink2 hover:bg-bim-surfaceAlt disabled:cursor-default disabled:opacity-45"
-            >
-              <Plus className="h-3.5 w-3.5" />
-              <span>{th ? "เพิ่ม" : "Add"}</span>
-            </button>
+            <RichTooltip layout="contents" title={th ? "เพิ่มผู้ติดตาม" : "Add watcher"}
+              description={th ? "เพิ่มชื่อที่กรอกลงในรายการผู้ติดตาม" : "Add the entered name to the watcher list."}
+              hint={th ? "กด Enter เมื่อโฟกัสปุ่ม" : "Press Enter when the button is focused."}>
+              <button
+                type="button"
+                onClick={addCustomWatcher}
+                disabled={!watcherInput.trim()}
+                className="inline-flex h-8 cursor-pointer items-center gap-1 rounded border border-bim-lineStrong bg-bim-surface px-2.5 text-xs font-semibold text-bim-ink2 hover:bg-bim-surfaceAlt disabled:cursor-default disabled:opacity-45"
+              >
+                <Plus className="h-3.5 w-3.5" />
+                <span>{th ? "เพิ่ม" : "Add"}</span>
+              </button>
+            </RichTooltip>
           </div>
         </div>
 

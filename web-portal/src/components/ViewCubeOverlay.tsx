@@ -314,7 +314,7 @@ export function ViewCubeOverlay({
                 </button>
             </RichTooltip>
             </div>
-  
+
             {/* 6 Cube Faces + 3x3 Interactive Hit Zones */}
             {CUBE_FACES.map((face) => (
               <div
@@ -335,7 +335,7 @@ export function ViewCubeOverlay({
                 className="flex items-center justify-center border border-[#64748B]/70 bg-[#DCE7F5]/90 text-[7.5px] font-bold tracking-tight text-[#1E3A5F] shadow-sm"
               >
                 <span className="pointer-events-none select-none">{face.label}</span>
-  
+
                 {face.zones.map((z) => {
                   const zKey = `${face.id}-${z.area}`;
                   return (

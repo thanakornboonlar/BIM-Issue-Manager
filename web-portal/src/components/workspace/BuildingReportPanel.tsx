@@ -1,5 +1,6 @@
 "use client";
 
+import { RichTooltip } from "@/components/ui/RichTooltip";
 import {
   Layers, X
 } from "lucide-react";
@@ -36,14 +37,18 @@ export function BuildingReportPanel() {
                 : `Report filtered by level: ${activeFloorFilterLabel}`}
             </span>
           </div>
-          <button
-            type="button"
-            onClick={() => setFloorId("__all__")}
-            className="inline-flex h-7 cursor-pointer items-center gap-1 rounded border border-bim-brand/30 bg-white px-2.5 text-[11px] font-bold text-bim-brandDark hover:bg-bim-surfaceAlt"
-          >
-            <X className="h-3 w-3" strokeWidth={2.2} />
-            <span>{isTH ? "แสดงทุกชั้น" : "Show All Levels"}</span>
-          </button>
+          <RichTooltip layout="contents" title={isTH ? "ล้างตัวกรองชั้น" : "Clear floor filter"}
+            description={isTH ? "แสดงรายการในรายงานจากทุกชั้น" : "Show report rows from every floor."}
+            hint={isTH ? "กด Enter เมื่อโฟกัสปุ่ม" : "Press Enter when the button is focused."}>
+            <button
+              type="button"
+              onClick={() => setFloorId("__all__")}
+              className="inline-flex h-7 cursor-pointer items-center gap-1 rounded border border-bim-brand/30 bg-white px-2.5 text-[11px] font-bold text-bim-brandDark hover:bg-bim-surfaceAlt"
+            >
+              <X className="h-3 w-3" strokeWidth={2.2} />
+              <span>{isTH ? "แสดงทุกชั้น" : "Show All Levels"}</span>
+            </button>
+          </RichTooltip>
         </div>
       )}
       <div className="flex min-h-0 flex-1 flex-col print:overflow-visible">

@@ -1,5 +1,6 @@
 "use client";
 
+import { RichTooltip } from "@/components/ui/RichTooltip";
 import React, { useEffect, useState } from "react";
 import { createBrowserSupabase } from "@/lib/supabase";
 import { sanitizeReturnPath } from "@/lib/portal-routes";
@@ -93,13 +94,17 @@ export default function AuthCallbackPage() {
             <p className="mt-2 rounded-md border border-bim-dangerSoft bg-bim-dangerSoft px-3 py-2 text-xs font-semibold text-bim-danger">
               {errorMsg}
             </p>
-            <button
-              type="button"
-              onClick={() => window.location.replace("/")}
-              className="mt-4 h-8 cursor-pointer rounded-md bg-bim-brand px-4 text-xs font-semibold text-white hover:bg-bim-brandDark"
-            >
-              กลับหน้าเข้าสู่ระบบ (Back to Sign In)
-            </button>
+            <RichTooltip layout="contents" title="กลับหน้าเว็บ / Back to portal"
+              description="กลับไปหน้าเริ่มต้นของเว็บ / Return to the portal home."
+              hint="กด Enter เพื่อเปิด / Press Enter to open.">
+              <button
+                type="button"
+                onClick={() => window.location.replace("/")}
+                className="mt-4 h-8 cursor-pointer rounded-md bg-bim-brand px-4 text-xs font-semibold text-white hover:bg-bim-brandDark"
+              >
+                กลับหน้าเข้าสู่ระบบ (Back to Sign In)
+              </button>
+            </RichTooltip>
           </>
         ) : (
           <p className="mt-2 text-xs text-bim-ink2">{statusMsg}</p>

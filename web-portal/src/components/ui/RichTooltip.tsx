@@ -74,6 +74,13 @@ export function RichTooltip({
     setCoords(null);
   }, [clearTimers]);
 
+  const handleMouseOver = (event: React.MouseEvent<HTMLElement>) => {
+    const target = event.target;
+    if (target instanceof Element && target.closest("[data-rich-tooltip-trigger]") !== event.currentTarget) {
+      closeImmediately();
+    }
+  };
+
   const updatePosition = useCallback(() => {
     const triggerEl = layout === "contents" ? triggerRef.current?.firstElementChild : triggerRef.current;
     const tooltipEl = tooltipRef.current;
@@ -130,6 +137,7 @@ export function RichTooltip({
       className={`${layout === "contents" ? "contents" : "relative inline-flex"} ${className}`.trim()}
       data-rich-tooltip-trigger=""
       onMouseEnter={handleEnter}
+      onMouseOver={handleMouseOver}
       onMouseLeave={closeImmediately}
       onMouseDown={closeImmediately}
       onFocus={handleEnter}

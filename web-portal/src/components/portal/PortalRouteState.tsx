@@ -1,5 +1,6 @@
 "use client";
 
+import { RichTooltip } from "@/components/ui/RichTooltip";
 import Link from "next/link";
 import { usePortal } from "./PortalProvider";
 import { buildProjectsUrl } from "@/lib/portal-routes";
@@ -17,7 +18,11 @@ export function PortalRouteState({ kind }: { kind: "project" | "building" }) {
       <p role="status">{message}</p>
       {!loading && (
         <div className="mt-3 flex items-center gap-3">
-          {(error || guestToken) && <button type="button" className="h-9 cursor-pointer rounded-md bg-bim-brand px-3 text-white focus-visible:ring-2 focus-visible:ring-bim-brand" onClick={() => guestToken ? retryGuestWorkspace() : void loadCloudWorkspaceNow()}>{isTH ? "ลองใหม่" : "Try again"}</button>}
+          {(error || guestToken) && <RichTooltip layout="contents" title={isTH ? "ลองใหม่" : "Try again"}
+            description={isTH ? "ลองโหลด Workspace ของหน้านี้อีกครั้ง" : "Retry loading the workspace for this page."}
+            hint={isTH ? "กด Enter เมื่อโฟกัสปุ่ม" : "Press Enter when the button is focused."}>
+            <button type="button" className="h-9 cursor-pointer rounded-md bg-bim-brand px-3 text-white focus-visible:ring-2 focus-visible:ring-bim-brand" onClick={() => guestToken ? retryGuestWorkspace() : void loadCloudWorkspaceNow()}>{isTH ? "ลองใหม่" : "Try again"}</button>
+          </RichTooltip>}
           <Link className="cursor-pointer font-semibold text-bim-brandDark hover:underline focus-visible:ring-2 focus-visible:ring-bim-brand" href={buildProjectsUrl(linkContext)}>{isTH ? "กลับไปหน้าโครงการ" : "Back to projects"}</Link>
         </div>
       )}

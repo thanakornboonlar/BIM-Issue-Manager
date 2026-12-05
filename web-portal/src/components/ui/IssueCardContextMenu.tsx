@@ -157,86 +157,102 @@ export function IssueCardContextMenu({
       <div className="px-2 pb-0.5 pt-1 text-[10px] font-bold uppercase tracking-wider text-bim-ink3">
         {isTH ? "นำทางใน 3D" : "3D Navigation"}
       </div>
-      <div className="space-y-0.5">
-        <button
-          type="button"
-          role="menuitem"
-          disabled={!hasPin}
-          onClick={() => {
-            if (!hasPin) return;
-            onFocus3D();
-            onClose();
-          }}
-          className={menuItemClass(!hasPin)}
-        >
-          <span className="flex items-center gap-2">
-            <Crosshair className="h-3.5 w-3.5 text-bim-brand" strokeWidth={2} />
-            <span>{isTH ? "Focus ใน 3D" : "Focus in 3D"}</span>
-          </span>
-          <kbd className="rounded border border-bim-line bg-bim-surfaceAlt px-1.5 py-0.5 font-mono text-[9.5px] font-semibold text-bim-ink3">
-            F
-          </kbd>
-        </button>
+      <div className="flex flex-col gap-0.5">
+        <RichTooltip layout="contents" title={isTH ? "โฟกัสประเด็น" : "Focus issue"}
+          description={isTH ? "เลื่อนกล้อง 3D ไปยังประเด็นที่เลือก" : "Move the 3D camera to the selected issue."}
+          hint={isTH ? "คีย์ลัด F" : "Shortcut: F."}>
+          <button
+            type="button"
+            role="menuitem"
+            disabled={!hasPin}
+            onClick={() => {
+              if (!hasPin) return;
+              onFocus3D();
+              onClose();
+            }}
+            className={menuItemClass(!hasPin)}
+          >
+            <span className="flex items-center gap-2">
+              <Crosshair className="h-3.5 w-3.5 text-bim-brand" strokeWidth={2} />
+              <span>{isTH ? "Focus ใน 3D" : "Focus in 3D"}</span>
+            </span>
+            <kbd className="rounded border border-bim-line bg-bim-surfaceAlt px-1.5 py-0.5 font-mono text-[9.5px] font-semibold text-bim-ink3">
+              F
+            </kbd>
+          </button>
+        </RichTooltip>
 
-        <button
-          type="button"
-          role="menuitem"
-          disabled={!hasCameraPose}
-          onClick={() => {
-            if (!hasCameraPose) return;
-            onNavisCamera();
-            onClose();
-          }}
-          className={menuItemClass(!hasCameraPose)}
-        >
-          <span className="flex items-center gap-2">
-            <Video className="h-3.5 w-3.5 text-bim-ink2" strokeWidth={2} />
-            <span>{isTH ? "มุมกล้อง Navisworks" : "Navisworks Camera"}</span>
-          </span>
-          {!hasCameraPose && (
-            <span className="text-[9.5px] text-bim-ink3">{isTH ? "ไม่มีข้อมูล" : "None"}</span>
-          )}
-        </button>
+        <RichTooltip layout="contents" title={isTH ? "มุมกล้อง Navisworks" : "Navisworks camera"}
+          description={isTH ? "ใช้มุมกล้องที่บันทึกมากับประเด็น" : "Use the camera saved with the issue."}
+          hint={isTH ? "กด Enter เมื่อโฟกัสปุ่ม" : "Press Enter when the button is focused."}>
+          <button
+            type="button"
+            role="menuitem"
+            disabled={!hasCameraPose}
+            onClick={() => {
+              if (!hasCameraPose) return;
+              onNavisCamera();
+              onClose();
+            }}
+            className={menuItemClass(!hasCameraPose)}
+          >
+            <span className="flex items-center gap-2">
+              <Video className="h-3.5 w-3.5 text-bim-ink2" strokeWidth={2} />
+              <span>{isTH ? "มุมกล้อง Navisworks" : "Navisworks Camera"}</span>
+            </span>
+            {!hasCameraPose && (
+              <span className="text-[9.5px] text-bim-ink3">{isTH ? "ไม่มีข้อมูล" : "None"}</span>
+            )}
+          </button>
+        </RichTooltip>
 
-        <button
-          type="button"
-          role="menuitem"
-          disabled={!hasElements}
-          onClick={() => {
-            if (!hasElements) return;
-            onIsolateDim();
-            onClose();
-          }}
-          className={menuItemClass(!hasElements)}
-        >
-          <span className="flex items-center gap-2">
-            <Eye className="h-3.5 w-3.5 text-bim-ink2" strokeWidth={2} />
-            <span>{isTH ? "Isolate ชิ้นงาน (Dim)" : "Isolate Elements (Dim)"}</span>
-          </span>
-          <kbd className="rounded border border-bim-line bg-bim-surfaceAlt px-1.5 py-0.5 font-mono text-[9.5px] font-semibold text-bim-ink3">
-            I
-          </kbd>
-        </button>
+        <RichTooltip layout="contents" title={isTH ? "แยกชิ้นงานของประเด็น" : "Isolate issue elements"}
+          description={isTH ? "แยกดูชิ้นงานของประเด็นในมุมมอง 3D" : "Inspect the issue elements separately in 3D."}
+          hint={isTH ? "คีย์ลัด I" : "Shortcut: I."}>
+          <button
+            type="button"
+            role="menuitem"
+            disabled={!hasElements}
+            onClick={() => {
+              if (!hasElements) return;
+              onIsolateDim();
+              onClose();
+            }}
+            className={menuItemClass(!hasElements)}
+          >
+            <span className="flex items-center gap-2">
+              <Eye className="h-3.5 w-3.5 text-bim-ink2" strokeWidth={2} />
+              <span>{isTH ? "Isolate ชิ้นงาน (Dim)" : "Isolate Elements (Dim)"}</span>
+            </span>
+            <kbd className="rounded border border-bim-line bg-bim-surfaceAlt px-1.5 py-0.5 font-mono text-[9.5px] font-semibold text-bim-ink3">
+              I
+            </kbd>
+          </button>
+        </RichTooltip>
 
-        <button
-          type="button"
-          role="menuitem"
-          disabled={!canSection}
-          onClick={() => {
-            if (!canSection) return;
-            onSectionBox3m();
-            onClose();
-          }}
-          className={menuItemClass(!canSection)}
-        >
-          <span className="flex items-center gap-2">
-            <Scissors className="h-3.5 w-3.5 text-bim-ink2" strokeWidth={2} />
-            <span>{isTH ? "ตัด Section Box (±3m)" : "Section Box (±3m)"}</span>
-          </span>
-          <kbd className="rounded border border-bim-line bg-bim-surfaceAlt px-1.5 py-0.5 font-mono text-[9.5px] font-semibold text-bim-ink3">
-            B
-          </kbd>
-        </button>
+        <RichTooltip layout="contents" title={isTH ? "กล่องตัด" : "Section Box"}
+          description={isTH ? "ตัดโมเดลรอบตำแหน่งประเด็นในระยะ 3 เมตร" : "Clip the model within 3 m of the issue."}
+          hint={isTH ? "คีย์ลัด B" : "Shortcut: B."}>
+          <button
+            type="button"
+            role="menuitem"
+            disabled={!canSection}
+            onClick={() => {
+              if (!canSection) return;
+              onSectionBox3m();
+              onClose();
+            }}
+            className={menuItemClass(!canSection)}
+          >
+            <span className="flex items-center gap-2">
+              <Scissors className="h-3.5 w-3.5 text-bim-ink2" strokeWidth={2} />
+              <span>{isTH ? "ตัด Section Box (±3m)" : "Section Box (±3m)"}</span>
+            </span>
+            <kbd className="rounded border border-bim-line bg-bim-surfaceAlt px-1.5 py-0.5 font-mono text-[9.5px] font-semibold text-bim-ink3">
+              B
+            </kbd>
+          </button>
+        </RichTooltip>
       </div>
 
       <div className="my-1.5 border-t border-bim-line" />
@@ -295,62 +311,74 @@ export function IssueCardContextMenu({
       <div className="px-2 pb-0.5 text-[10px] font-bold uppercase tracking-wider text-bim-ink3">
         {isTH ? "คัดลอกสำหรับ Revit / แชท" : "Copy for Revit / Chat"}
       </div>
-      <div className="space-y-0.5">
-        <button
-          type="button"
-          role="menuitem"
-          disabled={!formattedRevitIds}
-          onClick={() => {
-            if (!formattedRevitIds) return;
-            onCopyRevitIds(formattedRevitIds);
-            onClose();
-          }}
-          className={menuItemClass(!formattedRevitIds)}
-        >
-          <span className="flex items-center gap-2">
-            <Copy className="h-3.5 w-3.5 text-bim-ink2" strokeWidth={2} />
-            <span>{isTH ? "คัดลอก Revit IDs" : "Copy Revit IDs"}</span>
-          </span>
-          <span className="max-w-[92px] truncate rounded bg-bim-surfaceAlt px-1.5 py-0.5 font-mono text-[9.5px] font-semibold tabular-nums text-bim-ink3">
-            {revitIdCount === 0
-              ? isTH
-                ? "ไม่มี"
-                : "None"
-              : revitIdCount === 1
-                ? `#${formattedRevitIds}`
-                : `${revitIdCount} IDs`}
-          </span>
-        </button>
+      <div className="flex flex-col gap-0.5">
+        <RichTooltip layout="contents" title={isTH ? "คัดลอก Revit IDs" : "Copy Revit IDs"}
+          description={isTH ? "คัดลอกรหัสชิ้นงานของประเด็นนี้เพื่อใช้ใน Revit" : "Copy this issue’s element identifiers for use in Revit."}
+          hint={isTH ? "กด Enter เมื่อโฟกัสปุ่ม" : "Press Enter when the button is focused."}>
+          <button
+            type="button"
+            role="menuitem"
+            disabled={!formattedRevitIds}
+            onClick={() => {
+              if (!formattedRevitIds) return;
+              onCopyRevitIds(formattedRevitIds);
+              onClose();
+            }}
+            className={menuItemClass(!formattedRevitIds)}
+          >
+            <span className="flex items-center gap-2">
+              <Copy className="h-3.5 w-3.5 text-bim-ink2" strokeWidth={2} />
+              <span>{isTH ? "คัดลอก Revit IDs" : "Copy Revit IDs"}</span>
+            </span>
+            <span className="max-w-[92px] truncate rounded bg-bim-surfaceAlt px-1.5 py-0.5 font-mono text-[9.5px] font-semibold tabular-nums text-bim-ink3">
+              {revitIdCount === 0
+                ? isTH
+                  ? "ไม่มี"
+                  : "None"
+                : revitIdCount === 1
+                  ? `#${formattedRevitIds}`
+                  : `${revitIdCount} IDs`}
+            </span>
+          </button>
+        </RichTooltip>
 
-        <button
-          type="button"
-          role="menuitem"
-          onClick={() => {
-            onCopyIdTitle();
-            onClose();
-          }}
-          className={menuItemClass(false)}
-        >
-          <span className="flex items-center gap-2">
-            <FileText className="h-3.5 w-3.5 text-bim-ink2" strokeWidth={2} />
-            <span>{isTH ? "คัดลอกรหัส + หัวข้อ" : "Copy ID + Title"}</span>
-          </span>
-        </button>
+        <RichTooltip layout="contents" title={isTH ? "คัดลอกข้อมูลประเด็น" : "Copy issue information"}
+          description={isTH ? "คัดลอกสรุปประเด็นเป็นข้อความ" : "Copy the issue summary as text."}
+          hint={isTH ? "กด Enter เมื่อโฟกัสปุ่ม" : "Press Enter when the button is focused."}>
+          <button
+            type="button"
+            role="menuitem"
+            onClick={() => {
+              onCopyIdTitle();
+              onClose();
+            }}
+            className={menuItemClass(false)}
+          >
+            <span className="flex items-center gap-2">
+              <FileText className="h-3.5 w-3.5 text-bim-ink2" strokeWidth={2} />
+              <span>{isTH ? "คัดลอกรหัส + หัวข้อ" : "Copy ID + Title"}</span>
+            </span>
+          </button>
+        </RichTooltip>
 
-        <button
-          type="button"
-          role="menuitem"
-          onClick={() => {
-            onCopyIssueLink();
-            onClose();
-          }}
-          className={menuItemClass(false)}
-        >
-          <span className="flex items-center gap-2">
-            <Link2 className="h-3.5 w-3.5 text-bim-ink2" strokeWidth={2} />
-            <span>{isTH ? "คัดลอกลิงก์ Issue นี้" : "Copy Issue Link"}</span>
-          </span>
-        </button>
+        <RichTooltip layout="contents" title={isTH ? "คัดลอกลิงก์ประเด็น" : "Copy issue link"}
+          description={isTH ? "คัดลอกลิงก์ตรงของประเด็นนี้" : "Copy a direct link to this issue."}
+          hint={isTH ? "กด Enter เมื่อโฟกัสปุ่ม" : "Press Enter when the button is focused."}>
+          <button
+            type="button"
+            role="menuitem"
+            onClick={() => {
+              onCopyIssueLink();
+              onClose();
+            }}
+            className={menuItemClass(false)}
+          >
+            <span className="flex items-center gap-2">
+              <Link2 className="h-3.5 w-3.5 text-bim-ink2" strokeWidth={2} />
+              <span>{isTH ? "คัดลอกลิงก์ Issue นี้" : "Copy Issue Link"}</span>
+            </span>
+          </button>
+        </RichTooltip>
       </div>
 
       <div className="my-1.5 border-t border-bim-line" />
@@ -359,46 +387,54 @@ export function IssueCardContextMenu({
       <div className="px-2 pb-0.5 text-[10px] font-bold uppercase tracking-wider text-bim-ink3">
         {isTH ? "ภาพประกอบ" : "Snapshots & Media"}
       </div>
-      <div className="space-y-0.5">
-        <button
-          type="button"
-          role="menuitem"
-          disabled={imageCount === 0}
-          onClick={() => {
-            if (imageCount === 0) return;
-            onViewBeforeAfter();
-            onClose();
-          }}
-          className={menuItemClass(imageCount === 0)}
-        >
-          <span className="flex items-center gap-2">
-            <Images className="h-3.5 w-3.5 text-bim-ink2" strokeWidth={2} />
-            <span>{isTH ? "ดูภาพ Before / After" : "View Before / After"}</span>
-          </span>
-          <span className="rounded bg-bim-surfaceAlt px-1.5 py-0.5 font-mono text-[9.5px] font-semibold tabular-nums text-bim-ink3">
-            {imageCount}
-          </span>
-        </button>
+      <div className="flex flex-col gap-0.5">
+        <RichTooltip layout="contents" title={isTH ? "ดูภาพ Before / After" : "View Before / After"}
+          description={isTH ? "เปิดภาพก่อนและหลังแก้ของประเด็นนี้" : "Open the issue’s Before and After snapshots."}
+          hint={isTH ? "กด Enter เมื่อโฟกัสปุ่ม" : "Press Enter when the button is focused."}>
+          <button
+            type="button"
+            role="menuitem"
+            disabled={imageCount === 0}
+            onClick={() => {
+              if (imageCount === 0) return;
+              onViewBeforeAfter();
+              onClose();
+            }}
+            className={menuItemClass(imageCount === 0)}
+          >
+            <span className="flex items-center gap-2">
+              <Images className="h-3.5 w-3.5 text-bim-ink2" strokeWidth={2} />
+              <span>{isTH ? "ดูภาพ Before / After" : "View Before / After"}</span>
+            </span>
+            <span className="rounded bg-bim-surfaceAlt px-1.5 py-0.5 font-mono text-[9.5px] font-semibold tabular-nums text-bim-ink3">
+              {imageCount}
+            </span>
+          </button>
+        </RichTooltip>
 
-        <button
-          type="button"
-          role="menuitem"
-          disabled={!canCaptureAfter}
-          onClick={() => {
-            if (!canCaptureAfter) return;
-            onCaptureAfter();
-            onClose();
-          }}
-          className={menuItemClass(!canCaptureAfter)}
-        >
-          <span className="flex items-center gap-2">
-            <Camera className="h-3.5 w-3.5 text-bim-brand" strokeWidth={2} />
-            <span>{isTH ? "แคป 3D เป็นภาพ After" : "Capture 3D as After"}</span>
-          </span>
-          {!canCaptureAfter && (
-            <Lock className="h-3 w-3 text-bim-ink3" strokeWidth={2} />
-          )}
-        </button>
+        <RichTooltip layout="contents" title={isTH ? "บันทึกภาพ After" : "Capture After image"}
+          description={isTH ? "บันทึกมุมมอง 3D ปัจจุบันเป็นภาพหลังแก้" : "Capture the current 3D view as the After snapshot."}
+          hint={isTH ? "กด Enter เมื่อโฟกัสปุ่ม" : "Press Enter when the button is focused."}>
+          <button
+            type="button"
+            role="menuitem"
+            disabled={!canCaptureAfter}
+            onClick={() => {
+              if (!canCaptureAfter) return;
+              onCaptureAfter();
+              onClose();
+            }}
+            className={menuItemClass(!canCaptureAfter)}
+          >
+            <span className="flex items-center gap-2">
+              <Camera className="h-3.5 w-3.5 text-bim-brand" strokeWidth={2} />
+              <span>{isTH ? "แคป 3D เป็นภาพ After" : "Capture 3D as After"}</span>
+            </span>
+            {!canCaptureAfter && (
+              <Lock className="h-3 w-3 text-bim-ink3" strokeWidth={2} />
+            )}
+          </button>
+        </RichTooltip>
       </div>
     </div>
   );

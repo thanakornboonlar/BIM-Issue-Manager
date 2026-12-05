@@ -189,6 +189,7 @@ export function SectionBoxHud({
                 ? "ย่อเหลือแถบขนาดกะทัดรัดเพื่อให้เห็นโมเดล 3D ได้เต็มตาบน iPad หรือจอเล็ก"
                 : "Minimize into a compact pill to free 3D viewport space on iPad or smaller screens."
             }
+            hint={isTH ? "ระยะขั้นกำหนดว่าขยับเท่าไรต่อการคลิก" : "The step controls the distance moved per click."}
           >
             <button
               type="button"
@@ -224,18 +225,21 @@ export function SectionBoxHud({
               {SECTION_BOX_STEP_OPTIONS.map((opt) => {
                 const active = Math.abs(step - opt) < 1e-6;
                 return (
-                  <button
-                    key={opt}
-                    type="button"
-                    onClick={() => onChangeStep(opt)}
-                    className={`h-[22px] cursor-pointer rounded-md px-2 font-mono text-[10.5px] font-bold tabular-nums transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-bim-brand/40 ${
-                      active
-                        ? "bg-bim-brand text-white shadow-xs"
-                        : "text-bim-ink2 hover:bg-white/80 hover:text-bim-ink"
-                    }`}
-                  >
-                    {opt}m
-                  </button>
+                  <RichTooltip layout="contents" key={opt} title={isTH ? "ระยะปรับแต่ละครั้ง" : "Adjustment step"}
+                    description={isTH ? "กำหนดระยะที่กล่องตัดขยับต่อการคลิก" : "Set how far the section box moves per click."}
+                    hint={isTH ? "กด Enter เมื่อโฟกัสปุ่ม" : "Press Enter when the button is focused."}>
+                    <button
+                      type="button"
+                      onClick={() => onChangeStep(opt)}
+                      className={`h-[22px] cursor-pointer rounded-md px-2 font-mono text-[10.5px] font-bold tabular-nums transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-bim-brand/40 ${
+                        active
+                          ? "bg-bim-brand text-white shadow-xs"
+                          : "text-bim-ink2 hover:bg-white/80 hover:text-bim-ink"
+                      }`}
+                    >
+                      {opt}m
+                    </button>
+                  </RichTooltip>
                 );
               })}
             </div>
@@ -265,7 +269,7 @@ export function SectionBoxHud({
                       className={`grid grid-cols-[1fr_auto_auto_auto] items-center gap-1.5 rounded-lg border px-1.5 py-1 transition-colors duration-150 ${
                         isHot
                           ? "border-bim-brand bg-sky-50/95"
-                          : "border-bim-line bg-white/95 hover:border-bim-brand/70 hover:bg-sky-50/70"
+                          : "border-bim-line bg-white/95 hover:border-bim-brand/70 hover:bg-bim-brandSoft/50/70"
                       }`}
                     >
                       <div className="flex min-w-0 items-center gap-1.5">
@@ -292,13 +296,14 @@ export function SectionBoxHud({
                             ? `เลื่อนระนาบฝั่ง ${meta.short} เข้ามา ${step} เมตร`
                             : `Pull the ${meta.short} clipping plane inward by ${step}m.`
                         }
+                        hint={isTH ? "เลือกระยะขั้นที่เล็กลงเพื่อปรับให้ละเอียดขึ้น" : "Use a smaller step for finer adjustments."}
                       >
                         <button
                           type="button"
                           disabled={!canShrink}
                           onClick={() => onStepFace(meta.face, -step)}
                           aria-label={isTH ? `หดด้าน ${faceLabel}` : `Shrink ${faceLabel}`}
-                          className="inline-flex h-6 w-[26px] cursor-pointer items-center justify-center rounded-md border border-bim-lineStrong bg-white text-bim-ink2 transition-colors duration-150 hover:border-amber-700 hover:bg-amber-50 hover:text-amber-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-bim-brand/40 disabled:cursor-not-allowed disabled:opacity-40"
+                          className="inline-flex h-6 w-[26px] cursor-pointer items-center justify-center rounded-md border border-bim-lineStrong bg-bim-surface text-bim-ink2 transition-colors duration-150 hover:border-amber-700 hover:bg-amber-50 hover:text-amber-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-bim-brand/40 disabled:cursor-not-allowed disabled:opacity-40"
                         >
                           <Minus className="h-3 w-3" strokeWidth={2.3} />
                         </button>
@@ -313,12 +318,13 @@ export function SectionBoxHud({
                             ? `ดันระนาบฝั่ง ${meta.short} ออกไป ${step} เมตร`
                             : `Push the ${meta.short} clipping plane outward by ${step}m.`
                         }
+                        hint={isTH ? "ปรับระยะขั้นเพื่อกำหนดระยะขยับต่อคลิก" : "Adjust the step to control how far each click moves."}
                       >
                         <button
                           type="button"
                           onClick={() => onStepFace(meta.face, step)}
                           aria-label={isTH ? `ขยายด้าน ${faceLabel}` : `Expand ${faceLabel}`}
-                          className="inline-flex h-6 w-[26px] cursor-pointer items-center justify-center rounded-md border border-sky-200 bg-sky-50 text-bim-brandDark transition-colors duration-150 hover:border-bim-brand hover:bg-bim-brand hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-bim-brand/40"
+                          className="inline-flex h-6 w-[26px] cursor-pointer items-center justify-center rounded-md border border-bim-lineStrong bg-bim-surface text-bim-brandDark transition-colors duration-150 hover:border-bim-brand hover:bg-bim-brandSoft/50 hover:text-bim-brandDark focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-bim-brand/40"
                         >
                           <Plus className="h-3 w-3" strokeWidth={2.3} />
                         </button>
@@ -341,11 +347,12 @@ export function SectionBoxHud({
                   ? `ลดขอบเขต Section Box ทั้ง 6 ด้านเข้ามาด้านละ ${step} เมตร`
                   : `Pull all 6 clipping faces inward by ${step}m.`
               }
+              hint={isTH ? "ใช้เพื่อให้กล่องตัดกระชับรอบพื้นที่ทำงาน" : "Use this to tighten the box around the working area."}
             >
               <button
                 type="button"
                 onClick={() => onStepAll(-step)}
-                className="inline-flex h-7 w-full cursor-pointer items-center justify-center gap-1 rounded-md border border-bim-lineStrong bg-white px-2 text-[11px] font-semibold text-bim-ink2 transition-colors duration-150 hover:border-bim-brand hover:bg-sky-50 hover:text-bim-brandDark focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-bim-brand/40"
+                className="inline-flex h-7 w-full cursor-pointer items-center justify-center gap-1 rounded-md border border-bim-lineStrong bg-bim-surface px-2 text-[11px] font-semibold text-bim-ink2 transition-colors duration-150 hover:border-bim-brand hover:bg-bim-brandSoft/50 hover:text-bim-brandDark focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-bim-brand/40"
               >
                 <Minimize2 className="h-3 w-3 shrink-0" strokeWidth={2} />
                 <span className="font-mono tabular-nums">
@@ -372,7 +379,7 @@ export function SectionBoxHud({
               <button
                 type="button"
                 onClick={() => onStepAll(step)}
-                className="inline-flex h-7 w-full cursor-pointer items-center justify-center gap-1 rounded-md border border-sky-200 bg-sky-50 px-2 text-[11px] font-semibold text-bim-brandDark transition-colors duration-150 hover:border-bim-brand hover:bg-bim-brand hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-bim-brand/40"
+                className="inline-flex h-7 w-full cursor-pointer items-center justify-center gap-1 rounded-md border border-bim-lineStrong bg-bim-surface px-2 text-[11px] font-semibold text-bim-brandDark transition-colors duration-150 hover:border-bim-brand hover:bg-bim-brandSoft/50 hover:text-bim-brandDark focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-bim-brand/40"
               >
                 <Maximize2 className="h-3 w-3 shrink-0" strokeWidth={2} />
                 <span className="font-mono tabular-nums">
@@ -394,6 +401,7 @@ export function SectionBoxHud({
                   ? "เปิด/ปิดปุ่มลูกศรที่หน้ากล่อง Section Box (คลิกเพื่อขยาย, Shift+คลิก เพื่อหด, หรือลากดึงหน้ากล่อง)"
                   : "Toggle interactive arrows on the 6 faces (click to expand, Shift+Click to shrink, or drag face)."
               }
+              hint={isTH ? "ลากจุดจับในมุมมอง 3D ได้โดยตรง" : "Drag the handles directly in the viewport."}
             >
               <button
                 type="button"
@@ -401,7 +409,7 @@ export function SectionBoxHud({
                 className={`inline-flex h-[26px] w-full cursor-pointer items-center justify-center gap-1 rounded-md border px-2 text-[11px] font-semibold transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-bim-brand/40 ${
                   show3dHandles
                     ? "border-bim-brand bg-bim-brandSoft text-bim-brandDark"
-                    : "border-bim-lineStrong bg-white text-bim-ink2 hover:border-bim-brand hover:bg-sky-50 hover:text-bim-brandDark"
+                    : "border-bim-lineStrong bg-bim-surface text-bim-ink2 hover:border-bim-brand hover:bg-bim-brandSoft/50 hover:text-bim-brandDark"
                 }`}
               >
                 <Move className="h-3 w-3 shrink-0" strokeWidth={2} />
@@ -418,11 +426,12 @@ export function SectionBoxHud({
                   ? "คืนค่าขอบเขตทั้ง 6 ด้านกลับไปที่ขนาดเริ่มต้นของ Preset ปัจจุบัน"
                   : "Reset all 6 faces back to the active preset extent."
               }
+              hint={isTH ? "รีเซ็ตเมื่อต้องการจัดกรอบประเด็นใหม่" : "Reset when you want to reframe the issue."}
             >
               <button
                 type="button"
                 onClick={onReset}
-                className="inline-flex h-[26px] cursor-pointer items-center justify-center gap-1 rounded-md border border-bim-lineStrong bg-white px-2.5 text-[11px] font-semibold text-bim-ink2 transition-colors duration-150 hover:border-bim-brand hover:bg-sky-50 hover:text-bim-brandDark focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-bim-brand/40"
+                className="inline-flex h-[26px] cursor-pointer items-center justify-center gap-1 rounded-md border border-bim-lineStrong bg-bim-surface px-2.5 text-[11px] font-semibold text-bim-ink2 transition-colors duration-150 hover:border-bim-brand hover:bg-bim-brandSoft/50 hover:text-bim-brandDark focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-bim-brand/40"
               >
                 <RotateCcw className="h-3 w-3 shrink-0" strokeWidth={2} />
                 <span>{isTH ? "รีเซ็ต" : "Reset"}</span>

@@ -263,14 +263,18 @@ export function Building3dWorkspace({ isActive }: { isActive: boolean }) {
               </span>
               <div className="flex items-center gap-1.5">
                 {hasActiveIssueFilters && (
-                  <button
-                    type="button"
-                    onClick={handleResetIssueFilters}
-                    className="inline-flex cursor-pointer items-center gap-1 text-[10.5px] font-bold text-bim-brand hover:underline"
-                  >
-                    <RotateCcw className="h-3 w-3" strokeWidth={2} />
-                    <span>{isTH ? "ล้างตัวกรอง" : "Reset"}</span>
-                  </button>
+                  <RichTooltip layout="contents" title={isTH ? "ล้างตัวกรอง" : "Reset filters"}
+                    description={isTH ? "ล้างคำค้นหาและตัวกรองประเด็น" : "Clear the issue search and filters."}
+                    hint={isTH ? "กด Enter เมื่อโฟกัสปุ่ม" : "Press Enter when the button is focused."}>
+                    <button
+                      type="button"
+                      onClick={handleResetIssueFilters}
+                      className="inline-flex cursor-pointer items-center gap-1 text-[10.5px] font-bold text-bim-brand hover:underline"
+                    >
+                      <RotateCcw className="h-3 w-3" strokeWidth={2} />
+                      <span>{isTH ? "ล้างตัวกรอง" : "Reset"}</span>
+                    </button>
+                  </RichTooltip>
                 )}
                 <span className="max-w-[110px] truncate rounded-full bg-bim-brandSoft px-1.5 py-0.5 text-[9.5px] font-bold text-bim-brandDark">
                   {activeBuilding.buildingCode}
@@ -301,26 +305,29 @@ export function Building3dWorkspace({ isActive }: { isActive: boolean }) {
                 ).map(([key, label, cnt, Icon]) => {
                   const active = quickView === key;
                   return (
-                    <button
-                      key={key}
-                      type="button"
-                      onClick={() => setQuickView(key)}
-                      aria-pressed={active}
-                      className={`flex min-h-[30px] cursor-pointer items-center justify-between rounded-md border px-2 py-1 text-[11px] font-bold transition-colors ${active
-                          ? key === "overdue"
-                            ? "border-bim-danger bg-bim-dangerSoft text-bim-danger"
-                            : "border-bim-brand bg-bim-brandSoft text-bim-brandDark"
-                          : "border-bim-line bg-bim-surface text-bim-ink2 hover:border-bim-lineStrong hover:bg-bim-surfaceAlt"
-                        }`}
-                    >
-                      <span className="inline-flex min-w-0 items-center gap-1">{Icon && <Icon size={14} strokeWidth={1.85} className="shrink-0" aria-hidden />}<span className="truncate">{label}</span></span>
-                      <span
-                        className={`ml-1 shrink-0 rounded px-1 font-mono text-[9.5px] font-bold ${active ? "bg-bim-surface text-current" : "bg-bim-neutralSoft text-bim-ink2"
+                    <RichTooltip layout="contents" key={key} title={label}
+                      description={isTH ? "แสดงประเด็นตามมุมมองที่เลือก" : "Show issues for this quick view."}
+                      hint={isTH ? "กด Enter เมื่อโฟกัสปุ่ม" : "Press Enter when the button is focused."}>
+                      <button
+                        type="button"
+                        onClick={() => setQuickView(key)}
+                        aria-pressed={active}
+                        className={`flex min-h-[30px] cursor-pointer items-center justify-between rounded-md border px-2 py-1 text-[11px] font-bold transition-colors ${active
+                            ? key === "overdue"
+                              ? "border-bim-danger bg-bim-dangerSoft text-bim-danger"
+                              : "border-bim-brand bg-bim-brandSoft text-bim-brandDark"
+                            : "border-bim-line bg-bim-surface text-bim-ink2 hover:border-bim-lineStrong hover:bg-bim-surfaceAlt"
                           }`}
                       >
-                        {cnt}
-                      </span>
-                    </button>
+                        <span className="inline-flex min-w-0 items-center gap-1">{Icon && <Icon size={14} strokeWidth={1.85} className="shrink-0" aria-hidden />}<span className="truncate">{label}</span></span>
+                        <span
+                          className={`ml-1 shrink-0 rounded px-1 font-mono text-[9.5px] font-bold ${active ? "bg-bim-surface text-current" : "bg-bim-neutralSoft text-bim-ink2"
+                            }`}
+                        >
+                          {cnt}
+                        </span>
+                      </button>
+                    </RichTooltip>
                   );
                 })}
               </div>
@@ -341,6 +348,7 @@ export function Building3dWorkspace({ isActive }: { isActive: boolean }) {
               </div>
               <div className="grid grid-cols-2 gap-1.5">
                 <OutlinedSelect
+                  lang={lang}
                   className="col-span-2"
                   label={isTH ? "ชั้น / ระดับ (Level)" : "Level / Floor"}
                   ariaLabel={isTH ? "เลือกชั้น" : "Select Level"}
@@ -352,6 +360,7 @@ export function Building3dWorkspace({ isActive }: { isActive: boolean }) {
                   options={floorFilterOptions}
                 />
                 <OutlinedSelect
+                  lang={lang}
                   label={isTH ? "ผู้รับผิดชอบ" : "Assignee"}
                   ariaLabel="Filter by Assignee"
                   value={assigneeFilter}
@@ -365,6 +374,7 @@ export function Building3dWorkspace({ isActive }: { isActive: boolean }) {
                   ]}
                 />
                 <OutlinedSelect
+                  lang={lang}
                   label={isTH ? "ความสำคัญ" : "Priority"}
                   ariaLabel="Filter by Priority"
                   value={priorityFilter}
@@ -383,6 +393,7 @@ export function Building3dWorkspace({ isActive }: { isActive: boolean }) {
                 <div className="flex items-end gap-1">
                   <div className="min-w-0 flex-1">
                     <OutlinedSelect
+                      lang={lang}
                       label={isTH ? "เรียงตาม (Sort)" : "Sort"}
                       ariaLabel={isTH ? "เลือกฟิลด์สำหรับเรียงลำดับ" : "Sort issues by"}
                       value={issueSort.mode}
@@ -415,6 +426,7 @@ export function Building3dWorkspace({ isActive }: { isActive: boolean }) {
                   </RichTooltip>
                 </div>
                 <OutlinedSelect
+                  lang={lang}
                   label={isTH ? "สาเหตุ" : "Root Cause"}
                   ariaLabel="Filter by Root Cause"
                   value={rootCauseFilter}
@@ -457,62 +469,65 @@ export function Building3dWorkspace({ isActive }: { isActive: boolean }) {
                 const pRole = resolveIssueParticipantRole(iss, userIdentityTokens);
                 const overdue = isIssueOverdue(iss);
                 return (
-                  <button
-                    key={iss.id}
-                    type="button"
-                    onClick={() => setSelectedIssueId(iss.id)}
-                    onContextMenu={(e) => {
-                      e.preventDefault();
-                      setSelectedIssueId(iss.id);
-                      setCardContextMenu({
-                        issueId: iss.id,
-                        x: e.clientX,
-                        y: e.clientY,
-                      });
-                    }}
-                    className={`flex w-full cursor-pointer flex-col gap-1 px-2.5 py-2 text-left transition-colors ${isSel
-                        ? "bg-bim-brandSoft/55 ring-1 ring-inset ring-bim-brand/40"
-                        : isMenuTarget
-                          ? "bg-bim-surfaceAlt ring-1 ring-inset ring-bim-brand/30"
-                          : "hover:bg-bim-surfaceAlt"
-                      }`}
-                  >
-                    <div className="flex items-center justify-between gap-1.5">
-                      <div className="flex items-center gap-1">
-                        <span className="font-mono text-[11px] font-bold tabular-nums text-bim-brandDark">
-                          {iss.displayId || iss.id.slice(0, 8)}
+                  <RichTooltip layout="contents" key={iss.id} title={`${iss.displayId || iss.id.slice(0, 8)} · ${iss.title}`}
+                    description={isTH ? "เลือกประเด็นนี้และแสดงรายละเอียด" : "Select this issue and show its details."}
+                    hint={isTH ? "กด Enter เมื่อโฟกัสปุ่ม" : "Press Enter when the button is focused."}>
+                    <button
+                      type="button"
+                      onClick={() => setSelectedIssueId(iss.id)}
+                      onContextMenu={(e) => {
+                        e.preventDefault();
+                        setSelectedIssueId(iss.id);
+                        setCardContextMenu({
+                          issueId: iss.id,
+                          x: e.clientX,
+                          y: e.clientY,
+                        });
+                      }}
+                      className={`flex w-full cursor-pointer flex-col gap-1 px-2.5 py-2 text-left transition-colors ${isSel
+                          ? "bg-bim-brandSoft/55 ring-1 ring-inset ring-bim-brand/40"
+                          : isMenuTarget
+                            ? "bg-bim-surfaceAlt ring-1 ring-inset ring-bim-brand/30"
+                            : "hover:bg-bim-surfaceAlt"
+                        }`}
+                    >
+                      <div className="flex items-center justify-between gap-1.5">
+                        <div className="flex items-center gap-1">
+                          <span className="font-mono text-[11px] font-bold tabular-nums text-bim-brandDark">
+                            {iss.displayId || iss.id.slice(0, 8)}
+                          </span>
+                          {pRole === "Assignee" && (
+                            <span className="rounded bg-bim-brandSoft px-1 text-[8.5px] font-bold text-bim-brandDark">
+                              <Target size={14} strokeWidth={1.85} className="inline-block shrink-0 align-[-0.125em]" aria-hidden />
+                            </span>
+                          )}
+                          {pRole === "Watcher" && (
+                            <span className="rounded bg-bim-infoSoft px-1 text-[8.5px] font-bold text-bim-info">
+                              <Eye size={14} strokeWidth={1.85} className="inline-block shrink-0 align-[-0.125em]" aria-hidden />
+                            </span>
+                          )}
+                          {overdue && (
+                            <span className="rounded bg-bim-dangerSoft px-1 text-[8.5px] font-bold text-bim-danger">
+                              <Clock size={14} strokeWidth={1.85} className="inline-block shrink-0 align-[-0.125em]" aria-hidden />
+                            </span>
+                          )}
+                        </div>
+                        <span
+                          className={`rounded-full px-1.5 py-0.5 text-[9.5px] font-bold ${getStatusBadgeClass(iss.status)}`}
+                        >
+                          {iss.status}
                         </span>
-                        {pRole === "Assignee" && (
-                          <span className="rounded bg-bim-brandSoft px-1 text-[8.5px] font-bold text-bim-brandDark">
-                            <Target size={14} strokeWidth={1.85} className="inline-block shrink-0 align-[-0.125em]" aria-hidden />
-                          </span>
-                        )}
-                        {pRole === "Watcher" && (
-                          <span className="rounded bg-bim-infoSoft px-1 text-[8.5px] font-bold text-bim-info">
-                            <Eye size={14} strokeWidth={1.85} className="inline-block shrink-0 align-[-0.125em]" aria-hidden />
-                          </span>
-                        )}
-                        {overdue && (
-                          <span className="rounded bg-bim-dangerSoft px-1 text-[8.5px] font-bold text-bim-danger">
-                            <Clock size={14} strokeWidth={1.85} className="inline-block shrink-0 align-[-0.125em]" aria-hidden />
-                          </span>
-                        )}
                       </div>
-                      <span
-                        className={`rounded-full px-1.5 py-0.5 text-[9.5px] font-bold ${getStatusBadgeClass(iss.status)}`}
-                      >
-                        {iss.status}
-                      </span>
-                    </div>
-                    <div className="line-clamp-2 text-xs font-semibold text-bim-ink">{iss.title}</div>
-                    <div className="flex items-center justify-between gap-1 text-[10px] text-bim-ink3">
-                      <span className="truncate">{iss.assignee || "Unassigned"}</span>
-                      <span className="shrink-0">
-                        {iss.images.length > 0 && <><Camera size={12} strokeWidth={1.85} className="inline-block shrink-0 align-[-0.125em]" aria-hidden /> <span className="tabular-nums">{iss.images.length}</span></>}
-                        {iss.level ? ` · ${iss.level}` : ""}
-                      </span>
-                    </div>
-                  </button>
+                      <div className="line-clamp-2 text-xs font-semibold text-bim-ink">{iss.title}</div>
+                      <div className="flex items-center justify-between gap-1 text-[10px] text-bim-ink3">
+                        <span className="truncate">{iss.assignee || "Unassigned"}</span>
+                        <span className="shrink-0">
+                          {iss.images.length > 0 && <><Camera size={12} strokeWidth={1.85} className="inline-block shrink-0 align-[-0.125em]" aria-hidden /> <span className="tabular-nums">{iss.images.length}</span></>}
+                          {iss.level ? ` · ${iss.level}` : ""}
+                        </span>
+                      </div>
+                    </button>
+                  </RichTooltip>
                 );
               })
             )}
@@ -709,20 +724,23 @@ export function Building3dWorkspace({ isActive }: { isActive: boolean }) {
                               const isCur = selectedIssue.status === st;
                               const stTheme = ISSUE_STATUS_THEME[st];
                               return (
-                                <button
-                                  key={st}
-                                  type="button"
-                                  disabled={!canChangeStatus}
-                                  onClick={() => handleChangeIssueStatus(selectedIssue.id, st)}
-                                  className={`h-9 rounded-md border px-1 text-[10.5px] font-bold transition-colors ${isCur
-                                      ? stTheme.actionActiveClass
-                                      : canChangeStatus
-                                        ? `cursor-pointer border-bim-lineStrong bg-bim-surface text-bim-ink2 ${stTheme.actionHoverClass}`
-                                        : "cursor-not-allowed border-bim-line bg-bim-surfaceAlt text-bim-ink3 opacity-55"
-                                    }`}
-                                >
-                                  {st}
-                                </button>
+                                <RichTooltip layout="contents" key={st} title={st}
+                                  description={isTH ? "เปลี่ยนประเด็นที่เลือกเป็นสถานะนี้" : "Set the selected issue to this status."}
+                                  hint={isTH ? "กด Enter เมื่อโฟกัสปุ่ม" : "Press Enter when the button is focused."}>
+                                  <button
+                                    type="button"
+                                    disabled={!canChangeStatus}
+                                    onClick={() => handleChangeIssueStatus(selectedIssue.id, st)}
+                                    className={`h-9 rounded-md border px-1 text-[10.5px] font-bold transition-colors ${isCur
+                                        ? stTheme.actionActiveClass
+                                        : canChangeStatus
+                                          ? `cursor-pointer border-bim-lineStrong bg-bim-surface text-bim-ink2 ${stTheme.actionHoverClass}`
+                                          : "cursor-not-allowed border-bim-line bg-bim-surfaceAlt text-bim-ink3 opacity-55"
+                                      }`}
+                                  >
+                                    {st}
+                                  </button>
+                                </RichTooltip>
                               );
                             })}
                           </div>
@@ -952,14 +970,18 @@ export function Building3dWorkspace({ isActive }: { isActive: boolean }) {
                     <span className="font-mono text-[11px] font-semibold tabular-nums text-bim-ink3">
                       {safeIdx + 1} / {imgs.length}
                     </span>
-                    <button
-                      type="button"
-                      onClick={() => setQuickGallery(null)}
-                      className="cursor-pointer rounded-lg p-1 text-bim-ink2 transition-colors hover:bg-bim-line/60 hover:text-bim-ink"
-                      aria-label={isTH ? "ปิด" : "Close"}
-                    >
-                      <X className="h-4 w-4" strokeWidth={2} />
-                    </button>
+                    <RichTooltip layout="contents" title={isTH ? "ปิด" : "Close"}
+                      description={isTH ? "ปิดแผงนี้เพื่อกลับไปยังหน้าที่เปิดอยู่ก่อนหน้า" : "Close this panel and return to the previous view."}
+                      hint={isTH ? "กด Enter เมื่อโฟกัสปุ่ม" : "Press Enter when the button is focused."}>
+                      <button
+                        type="button"
+                        onClick={() => setQuickGallery(null)}
+                        className="cursor-pointer rounded-lg p-1 text-bim-ink2 transition-colors hover:bg-bim-line/60 hover:text-bim-ink"
+                        aria-label={isTH ? "ปิด" : "Close"}
+                      >
+                        <X className="h-4 w-4" strokeWidth={2} />
+                      </button>
+                    </RichTooltip>
                   </div>
                 </div>
 
@@ -972,32 +994,40 @@ export function Building3dWorkspace({ isActive }: { isActive: boolean }) {
                   />
                   {imgs.length > 1 && (
                     <>
-                      <button
-                        type="button"
-                        onClick={() =>
-                          setQuickGallery({
-                            issueId: galIssue.id,
-                            index: (safeIdx - 1 + imgs.length) % imgs.length,
-                          })
-                        }
-                        aria-label={isTH ? "ภาพก่อนหน้า" : "Previous image"}
-                        className="absolute left-3 top-1/2 -translate-y-1/2 cursor-pointer rounded-full border border-white/20 bg-white/90 p-2 text-bim-ink shadow-md backdrop-blur-md transition-colors hover:bg-white"
-                      >
-                        <ChevronLeft className="h-4 w-4" strokeWidth={2} />
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() =>
-                          setQuickGallery({
-                            issueId: galIssue.id,
-                            index: (safeIdx + 1) % imgs.length,
-                          })
-                        }
-                        aria-label={isTH ? "ภาพถัดไป" : "Next image"}
-                        className="absolute right-3 top-1/2 -translate-y-1/2 cursor-pointer rounded-full border border-white/20 bg-white/90 p-2 text-bim-ink shadow-md backdrop-blur-md transition-colors hover:bg-white"
-                      >
-                        <ChevronRight className="h-4 w-4" strokeWidth={2} />
-                      </button>
+                      <RichTooltip layout="contents" title={isTH ? "ภาพก่อนหน้า" : "Previous image"}
+                        description={isTH ? "แสดงภาพก่อนหน้า" : "Show the preceding snapshot."}
+                        hint={isTH ? "กด Enter เมื่อโฟกัสปุ่ม" : "Press Enter when the button is focused."}>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setQuickGallery({
+                              issueId: galIssue.id,
+                              index: (safeIdx - 1 + imgs.length) % imgs.length,
+                            })
+                          }
+                          aria-label={isTH ? "ภาพก่อนหน้า" : "Previous image"}
+                          className="absolute left-3 top-1/2 -translate-y-1/2 cursor-pointer rounded-full border border-white/20 bg-white/90 p-2 text-bim-ink shadow-md backdrop-blur-md transition-colors hover:bg-white"
+                        >
+                          <ChevronLeft className="h-4 w-4" strokeWidth={2} />
+                        </button>
+                      </RichTooltip>
+                      <RichTooltip layout="contents" title={isTH ? "ภาพถัดไป" : "Next image"}
+                        description={isTH ? "แสดงภาพถัดไป" : "Show the following snapshot."}
+                        hint={isTH ? "กด Enter เมื่อโฟกัสปุ่ม" : "Press Enter when the button is focused."}>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setQuickGallery({
+                              issueId: galIssue.id,
+                              index: (safeIdx + 1) % imgs.length,
+                            })
+                          }
+                          aria-label={isTH ? "ภาพถัดไป" : "Next image"}
+                          className="absolute right-3 top-1/2 -translate-y-1/2 cursor-pointer rounded-full border border-white/20 bg-white/90 p-2 text-bim-ink shadow-md backdrop-blur-md transition-colors hover:bg-white"
+                        >
+                          <ChevronRight className="h-4 w-4" strokeWidth={2} />
+                        </button>
+                      </RichTooltip>
                     </>
                   )}
                 </div>

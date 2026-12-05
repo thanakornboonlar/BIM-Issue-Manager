@@ -481,14 +481,18 @@ export function UserProfileModal({
             </div>
           </div>
 
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label={isTH ? "ปิดหน้าต่างโปรไฟล์" : "Close profile modal"}
-            className="flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-md border border-bim-line bg-bim-surface text-bim-ink2 transition-colors hover:bg-bim-surfaceAlt hover:text-bim-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-bim-brand"
-          >
-            <X className="h-4 w-4" strokeWidth={2} />
-          </button>
+          <RichTooltip layout="contents" title={isTH ? "ปิด" : "Close"}
+            description={isTH ? "ปิดแผงนี้เพื่อกลับไปยังหน้าที่เปิดอยู่ก่อนหน้า" : "Close this panel and return to the previous view."}
+            hint={isTH ? "กด Enter เมื่อโฟกัสปุ่ม" : "Press Enter when the button is focused."}>
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label={isTH ? "ปิดหน้าต่างโปรไฟล์" : "Close profile modal"}
+              className="flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-md border border-bim-line bg-bim-surface text-bim-ink2 transition-colors hover:bg-bim-surfaceAlt hover:text-bim-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-bim-brand"
+            >
+              <X className="h-4 w-4" strokeWidth={2} />
+            </button>
+          </RichTooltip>
         </div>
 
         {/* 3-TAB NAV BAR */}
@@ -519,19 +523,22 @@ export function UserProfileModal({
             const Icon = tab.icon;
             const active = activeTab === tab.id;
             return (
-              <button
-                key={tab.id}
-                type="button"
-                onClick={() => setActiveTab(tab.id)}
-                className={`inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-t-lg border-b-2 px-3.5 text-xs font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-bim-brand ${
-                  active
-                    ? "border-bim-brand bg-bim-surface text-bim-brandDark"
-                    : "border-transparent text-bim-ink2 hover:bg-bim-surface/60 hover:text-bim-ink"
-                }`}
-              >
-                <Icon className="h-3.5 w-3.5 shrink-0" strokeWidth={2} />
-                <span>{tab.label}</span>
-              </button>
+              <RichTooltip layout="contents" key={tab.id} title={isTH ? "ส่วนโปรไฟล์" : "Profile section"}
+                description={isTH ? "เปิดส่วนนี้ของโปรไฟล์คุณ" : "Open this section of your profile."}
+                hint={isTH ? "กด Enter เมื่อโฟกัสปุ่ม" : "Press Enter when the button is focused."}>
+                <button
+                  type="button"
+                  onClick={() => setActiveTab(tab.id)}
+                  className={`inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-t-lg border-b-2 px-3.5 text-xs font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-bim-brand ${
+                    active
+                      ? "border-bim-brand bg-bim-surface text-bim-brandDark"
+                      : "border-transparent text-bim-ink2 hover:bg-bim-surface/60 hover:text-bim-ink"
+                  }`}
+                >
+                  <Icon className="h-3.5 w-3.5 shrink-0" strokeWidth={2} />
+                  <span>{tab.label}</span>
+                </button>
+              </RichTooltip>
             );
           })}
         </div>
@@ -706,18 +713,21 @@ export function UserProfileModal({
                   ).map((item) => {
                     const active = defaultLang === item.code;
                     return (
-                      <button
-                        key={item.code}
-                        type="button"
-                        onClick={() => setDefaultLang(item.code)}
-                        className={`h-8 cursor-pointer rounded-md px-3 text-xs font-semibold transition-colors ${
-                          active
-                            ? "bg-bim-surface text-bim-brandDark shadow-sm"
-                            : "text-bim-ink2 hover:text-bim-ink"
-                        }`}
-                      >
-                        {item.label}
-                      </button>
+                      <RichTooltip layout="contents" key={item.code} title={isTH ? "ภาษาที่ต้องการ" : "Preferred language"}
+                        description={isTH ? "ตั้งค่าภาษาเริ่มต้นของโปรไฟล์" : "Set the default interface language for your profile."}
+                        hint={isTH ? "กด Enter เมื่อโฟกัสปุ่ม" : "Press Enter when the button is focused."}>
+                        <button
+                          type="button"
+                          onClick={() => setDefaultLang(item.code)}
+                          className={`h-8 cursor-pointer rounded-md px-3 text-xs font-semibold transition-colors ${
+                            active
+                              ? "bg-bim-surface text-bim-brandDark shadow-sm"
+                              : "text-bim-ink2 hover:text-bim-ink"
+                          }`}
+                        >
+                          {item.label}
+                        </button>
+                      </RichTooltip>
                     );
                   })}
                 </div>
@@ -806,29 +816,37 @@ export function UserProfileModal({
 
               {/* Footer Actions */}
               <div className="flex items-center justify-end gap-2 border-t border-bim-line pt-3">
-                <button
-                  type="button"
-                  onClick={onClose}
-                  className="h-9 cursor-pointer rounded-lg border border-bim-lineStrong bg-bim-surface px-4 text-xs font-semibold text-bim-ink transition-colors hover:bg-bim-surfaceAlt focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-bim-brand"
-                >
-                  {isTH ? "ยกเลิก" : "Cancel"}
-                </button>
-                <button
-                  type="submit"
-                  disabled={savingProfile}
-                  className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-lg bg-bim-brand px-4 text-xs font-semibold text-white transition-colors hover:bg-bim-brandDark disabled:cursor-not-allowed disabled:opacity-60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-bim-brand focus-visible:ring-offset-1"
-                >
-                  {savingProfile && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
-                  <span>
-                    {savingProfile
-                      ? isTH
-                        ? "กำลังบันทึก..."
-                        : "Saving..."
-                      : isTH
-                        ? "บันทึกโปรไฟล์"
-                        : "Save Changes"}
-                  </span>
-                </button>
+                <RichTooltip layout="contents" title={isTH ? "ยกเลิก" : "Cancel"}
+                  description={isTH ? "ปิดโดยไม่ใช้การเปลี่ยนแปลง" : "Close without applying the changes."}
+                  hint={isTH ? "กด Enter เมื่อโฟกัสปุ่ม" : "Press Enter when the button is focused."}>
+                  <button
+                    type="button"
+                    onClick={onClose}
+                    className="h-9 cursor-pointer rounded-lg border border-bim-lineStrong bg-bim-surface px-4 text-xs font-semibold text-bim-ink transition-colors hover:bg-bim-surfaceAlt focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-bim-brand"
+                  >
+                    {isTH ? "ยกเลิก" : "Cancel"}
+                  </button>
+                </RichTooltip>
+                <RichTooltip layout="contents" title={isTH ? "บันทึก" : "Save"}
+                  description={isTH ? "ใช้การเปลี่ยนแปลงที่กรอกไว้" : "Apply the changes entered here."}
+                  hint={isTH ? "กด Enter เมื่อโฟกัสปุ่ม" : "Press Enter when the button is focused."}>
+                  <button
+                    type="submit"
+                    disabled={savingProfile}
+                    className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-lg bg-bim-brand px-4 text-xs font-semibold text-white transition-colors hover:bg-bim-brandDark disabled:cursor-not-allowed disabled:opacity-60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-bim-brand focus-visible:ring-offset-1"
+                  >
+                    {savingProfile && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+                    <span>
+                      {savingProfile
+                        ? isTH
+                          ? "กำลังบันทึก..."
+                          : "Saving..."
+                        : isTH
+                          ? "บันทึกโปรไฟล์"
+                          : "Save Changes"}
+                    </span>
+                  </button>
+                </RichTooltip>
               </div>
             </form>
           )}
@@ -988,17 +1006,21 @@ export function UserProfileModal({
                           </div>
                         </div>
 
-                        <button
-                          type="button"
-                          onClick={() => {
-                            onOpenProject(p.id);
-                            onClose();
-                          }}
-                          className="inline-flex h-8 shrink-0 cursor-pointer items-center gap-1 rounded-lg border border-bim-lineStrong bg-bim-surface px-3 text-xs font-semibold text-bim-ink transition-colors hover:border-bim-brand hover:bg-bim-brandSoft hover:text-bim-brandDark focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-bim-brand"
-                        >
-                          <span>{isTH ? "เปิดโปรเจกต์" : "Open Project"}</span>
-                          <ArrowRight className="h-3.5 w-3.5" strokeWidth={2} />
-                        </button>
+                        <RichTooltip layout="contents" title={isTH ? "เปิดโครงการ" : "Open project"}
+                          description={isTH ? "เปิดโครงการที่เลือกจากรายการสมาชิกของคุณ" : "Open the selected project from your membership list."}
+                          hint={isTH ? "กด Enter เมื่อโฟกัสปุ่ม" : "Press Enter when the button is focused."}>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              onOpenProject(p.id);
+                              onClose();
+                            }}
+                            className="inline-flex h-8 shrink-0 cursor-pointer items-center gap-1 rounded-lg border border-bim-lineStrong bg-bim-surface px-3 text-xs font-semibold text-bim-ink transition-colors hover:border-bim-brand hover:bg-bim-brandSoft hover:text-bim-brandDark focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-bim-brand"
+                          >
+                            <span>{isTH ? "เปิดโปรเจกต์" : "Open Project"}</span>
+                            <ArrowRight className="h-3.5 w-3.5" strokeWidth={2} />
+                          </button>
+                        </RichTooltip>
                       </div>
                     );
                   })
@@ -1032,32 +1054,40 @@ export function UserProfileModal({
                 </div>
 
                 <div className="flex items-center gap-2">
-                  <button
-                    type="button"
-                    onClick={() => void loadDesktopDevices()}
-                    disabled={devicesLoading}
-                    className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg border border-bim-lineStrong bg-bim-surface px-2.5 text-xs font-semibold text-bim-ink transition-colors hover:bg-bim-surfaceAlt disabled:opacity-60"
-                  >
-                    <RefreshCw
-                      className={`h-3.5 w-3.5 ${devicesLoading ? "animate-spin" : ""}`}
-                      strokeWidth={2}
-                    />
-                    <span>{isTH ? "รีเฟรช" : "Refresh"}</span>
-                  </button>
-
-                  {activeDeviceCount > 0 && !confirmRevokeAll && (
+                  <RichTooltip layout="contents" title={isTH ? "รีเฟรชเซสชัน Desktop" : "Refresh desktop sessions"}
+                    description={isTH ? "โหลดรายการอุปกรณ์ Desktop ที่เข้าสู่ระบบอีกครั้ง" : "Reload the list of signed-in desktop devices."}
+                    hint={isTH ? "กด Enter เมื่อโฟกัสปุ่ม" : "Press Enter when the button is focused."}>
                     <button
                       type="button"
-                      onClick={() => setConfirmRevokeAll(true)}
-                      className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg border border-[#FECACA] bg-bim-surface px-2.5 text-xs font-semibold text-bim-danger transition-colors hover:bg-bim-dangerSoft"
+                      onClick={() => void loadDesktopDevices()}
+                      disabled={devicesLoading}
+                      className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg border border-bim-lineStrong bg-bim-surface px-2.5 text-xs font-semibold text-bim-ink transition-colors hover:bg-bim-surfaceAlt disabled:opacity-60"
                     >
-                      <Trash2 className="h-3.5 w-3.5" strokeWidth={2} />
-                      <span>
-                        {isTH
-                          ? `ยกเลิกทั้งหมด (${activeDeviceCount})`
-                          : `Revoke All (${activeDeviceCount})`}
-                      </span>
+                      <RefreshCw
+                        className={`h-3.5 w-3.5 ${devicesLoading ? "animate-spin" : ""}`}
+                        strokeWidth={2}
+                      />
+                      <span>{isTH ? "รีเฟรช" : "Refresh"}</span>
                     </button>
+                  </RichTooltip>
+
+                  {activeDeviceCount > 0 && !confirmRevokeAll && (
+                    <RichTooltip layout="contents" title={isTH ? "ยกเลิกทุกเซสชัน Desktop" : "Revoke all desktop sessions"}
+                      description={isTH ? "เปิดหน้าต่างยืนยันการยกเลิกทุกเซสชัน Desktop" : "Open the confirmation for revoking all desktop sessions."}
+                      hint={isTH ? "กด Enter เมื่อโฟกัสปุ่ม" : "Press Enter when the button is focused."}>
+                      <button
+                        type="button"
+                        onClick={() => setConfirmRevokeAll(true)}
+                        className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg border border-[#FECACA] bg-bim-surface px-2.5 text-xs font-semibold text-bim-danger transition-colors hover:bg-bim-dangerSoft"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" strokeWidth={2} />
+                        <span>
+                          {isTH
+                            ? `ยกเลิกทั้งหมด (${activeDeviceCount})`
+                            : `Revoke All (${activeDeviceCount})`}
+                        </span>
+                      </button>
+                    </RichTooltip>
                   )}
                 </div>
               </div>
@@ -1074,22 +1104,30 @@ export function UserProfileModal({
                       : `Revoke all ${activeDeviceCount} active desktop sessions? Those workstations will need to sign in again.`}
                   </span>
                   <div className="flex items-center gap-2">
-                    <button
-                      type="button"
-                      onClick={() => setConfirmRevokeAll(false)}
-                      className="h-7 cursor-pointer rounded border border-bim-lineStrong bg-bim-surface px-2.5 text-[11px] font-semibold text-bim-ink hover:bg-bim-surfaceAlt"
-                    >
-                      {isTH ? "ยกเลิก" : "Cancel"}
-                    </button>
-                    <button
-                      type="button"
-                      disabled={revokingAll}
-                      onClick={() => void handleRevokeAllDevices()}
-                      className="inline-flex h-7 cursor-pointer items-center gap-1 rounded bg-bim-danger px-3 text-[11px] font-semibold text-white hover:opacity-90 disabled:opacity-60"
-                    >
-                      {revokingAll && <Loader2 className="h-3 w-3 animate-spin" />}
-                      <span>{isTH ? "ยืนยันยกเลิกทั้งหมด" : "Confirm Revoke All"}</span>
-                    </button>
+                    <RichTooltip layout="contents" title={isTH ? "ยกเลิก" : "Cancel"}
+                      description={isTH ? "ปิดโดยไม่ใช้การเปลี่ยนแปลง" : "Close without applying the changes."}
+                      hint={isTH ? "กด Enter เมื่อโฟกัสปุ่ม" : "Press Enter when the button is focused."}>
+                      <button
+                        type="button"
+                        onClick={() => setConfirmRevokeAll(false)}
+                        className="h-7 cursor-pointer rounded border border-bim-lineStrong bg-bim-surface px-2.5 text-[11px] font-semibold text-bim-ink hover:bg-bim-surfaceAlt"
+                      >
+                        {isTH ? "ยกเลิก" : "Cancel"}
+                      </button>
+                    </RichTooltip>
+                    <RichTooltip layout="contents" title={isTH ? "ยืนยันยกเลิกทุกเซสชัน" : "Confirm revoke all sessions"}
+                      description={isTH ? "ยุติการเข้าถึงจากอุปกรณ์ Desktop ทั้งหมดในรายการ" : "End access from all listed desktop devices."}
+                      hint={isTH ? "กด Enter เมื่อโฟกัสปุ่ม" : "Press Enter when the button is focused."}>
+                      <button
+                        type="button"
+                        disabled={revokingAll}
+                        onClick={() => void handleRevokeAllDevices()}
+                        className="inline-flex h-7 cursor-pointer items-center gap-1 rounded bg-bim-danger px-3 text-[11px] font-semibold text-white hover:opacity-90 disabled:opacity-60"
+                      >
+                        {revokingAll && <Loader2 className="h-3 w-3 animate-spin" />}
+                        <span>{isTH ? "ยืนยันยกเลิกทั้งหมด" : "Confirm Revoke All"}</span>
+                      </button>
+                    </RichTooltip>
                   </div>
                 </div>
               )}
@@ -1183,17 +1221,21 @@ export function UserProfileModal({
                         </div>
 
                         {isActive && (
-                          <button
-                            type="button"
-                            disabled={revokingId === dev.id}
-                            onClick={() => void handleRevokeOneDevice(dev.id)}
-                            className="inline-flex h-8 shrink-0 cursor-pointer items-center gap-1 rounded-lg border border-[#FECACA] bg-bim-surface px-3 text-xs font-semibold text-bim-danger transition-colors hover:bg-bim-dangerSoft disabled:opacity-60"
-                          >
-                            {revokingId === dev.id && (
-                              <Loader2 className="h-3 w-3 animate-spin" />
-                            )}
-                            <span>{isTH ? "ยกเลิกสิทธิ์" : "Revoke"}</span>
-                          </button>
+                          <RichTooltip layout="contents" title={isTH ? "ยกเลิกเซสชัน Desktop" : "Revoke desktop session"}
+                            description={isTH ? "ยุติการเข้าถึงของอุปกรณ์ Desktop เครื่องนี้" : "End access for this desktop device."}
+                            hint={isTH ? "กด Enter เมื่อโฟกัสปุ่ม" : "Press Enter when the button is focused."}>
+                            <button
+                              type="button"
+                              disabled={revokingId === dev.id}
+                              onClick={() => void handleRevokeOneDevice(dev.id)}
+                              className="inline-flex h-8 shrink-0 cursor-pointer items-center gap-1 rounded-lg border border-[#FECACA] bg-bim-surface px-3 text-xs font-semibold text-bim-danger transition-colors hover:bg-bim-dangerSoft disabled:opacity-60"
+                            >
+                              {revokingId === dev.id && (
+                                <Loader2 className="h-3 w-3 animate-spin" />
+                              )}
+                              <span>{isTH ? "ยกเลิกสิทธิ์" : "Revoke"}</span>
+                            </button>
+                          </RichTooltip>
                         )}
                       </div>
                     );
@@ -1213,17 +1255,21 @@ export function UserProfileModal({
                       : "Sign out or switch to another BIM account on this browser."}
                   </div>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => {
-                    onClose();
-                    onSignOut();
-                  }}
-                  className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-lg border border-[#FECACA] bg-bim-surface px-3.5 text-xs font-semibold text-bim-danger transition-colors hover:bg-bim-dangerSoft"
-                >
-                  <LogOut className="h-3.5 w-3.5" strokeWidth={2} />
-                  <span>{isTH ? "ออกจากระบบ / เปลี่ยนบัญชี" : "Sign Out / Switch Account"}</span>
-                </button>
+                <RichTooltip layout="contents" title={isTH ? "ออกจากระบบ" : "Sign out"}
+                  description={isTH ? "ออกจากเซสชัน Web Portal ปัจจุบัน" : "End the current Web Portal session."}
+                  hint={isTH ? "กด Enter เมื่อโฟกัสปุ่ม" : "Press Enter when the button is focused."}>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onClose();
+                      onSignOut();
+                    }}
+                    className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-lg border border-[#FECACA] bg-bim-surface px-3.5 text-xs font-semibold text-bim-danger transition-colors hover:bg-bim-dangerSoft"
+                  >
+                    <LogOut className="h-3.5 w-3.5" strokeWidth={2} />
+                    <span>{isTH ? "ออกจากระบบ / เปลี่ยนบัญชี" : "Sign Out / Switch Account"}</span>
+                  </button>
+                </RichTooltip>
               </div>
             </div>
           )}

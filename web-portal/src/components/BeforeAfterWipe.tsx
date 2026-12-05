@@ -171,7 +171,7 @@ export function BeforeAfterWipe({
               <button
                 type="button"
                 onClick={() => setLightboxUrl(beforeSrc ?? null)}
-                className="rounded border border-bim-lineStrong bg-bim-surfaceAlt px-1.5 py-0.5 text-[10px] font-semibold text-bim-ink hover:bg-bim-line"
+                className="inline-flex h-7 items-center gap-1 rounded-md border border-bim-lineStrong bg-bim-surface px-2 text-[11px] font-semibold text-bim-ink2 hover:border-bim-brand hover:bg-bim-brandSoft/50 hover:text-bim-brandDark"
                 aria-label={isTH ? "ขยายดูภาพเต็มจอ" : "Zoom full image"}
               >
                 <ZoomIn size={14} strokeWidth={1.85} className="inline-block shrink-0 align-[-0.125em]" aria-hidden /> {isTH ? "ขยาย" : "Zoom"}
@@ -333,30 +333,33 @@ export function BeforeAfterWipe({
               const beforePos = beforeCandidates.findIndex((c) => c.id === img.id);
 
               return (
-                <button
-                  key={img.id}
-                  type="button"
-                  onClick={() => {
-                    setSelectedThumbId(img.id);
-                    if (beforePos >= 0) setActiveIdx(beforePos);
-                  }}
-                  className={`flex w-[74px] flex-col gap-0.5 overflow-hidden rounded border p-0.5 text-left ${
-                    isSelected
-                      ? "border-bim-brand bg-bim-brandSoft/40 ring-1 ring-bim-brand"
-                      : "border-bim-lineStrong bg-bim-surfaceAlt opacity-85 hover:opacity-100"
-                  }`}
-                >
-                  <span className={`block w-full rounded px-1 py-0.2 text-center text-[8.5px] font-bold ${roleBadge.cls}`}>
-                    {img.imageRole === "After" && <Check size={12} strokeWidth={1.85} className="inline-block shrink-0 align-[-0.125em]" aria-hidden />}{roleBadge.label}
-                  </span>
-                  {issueMediaSource(img) ? (
-                    <img loading="lazy" src={issueMediaSource(img)} alt={`Shot ${i + 1}`} className="h-9 w-full rounded object-cover" />
-                  ) : (
-                    <span className="flex h-9 w-full items-center justify-center rounded bg-bim-ink text-[10px] font-semibold text-white">
-                      #{i + 1}
+                <RichTooltip layout="contents" key={img.id} title={isTH ? `เลือกภาพที่ ${i + 1}` : `Select snapshot ${i + 1}`}
+                  description={isTH ? "เลือกภาพนี้เพื่อเปรียบเทียบหรือแก้ไข" : "Select this snapshot for comparison or editing."}
+                  hint={isTH ? "กด Enter เมื่อโฟกัสปุ่ม" : "Press Enter when the button is focused."}>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSelectedThumbId(img.id);
+                      if (beforePos >= 0) setActiveIdx(beforePos);
+                    }}
+                    className={`flex w-[74px] flex-col gap-0.5 overflow-hidden rounded border p-0.5 text-left ${
+                      isSelected
+                        ? "border-bim-brand bg-bim-brandSoft/40 ring-1 ring-bim-brand"
+                        : "border-bim-lineStrong bg-bim-surfaceAlt opacity-85 hover:opacity-100"
+                    }`}
+                  >
+                    <span className={`block w-full rounded px-1 py-0.2 text-center text-[8.5px] font-bold ${roleBadge.cls}`}>
+                      {img.imageRole === "After" && <Check size={12} strokeWidth={1.85} className="inline-block shrink-0 align-[-0.125em]" aria-hidden />}{roleBadge.label}
                     </span>
-                  )}
-                </button>
+                    {issueMediaSource(img) ? (
+                      <img loading="lazy" src={issueMediaSource(img)} alt={`Shot ${i + 1}`} className="h-9 w-full rounded object-cover" />
+                    ) : (
+                      <span className="flex h-9 w-full items-center justify-center rounded bg-bim-ink text-[10px] font-semibold text-white">
+                        #{i + 1}
+                      </span>
+                    )}
+                  </button>
+                </RichTooltip>
               );
             })}
           </div>
@@ -365,28 +368,36 @@ export function BeforeAfterWipe({
             <div className="mt-1.5 flex flex-wrap items-center gap-1">
               {onSetImageRole && (
                 <>
-                  <button
-                    type="button"
-                    onClick={() => onSetImageRole(selectedThumb.id, "Before")}
-                    className={`rounded border px-2 py-0.5 text-[10px] font-bold ${
-                      selectedThumb.imageRole === "Before"
-                        ? "border-bim-danger bg-bim-dangerSoft text-bim-danger"
-                        : "border-bim-lineStrong bg-bim-surface text-bim-ink2 hover:border-bim-brand"
-                    }`}
-                  >
-                    <MapPin size={14} strokeWidth={1.85} className="inline-block shrink-0 align-[-0.125em]" aria-hidden /> {isTH ? "ตั้งเป็น Before" : "Set Before"}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => onSetImageRole(selectedThumb.id, "After")}
-                    className={`rounded border px-2 py-0.5 text-[10px] font-bold ${
-                      selectedThumb.imageRole === "After"
-                        ? "border-bim-success bg-bim-successSoft text-bim-success"
-                        : "border-bim-lineStrong bg-bim-surface text-bim-ink2 hover:border-bim-brand"
-                    }`}
-                  >
-                    <Check size={14} strokeWidth={1.85} className="inline-block shrink-0 align-[-0.125em]" aria-hidden /> {isTH ? "ตั้งเป็น After" : "Set After"}
-                  </button>
+                  <RichTooltip layout="contents" title={isTH ? "ตั้งเป็น Before" : "Set Before"}
+                    description={isTH ? "ใช้ภาพที่เลือกเป็นภาพก่อนแก้" : "Use the selected photo as the Before snapshot."}
+                    hint={isTH ? "กด Enter เมื่อโฟกัสปุ่ม" : "Press Enter when the button is focused."}>
+                    <button
+                      type="button"
+                      onClick={() => onSetImageRole(selectedThumb.id, "Before")}
+                      className={`rounded border px-2 py-0.5 text-[10px] font-bold ${
+                        selectedThumb.imageRole === "Before"
+                          ? "border-bim-danger bg-bim-dangerSoft text-bim-danger"
+                          : "border-bim-lineStrong bg-bim-surface text-bim-ink2 hover:border-bim-brand"
+                      }`}
+                    >
+                      <MapPin size={14} strokeWidth={1.85} className="inline-block shrink-0 align-[-0.125em]" aria-hidden /> {isTH ? "ตั้งเป็น Before" : "Set Before"}
+                    </button>
+                  </RichTooltip>
+                  <RichTooltip layout="contents" title={isTH ? "ตั้งเป็น After" : "Set After"}
+                    description={isTH ? "ใช้ภาพที่เลือกเป็นภาพหลังแก้" : "Use the selected photo as the After snapshot."}
+                    hint={isTH ? "กด Enter เมื่อโฟกัสปุ่ม" : "Press Enter when the button is focused."}>
+                    <button
+                      type="button"
+                      onClick={() => onSetImageRole(selectedThumb.id, "After")}
+                      className={`rounded border px-2 py-0.5 text-[10px] font-bold ${
+                        selectedThumb.imageRole === "After"
+                          ? "border-bim-success bg-bim-successSoft text-bim-success"
+                          : "border-bim-lineStrong bg-bim-surface text-bim-ink2 hover:border-bim-brand"
+                      }`}
+                    >
+                      <Check size={14} strokeWidth={1.85} className="inline-block shrink-0 align-[-0.125em]" aria-hidden /> {isTH ? "ตั้งเป็น After" : "Set After"}
+                    </button>
+                  </RichTooltip>
                 </>
               )}
               {onDeleteImage && (
@@ -421,13 +432,17 @@ export function BeforeAfterWipe({
                 : "")}
         </span>
         {canClose && afterImg && (
-          <button
-            type="button"
-            onClick={onApproveClose}
-            className="shrink-0 rounded bg-bim-brand px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-bim-brandDark"
-          >
-            <Check size={14} strokeWidth={1.85} className="inline-block shrink-0 align-[-0.125em]" aria-hidden /> Approve & Close
-          </button>
+          <RichTooltip layout="contents" title={isTH ? "อนุมัติและปิด" : "Approve & Close"}
+            description={isTH ? "อนุมัติและปิดประเด็นนี้" : "Approve the issue and close it."}
+            hint={isTH ? "กด Enter เมื่อโฟกัสปุ่ม" : "Press Enter when the button is focused."}>
+            <button
+              type="button"
+              onClick={onApproveClose}
+              className="inline-flex h-8 shrink-0 items-center gap-1 rounded-md bg-bim-brand px-2.5 text-xs font-bold text-white hover:bg-bim-brandDark"
+            >
+              <Check size={14} strokeWidth={1.85} className="inline-block shrink-0 align-[-0.125em]" aria-hidden /> {isTH ? "อนุมัติและปิด" : "Approve & Close"}
+            </button>
+          </RichTooltip>
         )}
       </div>
 
@@ -440,13 +455,17 @@ export function BeforeAfterWipe({
             className="relative max-h-[92vh] max-w-5xl overflow-hidden rounded-lg border border-bim-lineStrong bg-bim-ink p-2 shadow-2xl"
             onClick={(e) => e.stopPropagation()}
           >
-            <button
-              type="button"
-              onClick={() => setLightboxUrl(null)}
-              className="absolute right-3 top-3 z-10 rounded-full bg-black/75 px-2.5 py-1 text-xs font-bold text-white hover:bg-black"
-            >
-              <X size={14} strokeWidth={1.85} className="inline-block shrink-0 align-[-0.125em]" aria-hidden /> Close
-            </button>
+            <RichTooltip layout="contents" title={isTH ? "ปิด" : "Close"}
+              description={isTH ? "ปิดแผงนี้เพื่อกลับไปยังหน้าที่เปิดอยู่ก่อนหน้า" : "Close this panel and return to the previous view."}
+              hint={isTH ? "กด Enter เมื่อโฟกัสปุ่ม" : "Press Enter when the button is focused."}>
+              <button aria-label={isTH ? "ปิด" : "Close"}
+                type="button"
+                onClick={() => setLightboxUrl(null)}
+                className="absolute right-3 top-3 z-10 rounded-full bg-black/75 px-2.5 py-1 text-xs font-bold text-white hover:bg-black"
+              >
+                <X size={14} strokeWidth={1.85} className="inline-block shrink-0 align-[-0.125em]" aria-hidden /> {isTH ? "ปิด" : "Close"}
+              </button>
+            </RichTooltip>
             <img src={lightboxUrl} alt={issueTitle} className="max-h-[86vh] w-auto max-w-full object-contain" />
           </div>
         </div>

@@ -102,16 +102,20 @@ export function CompactStatusFilter({
           )}
         </span>
         {!isAllSelected && (
-          <button
-            type="button"
-            onClick={() => {
-              onChange([]);
-              setMenuOpen(false);
-            }}
-            className="cursor-pointer text-[10px] font-bold text-bim-brand hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-bim-brand/40"
-          >
-            {isTH ? "ทั้งหมด" : "Reset"}
-          </button>
+          <RichTooltip layout="contents" title={isTH ? "ล้างสถานะ" : "Reset statuses"}
+            description={isTH ? "ล้างสถานะประเด็นที่เลือกไว้ทั้งหมด" : "Clear every selected issue status."}
+            hint={isTH ? "กด Enter เมื่อโฟกัสปุ่ม" : "Press Enter when the button is focused."}>
+            <button
+              type="button"
+              onClick={() => {
+                onChange([]);
+                setMenuOpen(false);
+              }}
+              className="cursor-pointer text-[10px] font-bold text-bim-brand hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-bim-brand/40"
+            >
+              {isTH ? "ทั้งหมด" : "Reset"}
+            </button>
+          </RichTooltip>
         )}
       </div>
 
@@ -222,67 +226,78 @@ export function CompactStatusFilter({
               {selectedSecondary.length}/{SECONDARY_STATUSES.length}
             </span>
           </div>
-          <div className="space-y-0.5">
+          <div className="flex flex-col gap-0.5">
             {SECONDARY_STATUSES.map((st) => {
               const stTheme = ISSUE_STATUS_THEME[st];
               const isSelected = selected.includes(st);
               const cnt = counts[st] ?? 0;
               return (
-                <button
-                  key={st}
-                  type="button"
-                  role="menuitemcheckbox"
-                  aria-checked={isSelected}
-                  onClick={() => onChange(toggleStatusFilter(selected, st))}
-                  className={`flex w-full cursor-pointer items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-left text-[11.5px] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-bim-brand/40 ${
-                    isSelected
-                      ? "bg-bim-brandSoft font-bold text-bim-brandDark"
-                      : "font-semibold text-bim-ink hover:bg-bim-surfaceAlt"
-                  }`}
-                >
-                  <span className="inline-flex items-center gap-2">
-                    <span className={`h-2 w-2 shrink-0 rounded-full ${stTheme.dotClass}`} />
-                    <span>{st}</span>
-                  </span>
-                  <span className="inline-flex items-center gap-1.5">
-                    <span
-                      className={`rounded-full px-1.5 py-0.5 font-mono text-[10px] font-bold tabular-nums ${
-                        isSelected
-                          ? "bg-bim-brand/15 text-bim-brandDark"
-                          : "bg-bim-surfaceAlt text-bim-ink2"
-                      }`}
-                    >
-                      {cnt}
+                <RichTooltip layout="contents" key={st} title={st}
+                  description={isTH ? "เพิ่มหรือตัดสถานะนี้ออกจากผลลัพธ์" : "Include or exclude this status in the results."}
+                  hint={isTH ? "กด Enter เมื่อโฟกัสปุ่ม" : "Press Enter when the button is focused."}>
+                  <button
+                    type="button"
+                    role="menuitemcheckbox"
+                    aria-checked={isSelected}
+                    onClick={() => onChange(toggleStatusFilter(selected, st))}
+                    className={`flex w-full cursor-pointer items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-left text-[11.5px] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-bim-brand/40 ${
+                      isSelected
+                        ? "bg-bim-brandSoft font-bold text-bim-brandDark"
+                        : "font-semibold text-bim-ink hover:bg-bim-surfaceAlt"
+                    }`}
+                  >
+                    <span className="inline-flex items-center gap-2">
+                      <span className={`h-2 w-2 shrink-0 rounded-full ${stTheme.dotClass}`} />
+                      <span>{st}</span>
                     </span>
-                    <span
-                      className={`inline-flex h-3.5 w-3.5 items-center justify-center rounded-[4px] border ${
-                        isSelected
-                          ? "border-bim-brand bg-bim-brand text-white"
-                          : "border-bim-lineStrong bg-white text-transparent"
-                      }`}
-                    >
-                      <Check className="h-2.5 w-2.5" strokeWidth={3} />
+                    <span className="inline-flex items-center gap-1.5">
+                      <span
+                        className={`rounded-full px-1.5 py-0.5 font-mono text-[10px] font-bold tabular-nums ${
+                          isSelected
+                            ? "bg-bim-brand/15 text-bim-brandDark"
+                            : "bg-bim-surfaceAlt text-bim-ink2"
+                        }`}
+                      >
+                        {cnt}
+                      </span>
+                      <span
+                        className={`inline-flex h-3.5 w-3.5 items-center justify-center rounded-[4px] border ${
+                          isSelected
+                            ? "border-bim-brand bg-bim-brand text-white"
+                            : "border-bim-lineStrong bg-white text-transparent"
+                        }`}
+                      >
+                        <Check className="h-2.5 w-2.5" strokeWidth={3} />
+                      </span>
                     </span>
-                  </span>
-                </button>
+                  </button>
+                </RichTooltip>
               );
             })}
           </div>
           <div className="mt-1 flex items-center justify-between gap-1 border-t border-bim-line px-1 pt-1">
-            <button
-              type="button"
-              onClick={() => onChange(normalizeStatusFilters([...selected, ...SECONDARY_STATUSES]))}
-              className="cursor-pointer rounded-md px-1.5 py-1 text-[10px] font-bold text-bim-brand hover:bg-bim-surfaceAlt focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-bim-brand/40"
-            >
-              {isTH ? `เลือกทั้ง ${SECONDARY_STATUSES.length}` : `Select all ${SECONDARY_STATUSES.length}`}
-            </button>
-            <button
-              type="button"
-              onClick={() => onChange([])}
-              className="cursor-pointer rounded-md px-1.5 py-1 text-[10px] font-bold text-bim-ink2 hover:bg-bim-surfaceAlt hover:text-bim-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-bim-brand/40"
-            >
-              {isTH ? "ล้างสถานะ" : "Clear"}
-            </button>
+            <RichTooltip layout="contents" title={isTH ? "เลือกทั้งสี่สถานะ" : "Select all four statuses"}
+              description={isTH ? "เพิ่มทั้งสี่สถานะในเมนูนี้ลงในตัวกรอง" : "Add all four statuses from this menu to the filter."}
+              hint={isTH ? "กด Enter เมื่อโฟกัสปุ่ม" : "Press Enter when the button is focused."}>
+              <button
+                type="button"
+                onClick={() => onChange(normalizeStatusFilters([...selected, ...SECONDARY_STATUSES]))}
+                className="cursor-pointer rounded-md px-1.5 py-1 text-[10px] font-bold text-bim-brand hover:bg-bim-surfaceAlt focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-bim-brand/40"
+              >
+                {isTH ? `เลือกทั้ง ${SECONDARY_STATUSES.length}` : `Select all ${SECONDARY_STATUSES.length}`}
+              </button>
+            </RichTooltip>
+            <RichTooltip layout="contents" title={isTH ? "ล้างสถานะ" : "Clear statuses"}
+              description={isTH ? "นำตัวกรองสถานะออก" : "Remove the status filter."}
+              hint={isTH ? "กด Enter เมื่อโฟกัสปุ่ม" : "Press Enter when the button is focused."}>
+              <button
+                type="button"
+                onClick={() => onChange([])}
+                className="cursor-pointer rounded-md px-1.5 py-1 text-[10px] font-bold text-bim-ink2 hover:bg-bim-surfaceAlt hover:text-bim-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-bim-brand/40"
+              >
+                {isTH ? "ล้างสถานะ" : "Clear"}
+              </button>
+            </RichTooltip>
           </div>
         </div>
       )}

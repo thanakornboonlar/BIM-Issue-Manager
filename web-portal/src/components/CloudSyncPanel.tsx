@@ -263,7 +263,7 @@ export function CloudSyncPanel({
 
       <details className="group rounded-b-lg border-t border-bim-line bg-bim-canvas">
         <summary className="list-none cursor-pointer rounded-b-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-bim-brand [&::-webkit-details-marker]:hidden">
-          <RichTooltip title={legacyLabel} className="w-full"
+          <RichTooltip title={legacyLabel} layout="contents"
             description={isTH ? "เปิดรายการรหัสเชื่อมต่อแบบเก่าและเครื่องมือจัดการรหัส" : "Open legacy pairing codes and token controls."}
             hint={isTH ? "สำหรับเครื่องที่จำเป็นต้องเชื่อมต่อด้วยรหัส" : "For desktops that still need a pairing code."}>
             <span className="flex min-h-9 w-full items-center gap-2 px-4 py-2 text-xs font-semibold text-bim-ink2 hover:text-bim-brandDark">

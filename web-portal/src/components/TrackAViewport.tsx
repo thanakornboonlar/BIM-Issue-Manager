@@ -46,7 +46,7 @@ import {
   Trash2,
   Upload,
   Video,
-  X,
+  X, ArrowRight,
 } from "lucide-react";
 import { ViewCubeOverlay } from "./ViewCubeOverlay";
 import { SectionBoxHud } from "./SectionBoxHud";
@@ -3183,8 +3183,8 @@ export default function TrackAViewport({
             mainTooltip={{
               title: isTH ? "Section Box ตัดดูพื้นที่เกิดปัญหา" : "3D Section Box Clipping",
               description: isTH
-              ? "เปิดกล่องตัดรอบหมุด Issue หรือครอบพอดีชิ้นงานที่ชนกัน"
-              : "Clip surrounding geometry around the selected issue pin or clashing elements.",
+                ? "เปิดกล่องตัดรอบหมุด Issue หรือครอบพอดีชิ้นงานที่ชนกัน"
+                : "Clip surrounding geometry around the selected issue pin or clashing elements.",
               hint: isTH ? "คีย์ลัด: B · คลิกปุ่มตัวเลือก เพื่อเลือกระยะ" : "Shortcut: B · Open the options to pick box extent",
             }}
             label={`Section${
@@ -3250,8 +3250,8 @@ export default function TrackAViewport({
             mainTooltip={{
               title: isTH ? "แยกดูเฉพาะชิ้นงานของ Issue" : "Isolate Issue Elements",
               description: isTH
-              ? "เลือก Dim เพื่อทำชิ้นอื่นโปร่งแสง หรือ Hide เพื่อซ่อนชิ้นงานอื่นทั้งหมดชั่วคราว"
-              : "Dim surrounding geometry (ghost) or Hide non-issue elements completely.",
+                ? "เลือก Dim เพื่อทำชิ้นอื่นโปร่งแสง หรือ Hide เพื่อซ่อนชิ้นงานอื่นทั้งหมดชั่วคราว"
+                : "Dim surrounding geometry (ghost) or Hide non-issue elements completely.",
               hint: isTH ? "คีย์ลัด: I (สลับ) · Esc (รีเซ็ต)" : "Shortcut: I (Toggle) · Esc (Reset)",
             }}
             label={`Isolate${isolateOn ? (isolateMode === "hide" ? ": Hide" : ": Dim") : ""}`}
@@ -3310,6 +3310,7 @@ export default function TrackAViewport({
                 ? "เปิดหรือปิดเส้นกริตและป้ายอ้างอิงแกนเสาจากไฟล์ .ifc"
                 : "Show or hide extracted IFC structural grid axes in 3D space."
             }
+            hint={isTH ? "ใช้ป้ายกริดเพื่ออ้างอิงตำแหน่งในโมเดล" : "Use grid labels to orient yourself in the model."}
           >
             <Button
               variant="toggle"
@@ -3356,6 +3357,7 @@ export default function TrackAViewport({
                   : "Restores exact saved Navisworks camera eye and direction vectors."
               }
               align="right"
+              hint={isTH ? "ใช้ได้เมื่อประเด็นมีมุมกล้องที่บันทึกจาก Navisworks" : "Available when the issue has a saved Navisworks camera."}
             >
               <Button
                 variant="secondary"
@@ -3399,6 +3401,7 @@ export default function TrackAViewport({
                   : "Captures current 3D canvas as the After verification photo on this issue."
               }
               align="right"
+              hint={isTH ? "จัดมุมกล้องก่อนบันทึกภาพ" : "Set the camera angle before capturing."}
             >
               <Button
                 variant="primary"
@@ -3421,22 +3424,30 @@ export default function TrackAViewport({
           <span>{ifcError}</span>
           <div className="flex shrink-0 items-center gap-1.5">
             {failedModelIds.length > 0 && (
-              <button
-                type="button"
-                onClick={() => retryFailedModels()}
-                className="inline-flex cursor-pointer items-center gap-1 rounded border border-bim-danger/40 bg-white px-2 py-0.5 text-[11px] font-bold text-bim-danger hover:bg-bim-danger hover:text-white"
-              >
-                <RefreshCw className="h-3 w-3 shrink-0" strokeWidth={2} />
-                <span>{isTH ? "ลองโหลดใหม่" : "Retry"}</span>
-              </button>
+              <RichTooltip layout="contents" title={isTH ? "ลองโหลดโมเดลอีกครั้ง" : "Retry failed models"}
+                description={isTH ? "ลองโหลดเฉพาะโมเดลที่โหลดไม่สำเร็จอีกครั้ง" : "Retry the models that failed to load."}
+                hint={isTH ? "กด Enter เมื่อโฟกัสปุ่ม" : "Press Enter when the button is focused."}>
+                <button
+                  type="button"
+                  onClick={() => retryFailedModels()}
+                  className="inline-flex cursor-pointer items-center gap-1 rounded border border-bim-danger/40 bg-white px-2 py-0.5 text-[11px] font-bold text-bim-danger hover:bg-bim-danger hover:text-white"
+                >
+                  <RefreshCw className="h-3 w-3 shrink-0" strokeWidth={2} />
+                  <span>{isTH ? "ลองโหลดใหม่" : "Retry"}</span>
+                </button>
+              </RichTooltip>
             )}
-            <button
-              type="button"
-              onClick={() => setIfcError("")}
-              className="shrink-0 cursor-pointer rounded px-1.5 py-0.5 font-bold hover:bg-white/70"
-            >
-              <X className="h-3.5 w-3.5" strokeWidth={2.2} />
-            </button>
+            <RichTooltip layout="contents" title={isTH ? "ปิดข้อความ" : "Dismiss message"}
+              description={isTH ? "ซ่อนข้อความนี้" : "Hide this message."}
+              hint={isTH ? "กด Enter เมื่อโฟกัสปุ่ม" : "Press Enter when the button is focused."}>
+              <button aria-label={isTH ? "ปิดข้อความ" : "Dismiss message"}
+                type="button"
+                onClick={() => setIfcError("")}
+                className="shrink-0 cursor-pointer rounded px-1.5 py-0.5 font-bold hover:bg-white/70"
+              >
+                <X className="h-3.5 w-3.5" strokeWidth={2.2} />
+              </button>
+            </RichTooltip>
           </div>
         </div>
       )}
@@ -3505,17 +3516,21 @@ export default function TrackAViewport({
                     </RichTooltip>
                   )}
                   {canEditPill && (
-                    <button
-                      type="button"
-                      onClick={(ev) => {
-                        ev.stopPropagation();
-                        setModelPillMenuId((cur) => (cur === m.id ? null : m.id));
-                      }}
-                      aria-label={isTH ? `ตัวเลือกโมเดล ${m.name}` : `Model options for ${m.name}`}
-                      className="inline-flex h-full cursor-pointer items-center border-l border-current/20 px-1 hover:bg-black/5"
-                    >
-                      <MoreVertical className="h-3 w-3 shrink-0" strokeWidth={2} />
-                    </button>
+                    <RichTooltip layout="contents" title={isTH ? "ตัวเลือกโมเดล" : "Model options"}
+                      description={isTH ? "เปิดคำสั่งสำหรับโมเดลที่เลือก" : "Open actions for the selected model."}
+                      hint={isTH ? "กด Enter เมื่อโฟกัสปุ่ม" : "Press Enter when the button is focused."}>
+                      <button
+                        type="button"
+                        onClick={(ev) => {
+                          ev.stopPropagation();
+                          setModelPillMenuId((cur) => (cur === m.id ? null : m.id));
+                        }}
+                        aria-label={isTH ? `ตัวเลือกโมเดล ${m.name}` : `Model options for ${m.name}`}
+                        className="inline-flex h-full cursor-pointer items-center border-l border-current/20 px-1 hover:bg-black/5"
+                      >
+                        <MoreVertical className="h-3 w-3 shrink-0" strokeWidth={2} />
+                      </button>
+                    </RichTooltip>
                   )}
                 </div>
 
@@ -3524,55 +3539,67 @@ export default function TrackAViewport({
                     role="menu"
                     className="absolute left-0 top-8 z-40 w-52 overflow-hidden rounded-lg border border-bim-lineStrong bg-bim-surface py-1 text-xs shadow-lg"
                   >
-                    <button
-                      type="button"
-                      role="menuitem"
-                      onClick={() => {
-                        setModelPillMenuId(null);
-                        setModelModalState({
-                          open: true,
-                          mode: "replace",
-                          targetId: m.id,
-                        });
-                      }}
-                      className="flex w-full cursor-pointer items-center gap-2 px-3 py-1.5 text-left font-semibold text-bim-ink hover:bg-bim-brandSoft hover:text-bim-brandDark"
-                    >
-                      <RefreshCw className="h-3.5 w-3.5 shrink-0 text-bim-warn" strokeWidth={2} />
-                      <span>{isTH ? "แทนที่โมเดลนี้..." : "Replace this model..."}</span>
-                    </button>
-                    <button
-                      type="button"
-                      role="menuitem"
-                      onClick={() => {
-                        setModelPillMenuId(null);
-                        onToggleModelVisible(m.id);
-                      }}
-                      className="flex w-full cursor-pointer items-center gap-2 px-3 py-1.5 text-left font-semibold text-bim-ink2 hover:bg-bim-surfaceAlt"
-                    >
-                      {m.visible ? (
-                        <EyeOff className="h-3.5 w-3.5 shrink-0" strokeWidth={1.9} />
-                      ) : (
-                        <Eye className="h-3.5 w-3.5 shrink-0" strokeWidth={1.9} />
-                      )}
-                      <span>
-                        {m.visible
-                          ? isTH
-                            ? "ซ่อนโมเดลชั่วคราว"
-                            : "Hide model"
-                          : isTH
-                            ? "แสดงโมเดล"
-                            : "Show model"}
-                      </span>
-                    </button>
-                    <button
-                      type="button"
-                      role="menuitem"
-                      onClick={() => void handleDeleteModelEntry(m)}
-                      className="flex w-full cursor-pointer items-center gap-2 border-t border-bim-line px-3 py-1.5 text-left font-semibold text-bim-danger hover:bg-bim-dangerSoft"
-                    >
-                      <Trash2 className="h-3.5 w-3.5 shrink-0" strokeWidth={1.9} />
-                      <span>{isTH ? "ลบโมเดลออกจากอาคาร" : "Remove from building"}</span>
-                    </button>
+                    <RichTooltip layout="contents" title={isTH ? "แทนที่โมเดล" : "Replace model"}
+                      description={isTH ? "เลือกไฟล์ใหม่เพื่อแทนที่โมเดลนี้" : "Choose a replacement file for this model."}
+                      hint={isTH ? "กด Enter เมื่อโฟกัสปุ่ม" : "Press Enter when the button is focused."}>
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onClick={() => {
+                          setModelPillMenuId(null);
+                          setModelModalState({
+                            open: true,
+                            mode: "replace",
+                            targetId: m.id,
+                          });
+                        }}
+                        className="flex w-full cursor-pointer items-center gap-2 px-3 py-1.5 text-left font-semibold text-bim-ink hover:bg-bim-brandSoft hover:text-bim-brandDark"
+                      >
+                        <RefreshCw className="h-3.5 w-3.5 shrink-0 text-bim-warn" strokeWidth={2} />
+                        <span>{isTH ? "แทนที่โมเดลนี้..." : "Replace this model..."}</span>
+                      </button>
+                    </RichTooltip>
+                    <RichTooltip layout="contents" title={isTH ? "การแสดงโมเดล" : "Model visibility"}
+                      description={isTH ? "แสดงหรือซ่อนโมเดลนี้ในมุมมอง" : "Show or hide this model in the viewport."}
+                      hint={isTH ? "กด Enter เมื่อโฟกัสปุ่ม" : "Press Enter when the button is focused."}>
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onClick={() => {
+                          setModelPillMenuId(null);
+                          onToggleModelVisible(m.id);
+                        }}
+                        className="flex w-full cursor-pointer items-center gap-2 px-3 py-1.5 text-left font-semibold text-bim-ink2 hover:bg-bim-surfaceAlt"
+                      >
+                        {m.visible ? (
+                          <EyeOff className="h-3.5 w-3.5 shrink-0" strokeWidth={1.9} />
+                        ) : (
+                          <Eye className="h-3.5 w-3.5 shrink-0" strokeWidth={1.9} />
+                        )}
+                        <span>
+                          {m.visible
+                            ? isTH
+                              ? "ซ่อนโมเดลชั่วคราว"
+                              : "Hide model"
+                            : isTH
+                              ? "แสดงโมเดล"
+                              : "Show model"}
+                        </span>
+                      </button>
+                    </RichTooltip>
+                    <RichTooltip layout="contents" title={isTH ? "ลบโมเดล" : "Delete model"}
+                      description={isTH ? "นำโมเดลนี้ออกจากอาคาร" : "Remove this model from the building."}
+                      hint={isTH ? "กด Enter เมื่อโฟกัสปุ่ม" : "Press Enter when the button is focused."}>
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onClick={() => void handleDeleteModelEntry(m)}
+                        className="flex w-full cursor-pointer items-center gap-2 border-t border-bim-line px-3 py-1.5 text-left font-semibold text-bim-danger hover:bg-bim-dangerSoft"
+                      >
+                        <Trash2 className="h-3.5 w-3.5 shrink-0" strokeWidth={1.9} />
+                        <span>{isTH ? "ลบโมเดลออกจากอาคาร" : "Remove from building"}</span>
+                      </button>
+                    </RichTooltip>
                   </div>
                 )}
               </div>
@@ -3598,35 +3625,46 @@ export default function TrackAViewport({
 
         <div className="flex flex-wrap items-center gap-1">
           {(["iso", "top", "front"] as const).map((preset) => (
-            <button
-              key={preset}
-              type="button"
-              onClick={() => handleCameraPreset(preset)}
-              className="h-7 cursor-pointer rounded-md border border-bim-lineStrong bg-bim-surface px-2.5 text-[11px] font-semibold capitalize text-bim-ink2 transition-colors hover:border-bim-brand hover:bg-bim-surfaceAlt hover:text-bim-brandDark"
-            >
-              {preset}
-            </button>
+            <RichTooltip layout="contents" key={preset} title={isTH ? `มุมมอง ${preset}` : `${preset} view`}
+              description={isTH ? "เปลี่ยนกล้องเป็นมุมมองสำเร็จรูปนี้" : "Move the camera to this preset view."}
+              hint={isTH ? "กด Enter เมื่อโฟกัสปุ่ม" : "Press Enter when the button is focused."}>
+              <button
+                type="button"
+                onClick={() => handleCameraPreset(preset)}
+                className="h-7 cursor-pointer rounded-md border border-bim-lineStrong bg-bim-surface px-2.5 text-[11px] font-semibold capitalize text-bim-ink2 transition-colors hover:border-bim-brand hover:bg-bim-surfaceAlt hover:text-bim-brandDark"
+              >
+                {preset}
+              </button>
+            </RichTooltip>
           ))}
-          <button
-            type="button"
-            onClick={() => setShowOriginCalib(!showOriginCalib)}
-            className={`inline-flex h-7 cursor-pointer items-center gap-1 rounded-md border px-2.5 text-[11px] font-semibold transition-colors ${
-              showOriginCalib
-                ? "border-bim-brand bg-bim-brandSoft text-bim-brandDark"
-                : "border-bim-lineStrong bg-bim-surface text-bim-ink2 hover:border-bim-brand hover:bg-bim-surfaceAlt"
-            }`}
-          >
-            <Compass className="h-3.5 w-3.5 shrink-0" strokeWidth={1.9} />
-            <span>Origin</span>
-          </button>
-          <button
-            type="button"
-            onClick={handleExportBimfrag}
-            className="inline-flex h-7 cursor-pointer items-center gap-1 rounded-md border border-bim-lineStrong bg-bim-surface px-2.5 text-[11px] font-semibold text-bim-ink2 transition-colors hover:border-bim-brand hover:bg-bim-surfaceAlt hover:text-bim-brandDark"
-          >
-            <Database className="h-3.5 w-3.5 shrink-0" strokeWidth={1.9} />
-            <span>Index</span>
-          </button>
+          <RichTooltip layout="contents" title={isTH ? "ดัชนีชิ้นงาน" : "Element index"}
+            description={isTH ? "แสดงหรือซ่อนดัชนีชิ้นงานของโมเดล" : "Show or hide the model element index."}
+            hint={isTH ? "กด Enter เมื่อโฟกัสปุ่ม" : "Press Enter when the button is focused."}>
+            <button
+              type="button"
+              onClick={() => setShowOriginCalib(!showOriginCalib)}
+              className={`inline-flex h-7 cursor-pointer items-center gap-1 rounded-md border px-2.5 text-[11px] font-semibold transition-colors ${
+                showOriginCalib
+                  ? "border-bim-brand bg-bim-brandSoft text-bim-brandDark"
+                  : "border-bim-lineStrong bg-bim-surface text-bim-ink2 hover:border-bim-brand hover:bg-bim-surfaceAlt"
+              }`}
+            >
+              <Compass className="h-3.5 w-3.5 shrink-0" strokeWidth={1.9} />
+              <span>Origin</span>
+            </button>
+          </RichTooltip>
+          <RichTooltip layout="contents" title={isTH ? "ส่งออก .bimfrag" : "Export .bimfrag"}
+            description={isTH ? "ดาวน์โหลดโมเดลปัจจุบันเป็นไฟล์ .bimfrag" : "Download the current model as a .bimfrag file."}
+            hint={isTH ? "กด Enter เมื่อโฟกัสปุ่ม" : "Press Enter when the button is focused."}>
+            <button
+              type="button"
+              onClick={handleExportBimfrag}
+              className="inline-flex h-7 cursor-pointer items-center gap-1 rounded-md border border-bim-lineStrong bg-bim-surface px-2.5 text-[11px] font-semibold text-bim-ink2 transition-colors hover:border-bim-brand hover:bg-bim-surfaceAlt hover:text-bim-brandDark"
+            >
+              <Database className="h-3.5 w-3.5 shrink-0" strokeWidth={1.9} />
+              <span>Index</span>
+            </button>
+          </RichTooltip>
         </div>
       </div>
 
@@ -3645,13 +3683,17 @@ export default function TrackAViewport({
               />
             </label>
           ))}
-          <button
-            type="button"
-            onClick={() => onChangeOriginOffset(DEFAULT_ORIGIN_OFFSET)}
-            className="h-6 rounded border border-bim-lineStrong bg-white px-2 text-[10.5px] font-semibold"
-          >
-            Reset
-          </button>
+          <RichTooltip layout="contents" title={isTH ? "รีเซ็ตจุดกำเนิด" : "Reset origin"}
+            description={isTH ? "คืนค่าออฟเซ็ตจุดกำเนิดเป็นค่าเริ่มต้น" : "Restore the default origin offset."}
+            hint={isTH ? "กด Enter เมื่อโฟกัสปุ่ม" : "Press Enter when the button is focused."}>
+            <button
+              type="button"
+              onClick={() => onChangeOriginOffset(DEFAULT_ORIGIN_OFFSET)}
+              className="h-6 rounded border border-bim-lineStrong bg-white px-2 text-[10.5px] font-semibold"
+            >
+              Reset
+            </button>
+          </RichTooltip>
         </div>
       )}
 
@@ -3948,19 +3990,7 @@ export default function TrackAViewport({
                     aria-hidden="true"
                     className="inline-flex h-3 w-3 shrink-0 items-center justify-center"
                   >
-                    <svg
-                      width="11"
-                      height="11"
-                      viewBox="0 0 24 24"
-                      fill="none"
-                      stroke="currentColor"
-                      strokeWidth="2.8"
-                      strokeLinecap="round"
-                      strokeLinejoin="round"
-                    >
-                      <line x1="4" y1="12" x2="20" y2="12" />
-                      <polyline points="14 6 20 12 14 18" />
-                    </svg>
+                    <ArrowRight size={12} strokeWidth={2} aria-hidden />
                   </span>
                   <span className="font-mono leading-none">{faceShort}</span>
                 </button>
@@ -4045,16 +4075,20 @@ export default function TrackAViewport({
                   : "Upload an .ifc model for this building to inspect 3D geometry alongside BIM Issue pins."}
               </p>
               {allowManageModels && (
-                <button
-                  type="button"
-                  onClick={() =>
-                    setModelModalState({ open: true, mode: "add", targetId: null })
-                  }
-                  className="mt-3 inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-md bg-bim-brand px-4 text-xs font-semibold text-white transition-colors hover:bg-bim-brandDark focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-bim-brand/40"
-                >
-                  <Upload className="h-3.5 w-3.5" strokeWidth={2} />
-                  <span>{isTH ? "+ เพิ่มโมเดล .ifc" : "+ Add .ifc Model"}</span>
-                </button>
+                <RichTooltip layout="contents" title={isTH ? "เพิ่มโมเดล 3D" : "Add 3D model"}
+                  description={isTH ? "เลือกไฟล์โมเดลที่จะเปิดในอาคารนี้" : "Choose a model file to open in this building."}
+                  hint={isTH ? "กด Enter เมื่อโฟกัสปุ่ม" : "Press Enter when the button is focused."}>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setModelModalState({ open: true, mode: "add", targetId: null })
+                    }
+                    className="mt-3 inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-md bg-bim-brand px-4 text-xs font-semibold text-white transition-colors hover:bg-bim-brandDark focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-bim-brand/40"
+                  >
+                    <Upload className="h-3.5 w-3.5" strokeWidth={2} />
+                    <span>{isTH ? "+ เพิ่มโมเดล .ifc" : "+ Add .ifc Model"}</span>
+                  </button>
+                </RichTooltip>
               )}
             </div>
           </div>
@@ -4077,177 +4111,213 @@ export default function TrackAViewport({
                 : isTH ? "มุมมอง 3D (Navisworks)" : "3D Viewport (Navisworks)"}
             </div>
 
-            <button
-              type="button"
-              role="menuitem"
-              disabled={!contextMenu.focusPoint && !contextMenu.targetElementKey}
-              onClick={() => {
-                handleFocusElement(contextMenu.targetElementKey, contextMenu.focusPoint);
-                setContextMenu(null);
-              }}
-              className="flex w-full items-center justify-between px-3 py-1.5 text-left font-medium hover:bg-bim-brandSoft hover:text-bim-brandDark disabled:cursor-not-allowed disabled:text-bim-ink3 disabled:hover:bg-transparent"
-            >
-              <span><Crosshair size={14} strokeWidth={1.85} className="inline-block shrink-0 align-[-0.125em]" aria-hidden /> {isTH ? "ซูมไปที่ชิ้นงานที่เลือก" : "Focus on Selected"}</span>
-            </button>
+            <RichTooltip layout="contents" title={isTH ? "โฟกัสชิ้นงานที่เลือก" : "Focus selected element"}
+              description={isTH ? "เลื่อนกล้อง 3D ไปยังชิ้นงานที่เลือก" : "Move the 3D camera to the selected element."}
+              hint={isTH ? "กด Enter เมื่อโฟกัสปุ่ม" : "Press Enter when the button is focused."}>
+              <button
+                type="button"
+                role="menuitem"
+                disabled={!contextMenu.focusPoint && !contextMenu.targetElementKey}
+                onClick={() => {
+                  handleFocusElement(contextMenu.targetElementKey, contextMenu.focusPoint);
+                  setContextMenu(null);
+                }}
+                className="flex w-full items-center justify-between px-3 py-1.5 text-left font-medium hover:bg-bim-brandSoft hover:text-bim-brandDark disabled:cursor-not-allowed disabled:text-bim-ink3 disabled:hover:bg-transparent"
+              >
+                <span className="inline-flex items-center gap-1.5"><Crosshair size={14} strokeWidth={1.85} className="inline-block shrink-0 align-[-0.125em]" aria-hidden /> {isTH ? "ซูมไปที่ชิ้นงานที่เลือก" : "Focus on Selected"}</span>
+              </button>
+            </RichTooltip>
 
-            <button
-              type="button"
-              role="menuitem"
-              disabled={!contextMenu.targetElementKey}
-              onClick={() => handleHideElement(contextMenu.targetElementKey)}
-              className="flex w-full items-center justify-between px-3 py-1.5 text-left font-medium hover:bg-bim-brandSoft hover:text-bim-brandDark disabled:cursor-not-allowed disabled:text-bim-ink3 disabled:hover:bg-transparent"
-            >
-              <span><EyeOff size={14} strokeWidth={1.85} className="inline-block shrink-0 align-[-0.125em]" aria-hidden /> {isTH ? "ซ่อนชิ้นงานนี้" : "Hide Selected Element"}</span>
-            </button>
+            <RichTooltip layout="contents" title={isTH ? "ซ่อนชิ้นงานที่เลือก" : "Hide selected element"}
+              description={isTH ? "ซ่อนชิ้นงานที่เลือกชั่วคราว" : "Temporarily hide the selected element."}
+              hint={isTH ? "กด Enter เมื่อโฟกัสปุ่ม" : "Press Enter when the button is focused."}>
+              <button
+                type="button"
+                role="menuitem"
+                disabled={!contextMenu.targetElementKey}
+                onClick={() => handleHideElement(contextMenu.targetElementKey)}
+                className="flex w-full items-center justify-between px-3 py-1.5 text-left font-medium hover:bg-bim-brandSoft hover:text-bim-brandDark disabled:cursor-not-allowed disabled:text-bim-ink3 disabled:hover:bg-transparent"
+              >
+                <span className="inline-flex items-center gap-1.5"><EyeOff size={14} strokeWidth={1.85} className="inline-block shrink-0 align-[-0.125em]" aria-hidden /> {isTH ? "ซ่อนชิ้นงานนี้" : "Hide Selected Element"}</span>
+              </button>
+            </RichTooltip>
 
-            <button
-              type="button"
-              role="menuitem"
-              onClick={() => {
-                setHighlightClashOn((v) => !v);
-                setContextMenu(null);
-              }}
-              className={`flex w-full items-center justify-between px-3 py-1.5 text-left font-medium hover:bg-bim-brandSoft hover:text-bim-brandDark ${
-                highlightClashOn ? "bg-bim-brandSoft/60 text-bim-brandDark" : ""
-              }`}
-            >
-              <span><Layers size={14} strokeWidth={1.85} className="inline-block shrink-0 align-[-0.125em]" aria-hidden /> {isTH ? "ไฮไลต์ Side A / B" : "Clash Highlight (Side A/B)"}</span>
-              <span className="font-mono text-[10px] text-bim-ink3">H</span>
-            </button>
+            <RichTooltip layout="contents" title={isTH ? "ไฮไลต์คู่ชน" : "Clash highlight"}
+              description={isTH ? "สลับการเน้นชิ้นงานทั้งสองฝั่งของคู่ชน" : "Toggle the highlights on the two sides of the clash."}
+              hint={isTH ? "คีย์ลัด H" : "Shortcut: H."}>
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  setHighlightClashOn((v) => !v);
+                  setContextMenu(null);
+                }}
+                className={`flex w-full items-center justify-between px-3 py-1.5 text-left font-medium hover:bg-bim-brandSoft hover:text-bim-brandDark ${
+                  highlightClashOn ? "bg-bim-brandSoft/60 text-bim-brandDark" : ""
+                }`}
+              >
+                <span className="inline-flex items-center gap-1.5"><Layers size={14} strokeWidth={1.85} className="inline-block shrink-0 align-[-0.125em]" aria-hidden /> {isTH ? "ไฮไลต์ Side A / B" : "Clash Highlight (Side A/B)"}</span>
+                <span className="font-mono text-[10px] text-bim-ink3">H</span>
+              </button>
+            </RichTooltip>
 
-            <button
-              type="button"
-              role="menuitem"
-              onClick={() => {
-                setIsolateMode((m) => (m === "off" ? "dim" : "off"));
-                setContextMenu(null);
-              }}
-              className={`flex w-full items-center justify-between px-3 py-1.5 text-left font-medium hover:bg-bim-brandSoft hover:text-bim-brandDark ${
-                isolateOn ? "bg-bim-brandSoft/60 text-bim-brandDark" : ""
-              }`}
-            >
-              <span>
-                <Crosshair size={14} strokeWidth={1.85} className="inline-block shrink-0 align-[-0.125em]" aria-hidden />{" "}
-                {isolateOn
-                  ? isTH
-                    ? "ยกเลิก Isolate"
-                    : "Exit Isolate"
-                  : isTH
-                  ? "Isolate / ซ่อนชิ้นอื่น"
-                  : "Isolate / Hide Unselected"}
-              </span>
-              <span className="font-mono text-[10px] text-bim-ink3">I</span>
-            </button>
+            <RichTooltip layout="contents" title={isTH ? "แยกชิ้นงาน" : "Isolate"}
+              description={isTH ? "สลับระหว่างมุมมองแยกชิ้นงานกับมุมมองปกติ" : "Switch between isolated and normal view."}
+              hint={isTH ? "คีย์ลัด I" : "Shortcut: I."}>
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  setIsolateMode((m) => (m === "off" ? "dim" : "off"));
+                  setContextMenu(null);
+                }}
+                className={`flex w-full items-center justify-between px-3 py-1.5 text-left font-medium hover:bg-bim-brandSoft hover:text-bim-brandDark ${
+                  isolateOn ? "bg-bim-brandSoft/60 text-bim-brandDark" : ""
+                }`}
+              >
+                <span className="inline-flex items-center gap-1.5">
+                  <Crosshair size={14} strokeWidth={1.85} className="inline-block shrink-0 align-[-0.125em]" aria-hidden />{" "}
+                  {isolateOn
+                    ? isTH
+                      ? "ยกเลิก Isolate"
+                      : "Exit Isolate"
+                    : isTH
+                    ? "Isolate / ซ่อนชิ้นอื่น"
+                    : "Isolate / Hide Unselected"}
+                </span>
+                <span className="font-mono text-[10px] text-bim-ink3">I</span>
+              </button>
+            </RichTooltip>
 
-            <button
-              type="button"
-              role="menuitem"
-              onClick={() => {
-                if (sectionBoxOn) {
-                  activateSectionBox("off");
-                } else {
-                  const pt =
-                    contextMenu.targetElementKey && contextMenu.focusPoint
-                      ? {
-                          x: contextMenu.focusPoint.x,
-                          y: contextMenu.focusPoint.y,
-                          z: contextMenu.focusPoint.z,
-                        }
-                      : null;
-                  activateSectionBox("3m", { preferPoint: pt });
-                }
-                setContextMenu(null);
-              }}
-              className={`flex w-full items-center justify-between px-3 py-1.5 text-left font-medium hover:bg-bim-brandSoft hover:text-bim-brandDark ${
-                sectionBoxOn ? "bg-bim-brandSoft/60 text-bim-brandDark" : ""
-              }`}
-            >
-              <span>
-                <Scissors size={14} strokeWidth={1.85} className="inline-block shrink-0 align-[-0.125em]" aria-hidden />{" "}
-                {sectionBoxOn
-                  ? isTH
-                    ? "ปิด Section Box"
-                    : "Disable Section Box"
-                  : isTH
-                  ? "ตัด Section Box ±3m"
-                  : "Section Box ±3m"}
-              </span>
-              <span className="font-mono text-[10px] text-bim-ink3">B</span>
-            </button>
-
-            <button
-              type="button"
-              role="menuitem"
-              onClick={() => {
-                setMeasureOn((v) => {
-                  if (v && measureGroupRef.current) {
-                    measureGroupRef.current.clear();
-                    setMeasurePts([]);
-                    setMeasureDistM(null);
+            <RichTooltip layout="contents" title={isTH ? "กล่องตัด" : "Section Box"}
+              description={isTH ? "สลับกล่องตัดรอบประเด็น" : "Toggle the section box around the issue."}
+              hint={isTH ? "คีย์ลัด B" : "Shortcut: B."}>
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  if (sectionBoxOn) {
+                    activateSectionBox("off");
+                  } else {
+                    const pt =
+                      contextMenu.targetElementKey && contextMenu.focusPoint
+                        ? {
+                            x: contextMenu.focusPoint.x,
+                            y: contextMenu.focusPoint.y,
+                            z: contextMenu.focusPoint.z,
+                          }
+                        : null;
+                    activateSectionBox("3m", { preferPoint: pt });
                   }
-                  return !v;
-                });
-                setContextMenu(null);
-              }}
-              className={`flex w-full items-center justify-between px-3 py-1.5 text-left font-medium hover:bg-bim-brandSoft hover:text-bim-brandDark ${
-                measureOn ? "bg-bim-warnSoft text-bim-warn" : ""
-              }`}
-            >
-              <span>
-                <Ruler size={14} strokeWidth={1.85} className="inline-block shrink-0 align-[-0.125em]" aria-hidden />{" "}
-                {measureOn
-                  ? isTH
-                    ? "ปิดเครื่องมือวัดระยะ"
-                    : "Exit Measure"
-                  : isTH
-                  ? "วัดระยะ 2 จุด"
-                  : "Measure 2 Points"}
-              </span>
-              <span className="font-mono text-[10px] text-bim-ink3">M</span>
-            </button>
+                  setContextMenu(null);
+                }}
+                className={`flex w-full items-center justify-between px-3 py-1.5 text-left font-medium hover:bg-bim-brandSoft hover:text-bim-brandDark ${
+                  sectionBoxOn ? "bg-bim-brandSoft/60 text-bim-brandDark" : ""
+                }`}
+              >
+                <span className="inline-flex items-center gap-1.5">
+                  <Scissors size={14} strokeWidth={1.85} className="inline-block shrink-0 align-[-0.125em]" aria-hidden />{" "}
+                  {sectionBoxOn
+                    ? isTH
+                      ? "ปิด Section Box"
+                      : "Disable Section Box"
+                    : isTH
+                    ? "ตัด Section Box ±3m"
+                    : "Section Box ±3m"}
+                </span>
+                <span className="font-mono text-[10px] text-bim-ink3">B</span>
+              </button>
+            </RichTooltip>
+
+            <RichTooltip layout="contents" title={isTH ? "วัดระยะ" : "Measure"}
+              description={isTH ? "สลับเครื่องมือวัดระยะระหว่างสองจุด" : "Toggle the point-to-point measuring tool."}
+              hint={isTH ? "คีย์ลัด M" : "Shortcut: M."}>
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  setMeasureOn((v) => {
+                    if (v && measureGroupRef.current) {
+                      measureGroupRef.current.clear();
+                      setMeasurePts([]);
+                      setMeasureDistM(null);
+                    }
+                    return !v;
+                  });
+                  setContextMenu(null);
+                }}
+                className={`flex w-full items-center justify-between px-3 py-1.5 text-left font-medium hover:bg-bim-brandSoft hover:text-bim-brandDark ${
+                  measureOn ? "bg-bim-warnSoft text-bim-warn" : ""
+                }`}
+              >
+                <span className="inline-flex items-center gap-1.5">
+                  <Ruler size={14} strokeWidth={1.85} className="inline-block shrink-0 align-[-0.125em]" aria-hidden />{" "}
+                  {measureOn
+                    ? isTH
+                      ? "ปิดเครื่องมือวัดระยะ"
+                      : "Exit Measure"
+                    : isTH
+                    ? "วัดระยะ 2 จุด"
+                    : "Measure 2 Points"}
+                </span>
+                <span className="font-mono text-[10px] text-bim-ink3">M</span>
+              </button>
+            </RichTooltip>
 
             <div className="my-1 border-t border-bim-line" />
 
-            <button
-              type="button"
-              role="menuitem"
-              onClick={() => {
-                handleZoomExtents();
-                setContextMenu(null);
-              }}
-              className="flex w-full items-center justify-between px-3 py-1.5 text-left font-medium hover:bg-bim-brandSoft hover:text-bim-brandDark"
-            >
-              <span><Maximize2 size={14} strokeWidth={1.85} className="inline-block shrink-0 align-[-0.125em]" aria-hidden /> {isTH ? "ซูมเต็มโมเดล" : "Zoom All"}</span>
-              <span className="font-mono text-[10px] text-bim-ink3">Home</span>
-            </button>
+            <RichTooltip layout="contents" title={isTH ? "ซูมเต็มโมเดล" : "Zoom all"}
+              description={isTH ? "จัดโมเดลให้พอดีกับมุมมองปัจจุบัน" : "Fit the model into the current viewport."}
+              hint={isTH ? "คีย์ลัด Home" : "Shortcut: Home."}>
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  handleZoomExtents();
+                  setContextMenu(null);
+                }}
+                className="flex w-full items-center justify-between px-3 py-1.5 text-left font-medium hover:bg-bim-brandSoft hover:text-bim-brandDark"
+              >
+                <span className="inline-flex items-center gap-1.5"><Maximize2 size={14} strokeWidth={1.85} className="inline-block shrink-0 align-[-0.125em]" aria-hidden /> {isTH ? "ซูมเต็มโมเดล" : "Zoom All"}</span>
+                <span className="font-mono text-[10px] text-bim-ink3">Home</span>
+              </button>
+            </RichTooltip>
 
-            <button
-              type="button"
-              role="menuitem"
-              onClick={handleResetView}
-              className="flex w-full items-center justify-between px-3 py-1.5 text-left font-medium hover:bg-bim-brandSoft hover:text-bim-brandDark"
-            >
-              <span>
-                ↺ {isTH ? "แสดงทั้งหมด / รีเซ็ตมุมมอง" : "Unhide All / Reset View"}
-                {hiddenElementKeys.length > 0 ? ` (${hiddenElementKeys.length})` : ""}
-              </span>
-              <span className="font-mono text-[10px] text-bim-ink3">Esc</span>
-            </button>
+            <RichTooltip layout="contents" title={isTH ? "แสดงชิ้นงานที่ซ่อน" : "Show hidden elements"}
+              description={isTH ? "แสดงชิ้นงานที่ซ่อนไว้ในมุมมองนี้" : "Restore elements hidden in this view."}
+              hint={isTH ? "คีย์ลัด Esc" : "Shortcut: Esc."}>
+              <button
+                type="button"
+                role="menuitem"
+                onClick={handleResetView}
+                className="flex w-full items-center justify-between px-3 py-1.5 text-left font-medium hover:bg-bim-brandSoft hover:text-bim-brandDark"
+              >
+                <span>
+                  ↺ {isTH ? "แสดงทั้งหมด / รีเซ็ตมุมมอง" : "Unhide All / Reset View"}
+                  {hiddenElementKeys.length > 0 ? ` (${hiddenElementKeys.length})` : ""}
+                </span>
+                <span className="font-mono text-[10px] text-bim-ink3">Esc</span>
+              </button>
+            </RichTooltip>
 
             {!isReadOnly && (canCaptureAfter ?? true) && selectedIssue && (
               <>
                 <div className="my-1 border-t border-bim-line" />
-                <button
-                  type="button"
-                  role="menuitem"
-                  onClick={() => {
-                    setContextMenu(null);
-                    handleCaptureSnapshot();
-                  }}
-                  className="flex w-full items-center justify-between px-3 py-1.5 text-left font-semibold text-bim-brandDark hover:bg-bim-brandSoft"
-                >
-                  <span><Camera size={14} strokeWidth={1.85} className="inline-block shrink-0 align-[-0.125em]" aria-hidden /> {isTH ? "แคปเป็นภาพ After" : "Capture as After Photo"}</span>
-                </button>
+                <RichTooltip layout="contents" title={isTH ? "บันทึกภาพ After" : "Capture After image"}
+                  description={isTH ? "บันทึกภาพมุมมอง 3D ปัจจุบันสำหรับประเด็นนี้" : "Capture the current 3D view for the issue."}
+                  hint={isTH ? "กด Enter เมื่อโฟกัสปุ่ม" : "Press Enter when the button is focused."}>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setContextMenu(null);
+                      handleCaptureSnapshot();
+                    }}
+                    className="flex w-full items-center justify-between px-3 py-1.5 text-left font-semibold text-bim-brandDark hover:bg-bim-brandSoft"
+                  >
+                    <span className="inline-flex items-center gap-1.5"><Camera size={14} strokeWidth={1.85} className="inline-block shrink-0 align-[-0.125em]" aria-hidden /> {isTH ? "แคปเป็นภาพ After" : "Capture as After Photo"}</span>
+                  </button>
+                </RichTooltip>
               </>
             )}
           </div>

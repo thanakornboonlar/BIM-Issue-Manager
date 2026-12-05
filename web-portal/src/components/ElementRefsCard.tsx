@@ -118,6 +118,7 @@ export function ElementRefsCard({ lang, issueKey, elementRefs, onFocusElement }:
                   ? `${grp.elementIds.length} Element ในโมเดลนี้ — คลิกเพื่อขยายและกรองเฉพาะโมเดลนี้`
                   : `${grp.elementIds.length} element(s) — click to expand & scope to this model`
               }
+              hint={isTH ? "เลือกโมเดลเพื่อดูรหัสชิ้นงาน" : "Select a model to see its element IDs."}
             >
               <button
                 type="button"
@@ -133,18 +134,22 @@ export function ElementRefsCard({ lang, issueKey, elementRefs, onFocusElement }:
             </RichTooltip>
           ))}
           {groups.length > MAX_MODEL_CHIPS && (
-            <button
-              type="button"
-              onClick={() => setExpanded(true)}
-              aria-label={
-                isTH
-                  ? `แสดงอีก ${groups.length - MAX_MODEL_CHIPS} โมเดล`
-                  : `Show ${groups.length - MAX_MODEL_CHIPS} more model(s)`
-              }
-              className="inline-flex shrink-0 cursor-pointer items-center rounded-full border border-dashed border-bim-lineStrong bg-bim-surface px-1.5 py-0.5 text-[9.5px] font-bold tabular-nums text-bim-ink3 transition-colors duration-150 hover:border-bim-brand hover:text-bim-brandDark focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-bim-brand/40"
-            >
-              +{groups.length - MAX_MODEL_CHIPS}
-            </button>
+            <RichTooltip layout="contents" title={isTH ? "ดูโมเดลเพิ่มเติม" : "More models"}
+              description={isTH ? "ขยายรายการโมเดลอ้างอิง" : "Expand the list of model references."}
+              hint={isTH ? "กด Enter เมื่อโฟกัสปุ่ม" : "Press Enter when the button is focused."}>
+              <button
+                type="button"
+                onClick={() => setExpanded(true)}
+                aria-label={
+                  isTH
+                    ? `แสดงอีก ${groups.length - MAX_MODEL_CHIPS} โมเดล`
+                    : `Show ${groups.length - MAX_MODEL_CHIPS} more model(s)`
+                }
+                className="inline-flex shrink-0 cursor-pointer items-center rounded-full border border-dashed border-bim-lineStrong bg-bim-surface px-1.5 py-0.5 text-[9.5px] font-bold tabular-nums text-bim-ink3 transition-colors duration-150 hover:border-bim-brand hover:text-bim-brandDark focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-bim-brand/40"
+              >
+                +{groups.length - MAX_MODEL_CHIPS}
+              </button>
+            </RichTooltip>
           )}
         </span>
 
@@ -190,6 +195,7 @@ export function ElementRefsCard({ lang, issueKey, elementRefs, onFocusElement }:
               ? `${groups.length} โมเดล · ${totalCount} ID — คลิกชิปโมเดลเพื่อกรองเฉพาะโมเดล`
               : `${groups.length} model(s) · ${totalCount} ID(s) — click a model chip to scope`
           }
+          hint={isTH ? "ดูรายการแยกตามโมเดลเพื่อค้นหาชิ้นงาน" : "Group references by model to find an element."}
         >
           <button
             type="button"
@@ -228,13 +234,17 @@ export function ElementRefsCard({ lang, issueKey, elementRefs, onFocusElement }:
                 className="h-7 w-full rounded border border-bim-lineStrong bg-bim-surfaceAlt pl-6 pr-14 text-[11px] text-bim-ink placeholder:text-bim-ink3 focus:border-bim-brand focus:bg-bim-surface focus:outline-none focus-visible:ring-2 focus-visible:ring-bim-brand/40"
               />
               {search && (
-                <button
-                  type="button"
-                  onClick={() => setSearch("")}
-                  className="absolute right-1 top-1/2 h-5 -translate-y-1/2 cursor-pointer rounded px-1.5 text-[9.5px] font-bold text-bim-ink3 transition-colors duration-150 hover:bg-bim-surfaceAlt hover:text-bim-brandDark focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-bim-brand/40"
-                >
-                  {isTH ? "ล้าง" : "Clear"}
-                </button>
+                <RichTooltip layout="contents" title={isTH ? "ล้างคำค้นชิ้นงาน" : "Clear element search"}
+                  description={isTH ? "แสดงโมเดลและชิ้นงานอ้างอิงทั้งหมดอีกครั้ง" : "Show all model and element references again."}
+                  hint={isTH ? "กด Enter เมื่อโฟกัสปุ่ม" : "Press Enter when the button is focused."}>
+                  <button
+                    type="button"
+                    onClick={() => setSearch("")}
+                    className="absolute right-1 top-1/2 h-5 -translate-y-1/2 cursor-pointer rounded px-1.5 text-[9.5px] font-bold text-bim-ink3 transition-colors duration-150 hover:bg-bim-surfaceAlt hover:text-bim-brandDark focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-bim-brand/40"
+                  >
+                    {isTH ? "ล้าง" : "Clear"}
+                  </button>
+                </RichTooltip>
               )}
             </div>
           )}
@@ -263,6 +273,7 @@ export function ElementRefsCard({ lang, issueKey, elementRefs, onFocusElement }:
                       align="right"
                       title={isTH ? "คัดลอก ID ของโมเดลนี้" : "Copy this model's IDs"}
                       description={`${grp.elementIds.length} ID · ${grp.model}`}
+                      hint={isTH ? "วางรหัสในหน้าต่าง Select by ID ของ Revit" : "Paste these IDs into Revit’s Select by ID dialog."}
                     >
                       <button
                         type="button"
@@ -301,6 +312,7 @@ export function ElementRefsCard({ lang, issueKey, elementRefs, onFocusElement }:
                               ? `คลิกเพื่อซูมใน 3D + คัดลอก ID (${grp.model})`
                               : `Click to focus in 3D & copy (${grp.model})`
                           }
+                          hint={isTH ? "ระบบจะคัดลอกรหัสชิ้นงานไปยังคลิปบอร์ดด้วย" : "The element ID is also copied to the clipboard."}
                         >
                           <button
                             type="button"

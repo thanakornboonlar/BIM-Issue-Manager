@@ -1,5 +1,6 @@
 "use client";
 
+import { RichTooltip } from "@/components/ui/RichTooltip";
 import React, { useEffect, useState } from "react";
 import { sanitizeReturnPath } from "@/lib/portal-routes";
 import {
@@ -9,7 +10,7 @@ import {
   Link2,
   Mail,
   ShieldCheck,
-  X,
+  X, Globe, Grid2X2,
 } from "lucide-react";
 import {
   DEFAULT_LOCAL_PREVIEW_PERSONAS,
@@ -303,13 +304,17 @@ export function AuthSignInScreen({
             <span className="mr-1 inline-block size-1.5 rounded-full bg-current align-middle" aria-hidden />
             {supabaseReady ? "Supabase Auth Live" : "Local Preview Mode"}
           </span>
-          <button
-            type="button"
-            onClick={onToggleLang}
-            className="h-8 cursor-pointer rounded-md border border-bim-lineStrong bg-bim-surface px-2.5 text-xs font-bold text-bim-ink hover:bg-bim-surfaceAlt"
-          >
-            {isTH ? "TH / EN" : "EN / TH"}
-          </button>
+          <RichTooltip layout="contents" title={isTH ? "สลับภาษา" : "Change language"}
+            description={isTH ? "สลับการแสดงผลระหว่างภาษาไทยและอังกฤษ" : "Switch between Thai and English."}
+            hint={isTH ? "กด Enter เมื่อโฟกัสปุ่ม" : "Press Enter when the button is focused."}>
+            <button
+              type="button"
+              onClick={onToggleLang}
+              className="h-8 cursor-pointer rounded-md border border-bim-lineStrong bg-bim-surface px-2.5 text-xs font-bold text-bim-ink hover:bg-bim-surfaceAlt"
+            >
+              {isTH ? "TH / EN" : "EN / TH"}
+            </button>
+          </RichTooltip>
         </div>
       </header>
 
@@ -439,26 +444,30 @@ export function AuthSignInScreen({
                       className="h-9 w-full rounded-md border border-bim-lineStrong bg-bim-surface pl-8 pr-3 text-xs text-bim-ink focus:border-bim-brand focus:outline-none"
                     />
                   </div>
-                  <button
-                    type="submit"
-                    disabled={busyProvider !== null}
-                    className="inline-flex h-9 shrink-0 cursor-pointer items-center gap-1.5 rounded-md bg-bim-brand px-3.5 text-xs font-bold text-white transition hover:bg-bim-brandDark disabled:opacity-60"
-                  >
-                    <span>
-                      {busyProvider === "email"
-                        ? isTH
-                          ? "กำลังส่ง..."
-                          : "Sending..."
-                        : supabaseReady
-                        ? isTH
-                          ? "ส่งรหัส OTP"
-                          : "Send Code"
-                        : isTH
-                        ? "เข้าสู่ระบบ"
-                        : "Sign In"}
-                    </span>
-                    <ArrowRight className="h-3.5 w-3.5" />
-                  </button>
+                  <RichTooltip layout="contents" title={isTH ? "ส่งรหัสเข้าสู่ระบบ" : "Send sign-in code"}
+                    description={isTH ? "ส่งรหัสไปยังอีเมลที่กรอกไว้" : "Send an email code to the address entered above."}
+                    hint={isTH ? "กด Enter เมื่อโฟกัสปุ่ม" : "Press Enter when the button is focused."}>
+                    <button
+                      type="submit"
+                      disabled={busyProvider !== null}
+                      className="inline-flex h-9 shrink-0 cursor-pointer items-center gap-1.5 rounded-md bg-bim-brand px-3.5 text-xs font-bold text-white transition hover:bg-bim-brandDark disabled:opacity-60"
+                    >
+                      <span>
+                        {busyProvider === "email"
+                          ? isTH
+                            ? "กำลังส่ง..."
+                            : "Sending..."
+                          : supabaseReady
+                          ? isTH
+                            ? "ส่งรหัส OTP"
+                            : "Send Code"
+                          : isTH
+                          ? "เข้าสู่ระบบ"
+                          : "Sign In"}
+                      </span>
+                      <ArrowRight className="h-3.5 w-3.5" />
+                    </button>
+                  </RichTooltip>
                 </div>
               </form>
             ) : (
@@ -468,17 +477,21 @@ export function AuthSignInScreen({
                     {isTH ? `กรอกรหัส 6 หลักที่ส่งไปยัง` : `Enter 6-digit code sent to`}{" "}
                     <span className="font-mono text-bim-brandDark">{otpSentToEmail}</span>
                   </span>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setOtpSentToEmail(null);
-                      setOtpCode("");
-                      setInfoMsg(null);
-                    }}
-                    className="cursor-pointer text-[11px] font-semibold text-bim-brand hover:underline"
-                  >
-                    {isTH ? "เปลี่ยนอีเมล" : "Change"}
-                  </button>
+                  <RichTooltip layout="contents" title={isTH ? "เปลี่ยนอีเมล" : "Change email"}
+                    description={isTH ? "กลับไปยังช่องอีเมลเพื่อใช้ที่อยู่อื่น" : "Return to the email field to use a different address."}
+                    hint={isTH ? "กด Enter เมื่อโฟกัสปุ่ม" : "Press Enter when the button is focused."}>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setOtpSentToEmail(null);
+                        setOtpCode("");
+                        setInfoMsg(null);
+                      }}
+                      className="cursor-pointer text-[11px] font-semibold text-bim-brand hover:underline"
+                    >
+                      {isTH ? "เปลี่ยนอีเมล" : "Change"}
+                    </button>
+                  </RichTooltip>
                 </div>
                 <div className="flex gap-2">
                   <div className="relative flex-1">
@@ -494,29 +507,37 @@ export function AuthSignInScreen({
                       className="h-9 w-full rounded-md border border-bim-lineStrong bg-bim-surface pl-8 pr-3 font-mono text-sm font-bold tracking-[0.25em] text-bim-ink focus:border-bim-brand focus:outline-none"
                     />
                   </div>
-                  <button
-                    type="submit"
-                    disabled={busyProvider !== null}
-                    className="inline-flex h-9 shrink-0 cursor-pointer items-center gap-1.5 rounded-md bg-bim-brand px-4 text-xs font-bold text-white transition hover:bg-bim-brandDark disabled:opacity-60"
-                  >
-                    {busyProvider === "email"
-                      ? isTH
-                        ? "กำลังตรวจ..."
-                        : "Verifying..."
-                      : isTH
-                      ? "ยืนยัน OTP"
-                      : "Verify Code"}
-                  </button>
+                  <RichTooltip layout="contents" title={isTH ? "ยืนยันรหัส" : "Verify code"}
+                    description={isTH ? "ตรวจรหัสจากอีเมลเพื่อเข้าสู่ระบบ" : "Verify the email code and finish signing in."}
+                    hint={isTH ? "กด Enter เมื่อโฟกัสปุ่ม" : "Press Enter when the button is focused."}>
+                    <button
+                      type="submit"
+                      disabled={busyProvider !== null}
+                      className="inline-flex h-9 shrink-0 cursor-pointer items-center gap-1.5 rounded-md bg-bim-brand px-4 text-xs font-bold text-white transition hover:bg-bim-brandDark disabled:opacity-60"
+                    >
+                      {busyProvider === "email"
+                        ? isTH
+                          ? "กำลังตรวจ..."
+                          : "Verifying..."
+                        : isTH
+                        ? "ยืนยัน OTP"
+                        : "Verify Code"}
+                    </button>
+                  </RichTooltip>
                 </div>
                 <div className="flex justify-end">
-                  <button
-                    type="button"
-                    disabled={busyProvider !== null}
-                    onClick={(e) => void handleSendOtp(e)}
-                    className="cursor-pointer text-[11px] font-semibold text-bim-ink2 hover:text-bim-brand"
-                  >
-                    {isTH ? "ส่งรหัสใหม่อีกครั้ง" : "Resend code"}
-                  </button>
+                  <RichTooltip layout="contents" title={isTH ? "ส่งรหัสอีกครั้ง" : "Resend code"}
+                    description={isTH ? "ขอรหัสเข้าสู่ระบบใหม่ที่อีเมลเดิม" : "Request another sign-in code at the same email address."}
+                    hint={isTH ? "กด Enter เมื่อโฟกัสปุ่ม" : "Press Enter when the button is focused."}>
+                    <button
+                      type="button"
+                      disabled={busyProvider !== null}
+                      onClick={(e) => void handleSendOtp(e)}
+                      className="cursor-pointer text-[11px] font-semibold text-bim-ink2 hover:text-bim-brand"
+                    >
+                      {isTH ? "ส่งรหัสใหม่อีกครั้ง" : "Resend code"}
+                    </button>
+                  </RichTooltip>
                 </div>
               </form>
             )}
@@ -527,58 +548,60 @@ export function AuthSignInScreen({
               <div className="h-px flex-1 bg-bim-line" />
             </div>
 
-            <div className="space-y-2.5">
+            <div className="flex flex-col gap-2.5">
               {/* Google / Gmail / Google Workspace */}
-              <button
-                type="button"
-                disabled={busyProvider !== null}
-                onClick={() => void handleOAuthClick("google")}
-                className="flex w-full cursor-pointer items-center gap-3 rounded-lg border border-bim-lineStrong bg-bim-surface px-3.5 py-2.5 text-left transition hover:border-bim-brand hover:bg-bim-brandSoft disabled:opacity-60"
-              >
-                <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md border border-bim-line bg-white">
-                  <svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true">
-                    <path fill="#EA4335" d="M12 10.2v3.9h5.5c-.24 1.25-.96 2.31-2.04 3.02l3.3 2.56c1.92-1.77 3.04-4.38 3.04-7.48 0-.72-.06-1.41-.19-2.08H12z" />
-                    <path fill="#4285F4" d="M12 22c2.7 0 4.96-.9 6.62-2.42l-3.3-2.56c-.91.61-2.08.97-3.32.97-2.55 0-4.71-1.72-5.48-4.04H3.1v2.64C4.75 19.86 8.11 22 12 22z" />
-                    <path fill="#FBBC05" d="M6.52 13.95A5.96 5.96 0 0 1 6.2 12c0-.68.12-1.34.32-1.95V7.41H3.1A9.97 9.97 0 0 0 2 12c0 1.61.39 3.13 1.1 4.59l3.42-2.64z" />
-                    <path fill="#34A853" d="M12 6.01c1.47 0 2.79.51 3.83 1.5l2.87-2.87C16.95 3.01 14.69 2 12 2 8.11 2 4.75 4.14 3.1 7.41l3.42 2.64c.77-2.32 2.93-4.04 5.48-4.04z" />
-                  </svg>
-                </span>
-                <div className="min-w-0 flex-1">
-                  <div className="text-xs font-bold text-bim-ink">
-                    {busyProvider === "google" ? "Redirecting to Google..." : "Continue with Google"}
+              <RichTooltip layout="contents" title={isTH ? "เข้าสู่ระบบด้วย Google" : "Continue with Google"}
+                description={isTH ? "เข้าสู่ระบบด้วยบัญชี Google" : "Continue with your Google account."}
+                hint={isTH ? "กด Enter เมื่อโฟกัสปุ่ม" : "Press Enter when the button is focused."}>
+                <button
+                  type="button"
+                  disabled={busyProvider !== null}
+                  onClick={() => void handleOAuthClick("google")}
+                  className="flex w-full cursor-pointer items-center gap-3 rounded-lg border border-bim-lineStrong bg-bim-surface px-3.5 py-2.5 text-left transition-colors duration-150 hover:border-bim-brand hover:bg-bim-brandSoft/50 disabled:opacity-60"
+                >
+                  <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md border border-bim-line bg-white">
+                    <Globe size={16} strokeWidth={1.85} className="text-bim-brand" aria-hidden />
+                  </span>
+                  <div className="min-w-0 flex-1">
+                    <div className="text-xs font-bold text-bim-ink">
+                      {busyProvider === "google"
+                        ? (isTH ? "กำลังเปิด Google…" : "Redirecting to Google…")
+                        : (isTH ? "เข้าสู่ระบบด้วย Google" : "Continue with Google")}
+                    </div>
+                    <div className="text-[11px] text-bim-ink2">
+                      {isTH ? "Gmail (@gmail.com) และ Google Workspace" : "Personal Gmail & Google Workspace"}
+                    </div>
                   </div>
-                  <div className="text-[11px] text-bim-ink2">
-                    {isTH ? "Gmail (@gmail.com) และ Google Workspace" : "Personal Gmail & Google Workspace"}
-                  </div>
-                </div>
-                <ArrowRight className="h-4 w-4 text-bim-brand" />
-              </button>
+                  <ArrowRight className="h-4 w-4 text-bim-brand" />
+                </button>
+              </RichTooltip>
 
               {/* Microsoft / Outlook / M365 */}
-              <button
-                type="button"
-                disabled={busyProvider !== null}
-                onClick={() => void handleOAuthClick("azure")}
-                className="flex w-full cursor-pointer items-center gap-3 rounded-lg border border-bim-lineStrong bg-bim-surface px-3.5 py-2.5 text-left transition hover:border-bim-brand hover:bg-bim-brandSoft disabled:opacity-60"
-              >
-                <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md border border-bim-line bg-white">
-                  <svg width="16" height="16" viewBox="0 0 21 21" aria-hidden="true">
-                    <rect x="1" y="1" width="9" height="9" fill="#F25022" />
-                    <rect x="11" y="1" width="9" height="9" fill="#7FBA00" />
-                    <rect x="1" y="11" width="9" height="9" fill="#00A4EF" />
-                    <rect x="11" y="11" width="9" height="9" fill="#FFB900" />
-                  </svg>
-                </span>
-                <div className="min-w-0 flex-1">
-                  <div className="text-xs font-bold text-bim-ink">
-                    {busyProvider === "azure" ? "Redirecting to Microsoft..." : "Continue with Microsoft"}
+              <RichTooltip layout="contents" title={isTH ? "เข้าสู่ระบบด้วย Microsoft" : "Continue with Microsoft"}
+                description={isTH ? "เข้าสู่ระบบด้วยบัญชี Microsoft" : "Continue with your Microsoft account."}
+                hint={isTH ? "กด Enter เมื่อโฟกัสปุ่ม" : "Press Enter when the button is focused."}>
+                <button
+                  type="button"
+                  disabled={busyProvider !== null}
+                  onClick={() => void handleOAuthClick("azure")}
+                  className="flex w-full cursor-pointer items-center gap-3 rounded-lg border border-bim-lineStrong bg-bim-surface px-3.5 py-2.5 text-left transition-colors duration-150 hover:border-bim-brand hover:bg-bim-brandSoft/50 disabled:opacity-60"
+                >
+                  <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md border border-bim-line bg-white">
+                    <Grid2X2 size={16} strokeWidth={1.85} className="text-bim-brand" aria-hidden />
+                  </span>
+                  <div className="min-w-0 flex-1">
+                    <div className="text-xs font-bold text-bim-ink">
+                      {busyProvider === "azure"
+                        ? (isTH ? "กำลังเปิด Microsoft…" : "Redirecting to Microsoft…")
+                        : (isTH ? "เข้าสู่ระบบด้วย Microsoft" : "Continue with Microsoft")}
+                    </div>
+                    <div className="text-[11px] text-bim-ink2">
+                      {isTH ? "Hotmail / Outlook และ Microsoft 365 (M365)" : "Hotmail / Outlook & Corporate M365"}
+                    </div>
                   </div>
-                  <div className="text-[11px] text-bim-ink2">
-                    {isTH ? "Hotmail / Outlook และ Microsoft 365 (M365)" : "Hotmail / Outlook & Corporate M365"}
-                  </div>
-                </div>
-                <ArrowRight className="h-4 w-4 text-bim-brand" />
-              </button>
+                  <ArrowRight className="h-4 w-4 text-bim-brand" />
+                </button>
+              </RichTooltip>
             </div>
 
             {/* Corporate Email Guide */}
@@ -626,44 +649,51 @@ export function AuthSignInScreen({
                     : "Local Preview Mode (configure Supabase .env.local for live OAuth)"}
                 </div>
               </div>
-              <button
-                type="button"
-                onClick={() => setPreviewProviderModal(null)}
-                className="inline-flex h-7 w-7 cursor-pointer items-center justify-center rounded border border-bim-lineStrong bg-bim-surface text-bim-ink2 hover:bg-bim-surfaceAlt"
-                aria-label="Close"
-              >
-                <X className="h-3.5 w-3.5" />
-              </button>
+              <RichTooltip layout="contents" title={isTH ? "ปิด" : "Close"}
+                description={isTH ? "ปิดแผงนี้เพื่อกลับไปยังหน้าที่เปิดอยู่ก่อนหน้า" : "Close this panel and return to the previous view."}
+                hint={isTH ? "กด Enter เมื่อโฟกัสปุ่ม" : "Press Enter when the button is focused."}>
+                <button
+                  type="button"
+                  onClick={() => setPreviewProviderModal(null)}
+                  className="inline-flex h-7 w-7 cursor-pointer items-center justify-center rounded border border-bim-lineStrong bg-bim-surface text-bim-ink2 hover:bg-bim-surfaceAlt"
+                  aria-label="Close"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              </RichTooltip>
             </div>
 
-            <div className="space-y-2 p-4">
+            <div className="flex flex-col gap-2 p-4">
               {modalPersonas.map((p) => (
-                <button
-                  key={p.id}
-                  type="button"
-                  onClick={() => handleChoosePreviewPersona(p)}
-                  className="flex w-full cursor-pointer items-center gap-3 rounded-lg border border-bim-line bg-bim-surface p-2.5 text-left transition hover:border-bim-brand hover:bg-bim-brandSoft"
-                >
-                  <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-bim-brand text-xs font-bold text-white">
-                    {getInitials(p.displayName)}
-                  </span>
-                  <div className="min-w-0 flex-1">
-                    <div className="truncate text-xs font-bold text-bim-ink">{p.displayName}</div>
-                    <div className="truncate text-[11px] text-bim-ink2">{p.email}</div>
-                    <div className="truncate text-[10px] text-bim-ink3">{p.domainNote}</div>
-                  </div>
-                  <span
-                    className={`shrink-0 rounded-full px-2 py-0.5 text-[10px] font-bold ${
-                      p.isSuperAdmin
-                        ? "bg-bim-goldSoft text-bim-gold"
-                        : p.defaultRoleBadge === "Not Invited"
-                        ? "bg-bim-warnSoft text-bim-warn"
-                        : "bg-bim-brandSoft text-bim-brandDark"
-                    }`}
+                <RichTooltip layout="contents" key={p.id} title={isTH ? "ดูตัวอย่างด้วยผู้ใช้นี้" : "Preview as this user"}
+                  description={isTH ? "เปิดตัวอย่างในเครื่องด้วยผู้ใช้ที่เลือก" : "Open the local preview with the selected persona."}
+                  hint={isTH ? "กด Enter เมื่อโฟกัสปุ่ม" : "Press Enter when the button is focused."}>
+                  <button
+                    type="button"
+                    onClick={() => handleChoosePreviewPersona(p)}
+                    className="flex w-full cursor-pointer items-center gap-3 rounded-lg border border-bim-line bg-bim-surface p-2.5 text-left transition hover:border-bim-brand hover:bg-bim-brandSoft"
                   >
-                    {p.defaultRoleBadge}
-                  </span>
-                </button>
+                    <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-bim-brand text-xs font-bold text-white">
+                      {getInitials(p.displayName)}
+                    </span>
+                    <div className="min-w-0 flex-1">
+                      <div className="truncate text-xs font-bold text-bim-ink">{p.displayName}</div>
+                      <div className="truncate text-[11px] text-bim-ink2">{p.email}</div>
+                      <div className="truncate text-[10px] text-bim-ink3">{p.domainNote}</div>
+                    </div>
+                    <span
+                      className={`shrink-0 rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                        p.isSuperAdmin
+                          ? "bg-bim-goldSoft text-bim-gold"
+                          : p.defaultRoleBadge === "Not Invited"
+                          ? "bg-bim-warnSoft text-bim-warn"
+                          : "bg-bim-brandSoft text-bim-brandDark"
+                      }`}
+                    >
+                      {p.defaultRoleBadge}
+                    </span>
+                  </button>
+                </RichTooltip>
               ))}
             </div>
           </div>

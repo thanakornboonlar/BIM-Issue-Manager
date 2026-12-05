@@ -181,14 +181,18 @@ export function ClearanceReportPanel({
           <span>{isTH ? "รายงานสรุปประเด็น 3D BIM Issues" : "3D BIM Issues Summary Report"}</span>
         </span>
         <div className="flex items-center gap-2">
-          <Button
-            variant="secondary"
-            size="md"
-            leftIcon={<Download className="h-4 w-4 shrink-0" strokeWidth={1.9} />}
-            onClick={handleDownloadCsv}
-          >
-            Export CSV
-          </Button>
+          <RichTooltip layout="contents" title={isTH ? "ส่งออก CSV" : "Export CSV"}
+            description={isTH ? "ดาวน์โหลดประเด็นที่แสดงในรายงานปัจจุบัน" : "Download the issues shown in the current report."}
+            hint={isTH ? "กด Enter เมื่อโฟกัสปุ่ม" : "Press Enter when the button is focused."}>
+            <Button
+              variant="secondary"
+              size="md"
+              leftIcon={<Download className="h-4 w-4 shrink-0" strokeWidth={1.9} />}
+              onClick={handleDownloadCsv}
+            >
+              Export CSV
+            </Button>
+          </RichTooltip>
           <RichTooltip
             align="right"
             title={isTH ? "พิมพ์รายงาน" : "Print report"}
@@ -354,14 +358,18 @@ export function ClearanceReportPanel({
                       <td className="border-b border-bim-line px-3 py-2.5">{iss.level || "—"}</td>
                       <td className="border-b border-bim-line px-3 py-2.5">{iss.assignee || "Unassigned"}</td>
                       <td className="whitespace-nowrap border-b border-bim-line px-3 py-2.5 print:hidden">
-                        <Button
-                          variant="secondary"
-                          size="xs"
-                          leftIcon={<Box className="h-3 w-3 shrink-0" strokeWidth={1.9} />}
-                          onClick={() => onInspectIssue(iss.id)}
-                        >
-                          {isTH ? "ดูใน 3D" : "Inspect in 3D"}
-                        </Button>
+                        <RichTooltip layout="contents" title={isTH ? "ดูในมุมมอง 3D" : "Inspect in 3D"}
+                          description={isTH ? "เปิดประเด็นนี้ใน Workspace 3D" : "Open this issue in the 3D workspace."}
+                          hint={isTH ? "กด Enter เมื่อโฟกัสปุ่ม" : "Press Enter when the button is focused."}>
+                          <Button
+                            variant="secondary"
+                            size="xs"
+                            leftIcon={<Box className="h-3 w-3 shrink-0" strokeWidth={1.9} />}
+                            onClick={() => onInspectIssue(iss.id)}
+                          >
+                            {isTH ? "ดูใน 3D" : "Inspect in 3D"}
+                          </Button>
+                        </RichTooltip>
                       </td>
                     </tr>
                   );
@@ -403,32 +411,40 @@ export function ClearanceReportPanel({
                 <span className="text-[11px] font-semibold text-bim-ink2">
                   {lightbox.index + 1} / {lightbox.images.length}
                 </span>
-                <button
-                  type="button"
-                  onClick={() => setLightbox(null)}
-                  className="rounded border border-bim-lineStrong bg-bim-surface px-2 py-0.5 text-xs font-bold text-bim-ink hover:bg-bim-dangerSoft hover:text-bim-danger"
-                >
-                  <X size={14} strokeWidth={1.85} className="inline-block shrink-0 align-[-0.125em]" aria-hidden />
-                </button>
+                <RichTooltip layout="contents" title={isTH ? "ปิด" : "Close"}
+                  description={isTH ? "ปิดแผงนี้เพื่อกลับไปยังหน้าที่เปิดอยู่ก่อนหน้า" : "Close this panel and return to the previous view."}
+                  hint={isTH ? "กด Enter เมื่อโฟกัสปุ่ม" : "Press Enter when the button is focused."}>
+                  <button aria-label={isTH ? "ปิด" : "Close"}
+                    type="button"
+                    onClick={() => setLightbox(null)}
+                    className="rounded border border-bim-lineStrong bg-bim-surface px-2 py-0.5 text-xs font-bold text-bim-ink hover:bg-bim-dangerSoft hover:text-bim-danger"
+                  >
+                    <X size={14} strokeWidth={1.85} className="inline-block shrink-0 align-[-0.125em]" aria-hidden />
+                  </button>
+                </RichTooltip>
               </div>
             </div>
 
             <div className="relative flex flex-1 items-center justify-center overflow-auto bg-slate-900 p-3">
               {lightbox.images.length > 1 && (
-                <button
-                  type="button"
-                  onClick={() =>
-                    setLightbox((prev) =>
-                      prev
-                        ? { ...prev, index: (prev.index - 1 + prev.images.length) % prev.images.length }
-                        : prev
-                    )
-                  }
-                  aria-label="Previous image"
-                  className="absolute left-3 top-1/2 -translate-y-1/2 rounded-full bg-white/90 px-3 py-1.5 text-sm font-bold text-bim-ink shadow hover:bg-white"
-                >
-                  <ChevronLeft size={14} strokeWidth={1.85} className="inline-block shrink-0 align-[-0.125em]" aria-hidden />
-                </button>
+                <RichTooltip layout="contents" title={isTH ? "ภาพก่อนหน้า" : "Previous image"}
+                  description={isTH ? "แสดงภาพก่อนหน้า" : "Show the preceding snapshot."}
+                  hint={isTH ? "คีย์ลัดลูกศรซ้าย" : "Shortcut: Left Arrow."}>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setLightbox((prev) =>
+                        prev
+                          ? { ...prev, index: (prev.index - 1 + prev.images.length) % prev.images.length }
+                          : prev
+                      )
+                    }
+                    aria-label="Previous image"
+                    className="absolute left-3 top-1/2 -translate-y-1/2 rounded-full bg-white/90 px-3 py-1.5 text-sm font-bold text-bim-ink shadow hover:bg-white"
+                  >
+                    <ChevronLeft size={14} strokeWidth={1.85} className="inline-block shrink-0 align-[-0.125em]" aria-hidden />
+                  </button>
+                </RichTooltip>
               )}
               <img
                 src={issueMediaSource(lightbox.images[lightbox.index])}
@@ -436,18 +452,22 @@ export function ClearanceReportPanel({
                 className="max-h-[74vh] max-w-full rounded object-contain"
               />
               {lightbox.images.length > 1 && (
-                <button
-                  type="button"
-                  onClick={() =>
-                    setLightbox((prev) =>
-                      prev ? { ...prev, index: (prev.index + 1) % prev.images.length } : prev
-                    )
-                  }
-                  aria-label="Next image"
-                  className="absolute right-3 top-1/2 -translate-y-1/2 rounded-full bg-white/90 px-3 py-1.5 text-sm font-bold text-bim-ink shadow hover:bg-white"
-                >
-                  <ChevronRight size={14} strokeWidth={1.85} className="inline-block shrink-0 align-[-0.125em]" aria-hidden />
-                </button>
+                <RichTooltip layout="contents" title={isTH ? "ภาพถัดไป" : "Next image"}
+                  description={isTH ? "แสดงภาพถัดไป" : "Show the following snapshot."}
+                  hint={isTH ? "คีย์ลัดลูกศรขวา" : "Shortcut: Right Arrow."}>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setLightbox((prev) =>
+                        prev ? { ...prev, index: (prev.index + 1) % prev.images.length } : prev
+                      )
+                    }
+                    aria-label="Next image"
+                    className="absolute right-3 top-1/2 -translate-y-1/2 rounded-full bg-white/90 px-3 py-1.5 text-sm font-bold text-bim-ink shadow hover:bg-white"
+                  >
+                    <ChevronRight size={14} strokeWidth={1.85} className="inline-block shrink-0 align-[-0.125em]" aria-hidden />
+                  </button>
+                </RichTooltip>
               )}
             </div>
           </div>

@@ -357,13 +357,17 @@ export function PortalTopbar() {
                   <div className="text-xs font-bold text-bim-ink">
                     {isTH ? "Cloud Storage (Supabase + R2)" : "Cloud Storage (Supabase + R2)"}
                   </div>
-                  <button
-                    type="button"
-                    onClick={() => setLocalDbMenuOpen(false)}
-                    className="cursor-pointer rounded px-1.5 text-xs font-bold text-bim-ink3 hover:bg-bim-neutralSoft hover:text-bim-ink"
-                  >
-                    <X size={14} strokeWidth={1.85} className="inline-block shrink-0 align-[-0.125em]" aria-hidden />
-                  </button>
+                  <RichTooltip layout="contents" title={isTH ? "ปิด" : "Close"}
+                    description={isTH ? "ปิดแผงนี้เพื่อกลับไปยังหน้าที่เปิดอยู่ก่อนหน้า" : "Close this panel and return to the previous view."}
+                    hint={isTH ? "กด Enter เมื่อโฟกัสปุ่ม" : "Press Enter when the button is focused."}>
+                    <button aria-label={isTH ? "ปิด" : "Close"}
+                      type="button"
+                      onClick={() => setLocalDbMenuOpen(false)}
+                      className="cursor-pointer rounded px-1.5 text-xs font-bold text-bim-ink3 hover:bg-bim-neutralSoft hover:text-bim-ink"
+                    >
+                      <X size={14} strokeWidth={1.85} className="inline-block shrink-0 align-[-0.125em]" aria-hidden />
+                    </button>
+                  </RichTooltip>
                 </div>
                 <div className="space-y-2 p-3 text-[11px]">
                   <div className="rounded border border-bim-line bg-bim-surfaceAlt p-2 text-[10.5px] text-bim-ink2">
@@ -419,30 +423,38 @@ export function PortalTopbar() {
                     </div>
                   </div>
                   <div className="flex gap-1.5 pt-1">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        hydratedCloudBuildingIdsRef.current.clear();
-                        lastPullUtcByBuildingRef.current.clear();
-                        void loadCloudWorkspaceNow();
-                        if (activeBuilding) {
-                          void pullCloudUpdatesNow({ silent: false, forceFull: true });
-                          void pullCloudModelsNow();
-                        }
-                      }}
-                      className="inline-flex h-8 flex-1 cursor-pointer items-center justify-center gap-1 rounded border border-bim-brand bg-bim-brandSoft text-[11px] font-bold text-bim-brandDark hover:bg-bim-brand hover:text-white"
-                    >
-                      <RefreshCw className="h-3 w-3 shrink-0" strokeWidth={2} />
-                      <span>{isTH ? "รีเฟรช Cloud" : "Refresh Cloud"}</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => void handleClear3dCacheOnly()}
-                      className="inline-flex h-8 flex-1 cursor-pointer items-center justify-center gap-1 rounded border border-bim-lineStrong bg-bim-surfaceAlt text-[11px] font-bold text-bim-ink hover:border-bim-warn hover:bg-bim-warnSoft hover:text-bim-warn"
-                    >
-                      <RotateCcw className="h-3 w-3 shrink-0" strokeWidth={2} />
-                      <span>{isTH ? "ล้างแคช 3D" : "Clear 3D Cache"}</span>
-                    </button>
+                    <RichTooltip layout="contents" title={isTH ? "รีเฟรช Cloud" : "Refresh Cloud"}
+                      description={isTH ? "โหลด Workspace และข้อมูล Cloud ของอาคารปัจจุบันอีกครั้ง" : "Reload the workspace and the active building’s Cloud data."}
+                      hint={isTH ? "กด Enter เมื่อโฟกัสปุ่ม" : "Press Enter when the button is focused."}>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          hydratedCloudBuildingIdsRef.current.clear();
+                          lastPullUtcByBuildingRef.current.clear();
+                          void loadCloudWorkspaceNow();
+                          if (activeBuilding) {
+                            void pullCloudUpdatesNow({ silent: false, forceFull: true });
+                            void pullCloudModelsNow();
+                          }
+                        }}
+                        className="inline-flex h-8 flex-1 cursor-pointer items-center justify-center gap-1 rounded-md border border-bim-lineStrong bg-bim-surface text-[11px] font-bold text-bim-ink2 hover:border-bim-brand hover:bg-bim-brandSoft/50 hover:text-bim-brandDark"
+                      >
+                        <RefreshCw className="h-3 w-3 shrink-0" strokeWidth={2} />
+                        <span>{isTH ? "รีเฟรช Cloud" : "Refresh Cloud"}</span>
+                      </button>
+                    </RichTooltip>
+                    <RichTooltip layout="contents" title={isTH ? "ล้างแคช 3D" : "Clear 3D cache"}
+                      description={isTH ? "ล้างแคชโมเดล 3D ที่ดาวน์โหลดไว้ในเครื่อง" : "Clear the local cache of downloaded 3D models."}
+                      hint={isTH ? "กด Enter เมื่อโฟกัสปุ่ม" : "Press Enter when the button is focused."}>
+                      <button
+                        type="button"
+                        onClick={() => void handleClear3dCacheOnly()}
+                        className="inline-flex h-8 flex-1 cursor-pointer items-center justify-center gap-1 rounded-md border border-bim-lineStrong bg-bim-surface text-[11px] font-bold text-bim-ink2 hover:border-bim-warn hover:bg-bim-warnSoft hover:text-bim-warn"
+                      >
+                        <RotateCcw className="h-3 w-3 shrink-0" strokeWidth={2} />
+                        <span>{isTH ? "ล้างแคช 3D" : "Clear 3D Cache"}</span>
+                      </button>
+                    </RichTooltip>
                   </div>
                 </div>
               </div>
@@ -458,7 +470,7 @@ export function PortalTopbar() {
             type="button"
             onClick={() => setLang(isTH ? "en" : "th")}
             aria-label={isTH ? "สลับภาษา TH / EN" : "Switch Language EN / TH"}
-            className="h-8 rounded-md border border-bim-lineStrong bg-bim-surfaceAlt px-2 text-[11px] font-bold text-bim-ink hover:border-bim-brand hover:bg-bim-surface"
+            className="h-8 rounded-md border border-bim-lineStrong bg-bim-surface px-2 text-[11px] font-bold text-bim-ink2 hover:border-bim-brand hover:bg-bim-brandSoft/50 hover:text-bim-brandDark"
           >
             {isTH ? "TH" : "EN"}
           </button>
@@ -466,37 +478,41 @@ export function PortalTopbar() {
 
         {authUser && (
           <div className="relative">
-            <button
-              type="button"
-              onClick={() => toggleHeaderPopover("user")}
-              className="flex h-8 cursor-pointer items-center gap-1.5 rounded-full border border-bim-lineStrong bg-bim-surfaceAlt pl-1 pr-2 text-xs hover:border-bim-brand hover:bg-bim-brandSoft"
-            >
-              <span
-                className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-[10px] font-bold text-white transition-colors"
-                style={{
-                  backgroundColor:
-                    AVATAR_TONE_HEX[authUser.avatarTone ?? "brand"] ?? AVATAR_TONE_HEX.brand,
-                }}
+            <RichTooltip layout="contents" title={isTH ? "เมนูบัญชี" : "Account menu"}
+              description={isTH ? "เปิดโปรไฟล์และคำสั่งโครงการสำหรับบัญชีนี้" : "Open the profile and project actions for your account."}
+              hint={isTH ? "กด Enter เมื่อโฟกัสปุ่ม" : "Press Enter when the button is focused."}>
+              <button
+                type="button"
+                onClick={() => toggleHeaderPopover("user")}
+                className="flex h-8 cursor-pointer items-center gap-1.5 rounded-full border border-bim-lineStrong bg-bim-surfaceAlt pl-1 pr-2 text-xs hover:border-bim-brand hover:bg-bim-brandSoft"
               >
-                {getInitials(authUser.displayName || authUser.email)}
-              </span>
-              <span className="hidden max-w-[110px] truncate font-bold text-bim-ink xl:inline">
-                {authUser.displayName}
-              </span>
-              <span
-                className={`rounded-full px-1.5 py-0.5 text-[9.5px] font-bold ${authUser.isSuperAdmin
-                    ? "bg-bim-goldSoft text-bim-gold"
-                    : "bg-bim-brandSoft text-bim-brandDark"
-                  }`}
-              >
-                {authUser.isSuperAdmin
-                  ? "Super Admin"
-                  : activeProject
-                    ? userRoleByProject[activeProject.id] ?? "Member"
-                    : "Member"}
-              </span>
-              <span className="text-[9px] text-bim-ink3"><ChevronDown size={14} strokeWidth={1.85} className="inline-block shrink-0 align-[-0.125em]" aria-hidden /></span>
-            </button>
+                <span
+                  className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-[10px] font-bold text-white transition-colors"
+                  style={{
+                    backgroundColor:
+                      AVATAR_TONE_HEX[authUser.avatarTone ?? "brand"] ?? AVATAR_TONE_HEX.brand,
+                  }}
+                >
+                  {getInitials(authUser.displayName || authUser.email)}
+                </span>
+                <span className="hidden max-w-[110px] truncate font-bold text-bim-ink xl:inline">
+                  {authUser.displayName}
+                </span>
+                <span
+                  className={`rounded-full px-1.5 py-0.5 text-[9.5px] font-bold ${authUser.isSuperAdmin
+                      ? "bg-bim-goldSoft text-bim-gold"
+                      : "bg-bim-brandSoft text-bim-brandDark"
+                    }`}
+                >
+                  {authUser.isSuperAdmin
+                    ? "Super Admin"
+                    : activeProject
+                      ? userRoleByProject[activeProject.id] ?? "Member"
+                      : "Member"}
+                </span>
+                <span className="text-[9px] text-bim-ink3"><ChevronDown size={14} strokeWidth={1.85} className="inline-block shrink-0 align-[-0.125em]" aria-hidden /></span>
+              </button>
+            </RichTooltip>
 
             {userMenuOpen && (
               <div className="absolute right-0 top-9 z-40 w-64 overflow-hidden rounded-lg border border-bim-lineStrong bg-bim-surface shadow-lg">
@@ -519,53 +535,69 @@ export function PortalTopbar() {
                     )}
                   </div>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setUserMenuOpen(false);
-                    setProfileModalOpen(true);
-                  }}
-                  className="flex w-full cursor-pointer items-center gap-2 border-b border-bim-line px-3 py-2 text-left text-xs font-semibold text-bim-ink hover:bg-bim-brandSoft hover:text-bim-brandDark"
-                >
-                  <User className="h-3.5 w-3.5 shrink-0 text-bim-brand" strokeWidth={2} />
-                  <span>{isTH ? "โปรไฟล์ & บัญชีของฉัน" : "My Profile & Account"}</span>
-                </button>
-                {effectiveCanManageMembers && activeProject && (
+                <RichTooltip layout="contents" title={isTH ? "โปรไฟล์" : "Profile"}
+                  description={isTH ? "เปิดโปรไฟล์และการตั้งค่าการแจ้งเตือน" : "Open your profile and notification preferences."}
+                  hint={isTH ? "กด Enter เมื่อโฟกัสปุ่ม" : "Press Enter when the button is focused."}>
                   <button
                     type="button"
                     onClick={() => {
                       setUserMenuOpen(false);
-                      setMembersModalProjectId(activeProject.id);
-                      setMembersModalOpen(true);
+                      setProfileModalOpen(true);
                     }}
-                    className="flex w-full cursor-pointer items-center gap-2 px-3 py-2 text-left text-xs font-medium text-bim-ink hover:bg-bim-brandSoft hover:text-bim-brandDark"
+                    className="flex w-full cursor-pointer items-center gap-2 border-b border-bim-line px-3 py-2 text-left text-xs font-semibold text-bim-ink hover:bg-bim-brandSoft hover:text-bim-brandDark"
                   >
-                    <Users className="h-3.5 w-3.5 shrink-0 text-bim-ink2" strokeWidth={2} />
-                    <span>{isTH ? "จัดการสมาชิก & สิทธิ์" : "Manage Members & Permissions"}</span>
+                    <User className="h-3.5 w-3.5 shrink-0 text-bim-brand" strokeWidth={2} />
+                    <span>{isTH ? "โปรไฟล์ & บัญชีของฉัน" : "My Profile & Account"}</span>
                   </button>
+                </RichTooltip>
+                {effectiveCanManageMembers && activeProject && (
+                  <RichTooltip layout="contents" title={isTH ? "จัดการสมาชิกโครงการ" : "Manage project members"}
+                    description={isTH ? "เปิดรายการสมาชิกและสิทธิ์ของโครงการนี้" : "Open this project’s members and permissions."}
+                    hint={isTH ? "กด Enter เมื่อโฟกัสปุ่ม" : "Press Enter when the button is focused."}>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setUserMenuOpen(false);
+                        setMembersModalProjectId(activeProject.id);
+                        setMembersModalOpen(true);
+                      }}
+                      className="flex w-full cursor-pointer items-center gap-2 px-3 py-2 text-left text-xs font-medium text-bim-ink hover:bg-bim-brandSoft hover:text-bim-brandDark"
+                    >
+                      <Users className="h-3.5 w-3.5 shrink-0 text-bim-ink2" strokeWidth={2} />
+                      <span>{isTH ? "จัดการสมาชิก & สิทธิ์" : "Manage Members & Permissions"}</span>
+                    </button>
+                  </RichTooltip>
                 )}
                 {viewLevel === "workspace" && isProjectAdmin && activeBuilding && (
+                  <RichTooltip layout="contents" title={isTH ? "ตั้งค่าอาคาร" : "Building settings"}
+                    description={isTH ? "เปิดการตั้งค่าของอาคารที่เลือก" : "Open settings for the selected building."}
+                    hint={isTH ? "กด Enter เมื่อโฟกัสปุ่ม" : "Press Enter when the button is focused."}>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setUserMenuOpen(false);
+                        setSyncError("");
+                        openBuildingTab("settings");
+                      }}
+                      className="flex w-full cursor-pointer items-center gap-2 px-3 py-2 text-left text-xs font-medium text-bim-ink hover:bg-bim-brandSoft hover:text-bim-brandDark"
+                    >
+                      <Compass className="h-3.5 w-3.5 shrink-0 text-bim-ink2" strokeWidth={2} />
+                      <span>{isTH ? "Setup Wizard (ตั้งค่าอาคาร)" : "Setup Wizard (Building Config)"}</span>
+                    </button>
+                  </RichTooltip>
+                )}
+                <RichTooltip layout="contents" title={isTH ? "ออกจากระบบ" : "Sign out"}
+                  description={isTH ? "ออกจากเซสชัน Web Portal ปัจจุบัน" : "End the current Web Portal session."}
+                  hint={isTH ? "กด Enter เมื่อโฟกัสปุ่ม" : "Press Enter when the button is focused."}>
                   <button
                     type="button"
-                    onClick={() => {
-                      setUserMenuOpen(false);
-                      setSyncError("");
-                      openBuildingTab("settings");
-                    }}
-                    className="flex w-full cursor-pointer items-center gap-2 px-3 py-2 text-left text-xs font-medium text-bim-ink hover:bg-bim-brandSoft hover:text-bim-brandDark"
+                    onClick={() => void handleSignOut()}
+                    className="flex w-full cursor-pointer items-center gap-2 border-t border-bim-line px-3 py-2 text-left text-xs font-semibold text-bim-danger hover:bg-bim-dangerSoft"
                   >
-                    <Compass className="h-3.5 w-3.5 shrink-0 text-bim-ink2" strokeWidth={2} />
-                    <span>{isTH ? "Setup Wizard (ตั้งค่าอาคาร)" : "Setup Wizard (Building Config)"}</span>
+                    <LogOut className="h-3.5 w-3.5 shrink-0" strokeWidth={2} />
+                    <span>{isTH ? "ออกจากระบบ / เปลี่ยนบัญชี" : "Sign Out / Switch Account"}</span>
                   </button>
-                )}
-                <button
-                  type="button"
-                  onClick={() => void handleSignOut()}
-                  className="flex w-full cursor-pointer items-center gap-2 border-t border-bim-line px-3 py-2 text-left text-xs font-semibold text-bim-danger hover:bg-bim-dangerSoft"
-                >
-                  <LogOut className="h-3.5 w-3.5 shrink-0" strokeWidth={2} />
-                  <span>{isTH ? "ออกจากระบบ / เปลี่ยนบัญชี" : "Sign Out / Switch Account"}</span>
-                </button>
+                </RichTooltip>
               </div>
             )}
           </div>

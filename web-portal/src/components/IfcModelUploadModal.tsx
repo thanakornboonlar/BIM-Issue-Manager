@@ -1,5 +1,6 @@
 "use client";
 
+import { RichTooltip } from "@/components/ui/RichTooltip";
 import React, { useEffect, useMemo, useState } from "react";
 import {
   AlertTriangle,
@@ -261,15 +262,19 @@ export function IfcModelUploadModal({
               </p>
             </div>
           </div>
-          <button
-            type="button"
-            disabled={isBusy}
-            onClick={onClose}
-            aria-label={isTH ? "ปิด" : "Close"}
-            className="inline-flex h-8 w-8 cursor-pointer items-center justify-center rounded-md border border-bim-lineStrong bg-bim-surface text-bim-ink2 transition-colors hover:bg-white hover:text-bim-ink disabled:cursor-not-allowed disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-bim-brand/40"
-          >
-            <X className="h-4 w-4" strokeWidth={2} />
-          </button>
+          <RichTooltip layout="contents" title={isTH ? "ปิด" : "Close"}
+            description={isTH ? "ปิดแผงนี้เพื่อกลับไปยังหน้าที่เปิดอยู่ก่อนหน้า" : "Close this panel and return to the previous view."}
+            hint={isTH ? "กด Enter เมื่อโฟกัสปุ่ม" : "Press Enter when the button is focused."}>
+            <button
+              type="button"
+              disabled={isBusy}
+              onClick={onClose}
+              aria-label={isTH ? "ปิด" : "Close"}
+              className="inline-flex h-8 w-8 cursor-pointer items-center justify-center rounded-md border border-bim-lineStrong bg-bim-surface text-bim-ink2 transition-colors hover:bg-white hover:text-bim-ink disabled:cursor-not-allowed disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-bim-brand/40"
+            >
+              <X className="h-4 w-4" strokeWidth={2} />
+            </button>
+          </RichTooltip>
         </div>
 
         {/* Body */}
@@ -287,53 +292,61 @@ export function IfcModelUploadModal({
 
           {/* Mode Radio Cards */}
           <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-            <button
-              type="button"
-              disabled={isBusy}
-              onClick={() => handleModeChange("add")}
-              className={`flex cursor-pointer flex-col items-start gap-1 rounded-lg border p-3 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-bim-brand/40 disabled:cursor-not-allowed ${
-                mode === "add"
-                  ? "border-bim-brand bg-bim-brandSoft/60 ring-1 ring-bim-brand"
-                  : "border-bim-line bg-bim-surface hover:border-bim-lineStrong"
-              }`}
-            >
-              <div className="flex items-center gap-1.5 font-bold text-bim-ink">
-                <Layers className="h-3.5 w-3.5 text-bim-brand" strokeWidth={2} />
-                <span>{isTH ? "เพิ่มเป็นโมเดลใหม่" : "Add as New Model Layer"}</span>
-              </div>
-              <p className="text-[11px] leading-snug text-bim-ink3">
-                {isTH
-                  ? "โหลดไฟล์เพิ่มเข้าไปแสดงร่วมกับโมเดลที่มีอยู่ในอาคาร"
-                  : "Append a new discipline file alongside currently loaded models."}
-              </p>
-            </button>
+            <RichTooltip layout="contents" title={isTH ? "เพิ่มโมเดล" : "Add a model"}
+              description={isTH ? "อัปโหลดโมเดลเป็นรายการใหม่" : "Upload a model as a new entry."}
+              hint={isTH ? "กด Enter เมื่อโฟกัสปุ่ม" : "Press Enter when the button is focused."}>
+              <button
+                type="button"
+                disabled={isBusy}
+                onClick={() => handleModeChange("add")}
+                className={`flex cursor-pointer flex-col items-start gap-1 rounded-lg border p-3 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-bim-brand/40 disabled:cursor-not-allowed ${
+                  mode === "add"
+                    ? "border-bim-brand bg-bim-brandSoft/60 ring-1 ring-bim-brand"
+                    : "border-bim-line bg-bim-surface hover:border-bim-lineStrong"
+                }`}
+              >
+                <div className="flex items-center gap-1.5 font-bold text-bim-ink">
+                  <Layers className="h-3.5 w-3.5 text-bim-brand" strokeWidth={2} />
+                  <span>{isTH ? "เพิ่มเป็นโมเดลใหม่" : "Add as New Model Layer"}</span>
+                </div>
+                <p className="text-[11px] leading-snug text-bim-ink3">
+                  {isTH
+                    ? "โหลดไฟล์เพิ่มเข้าไปแสดงร่วมกับโมเดลที่มีอยู่ในอาคาร"
+                    : "Append a new discipline file alongside currently loaded models."}
+                </p>
+              </button>
+            </RichTooltip>
 
-            <button
-              type="button"
-              disabled={isBusy || !replaceAllowed}
-              onClick={() => handleModeChange("replace")}
-              className={`flex flex-col items-start gap-1 rounded-lg border p-3 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-bim-brand/40 ${
-                !replaceAllowed
-                  ? "cursor-not-allowed border-bim-line bg-bim-surfaceAlt opacity-60"
-                  : mode === "replace"
-                    ? "cursor-pointer border-bim-brand bg-bim-brandSoft/60 ring-1 ring-bim-brand"
-                    : "cursor-pointer border-bim-line bg-bim-surface hover:border-bim-lineStrong"
-              }`}
-            >
-              <div className="flex items-center gap-1.5 font-bold text-bim-ink">
-                <RefreshCw className="h-3.5 w-3.5 text-bim-warn" strokeWidth={2} />
-                <span>{isTH ? "แทนที่โมเดลเดิม" : "Replace Existing Model"}</span>
-              </div>
-              <p className="text-[11px] leading-snug text-bim-ink3">
-                {replaceAllowed
-                  ? isTH
-                    ? "อัปเดตเวอร์ชันทับโมเดลเดิมในตำแหน่งเดิมและซิงก์ Cloud R2"
-                    : "Swap an existing model revision in-place and deactivate the old copy."
-                  : isTH
-                    ? "ยังไม่มีโมเดลจริงในอาคารนี้ให้แทนที่"
-                    : "No existing real model in this building to replace yet."}
-              </p>
-            </button>
+            <RichTooltip layout="contents" title={isTH ? "แทนที่โมเดล" : "Replace a model"}
+              description={isTH ? "อัปโหลดไฟล์เพื่อแทนที่โมเดลเดิม" : "Upload a file to replace an existing model."}
+              hint={isTH ? "กด Enter เมื่อโฟกัสปุ่ม" : "Press Enter when the button is focused."}>
+              <button
+                type="button"
+                disabled={isBusy || !replaceAllowed}
+                onClick={() => handleModeChange("replace")}
+                className={`flex flex-col items-start gap-1 rounded-lg border p-3 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-bim-brand/40 ${
+                  !replaceAllowed
+                    ? "cursor-not-allowed border-bim-line bg-bim-surfaceAlt opacity-60"
+                    : mode === "replace"
+                      ? "cursor-pointer border-bim-brand bg-bim-brandSoft/60 ring-1 ring-bim-brand"
+                      : "cursor-pointer border-bim-line bg-bim-surface hover:border-bim-lineStrong"
+                }`}
+              >
+                <div className="flex items-center gap-1.5 font-bold text-bim-ink">
+                  <RefreshCw className="h-3.5 w-3.5 text-bim-warn" strokeWidth={2} />
+                  <span>{isTH ? "แทนที่โมเดลเดิม" : "Replace Existing Model"}</span>
+                </div>
+                <p className="text-[11px] leading-snug text-bim-ink3">
+                  {replaceAllowed
+                    ? isTH
+                      ? "อัปเดตเวอร์ชันทับโมเดลเดิมในตำแหน่งเดิมและซิงก์ Cloud R2"
+                      : "Swap an existing model revision in-place and deactivate the old copy."
+                    : isTH
+                      ? "ยังไม่มีโมเดลจริงในอาคารนี้ให้แทนที่"
+                      : "No existing real model in this building to replace yet."}
+                </p>
+              </button>
+            </RichTooltip>
           </div>
 
           {/* Target / Discipline + Version */}
@@ -458,14 +471,18 @@ export function IfcModelUploadModal({
                   ? `พบโมเดลเดิมที่คล้ายกัน: ${suggestedMatch.name} (${suggestedMatch.versionTag})`
                   : `Matches existing model: ${suggestedMatch.name} (${suggestedMatch.versionTag})`}
               </span>
-              <button
-                type="button"
-                onClick={handleSwitchToSuggestedReplace}
-                className="inline-flex h-7 cursor-pointer items-center gap-1 rounded border border-bim-warn/40 bg-white px-2.5 text-[11px] font-bold text-bim-warn hover:bg-bim-surfaceAlt"
-              >
-                <RefreshCw className="h-3 w-3" strokeWidth={2} />
-                <span>{isTH ? "สลับเป็นแทนที่โมเดลเดิม" : "Switch to Replace"}</span>
-              </button>
+              <RichTooltip layout="contents" title={isTH ? "ใช้โมเดลที่แนะนำ" : "Use suggested model"}
+                description={isTH ? "เลือกโมเดลเดิมที่แนะนำให้เป็นรายการที่จะแทนที่" : "Choose the suggested existing model as the replacement target."}
+                hint={isTH ? "กด Enter เมื่อโฟกัสปุ่ม" : "Press Enter when the button is focused."}>
+                <button
+                  type="button"
+                  onClick={handleSwitchToSuggestedReplace}
+                  className="inline-flex h-7 cursor-pointer items-center gap-1 rounded border border-bim-warn/40 bg-white px-2.5 text-[11px] font-bold text-bim-warn hover:bg-bim-surfaceAlt"
+                >
+                  <RefreshCw className="h-3 w-3" strokeWidth={2} />
+                  <span>{isTH ? "สลับเป็นแทนที่โมเดลเดิม" : "Switch to Replace"}</span>
+                </button>
+              </RichTooltip>
             </div>
           )}
 
@@ -619,35 +636,43 @@ export function IfcModelUploadModal({
 
         {/* Footer */}
         <div className="flex items-center justify-end gap-2 border-t border-bim-line bg-bim-surfaceAlt px-4 py-3">
-          <button
-            type="button"
-            disabled={isBusy}
-            onClick={onClose}
-            className="h-9 cursor-pointer rounded-md border border-bim-lineStrong bg-bim-surface px-3.5 text-xs font-semibold text-bim-ink2 transition-colors hover:bg-white disabled:cursor-not-allowed disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-bim-brand/40"
-          >
-            {isTH ? "ยกเลิก" : "Cancel"}
-          </button>
-          <button
-            type="button"
-            disabled={!selectedFile || isBusy || (mode === "replace" && !targetModel)}
-            onClick={() => void handleConfirm()}
-            className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-md bg-bim-brand px-4 text-xs font-semibold text-white transition-colors hover:bg-bim-brandDark disabled:cursor-not-allowed disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-bim-brand/40"
-          >
-            <Cloud className="h-3.5 w-3.5" strokeWidth={2} />
-            <span>
-              {isBusy
-                ? isTH
-                  ? "กำลังดำเนินการ..."
-                  : "Processing..."
-                : mode === "replace"
+          <RichTooltip layout="contents" title={isTH ? "ยกเลิก" : "Cancel"}
+            description={isTH ? "ปิดโดยไม่ใช้การเปลี่ยนแปลง" : "Close without applying the changes."}
+            hint={isTH ? "กด Enter เมื่อโฟกัสปุ่ม" : "Press Enter when the button is focused."}>
+            <button
+              type="button"
+              disabled={isBusy}
+              onClick={onClose}
+              className="h-9 cursor-pointer rounded-md border border-bim-lineStrong bg-bim-surface px-3.5 text-xs font-semibold text-bim-ink2 transition-colors hover:bg-white disabled:cursor-not-allowed disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-bim-brand/40"
+            >
+              {isTH ? "ยกเลิก" : "Cancel"}
+            </button>
+          </RichTooltip>
+          <RichTooltip layout="contents" title={isTH ? "อัปโหลดโมเดล" : "Upload model"}
+            description={isTH ? "อัปโหลดไฟล์โมเดลที่เลือกเข้าอาคารนี้" : "Upload the selected model file to this building."}
+            hint={isTH ? "กด Enter เมื่อโฟกัสปุ่ม" : "Press Enter when the button is focused."}>
+            <button
+              type="button"
+              disabled={!selectedFile || isBusy || (mode === "replace" && !targetModel)}
+              onClick={() => void handleConfirm()}
+              className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-md bg-bim-brand px-4 text-xs font-semibold text-white transition-colors hover:bg-bim-brandDark disabled:cursor-not-allowed disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-bim-brand/40"
+            >
+              <Cloud className="h-3.5 w-3.5" strokeWidth={2} />
+              <span>
+                {isBusy
                   ? isTH
-                    ? "ยืนยันแทนที่โมเดล"
-                    : "Confirm Replace Model"
-                  : isTH
-                    ? "อัปโหลดและเพิ่มโมเดล"
-                    : "Upload & Add Model"}
-            </span>
-          </button>
+                    ? "กำลังดำเนินการ..."
+                    : "Processing..."
+                  : mode === "replace"
+                    ? isTH
+                      ? "ยืนยันแทนที่โมเดล"
+                      : "Confirm Replace Model"
+                    : isTH
+                      ? "อัปโหลดและเพิ่มโมเดล"
+                      : "Upload & Add Model"}
+              </span>
+            </button>
+          </RichTooltip>
         </div>
       </div>
     </div>

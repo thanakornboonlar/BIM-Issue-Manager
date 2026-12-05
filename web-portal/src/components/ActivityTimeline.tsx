@@ -117,31 +117,34 @@ export function ActivityTimeline({
         </span>
         <div className="flex items-center gap-1">
           {(["all", "comments", "changes"] as const).map((mode) => (
-            <button
-              key={mode}
-              type="button"
-              onClick={() => {
-                setFilter(mode);
-                setExpanded(false);
-              }}
-              className={`cursor-pointer rounded-full border px-2 py-0.5 text-[10px] font-bold transition-colors ${
-                filter === mode
-                  ? "border-bim-brand bg-bim-brandSoft text-bim-brandDark"
-                  : "border-bim-lineStrong bg-bim-surface text-bim-ink2 hover:bg-bim-surfaceAlt"
-              }`}
-            >
-              {mode === "all"
-                ? isTH
-                  ? "ทั้งหมด"
-                  : "All"
-                : mode === "comments"
+            <RichTooltip layout="contents" key={mode} title={isTH ? "กรองกิจกรรม" : "Filter timeline"}
+              description={isTH ? "แสดงรายการกิจกรรมตามหมวดที่เลือก" : "Show entries in this activity category."}
+              hint={isTH ? "กด Enter เมื่อโฟกัสปุ่ม" : "Press Enter when the button is focused."}>
+              <button
+                type="button"
+                onClick={() => {
+                  setFilter(mode);
+                  setExpanded(false);
+                }}
+                className={`cursor-pointer rounded-full border px-2 py-0.5 text-[10px] font-bold transition-colors ${
+                  filter === mode
+                    ? "border-bim-brand bg-bim-brandSoft text-bim-brandDark"
+                    : "border-bim-lineStrong bg-bim-surface text-bim-ink2 hover:bg-bim-surfaceAlt"
+                }`}
+              >
+                {mode === "all"
                   ? isTH
-                    ? "ความคิดเห็น"
-                    : "Comments"
-                  : isTH
-                    ? "สถานะ & ประวัติ"
-                    : "Changes"}
-            </button>
+                    ? "ทั้งหมด"
+                    : "All"
+                  : mode === "comments"
+                    ? isTH
+                      ? "ความคิดเห็น"
+                      : "Comments"
+                    : isTH
+                      ? "สถานะ & ประวัติ"
+                      : "Changes"}
+              </button>
+            </RichTooltip>
           ))}
         </div>
       </div>
@@ -254,31 +257,35 @@ export function ActivityTimeline({
       </div>
 
       {hasOverflow && (
-        <button
-          type="button"
-          onClick={() => setExpanded((v) => !v)}
-          className="mt-2 flex h-7 w-full cursor-pointer items-center justify-center gap-1 rounded border border-bim-lineStrong bg-bim-surfaceAlt text-[11px] font-semibold text-bim-brandDark transition-colors hover:border-bim-brand hover:bg-bim-brandSoft"
-        >
-          {expanded ? (
-            <>
-              <ChevronUp className="h-3.5 w-3.5 shrink-0" strokeWidth={2} />
-              <span>
-                {isTH
-                  ? `ย่อรายการ (แสดง ${DEFAULT_VISIBLE_TIMELINE_COUNT} ล่าสุด)`
-                  : `Show less (latest ${DEFAULT_VISIBLE_TIMELINE_COUNT})`}
-              </span>
-            </>
-          ) : (
-            <>
-              <ChevronDown className="h-3.5 w-3.5 shrink-0" strokeWidth={2} />
-              <span>
-                {isTH
-                  ? `แสดงเพิ่มเติม (อีก ${hiddenCount} รายการ)`
-                  : `Show more (${hiddenCount} more)`}
-              </span>
-            </>
-          )}
-        </button>
+        <RichTooltip layout="contents" title={isTH ? "ขยายรายการกิจกรรม" : "Expand timeline"}
+          description={isTH ? "แสดงรายการกิจกรรมเพิ่มขึ้นหรือน้อยลง" : "Show more or fewer timeline entries."}
+          hint={isTH ? "กด Enter เมื่อโฟกัสปุ่ม" : "Press Enter when the button is focused."}>
+          <button
+            type="button"
+            onClick={() => setExpanded((v) => !v)}
+            className="mt-2 flex h-7 w-full cursor-pointer items-center justify-center gap-1 rounded border border-bim-lineStrong bg-bim-surfaceAlt text-[11px] font-semibold text-bim-brandDark transition-colors hover:border-bim-brand hover:bg-bim-brandSoft"
+          >
+            {expanded ? (
+              <>
+                <ChevronUp className="h-3.5 w-3.5 shrink-0" strokeWidth={2} />
+                <span>
+                  {isTH
+                    ? `ย่อรายการ (แสดง ${DEFAULT_VISIBLE_TIMELINE_COUNT} ล่าสุด)`
+                    : `Show less (latest ${DEFAULT_VISIBLE_TIMELINE_COUNT})`}
+                </span>
+              </>
+            ) : (
+              <>
+                <ChevronDown className="h-3.5 w-3.5 shrink-0" strokeWidth={2} />
+                <span>
+                  {isTH
+                    ? `แสดงเพิ่มเติม (อีก ${hiddenCount} รายการ)`
+                    : `Show more (${hiddenCount} more)`}
+                </span>
+              </>
+            )}
+          </button>
+        </RichTooltip>
       )}
     </div>
   );
@@ -343,29 +350,32 @@ export function IssueCommentComposer({
                 {isTH ? "เลือกทีมเพื่อ @Mention" : "Pick teammate to @Mention"}
               </div>
               {mentionSuggestions.map((m, idx) => (
-                <button
-                  key={`${m.displayName}-${m.email}`}
-                  type="button"
-                  onMouseDown={(ev) => {
-                    ev.preventDefault();
-                    insertMention(m);
-                  }}
-                  className={`flex w-full cursor-pointer items-center justify-between gap-2 rounded px-2 py-1 text-left text-[11px] ${
-                    idx === mentionIdx
-                      ? "bg-bim-brandSoft font-bold text-bim-brandDark"
-                      : "text-bim-ink hover:bg-bim-surfaceAlt"
-                  }`}
-                >
-                  <span className="truncate">
-                    <b>@{m.displayName}</b>{" "}
-                    <span className="text-[10px] text-bim-ink3">· {m.role}</span>
-                  </span>
-                  {m.disciplineCode && (
-                    <span className="shrink-0 rounded bg-bim-brandSoft px-1.5 py-0.5 text-[9px] font-bold text-bim-brandDark">
-                      [{m.disciplineCode}]
+                <RichTooltip layout="contents" key={`${m.displayName}-${m.email}`} title={isTH ? "กล่าวถึงสมาชิก" : "Mention team member"}
+                  description={isTH ? "แทรกชื่อสมาชิกคนนี้ในความคิดเห็น" : "Insert this team member into the comment."}
+                  hint={isTH ? "กด Enter เมื่อโฟกัสปุ่ม" : "Press Enter when the button is focused."}>
+                  <button
+                    type="button"
+                    onMouseDown={(ev) => {
+                      ev.preventDefault();
+                      insertMention(m);
+                    }}
+                    className={`flex w-full cursor-pointer items-center justify-between gap-2 rounded px-2 py-1 text-left text-[11px] ${
+                      idx === mentionIdx
+                        ? "bg-bim-brandSoft font-bold text-bim-brandDark"
+                        : "text-bim-ink hover:bg-bim-surfaceAlt"
+                    }`}
+                  >
+                    <span className="truncate">
+                      <b>@{m.displayName}</b>{" "}
+                      <span className="text-[10px] text-bim-ink3">· {m.role}</span>
                     </span>
-                  )}
-                </button>
+                    {m.disciplineCode && (
+                      <span className="shrink-0 rounded bg-bim-brandSoft px-1.5 py-0.5 text-[9px] font-bold text-bim-brandDark">
+                        [{m.disciplineCode}]
+                      </span>
+                    )}
+                  </button>
+                </RichTooltip>
               ))}
             </div>
           )}

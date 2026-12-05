@@ -1,4 +1,5 @@
 "use client";
+import { RichTooltip } from "@/components/ui/RichTooltip";
 import { mergeSourceHistory } from "@/lib/issue-snapshot-merge";
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -2933,21 +2934,29 @@ export function PortalProvider({ supabaseReady, children }: { supabaseReady: boo
             <span className="text-xs font-bold text-bim-ink">BIM Issue Manager</span>
           </div>
           <div className="flex items-center gap-2">
-            <button
-              type="button"
-              onClick={() => setLang(isTH ? "en" : "th")}
-              className="h-8 cursor-pointer rounded-md border border-bim-lineStrong bg-bim-surface px-2.5 text-xs font-bold text-bim-ink"
-            >
-              {isTH ? "TH / EN" : "EN / TH"}
-            </button>
-            <button
-              type="button"
-              onClick={() => void handleSignOut()}
-              className="inline-flex h-8 cursor-pointer items-center gap-1 rounded-md border border-bim-danger/30 bg-bim-dangerSoft px-3 text-xs font-semibold text-bim-danger"
-            >
-              <LogOut className="h-3.5 w-3.5" strokeWidth={2} />
-              <span>{isTH ? "ออกจากระบบ" : "Sign Out"}</span>
-            </button>
+            <RichTooltip layout="contents" title={isTH ? "สลับภาษา" : "Change language"}
+              description={isTH ? "สลับการแสดงผลระหว่างภาษาไทยและอังกฤษ" : "Switch between Thai and English."}
+              hint={isTH ? "กด Enter เมื่อโฟกัสปุ่ม" : "Press Enter when the button is focused."}>
+              <button
+                type="button"
+                onClick={() => setLang(isTH ? "en" : "th")}
+                className="h-8 cursor-pointer rounded-md border border-bim-lineStrong bg-bim-surface px-2.5 text-xs font-bold text-bim-ink"
+              >
+                {isTH ? "TH / EN" : "EN / TH"}
+              </button>
+            </RichTooltip>
+            <RichTooltip layout="contents" title={isTH ? "ออกจากระบบ" : "Sign out"}
+              description={isTH ? "ออกจากเซสชัน Web Portal ปัจจุบัน" : "End the current Web Portal session."}
+              hint={isTH ? "กด Enter เมื่อโฟกัสปุ่ม" : "Press Enter when the button is focused."}>
+              <button
+                type="button"
+                onClick={() => void handleSignOut()}
+                className="inline-flex h-8 cursor-pointer items-center gap-1 rounded-md border border-bim-danger/30 bg-bim-dangerSoft px-3 text-xs font-semibold text-bim-danger"
+              >
+                <LogOut className="h-3.5 w-3.5" strokeWidth={2} />
+                <span>{isTH ? "ออกจากระบบ" : "Sign Out"}</span>
+              </button>
+            </RichTooltip>
           </div>
         </header>
 
@@ -2998,14 +3007,18 @@ export function PortalProvider({ supabaseReady, children }: { supabaseReady: boo
               )}
             </div>
             <div className="mt-5 flex justify-center">
-              <button
-                type="button"
-                onClick={() => void handleSignOut()}
-                className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-md border border-bim-lineStrong bg-bim-surface px-4 text-xs font-semibold text-bim-ink hover:bg-bim-surfaceAlt"
-              >
-                <LogOut className="h-3.5 w-3.5" strokeWidth={2} />
-                <span>{isTH ? "ออกจากระบบ / เปลี่ยนบัญชี" : "Sign Out / Switch Account"}</span>
-              </button>
+              <RichTooltip layout="contents" title={isTH ? "ออกจากระบบ" : "Sign out"}
+                description={isTH ? "ออกจากเซสชัน Web Portal ปัจจุบัน" : "End the current Web Portal session."}
+                hint={isTH ? "กด Enter เมื่อโฟกัสปุ่ม" : "Press Enter when the button is focused."}>
+                <button
+                  type="button"
+                  onClick={() => void handleSignOut()}
+                  className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-md border border-bim-lineStrong bg-bim-surface px-4 text-xs font-semibold text-bim-ink hover:bg-bim-surfaceAlt"
+                >
+                  <LogOut className="h-3.5 w-3.5" strokeWidth={2} />
+                  <span>{isTH ? "ออกจากระบบ / เปลี่ยนบัญชี" : "Sign Out / Switch Account"}</span>
+                </button>
+              </RichTooltip>
             </div>
           </div>
         </div>
@@ -3033,20 +3046,28 @@ export function PortalProvider({ supabaseReady, children }: { supabaseReady: boo
             <span className="text-xs font-bold text-bim-ink">BIM Issue Manager</span>
           </div>
           <div className="flex items-center gap-2">
-            <button
-              type="button"
-              onClick={() => setLang(isTH ? "en" : "th")}
-              className="h-8 cursor-pointer rounded-md border border-bim-lineStrong bg-bim-surface px-2.5 text-xs font-bold text-bim-ink"
-            >
-              {isTH ? "TH / EN" : "EN / TH"}
-            </button>
-            <button
-              type="button"
-              onClick={() => void handleSignOut()}
-              className="h-8 cursor-pointer rounded-md border border-bim-danger/30 bg-bim-dangerSoft px-3 text-xs font-semibold text-bim-danger"
-            >
-              {isTH ? "ออกจากระบบ" : "Sign Out"}
-            </button>
+            <RichTooltip layout="contents" title={isTH ? "สลับภาษา" : "Change language"}
+              description={isTH ? "สลับการแสดงผลระหว่างภาษาไทยและอังกฤษ" : "Switch between Thai and English."}
+              hint={isTH ? "กด Enter เมื่อโฟกัสปุ่ม" : "Press Enter when the button is focused."}>
+              <button
+                type="button"
+                onClick={() => setLang(isTH ? "en" : "th")}
+                className="h-8 cursor-pointer rounded-md border border-bim-lineStrong bg-bim-surface px-2.5 text-xs font-bold text-bim-ink"
+              >
+                {isTH ? "TH / EN" : "EN / TH"}
+              </button>
+            </RichTooltip>
+            <RichTooltip layout="contents" title={isTH ? "ออกจากระบบ" : "Sign out"}
+              description={isTH ? "ออกจากเซสชัน Web Portal ปัจจุบัน" : "End the current Web Portal session."}
+              hint={isTH ? "กด Enter เมื่อโฟกัสปุ่ม" : "Press Enter when the button is focused."}>
+              <button
+                type="button"
+                onClick={() => void handleSignOut()}
+                className="h-8 cursor-pointer rounded-md border border-bim-danger/30 bg-bim-dangerSoft px-3 text-xs font-semibold text-bim-danger"
+              >
+                {isTH ? "ออกจากระบบ" : "Sign Out"}
+              </button>
+            </RichTooltip>
           </div>
         </header>
 
@@ -3099,22 +3120,30 @@ export function PortalProvider({ supabaseReady, children }: { supabaseReady: boo
                   : "Share this email with your Super Admin or Project TeamAdmin so they can invite you."}
             </p>
             <div className="mt-5 flex flex-wrap justify-center gap-2">
-              <button
-                type="button"
-                onClick={() => void navigator.clipboard?.writeText(authUser.email)}
-                className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-md bg-bim-brand px-3.5 text-xs font-semibold text-white hover:bg-bim-brandDark"
-              >
-                <Copy className="h-3.5 w-3.5" strokeWidth={2} />
-                <span>{isTH ? "คัดลอกอีเมล" : "Copy Email"}</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => void handleSignOut()}
-                className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-md border border-bim-lineStrong bg-bim-surface px-3.5 text-xs font-semibold text-bim-ink hover:bg-bim-surfaceAlt"
-              >
-                <RefreshCw className="h-3.5 w-3.5" strokeWidth={2} />
-                <span>{isTH ? "เปลี่ยนบัญชี (Switch Account)" : "Switch Account"}</span>
-              </button>
+              <RichTooltip layout="contents" title={isTH ? "คัดลอกอีเมลบัญชี" : "Copy account email"}
+                description={isTH ? "คัดลอกอีเมลของบัญชีนี้ไปยังคลิปบอร์ด" : "Copy this account’s email address to the clipboard."}
+                hint={isTH ? "กด Enter เมื่อโฟกัสปุ่ม" : "Press Enter when the button is focused."}>
+                <button
+                  type="button"
+                  onClick={() => void navigator.clipboard?.writeText(authUser.email)}
+                  className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-md bg-bim-brand px-3.5 text-xs font-semibold text-white hover:bg-bim-brandDark"
+                >
+                  <Copy className="h-3.5 w-3.5" strokeWidth={2} />
+                  <span>{isTH ? "คัดลอกอีเมล" : "Copy Email"}</span>
+                </button>
+              </RichTooltip>
+              <RichTooltip layout="contents" title={isTH ? "ออกจากระบบ" : "Sign out"}
+                description={isTH ? "ออกจากเซสชัน Web Portal ปัจจุบัน" : "End the current Web Portal session."}
+                hint={isTH ? "กด Enter เมื่อโฟกัสปุ่ม" : "Press Enter when the button is focused."}>
+                <button
+                  type="button"
+                  onClick={() => void handleSignOut()}
+                  className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-md border border-bim-lineStrong bg-bim-surface px-3.5 text-xs font-semibold text-bim-ink hover:bg-bim-surfaceAlt"
+                >
+                  <RefreshCw className="h-3.5 w-3.5" strokeWidth={2} />
+                  <span>{isTH ? "เปลี่ยนบัญชี (Switch Account)" : "Switch Account"}</span>
+                </button>
+              </RichTooltip>
             </div>
           </div>
         </div>
@@ -3130,13 +3159,17 @@ export function PortalProvider({ supabaseReady, children }: { supabaseReady: boo
           {syncError && (
             <div className="mb-2 flex shrink-0 items-center justify-between gap-2 rounded-md border border-bim-danger/40 bg-bim-dangerSoft px-3 py-2 text-xs font-medium text-bim-danger">
               <span><AlertTriangle size={14} strokeWidth={1.85} className="inline-block shrink-0 align-[-0.125em]" aria-hidden /> {syncError}</span>
-              <button
-                type="button"
-                onClick={() => setSyncError("")}
-                className="shrink-0 rounded px-1.5 py-0.5 font-bold hover:bg-bim-surface/60"
-              >
-                <X size={14} strokeWidth={1.85} className="inline-block shrink-0 align-[-0.125em]" aria-hidden />
-              </button>
+              <RichTooltip layout="contents" title={isTH ? "ปิดข้อความ" : "Dismiss message"}
+                description={isTH ? "ซ่อนข้อความนี้" : "Hide this message."}
+                hint={isTH ? "กด Enter เมื่อโฟกัสปุ่ม" : "Press Enter when the button is focused."}>
+                <button aria-label={isTH ? "ปิดข้อความ" : "Dismiss message"}
+                  type="button"
+                  onClick={() => setSyncError("")}
+                  className="shrink-0 rounded px-1.5 py-0.5 font-bold hover:bg-bim-surface/60"
+                >
+                  <X size={14} strokeWidth={1.85} className="inline-block shrink-0 align-[-0.125em]" aria-hidden />
+                </button>
+              </RichTooltip>
             </div>
           )}
 
