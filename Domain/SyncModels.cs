@@ -357,6 +357,17 @@ namespace BIMIssueManager.AddIn.Domain
         internal bool HasCanonicalPin { get; set; } = true;
         internal bool HasCamera { get; set; } = true;
         internal bool HasElementRefs { get; set; } = true;
+        // Presence flags (R1): a field omitted from an incoming package (e.g. Web Portal
+        // deltas) keeps the local value; an explicitly emitted empty element still clears it.
+        // Desktop packages always emit every element, so all default to true.
+        internal bool HasDueDate { get; set; } = true;
+        internal bool HasStartDate { get; set; } = true;
+        internal bool HasLevel { get; set; } = true;
+        internal bool HasLocation { get; set; } = true;
+        internal bool HasRootCause { get; set; } = true;
+        internal bool HasIssueType { get; set; } = true;
+        internal bool HasIssueSubtype { get; set; } = true;
+        internal bool HasClosedMetadata { get; set; } = true;
         public IList<IssueComment> Comments { get; set; } = new List<IssueComment>();
         public IList<SyncImageEntry> Images { get; set; } = new List<SyncImageEntry>();
         public IList<SyncAttachmentEntry> Attachments { get; set; } = new List<SyncAttachmentEntry>();
@@ -427,6 +438,8 @@ namespace BIMIssueManager.AddIn.Domain
         internal IDictionary<string,string> FileDigests { get; } = new Dictionary<string,string>(StringComparer.Ordinal);
         internal bool CrossModelApproved { get; set; }
         internal bool IsSameChannelPeer { get; set; }
+        /// <summary>True when the package was analyzed as a same-building Cloud Sync peer (R11).</summary>
+        internal bool IsCloudChannelPeer { get; set; }
         internal string ContentDigest { get; set; }
         public string PackageFilePath { get; set; } = string.Empty;
         public string ExtractedDirectory { get; set; } = string.Empty;

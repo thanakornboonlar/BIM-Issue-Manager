@@ -971,6 +971,7 @@ namespace BIMIssueManager.AddIn.Presentation.Localization
                 ["Editor.RestoreDraftButton"] = "กู้คืน Draft",
                 ["Editor.DiscardDraftButton"] = "ลบทิ้ง",
                 ["Tip.NwfSaveBanner"] = "บันทึกไฟล์ Navisworks (.nwf)\nเขียน Saved Viewpoints และสถานะ Clash ลงไฟล์ .nwf เพื่อให้มุมมองยังคงอยู่หลังปิดโมเดล",
+                ["Tip.GoToViewpoint"] = "ไปยังมุมมอง\nกระโดดไปยังมุมมอง Navisworks ที่บันทึกไว้ของประเด็นนี้ หากประเด็นมาจาก Web Portal หรือ Revit จะใช้กล้อง 3D หรือตำแหน่งหมุดแทน\n💡 บันทึกมุมมองไว้เพื่อให้กลับมาที่มุมมอง Navisworks เดิมได้แม่นยำ",
                 ["Tip.NwfPauseAutoSave"] = "พัก / ทำต่อ Auto-save .nwf\nหยุดนับถอยหลัง Auto-save ชั่วคราวหรือเปิดนับต่อสำหรับเซสชันปัจจุบัน",
 
                 // v3.3.0.0: Before/After Image Comparison, Meeting Presentation Mode & Clash Auto-Verify

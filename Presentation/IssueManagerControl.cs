@@ -269,6 +269,7 @@ namespace BIMIssueManager.AddIn.Presentation
             _nwfAutoSaveCoordinator.StateChanged += OnNwfAutoSaveStateChanged;
             _issueCardList.SetPendingNwfSaveProvider(
                 id => _nwfAutoSaveCoordinator != null && _nwfAutoSaveCoordinator.IsIssuePending(id));
+            _issueCardList.SetViewpointAvailabilityProvider(IssueViewpointNavigation.CanNavigateToIssueViewpoint);
             _issueCardList.MouseDoubleClick += IssueCardList_DoubleClick;
             _issueCardList.MouseDown += ViewpointBadge_MouseDown;
             _issuesGrid.MouseDown += ViewpointBadge_MouseDown;
@@ -1953,6 +1954,7 @@ namespace BIMIssueManager.AddIn.Presentation
             _issueContextMenu.Items.Add(new ToolStripSeparator());
             var saveViewpointItem = _issueContextMenu.Items.Add(Loc.Get("Action.SaveViewpoint"), null, SaveViewpointButton_Click);
             var goToViewpointItem = _issueContextMenu.Items.Add(Loc.Get("Action.GoToViewpoint"), null, GoToViewpointButton_Click);
+            goToViewpointItem.ToolTipText = Loc.Get("Tip.GoToViewpoint");
             _issueContextMenu.Items.Add(new ToolStripSeparator());
             var locateInClashItem = _issueContextMenu.Items.Add(Loc.Get("Action.LocateInClash"));
             var relinkItem = _issueContextMenu.Items.Add(Loc.Text("Change linked clash…", "เปลี่ยน Clash ที่ผูก…"));
@@ -1964,6 +1966,9 @@ namespace BIMIssueManager.AddIn.Presentation
                 Font = UiTheme.BodyFont
             };
             var badgeViewpointItem = _viewpointBadgeContextMenu.Items.Add(Loc.Get("Action.GoToViewpoint"));
+            badgeViewpointItem.ToolTipText = Loc.Get("Tip.GoToViewpoint");
+            UiTheme.AttachMenuRichToolTips(_issueContextMenu);
+            UiTheme.AttachMenuRichToolTips(_viewpointBadgeContextMenu);
             var badgeClashItem = _viewpointBadgeContextMenu.Items.Add(Loc.Get("Action.LocateInClash"));
             badgeViewpointItem.Click += (sender, args) => GoToIssueViewpoint(_badgeTargetIssue);
             badgeClashItem.Click += (sender, args) => LocateIssueInClashDetective(_badgeTargetIssue);
@@ -2033,7 +2038,7 @@ namespace BIMIssueManager.AddIn.Presentation
                         }
 
                         _badgeTargetIssue = badgeIssue;
-                        badgeViewpointItem.Enabled = !string.IsNullOrWhiteSpace(badgeIssue.ViewpointReference);
+                        badgeViewpointItem.Enabled = IssueViewpointNavigation.CanNavigateToIssueViewpoint(badgeIssue);
                         badgeClashItem.Enabled = ClashHighlightService.CanHighlightIssue(badgeIssue);
                         _viewpointBadgeContextMenu.Show(screenPoint);
                     }));
@@ -2053,7 +2058,7 @@ namespace BIMIssueManager.AddIn.Presentation
                 deleteItem.Enabled = canDeleteIssue;
                 publishItem.Visible = !currentIssue.IsPublished;
                 publishItem.Enabled = canMutate && !currentIssue.IsPublished;
-                goToViewpointItem.Enabled = !string.IsNullOrWhiteSpace(currentIssue.ViewpointReference);
+                goToViewpointItem.Enabled = IssueViewpointNavigation.CanNavigateToIssueViewpoint(currentIssue);
                 locateInClashItem.Enabled = ClashHighlightService.CanHighlightIssue(currentIssue);
                 relinkItem.Visible = currentIssue.SourceType == IssueSourceType.Clash;
                 relinkItem.Enabled = canMutate;
@@ -3386,7 +3391,7 @@ namespace BIMIssueManager.AddIn.Presentation
             }
 
             var candidate = _issuesGrid.Rows[hit.RowIndex].DataBoundItem as Issue;
-            if (candidate == null || string.IsNullOrWhiteSpace(candidate.ViewpointReference))
+            if (!IssueViewpointNavigation.CanNavigateToIssueViewpoint(candidate))
             {
                 return false;
             }
@@ -4212,6 +4217,7 @@ namespace BIMIssueManager.AddIn.Presentation
                 return;
             }
 
+            var appliedSavedViewpoint = false;
             if (Guid.TryParse(issue.ViewpointReference, out var viewpointId))
             {
                 try
@@ -4227,11 +4233,17 @@ namespace BIMIssueManager.AddIn.Presentation
 
                         document.SavedViewpoints.CurrentSavedViewpoint = savedViewpoint;
                         document.ActiveView.CopyViewpointFrom(savedViewpoint.Viewpoint, ViewChange.JumpCut);
+                        appliedSavedViewpoint = true;
                     }
                 }
                 catch
                 {
                 }
+            }
+
+            if (!appliedSavedViewpoint)
+            {
+                TryApplyIssueCameraFallback(issue, document);
             }
 
             if (isolate && ClashHighlightService.CanHighlightIssue(issue))
@@ -9146,7 +9158,12 @@ namespace BIMIssueManager.AddIn.Presentation
             Guid viewpointId;
             if (!Guid.TryParse(issue.ViewpointReference, out viewpointId))
             {
-                ShowMissingViewpointMessage();
+                // Web Portal / Revit issues carry CameraPose + canonical pins instead (R12).
+                if (!TryApplyIssueCameraFallback(issue, document))
+                {
+                    ShowMissingViewpointMessage();
+                }
+
                 return;
             }
 
@@ -9156,7 +9173,11 @@ namespace BIMIssueManager.AddIn.Presentation
                     document.SavedViewpoints.ResolveGuid(viewpointId) as SavedViewpoint;
                 if (savedViewpoint == null)
                 {
-                    ShowMissingViewpointMessage();
+                    if (!TryApplyIssueCameraFallback(issue, document))
+                    {
+                        ShowMissingViewpointMessage();
+                    }
+
                     return;
                 }
 
@@ -9188,6 +9209,56 @@ namespace BIMIssueManager.AddIn.Presentation
             catch (InvalidOperationException exception)
             {
                 ShowViewpointError(exception);
+            }
+        }
+
+        /// <summary>
+        /// R12 fallback for issues without a resolvable Navisworks saved viewpoint: flies the active
+        /// view to the issue's CameraPose, or frames its pin, converting canonical meters to the
+        /// active document units via <see cref="IssueViewpointNavigation"/>.
+        /// </summary>
+        private bool TryApplyIssueCameraFallback(Issue issue, Document document)
+        {
+            if (issue == null || document == null || document.IsClear || document.ActiveView == null)
+            {
+                return false;
+            }
+
+            try
+            {
+                var metersPerUnit = IssuePinOverlayStore.GetMetersPerUnit(document.Units);
+                if (!IssueViewpointNavigation.TryResolveFallbackCamera(issue, metersPerUnit, out var target))
+                {
+                    return false;
+                }
+
+                if (_clashHighlightService.HasActiveOverride
+                    && _clashHighlightService.ActiveIssueId != issue.Id)
+                {
+                    _clashHighlightService.Clear(document);
+                    UpdateClashOverrideButtons(issue);
+                }
+
+                using (var viewpoint = document.ActiveView.CreateViewpointCopy())
+                {
+                    viewpoint.Position = new Point3D(target.PosX, target.PosY, target.PosZ);
+                    viewpoint.Rotation = new Rotation3D(target.RotX, target.RotY, target.RotZ, target.RotW);
+                    viewpoint.Projection = target.IsPerspective
+                        ? ViewpointProjection.Perspective
+                        : ViewpointProjection.Orthographic;
+                    viewpoint.HeightField = target.HeightField;
+                    document.ActiveView.CopyViewpointFrom(viewpoint, ViewChange.JumpCut);
+                }
+
+                return true;
+            }
+            catch (ArgumentException)
+            {
+                return false;
+            }
+            catch (InvalidOperationException)
+            {
+                return false;
             }
         }
 

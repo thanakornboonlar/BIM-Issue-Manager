@@ -6,6 +6,7 @@ using System.Globalization;
 using System.Linq;
 using System.Windows.Forms;
 using BIMIssueManager.AddIn.Domain;
+using BIMIssueManager.AddIn.Infrastructure.Spatial;
 using BIMIssueManager.AddIn.Presentation.Localization;
 
 namespace BIMIssueManager.AddIn.Presentation
@@ -3233,8 +3234,7 @@ namespace BIMIssueManager.AddIn.Presentation
             out string label)
         {
             label = string.Empty;
-            if (issue == null
-                || string.IsNullOrWhiteSpace(issue.ViewpointReference)
+            if (!IssueViewpointNavigation.CanNavigateToIssueViewpoint(issue)
                 || cellBounds.Width < 20
                 || cellBounds.Height < 20)
             {

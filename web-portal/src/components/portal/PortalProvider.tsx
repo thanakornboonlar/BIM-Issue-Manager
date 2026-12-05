@@ -1132,7 +1132,12 @@ function usePortalState(supabaseReady: boolean) {
           issuesToExport,
           { ...b.lastSync, packageId: crypto.randomUUID(), sourceModelName: b.lastSync?.sourceModelName || `${p.projectCode}_${b.buildingCode}`, sourceHostApp: "BIMUnifiedWebPortal" },
           p.teamMembers,
-          { isDelta, deletedIssueIds: Array.from(new Set([...(stagedImport?.deletedIds ?? []), ...(options?.deletedIssueIds ?? [])])) }
+          {
+            isDelta,
+            deletedIssueIds: Array.from(new Set([...(stagedImport?.deletedIds ?? []), ...(options?.deletedIssueIds ?? [])])),
+            // R11: same-building Cloud channel shared with Navisworks/Revit CloudSyncCoordinator.
+            channelId: b.id,
+          }
         );
         const mediaImageCount = issuesToExport.reduce((n,issue)=>n+issue.images.filter(im=>im.dataUrl).length,0);
         const afterCount = issuesToExport.reduce(

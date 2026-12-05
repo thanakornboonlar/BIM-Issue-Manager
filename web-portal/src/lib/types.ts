@@ -294,6 +294,29 @@ export interface BimIssueModel {
   createdBy: string;
   updatedBy: string;
   updatedAtUtc: string;
+  /**
+   * Desktop round-trip metadata (R1). `undefined` means the Web never received the field, so
+   * the exporter omits it and Desktop keeps its local value; `""` means explicitly empty.
+   */
+  createdAtUtc?: string;
+  startDate?: string;
+  issueSubtype?: string;
+  closedBy?: string;
+  closedAtUtc?: string;
+  viewpointReference?: string;
+  /** Desktop custom field values keyed by lowercase field GUID. */
+  customFieldValues?: Record<string, string>;
+}
+
+/** Desktop custom field definition carried through `.bimsync` packages (`<CustomFields><Field>`). */
+export interface BimCustomFieldDefinition {
+  id: string;
+  name: string;
+  fieldType: string;
+  displayOrder: number;
+  isRequired: boolean;
+  isActive: boolean;
+  optionsText: string;
 }
 
 export interface BuildingIssueSnapshotPayload {
@@ -331,6 +354,8 @@ export interface SyncImportSummary {
   afterCount: number;
   teamMemberCount: number;
   tombstoneCount: number;
+  /** Desktop custom field definitions from the last package, re-emitted on Web pushes (R1). */
+  customFields?: BimCustomFieldDefinition[];
 }
 
 export interface BuildingWorkspace {

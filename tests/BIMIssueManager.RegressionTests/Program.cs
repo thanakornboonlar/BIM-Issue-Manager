@@ -43,13 +43,16 @@ namespace BIMIssueManager.RegressionTests
             if (args.Length == 3 && args[0] == "--media-crash") return MediaCrashWorker(args[1], args[2]);
             if (args.Length != 0)
             {
-                if (args.Length != 2 || args[0] != "--suite" ||
-                    !Enum.GetNames(typeof(Suite)).Contains(args[1], StringComparer.OrdinalIgnoreCase))
+                // Accept both "--suite pure" and the bare "pure" form used by docs/CROSS_SYSTEM_RISK_ROADMAP.md.
+                var suiteName = args.Length == 2 && args[0] == "--suite" ? args[1]
+                    : args.Length == 1 ? args[0]
+                    : null;
+                if (suiteName == null || !Enum.GetNames(typeof(Suite)).Contains(suiteName, StringComparer.OrdinalIgnoreCase))
                 {
-                    Console.Error.WriteLine("Usage: BIMIssueManager.RegressionTests [--suite pure|sqlite|files|process]");
+                    Console.Error.WriteLine("Usage: BIMIssueManager.RegressionTests [[--suite] pure|sqlite|files|process]");
                     return 2;
                 }
-                _selectedSuite = (Suite)Enum.Parse(typeof(Suite), args[1], true);
+                _selectedSuite = (Suite)Enum.Parse(typeof(Suite), suiteName, true);
             }
             RunBoundaryTests();
             RunIdentityTests();
@@ -58,6 +61,7 @@ namespace BIMIssueManager.RegressionTests
             RunOneDriveSyncTests();
             RunSpatialMetadataTests();
             RunReleaseBugFixTests();
+            RunCrossSystemPhase1Tests();
             RunSqlite("Fresh database initializes at v21", scope =>
                 Equal(21L, Scalar(scope.Database.DatabasePath, "SELECT Version FROM SchemaInfo")));
             for (var version = 1; version <= 21; version++)

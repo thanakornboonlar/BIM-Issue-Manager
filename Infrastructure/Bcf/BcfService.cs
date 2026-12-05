@@ -1183,55 +1183,11 @@ namespace BIMIssueManager.AddIn.Infrastructure.Bcf
             Tuple<double, double, double> yAxis,
             Tuple<double, double, double> zAxis)
         {
-            var m00 = xAxis.Item1;
-            var m01 = yAxis.Item1;
-            var m02 = zAxis.Item1;
-            var m10 = xAxis.Item2;
-            var m11 = yAxis.Item2;
-            var m12 = zAxis.Item2;
-            var m20 = xAxis.Item3;
-            var m21 = yAxis.Item3;
-            var m22 = zAxis.Item3;
-            double x;
-            double y;
-            double z;
-            double w;
-            var trace = m00 + m11 + m22;
-            if (trace > 0)
-            {
-                var s = Math.Sqrt(trace + 1.0) * 2.0;
-                w = 0.25 * s;
-                x = (m21 - m12) / s;
-                y = (m02 - m20) / s;
-                z = (m10 - m01) / s;
-            }
-            else if (m00 > m11 && m00 > m22)
-            {
-                var s = Math.Sqrt(1.0 + m00 - m11 - m22) * 2.0;
-                w = (m21 - m12) / s;
-                x = 0.25 * s;
-                y = (m01 + m10) / s;
-                z = (m02 + m20) / s;
-            }
-            else if (m11 > m22)
-            {
-                var s = Math.Sqrt(1.0 + m11 - m00 - m22) * 2.0;
-                w = (m02 - m20) / s;
-                x = (m01 + m10) / s;
-                y = 0.25 * s;
-                z = (m12 + m21) / s;
-            }
-            else
-            {
-                var s = Math.Sqrt(1.0 + m22 - m00 - m11) * 2.0;
-                w = (m10 - m01) / s;
-                x = (m02 + m20) / s;
-                y = (m12 + m21) / s;
-                z = 0.25 * s;
-            }
-
-            var length = Math.Sqrt(x * x + y * y + z * z + w * w);
-            return new Rotation3D(x / length, y / length, z / length, w / length);
+            var q = IssueViewpointNavigation.QuaternionFromBasis(
+                xAxis.Item1, xAxis.Item2, xAxis.Item3,
+                yAxis.Item1, yAxis.Item2, yAxis.Item3,
+                zAxis.Item1, zAxis.Item2, zAxis.Item3);
+            return new Rotation3D(q[0], q[1], q[2], q[3]);
         }
 
         private static Tuple<double, double, double> Rotate(

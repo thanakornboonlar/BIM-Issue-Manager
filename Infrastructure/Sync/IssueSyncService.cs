@@ -63,7 +63,8 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
             string modelDisplayName,
             string modelKey,
             Guid? channelId = null,
-            CoordinateSystemMode coordinateMode = CoordinateSystemMode.Shared)
+            CoordinateSystemMode coordinateMode = CoordinateSystemMode.Shared,
+            bool isCloudChannel = false)
         {
             if (IssueDatabase.GetModelKeyHash(modelKey) != _database.ModelKeyHash)
                 throw new InvalidDataException("Wrong model for sync export.");
@@ -106,7 +107,9 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
                 CustomFields = _database.GetCustomFieldDefinitions(activeOnly: false)
             };
 
-            if (manifest.ChannelId.HasValue && scope != SyncExportScope.FilteredSubset)
+            // Draft-hidden propagation is a OneDrive channel feature; the Cloud channel id only
+            // identifies the building peer (R11) and must not start hiding issues (R15 scope).
+            if (manifest.ChannelId.HasValue && !isCloudChannel && scope != SyncExportScope.FilteredSubset)
             {
                 foreach (var pair in FindLocallyHiddenIssues(allLocal, manifest.SinceUtc))
                     manifest.HiddenIssues.Add(pair.Key, pair.Value);
@@ -204,7 +207,8 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
             string modelDisplayName,
             string modelKey,
             Guid? channelId = null,
-            CoordinateSystemMode coordinateMode = CoordinateSystemMode.Shared)
+            CoordinateSystemMode coordinateMode = CoordinateSystemMode.Shared,
+            bool isCloudChannel = false)
         {
             if (string.IsNullOrWhiteSpace(outputFilePath))
             {
@@ -223,7 +227,8 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
                 modelDisplayName,
                 modelKey,
                 channelId,
-                coordinateMode);
+                coordinateMode,
+                isCloudChannel);
 
             var stagingDir = Path.Combine(
                 Path.GetTempPath(),
@@ -234,7 +239,8 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
             {
                 WriteManifestXml(manifest, Path.Combine(stagingDir, ManifestFileName));
 
-                var teamFolder = ResolveTeamDirectoryFolder(outputFilePath, channelId);
+                // A Cloud channel id is not a OneDrive channel: keep the pre-R11 folder resolution.
+                var teamFolder = ResolveTeamDirectoryFolder(outputFilePath, isCloudChannel ? null : channelId);
                 var localTeamDir = TeamDirectoryService.GetLocalCachePath(teamFolder);
                 if (!string.IsNullOrWhiteSpace(localTeamDir) && File.Exists(localTeamDir))
                 {
@@ -318,7 +324,8 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
             string currentModelKey,
             string currentModelDisplayName,
             Guid? expectedChannelId = null,
-            DateTime? lastChannelSyncUtc = null)
+            DateTime? lastChannelSyncUtc = null,
+            bool isCloudChannel = false)
         {
             if (string.IsNullOrWhiteSpace(packageFilePath) || !File.Exists(packageFilePath))
             {
@@ -350,10 +357,15 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
                 if (currentHash != _database.ModelKeyHash) throw new InvalidDataException("Wrong model for sync preview.");
                 var exactHashMatch = manifest.DatabaseId == _database.Owner.DatabaseId.ToString("D") && manifest.ModelId == _database.Owner.ModelId.ToString("D") && currentHash == _database.ModelKeyHash
                     && string.Equals(manifest.ModelKeyHash, currentHash, StringComparison.OrdinalIgnoreCase);
-                var sameChannelPeer = expectedChannelId.HasValue
-                    && expectedChannelId.Value != Guid.Empty
-                    && manifest.ChannelId.HasValue
-                    && manifest.ChannelId.Value == expectedChannelId.Value;
+                // isCloudChannel is set only by CloudSyncCoordinator for packages pulled from the
+                // server-scoped feed of the bound building (R11). Manual Sync Hub imports never
+                // set it, so the cross-model guards below still apply to them unchanged.
+                var sameChannelPeer = isCloudChannel
+                    ? CloudChannelIdentity.IsSameCloudChannel(manifest.ChannelId, expectedChannelId)
+                    : expectedChannelId.HasValue
+                        && expectedChannelId.Value != Guid.Empty
+                        && manifest.ChannelId.HasValue
+                        && manifest.ChannelId.Value == expectedChannelId.Value;
 
                 var currentFileName = Path.GetFileName(currentModelKey ?? string.Empty);
                 var sourceFileName = Path.GetFileName(manifest.SourceModelPath ?? string.Empty);
@@ -366,7 +378,9 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
                 var localIssues = _database.GetAll().ToDictionary(i => i.Id);
                 var localDeletedIds = new HashSet<Guid>(_database.GetDeletedIssueTombstones().Select(t => t.IssueId));
                 var localUsedNumbers = new HashSet<long>(localIssues.Values.Select(i => i.IssueNumber).Where(n => n > 0));
-                var hiddenIssues = sameChannelPeer ? _database.GetSyncedHiddenIssues(expectedChannelId.Value) : new Dictionary<Guid, DateTime>();
+                var hiddenIssues = sameChannelPeer && !isCloudChannel
+                    ? _database.GetSyncedHiddenIssues(expectedChannelId.Value)
+                    : new Dictionary<Guid, DateTime>();
                 var localCustomFieldsById = _database.GetCustomFieldDefinitions(false).ToDictionary(f => f.Id);
 
                 var remoteCfNames = manifest.CustomFields.ToDictionary(f => f.Id, f => f.Name);
@@ -379,6 +393,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
                     IsExactModelHashMatch = exactHashMatch,
                     IsFileNameMatch = fileNameMatch,
                     IsSameChannelPeer = sameChannelPeer,
+                    IsCloudChannelPeer = sameChannelPeer && isCloudChannel,
                     NextSequentialDisplayId = Issue.FormatDisplayId(nextIssueNum)
                 };
 
@@ -889,15 +904,17 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
                         var mergedUpdatedBy = !string.IsNullOrWhiteSpace(rec.Issue.UpdatedBy)
                             ? rec.Issue.UpdatedBy
                             : (!string.IsNullOrWhiteSpace(analysis.Manifest.CreatedBy) ? analysis.Manifest.CreatedBy : local.UpdatedBy);
+                        var incomingClosedBy = rec.HasClosedMetadata ? rec.Issue.ClosedBy : null;
+                        var incomingClosedAtUtc = rec.HasClosedMetadata ? rec.Issue.ClosedAtUtc : null;
                         var mergedClosedBy = rec.Issue.Status == IssueStatus.Closed
-                            ? (!string.IsNullOrWhiteSpace(rec.Issue.ClosedBy)
-                                ? rec.Issue.ClosedBy
+                            ? (!string.IsNullOrWhiteSpace(incomingClosedBy)
+                                ? incomingClosedBy
                                 : (local.Status == IssueStatus.Closed && !string.IsNullOrWhiteSpace(local.ClosedBy)
                                     ? local.ClosedBy
                                     : mergedUpdatedBy))
                             : string.Empty;
                         DateTime? mergedClosedAtUtc = rec.Issue.Status == IssueStatus.Closed
-                            ? (rec.Issue.ClosedAtUtc ?? (local.Status == IssueStatus.Closed ? local.ClosedAtUtc : null) ?? updatedAtUtc)
+                            ? (incomingClosedAtUtc ?? (local.Status == IssueStatus.Closed ? local.ClosedAtUtc : null) ?? updatedAtUtc)
                             : (DateTime?)null;
 
                         var updated = new Issue(
@@ -912,17 +929,17 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
                             local.SourceType,
                             !string.IsNullOrWhiteSpace(rec.Issue.SourceReference) ? rec.Issue.SourceReference : local.SourceReference,
                             rec.HasViewpoint ? rec.Issue.ViewpointReference : local.ViewpointReference,
-                            rec.Issue.DueDate,
-                            rec.Issue.Level,
-                            rec.Issue.Location,
+                            rec.HasDueDate ? rec.Issue.DueDate : local.DueDate,
+                            rec.HasLevel ? rec.Issue.Level : local.Level,
+                            rec.HasLocation ? rec.Issue.Location : local.Location,
                             local.IssueNumber,
-                            rec.Issue.RootCause,
+                            rec.HasRootCause ? rec.Issue.RootCause : local.RootCause,
                             rec.HasRawPin ? rec.Issue.PinX : local.PinX,
                             rec.HasRawPin ? rec.Issue.PinY : local.PinY,
                             rec.HasRawPin ? rec.Issue.PinZ : local.PinZ,
-                            rec.Issue.IssueType,
-                            rec.Issue.IssueSubtype,
-                            rec.Issue.StartDate,
+                            rec.HasIssueType ? rec.Issue.IssueType : local.IssueType,
+                            rec.HasIssueSubtype ? rec.Issue.IssueSubtype : local.IssueSubtype,
+                            rec.HasStartDate ? rec.Issue.StartDate : local.StartDate,
                             rec.Issue.IsPublished,
                             rec.HasWatchers ? rec.Issue.Watchers : local.Watchers,
                             rec.HasCustomFieldValues ? remappedCfValues : local.CustomFieldValues.ToDictionary(kv => kv.Key, kv => kv.Value),
@@ -1007,7 +1024,7 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
 
         private void ApplyHiddenIssues(SyncPackageAnalysis analysis, SyncMergeResult result)
         {
-            if (!analysis.IsSameChannelPeer || !analysis.Manifest.ChannelId.HasValue)
+            if (!analysis.IsSameChannelPeer || analysis.IsCloudChannelPeer || !analysis.Manifest.ChannelId.HasValue)
                 return;
             foreach (var pair in analysis.Manifest.HiddenIssues)
             {
@@ -1032,7 +1049,8 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
                     if (binding != null && !analysis.IsExactModelHashMatch && analysis.Manifest.ChannelId != binding.ChannelId)
                         return;
                     TeamDirectoryService.TryMergeFromFile(bundledTeamDir, persistLocal: true,
-                        explicitSyncFolder: ResolveTeamDirectoryFolder(analysis.PackageFilePath, analysis.Manifest.ChannelId));
+                        explicitSyncFolder: ResolveTeamDirectoryFolder(analysis.PackageFilePath,
+                            analysis.IsCloudChannelPeer ? null : analysis.Manifest.ChannelId));
                 }
                 catch
                 {
@@ -1379,13 +1397,13 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
                 new SyncFieldDiff(Loc.Get("Grid.Status"), IssueStatusDisplay.GetDisplayName(local.Status), IssueStatusDisplay.GetDisplayName(incoming.Status)),
                 new SyncFieldDiff(Loc.Get("Grid.Priority"), Loc.Priority(local.Priority), Loc.Priority(incoming.Priority)),
                 new SyncFieldDiff(Loc.Get("Grid.Assignee"), local.Assignee, incoming.Assignee),
-                new SyncFieldDiff(Loc.Get("Grid.DueDate"), local.DueDate?.ToString("yyyy-MM-dd") ?? string.Empty, incoming.DueDate?.ToString("yyyy-MM-dd") ?? string.Empty),
-                new SyncFieldDiff(Loc.Get("Detail.StartDate"), local.StartDate?.ToString("yyyy-MM-dd") ?? string.Empty, incoming.StartDate?.ToString("yyyy-MM-dd") ?? string.Empty),
-                new SyncFieldDiff(Loc.Get("Detail.Level"), local.Level, incoming.Level),
-                new SyncFieldDiff(Loc.Get("Detail.Location"), local.Location, incoming.Location),
-                new SyncFieldDiff(Loc.Get("Detail.RootCause"), local.RootCause, incoming.RootCause),
-                new SyncFieldDiff(Loc.Get("Detail.Type"), local.IssueType, incoming.IssueType),
-                new SyncFieldDiff("Subtype", local.IssueSubtype, incoming.IssueSubtype),
+                new SyncFieldDiff(Loc.Get("Grid.DueDate"), local.DueDate?.ToString("yyyy-MM-dd") ?? string.Empty, (record.HasDueDate ? incoming.DueDate : local.DueDate)?.ToString("yyyy-MM-dd") ?? string.Empty),
+                new SyncFieldDiff(Loc.Get("Detail.StartDate"), local.StartDate?.ToString("yyyy-MM-dd") ?? string.Empty, (record.HasStartDate ? incoming.StartDate : local.StartDate)?.ToString("yyyy-MM-dd") ?? string.Empty),
+                new SyncFieldDiff(Loc.Get("Detail.Level"), local.Level, record.HasLevel ? incoming.Level : local.Level),
+                new SyncFieldDiff(Loc.Get("Detail.Location"), local.Location, record.HasLocation ? incoming.Location : local.Location),
+                new SyncFieldDiff(Loc.Get("Detail.RootCause"), local.RootCause, record.HasRootCause ? incoming.RootCause : local.RootCause),
+                new SyncFieldDiff(Loc.Get("Detail.Type"), local.IssueType, record.HasIssueType ? incoming.IssueType : local.IssueType),
+                new SyncFieldDiff("Subtype", local.IssueSubtype, record.HasIssueSubtype ? incoming.IssueSubtype : local.IssueSubtype),
                 new SyncFieldDiff("Source", local.SourceType + "/" + local.SourceReference, incoming.SourceType + "/" + incoming.SourceReference),
                 new SyncFieldDiff("Viewpoint", local.ViewpointReference, record.HasViewpoint ? incoming.ViewpointReference : local.ViewpointReference),
                 new SyncFieldDiff(Loc.Get("Detail.Watchers"), local.WatchersDisplay, record.HasWatchers ? incoming.WatchersDisplay : local.WatchersDisplay),
@@ -2019,6 +2037,14 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
                         HasViewpoint = el["ViewpointReference"] != null,
                         HasWatchers = el["Watchers"] != null,
                         HasCustomFieldValues = el["CustomFieldValues"] != null,
+                        HasDueDate = el["DueDate"] != null,
+                        HasStartDate = el["StartDate"] != null,
+                        HasLevel = el["Level"] != null,
+                        HasLocation = el["Location"] != null,
+                        HasRootCause = el["RootCause"] != null,
+                        HasIssueType = el["IssueType"] != null,
+                        HasIssueSubtype = el["IssueSubtype"] != null,
+                        HasClosedMetadata = el["ClosedBy"] != null || el["ClosedAtUtc"] != null,
                         HasRawPin = el["PinX"] != null && el["PinY"] != null && el["PinZ"] != null,
                         HasCanonicalPin = el.GetAttribute("clearCanonicalPin") == "true" || issue.HasPinMeters,
                         HasCamera = el.GetAttribute("clearCamera") == "true" || cameraPose != null,

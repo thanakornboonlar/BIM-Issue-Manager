@@ -32,6 +32,7 @@ namespace BIMIssueManager.AddIn.Presentation
         private Func<Guid, IssueLatestActivitySummary> _latestActivityProvider;
         private Func<Guid, IssueUnreadBadgeKind> _unreadBadgeProvider;
         private Func<Guid, bool> _pendingNwfSaveProvider;
+        private Func<Issue, bool> _viewpointAvailabilityProvider;
         private bool _contextMenuBlocked;
         private int _hoveredViewpointIndex = -1;
         private readonly BufferedGraphicsContext _itemBuffer = new BufferedGraphicsContext();
@@ -66,6 +67,28 @@ namespace BIMIssueManager.AddIn.Presentation
         {
             _pendingNwfSaveProvider = pendingNwfSaveProvider;
             Invalidate();
+        }
+
+        /// <summary>
+        /// Lets the host decide which issues show the card "View" button. Defaults to issues with a
+        /// saved ViewpointReference; Navisworks also enables CameraPose / pin fallbacks (R12).
+        /// </summary>
+        internal void SetViewpointAvailabilityProvider(Func<Issue, bool> viewpointAvailabilityProvider)
+        {
+            _viewpointAvailabilityProvider = viewpointAvailabilityProvider;
+            Invalidate();
+        }
+
+        private bool HasNavigableViewpoint(Issue issue)
+        {
+            if (issue == null)
+            {
+                return false;
+            }
+
+            return _viewpointAvailabilityProvider != null
+                ? _viewpointAvailabilityProvider(issue)
+                : !string.IsNullOrWhiteSpace(issue.ViewpointReference);
         }
 
         /// <summary>Card height for Compact / Normal / Relaxed row density.</summary>
@@ -216,7 +239,7 @@ namespace BIMIssueManager.AddIn.Presentation
             }
 
             issue = Items[index] as Issue;
-            if (issue == null || string.IsNullOrWhiteSpace(issue.ViewpointReference))
+            if (!HasNavigableViewpoint(issue))
             {
                 issue = null;
                 return Rectangle.Empty;
@@ -993,7 +1016,7 @@ namespace BIMIssueManager.AddIn.Presentation
             showThumbnail = card.Width >= 330;
         }
 
-        private static Rectangle GetViewpointButtonRect(
+        private Rectangle GetViewpointButtonRect(
             Rectangle card,
             bool showThumbnail,
             Rectangle thumbRect,
@@ -1004,7 +1027,7 @@ namespace BIMIssueManager.AddIn.Presentation
             out string label)
         {
             label = string.Empty;
-            if (issue == null || string.IsNullOrWhiteSpace(issue.ViewpointReference))
+            if (!HasNavigableViewpoint(issue))
             {
                 return Rectangle.Empty;
             }

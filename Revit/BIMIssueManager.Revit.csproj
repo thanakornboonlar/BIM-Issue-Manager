@@ -70,6 +70,7 @@
     <Compile Include="..\Infrastructure\SQLite\MediaJournal.cs" Link="Core\Infrastructure\SQLite\MediaJournal.cs" />
     <Compile Include="..\Infrastructure\SQLite\SharedWriterLock.cs" Link="Core\Infrastructure\SQLite\SharedWriterLock.cs" />
     <Compile Include="..\Infrastructure\SQLite\StorageRecovery.cs" Link="Core\Infrastructure\SQLite\StorageRecovery.cs" />
+    <Compile Include="..\Infrastructure\Sync\CloudChannelIdentity.cs" Link="Core\Infrastructure\Sync\CloudChannelIdentity.cs" />
     <Compile Include="..\Infrastructure\Sync\CloudSyncClient.cs" Link="Core\Infrastructure\Sync\CloudSyncClient.cs" />
     <Compile Include="..\Infrastructure\Sync\CloudSyncCoordinator.cs" Link="Core\Infrastructure\Sync\CloudSyncCoordinator.cs" />
     <Compile Include="..\Infrastructure\Sync\IssueSyncService.cs" Link="Core\Infrastructure\Sync\IssueSyncService.cs" />

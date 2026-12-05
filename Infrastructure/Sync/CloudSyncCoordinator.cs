@@ -38,6 +38,12 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
 
         public CloudSyncBinding Binding => _binding;
 
+        /// <summary>
+        /// Building-scoped Cloud channel shared with the Web Portal and other Desktop peers (R11).
+        /// See <see cref="CloudChannelIdentity"/> for the cross-language rule.
+        /// </summary>
+        internal Guid? CloudChannelId => CloudChannelIdentity.FromBuildingId(_binding.BuildingId);
+
         public ChannelSyncSnapshot CurrentSnapshot
         {
             get
@@ -224,8 +230,9 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
                             tempPkg,
                             _modelKey,
                             _modelDisplayName,
-                            null,
-                            _binding.LastPullWatermarkUtc);
+                            expectedChannelId: CloudChannelId,
+                            lastChannelSyncUtc: _binding.LastPullWatermarkUtc,
+                            isCloudChannel: true);
                         analysis.CrossModelApproved = true;
 
                         var alreadyImported = _database.TryGetSyncPackageDigest(analysis.Manifest.PackageId, out var existingDigest)
@@ -324,8 +331,9 @@ namespace BIMIssueManager.AddIn.Infrastructure.Sync
                             includeTombstones: true,
                             modelDisplayName: _modelDisplayName,
                             modelKey: _modelKey,
-                            channelId: null,
-                            coordinateMode: _coordinateMode);
+                            channelId: CloudChannelId,
+                            coordinateMode: _coordinateMode,
+                            isCloudChannel: true);
 
                         var hasPayload = forceFullPush
                             || !_binding.LastPushWatermarkUtc.HasValue

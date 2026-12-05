@@ -12,6 +12,20 @@ export function mergeSourceHistory(previous: SyncImportSummary | null, issues: {
 }
 import type { BimIssueModel, IssueMediaReference } from "./types";
 
+/**
+ * Presence-aware Desktop metadata (R1): when the newer record never received one of these fields
+ * (undefined, e.g. an older Web delta), keep the value from the other record instead of dropping it.
+ * `dueDate` / `issueType` are excluded because their parser conflates "absent" with "cleared".
+ */
+const CARRIED_DESKTOP_METADATA = [
+  "startDate",
+  "issueSubtype",
+  "closedBy",
+  "closedAtUtc",
+  "viewpointReference",
+  "customFieldValues",
+] as const satisfies readonly (keyof BimIssueModel)[];
+
 export function discardFailedIssueEdit<T>(pending: Map<string, T> | undefined, issueId: string, failed: T): boolean {
   if (!pending || pending.get(issueId) !== failed) return false;
   return pending.delete(issueId);
@@ -66,8 +80,18 @@ export function mergeProjectedIssues(
     }
     const timeline = new Map(other?.timeline.map((entry) => [entry.id, entry]));
     for (const entry of winner.timeline) timeline.set(entry.id, entry);
+    const carried: Partial<BimIssueModel> = {};
+    for (const key of CARRIED_DESKTOP_METADATA) {
+      if (winner[key] === undefined && other?.[key] !== undefined) {
+        Object.assign(carried, { [key]: other[key] });
+      }
+    }
+    // CreatedAtUtc never changes: prefer the existing non-empty value over a newer record's.
+    const createdAtUtc = previous?.createdAtUtc || next.createdAtUtc;
     byId.set(id, {
       ...winner,
+      ...carried,
+      ...(createdAtUtc ? { createdAtUtc } : {}),
       images: mergeMedia(winner.images, other?.images ?? [], deletedImages)
         .sort((a, b) => a.displayOrder - b.displayOrder),
       attachments: mergeMedia(winner.attachments ?? [], other?.attachments ?? [], deletedAttachments),

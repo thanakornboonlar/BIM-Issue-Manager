@@ -12,6 +12,23 @@ function escXml(raw: unknown): string {
 }
 
 const GUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const EMPTY_GUID = "00000000-0000-0000-0000-000000000000";
+
+/** True for a canonical, non-empty `xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx` GUID (case-insensitive). */
+export function isCanonicalGuid(raw: string | null | undefined): boolean {
+  const clean = (raw ?? "").trim();
+  return GUID_REGEX.test(clean) && clean !== EMPTY_GUID;
+}
+
+/**
+ * Shared Cloud Sync channel identity (R11). MUST stay identical to Desktop
+ * `Infrastructure/Sync/CloudChannelIdentity.FromBuildingId`: the channel is the building UUID itself
+ * when it is a canonical non-empty GUID (emitted lowercase); any other id yields no channel and the
+ * package omits `<ChannelId>` (Desktop then treats it like a legacy same-building package).
+ */
+export function cloudChannelIdForBuilding(buildingId: string | null | undefined): string | undefined {
+  return isCanonicalGuid(buildingId) ? (buildingId as string).trim().toLowerCase() : undefined;
+}
 
 export function ensureGuid(raw: string, namespacePrefix: string): string {
   const clean = (raw || "").trim();
@@ -87,7 +104,13 @@ export async function exportBimsyncArchive(
   issues: BimIssueModel[],
   summary: Partial<SyncImportSummary> = {},
   teamMembers: TeamMemberModel[] = [],
-  options: { isDelta?: boolean; deletedIssueIds?: string[]; deletedSourceTombstones?: DeletedSourceTombstone[] } = {},
+  options: {
+    isDelta?: boolean;
+    deletedIssueIds?: string[];
+    deletedSourceTombstones?: DeletedSourceTombstone[];
+    /** Building UUID for Cloud Sync pushes; normalized via `cloudChannelIdForBuilding` (R11). */
+    channelId?: string;
+  } = {},
 ): Promise<Uint8Array> {
   const zip = new JSZip();
   const nowUtc = new Date().toISOString();
@@ -95,6 +118,7 @@ export async function exportBimsyncArchive(
   const sourceModelName = summary.sourceModelName || "BIM_Unified_Portal";
   const sourceHostApp = summary.sourceHostApp || "BIMUnifiedWebPortal";
   const coordinateMode = summary.coordinateMode === "ProjectInternal" ? "ProjectInternal" : "Shared";
+  const channelId = cloudChannelIdForBuilding(options.channelId);
 
   const lines: string[] = [
     `<?xml version="1.0" encoding="utf-8"?>`,
@@ -103,10 +127,25 @@ export async function exportBimsyncArchive(
     `  <CreatedAtUtc>${escXml(nowUtc)}</CreatedAtUtc>`,
     `  <CreatedBy>${escXml(sourceHostApp)}</CreatedBy>`,
     `  <SourceModelName>${escXml(sourceModelName)}</SourceModelName>`,
+    ...(channelId ? [`  <ChannelId>${escXml(channelId)}</ChannelId>`] : []),
     `  <SourceHostApp>${escXml(sourceHostApp)}</SourceHostApp>`,
     `  <CoordinateMode>${escXml(coordinateMode)}</CoordinateMode>`,
-    `  <Issues>`,
   ];
+
+  const customFields = (summary.customFields ?? []).filter((f) => isCanonicalGuid(f.id));
+  if (customFields.length > 0) {
+    lines.push(`  <CustomFields>`);
+    for (const f of customFields) {
+      lines.push(
+        `    <Field id="${escXml(f.id.trim().toLowerCase())}" type="${escXml(f.fieldType)}" order="${escXml(f.displayOrder)}" required="${f.isRequired ? "true" : "false"}" active="${f.isActive ? "true" : "false"}">`,
+        `      <Name>${escXml(f.name)}</Name>`,
+        `      <OptionsText>${escXml(f.optionsText)}</OptionsText>`,
+        `    </Field>`
+      );
+    }
+    lines.push(`  </CustomFields>`);
+  }
+  lines.push(`  <Issues>`);
 
   for (const iss of issues) {
     const issueGuid = ensureGuid(iss.id, "issue");
@@ -130,10 +169,31 @@ export async function exportBimsyncArchive(
       lines.push(`      <Watchers></Watchers>`);
     }
 
-    if (iss.dueDate) lines.push(`      <DueDate>${escXml(iss.dueDate)}</DueDate>`);
-    if (iss.level) lines.push(`      <Level>${escXml(iss.level)}</Level>`);
-    if (iss.location) lines.push(`      <Location>${escXml(iss.location)}</Location>`);
-    if (iss.rootCause) lines.push(`      <RootCause>${escXml(iss.rootCause)}</RootCause>`);
+    // R1 presence contract with Desktop IssueSyncService: an omitted element keeps the Desktop value,
+    // an emitted (even empty) element overwrites it. Level/Location/RootCause are always known to the
+    // Web, so they are always emitted (which also lets Web clear them); optional Desktop metadata is
+    // emitted only when the Web actually holds it.
+    if (iss.dueDate !== undefined && iss.dueDate !== null) lines.push(`      <DueDate>${escXml(iss.dueDate)}</DueDate>`);
+    lines.push(`      <Level>${escXml(iss.level)}</Level>`);
+    lines.push(`      <Location>${escXml(iss.location)}</Location>`);
+    lines.push(`      <RootCause>${escXml(iss.rootCause)}</RootCause>`);
+    for (const [tag, value] of [
+      ["StartDate", iss.startDate],
+      ["IssueSubtype", iss.issueSubtype],
+      ["ClosedBy", iss.closedBy],
+      ["ClosedAtUtc", iss.closedAtUtc],
+      ["ViewpointReference", iss.viewpointReference],
+    ] as const) {
+      if (value !== undefined && value !== null) lines.push(`      <${tag}>${escXml(value)}</${tag}>`);
+    }
+    if (iss.customFieldValues) {
+      lines.push(`      <CustomFieldValues>`);
+      for (const [fieldId, value] of Object.entries(iss.customFieldValues)) {
+        if (!isCanonicalGuid(fieldId)) continue;
+        lines.push(`        <Value fieldId="${escXml(fieldId.trim().toLowerCase())}">${escXml(value)}</Value>`);
+      }
+      lines.push(`      </CustomFieldValues>`);
+    }
     lines.push(`      <IsPublished>${iss.isPublished ? "true" : "false"}</IsPublished>`);
     lines.push(`      <CoordinateMode>${escXml(iss.coordinateMode)}</CoordinateMode>`);
 
@@ -264,7 +324,7 @@ export async function exportBimsyncArchive(
     }
 
     lines.push(`      <CreatedBy>${escXml(iss.createdBy)}</CreatedBy>`);
-    lines.push(`      <CreatedAtUtc>${escXml(iss.updatedAtUtc || nowUtc)}</CreatedAtUtc>`);
+    lines.push(`      <CreatedAtUtc>${escXml(iss.createdAtUtc || iss.updatedAtUtc || nowUtc)}</CreatedAtUtc>`);
     lines.push(`      <UpdatedBy>${escXml(iss.updatedBy)}</UpdatedBy>`);
     lines.push(`      <UpdatedAtUtc>${escXml(iss.updatedAtUtc || nowUtc)}</UpdatedAtUtc>`);
     lines.push(`    </Issue>`);

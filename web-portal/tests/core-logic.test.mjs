@@ -6512,3 +6512,98 @@ test(".bimsync round-trip keeps Assignee/Watchers editable and always emits <Wat
   assert.equal(cleared.issues[0].watchers.length, 0);
 });
 
+
+test("R11/R1: exportBimsyncArchive emits building <ChannelId> and round-trips Desktop metadata without corrupting CreatedAtUtc", async () => {
+  const buildingId = "5F0C2A1E-7B3D-4C8E-9A61-2D4B8E6F1C37";
+  const channel = buildingId.toLowerCase();
+  // Shared rule with Desktop CloudChannelIdentity.FromBuildingId.
+  assert.equal(bimsyncExporter.cloudChannelIdForBuilding(buildingId), channel);
+  assert.equal(bimsyncExporter.cloudChannelIdForBuilding(` ${channel} `), channel);
+  assert.equal(bimsyncExporter.cloudChannelIdForBuilding("bld-local-dev"), undefined);
+  assert.equal(bimsyncExporter.cloudChannelIdForBuilding("{5f0c2a1e-7b3d-4c8e-9a61-2d4b8e6f1c37}"), undefined);
+  assert.equal(bimsyncExporter.cloudChannelIdForBuilding("00000000-0000-0000-0000-000000000000"), undefined);
+
+  const cfId = "0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d";
+  const viewpointId = "7d1e0c4b-2a3f-4b5c-9d6e-1f2a3b4c5d6e";
+  const desktopIssue = {
+    id: "3b2a1c0d-9e8f-4a7b-8c6d-5e4f3a2b1c0d",
+    displayId: "ISSUE-042",
+    title: "Duct vs Beam",
+    description: "",
+    status: "Closed",
+    priority: "Normal",
+    assignee: "Somchai MEP",
+    watchers: [],
+    level: "L03",
+    location: "Grid A/3",
+    rootCause: "Design",
+    isPublished: true,
+    coordinateMode: "Shared",
+    elementRefs: [],
+    images: [],
+    timeline: [],
+    createdBy: "Coord",
+    updatedBy: "Web User",
+    updatedAtUtc: "2026-12-04T00:00:00.000Z",
+    createdAtUtc: "2026-01-02T03:04:05.000Z",
+    startDate: "2026-01-10",
+    issueSubtype: "Hard Clash",
+    closedBy: "Karn W.",
+    closedAtUtc: "2026-11-30T10:00:00.000Z",
+    viewpointReference: viewpointId,
+    customFieldValues: { [cfId]: "0012 & <A>", "not-a-guid": "dropped" },
+  };
+  const summary = {
+    packageId: "r1-roundtrip",
+    customFields: [{ id: cfId, name: "Zone", fieldType: "Text", displayOrder: 1, isRequired: false, isActive: true, optionsText: "" }],
+  };
+
+  const bytes = await bimsyncExporter.exportBimsyncArchive([desktopIssue], summary, [], { channelId: buildingId });
+  const xml = await (await JSZip.loadAsync(bytes)).file("sync-manifest.xml").async("string");
+  assert.ok(xml.includes(`<ChannelId>${channel}</ChannelId>`), "building channel emitted lowercase");
+  assert.ok(xml.includes("<CreatedAtUtc>2026-01-02T03:04:05.000Z</CreatedAtUtc>"), "real CreatedAtUtc emitted");
+  assert.equal(xml.includes("<CreatedAtUtc>2026-12-04T00:00:00.000Z</CreatedAtUtc>"), false, "UpdatedAtUtc must not overwrite CreatedAtUtc");
+  assert.ok(xml.includes(`<Field id="${cfId}" type="Text"`), "custom field definition re-emitted");
+  assert.ok(xml.includes(`<Value fieldId="${cfId}">0012 &amp; &lt;A&gt;</Value>`), "custom field value escaped");
+  assert.equal(xml.includes("not-a-guid"), false, "non-GUID custom field ids are never sent to Desktop");
+
+  const parsed = await bimsyncParser.parseBimsyncArchive(bytes, [], [], false);
+  const roundTripped = parsed.issues[0];
+  assert.equal(roundTripped.createdAtUtc, "2026-01-02T03:04:05.000Z");
+  assert.equal(roundTripped.startDate, "2026-01-10");
+  assert.equal(roundTripped.issueSubtype, "Hard Clash");
+  assert.equal(roundTripped.closedBy, "Karn W.");
+  assert.equal(roundTripped.closedAtUtc, "2026-11-30T10:00:00.000Z");
+  assert.equal(roundTripped.viewpointReference, viewpointId);
+  assert.deepEqual(roundTripped.customFieldValues, { [cfId]: "0012 & <A>" }, "numeric-looking codes survive losslessly");
+  assert.equal(parsed.summary.customFields[0].name, "Zone");
+
+  // Re-export of the parsed issue is stable (Desktop metadata survives a second Web hop).
+  const second = await bimsyncParser.parseBimsyncArchive(
+    await bimsyncExporter.exportBimsyncArchive(parsed.issues, parsed.summary, [], { channelId: buildingId }), [], [], false);
+  assert.equal(second.issues[0].createdAtUtc, "2026-01-02T03:04:05.000Z");
+  assert.deepEqual(second.issues[0].customFieldValues, { [cfId]: "0012 & <A>" });
+
+  // Web-only issue: optional Desktop metadata is omitted (Desktop keeps its values); no channel without a building.
+  const webOnly = { ...desktopIssue, createdAtUtc: undefined, startDate: undefined, issueSubtype: undefined, closedBy: undefined,
+    closedAtUtc: undefined, viewpointReference: undefined, customFieldValues: undefined };
+  const webXml = await (await JSZip.loadAsync(await bimsyncExporter.exportBimsyncArchive([webOnly], {}, []))).file("sync-manifest.xml").async("string");
+  for (const tag of ["ChannelId", "StartDate", "IssueSubtype", "ClosedBy", "ClosedAtUtc", "ViewpointReference", "CustomFieldValues", "CustomFields"]) {
+    assert.equal(webXml.includes(`<${tag}>`), false, `<${tag}> omitted when unknown to the Web`);
+  }
+  assert.ok(webXml.includes("<Level>L03</Level>") && webXml.includes("<RootCause>Design</RootCause>"), "Web-known fields always emitted");
+
+  // Explicitly empty values are emitted as empty elements so Desktop clears them.
+  const clearedXml = await (await JSZip.loadAsync(await bimsyncExporter.exportBimsyncArchive([{ ...desktopIssue, startDate: "", rootCause: "" }], {}, [])))
+    .file("sync-manifest.xml").async("string");
+  assert.ok(clearedXml.includes("<StartDate></StartDate>") && clearedXml.includes("<RootCause></RootCause>"));
+
+  // Snapshot merge: an older Web delta lacking Desktop metadata must not drop it or rewrite CreatedAtUtc.
+  const staleDelta = { ...webOnly, status: "InProgress", createdAtUtc: "2026-12-05T00:00:00.000Z", updatedAtUtc: "2026-12-05T00:00:00.000Z" };
+  const merged = issueSnapshotMerge.mergeProjectedIssues([roundTripped], [staleDelta], [])[0];
+  assert.equal(merged.status, "InProgress");
+  assert.equal(merged.createdAtUtc, "2026-01-02T03:04:05.000Z");
+  assert.equal(merged.startDate, "2026-01-10");
+  assert.equal(merged.viewpointReference, viewpointId);
+  assert.deepEqual(merged.customFieldValues, { [cfId]: "0012 & <A>" });
+});

@@ -1,9 +1,10 @@
 import JSZip from "jszip";
-import { ensureGuid } from "./bimsync-exporter";
+import { ensureGuid, isCanonicalGuid } from "./bimsync-exporter";
 import { webSourceReference } from "./clash-dedup";
 import { XMLParser } from "fast-xml-parser";
 import { autoMatchIssueToRoom } from "./spatial-link";
 import type {
+  BimCustomFieldDefinition,
   BimIssueModel,
   DeletedSourceTombstone,
   IssueSourceType,
@@ -182,6 +183,72 @@ function asArray<T>(val: T | T[] | undefined): T[] {
   return Array.isArray(val) ? val : [val];
 }
 
+/**
+ * Desktop round-trip fields (R1) read as raw text via `stopNodes`, so fast-xml-parser never coerces
+ * codes such as "0012" into numbers. Entities are decoded here instead.
+ */
+const RAW_TEXT_STOP_NODES = [
+  "*.StartDate",
+  "*.IssueSubtype",
+  "*.ClosedBy",
+  "*.ClosedAtUtc",
+  "*.ViewpointReference",
+  "*.CustomFieldValues",
+];
+
+function decodeXmlText(raw: string): string {
+  return raw.replace(/&(#x[0-9a-fA-F]+|#\d+|lt|gt|amp|quot|apos);/g, (_match, entity: string) => {
+    switch (entity) {
+      case "lt": return "<";
+      case "gt": return ">";
+      case "amp": return "&";
+      case "quot": return "\"";
+      case "apos": return "'";
+      default:
+        return String.fromCodePoint(entity[1] === "x" ? parseInt(entity.slice(2), 16) : parseInt(entity.slice(1), 10));
+    }
+  });
+}
+
+/** `undefined` when the element is absent; decoded text (possibly "") when present. */
+function optionalRawText(raw: unknown): string | undefined {
+  if (raw === undefined || raw === null) return undefined;
+  return decodeXmlText(typeof raw === "string" ? raw : String(raw));
+}
+
+function parseCustomFieldValues(raw: unknown): Record<string, string> | undefined {
+  if (raw === undefined || raw === null) return undefined;
+  const values: Record<string, string> = {};
+  const text = typeof raw === "string" ? raw : "";
+  const valuePattern = /<Value\b([^>]*?)(?:\/>|>([\s\S]*?)<\/Value>)/g;
+  for (let match = valuePattern.exec(text); match; match = valuePattern.exec(text)) {
+    const idMatch = /\bfieldId\s*=\s*(?:"([^"]*)"|'([^']*)')/.exec(match[1]);
+    const fieldId = decodeXmlText(idMatch?.[1] ?? idMatch?.[2] ?? "").trim();
+    if (!isCanonicalGuid(fieldId)) continue;
+    values[fieldId.toLowerCase()] = decodeXmlText(match[2] ?? "");
+  }
+  return values;
+}
+
+function parseCustomFieldDefinitions(raw: unknown): BimCustomFieldDefinition[] | undefined {
+  if (raw === undefined || raw === null) return undefined;
+  // An empty <CustomFields /> parses to "" and simply yields no definitions.
+  const fieldsRaw = typeof raw === "object" ? (raw as { Field?: Record<string, unknown> | Record<string, unknown>[] }).Field : undefined;
+  return asArray(fieldsRaw).flatMap((field) => {
+    const id = String(field["@_id"] ?? "").trim();
+    if (!isCanonicalGuid(id)) return [];
+    return [{
+      id: id.toLowerCase(),
+      name: String(field.Name ?? ""),
+      fieldType: String(field["@_type"] ?? "Text"),
+      displayOrder: Number(field["@_order"] ?? 0) || 0,
+      isRequired: String(field["@_required"] ?? "false").toLowerCase() === "true",
+      isActive: String(field["@_active"] ?? "true").toLowerCase() !== "false",
+      optionsText: String(field.OptionsText ?? ""),
+    }];
+  });
+}
+
 function sourceType(raw: unknown): IssueSourceType | undefined {
   return ["Manual", "Clash", "Viewpoint"].find(value => value.toLowerCase() === String(raw).toLowerCase()) as IssueSourceType | undefined;
 }
@@ -218,6 +285,7 @@ export async function parseBimsyncArchive(
     ignoreAttributes: false,
     attributeNamePrefix: "@_",
     isArray: (name) => ARRAY_TAGS.has(name),
+    stopNodes: RAW_TEXT_STOP_NODES,
   });
 
   const parsed = parser.parse(xmlText);
@@ -446,6 +514,13 @@ export async function parseBimsyncArchive(
       createdBy: String(el.CreatedBy ?? ""),
       updatedBy: String(el.UpdatedBy ?? ""),
       updatedAtUtc: updatedAtUtc || fallbackActivityTime || new Date().toISOString(),
+      createdAtUtc: String(el.CreatedAtUtc ?? "").trim() || undefined,
+      startDate: optionalRawText(el.StartDate),
+      issueSubtype: optionalRawText(el.IssueSubtype),
+      closedBy: optionalRawText(el.ClosedBy),
+      closedAtUtc: optionalRawText(el.ClosedAtUtc),
+      viewpointReference: optionalRawText(el.ViewpointReference),
+      customFieldValues: parseCustomFieldValues(el.CustomFieldValues),
     };
 
     const match = autoMatchIssueToRoom(issueDraft, floors, rooms);
@@ -470,6 +545,7 @@ export async function parseBimsyncArchive(
       teamMemberCount: teamMembers.length,
       tombstoneCount: tombstones.length,
       deletedSourceTombstones,
+      ...(pkg.CustomFields !== undefined ? { customFields: parseCustomFieldDefinitions(pkg.CustomFields) } : {}),
     },
     issues,
     teamMembers,

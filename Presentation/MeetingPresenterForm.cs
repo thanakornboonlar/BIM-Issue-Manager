@@ -4,6 +4,7 @@ using System.Drawing;
 using System.Linq;
 using System.Windows.Forms;
 using BIMIssueManager.AddIn.Domain;
+using BIMIssueManager.AddIn.Infrastructure.Spatial;
 using BIMIssueManager.AddIn.Presentation.Localization;
 
 namespace BIMIssueManager.AddIn.Presentation
@@ -15,6 +16,7 @@ namespace BIMIssueManager.AddIn.Presentation
     /// </summary>
     internal sealed class MeetingPresenterForm : Form
     {
+        private readonly ToolTip _toolTip = new ToolTip();
         private readonly Func<IList<Issue>> _getIssues;
         private readonly Action<Issue, bool> _navigateAndIsolate;
         private readonly Action<Issue> _isolateOnlyAction;
@@ -91,10 +93,21 @@ namespace BIMIssueManager.AddIn.Presentation
             MinimumSize = new Size(580, 270);
             ClientSize = new Size(720, 290);
             UiTheme.ApplyForm(this);
+            UiTheme.ConfigureRichToolTip(_toolTip);
 
             BuildLayout();
             ApplyLocalization();
             RefreshCurrentList(startIssueId, triggerNavigate: false);
+        }
+
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing)
+            {
+                _toolTip.Dispose();
+            }
+
+            base.Dispose(disposing);
         }
 
         public void PositionNearControl(Control owner)
@@ -170,7 +183,11 @@ namespace BIMIssueManager.AddIn.Presentation
             if (_autoIsolateCheckBox != null) _autoIsolateCheckBox.Text = Loc.Get("Presenter.AutoIsolate");
             if (_skipClosedCheckBox != null) _skipClosedCheckBox.Text = Loc.Get("Presenter.SkipClosed");
             if (_statusCaptionLabel != null) _statusCaptionLabel.Text = Loc.Get("Presenter.StatusLabel");
-            if (_jumpViewButton != null) _jumpViewButton.Text = Loc.Get("Presenter.JumpView");
+            if (_jumpViewButton != null)
+            {
+                _jumpViewButton.Text = Loc.Get("Presenter.JumpView");
+                _toolTip.SetToolTip(_jumpViewButton, Loc.Get("Tip.GoToViewpoint"));
+            }
             if (_isolateButton != null) _isolateButton.Text = Loc.Get("Presenter.IsolateNow");
             if (_compareButton != null) _compareButton.Text = "◫ " + Loc.Get("Presenter.CompareImages");
             if (_postMinuteButton != null) _postMinuteButton.Text = Loc.Get("Presenter.PostMinute");
@@ -622,7 +639,7 @@ namespace BIMIssueManager.AddIn.Presentation
 
             if (_prevButton != null) _prevButton.Enabled = _slides.Count > 1;
             if (_nextButton != null) _nextButton.Enabled = _slides.Count > 1;
-            if (_jumpViewButton != null) _jumpViewButton.Enabled = hasIssue && !string.IsNullOrWhiteSpace(issue.ViewpointReference);
+            if (_jumpViewButton != null) _jumpViewButton.Enabled = hasIssue && IssueViewpointNavigation.CanNavigateToIssueViewpoint(issue);
             if (_isolateButton != null) _isolateButton.Enabled = hasIssue;
             if (_postMinuteButton != null) _postMinuteButton.Enabled = hasIssue && !readOnly;
             if (_minuteTextBox != null) _minuteTextBox.Enabled = hasIssue && !readOnly;

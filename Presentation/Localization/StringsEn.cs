@@ -971,6 +971,7 @@ namespace BIMIssueManager.AddIn.Presentation.Localization
                 ["Editor.RestoreDraftButton"] = "Restore Draft",
                 ["Editor.DiscardDraftButton"] = "Discard",
                 ["Tip.NwfSaveBanner"] = "Save Navisworks Document (.nwf)\nWrites pending Saved Viewpoints and Clash status updates to disk so they stay intact when the model closes.",
+                ["Tip.GoToViewpoint"] = "Go to Viewpoint\nJumps to the issue's saved Navisworks viewpoint. Issues from the Web Portal or Revit use their 3D camera or pin location instead.\n💡 Save a viewpoint to keep an exact Navisworks view for this issue",
                 ["Tip.NwfPauseAutoSave"] = "Pause / Resume .nwf Auto-Save\nTemporarily pause or resume the automatic .nwf save countdown for the current session.",
 
                 // v3.3.0.0: Before/After Image Comparison, Meeting Presentation Mode & Clash Auto-Verify
