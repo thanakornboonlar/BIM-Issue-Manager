@@ -8,7 +8,10 @@ import { uploadFileToPresignedUrl, type CloudUploadProgress } from "@/lib/r2-cli
 import type { ViewportCommandAction } from "@/components/TrackAViewport";
 import {
   canAttachOrReplyOnWeb,
-  canChangeIssueStatusOnWeb, isIssueOverdue,
+  canChangeIssueStatusOnWeb,
+  canEditIssueParticipantsOnWeb,
+  isIssueOverdue,
+  normalizeWatcherList,
   resolveIssueIdFromQuery,
   resolveIssueParticipantRole
 } from "@/lib/issue-permissions";
@@ -25,11 +28,16 @@ import type {
   IfcStoreyInfo,
   ImageRole,
   IssuePriority,
-  IssueStatus
+  IssueStatus,
+  IssueTimelineEntry
 } from "@/lib/types";
 
 import { buildBuildingTabUrl } from "@/lib/portal-routes";
 import { dedupeBuildingFloors, usePortal } from "@/components/portal/PortalProvider";
+
+function newIssueEditTimelineId(): string {
+  return globalThis.crypto?.randomUUID?.() ?? `tl-edit-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+}
 
 function useBuildingState() {
   const {
@@ -60,6 +68,8 @@ function useBuildingState() {
     updateBuilding,
     mergeImportedIssues,
     pushWebUpdatesToCloud,
+    queueDebouncedWebPush,
+    getIssueForEdit,
     persistProjectToCloud,
     persistBuildingToCloud,
     supabaseReady,
@@ -406,7 +416,7 @@ function useBuildingState() {
 
   const handleChangeIssueStatus = (issueId: string, nextStatus: IssueStatus) => {
     if (!activeProject || !activeBuilding) return;
-    const target = activeBuilding.issues.find((iss) => iss.id === issueId);
+    const target = getIssueForEdit(activeBuilding, issueId);
     if (
       !target ||
       target.status === nextStatus ||
@@ -421,37 +431,120 @@ function useBuildingState() {
     }
     const actorName = authUser?.displayName || "Modeler";
     const nowUtc = new Date().toISOString();
-    const nextIssues = activeBuilding.issues.map((iss) =>
-      iss.id !== issueId
-        ? iss
-        : {
-          ...iss,
-          status: nextStatus,
-          updatedAtUtc: nowUtc,
-          updatedBy: actorName,
-          timeline: [
-            {
-              id: `tl-${Date.now()}`,
-              kind: "StatusChanged" as const,
-              category: "STATUS" as const,
-              actor: actorName,
-              occurredAtUtc: nowUtc,
-              previousValue: iss.status,
-              newValue: nextStatus,
-            },
-            ...iss.timeline,
-          ],
-        }
+    const edited: BimIssueModel = {
+      ...target,
+      status: nextStatus,
+      updatedAtUtc: nowUtc,
+      updatedBy: actorName,
+      timeline: [
+        {
+          id: newIssueEditTimelineId(),
+          kind: "StatusChanged",
+          category: "STATUS",
+          actor: actorName,
+          occurredAtUtc: nowUtc,
+          previousValue: target.status,
+          newValue: nextStatus,
+        },
+        ...target.timeline,
+      ],
+    };
+    queueDebouncedWebPush(
+      activeProject,
+      { ...activeBuilding, issues: activeBuilding.issues.map((issue) => issue.id === issueId ? edited : issue) },
+      `${target.displayId || issueId}: Status ${target.status} -> ${nextStatus} (${actorName})`,
+      issueId
     );
     updateBuilding(activeProject.id, activeBuilding.id, (b) => ({
       ...b,
-      issues: nextIssues,
+      issues: b.issues.map((issue) => issue.id === issueId ? edited : issue),
     }));
-    void pushWebUpdatesToCloud(
+  };
+
+  /**
+   * Reassign an issue and/or rewrite its watcher list (Web Portal parity with the
+   * Navisworks/Revit participant editors). Every accepted change lands as an
+   * `UPDATE` timeline entry (`fieldName: "Assignee"` / `"Watchers"`) so
+   * `team-notifications.ts` can notify the new assignee. Rapid edits share one
+   * Cloud delta for the building, which Desktop picks up through `.bimsync`.
+   */
+  const handleUpdateIssueParticipants = (
+    issueId: string,
+    patch: { assignee?: string; watchers?: string[] }
+  ) => {
+    if (!activeProject || !activeBuilding) return;
+    const target = getIssueForEdit(activeBuilding, issueId);
+    if (
+      !target ||
+      !canEditIssueParticipantsOnWeb({
+        issue: target,
+        isReadOnly: effectiveReadOnly,
+        isAdmin: isProjectAdmin,
+        userTokens: userIdentityTokens,
+      })
+    ) {
+      return;
+    }
+
+    const nextAssignee = patch.assignee !== undefined ? patch.assignee.trim() : (target.assignee || "").trim();
+    const prevAssignee = (target.assignee || "").trim();
+    const nextWatchers = patch.watchers !== undefined ? normalizeWatcherList(patch.watchers) : normalizeWatcherList(target.watchers);
+    const prevWatchers = normalizeWatcherList(target.watchers);
+    const assigneeChanged = nextAssignee !== prevAssignee;
+    const watchersChanged =
+      nextWatchers.length !== prevWatchers.length || nextWatchers.some((w, i) => w !== prevWatchers[i]);
+    if (!assigneeChanged && !watchersChanged) return;
+
+    const actorName = authUser?.displayName || "Modeler";
+    const nowUtc = new Date().toISOString();
+    const addedEntries: IssueTimelineEntry[] = [];
+    if (assigneeChanged) {
+      addedEntries.push({
+        id: newIssueEditTimelineId(),
+        kind: "Updated",
+        category: "UPDATE",
+        actor: actorName,
+        occurredAtUtc: nowUtc,
+        fieldName: "Assignee",
+        previousValue: prevAssignee || "Unassigned",
+        newValue: nextAssignee || "Unassigned",
+      });
+    }
+    if (watchersChanged) {
+      addedEntries.push({
+        id: newIssueEditTimelineId(),
+        kind: "Updated",
+        category: "UPDATE",
+        actor: actorName,
+        occurredAtUtc: nowUtc,
+        fieldName: "Watchers",
+        previousValue: prevWatchers.join(", ") || "—",
+        newValue: nextWatchers.join(", ") || "—",
+      });
+    }
+
+    const edited: BimIssueModel = {
+      ...target,
+      assignee: nextAssignee,
+      watchers: nextWatchers,
+      updatedAtUtc: nowUtc,
+      updatedBy: actorName,
+      timeline: [...addedEntries, ...target.timeline],
+    };
+    queueDebouncedWebPush(
       activeProject,
-      { ...activeBuilding, issues: nextIssues },
-      `${target.displayId || issueId}: Status ${target.status} -> ${nextStatus} (${actorName})`,
-      { changedIssueId: issueId }
+      { ...activeBuilding, issues: activeBuilding.issues.map((issue) => issue.id === issueId ? edited : issue) },
+      `${target.displayId || issueId}: Participants updated (${actorName})`,
+      issueId
+    );
+    updateBuilding(activeProject.id, activeBuilding.id, (b) => ({
+      ...b,
+      issues: b.issues.map((issue) => issue.id === issueId ? edited : issue),
+    }));
+    showActionToast(
+      isTH
+        ? `อัปเดตผู้รับผิดชอบ/ผู้ติดตามของ ${target.displayId || issueId} แล้ว`
+        : `Updated assignee/watchers for ${target.displayId || issueId}`
     );
   };
 
@@ -1237,6 +1330,7 @@ function useBuildingState() {
     dispatchViewportCommand,
     handleAttachAfter,
     handleChangeIssueStatus,
+    handleUpdateIssueParticipants,
     handleApproveClose,
     handleSetImageRole,
     handleDeleteImage,

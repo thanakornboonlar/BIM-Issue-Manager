@@ -123,6 +123,11 @@ export async function exportBimsyncArchive(
         lines.push(`        <Watcher>${escXml(w)}</Watcher>`);
       }
       lines.push(`      </Watchers>`);
+    } else {
+      // Always emit the element — even when empty. Desktop `IssueSyncService.cs`
+      // only overwrites local watchers when `el["Watchers"] != null`, so omitting
+      // it would make "clear all watchers" impossible to sync to Navisworks/Revit.
+      lines.push(`      <Watchers></Watchers>`);
     }
 
     if (iss.dueDate) lines.push(`      <DueDate>${escXml(iss.dueDate)}</DueDate>`);

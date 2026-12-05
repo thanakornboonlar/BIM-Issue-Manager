@@ -12,8 +12,8 @@ import type { BimIssueModel } from "@/lib/types";
 import { issueMediaSource } from "@/lib/issue-media-client";
 import {
   ArrowDown, ArrowUp,
-  ChevronLeft,
-  ChevronRight, RotateCcw, X, Clock, Eye, Layers, MapPin, Target, AlertTriangle, Camera, Lock, ShieldCheck,
+  Check, ChevronLeft,
+  ChevronRight, RotateCcw, X, Clock, Eye, Layers, MapPin, Pencil, Plus, Target, User, UserPlus, Users, AlertTriangle, Camera, Lock, ShieldCheck,
   PanelLeftClose, PanelLeftOpen, PanelRightOpen, Unlock
 } from "lucide-react";
 import { getStatusBadgeClass, ISSUE_STATUS_THEME } from "@/lib/status-theme";
@@ -38,7 +38,8 @@ import {
 import {
   ALL_ISSUE_STATUSES,
   buildIssueDeepLinkUrl, canAttachOrReplyOnWeb,
-  canChangeIssueStatusOnWeb, isIssueOverdue, resolveIssueParticipantRole, type IssueSortMode
+  canChangeIssueStatusOnWeb, canEditIssueParticipantsOnWeb, isIssueOverdue,
+  normalizeWatcherList, resolveIssueParticipantRole, type IssueSortMode
 } from "@/lib/issue-permissions";
 import type {
   IssuePriority
@@ -119,6 +120,7 @@ export function Building3dWorkspace({ isActive }: { isActive: boolean }) {
     dispatchViewportCommand,
     handleAttachAfter,
     handleChangeIssueStatus,
+    handleUpdateIssueParticipants,
     handleApproveClose,
     handleSetImageRole,
     handleDeleteImage,
@@ -225,6 +227,37 @@ export function Building3dWorkspace({ isActive }: { isActive: boolean }) {
     prevUrlIssueRef.current = urlIssueParam;
   }, [urlIssueParam]);
 
+  // ── Assignee / Watchers editing state (session only, never leaks between issues) ──
+  const [customAssigneeMode, setCustomAssigneeMode] = useState(false);
+  const [customAssigneeInput, setCustomAssigneeInput] = useState("");
+  const [watcherPickerOpen, setWatcherPickerOpen] = useState(false);
+  const [watcherInput, setWatcherInput] = useState("");
+  // Floating watcher popover anchor + close-on-outside-click / Escape. Both hooks
+  // stay ABOVE the `if (!activeProject || !activeBuilding) return null;` guard.
+  const watcherPickerRef = useRef<HTMLDivElement | null>(null);
+  useEffect(() => {
+    setCustomAssigneeMode(false);
+    setCustomAssigneeInput("");
+    setWatcherPickerOpen(false);
+    setWatcherInput("");
+  }, [selectedIssue?.id]);
+  useEffect(() => {
+    if (!watcherPickerOpen) return;
+    const onDocMouseDown = (event: MouseEvent) => {
+      const node = watcherPickerRef.current;
+      if (node && !node.contains(event.target as Node)) setWatcherPickerOpen(false);
+    };
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setWatcherPickerOpen(false);
+    };
+    document.addEventListener("mousedown", onDocMouseDown);
+    window.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.removeEventListener("mousedown", onDocMouseDown);
+      window.removeEventListener("keydown", onKeyDown);
+    };
+  }, [watcherPickerOpen]);
+
   const effectiveRightOpen = resolveEffectiveRightSidebarOpen(rightSidebarOpen, rightSidebarLocked);
 
   const draftPinPoint =
@@ -249,6 +282,46 @@ export function Building3dWorkspace({ isActive }: { isActive: boolean }) {
     isAdmin: isProjectAdmin,
     userTokens: userIdentityTokens,
   });
+
+  // ── Assignee / Watchers editing (admins + the current Assignee only) ──────────
+  const canEditParticipants = canEditIssueParticipantsOnWeb({
+    issue: selectedIssue,
+    isReadOnly: effectiveReadOnly,
+    isAdmin: isProjectAdmin,
+    userTokens: userIdentityTokens,
+  });
+  const assigneeOptionValues = memberPickerOptions.map((opt) => opt.value.trim());
+  const selectedAssigneeValue = (selectedIssue?.assignee || "").trim();
+  // Keep a legacy/custom assignee (e.g. inherited from Navisworks, or one whose
+  // casing differs from the member record) selectable so the <select> never
+  // silently falls back to "— Unassigned —".
+  const showUnlistedAssigneeOption =
+    Boolean(selectedAssigneeValue) && !assigneeOptionValues.includes(selectedAssigneeValue);
+  const currentWatchers = normalizeWatcherList(selectedIssue?.watchers);
+
+  const commitCustomAssignee = () => {
+    if (!selectedIssue) return;
+    handleUpdateIssueParticipants(selectedIssue.id, { assignee: customAssigneeInput });
+    setCustomAssigneeMode(false);
+  };
+  const toggleWatcher = (name: string) => {
+    if (!selectedIssue) return;
+    const key = name.trim().toLowerCase();
+    if (!key) return;
+    const alreadyAdded = currentWatchers.some((w) => w.toLowerCase() === key);
+    handleUpdateIssueParticipants(selectedIssue.id, {
+      watchers: alreadyAdded
+        ? currentWatchers.filter((w) => w.toLowerCase() !== key)
+        : [...currentWatchers, name.trim()],
+    });
+  };
+  const addWatcherFromInput = () => {
+    if (!selectedIssue) return;
+    if (!watcherInput.trim()) return;
+    const next = normalizeWatcherList([...currentWatchers, watcherInput]);
+    setWatcherInput("");
+    handleUpdateIssueParticipants(selectedIssue.id, { watchers: next });
+  };
   function exitClash(){setClashOpen(false);setHighlight(null);}
   async function saveIssues(drafts:BimIssueModel[],confirmedDeletion?:string){
     if(!canCreate || !activeProject || !activeBuilding || saving.current)throw new Error(isTH?"ยังบันทึกไม่ได้":"Cannot save issues now");
@@ -798,12 +871,6 @@ export function Building3dWorkspace({ isActive }: { isActive: boolean }) {
                   )}
                   <div className="mt-1.5 grid grid-cols-2 gap-x-2 gap-y-1 rounded border border-bim-line bg-bim-surfaceAlt px-2 py-1.5 text-[10.5px] text-bim-ink2">
                     <div className="truncate">
-                      <b>Assignee:</b> {selectedIssue.assignee || "Unassigned"}
-                    </div>
-                    <div className="truncate">
-                      <b>Watchers:</b> {selectedIssue.watchers.join(", ") || "—"}
-                    </div>
-                    <div className="truncate">
                       <b>Location:</b> {selectedIssue.location || "—"}
                     </div>
                     <div className="truncate">
@@ -819,6 +886,287 @@ export function Building3dWorkspace({ isActive }: { isActive: boolean }) {
                           {" "}· Due {selectedIssue.dueDate.slice(0, 10)}
                           {isIssueOverdue(selectedIssue) && <Clock size={12} strokeWidth={1.85} className="inline-block shrink-0 align-[-0.125em]" aria-hidden />}
                         </span>
+                      )}
+                    </div>
+                  </div>
+
+                  {/* Participants: Assignee + Watchers — RBAC-gated, synced to Cloud + .bimsync */}
+                  <div className="mt-1.5 space-y-1.5 rounded-md border border-bim-line bg-bim-surfaceAlt p-1.5">
+                    <div className="space-y-1">
+                      <div className="flex items-center gap-1 text-[9.5px] font-bold uppercase tracking-wider text-bim-ink3">
+                        <User size={12} strokeWidth={2} aria-hidden />
+                        <span>{isTH ? "ผู้รับผิดชอบ (Assignee)" : "Assignee"}</span>
+                        {!canEditParticipants && <Lock size={10} strokeWidth={2} aria-hidden />}
+                      </div>
+                      {canEditParticipants ? (
+                        <>
+                          <div className="flex items-center gap-1">
+                            <select
+                              value={selectedAssigneeValue}
+                              onChange={(e) => handleUpdateIssueParticipants(selectedIssue.id, { assignee: e.target.value })}
+                              aria-label={isTH ? "เลือกผู้รับผิดชอบ" : "Select assignee"}
+                              className="h-7 min-w-0 flex-1 cursor-pointer rounded border border-bim-lineStrong bg-bim-surface px-2 text-xs text-bim-ink focus:border-bim-brand focus:outline-none"
+                            >
+                              <option value="">{isTH ? "— ยังไม่ระบุ (Unassigned) —" : "— Unassigned —"}</option>
+                              {showUnlistedAssigneeOption && (
+                                <option value={selectedAssigneeValue}>{selectedAssigneeValue}</option>
+                              )}
+                              {memberPickerOptions.map((opt) => (
+                                <option key={opt.value} value={opt.value}>
+                                  {opt.badge ? `${opt.label} (${opt.badge})` : opt.label}
+                                </option>
+                              ))}
+                            </select>
+                            <RichTooltip layout="contents"
+                              title={customAssigneeMode
+                                ? (isTH ? "ปิดช่องพิมพ์ชื่อเอง" : "Close custom assignee")
+                                : (isTH ? "พิมพ์ชื่อผู้รับผิดชอบเอง" : "Enter custom assignee")}
+                              description={isTH ? "ใช้เมื่อชื่อผู้รับผิดชอบไม่อยู่ในรายชื่อสมาชิกโครงการ" : "Use this when the assignee is not in the project member list."}
+                              hint={isTH ? "กด Enter เพื่อบันทึก" : "Press Enter to save."}>
+                              <button
+                                type="button"
+                                aria-pressed={customAssigneeMode}
+                                onClick={() => {
+                                  setCustomAssigneeInput(customAssigneeMode ? "" : selectedIssue.assignee || "");
+                                  setCustomAssigneeMode((prev) => !prev);
+                                }}
+                                aria-label={isTH ? "พิมพ์ชื่อผู้รับผิดชอบเอง" : "Enter custom assignee"}
+                                className={customAssigneeMode
+                                  ? "inline-flex h-7 w-7 shrink-0 cursor-pointer items-center justify-center rounded-md border border-bim-brand bg-bim-brandSoft text-bim-brandDark transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-bim-brand/40"
+                                  : "inline-flex h-7 w-7 shrink-0 cursor-pointer items-center justify-center rounded-md border border-bim-lineStrong bg-bim-surface text-bim-ink2 transition-colors hover:border-bim-brand hover:bg-bim-brandSoft hover:text-bim-brandDark focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-bim-brand/40"}
+                              >
+                                <Pencil size={13} strokeWidth={2} />
+                              </button>
+                            </RichTooltip>
+                          </div>
+                          {customAssigneeMode && (
+                            <div className="flex items-center gap-1">
+                              <input
+                                type="text"
+                                value={customAssigneeInput}
+                                onChange={(e) => setCustomAssigneeInput(e.target.value)}
+                                onKeyDown={(e) => {
+                                  if (e.key === "Enter") {
+                                    e.preventDefault();
+                                    commitCustomAssignee();
+                                  } else if (e.key === "Escape") {
+                                    e.preventDefault();
+                                    setCustomAssigneeMode(false);
+                                  }
+                                }}
+                                placeholder={isTH ? "พิมพ์ชื่อผู้รับผิดชอบ" : "Type an assignee name"}
+                                aria-label={isTH ? "ชื่อผู้รับผิดชอบแบบกำหนดเอง" : "Custom assignee name"}
+                                className="h-7 min-w-0 flex-1 rounded border border-bim-lineStrong bg-bim-surface px-2 text-xs text-bim-ink focus:border-bim-brand focus:outline-none"
+                              />
+                              <RichTooltip layout="contents"
+                                title={isTH ? "บันทึกผู้รับผิดชอบ" : "Save assignee"}
+                                description={isTH ? "ตั้งชื่อที่พิมพ์ให้เป็นผู้รับผิดชอบของประเด็นนี้" : "Assign the typed name to this issue."}
+                                hint={isTH ? "กด Enter ก็บันทึกได้" : "Enter also saves."}>
+                                <button
+                                  type="button"
+                                  onClick={commitCustomAssignee}
+                                  aria-label={isTH ? "บันทึกผู้รับผิดชอบ" : "Save assignee"}
+                                  className="inline-flex h-7 w-7 shrink-0 cursor-pointer items-center justify-center rounded-md border border-bim-brand bg-bim-brandSoft text-bim-brandDark transition-colors hover:bg-bim-brand hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-bim-brand/40"
+                                >
+                                  <Check size={13} strokeWidth={2.5} />
+                                </button>
+                              </RichTooltip>
+                              <RichTooltip layout="contents"
+                                title={isTH ? "ยกเลิก" : "Cancel"}
+                                description={isTH ? "ปิดช่องพิมพ์ชื่อโดยไม่เปลี่ยนผู้รับผิดชอบ" : "Close the input without changing the assignee."}
+                                hint={isTH ? "กด Escape ก็ปิดได้" : "Escape also closes it."}>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setCustomAssigneeMode(false);
+                                    setCustomAssigneeInput("");
+                                  }}
+                                  aria-label={isTH ? "ยกเลิก" : "Cancel"}
+                                  className="inline-flex h-7 w-7 shrink-0 cursor-pointer items-center justify-center rounded-md border border-bim-lineStrong bg-bim-surface text-bim-ink2 transition-colors hover:border-bim-danger/40 hover:bg-bim-dangerSoft hover:text-bim-danger focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-bim-brand/40"
+                                >
+                                  <X size={13} strokeWidth={2.5} />
+                                </button>
+                              </RichTooltip>
+                            </div>
+                          )}
+                        </>
+                      ) : (
+                        <div className="truncate text-xs font-semibold text-bim-ink">
+                          {selectedIssue.assignee || (isTH ? "ยังไม่ระบุ" : "Unassigned")}
+                        </div>
+                      )}
+                    </div>
+
+                    <div ref={watcherPickerRef} className="relative border-t border-bim-line pt-1.5">
+                      <div className="flex flex-wrap items-center gap-1">
+                        <span className="inline-flex shrink-0 items-center gap-1 text-[10px] font-bold text-bim-ink3">
+                          <Users size={11} strokeWidth={2} aria-hidden />
+                          <span>{isTH ? "ผู้ติดตาม:" : "Watchers:"}</span>
+                          {!canEditParticipants && <Lock size={10} strokeWidth={2} aria-hidden />}
+                        </span>
+                        {currentWatchers.length === 0 && (
+                          <span className="text-[10.5px] text-bim-ink3">—</span>
+                        )}
+                        {(watcherPickerOpen ? currentWatchers : currentWatchers.slice(0, 3)).map((watcher) => (
+                          <span
+                            key={watcher}
+                            className="inline-flex h-[22px] items-center gap-1 rounded-full border border-bim-brand/35 bg-bim-brandSoft px-1.5 text-[10px] font-semibold text-bim-brandDark"
+                          >
+                            <span className="max-w-[115px] truncate">{watcher}</span>
+                            {canEditParticipants && (
+                              <RichTooltip layout="contents"
+                                title={isTH ? `เอา ${watcher} ออก` : `Remove ${watcher}`}
+                                description={isTH ? "ยกเลิกการติดตามประเด็นนี้ทันที" : "Stop watching this issue immediately."}
+                                hint={isTH ? "บันทึกขึ้น Cloud อัตโนมัติ" : "Saved to Cloud automatically."}>
+                                <button
+                                  type="button"
+                                  onClick={() => handleUpdateIssueParticipants(selectedIssue.id, {
+                                    watchers: currentWatchers.filter((w) => w !== watcher),
+                                  })}
+                                  aria-label={isTH ? `เอา ${watcher} ออก` : `Remove ${watcher}`}
+                                  className="cursor-pointer rounded-full text-bim-brandDark transition-colors hover:text-bim-danger focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-bim-brand/40"
+                                >
+                                  <X size={10} strokeWidth={2.5} />
+                                </button>
+                              </RichTooltip>
+                            )}
+                          </span>
+                        ))}
+                        {!watcherPickerOpen && currentWatchers.length > 3 && (
+                          <RichTooltip layout="contents"
+                            title={isTH ? `ดูผู้ติดตามทั้งหมด ${currentWatchers.length} คน` : `Show all ${currentWatchers.length} watchers`}
+                            description={isTH ? "เปิดรายการเพื่อตรวจและแก้ไขผู้ติดตามทั้งหมด" : "Open the list to review and edit every watcher."}
+                            hint={isTH ? "ปิดด้วยการคลิกข้างนอกหรือกด Escape" : "Close by clicking outside or pressing Escape."}>
+                            <button
+                              type="button"
+                              onClick={() => setWatcherPickerOpen(true)}
+                              aria-expanded={watcherPickerOpen}
+                              aria-label={isTH ? `ดูผู้ติดตามทั้งหมด ${currentWatchers.length} คน` : `Show all ${currentWatchers.length} watchers`}
+                              className="inline-flex h-[22px] shrink-0 cursor-pointer items-center rounded-full border border-bim-lineStrong bg-bim-surface px-1.5 text-[10px] font-bold tabular-nums text-bim-ink2 transition-colors hover:border-bim-brand hover:text-bim-brandDark focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-bim-brand/40"
+                            >
+                              +{currentWatchers.length - 3}
+                            </button>
+                          </RichTooltip>
+                        )}
+                        {canEditParticipants && (
+                          <RichTooltip layout="contents"
+                            title={watcherPickerOpen
+                              ? (isTH ? "ปิดรายชื่อสมาชิก" : "Close member list")
+                              : (isTH ? "เพิ่มผู้ติดตาม" : "Add watchers")}
+                            description={isTH ? "เลือกสมาชิกในโครงการหรือพิมพ์ชื่อเองเพื่อติดตามประเด็นนี้" : "Pick a project member or type a name to watch this issue."}
+                            hint={isTH ? "รายการเปิดแบบลอย จึงไม่ดันภาพ Before/After ลง" : "The list floats, so it never pushes the Before/After images down."}>
+                            <button
+                              type="button"
+                              onClick={() => setWatcherPickerOpen((prev) => !prev)}
+                              aria-expanded={watcherPickerOpen}
+                              aria-label={isTH ? "เพิ่มผู้ติดตาม" : "Add watchers"}
+                              className={watcherPickerOpen
+                                ? "inline-flex h-[22px] shrink-0 cursor-pointer items-center justify-center rounded-full border border-bim-brand bg-bim-brandSoft px-1.5 text-bim-brandDark transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-bim-brand/40"
+                                : "inline-flex h-[22px] shrink-0 cursor-pointer items-center justify-center rounded-full border border-bim-lineStrong bg-bim-surface px-1.5 text-bim-ink2 transition-colors hover:border-bim-brand hover:text-bim-brandDark focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-bim-brand/40"}
+                            >
+                              <UserPlus size={11} strokeWidth={2.2} />
+                            </button>
+                          </RichTooltip>
+                        )}
+                      </div>
+                      {canEditParticipants && watcherPickerOpen && (
+                        <div className="absolute right-0 top-full z-30 mt-1 w-64 space-y-1.5 rounded-lg border border-bim-lineStrong bg-bim-surface p-2 shadow-lg">
+                          <div className="flex items-center justify-between gap-1 border-b border-bim-line pb-1">
+                            <span className="text-[10.5px] font-bold text-bim-ink">
+                              {isTH ? "ผู้ติดตาม" : "Watchers"} <span className="tabular-nums text-bim-ink3">({currentWatchers.length})</span>
+                            </span>
+                            <div className="flex shrink-0 items-center gap-1">
+                              {currentWatchers.length > 0 && (
+                                <RichTooltip layout="contents"
+                                  title={isTH ? "ล้างผู้ติดตามทั้งหมด" : "Clear all watchers"}
+                                  description={isTH ? "เอาผู้ติดตามออกทั้งหมด (ซิงก์ไปยัง Navisworks/Revit ด้วย)" : "Remove every watcher (also synced to Navisworks/Revit)."}
+                                  hint={isTH ? "ย้อนกลับได้โดยเพิ่มชื่อใหม่" : "Re-add anyone to undo this."}>
+                                  <button
+                                    type="button"
+                                    onClick={() => handleUpdateIssueParticipants(selectedIssue.id, { watchers: [] })}
+                                    aria-label={isTH ? "ล้างผู้ติดตามทั้งหมด" : "Clear all watchers"}
+                                    className="cursor-pointer text-[10px] font-bold text-bim-danger hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-bim-brand/40"
+                                  >
+                                    {isTH ? "ล้างทั้งหมด" : "Clear all"}
+                                  </button>
+                                </RichTooltip>
+                              )}
+                              <RichTooltip layout="contents"
+                                title={isTH ? "ปิดรายชื่อ" : "Close"}
+                                description={isTH ? "ปิดหน้าต่างเลือกผู้ติดตาม" : "Close the watcher picker."}
+                                hint={isTH ? "กด Escape ก็ปิดได้" : "Escape also closes it."}>
+                                <button
+                                  type="button"
+                                  onClick={() => setWatcherPickerOpen(false)}
+                                  aria-label={isTH ? "ปิดรายชื่อผู้ติดตาม" : "Close watcher picker"}
+                                  className="inline-flex h-5 w-5 cursor-pointer items-center justify-center rounded-full text-bim-ink3 transition-colors hover:bg-bim-neutralSoft hover:text-bim-danger focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-bim-brand/40"
+                                >
+                                  <X size={11} strokeWidth={2.5} />
+                                </button>
+                              </RichTooltip>
+                            </div>
+                          </div>
+                          {memberPickerOptions.length > 0 && (
+                            <div className="flex max-h-36 flex-wrap items-start gap-1 overflow-y-auto">
+                              {memberPickerOptions.map((opt) => {
+                                const included = currentWatchers.some(
+                                  (w) => w.toLowerCase() === opt.value.trim().toLowerCase()
+                                );
+                                return (
+                                  <RichTooltip layout="contents" key={opt.value}
+                                    title={opt.badge ? `${opt.label} (${opt.badge})` : opt.label}
+                                    description={included
+                                      ? (isTH ? "กดเพื่อเลิกติดตามประเด็นนี้" : "Click to stop watching this issue.")
+                                      : (isTH ? "กดเพื่อเพิ่มเป็นผู้ติดตาม" : "Click to add as a watcher.")}
+                                    hint={isTH ? "บันทึกขึ้น Cloud อัตโนมัติ" : "Saved to Cloud automatically."}>
+                                    <button
+                                      type="button"
+                                      onClick={() => toggleWatcher(opt.value)}
+                                      aria-pressed={included}
+                                      aria-label={opt.label}
+                                      className={included
+                                        ? "inline-flex cursor-pointer items-center gap-1 rounded-full border border-bim-brand bg-bim-brandSoft px-1.5 py-0.5 text-[10px] font-bold text-bim-brandDark focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-bim-brand/40"
+                                        : "inline-flex cursor-pointer items-center gap-1 rounded-full border border-bim-lineStrong bg-bim-surface px-1.5 py-0.5 text-[10px] font-semibold text-bim-ink2 transition-colors hover:border-bim-brand hover:text-bim-brandDark focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-bim-brand/40"}
+                                    >
+                                      {included && <Check size={11} strokeWidth={2.5} />}
+                                      <span className="max-w-[110px] truncate">{opt.label}</span>
+                                    </button>
+                                  </RichTooltip>
+                                );
+                              })}
+                            </div>
+                          )}
+                          <div className="flex items-center gap-1">
+                            <input
+                              type="text"
+                              value={watcherInput}
+                              onChange={(e) => setWatcherInput(e.target.value)}
+                              onKeyDown={(e) => {
+                                if (e.key === "Enter") {
+                                  e.preventDefault();
+                                  addWatcherFromInput();
+                                }
+                              }}
+                              placeholder={isTH ? "พิมพ์ชื่อผู้ติดตาม" : "Type a watcher name"}
+                              aria-label={isTH ? "ชื่อผู้ติดตามใหม่" : "New watcher name"}
+                              className="h-7 min-w-0 flex-1 rounded border border-bim-lineStrong bg-bim-surface px-2 text-[11px] text-bim-ink focus:border-bim-brand focus:outline-none"
+                            />
+                            <RichTooltip layout="contents"
+                              title={isTH ? "เพิ่มชื่อนี้เป็นผู้ติดตาม" : "Add this name"}
+                              description={isTH ? "ใช้เมื่อผู้ติดตามไม่อยู่ในรายชื่อสมาชิกโครงการ" : "Use this when the watcher is not in the project member list."}
+                              hint={isTH ? "กด Enter ก็เพิ่มได้" : "Enter also adds it."}>
+                              <button
+                                type="button"
+                                onClick={addWatcherFromInput}
+                                aria-label={isTH ? "เพิ่มผู้ติดตาม" : "Add watcher"}
+                                className="inline-flex h-7 shrink-0 cursor-pointer items-center gap-0.5 rounded border border-bim-brand bg-bim-brandSoft px-1.5 text-[10px] font-bold text-bim-brandDark transition-colors hover:bg-bim-brand hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-bim-brand/40"
+                              >
+                                <Plus size={11} strokeWidth={2.4} />
+                                {isTH ? "เพิ่ม" : "Add"}
+                              </button>
+                            </RichTooltip>
+                          </div>
+                        </div>
                       )}
                     </div>
                   </div>

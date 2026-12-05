@@ -16,6 +16,9 @@ import {
   type CachedBuildingIssuesRecord,
 } from "@/lib/building-issue-cache";
 import { hydrateIssueMediaDataUrls } from "@/lib/issue-media-client";
+import {
+  createDebouncedPushCoalescer, mergeQueuedIssueMetadata, overlayPendingIssueEdits, type PendingIssueEdit,
+} from "@/lib/debounced-issue-push";
 import { discardFailedIssueEdit, mergeProjectedIssues } from "@/lib/issue-snapshot-merge";
 import { autoMatchIssueToRoom } from "@/lib/spatial-link";
 import { clearAllCachedFrags, listCachedFrags } from "@/lib/frag-cache";
@@ -189,7 +192,8 @@ function usePortalState(supabaseReady: boolean) {
   const cloudPullInFlightSetRef = useRef<Set<string>>(new Set());
   const issueCacheLoadsRef = useRef(new Map<string, Promise<CachedBuildingIssuesRecord | null>>());
   const issueRevisionsRef = useRef(new Map<string, { revision: number; mediaExpiresAtUtc: string }>());
-  const pendingIssueEditsRef = useRef(new Map<string, Map<string, { issue: BimIssueModel; previous?: BimIssueModel }>>());
+  const pendingIssueEditsRef = useRef(new Map<string, Map<string, PendingIssueEdit>>());
+  const debouncedPushCoalescerRef = useRef<ReturnType<typeof createDebouncedPushCoalescer<ProjectWorkspace, BuildingWorkspace>> | null>(null);
   const issueCacheGenerationRef = useRef(0);
   const acceptedIssuePushesRef = useRef(new Map<string, object>());
   const stagedIssueImportsRef = useRef(new Map<string, { issues: Map<string, BimIssueModel>; deletedIds: Set<string> }>());
@@ -1026,6 +1030,19 @@ function usePortalState(supabaseReady: boolean) {
     return out;
   };
 
+  const registerPendingIssueEdit = useCallback((
+    buildingId: string,
+    issue: BimIssueModel,
+    previous?: BimIssueModel,
+  ): PendingIssueEdit => {
+    const pending = pendingIssueEditsRef.current.get(buildingId) ?? new Map<string, PendingIssueEdit>();
+    const existing = pending.get(issue.id);
+    const mutation = { issue, previous: existing ? existing.previous : previous };
+    pending.set(issue.id, mutation);
+    pendingIssueEditsRef.current.set(buildingId, pending);
+    return mutation;
+  }, []);
+
   const pushWebUpdatesToCloud = useCallback(
     async (
       projOverride?: ProjectWorkspace,
@@ -1038,26 +1055,61 @@ function usePortalState(supabaseReady: boolean) {
         changedIssueIds?: string[];
         includeExistingImages?: boolean;
         deletedIssueIds?: string[];
+        fromDebouncedBatch?: boolean;
       }
     ) => {
       const p = projOverride ?? activeProject;
-      const b = bldOverride ?? activeBuilding;
-      if (!p || !b || effectiveReadOnly) return;
-      const requested = new Set(options?.changedIssueIds ?? [options?.changedIssueId]);
-      const editedIssues = b.issues.filter(issue => requested.has(issue.id));
-      const isDelta = editedIssues.length > 0 && (Boolean(options?.changedIssueIds) || issueRevisionsRef.current.has(b.id));
-      const stagedImport = isDelta ? undefined : stagedIssueImportsRef.current.get(b.id);
-      const mutations: { issue: BimIssueModel; previous?: BimIssueModel }[] = [];
-      for (const editedIssue of editedIssues) {
-        const pending = pendingIssueEditsRef.current.get(b.id) ?? new Map();
-        const mutation = {
-          issue: editedIssue, previous: pending.get(editedIssue.id)?.previous ??
-            activeBuilding?.issues.find((issue) => issue.id === editedIssue.id)
-        };
-        mutations.push(mutation);
-        pending.set(editedIssue.id, mutation);
-        pendingIssueEditsRef.current.set(b.id, pending);
+      const original = bldOverride ?? activeBuilding;
+      if (!p || !original || (isReadOnly && !options?.fromDebouncedBatch) ||
+          (!authUser?.isDemo && !canEditProjectContent(authUser, p.id, projectMembers))) return;
+      const explicitIds = new Set(
+        [...(options?.changedIssueIds ?? []), options?.changedIssueId].filter((id): id is string => Boolean(id))
+      );
+      if (explicitIds.size === 0 && (options?.changedIssueIds !== undefined || options?.changedIssueId !== undefined)) return;
+      // Keep explicit full uploads (including imports and their tombstones) queued behind the delta.
+      if (explicitIds.size === 0) debouncedPushCoalescerRef.current?.flush(original.id);
+      const absorbed = explicitIds.size > 0 ? debouncedPushCoalescerRef.current?.takePending(original.id) : null;
+      const requested = new Set(explicitIds);
+      let b = original;
+      if (absorbed) {
+        const rows = new Map(original.issues.map((issue) => [issue.id, issue]));
+        const replacements = new Map<BimIssueModel, BimIssueModel>();
+        const missingRows: BimIssueModel[] = [];
+        const pending = pendingIssueEditsRef.current.get(original.id);
+        for (const id of absorbed.changedIssueIds) {
+          const queued = pending?.get(id)?.issue;
+          if (!queued) continue;
+          const row = rows.get(id);
+          const merged = row && explicitIds.has(id) ? mergeQueuedIssueMetadata(row, queued) : queued;
+          rows.set(id, merged);
+          requested.add(id);
+          if (!row) missingRows.push(merged);
+          else if (merged !== row) replacements.set(row, merged);
+        }
+        if (replacements.size > 0 || missingRows.length > 0) {
+          updateBuilding(p.id, original.id, (current) => {
+            const currentIds = new Set(current.issues.map((issue) => issue.id));
+            return {
+              ...current,
+              issues: [
+                ...current.issues.map((issue) => replacements.get(issue) ?? issue),
+                ...missingRows.filter((issue) => !currentIds.has(issue.id)),
+              ],
+            };
+          });
+        }
+        b = { ...original, issues: [...rows.values()] };
       }
+      const editedIssues = b.issues.filter(issue => requested.has(issue.id));
+      if (requested.size > 0 && editedIssues.length === 0) return;
+      const isDelta = editedIssues.length > 0 && (
+        options?.changedIssueIds !== undefined || Boolean(absorbed) || issueRevisionsRef.current.has(b.id)
+      );
+      const stagedImport = isDelta ? undefined : stagedIssueImportsRef.current.get(b.id);
+      const previousIssues = activeProject?.id === p.id && activeBuilding?.id === b.id ? activeBuilding.issues : undefined;
+      const mutations = editedIssues.map((issue) => registerPendingIssueEdit(
+        b.id, issue, previousIssues?.find((previous) => previous.id === issue.id)
+      ));
       const previousPush = issuePushQueuesRef.current.get(b.id);
       let completePush!: () => void;
       const queuedPush = new Promise<void>((resolve) => { completePush = resolve; });
@@ -1067,11 +1119,15 @@ function usePortalState(supabaseReady: boolean) {
       setSyncError("");
       let accepted = false;
       try {
-        const issuesToExport = isDelta
-          ? (options?.includeExistingImages
-            ? await hydrateIssueMediaDataUrls(editedIssues, { imagesOnly: true })
-            : editedIssues)
-          : await hydrateIssueMediaDataUrls(b.issues);
+        let issuesToExport = editedIssues;
+        if (!isDelta) {
+          issuesToExport = await hydrateIssueMediaDataUrls(b.issues);
+        } else if (options?.includeExistingImages) {
+          const mediaIssues = editedIssues.filter((issue) => explicitIds.has(issue.id));
+          const hydrated = await hydrateIssueMediaDataUrls(mediaIssues, { imagesOnly: true });
+          const hydratedById = new Map(hydrated.map((issue) => [issue.id, issue]));
+          issuesToExport = editedIssues.map((issue) => hydratedById.get(issue.id) ?? issue);
+        }
         const bytes = await (await import('@/lib/bimsync-exporter')).exportBimsyncArchive(
           issuesToExport,
           { ...b.lastSync, packageId: crypto.randomUUID(), sourceModelName: b.lastSync?.sourceModelName || `${p.projectCode}_${b.buildingCode}`, sourceHostApp: "BIMUnifiedWebPortal" },
@@ -1094,6 +1150,7 @@ function usePortalState(supabaseReady: boolean) {
           accepted = true;
           acceptedIssuePushesRef.current.set(b.id, {});
           for (const mutation of mutations) {
+            mutation.accepted = true;
             const newer = pendingIssueEditsRef.current.get(b.id)?.get(mutation.issue.id);
             if (newer && newer !== mutation) newer.previous = mutation.issue;
           }
@@ -1337,8 +1394,67 @@ function usePortalState(supabaseReady: boolean) {
         if (issuePushQueuesRef.current.get(b.id) === queuedPush) issuePushQueuesRef.current.delete(b.id);
       }
     },
-    [activeProject, activeBuilding, effectiveReadOnly, authUser, lang, updateBuilding]
+    [activeProject, activeBuilding, isReadOnly, authUser, projectMembers, lang, registerPendingIssueEdit, updateBuilding]
   );
+
+  const pushWebUpdatesRef = useRef(pushWebUpdatesToCloud);
+  pushWebUpdatesRef.current = pushWebUpdatesToCloud;
+
+  const getIssueForEdit = useCallback((building: BuildingWorkspace, issueId: string) => {
+    const row = building.issues.find((issue) => issue.id === issueId);
+    const pending = pendingIssueEditsRef.current.get(building.id)?.get(issueId);
+    return row && pending && !pending.accepted ? pending.issue : row;
+  }, []);
+
+  const queueDebouncedWebPush = useCallback((
+    project: ProjectWorkspace,
+    building: BuildingWorkspace,
+    summary: string,
+    changedIssueId: string,
+  ) => {
+    if (!project || !building || !changedIssueId || effectiveReadOnly) return;
+    const editedIssue = building.issues.find((issue) => issue.id === changedIssueId);
+    if (!editedIssue) return;
+    const previous = activeBuilding?.id === building.id
+      ? activeBuilding.issues.find((issue) => issue.id === changedIssueId)
+      : undefined;
+    registerPendingIssueEdit(building.id, editedIssue, previous);
+    debouncedPushCoalescerRef.current ??= createDebouncedPushCoalescer<ProjectWorkspace, BuildingWorkspace>({
+      onFlush(batch) {
+        const pending = pendingIssueEditsRef.current.get(batch.building.id);
+        const rows = new Map(batch.building.issues.map((issue) => [issue.id, issue]));
+        const changedIssueIds = batch.changedIssueIds.filter((id) => {
+          const edit = pending?.get(id);
+          if (!edit) return false;
+          rows.set(id, edit.issue);
+          return true;
+        });
+        if (changedIssueIds.length > 0) {
+          return pushWebUpdatesRef.current(batch.project, { ...batch.building, issues: [...rows.values()] },
+            batch.summary, { changedIssueIds, fromDebouncedBatch: true });
+        }
+      },
+    });
+    debouncedPushCoalescerRef.current.enqueue(building.id, { project, building, changedIssueId, summary });
+  }, [activeBuilding, effectiveReadOnly, registerPendingIssueEdit]);
+
+  useEffect(() => {
+    const flushWhenHidden = () => {
+      if (document.visibilityState === "hidden") debouncedPushCoalescerRef.current?.flushAll();
+    };
+    document.addEventListener("visibilitychange", flushWhenHidden);
+    return () => {
+      document.removeEventListener("visibilitychange", flushWhenHidden);
+      debouncedPushCoalescerRef.current?.flushAll();
+    };
+  }, []);
+
+  useEffect(() => {
+    const buildingId = activeBuilding?.id;
+    return () => {
+      if (buildingId) debouncedPushCoalescerRef.current?.flush(buildingId);
+    };
+  }, [activeBuilding?.id]);
 
   const pullCloudUpdatesForBuilding = useCallback(
     async (
@@ -1420,17 +1536,22 @@ function usePortalState(supabaseReady: boolean) {
           const issuesWithImports = staged
             ? mergeImportedIssues(projectedIssues, Array.from(staged.issues.values()), Array.from(staged.deletedIds))
             : projectedIssues;
-          const issueRows: BimIssueModel[] = issuesWithImports.map((issue) => {
-            const edit = pending?.get(issue.id)?.issue;
-            if (!edit) return issue;
-            if (Date.parse(edit.updatedAtUtc) > Date.parse(issue.updatedAtUtc)) return edit;
-            pending?.delete(issue.id);
-            return issue;
-          });
-          const projectedIds = new Set(issueRows.map(issue => issue.id));
-          for (const edit of pending?.values() ?? []) {
-            if (snapshot.lastSync?.deletedSourceTombstones?.some(t=>t.issueId===edit.issue.id)) pending?.delete(edit.issue.id);
-            else if (!edit.previous && !projectedIds.has(edit.issue.id)) issueRows.push(edit.issue);
+          const deletedIds = new Set([
+            ...(snapshot.lastSync?.deletedSourceTombstones?.map((entry) => entry.issueId.toLowerCase()) ?? []),
+            ...Array.from(staged?.deletedIds ?? [], (id) => id.toLowerCase()),
+          ]);
+          let issueRows = issuesWithImports;
+          if (pending?.size) {
+            const projectedById = new Map(projectedIssues.map((issue) => [issue.id, issue]));
+            const mayAcknowledge = acceptedPush === acceptedIssuePushesRef.current.get(b.id);
+            for (const [id, edit] of pending) {
+              const projected = projectedById.get(id);
+              if (deletedIds.has(id.toLowerCase()) || (edit.accepted && mayAcknowledge && projected &&
+                  Date.parse(projected.updatedAtUtc) >= Date.parse(edit.issue.updatedAtUtc))) {
+                pending.delete(id);
+              }
+            }
+            issueRows = overlayPendingIssueEdits(issuesWithImports, pending, deletedIds);
           }
           if (!stagedAtFetch || latestStage) {
             issueRevisionsRef.current.set(b.id, { revision: snapshot.revision, mediaExpiresAtUtc: snapshot.mediaExpiresAtUtc });
@@ -1570,7 +1691,7 @@ function usePortalState(supabaseReady: boolean) {
           for (const { parsed } of parsedPackages) {
             computedLatestSync = mergeSourceHistory(computedLatestSync,computedMergedIssues,parsed);
             if (parsed.issues.length > 0 || parsed.deletedIssueIds.length > 0) {
-              parsed.deletedIssueIds.forEach((id) => tombstones.add(id));
+              parsed.deletedIssueIds.forEach((id) => tombstones.add(id.toLowerCase()));
               computedMergedIssues = mergeProjectedIssues(
                 computedMergedIssues,
                 parsed.issues,
@@ -1583,6 +1704,10 @@ function usePortalState(supabaseReady: boolean) {
 
           }
           legacyIssueTombstonesRef.current.set(b.id, tombstones);
+          const pending = pendingIssueEditsRef.current.get(b.id);
+          for (const id of pending?.keys() ?? []) {
+            if (tombstones.has(id.toLowerCase())) pending?.delete(id);
+          }
 
           const nextSummary = computeBuildingIssueSummary(computedMergedIssues, {
             lastPackageId:
@@ -1607,7 +1732,7 @@ function usePortalState(supabaseReady: boolean) {
                 for (const { parsed } of parsedPackages) {
                   latestSummary = mergeSourceHistory(latestSummary,mergedIssues,parsed);
                   if (parsed.issues.length > 0 || parsed.deletedIssueIds.length > 0) {
-                    parsed.deletedIssueIds.forEach((id) => replayTombstones.add(id));
+                    parsed.deletedIssueIds.forEach((id) => replayTombstones.add(id.toLowerCase()));
                     mergedIssues = mergeProjectedIssues(
                       mergedIssues,
                       parsed.issues,
@@ -1618,6 +1743,11 @@ function usePortalState(supabaseReady: boolean) {
                     nextTeamMembers = parsed.teamMembers;
                   }
 
+                }
+                const pendingEdits = pendingIssueEditsRef.current.get(b.id);
+                if (pendingEdits?.size) {
+                  const unaccepted = new Map([...pendingEdits].filter(([, edit]) => !edit.accepted));
+                  if (unaccepted.size) mergedIssues = overlayPendingIssueEdits(mergedIssues, unaccepted, replayTombstones);
                 }
                 const updatedSummary = computeBuildingIssueSummary(mergedIssues, {
                   lastPackageId:
@@ -2086,6 +2216,10 @@ function usePortalState(supabaseReady: boolean) {
   const handleSignOut = async () => {
     setUserMenuOpen(false);
     setLocalDbMenuOpen(false);
+    if (debouncedPushCoalescerRef.current?.hasPending()) {
+      debouncedPushCoalescerRef.current.flushAll();
+      await Promise.all(issuePushQueuesRef.current.values());
+    }
     if (supabaseReady) {
       const supabase = createBrowserSupabase();
       if (supabase) await supabase.auth.signOut();
@@ -2806,6 +2940,8 @@ function usePortalState(supabaseReady: boolean) {
     handleImportBimsync,
     handleExportBimsync,
     pushWebUpdatesToCloud,
+    queueDebouncedWebPush,
+    getIssueForEdit,
     pullCloudUpdatesNow,
     pullCloudModelsNow,
     persistProjectToCloud,

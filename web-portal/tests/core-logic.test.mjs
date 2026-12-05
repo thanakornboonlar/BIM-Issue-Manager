@@ -163,6 +163,158 @@ function loadTsModule(relPath, extraMocks = {}) {
   return mod.exports;
 }
 
+const {
+  buildCoalescedPushSummary, createDebouncedPushCoalescer, mergeQueuedIssueMetadata, overlayPendingIssueEdits,
+} = loadTsModule("src/lib/debounced-issue-push.ts");
+
+function createIssuePushTestQueue(options = {}) {
+  let now = 0;
+  let nextHandle = 0;
+  const callbacks = new Map();
+  const flushed = [];
+  const queue = createDebouncedPushCoalescer({
+    ...options,
+    onFlush: (batch) => flushed.push(batch),
+    scheduleTimer: (run, delay) => {
+      const handle = ++nextHandle;
+      callbacks.set(handle, { at: now + delay, run });
+      return handle;
+    },
+    cancelTimer: (handle) => callbacks.delete(handle),
+  });
+  return {
+    queue,
+    flushed,
+    callbacks,
+    advance(ms) {
+      now += ms;
+      const due = [...callbacks].filter(([, timer]) => timer.at <= now).sort((a, b) => a[1].at - b[1].at);
+      for (const [handle, timer] of due) {
+        if (callbacks.delete(handle)) timer.run();
+      }
+    },
+  };
+}
+
+function queuedTestEdit(buildingId, changedIssueId, summary, revision) {
+  return {
+    project: { id: "p1", revision },
+    building: { id: buildingId, revision },
+    changedIssueId,
+    summary,
+  };
+}
+
+test("rapid edits to one issue wait 700ms after the final click and send its latest snapshot", () => {
+  const { queue, advance, flushed, callbacks } = createIssuePushTestQueue();
+  const items = ["Status", "Assignee", "Watcher 1", "Watcher 2"].map(
+    (summary, index) => queuedTestEdit("b1", "iss-1", summary, index + 1)
+  );
+  queue.enqueue("b1", items[0]);
+  const staleCallback = callbacks.values().next().value.run;
+  for (const item of items.slice(1)) {
+    advance(200);
+    queue.enqueue("b1", item);
+  }
+  staleCallback();
+  assert.equal(callbacks.size, 1);
+  assert.equal(queue.hasPending("b1"), true);
+  advance(699);
+  assert.deepEqual(flushed, []);
+  advance(1);
+  assert.deepEqual(flushed, [{
+    project: items[3].project,
+    building: items[3].building,
+    changedIssueIds: ["iss-1"],
+    summary: "Watcher 2 (+3 rapid edit(s), 1 issue(s))",
+    editCount: 4,
+  }]);
+  assert.equal(queue.hasPending(), false);
+});
+
+test("rapid edits across issues share a delta and keep the latest snapshots", () => {
+  const { queue, advance, flushed } = createIssuePushTestQueue({ delayMs: 10 });
+  const latest = queuedTestEdit("b1", "iss-2", "Participants", 2);
+  queue.enqueue("b1", queuedTestEdit("b1", "iss-1", "Status", 1));
+  queue.enqueue("b1", latest);
+  advance(9);
+  assert.equal(flushed.length, 0);
+  advance(1);
+  assert.deepEqual(flushed, [{
+    project: latest.project,
+    building: latest.building,
+    changedIssueIds: ["iss-1", "iss-2"],
+    summary: "Participants (+1 rapid edit(s), 2 issue(s))",
+    editCount: 2,
+  }]);
+});
+
+test("building timers are independent and flushAll also drains hidden and unmount batches", () => {
+  const { queue, advance, flushed, callbacks } = createIssuePushTestQueue();
+  queue.enqueue("b1", queuedTestEdit("b1", "iss-1", "b1 first", 1));
+  advance(100);
+  queue.enqueue("b2", queuedTestEdit("b2", "iss-2", "b2 first", 1));
+  advance(600);
+  assert.deepEqual(flushed.map((batch) => batch.building.id), ["b1"]);
+  assert.equal(queue.hasPending("b1"), false);
+  assert.equal(queue.hasPending("b2"), true);
+  queue.enqueue("b1", queuedTestEdit("b1", "iss-3", "b1 second", 2));
+  queue.flushAll();
+  assert.deepEqual(flushed.map((batch) => [batch.building.id, batch.changedIssueIds]), [
+    ["b1", ["iss-1"]], ["b2", ["iss-2"]], ["b1", ["iss-3"]],
+  ]);
+  assert.equal(callbacks.size, 0);
+});
+
+test("takePending absorbs a batch with no duplicate flush and dispose cancels other timers", () => {
+  const { queue, advance, callbacks, flushed } = createIssuePushTestQueue();
+  queue.enqueue("b1", queuedTestEdit("b1", "iss-1", "Status", 1));
+  queue.enqueue("b1", queuedTestEdit("b1", "iss-2", "Assignee", 2));
+  queue.enqueue("b2", queuedTestEdit("b2", "iss-3", "Unrelated building", 1));
+  const absorbed = queue.takePending("b1");
+  assert.deepEqual(absorbed.changedIssueIds, ["iss-1", "iss-2"]);
+  assert.equal(absorbed.editCount, 2);
+  assert.equal(queue.takePending("b1"), null);
+  assert.equal(queue.hasPending("b2"), true);
+  assert.equal(callbacks.size, 1);
+  queue.dispose();
+  advance(700);
+  assert.deepEqual(flushed, []);
+  assert.equal(queue.hasPending(), false);
+  assert.equal(callbacks.size, 0);
+  assert.equal(buildCoalescedPushSummary(["Status"], 1), "Status");
+  assert.equal(buildCoalescedPushSummary([], 1, "Somchai"), "Web Portal update (1 issue(s)) by Somchai");
+});
+
+test("overlaying unsent issue edits keeps rollback identity and honors deletion tombstones", () => {
+  const before = { id: "iss-1", status: "Open", updatedAtUtc: "2026-12-05T00:00:00Z" };
+  const active = { ...before, status: "Closed", updatedAtUtc: "2026-12-05T00:00:01Z" };
+  const cloud = { ...before, status: "InReview", updatedAtUtc: "2026-12-05T00:00:02Z" };
+  const created = { id: "iss-2", status: "Open" };
+  const unrelated = { id: "iss-3", status: "Pending" };
+  const pending = new Map([["iss-1", { issue: active, previous: before }], ["iss-2", { issue: created }]]);
+  const rows = overlayPendingIssueEdits([cloud, unrelated], pending, new Set());
+  assert.strictEqual(rows[0], active);
+  assert.strictEqual(rows[1], unrelated);
+  assert.strictEqual(rows[2], created);
+  assert.deepEqual(overlayPendingIssueEdits([cloud, unrelated], pending, new Set(["iss-1", "iss-2"])), [unrelated]);
+  assert.equal(pending.size, 2);
+});
+
+test("an immediate comment or photo absorbs queued metadata even with an older issue snapshot", () => {
+  const base = { id: "iss-1", status: "Open", assignee: "", watchers: [], timeline: [] };
+  const status = { id: "status", occurredAtUtc: "2026-12-05T00:00:01Z" };
+  const assignee = { id: "assignee", occurredAtUtc: "2026-12-05T00:00:02Z" };
+  const comment = { id: "comment", occurredAtUtc: "2026-12-05T00:00:03Z" };
+  const queued = { ...base, status: "InReview", assignee: "Somchai", watchers: ["Karn"], timeline: [assignee, status] };
+  const immediate = { ...base, timeline: [comment, status], images: [{ id: "after", imageRole: "After" }] };
+  const merged = mergeQueuedIssueMetadata(immediate, queued);
+  assert.deepEqual([merged.status, merged.assignee, merged.watchers], ["InReview", "Somchai", ["Karn"]]);
+  assert.deepEqual(merged.timeline, [comment, assignee, status]);
+  assert.strictEqual(merged.images, immediate.images);
+  assert.strictEqual(mergeQueuedIssueMetadata(merged, queued), merged);
+});
+
 const spatialLink = loadTsModule("src/lib/spatial-link.ts", { "./types": {}, "./room-core": RoomCore });
 const dedup = loadTsModule("src/lib/clash-dedup.ts");
 const bimsyncExporter = loadTsModule("src/lib/bimsync-exporter.ts", { "./types": {}, "./clash-dedup": dedup });
@@ -6225,5 +6377,138 @@ test("load/saveWorkspaceSidebarPrefs are SSR-safe and validate persisted boolean
     delete globalThis.window;
   }
   assert.equal(typeof globalThis.window, "undefined");
+});
+
+test("canEditIssueParticipantsOnWeb gates reassignment to Admins and the current Assignee", () => {
+  const tokens = issuePermissions.buildUserIdentityTokens({
+    displayName: "Somchai MEP",
+    email: "somchai@bim.local",
+  });
+  const assignedToMe = { assignee: "Somchai MEP", watchers: ["Karn"] };
+  const watchingOnly = { assignee: "Other Modeler", watchers: ["somchai@bim.local"] };
+  const unassigned = { assignee: "", watchers: [] };
+
+  // Current Assignee may reassign / edit watchers while the project is writable.
+  assert.equal(
+    issuePermissions.canEditIssueParticipantsOnWeb({ issue: assignedToMe, isReadOnly: false, isAdmin: false, userTokens: tokens }),
+    true
+  );
+  // Project admins can always edit participants (even without a matching token).
+  assert.equal(
+    issuePermissions.canEditIssueParticipantsOnWeb({ issue: assignedToMe, isReadOnly: false, isAdmin: true, userTokens: [] }),
+    true
+  );
+  assert.equal(
+    issuePermissions.canEditIssueParticipantsOnWeb({ issue: watchingOnly, isReadOnly: false, isAdmin: true, userTokens: tokens }),
+    true
+  );
+
+  // Watchers and unrelated users can comment but never reassign.
+  assert.equal(
+    issuePermissions.canEditIssueParticipantsOnWeb({ issue: watchingOnly, isReadOnly: false, isAdmin: false, userTokens: tokens }),
+    false
+  );
+  assert.equal(
+    issuePermissions.canEditIssueParticipantsOnWeb({ issue: unassigned, isReadOnly: false, isAdmin: false, userTokens: tokens }),
+    false
+  );
+
+  // Read-only (share link / suspended account) blocks everyone, Admins included.
+  assert.equal(
+    issuePermissions.canEditIssueParticipantsOnWeb({ issue: assignedToMe, isReadOnly: true, isAdmin: true, userTokens: tokens }),
+    false
+  );
+  assert.equal(
+    issuePermissions.canEditIssueParticipantsOnWeb({ issue: watchingOnly, isReadOnly: true, isAdmin: true, userTokens: tokens }),
+    false
+  );
+
+  // No selected issue → nothing to edit.
+  assert.equal(
+    issuePermissions.canEditIssueParticipantsOnWeb({ issue: null, isReadOnly: false, isAdmin: true, userTokens: tokens }),
+    false
+  );
+  assert.equal(
+    issuePermissions.canEditIssueParticipantsOnWeb({ issue: undefined, isReadOnly: false, isAdmin: true, userTokens: tokens }),
+    false
+  );
+});
+
+test("normalizeWatcherList trims, drops blanks, and de-dupes case-insensitively without mutating input", () => {
+  assert.deepEqual(
+    issuePermissions.normalizeWatcherList([" Somchai ", "somchai", "", "   ", "Karn", "SOMCHAI"]),
+    ["Somchai", "Karn"]
+  );
+  assert.deepEqual(issuePermissions.normalizeWatcherList(["Karn", "karn ", "Ball"]), ["Karn", "Ball"]);
+  assert.deepEqual(issuePermissions.normalizeWatcherList(null), []);
+  assert.deepEqual(issuePermissions.normalizeWatcherList(undefined), []);
+  assert.deepEqual(issuePermissions.normalizeWatcherList([]), []);
+  assert.deepEqual(issuePermissions.normalizeWatcherList(["", "  "]), []);
+
+  // First-seen casing + order wins and the caller's array is untouched.
+  const original = ["  Ball ", "ball", "Nan"];
+  assert.deepEqual(issuePermissions.normalizeWatcherList(original), ["Ball", "Nan"]);
+  assert.deepEqual(original, ["  Ball ", "ball", "Nan"]);
+
+  // Re-normalizing is idempotent (safe to run on every render / every re-export).
+  const once = issuePermissions.normalizeWatcherList([" MEP Team ", "karn", "Karn"]);
+  assert.deepEqual(issuePermissions.normalizeWatcherList(once), once);
+});
+
+test(".bimsync round-trip keeps Assignee/Watchers editable and always emits <Watchers> so Desktop can clear them", async () => {
+  const base = {
+    id: "iss-participants",
+    displayId: "ISSUE-021",
+    title: "Duct vs Beam",
+    description: "",
+    status: "Open",
+    priority: "Normal",
+    assignee: "",
+    watchers: [],
+    level: "L03",
+    location: "",
+    rootCause: "",
+    isPublished: true,
+    coordinateMode: "Shared",
+    elementRefs: [],
+    images: [],
+    timeline: [],
+    createdBy: "Coord",
+    updatedBy: "Coord",
+    updatedAtUtc: "2026-12-04T00:00:00Z",
+  };
+
+  // 1) Assigning + adding watchers survives export → parse.
+  const bytes = await bimsyncExporter.exportBimsyncArchive(
+    [{ ...base, assignee: "Somchai MEP", watchers: ["Somchai MEP", "Karn W."] }],
+    { packageId: "web-participants" }
+  );
+  const zip = await JSZip.loadAsync(bytes);
+  const xml = await zip.file("sync-manifest.xml").async("string");
+  assert.ok(xml.includes("<Assignee>Somchai MEP</Assignee>"));
+  assert.ok(xml.includes("<Watchers>"));
+  assert.ok(xml.includes("<Watcher>Somchai MEP</Watcher>"));
+  assert.ok(xml.includes("<Watcher>Karn W.</Watcher>"));
+
+  const updated = await bimsyncParser.parseBimsyncArchive(bytes, [], [], true);
+  assert.equal(updated.issues.length, 1);
+  assert.equal(updated.issues[0].assignee, "Somchai MEP");
+  assert.deepEqual(updated.issues[0].watchers, ["Somchai MEP", "Karn W."]);
+
+  // 2) Clearing everything must STILL emit <Watchers></Watchers>: Desktop
+  //    IssueSyncService.cs only overwrites local watchers on a non-null element.
+  const clearedBytes = await bimsyncExporter.exportBimsyncArchive(
+    [{ ...base, assignee: "", watchers: [] }],
+    { packageId: "web-participants-cleared" }
+  );
+  const clearedZip = await JSZip.loadAsync(clearedBytes);
+  const clearedXml = await clearedZip.file("sync-manifest.xml").async("string");
+  assert.ok(clearedXml.includes("<Watchers></Watchers>"), "empty <Watchers> tag must be emitted");
+  assert.equal(clearedXml.includes("<Watcher>"), false, "no watcher children when the list is empty");
+
+  const cleared = await bimsyncParser.parseBimsyncArchive(clearedBytes, [], [], true);
+  assert.equal(cleared.issues.length, 1);
+  assert.equal(cleared.issues[0].assignee, "");
+  assert.equal(cleared.issues[0].watchers.length, 0);
 });
 

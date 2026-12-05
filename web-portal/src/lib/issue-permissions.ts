@@ -97,6 +97,47 @@ export function canAttachOrReplyOnWeb(params: {
   return role === "Assignee" || role === "Watcher";
 }
 
+/**
+ * Reassigning an issue / editing its watcher list.
+ *
+ * Only project admins and the issue's current **Assignee** may change
+ * participants — Watchers can comment and attach photos, but they must never be
+ * able to hand the issue to somebody else (or add themselves as participant).
+ * Read-only viewers (share links, suspended accounts) are always blocked.
+ */
+export function canEditIssueParticipantsOnWeb(params: {
+  issue: Pick<BimIssueModel, "assignee" | "watchers"> | null | undefined;
+  isReadOnly: boolean;
+  isAdmin: boolean;
+  userTokens: string[];
+}): boolean {
+  if (params.isReadOnly || !params.issue) return false;
+  if (params.isAdmin) return true;
+  return resolveIssueParticipantRole(params.issue, params.userTokens) === "Assignee";
+}
+
+/**
+ * Canonical watcher list: trims every entry, drops blanks, and de-duplicates
+ * case-insensitively while preserving the first-seen casing and order, so
+ * `[" Somchai ", "somchai", "", "Karn"]` becomes `["Somchai", "Karn"]`.
+ *
+ * Keeping this pure and shared means the Web Portal, the timeline diff and the
+ * `.bimsync` round-trip all agree on what "the same watcher" means.
+ */
+export function normalizeWatcherList(watchers: string[] | null | undefined): string[] {
+  const seen = new Set<string>();
+  const normalized: string[] = [];
+  for (const raw of watchers ?? []) {
+    const name = String(raw ?? "").trim();
+    if (!name) continue;
+    const key = name.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    normalized.push(name);
+  }
+  return normalized;
+}
+
 export function isIssueOverdue(
   issue: Pick<BimIssueModel, "status" | "dueDate">,
   nowUtcIso?: string
