@@ -6114,3 +6114,116 @@ test("clash drill-down result sorting: workflow order, dates, blanks last, proxi
   assert.equal(clashResultSort.nextClashResultSort(second, "found"), null);
   assert.deepEqual(clashResultSort.nextClashResultSort(second, "assignee"), { key: "assignee", dir: "asc" });
 });
+
+const workspaceSidebarLayout = loadTsModule("src/lib/workspace-sidebar-layout.ts");
+
+test("resolveWorkspaceGridColumns keeps every sidebar permutation on static Tailwind grid classes", () => {
+  const columns = (leftOpen, rightOpen) =>
+    workspaceSidebarLayout.resolveWorkspaceGridColumns({
+      reviewing: false,
+      hasClashTest: false,
+      leftOpen,
+      rightOpen,
+    });
+
+  // Both sidebars expanded → full 270px list + viewport + full 410px detail panel.
+  assert.equal(columns(true, true), "lg:grid-cols-[270px_minmax(0,1fr)_410px]");
+  // Left expanded, right collapsed to its 36px rail.
+  assert.equal(columns(true, false), "lg:grid-cols-[270px_minmax(0,1fr)_36px]");
+  // Left collapsed to its 36px rail, right expanded.
+  assert.equal(columns(false, true), "lg:grid-cols-[36px_minmax(0,1fr)_410px]");
+  // Both collapsed → viewport takes everything except the two rails.
+  assert.equal(columns(false, false), "lg:grid-cols-[36px_minmax(0,1fr)_36px]");
+
+  // The exact static strings must be present (never interpolated) for Tailwind JIT.
+  for (const leftOpen of [true, false]) {
+    for (const rightOpen of [true, false]) {
+      const cls = columns(leftOpen, rightOpen);
+      assert.ok(cls.startsWith("lg:grid-cols-[") && cls.endsWith("]"), `unexpected grid class: ${cls}`);
+      assert.equal(cls.includes("${") || cls.includes("+"), false, `grid class must be static: ${cls}`);
+    }
+  }
+
+  // Clash Detective keeps its own layout and ignores both sidebar flags.
+  const clash = (hasClashTest) =>
+    workspaceSidebarLayout.resolveWorkspaceGridColumns({
+      reviewing: true,
+      hasClashTest,
+      leftOpen: false,
+      rightOpen: false,
+    });
+  assert.equal(clash(true), "lg:grid-cols-[minmax(0,52fr)_minmax(0,48fr)]");
+  assert.equal(clash(false), "lg:grid-cols-1");
+  assert.equal(clash(true), workspaceSidebarLayout.resolveWorkspaceGridColumns({
+    reviewing: true,
+    hasClashTest: true,
+    leftOpen: true,
+    rightOpen: true,
+  }));
+});
+
+test("resolveEffectiveRightSidebarOpen keeps a locked panel open and honours an unlocked flag", () => {
+  // Locked always wins, even when the open flag was cleared (never hides the panel).
+  assert.equal(workspaceSidebarLayout.resolveEffectiveRightSidebarOpen(false, true), true);
+  // Unlocked + closed → the slim 36px rail.
+  assert.equal(workspaceSidebarLayout.resolveEffectiveRightSidebarOpen(false, false), false);
+  // Unlocked + opened by selecting an issue.
+  assert.equal(workspaceSidebarLayout.resolveEffectiveRightSidebarOpen(true, false), true);
+  assert.equal(workspaceSidebarLayout.resolveEffectiveRightSidebarOpen(true, true), true);
+});
+
+test("load/saveWorkspaceSidebarPrefs are SSR-safe and validate persisted booleans", () => {
+  assert.equal(workspaceSidebarLayout.WORKSPACE_SIDEBAR_STORAGE_KEY, "bim_3d_sidebar_prefs_v1");
+  assert.deepEqual(workspaceSidebarLayout.DEFAULT_WORKSPACE_SIDEBAR_PREFS, {
+    leftOpen: true,
+    rightLocked: false,
+  });
+
+  // Node has no `window`: loading falls back to the defaults and saving is a no-op.
+  assert.equal(typeof globalThis.window, "undefined");
+  assert.deepEqual(workspaceSidebarLayout.loadWorkspaceSidebarPrefs(), {
+    leftOpen: true,
+    rightLocked: false,
+  });
+  assert.doesNotThrow(() =>
+    workspaceSidebarLayout.saveWorkspaceSidebarPrefs({ leftOpen: false, rightLocked: true })
+  );
+
+  // Simulate a browser localStorage round-trip, including malformed payloads.
+  const store = new Map();
+  globalThis.window = {
+    localStorage: {
+      getItem: (key) => (store.has(key) ? store.get(key) : null),
+      setItem: (key, value) => store.set(key, String(value)),
+    },
+  };
+  try {
+    workspaceSidebarLayout.saveWorkspaceSidebarPrefs({ leftOpen: false, rightLocked: true });
+    assert.equal(
+      store.get("bim_3d_sidebar_prefs_v1"),
+      JSON.stringify({ leftOpen: false, rightLocked: true })
+    );
+    assert.deepEqual(workspaceSidebarLayout.loadWorkspaceSidebarPrefs(), {
+      leftOpen: false,
+      rightLocked: true,
+    });
+
+    // Wrong/absent field types fall back per field instead of trusting the payload.
+    store.set("bim_3d_sidebar_prefs_v1", JSON.stringify({ leftOpen: "no", rightLocked: true }));
+    assert.deepEqual(workspaceSidebarLayout.loadWorkspaceSidebarPrefs(), {
+      leftOpen: true,
+      rightLocked: true,
+    });
+
+    // Corrupt JSON must not throw — defaults are used.
+    store.set("bim_3d_sidebar_prefs_v1", "{not-json");
+    assert.deepEqual(workspaceSidebarLayout.loadWorkspaceSidebarPrefs(), {
+      leftOpen: true,
+      rightLocked: false,
+    });
+  } finally {
+    delete globalThis.window;
+  }
+  assert.equal(typeof globalThis.window, "undefined");
+});
+
