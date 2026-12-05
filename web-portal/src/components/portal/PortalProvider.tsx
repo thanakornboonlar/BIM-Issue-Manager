@@ -25,9 +25,13 @@ import {
   Ban, CheckCircle2, Clock, Copy, LogOut,
   RefreshCw, ShieldOff
 } from "lucide-react";
+import { buildUserIdentityTokens } from "@/lib/issue-permissions";
 import {
-  buildUserIdentityTokens, detectMentionMatch
-} from "@/lib/issue-permissions";
+  buildTeamNotifications,
+  loadNotificationReadState,
+  saveNotificationReadState,
+  type TeamNotificationReadState,
+} from "@/lib/team-notifications";
 import type {
   BimIssueModel,
   BuildingIssueSnapshotPayload,
@@ -154,19 +158,27 @@ function usePortalState(supabaseReady: boolean) {
   const toastTimerRef = useRef<number | null>(null);
   const [notifMenuOpen, setNotifMenuOpen] = useState(false);
   const [notifTab, setNotifTab] = useState<"all" | "unread" | "mentions">("all");
-  const [notifications, setNotifications] = useState<
-    Array<{
-      id: string;
-      issueId: string;
-      displayId: string;
-      title: string;
-      summary: string;
-      actor: string;
-      occurredAtUtc: string;
-      unread: boolean;
-      isMention?: boolean;
-    }>
-  >([]);
+  const [showSelfActivity, setShowSelfActivity] = useState(false);
+  const notificationUserKey = authUser?.id || authUser?.email || "guest";
+  const [notifReadState, setNotifReadState] = useState<{ userKey: string; state: TeamNotificationReadState } | null>(null);
+  const notifReadStateRef = useRef(notifReadState);
+
+  useEffect(() => {
+    if (notifReadStateRef.current?.userKey === notificationUserKey) return;
+    const next = { userKey: notificationUserKey, state: loadNotificationReadState(notificationUserKey) };
+    notifReadStateRef.current = next;
+    setNotifReadState(next);
+    setShowSelfActivity(false);
+  }, [notificationUserKey]);
+
+  const updateNotificationReadState = (update: (state: TeamNotificationReadState) => TeamNotificationReadState) => {
+    const current = notifReadStateRef.current;
+    const state = update(current?.userKey === notificationUserKey ? current.state : loadNotificationReadState(notificationUserKey));
+    const next = { userKey: notificationUserKey, state };
+    notifReadStateRef.current = next;
+    setNotifReadState(next);
+    saveNotificationReadState(notificationUserKey, state);
+  };
   const [syncError, setSyncError] = useState("");
   const [lastCloudPullUtc, setLastCloudPullUtc] = useState<string | null>(null);
   const [lastCloudPushUtc, setLastCloudPushUtc] = useState<string | null>(null);
@@ -296,8 +308,45 @@ function usePortalState(supabaseReady: boolean) {
         email: authUser?.email,
         teamMembers: activeProject?.teamMembers,
       }),
-    [authUser, activeProject]
+    [authUser, activeProject?.teamMembers]
   );
+  // Role and discipline aliases can address a group, so only personal identities match actors.
+  const actorIdentityTokens = useMemo(() => buildUserIdentityTokens({
+    displayName: authUser?.displayName,
+    email: authUser?.email,
+  }), [authUser?.displayName, authUser?.email]);
+
+  const notifications = useMemo(() => {
+    if (!activeProject || notifReadState?.userKey !== notificationUserKey) return [];
+    return buildTeamNotifications({
+      projects: [activeProject],
+      activeProjectId: activeProject.id,
+      activeBuildingId,
+      userIdentityTokens,
+      actorIdentityTokens,
+      notifPrefs: authUser?.notifPrefs,
+      readState: notifReadState.state,
+      isProjectAdmin,
+      includeSelf: showSelfActivity,
+    });
+  }, [activeProject, activeBuildingId, userIdentityTokens, actorIdentityTokens, authUser?.notifPrefs,
+    notifReadState, notificationUserKey, isProjectAdmin, showSelfActivity]);
+
+  const markNotificationRead = (id: string) => {
+    if (!notifications.some((item) => item.id === id && item.unread)) return;
+    updateNotificationReadState((state) => state.readIds.includes(id) ? state : { ...state, readIds: [...state.readIds, id] });
+  };
+
+  const markAllNotificationsRead = () => updateNotificationReadState((state) => {
+    let cutoff = Math.max(Date.now(), Date.parse(state.markAllReadBeforeUtc ?? "") || 0);
+    const readIds = new Set(state.readIds);
+    for (const notification of notifications) {
+      const occurredAt = Date.parse(notification.occurredAtUtc);
+      if (Number.isFinite(occurredAt)) cutoff = Math.max(cutoff, occurredAt);
+      else readIds.add(notification.id);
+    }
+    return { readIds: Array.from(readIds), markAllReadBeforeUtc: new Date(cutoff).toISOString() };
+  });
 
   const activeBuilding = useMemo<BuildingWorkspace | null>(
     () => activeProject?.buildings.find((b) => b.id === activeBuildingId) ?? null,
@@ -1385,26 +1434,6 @@ function usePortalState(supabaseReady: boolean) {
           if (!stagedAtFetch || latestStage) {
             issueRevisionsRef.current.set(b.id, { revision: snapshot.revision, mediaExpiresAtUtc: snapshot.mediaExpiresAtUtc });
           }
-          const previousIssues = b.issues.length ? b.issues : cached?.projectId === p.id ? cached.issues : [];
-          if (!wasEmpty && version?.revision !== snapshot.revision && !seenCloudPackageIdsRef.current.has(snapshot.watermarkPackageId)) {
-            const previousById = new Map(previousIssues.map((item) => [item.id, item]));
-            const updates = projectedIssues.filter((item) => {
-              const previous = previousById.get(item.id);
-              return !previous || previous.updatedAtUtc !== item.updatedAtUtc || previous.timeline.length !== item.timeline.length;
-            }).slice(0, 5).map((item) => {
-              const comment = item.timeline.find((entry) => entry.category === "COMMENT");
-              const isMention = Boolean(comment?.commentBody && detectMentionMatch(comment.commentBody, userIdentityTokens));
-              const source = snapshot.lastSync?.sourceHostApp || "Cloud Sync";
-              return {
-                id: `notif-${snapshot.watermarkPackageId}-${item.id}`, issueId: item.id,
-                displayId: item.displayId || item.id.slice(0, 8), title: item.title,
-                summary: isMention ? `@Mention: ${comment?.commentBody}` :
-                  (isTH ? `อัปเดตจาก ${source} · สถานะ ${item.status}` : `Updated from ${source} · Status ${item.status}`),
-                actor: item.updatedBy || source, occurredAtUtc: item.updatedAtUtc, unread: true, isMention,
-              };
-            });
-            if (updates.length) setNotifications((prev) => [...updates, ...prev].slice(0, 30));
-          }
           setProjects((prev) => prev.map((proj) => proj.id !== p.id ? proj : ({
             ...proj,
             teamMembers: !staged && snapshot.teamMembers.length ? snapshot.teamMembers : proj.teamMembers,
@@ -1474,20 +1503,8 @@ function usePortalState(supabaseReady: boolean) {
           setCloudSyncBusy(true);
         }
 
-        let prevIds = new Set(b.issues.map((x) => x.id));
         const parsedPackages: Array<{ pkg: CloudSyncPackageItem; parsed: ParsedBimsyncPackage }> =
           [];
-        const newNotifs: Array<{
-          id: string;
-          issueId: string;
-          displayId: string;
-          title: string;
-          summary: string;
-          actor: string;
-          occurredAtUtc: string;
-          unread: boolean;
-          isMention?: boolean;
-        }> = [];
 
         let firstDlError: string | null = null;
         const downloadedResults = await mapWithConcurrency(unseen, 5, async (pkg) => {
@@ -1536,44 +1553,6 @@ function usePortalState(supabaseReady: boolean) {
           const { pkg, parsed } = entry;
           seenCloudPackageIdsRef.current.add(pkg.packageId);
           parsedPackages.push({ pkg, parsed });
-
-          if (!wasEmpty && (parsed.issues.length > 0 || parsed.deletedIssueIds.length > 0)) {
-            const sourceLabel =
-              pkg.sourceClient === "web"
-                ? "Web Portal"
-                : pkg.sourceClient === "revit"
-                  ? "Revit"
-                  : "Navisworks";
-            for (const inc of parsed.issues.slice(0, 5)) {
-              const isNew = !prevIds.has(inc.id);
-              const latestComment = inc.timeline.find((t) => t.category === "COMMENT");
-              const isMention = Boolean(
-                latestComment?.commentBody &&
-                detectMentionMatch(latestComment.commentBody, userIdentityTokens)
-              );
-              newNotifs.push({
-                id: `notif-${pkg.packageId}-${inc.id}`,
-                issueId: inc.id,
-                displayId: inc.displayId || inc.id.slice(0, 8),
-                title: inc.title,
-                summary:
-                  isMention && latestComment?.commentBody
-                    ? `@Mention: ${latestComment.commentBody}`
-                    : isNew
-                      ? isTH
-                        ? `🆕 ประเด็นใหม่จาก ${sourceLabel} (${pkg.actor || "Coordinator"})`
-                        : `🆕 New issue from ${sourceLabel} (${pkg.actor || "Coordinator"})`
-                      : isTH
-                        ? `🔄 อัปเดตจาก ${sourceLabel} · สถานะ ${inc.status}`
-                        : `🔄 Updated from ${sourceLabel} · Status ${inc.status}`,
-                actor: pkg.actor || "Coordinator",
-                occurredAtUtc: pkg.createdAtUtc,
-                unread: true,
-                isMention,
-              });
-            }
-            prevIds = new Set([...prevIds, ...parsed.issues.map((x) => x.id)]);
-          }
         }
 
         if (parsedPackages.length > 0) {
@@ -1706,10 +1685,6 @@ function usePortalState(supabaseReady: boolean) {
               }),
             }).catch(() => { });
           }
-
-          if (newNotifs.length > 0) {
-            setNotifications((prev) => [...newNotifs, ...prev].slice(0, 30));
-          }
         }
         if (downloadedResults.some((entry) => !entry)) {
           throw new Error(firstDlError || (isTH ? "โหลดแพ็กเกจประเด็นไม่สำเร็จ ระบบจะลองอีกครั้ง" : "Could not load a sync package. Retrying automatically."));
@@ -1725,7 +1700,7 @@ function usePortalState(supabaseReady: boolean) {
         }
       }
     },
-    [isTH, isReadOnly, userIdentityTokens]
+    [isTH, isReadOnly]
   );
 
   const pullCloudUpdatesNow = useCallback(
@@ -2721,9 +2696,12 @@ function usePortalState(supabaseReady: boolean) {
     [lang, showActionToast]
   );
 
-  const openIssue = (issueId: string) => {
+  const openIssue = (issueId: string, scope?: { projectId: string; buildingId: string }) => {
     for (const project of accessibleProjects) {
-      const building = project.buildings.find((b) => b.issues.some((issue) => issue.id === issueId));
+      if (scope && project.id !== scope.projectId) continue;
+      const building = project.buildings.find((b) =>
+        (!scope || b.id === scope.buildingId) && b.issues.some((issue) => issue.id === issueId)
+      );
       if (!building) continue;
       const href = buildBuildingTabUrl(project.id, building.id, "3d", { ...linkContext, issue: issueId });
       if (project.id === activeProjectId && building.id === activeBuildingId && routeTab === "3d") {
@@ -2781,7 +2759,10 @@ function usePortalState(supabaseReady: boolean) {
     notifTab,
     setNotifTab,
     notifications,
-    setNotifications,
+    markNotificationRead,
+    markAllNotificationsRead,
+    showSelfActivity,
+    setShowSelfActivity,
     syncError,
     setSyncError,
     lastCloudPullUtc,

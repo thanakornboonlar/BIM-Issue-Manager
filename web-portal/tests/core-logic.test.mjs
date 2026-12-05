@@ -165,13 +165,14 @@ function loadTsModule(relPath, extraMocks = {}) {
 
 const spatialLink = loadTsModule("src/lib/spatial-link.ts", { "./types": {}, "./room-core": RoomCore });
 const dedup = loadTsModule("src/lib/clash-dedup.ts");
+const bimsyncExporter = loadTsModule("src/lib/bimsync-exporter.ts", { "./types": {}, "./clash-dedup": dedup });
 const bimsyncParser = loadTsModule("src/lib/bimsync-parser.ts", {
+  "./bimsync-exporter": bimsyncExporter,
   "./clash-dedup": dedup,
   "./spatial-link": spatialLink,
   "./types": {},
 });
 const coord3d = loadTsModule("src/lib/coord-3d.ts", { "./types": {} });
-const bimsyncExporter = loadTsModule("src/lib/bimsync-exporter.ts", { "./types": {}, "./clash-dedup": dedup });
 const gasImport = loadTsModule("src/lib/gas-import.ts", { "./room-core": RoomCore, "./types": {} });
 const authRbac = loadTsModule("src/lib/auth-rbac.ts");
 const viewCubeMath = loadTsModule("src/lib/viewcube-math.ts");
@@ -192,6 +193,10 @@ const ifcMeshBatcher = loadTsModule("src/lib/ifc-mesh-batcher.ts");
 const elementRefsHelper = loadTsModule("src/lib/element-refs.ts", { "./types": {} });
 const portalRoutes = loadTsModule("src/lib/portal-routes.ts");
 const issuePermissions = loadTsModule("src/lib/issue-permissions.ts", { "./types": {}, "./portal-routes": portalRoutes });
+const teamNotifications = loadTsModule("src/lib/team-notifications.ts", {
+  "./auth-rbac": authRbac,
+  "./issue-permissions": issuePermissions,
+});
 const statusThemeHelper = loadTsModule("src/lib/status-theme.ts", { "./types": {} });
 const cloudSyncShared = loadTsModule("src/lib/cloud-sync-shared.ts");
 const r2Storage = loadTsModule("src/lib/r2-storage.ts");
@@ -223,6 +228,202 @@ const projectionScope = {
   projectId: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
   buildingId: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
 };
+
+const notificationTime = (day) => `2026-12-${String(day).padStart(2, "0")}T09:00:00.000Z`;
+const notificationComment = (id, day, commentBody, actor = "Kanya") => ({
+  id, kind: "CommentAdded", category: "COMMENT", actor, occurredAtUtc: notificationTime(day), commentBody,
+});
+const notificationIssue = (timeline, fields = {}) => ({
+  id: "issue-1", displayId: "ISS-001", title: "Duct clearance", assignee: "Somchai P.", watchers: [],
+  createdBy: "Kanya", updatedBy: "Kanya", updatedAtUtc: notificationTime(1), timeline, ...fields,
+});
+const notificationBuilding = (issues, id = "tower-a") => ({
+  id, buildingCode: id === "tower-a" ? "A" : "B", buildingName: id === "tower-a" ? "Tower A" : "Tower B", issues,
+});
+const notificationProject = (buildings, id = "project-1") => ({ id, buildings });
+
+const notificationFeed = (timeline, options = {}, issueFields = {}) => teamNotifications.buildTeamNotifications({
+  projects: [notificationProject([notificationBuilding([notificationIssue(timeline, issueFields)])])],
+  userIdentityTokens: issuePermissions.buildUserIdentityTokens({ displayName: "Somchai P.", email: "somchai@example.com" }),
+  readState: { readIds: [] },
+  ...options,
+});
+
+test("team notifications hydrate from loaded issues, scope the project, and sort and deduplicate stable activity IDs", () => {
+  const newer = notificationComment("c-new", 5, "Ready for review");
+  const older = notificationComment("c-old", 2, "Please check the duct");
+  const otherBuilding = notificationComment("c-new", 4, "A different building and issue activity");
+  const projects = [
+    notificationProject([
+      notificationBuilding([notificationIssue([older, newer, { ...newer }, { ...newer, occurredAtUtc: notificationTime(1) }])]),
+      notificationBuilding([notificationIssue([otherBuilding])], "tower-b"),
+    ]),
+    notificationProject([notificationBuilding([notificationIssue([notificationComment("outside", 6, "Different project")])])], "project-2"),
+  ];
+  const options = { projects, activeProjectId: "project-1", activeBuildingId: "tower-a" };
+  const feed = notificationFeed([], options);
+  const ids = ["project-1:tower-a:issue-1:c-new", "project-1:tower-b:issue-1:c-new", "project-1:tower-a:issue-1:c-old"];
+  assert.deepEqual(feed.map(({ id }) => id), ids);
+  assert.equal(feed[1].buildingLabel, "B · Tower B");
+  assert.equal(feed[0].summaryEn, "Ready for review");
+  assert.deepEqual(notificationFeed([], { ...options, projects: structuredClone(projects) }).map(({ id }) => id), ids);
+  assert.deepEqual(notificationFeed([], { ...options, maxItems: 1 }), [feed[0]]);
+  assert.equal(notificationFeed(Array.from({ length: 54 }, (_, i) => notificationComment(`comment-${i}`, 1, "Note"))).length, 50);
+});
+
+test("team notifications match personal actors by clean identity and keep included self activity read", () => {
+  const { isSelfActor } = teamNotifications;
+  assert.equal(isSelfActor("  SOMCHAI  P. ", ["Somchai P."]), true);
+  assert.equal(isSelfActor("Somchai P. <somchai@example.com>", ["somchai@example.com"]), true);
+  assert.equal(isSelfActor("OFFICE\\somchai", ["somchai"]), true);
+  assert.equal(isSelfActor("Sam Somchai", ["sam"]), false);
+  assert.equal(isSelfActor("BIM\\jo", ["jo"]), false);
+  assert.equal(isSelfActor(" JO ", ["jo"]), true);
+  assert.equal(isSelfActor("", [""]), false);
+
+  const timeline = [
+    notificationComment("mine", 5, "My note", " OFFICE\\Somchai "),
+    notificationComment("team", 4, "Team note", "Somchaiwat"),
+  ];
+  assert.deepEqual(notificationFeed(timeline).map(({ actor }) => actor), ["Somchaiwat"]);
+  const feed = notificationFeed(timeline, { includeSelf: true });
+  assert.equal(feed[0].isSelfActor, true);
+  assert.equal(feed[0].unread, false);
+  assert.equal(feed[1].isSelfActor, false);
+  assert.equal(feed[1].unread, true);
+});
+
+test("team notifications evaluate each comment for mentions and scope ordinary activity to participants and admins", () => {
+  const timeline = [
+    notificationComment("general", 5, "A general update"),
+    notificationComment("mention", 4, "Please check @Somchai P. today"),
+    notificationComment("email", 3, "Email somchai@example.com"),
+    { ...notificationComment("update", 2, "@Somchai"), kind: "Updated", category: "UPDATE" },
+    notificationComment("similar", 1, "Please check @Somchaiwat and @Somchai.Other"),
+  ];
+  const watched = notificationFeed(timeline, {}, { assignee: "Other", watchers: ["[Somchai P.]"] });
+  assert.deepEqual(watched.map(({ category, isMention }) => [category, isMention]), [
+    ["COMMENT", false], ["MENTION", true], ["COMMENT", false], ["UPDATE", false], ["COMMENT", false],
+  ]);
+  assert.match(watched[1].summaryEn, /@Mention: Please check/);
+  assert.deepEqual(notificationFeed(timeline, {}, { assignee: "Other" }), [watched[1]]);
+  assert.deepEqual(notificationFeed(timeline, { isProjectAdmin: true }, { assignee: "Other" }), watched);
+  assert.equal(issuePermissions.detectMentionMatch("Please ask @[คุณ สมชาย ทีมระบบ] and @someone", ["คุณ สมชาย ทีมระบบ"]), true);
+  assert.equal(issuePermissions.detectMentionMatch("Please ask @[Somchai Other]", ["Somchai"]), false);
+});
+
+test("team notification preferences independently gate mentions, assignments, and status with ordinary activity retained", () => {
+  const common = { actor: "Kanya", occurredAtUtc: notificationTime(4), kind: "Updated" };
+  const timeline = [
+    notificationComment("mention", 4, "Hello @Somchai"),
+    notificationComment("comment", 4, "Regular comment"),
+    { ...common, id: "created", kind: "Created", category: "CREATED" },
+    { ...common, id: "assigned", category: "UPDATE", fieldName: " Assignee ", newValue: "Somchai P." },
+    { ...common, id: "assigned-by-value", category: "UPDATE", newValue: "Somchai P. <somchai@example.com>" },
+    { ...common, id: "status", kind: "StatusChanged", category: "STATUS", previousValue: "Open", newValue: "InReview" },
+    { ...common, id: "media", category: "MEDIA", fieldName: "Images" },
+    { ...common, id: "update", category: "UPDATE", fieldName: "Title" },
+  ];
+  const defaults = notificationFeed(timeline);
+  const assignmentItems = defaults.filter(({ isAssignedToMe }) => isAssignedToMe);
+  assert.equal(assignmentItems.length, 3);
+  assert.ok(assignmentItems.every(({ category, summaryEn }) => category === "ASSIGNED" && summaryEn === "Assigned to you"));
+  const status = defaults.find(({ category }) => category === "STATUS");
+  assert.equal(status.summaryEn, "Open → InReview");
+  assert.notEqual(status.summaryTh, status.summaryEn);
+
+  for (const [pref, category] of [["mentions", "MENTION"], ["assigned", "ASSIGNED"], ["statusChanges", "STATUS"]]) {
+    const notifPrefs = { ...authRbac.DEFAULT_USER_NOTIF_PREFS, [pref]: false };
+    assert.deepEqual(notificationFeed(timeline, { notifPrefs }), defaults.filter((item) => item.category !== category));
+  }
+  const notifPrefs = { mentions: false, assigned: false, statusChanges: false };
+  assert.deepEqual(notificationFeed(timeline, { notifPrefs }).map(({ category }) => category), ["COMMENT", "MEDIA", "UPDATE"]);
+  assert.ok(notificationFeed(timeline, { notifPrefs }, { assignee: "Other", watchers: ["Somchai P."] })
+    .some(({ category }) => category === "CREATED"));
+});
+
+test("team notifications evaluate per-item reads and inclusive mark-all cutoffs for incoming activity", () => {
+  const explicitlyRead = "project-1:tower-a:issue-1:known";
+  const readState = { readIds: [explicitlyRead], markAllReadBeforeUtc: notificationTime(2) };
+  const timeline = [
+    notificationComment("before", 1, "Old"),
+    notificationComment("equal", 2, "At the cutoff"),
+    notificationComment("known", 3, "Already read"),
+    notificationComment("new", 4, "Arrived after the cutoff"),
+  ];
+  assert.deepEqual(notificationFeed(timeline, { readState }).map(({ unread }) => unread), [true, false, false, false]);
+});
+
+test("team notifications synthesize stable activity for legacy issues and timeline entries without IDs", () => {
+  const [created] = notificationFeed([], {}, { assignee: "Other", watchers: ["Somchai P."] });
+  assert.equal(created.id, `project-1:tower-a:issue-1:${notificationTime(1)}:Created`);
+  assert.equal(created.category, "CREATED");
+  assert.equal(created.actor, "Kanya");
+  const fields = { updatedBy: "Nok", updatedAtUtc: notificationTime(5) };
+  const [updated] = notificationFeed([], {}, fields);
+  assert.equal(updated.id, `project-1:tower-a:issue-1:${notificationTime(5)}:Updated`);
+  assert.equal(updated.category, "UPDATE");
+  assert.equal(updated.actor, "Nok");
+  assert.equal(notificationFeed([], { readState: { readIds: [updated.id] } }, fields)[0].unread, false);
+  const [idless] = notificationFeed([notificationComment("", 3, "Older comment")]);
+  assert.equal(idless.id, `project-1:tower-a:issue-1:${notificationTime(3)}:CommentAdded`);
+});
+
+test("reparsing a legacy .bimsync package retains notification reads and classifies attachment activity", async () => {
+  const zip = new JSZip();
+  zip.file("sync-manifest.xml", `<BimSyncPackage>
+    <Issues><Issue id="issue-1"><Assignee>Somchai P.</Assignee>
+      <UpdatedAtUtc>${notificationTime(3)}</UpdatedAtUtc>
+      <Comments><Comment author="Kanya">Please check @Somchai</Comment></Comments>
+      <History><Entry actor="Kanya" occurredAtUtc="${notificationTime(2)}">
+        <Change field="Attachments" new="duct.pdf" />
+        <Change field="Status" old="Open" new="InReview" />
+      </Entry></History>
+    </Issue></Issues>
+  </BimSyncPackage>`);
+
+  const first = await bimsyncParser.parseBimsyncArchive(zip);
+  const second = await bimsyncParser.parseBimsyncArchive(zip);
+  const initialFeed = notificationFeed(first.issues[0].timeline);
+  const reloadedFeed = notificationFeed(second.issues[0].timeline, { readState: { readIds: initialFeed.map(({ id }) => id) } });
+  assert.equal(initialFeed.length, 3);
+  assert.deepEqual(reloadedFeed.map(({ id }) => id), initialFeed.map(({ id }) => id));
+  assert.ok(reloadedFeed.every(({ unread }) => !unread));
+  assert.equal(reloadedFeed[0].occurredAtUtc, notificationTime(3));
+  assert.equal(reloadedFeed.find(({ category }) => category === "MEDIA").summaryEn, "Added a photo or attachment");
+});
+
+test("team notification read storage is SSR safe, account-scoped, validated, and capped at the most recent 300 IDs", (t) => {
+  const { loadNotificationReadState, saveNotificationReadState } = teamNotifications;
+  assert.deepEqual(loadNotificationReadState("one"), { readIds: [] });
+  assert.doesNotThrow(() => saveNotificationReadState("one", { readIds: ["ssr"] }));
+
+  const storage = new Map();
+  const realWindow = Object.getOwnPropertyDescriptor(globalThis, "window");
+  t.after(() => {
+    if (realWindow) Object.defineProperty(globalThis, "window", realWindow);
+    else delete globalThis.window;
+  });
+  Object.defineProperty(globalThis, "window", { configurable: true, value: { localStorage: {
+    getItem: (key) => storage.get(key) ?? null,
+    setItem: (key, value) => storage.set(key, value),
+  } } });
+  const readIds = Array.from({ length: 325 }, (_, i) => `id-${i}`);
+  const markAllReadBeforeUtc = notificationTime(3);
+  saveNotificationReadState("one", { readIds, markAllReadBeforeUtc });
+  const stored = JSON.parse(storage.get("bim_notif_read_v1:one"));
+  assert.equal(stored.readIds.length, 300);
+  assert.deepEqual(loadNotificationReadState("one"), { readIds: readIds.slice(25), markAllReadBeforeUtc });
+  assert.deepEqual(loadNotificationReadState("two"), { readIds: [] });
+
+  storage.set("bim_notif_read_v1:bad", "{");
+  assert.deepEqual(loadNotificationReadState("bad"), { readIds: [] });
+  storage.set("bim_notif_read_v1:bad", JSON.stringify({ readIds: [3, "", "valid"], markAllReadBeforeUtc: "invalid" }));
+  assert.deepEqual(loadNotificationReadState("bad"), { readIds: ["valid"], markAllReadBeforeUtc: null });
+  Object.defineProperty(window, "localStorage", { get() { throw new Error("Storage unavailable"); } });
+  assert.deepEqual(loadNotificationReadState("one"), { readIds: [] });
+  assert.doesNotThrow(() => saveNotificationReadState("one", { readIds }));
+});
 const projectionIssueId = "cccccccc-cccc-4ccc-8ccc-cccccccccccc";
 const projectionImageId = "dddddddd-dddd-4ddd-8ddd-dddddddddddd";
 

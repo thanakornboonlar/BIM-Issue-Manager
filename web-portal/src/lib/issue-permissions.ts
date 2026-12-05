@@ -170,24 +170,24 @@ export function extractMentionQuery(draft: string): string | null {
 
 export function detectMentionMatch(text: string, userTokens: string[]): boolean {
   if (!text || !userTokens || userTokens.length === 0) return false;
-  const cleanedTokens = userTokens.map((t) => t.trim().toLowerCase()).filter((t) => t.length >= 2);
-  if (cleanedTokens.length === 0) return false;
+  const normalize = (value: string) => value.trim().toLowerCase().replace(/\s+/g, " ");
+  const tokens = userTokens.map(normalize).filter((token) => token.length >= 2);
+  if (!tokens.length) return false;
 
-  // Match @ tokens preceded by start-of-string or whitespace (so user@email.com is ignored)
-  const mentionRegex = /(?:^|[\s(])@(\[?[A-Za-z0-9_ก-๙]+(?:\s+[A-Za-z0-9_.ก-๙]{1,24})?\]?)/g;
-  let match: RegExpExecArray | null;
-  while ((match = mentionRegex.exec(text)) !== null) {
-    const rawMention = match[1].toLowerCase().replace(/^\[|\]$/g, "").trim();
-    for (const tok of cleanedTokens) {
-      if (
-        rawMention === tok ||
-        rawMention.startsWith(tok + " ") ||
-        tok.startsWith(rawMention + " ") ||
-        (tok.length >= 3 && rawMention.includes(tok))
-      ) {
-        return true;
-      }
+  // A preceding word character means the @ is part of an email or another token.
+  const body = normalize(text);
+  const mentions = body.matchAll(/(?:^|[\s(\["'])@(?:\[([^\]]+)\]|(?=[\p{L}\p{N}_]))/gu);
+  for (const match of mentions) {
+    if (match[1] !== undefined) {
+      if (tokens.includes(match[1].trim())) return true;
+      continue;
     }
+    const start = match.index + match[0].length;
+    if (tokens.some((token) => {
+      if (!body.startsWith(token, start)) return false;
+      const tail = body.slice(start + token.length);
+      return !/^(?:[\p{L}\p{M}\p{N}_@-]|\.[\p{L}\p{N}_])/u.test(tail);
+    })) return true;
   }
   return false;
 }

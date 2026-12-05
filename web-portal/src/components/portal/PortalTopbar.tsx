@@ -2,22 +2,197 @@
 
 import { listCachedFrags } from "@/lib/frag-cache";
 import {
-  Box, ChevronRight, Compass, Eye,
-  FileText, LogOut,
-  RefreshCw,
-  RotateCcw,
-  Settings, User,
-  Users
+  ArrowRightLeft, AtSign, Bell, Box, CheckCheck, ChevronDown, ChevronRight,
+  Clock, Compass, Eye, FileText, LogOut, MessageSquare, Paperclip, PencilLine,
+  PlusCircle, RefreshCw, RotateCcw, Settings, User, UserCheck, Users,
 } from "lucide-react";
 import {
   AVATAR_TONE_HEX, getInitials
 } from "@/lib/auth-rbac";
 
 import Link from "next/link";
-import { ChevronDown } from "lucide-react";
+import { useId, useRef } from "react";
 import { RichTooltip } from "@/components/ui/RichTooltip";
 import { buildBuildingTabUrl, buildProjectUrl, buildProjectsUrl } from "@/lib/portal-routes";
+import type { TeamNotificationCategory } from "@/lib/team-notifications";
 import { usePortal } from "./PortalProvider";
+
+const notificationCategories = {
+  MENTION: { icon: AtSign, en: "@Mention", th: "กล่าวถึงคุณ", color: "bg-bim-brandSoft text-bim-brandDark" },
+  COMMENT: { icon: MessageSquare, en: "Comment", th: "ความคิดเห็น", color: "bg-bim-surfaceAlt text-bim-ink2" },
+  STATUS: { icon: ArrowRightLeft, en: "Status", th: "สถานะ", color: "bg-bim-infoSoft text-bim-info" },
+  ASSIGNED: { icon: UserCheck, en: "Assigned", th: "มอบหมาย", color: "bg-bim-brandSoft text-bim-brandDark" },
+  MEDIA: { icon: Paperclip, en: "Media", th: "รูปและไฟล์แนบ", color: "bg-bim-surfaceAlt text-bim-ink2" },
+  CREATED: { icon: PlusCircle, en: "Created", th: "สร้างประเด็น", color: "bg-bim-successSoft text-bim-success" },
+  UPDATE: { icon: PencilLine, en: "Update", th: "อัปเดต", color: "bg-bim-surfaceAlt text-bim-ink2" },
+} satisfies Record<TeamNotificationCategory, { icon: typeof Bell; en: string; th: string; color: string }>;
+
+const notifControlClass = "cursor-pointer transition-colors duration-150 motion-reduce:transition-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-bim-brand";
+const notifPillClass = `${notifControlClass} inline-flex h-7 items-center gap-1 rounded-full border border-bim-lineStrong bg-bim-surface px-2 text-[11px] font-bold text-bim-ink2 hover:border-bim-brand hover:text-bim-brandDark aria-pressed:border-bim-brand aria-pressed:bg-bim-brandSoft aria-pressed:text-bim-brandDark`;
+
+function TeamNotificationPopover() {
+  const {
+    activeProject, authUser, isTH, markAllNotificationsRead, markNotificationRead,
+    notifications, notifMenuOpen, notifTab, openIssue, setNotifMenuOpen, setNotifTab,
+    setProfileModalOpen, showSelfActivity, setShowSelfActivity, toggleHeaderPopover,
+  } = usePortal();
+  const panelId = useId();
+  const bellRef = useRef<HTMLButtonElement>(null);
+  const heading = isTH ? "แจ้งเตือนทีม" : "Team notifications";
+  const unreadLabel = isTH ? "ยังไม่อ่าน" : "Unread";
+  const unread = notifications.filter((item) => item.unread);
+  const mentions = notifications.filter((item) => item.isMention);
+  const visibleItems = notifTab === "unread" ? unread : notifTab === "mentions" ? mentions : notifications;
+  const showBuilding = (activeProject?.buildings.filter((building) => building.issues.length > 0).length ?? 0) > 1;
+  const markAllLabel = isTH ? "อ่านทั้งหมดแล้ว" : "Mark all read";
+  const includeMineLabel = isTH ? "รวมรายการของฉัน" : "Include mine";
+  const settingsLabel = isTH ? "ตั้งค่าการแจ้งเตือน" : "Notification settings";
+  const emptyMessage = activeProject
+    ? (isTH ? "ไม่มีการแจ้งเตือนในตัวกรองนี้" : "No notifications match this filter.")
+    : (isTH ? "เปิดโครงการเพื่อดูการแจ้งเตือนของทีม" : "Open a project to see its team notifications.");
+  const filters = [
+    { id: "all", label: isTH ? "ทั้งหมด" : "All", count: notifications.length,
+      description: isTH ? "แสดงรายการล่าสุดทั้งหมดในฟีด" : "Show all recent activity in this feed." },
+    { id: "unread", label: unreadLabel, count: unread.length,
+      description: isTH ? "แสดงรายการที่คุณยังไม่ได้อ่าน" : "Show activity you have yet to read." },
+    { id: "mentions", label: isTH ? "กล่าวถึง" : "@Mentions", count: mentions.length,
+      description: isTH ? "แสดงความคิดเห็นที่กล่าวถึงคุณ" : "Show comments that mention you." },
+  ] as const;
+  const localTime = notifMenuOpen ? new Intl.DateTimeFormat(isTH ? "th-TH" : "en-GB", {
+    month: "short", day: "numeric", hour: "2-digit", minute: "2-digit",
+  }) : null;
+
+  return (
+    <div onKeyDown={(event) => {
+      if (notifMenuOpen && event.key === "Escape") bellRef.current?.focus();
+    }}>
+      <RichTooltip title={heading} align="right"
+        description={isTH ? "ดูกิจกรรมล่าสุดและความคิดเห็นที่กล่าวถึงคุณในโครงการนี้" : "See recent activity and mentions in this project."}
+        hint={isTH ? "ตัวเลขบนกระดิ่งแสดงจำนวนรายการที่ยังไม่อ่าน" : "The bell badge shows how many items are unread."}>
+        <button
+          ref={bellRef}
+          type="button"
+          onClick={() => toggleHeaderPopover("notif")}
+          aria-label={`${heading} · ${unreadLabel} ${unread.length}`}
+          aria-expanded={notifMenuOpen}
+          aria-controls={notifMenuOpen ? panelId : undefined}
+          className={`${notifControlClass} relative flex h-9 w-9 items-center justify-center rounded-md border hover:border-bim-brand hover:text-bim-brandDark ${notifMenuOpen ? "border-bim-brand bg-bim-brandSoft text-bim-brandDark" : "border-bim-lineStrong bg-bim-surface text-bim-ink2"}`}
+        >
+          <Bell size={16} strokeWidth={1.85} aria-hidden />
+          {unread.length > 0 && (
+            <span aria-hidden className="absolute -right-1 -top-1 flex h-4 min-w-4 items-center justify-center rounded-full border border-white bg-bim-brand px-1 text-[9px] font-bold tabular-nums text-white">
+              {unread.length}
+            </span>
+          )}
+        </button>
+      </RichTooltip>
+
+      {notifMenuOpen && (
+        <section id={panelId} aria-labelledby={`${panelId}-heading`} className="absolute inset-x-3 top-full z-40 mt-1 flex max-h-[min(32rem,calc(100dvh-7rem))] flex-col overflow-hidden rounded-lg border border-bim-lineStrong bg-bim-surface shadow-lg sm:left-auto sm:w-[25rem]">
+          <div className="flex shrink-0 flex-wrap items-center justify-between gap-x-2 gap-y-1 border-b border-bim-line px-3 py-2">
+            <h2 id={`${panelId}-heading`} className="flex items-center gap-2 text-sm font-bold text-bim-ink">
+              <Bell size={16} strokeWidth={1.85} className="text-bim-brand" aria-hidden />
+              {heading}
+            </h2>
+            <RichTooltip title={markAllLabel} align="right"
+              description={isTH ? "ทำเครื่องหมายว่าคุณอ่านรายการแจ้งเตือนทั้งหมดแล้ว" : "Mark all current notifications as read."}
+              hint={isTH ? "กิจกรรมใหม่จะปรากฏเป็นรายการที่ยังไม่อ่าน" : "New activity still appears as unread."}>
+              <button type="button" aria-disabled={unread.length === 0}
+                onClick={() => { if (unread.length > 0) markAllNotificationsRead(); }}
+                className={`${notifControlClass} inline-flex h-8 items-center gap-1.5 rounded-md border border-bim-lineStrong bg-bim-surface px-2 text-xs font-semibold text-bim-ink2 hover:border-bim-brand hover:text-bim-brandDark aria-disabled:border-bim-line aria-disabled:text-bim-ink3`}>
+                <CheckCheck size={14} strokeWidth={1.85} aria-hidden />{markAllLabel}
+              </button>
+            </RichTooltip>
+          </div>
+
+          <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-bim-line bg-bim-canvas px-3 py-2">
+            <div role="group" aria-label={isTH ? "กรองการแจ้งเตือน" : "Filter notifications"} className="flex flex-wrap items-center gap-1">
+              {filters.map(({ id, label, count, description }) => (
+                <RichTooltip key={id} title={label} description={description}
+                  hint={isTH ? "ตัวเลขแสดงจำนวนรายการในตัวกรองนี้" : "The count shows how many items match this filter."}>
+                  <button type="button" onClick={() => setNotifTab(id)} aria-pressed={notifTab === id} className={notifPillClass}>
+                    {id === "mentions" && <AtSign size={12} strokeWidth={1.85} aria-hidden />}
+                    {label} <span className="tabular-nums">{count}</span>
+                  </button>
+                </RichTooltip>
+              ))}
+            </div>
+            <RichTooltip title={includeMineLabel} align="right"
+              description={isTH ? "แสดงกิจกรรมที่คุณทำเองร่วมกับกิจกรรมของทีม" : "Show your own actions alongside team activity."}
+              hint={isTH ? "รายการของคุณจะแสดงว่าอ่านแล้วเสมอ" : "Your own actions are always shown as read."}>
+              <button type="button" aria-pressed={showSelfActivity} onClick={() => setShowSelfActivity(!showSelfActivity)} className={notifPillClass}>
+                <User size={12} strokeWidth={1.85} aria-hidden />{includeMineLabel}
+              </button>
+            </RichTooltip>
+          </div>
+
+          {visibleItems.length === 0 ? (
+            <p className="px-3 py-7 text-center text-xs text-bim-ink3">{emptyMessage}</p>
+          ) : (
+            <ul className="min-h-0 flex-1 divide-y divide-bim-line overflow-y-auto overscroll-contain">
+              {visibleItems.map((item) => {
+                const { icon: Icon, en, th, color } = notificationCategories[item.category];
+                const occurredAt = Date.parse(item.occurredAtUtc);
+                return (
+                  <li key={item.id}>
+                    <RichTooltip className="w-full" title={`${isTH ? "เปิดประเด็น" : "Open issue"} ${item.displayId}`}
+                      description={item.title}
+                      hint={isTH ? "เปิดประเด็นและทำเครื่องหมายว่าอ่านแล้ว" : "Open the issue and mark this notification as read."}>
+                      <button type="button" onClick={() => {
+                        markNotificationRead(item.id);
+                        openIssue(item.issueId, item);
+                        setNotifMenuOpen(false);
+                      }} className={`${notifControlClass} flex w-full min-w-0 flex-col gap-1 px-3 py-2.5 text-left hover:bg-bim-surfaceAlt ${item.unread ? "bg-bim-canvas" : "bg-bim-surface"}`}>
+                        <span className="flex w-full items-start justify-between gap-2">
+                          <span className="flex min-w-0 flex-wrap items-center gap-1.5 text-[11px] font-bold">
+                            <span className="font-mono tabular-nums text-bim-brandDark">{item.displayId}</span>
+                            <span className={`inline-flex items-center gap-1 rounded px-1.5 py-0.5 ${color}`}>
+                              <Icon size={12} strokeWidth={1.85} aria-hidden />{isTH ? th : en}
+                            </span>
+                            {showBuilding && item.buildingLabel && (
+                              <span className="max-w-full truncate rounded bg-bim-surfaceAlt px-1.5 py-0.5 text-bim-ink2">{item.buildingLabel}</span>
+                            )}
+                          </span>
+                          {item.unread && <span className="mt-1.5 size-2 shrink-0 rounded-full bg-bim-brand"><span className="sr-only">{unreadLabel}</span></span>}
+                        </span>
+                        <span className="w-full truncate text-[13px] font-semibold text-bim-ink">{item.title}</span>
+                        <span className="line-clamp-2 break-words text-xs text-bim-ink2">{isTH ? item.summaryTh : item.summaryEn}</span>
+                        <span className="flex w-full items-center gap-2 text-[11px] text-bim-ink3">
+                          <span className="truncate">{item.actor || (isTH ? "ไม่ทราบผู้ทำรายการ" : "Unknown actor")}</span>
+                          {item.isSelfActor && <span className="shrink-0 rounded bg-bim-surfaceAlt px-1.5 font-semibold text-bim-ink2">{isTH ? "คุณ" : "You"}</span>}
+                          {localTime && Number.isFinite(occurredAt) && (
+                            <time dateTime={item.occurredAtUtc} className="ml-auto inline-flex shrink-0 items-center gap-1 tabular-nums">
+                              <Clock size={12} strokeWidth={1.85} aria-hidden />{localTime.format(occurredAt)}
+                            </time>
+                          )}
+                        </span>
+                      </button>
+                    </RichTooltip>
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+
+          {authUser && (
+            <div className="shrink-0 border-t border-bim-line px-2 py-1">
+              <RichTooltip title={settingsLabel} side="top"
+                description={isTH ? "เลือกการแจ้งเตือนที่ต้องการรับในโปรไฟล์" : "Choose which notifications to receive in your profile."}
+                hint={isTH ? "ตั้งค่าการกล่าวถึง การมอบหมาย และการเปลี่ยนสถานะได้" : "Set preferences for mentions, assignments, and status changes."}>
+                <button type="button" onClick={() => {
+                  setNotifMenuOpen(false);
+                  setProfileModalOpen(true);
+                }} className={`${notifControlClass} inline-flex h-8 items-center gap-1.5 rounded-md px-2 text-xs font-semibold text-bim-ink2 hover:bg-bim-surfaceAlt hover:text-bim-brandDark`}>
+                  <Settings size={14} strokeWidth={1.85} aria-hidden />{settingsLabel}
+                </button>
+              </RichTooltip>
+            </div>
+          )}
+        </section>
+      )}
+    </div>
+  );
+}
 
 export function PortalTopbar() {
   const {
@@ -34,12 +209,6 @@ export function PortalTopbar() {
     setUserMenuOpen,
     setProfileModalOpen,
     projects,
-    notifMenuOpen,
-    setNotifMenuOpen,
-    notifTab,
-    setNotifTab,
-    notifications,
-    setNotifications,
     setSyncError,
     lastCloudPullUtc,
     cloudSyncBusy,
@@ -58,7 +227,6 @@ export function PortalTopbar() {
     effectiveCanManageMembers,
     isProjectAdmin,
     activeBuilding,
-    issues,
     loadCloudWorkspaceNow,
     handleClear3dCacheOnly,
     isTH,
@@ -66,7 +234,6 @@ export function PortalTopbar() {
     pullCloudUpdatesNow,
     pullCloudModelsNow,
     handleSignOut,
-    openIssue,
     supabaseReady,
   } = usePortal();
   const tools = [
@@ -276,115 +443,7 @@ export function PortalTopbar() {
           </div>
         )}
 
-        {(() => {
-          const unreadCount = notifications.filter((n) => n.unread).length;
-          const mentionCount = notifications.filter((n) => n.isMention).length;
-          const filteredNotifs = notifications.filter((n) => {
-            if (notifTab === "unread") return n.unread;
-            if (notifTab === "mentions") return Boolean(n.isMention);
-            return true;
-          });
-          return (
-            <div className="relative">
-              <button
-                type="button"
-                onClick={() => toggleHeaderPopover("notif")}
-                className="relative flex h-8 w-8 items-center justify-center rounded-md border border-bim-lineStrong bg-bim-surface text-xs font-bold text-bim-ink hover:border-bim-brand hover:bg-bim-brandSoft"
-                title={isTH ? "แจ้งเตือน TeamSync ล่าสุด" : "TeamSync Notifications"}
-              >
-                <span>🔔</span>
-                {unreadCount > 0 && (
-                  <span className="absolute -right-1 -top-1 flex h-4 min-w-[16px] items-center justify-center rounded-full border border-bim-surface bg-bim-danger px-1 text-[9px] font-bold text-white">
-                    {unreadCount}
-                  </span>
-                )}
-              </button>
-
-              {notifMenuOpen && (
-                <div className="absolute right-0 top-9 z-40 w-80 overflow-hidden rounded-lg border border-bim-lineStrong bg-bim-surface shadow-lg">
-                  <div className="flex items-center justify-between border-b border-bim-line bg-bim-surfaceAlt px-3 py-2">
-                    <span className="text-xs font-bold text-bim-ink">
-                      🔔 {isTH ? `แจ้งเตือนทีม (${unreadCount})` : `Team Notifications (${unreadCount})`}
-                    </span>
-                    {notifications.length > 0 && (
-                      <button
-                        type="button"
-                        onClick={() =>
-                          setNotifications((prev) => prev.map((n) => ({ ...n, unread: false })))
-                        }
-                        className="text-[10.5px] font-semibold text-bim-brandDark hover:underline"
-                      >
-                        {isTH ? "อ่านทั้งหมดแล้ว" : "Mark all read"}
-                      </button>
-                    )}
-                  </div>
-                  <div className="flex items-center gap-1 border-b border-bim-line bg-bim-rowAlt px-3 py-1.5">
-                    {(
-                      [
-                        ["all", isTH ? `ทั้งหมด (${notifications.length})` : `All (${notifications.length})`],
-                        ["unread", isTH ? `ยังไม่อ่าน (${unreadCount})` : `Unread (${unreadCount})`],
-                        ["mentions", `[@Mentions] (${mentionCount})`],
-                      ] as const
-                    ).map(([tabKey, tabLabel]) => (
-                      <button
-                        key={tabKey}
-                        type="button"
-                        onClick={() => setNotifTab(tabKey)}
-                        className={`rounded-full border px-2 py-0.5 text-[9.5px] font-bold ${notifTab === tabKey
-                            ? "border-bim-brand bg-bim-brand text-white"
-                            : "border-bim-lineStrong bg-bim-surface text-bim-ink2 hover:bg-bim-surfaceAlt"
-                          }`}
-                      >
-                        {tabLabel}
-                      </button>
-                    ))}
-                  </div>
-                  <div className="max-h-72 divide-y divide-bim-line overflow-y-auto">
-                    {filteredNotifs.length === 0 ? (
-                      <div className="p-4 text-center text-[11px] text-bim-ink3">
-                        {isTH
-                          ? "ไม่มีรายการแจ้งเตือนในหมวดนี้"
-                          : "No notifications in this tab"}
-                      </div>
-                    ) : (
-                      filteredNotifs.slice(0, 20).map((n) => (
-                        <button
-                          key={n.id}
-                          type="button"
-                          onClick={() => {
-                            setNotifications((prev) =>
-                              prev.map((x) => (x.id === n.id ? { ...x, unread: false } : x))
-                            );
-                            openIssue(n.issueId);
-                            setNotifMenuOpen(false);
-                          }}
-                          className={`flex w-full flex-col gap-0.5 px-3 py-2 text-left text-[11px] hover:bg-bim-surfaceAlt ${n.unread ? "bg-bim-brandSoft/35" : ""
-                            }`}
-                        >
-                          <div className="flex items-center justify-between gap-1">
-                            <span className="flex items-center gap-1">
-                              <span className="font-bold text-bim-brandDark">{n.displayId}</span>
-                              {n.isMention && (
-                                <span className="rounded bg-bim-brandSoft px-1 text-[9px] font-bold text-bim-brandDark">
-                                  @Mention
-                                </span>
-                              )}
-                            </span>
-                            <span className="text-[9.5px] text-bim-ink3">
-                              {n.occurredAtUtc.slice(11, 16)} · {n.actor}
-                            </span>
-                          </div>
-                          <div className="truncate font-semibold text-bim-ink">{n.title}</div>
-                          <div className="text-[10.5px] text-bim-ink2">{n.summary}</div>
-                        </button>
-                      ))
-                    )}
-                  </div>
-                </div>
-              )}
-            </div>
-          );
-        })()}
+        <TeamNotificationPopover />
 
         <button
           type="button"

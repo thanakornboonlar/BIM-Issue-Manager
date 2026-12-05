@@ -1,4 +1,5 @@
 import JSZip from "jszip";
+import { ensureGuid } from "./bimsync-exporter";
 import { webSourceReference } from "./clash-dedup";
 import { XMLParser } from "fast-xml-parser";
 import { autoMatchIssueToRoom } from "./spatial-link";
@@ -360,27 +361,34 @@ export async function parseBimsyncArchive(
     const cameraPose = parseCameraElement(el.Camera);
 
     const timeline: IssueTimelineEntry[] = [];
+    const updatedAtUtc = String(el.UpdatedAtUtc ?? "").trim();
+    const fallbackActivityTime = updatedAtUtc || String(pkg.ExportedAtUtc ?? pkg["@_exportedAtUtc"] ?? "");
     const commentsRaw = asArray<Record<string, unknown>>((el.Comments as Record<string, unknown> | undefined)?.Comment as Record<string, unknown>[]);
     for (const c of commentsRaw) {
+      const actor = String(c["@_author"] ?? "User");
+      const timestamp = String(c["@_createdAtUtc"] ?? "").trim();
+      const commentBody = String(c["#text"] ?? c ?? "");
       timeline.push({
-        id: String(c["@_id"] ?? Math.random().toString(36).slice(2)),
+        id: String(c["@_id"] ?? "").trim() || ensureGuid(JSON.stringify([timestamp, actor, commentBody]), `cmt-${id}`),
         kind: "CommentAdded",
         category: "COMMENT",
-        actor: String(c["@_author"] ?? "User"),
-        occurredAtUtc: String(c["@_createdAtUtc"] ?? new Date().toISOString()),
-        commentBody: String(c["#text"] ?? c ?? ""),
+        actor,
+        occurredAtUtc: timestamp || fallbackActivityTime,
+        commentBody,
       });
     }
 
     const historyRaw = asArray<Record<string, unknown>>((el.History as Record<string, unknown> | undefined)?.Entry as Record<string, unknown>[]);
     for (const h of historyRaw) {
-      const entryId = String(h["@_id"] ?? Math.random().toString(36).slice(2));
+      const entryId = String(h["@_id"] ?? "").trim();
       const action = String(h["@_action"] ?? "Updated");
       const actor = String(h["@_actor"] ?? "User");
-      const occurredAtUtc = String(h["@_occurredAtUtc"] ?? new Date().toISOString());
+      const timestamp = String(h["@_occurredAtUtc"] ?? "").trim();
+      const occurredAtUtc = timestamp || fallbackActivityTime;
       const changes = asArray<Record<string, unknown>>(h.Change as Record<string, unknown>[]);
       if (action === "Created") {
-        timeline.push({ id: entryId, kind: "Created", category: "CREATED", actor, occurredAtUtc });
+        const activityId = entryId || ensureGuid(JSON.stringify([timestamp, actor, action]), `hist-${id}`);
+        timeline.push({ id: activityId, kind: "Created", category: "CREATED", actor, occurredAtUtc });
       } else {
         for (let cIdx = 0; cIdx < changes.length; cIdx++) {
           const ch = changes[cIdx];
@@ -392,11 +400,13 @@ export async function parseBimsyncArchive(
           const rawNext = ch["@_new"] != null ? String(ch["@_new"]).trim() : "";
           const prev = rawPrev.length > 0 ? rawPrev : undefined;
           const next = rawNext.length > 0 ? rawNext : undefined;
-          const itemId = changes.length === 1 ? entryId : `${entryId}-${cIdx}`;
+          const itemId = entryId
+            ? (changes.length === 1 ? entryId : `${entryId}-${cIdx}`)
+            : ensureGuid(JSON.stringify([timestamp, actor, action, field, prev, next]), `hist-${id}`);
           if (field.toLowerCase() === "status") {
             timeline.push({ id: itemId, kind: "StatusChanged", category: "STATUS", actor, occurredAtUtc, previousValue: prev, newValue: next });
           } else {
-            const isMedia = ["Images", "ImageRole", "Viewpoint", "ViewpointReference"].includes(field);
+            const isMedia = ["Images", "ImageRole", "Attachments", "Viewpoint", "ViewpointReference"].includes(field);
             timeline.push({ id: itemId, kind: "Updated", category: isMedia ? "MEDIA" : "UPDATE", actor, occurredAtUtc, fieldName: field, previousValue: prev, newValue: next });
           }
         }
@@ -435,7 +445,7 @@ export async function parseBimsyncArchive(
       timeline,
       createdBy: String(el.CreatedBy ?? ""),
       updatedBy: String(el.UpdatedBy ?? ""),
-      updatedAtUtc: String(el.UpdatedAtUtc ?? new Date().toISOString()),
+      updatedAtUtc: updatedAtUtc || fallbackActivityTime || new Date().toISOString(),
     };
 
     const match = autoMatchIssueToRoom(issueDraft, floors, rooms);
