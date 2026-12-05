@@ -67,6 +67,7 @@ export interface ProjectMemberRecord {
   projectId: string;
   email: string;
   displayName: string;
+  profileDisplayName?: string;
   directoryRole?: string;
   company?: string;
   avatarTone?: AvatarToneId;
@@ -671,6 +672,32 @@ export function upsertTeamMemberProfile(
   }
 
   return updated;
+}
+
+/**
+ * Normalizes the `team_members_json` payload (project snapshot or `.bimsync` team directory) into
+ * the canonical `TeamMemberProfileEntry` list used when profiles are saved back into the project.
+ */
+export function parseTeamMemberJsonList(raw: unknown): TeamMemberProfileEntry[] {
+  let arr: unknown = raw;
+  if (typeof raw === "string") {
+    try {
+      arr = JSON.parse(raw);
+    } catch {
+      return [];
+    }
+  }
+  if (!Array.isArray(arr)) return [];
+  return arr
+    .filter((x): x is Record<string, unknown> => Boolean(x) && typeof x === "object")
+    .map((x) => ({
+      displayName: String(x.displayName ?? "").trim(),
+      email: normalizeEmail(String(x.email ?? "")),
+      role: String(x.role ?? "BIM Member").trim(),
+      department: String(x.department ?? "").trim(),
+      disciplineCode: String(x.disciplineCode ?? "BIM").trim(),
+      isAdmin: Boolean(x.isAdmin),
+    }));
 }
 
 export function filterAccessibleProjects<T extends { id: string }>(

@@ -9,13 +9,17 @@ import {
   splitMentionTokens,
 } from "@/lib/timeline-utils";
 import type { IssueTimelineEntry, TeamMemberModel } from "@/lib/types";
+import { RichTooltip } from "./ui/RichTooltip";
 
 interface ActivityTimelineProps {
   entries: IssueTimelineEntry[];
   lang: "th" | "en";
-  canComment?: boolean;
   teamMembers?: TeamMemberModel[];
-  onPostComment: (body: string) => void;
+  /**
+   * Previous (snapshot) mention names that were superseded by the saved profile name in the
+   * database. They are still highlighted so older comments keep their @mention chips.
+   */
+  mentionAliasNames?: string[];
 }
 
 const CAT_STYLES: Record<
@@ -69,44 +73,24 @@ function formatTimestamp(iso: string): string {
 export function ActivityTimeline({
   entries,
   lang,
-  canComment = true,
   teamMembers = [],
-  onPostComment,
+  mentionAliasNames = [],
 }: ActivityTimelineProps) {
   const [filter, setFilter] = useState<"all" | "comments" | "changes">("all");
   const [expanded, setExpanded] = useState(false);
-  const [draft, setDraft] = useState("");
-  const [mentionIdx, setMentionIdx] = useState(0);
-  const inputRef = useRef<HTMLInputElement | null>(null);
   const isTH = lang === "th";
 
   const teamMemberNames = useMemo(
-    () => teamMembers.map((m) => m.displayName).filter(Boolean),
-    [teamMembers]
+    () =>
+      Array.from(
+        new Set(
+          [...teamMembers.map((m) => m.displayName), ...mentionAliasNames]
+            .map((n) => (n ?? "").trim())
+            .filter(Boolean)
+        )
+      ),
+    [teamMembers, mentionAliasNames]
   );
-
-  const mentionQuery = useMemo(() => extractMentionQuery(draft), [draft]);
-  const mentionSuggestions = useMemo(() => {
-    if (mentionQuery === null) return [];
-    const q = mentionQuery.trim().toLowerCase();
-    return teamMembers
-      .filter((m) => {
-        if (!q) return true;
-        return (
-          m.displayName.toLowerCase().includes(q) ||
-          m.disciplineCode.toLowerCase().includes(q) ||
-          m.role.toLowerCase().includes(q)
-        );
-      })
-      .slice(0, 6);
-  }, [mentionQuery, teamMembers]);
-
-  const insertMention = (member: TeamMemberModel) => {
-    const nextDraft = draft.replace(/@([^\s@]*)$/, `@${member.displayName} `);
-    setDraft(nextDraft);
-    setMentionIdx(0);
-    inputRef.current?.focus();
-  };
 
   const consolidated = useMemo(() => {
     const filtered = entries.filter((e) => {
@@ -122,14 +106,6 @@ export function ActivityTimeline({
     ? consolidated
     : consolidated.slice(0, DEFAULT_VISIBLE_TIMELINE_COUNT);
   const hiddenCount = Math.max(0, consolidated.length - visible.length);
-
-  const handleSubmit = (e: React.FormEvent) => {
-    e.preventDefault();
-    const trimmed = draft.trim();
-    if (!trimmed) return;
-    onPostComment(trimmed);
-    setDraft("");
-  };
 
   return (
     <div className="rounded-md border border-bim-line bg-bim-surface p-2.5">
@@ -304,11 +280,65 @@ export function ActivityTimeline({
           )}
         </button>
       )}
+    </div>
+  );
+}
 
+interface IssueCommentComposerProps {
+  lang: ActivityTimelineProps["lang"];
+  canComment: boolean;
+  teamMembers: TeamMemberModel[];
+  onPostComment: (body: string) => void;
+}
+
+export function IssueCommentComposer({
+  lang,
+  canComment,
+  teamMembers,
+  onPostComment,
+}: IssueCommentComposerProps) {
+  const isTH = lang === "th";
+  const [draft, setDraft] = useState("");
+  const [mentionIdx, setMentionIdx] = useState(0);
+  const inputRef = useRef<HTMLInputElement | null>(null);
+
+  const mentionQuery = useMemo(() => extractMentionQuery(draft), [draft]);
+  const mentionSuggestions = useMemo(() => {
+    if (mentionQuery === null) return [];
+    const q = mentionQuery.trim().toLowerCase();
+    return teamMembers
+      .filter((m) => {
+        if (!q) return true;
+        return (
+          m.displayName.toLowerCase().includes(q) ||
+          m.disciplineCode.toLowerCase().includes(q) ||
+          m.role.toLowerCase().includes(q)
+        );
+      })
+      .slice(0, 6);
+  }, [mentionQuery, teamMembers]);
+
+  const insertMention = (member: TeamMemberModel) => {
+    const nextDraft = draft.replace(/@([^\s@]*)$/, `@${member.displayName} `);
+    setDraft(nextDraft);
+    setMentionIdx(0);
+    inputRef.current?.focus();
+  };
+
+  const handleSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    const trimmed = draft.trim();
+    if (!trimmed) return;
+    onPostComment(trimmed);
+    setDraft("");
+  };
+
+  return (
+    <div className="relative z-20 shrink-0 border-t border-bim-line bg-bim-surface px-3 py-2">
       {canComment ? (
-        <div className="relative mt-2">
+        <div className="relative">
           {mentionSuggestions.length > 0 && (
-            <div className="absolute bottom-full left-0 right-12 z-30 mb-1 overflow-hidden rounded-lg border border-bim-lineStrong bg-bim-surface p-1 shadow-lg">
+            <div className="absolute bottom-full left-0 right-12 z-30 mb-1 max-h-48 overflow-y-auto rounded-lg border border-bim-lineStrong bg-bim-surface p-1 shadow-lg">
               <div className="border-b border-bim-line px-2 py-1 text-[9.5px] font-bold uppercase tracking-wide text-bim-ink3">
                 {isTH ? "เลือกทีมเพื่อ @Mention" : "Pick teammate to @Mention"}
               </div>
@@ -344,6 +374,7 @@ export function ActivityTimeline({
             <input
               ref={inputRef}
               type="text"
+              aria-label={isTH ? "เขียนคอมเมนต์" : "Write a comment"}
               value={draft}
               onChange={(e) => {
                 setDraft(e.target.value);
@@ -373,18 +404,26 @@ export function ActivityTimeline({
                   ? "พิมพ์ @ เพื่อแท็กทีม หรือเขียนคอมเมนต์..."
                   : "Type @ to mention teammate or comment..."
               }
-              className="h-8 flex-1 rounded border border-bim-lineStrong px-2.5 text-xs text-bim-ink focus:border-bim-brand focus:outline-none"
+              className="h-8 min-w-0 flex-1 rounded border border-bim-lineStrong px-2.5 text-xs text-bim-ink focus:border-bim-brand focus:outline-none"
             />
-            <button
-              type="submit"
-              className="h-8 cursor-pointer rounded bg-bim-brand px-3 text-xs font-semibold text-white transition-colors hover:bg-bim-brandDark"
+            <RichTooltip
+              title={isTH ? "ส่งคอมเมนต์" : "Post comment"}
+              description={isTH ? "เพิ่มข้อความในประวัติกิจกรรมของ Issue นี้" : "Add a message to this issue’s activity timeline"}
+              hint={isTH ? "กด Enter เพื่อส่งเมื่อปิดรายการ @Mention" : "Press Enter to send when the mention list is closed"}
+              side="top"
+              align="right"
             >
-              {isTH ? "ส่ง" : "Post"}
-            </button>
+              <button
+                type="submit"
+                className="h-8 cursor-pointer rounded bg-bim-brand px-3 text-xs font-semibold text-white transition-colors hover:bg-bim-brandDark focus-visible:ring-2 focus-visible:ring-bim-brand/40"
+              >
+                {isTH ? "ส่ง" : "Post"}
+              </button>
+            </RichTooltip>
           </form>
         </div>
       ) : (
-        <div className="mt-2 flex items-center justify-center gap-1.5 rounded border border-bim-line bg-bim-surfaceAlt px-2.5 py-1.5 text-[10.5px] font-medium text-bim-ink3">
+        <div className="flex items-center justify-center gap-1.5 rounded border border-bim-line bg-bim-surfaceAlt px-2.5 py-1.5 text-[10.5px] font-medium text-bim-ink3">
           <Eye className="h-3.5 w-3.5 shrink-0" strokeWidth={2} />
           <span>
             {isTH

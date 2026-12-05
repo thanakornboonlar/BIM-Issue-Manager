@@ -1,8 +1,10 @@
 import { NextRequest, NextResponse } from "next/server";
 import {
   DEFAULT_USER_NOTIF_PREFS,
+  parseTeamMemberJsonList,
   parseUserProfileMetadata,
   sanitizeProfilePatchInput,
+  upsertTeamMemberProfile,
 } from "@/lib/auth-rbac";
 import { authenticateWebRequest } from "@/lib/server-auth";
 import { createServiceSupabase } from "@/lib/supabase";
@@ -159,7 +161,7 @@ export async function PATCH(req: NextRequest) {
       await supabase
         .from("project_members")
         .update({ display_name: profile.displayName })
-        .eq("email", auth.user.email);
+        .ilike("email", auth.user.email);
     }
     await supabase
       .from("app_admins")
@@ -167,6 +169,57 @@ export async function PATCH(req: NextRequest) {
       .eq("user_id", auth.user.id);
   } catch {
     // non-fatal metadata sync
+  }
+
+  // Best-effort sync of the saved profile name into projects.team_members_json so the @Mention
+  // picker and assignee pickers follow the profile stored in the database instead of the stale name
+  // baked into the desktop `.bimsync` team snapshot.
+  const profileEmail = (auth.user.email ?? "").trim();
+  if (profileEmail && profile.displayName) {
+    try {
+      const projectIds = new Set<string>();
+      const collect = (rows: unknown) => {
+        for (const row of (rows ?? []) as Array<Record<string, unknown>>) {
+          const pid = String(row.project_id ?? "").trim();
+          if (pid) projectIds.add(pid);
+        }
+      };
+
+      const { data: byUser } = await supabase
+        .from("project_members")
+        .select("project_id")
+        .eq("user_id", auth.user.id);
+      collect(byUser);
+
+      const { data: byEmail } = await supabase
+        .from("project_members")
+        .select("project_id")
+        .ilike("email", profileEmail);
+      collect(byEmail);
+
+      const targetProjectIds = Array.from(projectIds);
+      if (targetProjectIds.length > 0) {
+        const { data: projRows } = await supabase
+          .from("projects")
+          .select("id, team_members_json")
+          .in("id", targetProjectIds);
+
+        for (const pr of (projRows ?? []) as Array<Record<string, unknown>>) {
+          const pid = String(pr.id ?? "").trim();
+          if (!pid) continue;
+          const current = parseTeamMemberJsonList(pr.team_members_json);
+          const next = upsertTeamMemberProfile(current, {
+            email: profileEmail,
+            displayName: profile.displayName,
+            jobRole: profile.jobRole,
+            company: profile.company,
+          });
+          await supabase.from("projects").update({ team_members_json: next }).eq("id", pid);
+        }
+      }
+    } catch {
+      // non-fatal project team snapshot sync
+    }
   }
 
   return NextResponse.json(

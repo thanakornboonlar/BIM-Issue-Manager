@@ -17,12 +17,16 @@ export async function GET(req: NextRequest) {
   }
 
   const includeMemberProfiles = req.nextUrl.searchParams.get("includeProfiles") === "1";
+  const projectId = includeMemberProfiles
+    ? req.nextUrl.searchParams.get("projectId")?.trim()
+    : undefined;
 
   const result = await listCloudWorkspace({
     userId: auth.user.id,
     email: auth.user.email,
     isSuperAdmin: auth.user.isSuperAdmin,
     includeMemberProfiles,
+    projectId,
   });
 
   if (!result.ok) {

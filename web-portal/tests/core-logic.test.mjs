@@ -214,6 +214,10 @@ const issueSort = loadTsModule("src/lib/issue-sort.ts", {
   "./issue-permissions": issuePermissions,
 });
 const issueStatusFilter = loadTsModule("src/lib/issue-status-filter.ts", { "./types": {} });
+const mentionDirectory = loadTsModule("src/lib/mention-directory.ts", {
+  "./types": {},
+  "./auth-rbac": authRbac,
+});
 
 const projectionScope = {
   projectId: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
@@ -4482,11 +4486,15 @@ test("Hub & Building Issue Speed Optimization: summary counts, IndexedDB cache, 
 
   // 5. listCloudWorkspace skips auth.admin.getUserById unless includeMemberProfiles: true
   let getUserByIdCalls = 0;
-  const buildChain = (rows) => {
+  const projectScopes = [];
+  const buildChain = (rows, table) => {
     const res = { data: rows, error: null };
     const chain = {
       select() { return chain; },
-      eq() { return chain; },
+      eq(column, value) {
+        if (table === "projects" && column === "id") projectScopes.push(value);
+        return chain;
+      },
       in() { return chain; },
       ilike() { return chain; },
       order() { return chain; },
@@ -4499,7 +4507,7 @@ test("Hub & Building Issue Speed Optimization: summary counts, IndexedDB cache, 
       if (table === "projects") {
         return buildChain([
           { id: "proj-1", project_code: "11879", project_name: "T5", client: "INTEQC", status: "Active", team_members_json: [], created_at_utc: "2026-12-01T00:00:00Z", updated_at_utc: "2026-12-01T00:00:00Z" },
-        ]);
+        ], table);
       }
       if (table === "buildings") {
         return buildChain([
@@ -4508,7 +4516,7 @@ test("Hub & Building Issue Speed Optimization: summary counts, IndexedDB cache, 
       }
       if (table === "project_members") {
         return buildChain([
-          { id: "pm-1", project_id: "proj-1", user_id: "uid-1", email: "user@test.com", role: "TeamAdmin", created_at_utc: "2026-12-01T00:00:00Z", is_suspended: false },
+          { id: "pm-1", project_id: "proj-1", user_id: "uid-1", email: "user@test.com", role: "TeamAdmin", display_name: "Stale Copy", created_at_utc: "2026-12-01T00:00:00Z", is_suspended: false },
         ]);
       }
       if (table === "cloud_building_models") return buildChain([]);
@@ -4537,12 +4545,14 @@ test("Hub & Building Issue Speed Optimization: summary counts, IndexedDB cache, 
   assert.equal(fastHubRes.projects[0].buildings[0].latestCloudPackageId, "pkg-99");
 
   const fullProfileRes = await cloudWorkspaceStore.listCloudWorkspace(
-    { userId: "uid-1", email: "user@test.com", isSuperAdmin: true, includeMemberProfiles: true },
+    { userId: "uid-1", email: "user@test.com", isSuperAdmin: true, includeMemberProfiles: true, projectId: "proj-1" },
     { supabaseOverride: mockSvc }
   );
   assert.equal(fullProfileRes.ok, true);
   assert.equal(getUserByIdCalls, 1);
+  assert.deepEqual(projectScopes, ["proj-1"]);
   assert.equal(fullProfileRes.projectMembers[0].displayName, "BestBall");
+  assert.equal(fullProfileRes.projectMembers[0].profileDisplayName, "BestBall");
 });
 
 test("TrackAViewport federated model loading uses single-flight queue and avoids premature restored marks", () => {
@@ -5163,6 +5173,228 @@ test("buildMemberPickerOptions merges active project members, team directory, an
   assert.equal(ananda?.badge, "MEP · MEP Engineer");
   const kanya = options.find((o) => o.label === "Kanya");
   assert.equal(kanya?.badge, undefined);
+});
+
+test("buildMentionDirectory prefers the saved database profile name over the stale .bimsync snapshot name", () => {
+  const dir = mentionDirectory.buildMentionDirectory({
+    projectId: "proj-1",
+    projectMembers: [
+      {
+        id: "pm-1",
+        projectId: "proj-1",
+        email: "Thanakorn@BIM.co",
+        displayName: "Thanakorn Boonlar",
+        directoryRole: "BIM Coordinator",
+        company: "CN-Thai",
+        providerHint: "google",
+        role: "TeamAdmin",
+        status: "Active",
+        suspendScope: "none",
+      },
+      {
+        id: "pm-2",
+        projectId: "proj-1",
+        email: "somchai@bim.co",
+        displayName: "somchai",
+        providerHint: "google",
+        role: "Assignee",
+        status: "Active",
+        suspendScope: "none",
+      },
+      {
+        id: "pm-3",
+        projectId: "proj-1",
+        email: "suspended@bim.co",
+        displayName: "Suspended Member",
+        providerHint: "google",
+        role: "Assignee",
+        status: "Active",
+        isSuspended: true,
+        suspendScope: "project",
+      },
+      {
+        id: "pm-4",
+        projectId: "proj-2",
+        email: "other@bim.co",
+        displayName: "Other Project Member",
+        providerHint: "google",
+        role: "Assignee",
+        status: "Active",
+        suspendScope: "none",
+      },
+    ],
+    teamMembers: [
+      { displayName: "BestBall", email: "thanakorn@bim.co", role: "BIM Member", department: "", disciplineCode: "BIM", isAdmin: true },
+      { displayName: "Somchai Jaidee", email: "somchai@bim.co", role: "AR Lead", department: "AR", disciplineCode: "AR", isAdmin: false },
+      { displayName: "Nattapong Snapshot", email: "nattapong@arch.co", role: "MEP Engineer", department: "MEP", disciplineCode: "MEP", isAdmin: false },
+    ],
+  });
+
+  // The profile saved in the database wins; a snapshot-only member is still offered.
+  assert.deepEqual(
+    dir.members.map((m) => m.displayName).sort(),
+    ["Nattapong Snapshot", "Somchai Jaidee", "Thanakorn Boonlar"]
+  );
+
+  const tanakorn = dir.members.find((m) => m.email === "thanakorn@bim.co");
+  assert.equal(tanakorn.displayName, "Thanakorn Boonlar");
+  assert.equal(tanakorn.role, "BIM Coordinator");
+  assert.equal(tanakorn.department, "CN-Thai");
+  assert.equal(tanakorn.isAdmin, true);
+
+  // A profile name that is only the email local part must not replace the richer snapshot name.
+  assert.equal(dir.members.find((m) => m.email === "somchai@bim.co").displayName, "Somchai Jaidee");
+
+  // The superseded snapshot name is kept as an alias so older comments still render a mention chip.
+  assert.deepEqual(dir.aliasNames, ["BestBall"]);
+
+  // Suspended accounts and members of other projects are never offered.
+  assert.equal(dir.members.some((m) => m.displayName === "Suspended Member"), false);
+  assert.equal(dir.members.some((m) => m.displayName === "Other Project Member"), false);
+
+  const empty = mentionDirectory.buildMentionDirectory({});
+  assert.deepEqual(empty.members, []);
+  assert.deepEqual(empty.aliasNames, []);
+});
+
+test("mentions follow the signed-in profile and scoped auth profiles while retaining old comment aliases", () => {
+  const member = (id, email, displayName, extra = {}) => ({
+    id, projectId: "proj-1", email, displayName, role: "Assignee", status: "Active", ...extra,
+  });
+  const snapshot = (email, displayName) => ({
+    email, displayName, role: "BIM Coordinator", disciplineCode: "BIM", department: "", isAdmin: false,
+  });
+  const currentProfile = {
+    id: "self-id", email: "SELF@bim.test", displayName: "Thanakorn Boonlar",
+  };
+  const teamMembers = [
+    snapshot("self@bim.test", "BestBall"),
+    snapshot("team@bim.test", "Old teammate name"),
+    snapshot("blocked@bim.test", "Old blocked name"),
+  ];
+  const dir = mentionDirectory.buildMentionDirectory({
+    projectId: "proj-1",
+    currentProfile,
+    loadedProfiles: new Map([["team-row", "team"]]),
+    projectMembers: [
+      member("self-row", "self@bim.test", "BestBall", { profileDisplayName: "Stale Copy" }),
+      member("team-row", "team@bim.test", "Old teammate name"),
+      member("blocked-row", "blocked@bim.test", "Blocked", { isSuspended: true }),
+    ],
+    teamMembers,
+  });
+  assert.deepEqual(dir.members.map((m) => m.displayName).sort(), ["Thanakorn Boonlar", "team"]);
+  assert.deepEqual(dir.aliasNames.sort(), ["BestBall", "Old teammate name"]);
+  const snapshotOnly = mentionDirectory.buildMentionDirectory({ projectId: "proj-1", currentProfile, teamMembers });
+  assert.equal(snapshotOnly.members.find((m) => m.email === "self@bim.test").displayName, "Thanakorn Boonlar");
+});
+
+test("buildMemberPickerOptions never duplicates a member whose saved profile name replaced the snapshot name", () => {
+  const options = clashIssues.buildMemberPickerOptions({
+    projectId: "proj-1",
+    projectMembers: [
+      {
+        id: "pm-1",
+        projectId: "proj-1",
+        email: "best@bim.co",
+        displayName: "Thanakorn Boonlar",
+        directoryRole: "BIM Coordinator",
+        providerHint: "google",
+        role: "TeamAdmin",
+        status: "Active",
+      },
+    ],
+    teamMembers: [
+      {
+        displayName: "BestBall",
+        email: "best@bim.co",
+        role: "BIM Member",
+        department: "",
+        disciplineCode: "BIM",
+        isAdmin: false,
+      },
+    ],
+    existingIssues: [{ assignee: "BestBall", watchers: [] }],
+  });
+
+  // The stale snapshot name must never appear as a second person for the same email.
+  const withEmail = options.filter((o) => o.email === "best@bim.co");
+  assert.equal(withEmail.length, 1);
+  assert.equal(withEmail[0].label, "Thanakorn Boonlar");
+  assert.equal(withEmail[0].badge, "BIM Coordinator");
+
+  // The legacy snapshot name survives only as a bare value already stored on an existing issue so
+  // the assignee of that issue stays selectable and is not silently dropped.
+  const legacy = options.find((o) => o.label === "BestBall");
+  assert.equal(legacy?.email, undefined);
+  assert.deepEqual(options.map((o) => o.label), ["BestBall", "Thanakorn Boonlar"]);
+});
+
+test("parseTeamMemberJsonList normalizes team snapshots for the @Mention profile sync", () => {
+  const parsed = authRbac.parseTeamMemberJsonList(
+    '[{"displayName":" BestBall ","email":" Best@BIM.co ","role":"BIM Coordinator","department":"BIM","disciplineCode":"BIM","isAdmin":true}]'
+  );
+  assert.equal(parsed.length, 1);
+  assert.equal(parsed[0].displayName, "BestBall");
+  assert.equal(parsed[0].email, "best@bim.co");
+  assert.equal(parsed[0].role, "BIM Coordinator");
+  assert.equal(parsed[0].isAdmin, true);
+  assert.deepEqual(authRbac.parseTeamMemberJsonList("not-json"), []);
+  assert.deepEqual(authRbac.parseTeamMemberJsonList(null), []);
+  assert.deepEqual(authRbac.parseTeamMemberJsonList({ displayName: "x" }), []);
+
+  const updated = authRbac.upsertTeamMemberProfile(parsed, {
+    email: "best@bim.co",
+    displayName: "Thanakorn Boonlar",
+    jobRole: "BIM Coordinator",
+    company: "CN-Thai",
+  });
+  assert.equal(updated[0].displayName, "Thanakorn Boonlar");
+  assert.equal(updated[0].department, "CN-Thai");
+});
+
+test("migration 012 and the profile APIs keep the saved display name authoritative everywhere", () => {
+  const sql = fs.readFileSync(
+    path.join(rootDir, "supabase", "migrations", "012_project_members_display_name.sql"),
+    "utf8"
+  );
+  for (const snippet of [
+    "ADD COLUMN IF NOT EXISTS display_name TEXT NOT NULL DEFAULT ''",
+    "idx_project_members_email_lower",
+    "raw_user_meta_data ->> 'bim_display_name'",
+    "LOWER(BTRIM(pm.email)) = u.email_key",
+  ]) {
+    assert.ok(sql.includes(snippet), `Missing expected SQL snippet in 012: ${snippet}`);
+  }
+
+  // A profile save must rewrite both the column and the project team snapshot with the shared helpers
+  // so the @Mention picker, assignee pickers and activity actors follow the database name.
+  const profileRoute = fs.readFileSync(
+    path.join(rootDir, "src", "app", "api", "auth", "profile", "route.ts"),
+    "utf8"
+  );
+  for (const snippet of ["parseTeamMemberJsonList", "upsertTeamMemberProfile", "team_members_json"]) {
+    assert.ok(profileRoute.includes(snippet), `Missing expected profile-route snippet: ${snippet}`);
+  }
+
+  // The member-profile route must reuse the shared parser instead of keeping a duplicate copy.
+  const memberProfileRoute = fs.readFileSync(
+    path.join(rootDir, "src", "app", "api", "auth", "member-profile", "route.ts"),
+    "utf8"
+  );
+  assert.ok(memberProfileRoute.includes("parseTeamMemberJsonList"));
+  assert.equal(/function parseTeamMembersJson/.test(memberProfileRoute), false);
+  // A TeamAdmin / SuperAdmin profile edit must also rewrite the stored project_members display name.
+  assert.ok(memberProfileRoute.includes("update({ display_name: profile.displayName })"));
+
+  // The signed-in user's own profile save patches the in-memory team lists via one shared helper.
+  const provider = fs.readFileSync(
+    path.join(rootDir, "src", "components", "portal", "PortalProvider.tsx"),
+    "utf8"
+  );
+  assert.ok(provider.includes("applySavedSelfProfile"));
+  // Exposed from usePortalState and destructured by PortalProvider (return list + consumer list).
+  assert.equal((provider.match(/applySavedSelfProfile,/g) ?? []).length >= 2, true);
 });
 
 test("clash master table sorting: metrics, natural name order, filters and tri-state header cycle", () => {

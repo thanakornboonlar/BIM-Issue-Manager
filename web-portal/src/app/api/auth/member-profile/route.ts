@@ -3,6 +3,7 @@ import {
   DEFAULT_USER_NOTIF_PREFS,
   isBuiltInSuperAdminEmail,
   normalizeEmail,
+  parseTeamMemberJsonList,
   parseUserProfileMetadata,
   sanitizeProfilePatchInput,
   upsertTeamMemberProfile,
@@ -14,28 +15,6 @@ import { createServiceSupabase } from "@/lib/supabase";
 export const dynamic = "force-dynamic";
 
 const NO_STORE_HEADERS = { "Cache-Control": "no-store, max-age=0" };
-
-function parseTeamMembersJson(raw: unknown): TeamMemberProfileEntry[] {
-  let arr: unknown = raw;
-  if (typeof raw === "string") {
-    try {
-      arr = JSON.parse(raw);
-    } catch {
-      return [];
-    }
-  }
-  if (!Array.isArray(arr)) return [];
-  return arr
-    .filter((x): x is Record<string, unknown> => Boolean(x) && typeof x === "object")
-    .map((x) => ({
-      displayName: String(x.displayName ?? "").trim(),
-      email: normalizeEmail(String(x.email ?? "")),
-      role: String(x.role ?? "BIM Member").trim(),
-      department: String(x.department ?? "").trim(),
-      disciplineCode: String(x.disciplineCode ?? "BIM").trim(),
-      isAdmin: Boolean(x.isAdmin),
-    }));
-}
 
 async function resolveTargetUserIdForEmail(
   supabase: NonNullable<ReturnType<typeof createServiceSupabase>>,
@@ -147,7 +126,7 @@ async function findPreconfiguredMemberFromProjects(
         .select("team_members_json")
         .eq("id", cleanProjId)
         .maybeSingle();
-      const hit = parseTeamMembersJson(data?.team_members_json).find(
+      const hit = parseTeamMemberJsonList(data?.team_members_json).find(
         (m) => normalizeEmail(m.email) === email
       );
       if (hit) return hit;
@@ -171,7 +150,7 @@ async function findPreconfiguredMemberFromProjects(
       .select("team_members_json")
       .in("id", projIds);
     for (const pr of projRows ?? []) {
-      const hit = parseTeamMembersJson(pr.team_members_json).find(
+      const hit = parseTeamMemberJsonList(pr.team_members_json).find(
         (m) => normalizeEmail(m.email) === email
       );
       if (hit) return hit;
@@ -517,7 +496,7 @@ export async function PATCH(req: NextRequest) {
 
       for (const pr of projRows ?? []) {
         const pid = String(pr.id);
-        const curTeam = parseTeamMembersJson(pr.team_members_json);
+        const curTeam = parseTeamMemberJsonList(pr.team_members_json);
         const nextTeam = upsertTeamMemberProfile(curTeam, {
           email,
           displayName: profile.displayName,
@@ -533,6 +512,22 @@ export async function PATCH(req: NextRequest) {
     }
   } catch {
     // non-fatal project team_members_json sync
+  }
+
+  // Persist the saved profile name on project_members.display_name so the Web Portal @Mention picker,
+  // activity actors and assignee pickers follow the database profile instead of the stale `.bimsync`
+  // team snapshot name. Best-effort: the column arrives with migration 012.
+  try {
+    let memberNameQuery = supabase
+      .from("project_members")
+      .update({ display_name: profile.displayName })
+      .ilike("email", email);
+    if (!isActorSuperAdmin && projectId) {
+      memberNameQuery = memberNameQuery.eq("project_id", projectId);
+    }
+    await memberNameQuery;
+  } catch {
+    // non-fatal member display_name sync
   }
 
   return NextResponse.json(

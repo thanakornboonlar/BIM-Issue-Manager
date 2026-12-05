@@ -103,6 +103,7 @@ export function buildMemberPickerOptions({
   existingIssues?: Array<Pick<BimIssueModel, "assignee" | "watchers">>;
 }): MemberPickerOption[] {
   const byKey = new Map<string, MemberPickerOption>();
+  const knownEmails = new Set<string>();
 
   for (const member of projectMembers ?? []) {
     if (projectId && member.projectId !== projectId) continue;
@@ -110,20 +111,26 @@ export function buildMemberPickerOptions({
     const name = (member.displayName || member.email || "").trim();
     if (!name) continue;
     const key = name.toLowerCase();
+    const email = member.email?.trim() || "";
     const badge = member.directoryRole?.trim() || member.role;
     if (!byKey.has(key)) {
       byKey.set(key, {
         value: name,
         label: name,
         badge: badge || undefined,
-        email: member.email?.trim() || undefined,
+        email: email || undefined,
       });
     }
+    if (email) knownEmails.add(email.toLowerCase());
   }
 
   for (const member of teamMembers ?? []) {
     const name = (member.displayName || member.email || "").trim();
     if (!name) continue;
+    const email = member.email?.trim() || "";
+    // A synced `.bimsync` snapshot may still carry the previous name for a member whose profile was
+    // already updated in the database — never show the same person twice under an outdated name.
+    if (email && knownEmails.has(email.toLowerCase())) continue;
     const key = name.toLowerCase();
     const badge =
       [member.disciplineCode?.trim(), member.role?.trim() || member.department?.trim()]
@@ -132,15 +139,16 @@ export function buildMemberPickerOptions({
     const existing = byKey.get(key);
     if (existing) {
       if (!existing.badge && badge) existing.badge = badge;
-      if (!existing.email && member.email?.trim()) existing.email = member.email.trim();
+      if (!existing.email && email) existing.email = email;
     } else {
       byKey.set(key, {
         value: name,
         label: name,
         badge: badge || undefined,
-        email: member.email?.trim() || undefined,
+        email: email || undefined,
       });
     }
+    if (email) knownEmails.add(email.toLowerCase());
   }
 
   for (const issue of existingIssues ?? []) {

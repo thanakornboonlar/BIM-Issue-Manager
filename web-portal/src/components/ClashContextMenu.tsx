@@ -55,7 +55,7 @@ export function ClashContextMenu({
       role="group"
       aria-label={lang === "th" ? "คำสั่ง Clash" : "Clash actions"}
       style={{ left: pos.x, top: pos.y }}
-      className="fixed z-[100] grid max-h-[90dvh] gap-1 overflow-auto rounded-lg border bg-white p-2 shadow-xl"
+      className="fixed z-[100] grid max-h-[90dvh] gap-1 overflow-auto rounded-lg border bg-white p-2 shadow-xl [&>div>button]:w-full [&>div>button]:text-left"
     >
       {actions.map((a) => (
         <ClashButton

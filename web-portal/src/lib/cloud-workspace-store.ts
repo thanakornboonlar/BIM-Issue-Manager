@@ -344,6 +344,7 @@ export async function listCloudWorkspace(
     email: string;
     isSuperAdmin: boolean;
     includeMemberProfiles?: boolean;
+    projectId?: string;
   },
   options?: CloudWorkspaceStoreOptions
 ): Promise<{
@@ -432,6 +433,9 @@ export async function listCloudWorkspace(
     if (allowedProjectIds) {
       projQuery = projQuery.in("id", allowedProjectIds);
     }
+    if (params.projectId) {
+      projQuery = projQuery.eq("id", params.projectId);
+    }
 
     const { data: projRows, error: projErr } = await projQuery;
     if (projErr) {
@@ -451,21 +455,24 @@ export async function listCloudWorkspace(
     }
 
     const fetchMembersForProjects = async () => {
-      const ext = await svc
-        .from("project_members")
-        .select(
-          "id,project_id,user_id,email,role,created_at_utc,is_suspended,suspended_at_utc,suspended_reason,suspended_by,last_seen_at_utc,last_seen_client"
-        )
+      const fields = "id,project_id,user_id,email,role,created_at_utc,is_suspended,suspended_at_utc,suspended_reason,suspended_by,last_seen_at_utc,last_seen_client";
+      const legacyFields = "id,project_id,user_id,email,role,created_at_utc";
+      const selectMembers = <Columns extends string>(columns: Columns) => svc.from("project_members").select(columns)
         .in("project_id", projectIds)
         .order("created_at_utc", { ascending: true });
-      if (ext.error && /is_suspended|last_seen|42703|does not exist/i.test(ext.error.message || "")) {
-        return svc
-          .from("project_members")
-          .select("id,project_id,user_id,email,role,created_at_utc")
-          .in("project_id", projectIds)
-          .order("created_at_utc", { ascending: true });
+      const result = await selectMembers(`${fields},display_name` as const);
+      if (result.error && /display_name/i.test(result.error.message || "")) {
+        const withoutName = await selectMembers(fields);
+        if (!withoutName.error) return withoutName;
+        if (/is_suspended|last_seen|42703|does not exist/i.test(withoutName.error.message || "")) {
+          return selectMembers(legacyFields);
+        }
+        return withoutName;
       }
-      return ext;
+      if (result.error && /is_suspended|last_seen|42703|does not exist/i.test(result.error.message || "")) {
+        return selectMembers(legacyFields);
+      }
+      return result;
     };
 
     const fetchLatestPackagesForProjects = async () => {
@@ -579,6 +586,7 @@ export async function listCloudWorkspace(
     }
 
     const authMetaByUserId = new Map<string, ParsedUserProfileMetadata>();
+    const savedNameByUserId = new Map<string, string>();
     const authSuspByUserId = new Map<string, ParsedAccountSuspensionMetadata>();
     const authPresenceByUserId = new Map<string, ParsedPresenceMetadata>();
     if (params.includeMemberProfiles === true && typeof svc.auth?.admin?.getUserById === "function") {
@@ -596,6 +604,9 @@ export async function listCloudWorkspace(
             if (data?.user?.user_metadata) {
               const um = data.user.user_metadata as Record<string, unknown>;
               authMetaByUserId.set(uid, parseUserProfileMetadata(um));
+              if (typeof um.bim_display_name === "string" && um.bim_display_name.trim()) {
+                savedNameByUserId.set(uid, um.bim_display_name.trim().slice(0, 80));
+              }
               authPresenceByUserId.set(uid, parsePresenceMetadata(um));
             }
             if (data?.user?.app_metadata) {
@@ -640,15 +651,19 @@ export async function listCloudWorkspace(
         lastSeenClient = authPres.lastSeenClient;
       }
 
+      const dbProfileName = typeof mr.display_name === "string" ? mr.display_name.trim() : "";
+      const profileDisplayName = savedNameByUserId.get(uid) || dbProfileName || authMeta?.displayName;
+
       return {
         id: String(mr.id),
         projectId: pid,
         email,
         displayName:
-          authMeta?.displayName ||
+          profileDisplayName ||
           (teamEntry?.displayName ? teamEntry.displayName : "") ||
           email.split("@")[0] ||
           email,
+        profileDisplayName,
         directoryRole: authMeta?.jobRole || teamRole,
         company: authMeta?.company || (teamEntry?.department || undefined),
         avatarTone: authMeta?.avatarTone,
@@ -708,6 +723,9 @@ export async function listCloudWorkspace(
         .map((m) => m.projectId)
     );
     visibleProjects = state.projects.filter((p) => allowedIds.has(p.id));
+  }
+  if (params.projectId) {
+    visibleProjects = visibleProjects.filter((p) => p.id === params.projectId);
   }
 
   // Hydrate any local cloud models stored in local_dev cloud-models-state.json

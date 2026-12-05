@@ -2381,6 +2381,59 @@ function usePortalState(supabaseReady: boolean) {
     };
   };
 
+  /**
+   * Propagates the profile that the signed-in user just saved in `UserProfileModal` into the
+   * in-memory workspace state, so the `@Mention` directory, assignee/watcher pickers and the
+   * Activity timeline show the database name immediately (no refetch required).
+   * `project_members.display_name` and `projects.team_members_json` are already written by
+   * `/api/auth/profile`; this only mirrors that result locally.
+   */
+  const applySavedSelfProfile = (profile: Partial<AuthUserSession> | null | undefined): void => {
+    const cleanEmail = normalizeEmail(authUser?.email ?? "");
+    const nextDisplayName = (profile?.displayName ?? "").trim();
+    if (!cleanEmail || !nextDisplayName) return;
+
+    const isSelf = (email?: string | null) => normalizeEmail(email ?? "") === cleanEmail;
+    const memberProjectIds = new Set(
+      projectMembers.filter((pm) => isSelf(pm.email)).map((pm) => pm.projectId)
+    );
+
+    setProjectMembers((prev) =>
+      prev.map((m) =>
+        isSelf(m.email)
+          ? {
+            ...m,
+            displayName: nextDisplayName,
+            directoryRole: profile?.jobRole || m.directoryRole,
+            company: profile?.company || m.company,
+            avatarTone: profile?.avatarTone ?? m.avatarTone,
+            defaultLang: profile?.defaultLang ?? m.defaultLang,
+            notifPrefs: profile?.notifPrefs ?? m.notifPrefs,
+          }
+          : m
+      )
+    );
+
+    setProjects((prev) =>
+      prev.map((p) => {
+        // Update every project the signed-in user belongs to, either through the saved member rows or
+        // only through the synced `.bimsync` team snapshot.
+        const isMember =
+          memberProjectIds.has(p.id) || (p.teamMembers ?? []).some((tm) => isSelf(tm.email));
+        if (!isMember) return p;
+        return {
+          ...p,
+          teamMembers: upsertTeamMemberProfile(p.teamMembers ?? [], {
+            email: cleanEmail,
+            displayName: nextDisplayName,
+            jobRole: profile?.jobRole,
+            company: profile?.company,
+          }),
+        };
+      })
+    );
+  };
+
   const handleChangeMemberSuspension = async (
     input: MemberSuspensionChangeInput
   ): Promise<MemberSuspensionChangeResult> => {
@@ -2797,6 +2850,7 @@ function usePortalState(supabaseReady: boolean) {
     handleChangeMemberRole,
     handleRemoveMember,
     handleUpdateMemberProfile,
+    applySavedSelfProfile,
     handleChangeMemberSuspension,
     handleAddSuperAdmin,
     handleRemoveSuperAdmin,
@@ -2851,6 +2905,7 @@ export function PortalProvider({ supabaseReady, children }: { supabaseReady: boo
     handleChangeMemberRole,
     handleRemoveMember,
     handleUpdateMemberProfile,
+    applySavedSelfProfile,
     handleChangeMemberSuspension,
     handleAddSuperAdmin,
     handleRemoveSuperAdmin,
@@ -3159,6 +3214,9 @@ export function PortalProvider({ supabaseReady, children }: { supabaseReady: boo
             userRoleByProject={userRoleByProject}
             onProfileSaved={(updated, nextLang) => {
               setAuthUser((prev) => (prev ? { ...prev, ...updated } : prev));
+              // Keep the in-memory team lists (@Mention picker, assignee pickers, activity actor)
+              // aligned with the profile that was just saved in the database.
+              applySavedSelfProfile(updated);
               if (nextLang === "th" || nextLang === "en") {
                 profileLangAppliedRef.current = true;
                 setLang(nextLang);

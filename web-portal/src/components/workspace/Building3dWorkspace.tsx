@@ -4,6 +4,8 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { ClashDetectionWorkspace } from "@/components/ClashDetectionWorkspace";
 import { CreateIssueModal } from "@/components/CreateIssueModal";
 import { assignDisplayIds, buildMemberPickerOptions, type ClashHighlight, type ClashViewportApi } from "@/lib/clash-workspace";
+import { buildMentionDirectory } from "@/lib/mention-directory";
+import type { ProjectMemberRecord } from "@/lib/auth-rbac";
 import { clashGuard } from "@/lib/clash-dedup";
 import type { BimIssueModel } from "@/lib/types";
 import { issueMediaSource } from "@/lib/issue-media-client";
@@ -32,7 +34,7 @@ import {
 import type {
   IssuePriority
 } from "@/lib/types";
-import { ActivityTimeline } from "@/components/ActivityTimeline";
+import { ActivityTimeline, IssueCommentComposer } from "@/components/ActivityTimeline";
 import { AttachmentsCard } from "@/components/AttachmentsCard";
 import { BeforeAfterWipe } from "@/components/BeforeAfterWipe";
 import { ElementRefsCard } from "@/components/ElementRefsCard";
@@ -66,6 +68,7 @@ export function Building3dWorkspace({ isActive }: { isActive: boolean }) {
     copyToClipboard,
     pushWebUpdatesToCloud,
     authUser,
+    authAccessToken,
     authAccessTokenRef,
   } = usePortal();
   const {
@@ -133,12 +136,61 @@ export function Building3dWorkspace({ isActive }: { isActive: boolean }) {
       }),
     [activeProject?.id, projectMembers, teamMembers, issues],
   );
+  const [loadedMentionProfiles, setLoadedMentionProfiles] = useState<ReadonlyMap<string, string>>();
+  const mentionProjectId = activeProject?.id;
+  const shouldLoadMentionProfiles = isActive && Boolean(selectedIssue) && !effectiveReadOnly;
+  useEffect(() => {
+    if (!mentionProjectId || !authAccessToken || !shouldLoadMentionProfiles) return;
+    const controller = new AbortController();
+    const query = new URLSearchParams({ includeProfiles: "1", projectId: mentionProjectId });
+    void (async () => {
+      try {
+        const response = await fetch(`/api/projects?${query}`, {
+          cache: "no-store",
+          headers: { Authorization: `Bearer ${authAccessToken}` },
+          signal: controller.signal,
+        });
+        if (!response.ok) return;
+        const { projectMembers: members } = (await response.json()) as {
+          projectMembers?: ProjectMemberRecord[];
+        };
+        if (controller.signal.aborted || !Array.isArray(members)) return;
+        const profiles = new Map<string, string>();
+        for (const member of members) {
+          if (member.projectId !== mentionProjectId) continue;
+          const name = member.profileDisplayName?.trim();
+          if (name) profiles.set(member.id, name);
+        }
+        setLoadedMentionProfiles(profiles);
+      } catch {
+        // Keep the names already available to the workspace if the lookup fails.
+      }
+    })();
+    return () => controller.abort();
+  }, [mentionProjectId, authAccessToken, shouldLoadMentionProfiles, projectMembers]);
+
+  const mentionDirectory = useMemo(
+    () => buildMentionDirectory({
+      projectId: mentionProjectId,
+      projectMembers,
+      teamMembers,
+      currentProfile: authUser,
+      loadedProfiles: loadedMentionProfiles,
+    }),
+    [mentionProjectId, projectMembers, teamMembers, authUser, loadedMentionProfiles],
+  );
   const draftPinPoint =
     draft && draft.issue.pinMetersX != null && draft.issue.pinMetersY != null
       ? { x: draft.issue.pinMetersX, y: draft.issue.pinMetersY, z: draft.issue.pinMetersZ ?? 2.8 }
       : null;
   if (!activeProject || !activeBuilding) return null;
   const reviewing=clashOpen && canCreate;
+  const canAttachReply = canAttachOrReplyOnWeb({
+    issue: selectedIssue,
+    isReadOnly: effectiveReadOnly,
+    isAdmin: isProjectAdmin,
+    userTokens: userIdentityTokens,
+  });
   function exitClash(){setClashOpen(false);setHighlight(null);}
   async function saveIssues(drafts:BimIssueModel[],confirmedDeletion?:string){
     if(!canCreate || !activeProject || !activeBuilding || saving.current)throw new Error(isTH?"ยังบันทึกไม่ได้":"Cannot save issues now");
@@ -537,7 +589,7 @@ export function Building3dWorkspace({ isActive }: { isActive: boolean }) {
           />
         )}
         {/* RIGHT DRAWER: ISSUE DETAIL ONLY */}
-        <aside style={reviewing?{display:"none"}:undefined} className="flex flex-col overflow-hidden rounded-lg border border-bim-line bg-bim-surface lg:h-full">
+        <aside style={reviewing?{display:"none"}:undefined} className="flex min-h-0 max-h-[75dvh] flex-col overflow-hidden rounded-lg border border-bim-line bg-bim-surface lg:h-full lg:max-h-none">
           <div className="flex shrink-0 items-center justify-between border-b border-bim-line bg-bim-surfaceAlt px-3 py-2.5">
             <span className="text-xs font-bold text-bim-brandDark">
               📌 {isTH ? "รายละเอียด Issue" : "Issue Detail"} ({selectedIssue?.displayId || "—"})
@@ -551,7 +603,7 @@ export function Building3dWorkspace({ isActive }: { isActive: boolean }) {
             )}
           </div>
 
-          <div className="flex-1 space-y-3 overflow-y-auto p-3">
+          <div className="min-h-0 flex-1 space-y-3 overflow-y-auto p-3">
             {issueListLoading ? (
               <div aria-hidden="true" className="space-y-3 motion-safe:animate-pulse">
                 <div className="h-4 w-2/3 rounded bg-bim-neutralSoft" />
@@ -617,13 +669,6 @@ export function Building3dWorkspace({ isActive }: { isActive: boolean }) {
                       isAdmin: isProjectAdmin,
                       userTokens: userIdentityTokens,
                     });
-                    const canAttachReply = canAttachOrReplyOnWeb({
-                      issue: selectedIssue,
-                      isReadOnly: effectiveReadOnly,
-                      isAdmin: isProjectAdmin,
-                      userTokens: userIdentityTokens,
-                    });
-
                     return (
                       <>
                         <div className="mt-2 rounded-md border border-bim-line bg-bim-surfaceAlt p-2">
@@ -725,9 +770,8 @@ export function Building3dWorkspace({ isActive }: { isActive: boolean }) {
                             key={`timeline-${selectedIssue.id}`}
                             entries={selectedIssue.timeline}
                             lang={lang}
-                            canComment={canAttachReply}
-                            teamMembers={teamMembers}
-                            onPostComment={(txt) => canAttachReply && handlePostComment(selectedIssue.id, txt)}
+                            teamMembers={mentionDirectory.members}
+                            mentionAliasNames={mentionDirectory.aliasNames}
                           />
                         </div>
                       </>
@@ -749,6 +793,15 @@ export function Building3dWorkspace({ isActive }: { isActive: boolean }) {
               </div>
             )}
           </div>
+          {!issueListLoading && selectedIssue && (
+            <IssueCommentComposer
+              key={selectedIssue.id}
+              lang={lang}
+              canComment={canAttachReply}
+              teamMembers={mentionDirectory.members}
+              onPostComment={(text) => canAttachReply && handlePostComment(selectedIssue.id, text)}
+            />
+          )}
         </aside>
       </div>
       {cardContextMenu &&
