@@ -82,7 +82,19 @@ import type {
   RoomModel,
 } from "@/lib/types";
 
+import { clashModelMatches } from "@/lib/clash-dedup";
+import type { ClashHighlight, ClashViewportApi } from "@/lib/clash-workspace";
+import { newSpatialIssue } from "@/lib/clash-workspace";
+import { clashViewpoint, spatialLocation, type ClashBatch } from "@/lib/clash-geometry";
+import type { Point } from "@/lib/clash-xml-parser";
+import { ClashButton } from "./ClashControls";
+
 interface TrackAViewportProps {
+  clashApiRef?: React.RefObject<ClashViewportApi | null>;
+  activeClashHighlight?: ClashHighlight | null;
+  onPinDraft?: (issue:BimIssueModel)=>void;
+  onClashToggle?: ()=>void;
+  clashOpen?: boolean;
   lang: "th" | "en";
   isReadOnly: boolean;
   isActive?: boolean;
@@ -169,6 +181,7 @@ export default function TrackAViewport({
   lang,
   isReadOnly,
   isActive = true,
+  clashApiRef, activeClashHighlight, onPinDraft, onClashToggle, clashOpen,
   canManageModels,
   canCaptureAfter,
   issues,
@@ -191,6 +204,16 @@ export default function TrackAViewport({
   onPublishModelToCloud,
 }: TrackAViewportProps) {
   const isTH = lang === "th";
+  const [pinPlacementActive,setPinPlacementActive]=useState(false);
+  const [hoverPin,setHoverPin]=useState<Point|null>(null);
+  const [pinError,setPinError]=useState("");
+  const placing=pinPlacementActive && isActive && !isReadOnly && Boolean(onPinDraft);
+  useEffect(()=>{if(!isActive || isReadOnly)setPinPlacementActive(false);},[isActive,isReadOnly]);
+  useEffect(()=>{
+    if(!placing)return;
+    const cancel=(e:KeyboardEvent)=>{if(e.key==="Escape"){setPinPlacementActive(false);setHoverPin(null);}};
+    window.addEventListener("keydown",cancel);return ()=>window.removeEventListener("keydown",cancel);
+  },[placing]);
   const allowManageModels = canManageModels ?? !isReadOnly;
   const mountRef = useRef<HTMLDivElement | null>(null);
   const rendererRef = useRef<THREE.WebGLRenderer | null>(null);
@@ -205,6 +228,7 @@ export default function TrackAViewport({
   const highlightMatRef = useRef<THREE.MeshLambertMaterial | null>(null);
   const clashSideAMatRef = useRef<THREE.MeshLambertMaterial | null>(null);
   const clashSideBMatRef = useRef<THREE.MeshLambertMaterial | null>(null);
+  const clashMarkerMatRef = useRef<THREE.MeshBasicMaterial | null>(null);
   const sectionHelperRef = useRef<THREE.Box3Helper | null>(null);
   const sectionFaceHighlightRef = useRef<THREE.Mesh | null>(null);
   const clipPlanesRef = useRef<THREE.Plane[]>([]);
@@ -398,7 +422,7 @@ export default function TrackAViewport({
       };
 
       if (ud.isBatched && ud.elementRanges && hit.faceIndex != null) {
-        const match = findElementRangeByFaceIndex(ud.elementRanges, hit.faceIndex);
+        const match = findElementRangeByFaceIndex(hit.object.userData.pickRanges ?? ud.elementRanges, hit.faceIndex);
         if (match) {
           const center = new THREE.Vector3(match.center.x, match.center.y, match.center.z);
           selectedMeshCenterRef.current = center.clone();
@@ -1142,6 +1166,14 @@ export default function TrackAViewport({
     });
     clashSideBMatRef.current = clashSideBMat;
 
+    const clashMarkerMat = new THREE.MeshBasicMaterial({
+      color: 0xf59e0b,
+      depthTest: false,
+      transparent: true,
+      opacity: 0.92,
+    });
+    clashMarkerMatRef.current = clashMarkerMat;
+
     setElementIndex([]);
     needsRenderRef.current = true;
 
@@ -1266,6 +1298,7 @@ export default function TrackAViewport({
       highlightMat.dispose();
       clashSideAMat.dispose();
       clashSideBMat.dispose();
+      clashMarkerMat.dispose();
       if (sectionFaceHighlightRef.current) {
         scene.remove(sectionFaceHighlightRef.current);
         sectionFaceHighlightRef.current.geometry.dispose();
@@ -1276,6 +1309,7 @@ export default function TrackAViewport({
       highlightMatRef.current = null;
       clashSideAMatRef.current = null;
       clashSideBMatRef.current = null;
+      clashMarkerMatRef.current = null;
       highlightGroupRef.current = null;
       dom.removeEventListener("pointerdown", onPointerDownCapture, { capture: true });
       dom.removeEventListener("mousedown", onMouseDownBlockMiddle);
@@ -1522,6 +1556,10 @@ export default function TrackAViewport({
         }
       }
 
+      if (activeClashHighlight?.row.pointMeters) {
+        const center=toScenePoint(activeClashHighlight.row.pointMeters,originOffset);
+        cx=center.x;cy=center.y;cz=center.z;fittedBox=null;
+      }
       const rawBaseBox =
         fittedBox ??
         new THREE.Box3(
@@ -1620,7 +1658,7 @@ export default function TrackAViewport({
       s.add(eid);
     }
 
-    const hasIsolateTarget = isolateOn && (targetRefIds.size > 0 || Boolean(pickedElement));
+    const hasIsolateTarget = !activeClashHighlight && isolateOn && (targetRefIds.size > 0 || Boolean(pickedElement));
     const shouldRenderHighlight =
       Boolean(pickedElement) || (targetRefIds.size > 0 && (highlightClashOn || hasIsolateTarget));
 
@@ -1649,6 +1687,7 @@ export default function TrackAViewport({
       highlightGroup.add(ovMesh);
     };
 
+    const allLoadedModelNames = federatedModels.map((m) => m.name);
     modelsRoot.traverse((obj) => {
       if (!(obj instanceof THREE.Mesh)) return;
       const ud = obj.userData as {
@@ -1666,9 +1705,31 @@ export default function TrackAViewport({
 
       if (ud.isBatched && ud.origIndices && ud.elementRanges) {
         const hiddenForModel = hiddenByModel.get(ud.modelId || "") ?? new Set<number>();
+        const sideIds = [new Set<number>(),new Set<number>()];
+        if(activeClashHighlight){
+          const {row,showItem1,showItem2,hideOther}=activeClashHighlight;
+          const modelName=federatedModels.find(m=>m.id===ud.modelId)?.name ?? "";
+          const members=activeClashHighlight.members ?? [row];
+          const sideKeys=[new Set<string>(),new Set<string>()], sideElements=[new Set<string>(),new Set<string>()];
+          for(const member of members)member.sides.slice(0,2).forEach((s,i)=>{
+            sideKeys[i].add(s.key);
+            if(s.elementId && clashModelMatches(s.model,modelName,allLoadedModelNames))sideElements[i].add(String(s.elementId));
+          });
+          for(const r of ud.elementRanges){
+            const key=makeElementKey(ud.modelId,r.expressId) ?? "";
+            const revId=r.revitElementId?.trim() || /:(\d+)$/.exec(r.name)?.[1] || String(r.expressId);
+            const index=sideKeys.findIndex((keys,i)=>keys.has(key)||sideElements[i].has(revId)||sideElements[i].has(String(r.expressId)));
+            if(index>=0 && index<2) sideIds[index].add(r.expressId);
+            if((index===0 && !showItem1)||(index===1 && !showItem2)||(index<0 && hideOther))hiddenForModel.add(r.expressId);
+          }
+        }
         const hiddenKey = hiddenForModel.size === 0 ? "" : Array.from(hiddenForModel).sort((a, b) => a - b).join(",");
         if (ud.lastHiddenKey !== hiddenKey) {
           ud.lastHiddenKey = hiddenKey;
+          let offset=0;
+          obj.userData.pickRanges=hiddenForModel.size ? ud.elementRanges.filter(r=>!hiddenForModel.has(r.expressId)).map(r=>{
+            const visible={...r,indexStart:offset};offset+=r.indexCount;return visible;
+          }) : ud.elementRanges;
           const filtered = buildFilteredIndices(ud.origIndices, ud.elementRanges, hiddenForModel);
           obj.geometry.setIndex(new THREE.BufferAttribute(filtered, 1));
         }
@@ -1684,6 +1745,12 @@ export default function TrackAViewport({
         obj.material =
           hasIsolateTarget && isolateMode === "dim" && ghostMat ? ghostMat : origMat ?? obj.material;
 
+        if(activeClashHighlight){
+          if(activeClashHighlight.dimOther && ghostMat) obj.material=ghostMat;
+          if(baseVisible && clashSideAMat && activeClashHighlight.showItem1) addOverlayForIds(obj.geometry,ud.origIndices,ud.elementRanges,sideIds[0],clashSideAMat);
+          if(baseVisible && clashSideBMat && activeClashHighlight.showItem2) addOverlayForIds(obj.geometry,ud.origIndices,ud.elementRanges,sideIds[1],clashSideBMat);
+          return;
+        }
         // Render lightweight standalone highlight overlay for picked element and Side A (Red) / Side B (Green) clash pairs
         if (baseVisible && highlightGroup && shouldRenderHighlight) {
           const pickedIds = new Set<number>();
@@ -1749,6 +1816,13 @@ export default function TrackAViewport({
         obj.material = origMat;
       }
     });
+    if (activeClashHighlight?.row.pointMeters && highlightGroup && clashMarkerMatRef.current) {
+      const cpt = toScenePoint(activeClashHighlight.row.pointMeters, originOffset);
+      const sphere = new THREE.Mesh(new THREE.SphereGeometry(0.16, 16, 12), clashMarkerMatRef.current);
+      sphere.position.set(cpt.x, cpt.y, cpt.z);
+      sphere.renderOrder = 5;
+      highlightGroup.add(sphere);
+    }
     requestRender();
     syncLiveSectionBoxPlanes(
       sectionBaseBoxRef.current,
@@ -1758,6 +1832,7 @@ export default function TrackAViewport({
   }, [
     federatedModels,
     hiddenElementKeys,
+    activeClashHighlight,
     sectionBoxOn,
     sectionBoxMode,
     sectionBoxAnchor,
@@ -2768,6 +2843,80 @@ export default function TrackAViewport({
     URL.revokeObjectURL(url);
   };
 
+  const getLoadedBatchesForClash = () => {
+    const batches:ClashBatch[]=[];
+    modelsRootRef.current?.traverse(obj=>{
+      if(!(obj instanceof THREE.Mesh) || !obj.userData.isBatched) return;
+      const u=obj.userData;
+      const model=federatedModels.find(m=>m.id===u.modelId);
+      if(model?.visible===false)return;
+      batches.push({modelId:u.modelId, modelName:model?.name || u.modelId,discipline:model?.discipline || u.discipline,
+        elementRanges:u.elementRanges,indices:u.origIndices,positions:obj.geometry.getAttribute("position").array as Float32Array});
+    });
+    return {batches,origin:originOffset,anchor:{...sceneAnchorRef.current},storeys:ifcStoreys,grids:ifcGridAxes};
+  };
+  const focusClashPoint = (p:Point)=>{
+    const cam=cameraRef.current,ctrl=controlsRef.current,renderer=rendererRef.current,container=mountRef.current;
+    if(!cam || !ctrl)return;
+    if(renderer && container && container.clientWidth>0 && container.clientHeight>0){
+      cam.aspect=container.clientWidth/container.clientHeight;
+      cam.updateProjectionMatrix();
+      renderer.setSize(container.clientWidth,container.clientHeight);
+    }
+    const target=toScenePoint(p,originOffset);
+    cameraAnimRef.current=null;
+    ctrl.target.set(target.x,target.y,target.z);
+    const pose=clashViewpoint(p);
+    const eye=toScenePoint({x:pose.posX,y:pose.posY,z:pose.posZ},originOffset);
+    const delta=new THREE.Vector3(eye.x-target.x,eye.y-target.y,eye.z-target.z);
+    if(delta.lengthSq()>0.01) delta.setLength(3.6);
+    cam.position.set(target.x+delta.x,target.y+delta.y,target.z+delta.z);
+    ctrl.update();requestRender();
+  };
+  const focusClashPointRef = useRef(focusClashPoint);
+  focusClashPointRef.current = focusClashPoint;
+  useEffect(() => {
+    const pt = activeClashHighlight?.row.pointMeters;
+    if (!isActive || !pt) return;
+    focusClashPointRef.current(pt);
+    const raf = requestAnimationFrame(() => focusClashPointRef.current(pt));
+    return () => cancelAnimationFrame(raf);
+  }, [
+    isActive,
+    activeClashHighlight?.row.id,
+    activeClashHighlight?.row.pointMeters?.x,
+    activeClashHighlight?.row.pointMeters?.y,
+    activeClashHighlight?.row.pointMeters?.z,
+    originOffset,
+    sceneAnchorVersion,
+  ]);
+  const captureCurrentViewportDataUrl=()=>{
+    const cam=cameraRef.current,renderer=rendererRef.current,scene=sceneRef.current;
+    if(!cam || !renderer || !scene || !renderer.domElement.clientWidth || renderer.getContext().isContextLost())throw new Error("3D viewport unavailable");
+    renderer.render(scene,cam);
+    const canvas=renderer.domElement;
+    const ratio=Math.min(1,1280/Math.max(canvas.width,canvas.height));
+    let surface=canvas;
+    if(ratio<1) {
+      surface=document.createElement("canvas");surface.width=Math.max(1,Math.round(canvas.width*ratio));surface.height=Math.max(1,Math.round(canvas.height*ratio));
+      const context=surface.getContext("2d");
+      if(!context)throw new Error("Snapshot canvas unavailable");
+      context.drawImage(canvas,0,0,surface.width,surface.height);
+    }
+    const image=surface.toDataURL("image/jpeg",.82);
+    if(!image.startsWith("data:image/jpeg;base64,") || image.length<64)throw new Error("Before snapshot unavailable");
+    const pos=fromScenePoint(cam.position,originOffset);
+    const direction=(v:THREE.Vector3)=>{const end=fromScenePoint(cam.position.clone().add(v),originOffset);return {x:end.x-pos.x,y:end.y-pos.y,z:end.z-pos.z};};
+    const dir=direction(cam.getWorldDirection(new THREE.Vector3())),up=direction(new THREE.Vector3(0,1,0).applyQuaternion(cam.quaternion));
+    const box=activeSectionBoxRef.current;
+    const bounds=new THREE.Box3();
+    if(box)for(const x of [box.min.x,box.max.x])for(const y of [box.min.y,box.max.y])for(const z of [box.min.z,box.max.z]){
+      const v=fromScenePoint({x,y,z},originOffset);bounds.expandByPoint(new THREE.Vector3(v.x,v.y,v.z));
+    }
+    return {image,cameraPose:{isPerspective:true,fov:cam.fov,posX:pos.x,posY:pos.y,posZ:pos.z,dirX:dir.x,dirY:dir.y,dirZ:dir.z,
+      upX:up.x,upY:up.y,upZ:up.z,sectionBox:box?{minX:bounds.min.x,minY:bounds.min.y,minZ:bounds.min.z,maxX:bounds.max.x,maxY:bounds.max.y,maxZ:bounds.max.z}:undefined}};
+  };
+  React.useImperativeHandle(clashApiRef,()=>({getLoadedBatchesForClash,focusClashPoint,captureCurrentViewportDataUrl}));
   const handleCanvasClick = (e: React.MouseEvent<HTMLDivElement>) => {
     if (e.button !== 0) return;
 
@@ -2788,6 +2937,21 @@ export default function TrackAViewport({
       return;
     }
 
+    if (placing && onPinDraft) {
+      if (!hit.object.userData.isBatched && hit.object.userData.expressId==null)return;
+      const picked=selectHitObject(hit).element;
+      if(!picked)return;
+      try {
+        const point=fromScenePoint(hit.point,originOffset);
+        const {level,gridLocation}=spatialLocation(point,ifcStoreys,ifcGridAxes);
+        const elementId=Number(picked.revitElementId)||picked.expressId;
+        const model=federatedModels.find(m=>m.id===picked.modelId)?.name ?? picked.modelId;
+        onPinDraft(newSpatialIssue(point,captureCurrentViewportDataUrl(),{title:picked.name || "3D Pin",level,location:gridLocation,sourceType:"Manual",
+          sourceReference:"manual:pin:"+makeElementKey(picked.modelId,picked.expressId),elementRefs:[{role:"Primary",model,elementId}]}));
+        setPinPlacementActive(false);setHoverPin(null);
+      }catch(err){setPinError(String(err));}
+      return;
+    }
     if (measureOn && measureGroupRef.current) {
       const pt = hit.point.clone();
       const nextPts = measurePts.length >= 2 ? [pt] : [...measurePts, pt];
@@ -2869,6 +3033,8 @@ export default function TrackAViewport({
             <Box className="h-4 w-4 text-bim-brand" strokeWidth={2} />
             <span>{isTH ? "โมเดล 3D" : "3D View"}</span>
           </span>
+          {onPinDraft && !isReadOnly && <ClashButton lang={lang} label={["+ Pin Issue","+ ปักหมุดประเด็น"]} description={["Pick a model surface for the Before snapshot.","เลือกผิวชิ้นงานเพื่อบันทึกภาพก่อนแก้ไข"]} active={placing} onClick={()=>{setPinError("");setPinPlacementActive(!placing);}}><MapPin size={14}/></ClashButton>}
+          {onClashToggle && !isReadOnly && <ClashButton lang={lang} label={["Clash Detection","ตรวจ Clash"]} description={["Inspect test definitions and clash reports.","ตรวจชุดทดสอบและรายงานการชน"]} active={clashOpen} onClick={onClashToggle}><Layers size={14}/></ClashButton>}
           {loadingMsg && (
             <span className="rounded-full bg-bim-brandSoft px-2 py-0.5 text-[10px] font-bold text-bim-brandDark">
               {loadingMsg}
@@ -3389,10 +3555,30 @@ export default function TrackAViewport({
         <div
           ref={mountRef}
           onClick={handleCanvasClick}
-          className={`h-full w-full ${measureOn ? "cursor-crosshair" : "cursor-default"}`}
+          onContextMenuCapture={e=>{if(placing){e.preventDefault();e.stopPropagation();setPinPlacementActive(false);setHoverPin(null);}}}
+          onPointerMove={placing ? e=>{const h=raycastSurfaceAtClient(e.clientX,e.clientY);setHoverPin(h?fromScenePoint(h.point,originOffset):null);if(h)selectHitObject(h);else setPickedElement(null);} : undefined}
+          className={`h-full w-full ${placing || measureOn ? "cursor-crosshair" : "cursor-default"}`}
         />
 
-        {pinnedIssues.map((iss) => {
+        {placing && <div className="pointer-events-none absolute left-2 top-2 rounded bg-white/90 p-2 text-xs">{isTH?"คลิกผิวโมเดลเพื่อวางหมุด · Esc หรือคลิกขวาเพื่อยกเลิก":"Click a surface to place a pin · Esc or right-click to cancel"} {hoverPin && Object.values(hoverPin).map(n=>n.toFixed(3)).join(", ")}</div>}
+        {pinError && <p role="alert" className="absolute bottom-1 bg-white">{pinError}</p>}
+        {activeClashHighlight && (
+          <div className="pointer-events-none absolute bottom-3 left-3 z-30 inline-flex flex-wrap items-center gap-2.5 rounded-full border border-bim-lineStrong bg-white/90 px-3 py-1 text-[11px] font-bold text-bim-ink shadow-sm backdrop-blur-md">
+            <span className="inline-flex items-center gap-1">
+              <span className="h-2.5 w-2.5 rounded-full bg-[#DC2626]" />
+              <span>Side A</span>
+            </span>
+            <span className="inline-flex items-center gap-1">
+              <span className="h-2.5 w-2.5 rounded-full bg-[#16A34A]" />
+              <span>Side B</span>
+            </span>
+            <span className="text-slate-300">|</span>
+            <span className="font-mono text-slate-800">
+              {activeClashHighlight.row.gridLocation || "—"} : {activeClashHighlight.row.level || "—"}
+            </span>
+          </div>
+        )}
+        {!activeClashHighlight && pinnedIssues.map((iss) => {
           const isSel = iss.id === selectedIssue?.id;
           const bg = PIN_COLOR_HEX[iss.status] ?? "#0F6CBD";
           return (
@@ -3413,6 +3599,7 @@ export default function TrackAViewport({
                 top: 0,
                 display: "none",
                 backgroundColor: bg,
+                pointerEvents: placing ? "none" : undefined,
               }}
               className={`absolute z-10 rounded-full border-2 border-white px-1.5 py-0.5 text-[10px] font-bold text-white shadow ${
                 isSel ? "ring-2 ring-bim-brand ring-offset-1" : "opacity-90 hover:opacity-100"
@@ -3634,7 +3821,7 @@ export default function TrackAViewport({
           </div>
         )}
 
-        {highlightClashOn && (selectedIssue?.elementRefs?.length ?? 0) > 0 && (
+        {!activeClashHighlight && highlightClashOn && (selectedIssue?.elementRefs?.length ?? 0) > 0 && (
           <div className="pointer-events-none absolute bottom-3 left-3 z-20 inline-flex items-center gap-3 rounded-full border border-bim-lineStrong bg-white/85 px-3 py-1 text-[10.5px] font-bold text-bim-ink shadow-sm backdrop-blur-md">
             <span className="inline-flex items-center gap-1.5">
               <span className="h-2 w-2 rounded-full bg-[#DC2626]" />
@@ -3893,7 +4080,16 @@ export default function TrackAViewport({
       {/* Bottom Element Lookup & Coordinate Readout */}
       <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-t border-bim-line bg-bim-surfaceAlt px-3 py-1.5 text-[11px] text-bim-ink2">
         <div>
-          {matchedIndexEntry ? (
+          {activeClashHighlight ? (
+            <span className="font-mono">
+              <b>{activeClashHighlight.row.name}</b>
+              {activeClashHighlight.row.sides[0]?.elementId ? ` · A #${activeClashHighlight.row.sides[0].elementId}` : ""}
+              {activeClashHighlight.row.sides[1]?.elementId ? ` vs B #${activeClashHighlight.row.sides[1].elementId}` : ""}
+              {activeClashHighlight.row.penetrationMeters != null
+                ? ` · ${(activeClashHighlight.row.penetrationMeters * 1000).toFixed(1)} mm`
+                : ""}
+            </span>
+          ) : matchedIndexEntry ? (
             <>
               🧱 <b>{matchedIndexEntry.ifcType}</b> · Revit <code>#{matchedIndexEntry.revitElementId ?? matchedIndexEntry.expressId}</code>
               {matchedIndexEntry.name ? ` · ${matchedIndexEntry.name}` : ""}
@@ -3905,9 +4101,11 @@ export default function TrackAViewport({
           )}
         </div>
         <div className="font-mono text-[10.5px]">
-          {selectedIssue?.pinMetersX != null
-            ? `BIM Z-Up (${selectedIssue.pinMetersX.toFixed(2)}, ${(selectedIssue.pinMetersY ?? 0).toFixed(2)}, ${(selectedIssue.pinMetersZ ?? 0).toFixed(2)}m) · `
-            : ""}
+          {activeClashHighlight?.row.pointMeters
+            ? `Clash Z-Up (${activeClashHighlight.row.pointMeters.x.toFixed(2)}, ${activeClashHighlight.row.pointMeters.y.toFixed(2)}, ${activeClashHighlight.row.pointMeters.z.toFixed(2)}m) · `
+            : selectedIssue?.pinMetersX != null
+              ? `BIM Z-Up (${selectedIssue.pinMetersX.toFixed(2)}, ${(selectedIssue.pinMetersY ?? 0).toFixed(2)}, ${(selectedIssue.pinMetersZ ?? 0).toFixed(2)}m) · `
+              : ""}
           Navisworks: Mid/Right-Drag=Pan · Shift+Mid/Right-Drag=Orbit · Right-Click=Menu · Wheel=Zoom · Dbl-Mid/Home=Fit · WASD/QE=Walk
         </div>
       </div>

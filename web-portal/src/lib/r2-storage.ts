@@ -85,6 +85,31 @@ export function isValidBimsyncR2Key(
   return rest.length > ".bimsync".length && !rest.includes("/");
 }
 
+export function buildClashReportR2Key(
+  projectId: string,
+  buildingId: string,
+  reportId: string,
+  fileName: string
+): string {
+  const p = sanitizeR2Segment(projectId, "project");
+  const b = sanitizeR2Segment(buildingId, "building");
+  const r = sanitizeR2Segment(reportId, `rep-${Date.now()}`);
+  const f = sanitizeR2Segment(fileName, "clash-report.zip");
+  return `clash-reports/${p}/${b}/${r}-${f}`.slice(0, 512);
+}
+
+export function isValidClashReportR2Key(
+  storageKey: string,
+  projectId: string,
+  buildingId: string,
+  reportId: string,
+  fileName: string
+): boolean {
+  const clean = (storageKey || "").trim();
+  if (!clean || clean.includes("..") || clean.includes("\\")) return false;
+  return clean === buildClashReportR2Key(projectId, buildingId, reportId, fileName);
+}
+
 export function isValidModelR2Key(
   storageKey: string,
   projectId: string,
@@ -97,7 +122,7 @@ export function isValidModelR2Key(
 }
 
 export interface UploadReceiptPayload {
-  scope: "bimsync" | "model";
+  scope: "bimsync" | "model" | "clash_report";
   projectId: string;
   buildingId: string;
   storageKey: string;
@@ -117,7 +142,7 @@ function getReceiptSigningSecret(secretOverride?: string): string {
 }
 
 function canonicalReceiptString(p: {
-  scope: "bimsync" | "model";
+  scope: "bimsync" | "model" | "clash_report";
   projectId: string;
   buildingId: string;
   storageKey: string;
@@ -162,7 +187,7 @@ export function signUploadReceipt(
 export function verifyUploadReceipt(
   receipt: string,
   expected: {
-    scope: "bimsync" | "model";
+    scope: "bimsync" | "model" | "clash_report";
     projectId: string;
     buildingId: string;
     storageKey: string;

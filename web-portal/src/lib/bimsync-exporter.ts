@@ -1,5 +1,6 @@
 import JSZip from "jszip";
-import type { BimIssueModel, SyncImportSummary, TeamMemberModel } from "./types";
+import { desktopSourceReference } from "./clash-dedup";
+import type { BimIssueModel, DeletedSourceTombstone, SyncImportSummary, TeamMemberModel } from "./types";
 
 function escXml(raw: unknown): string {
   return String(raw ?? "")
@@ -86,7 +87,7 @@ export async function exportBimsyncArchive(
   issues: BimIssueModel[],
   summary: Partial<SyncImportSummary> = {},
   teamMembers: TeamMemberModel[] = [],
-  options: { isDelta?: boolean; deletedIssueIds?: string[] } = {},
+  options: { isDelta?: boolean; deletedIssueIds?: string[]; deletedSourceTombstones?: DeletedSourceTombstone[] } = {},
 ): Promise<Uint8Array> {
   const zip = new JSZip();
   const nowUtc = new Date().toISOString();
@@ -131,7 +132,10 @@ export async function exportBimsyncArchive(
     lines.push(`      <IsPublished>${iss.isPublished ? "true" : "false"}</IsPublished>`);
     lines.push(`      <CoordinateMode>${escXml(iss.coordinateMode)}</CoordinateMode>`);
 
-    if (iss.pinMetersX != null) lines.push(`      <PinMetersX>${iss.pinMetersX}</PinMetersX>`);
+    for (const [tag, value] of Object.entries({ SourceType: iss.sourceType, SourceReference: desktopSourceReference(iss.sourceReference), ClashTestName: iss.clashTestName, IssueType: iss.issueType })) {
+      if (value) lines.push(`      <${tag}>${escXml(value)}</${tag}>`);
+    }
+    if (iss.pinMetersX != null) lines.push("      <PinUnit>Meters</PinUnit>", `      <PinMetersX>${iss.pinMetersX}</PinMetersX>`);
     if (iss.pinMetersY != null) lines.push(`      <PinMetersY>${iss.pinMetersY}</PinMetersY>`);
     if (iss.pinMetersZ != null) lines.push(`      <PinMetersZ>${iss.pinMetersZ}</PinMetersZ>`);
 
@@ -169,7 +173,7 @@ export async function exportBimsyncArchive(
         const decoded = dataUrlToBinary(im.dataUrl);
         if (!decoded) continue;
         const imgGuid = ensureGuid(im.id, `img-${issueGuid}`);
-        const relPath = `images/${issueGuid}/${imgGuid}.png`;
+        const relPath = decoded.ext === "jpg" ? `media/${issueGuid}/${imgGuid}.jpg` : `images/${issueGuid}/${imgGuid}.png`;
         zip.file(relPath, decoded.bytes);
         imageTags.push(
           `        <Image id="${escXml(imgGuid)}" path="${escXml(relPath)}" createdAtUtc="${escXml(im.createdAtUtc || nowUtc)}" order="${escXml(im.displayOrder)}" role="${escXml(im.imageRole)}" />`
@@ -262,10 +266,14 @@ export async function exportBimsyncArchive(
   }
 
   lines.push(`  </Issues>`);
-  if (options.deletedIssueIds?.length) {
+  const sources = new Map((options.deletedSourceTombstones ?? summary.deletedSourceTombstones ?? []).map(t => [t.issueId, t]));
+  const deletedIds = new Set([...(options.deletedIssueIds ?? []), ...sources.keys()]);
+  if (deletedIds.size) {
     lines.push("  <Tombstones>");
-    for (const id of options.deletedIssueIds) {
-      lines.push(`    <DeletedIssue id="${escXml(ensureGuid(id, "issue"))}" deletedAtUtc="${nowUtc}" />`);
+    for (const id of deletedIds) {
+      const t = sources.get(id);
+      const metadata = t ? ` sourceType="${escXml(t.sourceType)}" sourceReference="${escXml(desktopSourceReference(t.sourceReference))}" deletedBy="${escXml(t.deletedBy)}"` : "";
+      lines.push(`    <DeletedIssue id="${escXml(ensureGuid(id, "issue"))}" deletedAtUtc="${escXml(t?.deletedAtUtc || nowUtc)}"${metadata} />`);
     }
     lines.push("  </Tombstones>");
   }

@@ -151,7 +151,7 @@ export function RichTooltip({
               </div>
             )}
           </div>,
-          document.body
+          triggerRef.current?.closest("dialog[open]") ?? document.body
         )}
     </div>
   );

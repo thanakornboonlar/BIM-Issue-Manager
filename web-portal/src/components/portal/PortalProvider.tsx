@@ -1,4 +1,5 @@
 "use client";
+import { mergeSourceHistory } from "@/lib/issue-snapshot-merge";
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { DEFAULT_ORIGIN_OFFSET } from "@/lib/coord-3d";
@@ -799,7 +800,7 @@ function usePortalState(supabaseReady: boolean) {
                     : {
                       ...b,
                       issues: nextIssues,
-                      lastSync: result.summary,
+                      lastSync: mergeSourceHistory(b.lastSync,b.issues,result),
                       isImportedCoordinateMode: b.rooms.length === 0,
                     }
                 ),
@@ -883,7 +884,7 @@ function usePortalState(supabaseReady: boolean) {
                   : {
                     ...b,
                     issues: nextIssues,
-                    lastSync: reparsed.summary,
+                    lastSync: mergeSourceHistory(b.lastSync,b.issues,reparsed),
                     isImportedCoordinateMode: b.rooms.length === 0,
                   }
               ),
@@ -984,6 +985,7 @@ function usePortalState(supabaseReady: boolean) {
         onProgress?: (p: CloudUploadProgress) => void;
         throwOnError?: boolean;
         changedIssueId?: string;
+        changedIssueIds?: string[];
         includeExistingImages?: boolean;
         deletedIssueIds?: string[];
       }
@@ -991,16 +993,18 @@ function usePortalState(supabaseReady: boolean) {
       const p = projOverride ?? activeProject;
       const b = bldOverride ?? activeBuilding;
       if (!p || !b || effectiveReadOnly) return;
-      const editedIssue = b.issues.find((issue) => issue.id === options?.changedIssueId);
-      const isDelta = Boolean(editedIssue && issueRevisionsRef.current.has(b.id));
+      const requested = new Set(options?.changedIssueIds ?? [options?.changedIssueId]);
+      const editedIssues = b.issues.filter(issue => requested.has(issue.id));
+      const isDelta = editedIssues.length > 0 && (Boolean(options?.changedIssueIds) || issueRevisionsRef.current.has(b.id));
       const stagedImport = isDelta ? undefined : stagedIssueImportsRef.current.get(b.id);
-      let mutation: { issue: BimIssueModel; previous?: BimIssueModel } | undefined;
-      if (editedIssue) {
+      const mutations: { issue: BimIssueModel; previous?: BimIssueModel }[] = [];
+      for (const editedIssue of editedIssues) {
         const pending = pendingIssueEditsRef.current.get(b.id) ?? new Map();
-        mutation = {
+        const mutation = {
           issue: editedIssue, previous: pending.get(editedIssue.id)?.previous ??
             activeBuilding?.issues.find((issue) => issue.id === editedIssue.id)
         };
+        mutations.push(mutation);
         pending.set(editedIssue.id, mutation);
         pendingIssueEditsRef.current.set(b.id, pending);
       }
@@ -1013,17 +1017,18 @@ function usePortalState(supabaseReady: boolean) {
       setSyncError("");
       let accepted = false;
       try {
-        const issuesToExport = editedIssue && isDelta
+        const issuesToExport = isDelta
           ? (options?.includeExistingImages
-            ? await hydrateIssueMediaDataUrls([editedIssue], { imagesOnly: true })
-            : [editedIssue])
+            ? await hydrateIssueMediaDataUrls(editedIssues, { imagesOnly: true })
+            : editedIssues)
           : await hydrateIssueMediaDataUrls(b.issues);
         const bytes = await (await import('@/lib/bimsync-exporter')).exportBimsyncArchive(
           issuesToExport,
-          b.lastSync ?? { sourceModelName: `${p.projectCode}_${b.buildingCode}`, sourceHostApp: "BIMUnifiedWebPortal" },
+          { ...b.lastSync, packageId: crypto.randomUUID(), sourceModelName: b.lastSync?.sourceModelName || `${p.projectCode}_${b.buildingCode}`, sourceHostApp: "BIMUnifiedWebPortal" },
           p.teamMembers,
           { isDelta, deletedIssueIds: Array.from(new Set([...(stagedImport?.deletedIds ?? []), ...(options?.deletedIssueIds ?? [])])) }
         );
+        const mediaImageCount = issuesToExport.reduce((n,issue)=>n+issue.images.filter(im=>im.dataUrl).length,0);
         const afterCount = issuesToExport.reduce(
           (sum, iss) => sum + iss.images.filter((im) => im.imageRole === "After" && im.dataUrl).length,
           0
@@ -1038,8 +1043,10 @@ function usePortalState(supabaseReady: boolean) {
         const recordSuccessfulPush = (finalPkgId?: string) => {
           accepted = true;
           acceptedIssuePushesRef.current.set(b.id, {});
-          const newer = editedIssue && pendingIssueEditsRef.current.get(b.id)?.get(editedIssue.id);
-          if (newer && newer !== mutation) newer.previous = editedIssue;
+          for (const mutation of mutations) {
+            const newer = pendingIssueEditsRef.current.get(b.id)?.get(mutation.issue.id);
+            if (newer && newer !== mutation) newer.previous = mutation.issue;
+          }
           const nowPushUtc = new Date().toISOString();
           if (finalPkgId) {
             seenCloudPackageIdsRef.current.add(finalPkgId);
@@ -1136,7 +1143,7 @@ function usePortalState(supabaseReady: boolean) {
                     sourceModelName: pushedModelName,
                     actor: authUser?.displayName || "Web Modeler",
                     issueCount: issuesToExport.length,
-                    afterCount,
+                    afterCount, mediaImageCount,
                     summary:
                       summaryOverride ||
                       `Web Portal update (${b.issues.length} issue(s)) by ${authUser?.displayName || "Web Modeler"}`,
@@ -1225,7 +1232,7 @@ function usePortalState(supabaseReady: boolean) {
               sourceModelName: pushedModelName,
               actor: authUser?.displayName || "Web Modeler",
               issueCount: issuesToExport.length,
-              afterCount,
+              afterCount, mediaImageCount,
               summary:
                 summaryOverride ||
                 `Web Portal update (${b.issues.length} issue(s)) by ${authUser?.displayName || "Web Modeler"}`,
@@ -1263,14 +1270,15 @@ function usePortalState(supabaseReady: boolean) {
           throw err instanceof Error ? err : new Error(msg);
         }
       } finally {
-        if (editedIssue && !accepted && mutation) {
+        for (const mutation of accepted ? [] : mutations) {
+          const editedIssue = mutation.issue;
           const pending = pendingIssueEditsRef.current.get(b.id);
           if (discardFailedIssueEdit(pending, editedIssue.id, mutation)) {
             issueRevisionsRef.current.delete(b.id);
             const previous = mutation.previous;
-            if (previous) updateBuilding(p.id, b.id, (current) => ({
+            updateBuilding(p.id, b.id, (current) => ({
               ...current,
-              issues: current.issues.map((issue) => issue === editedIssue ? previous : issue),
+              issues: current.issues.flatMap(issue => issue !== editedIssue ? [issue] : previous ? [previous] : []),
             }));
           }
         }
@@ -1369,6 +1377,11 @@ function usePortalState(supabaseReady: boolean) {
             pending?.delete(issue.id);
             return issue;
           });
+          const projectedIds = new Set(issueRows.map(issue => issue.id));
+          for (const edit of pending?.values() ?? []) {
+            if (snapshot.lastSync?.deletedSourceTombstones?.some(t=>t.issueId===edit.issue.id)) pending?.delete(edit.issue.id);
+            else if (!edit.previous && !projectedIds.has(edit.issue.id)) issueRows.push(edit.issue);
+          }
           if (!stagedAtFetch || latestStage) {
             issueRevisionsRef.current.set(b.id, { revision: snapshot.revision, mediaExpiresAtUtc: snapshot.mediaExpiresAtUtc });
           }
@@ -1575,6 +1588,7 @@ function usePortalState(supabaseReady: boolean) {
           const pastTombstones = legacyIssueTombstonesRef.current.get(b.id) ?? new Set<string>();
           const tombstones = new Set(pastTombstones);
           for (const { parsed } of parsedPackages) {
+            computedLatestSync = mergeSourceHistory(computedLatestSync,computedMergedIssues,parsed);
             if (parsed.issues.length > 0 || parsed.deletedIssueIds.length > 0) {
               parsed.deletedIssueIds.forEach((id) => tombstones.add(id));
               computedMergedIssues = mergeProjectedIssues(
@@ -1586,7 +1600,7 @@ function usePortalState(supabaseReady: boolean) {
             if (parsed.teamMembers.length > 0) {
               computedTeamMembers = parsed.teamMembers;
             }
-            computedLatestSync = parsed.summary;
+
           }
           legacyIssueTombstonesRef.current.set(b.id, tombstones);
 
@@ -1611,6 +1625,7 @@ function usePortalState(supabaseReady: boolean) {
                 let latestSummary = bld.lastSync;
                 const replayTombstones = new Set(pastTombstones);
                 for (const { parsed } of parsedPackages) {
+                  latestSummary = mergeSourceHistory(latestSummary,mergedIssues,parsed);
                   if (parsed.issues.length > 0 || parsed.deletedIssueIds.length > 0) {
                     parsed.deletedIssueIds.forEach((id) => replayTombstones.add(id));
                     mergedIssues = mergeProjectedIssues(
@@ -1622,7 +1637,7 @@ function usePortalState(supabaseReady: boolean) {
                   if (parsed.teamMembers.length > 0) {
                     nextTeamMembers = parsed.teamMembers;
                   }
-                  latestSummary = parsed.summary;
+
                 }
                 const updatedSummary = computeBuildingIssueSummary(mergedIssues, {
                   lastPackageId:

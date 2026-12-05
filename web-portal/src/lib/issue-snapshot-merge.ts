@@ -1,3 +1,15 @@
+import type { DeletedSourceTombstone, SyncImportSummary } from "./types";
+import type { ParsedBimsyncPackage } from "./bimsync-parser";
+
+export function mergeSourceHistory(previous: SyncImportSummary | null, issues: { id:string; sourceType?:DeletedSourceTombstone["sourceType"]; sourceReference?:string }[], parsed: ParsedBimsyncPackage) {
+  const history=new Map(previous?.deletedSourceTombstones?.map(t=>[t.issueId,t]));
+  const deleted=new Set(parsed.deletedIssueIds.map(id=>id.toLowerCase()));
+  const details=new Map(parsed.deletionDetails?.map(t=>[t.issueId.toLowerCase(),t]));
+  for(const issue of issues) if(deleted.has(issue.id.toLowerCase()) && issue.sourceType && issue.sourceReference)
+    history.set(issue.id,{issueId:issue.id,sourceType:issue.sourceType,sourceReference:issue.sourceReference,deletedAtUtc:"",...details.get(issue.id.toLowerCase())});
+  for(const t of parsed.deletedSourceTombstones ?? []) history.set(t.issueId,t);
+  return { ...parsed.summary, deletedSourceTombstones:Array.from(history.values()) };
+}
 import type { BimIssueModel, IssueMediaReference } from "./types";
 
 export function discardFailedIssueEdit<T>(pending: Map<string, T> | undefined, issueId: string, failed: T): boolean {

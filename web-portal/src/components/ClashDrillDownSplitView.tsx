@@ -1,0 +1,578 @@
+"use client";
+import { useCallback, useMemo, useState } from "react";
+import { ArrowLeft, FileDown, MoreHorizontal, Play } from "lucide-react";
+import { clashReference } from "@/lib/clash-dedup";
+import { groupClashes, type GroupMode } from "@/lib/clash-geometry";
+import { clashStatuses, type ClashReportGroup, type ClashResult, type ClashTest } from "@/lib/clash-xml-parser";
+import { ensureGuid } from "@/lib/bimsync-exporter";
+import type { BimIssueModel, DeletedSourceTombstone } from "@/lib/types";
+import type { ClashHighlight } from "@/lib/clash-workspace";
+import { ClashButton, ClashTip, tr, type Language, type Label } from "./ClashControls";
+import { ClashContextMenu, type ClashAction } from "./ClashContextMenu";
+import { statusLabels, statusColors } from "./ClashMasterTable";
+export type Guard = { duplicate?: BimIssueModel; tombstone?: DeletedSourceTombstone };
+export interface ClashTarget {
+  row: ClashResult;
+  group?: boolean;
+  members?: ClashResult[];
+}
+export function ClashDrillDownSplitView({
+  lang,
+  test,
+  tests,
+  rows,
+  reportGroups = [],
+  current,
+  onSelect,
+  onTest,
+  onBack,
+  onEdit,
+  onRun,
+  onCreate,
+  guard,
+  onLinked,
+  busy,
+  options,
+  onOptions,
+}: {
+  lang: Language;
+  test: ClashTest;
+  tests: ClashTest[];
+  rows: ClashResult[];
+  reportGroups?: ClashReportGroup[];
+  current?: ClashResult;
+  onSelect: (r: ClashResult, members?: ClashResult[]) => void;
+  onTest: (id: string) => void;
+  onBack: () => void;
+  onEdit: (id: string, change: Partial<ClashResult>) => void;
+  onRun: () => void;
+  onCreate: (rows: ClashTarget[], batch: boolean) => void;
+  guard: (target: ClashTarget) => Guard;
+  onLinked: (id: string) => void;
+  busy: boolean;
+  options: Omit<ClashHighlight, "row">;
+  onOptions: (o: Omit<ClashHighlight, "row">) => void;
+}) {
+  const [mode, setMode] = useState<GroupMode>(
+      rows.some((r) => r.groupGuid || r.groupName) ? "Report groups" : "Ungrouped",
+    ),
+    [checked, setChecked] = useState<string[]>([]),
+    [collapsed, setCollapsed] = useState<string[]>([]);
+  const [menu, setMenu] = useState<{ target: ClashTarget; x: number; y: number } | null>(null),
+    [sort, setSort] = useState(false);
+  const close = useCallback(() => setMenu(null), []),
+    th = lang === "th";
+  const sorted = useMemo(() => {
+    const p = current?.pointMeters;
+    if (!sort || !p) return rows;
+    const distance = (r: ClashResult) =>
+      r.pointMeters
+        ? Math.hypot(r.pointMeters.x - p.x, r.pointMeters.y - p.y, r.pointMeters.z - p.z)
+        : Infinity;
+    return [...rows].sort((a, b) => distance(a) - distance(b));
+  }, [rows, sort, current]);
+  const groups = useMemo(() => groupClashes(sorted, mode), [sorted, mode]);
+  const selected = rows.filter((r) => checked.includes(r.id)).map((row) => ({ row }));
+  const entries: ClashAction[] = [];
+  if (menu) {
+    const { target } = menu,
+      { row } = target,
+      { duplicate } = guard(target);
+    const edit = (change: Partial<ClashResult>) =>
+      (target.members ?? [row]).forEach((r) => onEdit(r.id, change));
+    entries.push(
+      {
+        label: ["Create BIM issue", "สร้างประเด็น BIM"],
+        description: ["Capture this clash in the shared editor.", "บันทึก Clash ผ่านหน้าต่างสร้างประเด็น"],
+        disabled: busy || !!duplicate,
+        run: () => onCreate([target], false),
+      },
+      {
+        label: ["Batch create (" + selected.length + ")", "สร้างเป็นชุด (" + selected.length + ")"],
+        description: ["Skip linked and deleted clashes.", "ข้าม Clash ที่เชื่อมแล้วหรือเคยลบ"],
+        disabled: busy || !selected.length,
+        run: () => onCreate(selected, true),
+      },
+      {
+        label: ["Open linked issue", "เปิดประเด็นที่เชื่อม"],
+        description: ["Show the issue in the building workspace.", "แสดงประเด็นในพื้นที่ทำงานอาคาร"],
+        disabled: !duplicate,
+        run: () => duplicate && onLinked(duplicate.id),
+      },
+      ...clashStatuses.map((s) => ({
+        label: statusLabels[s],
+        description: ["Set clash status.", "เปลี่ยนสถานะ Clash"] as Label,
+        run: () => edit({ status: s }),
+      })),
+      {
+        label: ["Assign to", "มอบหมาย"],
+        description: ["Set the assignee for this result.", "ตั้งผู้รับผิดชอบรายการนี้"],
+        run: () => {
+          const v = prompt(th ? "ผู้รับผิดชอบ" : "Assignee", row.assignedTo);
+          if (v !== null) edit({ assignedTo: v.trim() });
+        },
+      },
+      {
+        label: ["Copy name", "คัดลอกชื่อ"],
+        description: ["Copy the result name.", "คัดลอกชื่อรายการ"],
+        run: () => void navigator.clipboard.writeText(row.name),
+      },
+      {
+        label: ["Rename", "เปลี่ยนชื่อ"],
+        description: ["Edit the clash name.", "แก้ไขชื่อ Clash"],
+        run: () => {
+          const v = prompt(th ? "ชื่อใหม่" : "New name", row.name);
+          if (v?.trim()) edit({ name: v.trim() });
+        },
+      },
+      {
+        label: ["Group selected", "จัดกลุ่มรายการที่เลือก"],
+        description: ["Combine checked clashes into a group.", "รวมรายการที่เลือกเป็นกลุ่ม"],
+        disabled: selected.length < 2,
+        run: () => {
+          const g = crypto.randomUUID();
+          selected.forEach((t) => onEdit(t.row.id, { groupGuid: g, groupName: row.name }));
+          setMode("Report groups");
+        },
+      },
+      {
+        label: ["Ungroup", "แยกกลุ่ม"],
+        description: ["Remove report group membership.", "ยกเลิกการจัดกลุ่มรายการนี้"],
+        run: () => edit({ groupGuid: undefined, groupName: undefined }),
+      },
+      {
+        label: ["Sort by proximity", "เรียงตามระยะ"],
+        description: ["Order results by distance from this pin.", "เรียงตามระยะจากหมุดนี้"],
+        run: () => {
+          onSelect(row);
+          setSort(true);
+        },
+      },
+    );
+  }
+  const open = (e: { preventDefault(): void; clientX: number; clientY: number }, target: ClashTarget) => {
+    e.preventDefault();
+    onSelect(target.row);
+    setMenu({ target, x: e.clientX, y: e.clientY });
+  };
+  const report = () => {
+    const cell = (s: string) => '"' + (/^[=+@-]/.test(s) ? "'" : "") + s.replace(/"/g, '""') + '"';
+    const lines = [
+      ["Name", "Status", "Level", "Grid", "Assignee", "Issue"],
+      ...rows.map((r) => [
+        r.name,
+        r.status,
+        r.level,
+        r.gridLocation,
+        r.assignedTo,
+        guard({ row: r }).duplicate?.displayId ?? "",
+      ]),
+    ];
+    const url = URL.createObjectURL(
+      new Blob(["\uFEFF" + lines.map((line) => line.map(cell).join(",")).join("\r\n")], {
+        type: "text/csv;charset=utf-8",
+      }),
+    );
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = test.name + ".csv";
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  };
+  return (
+    <section className="flex min-h-0 min-w-0 flex-col gap-2 overflow-auto rounded-lg border bg-white p-3 text-xs">
+      <div className="flex flex-wrap items-center gap-2">
+        <ClashButton
+          lang={lang}
+          label={["All " + tests.length + " tests", "ทั้งหมด " + tests.length + " ชุด"]}
+          description={["Return to the master table.", "กลับไปตารางชุดทดสอบ"]}
+          onClick={onBack}
+        >
+          <ArrowLeft size={14} />
+        </ClashButton>
+        <ClashTip
+          lang={lang}
+          label={["Switch test", "เลือกชุดทดสอบ"]}
+          description={["Inspect a different test.", "เปิดรายละเอียดชุดทดสอบอื่น"]}
+        >
+          <select
+            className="h-8 min-w-0 max-w-full rounded border"
+            aria-label={th ? "เลือกชุดทดสอบ" : "Switch test"}
+            value={test.guid}
+            onChange={(e) => onTest(e.target.value)}
+          >
+            {tests.map((t) => (
+              <option key={t.guid} value={t.guid}>
+                {t.name}
+              </option>
+            ))}
+          </select>
+        </ClashTip>
+        {test.lastRun && <time>{new Date(test.lastRun).toLocaleString(lang)}</time>}
+      </div>
+      <div className="flex flex-wrap items-center gap-2 rounded bg-slate-50 p-2">
+        {clashStatuses.map((s, i) => {
+          const val = test.summary
+            ? test.summary[s.toLowerCase() as keyof NonNullable<ClashTest["summary"]>]
+            : rows.filter((r) => r.status === s).length;
+          return (
+            <b className={statusColors[i]} key={s}>
+              {tr(lang, statusLabels[s])} {val}
+            </b>
+          );
+        })}
+        {test.summary && test.summary.total > rows.length && (
+          <span className="ml-auto font-mono text-[11px] text-slate-600">
+            {test.summary.total} {th ? "รวมทั้งหมด" : "total"} ({rows.length} {th ? "ในรายงาน" : "in report"})
+          </span>
+        )}
+      </div>
+      <div className="flex flex-wrap gap-1">
+        <ClashTip
+          lang={lang}
+          label={["Grouping", "จัดกลุ่ม"]}
+          description={["Choose how results are grouped.", "เลือกรูปแบบการจัดกลุ่มรายการ"]}
+        >
+          <select
+            className="h-8 rounded border"
+            aria-label={th ? "จัดกลุ่ม" : "Grouping"}
+            value={mode}
+            onChange={(e) => setMode(e.target.value as GroupMode)}
+          >
+            {(["Ungrouped", "Level + Grid", "Side A Element", "Proximity", "Report groups"] as const).map(
+              (m, i) => (
+                <option value={m} key={m}>
+                  {th ? ["รายรายการ", "ชั้น + กริด", "ชิ้นงาน A", "ระยะ 1.5 ม.", "กลุ่มรายงาน"][i] : m}
+                </option>
+              ),
+            )}
+          </select>
+        </ClashTip>
+        {(["dimOther", "hideOther", "showItem1", "showItem2"] as const).map((k, i) => (
+          <ClashButton
+            key={k}
+            lang={lang}
+            label={
+              (
+                [
+                  ["Dim other", "จางชิ้นอื่น"],
+                  ["Hide other", "ซ่อนชิ้นอื่น"],
+                  ["Item 1", "ชิ้นที่ 1"],
+                  ["Item 2", "ชิ้นที่ 2"],
+                ] as Label[]
+              )[i]
+            }
+            description={["Change model visibility for this clash.", "ปรับการแสดงชิ้นงานสำหรับ Clash นี้"]}
+            active={options[k]}
+            onClick={() => onOptions({ ...options, [k]: !options[k] })}
+          />
+        ))}
+        <ClashButton
+          lang={lang}
+          label={["Batch create (" + selected.length + ")", "สร้างเป็นชุด (" + selected.length + ")"]}
+          description={["Create issues for checked results.", "สร้างประเด็นจากรายการที่เลือก"]}
+          disabled={busy || !selected.length}
+          onClick={() => onCreate(selected, true)}
+        />
+        <ClashButton
+          lang={lang}
+          label={["Re-run", "รันซ้ำ"]}
+          description={["Run this test against the loaded model.", "ตรวจชุดนี้กับโมเดลที่โหลด"]}
+          disabled={busy}
+          onClick={onRun}
+        >
+          <Play size={14} />
+        </ClashButton>
+        <ClashButton
+          lang={lang}
+          label={["Report", "รายงาน"]}
+          description={["Download test results as CSV.", "ดาวน์โหลดผลเป็น CSV"]}
+          onClick={report}
+        >
+          <FileDown size={14} />
+        </ClashButton>
+      </div>
+      <div className="min-h-20 flex-1 overflow-auto">
+        <table className="w-full whitespace-nowrap text-left">
+          <thead>
+            <tr>
+              {[
+                "",
+                th ? "ชื่อ" : "Name",
+                th ? "สถานะ" : "Status",
+                th ? "ลำดับ" : "Priority",
+                th ? "ชั้น" : "Level",
+                "Grid",
+                th ? "วันที่พบ" : "Found",
+                th ? "ผู้รับผิดชอบ" : "Assignee",
+                "BIM Issue",
+                "",
+              ].map((v, i) => (
+                <th className="p-1" key={i}>
+                  {v}
+                </th>
+              ))}
+            </tr>
+          </thead>
+          {Array.from(groups, ([k, items]) => {
+            const first = items[0],
+              gMeta =
+                mode === "Report groups"
+                  ? reportGroups.find((g) => (first.groupGuid && g.guid === first.groupGuid) || g.name === first.groupName)
+                  : undefined,
+              group: ClashTarget = {
+                row: {
+                  ...first,
+                  name: gMeta?.name || first.groupName || k,
+                  level: gMeta?.level || first.level,
+                  gridLocation: gMeta?.gridLocation || first.gridLocation,
+                  assignedTo: gMeta?.assignedTo || first.assignedTo,
+                  pointMeters: gMeta?.pointMeters ?? first.pointMeters,
+                  penetrationMeters: gMeta?.penetrationMeters ?? first.penetrationMeters,
+                  sides: gMeta?.sides.length ? gMeta.sides : first.sides,
+                  beforeImage: gMeta?.beforeImage || first.beforeImage,
+                  groupGuid:
+                    mode === "Report groups" && (gMeta?.guid || first.groupGuid)
+                      ? gMeta?.guid || first.groupGuid
+                      : ensureGuid(
+                          test.guid +
+                            mode +
+                            items
+                              .map((r) => r.id)
+                              .sort()
+                              .join("|"),
+                          "group",
+                        ),
+                },
+                group: true,
+                members: items,
+              };
+            const isRealGroup =
+              mode !== "Ungrouped" &&
+              (mode !== "Report groups" || Boolean(first.groupGuid || first.groupName));
+            return (
+              <tbody key={k}>
+                {isRealGroup && (
+                  <tr
+                    className="cursor-pointer bg-slate-100 hover:bg-slate-200/70"
+                    onClick={() => onSelect(group.row, items)}
+                    onContextMenu={(e) => open(e, group)}
+                  >
+                    <td colSpan={10}>
+                      <ClashTip
+                        lang={lang}
+                        label={["Expand / collapse", "ขยาย / ย่อ"]}
+                        description={["Show or hide this group’s results.", "แสดงหรือซ่อนรายการในกลุ่ม"]}
+                      >
+                        <button
+                          className="cursor-pointer p-1 font-semibold"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setCollapsed(
+                              collapsed.includes(k) ? collapsed.filter((v) => v !== k) : [...collapsed, k],
+                            );
+                          }}
+                        >
+                          {collapsed.includes(k) ? "+" : "−"} {group.row.name} ({items.length})
+                        </button>
+                      </ClashTip>{" "}
+                      {guard(group).duplicate?.displayId && (
+                        <span className="rounded bg-sky-100 px-1.5 py-0.5 font-mono text-[10px] font-bold text-sky-800">
+                          #{guard(group).duplicate?.displayId}
+                        </span>
+                      )}
+                      {gMeta?.beforeImage && (
+                        <span className="ml-1 rounded bg-slate-200 px-1.5 py-0.5 font-mono text-[10px] text-slate-700">
+                          JPG
+                        </span>
+                      )}
+                      <ClashTip
+                        lang={lang}
+                        label={["Group actions", "คำสั่งกลุ่ม"]}
+                        description={["Open commands for this group.", "เปิดคำสั่งสำหรับกลุ่มนี้"]}
+                      >
+                        <button
+                          aria-label={th ? "คำสั่งกลุ่ม" : "Group actions"}
+                          onClick={(e) => open(e, group)}
+                        >
+                          <MoreHorizontal size={14} />
+                        </button>
+                      </ClashTip>
+                    </td>
+                  </tr>
+                )}
+                {!collapsed.includes(k) &&
+                  items.map((r) => {
+                    const { duplicate, tombstone } = guard({ row: r });
+                    return (
+                      <tr
+                        key={r.id}
+                        className={"cursor-pointer border-t " + (current?.id === r.id ? "bg-sky-50" : "")}
+                        onClick={() => onSelect(r)}
+                        onContextMenu={(e) => open(e, { row: r })}
+                      >
+                        <td>
+                          <ClashTip
+                            lang={lang}
+                            label={["Select result", "เลือกรายการ"]}
+                            description={[
+                              "Include this result in batch actions.",
+                              "รวมรายการนี้ในคำสั่งแบบกลุ่ม",
+                            ]}
+                          >
+                            <input
+                              aria-label={r.name}
+                              type="checkbox"
+                              checked={checked.includes(r.id)}
+                              onChange={(e) =>
+                                setChecked(
+                                  e.target.checked ? [...checked, r.id] : checked.filter((v) => v !== r.id),
+                                )
+                              }
+                            />
+                          </ClashTip>
+                        </td>
+                        <td className="p-1">{r.name}</td>
+                        <td>
+                          <ClashTip
+                            lang={lang}
+                            label={["Clash status", "สถานะ Clash"]}
+                            description={[
+                              "Update this result in the current session.",
+                              "บันทึกสถานะรายการนี้ในเซสชันปัจจุบัน",
+                            ]}
+                          >
+                            <select
+                              aria-label={th ? "สถานะ Clash" : "Clash status"}
+                              value={r.status}
+                              onChange={(e) =>
+                                onEdit(r.id, { status: e.target.value as ClashResult["status"] })
+                              }
+                            >
+                              {clashStatuses.map((s) => (
+                                <option value={s} key={s}>
+                                  {tr(lang, statusLabels[s])}
+                                </option>
+                              ))}
+                            </select>
+                          </ClashTip>
+                        </td>
+                        <td>{test.priorityRank || "—"}</td>
+                        <td>{r.level}</td>
+                        <td>{r.gridLocation}</td>
+                        <td className="font-mono text-[11px]">{r.foundAt.slice(0, 16)}</td>
+                        <td>{r.assignedTo}</td>
+                        <td>
+                          {duplicate ? (
+                            <ClashTip
+                              lang={lang}
+                              label={["Open issue", "เปิดประเด็น"]}
+                              description={["Show the linked BIM issue.", "แสดงประเด็น BIM ที่เชื่อมไว้"]}
+                            >
+                              <button
+                                className="text-sky-800 underline"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  onLinked(duplicate.id);
+                                }}
+                              >
+                                #{duplicate.displayId}
+                              </button>
+                            </ClashTip>
+                          ) : tombstone ? (
+                            th ? (
+                              "เคยลบ"
+                            ) : (
+                              "Deleted"
+                            )
+                          ) : (
+                            "—"
+                          )}
+                        </td>
+                        <td>
+                          <ClashButton
+                            lang={lang}
+                            label={["Actions", "คำสั่ง"]}
+                            description={["Open clash actions.", "เปิดคำสั่ง Clash"]}
+                            onClick={(e) => open(e, { row: r })}
+                          >
+                            <MoreHorizontal size={14} />
+                          </ClashButton>
+                        </td>
+                      </tr>
+                    );
+                  })}
+              </tbody>
+            );
+          })}
+        </table>
+      </div>
+      {current && (
+        <details open className="rounded-md border border-slate-200 bg-slate-50 p-2.5">
+          <summary className="cursor-pointer font-semibold text-slate-900">
+            {th ? "ชิ้นงานและรายละเอียด (Items & Details)" : "Items & Details"} ·{" "}
+            <span className="font-mono text-[11px] font-normal text-slate-600">
+              {((current.penetrationMeters ?? 0) * 1000).toFixed(1)} mm
+            </span>
+          </summary>
+          <div className="mt-2 grid gap-2 sm:grid-cols-2">
+            {current.sides.map((s, i) => (
+              <div
+                key={i}
+                className={
+                  "rounded border border-slate-200 bg-white p-2 text-[11px] " +
+                  (i === 0 ? "border-l-4 border-l-red-600" : "border-l-4 border-l-green-600")
+                }
+              >
+                <div className={i ? "font-bold text-green-700" : "font-bold text-red-700"}>
+                  {i === 0 ? "Side A" : "Side B"} · {s.category || "—"}
+                </div>
+                <div className="font-semibold text-slate-900">{s.name || "—"}</div>
+                <div className="text-slate-600">
+                  {[s.family, s.typeName, s.layer].filter(Boolean).join(" · ") || "—"}
+                </div>
+                <div className="font-mono text-[10.5px] text-slate-500">
+                  {s.model || "—"} {s.elementId ? `· #${s.elementId}` : ""}
+                </div>
+              </div>
+            ))}
+          </div>
+          <div className="mt-2 flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-700">
+            <span>
+              <b>{th ? "พิกัด XYZ:" : "XYZ:"}</b>{" "}
+              <span className="font-mono">
+                {current.pointMeters
+                  ? [current.pointMeters.x, current.pointMeters.y, current.pointMeters.z]
+                      .map((v) => v.toFixed(3))
+                      .join(", ") + " m"
+                  : "—"}
+              </span>
+            </span>
+            <code className="break-all rounded bg-slate-200/70 px-1.5 py-0.5 text-[10.5px]">
+              {clashReference(test.name, current, Boolean(current.groupGuid && reportGroups.some((g) => g.guid === current.groupGuid && g.name === current.name)))}
+            </code>
+          </div>
+          {current.comments?.length ? (
+            <div className="mt-2 rounded border border-slate-200 bg-white p-2 text-[11px]">
+              <div className="font-semibold text-slate-700">Navisworks Log ({current.comments.length})</div>
+              {current.comments.map((cm, idx) => (
+                <div key={idx} className="mt-0.5 text-slate-600">
+                  <span className="font-mono text-[10px] text-slate-500">[{cm.createdAt}]</span> <b>{cm.user}:</b>{" "}
+                  {cm.body}
+                </div>
+              ))}
+            </div>
+          ) : null}
+          {current.beforeImage && (
+            <img
+              className="mt-2 max-h-28 rounded border border-slate-300 bg-white object-contain"
+              alt={th ? "ภาพรายงาน" : "Report image"}
+              src={current.beforeImage}
+            />
+          )}
+        </details>
+      )}
+      {menu && <ClashContextMenu {...{ lang, ...menu, actions: entries, onClose: close }} />}
+    </section>
+  );
+}

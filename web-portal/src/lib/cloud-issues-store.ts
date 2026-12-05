@@ -1,4 +1,5 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
+import { mergeSourceHistory } from "./issue-snapshot-merge";
 import JSZip from "jszip";
 import { computeBuildingIssueSummary, mapWithConcurrency } from "./building-issue-cache";
 import { extractSingleMediaFromBimsync, isIssueMediaArchivePath, parseBimsyncArchive } from "./bimsync-parser";
@@ -167,10 +168,11 @@ export async function getBuildingIssueSnapshot(
       signal.throwIfAborted();
       for (const [index, pkg] of packages.entries()) {
         const result = parsed[index];
+        lastSync = mergeSourceHistory(lastSync, issues, result);
         for (const id of result.deletedIssueIds) tombstones.add(id.toLowerCase());
         issues = mergeProjectedIssues(issues, result.issues, Array.from(tombstones));
         if (result.teamMembers.length) teamMembers = result.teamMembers;
-        lastSync = result.summary;
+
         cursor = pkg.projection_cursor;
         packageId = pkg.package_id;
         watermarkTime = pkg.created_at_utc;

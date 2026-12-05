@@ -1,5 +1,11 @@
 "use client";
 
+import { useEffect, useRef, useState } from "react";
+import { ClashDetectionWorkspace } from "@/components/ClashDetectionWorkspace";
+import { CreateIssueModal } from "@/components/CreateIssueModal";
+import { assignDisplayIds,type ClashHighlight,type ClashViewportApi } from "@/lib/clash-workspace";
+import { clashGuard } from "@/lib/clash-dedup";
+import type { BimIssueModel } from "@/lib/types";
 import { issueMediaSource } from "@/lib/issue-media-client";
 import {
   ChevronLeft,
@@ -48,6 +54,7 @@ export function Building3dWorkspace({ isActive }: { isActive: boolean }) {
     updateBuilding,
     persistBuildingToCloud,
     copyToClipboard,
+    pushWebUpdatesToCloud, authUser,
   } = usePortal();
   const {
     floorId,
@@ -97,12 +104,53 @@ export function Building3dWorkspace({ isActive }: { isActive: boolean }) {
     handleRemoveModel,
     handlePublishModelToCloudR2,
   } = useBuildingWorkspace();
+  const api=useRef<ClashViewportApi|null>(null);
+  const [clashOpen,setClashOpen]=useState(false),[testId,setTestId]=useState("");
+  const [highlight,setHighlight]=useState<ClashHighlight|null>(null);
+  const [draft,setDraft]=useState<{issue:BimIssueModel;penetration?:number;confirmedDeletion?:string;alternateSnapshot?:{labelEn:string;labelTh:string;dataUrl:string}}|null>(null);
+  const saving=useRef(false);
+  const canCreate=!effectiveReadOnly && issueLoadState==="loaded";
+  useEffect(()=>{if(!isActive || !canCreate){setDraft(null);setClashOpen(false);setHighlight(null);}},[isActive,canCreate]);
   if (!activeProject || !activeBuilding) return null;
+  const reviewing=clashOpen && canCreate;
+  function exitClash(){setClashOpen(false);setHighlight(null);}
+  async function saveIssues(drafts:BimIssueModel[],confirmedDeletion?:string){
+    if(!canCreate || !activeProject || !activeBuilding || saving.current)throw new Error(isTH?"ยังบันทึกไม่ได้":"Cannot save issues now");
+    const created=assignDisplayIds(issues,drafts,authUser?.displayName || authUser?.email || "Web Modeler").map(d=>({
+      ...d,coordinateMode:activeBuilding.setupState?.coordinateMode ?? activeBuilding.lastSync?.coordinateMode ?? d.coordinateMode}));
+    const next=[...issues];
+    for(const issue of created){
+      if(issue.sourceType==="Clash"){
+        const result=clashGuard(issue.sourceReference!,issue.elementRefs,
+          {x:issue.pinMetersX!,y:issue.pinMetersY!,z:issue.pinMetersZ!},next,activeBuilding.lastSync?.deletedSourceTombstones ?? []);
+        if(result.duplicate)throw new Error(isTH?"Clash นี้เชื่อมกับประเด็นแล้ว":"Clash already linked");
+        if(result.tombstone && result.tombstone.issueId!==confirmedDeletion)throw new Error(isTH?"ข้อมูลการลบเปลี่ยนแล้ว กรุณาเปิดรายการใหม่":"Deletion history changed. Reopen this result.");
+      }
+      next.push(issue);
+    }
+    saving.current=true;
+    try {
+      updateBuilding(activeProject.id,activeBuilding.id,b=>({...b,issues:[...b.issues,...created]}));
+      await pushWebUpdatesToCloud(activeProject,{...activeBuilding,issues:next},undefined,{changedIssueIds:created.map(d=>d.id),throwOnError:true});
+      setDraft(null);
+    } finally {saving.current=false;}
+  }
   return (
     <>
-      <div className="grid grid-cols-1 gap-3 lg:h-full lg:grid-cols-[270px_minmax(0,1fr)_410px]">
+      <div className={"grid grid-cols-1 gap-3 lg:h-full "+(reviewing?(testId?"lg:grid-cols-[minmax(0,52fr)_minmax(0,48fr)]":"lg:grid-cols-1"):"lg:grid-cols-[270px_minmax(0,1fr)_410px]")}>
+        {canCreate && <div className={reviewing?"flex min-h-0 min-w-0 flex-col":"hidden"}>
+          <ClashDetectionWorkspace
+            projectId={activeProject.id}
+            buildingId={activeBuilding.id}
+            initialCloudReport={activeBuilding.setupState?.clashReport ?? null}
+            canUploadCloud={canCreate}
+            canDeleteCloud={canCreate && isProjectAdmin}
+            lang={lang} api={api} issues={issues} deleted={activeBuilding.lastSync?.deletedSourceTombstones ?? []} active={reviewing && isActive}
+            testId={testId} onTest={setTestId} onExit={exitClash} onHighlight={setHighlight} onDraft={(issue,penetration,confirmedDeletion,alternateSnapshot)=>setDraft({issue,penetration,confirmedDeletion,alternateSnapshot})}
+            onSave={saveIssues} onLinked={id=>{exitClash();setSelectedIssueId(id);}}/>
+        </div>}
         {/* LEFT: ISSUE LIST PANEL */}
-        <aside className="flex max-h-[420px] flex-col overflow-hidden rounded-lg border border-bim-line bg-bim-surface lg:h-full lg:max-h-none">
+        <aside style={reviewing?{display:"none"}:undefined} className="flex max-h-[420px] flex-col overflow-hidden rounded-lg border border-bim-line bg-bim-surface lg:h-full lg:max-h-none">
           <div className="relative z-20 border-b border-bim-line bg-bim-surfaceAlt p-2.5">
             <div className="mb-1.5 flex items-center justify-between gap-1 text-xs font-bold text-bim-ink">
               <span>
@@ -347,8 +395,12 @@ export function Building3dWorkspace({ isActive }: { isActive: boolean }) {
         </aside>
 
         {/* CENTER PANEL: 3D TRACK A */}
+        <div className={reviewing&&!testId?"hidden":"flex min-h-0 min-w-0 flex-col lg:h-full"}>
         <TrackAViewport
-          isActive={isActive}
+          clashApiRef={api} activeClashHighlight={reviewing?highlight:null}
+          onPinDraft={canCreate?issue=>setDraft({issue}):undefined}
+          onClashToggle={canCreate?()=>{if(reviewing)exitClash();else setClashOpen(true);}:undefined} clashOpen={reviewing}
+          isActive={isActive && !(reviewing&&!testId)}
           key={activeBuilding.id}
           lang={lang}
           isReadOnly={effectiveReadOnly}
@@ -397,8 +449,10 @@ export function Building3dWorkspace({ isActive }: { isActive: boolean }) {
           }}
         />
 
+        </div>
+        {draft && canCreate && isActive && <CreateIssueModal key={draft.issue.id} lang={lang} draft={draft.issue} penetration={draft.penetration} alternateSnapshot={draft.alternateSnapshot} onCancel={()=>setDraft(null)} onSave={issue=>saveIssues([issue],draft.confirmedDeletion)}/>}
         {/* RIGHT DRAWER: ISSUE DETAIL ONLY */}
-        <aside className="flex flex-col overflow-hidden rounded-lg border border-bim-line bg-bim-surface lg:h-full">
+        <aside style={reviewing?{display:"none"}:undefined} className="flex flex-col overflow-hidden rounded-lg border border-bim-line bg-bim-surface lg:h-full">
           <div className="flex shrink-0 items-center justify-between border-b border-bim-line bg-bim-surfaceAlt px-3 py-2.5">
             <span className="text-xs font-bold text-bim-brandDark">
               📌 {isTH ? "รายละเอียด Issue" : "Issue Detail"} ({selectedIssue?.displayId || "—"})

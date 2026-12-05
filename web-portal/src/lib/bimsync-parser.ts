@@ -1,8 +1,11 @@
 import JSZip from "jszip";
+import { webSourceReference } from "./clash-dedup";
 import { XMLParser } from "fast-xml-parser";
 import { autoMatchIssueToRoom } from "./spatial-link";
 import type {
   BimIssueModel,
+  DeletedSourceTombstone,
+  IssueSourceType,
   FloorModel,
   ImageRole,
   IssueAttachmentEntry,
@@ -178,7 +181,13 @@ function asArray<T>(val: T | T[] | undefined): T[] {
   return Array.isArray(val) ? val : [val];
 }
 
+function sourceType(raw: unknown): IssueSourceType | undefined {
+  return ["Manual", "Clash", "Viewpoint"].find(value => value.toLowerCase() === String(raw).toLowerCase()) as IssueSourceType | undefined;
+}
+
 export interface ParsedBimsyncPackage {
+  deletionDetails?: { issueId:string; deletedAtUtc:string; deletedBy:string }[];
+  deletedSourceTombstones: DeletedSourceTombstone[];
   summary: SyncImportSummary;
   issues: BimIssueModel[];
   teamMembers: TeamMemberModel[];
@@ -245,6 +254,13 @@ export async function parseBimsyncArchive(
   const deletedIssueIds = tombstones
     .map((t) => String(t["@_id"] ?? t.Id ?? "").trim())
     .filter(Boolean);
+  const deletedSourceTombstones = tombstones.flatMap(t => {
+    const issueId = String(t["@_id"] ?? t.Id ?? "").trim();
+    const type = sourceType(t["@_sourceType"] ?? t.SourceType);
+    const reference = webSourceReference(String(t["@_sourceReference"] ?? t.SourceReference ?? "").trim());
+    return issueId && type && reference ? [{ issueId, sourceType: type, sourceReference: reference,
+      deletedAtUtc: String(t["@_deletedAtUtc"] ?? ""), deletedBy: String(t["@_deletedBy"] ?? "") }] : [];
+  });
   const issues: BimIssueModel[] = [];
   let totalImages = 0;
   let beforeCount = 0;
@@ -390,6 +406,10 @@ export async function parseBimsyncArchive(
 
     const issueDraft: BimIssueModel = {
       id,
+      sourceType: sourceType(el.SourceType),
+      sourceReference: webSourceReference(el.SourceReference ? String(el.SourceReference) : undefined),
+      clashTestName: el.ClashTestName ? String(el.ClashTestName) : undefined,
+      issueType: el.IssueType ? String(el.IssueType) : undefined,
       displayId: String(el["@_displayId"] ?? el.DisplayId ?? ""),
       title: String(el.Title ?? "Untitled Issue"),
       description: String(el.Description ?? ""),
@@ -439,9 +459,12 @@ export async function parseBimsyncArchive(
       afterCount,
       teamMemberCount: teamMembers.length,
       tombstoneCount: tombstones.length,
+      deletedSourceTombstones,
     },
     issues,
     teamMembers,
     deletedIssueIds,
+    deletionDetails: tombstones.map(t=>({ issueId:String(t["@_id"] ?? t.Id ?? ""), deletedAtUtc:String(t["@_deletedAtUtc"] ?? ""),deletedBy:String(t["@_deletedBy"] ?? "") })),
+    deletedSourceTombstones,
   };
 }

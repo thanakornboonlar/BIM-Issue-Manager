@@ -21,6 +21,7 @@ export async function POST(req: NextRequest) {
       actor?: string;
       issueCount?: number;
       afterCount?: number;
+      mediaImageCount?: number;
       summary?: string;
       packageId?: string;
       packageBase64?: string;
@@ -111,7 +112,7 @@ export async function POST(req: NextRequest) {
     if (res.mode === "supabase") {
       const warmImages = await projectPackageIntoBuildingSnapshot(
         { projectId, buildingId },
-        body.isDelta && (body.afterCount ?? 0) > 0 ? res.packageId : undefined,
+        ((body.isDelta && (body.afterCount ?? 0) > 0) || (body.mediaImageCount ?? 0) > 0) ? res.packageId : undefined,
       );
       if (warmImages) after(async () => {
         try {

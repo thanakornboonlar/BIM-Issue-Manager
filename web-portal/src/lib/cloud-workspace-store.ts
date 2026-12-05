@@ -27,6 +27,7 @@ import type {
   BuildingIssueSummary,
   BuildingSetupState,
   BuildingWorkspace,
+  CloudClashReportMeta,
   FederatedModelEntry,
   FloorModel,
   IfcBoundsMeters,
@@ -50,7 +51,7 @@ interface LocalCloudWorkspaceState {
   packageKeys: Array<{ projectId: string; buildingId: string; storageKey: string }>;
 }
 
-function resolveSupabase(options?: CloudWorkspaceStoreOptions) {
+export function resolveSupabase(options?: CloudWorkspaceStoreOptions) {
   if (options?.forceLocal) return null;
   if (options && "supabaseOverride" in options) {
     return options.supabaseOverride ?? null;
@@ -58,7 +59,7 @@ function resolveSupabase(options?: CloudWorkspaceStoreOptions) {
   return createServiceSupabase();
 }
 
-function canUseLocalDevStore(options?: CloudWorkspaceStoreOptions): boolean {
+export function canUseLocalDevStore(options?: CloudWorkspaceStoreOptions): boolean {
   if (options?.forceLocal) return true;
   if (typeof options?.allowLocalFallbackOverride === "boolean") {
     return options.allowLocalFallbackOverride;
@@ -66,7 +67,7 @@ function canUseLocalDevStore(options?: CloudWorkspaceStoreOptions): boolean {
   return isLocalDevFallbackAllowed();
 }
 
-function resolveWorkspaceStatePath(overrideDir?: string): string {
+export function resolveWorkspaceStatePath(overrideDir?: string): string {
   const dir =
     overrideDir?.trim() ||
     process.env.CLOUD_SYNC_DEV_DIR?.trim() ||
@@ -74,7 +75,7 @@ function resolveWorkspaceStatePath(overrideDir?: string): string {
   return path.join(dir, "cloud-workspace-state.json");
 }
 
-function readLocalWorkspaceState(overrideDir?: string): LocalCloudWorkspaceState {
+export function readLocalWorkspaceState(overrideDir?: string): LocalCloudWorkspaceState {
   const filePath = resolveWorkspaceStatePath(overrideDir);
   if (!fs.existsSync(filePath)) {
     return { projects: [], projectMembers: [], packageKeys: [] };
@@ -93,7 +94,7 @@ function readLocalWorkspaceState(overrideDir?: string): LocalCloudWorkspaceState
   }
 }
 
-function writeLocalWorkspaceStateAtomic(
+export function writeLocalWorkspaceStateAtomic(
   state: LocalCloudWorkspaceState,
   overrideDir?: string
 ): void {
@@ -161,9 +162,33 @@ function normalizeIssueSummary(raw: unknown): BuildingIssueSummary | undefined {
   };
 }
 
-function normalizeSetupState(raw: unknown): BuildingSetupState {
+export function normalizeClashReportMeta(raw: unknown): CloudClashReportMeta | undefined {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return undefined;
+  const r = raw as Record<string, unknown>;
+  const id = String(r.id ?? "").trim();
+  const fileName = String(r.fileName ?? "").trim();
+  const storageKey = String(r.storageKey ?? "").trim();
+  if (!id || !fileName || !storageKey) return undefined;
+  return {
+    id,
+    fileName,
+    storageKey,
+    sizeBytes: Math.max(0, Number(r.sizeBytes ?? 0) || 0),
+    mode: r.mode === "test_definitions" ? "test_definitions" : "clash_report",
+    batchName: String(r.batchName ?? ""),
+    testCount: Math.max(0, Number(r.testCount ?? 0) || 0),
+    clashCount: Math.max(0, Number(r.clashCount ?? 0) || 0),
+    groupCount: Math.max(0, Number(r.groupCount ?? 0) || 0),
+    imageCount: Math.max(0, Number(r.imageCount ?? 0) || 0),
+    uploadedAtUtc: String(r.uploadedAtUtc ?? ""),
+    uploadedBy: String(r.uploadedBy ?? ""),
+  };
+}
+
+export function normalizeSetupState(raw: unknown): BuildingSetupState {
   const obj = parseJsonObject<Partial<BuildingSetupState>>(raw, {});
   const issueSummary = normalizeIssueSummary(obj.issueSummary);
+  const clashReport = normalizeClashReportMeta(obj.clashReport);
   return {
     coordinateMode:
       obj.coordinateMode === "ProjectInternal" ? "ProjectInternal" : "Shared",
@@ -173,6 +198,7 @@ function normalizeSetupState(raw: unknown): BuildingSetupState {
     launched: Boolean(obj.launched),
     ...(obj.completedAtUtc ? { completedAtUtc: String(obj.completedAtUtc) } : {}),
     ...(issueSummary ? { issueSummary } : {}),
+    ...(clashReport ? { clashReport } : {}),
   };
 }
 
@@ -1289,9 +1315,11 @@ export async function updateCloudBuilding(
             launched: true,
           };
       const mergedSummary = normalizeIssueSummary(patch.issueSummary) ?? baseSetup.issueSummary;
+      const mergedClashReport = normalizeClashReportMeta(baseSetup.clashReport) ?? existingSetup?.clashReport;
       dbPatch.setup_state_json = {
         ...baseSetup,
         ...(mergedSummary ? { issueSummary: mergedSummary } : {}),
+        ...(mergedClashReport ? { clashReport: mergedClashReport } : {}),
       };
     }
     if (patch.originOffset) dbPatch.origin_offset_json = patch.originOffset;
@@ -1356,6 +1384,9 @@ export async function updateCloudBuilding(
                           patch.setupState?.issueSummary ?? b.setupState?.issueSummary,
                       }
                     : {}),
+                ...((patch.setupState?.clashReport ?? b.setupState?.clashReport)
+                  ? { clashReport: patch.setupState?.clashReport ?? b.setupState?.clashReport }
+                  : {}),
               }
             : undefined;
         return {
@@ -1425,7 +1456,7 @@ export async function deleteCloudBuilding(
 
   const svc = resolveSupabase(options);
   if (svc) {
-    const [mdlKeysRes, pkgKeysRes] = await Promise.all([
+    const [mdlKeysRes, pkgKeysRes, bldSetupRes] = await Promise.all([
       svc
         .from("cloud_building_models")
         .select("storage_key")
@@ -1436,6 +1467,12 @@ export async function deleteCloudBuilding(
         .select("storage_key")
         .eq("project_id", pId)
         .eq("building_id", bId),
+      svc
+        .from("buildings")
+        .select("setup_state_json")
+        .eq("id", bId)
+        .eq("project_id", pId)
+        .single(),
     ]);
 
     const r2Keys: string[] = [];
@@ -1445,6 +1482,8 @@ export async function deleteCloudBuilding(
     for (const r of pkgKeysRes.data ?? []) {
       if (r.storage_key) r2Keys.push(String(r.storage_key));
     }
+    const buildingClashKey = normalizeSetupState(bldSetupRes.data?.setup_state_json).clashReport?.storageKey;
+    if (buildingClashKey) r2Keys.push(buildingClashKey);
 
     await Promise.all([
       svc

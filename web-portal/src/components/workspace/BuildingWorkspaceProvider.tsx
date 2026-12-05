@@ -1,4 +1,5 @@
 "use client";
+import { mergeSourceHistory } from "@/lib/issue-snapshot-merge";
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { type ParsedBimsyncPackage } from "@/lib/bimsync-parser";
@@ -881,7 +882,7 @@ function useBuildingState() {
     const nextBuilding: BuildingWorkspace = {
       ...b,
       issues: nextIssues,
-      lastSync: parsed.summary,
+      lastSync: mergeSourceHistory(b.lastSync,b.issues,parsed),
       isImportedCoordinateMode: true,
       setupState: nextSetupState,
     };
@@ -896,7 +897,7 @@ function useBuildingState() {
     updateBuilding(p.id, b.id, (cur) => ({
       ...cur,
       issues: nextIssues,
-      lastSync: parsed.summary,
+      lastSync: nextBuilding.lastSync,
       isImportedCoordinateMode: true,
       setupState: nextSetupState,
     }));

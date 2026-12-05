@@ -7,6 +7,8 @@ import { createRequire } from "node:module";
 import JSZip from "jszip";
 import { XMLParser } from "fast-xml-parser";
 import ts from "typescript";
+import * as Three from "three";
+
 
 const require = createRequire(import.meta.url);
 const RoomCore = require("../src/lib/room-core.js");
@@ -162,12 +164,14 @@ function loadTsModule(relPath, extraMocks = {}) {
 }
 
 const spatialLink = loadTsModule("src/lib/spatial-link.ts", { "./types": {}, "./room-core": RoomCore });
+const dedup = loadTsModule("src/lib/clash-dedup.ts");
 const bimsyncParser = loadTsModule("src/lib/bimsync-parser.ts", {
+  "./clash-dedup": dedup,
   "./spatial-link": spatialLink,
   "./types": {},
 });
 const coord3d = loadTsModule("src/lib/coord-3d.ts", { "./types": {} });
-const bimsyncExporter = loadTsModule("src/lib/bimsync-exporter.ts", { "./types": {} });
+const bimsyncExporter = loadTsModule("src/lib/bimsync-exporter.ts", { "./types": {}, "./clash-dedup": dedup });
 const gasImport = loadTsModule("src/lib/gas-import.ts", { "./room-core": RoomCore, "./types": {} });
 const authRbac = loadTsModule("src/lib/auth-rbac.ts");
 const viewCubeMath = loadTsModule("src/lib/viewcube-math.ts");
@@ -4459,10 +4463,453 @@ test("computeTooltipPosition flips vertically and clamps horizontally within vie
   assert.deepEqual(clampCenterLeft, { top: 235, left: 8, resolvedSide: "bottom" });
 });
 
+const clashXml = loadTsModule("src/lib/clash-xml-parser.ts", { "./bimsync-exporter": bimsyncExporter });
+const clashMatrix = fs.readFileSync(path.join(rootDir, "tests/fixtures/ITG_T5C_ClashTests.xml"), "utf8");
+const matcher = loadTsModule("src/lib/clash-selection-matcher.ts");
+const geometry = loadTsModule("src/lib/clash-geometry.ts", {
+  three: Three,
+  "./coord-3d": coord3d,
+  "./clash-selection-matcher": matcher,
+});
 
+const clashIssues = loadTsModule("src/lib/clash-workspace.ts");
 
+test("ITG T5C real test matrix preserves units, selection sets, flags and CT23 repair", () => {
+  const p = clashXml.parseClashXml(clashMatrix);
+  assert.equal(p.mode, "test_definitions");
+  assert.equal(p.tests.length, 24);
+  assert.equal(p.selectionSets.length, 15);
+  assert.equal(p.sourceUnits, "ft");
+  assert.ok(Math.abs(p.tests[0].toleranceMeters * 1000 - 5) < 1e-6);
+  const beam = p.selectionSets.find((s) => s.name === "STR_Beam");
+  assert.equal(beam.conditions.find((c) => c.flags === 432).negated, true);
+  assert.equal(beam.conditions.find((c) => c.flags === 464).logicalOp, "OR");
+  const ct23 = p.tests.find((t) => t.name.startsWith("CT23"));
+  assert.deepEqual(p.warnings, [
+    {
+      testGuid: ct23.guid,
+      code: "LEFT_EQUALS_RIGHT",
+      suggestedRightLocator: ct23.leftLocator.replace("MEP_CableTray", "MEP_Conduit"),
+    },
+  ]);
+  assert.equal(clashXml.parseClashXml(clashMatrix).tests[0].guid, p.tests[0].guid);
+  assert.throws(() => clashXml.parseClashXml("<exchange/>"));
+});
 
+test("XML report ZIP retains group, source GUIDs, element IDs, pin, status and local image", async () => {
+  const xml =
+    '<exchange units="mm"><batchtest name="B"><clashtests><clashtest name="CT" guid="t"><clashresults><clashgroup name="Group" guid="g"><clashresults><clashresult name="C" guid="c" status="approved" href="job_files/a.jpg" distance="-5"><clashpoint><pos3f x="1000" y="0" z="-2000"/></clashpoint><gridlocation>A-1</gridlocation><clashobjects><clashobject><objectattribute><name>Element ID</name><value>123</value></objectattribute><pathlink><node>a.rvt</node><node>Wall</node></pathlink></clashobject></clashobjects></clashresult></clashresults></clashgroup></clashresults></clashtest></clashtests></batchtest></exchange>';
+  const zip = new JSZip();
+  zip.file("dir/job.xml", xml);
+  zip.file("dir/job_files/a.jpg", Buffer.from([255, 216, 255]));
+  const bytes = await zip.generateAsync({ type: "arraybuffer" });
+  const p = await clashXml.importClashExchange({ name: "report.zip", arrayBuffer: async () => bytes });
+  assert.equal(p.mode, "clash_report");
+  const [r] = p.reportItems;
+  assert.deepEqual(r.pointMeters, { x: 1, y: 0, z: -2 });
+  assert.equal(r.penetrationMeters, 0.005);
+  assert.equal(r.status, "Approved");
+  assert.equal(r.sides[0].elementId, 123);
+  assert.equal(r.gridLocation, "A-1");
+  assert.equal(r.groupGuid, "g");
+  assert.equal(r.beforeImage, "data:image/jpeg;base64,/9j/");
+  assert.equal(dedup.clashReference("CT", r), "clash:t:c");
+  assert.equal(dedup.clashReference("CT", r, true), "clash-group:t:g");
+});
 
+test("real IFC category rules distinguish structural, architectural and MEP selections", () => {
+  const { selectionSets } = clashXml.parseClashXml(clashMatrix);
+  const cases = [
+    ["STR_Foundation", "IFCPILE", "Pile", "ST"],
+    ["STR_Beam", "IFCBEAM", "B1", "ST"],
+    ["STR_Column", "IFCCOLUMN", "C1", "ST"],
+    ["STR_Slab", "IFCSLAB", "F2", "ST"],
+    ["ARC_Ceiling", "IFCCOVERING", "CLG", "AR"],
+    ["ARC_Wall", "IFCWALLSTANDARDCASE", "W", "AR"],
+    ["ARC_Door", "IFCDOOR", "D1", "AR"],
+    ["ARC_FloorFinish", "IFCSLAB", "Floor", "AR"],
+    ["MEP_Duct", "IFCDUCTSEGMENT", "D", "HVAC"],
+    ["MEP_Pipe", "IFCPIPEFITTING", "Elbow", "SN"],
+    ["MEP_Conduit", "IFCCABLECARRIERSEGMENT", "Conduit", "EE"],
+    ["MEP_CableTray", "IFCCABLECARRIERFITTING", "Tray", "EE"],
+    ["MEP_Equipment", "IFCELECTRICDISTRIBUTIONBOARD", "Panel", "EE"],
+    ["MEP_Lighting", "IFCLIGHTFIXTURE", "Light", "EE"],
+  ];
+  const ok = (set, ifcType, name, discipline) =>
+    matcher.matchesSelection(
+      selectionSets.find((s) => s.name === set),
+      { ifcType, name },
+      discipline,
+    );
+  for (const c of cases) assert.ok(ok(...c), c[0]);
+  assert.equal(ok("STR_Slab", "IFCSLAB", "F1", "ST"), false);
+  assert.equal(ok("STR_Beam", "IFCBEAM", "gj", "ST"), false);
+  assert.equal(ok("STR_Beam", "IFCBEAM", "gj sb", "ST"), true);
+  assert.equal(ok("MEP_Conduit", "IFCCABLECARRIERFITTING", "Tray", "EE"), false);
+  assert.equal(ok("ARC_FloorFinish", "IFCSLAB", "Floor", "ST"), false);
+});
 
+test("triangle contact rejects AABB false positives, includes transverse and coplanar hits", () => {
+  const { Triangle, Vector3 } = Three;
+  const triangle = (...p) => new Triangle(...p.map((a) => new Vector3(...a)));
+  const a = triangle([0, 0, 0], [3, 0, 0], [0, 3, 0]);
+  assert.ok(geometry.triangleContact(a, triangle([1, 1, -1], [1, 1, 1], [1, 2, 1])));
+  assert.ok(geometry.triangleContact(a, triangle([0.2, 0.2, 0], [0.7, 0.2, 0], [0.2, 0.7, 0])));
+  assert.equal(geometry.triangleContact(a, triangle([2, 2, 0], [3, 2, 0], [2, 3, 0])), null);
+  assert.ok(geometry.triangleContact(a, triangle([0, 0, 0.1], [1, 0, 0.1], [0, 1, 0.1]), 0.11));
+});
 
+test("worker geometry keeps equal express IDs in different models, enriches pin and groups transitively", () => {
+  const mk = (modelId, type, coords) => ({
+    modelId,
+    modelName: modelId,
+    discipline: "ST",
+    positions: Float32Array.from(coords.flat()),
+    indices: Uint32Array.from([0, 1, 2]),
+    elementRanges: [
+      {
+        expressId: 1,
+        revitElementId: "42",
+        name: "x",
+        ifcType: type,
+        indexStart: 0,
+        indexCount: 3,
+        boundsMin: { x: 0, y: 0, z: -1 },
+        boundsMax: { x: 3, y: 3, z: 1 },
+      },
+    ],
+  });
+  const [a, b] = ["Walls", "Pipes"].map((value) => ({
+    name: value,
+    locator: value,
+    conditions: [{ value, test: "equals", property: "Category", logicalOp: "AND", negated: false }],
+  }));
+  const ctx = {
+    batches: [
+      mk("a", "IFCWALL", [
+        [0, 0, 0],
+        [3, 0, 0],
+        [0, 3, 0],
+      ]),
+      mk("b", "IFCPIPESEGMENT", [
+        [1, 1, -1],
+        [1, 1, 1],
+        [1, 2, 1],
+      ]),
+    ],
+    anchor: { x: 10, y: 0, z: 0 },
+    origin: { x: 1, y: 0, z: 0, rotDeg: 0 },
+    storeys: [{ name: "L1", elevationMeters: 0 }],
+    grids: [],
+  };
+  const progress = [];
+  const [r] = geometry.runClashTest(
+    { guid: "t", testType: "hard", leftLocator: "Walls", rightLocator: "Pipes", toleranceMeters: 0 },
+    [a, b],
+    ctx,
+    (n) => progress.push(n),
+  );
+  assert.equal(r.pointMeters.x, 12);
+  assert.equal(r.level, "L1");
+  assert.equal(progress.at(-1), 100);
+  const rows = [0, 1.4, 2.8].map((x, i) => ({ ...r, id: String(i), pointMeters: { x, y: 0, z: 0 } }));
+  for (const m of ["Level + Grid", "Side A Element", "Proximity"])
+    assert.equal(geometry.groupClashes(rows, m).size, 1);
+  assert.equal(geometry.groupClashes(rows, "Ungrouped").size, 3);
+});
 
+test("duplicate guard recognizes Desktop references, both sides and exact 0.5m boundary; tombstones survive later packages", () => {
+  const refs = [
+    { role: "SideA", elementId: 1, model: "a.rvt" },
+    { role: "SideB", elementId: 2, model: "b.rvt" },
+  ];
+  const issue = {
+    id: "i",
+    sourceType: "Clash",
+    sourceReference: "Clash/t/c",
+    elementRefs: refs,
+    pinMetersX: 0,
+    pinMetersY: 0,
+    pinMetersZ: 0,
+  };
+  assert.equal(dedup.clashGuard("clash:t:c", [], undefined, [issue], []).duplicate, issue);
+  const g = (r, z) => dedup.clashGuard("other", r, { x: 0, y: 0, z }, [issue], []).duplicate;
+  assert.equal(g(refs, 0.5), issue);
+  assert.equal(g(refs, 0.5001), undefined);
+  assert.equal(g(refs.slice(0, 1), 0), undefined);
+  const summary = issueSnapshotMerge.mergeSourceHistory(null, [issue], {
+    summary: {},
+    deletedIssueIds: ["i"],
+  });
+  const later = issueSnapshotMerge.mergeSourceHistory(summary, [], { summary: {}, deletedIssueIds: [] });
+  assert.equal(
+    dedup.clashGuard("clash:t:c", [], undefined, [], later.deletedSourceTombstones).tombstone.issueId,
+    "i",
+  );
+});
+
+test("new clash issues allocate sequential labels and round-trip Before JPEG, meters and deletion provenance", async () => {
+  const pose = {
+    isPerspective: true,
+    fov: 45,
+    posX: 1,
+    posY: 2,
+    posZ: 3,
+    dirX: 1,
+    dirY: 0,
+    dirZ: 0,
+    upX: 0,
+    upY: 0,
+    upZ: 1,
+  };
+  const capture = { image: "data:image/jpeg;base64,/9j/", cameraPose: pose };
+  const make = () =>
+    clashIssues.newSpatialIssue({ x: 1, y: 2, z: 3 }, capture, {
+      sourceType: "Clash",
+      sourceReference: "clash:29aa00e3-77ef-4efd-801e-592f7a1f4177:79c8c246-08cd-41b2-ae77-3ee7d89344bc",
+      clashTestName: "CT",
+    });
+  const [a, b] = clashIssues.assignDisplayIds([{ displayId: "ISSUE-009" }], [make(), make()], "Writer");
+  assert.deepEqual([a.displayId, b.displayId], ["ISSUE-010", "ISSUE-011"]);
+  const deleted = {
+    issueId: b.id,
+    sourceType: "Clash",
+    sourceReference: "clash-group:t:g",
+    deletedAtUtc: "2026-01-01T00:00:00Z",
+    deletedBy: "Writer",
+  };
+  const zip = await JSZip.loadAsync(
+    await bimsyncExporter.exportBimsyncArchive([a], {}, [], { deletedSourceTombstones: [deleted] }),
+  );
+  assert.match(await zip.file("sync-manifest.xml").async("string"), /<PinUnit>Meters<\/PinUnit>/);
+  assert.match(
+    await zip.file("sync-manifest.xml").async("string"),
+    /<SourceReference>Clash\/29aa00e3-77ef-4efd-801e-592f7a1f4177\//,
+  );
+  const pkg = await bimsyncParser.parseBimsyncArchive(zip);
+  assert.equal(pkg.issues[0].sourceReference, a.sourceReference);
+  assert.equal(pkg.issues[0].sourceType, "Clash");
+  assert.equal(pkg.issues[0].images[0].dataUrl, capture.image);
+  assert.equal(pkg.issues[0].clashTestName, "CT");
+  assert.deepEqual(pkg.deletedSourceTombstones, [deleted]);
+  assert.deepEqual(pkg.deletedIssueIds, [b.id]);
+});
+
+test("Real Navisworks clash report XML splits Grid/Level, extracts pathlink/summary/comments/groups, pairs folder JPGs, and matches Definition testGuid", async () => {
+  const reportXml = `<?xml version="1.0" encoding="UTF-8" ?>
+  <exchange units="m">
+    <batchtest name="Report" internal_name="Report" units="m">
+      <clashtests>
+        <clashtest name="CT03_STR_Beam vs MEP_Pipe" test_type="hard" tolerance="0.005" priority="1">
+          <summary total="78" new="0" active="3" reviewed="3" approved="0" resolved="72"/>
+          <clashresults>
+            <clashgroup name="ท่อ ชนกับ คาน" guid="ae82a162-24d4-494f-a0c8-6e8a4174c96e" href="ITG_T5C_Combine_V26_files\\cd_2_0003.jpg" status="active" distance="-0.028">
+              <resultstatus>Active</resultstatus>
+              <clashpoint><pos3f x="2298.738" y="3080.594" z="0.264"/></clashpoint>
+              <gridlocation>C.H-C.1 : ระดับฐานราก</gridlocation>
+              <assignedto>Thanakorn Boonlar</assignedto>
+              <clashobjects>
+                <clashobject>
+                  <objectattribute><name>Element ID</name><value>4674399</value></objectattribute>
+                  <layer>ระดับพื้นชั้น 1</layer>
+                  <pathlink><node>File</node><node>File</node><node>ITG_T5C_ST_ALL_V26.nwc</node><node>ระดับพื้นชั้น 1</node><node>Structural Framing</node><node>RC Rectangular Beam (On Ground)</node><node>GB2 350x700mm</node><node>RC Rectangular Beam (On Ground)</node><node>GB2</node></pathlink>
+                  <smarttags><smarttag><name>Item Name</name><value>GB2</value></smarttag></smarttags>
+                </clashobject>
+              </clashobjects>
+              <clashresults>
+                <clashresult name="Clash85" guid="11111111-2222-3333-4444-555555555555" href="ITG_T5C_Combine_V26_files\\cd_2_0004.jpg" status="reviewed" distance="-0.072">
+                  <clashpoint><pos3f x="2300.870" y="3078.385" z="0.270"/></clashpoint>
+                  <gridlocation>C.H-C.1 : ระดับฐานราก</gridlocation>
+                  <createddate><date year="2026" month="11" day="9" hour="5" minute="39" second="8"/></createddate>
+                  <comments><comment user="Thanakorn Boonlar" status="new"><body>Reopened clash</body><createddate><date year="2026" month="11" day="17" hour="6" minute="9" second="5"/></createddate></comment></comments>
+                  <clashobjects>
+                    <clashobject>
+                      <objectattribute><name>Element ID</name><value>4307810</value></objectattribute>
+                      <layer>ระดับพื้นชั้น 1</layer>
+                      <pathlink><node>File</node><node>File</node><node>ITG_T5C_ST_ALL_V26.nwc</node><node>ระดับพื้นชั้น 1</node><node>Structural Framing</node><node>RC Rectangular Beam (On Ground)</node><node>GB2 350x700mm</node></pathlink>
+                    </clashobject>
+                  </clashobjects>
+                </clashresult>
+              </clashresults>
+            </clashgroup>
+          </clashresults>
+        </clashtest>
+        <clashtest name="CT06_STR_Beam vs MEP_Lighting" test_type="hard" tolerance="0.005" priority="0">
+          <summary total="0" new="0" active="0" reviewed="0" approved="0" resolved="0"/>
+          <clashresults/>
+        </clashtest>
+      </clashtests>
+    </batchtest>
+  </exchange>`;
+
+  const parsed = clashXml.parseClashXml(reportXml);
+  assert.equal(parsed.mode, "clash_report");
+  assert.equal(parsed.tests[0].summary.total, 78);
+  assert.equal(parsed.tests[0].summary.resolved, 72);
+  assert.equal(parsed.tests[1].priorityRank, 0);
+
+  // Definition XML ("ITG_T5C_Combine_V26") and Report XML ("Report") must yield identical testGuid for CT06
+  const defParsed = clashXml.parseClashXml(clashMatrix);
+  const defCt06 = defParsed.tests.find((t) => t.name === "CT06_STR_Beam vs MEP_Lighting");
+  const repCt06 = parsed.tests.find((t) => t.name === "CT06_STR_Beam vs MEP_Lighting");
+  assert.ok(defCt06 && repCt06 && defCt06.guid === repCt06.guid);
+
+  assert.equal(parsed.reportGroups.length, 1);
+  const grp = parsed.reportGroups[0];
+  assert.equal(grp.gridLocation, "C.H-C.1");
+  assert.equal(grp.level, "ระดับฐานราก");
+  assert.equal(grp.childCount, 1);
+  assert.equal(grp.sides[0].category, "Structural Framing");
+  assert.equal(grp.sides[0].family, "RC Rectangular Beam (On Ground)");
+  assert.equal(grp.sides[0].typeName, "GB2 350x700mm");
+
+  const [item] = parsed.reportItems;
+  assert.equal(item.gridLocation, "C.H-C.1");
+  assert.equal(item.level, "ระดับฐานราก");
+  assert.equal(item.foundAt, "2026-11-09 05:39:08");
+  assert.equal(item.comments.length, 1);
+  assert.equal(item.comments[0].createdAt, "2026-11-17 06:09:05");
+
+  // Multi-file folder pairing with backslash paths & mixed case
+  const jpgBytes = Uint8Array.from([255, 216, 255]).buffer;
+  const importedFolder = await clashXml.importClashFiles([
+    { name: "ITG_T5C_Combine_V26.xml", webkitRelativePath: "Exported/ITG_T5C_Combine_V26.xml", text: async () => reportXml, arrayBuffer: async () => new TextEncoder().encode(reportXml).buffer },
+    { name: "cd_2_0003.jpg", webkitRelativePath: "Exported/ITG_T5C_Combine_V26_files/CD_2_0003.JPG", arrayBuffer: async () => jpgBytes },
+    { name: "cd_2_0004.jpg", webkitRelativePath: "Exported/ITG_T5C_Combine_V26_files/cd_2_0004.jpg", arrayBuffer: async () => jpgBytes },
+  ]);
+  assert.equal(importedFolder.reportGroups[0].beforeImage, "data:image/jpeg;base64,/9j/");
+  assert.equal(importedFolder.reportItems[0].beforeImage, "data:image/jpeg;base64,/9j/");
+
+  // ZIP pairing with backslash href inside nested folder for both group & child item
+  const zip = new JSZip();
+  zip.file("ReportPkg/report.xml", reportXml);
+  zip.file("ReportPkg/ITG_T5C_Combine_V26_files/cd_2_0003.jpg", Buffer.from([255, 216, 255]));
+  zip.file("ReportPkg/ITG_T5C_Combine_V26_files/cd_2_0004.jpg", Buffer.from([255, 216, 255]));
+  const zipBytes = await zip.generateAsync({ type: "arraybuffer" });
+  const importedZip = await clashXml.importClashExchange({ name: "report.zip", arrayBuffer: async () => zipBytes });
+  assert.equal(importedZip.reportGroups[0].beforeImage, "data:image/jpeg;base64,/9j/");
+  assert.equal(importedZip.reportItems[0].beforeImage, "data:image/jpeg;base64,/9j/");
+});
+
+test("clashModelMatches bridges underscore NWC vs hyphen IFC names without cross-matching wrong disciplines", () => {
+  const loaded = [
+    "ITG-T5C-EE-ALL-V26.ifc",
+    "ITG-T5C-SN-ALL-V26.ifc",
+    "ITG-T5C-AR-ALL-V26.ifc",
+    "ITG-T5C-ST-ALL-V26.ifc",
+  ];
+  assert.equal(dedup.normalizeModelKey("ITG_T5C_ST_ALL_V26.nwc"), dedup.normalizeModelKey("ITG-T5C-ST-ALL-V26.ifc"));
+  assert.equal(dedup.clashModelMatches("ITG_T5C_ST_ALL_V26.nwc", "ITG-T5C-ST-ALL-V26.ifc", loaded), true);
+  assert.equal(dedup.clashModelMatches("ITG_T5C_ST_ALL_V26.nwc", "ITG-T5C-SN-ALL-V26.ifc", loaded), false);
+  assert.equal(dedup.clashModelMatches("ITG_T5C_SN_ALL_V26.nwc", "ITG-T5C-SN-ALL-V26.ifc", loaded), true);
+  // Renamed IFC fallback: only falls back when none of the loaded models match the Navisworks source name
+  assert.equal(dedup.clashModelMatches("CustomRenamedModel.nwc", "AnyOther.ifc", ["AnyOther.ifc"]), true);
+});
+
+const cloudClashReportStore = loadTsModule("src/lib/cloud-clash-report-store.ts", {
+  "./cloud-workspace-store": cloudWorkspaceStore,
+  "./r2-storage": r2Storage,
+  "./types": {},
+});
+
+test("Cloud clash report R2 keys, receipts, ZIP packaging, and persistence survive building updates cleanly", async () => {
+  const key = r2Storage.buildClashReportR2Key("prj-1", "bld-1", "rep-123", "ITG_T5C_Combine_V26.zip");
+  assert.equal(key, "clash-reports/prj-1/bld-1/rep-123-ITG_T5C_Combine_V26.zip");
+  assert.equal(r2Storage.isValidClashReportR2Key(key, "prj-1", "bld-1", "rep-123", "ITG_T5C_Combine_V26.zip"), true);
+  assert.equal(r2Storage.isValidClashReportR2Key("clash-reports/prj-1/../rep-123-x.zip", "prj-1", "bld-1", "rep-123", "ITG_T5C_Combine_V26.zip"), false);
+  assert.equal(r2Storage.isValidClashReportR2Key(key, "prj-other", "bld-1", "rep-123", "ITG_T5C_Combine_V26.zip"), false);
+
+  const receipt = r2Storage.signUploadReceipt(
+    { scope: "clash_report", projectId: "prj-1", buildingId: "bld-1", storageKey: key, fileName: "ITG_T5C_Combine_V26.zip", packageId: "rep-123" },
+    "secret-1"
+  );
+  assert.equal(
+    r2Storage.verifyUploadReceipt(receipt, { scope: "clash_report", projectId: "prj-1", buildingId: "bld-1", storageKey: key, fileName: "ITG_T5C_Combine_V26.zip", packageId: "rep-123" }, "secret-1"),
+    true
+  );
+  assert.equal(
+    r2Storage.verifyUploadReceipt(receipt, { scope: "model", projectId: "prj-1", buildingId: "bld-1", storageKey: key, fileName: "ITG_T5C_Combine_V26.zip", packageId: "rep-123" }, "secret-1"),
+    false
+  );
+
+  // Multi-file XML + JPG packaging round-trip
+  const sampleXml = `<?xml version="1.0" encoding="UTF-8" ?>
+  <exchange units="m"><batchtest name="Report" units="m"><clashtests><clashtest name="CT03_STR_Beam vs MEP_Pipe" tolerance="0.005" priority="1"><summary total="1" new="0" active="1" reviewed="0" approved="0" resolved="0"/><clashresults><clashgroup name="G1" guid="grp-1" href="ITG_files\\g1.jpg" status="active"><gridlocation>A-1 : L1</gridlocation><clashresults><clashresult name="C1" guid="c-1" href="ITG_files\\c1.jpg" status="active"><gridlocation>A-1 : L1</gridlocation><clashpoint><pos3f x="1" y="2" z="3"/></clashpoint></clashresult></clashresults></clashgroup></clashresults></clashtest></clashtests></batchtest></exchange>`;
+  const jpgBytes = Uint8Array.from([255, 216, 255]).buffer;
+  const packaged = await clashXml.packageClashFilesAsZip([
+    { name: "ITG_T5C.xml", webkitRelativePath: "Rep/ITG_T5C.xml", text: async () => sampleXml, arrayBuffer: async () => new TextEncoder().encode(sampleXml).buffer },
+    { name: "g1.jpg", webkitRelativePath: "Rep/ITG_files/g1.jpg", arrayBuffer: async () => jpgBytes },
+    { name: "c1.jpg", webkitRelativePath: "Rep/ITG_files/c1.jpg", arrayBuffer: async () => jpgBytes },
+  ]);
+  assert.equal(packaged.fileName, "ITG_T5C.zip");
+  assert.equal(packaged.imageCount, 2);
+  const zipBuf = await packaged.blob.arrayBuffer();
+  const unpacked = await clashXml.importClashExchange({ name: packaged.fileName, size: zipBuf.byteLength, arrayBuffer: async () => zipBuf });
+  assert.equal(unpacked.reportGroups[0].beforeImage, "data:image/jpeg;base64,/9j/");
+  assert.equal(unpacked.reportItems[0].beforeImage, "data:image/jpeg;base64,/9j/");
+
+  // Cloud Clash Report store persistence & updateCloudBuilding preservation
+  const tmpDir = fs.mkdtempSync(path.join(fs.realpathSync(process.env.TEMP || "/tmp"), "clash-cloud-test-"));
+  try {
+    const p = await cloudWorkspaceStore.createCloudProject(
+      {
+        projectCode: "P1",
+        projectName: "Proj",
+        client: "C",
+        creatorUserId: "u1",
+        creatorEmail: "thanakorn.boonlar@gmail.com",
+        creatorDisplayName: "Ball",
+      },
+      { devDir: tmpDir, forceLocal: true }
+    );
+    const b = await cloudWorkspaceStore.createCloudBuilding(
+      p.project.id,
+      { buildingCode: "T5C", buildingName: "Tower 5C", floorCodes: ["L1"] },
+      "Ball",
+      { devDir: tmpDir, forceLocal: true }
+    );
+    cloudClashReportStore.writeLocalDevClashReportBytes(key, Buffer.from(zipBuf), tmpDir);
+    assert.ok(cloudClashReportStore.readLocalDevClashReportBytes(key, tmpDir));
+    assert.throws(() => cloudClashReportStore.resolveLocalClashReportPath("../bad.zip", tmpDir));
+
+    const meta = {
+      id: "rep-123",
+      fileName: "ITG_T5C_Combine_V26.zip",
+      storageKey: key,
+      sizeBytes: zipBuf.byteLength,
+      mode: "clash_report",
+      batchName: "Report",
+      testCount: 1,
+      clashCount: 1,
+      groupCount: 1,
+      imageCount: 2,
+      uploadedAtUtc: "2026-12-05T10:00:00Z",
+      uploadedBy: "Ball",
+    };
+    const saved = await cloudClashReportStore.saveCloudClashReport(p.project.id, b.building.id, meta, "Ball", { devDir: tmpDir, forceLocal: true });
+    assert.equal(saved.ok, true);
+
+    // Unrelated updateCloudBuilding (e.g. updating issueSummary) must preserve clashReport
+    await cloudWorkspaceStore.updateCloudBuilding(
+      p.project.id,
+      b.building.id,
+      { issueSummary: { totalIssues: 5, openIssues: 3, closedIssues: 2 } },
+      "Ball",
+      { devDir: tmpDir, forceLocal: true }
+    );
+
+    const loaded = await cloudClashReportStore.getCloudClashReport(p.project.id, b.building.id, { devDir: tmpDir, forceLocal: true });
+    assert.equal(loaded.ok, true);
+    assert.equal(loaded.report?.id, "rep-123");
+    assert.equal(loaded.report?.storageKey, key);
+    assert.match(loaded.downloadUrl || "", /\/api\/cloud-clash-reports\?/);
+
+    const del = await cloudClashReportStore.deleteCloudClashReport(p.project.id, b.building.id, "Ball", { devDir: tmpDir, forceLocal: true });
+    assert.equal(del.ok, true);
+    assert.equal(del.deletedStorageKey, key);
+    cloudClashReportStore.deleteLocalDevClashReportBytes(key, tmpDir);
+    assert.equal(cloudClashReportStore.readLocalDevClashReportBytes(key, tmpDir), null);
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});

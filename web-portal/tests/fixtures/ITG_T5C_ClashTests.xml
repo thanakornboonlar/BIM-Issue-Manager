@@ -1,0 +1,898 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+
+<exchange xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://download.autodesk.com/us/navisworks/schemas/nw-exchange-12.0.xsd" units="ft" filename="" filepath="">
+  <batchtest name="ITG_T5C_Combine_V26" internal_name="ITG_T5C_Combine_V26" units="ft">
+    <clashtests>
+      <clashtest name="CT01_STR_Foundation vs MEP_Pipe" test_type="hard" status="ok" tolerance="0.0164041995" merge_composites="1" priority="1">
+        <default_assignee display_name=""/>
+        <linkage mode="none"/>
+        <left>
+          <clashselection selfintersect="0" primtypes="1">
+            <locator>lcop_selection_set_tree/Clash Matrix/STR_Foundation</locator>
+          </clashselection>
+        </left>
+        <right>
+          <clashselection selfintersect="0" primtypes="1">
+            <locator>lcop_selection_set_tree/Clash Matrix/MEP_Pipe</locator>
+          </clashselection>
+        </right>
+        <rules/>
+      </clashtest>
+      <clashtest name="CT02_STR_Beam vs MEP_Duct" test_type="hard" status="ok" tolerance="0.0164041995" merge_composites="1" priority="1">
+        <default_assignee display_name=""/>
+        <linkage mode="none"/>
+        <left>
+          <clashselection selfintersect="0" primtypes="1">
+            <locator>lcop_selection_set_tree/Clash Matrix/STR_Beam</locator>
+          </clashselection>
+        </left>
+        <right>
+          <clashselection selfintersect="0" primtypes="1">
+            <locator>lcop_selection_set_tree/Clash Matrix/MEP_Duct</locator>
+          </clashselection>
+        </right>
+        <rules/>
+      </clashtest>
+      <clashtest name="CT03_STR_Beam vs MEP_Pipe" test_type="hard" status="ok" tolerance="0.0164041995" merge_composites="1" priority="1">
+        <default_assignee display_name=""/>
+        <linkage mode="none"/>
+        <left>
+          <clashselection selfintersect="0" primtypes="1">
+            <locator>lcop_selection_set_tree/Clash Matrix/STR_Beam</locator>
+          </clashselection>
+        </left>
+        <right>
+          <clashselection selfintersect="0" primtypes="1">
+            <locator>lcop_selection_set_tree/Clash Matrix/MEP_Pipe</locator>
+          </clashselection>
+        </right>
+        <rules/>
+      </clashtest>
+      <clashtest name="CT04_STR_Beam vs MEP_Conduit" test_type="hard" status="ok" tolerance="0.0164041995" merge_composites="1" priority="1">
+        <default_assignee display_name=""/>
+        <linkage mode="none"/>
+        <left>
+          <clashselection selfintersect="0" primtypes="1">
+            <locator>lcop_selection_set_tree/Clash Matrix/STR_Beam</locator>
+          </clashselection>
+        </left>
+        <right>
+          <clashselection selfintersect="0" primtypes="1">
+            <locator>lcop_selection_set_tree/Clash Matrix/MEP_Conduit</locator>
+          </clashselection>
+        </right>
+        <rules/>
+      </clashtest>
+      <clashtest name="CT05_STR_Beam vs MEP_CableTray" test_type="hard" status="ok" tolerance="0.0164041995" merge_composites="1" priority="1">
+        <default_assignee display_name=""/>
+        <linkage mode="none"/>
+        <left>
+          <clashselection selfintersect="0" primtypes="1">
+            <locator>lcop_selection_set_tree/Clash Matrix/STR_Beam</locator>
+          </clashselection>
+        </left>
+        <right>
+          <clashselection selfintersect="0" primtypes="1">
+            <locator>lcop_selection_set_tree/Clash Matrix/MEP_CableTray</locator>
+          </clashselection>
+        </right>
+        <rules/>
+      </clashtest>
+      <clashtest name="CT06_STR_Beam vs MEP_Lighting" test_type="hard" status="ok" tolerance="0.0164041995" merge_composites="1" priority="2">
+        <default_assignee display_name=""/>
+        <linkage mode="none"/>
+        <left>
+          <clashselection selfintersect="0" primtypes="1">
+            <locator>lcop_selection_set_tree/Clash Matrix/STR_Beam</locator>
+          </clashselection>
+        </left>
+        <right>
+          <clashselection selfintersect="0" primtypes="1">
+            <locator>lcop_selection_set_tree/Clash Matrix/MEP_Lighting</locator>
+          </clashselection>
+        </right>
+        <rules/>
+      </clashtest>
+      <clashtest name="CT07_STR_Beam vs ARC_Ceiling" test_type="hard" status="ok" tolerance="0.0164041995" merge_composites="1" priority="2">
+        <default_assignee display_name=""/>
+        <linkage mode="none"/>
+        <left>
+          <clashselection selfintersect="0" primtypes="1">
+            <locator>lcop_selection_set_tree/Clash Matrix/STR_Beam</locator>
+          </clashselection>
+        </left>
+        <right>
+          <clashselection selfintersect="0" primtypes="1">
+            <locator>lcop_selection_set_tree/Clash Matrix/ARC_Ceiling</locator>
+          </clashselection>
+        </right>
+        <rules/>
+      </clashtest>
+      <clashtest name="CT08_STR_Column vs MEP_Duct" test_type="hard" status="ok" tolerance="0.0164041995" merge_composites="1" priority="1">
+        <default_assignee display_name=""/>
+        <linkage mode="none"/>
+        <left>
+          <clashselection selfintersect="0" primtypes="1">
+            <locator>lcop_selection_set_tree/Clash Matrix/STR_Column</locator>
+          </clashselection>
+        </left>
+        <right>
+          <clashselection selfintersect="0" primtypes="1">
+            <locator>lcop_selection_set_tree/Clash Matrix/MEP_Duct</locator>
+          </clashselection>
+        </right>
+        <rules/>
+      </clashtest>
+      <clashtest name="CT09_STR_Column vs MEP_Pipe" test_type="hard" status="ok" tolerance="0.0164041995" merge_composites="1" priority="1">
+        <default_assignee display_name=""/>
+        <linkage mode="none"/>
+        <left>
+          <clashselection selfintersect="0" primtypes="1">
+            <locator>lcop_selection_set_tree/Clash Matrix/STR_Column</locator>
+          </clashselection>
+        </left>
+        <right>
+          <clashselection selfintersect="0" primtypes="1">
+            <locator>lcop_selection_set_tree/Clash Matrix/MEP_Pipe</locator>
+          </clashselection>
+        </right>
+        <rules/>
+      </clashtest>
+      <clashtest name="CT10_STR_Slab vs MEP_Duct" test_type="hard" status="ok" tolerance="0.0164041995" merge_composites="1" priority="1">
+        <default_assignee display_name=""/>
+        <linkage mode="none"/>
+        <left>
+          <clashselection selfintersect="0" primtypes="1">
+            <locator>lcop_selection_set_tree/Clash Matrix/STR_Slab</locator>
+          </clashselection>
+        </left>
+        <right>
+          <clashselection selfintersect="0" primtypes="1">
+            <locator>lcop_selection_set_tree/Clash Matrix/MEP_Duct</locator>
+          </clashselection>
+        </right>
+        <rules/>
+      </clashtest>
+      <clashtest name="CT11_STR_Slab vs MEP_Pipe" test_type="hard" status="ok" tolerance="0.0164041995" merge_composites="1" priority="1">
+        <default_assignee display_name=""/>
+        <linkage mode="none"/>
+        <left>
+          <clashselection selfintersect="0" primtypes="1">
+            <locator>lcop_selection_set_tree/Clash Matrix/STR_Slab</locator>
+          </clashselection>
+        </left>
+        <right>
+          <clashselection selfintersect="0" primtypes="1">
+            <locator>lcop_selection_set_tree/Clash Matrix/MEP_Pipe</locator>
+          </clashselection>
+        </right>
+        <rules/>
+      </clashtest>
+      <clashtest name="CT12_STR_Slab vs MEP_Conduit" test_type="hard" status="ok" tolerance="0.0164041995" merge_composites="1" priority="2">
+        <default_assignee display_name=""/>
+        <linkage mode="none"/>
+        <left>
+          <clashselection selfintersect="0" primtypes="1">
+            <locator>lcop_selection_set_tree/Clash Matrix/STR_Slab</locator>
+          </clashselection>
+        </left>
+        <right>
+          <clashselection selfintersect="0" primtypes="1">
+            <locator>lcop_selection_set_tree/Clash Matrix/MEP_Conduit</locator>
+          </clashselection>
+        </right>
+        <rules/>
+      </clashtest>
+      <clashtest name="CT13_STR_Slab vs MEP_CableTray" test_type="hard" status="ok" tolerance="0.0164041995" merge_composites="1" priority="1">
+        <default_assignee display_name=""/>
+        <linkage mode="none"/>
+        <left>
+          <clashselection selfintersect="0" primtypes="1">
+            <locator>lcop_selection_set_tree/Clash Matrix/STR_Slab</locator>
+          </clashselection>
+        </left>
+        <right>
+          <clashselection selfintersect="0" primtypes="1">
+            <locator>lcop_selection_set_tree/Clash Matrix/MEP_CableTray</locator>
+          </clashselection>
+        </right>
+        <rules/>
+      </clashtest>
+      <clashtest name="CT14_ARC_Ceiling vs MEP_Duct" test_type="hard" status="ok" tolerance="0.0164041995" merge_composites="1" priority="1">
+        <default_assignee display_name=""/>
+        <linkage mode="none"/>
+        <left>
+          <clashselection selfintersect="0" primtypes="1">
+            <locator>lcop_selection_set_tree/Clash Matrix/ARC_Ceiling</locator>
+          </clashselection>
+        </left>
+        <right>
+          <clashselection selfintersect="0" primtypes="1">
+            <locator>lcop_selection_set_tree/Clash Matrix/MEP_Duct</locator>
+          </clashselection>
+        </right>
+        <rules/>
+      </clashtest>
+      <clashtest name="CT15_ARC_Ceiling vs MEP_Pipe" test_type="hard" status="ok" tolerance="0.0164041995" merge_composites="1" priority="2">
+        <default_assignee display_name=""/>
+        <linkage mode="none"/>
+        <left>
+          <clashselection selfintersect="0" primtypes="1">
+            <locator>lcop_selection_set_tree/Clash Matrix/ARC_Ceiling</locator>
+          </clashselection>
+        </left>
+        <right>
+          <clashselection selfintersect="0" primtypes="1">
+            <locator>lcop_selection_set_tree/Clash Matrix/MEP_Pipe</locator>
+          </clashselection>
+        </right>
+        <rules/>
+      </clashtest>
+      <clashtest name="CT16_ARC_Wall vs MEP_Conduit" test_type="hard" status="ok" tolerance="0.0164041995" merge_composites="1" priority="2">
+        <default_assignee display_name=""/>
+        <linkage mode="none"/>
+        <left>
+          <clashselection selfintersect="0" primtypes="1">
+            <locator>lcop_selection_set_tree/Clash Matrix/ARC_Wall</locator>
+          </clashselection>
+        </left>
+        <right>
+          <clashselection selfintersect="0" primtypes="1">
+            <locator>lcop_selection_set_tree/Clash Matrix/MEP_Conduit</locator>
+          </clashselection>
+        </right>
+        <rules/>
+      </clashtest>
+      <clashtest name="CT17_ARC_Wall vs MEP_CableTray" test_type="hard" status="ok" tolerance="0.0164041995" merge_composites="1" priority="1">
+        <default_assignee display_name=""/>
+        <linkage mode="none"/>
+        <left>
+          <clashselection selfintersect="0" primtypes="1">
+            <locator>lcop_selection_set_tree/Clash Matrix/ARC_Wall</locator>
+          </clashselection>
+        </left>
+        <right>
+          <clashselection selfintersect="0" primtypes="1">
+            <locator>lcop_selection_set_tree/Clash Matrix/MEP_CableTray</locator>
+          </clashselection>
+        </right>
+        <rules/>
+      </clashtest>
+      <clashtest name="CT18_ARC_Door vs MEP_CableTray" test_type="hard" status="ok" tolerance="0.0164041995" merge_composites="1" priority="2">
+        <default_assignee display_name=""/>
+        <linkage mode="none"/>
+        <left>
+          <clashselection selfintersect="0" primtypes="1">
+            <locator>lcop_selection_set_tree/Clash Matrix/ARC_Door</locator>
+          </clashselection>
+        </left>
+        <right>
+          <clashselection selfintersect="0" primtypes="1">
+            <locator>lcop_selection_set_tree/Clash Matrix/MEP_CableTray</locator>
+          </clashselection>
+        </right>
+        <rules/>
+      </clashtest>
+      <clashtest name="CT19_ARC_FloorFinish vs MEP_Equipment" test_type="hard" status="ok" tolerance="0.0164041995" merge_composites="1" priority="3">
+        <default_assignee display_name=""/>
+        <linkage mode="none"/>
+        <left>
+          <clashselection selfintersect="0" primtypes="1">
+            <locator>lcop_selection_set_tree/Clash Matrix/ARC_FloorFinish</locator>
+          </clashselection>
+        </left>
+        <right>
+          <clashselection selfintersect="0" primtypes="1">
+            <locator>lcop_selection_set_tree/Clash Matrix/MEP_Equipment</locator>
+          </clashselection>
+        </right>
+        <rules/>
+      </clashtest>
+      <clashtest name="CT20_MEP_Duct vs MEP_Pipe" test_type="hard" status="ok" tolerance="0.0164041995" merge_composites="1" priority="1">
+        <default_assignee display_name=""/>
+        <linkage mode="none"/>
+        <left>
+          <clashselection selfintersect="0" primtypes="1">
+            <locator>lcop_selection_set_tree/Clash Matrix/MEP_Duct</locator>
+          </clashselection>
+        </left>
+        <right>
+          <clashselection selfintersect="0" primtypes="1">
+            <locator>lcop_selection_set_tree/Clash Matrix/MEP_Pipe</locator>
+          </clashselection>
+        </right>
+        <rules/>
+      </clashtest>
+      <clashtest name="CT21_MEP_Duct vs MEP_CableTray" test_type="hard" status="ok" tolerance="0.0164041995" merge_composites="1" priority="1">
+        <default_assignee display_name=""/>
+        <linkage mode="none"/>
+        <left>
+          <clashselection selfintersect="0" primtypes="1">
+            <locator>lcop_selection_set_tree/Clash Matrix/MEP_Duct</locator>
+          </clashselection>
+        </left>
+        <right>
+          <clashselection selfintersect="0" primtypes="1">
+            <locator>lcop_selection_set_tree/Clash Matrix/MEP_CableTray</locator>
+          </clashselection>
+        </right>
+        <rules/>
+      </clashtest>
+      <clashtest name="CT22_MEP_Pipe vs MEP_Conduit" test_type="hard" status="ok" tolerance="0.0164041995" merge_composites="1" priority="2">
+        <default_assignee display_name=""/>
+        <linkage mode="none"/>
+        <left>
+          <clashselection selfintersect="0" primtypes="1">
+            <locator>lcop_selection_set_tree/Clash Matrix/MEP_Pipe</locator>
+          </clashselection>
+        </left>
+        <right>
+          <clashselection selfintersect="0" primtypes="1">
+            <locator>lcop_selection_set_tree/Clash Matrix/MEP_Conduit</locator>
+          </clashselection>
+        </right>
+        <rules/>
+      </clashtest>
+      <clashtest name="CT23_MEP_CableTray vs MEP_Conduit" test_type="hard" status="ok" tolerance="0.0164041995" merge_composites="1" priority="1">
+        <default_assignee display_name=""/>
+        <linkage mode="none"/>
+        <left>
+          <clashselection selfintersect="0" primtypes="1">
+            <locator>lcop_selection_set_tree/Clash Matrix/MEP_CableTray</locator>
+          </clashselection>
+        </left>
+        <right>
+          <clashselection selfintersect="0" primtypes="1">
+            <locator>lcop_selection_set_tree/Clash Matrix/MEP_CableTray</locator>
+          </clashselection>
+        </right>
+        <rules/>
+      </clashtest>
+      <clashtest name="CT24_MEP_CableTray vs MEP_CableTray" test_type="hard" status="ok" tolerance="0.0164041995" merge_composites="1" priority="1">
+        <default_assignee display_name=""/>
+        <linkage mode="none"/>
+        <left>
+          <clashselection selfintersect="0" primtypes="1">
+            <locator>lcop_selection_set_tree/Clash Matrix/MEP_CableTray</locator>
+          </clashselection>
+        </left>
+        <right>
+          <clashselection selfintersect="0" primtypes="1">
+            <locator>lcop_selection_set_tree/Clash Matrix/MEP_CableTray</locator>
+          </clashselection>
+        </right>
+        <rules/>
+      </clashtest>
+    </clashtests>
+    <selectionsets>
+      <viewfolder name="Timeliner" guid="c89125cd-78e8-4ccf-a8c5-85c2f4525745">
+        <viewfolder name="Water tank" guid="f9e8bed5-1433-4f15-b7da-2a11444947ce"/>
+      </viewfolder>
+      <viewfolder name="Clash Matrix" guid="e7635a88-5f5c-47ad-8837-9bfce8b5229e">
+        <selectionset name="STR_Foundation" guid="0ae82499-5599-49de-9aaf-15392d911ecb">
+          <findspec mode="all" disjoint="0">
+            <conditions>
+              <condition test="contains" flags="400">
+                <category>
+                  <name internal="lcldrevit_tab_type">Type</name>
+                </category>
+                <property>
+                  <name internal="LcRevitPropertyElementCategory">Category</name>
+                </property>
+                <value>
+                  <data type="wstring">Structural Foundations</data>
+                </value>
+              </condition>
+            </conditions>
+            <locator>/</locator>
+          </findspec>
+        </selectionset>
+        <selectionset name="STR_Beam" guid="47538ab6-e24e-4195-b859-acb5836abfef">
+          <findspec mode="all" disjoint="0">
+            <conditions>
+              <condition test="equals" flags="400">
+                <category>
+                  <name internal="lcldrevit_tab_type">Type</name>
+                </category>
+                <property>
+                  <name internal="LcRevitPropertyElementCategory">Category</name>
+                </property>
+                <value>
+                  <data type="wstring">Structural Framing</data>
+                </value>
+              </condition>
+              <condition test="contains" flags="432">
+                <category>
+                  <name internal="lcldrevit_tab_type">Type</name>
+                </category>
+                <property>
+                  <name internal="LcRevitPropertyElementName">Name</name>
+                </property>
+                <value>
+                  <data type="wstring">GJ</data>
+                </value>
+              </condition>
+              <condition test="contains" flags="432">
+                <category>
+                  <name internal="lcldrevit_tab_type">Type</name>
+                </category>
+                <property>
+                  <name internal="LcRevitPropertyElementName">Name</name>
+                </property>
+                <value>
+                  <data type="wstring">LZ</data>
+                </value>
+              </condition>
+              <condition test="contains" flags="432">
+                <category>
+                  <name internal="lcldrevit_tab_type">Type</name>
+                </category>
+                <property>
+                  <name internal="LcRevitPropertyElementName">Name</name>
+                </property>
+                <value>
+                  <data type="wstring">XG</data>
+                </value>
+              </condition>
+              <condition test="contains" flags="432">
+                <category>
+                  <name internal="lcldrevit_tab_type">Type</name>
+                </category>
+                <property>
+                  <name internal="LcRevitPropertyElementName">Name</name>
+                </property>
+                <value>
+                  <data type="wstring">Rod</data>
+                </value>
+              </condition>
+              <condition test="contains" flags="432">
+                <category>
+                  <name internal="lcldrevit_tab_type">Type</name>
+                </category>
+                <property>
+                  <name internal="LcRevitPropertyElementName">Name</name>
+                </property>
+                <value>
+                  <data type="wstring">GC</data>
+                </value>
+              </condition>
+              <condition test="contains" flags="464">
+                <category>
+                  <name internal="lcldrevit_tab_type">Type</name>
+                </category>
+                <property>
+                  <name internal="LcRevitPropertyElementName">Name</name>
+                </property>
+                <value>
+                  <data type="wstring">SB</data>
+                </value>
+              </condition>
+              <condition test="contains" flags="432">
+                <category>
+                  <name internal="lcldrevit_tab_type">Type</name>
+                </category>
+                <property>
+                  <name internal="LcRevitPropertyElementName">Name</name>
+                </property>
+                <value>
+                  <data type="wstring">CK</data>
+                </value>
+              </condition>
+            </conditions>
+            <locator>/</locator>
+          </findspec>
+        </selectionset>
+        <selectionset name="STR_Column" guid="8133418b-b100-4de5-9d02-8ce380986eb8">
+          <findspec mode="all" disjoint="0">
+            <conditions>
+              <condition test="contains" flags="400">
+                <category>
+                  <name internal="lcldrevit_tab_type">Type</name>
+                </category>
+                <property>
+                  <name internal="LcRevitPropertyElementCategory">Category</name>
+                </property>
+                <value>
+                  <data type="wstring">Structural Columns</data>
+                </value>
+              </condition>
+            </conditions>
+            <locator>/</locator>
+          </findspec>
+        </selectionset>
+        <selectionset name="STR_Slab" guid="533ccb86-9590-421c-a983-d0518f22ea2d">
+          <findspec mode="all" disjoint="0">
+            <conditions>
+              <condition test="equals" flags="400">
+                <category>
+                  <name internal="lcldrevit_tab_type">Type</name>
+                </category>
+                <property>
+                  <name internal="LcRevitPropertyElementCategory">Category</name>
+                </property>
+                <value>
+                  <data type="wstring">Floors</data>
+                </value>
+              </condition>
+              <condition test="contains" flags="432">
+                <category>
+                  <name internal="lcldrevit_tab_type">Type</name>
+                </category>
+                <property>
+                  <name internal="LcRevitPropertyElementName">Name</name>
+                </property>
+                <value>
+                  <data type="wstring">Checker plate 4mm.thk</data>
+                </value>
+              </condition>
+              <condition test="contains" flags="432">
+                <category>
+                  <name internal="lcldrevit_tab_type">Type</name>
+                </category>
+                <property>
+                  <name internal="LcRevitPropertyElementName">Name</name>
+                </property>
+                <value>
+                  <data type="wstring">F1</data>
+                </value>
+              </condition>
+              <condition test="contains" flags="432">
+                <category>
+                  <name internal="lcldrevit_tab_type">Type</name>
+                </category>
+                <property>
+                  <name internal="LcRevitPropertyElementName">Name</name>
+                </property>
+                <value>
+                  <data type="wstring">F3</data>
+                </value>
+              </condition>
+              <condition test="contains" flags="432">
+                <category>
+                  <name internal="lcldrevit_tab_type">Type</name>
+                </category>
+                <property>
+                  <name internal="LcRevitPropertyElementName">Name</name>
+                </property>
+                <value>
+                  <data type="wstring">F7</data>
+                </value>
+              </condition>
+              <condition test="contains" flags="432">
+                <category>
+                  <name internal="lcldrevit_tab_type">Type</name>
+                </category>
+                <property>
+                  <name internal="LcRevitPropertyElementName">Name</name>
+                </property>
+                <value>
+                  <data type="wstring">F7</data>
+                </value>
+              </condition>
+              <condition test="contains" flags="432">
+                <category>
+                  <name internal="lcldrevit_tab_type">Type</name>
+                </category>
+                <property>
+                  <name internal="LcRevitPropertyElementName">Name</name>
+                </property>
+                <value>
+                  <data type="wstring">WALKWAY</data>
+                </value>
+              </condition>
+              <condition test="contains" flags="432">
+                <category>
+                  <name internal="lcldrevit_tab_type">Type</name>
+                </category>
+                <property>
+                  <name internal="LcRevitPropertyElementName">Name</name>
+                </property>
+                <value>
+                  <data type="wstring">SFX</data>
+                </value>
+              </condition>
+            </conditions>
+            <locator>/</locator>
+          </findspec>
+        </selectionset>
+        <selectionset name="STR_RoofBracing" guid="a18001a1-2339-4561-8816-cff669a37406">
+          <findspec mode="all" disjoint="0">
+            <conditions>
+              <condition test="contains" flags="400">
+                <category>
+                  <name internal="lcldrevit_tab_type">Type</name>
+                </category>
+                <property>
+                  <name internal="LcRevitPropertyElementName">Name</name>
+                </property>
+                <value>
+                  <data type="wstring">GJ</data>
+                </value>
+              </condition>
+              <condition test="contains" flags="464">
+                <category>
+                  <name internal="lcldrevit_tab_type">Type</name>
+                </category>
+                <property>
+                  <name internal="LcRevitPropertyElementName">Name</name>
+                </property>
+                <value>
+                  <data type="wstring">LZ</data>
+                </value>
+              </condition>
+              <condition test="contains" flags="464">
+                <category>
+                  <name internal="lcldrevit_tab_type">Type</name>
+                </category>
+                <property>
+                  <name internal="LcRevitPropertyElementName">Name</name>
+                </property>
+                <value>
+                  <data type="wstring">XG</data>
+                </value>
+              </condition>
+              <condition test="contains" flags="464">
+                <category>
+                  <name internal="lcldrevit_tab_type">Type</name>
+                </category>
+                <property>
+                  <name internal="LcRevitPropertyElementName">Name</name>
+                </property>
+                <value>
+                  <data type="wstring">Rod</data>
+                </value>
+              </condition>
+              <condition test="contains" flags="464">
+                <category>
+                  <name internal="lcldrevit_tab_type">Type</name>
+                </category>
+                <property>
+                  <name internal="LcRevitPropertyElementName">Name</name>
+                </property>
+                <value>
+                  <data type="wstring">GC</data>
+                </value>
+              </condition>
+            </conditions>
+            <locator>/</locator>
+          </findspec>
+        </selectionset>
+        <selectionset name="ARC_Ceiling" guid="e479d289-d9b4-4eed-9e5f-810c06e08cd6">
+          <findspec mode="all" disjoint="0">
+            <conditions>
+              <condition test="contains" flags="400">
+                <category>
+                  <name internal="lcldrevit_tab_type">Type</name>
+                </category>
+                <property>
+                  <name internal="LcRevitPropertyElementCategory">Category</name>
+                </property>
+                <value>
+                  <data type="wstring">Ceilings</data>
+                </value>
+              </condition>
+            </conditions>
+            <locator>/</locator>
+          </findspec>
+        </selectionset>
+        <selectionset name="ARC_Wall" guid="e6f4fcc4-e7b3-4aa1-955e-1f6efd4bb52d">
+          <findspec mode="all" disjoint="0">
+            <conditions>
+              <condition test="contains" flags="400">
+                <category>
+                  <name internal="lcldrevit_tab_type">Type</name>
+                </category>
+                <property>
+                  <name internal="LcRevitPropertyElementCategory">Category</name>
+                </property>
+                <value>
+                  <data type="wstring">Walls</data>
+                </value>
+              </condition>
+              <condition test="contains" flags="464">
+                <category>
+                  <name internal="lcldrevit_tab_type">Type</name>
+                </category>
+                <property>
+                  <name internal="LcRevitPropertyElementCategory">Category</name>
+                </property>
+                <value>
+                  <data type="wstring">Slab Edges</data>
+                </value>
+              </condition>
+            </conditions>
+            <locator>/</locator>
+          </findspec>
+        </selectionset>
+        <selectionset name="ARC_Door" guid="1a578df4-d734-4295-8fef-1186b3867293">
+          <findspec mode="all" disjoint="0">
+            <conditions>
+              <condition test="contains" flags="400">
+                <category>
+                  <name internal="lcldrevit_tab_type">Type</name>
+                </category>
+                <property>
+                  <name internal="LcRevitPropertyElementCategory">Category</name>
+                </property>
+                <value>
+                  <data type="wstring">Doors</data>
+                </value>
+              </condition>
+            </conditions>
+            <locator>/</locator>
+          </findspec>
+        </selectionset>
+        <selectionset name="ARC_FloorFinish" guid="f5bce373-f36d-4380-9f3e-fd22ca2edf5b">
+          <findspec mode="all" disjoint="0">
+            <conditions>
+              <condition test="contains" flags="400">
+                <category>
+                  <name internal="lcldrevit_tab_type">Type</name>
+                </category>
+                <property>
+                  <name internal="LcRevitPropertyElementCategory">Category</name>
+                </property>
+                <value>
+                  <data type="wstring">Floors</data>
+                </value>
+              </condition>
+            </conditions>
+            <locator>/</locator>
+          </findspec>
+        </selectionset>
+        <selectionset name="MEP_Duct" guid="6a3abf8d-e655-4c73-887a-7415f55fe52d">
+          <findspec mode="all" disjoint="0">
+            <conditions>
+              <condition test="contains" flags="0">
+                <category>
+                  <name internal="lcldrevit_tab_type">Type</name>
+                </category>
+                <property>
+                  <name internal="LcRevitPropertyElementCategory">Category</name>
+                </property>
+                <value>
+                  <data type="wstring">Duct</data>
+                </value>
+              </condition>
+            </conditions>
+            <locator>/</locator>
+          </findspec>
+        </selectionset>
+        <selectionset name="MEP_Pipe" guid="b557a87f-7f73-43ec-bf49-3e802cf7e202">
+          <findspec mode="all" disjoint="0">
+            <conditions>
+              <condition test="contains" flags="400">
+                <category>
+                  <name internal="lcldrevit_tab_type">Type</name>
+                </category>
+                <property>
+                  <name internal="LcRevitPropertyElementCategory">Category</name>
+                </property>
+                <value>
+                  <data type="wstring">Pipes</data>
+                </value>
+              </condition>
+              <condition test="contains" flags="464">
+                <category>
+                  <name internal="lcldrevit_tab_type">Type</name>
+                </category>
+                <property>
+                  <name internal="LcRevitPropertyElementCategory">Category</name>
+                </property>
+                <value>
+                  <data type="wstring">Pipe Fittings</data>
+                </value>
+              </condition>
+            </conditions>
+            <locator>/</locator>
+          </findspec>
+        </selectionset>
+        <selectionset name="MEP_Conduit" guid="18f3aa32-da3b-487e-9b17-d5f3ad4e40bc">
+          <findspec mode="all" disjoint="0">
+            <conditions>
+              <condition test="contains" flags="400">
+                <category>
+                  <name internal="lcldrevit_tab_type">Type</name>
+                </category>
+                <property>
+                  <name internal="LcRevitPropertyElementCategory">Category</name>
+                </property>
+                <value>
+                  <data type="wstring">Conduit</data>
+                </value>
+              </condition>
+              <condition test="contains" flags="464">
+                <category>
+                  <name internal="lcldrevit_tab_type">Type</name>
+                </category>
+                <property>
+                  <name internal="LcRevitPropertyElementCategory">Category</name>
+                </property>
+                <value>
+                  <data type="wstring">Conduit Fittings</data>
+                </value>
+              </condition>
+            </conditions>
+            <locator>/</locator>
+          </findspec>
+        </selectionset>
+        <selectionset name="MEP_CableTray" guid="879e7c08-1dbe-4bbe-83e3-4bf03e632b56">
+          <findspec mode="all" disjoint="0">
+            <conditions>
+              <condition test="contains" flags="400">
+                <category>
+                  <name internal="lcldrevit_tab_type">Type</name>
+                </category>
+                <property>
+                  <name internal="LcRevitPropertyElementCategory">Category</name>
+                </property>
+                <value>
+                  <data type="wstring">Cable Trays</data>
+                </value>
+              </condition>
+              <condition test="contains" flags="464">
+                <category>
+                  <name internal="lcldrevit_tab_type">Type</name>
+                </category>
+                <property>
+                  <name internal="LcRevitPropertyElementCategory">Category</name>
+                </property>
+                <value>
+                  <data type="wstring">Cable Tray Fittings</data>
+                </value>
+              </condition>
+            </conditions>
+            <locator>/</locator>
+          </findspec>
+        </selectionset>
+        <selectionset name="MEP_Equipment" guid="540deee5-f27d-4ea3-827b-3634513b9fce">
+          <findspec mode="all" disjoint="0">
+            <conditions>
+              <condition test="contains" flags="400">
+                <category>
+                  <name internal="lcldrevit_tab_type">Type</name>
+                </category>
+                <property>
+                  <name internal="LcRevitPropertyElementCategory">Category</name>
+                </property>
+                <value>
+                  <data type="wstring">Electrical Equipment</data>
+                </value>
+              </condition>
+              <condition test="contains" flags="464">
+                <category>
+                  <name internal="lcldrevit_tab_type">Type</name>
+                </category>
+                <property>
+                  <name internal="LcRevitPropertyElementCategory">Category</name>
+                </property>
+                <value>
+                  <data type="wstring">Electrical Fixtures</data>
+                </value>
+              </condition>
+            </conditions>
+            <locator>/</locator>
+          </findspec>
+        </selectionset>
+        <selectionset name="MEP_Lighting" guid="58676405-c12d-4b90-b433-85f6130c4d2d">
+          <findspec mode="all" disjoint="0">
+            <conditions>
+              <condition test="contains" flags="400">
+                <category>
+                  <name internal="lcldrevit_tab_type">Type</name>
+                </category>
+                <property>
+                  <name internal="LcRevitPropertyElementCategory">Category</name>
+                </property>
+                <value>
+                  <data type="wstring">Lighting</data>
+                </value>
+              </condition>
+            </conditions>
+            <locator>/</locator>
+          </findspec>
+        </selectionset>
+      </viewfolder>
+    </selectionsets>
+  </batchtest>
+</exchange>

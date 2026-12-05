@@ -26,6 +26,21 @@ export interface BuildingIssueSummary {
   sourceHostApp?: string;
 }
 
+export interface CloudClashReportMeta {
+  id: string;
+  fileName: string;
+  storageKey: string;
+  sizeBytes: number;
+  mode: "test_definitions" | "clash_report";
+  batchName: string;
+  testCount: number;
+  clashCount: number;
+  groupCount: number;
+  imageCount: number;
+  uploadedAtUtc: string;
+  uploadedBy: string;
+}
+
 export interface BuildingSetupState {
   coordinateMode: "Shared" | "ProjectInternal";
   floorSourceMode: "auto_ifc" | "manual";
@@ -34,6 +49,7 @@ export interface BuildingSetupState {
   launched: boolean;
   completedAtUtc?: string;
   issueSummary?: BuildingIssueSummary;
+  clashReport?: CloudClashReportMeta;
 }
 
 export interface FloorScaleData {
@@ -232,7 +248,20 @@ export interface IssueCameraPose {
   };
 }
 
+export type IssueSourceType = "Manual" | "Clash" | "Viewpoint";
+export interface DeletedSourceTombstone {
+  issueId: string;
+  sourceType: IssueSourceType;
+  sourceReference: string;
+  deletedAtUtc: string;
+  deletedBy?: string;
+}
+
 export interface BimIssueModel {
+  sourceType?: IssueSourceType;
+  sourceReference?: string;
+  clashTestName?: string;
+  issueType?: string;
   id: string;
   displayId: string;
   title: string;
@@ -291,6 +320,7 @@ export interface TeamMemberModel {
 }
 
 export interface SyncImportSummary {
+  deletedSourceTombstones?: DeletedSourceTombstone[];
   packageId: string;
   sourceModelName: string;
   sourceHostApp: string;
