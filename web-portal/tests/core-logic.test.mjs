@@ -193,6 +193,154 @@ const ifcMeshBatcher = loadTsModule("src/lib/ifc-mesh-batcher.ts");
 const elementRefsHelper = loadTsModule("src/lib/element-refs.ts", { "./types": {} });
 const portalRoutes = loadTsModule("src/lib/portal-routes.ts");
 const issuePermissions = loadTsModule("src/lib/issue-permissions.ts", { "./types": {}, "./portal-routes": portalRoutes });
+const reportFilter = loadTsModule("src/lib/report-filter.ts", {
+  "./issue-media-client": issueMediaClient,
+  "./issue-permissions": issuePermissions,
+});
+
+const reportNow = "2026-12-05T10:00:00Z";
+const reportIssues = [
+  {
+    id: "eleven", displayId: "ISSUE-11", title: "Duct", description: "แก้ไขแนวท่อ",
+    status: "InReview", priority: "High", level: " L02 ", location: "Ceiling void", assignee: " Ben ",
+    watchers: ["Ana", "Model team"], dueDate: "2026-12-04", issueType: "Coordination",
+    sourceType: "Clash", clashTestName: " MEP vs STR ", rootCause: " Clearance ",
+    images: [{ imageRole: "Reference", dataUrl: "data:image/png;base64,AA==" }, { imageRole: "After", mediaUrl: "/api/issues/media/after" }],
+    updatedAtUtc: "2026-12-03T08:00:00Z",
+  },
+  {
+    id: "two", displayId: "ISSUE-2", title: "Pipe", status: "Open", priority: "Critical",
+    level: "L01", assignee: " ", dueDate: "2026-12-05", sourceType: "Manual",
+    images: [{ imageRole: "Before", mediaUrl: "/api/issues/media/before" }, { imageRole: "After", mediaUrl: " " }],
+    updatedAtUtc: "2026-12-04T08:00:00Z",
+  },
+  {
+    id: "three", displayId: "ISSUE-3", title: "Beam", status: "Closed", priority: "Normal", level: "L02",
+    assignee: "Ana", dueDate: "2026-12-01", sourceType: "Viewpoint", clashTestName: "Ceiling", rootCause: "Access",
+    images: [{ imageRole: "After", mediaUrl: "/api/issues/media/other" }],
+    updatedAtUtc: "2026-12-02T08:00:00Z",
+  },
+  {
+    id: "four", displayId: "ISSUE-4", title: "Door", status: "Pending", priority: "Low",
+    level: "", assignee: "Ben", clashTestName: "MEP vs STR", rootCause: "Clearance",
+    images: [{ imageRole: "After", r2Key: "unresolved" }], updatedAtUtc: "2026-12-01T08:00:00Z",
+  },
+];
+
+test("report filter options trim, deduplicate, sort and detect available data", () => {
+  assert.deepEqual(reportFilter.extractReportFilterOptions(reportIssues), {
+    levels: ["L01", "L02"], assignees: ["Ana", "Ben"], clashTests: ["Ceiling", "MEP vs STR"],
+    rootCauses: ["Access", "Clearance"], hasUnassigned: true, hasSources: true,
+  });
+  assert.deepEqual(reportFilter.extractReportFilterOptions([]), {
+    levels: [], assignees: [], clashTests: [], rootCauses: [], hasUnassigned: false, hasSources: false,
+  });
+});
+
+test("report filters combine status, priority, level, people, source, cause, search and overdue", () => {
+  const ids = (filter) => reportFilter.filterAndSortReportIssues(
+    reportIssues, { ...reportFilter.DEFAULT_REPORT_FILTER, ...filter }, reportNow,
+  ).map((issue) => issue.id);
+
+  assert.deepEqual(ids({ statuses: ["Open", "InReview"] }), ["two", "eleven"]);
+  assert.deepEqual(ids({ priority: "Critical" }), ["two"]);
+  assert.deepEqual(ids({ level: "L02" }), ["three", "eleven"]);
+  assert.deepEqual(ids({ level: "(No Level)" }), ["four"]);
+  assert.deepEqual(ids({ assignee: "__unassigned__" }), ["two"]);
+  assert.deepEqual(ids({ assignee: "Ben" }), ["four", "eleven"]);
+  assert.deepEqual(ids({ sourceType: "Clash" }), ["eleven"]);
+  assert.deepEqual(ids({ sourceType: "Manual" }), ["two"]);
+  assert.deepEqual(ids({ sourceType: "Viewpoint" }), ["three"]);
+  assert.deepEqual(ids({ clashTestName: "MEP vs STR" }), ["four", "eleven"]);
+  assert.deepEqual(ids({ rootCause: "Clearance" }), ["four", "eleven"]);
+  assert.deepEqual(ids({ overdueOnly: true }), ["eleven"]);
+  for (const query of [" issue-11 ", "DUCT", "ท่อ", "l02", "ceiling void", "bEn", "mep vs str", "clearance"]) {
+    assert.ok(ids({ search: query }).includes("eleven"), query);
+  }
+  assert.deepEqual(ids({ search: "คนละเรื่อง" }), []);
+  assert.deepEqual(ids({ statuses: ["Open", "InReview"], priority: "High", level: "L02", overdueOnly: true }), ["eleven"]);
+  assert.deepEqual(ids({ statuses: ["Closed"], overdueOnly: true }), []);
+});
+
+test("report photo modes count valid sources and distinguish before and after", () => {
+  const ids = (photoFilter) => reportFilter.filterAndSortReportIssues(
+    reportIssues, { ...reportFilter.DEFAULT_REPORT_FILTER, photoFilter }, reportNow,
+  ).map((issue) => issue.id);
+  assert.deepEqual(ids("all"), ["two", "three", "four", "eleven"]);
+  assert.deepEqual(ids("has_before_after"), ["eleven"]);
+  assert.deepEqual(ids("missing_after"), ["two", "four"]);
+  assert.deepEqual(ids("has_image"), ["two", "three", "eleven"]);
+});
+
+test("report sorting preserves shared order and deterministically reverses it", () => {
+  for (const [sortBy, expected] of Object.entries({
+    issueNo: ["two", "three", "four", "eleven"],
+    due: ["three", "eleven", "two", "four"],
+    updated: ["two", "eleven", "three", "four"],
+    priority: ["two", "eleven", "three", "four"],
+  })) {
+    for (const sortDir of ["asc", "desc"]) {
+      const filter = { ...reportFilter.DEFAULT_REPORT_FILTER, sortBy, sortDir };
+      const actual = reportFilter.filterAndSortReportIssues(reportIssues, filter).map((issue) => issue.id);
+      assert.deepEqual(actual, sortDir === "asc" ? expected : [...expected].reverse(), `${sortBy} ${sortDir}`);
+    }
+  }
+  const tied = [reportIssues[0], { ...reportIssues[0], id: "newer", updatedAtUtc: reportNow }];
+  const filter = { ...reportFilter.DEFAULT_REPORT_FILTER };
+  assert.deepEqual(reportFilter.filterAndSortReportIssues(tied, filter).map(({ id }) => id), ["newer", "eleven"]);
+  assert.deepEqual(reportFilter.filterAndSortReportIssues(tied, { ...filter, sortDir: "desc" }).map(({ id }) => id), ["eleven", "newer"]);
+  assert.equal(tied[0].id, "eleven");
+});
+
+test("report filter summary is bilingual and ignores sort and blank search", () => {
+  const defaultFilter = { ...reportFilter.DEFAULT_REPORT_FILTER, sortDir: "desc", search: "  " };
+  assert.equal(reportFilter.hasActiveReportFilters(defaultFilter), false);
+  assert.deepEqual(reportFilter.buildReportFilterSummary(defaultFilter, "en"), []);
+  assert.deepEqual(reportFilter.buildReportFilterSummary(defaultFilter, "th"), []);
+  const filter = {
+    ...defaultFilter, search: " ท่อ ", statuses: ["Open", "InProgress"], level: "ระดับพื้นชั้น 1",
+    assignee: "__unassigned__", overdueOnly: true, photoFilter: "has_before_after", priority: "High",
+    sourceType: "Clash", clashTestName: "MEP vs STR", rootCause: "Clearance",
+  };
+  assert.equal(reportFilter.hasActiveReportFilters(filter), true);
+  assert.deepEqual(reportFilter.buildReportFilterSummary(filter, "en"), [
+    'Search: "ท่อ"', "Status: Open, InProgress", "Priority: High", "Level: ระดับพื้นชั้น 1", "Assignee: Unassigned",
+    "Source: Clash", "Clash test: MEP vs STR", "Root cause: Clearance", "Overdue only", "Photo: Before + After",
+  ]);
+  assert.deepEqual(reportFilter.buildReportFilterSummary(filter, "th"), [
+    'ค้นหา: "ท่อ"', "สถานะ: เปิด, กำลังดำเนินการ", "ความสำคัญ: สูง", "ชั้น: ระดับพื้นชั้น 1", "ผู้รับผิดชอบ: ยังไม่มอบหมาย",
+    "แหล่งที่มา: การตรวจชน", "ชุดทดสอบการชน: MEP vs STR", "สาเหตุหลัก: Clearance", "เฉพาะที่เลยกำหนด", "รูปภาพ: รูปก่อนและหลังแก้ไข",
+  ]);
+});
+
+test("report CSV includes BIM fields and escapes formula prefixes and special characters", () => {
+  const issue = {
+    ...reportIssues[0], displayId: "=2+2", title: '+SUM(1,2)', location: "-1+2", assignee: "@SUM(A1)",
+    clashTestName: " \t=1", rootCause: 'Route "A", then B',
+    description: 'ท่อ "A"\r\nแก้ไขแล้ว',
+  };
+  const csv = reportFilter.serializeReportIssuesCsv([issue], { nowUtcIso: reportNow });
+  assert.equal(csv, [
+    "DisplayId,Title,Status,Priority,Level,Location,Assignee,Watchers,DueDate,Overdue,IssueType,SourceType,ClashTest,RootCause,ImageCount,UpdatedAtUtc,Description",
+    `'=2+2,"'+SUM(1,2)",InReview,High, L02 ,'-1+2,'@SUM(A1),Ana; Model team,2026-12-04,Yes,Coordination,Clash,' \t=1,"Route ""A"", then B",2,2026-12-03T08:00:00Z,"ท่อ ""A""\r\nแก้ไขแล้ว"`,
+  ].join("\r\n"));
+  const withoutDescription = reportFilter.serializeReportIssuesCsv(reportIssues.slice(1), { includeDescription: false, nowUtcIso: reportNow });
+  assert.match(withoutDescription, /UpdatedAtUtc\r\nISSUE-2/);
+  assert.match(withoutDescription, /Unassigned,,2026-12-05,No/);
+  assert.doesNotMatch(withoutDescription, /,Description/);
+  assert.match(reportFilter.serializeReportIssuesCsv([issue]), /UpdatedAtUtc,Description\r\n/);
+});
+
+test("report CSV filenames sanitize project and level names and record scope and date", () => {
+  const filename = (project, filter) => reportFilter.buildReportExportFilename(
+    project, { ...reportFilter.DEFAULT_REPORT_FILTER, ...filter }, "csv", reportNow,
+  );
+  assert.equal(filename(" PSC / B14 ", {}), "PSC-B14-issues-report-all-2026-12-05.csv");
+  assert.equal(filename("PSC<>:*?B14", { statuses: ["InReview"] }), "PSC-B14-issues-report-inreview-2026-12-05.csv");
+  assert.equal(filename("PSC / B14", { level: "ชั้น 1 / A" }), "PSC-B14-issues-report-ชั้น-1-a-2026-12-05.csv");
+  assert.equal(filename(".. /", { statuses: ["Open"], overdueOnly: true }), "bim-issues-report-filtered-2026-12-05.csv");
+  assert.equal(filename("PSC", { statuses: ["Open", "InProgress"] }), "PSC-issues-report-filtered-2026-12-05.csv");
+});
 const teamNotifications = loadTsModule("src/lib/team-notifications.ts", {
   "./auth-rbac": authRbac,
   "./issue-permissions": issuePermissions,
