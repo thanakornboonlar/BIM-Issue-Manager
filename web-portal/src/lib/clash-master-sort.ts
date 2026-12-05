@@ -61,7 +61,7 @@ export function clashTestStatusRank(
 export function buildClashTestRows(
   tests: ClashTest[],
   rows: ClashResult[],
-  linked: (r: ClashResult) => boolean,
+  linkedIssueCounts: ReadonlyMap<string, number>,
   mode?: ClashExchange["mode"],
 ): ClashTestRow[] {
   return tests.map((test) => {
@@ -70,7 +70,7 @@ export function buildClashTestRows(
     return {
       test,
       items,
-      links: items.filter(linked).length,
+      links: linkedIssueCounts.get(test.guid) ?? 0,
       counts,
       statusRank: clashTestStatusRank(test, counts.total, mode),
     };
@@ -96,7 +96,29 @@ export function compareClashTestNames(a: string, b: string): number {
   return a.localeCompare(b, undefined, { numeric: true, sensitivity: "base" });
 }
 
-function compareByKey(a: ClashTestRow, b: ClashTestRow, key: ClashMasterSortKey): number {
+export function normalizeClashPriorityRank(rank: number | null | undefined): number {
+  return rank === 1 || rank === 2 || rank === 3 ? rank : Number.NaN;
+}
+
+export function formatClashPriority(rank: number | null | undefined): string {
+  switch (rank) {
+    case 1: return "1 - High";
+    case 2: return "2 - Medium";
+    case 3: return "3 - Low";
+    default: return "—";
+  }
+}
+
+export function clashPriorityBadgeClass(rank: number | null | undefined): string {
+  switch (rank) {
+    case 1: return "bg-bim-dangerSoft text-bim-dangerDark";
+    case 2: return "bg-bim-warnSoft text-bim-warn";
+    case 3: return "bg-bim-surfaceAlt text-bim-ink2";
+    default: return "bg-bim-surface text-bim-ink3";
+  }
+}
+
+function compareByKey(a: ClashTestRow, b: ClashTestRow, key: Exclude<ClashMasterSortKey, "priority">): number {
   const countIndex = clashMasterCountSortIndex(key);
   if (countIndex >= 0) return (a.counts.byStatus[countIndex] ?? 0) - (b.counts.byStatus[countIndex] ?? 0);
   switch (key) {
@@ -104,8 +126,6 @@ function compareByKey(a: ClashTestRow, b: ClashTestRow, key: ClashMasterSortKey)
       return compareClashTestNames(a.test.name, b.test.name);
     case "status":
       return a.statusRank - b.statusRank;
-    case "priority":
-      return (a.test.priorityRank ?? 0) - (b.test.priorityRank ?? 0);
     case "total":
       return a.counts.total - b.counts.total;
     case "issues":
@@ -122,7 +142,17 @@ export function compareClashTestRows(
   sort: ClashMasterSortState | null,
 ): number {
   if (!sort) return compareClashTestNames(a.test.name, b.test.name);
-  const primary = compareByKey(a, b, sort.key);
+  let primary: number;
+  if (sort.key === "priority") {
+    const aRank = normalizeClashPriorityRank(a.test.priorityRank);
+    const bRank = normalizeClashPriorityRank(b.test.priorityRank);
+    const aEmpty = Number.isNaN(aRank);
+    const bEmpty = Number.isNaN(bRank);
+    if (aEmpty !== bEmpty) return aEmpty ? 1 : -1;
+    primary = aEmpty ? 0 : aRank - bRank;
+  } else {
+    primary = compareByKey(a, b, sort.key);
+  }
   if (primary !== 0) return sort.dir === "desc" ? -primary : primary;
   return compareClashTestNames(a.test.name, b.test.name);
 }

@@ -3,7 +3,7 @@ import { useCallback, useMemo, useState } from "react";
 import { ArrowDown, ArrowLeft, ArrowUp, FileDown, MoreHorizontal, Play, RotateCcw } from "lucide-react";
 import { clashReference } from "@/lib/clash-dedup";
 import { groupClashes, type GroupMode } from "@/lib/clash-geometry";
-import { clashStatuses, type ClashReportGroup, type ClashResult, type ClashTest } from "@/lib/clash-xml-parser";
+import { clashStatuses, findClashReportGroup, type ClashReportGroup, type ClashResult, type ClashTest } from "@/lib/clash-xml-parser";
 import { ensureGuid } from "@/lib/bimsync-exporter";
 import type { BimIssueModel, DeletedSourceTombstone } from "@/lib/types";
 import type { ClashHighlight } from "@/lib/clash-workspace";
@@ -15,6 +15,7 @@ import {
 } from "@/lib/clash-result-sort";
 import { ClashButton, ClashTip, tr, type Language, type Label } from "./ClashControls";
 import { ClashContextMenu, type ClashAction } from "./ClashContextMenu";
+import { ClashPriorityBadge } from "./ClashPriorityBadge";
 import { ClashSortableTh } from "./ClashSortableTh";
 import { statusLabels, statusColors } from "./ClashMasterTable";
 export type Guard = { duplicate?: BimIssueModel; tombstone?: DeletedSourceTombstone };
@@ -30,6 +31,7 @@ export function ClashDrillDownSplitView({
   rows,
   reportGroups = [],
   current,
+  currentIsGroup = false,
   onSelect,
   onTest,
   onBack,
@@ -48,6 +50,7 @@ export function ClashDrillDownSplitView({
   rows: ClashResult[];
   reportGroups?: ClashReportGroup[];
   current?: ClashResult;
+  currentIsGroup?: boolean;
   onSelect: (r: ClashResult, members?: ClashResult[]) => void;
   onTest: (id: string) => void;
   onBack: () => void;
@@ -83,8 +86,9 @@ export function ClashDrillDownSplitView({
       sortClashResults(rows, resultSort, {
         origin: current?.pointMeters,
         issueId: (row) => issueIds.get(row.id) ?? "",
+        defaultPriorityRank: test.priorityRank,
       }),
-    [rows, resultSort, current, issueIds],
+    [rows, resultSort, current, issueIds, test.priorityRank],
   );
   const groups = useMemo(() => groupClashes(sorted, mode), [sorted, mode]);
   const handleSort = (key: ClashResultSortKey) =>
@@ -95,6 +99,8 @@ export function ClashDrillDownSplitView({
         return ["Name", "ชื่อ"];
       case "status":
         return ["Status", "สถานะ"];
+      case "priority":
+        return ["Priority", "ความสำคัญ"];
       case "level":
         return ["Level", "ชั้น"];
       case "grid":
@@ -181,7 +187,7 @@ export function ClashDrillDownSplitView({
         label: ["Sort by proximity", "เรียงตามระยะ"],
         description: ["Order results by distance from this pin.", "เรียงตามระยะจากหมุดนี้"],
         run: () => {
-          onSelect(row);
+          onSelect(row, target.members);
           setResultSort({ key: "distance", dir: "asc" });
         },
       },
@@ -189,7 +195,7 @@ export function ClashDrillDownSplitView({
   }
   const open = (e: { preventDefault(): void; clientX: number; clientY: number }, target: ClashTarget) => {
     e.preventDefault();
-    onSelect(target.row);
+    onSelect(target.row, target.members);
     setMenu({ target, x: e.clientX, y: e.clientY });
   };
   const report = () => {
@@ -379,9 +385,14 @@ export function ClashDrillDownSplitView({
                 onSort={handleSort}
                 clearHint={["Clear this sort and restore the report order.", "ยกเลิกการเรียง และกลับไปใช้ลำดับตามรายงาน"]}
               />
-              <th className="sticky top-0 z-20 whitespace-nowrap border-b border-bim-line bg-bim-surfaceAlt p-1 text-left">
-                {th ? "ลำดับ" : "Priority"}
-              </th>
+              <ClashSortableTh
+                lang={lang}
+                label={["Priority", "ความสำคัญ"]}
+                sortKey="priority"
+                sort={resultSort}
+                onSort={handleSort}
+                clearHint={["Clear this sort and restore the report order.", "ยกเลิกการเรียง และกลับไปใช้ลำดับตามรายงาน"]}
+              />
               <ClashSortableTh
                 lang={lang}
                 label={["Level", "ชั้น"]}
@@ -431,7 +442,7 @@ export function ClashDrillDownSplitView({
             const first = items[0],
               gMeta =
                 mode === "Report groups"
-                  ? reportGroups.find((g) => (first.groupGuid && g.guid === first.groupGuid) || g.name === first.groupName)
+                  ? findClashReportGroup(reportGroups, test.guid, first.groupGuid, first.groupName)
                   : undefined,
               group: ClashTarget = {
                 row: {
@@ -445,8 +456,8 @@ export function ClashDrillDownSplitView({
                   sides: gMeta?.sides.length ? gMeta.sides : first.sides,
                   beforeImage: gMeta?.beforeImage || first.beforeImage,
                   groupGuid:
-                    mode === "Report groups" && (gMeta?.guid || first.groupGuid)
-                      ? gMeta?.guid || first.groupGuid
+                    mode === "Report groups" && (first.groupGuid || gMeta?.guid)
+                      ? first.groupGuid || gMeta?.guid
                       : ensureGuid(
                           test.guid +
                             mode +
@@ -463,6 +474,7 @@ export function ClashDrillDownSplitView({
             const isRealGroup =
               mode !== "Ungrouped" &&
               (mode !== "Report groups" || Boolean(first.groupGuid || first.groupName));
+            const linkedGroupIssue = isRealGroup ? guard(group).duplicate : undefined;
             return (
               <tbody key={k}>
                 {isRealGroup && (
@@ -489,9 +501,9 @@ export function ClashDrillDownSplitView({
                           {collapsed.includes(k) ? "+" : "−"} {group.row.name} ({items.length})
                         </button>
                       </ClashTip>{" "}
-                      {guard(group).duplicate?.displayId && (
+                      {linkedGroupIssue?.displayId && (
                         <span className="rounded bg-bim-brandSoft px-1.5 py-0.5 font-mono text-[10px] font-bold text-bim-brandDark">
-                          #{guard(group).duplicate?.displayId}
+                          #{linkedGroupIssue.displayId}
                         </span>
                       )}
                       {gMeta?.beforeImage && (
@@ -570,7 +582,9 @@ export function ClashDrillDownSplitView({
                             </select>
                           </ClashTip>
                         </td>
-                        <td>{test.priorityRank || "—"}</td>
+                        <td className="p-1">
+                          <ClashPriorityBadge lang={lang} rank={r.priorityRank ?? test.priorityRank} />
+                        </td>
                         <td>{r.level}</td>
                         <td>{r.gridLocation}</td>
                         <td className="font-mono text-[11px]">{r.foundAt.slice(0, 16)}</td>
@@ -662,7 +676,7 @@ export function ClashDrillDownSplitView({
               </span>
             </span>
             <code className="break-all rounded bg-bim-line/70 px-1.5 py-0.5 text-[10.5px]">
-              {clashReference(test.name, current, Boolean(current.groupGuid && reportGroups.some((g) => g.guid === current.groupGuid && g.name === current.name)))}
+              {clashReference(test.name, current, currentIsGroup)}
             </code>
           </div>
           {current.comments?.length ? (

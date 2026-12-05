@@ -46,6 +46,18 @@ export interface ClashReportGroup {
   beforeImage?: string;
   childCount: number;
 }
+
+export function findClashReportGroup(
+  groups: readonly ClashReportGroup[],
+  testGuid: string,
+  groupGuid?: string,
+  groupName?: string,
+): ClashReportGroup | undefined {
+  return groups.find((group) =>
+    group.testGuid === testGuid && (groupGuid ? group.guid === groupGuid : group.name === groupName),
+  );
+}
+
 export interface ClashResult {
   id: string;
   guid?: string;
@@ -54,6 +66,7 @@ export interface ClashResult {
   name: string;
   testGuid: string;
   status: ClashStatus;
+  priorityRank?: number;
   pointMeters?: Point;
   contactPointThree?: Point;
   penetrationMeters?: number;
@@ -113,6 +126,11 @@ export interface ClashExchange {
 type Xml = Record<string, any>;
 const list = (v: Xml | Xml[] | undefined): Xml[] => (!v ? [] : Array.isArray(v) ? v : [v]);
 const value = (v: any): string => String(v?.["#text"] ?? (typeof v === "object" ? "" : (v ?? ""))).trim();
+function parsePriorityRank(raw: unknown): number | undefined {
+  if (raw == null) return undefined;
+  const rank = Number(value(raw));
+  return rank === 1 || rank === 2 || rank === 3 ? rank : 0;
+}
 const pad2 = (n: string | number | undefined) => {
   const s = String(n ?? "").trim();
   return s ? s.padStart(2, "0") : "";
@@ -229,19 +247,25 @@ function reportRows(
   rows: ClashResult[],
   groups: ClashReportGroup[],
   group?: Xml,
+  resultOccurrences = new Map<string, number>(),
 ) {
-  for (const g of list(parent?.clashgroup)) {
-    const gGuid = (value(g["@guid"]).toLowerCase() ||
-      ensureGuid(test.guid + ":" + value(g["@name"]), "group")) as string;
+  for (const [index, g] of list(parent?.clashgroup).entries()) {
+    const name = value(g["@name"]);
+    const pointMeters = parsePoint(g, scale);
     const gSides = parseSides(g.clashobjects);
     const gSpatial = splitGridAndLevel(value(g.gridlocation), value(g.level), gSides[0]?.layer ?? "");
-    const childList = list(g.clashresults?.clashresult);
+    const children = g.clashresults ?? g;
+    const childList = list(children.clashresult);
+    const gGuid = value(g["@guid"]).toLowerCase() || ensureGuid(JSON.stringify([
+      test.guid, value(group?.["@guid"]), index, name, pointMeters,
+      childList.map((child) => value(child["@guid"]).toLowerCase() || value(child["@name"])).sort(),
+    ]), "group");
     groups.push({
       guid: gGuid,
       testGuid: test.guid,
-      name: value(g["@name"]) || "Clash Group",
+      name: name || "Clash Group",
       status: parseStatus(g),
-      pointMeters: parsePoint(g, scale),
+      pointMeters,
       penetrationMeters: g["@distance"] == null ? undefined : Math.abs(Number(g["@distance"])) * scale,
       gridLocation: gSpatial.gridLocation,
       level: gSpatial.level,
@@ -251,7 +275,7 @@ function reportRows(
       imageHref: value(g["@href"]) || undefined,
       childCount: childList.length,
     });
-    reportRows(g.clashresults ?? g, test, scale, rows, groups, { ...g, "@guid": gGuid });
+    reportRows(children, test, scale, rows, groups, { ...g, "@guid": gGuid }, resultOccurrences);
   }
   for (const c of list(parent?.clashresult)) {
     const sides = parseSides(c.clashobjects);
@@ -261,8 +285,16 @@ function reportRows(
     const xyz = pointMeters ? [pointMeters.x, pointMeters.y, pointMeters.z] : [NaN, NaN, NaN];
     const spatial = splitGridAndLevel(value(c.gridlocation), value(c.level), sides[0]?.layer ?? "");
     const comments = parseComments(c.comments);
+    const priorityRank = parsePriorityRank(c["@priority"]);
+    let id = guid;
+    if (!id) {
+      const baseId = ensureGuid(test.guid + name + sides.map((s) => s.key).join("|") + xyz.join(","), "result");
+      const occurrence = resultOccurrences.get(baseId) ?? 0;
+      resultOccurrences.set(baseId, occurrence + 1);
+      id = occurrence === 0 ? baseId : ensureGuid(JSON.stringify([baseId, occurrence]), "result");
+    }
     rows.push({
-      id: guid || ensureGuid(test.guid + name + sides.map((s) => s.key).join("|") + xyz.join(","), "result"),
+      id,
       guid,
       testGuid: test.guid,
       name,
@@ -275,6 +307,7 @@ function reportRows(
       assignedTo: value(c.assignedto?.["@display_name"] || c.assignedto),
       foundAt: formatCreatedDate(c.createddate),
       status: parseStatus(c),
+      ...(priorityRank !== undefined ? { priorityRank } : {}),
       sides,
       imageHref: value(c["@href"]) || undefined,
       ...(comments ? { comments } : {}),
@@ -310,8 +343,7 @@ export function parseClashXml(xml: string): ClashExchange {
   readSets(batch.selectionsets ?? root.selectionsets, "lcop_selection_set_tree", out.selectionSets);
   for (const n of list(batch.clashtests.clashtest)) {
     const name = value(n["@name"]);
-    const rawPrio = n["@priority"] != null ? Number(n["@priority"]) : NaN;
-    const priorityRank = rawPrio === 0 ? 0 : rawPrio >= 1 && rawPrio <= 3 ? rawPrio : 2;
+    const priorityRank = parsePriorityRank(n["@priority"]) ?? 0;
     const sNode = n.summary;
     const summary: ClashTestSummary | undefined = sNode
       ? {

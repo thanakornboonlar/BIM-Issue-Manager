@@ -1,8 +1,9 @@
 "use client";
-import { useEffect, useRef, useState, type RefObject } from "react";
+import { useEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { flushSync } from "react-dom";
 import { ArrowLeft } from "lucide-react";
 import {
+  findClashReportGroup,
   importClashFiles,
   packageClashFilesAsZip,
   type ImportableClashFile,
@@ -11,7 +12,7 @@ import {
   type ClashTest,
   type ClashExchange,
 } from "@/lib/clash-xml-parser";
-import { clashGuard, clashReference, sideRefs } from "@/lib/clash-dedup";
+import { clashGuard, clashReference, countLinkedClashIssues, sideRefs } from "@/lib/clash-dedup";
 import { uploadFileToPresignedUrl } from "@/lib/r2-client-upload";
 import { newSpatialIssue, type ClashViewportApi, type ClashHighlight } from "@/lib/clash-workspace";
 import { ClashMasterTable } from "./ClashMasterTable";
@@ -100,6 +101,10 @@ export function ClashDetectionWorkspace({
     lastUploadRef = useRef<{ files: ImportableClashFile[]; parsed: ClashExchange } | null>(null);
   const test = data?.tests.find((t) => t.guid === testId),
     th = lang === "th";
+  const linkedIssueCounts = useMemo(
+    () => data && !test ? countLinkedClashIssues(data.tests, data.reportItems, issues) : new Map<string, number>(),
+    [data, issues, test],
+  );
   useEffect(() => {
     const scope = `${projectId || ""}:${buildingId || ""}`;
     if (loadedScopeRef.current && loadedScopeRef.current !== scope) {
@@ -474,10 +479,7 @@ export function ClashDetectionWorkspace({
   }
   function resolveGroupMeta(t: ClashTarget): ClashReportGroup | undefined {
     if (!t.group || !data?.reportGroups.length) return undefined;
-    const gGuid = t.row.groupGuid;
-    return data.reportGroups.find(
-      (g) => g.testGuid === t.row.testGuid && ((gGuid && g.guid === gGuid) || g.name === t.row.name),
-    );
+    return findClashReportGroup(data.reportGroups, t.row.testGuid, t.row.groupGuid, t.row.name);
   }
   async function create(targets: ClashTarget[], batch: boolean) {
     if (creating.current || !active || !api.current || !test) return;
@@ -624,6 +626,7 @@ export function ClashDetectionWorkspace({
             rows: data.reportItems.filter((r) => r.testGuid === test.guid),
             reportGroups: data.reportGroups.filter((g) => g.testGuid === test.guid),
             current: row,
+            currentIsGroup: Boolean(activeMembers),
             onSelect: select,
             onTest: switchTest,
             onBack: () => switchTest(""),
@@ -657,7 +660,7 @@ export function ClashDetectionWorkspace({
             onImport: importFile,
             onRun: run,
             onOpen: switchTest,
-            linked: (r) => !!guard({ row: r }).duplicate,
+            linkedIssueCounts,
             progress,
             onCancel: cancel,
             cloudStatus: projectId && buildingId
@@ -678,14 +681,6 @@ export function ClashDetectionWorkspace({
                   onDelete: () => void deleteFromCloud(),
                 }
               : undefined,
-            onPriority: (id, p) =>
-              setData(
-                (prev) =>
-                  prev && {
-                    ...prev,
-                    tests: prev.tests.map((t) => (t.guid === id ? { ...t, priorityRank: p } : t)),
-                  },
-              ),
             onFix: (id) =>
               setData((prev) => {
                 const right = prev?.warnings.find((w) => w.testGuid === id)?.suggestedRightLocator;

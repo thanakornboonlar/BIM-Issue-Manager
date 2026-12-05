@@ -28,6 +28,7 @@ const config: Config = {
           warn: "#B45309",
           warnSoft: "#FFFBEB",
           danger: "#DC2626",
+          dangerDark: "#B91C1C",
           dangerSoft: "#FEF2F2",
           info: "#0E7490",
           infoSoft: "#ECFEFF",

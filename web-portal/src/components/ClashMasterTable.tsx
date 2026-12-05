@@ -13,7 +13,7 @@ import {
   Wrench,
   X,
 } from "lucide-react";
-import { clashStatuses, type ClashExchange, type ClashResult, type ClashTest } from "@/lib/clash-xml-parser";
+import { clashStatuses, type ClashExchange, type ClashTest } from "@/lib/clash-xml-parser";
 import {
   buildClashTestRows,
   clashMasterCountSortKey,
@@ -27,6 +27,7 @@ import {
 import type { CloudClashReportMeta } from "@/lib/types";
 import { formatUploadMb } from "@/lib/r2-client-upload";
 import { ClashButton, ClashTip, tr, type Language, type Label } from "./ClashControls";
+import { ClashPriorityBadge } from "./ClashPriorityBadge";
 import { ClashSortableTh } from "./ClashSortableTh";
 
 export interface CloudClashStatusInfo {
@@ -62,8 +63,7 @@ export function ClashMasterTable({
   onRun,
   onOpen,
   onFix,
-  onPriority,
-  linked,
+  linkedIssueCounts,
   progress,
   onCancel,
   cloudStatus,
@@ -74,8 +74,7 @@ export function ClashMasterTable({
   onRun: (tests: ClashTest[]) => void;
   onOpen: (id: string) => void;
   onFix: (id: string) => void;
-  onPriority: (id: string, p: number) => void;
-  linked: (r: ClashResult) => boolean;
+  linkedIssueCounts: ReadonlyMap<string, number>;
   progress: number | null;
   onCancel: () => void;
   cloudStatus?: CloudClashStatusInfo;
@@ -91,10 +90,11 @@ export function ClashMasterTable({
     th = lang === "th";
   // Sorting: pre-compute every sortable metric once, then filter → sort for render.
   const testRows = useMemo(
-    () => buildClashTestRows(tests, rows, linked, exchange?.mode),
-    [tests, rows, linked, exchange?.mode],
+    () => buildClashTestRows(tests, rows, linkedIssueCounts, exchange?.mode),
+    [tests, rows, linkedIssueCounts, exchange?.mode],
   );
   const kpiTotals = useMemo(() => clashMasterKpiTotals(testRows), [testRows]);
+  const linkedIssueTotal = testRows.reduce((total, row) => total + row.links, 0);
   const visibleRows = useMemo(
     () => sortClashTestRows(filterClashTestRows(testRows, search, filter), sort),
     [testRows, search, filter, sort],
@@ -214,7 +214,7 @@ export function ClashMasterTable({
           </span>
         ))}
         <b className="ml-auto rounded bg-bim-brandSoft px-2 py-0.5 font-mono text-bim-brandDark">
-          Issues {rows.filter(linked).length}
+          Issues {linkedIssueTotal}
         </b>
       </div>
       <div className="flex flex-wrap items-center gap-1.5">
@@ -460,24 +460,8 @@ export function ClashMasterTable({
                             : "Not run"}
                     </span>
                   </td>
-                  <td className="p-1.5" onClick={(e) => e.stopPropagation()}>
-                    <ClashTip
-                      lang={lang}
-                      label={["Priority", "ความสำคัญ"]}
-                      description={["Set the priority of this test.", "กำหนดความสำคัญของชุดทดสอบนี้"]}
-                    >
-                      <select
-                        className="h-7 rounded border border-bim-lineStrong bg-bim-surface px-1 text-xs"
-                        aria-label={th ? "ความสำคัญ" : "Priority"}
-                        value={t.priorityRank}
-                        onChange={(e) => onPriority(t.guid, Number(e.target.value))}
-                      >
-                        <option value={0}>—</option>
-                        {[1, 2, 3].map((v) => (
-                          <option value={v} key={v}>{v}</option>
-                        ))}
-                      </select>
-                    </ClashTip>
+                  <td className="p-1.5">
+                    <ClashPriorityBadge lang={lang} rank={t.priorityRank} />
                   </td>
                   <td className="p-1.5 text-right font-mono font-bold text-bim-ink">
                     {counts.total}

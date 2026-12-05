@@ -1,8 +1,12 @@
 import type { BimIssueModel, DeletedSourceTombstone, IssueElementRef } from "./types";
-import type { ClashResult, Point } from "./clash-xml-parser";
+import type { ClashResult, ClashTest, Point } from "./clash-xml-parser";
+
+const GUID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
+const STRUCTURED_CLASH_REFERENCE = /^(?:clash|clash-group):([^:]+):[^:]+$/i;
 
 export function clashReference(testName: string, row: ClashResult, group = false) {
-  const guid = group ? row.groupGuid : row.guid;
+  // Report rows without an XML GUID still have a deterministic ID. Local worker rows retain their legacy reference.
+  const guid = group ? row.groupGuid : row.guid || (GUID.test(row.id) ? row.id : undefined);
   if (guid && row.testGuid)
     return (group ? "clash-group:" : "clash:") + row.testGuid.toLowerCase() + ":" + guid.toLowerCase();
   return "clash-web:" + [testName, ...row.sides.map((s) => s.key)].map(encodeURIComponent).join(":");
@@ -31,6 +35,9 @@ export function webSourceReference(value?: string) {
 }
 function canonicalReference(value?: string) {
   return webSourceReference(value?.trim())?.toLowerCase();
+}
+export function isStructuredClashReference(value?: string): boolean {
+  return STRUCTURED_CLASH_REFERENCE.test(canonicalReference(value) ?? "");
 }
 function roleKey(role: string) {
   const key = role.toLowerCase().replace(/[ _-]/g, "");
@@ -75,8 +82,11 @@ export function clashGuard(
   issues: BimIssueModel[],
   deleted: DeletedSourceTombstone[],
 ) {
-  const duplicate = issues.find((issue) => {
-    if (canonicalReference(issue.sourceReference) === canonicalReference(reference)) return true;
+  const canonical = canonicalReference(reference);
+  const exact = canonical ? issues.find((issue) => canonicalReference(issue.sourceReference) === canonical) : undefined;
+  const structured = isStructuredClashReference(reference);
+  const duplicate = exact ?? issues.find((issue) => {
+    if (structured && isStructuredClashReference(issue.sourceReference)) return false;
     if (!point || issue.pinMetersX == null || issue.pinMetersY == null || issue.pinMetersZ == null)
       return false;
     const overlaps = ["sidea", "sideb"].every((role) =>
@@ -98,6 +108,50 @@ export function clashGuard(
   });
   return {
     duplicate,
-    tombstone: deleted.find((t) => canonicalReference(t.sourceReference) === canonicalReference(reference)),
+    tombstone: canonical ? deleted.find((t) => canonicalReference(t.sourceReference) === canonical) : undefined,
   };
+}
+
+export function countLinkedClashIssues(
+  tests: readonly ClashTest[],
+  rows: readonly ClashResult[],
+  issues: BimIssueModel[],
+): Map<string, number> {
+  const testsByGuid = new Map(tests.map((test) => [test.guid.toLowerCase(), test]));
+  const issueIdsByTest = new Map(tests.map((test) => [test.guid, new Set<string>()]));
+  let hasLegacyIssues = false;
+
+  for (const issue of issues) {
+    const match = STRUCTURED_CLASH_REFERENCE.exec(canonicalReference(issue.sourceReference) ?? "");
+    if (match) {
+      const test = testsByGuid.get(match[1]);
+      if (test) issueIdsByTest.get(test.guid)?.add(issue.id.toLowerCase());
+    } else {
+      hasLegacyIssues = true;
+    }
+  }
+
+  if (hasLegacyIssues) {
+    const legacyMatches = new Map<string, Set<string>>();
+    for (const row of rows) {
+      const test = testsByGuid.get(row.testGuid.toLowerCase());
+      if (!test) continue;
+      const { duplicate } = clashGuard(clashReference(test.name, row), sideRefs(row), row.pointMeters, issues, []);
+      if (!duplicate || isStructuredClashReference(duplicate.sourceReference)) continue;
+      const recordedTest = duplicate.clashTestName?.trim().toLowerCase();
+      if (recordedTest && recordedTest !== test.name.trim().toLowerCase()) continue;
+      const id = duplicate.id.toLowerCase();
+      const matches = legacyMatches.get(id) ?? new Set<string>();
+      matches.add(test.guid);
+      legacyMatches.set(id, matches);
+    }
+    // A legacy spatial match can point at multiple rows. Count it once when its test is unambiguous.
+    for (const [id, matches] of legacyMatches) {
+      if (matches.size === 1) {
+        for (const testGuid of matches) issueIdsByTest.get(testGuid)?.add(id);
+      }
+    }
+  }
+
+  return new Map(Array.from(issueIdsByTest, ([testGuid, ids]) => [testGuid, ids.size]));
 }

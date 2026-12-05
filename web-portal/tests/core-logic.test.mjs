@@ -4892,6 +4892,51 @@ test("XML report ZIP retains group, source GUIDs, element IDs, pin, status and l
   assert.equal(dedup.clashReference("CT", r, true), "clash-group:t:g");
 });
 
+test("same-named Navisworks report groups keep their own GUID, point, image, and child membership", () => {
+  const groupName = "ท่อ ชนกับ ผนัง";
+  const xml = (withGuids) => `<exchange><batchtest><clashtests><clashtest name="CT" guid="t"><clashresults>
+    <clashgroup name="${groupName}" ${withGuids ? 'guid="g1"' : ""} href="first.jpg">
+      <clashpoint><pos3f x="1" y="0" z="0" /></clashpoint>
+      <clashresults><clashresult name="First" guid="c1" /></clashresults>
+    </clashgroup>
+    <clashgroup name="${groupName}" ${withGuids ? 'guid="g2"' : ""} href="second.jpg">
+      <clashpoint><pos3f x="2" y="0" z="0" /></clashpoint>
+      <clashresults><clashresult name="Second" guid="c2" /></clashresults>
+    </clashgroup>
+  </clashresults></clashtest></clashtests></batchtest></exchange>`;
+
+  for (const withGuids of [true, false]) {
+    const input = xml(withGuids);
+    const parsed = clashXml.parseClashXml(input);
+    const guids = parsed.reportGroups.map(({ guid }) => guid);
+    assert.equal(new Set(guids).size, 2);
+    assert.deepEqual(parsed.reportItems.map(({ groupGuid }) => groupGuid), guids);
+    assert.deepEqual(clashXml.parseClashXml(input).reportGroups.map(({ guid }) => guid), guids);
+    if (withGuids) assert.deepEqual(guids, ["g1", "g2"]);
+
+    const second = parsed.reportItems[1];
+    const groups = [{ ...parsed.reportGroups[1], testGuid: "other-test" }, ...parsed.reportGroups];
+    const meta = clashXml.findClashReportGroup(groups, second.testGuid, second.groupGuid, second.groupName);
+    assert.deepEqual(meta.pointMeters, { x: 2, y: 0, z: 0 });
+    assert.equal(meta.imageHref, "second.jpg");
+    assert.equal(clashXml.findClashReportGroup(groups, "t", "unknown-guid", groupName), undefined);
+    assert.equal(clashXml.findClashReportGroup(groups, "t", undefined, groupName), parsed.reportGroups[0]);
+  }
+});
+
+test("identical GUID-less sibling groups and their individual clashes still receive independent identities", () => {
+  const group = '<clashgroup name="ท่อ ชนกับ ผนัง"><clashresults><clashresult name="Same" /></clashresults></clashgroup>';
+  const xml = `<exchange><batchtest><clashtests><clashtest name="CT" guid="t"><clashresults>
+    ${group}${group}
+  </clashresults></clashtest></clashtests></batchtest></exchange>`;
+  const { reportGroups, reportItems } = clashXml.parseClashXml(xml);
+  assert.equal(new Set(reportGroups.map(({ guid }) => guid)).size, 2);
+  assert.equal(new Set(reportItems.map(({ id }) => id)).size, 2);
+  const refs = reportItems.flatMap((row) => [dedup.clashReference("CT", row), dedup.clashReference("CT", row, true)]);
+  assert.equal(new Set(refs).size, 4);
+  assert.ok(refs.every(dedup.isStructuredClashReference));
+});
+
 test("real IFC category rules distinguish structural, architectural and MEP selections", () => {
   const { selectionSets } = clashXml.parseClashXml(clashMatrix);
   const cases = [
@@ -5021,6 +5066,61 @@ test("duplicate guard recognizes Desktop references, both sides and exact 0.5m b
     dedup.clashGuard("clash:t:c", [], undefined, [], later.deletedSourceTombstones).tombstone.issueId,
     "i",
   );
+});
+
+test("structured group and clash references remain independent at the same or nearby pins", () => {
+  const refs = [
+    { role: "SideA", elementId: 1, model: "a.rvt" },
+    { role: "SideB", elementId: 2, model: "b.rvt" },
+  ];
+  const base = { elementRefs: refs, pinMetersX: 0, pinMetersY: 0, pinMetersZ: 0 };
+  const candidates = [
+    { id: "group-a", sourceReference: "ClashGroup/t/g1" },
+    { id: "group-b", sourceReference: "clash-group:t:g2" },
+    { id: "clash-a", sourceReference: "Clash/t/c1" },
+    { id: "clash-b", sourceReference: "clash:t:c2" },
+    { id: "other-test", sourceReference: "clash:t2:c1" },
+  ];
+  for (const candidate of candidates) {
+    assert.equal(dedup.isStructuredClashReference(candidate.sourceReference), true);
+    for (const issue of candidates) {
+      const stored = { ...base, ...issue };
+      const point = { x: candidate.id.startsWith("group") || issue.id.startsWith("group") ? 0 : 0.1, y: 0, z: 0 };
+      const { duplicate } = dedup.clashGuard(candidate.sourceReference, refs, point, [stored], []);
+      assert.equal(duplicate, candidate.id === issue.id ? stored : undefined, `${candidate.id} vs ${issue.id}`);
+    }
+  }
+
+  const legacy = { ...base, id: "legacy", sourceReference: "clash-web:CT:a:b" };
+  const exact = { ...base, ...candidates[2] };
+  const point = { x: 0.1, y: 0, z: 0 };
+  assert.equal(dedup.isStructuredClashReference(legacy.sourceReference), false);
+  assert.equal(dedup.clashGuard("clash:t:c1", refs, point, [legacy, exact], []).duplicate, exact);
+  assert.equal(dedup.clashGuard(legacy.sourceReference, refs, point, [exact], []).duplicate, exact);
+  assert.equal(dedup.clashGuard("clash:t:c1", refs, point, [legacy], []).duplicate, legacy);
+  const deleted = [{ issueId: "group-a", sourceReference: "ClashGroup/t/g1" }];
+  assert.equal(dedup.clashGuard("clash-group:t:g1", refs, point, [], deleted).tombstone, deleted[0]);
+  assert.equal(dedup.clashGuard("clash:t:c1", refs, point, [], deleted).tombstone, undefined);
+});
+
+test("Master Issues totals count group and individual issues once without adding clash rows", () => {
+  const tests = [{ guid: "t1", name: "CT1" }, { guid: "t2", name: "CT2" }];
+  const sides = [{ key: "a:1", elementId: 1, model: "a" }, { key: "b:2", elementId: 2, model: "b" }];
+  const at = (id, testGuid, x) => ({ id, guid: id, testGuid, sides, status: "New", pointMeters: { x, y: 0, z: 0 } });
+  const rows = [at("c1", "t1", 0), at("c2", "t1", 0), at("c3", "t1", 10), at("c4", "t1", 10.1)];
+  const issue = (id, sourceReference, x) => ({ id, sourceReference, elementRefs: dedup.sideRefs({ sides }), pinMetersX: x, pinMetersY: 0, pinMetersZ: 0 });
+  const issues = [
+    issue("ISSUE-031", "ClashGroup/t1/g1", 0),
+    issue("ISSUE-032", "clash:t1:c1", 0),
+    issue("ISSUE-033", "clash-web:CT1:a:b", 10),
+    issue("ISSUE-034", "clash-group:t2:g1", 0),
+    issue("ISSUE-035", "clash-group:elsewhere:g1", 0),
+  ];
+  const counts = dedup.countLinkedClashIssues(tests, rows, [...issues, issues[0]]);
+  const tableRows = clashMasterSort.buildClashTestRows(tests, rows, counts);
+  assert.deepEqual([...counts], [["t1", 3], ["t2", 1]]);
+  assert.deepEqual(tableRows.map(({ links, counts }) => [links, counts.total]), [[3, 4], [1, 0]]);
+  assert.equal(dedup.countLinkedClashIssues(tests, [...rows, at("c5", "t2", 10)], issues).get("t1"), 2);
 });
 
 test("new clash issues allocate sequential labels and round-trip Before JPEG, meters and deletion provenance", async () => {
@@ -5599,7 +5699,7 @@ test("migration 012 and the profile APIs keep the saved display name authoritati
 });
 
 test("clash master table sorting: metrics, natural name order, filters and tri-state header cycle", () => {
-  const linked = (r) => r.id === "r1";
+  const linkedIssueCounts = new Map([["t10", 1]]);
   const tests = [
     {
       guid: "t10",
@@ -5616,7 +5716,7 @@ test("clash master table sorting: metrics, natural name order, filters and tri-s
     { id: "r3", testGuid: "t2", status: "Reviewed" },
   ];
 
-  const built = clashMasterSort.buildClashTestRows(tests, reportRows, linked, "test_definitions");
+  const built = clashMasterSort.buildClashTestRows(tests, reportRows, linkedIssueCounts, "test_definitions");
   assert.deepEqual(
     built.map((row) => row.test.name),
     ["CT10 - MEP vs ST", "CT2 - AR vs ST", "CT3 - FP vs HV"],
@@ -5631,7 +5731,7 @@ test("clash master table sorting: metrics, natural name order, filters and tri-s
   assert.equal(built[2].counts.total, 0);
   assert.equal(built[2].statusRank, clashMasterSort.CLASH_TEST_STATUS_NOT_RUN);
   // …but a clash-report exchange is always "done".
-  const reportModeRows = clashMasterSort.buildClashTestRows([tests[2]], [], linked, "clash_report");
+  const reportModeRows = clashMasterSort.buildClashTestRows([tests[2]], [], linkedIssueCounts, "clash_report");
   assert.equal(reportModeRows[0].statusRank, clashMasterSort.CLASH_TEST_STATUS_DONE);
 
   assert.deepEqual(clashMasterSort.clashMasterKpiTotals(built), { total: 5, byStatus: [1, 1, 2, 1, 0] });
@@ -5648,7 +5748,7 @@ test("clash master table sorting: metrics, natural name order, filters and tri-s
   );
   assert.deepEqual(
     ns(clashMasterSort.sortClashTestRows(built, { key: "priority", dir: "asc" })),
-    ["CT3 - FP vs HV", "CT2 - AR vs ST", "CT10 - MEP vs ST"],
+    ["CT2 - AR vs ST", "CT10 - MEP vs ST", "CT3 - FP vs HV"],
   );
   assert.deepEqual(
     ns(clashMasterSort.sortClashTestRows(built, { key: "issues", dir: "desc" })),
@@ -5706,6 +5806,73 @@ test("clash master table sorting: metrics, natural name order, filters and tri-s
     key: "count:1",
     dir: "asc",
   });
+});
+
+test("clash priority formatting and master sorting keep unset ranks last in both directions", () => {
+  const { buildClashTestRows, formatClashPriority, normalizeClashPriorityRank, sortClashTestRows } = clashMasterSort;
+  assert.deepEqual([1, 2, 3].map(formatClashPriority), ["1 - High", "2 - Medium", "3 - Low"]);
+  assert.deepEqual([1, 2, 3].map(normalizeClashPriorityRank), [1, 2, 3]);
+  for (const rank of [0, undefined, null, -1, 4, 2.5, NaN, Infinity]) {
+    assert.equal(formatClashPriority(rank), "—");
+    assert.ok(Number.isNaN(normalizeClashPriorityRank(rank)));
+  }
+
+  const tests = [
+    { guid: "zero", name: "CT10", priorityRank: 0 },
+    { guid: "high-10", name: "High 10", priorityRank: 1 },
+    { guid: "low", name: "Low", priorityRank: 3 },
+    { guid: "missing", name: "CT2" },
+    { guid: "medium", name: "Medium", priorityRank: 2 },
+    { guid: "high-2", name: "High 2", priorityRank: 1 },
+    { guid: "invalid", name: "CT1", priorityRank: 4 },
+  ];
+  const rows = buildClashTestRows(tests, [], new Map());
+  const ids = (dir) => sortClashTestRows(rows, { key: "priority", dir }).map(({ test }) => test.guid);
+  assert.deepEqual(ids("asc"), ["high-2", "high-10", "medium", "low", "invalid", "missing", "zero"]);
+  assert.deepEqual(ids("desc"), ["low", "medium", "high-2", "high-10", "invalid", "missing", "zero"]);
+});
+
+test("Navisworks XML retains result priorities and distinguishes missing ranks from explicit unset values", () => {
+  const exchange = clashXml.parseClashXml(`
+    <exchange><batchtest><clashtests>
+      <clashtest name="Ranked" priority="2"><clashresults>
+        <clashresult name="High" priority="1" />
+        <clashresult name="Medium" priority="2" />
+        <clashgroup name="Group"><clashresults><clashresult name="Low" priority="3" /></clashresults></clashgroup>
+        <clashresult name="Unset" priority="0" />
+        <clashresult name="Invalid" priority="2.5" />
+        <clashresult name="Inherited" />
+      </clashresults></clashtest>
+      <clashtest name="No priority" />
+      <clashtest name="Invalid priority" priority="9" />
+    </clashtests></batchtest></exchange>
+  `);
+  assert.deepEqual(exchange.tests.map(({ priorityRank }) => priorityRank), [2, 0, 0]);
+  const rowsByName = new Map(exchange.reportItems.map((row) => [row.name, row]));
+  assert.deepEqual(["High", "Medium", "Low", "Unset", "Invalid"].map((name) => rowsByName.get(name).priorityRank), [1, 2, 3, 0, 0]);
+  assert.equal(Object.hasOwn(rowsByName.get("Inherited"), "priorityRank"), false);
+  assert.deepEqual(clashResultSort.sortClashResults(exchange.reportItems, { key: "priority", dir: "asc" }, {
+    defaultPriorityRank: exchange.tests[0].priorityRank,
+  }).map(({ name }) => name), ["High", "Inherited", "Medium", "Low", "Invalid", "Unset"]);
+});
+
+test("clash drill-down priority sorts row ranks and inherited test ranks with stable name and ID ties", () => {
+  const rows = [
+    { id: "unset", name: "Clash 10", priorityRank: 0 },
+    { id: "inherits", name: "Clash 4" },
+    { id: "high-10", name: "Clash 2", priorityRank: 1 },
+    { id: "high-2", name: "Clash 2", priorityRank: 1 },
+    { id: "low", name: "Clash 1", priorityRank: 3 },
+    { id: "medium", name: "Clash 3", priorityRank: 2 },
+    { id: "invalid", name: "Clash 6", priorityRank: 9 },
+  ];
+  const ids = (dir, ctx) => clashResultSort.sortClashResults(rows, { key: "priority", dir }, ctx).map(({ id }) => id);
+  const ctx = { defaultPriorityRank: 2 };
+  assert.deepEqual(ids("asc", ctx), ["high-2", "high-10", "medium", "inherits", "low", "invalid", "unset"]);
+  assert.deepEqual(ids("desc", ctx), ["low", "medium", "inherits", "high-2", "high-10", "invalid", "unset"]);
+  assert.deepEqual(ids("asc"), ["high-2", "high-10", "medium", "low", "inherits", "invalid", "unset"]);
+  assert.deepEqual(ids("desc", { ...ctx, priorityRank: (row) => row.id === "low" ? 0 : undefined }),
+    ["medium", "inherits", "high-2", "high-10", "low", "invalid", "unset"]);
 });
 
 test("clash drill-down result sorting: workflow order, dates, blanks last, proximity and tri-state cycle", () => {

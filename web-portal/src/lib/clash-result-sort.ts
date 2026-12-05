@@ -1,5 +1,5 @@
 import { clashStatuses, type ClashResult } from "./clash-xml-parser";
-import { compareClashTestNames } from "./clash-master-sort";
+import { compareClashTestNames, normalizeClashPriorityRank } from "./clash-master-sort";
 
 /**
  * Pure sort helpers for the clash drill-down result table
@@ -15,6 +15,7 @@ import { compareClashTestNames } from "./clash-master-sort";
 export type ClashResultSortKey =
   | "name"
   | "status"
+  | "priority"
   | "level"
   | "grid"
   | "found"
@@ -32,6 +33,9 @@ export interface ClashResultSortContext {
   issueId?: (row: ClashResult) => string;
   /** Anchor point (metres) for the `distance` key — normally the selected clash pin. */
   origin?: { x: number; y: number; z: number };
+  /** Test priority inherited only by results with no priority of their own. */
+  defaultPriorityRank?: number;
+  priorityRank?: (row: ClashResult) => number | undefined;
 }
 
 /** Cells the table renders as empty placeholders must sort as "no value". */
@@ -107,6 +111,11 @@ function compareCell(
       return { empty: "none", value: compareClashTestNames(a.name, b.name) };
     case "status":
       return { empty: "none", value: clashResultStatusRank(a.status) - clashResultStatusRank(b.status) };
+    case "priority":
+      return compareNumberCells(
+        normalizeClashPriorityRank(ctx.priorityRank?.(a) ?? a.priorityRank ?? ctx.defaultPriorityRank),
+        normalizeClashPriorityRank(ctx.priorityRank?.(b) ?? b.priorityRank ?? ctx.defaultPriorityRank),
+      );
     case "level":
     case "grid":
     case "assignee":
