@@ -528,8 +528,8 @@ export function Building3dWorkspace({ isActive }: { isActive: boolean }) {
             </span>
           </div>
         }>
-        <aside id={issueListId} className="flex max-h-[420px] flex-col overflow-hidden rounded-lg border border-bim-line bg-bim-surface lg:h-full lg:max-h-none">
-          <div className="relative z-20 border-b border-bim-line bg-bim-surfaceAlt p-2.5">
+        <aside id={issueListId} className="flex max-h-[75dvh] flex-col overflow-y-auto rounded-lg border border-bim-line bg-bim-surface lg:h-full lg:max-h-none lg:overflow-hidden">
+          <div className="relative z-20 shrink-0 border-b border-bim-line bg-bim-surfaceAlt p-2.5">
             <div className="mb-1.5 flex items-center justify-between gap-1 text-xs font-bold text-bim-ink">
               <span>
                 {isTH ? "รายการประเด็น" : "Issues"}
@@ -753,7 +753,7 @@ export function Building3dWorkspace({ isActive }: { isActive: boolean }) {
             </div>
           </div>
 
-          <div className="flex-1 divide-y divide-bim-line overflow-y-auto">
+          <div className="divide-y divide-bim-line lg:min-h-0 lg:flex-1 lg:overflow-y-auto">
             {issueListLoading ? (
               <div role="status" className="space-y-2 p-3">
                 <p className="text-xs text-bim-ink3">{isTH ? "กำลังโหลดประเด็น…" : "Loading issues…"}</p>
